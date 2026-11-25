@@ -5,9 +5,9 @@
 // other-window line and Show it here. Its bar has the way back and Copy, the
 // command that attaches a terminal to the session, which reads what became
 // of the copy for a moment after it (below); under what the frame pins
-// stand the time of the capture, the line of a read that failed, and the
-// pane's box. Nothing is typed into the session from here: the screen has no
-// field.
+// stand the time of the capture, the view's one line, why the last read
+// failed or that the page is idle, and the pane's box. Nothing is typed into
+// the session from here: the screen has no field.
 //
 // Pane text is text (P1): it reaches the page as the one text of the one
 // `pre`, as core drew it (paneDrawn of core/side/pane.ts), and through
@@ -115,8 +115,9 @@ export interface PaneBodyDrawnProps {
 
 // The pane's body as it stands, of what core gave: a function of its props,
 // which calls no hook. In the look's wrap, one under another: `as of` and
-// the time hera captured the text; why the last read failed, hera's reason
-// or the connection's line as it stands; and the box, a log that takes the
+// the time hera captured the text; the view's line, why the last read
+// failed, hera's reason or the connection's line as it stands, or, on a page
+// that may show no text, that the page is idle; and the box, a log that takes the
 // focus and says that it is a region which scrolls by the keys (core's
 // SCROLL_REGION), so that the arrows and Space scroll it and are no screen's
 // while it has the focus, and scrolls both ways in itself, with the one

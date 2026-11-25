@@ -4799,7 +4799,10 @@ fleet's. It is one line always, cut at its end, and the list's one line
 under it has its room with a line or without one, so that neither moves a
 row: `Hidden while this page is idle` after an idle purge, `Nothing to show
 while hera is unreachable` with no snapshot and hera not heard, and else
-the model's own line where the two above do not already say it. Then the
+the model's own line where the two above do not already say it. (Since the
+parity pass's Task 26 a pane, a session's and a steward's detail, the
+inspector and the History say that first line too, each where its own line
+stands: below, "What the parity pass's Task 26 built".) Then the
 search, whose words live in the page's memory alone, and the sections:
 Needs you, Stewards and conductors and Topics, each drawn only while it
 holds a row, and the sessions under their hosts as one table, a host's
@@ -4884,11 +4887,17 @@ or is handed it under a hold, waits the whole hand-over before its first
 read; a view that finds the lock free waits only what is left of it since
 its tab last let the pane go; and a lease counts its own making as a
 letting go, so a page just loaded, as after a reload on a pane, asks for
-its first pane no sooner than a hand-over after it was loaded. The one
-thing a tab cannot know is when another window last read: a window that
-opens a pane within that gap of another window's read reads at once and
-may be answered 429 once, which the pane's model waits out with nothing
-shown. A hidden page reads nothing, lets the lock go and drops the text.
+its first pane no sooner than a hand-over after it was loaded. A tab could
+not know when another window last read, so a window that opened a pane
+within that gap of another window's read read at once and could be
+answered 429 once. Since the parity pass's Task 26 each read is told: the
+session tells its tab's lease as the read is asked, and the lease posts
+`{"t":"pane-read","at":<milliseconds>}` on the channel, a time and
+nothing of the session; a lease that hears one keeps the latest, and a
+view that finds the lock free waits what is left of the hand-over since
+the latest moment a view may have read, its tab's last letting go or the
+latest read known, this window's or another's. A hidden page reads
+nothing, lets the lock go and drops the text.
 An open pane is also a view of the fleet, as the Fleet itself is: the
 snapshot is read when the pane opens, every 30 s while it is open, at a
 `fleet` frame, at the return to the front and at a reconnection, so that
@@ -4926,7 +4935,9 @@ is all their entry holds, and read what they show again; while the session
 may be a Positron one the page's title is `Positron item`.
 
 **What the pre-flight ruled on John's behalf**, each his to reverse: the
-line `Hidden while this page is idle` (E19); which dot stands beside each
+line `Hidden while this page is idle` (E19; said on a pane, the details,
+the inspector and the History too since the parity pass's Task 26, by
+default, pending his Q20); which dot stands beside each
 of the nine words (E6); Digest on the steward's detail and on no row of the
 Fleet's list (E17); two lines where C10.2 draws one (E18); a refused Chat's
 line as the page's notice (E21); every row opened beside a detail an entry
@@ -5051,8 +5062,108 @@ row: its test awaits the session there, by its title in the snapshot,
 where it read the inspector at once. And after the gateway that row 7
 stops goes on, the page's first read of the snapshot can be answered
 before hera has listed its sessions again, so that their rows read grey,
-as of the stop, until the page's next read, at the latest 30 s on: the
-row's last clause is given that time.
+as of the stop, until the page's next read. That was at the latest 30 s
+on, and the row's last clause was given 35 s. Since the parity pass's Task
+26 the model reads the fleet once more 5 s after a reconnection
+(`RECONNECT_AGAIN_MS`), by the tick that finds that time passed, and the
+row's last clause is given 10 s (`SNAPSHOT_WAIT_MS`); row 6's two waits
+for a snapshot at the 30 s keep their 35 s (`NEXT_SNAPSHOT_MS`).
+
+**What the parity pass's Task 26 built.** Eight things of the Fleet, a pane
+and the details that W4 and W5 parked by name, each a rule of core's with
+its unit cases, and no new word:
+
+- **The list's place across a purge** (`FleetPlace` of `fleetScreen.ts`).
+  Every purge of the page's text takes the snapshot, at each hiding of the
+  page as after ten idle minutes: the list then draws no row and its
+  scroller falls to its top. The scroller tells the place where it stands
+  at each scroll, with whether the list is then drawn of a snapshot, and
+  the first drawing of a snapshot after one of none puts the scroller back
+  there, once, with a row selected or with none. It is a number, John's
+  own, kept in the page's memory with the selection. A list made anew, as
+  at Back in one column, owes its selected row the centre as before, and
+  nothing of the scroller before it.
+- **The idle line on every screen that empties** (`idleLine` of
+  `header.ts`; by default, pending John's Q20). A pane, a session's and a
+  steward's detail, the inspector and the History say `Hidden while this
+  page is idle` while they hold no text and the page may show none (the
+  session's `shows`), each where its own line stands and first, whatever
+  else would stand there: a pane's and a detail's line of a failed read
+  (`pane-line`, `detail-line`, `inspector-line`), and the History's
+  (`history-line`). The inspector says it once: its pane's body where it
+  draws one, and else its own line. A topic's screen was named by neither
+  record and says nothing.
+- **No failure's line under the other-window line** (`paneScreen.ts`). A
+  pane's model keeps the line of a read that failed until a read works; its
+  view hands that line on only while its turn is `reading`.
+- **The details paced by the clock after the snapshot's read**
+  (`FleetModel.readDue`). A tick's read of the snapshot may take seconds;
+  what follows it, the details that are due and the rows' ask, is judged by
+  the clock read again after each wait.
+- **The fleet read once more after a reconnection**
+  (`FleetModel.reconnected`, `RECONNECT_AGAIN_MS`, 5,000 ms). The read at
+  the reconnection may be answered before hera has listed its sessions
+  again; the next tick that finds 5 s passed reads once more, whatever was
+  read between, so that hera's own sessions no longer read grey for up to
+  30 s after hera returns. It costs one read of `GET /v1/fleet` after each
+  reconnection, a page's first among them, while a fleet view is shown.
+- **A pane that holds a lone surrogate is read** (`parseJson(text, {
+  loneSurrogates: "replace" })` of `wire/json.ts`; `parse` of `pane` in
+  `net/endpoints.ts`). The pane's answer alone is read with each lone
+  surrogate of a string value as U+FFFD, the mark a pane's drawing gives it
+  anyway; a key with one, a number that is no safe integer and every other
+  call's document are refused as before. hera's sanitizer serves none
+  (C0.4), so this meets only what C0.4 does not allow.
+- **One pane read a second across windows** (`PaneLease.reading`; the
+  channel's `{"t":"pane-read","at":<milliseconds>}`): above, "The pane,
+  and its one view for the device".
+- **The hooks' bookkeeping is core's** (`FleetRowsWatched` and
+  `FocusReturn` of `visible.ts`; m13). Which rows of the list the observer
+  watches and counts, and where the focus goes when a side screen has
+  gone, are records that `FleetScreen.tsx` and `useHeadingFocus` feed;
+  nothing either does has changed.
+
+**A detail's Markdown at a tick** (m11; measured first). A session's detail
+is drawn again at every tick of the fleet's clock, and its last response's
+Markdown was read and drawn anew each time. The plan's instrument was run
+by a spec that is not kept (`e2e/zz-measure-detail.spec.ts`, one test,
+`aDetailsDrawingAtATickIsTimed`, in `chromium-phone` alone): `dev-menu`'s
+detail on a device of the test's own, its detail's read altered on its way
+so that the last response is 100 paragraphs of 200 characters, each with
+one link and one code span; a `MutationObserver` on the document that, at
+each batch of mutations under `session-detail`, takes the time from the
+batch's delivery to the next frame, by the engine's own clock and frames,
+kept from before Playwright's clock was installed; twenty ticks of a
+second let pass under the stopped clock; and the median printed. Its
+command, run three times, the middle of the three medians being the
+number:
+
+```
+cd web && AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/zz-measure-detail.spec.ts --project=chromium-phone
+```
+
+It read 50.4 ms (62.4, 50.4 and 46.4), on hera on 2026-11-25 at a load
+average of 8 to 10, the run at background priority. That is above the
+plan's 8 ms, so the mend was built: what a detail's screen makes of its
+last response's Markdown is kept by the text (`LastResponseDrawn` of
+`detailScreens.ts`) and each tick's drawing is handed the same element,
+which the engine draws nothing of again; it is let go in the drawing after
+a purge, when the detail has no last response. Run again with the mend it
+read 51.3 ms (50.5, 71.6 and 51.3, at a load of 8 to 18). The number did
+not move, and could not have: from the delivery of the mutations to the
+next frame is what is left of the second of timers that Playwright's clock
+is running, and the wait for a frame, and holds nothing of the reading of
+the text, which is over before the mutations are delivered. So the same
+spec took a second reading beside it, the time from the start of the run
+of timers that holds the tick to the delivery of its mutations, which is
+the tick's own script: 5.2 ms before the mend (5.2, 5.2 and 5.7, the
+largest of each tick, its median of twenty) and 0.1 ms with it (0.1 three
+times, the clock's own grain), and the batches of mutations under the
+detail fell from two a tick to one, the hundred links' addresses being set
+no more at each tick. By that reading alone the plan's 8 ms was not met;
+the mend stands on the plan's own instrument, and is recorded with both.
+The inspector's last response and a steward's DIGEST.md are drawn anew at
+each tick as before: neither was measured, and neither was touched.
 
 **How it is held.** `npm test` runs 3,366 tests in 136 files as the fix
 wave leaves it (3,229 in 133 as the phase's last task did, and 3,285 in
@@ -5107,7 +5218,7 @@ focuses in a browser where the unit tests hold them in core:
 |---|---|---|---|
 | `row5AnUnreachableHostGreysItsRowsAtOnce` | fleet-stale | S10.4: `dev-remote` set unreachable: within 90 s both its rows read `unreachable`, and at that same sight each is grey under the word `Unreachable`, hera's reason `dev-remote unreachable since` its time and `as of` its time, its last line grey with it and with no `as of` of its own, and the Fleet's line holds `dev-remote unreachable` and an age; within reach again, neither row is grey | all four |
 | `row6MailPausedShowsInTheHeader` | fleet-stale | C10.2: the first host's `mail_paused` set in hera's snapshot on its way to the page: the Fleet's line holds `mail paused on hera` within 35 s; and with nothing changed on the way, after `dev-fleet set --mail paused=true`, within 330 s | all four; hera's own reading in `chromium-desktop` |
-| `row7AQuietFleetAgesAndAStoppedGatewayGreysEverythingAtNinetySeconds` | fleet-stale | the plan's Review Focus 2: left alone for 70 s while hera answers, no row of a host in reach is grey, the snapshot is not old, and `dev-idle`'s age, of a last activity that the test serves in each snapshot, half a minute before it began, reads a later minute than it did; the gateway stopped, the freshness line reads `Offline \u00B7 last synced` with the rows still drawn, and within 125 s of the stop the list is old, the Fleet's line begins `as of` its time, every session's, conductor's and topic's row is grey, and the list draws no line of its own; the gateway let go on, the page is live, the snapshot fresh and, by the page's next read of it at the latest, `dev-idle`'s row not grey. The stop writes no line to the console | all four |
+| `row7AQuietFleetAgesAndAStoppedGatewayGreysEverythingAtNinetySeconds` | fleet-stale | the plan's Review Focus 2: left alone for 70 s while hera answers, no row of a host in reach is grey, the snapshot is not old, and `dev-idle`'s age, of a last activity that the test serves in each snapshot, half a minute before it began, reads a later minute than it did; the gateway stopped, the freshness line reads `Offline \u00B7 last synced` with the rows still drawn, and within 125 s of the stop the list is old, the Fleet's line begins `as of` its time, every session's, conductor's and topic's row is grey, and the list draws no line of its own; the gateway let go on, the page is live, the snapshot fresh and, within 10 s, by the read the page makes 5 s after it heard hera again (the parity pass's Task 26), `dev-idle`'s row not grey. The stop writes no line to the console | all four |
 | `thePaneIsOpenInOneWindowAtATime` | pane | 7.8 and the plan's Review Focus 3, in two tabs of one device: the first reads `dev-menu`'s pane, and the second, at the same pane, draws `The pane is open in another window.` with `Show it here` and no text; over 12 s the second makes no read and the first from four to seven, none answered 429; Show it here moves the reading within 5 s, and over the next 12 s the first makes none; the second gone, the first still draws the line and reads nothing until its own Show it here; over the whole test at most one read met a hand-over's second | all four |
 | `aHiddenTabPollsNoPane` | pane | a hidden page is covered, its view is `away` with no text, and over 6 s it begins no read of the pane; shown again it reads within 5 s, and Copy, offered before the hide, is offered again once the pane on top has read the fleet anew, which in one column no other view does | all four |
 | `aReloadOnAPaneIsServedItsFirstRead` | pane | the page is loaded again on `dev-menu`'s pane straight after hera answered a read of it: the new page asks for the pane no sooner than the hand-over's 1,250 ms after the load began, and hera served every read of the pane before and after the load | all four |
@@ -5177,10 +5288,17 @@ fleet, and what they leave:
   test still holds the reloaded page's read back, for its title's clause
   alone, and lets it go as it stands; and
   `aReloadOnAPaneIsServedItsFirstRead` holds that hera serves a reloaded
-  page's first read. What is left is a window that opens a pane within the
-  gap of ANOTHER window's last read: it reads at once and may meet hera's
-  429 once, waited out with nothing shown, which the two-window test alone
-  allows, once.
+  page's first read. What was left was a window that opens a pane within
+  the gap of ANOTHER window's last read: it read at once and could meet
+  hera's 429 once, waited out with nothing shown, which the two-window
+  test alone allows, once. The parity pass's Task 26 mended it in the
+  lease: each read is told on the channel, and a window that finds the
+  lock free waits out the hand-over since the latest read it knows of
+  (above, "The pane, and its one view for the device"; unit cases
+  `aViewWaitsOutTheGapSinceAnotherWindowsRead` and
+  `aPanesReadIsToldToTheOtherWindowsWhichWaitOutHerasGapSinceIt`). The
+  two-window test's own allowance of one 429 stands until the parity
+  pass's Task 35, whose spec it is.
 - **A stopped gateway writes nothing to the console.** The page gives up
   each call that hera does not answer, at its own time, and neither engine
   writes a line for a request that its page ended: row 7 holds the count
@@ -5300,7 +5418,10 @@ parked by name):
   has let the lock go, which draws the other-window line with no other
   window, to be measured first in two real tabs; the page's title while
   the inspector shows a Positron session; and a failure's line that stays
-  on a pane under the other-window line.
+  on a pane under the other-window line. (Built by the parity pass's Task
+  26: the list's scroll offset, the Markdown, measured first, the hooks'
+  bookkeeping, the idle line and the failure's line; below, "What the
+  parity pass's Task 26 built".)
 - **W7, the parity pass.** Every row of the ledger that this phase left
   `part`, beyond what W5 owes; the dashboard's run recorded against
   staging; and each of these, parked by name with what would bring it
@@ -5335,7 +5456,9 @@ parked by name):
   - The key I on a chat. (Built by the parity pass's Task 25.)
   - A reader that takes pane text with a lone surrogate in it: such a
     pane reads the offline line at every poll today. Brought forward by the
-    first pane in real use that reads Offline while hera is Live.
+    first pane in real use that reads Offline while hera is Live. (Built
+    by the parity pass's Task 26: the pane's answer alone is read with
+    each lone surrogate as U+FFFD.)
   - A hold's frame adopting a Digest whose 202 was lost. Brought forward
     by John's report of a Digest he could not undo.
   - The Fleet's own line and the frame's freshness line as one line, if
@@ -5344,7 +5467,8 @@ parked by name):
     window that opens a pane within hera's gap of another window's last
     read reads at once (above, "What a tab cannot know is another
     window's read"). The page just loaded, parked here with it by the
-    phase's tasks, is mended (P1).
+    phase's tasks, is mended (P1). (Mended by the parity pass's Task 26,
+    in the lease; the spec's allowance is Task 35's.)
   - The composer growing, and text zoom, moving a detail's panels; and a
     run's sticky heading covering a row that the keys count as in view on
     the Fleet's list, as parked for the stream.

@@ -206,8 +206,10 @@ export function StewardDetail(props: StewardDetailProps): VNode {
   void signalOf(fleet.state).value;
   void signalOf(session.purges).value;
   void signalOf(session.flow.digests).value;
+  // Whether the page may show no text now: emptied by the purge, the detail says so on its own line (core's shownLine).
+  const idle = !signalOf(session.shows).value;
   const shown = stewardShown(fleet, name, now(), timeZone);
-  const line = shownLine(fleet, what);
+  const line = shownLine(fleet, what, idle);
   // What Chat opens, and C with it; null until the fleet has listed the steward.
   const target = keyTargetOf(fleet, what);
 

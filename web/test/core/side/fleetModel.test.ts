@@ -29,7 +29,7 @@
 import { describe, expect, it } from "vitest";
 import { sessionDetail, sessionsRead, stewardDetail } from "../../../src/core/net/endpoints";
 import { clockOld } from "../../../src/core/side/clock";
-import { FleetModel } from "../../../src/core/side/fleetModel";
+import { FleetModel, RECONNECT_AGAIN_MS } from "../../../src/core/side/fleetModel";
 import type { FleetState } from "../../../src/core/side/fleetModel";
 import type { JsonValue } from "../../../src/core/wire/json";
 import { settle } from "../../support/clock";
@@ -547,6 +547,85 @@ describe("the plan's own cases", () => {
     expect(gets()).toBe(1);
     await clock.advance(1); await model.readDue(clock.now());
     expect([gets(), model.state.get().readAtMs]).toEqual([2, T0 + 30_000]);
+  });
+
+  // W7's Task 26 (W4's parked `the stale nowMs of readDue`): a tick is
+  // handed the clock as it stood when it began, and its read of the snapshot
+  // may take seconds. What follows that read is judged by the clock as it
+  // stands then: a detail that came due while hera was answering is read by
+  // this tick, not left for a later one. Here the detail's own read began 3 s
+  // after the snapshot's, and the tick's read of the snapshot takes 4 s.
+  it("theDetailsArePacedByTheTimeAfterTheSnapshotsRead", async () => {
+    const { f, clock, model } = await fleetFixture(), gets = fleetReads(f);
+    const details = (): number => f.requests.filter((r) => r.path === "/v1/sessions/" + IDS.ares).length;
+    let answer!: (a: Given) => void;
+    f.on("GET", FLEET, () => new Promise((resolve) => { answer = resolve; }));
+    f.on("GET", "/v1/sessions/" + IDS.ares, { status: 200, json: detailBody(IDS.ares) });
+    const shown = model.show({ type: "session", id: IDS.ares }); await settle();
+    await clock.advance(3_000);
+    answer({ status: 200, json: fleetBody("fleet-full") }); await shown;         // the snapshot's read began at 0, the detail's at 3,000
+    expect([gets(), details()]).toEqual([1, 1]);
+    await clock.advance(27_000);                                                // 30 s after the snapshot's read began, 27 s after the detail's
+    const ticking = model.readDue(clock.now()); await settle();
+    expect([gets(), details()]).toEqual([2, 1]);
+    await clock.advance(4_000);                                                 // hera takes 4 s to answer: the detail's 30 s pass meanwhile
+    answer({ status: 200, json: fleetBody("fleet-full") }); await ticking;
+    expect([gets(), details()]).toEqual([2, 2]);
+    // The detail's next 30 s count from that read, by the same clock.
+    await clock.advance(25_999); await model.readDue(clock.now());
+    expect(details()).toBe(2);
+  });
+
+  // W7's Task 26 (the plan's Review Focus 3; W4's parked `hera's own
+  // sessions can read grey for up to 30 s after hera returns`): the read made
+  // at a reconnection may be answered before hera has listed its sessions
+  // again, and its rows are then as of the stop, grey by their age, until
+  // the next read. So the fleet is read once more RECONNECT_AGAIN_MS after a
+  // reconnection, by the tick that finds that time passed, and then at its
+  // 30 s as ever.
+  it("theFleetIsReadOnceMoreShortlyAfterAReconnection", async () => {
+    const { f, clock, model, may } = await fleetFixture(), gets = fleetReads(f);
+    f.on("GET", FLEET, { status: 200, json: fleetBody("fleet-full") });
+    expect(RECONNECT_AGAIN_MS).toBe(5_000);
+    await model.show({ type: "fleet" });
+    await clock.advance(10_000); await model.reconnected();
+    expect(gets()).toBe(2);                                                     // at once, as before
+    await clock.advance(4_999); await tick(model, clock);
+    expect(gets()).toBe(2);
+    await clock.advance(1); await tick(model, clock);
+    expect([gets(), model.state.get().readAtMs]).toEqual([3, T0 + 15_000]);     // once more, 5 s on
+    await clock.advance(1_000); await tick(model, clock);
+    expect(gets()).toBe(3);                                                     // and once only
+    await clock.advance(28_999); await tick(model, clock);
+    expect(gets()).toBe(3);
+    await clock.advance(1); await tick(model, clock);
+    expect(gets()).toBe(4);                                                     // the 30 s count from that read
+    // A second reconnection inside the first one's 5 s counts them again from itself.
+    await model.reconnected(); await clock.advance(3_000); await model.reconnected();
+    expect(gets()).toBe(6);
+    await clock.advance(4_999); await tick(model, clock);
+    expect(gets()).toBe(6);
+    await clock.advance(1); await tick(model, clock);
+    expect(gets()).toBe(7);
+    // A clock set back behind the reconnection stops nothing: the read is made by the next tick.
+    await model.reconnected(); await clock.advance(-600_000); await tick(model, clock);
+    expect(gets()).toBe(9);
+    // While no view is shown a reconnection reads nothing, then or 5 s on; and one whose view went meanwhile is owed nothing when a view returns.
+    model.hide({ type: "fleet" });
+    await model.reconnected(); await clock.advance(5_000); await tick(model, clock);
+    expect(gets()).toBe(9);
+    await model.show({ type: "fleet" });
+    await model.reconnected(); model.hide({ type: "fleet" });
+    await clock.advance(5_000); await tick(model, clock);
+    await model.show({ type: "fleet" }); await clock.advance(1_000); await tick(model, clock);
+    expect(gets()).toBe(12);                                                    // the two views' own reads and the reconnection's, and no fourth
+    // A page that may show no text 5 s on reads nothing then, and nothing for it later: its return to the front reads.
+    await model.reconnected();
+    may.value = false;
+    await clock.advance(5_000); await tick(model, clock);
+    may.value = true;
+    await clock.advance(1_000); await tick(model, clock);
+    expect(gets()).toBe(13);
   });
 
   // A call that was never sent says nothing of hera: what is held and the

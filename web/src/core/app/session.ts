@@ -120,7 +120,9 @@
 // made when its first screen takes it and closed when its last screen has
 // gone; the session is their one maker, so that no screen is handed a client.
 // Every pane's screen model enters the one lease of the tab
-// (side/paneLease.ts), which lets one view of the device read. At a purge
+// (side/paneLease.ts), which lets one view of the device read, and every
+// read of a pane is told to that lease as it is asked, which tells the
+// other windows when it was made (`{"t":"pane-read"}` on the channel). At a purge
 // every open pane drops its text and leaves the lease, whether or not its
 // screen follows `purges`; when the pairing ends each is closed and the
 // lease stopped. An open pane is a view of the fleet too, from its first
@@ -540,7 +542,7 @@ export class InboxSession {
         this.#lineUntilMs = line === null ? null : this.#now() + LINE_MS;
       }),
       // Another tab wrote the settings' record; a message of any other shape is its own listener's: a touch the voice's, a
-      // pane's taking the lease's, and an Undo told from another tab the flow's.
+      // pane's taking and a pane's read told the lease's, and an Undo told from another tab the flow's.
       deps.channel.subscribe((message) => {
         if (settingsTold(message)) void this.#hearSettings();
       }),
@@ -909,8 +911,12 @@ export class InboxSession {
       const asked = item === null ? null : paneSessionOf(item);
       return asked !== null && asked.sessionId === sessionId ? asked.host : shownSession(this.fleet, sessionId)?.host ?? null;
     };
-    const pane = new PaneModel({ call: (endpoint) => this.flow.call(endpoint), sessionId, sleep: this.sleep, offlineLine: () => this.offlineLine(),
-      onFault: this.#fault });
+    // Each read is told to the tab's lease as it is asked, which tells the other windows when it was made: a time on the channel, and
+    // nothing of the session. A window that then finds the lock free waits out hera's gap since that read (side/paneLease.ts).
+    const pane = new PaneModel({ call: (endpoint) => {
+      this.paneLease.reading();
+      return this.flow.call(endpoint);
+    }, sessionId, sleep: this.sleep, offlineLine: () => this.offlineLine(), onFault: this.#fault });
     // It reads only while the page may show text, whatever its screen tells it.
     const screen = new PaneScreenModel({ pane, lease: this.paneLease, sessionId, host, mayRead: () => this.#mayHoldText(), timeZone: this.#timeZone,
       onFault: this.#fault });

@@ -31,11 +31,12 @@
 // session's too: it is the screen's content. The page's title is the root's,
 // and names no Positron session (positronTitled). The screen is emptied with
 // the model at every purge of Positron text (C1.6, S13.13); its panels stay
-// meanwhile, by their ids alone.
+// meanwhile, by their ids alone, and while the page may show no text its
+// line says that it is idle, as the Fleet's list does.
 import type { ComponentChildren, RefObject, VNode } from "preact";
 import { useEffect, useMemo, useRef } from "preact/hooks";
 import * as L from "../../core/lines";
-import { aboveOpenItems, detailDoing, detailHeading, detailRow, keyTargetOf, lastResponseView, shownLine } from "../../core/side/detailScreens";
+import { aboveOpenItems, detailDoing, detailHeading, detailRow, keyTargetOf, LastResponseDrawn, lastResponseView, shownLine } from "../../core/side/detailScreens";
 import type { DetailDoing, LastResponseView } from "../../core/side/detailScreens";
 import { keyChat, keyPane } from "../../core/side/fleetScreen";
 import type { DetailPanel } from "../../core/side/panels";
@@ -44,6 +45,7 @@ import { openFleetChat, stateFor } from "../../core/side/screens";
 import type { FleetShown } from "../../core/side/shown";
 import { signalOf } from "../cells";
 import { Time } from "../look/Time";
+import { Markdown } from "../markdown/Markdown";
 import { DetailFoot, DetailLine, DetailSection, LastResponse, SideFrame, useHeadingFocus, useShownNow, useSideKeys } from "./DetailParts";
 import type { SideProps } from "./DetailParts";
 import { OpenItems, useOpenItems } from "./OpenItems";
@@ -86,6 +88,8 @@ export interface SessionDetailDrawnProps {
   doing: DetailDoing | null;
   // The last response; null while there is nothing to say of it.
   response: LastResponseView | null;
+  // What the screen made of the last response's Markdown before, drawn in its place; left out, the text is read at this drawing.
+  markdown?: ComponentChildren;
   // The open items, as panels; whether the detail's write controls wait; and whether a write of the detail's is under way.
   panels: readonly DetailPanel[];
   waits: boolean;
@@ -119,7 +123,7 @@ export function SessionDetailDrawn(props: SessionDetailDrawnProps): VNode {
         </DetailSection>
       )}
       <OpenItems title={L.openItems} panels={props.panels} busy={props.busy} hands={props.hands} />
-      {response !== null && <LastResponse view={response} origin={props.origin} />}
+      {response !== null && <LastResponse view={response} origin={props.origin} markdown={props.markdown} />}
     </SideFrame>
   );
 }
@@ -145,11 +149,17 @@ export function SessionDetail(props: SessionDetailProps): VNode {
   // clock; and so does each purge.
   void signalOf(fleet.state).value;
   void signalOf(session.purges).value;
+  // Whether the page may show no text now: emptied by the purge, the detail says so on its own line (core's shownLine).
+  const idle = !signalOf(session.shows).value;
   const nowMs = now();
   const row = detailRow(fleet, id, nowMs, timeZone);
-  const line = shownLine(fleet, what);
+  const line = shownLine(fleet, what, idle);
   const doing = detailDoing(fleet, id, nowMs, timeZone);
   const response = lastResponseView(fleet, id, nowMs, timeZone);
+  // The last response's Markdown is made once for its text, and each tick's drawing is handed that same element: core keeps it by the text, and lets it go
+  // in the drawing after a purge, when the detail has no last response (LastResponseDrawn; measured first, web/README.md, "A detail's Markdown at a tick").
+  const drawn = useMemo(() => new LastResponseDrawn<VNode>(), [fleet, id]);
+  const markdown = drawn.of(response, (text) => <Markdown text={text} origin={location.origin} />);
   // What Chat and Pane open, and C and P with them; null until the fleet has listed the session.
   const target = keyTargetOf(fleet, what);
 
@@ -189,7 +199,7 @@ export function SessionDetail(props: SessionDetailProps): VNode {
   });
 
   return (
-    <SessionDetailDrawn id={id} title={detailHeading(what, row)} row={row} line={line} doing={doing} response={response} panels={open.shown} waits={open.waits} busy={open.busy}
+    <SessionDetailDrawn id={id} title={detailHeading(what, row)} row={row} line={line} doing={doing} response={response} markdown={markdown} panels={open.shown} waits={open.waits} busy={open.busy}
       hands={open.hands} pane={pane} chat={chat} timeZone={timeZone} origin={location.origin} onBack={props.onBack} heading={heading} pinned={props.pinned}
       sheet={open.sheet} />
   );

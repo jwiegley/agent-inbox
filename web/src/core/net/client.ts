@@ -163,13 +163,14 @@ function refusalOf(status: number, text: string): Refusal {
 
 // The answer of `endpoint` that `text` spells; an empty body is given to the
 // decoder as null. The document is checked whole before the decoder sees it,
-// unless the endpoint's answer is one that is read part by part. A body that
+// read as the endpoint says where it names a way of its own (`parse`), unless
+// the endpoint's answer is one that is read part by part. A body that
 // is not JSON, and one the decoder refuses, are a decoding failure, named by
 // the call's method and path, never its query, and by the DecodeError's own
 // message, which holds the place and no value.
 function answerOf<R>(endpoint: Endpoint<R>, text: string): R {
   try {
-    return endpoint.decode(text === "" ? null : endpoint.byParts === true ? parseJsonByParts(text) : parseJson(text));
+    return endpoint.decode(text === "" ? null : endpoint.byParts === true ? parseJsonByParts(text) : parseJson(text, endpoint.parse));
   } catch (error) {
     const call = endpoint.method + " " + endpoint.path;
     throw new GatewayError("decoding", null, null, error instanceof DecodeError ? call + ": " + error.message : call);

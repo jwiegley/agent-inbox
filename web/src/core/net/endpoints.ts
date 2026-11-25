@@ -49,7 +49,7 @@ import { decodeHistory } from "../wire/history";
 import type { HistoryResponse } from "../wire/history";
 import { isAgentMessageId, isCommit, isDecision, isItemId, isSessionId, isStewardName, isTag, isUuid, newUuid } from "../wire/ids";
 import { isChatId } from "../wire/item";
-import type { JsonObject, JsonValue } from "../wire/json";
+import type { JsonObject, JsonValue, ParseOptions } from "../wire/json";
 import { decodePushState } from "../wire/push";
 import type { PushState } from "../wire/push";
 import { decodeOpenItems, decodePairAccepted } from "../wire/responses";
@@ -92,6 +92,10 @@ export interface Endpoint<R> {
   // out, the answer is one object of the client's own reading, and its whole
   // document is checked before the decoder sees it.
   byParts?: true;
+  // How an answer that is checked whole is read where it is not read as
+  // every other (ParseOptions of wire/json.ts): the pane's alone names one.
+  // Left out, the reader is the strict one.
+  parse?: ParseOptions;
 }
 
 // The most events one sync page carries, and the default the gateway applies (C2.4).
@@ -676,7 +680,10 @@ export function stewardDetail(name: string, digest: boolean): Endpoint<StewardDe
 
 // `GET /v1/sessions/{session_id}/pane` (C3.2): the session's pane as hera
 // captured it, masked and read-only. Its text is one value, so its whole
-// document is checked.
+// document is checked; and it is whatever a terminal held, so this one
+// answer is read with each lone surrogate of a string as U+FFFD (W7's Task
+// 26): a pane that holds one is drawn with the mark, where the strict
+// reader refused it at every poll.
 export function pane(sessionId: string): Endpoint<PaneResponse> {
   return {
     method: "GET",
@@ -686,6 +693,7 @@ export function pane(sessionId: string): Endpoint<PaneResponse> {
     signWith: "sig",
     journal: null,
     decode: (answer) => decodePane(answer),
+    parse: { loneSurrogates: "replace" },
   };
 }
 

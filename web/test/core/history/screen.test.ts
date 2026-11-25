@@ -121,6 +121,27 @@ describe("the History's screen as one value: the plan's own cases", () => {
     expect([screen.today, screen.footer, screen.line, screen.more, screen.loading, screen.recent]).toEqual([today, footer, "Offline \u00B7 last synced 14:20", true, true, true]);
   });
 
+  // W7's Task 26 (W5's parked `the History stands empty after ten idle
+  // minutes`; by default, pending John's Q20): every purge empties the
+  // history's model, and a page that may show no text reads nothing until
+  // John touches it. The screen then says the Fleet's own line where the
+  // model's line stands: first, whatever that line is, while no day is
+  // drawn.
+  it("aPaneADetailTheInspectorAndTheHistorySayTheyAreHiddenWhileIdle", () => {
+    const hidden = "Hidden while this page is idle", offline = "Offline \u00B7 last synced 14:20";
+    expect(historyScreen(viewOf([]), T0, LA, true).line).toBe(hidden);
+    expect(historyScreen(viewOf([], { line: "Nothing to show while hera is unreachable" }), T0, LA, true).line).toBe(hidden);
+    // A history that still draws its days hides nothing, and says the model's line as ever.
+    expect([historyScreen(viewOf(FOUR()), T0, LA, true).line, historyScreen(viewOf(FOUR(), { line: offline }), T0, LA, true).line]).toEqual([null, offline]);
+    // A page that may show text says the model's line alone, with no day too.
+    expect([historyScreen(viewOf([]), T0, LA, false).line, historyScreen(viewOf([]), T0, LA).line, historyScreen(viewOf([], { line: offline }), T0, LA, false).line])
+      .toEqual([null, null, offline]);
+    // Nothing else of the screen turns on it.
+    const { line: _idle, ...idle } = historyScreen(viewOf([], { footer: "Discord pages today: 14 \u00B7 app items: 14 \u00B7 missed menus: 0" }), T0, LA, true);
+    const { line: _shown, ...shown } = historyScreen(viewOf([], { footer: "Discord pages today: 14 \u00B7 app items: 14 \u00B7 missed menus: 0" }), T0, LA, false);
+    expect([idle, _idle, _shown]).toEqual([shown, hidden, null]);
+  });
+
   it("itemsOfThePagesThatCouldNotBeReadAreCounted", () => {
     expect(historyScreen(viewOf(FOUR(), { unreadable: 1 }), T0, LA).unreadable).toBe("1 item could not be read");
     expect(historyScreen(viewOf(FOUR(), { unreadable: 3 }), T0, LA).unreadable).toBe("3 items could not be read");

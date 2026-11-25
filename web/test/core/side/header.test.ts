@@ -10,7 +10,7 @@
 import { describe, expect, it } from "vitest";
 import type { Connection, SyncState } from "../../../src/core/net/sync";
 import type { FleetClock } from "../../../src/core/side/clock";
-import { fleetSourceFailure, headerSegments, listLine, ownLine, ownSegments } from "../../../src/core/side/header";
+import { fleetSourceFailure, headerSegments, idleLine, listLine, ownLine, ownSegments } from "../../../src/core/side/header";
 import { hostLine } from "../../../src/core/side/rows";
 import { makeSections, others } from "../../../src/core/side/sections";
 import { decodeFleetSnapshot } from "../../../src/core/wire/fleet";
@@ -341,6 +341,23 @@ describe("the plan's own cases", () => {
     expect(listLine({ line: "Chat with this session in the pane for now.", segments: [LIVE, ...FLEET], snapshot: fleet, offline: false, idle: true }))
       .toBe("Chat with this session in the pane for now.");
     expect(listLine({ line: OFFLINE, segments: [OFFLINE, ...FLEET], snapshot: fleet, offline: true, idle: true })).toBeNull();
+  });
+
+  // W7's Task 26 (m24; by default, pending John's Q20): the line is every
+  // emptied screen's, by one rule. A pane, a session's and a steward's
+  // detail, the inspector and the History each hand it what they hold and
+  // whether the page may show no text; the Fleet's list reads it of its
+  // snapshot, as before. The views' own cases stand with their views
+  // (test/ui/side.test.ts, test/core/history/screen.test.ts).
+  it("aPaneADetailTheInspectorAndTheHistorySayTheyAreHiddenWhileIdle", () => {
+    const hidden = "Hidden while this page is idle";
+    expect(idleLine({ held: false, idle: true })).toBe(hidden);
+    // A page that may show text hides nothing, and a view that still holds its text draws it.
+    expect([idleLine({ held: false, idle: false }), idleLine({ held: true, idle: true }), idleLine({ held: true, idle: false })]).toEqual([null, null, null]);
+    // The Fleet's list is the same rule over its snapshot.
+    for (const idle of [true, false])
+      for (const snapshot of [null, fleet])
+        expect(listLine({ line: null, segments: [LIVE], snapshot, offline: false, idle }), String(idle)).toBe(idleLine({ held: snapshot !== null, idle }));
   });
 
   // The model's line is left out whichever of the header's segments says

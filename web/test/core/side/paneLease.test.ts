@@ -14,7 +14,8 @@
 // a browser do (test/support/locks.ts), and one scripted gateway, whose
 // clock the test moves: `times` is that clock at each read of a pane, and
 // `readOf` the session each read was of. The call is the answer flow's
-// (`call`), as the session wires it.
+// (`call`), as the session wires it: each read is told to the tab's lease as
+// it is asked (`reading`), which tells the other tabs when it was made.
 //
 // A lease counts its own making as a letting go (the fix wave's P1), so a
 // page just loaded waits out hera's gap before its first read. A tab of a
@@ -43,6 +44,8 @@ import type { Answer, ScriptedFetch } from "../../support/scriptedFetch";
 
 // The message by which a view asks for the pane (7.8).
 const TAKE: JsonValue = { t: "pane", op: "take" };
+// The line of a view whose page may show no text and that holds none (W7's Task 26).
+const HIDDEN = "Hidden while this page is idle";
 // The sample pane's text, and what its capture at the samples' now reads as.
 const TEXT = "$ make test\nok  42 tests";
 const AS_OF = "as of 14:20:05";
@@ -97,8 +100,8 @@ async function tabs(): Promise<Tabs> {
     return lease;
   };
   const screenIn = (lease: PaneLease, sessionId: string = IDS.ares, host: () => string | null = () => "hera"): PaneScreenModel =>
-    new PaneScreenModel({ pane: new PaneModel({ call: (endpoint) => flow.call(endpoint), sessionId, sleep: clock.sleep, offlineLine: () => OFFLINE_LINE, onFault }),
-      lease, sessionId, host, mayRead: () => may.value, timeZone: "America/Los_Angeles", onFault });
+    new PaneScreenModel({ pane: new PaneModel({ call: (endpoint) => { lease.reading(); return flow.call(endpoint); }, sessionId, sleep: clock.sleep, offlineLine: () => OFFLINE_LINE,
+      onFault }), lease, sessionId, host, mayRead: () => may.value, timeZone: "America/Los_Angeles", onFault });
   return { f, clock, locks, channel, tab, screenIn, times, readOf, faults, may };
 }
 
@@ -277,6 +280,39 @@ describe("one pane view for the device, between tabs (7.8)", () => {
     expect([times.length, clock.pending, b.view.get()]).toEqual([2, 0, AWAY]);
   });
 
+  // W7's Task 26 (W4's parked two-window case): a window that never held
+  // the lock knew nothing of the view that did, read at once within hera's
+  // gap of that view's last read, and met hera's 429. Each read is now told
+  // on the channel, so a window that finds the lock free waits what is left
+  // of the hand-over since the latest read it knows of, another window's
+  // among them: no two reads of the device are less than hera's second
+  // apart, whichever window made them (C3.2).
+  it("aViewWaitsOutTheGapSinceAnotherWindowsRead", async () => {
+    const { clock, locks, tab, screenIn, times } = await tabs();
+    const a = screenIn(tab()), b = screenIn(tab());
+    a.setShown(true); await settle();
+    await clock.advance(2_300);                                                               // a read at 0 and at 2,000
+    a.setShown(false); await settle();                                                        // the first window leaves the pane, 300 ms after its last read
+    expect(locks.held("pane")).toEqual(FREE);
+    await clock.advance(200);
+    b.setShown(true); await settle();                                                         // the second, which never held, opens it 500 ms after that read
+    expect([b.view.get().turn, b.view.get().elsewhere, b.view.get().drawn, locks.held("pane")]).toEqual(["reading", null, null, HELD]);
+    await clock.advance(PANE_HANDOVER_MS - 500 - 1);
+    expect(times.map((t) => t - T0)).toEqual([0, 2_000]);                                     // nothing inside the gap
+    await clock.advance(1);
+    expect([b.view.get().drawn, times.map((t) => t - T0)]).toEqual([{ text: TEXT, cut: false }, [0, 2_000, 2_000 + PANE_HANDOVER_MS]]);
+    await clock.advance(2_000);                                                               // and every 2 s from there
+    expect(times.map((t) => t - T0)).toEqual([0, 2_000, 2_000 + PANE_HANDOVER_MS, 4_000 + PANE_HANDOVER_MS]);
+    b.setShown(false); await settle();
+    await clock.advance(PANE_HANDOVER_MS);
+    a.setShown(true); await settle();                                                         // the whole gap after the second window's last read: at once
+    expect(times.at(-1)).toBe(T0 + 4_000 + 2 * PANE_HANDOVER_MS);
+    const at = times.map((t) => t - T0);
+    expect(at.slice(1).map((t, i) => t - (at[i] ?? 0)).filter((gap) => gap < PANE_HANDOVER_MS)).toEqual([]);
+    a.close(); b.close(); await settle();
+    expect([locks.held("pane"), clock.pending]).toEqual([FREE, 0]);
+  });
+
   // The channel is every tab's, for whatever the tabs tell each other: only
   // `{"t":"pane","op":"take"}` is a take, and only the tab that holds the
   // lock acts on one.
@@ -435,6 +471,68 @@ describe("the lease's rule (7.8)", () => {
     expect(there.calls.at(-1)).toBe("granted 0");
     await lease.enter(fourth.viewer);                                                         // the first tab let go a gap ago: it reads at once, on the other's heels
     expect([fourth.calls.at(-1), locks.held("pane")]).toEqual(["granted 0", HELD]);
+  });
+
+  // W7's Task 26: the lease's own part of the case above. A read is told to
+  // the tab's lease as it is asked (`reading`), which posts
+  // `{"t":"pane-read","at":<milliseconds>}` and notes the moment; a lease
+  // that hears one keeps the latest. A viewer granted a lock that was free
+  // waits what is left of the hand-over since the latest moment a view may
+  // have read: its tab's last letting go, or the latest read known, this
+  // window's or another's. A time ahead of the clock waits the whole of it
+  // and never longer, as a clock set back does; a message of another shape
+  // is not this one; and a tab that hears nothing reads at once, as before.
+  it("aLeaseKeepsTheLatestReadItHearsOfAndWaitsOutItsRest", async () => {
+    const { clock, locks, channel, tab } = await tabs();
+    const reader = tab(), lease = tab(), heard: JsonValue[] = [];
+    channel.port().subscribe((message) => heard.push(message));
+    const there = viewer(), here = viewer();
+    const entersAfter = async (ms: number): Promise<string | undefined> => {
+      await clock.advance(ms);
+      await lease.enter(here.viewer);
+      const told = here.calls.at(-1);
+      lease.leave(here.viewer); await settle();
+      await clock.advance(10 * PANE_HANDOVER_MS);                                             // its own letting go is long past at the next asking
+      return told;
+    };
+    await reader.enter(there.viewer);
+    await clock.advance(5_000);
+    reader.reading(); await settle();                                                         // another window reads, and says when
+    expect(heard).toEqual([{ t: "pane-read", at: T0 + 5_000 }]);
+    reader.leave(there.viewer); await settle();
+    expect(locks.held("pane")).toEqual(FREE);
+    expect(await entersAfter(500)).toBe("granted " + String(PANE_HANDOVER_MS - 500));
+    // The latest read told is the one counted from, and at the gap's end nothing is waited.
+    reader.reading(); await clock.advance(300); reader.reading(); await settle();
+    expect(await entersAfter(PANE_HANDOVER_MS - 1)).toBe("granted 1");
+    reader.reading(); await settle();
+    expect(await entersAfter(PANE_HANDOVER_MS)).toBe("granted 0");
+    // An earlier read told after a later one moves nothing back.
+    const other = channel.port();
+    reader.reading(); await settle();
+    other.post({ t: "pane-read", at: clock.now() - 60_000 }); await settle();
+    expect(await entersAfter(250)).toBe("granted " + String(PANE_HANDOVER_MS - 250));
+    // A time ahead of this window's clock says nothing of how long ago it was: the whole hand-over, and never longer.
+    other.post({ t: "pane-read", at: clock.now() + 3_600_000 }); await settle();
+    expect(await entersAfter(0)).toBe(WHOLE);
+    // A message of another shape is not a read told.
+    const quiet = tab();
+    for (const message of [{ t: "pane-read" }, { t: "pane-read", at: "now" }, { t: "pane-read", at: null }, { t: "pane", at: clock.now() }, { t: "read", at: clock.now() },
+      ["pane-read", clock.now()], "pane-read", null] as JsonValue[]) other.post(message);
+    await settle();
+    await quiet.enter(here.viewer);
+    expect(here.calls.at(-1)).toBe("granted 0");
+    quiet.leave(here.viewer); await settle();
+    // A tab that hears nothing knows of no read but its own, and reads at once under a lock it finds free.
+    const alone = tab({ channel: deaf() });
+    reader.reading(); await settle();
+    await alone.enter(here.viewer);
+    expect([here.calls.at(-1), locks.held("pane")]).toEqual(["granted 0", HELD]);
+    alone.leave(here.viewer); await settle();
+    // A lease that was stopped tells nothing more.
+    const told = heard.length;
+    reader.stop(); reader.reading(); await settle();
+    expect(heard.length).toBe(told);
   });
 
   // P1 of the fix wave: a lease counts its own making as a letting go. The
@@ -718,6 +816,35 @@ describe("what a pane's screen draws (S6.9, 7.8)", () => {
     planted.close();
   });
 
+  // W7's Task 26 (W4's parked `a failure's line stays on a pane under
+  // elsewhere and away`): the pane's model keeps the line of a read that
+  // failed until a read works, through the forgetting of its text too. The
+  // view hands it on only while its turn is `reading`: a view that another
+  // window reads in place of says that alone, and one that is away draws
+  // nothing.
+  it("noFailureLineStandsUnderTheOtherWindowLine", async () => {
+    const { f, clock, tab, screenIn } = await tabs();
+    const lease = tab(), a = screenIn(lease), b = screenIn(tab()), inspector = screenIn(lease, IDS.andoria, () => "andoria-08");
+    f.on("GET", "/v1/sessions/" + IDS.ares + "/pane", { status: 502, text: "<html><body>502 Bad Gateway</body></html>" });
+    a.setShown(true); await settle();
+    expect(a.view.get()).toEqual({ turn: "reading", drawn: null, asOf: null, line: OFFLINE_LINE, elsewhere: null });
+    // Another window takes the pane: this view says where the pane is, and nothing of its own last read.
+    b.setShown(true); await settle(); void b.showHere(); await settle();
+    expect(a.view.get()).toEqual({ ...AWAY, turn: "elsewhere", elsewhere: ELSEWHERE });
+    // Taken back, it reads again, and the line stands until a read works.
+    void a.showHere(); await settle();
+    expect(a.view.get()).toEqual({ turn: "reading", drawn: null, asOf: null, line: OFFLINE_LINE, elsewhere: null });
+    // Displaced by another view of its own tab, and hidden: away, with no line.
+    inspector.setShown(true); await settle();
+    expect([a.view.get(), inspector.view.get().turn]).toEqual([AWAY, "reading"]);
+    inspector.setShown(false); await settle();
+    await clock.advance(PANE_HANDOVER_MS);
+    expect(a.view.get()).toEqual({ turn: "reading", drawn: null, asOf: null, line: OFFLINE_LINE, elsewhere: null });
+    a.setShown(false);
+    expect(a.view.get()).toEqual(AWAY);
+    a.close(); b.close(); inspector.close();
+  });
+
   // E22: a purge is as a hiding. The text is dropped, the run ends, the
   // lease is left, and the view reads again only once it is shown again:
   // here a hand-over's wait after the purge, so at once, the tab's letting
@@ -850,23 +977,25 @@ describe("what a pane's screen draws (S6.9, 7.8)", () => {
   // holds no lock, and reads nothing. Show it here does nothing. And a grant
   // that arrives while the page may no longer read is handed back: the view
   // leaves the lease, so that no lock is held for a view that may not read.
+  // Since W7's Task 26 such a view, holding no text, says that the page is
+  // idle (`idleLine` of header.ts), and says it no longer once it may read.
   it("aPaneOfAPageThatMayNotReadAsksForNothing", async () => {
     const { clock, locks, tab, screenIn, times, may } = await tabs();
     const asked = counted(locks.port()), a = screenIn(tab({ locks: asked.port }));
     may.value = false;
     a.setShown(true); await settle();
-    expect([a.view.get(), asked.asked(), locks.held(LOCK_PANE), times]).toEqual([AWAY, 0, FREE, []]);
+    expect([a.view.get(), asked.asked(), locks.held(LOCK_PANE), times]).toEqual([{ ...AWAY, line: HIDDEN }, 0, FREE, []]);
     await a.showHere(); await settle();
     await clock.advance(10_000);
-    expect([a.view.get(), asked.asked(), locks.held(LOCK_PANE), times, clock.pending]).toEqual([AWAY, 0, FREE, [], 0]);
+    expect([a.view.get(), asked.asked(), locks.held(LOCK_PANE), times, clock.pending]).toEqual([{ ...AWAY, line: HIDDEN }, 0, FREE, [], 0]);
     // The page may read again, and the screen tells the view so, as it does at each change of `shows`: it reads.
     may.value = true;
     a.setShown(true); await settle();
-    expect([a.view.get().turn, a.view.get().drawn, asked.asked(), locks.held(LOCK_PANE), times.length]).toEqual(["reading", { text: TEXT, cut: false }, 1, HELD, 1]);
+    expect([a.view.get().turn, a.view.get().drawn, a.view.get().line, asked.asked(), locks.held(LOCK_PANE), times.length]).toEqual(["reading", { text: TEXT, cut: false }, null, 1, HELD, 1]);
     // Reading, the page may read no longer and the view is told it is shown all the same: the text goes and the lock with it.
     may.value = false;
     a.setShown(true); await settle();
-    expect([a.view.get(), locks.held(LOCK_PANE), clock.pending]).toEqual([AWAY, FREE, 0]);
+    expect([a.view.get(), locks.held(LOCK_PANE), clock.pending]).toEqual([{ ...AWAY, line: HIDDEN }, FREE, 0]);
     await clock.advance(10_000);
     expect(times.length).toBe(1);
 
@@ -876,7 +1005,7 @@ describe("what a pane's screen draws (S6.9, 7.8)", () => {
     b.setShown(true);
     late.may.value = false;
     await settle();
-    expect([b.view.get(), late.locks.held(LOCK_PANE), late.times]).toEqual([AWAY, FREE, []]);
+    expect([b.view.get(), late.locks.held(LOCK_PANE), late.times]).toEqual([{ ...AWAY, line: HIDDEN }, FREE, []]);
     await late.clock.advance(10_000);
     expect([late.times, late.clock.pending]).toEqual([[], 0]);
     // Another view may then have the pane, with no one to take it from.

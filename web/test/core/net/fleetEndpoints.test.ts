@@ -141,8 +141,10 @@ describe("the plan's own cases", () => {
 
   // What byParts means on the wire: the query goes with its commas kept, a
   // row with a value the wire does not carry costs the on-screen read and the
-  // snapshot that row alone, and the same value in a pane's text or in a
-  // session's detail refuses that answer, as any 2xx that cannot be read.
+  // snapshot that row alone, and the same value in a session's detail
+  // refuses that answer, as any 2xx that cannot be read. A pane's text is
+  // read with the mark in a lone surrogate's place (W7's Task 26), and a
+  // pane's answer that the wire does not carry otherwise is refused whole.
   it("aTornRowOfTheFleetCostsTheCallNothingElse", async () => {
     const f = new ScriptedFetch(), clock = new TestClock();
     const identity = { deviceId: "7c1e2b9a40d3", privateKey: await scalarOneKey(), point: GENERATOR_B64URL };
@@ -161,11 +163,13 @@ describe("the plan's own cases", () => {
     expect(snapshot.sessions.map((session) => session.id)).toEqual(whole.sessions.map((session) => session["id"]).filter((id) => id !== IDS.positron));
     expect([snapshot.sessions.length, snapshot.fleet_rev]).toEqual([5, 12]);
     f.on("GET", "/v1/sessions/" + IDS.ares + "/pane", { status: 200, text: JSON.stringify(paneBody(IDS.ares, "cut \ud83d")) });
+    expect((await client.call(pane(IDS.ares))).text).toBe("cut \uFFFD");
+    f.on("GET", "/v1/sessions/" + IDS.ares + "/pane", { status: 200, text: JSON.stringify(paneBody(IDS.ares, "cut \ud83d")).replace('"lines":', '"lines":0.5,"was":') });
     const noPane: unknown = await client.call(pane(IDS.ares)).then(() => null, (error: unknown) => error);
     expect(noPane instanceof GatewayError && noPane.kind).toBe("decoding");
     f.on("GET", "/v1/sessions/" + IDS.ares, { status: 200, text: JSON.stringify({ ...(detailBody(IDS.ares) as JsonObject), said: "cut \ud83d" }) });
     const noDetail: unknown = await client.call(sessionDetail(IDS.ares)).then(() => null, (error: unknown) => error);
     expect(noDetail instanceof GatewayError && noDetail.kind).toBe("decoding");
-    expect(f.requests.map((request) => request.query)).toEqual(["ids=" + IDS.andoria + "," + IDS.ares, "", "", ""]);
+    expect(f.requests.map((request) => request.query)).toEqual(["ids=" + IDS.andoria + "," + IDS.ares, "", "", "", ""]);
   });
 });

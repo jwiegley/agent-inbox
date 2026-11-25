@@ -31,6 +31,7 @@ import { parseWireTime } from "../wire/time";
 import { heldIsGrey } from "./clock";
 import { showsNoLastResponse } from "./detailPace";
 import type { DigestState, FleetModel } from "./fleetModel";
+import { idleLine } from "./header";
 import { conductorRow, sessionRow, topicRow } from "./rows";
 import type { ConductorRow, FleetRow, TopicRow } from "./rows";
 import type { SideScreen } from "./screens";
@@ -174,6 +175,48 @@ export function lastResponseView(fleet: FleetModel, id: string, nowMs: number, t
     grey, asOf: grey ? asOfLine(detail.as_of ?? detail.at, timeZone) : null };
 }
 
+// What a screen made of a session's last response, kept while its text is
+// the same (W7's Task 26; m11 of W4's record, measured first: web/README.md,
+// "A detail's Markdown at a tick"). A detail is drawn again at every tick of
+// the fleet's clock, so that its ages and its grey go on, and the Markdown
+// of its last response was read and drawn anew at each: the whole of the
+// text for a change of none of it. A screen hands each drawing's view here
+// and is given back what it made of that text before, the very thing, which
+// the engine then draws nothing of again; `make` is asked only for a text
+// not yet made, once.
+//
+// It is kept by the text alone: a tick, an age, a heading's time and the
+// grey make nothing anew. Only a Markdown response is kept: any other is
+// its text as it stands, which costs nothing to draw. And what is kept
+// holds hera's text, a Positron session's included, so it is let go in the
+// same drawing in which the view has no such text: after every purge the
+// model holds no detail (`forget()`), the view is null, and nothing of the
+// text outlives that drawing here (C1.6).
+//
+// `D` is whatever the screen makes, an element of the page there; core
+// names none.
+export class LastResponseDrawn<D> {
+  // The text last made of, and what was made of it; null while nothing is kept.
+  #kept: { text: string; drawn: D } | null = null;
+
+  // Whether anything is kept.
+  get holds(): boolean {
+    return this.#kept !== null;
+  }
+
+  // What the screen made of the text of `view`, made by `make` where that
+  // text is not the one kept; null, and nothing kept, for no view, for a
+  // session with no last response and for a response that is no Markdown.
+  of(view: LastResponseView | null, make: (text: string) => D): D | null {
+    if (view === null || view.text === null || !view.markdown) {
+      this.#kept = null;
+      return null;
+    }
+    if (this.#kept === null || this.#kept.text !== view.text) this.#kept = { text: view.text, drawn: make(view.text) };
+    return this.#kept.drawn;
+  }
+}
+
 // The name the fleet gives the screen `what`; null where the fleet has not
 // said that its session is no Positron one (`titleIsPositron`). It is read
 // for that judgement alone, and is put in no title.
@@ -257,9 +300,17 @@ export function detailHeading(what: FleetShown, row: Pick<FleetRow, "title"> | n
 // stands; and, while no snapshot is held, as after a purge, why the
 // snapshot's read failed (`line`), since no detail is read without one. With
 // a snapshot held the Fleet's line is the Fleet's own.
-export function shownLine(fleet: FleetModel, what: FleetShown): string | null {
+//
+// `idle` says that the page may show no text now, as the screen reads it of
+// the session; a caller that leaves it out says that it may. While it may
+// not and no snapshot is held, the model emptied by the purge and nothing
+// read until John touches the page, the line is the idle line, first and
+// whatever else would stand, as on the Fleet's list (`idleLine` of
+// header.ts; W7's Task 26). A session's and a steward's detail say so, and
+// the inspector, whose line this is too.
+export function shownLine(fleet: FleetModel, what: FleetShown, idle: boolean = false): string | null {
   const { detailLines, snapshot, line } = fleet.state.get();
-  return detailLines.get(shownKey(what)) ?? (snapshot === null ? line : null);
+  return idleLine({ held: snapshot !== null, idle }) ?? detailLines.get(shownKey(what)) ?? (snapshot === null ? line : null);
 }
 
 // A steward's purpose as its detail draws it (S10.6): TOPIC.md's text as it

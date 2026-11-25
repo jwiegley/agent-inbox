@@ -210,8 +210,10 @@ export function HistoryScreen({ session, layout, hidden, now, timeZone, push, ke
   // place. And the question is asked of core's record once the rows are
   // told, under the cover too, where it is let go of.
   const view = signalOf(history.view).value;
-  // The screen is made anew of each view the model sets, and of no drawing between two of them.
-  const screen = useMemo(() => historyScreen(view, now(), timeZone), [view, now, timeZone]);
+  // The screen is made anew of each view the model sets, and of no drawing between two of them; and when the page may show text no longer, or again:
+  // emptied by the purge, the list says that the page is idle, on the model's line's place (core's historyScreen).
+  const idle = !signalOf(session.shows).value;
+  const screen = useMemo(() => historyScreen(view, now(), timeZone, idle), [view, now, timeZone, idle]);
   writes.drew(view);
   // A row's write that begins or ends draws the screen again, as an open or a close of the question does.
   void signalOf(writes.busy).value;

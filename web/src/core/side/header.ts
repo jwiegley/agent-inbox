@@ -165,12 +165,27 @@ export function ownLine(line: string | null, segments: readonly string[]): strin
   return line === null || segments.includes(line) ? null : line;
 }
 
+// The line of a screen that stands empty because its page may show no text
+// (the coordinator's ruling E19; W7's Task 26, by default, pending John's
+// Q20): the lines' `hiddenWhileIdle` while the screen holds no text (`held`
+// false) and its page is `idle`, which is every time the session says the
+// page may show none: hidden, or purged for idleness and not touched since.
+// Null otherwise: a screen that still holds its text draws it, and a page
+// that may show text reads its own again. The Fleet's list says it of its
+// snapshot (listLine); a pane, a session's and a steward's detail, the
+// inspector and the History say it where their own line stands, by this one
+// rule, each first and whatever else would stand there (paneScreen.ts,
+// detailScreens.ts' shownLine, history/screen.ts).
+export function idleLine(p: { held: boolean; idle: boolean }): string | null {
+  return !p.held && p.idle ? L.hiddenWhileIdle : null;
+}
+
 // The one line the Fleet's list draws under the header whose segments are
 // `segments`; null for none.
 //
 // With no snapshot to draw on a page that is `idle`, whose text was purged
-// and is not read again until John touches it, the lines'
-// `hiddenWhileIdle`, first and whatever else would stand (the coordinator's
+// and is not read again until John touches it, the idle line (idleLine),
+// first and whatever else would stand (the coordinator's
 // ruling E19). Else, with no snapshot while `offline`, hera not reached, the
 // list's own `nothingToShowWhileUnreachable`, whatever the model's line: the
 // fleet is held in memory only and goes at a purge (C1.6), the read that
@@ -182,7 +197,8 @@ export function ownLine(line: string | null, segments: readonly string[]): strin
 // header. Whether the page is `offline` is the caller's to say: under a
 // fault, a refusal or the clock's line it is not (the ruling E20).
 export function listLine(p: { line: string | null; segments: readonly string[]; snapshot: FleetSnapshot | null; offline: boolean; idle: boolean }): string | null {
-  if (p.snapshot === null && p.idle) return L.hiddenWhileIdle;
+  const hidden = idleLine({ held: p.snapshot !== null, idle: p.idle });
+  if (hidden !== null) return hidden;
   if (p.snapshot === null && p.offline) return L.nothingToShowWhileUnreachable;
   return ownLine(p.line, p.segments);
 }

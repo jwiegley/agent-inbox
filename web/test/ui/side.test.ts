@@ -1021,7 +1021,7 @@ describe("the Fleet's screen is wired to core and holds no rule (Q24)", () => {
     expect(screenText).toContain("const step = kept.place.step({ selected: kept.selection.selected.get(), rows: screen.keyRows, held: screen.held, focusNowhere: active === null || active === document.body });");
     expect(screenText).toContain('if (step.focus) row?.querySelector("button")?.focus({ preventScroll: true });');
     expect(screenText).toContain('row?.scrollIntoView({ block: "center" });');
-    expect([screenText.match(/kept\.place\./g)?.length, screenText.match(/scrollIntoView\(/g)?.length]).toEqual([2, 2]);
+    expect([screenText.match(/kept\.place\./g)?.length, screenText.match(/scrollIntoView\(/g)?.length]).toEqual([3, 2]);
     // The mount is told before the first drawing's step is asked: the effects run in the order they are written.
     expect(screenText.indexOf("kept.place.made()")).toBeLessThan(screenText.indexOf("kept.place.step("));
     expect(screenText).toContain("kept.selection.follow(screen.keyRows, detailBeside(layout, side), screen.held);");
@@ -1210,8 +1210,9 @@ const PANE_TEXT = "$ make test\nok  42 tests";
 
 // The tabs of one browser, each a lease over the test's own locks and
 // channel, and a pane's screen model in one of them as the session makes it:
-// over a pane model that reads through the fixture's flow. `serve` scripts
-// what hera answers a read of the pane of `sessionId` with.
+// over a pane model that reads through the fixture's flow and tells its
+// tab's lease of each read. `serve` scripts what hera answers a read of the
+// pane of `sessionId` with.
 async function paneTabs() {
   const { f, clock, flow } = await fleetFixture();
   const locks = new TestLocks(), channel = new TestChannel();
@@ -1225,10 +1226,12 @@ async function paneTabs() {
     made = true;
     return lease;
   };
+  // Whether the page may show text, which every model here is handed as its `mayRead`; true until a case says otherwise.
+  const may = { value: true };
   const screenIn = (lease: PaneLease, sessionId: string = IDS.ares, host: () => string | null = () => "hera"): PaneScreenModel =>
-    new PaneScreenModel({ pane: new PaneModel({ call: (endpoint) => flow.call(endpoint), sessionId, sleep: clock.sleep, offlineLine: () => OFFLINE_LINE }), lease, sessionId, host,
-      mayRead: () => true, timeZone: LA });
-  return { clock, serve, tab, screenIn };
+    new PaneScreenModel({ pane: new PaneModel({ call: (endpoint) => { lease.reading(); return flow.call(endpoint); }, sessionId, sleep: clock.sleep, offlineLine: () => OFFLINE_LINE }),
+      lease, sessionId, host, mayRead: () => may.value, timeZone: LA });
+  return { clock, serve, tab, screenIn, may };
 }
 
 // The pane's body as its screen draws `view`, at its foot unless `more` says otherwise.
@@ -1780,7 +1783,7 @@ describe("the inspector is wired to core and holds no rule (Q24)", () => {
     expect(text).toContain("const of = inspected(item, nowMs, timeZone);\n  const selected = of.sessionId;");
     expect(text).toContain("const detailed = rest.detailed(selected);");
     expect(text).toContain("const row = detailed === null ? null : detailRow(fleet, detailed, nowMs, timeZone);");
-    expect(text).toContain("const line = detailed === null ? null : shownLine(fleet, { type: \"session\", id: detailed });");
+    expect(text).toContain("const line = detailed === null ? null : shownLine(fleet, { type: \"session\", id: detailed }, idle && pane === null);");
     expect(text).toContain("const response = detailed === null ? null : lastResponseView(fleet, detailed, nowMs, timeZone);");
     // It is drawn again at each change of the fleet's model, at each purge and at the rest.
     expect(text).toContain("void signalOf(fleet.state).value;\n  void signalOf(session.purges).value;");
@@ -1846,5 +1849,137 @@ describe("the inspector is wired to core and holds no rule (Q24)", () => {
     expect(chatScreen).toContain("onBack={props.onBack} onPane={props.onPane} inspector={props.inspector} pinned={props.pinned}");
     expect(chatScreen).toContain("<ChatBar title={props.title} tag={props.tag} onBack={props.onBack} onPane={props.onPane} inspector={props.inspector} menuOpen={props.menuOpen} "
       + "onMenu={props.onMenu}");
+  });
+});
+
+
+// W7's Task 26. What each rule comes to is core's, held in test/core/side
+// (fleetScreen.test.ts, header.test.ts, visible.test.ts, paneLease.test.ts)
+// and test/core/history/screen.test.ts; here what the screens draw of it,
+// and that they are wired to it.
+describe("the parity pass: a place kept, a line while idle, and what the hooks kept (Task 26)", () => {
+  const HIDDEN = "Hidden while this page is idle";
+  const read = (name: string): string => readText("src/ui/side/" + name + ".tsx");
+
+  // m24 (by default, pending John's Q20): after an idle purge a pane, a
+  // session's and a steward's detail and the inspector stood empty with no
+  // word of why. Each says the Fleet's own line, where its own line stands:
+  // first, whatever else would stand there, while it holds no text and the
+  // page may show none. The History's case is its own screen's
+  // (test/core/history/screen.test.ts, test/ui/history.test.ts).
+  it("aPaneADetailTheInspectorAndTheHistorySayTheyAreHiddenWhileIdle", async () => {
+    // A pane: its view's line, drawn where the line of a failed read is.
+    const { clock, serve, tab, screenIn, may } = await paneTabs();
+    const pane = screenIn(tab());
+    pane.setShown(true); await settle();
+    expect([pane.view.get().line, pane.view.get().drawn?.text]).toEqual([null, PANE_TEXT]);
+    may.value = false;
+    pane.setShown(false);                                                        // as the screen tells it at each change of `shows`
+    expect(pane.view.get()).toEqual({ turn: "away", drawn: null, asOf: null, line: HIDDEN, elsewhere: null });
+    const body = paneBodyOf(pane.view.get());
+    expect(partsOf(body[0] as El)).toEqual(["quote", "pane"]);
+    expect([textOf(byTestId(body, "pane-line")), byTestId(body, "pane-line").props.role, byTestId(body, "pane-scroll").children]).toEqual([HIDDEN, "status", []]);
+    // It stands before the line of a read that failed, which the model keeps; and goes at the drawing in which the page may read again.
+    may.value = true;
+    serve(IDS.ares, () => ({ status: 404, json: refusal("not_found", "Session not listed.") }));
+    pane.setShown(true);
+    expect([pane.view.get().turn, pane.view.get().line]).toEqual(["away", null]);   // before the lock's answer: the page shows text again, and nothing is hidden
+    await settle(); await clock.advance(PANE_HANDOVER_MS);                       // its first read, the hand-over after its tab let the lock go
+    expect([pane.view.get().turn, pane.view.get().line]).toEqual(["reading", "Session not listed."]);
+    may.value = false;
+    pane.purged();
+    expect(pane.view.get()).toEqual({ turn: "away", drawn: null, asOf: null, line: HIDDEN, elsewhere: null });
+    pane.close();
+
+    // A session's detail, a steward's and the inspector: the detail's own line (shownLine), told that the page is idle.
+    const { f, model } = await fleetFixture();
+    scriptFleet(f, "fleet-full");
+    const ares = { type: "session", id: IDS.ares } as const, nix = { type: "steward", name: "nix-steward" } as const;
+    await model.show(ares); await model.show(nix);
+    expect([shownLine(model, ares, true), shownLine(model, nix, true), shownLine(model, ares, false), shownLine(model, ares)]).toEqual([null, null, null, null]);   // while the model holds the fleet
+    model.forget();
+    expect([shownLine(model, ares, true), shownLine(model, nix, true)]).toEqual([HIDDEN, HIDDEN]);
+    expect([shownLine(model, ares, false), shownLine(model, nix), shownLine(model, { type: "topic", channel: "fleet" })]).toEqual([null, null, null]);
+    const detail = sessionDetail(model, IDS.ares, T0, { line: shownLine(model, ares, true) });
+    expect([textOf(byTestId(detail, "detail-line")), byTestId(detail, "detail-line").props.role, withId(detail, "detail-head")]).toEqual([HIDDEN, "status", []]);
+    const steward = expand(StewardDetailDrawn({ name: "nix-steward", title: detailHeading(nix, null), shown: stewardShown(model, "nix-steward", T0, LA), line: shownLine(model, nix, true),
+      panels: [], waits: false, digestWaits: false, busy: false, hands: noHands(), onDigest: () => undefined, onReadDigest: () => undefined, chat: () => undefined,
+      origin: "http://127.0.0.1:7444", onBack: () => undefined })) as El[];
+    expect(textOf(byTestId(steward, "detail-line"))).toBe(HIDDEN);
+    const inspector = inspectorOf(model, askedBy(IDS.ares), true, T0, { line: shownLine(model, ares, true) });
+    expect(textOf(byTestId(inspector, "inspector-line"))).toBe(HIDDEN);
+    // The line of the snapshot's failed read, which a detail shows while no snapshot is held, stands only on a page that may show text.
+    f.on("GET", "/v1/fleet", { fail: true });
+    await model.refresh();
+    expect([shownLine(model, ares, false), shownLine(model, ares, true)]).toEqual([OFFLINE_LINE, HIDDEN]);
+  });
+
+  it("theScreensTellCoreWhetherThePageIsIdle", () => {
+    // Idle is the session's `shows`, as on the Fleet's list: the page may show no text.
+    for (const name of ["SessionDetail", "StewardDetail"]) {
+      expect(read(name), name).toContain("const idle = !signalOf(session.shows).value;");
+      expect(read(name), name).toContain("const line = shownLine(fleet, what, idle);");
+    }
+    // The inspector's own line says it only while it draws no pane, whose body says it under it otherwise: once in the one pane.
+    const inspector = read("Inspector");
+    expect(inspector).toContain("const idle = !signalOf(session.shows).value;");
+    expect(inspector.indexOf("const pane = detailed !== null")).toBeLessThan(inspector.indexOf("const line = detailed === null"));
+    expect(readText("src/ui/history/HistoryScreen.tsx")).toContain("const idle = !signalOf(session.shows).value;\n"
+      + "  const screen = useMemo(() => historyScreen(view, now(), timeZone, idle), [view, now, timeZone, idle]);");
+    // The pane's line is its view's, which core makes with the session's own rule (`mayRead`): the screen adds nothing.
+    expect(read("PaneScreen")).toContain('{view !== null && view.line !== null && <p class="quote" data-tone="attention" role="status" data-testid="pane-line">{view.line}</p>}');
+    expect(readText("src/core/side/paneScreen.ts")).toContain("line: idleLine({ held: text !== null, idle: !this.#deps.mayRead() }) ?? (this.#turn === \"reading\" ? line : null),");
+  });
+
+  // m11, measured first (web/README.md, "A detail's Markdown at a tick"): a
+  // session's detail hands its last response's Markdown to core's record of
+  // what was made of the text (LastResponseDrawn), so that a tick's drawing
+  // is given the element made before and the engine draws nothing of it
+  // again. The drawn part takes what it is handed in the Markdown's place,
+  // and draws the text itself where it is handed nothing.
+  it("aDetailsLastResponseIsDrawnOfWhatWasMadeOfItsText", async () => {
+    const model = await detailsOf("fleet-full", [IDS.ares]);
+    const made = h("div", { "data-testid": "made-before" }, "kept");
+    const kept = sessionDetail(model, IDS.ares, T0, { markdown: made }), own = sessionDetail(model, IDS.ares);
+    const holder = byTestId(kept, "last-response");
+    expect([holder.props["data-format"], (holder.children as El[]).map((el) => el.props["data-testid"]), all([holder], (el) => el.tag === "table")]).toEqual(["markdown", ["made-before"], []]);
+    expect(all([byTestId(own, "last-response")], (el) => el.tag === "table")).toHaveLength(1);
+    // A response that is no Markdown is its text, whatever was made before.
+    const words = await detailsOf("fleet-every-word", ["e0000003-1794100000"]);
+    const plain = byTestId(sessionDetail(words, "e0000003-1794100000", T0, { markdown: made }), "last-response");
+    expect((plain.children as El[]).map((el) => el.tag)).toEqual(["pre"]);
+    const screen = read("SessionDetail");
+    expect(screen).toContain("const drawn = useMemo(() => new LastResponseDrawn<VNode>(), [fleet, id]);");
+    expect(screen).toContain("const markdown = drawn.of(response, (text) => <Markdown text={text} origin={location.origin} />);");
+    expect(screen).toContain("response={response} markdown={markdown}");
+  });
+
+  // The Fleet's list: its scroller tells core's place where it stands at
+  // each scroll, with whether the latest drawing is of a snapshot, and the
+  // step that gives a place back puts the scroller there. The ref is set in
+  // the drawing itself, before the emptied list reaches the page: the scroll
+  // that the emptying causes is told as one of a list drawn of no snapshot.
+  it("theFleetsScrollerTellsCoreItsPlaceAndIsPutBackWhereCoreSays", () => {
+    const screen = read("FleetScreen");
+    expect(screen).toContain("const heldNow = useRef(screen.held);\n  heldNow.current = screen.held;");
+    expect(screen).toContain("const scrolled = (): void => kept.place.scrolled(scroller.scrollTop, heldNow.current);\n"
+      + '    scroller.addEventListener("scroll", scrolled, { passive: true });\n    return () => scroller.removeEventListener("scroll", scrolled);');
+    expect(screen).toContain('if (step.type === "restore") {\n      const scroller = list.current?.closest(".scroll") ?? null;\n      if (scroller !== null) scroller.scrollTop = step.offset;\n      return;\n    }');
+    expect(screen.match(/\.scrollTop/g)).toHaveLength(2);
+  });
+
+  // m13: the observer's rows and the focus's way back are core's records
+  // (FleetRowsWatched and FocusReturn of core/side/visible.ts); the screens
+  // hand them what the page says and do what they answer.
+  it("theObserversRowsAndTheFocussWayBackAreCores", () => {
+    const screen = read("FleetScreen"), parts = read("DetailParts");
+    expect(screen).toContain("const watched = new FleetRowsWatched<Element>(rows);");
+    expect(screen).toContain("for (const entry of entries) watched.crossed(entry.target, entry.isIntersecting);\n      telling.current();");
+    expect(screen).toContain("const { watch: began, unwatch: ended } = watch.rows.drew(drawn);\n"
+      + "      for (const row of began) watch.observer.observe(row);\n      for (const row of ended) watch.observer.unobserve(row);");
+    expect(screen).not.toMatch(/rows\.appeared\(|rows\.disappeared\(|\.on = /);
+    expect(parts).toContain("const opener = new FocusReturn(active instanceof HTMLElement ? { control: active, mark: openerMark(active) } : null);");
+    expect(parts).toContain("const back = opener.to({ taken: held !== null && held !== document.body, sideStands: document.querySelector(\".side\") !== null, drawn: (control) => control.isConnected });");
+    expect(parts).not.toMatch(/opener\.mark === null|opener\.element/);
   });
 });

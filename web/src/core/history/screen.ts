@@ -23,6 +23,7 @@ import type { InboxSession } from "../app/session";
 import { BottomStill } from "../chat/still";
 import * as L from "../lines";
 import { Cell } from "../observe";
+import { idleLine } from "../side/header";
 import type { KeyHolder } from "../side/keys";
 import { NO_MARKS } from "../stream/local";
 import { presentRow } from "../stream/row";
@@ -106,7 +107,7 @@ export interface HistoryScreenModel {
   recent: boolean;
   // The day so far.
   today: string | null;
-  // Why the pages are not hera's newest.
+  // Why the pages are not hera's newest; and, in its place, that the page is idle, while it is and no day is drawn.
   line: string | null;
   // A search that is being asked for: the words of what loads, in the rows' place.
   progress: string | null;
@@ -134,12 +135,20 @@ export interface HistoryScreenModel {
 // not come, hits that could not be read, no hit at all, and a later page
 // that did not come. Items of the history's own pages that could not be
 // read are counted only while no search is on, as the places count them.
-export function historyScreen(view: HistoryView, nowMs: number, timeZone: string): HistoryScreenModel {
+//
+// `idle` says that the page may show no text now, as the screen reads it of
+// the session; a caller that leaves it out says that it may. Every purge
+// empties the history's model, and a page that may show no text reads
+// nothing until John touches it: while no day is drawn on such a page the
+// line is the idle line, in the model's line's place and whatever that line
+// is, as on the Fleet's list (`idleLine` of side/header.ts; W7's Task 26).
+// It stands only over a list with no row, so no row's place counts it.
+export function historyScreen(view: HistoryView, nowMs: number, timeZone: string, idle: boolean = false): HistoryScreenModel {
   const search = view.search, results = search?.type === "found" ? search.results : null;
   const unreadable = search === null ? view.unreadable : results?.unreadable ?? 0;
   const days = view.days.map((day) => ({ startMs: day.startMs, at: formatWireTime(day.startMs), title: day.title, rows: day.items.map((item) => historyRow(item, nowMs, timeZone)) }));
   return {
-    searching: search !== null, typed: view.typed, recent: view.recent, today: view.today, line: view.line,
+    searching: search !== null, typed: view.typed, recent: view.recent, today: view.today, line: idleLine({ held: days.length > 0, idle }) ?? view.line,
     progress: search?.type === "asking" ? L.search : null,
     searchLine: search?.type === "failed" ? search.line : null,
     unreadable: unreadable > 0 ? L.itemsCouldNotBeRead(unreadable) : null,
