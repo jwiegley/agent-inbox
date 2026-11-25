@@ -7,7 +7,7 @@
 //
 // Which questions are pinned, the version of each on screen, what a tap
 // answers and whether a control waits are core's (core/chat/questions.ts).
-// This file is the two things only a screen has:
+// This file is the three things only a screen has:
 //
 // - `usePinnedQuestions`, which holds the chat's one list of them for the
 //   screen: made for the session's model of the chat, on the clock of that
@@ -21,13 +21,21 @@
 //   core pins it (`pinnedBar`), collapsed while John writes as the list says,
 //   and its controls waiting while the list says so or a write of the
 //   bottom's is under way. It is a function of its props and keeps nothing;
-//   every press is handed to the screen, which wires each to core.
+//   every press is handed to the screen, which wires each to core;
+// - `QuestionSheet`, the one sheet that stands over the chat for a pinned
+//   question, drawn by its kind as core's record holds it (chat/over.ts): a
+//   Reply's or a No, then chat's text, a steward's letter and condition, or
+//   every option of a question with more than four. Each is the item
+//   screen's own sheet (ui/item), a `SheetShell`, used as it stands. A
+//   detail draws the same sheet over its panels (ui/side/OpenItems.tsx).
 //
-// No key answers a pinned question, so no option is ever armed here, and the
-// panel offers no Context button: a chat shows no context. A pinned panel
-// does not offer what the item's own screen keeps for itself in this phase:
-// Not a question, a steward's letter sheet and its More, the sheet of every
-// option and Drop. The bar draws no control for any of them.
+// What a pinned panel carries is the answering controls (John's J60,
+// 2026-11-24): the options, More options past four, Reply, a steward's
+// letter sheet among it, and a Chat that is held. No key answers a pinned
+// question, so no option is ever armed here, and the panel offers no Context
+// button: a chat shows no context. A pinned panel does not offer what the
+// item's own screen keeps for itself, one tap away: Not a question, a
+// steward's More and Drop. The bar draws no control for any of them.
 import type { VNode } from "preact";
 import { useEffect, useMemo, useRef } from "preact/hooks";
 import type { InboxApp } from "../../core/app/inboxApp";
@@ -35,11 +43,15 @@ import type { InboxSession } from "../../core/app/session";
 import type { ChatModel } from "../../core/chat/model";
 import { offersNext, OpenQuestions, pinnedBar } from "../../core/chat/questions";
 import type { PinnedQuestion } from "../../core/chat/questions";
+import type { OpenChatSheet } from "../../core/chat/over";
 import type { TypeSize } from "../../core/item/answerBar";
 import { paneSession } from "../../core/item/canAct";
 import { signalOf } from "../cells";
 import type { BarActions } from "../item/AnswerBar";
+import { ConditionSheet } from "../item/ConditionSheet";
+import { MoreOptionsSheet } from "../item/MoreOptionsSheet";
 import { Panel } from "../item/Panel";
+import { ReplySheet } from "../item/ReplySheet";
 
 // How often the ages on the panels are read again: an age is in whole minutes at its finest.
 const AGE_TICK_MS = 60_000;
@@ -133,6 +145,8 @@ export interface PinnedHands {
   // Reply and Chat on `question`, each given its press: either may open a sheet.
   reply: (question: PinnedQuestion, event: MouseEvent) => void;
   chat: (question: PinnedQuestion, event: MouseEvent) => void;
+  // More options on `question`, given its press: the sheet of every option.
+  moreOptions: (question: PinnedQuestion, event: MouseEvent) => void;
   // Opens the pane of the session `sessionId`, which asks a question, over the chat.
   pane: (sessionId: string) => void;
 }
@@ -147,8 +161,9 @@ export interface PinnedQuestionsProps {
 
 // The hands of one panel's bar. What a pinned panel never draws has a hand
 // that does nothing, or none: no option is armed, so nothing is confirmed;
-// the bar as core pins it has no More; no Context button is offered; and
-// Not a question is not offered. Next is handed only where core offers it.
+// the bar as core pins it has no More, a steward's; no Context button is
+// offered; and Not a question is not offered. Next is handed only where
+// core offers it.
 function actionsOf(question: PinnedQuestion, hands: PinnedHands): BarActions {
   const asking = paneSession(question.screen.item);
   return {
@@ -157,6 +172,7 @@ function actionsOf(question: PinnedQuestion, hands: PinnedHands): BarActions {
     reply: (event) => hands.reply(question, event),
     chat: (event) => hands.chat(question, event),
     more: NOTHING,
+    moreOptions: (event) => hands.moreOptions(question, event),
     context: NOTHING,
     pane: asking === null ? null : () => hands.pane(asking),
     notAQuestion: null,
@@ -181,4 +197,46 @@ export function PinnedQuestions({ questions, sending, hands }: PinnedQuestionsPr
       })}
     </>
   );
+}
+
+export interface QuestionSheetProps {
+  // The sheet that stands in this drawing, as core's record gave it.
+  open: OpenChatSheet<HTMLElement>;
+  // The question it was opened on, as its panel shows it in this drawing; null where no panel shows it.
+  question: Pick<PinnedQuestion, "screen" | "shown" | "waits"> | null;
+  // A write of the screen's own is under way: the sheet's controls that start one wait, as they do while the question's own wait.
+  busy: boolean;
+  // The Send of a text sheet and of a letter sheet; and John's answer to hera's question whether a text goes as a command.
+  onSend: () => void;
+  onCommand: (yes: boolean) => void;
+  // A tap on the option `key` in the sheet of every option, which has closed by then.
+  onAnswer: (key: string) => void;
+  // Cancel, Escape, the scrim and the close button.
+  onClose: () => void;
+}
+
+// The sheet over a chat, or over a detail, for one of its questions. A text
+// sheet and a letter sheet show the question as its panel shows it; a letter
+// sheet's letters are the options of the version on screen; the sheet of
+// every option lists the options it was opened on (chat/over.ts), in the
+// danger's outline where the question is risky or protected. What a Send and
+// a tap come to is the screen's, which hands them to core; while the
+// question's controls wait, or a write of the screen's is under way, a tap
+// and a letter's Send are drawn waiting, as core refuses them.
+export function QuestionSheet({ open, question, busy, onSend, onCommand, onAnswer, onClose }: QuestionSheetProps): VNode {
+  const asked = question?.screen.content.question ?? null;
+  const waits = busy || question?.waits === true;
+  switch (open.kind) {
+    case "reply":
+    case "no-then-chat":
+      return <ReplySheet kind={open.kind} sheet={open.text} question={asked} opener={open.opener} onSend={onSend} onCommand={onCommand} onCancel={onClose} />;
+    case "condition":
+      return <ConditionSheet sheet={open.condition} question={asked} options={question?.shown?.item.options ?? []} opener={open.opener} waits={waits} onSend={onSend}
+        onCancel={onClose} />;
+    case "more-options": {
+      const bar = question?.screen.bar;
+      return <MoreOptionsSheet model={{ tapOption: onAnswer }} options={open.options} risky={bar !== undefined && bar.type === "options" && bar.armed} busy={waits}
+        opener={open.opener} onClose={onClose} />;
+    }
+  }
 }

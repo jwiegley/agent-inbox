@@ -19,18 +19,21 @@
 // fleet-detail.spec.ts's); and then the History's row of the question, whose
 // `D-n undo` hera takes, holds, and types to the steward (S5.4, C3.4). The
 // undo that hera refuses, and the question asked before either, are
-// history.spec.ts's.
+// history.spec.ts's. And last, with dev-1 spent, a question that the steward
+// asks again for this file (the fleet's `ask`): its letter sheet on the panel
+// of the steward's detail (John's J60), sent with a letter and a condition;
+// the question is closed by the fleet's own drop when the test ends.
 import type { Locator, Page } from "@playwright/test";
 import { expect, pairIn, takeLines, test } from "./fixtures";
 import { openHistory } from "./support/appPage";
 import { ownDevice } from "./support/chat";
 import { CONFLICT_LINE, digestOf, underTheTitle } from "./support/digest";
 import { readEnv } from "./support/env";
-import { paneHolds, paneText, typedIn, typedOnce } from "./support/fleet";
+import { askSteward, dropSteward, paneHolds, paneText, typedIn, typedOnce } from "./support/fleet";
 import { conductorRow, openFleet } from "./support/fleetPage";
 import { resetBreaker, uniqueName } from "./support/gateway";
 import {
-  ACT_WAIT_MS, alter, dump, HOLD_S, itemWrites, member, open, openItem, openStream, question, ROW_WAIT_MS, takeSelectReports, watch, WRITE_ID,
+  ACT_WAIT_MS, alter, dump, HOLD_S, itemWrites, member, open, openItem, openStream, question, ROW_WAIT_MS, rowOf, takeSelectReports, watch, WRITE_ID,
   WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
@@ -392,4 +395,56 @@ test("theStewardsDecisionIsUndoneForReal", async ({ fresh }, info) => {
   // Once the hold has passed, the steward's pane was typed the undo, and no other line.
   await typedOnce(STEWARD_PANE, typed, "> " + decision + " undo");
   await paneHolds(STEWARD_PANE, decision + " undo");
+});
+
+// John's J60 (2026-11-24; the parity pass's Task 24): a steward's letter sheet on the panel of its detail. The
+// steward asks again, dev-1 being spent by the tests above (the fleet's `ask`, which is refused while a question
+// stands open); on the steward's detail of the Fleet the new question's panel carries its options and its Reply,
+// and none of what stays on the item's own screen, More, Chat and Not a question; Reply opens the letter sheet,
+// whose Send waits for a letter; a letter with a condition is sent as one answer that holds both, by the path
+// `screen`. The fleet closes the question as the test ends, whether or not the steward had applied the letter
+// by then. A device of the test's own, under no hold.
+test("aStewardsLetterWithAConditionIsSentFromItsDetailsPanel", async ({ fresh }, info) => {
+  test.skip(info.project.name !== "chromium-desktop", "the last project alone, behind the tests that spend dev-1: the fleet asks the steward's question again only while none is open");
+  test.setTimeout(OWN_DEVICE_MS);
+  const id = askSteward();
+  try {
+    expect(id, "the id the fleet printed for the question it asked").toMatch(/^dev-\d+$/);
+    const asked = "stq:" + STEWARD + ":" + id, answer = "/v1/items/" + asked + "/answer";
+    const { page, seen } = await ownDevice(fresh, 0);
+    await expect(rowOf(page, asked), "the question the steward asked again is in the stream").toBeVisible({ timeout: ROW_WAIT_MS });
+    await openFleet(page);
+    await conductorRow(page, STEWARD).getByTestId("row-open").click();
+    const detail = page.getByTestId("steward-detail"), sheet = page.getByTestId("sheet");
+    await expect(detail).toHaveAttribute("data-steward", STEWARD);
+    const panel = detail.locator('[data-testid="detail-panel"][data-item="' + asked + '"]'), reply = panel.getByTestId("escape-reply");
+    await expect(panel).toHaveAttribute("data-bar", "options", { timeout: ACT_WAIT_MS });
+    await expect(panel.getByTestId("option")).toHaveCount(2);
+    await expect(reply).toHaveText("Reply (letter, condition)");
+    for (const absent of ["escape-more", "escape-chat", "bar-noise", "more-options"]) await expect(panel.getByTestId(absent), absent).toHaveCount(0);
+
+    // Reply opens the letter sheet over the detail, on the question as its panel shows it; its Send waits for a letter.
+    await reply.click();
+    await expect(sheet).toHaveAttribute("data-sheet", "condition");
+    await expect(page.getByTestId("sheet-question")).toHaveText((await panel.getByTestId("panel-question").textContent()) ?? "");
+    await expect(page.getByTestId("sheet-send")).toBeDisabled();
+    expect(seen.bodies("POST", answer), "opening the sheet answered nothing").toEqual([]);
+
+    // A letter and a condition, sent: one answer, with both.
+    await letter(page, "B").click();
+    await expect(letter(page, "B")).toHaveAttribute("aria-pressed", "true");
+    await page.getByTestId("sheet-text").fill(CONDITION);
+    await page.getByTestId("sheet-send").click();
+    await expect.poll(() => seen.responses("POST", answer).map((taken) => taken.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+    expect(seen.bodies("POST", answer).map((body) => [member(body, "choice"), member(body, "condition"), member(body, "path")])).toEqual([["B", CONDITION, "screen"]]);
+    // The sheet has gone, the detail stands, and the panel says where its answer is, or has left with its question.
+    await expect(sheet).toHaveCount(0);
+    await expect(detail).toHaveAttribute("data-steward", STEWARD);
+    await expect.poll(() => panel.evaluateAll((panels) => (panels.length === 0 ? "gone" : panels[0]?.getAttribute("data-bar") ?? "none")),
+      { message: "the panel reads its answer's line, or has left", timeout: WRITE_WAIT_MS }).toMatch(/^(?:settled|resolved|gone)$/);
+    await page.waitForTimeout(NOTHING_SENT_MS);
+    expect(itemWrites(seen), "one Send, one write").toHaveLength(1);
+  } finally {
+    dropSteward();
+  }
 });

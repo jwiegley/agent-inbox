@@ -529,7 +529,8 @@ function sessionDetail(model: FleetModel, id: string, nowMs: number = T0, more: 
 function noHands(done: string[] = []): PanelHands {
   return {
     answer: (id, key) => void done.push("answer:" + id + ":" + key), showNewVersion: (id) => void done.push("new:" + id), markRead: (id) => void done.push("read:" + id),
-    reply: (panel) => void done.push("reply:" + panel.id), pane: (sessionId) => void done.push("pane:" + sessionId), open: (id) => void done.push("open:" + id),
+    reply: (panel) => void done.push("reply:" + panel.id), moreOptions: (panel) => void done.push("options:" + panel.id), pane: (sessionId) => void done.push("pane:" + sessionId),
+    open: (id) => void done.push("open:" + id),
   };
 }
 
@@ -686,7 +687,7 @@ describe("a session's detail (S10.6)", () => {
 
 describe("a detail's open items (S10.5, S10.6)", () => {
   // ares-pipeline's poll and the stall's notice, as a sync serves them.
-  const POLL = "qna:2b3b5c56de32", NOTICE = "page:0123456789abcdef0123456789abcdef";
+  const POLL = "qna:2b3b5c56de32", NOTICE = "page:0123456789abcdef0123456789abcdef", STEWARD = "stq:nix-steward:nix-4";
 
   // A detail's panels of `names`, the samples of those items, over a session whose page is visible and hera heard, each item read whole.
   async function panelsOf(names: readonly string[]): Promise<{ b: Bench; panels: DetailPanels }> {
@@ -752,6 +753,40 @@ describe("a detail's open items (S10.5, S10.6)", () => {
     // A write of the detail's own that is under way holds them too.
     expect(withId(drawnOf(panels.view.get(), done, true), "option").map((option) => option.props["aria-busy"])).toEqual(free.map(() => "true"));
     panels.close();
+  });
+
+  // John's J60 (the parity pass's Task 24): a detail's panel carries the answering controls. A steward's question keeps its letter Reply,
+  // and has no More, no Chat and no Not a question, which stay on the item's own screen; a question of more than four options shows four and
+  // More options, whose press is handed on with its panel.
+  it("aPanelCarriesTheAnsweringControlsAndNoMoreNoChatAndNoNotAQuestion", async () => {
+    const { b, panels } = await panelsOf(["steward-nix-ready", "d3-permission"]);
+    await b.clock.advance(SETTLE_MS);
+    const done: string[] = [];
+    const [steward, needs] = withId(drawnOf(panels.view.get(), done), "detail-panel") as [El, El];
+    const controls = (card: El): string[] => all([card], (el) => typeof el.props["data-testid"] === "string").map((el) => String(el.props["data-testid"]))
+      .filter((id) => id.startsWith("escape-") || id.startsWith("bar-") || id === "more-options");
+    expect([controls(steward), textOf(byTestId([steward], "escape-reply"))]).toEqual([["bar-options", "escape-reply"], "Reply (letter, condition)"]);
+    // A panel that needs the pane: its reason and the Pane, and no Not a question.
+    expect([needs.props["data-bar"], controls(needs)]).toEqual(["needsPane", ["bar-reason", "bar-pane"]]);
+    press(byTestId([steward], "escape-reply"));
+    expect(done).toEqual(["reply:" + STEWARD]);
+    panels.close();
+    // Seven options: four on the bar, and More options.
+    const many = await bench();
+    await live(many);
+    const poll = item("c17-poll", { context: null }), first = poll.options![0]!;
+    await many.session.changed(page([{ ...poll, options: [1, 2, 3, 4, 5, 6, 7].map((n) => ({ ...first, key: String(n), label: "Option " + String(n), recommended: false })) }]));
+    await settle();
+    const seven = new DetailPanels({ session: many.session, now: many.clock.now, timeZone: "UTC", size: () => "standard", live: () => true, setTimeout: many.clock.setTimeout,
+      clearTimeout: many.clock.clearTimeout });
+    seven.setListed([POLL]);
+    await settle();
+    await many.clock.advance(SETTLE_MS);
+    const drawn = drawnOf(seven.view.get(), done);
+    expect([withId(drawn, "option").map((el) => el.props["data-key"]), textOf(byTestId(drawn, "more-options"))]).toEqual([["1", "2", "3", "4"], "More options"]);
+    press(byTestId(drawn, "more-options"));
+    expect(done.slice(1)).toEqual(["options:" + POLL]);
+    seven.close();
   });
 
   it("aDetailThatListsNoneDrawsNoSection", () => {
@@ -1068,11 +1103,24 @@ describe("the details are wired to core and hold no rule (Q24)", () => {
     expect(items).toContain("if (hidden) over.covered();");
     expect(session).toContain("above: aboveOpenItems({ line, row, doing, statusLine: null, purpose: null })");
     expect(steward).toContain("above: aboveStewardsControls(line, shown)");
-    // What a press comes to is the list's own: an answer and a notice's Next through the detail's one record of its writes, a Reply only where core says it is a text sheet.
-    expect(items).toContain("answer: (id, option) => run(() => questions.tapOption(id, option)),");
+    // What a press comes to is the list's own: an answer, on the bar or in the sheet of every option, and a notice's Next through the detail's one record of its writes;
+    // a Reply as core says, the text sheet or, by John's J60, a steward's letter sheet, whose answer is the list's and whose words are the session's store's; and More
+    // options the sheet of the options the list gives.
+    expect(items).toContain("const answer = (id: string, option: string): void => run(() => questions.tapOption(id, option));");
+    expect(items).toMatch(/const hands: PanelHands = \{\n\s+answer,\n/);
     expect(items).toContain("markRead: (id) => run(() => questions.markRead(id)),");
-    expect(items).toContain('if (questions.opens(panel.id, "reply") !== "replySheet") return;\n'
-      + '      over.open(panel, { kind: "reply", text: new TextSheet(session.flow, "reply", () => questions.version(panel.id)) }, pressed(event));');
+    expect(items).toContain("const version = (): ReturnType<typeof questions.version> => questions.version(panel.id);\n      switch (questions.opens(panel.id, \"reply\")) {");
+    expect(items).toContain('case "replySheet":\n          over.open(panel, { kind: "reply", text: new TextSheet(session.flow, "reply", version) }, pressed(event));');
+    expect(items).toContain("const condition = new Condition({ answer: (shown, key, letterCondition) => questions.answerLetter(panel.id, shown, key, letterCondition) }, version, session.letters);\n"
+      + '          over.open(panel, { kind: "condition", condition }, pressed(event));');
+    expect(items).toContain("const options = questions.moreOptions(panel.id);\n"
+      + '      if (options !== null) over.open(panel, { kind: "more-options", options }, pressed(event));');
+    expect(items).not.toMatch(/new Condition\(session\.flow/);
+    expect(items.match(/over\.open\(/g)).toHaveLength(3);
+    // The sheet drawn is the one a chat draws over its pinned questions, for the panel it was opened on; a tap in the sheet of every option is the bar's own answer.
+    expect(items).toContain("<QuestionSheet open={open} question={shown.find((panel) => panel.id === open.itemId) ?? null} busy={writes.busy} onSend={() => void send(open)}");
+    expect(items).toContain("onAnswer={(key) => answer(open.itemId, key)} onClose={() => over.close()} />");
+    expect(items).toContain("const standing = over.standing;\n    return standing !== null && send(standing);");
     expect(items).toContain("pane: (sessionId) => latest.current.over({ ...stateFor({ type: \"pane\", sessionId }, latest.current.state) }),");
     // The fix wave's X10: the title is handed the tag of the item the detail lies over and the screen's own way back, which core takes where the two are one item.
     expect(items).toContain("void openPanelItem(session, id, latest.current.shownNow, latest.current.push, latest.current.under, latest.current.back);");
@@ -1796,6 +1844,7 @@ describe("the inspector is wired to core and holds no rule (Q24)", () => {
     expect(itemScreen).toContain("busy={holds} onAct={act} inspector={props.inspector} />");
     expect(itemScreen).toContain("push={props.push} over={props.over} inspector={props.inspector}\n");
     expect(chatScreen).toContain("onBack={props.onBack} onPane={props.onPane} inspector={props.inspector} pinned={props.pinned}");
-    expect(chatScreen).toContain("<ChatBar title={props.title} tag={props.tag} onBack={props.onBack} onPane={props.onPane} inspector={props.inspector} />");
+    expect(chatScreen).toContain("<ChatBar title={props.title} tag={props.tag} onBack={props.onBack} onPane={props.onPane} inspector={props.inspector} menuOpen={props.menuOpen} "
+      + "onMenu={props.onMenu}");
   });
 });

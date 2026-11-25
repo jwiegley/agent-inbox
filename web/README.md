@@ -702,7 +702,9 @@ the steward's is open, so a case that calls `askSteward()` runs in
 file, and closes the question it asked in a `finally` with `dropSteward()`,
 so that the next such case finds none open. A case that only opens a sheet
 or a confirmation on `dev-1` and closes nothing may run in both desktop
-projects, before `theStewardsQuestionFromMoreToApplied`.
+projects, before `theStewardsQuestionFromMoreToApplied`. The first case
+that asks so is `aStewardsLetterWithAConditionIsSentFromItsDetailsPanel`
+(the parity pass's Task 24), the last test of `zz-steward.spec.ts`.
 
 **The specs that restart the gateway** (`e2e/support/restart.ts`,
 `notifier.ts` and `log.ts`; their proof is `e2e/zzzz-harness.spec.ts`). A
@@ -1597,6 +1599,8 @@ open decision 3; W7 takes them should one engine not be enough).
 | `aHeldPressOnAChipSendsItOnceWhileJohnWrites` | chat | the same for hera's chips, in `dev-prose`'s chat: a yes/no question of the session's brings the chips, and a poll declared after it is pinned over the composer; held so on `Yes`, the press is one message, which names the question and is typed once | desktop |
 | `aHeldPressOnSendAgainResendsWhileJohnWrites` | chat | the same for a write control of the list: held so on Send again under a message that was not sent at the menu, the press is one Send again, which hera holds at the menu still, with nothing typed | desktop |
 | `aHeldPressOnAMessagesUndoUndoesItWhileJohnWrites` | chat | the same for a message's Undo: a message sent by Cmd-Return or Ctrl-Return, the focus staying in the composer, is undone inside its 5 s hold by a press held so on its Undo: one cancelled hold, the text the composer's again, and the pane as it stood | desktop |
+| `theChatsBarsMoreOpensItsMenuAndCopyIdCopiesTheChatsId` | chat | the parity pass's Task 24, in `dev-prose`'s chat: More on the chat's bar (`chat-more`) opens the chat's menu, whose one entry is `Copy id`, in view and with the focus, and which holds no `Not a question`; a press elsewhere shuts it, and with a keyboard Escape shuts it, leaves the chat on screen and hands More the focus again; `Copy id` shuts it and hands the clipboard the chat's own id, once; nothing of it writes to hera | all four |
+| `aPinnedMenuOfSevenAnswersItsSixthFromMoreOptions` | chat | John's J60 (the parity pass's Task 24), in `dev-menu`'s chat with its menu of seven open (`menuOf("seven")`): the pinned panel shows four options and More options, which takes its press once the panel's controls wait no more; the sheet lists all seven, and the sixth, which only the sheet lists, tapped there closes the sheet and is one answer, 202, with the key hera served for it, by the path `screen`; `dev-menu` is brought back to its own menu (`settleMenu`) | all four |
 | `whatWasSentIsWhatTheDomListedAtTheClick` | handover | the design's 7.7, points 1 to 3, as an invariant under a race: three messages, each sent while a question of the session's is on its way to the list, with Send pressed at once, at the very drawing that lists a new message of the agent's, and once the round's question stands; each request's `shown_message_id` is the newest agent message that the document listed at its own click | all four |
 | `aMessageQueuedOfflineCarriesTheValueOfItsTap` | handover | 7.7's point 4, and the app's row 2, its first half: a message sent while hera cannot be reached reads `Queued: sends when hera answers`, has no place in the list, and waits in the outbox with what the document listed at its tap; hera's chat takes a newer message meanwhile; once hera answers the message goes, once, with the tap's value, though the document lists a newer message by then | all four |
 | `aQueuedMessageKeepsItsValueAcrossAReload` | handover | 7.7's point 4 across a reload: the page loaded again while cut off shows the chat not listed, `Offline: opens when hera answers` under its composer, and the outbox's record as it was; once hera answers the message goes, once, with the tap's value | all four |
@@ -2736,6 +2740,7 @@ e2e/zz-steward.spec.ts` runs them, in about a minute for each project.
 | `aLettersSendMovesThePassOnAndARefusedSendKeepsItsSheet` | zz-steward | the letter sheet's Send: refused by hera, 409 `item_changed`, it leaves the sheet, the letter, the condition and hera's line, and no answer in the time log; taken, it moves the pass on and leaves one record, answered, with the letter and the path `screen`; undone inside its hold | all four |
 | `dropsConfirmationOpensOnCancelAndReturnThereDropsNothing` | zz-steward | S6.9, case 14 of the reviews' list, its focus half: Drop chosen from the steward question's menu opens its confirmation with the focus on Cancel, and Return there closes it with no request; a Drop, were one ever sent, is cut on its way and still noted | desktop |
 | `theStewardsQuestionFromMoreToApplied` | zz-steward | the steward's question: More, the letter sheet that sends nothing without a letter, Drop's confirmation cancelled, then a letter with its condition, which hera takes, and its two receipts on the strip: sent to the steward, then applied | chromium-desktop |
+| `aStewardsLetterWithAConditionIsSentFromItsDetailsPanel` | zz-steward | John's J60 (the parity pass's Task 24), behind the tests that spend `dev-1`: the steward asks again (`askSteward`), and on its detail of the Fleet the new question's panel carries its two letters and `Reply (letter, condition)`, and no More, no Chat, no Not a question and no More options; Reply opens the letter sheet over the detail, on the question as the panel shows it, its Send waiting for a letter; a letter and a condition, sent, are one answer that holds both, 202, by the path `screen`; the sheet goes and the detail stands; the fleet closes the question as the test ends (`dropSteward`) | chromium-desktop |
 
 What these tests found of the page and of hera, and what they leave:
 
@@ -4627,7 +4632,11 @@ parked by name):
     face`.
   - Not a question, a steward's letter sheet and a steward's More on a
     pinned panel, and `a chat's bar: More and Copy id`, with More options
-    and Drop.
+    and Drop. The parity pass's Task 24 built the answering controls, by
+    John's J60 (2026-11-24): More options and a steward's letter sheet on
+    a pinned panel, and the chat's bar's More with `Copy id` (below, "On a
+    question pinned over a chat's composer"). Not a question, a steward's
+    More and Drop stay on the item's own screen by that decision.
   - `a screen's reads of an item against the device's 30 a minute`.
   - A refetch replaces the chat's list, earlier pages included; the page
     asked only to judge a message that left the outbox joins it instead
@@ -4655,13 +4664,44 @@ found:
 - **On a question pinned over a chat's composer.** The pinned panel offers
   the question's options, Show new version, Next once the question has left
   the stream, Reply by the one-line text sheet, Chat where it is held (Chat
-  about this, and No, then chat), and Pane. It does not offer More options
-  and Drop (the pre-flight's ruling D21), nor Not a question, a steward's
-  letter sheet (its Reply with a condition) and a steward's More: the bar
-  draws no control for any of them there, and past four options it shows the
-  four the item's own bar shows. The item's own screen has them all, opened
-  from its row. They wait for W7's parity pass, or for W4, when a session's
-  detail pins the same panels.
+  about this, and No, then chat), and Pane. As W3 left it, it did not offer
+  More options and Drop (the pre-flight's ruling D21), nor Not a question, a
+  steward's letter sheet (its Reply with a condition) and a steward's More:
+  the bar drew no control for any of them there, and past four options it
+  showed the four the item's own bar shows. The item's own screen has them
+  all, opened from its row.
+
+  John decided it on 2026-11-24 (J60, the parity pass's Q14): "The answering
+  controls". The parity pass's Task 24 built them. A pinned panel, and a
+  detail's panel with it, now carries More options past four, whose sheet
+  lists every option and answers at a tap, and a steward's letter sheet,
+  its `Reply (letter, condition)`, whose Send is one answer with the letter
+  and the condition. Each is the item screen's own sheet, over the chat or
+  the detail; it is closed under the cover of a hidden page, a Positron
+  question's at a purge, and the sheet of every option when its question's
+  bar offers its options no more. The press that opens a sheet, a tap in
+  the sheet of every option and a letter's Send take nothing for the settle
+  time after the chat's bottom, or the detail, last moved
+  (`OpenQuestions.moreOptions`, `tapOption` and `answerLetter` of
+  `src/core/chat/questions.ts`; `ChatOver` of `src/core/chat/over.ts`). The
+  sheet of every option lists the options as they stood when it opened, so
+  that none moves under a finger; what a tap answers is judged at the tap,
+  of the bar as it then stands. More options itself is drawn as on the
+  item's own screen, never waiting: a press inside the wait opens nothing.
+  Still not on a panel, by the same decision: Not a question, a steward's
+  More and Drop, and on a detail every Chat; each is one tap away on the
+  item's own screen.
+
+  The chat's bar has More (`chat-more`) since the same task: its menu holds
+  `Copy id`, which copies the chat's id and says nothing (Q12; Task 49
+  gives it its two words). The native chat's menu holds one entry, Open in
+  New Window, which is the bar's own anchor here, so the menu repeats
+  nothing of the bar, and it never offers Not a question. The menu is the
+  chat's record's (`ChatOver`): under it only Escape reaches the chat, a
+  press elsewhere shuts it, and it goes where a sheet opens, a confirmation
+  is drawn or the page is hidden. On a chat the undo strip stands in the
+  bar's own layer, so the bar takes the menu's layer while its menu is open
+  (`chat.css`), and the menu lies over the strip.
 - **The pinned panels scroll in a region of their own, and the room they
   are left is the look's to tune.** Before the fix wave nothing of the
   bottom scrolled, and with a question pinned whole in a short window the
@@ -5268,6 +5308,10 @@ parked by name):
     them there, as on a question pinned over a chat's composer (above,
     "What W3 leaves"), and they were not taken on a detail's panel either.
     The item's own screen has them all, and the panel's title opens it.
+    The parity pass's Task 24 built two of them, by John's J60: More
+    options and the steward's letter sheet stand on a detail's panel as on
+    a pinned question (above, "On a question pinned over a chat's
+    composer"); the rest stay on the item's own screen.
   - Under 700 the freshness line, the notice and a failed pairing's line
     stand in flow above a detail's panels, as above the chat's list.
   - A browser case with the stopped clock for a detail's wait, a panel's

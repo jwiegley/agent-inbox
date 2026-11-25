@@ -36,24 +36,28 @@
 // the session holds no item of; less the session's own chat (`panelsDrawn`),
 // which is the Chat at the detail's foot.
 //
-// What a panel offers. Its bar is the chat's pinned bar without a Chat
-// (`detailBar`): the options' labelled buttons, a Reply that is a text sheet,
-// and Show new version. A tap on a labelled button answers the version on
+// What a panel offers (John's J60, 2026-11-24: the answering controls). Its
+// bar is the chat's pinned bar without a Chat (`detailBar`): the options'
+// labelled buttons, More options past four, a Reply, the text sheet's or a
+// steward's letter sheet's, and Show new version. A tap on a labelled
+// button, on the bar or in the sheet of every option, answers the version on
 // screen, by the path `screen`, a risky or a protected item's too, since the
 // tap is the deliberate act (S6.7); no key answers on a detail. A notice's
-// Next marks it read (`panelNext`). More options, a steward's More and Drop,
-// a held Chat and a steward's letter sheet are the item's own screen's,
-// which the panel's title opens. The calls are the list's own (`questions`):
-// `tapOption`, `markRead`, `opens`, `version`, `takeNewVersion` and, at each
-// purge, `forgetPositronText`, which the screen calls as a chat's does.
+// Next marks it read (`panelNext`). A steward's More and Drop, Not a
+// question and every Chat, a held one and No, then chat among them, are the
+// item's own screen's, which the panel's title opens. The calls are the
+// list's own (`questions`): `tapOption`, `markRead`, `opens`, `moreOptions`,
+// `answerLetter`, `version`, `takeNewVersion` and, at each purge,
+// `forgetPositronText`, which the screen calls as a chat's does.
 //
 // The stillness. A detail has one clock (`still`), which its list of
 // questions shares. It moves when the panels drawn, a panel's version or its
 // bar change, the first drawing among them, and when what stands over the
 // panels changes (`above`), since that moves every panel under it. While it
 // waits, no control of the detail that starts a write takes anything: a
-// panel's options, its Next and its Reply (the list refuses them), and a
-// steward's Digest (`digest`); and the detail's foot, which stands where the
+// panel's options, on its bar and in the sheet of them all, its Next, its
+// Reply, its More options and a letter sheet's Send (the list refuses
+// them), and a steward's Digest (`digest`); and the detail's foot, which stands where the
 // Fleet's lowest rows stood a frame before, opens neither a chat nor a pane
 // (`mayOpen`). The view is set anew once the wait has had its time, a panel
 // listed or not, so that the screen draws its controls free again.
@@ -130,10 +134,11 @@ export function panelNext(bar: AnswerBar): PanelNext | null {
 }
 
 // The bar a detail's panel draws for `question`: the bar a chat's pinned
-// panel draws (`pinnedBar`), with no Chat on an options bar nor on a
-// notice's. A held Chat, which a chat's panel keeps, has no screen to stay
-// in on a detail, and the session's chat is the Chat at the detail's foot;
-// the item's own screen, which the panel's title opens, has every escape.
+// panel draws (`pinnedBar`), the sheet of every option and a steward's
+// letter Reply with it, with no Chat on an options bar nor on a notice's. A
+// held Chat, which a chat's panel keeps, has no screen to stay in on a
+// detail, and the session's chat is the Chat at the detail's foot; the
+// item's own screen, which the panel's title opens, has every escape.
 export function detailBar(question: { screen: Pick<ShownScreen, "item" | "bar"> }): AnswerBar {
   const bar = pinnedBar(question);
   if ((bar.type !== "options" && bar.type !== "notice") || bar.chat === null) return bar;

@@ -795,7 +795,7 @@ export interface ChatHands {
   leave: () => void;
   // The strip's Undo.
   undo: () => void;
-  // Closes what stands over the chat, a pinned question's sheet or else the confirmation, and says whether anything stood.
+  // Closes what stands over the chat, a pinned question's sheet, else the confirmation, else the bar's menu, and says whether anything stood.
   shut: () => boolean;
   // Sends the sheet that is open, as its Send button does, and says whether a sheet with a Send was open.
   sendSheet: () => boolean;
@@ -809,8 +809,8 @@ export interface ChatHands {
 export interface ChatScreenState {
   // Which control stands under the composer, by its type; null before the chat has its model.
   bottom: "send" | "doneForNow" | "next" | "needsPane" | null;
-  // What stands over the chat, as core's record says (ChatOver's `kind`): nothing, the confirmation hera asks for, or a pinned question's sheet.
-  over: "none" | "confirm" | "sheet";
+  // What stands over the chat, as core's record says (ChatOver's `kind`): nothing, the confirmation hera asks for, a pinned question's sheet, or the bar's menu.
+  over: "none" | "confirm" | "sheet" | "menu";
 }
 
 // What a chat's screen does with the action `action` of the key map (section
@@ -820,10 +820,11 @@ export interface ChatScreenState {
 // Before the chat has its model only Escape is taken, and goes back.
 //
 // Under what stands over the chat only Escape is the chat's, and closes it:
-// the sheet first, else the confirmation is cancelled. The send key is then
-// never the composer's: under a pinned question's sheet it is that sheet's
-// Send, taken where the sheet has one, and under the confirmation it is
-// nothing, so that Return with Cmd confirms no command.
+// the sheet first, else the confirmation is cancelled, else the bar's menu
+// is shut. The send key is then never the composer's: under a pinned
+// question's sheet it is that sheet's Send, taken where the sheet has one,
+// and under the confirmation and under the menu it is nothing, so that
+// Return with Cmd confirms no command.
 //
 // Otherwise:
 //

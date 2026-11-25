@@ -72,6 +72,22 @@
 
 .chat > .bar {
   grid-row: 1;
+  position: relative;
+}
+
+/* The bar's menu hangs from the bar's end, over what stands under the bar.
+   The strip stands in the bar's own layer and comes after the bar, so it
+   would lie over the menu's entry; while the menu is open the bar stands in
+   the menu's layer, and its menu over the strip. */
+.chat > .bar[data-menu="true"] {
+  z-index: var(--z-menu);
+}
+
+.chat > .bar > .menu {
+  position: absolute;
+  top: 100%;
+  inset-inline-end: var(--s-5);
+  max-width: calc(100% - var(--s-5) - var(--s-5));
 }
 
 .chat > .freshness-room {

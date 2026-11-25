@@ -28,6 +28,7 @@ import { InboxSession } from "../../../src/core/app/session";
 import { digestOfItem } from "../../../src/core/digest";
 import type { AnswerBar } from "../../../src/core/item/answerBar";
 import { shownScreen } from "../../../src/core/item/itemScreen";
+import { ConditionSheet } from "../../../src/core/item/sheets";
 import { GatewayClient } from "../../../src/core/net/client";
 import type { Connection, SyncChange } from "../../../src/core/net/sync";
 import { SETTLE_MS } from "../../../src/core/settle";
@@ -1040,8 +1041,9 @@ describe("the questions pinned over a chat's composer: what a pinned panel offer
     expect([dialog.chat?.title, dialog.chat?.enabled, dialog.armed]).toEqual(["Chat (No, then chat)", true, true]);
   });
 
-  // W3 offers on a pinned panel neither a steward's letter sheet nor its More, nor the sheet of every option (the pre-flight's D21): the bar draws no control for them.
-  it("aStewardsPinnedBarHasNoLetterReplyNoMoreAndNoChatThatWouldOpenThisChat", async () => {
+  // W3 offered on a pinned panel neither a steward's letter sheet nor the sheet of every option (the pre-flight's D21); John's J60 (the
+  // parity pass's Task 24) gives it both, the answering controls. A steward's More, and a Chat that would open this chat, stay off it.
+  it("aStewardsPinnedBarHasNoMoreAndNoChatThatWouldOpenThisChat", async () => {
     const steward = item("steward-ready", { context: null });
     await synced([stewardChat(), steward]);
     f.on("GET", wholeOf(STEWARD_QUESTION), whole("steward-ready", "THE QUESTION'S CONTEXT"));
@@ -1050,17 +1052,7 @@ describe("the questions pinned over a chat's composer: what a pinned panel offer
     if (question.screen.bar.type !== "options") throw new Error("no options bar");
     expect([question.id, question.screen.bar.reply?.enabled, question.screen.bar.chat?.enabled, question.screen.bar.more?.enabled]).toEqual([STEWARD_QUESTION, true, true, true]);
     const bar = pinnedBar(question);
-    expect(bar).toEqual({ ...question.screen.bar, reply: null, chat: null, more: null, moreSheet: null });
-    // Past four options the pinned bar shows the four the item's bar shows, and offers no sheet of the rest.
-    const first = poll().options![0]!;
-    const many = poll({ options: [1, 2, 3, 4, 5].map((n) => ({ ...first, key: String(n), label: "Option " + String(n), recommended: false })) });
-    await synced([chatItem(), many]);
-    f.on("GET", wholeOf(POLL), { status: 200, json: { item: { ...(JSON.parse(fixture("c17-poll")) as Record<string, unknown>), options: many.options, context: "C" } } });
-    await drawn(chatItem());
-    const five = only();
-    if (five.screen.bar.type !== "options") throw new Error("no options bar");
-    const shown = pinnedBar(five);
-    expect([five.screen.bar.moreSheet?.length, shown.type === "options" && shown.moreSheet, shown.type === "options" && shown.buttons.map((button) => button.key)]).toEqual([5, null, ["1", "2", "3", "4"]]);
+    expect(bar).toEqual({ ...question.screen.bar, chat: null, more: null });
     // A steward that has not read its labels: the options disabled under the reason, and no More.
     const unread = item("c17-steward", { context: null });
     const chat = withAsker(chatItem(), { steward: "nix-steward" });
@@ -1070,6 +1062,136 @@ describe("the questions pinned over a chat's composer: what a pinned panel offer
     const waiting = only();
     expect(waiting.screen.bar.type).toBe("stewardNotReady");
     expect(pinnedBar(waiting)).toEqual({ ...waiting.screen.bar, more: null });
+  });
+
+  // John's J60 (2026-11-24; the parity pass's Task 24): the answering controls. A question of more than four options shows four and More
+  // options on its pinned panel, as on its own screen: the sheet lists them all, and a tap in it is a tap on a labelled button, which answers
+  // the version on screen. The press that opens the sheet, and a tap in it, take nothing for the settle time after the bottom moved.
+  describe("the answering controls (J60)", () => {
+    const CONDITION = "only on the fixture lock";
+    const keys = (buttons: readonly { key: string }[] | null): string[] | null => (buttons === null ? null : buttons.map((button) => button.key));
+
+    it("aPinnedQuestionPastFourOptionsOffersMoreOptions", async () => {
+      const first = poll().options![0]!;
+      const options = [1, 2, 3, 4, 5, 6, 7].map((n) => ({ ...first, key: String(n), label: "Option " + String(n), recommended: false }));
+      const seven = poll({ options });
+      await synced([chatItem(), seven]);
+      f.on("GET", wholeOf(POLL), { status: 200, json: { item: { ...(JSON.parse(fixture("c17-poll")) as Record<string, unknown>), options, context: "C" } } });
+      f.on("POST", ANSWER, { status: 202, json: ANSWERED });
+      questions.refresh(chatItem(), false);
+      await settle();
+      const question = only(), own = question.screen.bar, bar = pinnedBar(question);
+      if (own.type !== "options" || bar.type !== "options") throw new Error("no options bar");
+      // The bar shows four, and keeps the sheet of all seven that the item's own screen has.
+      expect([keys(bar.buttons), keys(bar.moreSheet), bar.moreSheet === own.moreSheet]).toEqual([["1", "2", "3", "4"], ["1", "2", "3", "4", "5", "6", "7"], true]);
+      // The question has just been drawn: the press on More options opens nothing, and a tap on the sixth sends nothing.
+      expect([question.waits, questions.moreOptions(POLL), await questions.tapOption(POLL, "6"), posts()]).toEqual([true, null, null, []]);
+      await clock.advance(SETTLE_MS);
+      // The press opens the sheet on every option, as the bar has them; for a question the view does not list it opens nothing.
+      expect([questions.moreOptions(POLL), questions.moreOptions(PERMISSION)]).toEqual([own.moreSheet, null]);
+      // The bottom moved while the sheet stands, by whatever else shares it: a tap in the sheet waits anew.
+      still.moved();
+      expect([await questions.tapOption(POLL, "6"), questions.moreOptions(POLL), posts()]).toEqual([null, null, []]);
+      await clock.advance(SETTLE_MS);
+      // The sixth, which only the sheet lists: one answer, with its key, by the path `screen`, on the digest of the version on screen.
+      const digest = await digestOfItem(question.shown!.item);
+      expect((await questions.tapOption(POLL, "6"))!.type).toBe("held");
+      expect(posts()).toHaveLength(1);
+      expect([sentBody(-1).choice, sentBody(-1).path, sentBody(-1).display_digest, digest === null]).toEqual(["6", "screen", digest, false]);
+      // A question of four options or fewer has no such sheet, and its press opens nothing.
+      await synced([chatItem(), poll()]);
+      await drawn(chatItem());
+      const three = pinnedBar(only());
+      expect([three.type === "options" && three.moreSheet, questions.moreOptions(POLL)]).toEqual([null, null]);
+      // Nor has a Positron question whose text is withheld, nor a list that is closed.
+      await synced([chatItem(), item("c17-positron", { context: null, asker: { ...item("c17-positron").asker, session_id: SESSION } })]);
+      await drawn(chatItem());
+      expect([only().shown, questions.moreOptions(POSITRON)]).toEqual([null, null]);
+      await synced([chatItem(), seven]);
+      f.on("GET", wholeOf(POLL), { status: 200, json: { item: { ...(JSON.parse(fixture("c17-poll")) as Record<string, unknown>), options, context: "C" } } });
+      await drawn(chatItem());
+      expect(keys(questions.moreOptions(POLL))).toEqual(["1", "2", "3", "4", "5", "6", "7"]);
+      questions.close();
+      expect(questions.moreOptions(POLL)).toBeNull();
+    });
+
+    // A steward's Reply is its letter sheet's (S6.4, C3.3): the pinned bar keeps it, the press opens the sheet, and the sheet's Send is
+    // the list's answer with the letter and the condition, on the version the sheet was handed by the list, which is the one on screen.
+    it("aPinnedStewardQuestionOffersItsLetterSheet", async () => {
+      const steward = item("steward-ready", { context: null });
+      await synced([stewardChat(), steward]);
+      f.on("GET", wholeOf(STEWARD_QUESTION), whole("steward-ready", "THE QUESTION'S CONTEXT"));
+      f.on("POST", wholeOf(STEWARD_QUESTION) + "/answer", { status: 202, json: { ...ACCEPTED, target: STEWARD_QUESTION } });
+      questions.refresh(stewardChat(), false);
+      await settle();
+      const question = only(), own = question.screen.bar, bar = pinnedBar(question);
+      if (own.type !== "options" || bar.type !== "options") throw new Error("no options bar");
+      expect([bar.reply, bar.reply === own.reply]).toEqual([{ title: "Reply (letter, condition)", enabled: true, reason: null }, true]);
+      // Inside the wait the press opens nothing, and nothing is sent for a letter.
+      const version = questions.version(STEWARD_QUESTION)!;
+      expect([question.waits, questions.opens(STEWARD_QUESTION, "reply"), await questions.answerLetter(STEWARD_QUESTION, version, "A", CONDITION)]).toEqual([true, null, null]);
+      await clock.advance(SETTLE_MS);
+      expect([questions.opens(STEWARD_QUESTION, "reply"), questions.opens(STEWARD_QUESTION, "chat")]).toEqual(["letterSheet", null]);
+
+      // The sheet as a screen makes it: on the version the list gives at each press, its answer the list's, its words in the session's store of them.
+      const sheet = new ConditionSheet({ answer: (shown, key, condition) => questions.answerLetter(STEWARD_QUESTION, shown, key, condition) },
+        () => questions.version(STEWARD_QUESTION), session.letters);
+      sheet.choose("A");
+      sheet.type(CONDITION);
+      expect(session.letters.of(STEWARD_QUESTION)).toMatchObject({ letter: "A", text: CONDITION });
+      // A version that is not the one on screen, another list's of the same question, and a question the view does not list: nothing is sent.
+      const other = new OpenQuestions(session, { now: clock.now, timeZone: "UTC", size: () => "standard", live: () => live, still: new BottomStill(clock.now),
+        setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
+      other.refresh(stewardChat(), false);
+      await settle();
+      const foreign = other.version(STEWARD_QUESTION)!;
+      expect([foreign === version, foreign.item.id]).toEqual([false, STEWARD_QUESTION]);
+      expect([await questions.answerLetter(STEWARD_QUESTION, foreign, "A", CONDITION), await questions.answerLetter(POLL, version, "A", CONDITION), posts()]).toEqual([null, null, []]);
+      other.close();
+      // The bottom moved under the sheet: its Send waits, the sheet stays as it was, and the words stay kept.
+      still.moved();
+      await sheet.send();
+      expect([sheet.state.get(), posts()]).toEqual([{ letter: "A", text: CONDITION, line: null, sending: false, closed: false }, []]);
+      await clock.advance(SETTLE_MS);
+      // Send: one answer, with the letter and the condition, by the path `screen`, on the digest of the version on screen; the sheet has ended, and keeps nothing.
+      await sheet.send();
+      expect([sheet.state.get().closed, session.letters.of(STEWARD_QUESTION), posts().length]).toEqual([true, null, 1]);
+      expect([sentBody(-1).choice, sentBody(-1).condition, sentBody(-1).path, sentBody(-1).display_digest]).toEqual(["A", CONDITION, "screen", await digestOfItem(version.item)]);
+      // The question says where its answer is, as after a tap on its button.
+      questions.refresh(stewardChat(), false);
+      expect(only().screen.bar).toEqual({ type: "settled", line: "Sending A" });
+      // A closed list sends nothing.
+      questions.close();
+      expect(await questions.answerLetter(STEWARD_QUESTION, version, "B", null)).toBeNull();
+      expect(posts()).toHaveLength(1);
+    });
+
+    // What J60 leaves on the item's own screen, one tap away: Drop, Not a question and a steward's More. The pinned bar holds no control
+    // for any of them, and the list has no press that writes one. (That the panel's screen hands the bar no Not a question is the drawing's
+    // own case: test/ui/chat.test.ts.)
+    it("aPinnedPanelStillOffersNoDropAndNoNotAQuestion", async () => {
+      const steward = item("steward-ready", { context: null });
+      await synced([stewardChat(), steward]);
+      f.on("GET", wholeOf(STEWARD_QUESTION), whole("steward-ready", "THE QUESTION'S CONTEXT"));
+      await drawn(stewardChat());
+      const question = only(), own = question.screen.bar, bar = pinnedBar(question);
+      if (own.type !== "options" || bar.type !== "options") throw new Error("no options bar");
+      // hera enables the question's Drop and its More, and its own screen offers both: Drop in its menu, More on its bar.
+      expect([question.screen.item.escapes.drop?.enabled, own.more]).toEqual([true, { title: "More", enabled: true, reason: null }]);
+      // The pinned bar is the options, their sheet, the letter Reply and no other escape: no More, and nothing that drops.
+      expect([bar.more, bar.chat, bar.reply?.title, Object.keys(bar).sort()]).toEqual([null, null, "Reply (letter, condition)",
+        ["armed", "buttons", "chat", "more", "moreSheet", "reply", "style", "type"]]);
+      // No press on the panel sends anything by itself: Reply opens its sheet, Chat and More options open nothing here, and no Chat is held.
+      expect([questions.opens(STEWARD_QUESTION, "reply"), questions.opens(STEWARD_QUESTION, "chat"), questions.moreOptions(STEWARD_QUESTION),
+        await questions.chatAbout(STEWARD_QUESTION), posts()]).toEqual(["letterSheet", null, null, null, []]);
+      // A question that needs the pane is pinned under the bar of its own screen, which is its reason alone: Not a question is a hand of that screen's.
+      const needs = permission({ marks: { ...permission().marks, needs_pane: "Needs the pane until the router can answer this dialog" } });
+      await synced([chatItem(), needs]);
+      f.on("GET", wholeOf(PERMISSION), whole("permission-r8", "THE DIALOG'S CONTEXT", { asker: { ...item("permission-r8").asker, session_id: SESSION }, marks: needs.marks }));
+      await drawn(chatItem());
+      expect(pinnedBar(only())).toEqual({ type: "needsPane", reason: "Needs the pane until the router can answer this dialog" });
+      expect([questions.opens(PERMISSION, "reply"), questions.moreOptions(PERMISSION), await questions.tapOption(PERMISSION, "1"), posts()]).toEqual([null, null, null, []]);
+    });
   });
 
   it("everyOtherBarIsPinnedAsItIs", async () => {
@@ -1130,13 +1252,14 @@ describe("the questions pinned over a chat's composer: what a pinned panel offer
       expect([questions.opens(POLL, "reply"), questions.opens(PERMISSION, "chat")]).toEqual([null, null]);
     });
 
-    it("aStewardsLetterReplyAndAChatThatWouldOpenThisChatOpenNothing", async () => {
+    // John's J60: a steward's Reply opens its letter sheet on a pinned panel too. Its Chat would open the chat John is in, and opens nothing.
+    it("aStewardsReplyOpensItsLetterSheetAndAChatThatWouldOpenThisChatOpensNothing", async () => {
       const steward = item("steward-ready", { context: null });
       await synced([stewardChat(), steward]);
       f.on("GET", wholeOf(STEWARD_QUESTION), whole("steward-ready", "THE QUESTION'S CONTEXT"));
       await drawn(stewardChat());
       expect(only().id).toBe(STEWARD_QUESTION);
-      expect([questions.opens(STEWARD_QUESTION, "reply"), questions.opens(STEWARD_QUESTION, "chat")]).toEqual([null, null]);
+      expect([questions.opens(STEWARD_QUESTION, "reply"), questions.opens(STEWARD_QUESTION, "chat")]).toEqual(["letterSheet", null]);
     });
 
     it("aWithheldVersionAndAClosedListOpenNothing", async () => {

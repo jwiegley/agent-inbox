@@ -730,6 +730,23 @@ describe("base.css", () => {
     expectDecls(chat, ".chat-line", { "flex": "none", "height": "1.45em", "line-height": "1.45", "white-space": "nowrap", "overflow": "hidden", "text-overflow": "ellipsis" });
   });
 
+  // The chat's bar's menu (the parity pass's Task 24): it hangs from the
+  // bar's end, as an item's does from its bar. On a chat the strip stands in
+  // the bar's own layer and comes after the bar, so the bar takes the menu's
+  // layer for as long as its menu is open, by the state it says, and at no
+  // other time: the strip's own layer is as it was.
+  it("theChatsMenuHangsFromItsBarAndStandsOverTheStripWhileItIsOpen", () => {
+    expectDecls(chat, ".chat > .bar", { "grid-row": "1", "position": "relative" });
+    expect(decl(chat, ".chat > .bar", "z-index")).toBeNull();
+    expectDecls(chat, '.chat > .bar[data-menu="true"]', { "z-index": "var(--z-menu)" });
+    expectDecls(chat, ".chat > .bar > .menu", { "position": "absolute", "top": "100%", "inset-inline-end": "var(--s-5)", "max-width": "calc(100% - var(--s-5) - var(--s-5))" });
+    expect([Number(decl(readText("src/styles/tokens.css"), ":root", "--z-menu")) > Number(decl(readText("src/styles/tokens.css"), ":root", "--z-bar")),
+      decl(chat, ".chat > .strip", "z-index")]).toEqual([true, "var(--z-bar)"]);
+    // The item's own menu hangs the same way.
+    expectDecls(readText("src/styles/item.css"), ".item > .bar > .menu", { "position": "absolute", "top": "100%", "inset-inline-end": "var(--s-5)",
+      "max-width": "calc(100% - var(--s-5) - var(--s-5))" });
+  });
+
   // A side screen of the fleet's, a session's detail, a steward's or a topic
   // (the fleet plan's ruling E15; the chat's D5): its panels and a steward's
   // Digest start writes, so nothing that stands above its scroller may

@@ -534,10 +534,14 @@ describe("what a chat's screen takes of its keys (section 8)", () => {
     for (const action of EVERY.filter((one) => one.type !== "escape" && one.type !== "send")) expect(sheet[action.type], action.type).toEqual(NOT_TAKEN);
     // A sheet with no Send takes no send key.
     expect(taken({ bottom: "send", over: "sheet" }, { sheet: false }).send).toEqual([false, ["sendSheet"]]);
+    // The parity pass's Task 24: under the bar's menu, as under the confirmation, Escape shuts it and no other key is the chat's; the send key is nothing, and asks no sheet.
+    const menu = taken({ bottom: "send", over: "menu" });
+    expect(menu.escape).toEqual([true, ["shut"]]);
+    for (const action of EVERY.filter((one) => one.type !== "escape")) expect(menu[action.type], action.type).toEqual(NOT_TAKEN);
   });
 
   it("beforeTheChatHasItsModelOnlyEscapeIsTakenAndGoesBack", () => {
-    for (const over of ["none", "confirm", "sheet"] as const) {
+    for (const over of ["none", "confirm", "sheet", "menu"] as const) {
       const each = taken({ bottom: null, over });
       expect(each.escape, over).toEqual([true, ["back"]]);
       for (const action of EVERY.filter((one) => one.type !== "escape")) expect(each[action.type], over + " " + action.type).toEqual(NOT_TAKEN);

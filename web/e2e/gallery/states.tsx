@@ -628,7 +628,7 @@ const LAST_RESPONSE: LastResponseView = {
 };
 
 // A press of a panel's control does nothing here, and the fixture detail holds no panel: the panel's own states are the panel's.
-const NO_HANDS: PanelHands = { answer: keep, showNewVersion: keep, markRead: keep, reply: keep, pane: keep, open: keep };
+const NO_HANDS: PanelHands = { answer: keep, showNewVersion: keep, markRead: keep, reply: keep, moreOptions: keep, pane: keep, open: keep };
 
 // A link of a last response would go nowhere of the gallery's own: its origin is the fixture's.
 const FIXTURE_ORIGIN = "https://inbox.example";

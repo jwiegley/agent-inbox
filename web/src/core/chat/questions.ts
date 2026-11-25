@@ -67,9 +67,10 @@
 // beyond the version's digest changes (`barFace`): the offline line, which
 // follows the connection alone, an option's or an escape's being enabled,
 // and the reason under one; and when a panel collapses or opens. Each
-// question says that its controls wait (`waits`), a tap and Chat about this
-// are refused here meanwhile, whatever a screen drew, and the list sets its
-// view again once the wait has had its time.
+// question says that its controls wait (`waits`), a tap, on the bar or in
+// the sheet of every option, a letter sheet's Send, Chat about this and the
+// press that opens a sheet are refused here meanwhile, whatever a screen
+// drew, and the list sets its view again once the wait has had its time.
 //
 // A notice among the questions, which a detail lists and no chat pins, is
 // marked read on the version on screen (`markRead`), where a tap answers.
@@ -136,10 +137,10 @@ export interface QuestionsDeps {
 // - Chat stays only where it is held, Chat about this or No, then chat
 //   (chatAction): a Chat that opens the session's chat would open the chat
 //   John is in, and one that is disabled is not drawn either;
-// - Reply stays unless it is a steward's letter sheet, which a pinned panel
-//   does not open yet, and neither is a steward's More nor the sheet of every
-//   option offered there: each is the item's own screen's. Past four options
-//   the bar shows the four that screen's bar shows;
+// - a steward's More is not offered there: it is the item's own screen's,
+//   as Drop and Not a question are (John's J60). Reply stays, a steward's
+//   letter sheet's too, and past four options the bar shows the four that
+//   screen's bar shows and keeps the sheet of them all (`moreSheet`);
 // - in large type the options stand stacked, not at the full width that
 //   screen gives them behind its Context button: a chat shows no context.
 //
@@ -148,10 +149,9 @@ export function pinnedBar(question: { screen: Pick<ShownScreen, "item" | "bar"> 
   const bar = question.screen.bar;
   if (bar.type === "stewardNotReady") return { ...bar, more: null };
   if (bar.type !== "options") return bar;
-  const version = question.screen.item, chat = chatAction(version);
+  const chat = chatAction(question.screen.item);
   return {
-    ...bar, moreSheet: null, more: null,
-    reply: replyAction(version) === "letterSheet" ? null : bar.reply,
+    ...bar, more: null,
     chat: chat === "heldChat" || chat === "noThenChatSheet" ? bar.chat : null,
     style: bar.style === "fullWidth" ? "stacked" : bar.style,
   };
@@ -313,11 +313,12 @@ export class OpenQuestions {
   }
 
   // A tap or a click on the labelled button of the option `key` of the
-  // question `id` (S6.7): it answers the version on screen, by the path
-  // `screen`, under the hold. Null, with nothing sent, for a question the
-  // view does not list, when its bar on screen offers no such option,
-  // enabled, while its version is withheld, and while the bottom's controls
-  // wait.
+  // question `id` (S6.7), on its bar or in the sheet of every option: it
+  // answers the version on screen, by the path `screen`, under the hold.
+  // Null, with nothing sent, for a question the view does not list, when its
+  // bar on screen offers no such option, enabled, among the four it shows or
+  // in its sheet, while its version is withheld, and while the bottom's
+  // controls wait.
   tapOption(id: string, key: string): Promise<FlowResult | null> {
     const question = this.#question(id), bar = question?.screen.bar;
     if (question === null || bar === undefined || bar.type !== "options" || !(bar.moreSheet ?? bar.buttons).some((button) => button.key === key && button.enabled))
@@ -356,24 +357,56 @@ export class OpenQuestions {
     return held;
   }
 
+  // The Send of a steward's letter sheet on the question `id` (S6.4, C3.3):
+  // the version `shown`, which the sheet read off this list at the tap
+  // (`version`), is answered with the letter `key` and `condition`, null for
+  // none, by the path `screen`, under the hold, as an option's button
+  // answers. hera's refusal, and the device's own, are the sheet's to show.
+  // Null, with nothing sent, and the sheet stays as it was: for a question
+  // the view does not list, unless `shown` is the very version on screen,
+  // and while the bottom's controls wait.
+  answerLetter(id: string, shown: Shown<Item>, key: string, condition: string | null): Promise<FlowResult | null> {
+    const question = this.#question(id);
+    if (question === null || question.shown !== shown || shown.item.id !== id || this.#deps.still.waits()) return Promise.resolve(null);
+    return this.#session.flow.answer(shown, key, condition, "screen");
+  }
+
   // What a press on Reply (`reply`) or on Chat (`chat`) of the question `id`
   // opens over the chat (S6.4, S6.9; escapeAction.ts), on the version on
-  // screen: `replySheet`, the one-line text sheet of a Reply; of a Chat,
+  // screen: of a Reply, `replySheet`, the one-line text sheet, or
+  // `letterSheet`, a steward's letters and condition; of a Chat,
   // `noThenChatSheet`, the text sheet of a No, then chat, or `chatAbout`,
   // which opens nothing and is `chatAbout`'s to hold. Null, and nothing
   // opens, for a question the view does not list, while its version is
   // withheld, while the bottom's controls wait, and where the control is one
-  // a pinned panel does not carry (pinnedBar): a steward's letter sheet, and
-  // a Chat that is not held.
-  opens(id: string, control: "reply" | "chat"): "replySheet" | "noThenChatSheet" | "chatAbout" | null {
+  // a pinned panel does not carry (pinnedBar): a Chat that is not held.
+  opens(id: string, control: "reply" | "chat"): "replySheet" | "letterSheet" | "noThenChatSheet" | "chatAbout" | null {
     const shown = this.#question(id)?.shown ?? null;
     if (shown === null || this.#deps.still.waits()) return null;
-    if (control === "reply") return replyAction(shown.item) === "textSheet" ? "replySheet" : null;
+    if (control === "reply") {
+      switch (replyAction(shown.item)) {
+        case "textSheet": return "replySheet";
+        case "letterSheet": return "letterSheet";
+        default: return null;
+      }
+    }
     switch (chatAction(shown.item)) {
       case "heldChat": return "chatAbout";
       case "noThenChatSheet": return "noThenChatSheet";
       default: return null;
     }
+  }
+
+  // What a press on More options of the question `id` opens (S6.4): the
+  // sheet of every option, which lists the buttons given here, the bar's as
+  // it stands at the press. Null, and nothing opens, for a question the view
+  // does not list, where its bar offers no such sheet, having four options
+  // or fewer or none to tap, while its version is withheld, and while the
+  // bottom's controls wait. A tap in the sheet is `tapOption`'s to answer.
+  moreOptions(id: string): OptionButton[] | null {
+    const question = this.#question(id), bar = question?.screen.bar;
+    if (question === null || bar === undefined || bar.type !== "options" || question.shown === null || this.#deps.still.waits()) return null;
+    return bar.moreSheet;
   }
 
   // John took the version the question `id` changed to, under its bar's changed line (S6.8): it is the version on screen from now on.
@@ -384,9 +417,9 @@ export class OpenQuestions {
     this.#draw();
   }
 
-  // The version of the question `id` on screen, which a Reply's or a No,
-  // then chat's sheet takes; null for a question the view does not list, and
-  // while its version is withheld.
+  // The version of the question `id` on screen, which a Reply's sheet, a
+  // No, then chat's and a steward's letter sheet take; null for a question
+  // the view does not list, and while its version is withheld.
   version(id: string): Shown<Item> | null {
     return this.#question(id)?.shown ?? null;
   }

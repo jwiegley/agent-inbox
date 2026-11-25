@@ -13,8 +13,11 @@
 // from a chat's row by E. And, in the desktop projects, the four held
 // presses of the fix wave (W11, W21): while John writes, a press that a hand
 // holds on a pinned option, a chip, Send again and a message's Undo is taken
-// by that control. web/README.md, "The W3 runbook rows", names the row each
-// test stands for.
+// by that control. And last, the parity pass's Task 24: the menu of the
+// chat's bar, More, whose Copy id copies the chat's id; and, by John's J60,
+// a menu of seven options pinned over the composer, answered from More
+// options.
+// web/README.md, "The W3 runbook rows", names the row each test stands for.
 //
 // The run has one fleet, which the four projects use one after another, and
 // what one test sent stays sent. So each test asks for what it needs first,
@@ -33,6 +36,8 @@
 // project the held chip's word besides; into dev-menu's pane one, row 10's
 // Send again. Row 8 sets dev-prose to queue and ends the queue itself, so
 // that its message has the session's reply as row 7's has.
+// The last test, the menu of seven, types one more: the sixth option, into
+// dev-menu's pane, and then brings dev-menu back to its own menu.
 // It leaves dev-menu at an open menu, with messages of John's held in its
 // chat under their Send again; dev-prose's chat in the stream; dev-limited's
 // chat out of it and no hold on that session; the steward's question open;
@@ -44,7 +49,8 @@ import { expect, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
 import { agentIds, agentsAfter, box, chatRow, message, openChat, openSessionChat, own, ownDevice, recordLines, said, say, taps } from "./support/chat";
 import { readEnv } from "./support/env";
 import {
-  declare, fleet, later, laterSoon, MENU_OPEN, openForm, paneHolds, paneText, queueOff, queueOn, scan, STRICT_TAKEN, times, typedIn, typedOnce,
+  answerMenuInThePane, declare, fleet, later, laterSoon, MENU_OPEN, menuOf, openForm, paneHolds, paneText, queueOff, queueOn, scan, settleMenu, STRICT_TAKEN, times, typedIn,
+  typedOnce,
 } from "./support/fleet";
 import { dump, HAND_MS, HOLD_S, itemWrites, member, open, openItem, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, SETTLE_MS, waitedOut, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
@@ -841,4 +847,110 @@ test("aHeldPressOnAMessagesUndoUndoesItWhileJohnWrites", async ({ fresh }, info)
   expect(paneText(MENU), "nothing was typed into dev-menu's pane: its menu stands as it stood").toBe(pane);
   expect(seen.paths("DELETE").filter((path) => path.startsWith("/v1/holds/")), "one press, one Undo").toEqual(["/v1/holds/" + hold]);
   expect(posted(seen), "one message, undone").toHaveLength(1);
+});
+
+// The chat's bar's More (the parity pass's Task 24): it opens the chat's menu, which holds Copy id and no Not a
+// question, with the focus on its entry; a press elsewhere shuts it, and so does Escape, which hands the focus back
+// to More; Copy id shuts it and hands the clipboard the chat's own id. Nothing of it writes to hera. What the page
+// writes to the clipboard is kept by the test, and goes nowhere else.
+test("theChatsBarsMoreOpensItsMenuAndCopyIdCopiesTheChatsId", async ({ fresh }, info) => {
+  const { page, seen } = await ownDevice(fresh, 0);
+  await page.evaluate(() => {
+    const copied: string[] = [];
+    Reflect.set(window, "e2eCopied", copied);
+    const writeText = (written: string): Promise<void> => {
+      copied.push(written);
+      return Promise.resolve();
+    };
+    const clipboard: Clipboard | undefined = navigator.clipboard;
+    if (clipboard === undefined) Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    else Object.defineProperty(clipboard, "writeText", { configurable: true, value: writeText });
+  });
+  const copies = (): Promise<unknown> => page.evaluate((): unknown => Reflect.get(window, "e2eCopied"));
+  await openChat(page, PROSE);
+  const chat = page.getByTestId("chat"), more = page.getByTestId("chat-more"), menu = page.getByTestId("chat-bar").locator(".menu"), copy = page.getByTestId("chat-menu-copy");
+  const id = (await chat.getAttribute("data-item")) ?? "";
+  expect(id, "the chat's own id").toMatch(/^chat:/);
+  const written = (): string[] => seen.paths("POST").filter((path) => path !== "/v1/presence");
+  const before = written();
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+  await expect(menu).toHaveCount(0);
+
+  // More opens the menu: its one entry, in view and with the focus, and nothing that marks the chat as no question.
+  await more.click();
+  await expect(more).toHaveAttribute("aria-expanded", "true");
+  await expect(menu.getByRole("button")).toHaveText(["Copy id"]);
+  await expect(copy).toBeInViewport({ ratio: 1 });
+  await expect(copy).toBeFocused();
+  await expect(menu).not.toContainText("Not a question");
+  // A press anywhere else shuts it.
+  await page.getByTestId("chat-title").click();
+  await expect(menu).toHaveCount(0);
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+  if (!info.project.name.endsWith("-phone")) {
+    // A keyboard: Escape shuts the menu and leaves the chat, and More has the focus again.
+    await more.click();
+    await expect(copy).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(chat).toHaveAttribute("data-item", id);
+    await expect(more).toBeFocused();
+  }
+
+  // Copy id: the menu shuts, and the clipboard was handed the chat's id, once.
+  await more.click();
+  await copy.click();
+  await expect(menu).toHaveCount(0);
+  await expect.poll(copies, "what Copy id put on the clipboard").toEqual([id]);
+  await expect(chat).toHaveAttribute("data-item", id);
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(written(), "nothing of the menu wrote to hera").toEqual(before);
+});
+
+// John's J60 (2026-11-24; the parity pass's Task 24): a question of more than four options shows four on its pinned
+// panel and More options, as on its own screen. dev-menu's menu of seven is pinned over its session's chat; the
+// sheet lists all seven, and a tap on the sixth, which only the sheet lists, answers with the key hera served for
+// it, by the path `screen`, once. The seven is one call of the session's, opened in place of its menu: whatever
+// stands in the pane afterwards, dev-menu is brought back to its own menu.
+test("aPinnedMenuOfSevenAnswersItsSixthFromMoreOptions", async ({ fresh }) => {
+  test.setTimeout(LONG_TEST_MS);
+  // dev-menu's menu, where a test before left one open, is answered in its pane: the seven opens only then.
+  await answerMenuInThePane();
+  menuOf("seven");
+  try {
+    const { page, seen } = await ownDevice(fresh, 0);
+    const asked = question(page, MENU);
+    await expect(asked).toBeVisible({ timeout: ROW_WAIT_MS });
+    const id = (await asked.getAttribute("data-item")) ?? "";
+    await openSessionChat(page, MENU);
+    const panel = pinnedOf(page, id), shown = panel.getByTestId("option"), sheet = page.getByTestId("sheet"), every = sheet.getByTestId("sheet-option");
+    const keysOf = (options: Locator): Promise<(string | null)[]> => options.evaluateAll((all) => all.map((one) => one.getAttribute("data-key")));
+    await expect(panel).toHaveAttribute("data-bar", "options");
+    await expect(shown).toHaveCount(4);
+    const lines = await recordLines(page);
+
+    // More options takes its press once the panel's controls wait no more, which its options say: they share the bottom's one clock.
+    await expect(shown.first()).toBeEnabled();
+    await panel.getByTestId("more-options").click();
+    await expect(sheet).toHaveAttribute("data-sheet", "more-options");
+    await expect(every).toHaveCount(7);
+    const sixth = every.nth(5), key = (await sixth.getAttribute("data-key")) ?? "";
+    expect(key, "the key hera served for the sixth option").not.toBe("");
+    expect(await keysOf(shown), "the sixth option stands in the sheet alone").not.toContain(key);
+    expect(seen.bodies("POST", "/answer"), "opening the sheet answered nothing").toEqual([]);
+
+    // The sixth, tapped: the sheet closes, and the question is answered once, with that key.
+    await sixth.click();
+    await expect(sheet).toHaveCount(0);
+    await expect.poll(() => seen.responses("POST", "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+    expect(seen.paths("POST").filter((path) => path.endsWith("/answer"))).toEqual(["/v1/items/" + id + "/answer"]);
+    expect(seen.bodies("POST", "/answer").map((body) => [member(body, "choice"), member(body, "path")])).toEqual([[key, "screen"]]);
+    await expect.poll(async () => (await lines.strip()).map(([line]) => line), "the strip's lines").toContain("Answered " + key + " \u00B7 " + MENU);
+    await expect.poll(() => pinnedOf(page, id).evaluateAll((panels) => (panels.length === 0 ? "gone" : panels[0]?.getAttribute("data-bar") ?? "none")),
+      { message: "the pinned question is resolved, or has left", timeout: RECORDED_WAIT_MS }).toMatch(/^(?:resolved|gone)$/);
+    await page.waitForTimeout(NOTHING_SENT_MS);
+    expect(itemWrites(seen), "one tap, one write").toHaveLength(1);
+  } finally {
+    settleMenu();
+  }
 });

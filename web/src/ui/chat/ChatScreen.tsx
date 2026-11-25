@@ -65,15 +65,18 @@
 //   chat/questions.ts): the open questions of the chat's session, each on
 //   the item screen's panel, collapsed while John writes. Their one list is
 //   held for this screen by that file's hook; this screen wires their
-//   presses to core. An option's tap and Chat about this are writes of the
-//   bottom's, begun through its record as a chip's is, so that everything in
-//   the bottom waits while one of them is out; a tap answers the version on
-//   screen, by the list. Reply and No, then chat open the one-line text
-//   sheet (ui/item/ReplySheet.tsx) over the chat, where the list says the
-//   press opens one, on the version the list gives at each Send; after
-//   either the chat stays as it is. A question that left the stream offers
-//   Next, which goes on from the chat, and Pane pushes the pane of the
-//   session that asks, over the chat. No key answers a pinned question;
+//   presses to core. An option's tap, on its bar or in the sheet of every
+//   option, and Chat about this are writes of the bottom's, begun through
+//   its record as a chip's is, so that everything in the bottom waits while
+//   one of them is out; a tap answers the version on screen, by the list.
+//   Reply and No, then chat open the one-line text sheet, a steward's Reply
+//   its letter sheet and More options the sheet of every option (John's
+//   J60; QuestionSheet of PinnedQuestions.tsx), over the chat, where the
+//   list says the press opens one, on the version the list gives at each
+//   Send; after any of them the chat stays as it is. A question that left
+//   the stream offers Next, which goes on from the chat, and Pane pushes the
+//   pane of the session that asks, over the chat. No key answers a pinned
+//   question;
 // - whether John writes (chat/writing.ts): core's record decides, one for a
 //   session's chat, asked in each drawing with whether the chat takes text.
 //   The screen tells it where the focus went and where a pointer came down,
@@ -86,9 +89,16 @@
 //   asks for it behind a pinned question's sheet. Its Send
 //   waits with the bottom, as the model's view says in each drawing: hera's
 //   answer brings the confirmation, and no press of John's. And a pinned
-//   question's text sheet, which that record opens, keeps to its question,
-//   and closes under the cover; its Send, the button's and the send key's,
-//   closes it once hera holds the write or the device cannot tell;
+//   question's sheet, which that record opens, keeps to its question, and
+//   closes under the cover; the Send of a text sheet and of a letter sheet,
+//   the button's and the send key's, closes it once hera holds the write or
+//   the device cannot tell, and a tap in the sheet of every option closes
+//   that sheet and answers. And the bar's menu, More, which that record
+//   opens and shuts: it takes the focus as it opens, is shut by a press
+//   anywhere but in it and on its button, and by Escape, and gives the
+//   focus back to its button where the shutting left the focus nowhere, as
+//   an item's menu does; its Copy id copies the chat's id, and says nothing
+//   (Q12);
 // - where the chat goes on to (chat/goOn.ts): back, where it was pushed over
 //   an item's screen, and else on through the pass the item's screen walks.
 //   Leaving the chat writes through the model and goes on at once; a send
@@ -97,9 +107,9 @@
 // - the keys (section 8's Chat row): the page's one key listener hands this
 //   screen the key map's actions while it stands, through the detail's one
 //   taker, which this screen gives its hands (ui/keys.ts): each key goes to
-//   the hand of the control of the same name; under the confirmation only
-//   Escape is the chat's, and under a pinned question's sheet Escape and
-//   the sheet's send key.
+//   the hand of the control of the same name; under the confirmation and
+//   under the bar's menu only Escape is the chat's, and under a pinned
+//   question's sheet Escape and the sheet's send key.
 //
 // The strip is the page's: the frame hands it in with what it pins, and it
 // is laid over a room of its own between the bar and the list, so that none
@@ -133,11 +143,12 @@ import { titleBeforeLoading } from "../../core/chat/sessionChat";
 import { Writing } from "../../core/chat/writing";
 import type { ChatPart } from "../../core/chat/writing";
 import type { TypeSize } from "../../core/item/answerBar";
-import { TextSheet } from "../../core/item/sheets";
+import { ConditionSheet as Condition, TextSheet } from "../../core/item/sheets";
+import { focusAtShut, focusGoesBack } from "../../core/stream/over";
 import type { Item } from "../../core/wire/item";
 import type { JsonValue } from "../../core/wire/json";
+import { copyText } from "../../ports";
 import { signalOf } from "../cells";
-import { ReplySheet } from "../item/ReplySheet";
 import { chatKey } from "../keys";
 import type { ChatTaker } from "../keys";
 import { ChatBar } from "./ChatBar";
@@ -146,7 +157,7 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import type { ListScroll } from "./listScroll";
 import { MessageList } from "./MessageList";
 import { partOf, takerOf } from "./part";
-import { PinnedQuestions, usePinnedQuestions } from "./PinnedQuestions";
+import { PinnedQuestions, QuestionSheet, usePinnedQuestions } from "./PinnedQuestions";
 import type { PinnedHands } from "./PinnedQuestions";
 import { atTap } from "./tap";
 
@@ -201,6 +212,13 @@ function pressed(event: MouseEvent): HTMLElement | null {
   return event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
 }
 
+// The sheet open over the chat as core's record holds it (chat/over.ts),
+// whose opener is an element of the page; and of those the two that have a
+// Send, a text sheet and a steward's letter sheet.
+type OpenSheet = OpenChatSheet<HTMLElement>;
+type OpenText = Extract<OpenSheet, { kind: "reply" | "no-then-chat" }>;
+type OpenLetters = Extract<OpenSheet, { kind: "condition" }>;
+
 export interface ChatRegionProps {
   // The chat's id.
   id: string;
@@ -221,6 +239,10 @@ export interface ChatRegionProps {
   onPane: (() => void) | null;
   // The button that shows and hides the inspector, for the bar; nothing where the page offers no inspector.
   inspector?: ComponentChildren;
+  // The bar's menu: whether it is open, the press on More, and its Copy id.
+  menuOpen: boolean;
+  onMenu: (event: MouseEvent) => void;
+  onCopyId: () => void;
   // The focus went to something in the screen, and a pointer came down on something in it: each with the part of the chat it landed on.
   onFocused: (part: ChatPart) => void;
   onPressed: (part: ChatPart) => void;
@@ -228,6 +250,8 @@ export interface ChatRegionProps {
   onReleased: () => void;
   // What the frame pins under the bar.
   pinned?: ComponentChildren;
+  // Where the screen finds its own root, for the focus its menu takes; none where nothing asks.
+  rootRef?: { current: HTMLDivElement | null };
   // The list, the pinned bottom, and what stands over the chat.
   children?: ComponentChildren;
 }
@@ -239,9 +263,10 @@ export interface ChatRegionProps {
 export function ChatRegion(props: ChatRegionProps): VNode {
   return (
     <div class="chat" data-testid="chat" data-item={props.id} data-listed={flag(props.listed)} data-positron={flag(props.positron)} data-bottom={props.bottom}
-      data-writing={flag(props.writing)} onFocusIn={(event) => props.onFocused(partOf(event.target))}
+      data-writing={flag(props.writing)} ref={props.rootRef} onFocusIn={(event) => props.onFocused(partOf(event.target))}
       onPointerDown={(event) => props.onPressed(partOf(event.target))} onPointerUp={() => props.onReleased()} onPointerCancel={() => props.onReleased()}>
-      <ChatBar title={props.title} tag={props.tag} onBack={props.onBack} onPane={props.onPane} inspector={props.inspector} />
+      <ChatBar title={props.title} tag={props.tag} onBack={props.onBack} onPane={props.onPane} inspector={props.inspector} menuOpen={props.menuOpen} onMenu={props.onMenu}
+        onCopyId={props.onCopyId} />
       {props.pinned}
       {props.children}
     </div>
@@ -407,6 +432,42 @@ export function ChatScreen(props: ChatScreenProps): VNode {
     else over.behind();
   }, [hidden, over, prompted]);
 
+  // The bar's menu, as that record says in this drawing. It takes the focus
+  // as it opens, on the entry its bar marks for it, which starts no write,
+  // and is shut by a press anywhere but in it and on the control that
+  // opened it; once it has shut, that control has the focus again, where
+  // the shutting left the focus nowhere (stream/over.ts's focusGoesBack, as
+  // an item's menu): this effect runs once the page is painted, a frame
+  // after the shut, and a control that was pressed to shut the menu keeps
+  // the focus.
+  const root = useRef<HTMLDivElement>(null);
+  const menuOpener = useRef<HTMLElement | null>(null);
+  const menuShown = stood.menu;
+  useEffect(() => {
+    if (!menuShown) {
+      if (focusGoesBack(focusAtShut(document.activeElement, document.body))) menuOpener.current?.focus();
+      menuOpener.current = null;
+      return undefined;
+    }
+    root.current?.querySelector<HTMLElement>('.menu [data-focus="true"]')?.focus();
+    const away = (event: PointerEvent): void => {
+      const target = event.target;
+      if (!(target instanceof Element) || target.closest(".menu") !== null || menuOpener.current?.contains(target) === true) return;
+      over.shutMenu();
+    };
+    document.addEventListener("pointerdown", away, true);
+    return () => document.removeEventListener("pointerdown", away, true);
+  }, [menuShown, over]);
+  // More opens the menu, and shuts it; Copy id copies the chat's id, and the menu shuts.
+  const toggleMenu = (event: MouseEvent): void => {
+    if (!stood.menu) menuOpener.current = pressed(event);
+    over.toggleMenu();
+  };
+  const copyChatId = (): void => {
+    over.shutMenu();
+    void copyText(id);
+  };
+
   // John's own quick replies in this drawing, as core gives them of his list, and of whether a pinned panel offers options.
   void signalOf(writes.changes).value;
   const sending = writes.busy;
@@ -471,18 +532,38 @@ export function ChatScreen(props: ChatScreenProps): VNode {
 
   // The presses of the pinned questions' panels, each handed to core. An
   // option's tap and Chat about this are writes of the bottom's, begun
-  // through its record inside the press; what a press on Reply or on Chat
-  // opens is the list's to say at the press, and a sheet is opened on the
-  // version the list gives at each Send (7.6), with the control pressed as
-  // its opener. After a Chat about this the chat stays as it is.
+  // through its record inside the press; what a press on Reply, on Chat or
+  // on More options opens is the list's to say at the press, and a sheet is
+  // opened on the version the list gives at each Send (7.6), with the
+  // control pressed as its opener. A steward's letter sheet opens on the
+  // letter and the condition the session keeps of its question, and its Send
+  // is the list's answer with a condition. After a Chat about this the chat
+  // stays as it is.
   const pins = pinned.list;
+  const answer = (questionId: string, key: string): void => void (pins === null ? undefined : writes.run(() => pins.tapOption(questionId, key)));
   const hands: PinnedHands = {
-    answer: (questionId, key) => void (pins === null ? undefined : writes.run(() => pins.tapOption(questionId, key))),
+    answer,
     showNewVersion: (questionId) => pins?.takeNewVersion(questionId),
     next: goOn,
     reply: (question, event) => {
-      if (pins === null || pins.opens(question.id, "reply") !== "replySheet") return;
-      over.open(question, { kind: "reply", text: new TextSheet(session.flow, "reply", () => pins.version(question.id)) }, pressed(event));
+      if (pins === null) return;
+      const version = (): ReturnType<typeof pins.version> => pins.version(question.id);
+      switch (pins.opens(question.id, "reply")) {
+        case "replySheet":
+          over.open(question, { kind: "reply", text: new TextSheet(session.flow, "reply", version) }, pressed(event));
+          return;
+        case "letterSheet": {
+          const condition = new Condition({ answer: (shown, key, letterCondition) => pins.answerLetter(question.id, shown, key, letterCondition) }, version, session.letters);
+          over.open(question, { kind: "condition", condition }, pressed(event));
+          return;
+        }
+        default:
+          return;
+      }
+    },
+    moreOptions: (question, event) => {
+      const options = pins?.moreOptions(question.id) ?? null;
+      if (options !== null) over.open(question, { kind: "more-options", options }, pressed(event));
     },
     chat: (question, event) => {
       if (pins === null) return;
@@ -503,18 +584,39 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   // sheet that has ended, held or uncertain, closes, where it is still the
   // one open. The chat stays as it is: the chat hera names for a No, then
   // chat is this one. A refused Send leaves the sheet open on its line.
-  const afterText = async (open: OpenChatSheet<HTMLElement>, sent: Promise<void>): Promise<void> => {
+  const afterText = async (open: OpenText, sent: Promise<void>): Promise<void> => {
     await sent;
     if (open.text.state.get().closed !== null && over.isOpen(open)) over.close();
   };
-  // The Send of the sheet `open`, as its Send button's press; and the
-  // sheet's send key (section 8), which sends the sheet that is open and
-  // drawn, and says whether one stood.
-  const sendText = (open: OpenChatSheet<HTMLElement>): void => void afterText(open, open.text.send());
+  // The letter sheet's Send, which is the list's answer on the version on
+  // screen: once the flow has taken it the sheet closes, where it is still
+  // the one open. A refused Send leaves the sheet open on its line, and one
+  // the list did not make leaves it as it was.
+  const sendLetter = async (open: OpenLetters): Promise<void> => {
+    await open.condition.send();
+    if (open.condition.state.get().closed && over.isOpen(open)) over.close();
+  };
+  // The Send of the sheet `open`, as its Send button's press, and it says
+  // whether the sheet has one: a text sheet's and a steward's letter
+  // sheet's; the sheet of every option has none. And the sheet's send key
+  // (section 8), which sends the sheet that is open and drawn, and says
+  // whether one with a Send stood.
+  const sendOpen = (open: OpenSheet): boolean => {
+    switch (open.kind) {
+      case "reply":
+      case "no-then-chat":
+        void afterText(open, open.text.send());
+        return true;
+      case "condition":
+        void sendLetter(open);
+        return true;
+      case "more-options":
+        return false;
+    }
+  };
   const sendSheet = (): boolean => {
     const standing = over.standing;
-    if (standing !== null) sendText(standing);
-    return standing !== null;
+    return standing !== null && sendOpen(standing);
   };
 
   // The keys (section 8's Chat row). An action of the key map, while this
@@ -573,11 +675,11 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   const title = view?.navigationTitle ?? titleBeforeLoading(chat.positron);
   // The sheet that stands over the chat in this drawing, and the question it was opened on, as its panel shows it.
   const sheet = stood.sheet;
-  const asked = sheet === null ? null : questions.find((question) => question.id === sheet.itemId)?.screen.content.question ?? null;
+  const asked = sheet === null ? null : questions.find((question) => question.id === sheet.itemId) ?? null;
   return (
     <ChatRegion id={id} listed={listed} positron={view?.positron ?? chat.positron} bottom={view?.bottom.type} writing={johnWrites} title={title} tag={chat.tag}
-      onBack={props.onBack} onPane={props.onPane} inspector={props.inspector} pinned={props.pinned}
-      onFocused={(part) => writing.focused(part)} onPressed={(part) => writing.pressed(part)} onReleased={() => writing.released()}>
+      onBack={props.onBack} onPane={props.onPane} inspector={props.inspector} pinned={props.pinned} menuOpen={menuShown} onMenu={toggleMenu} onCopyId={copyChatId}
+      rootRef={root} onFocused={(part) => writing.focused(part)} onPressed={(part) => writing.pressed(part)} onReleased={() => writing.released()}>
       <MessageList drawn={drawn} list={list} scroll={scroll} entries={entries} listed={listed} firstUnread={view?.firstUnreadId ?? null}
         liveLine={view?.liveLine ?? null}
         name={view?.title ?? title} timeZone={timeZone} origin={location.origin} atEnd={standing.value} rows={offered.rows} waits={offered.waits}
@@ -600,8 +702,9 @@ export function ChatScreen(props: ChatScreenProps): VNode {
           onCancel={() => model.cancelPrompt()} />
       )}
       {sheet !== null && (
-        <ReplySheet kind={sheet.kind} sheet={sheet.text} question={asked} opener={sheet.opener} onSend={() => sendText(sheet)}
-          onCommand={(yes) => void afterText(sheet, sheet.text.answerCommand(yes))} onCancel={() => over.close()} />
+        <QuestionSheet open={sheet} question={asked} busy={sending} onSend={() => void sendOpen(sheet)}
+          onCommand={(yes) => void (sheet.kind === "reply" || sheet.kind === "no-then-chat" ? afterText(sheet, sheet.text.answerCommand(yes)) : undefined)}
+          onAnswer={(key) => answer(sheet.itemId, key)} onClose={() => over.close()} />
       )}
     </ChatRegion>
   );
