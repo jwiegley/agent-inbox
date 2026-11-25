@@ -5648,6 +5648,27 @@ had each written out. Nothing John reads changed, and no line was added.
   what is left of the wait and draws its screen once more then. The
   stream's list keeps its own, by another rule: one timer for the earliest
   wait of its rows, kept across the drawings between.
+- **A control drawn waiting is always drawn again** (`settleIn` of
+  `ui/look/useSettled.ts`; a mend, found by this task's own end-to-end run
+  and made in a commit of its own). An effect runs a frame or more after its
+  drawing. A drawing made in the last moments of a wait read, of core, that
+  its controls waited, and drew them so; by its effect the wait was over,
+  core said that nothing was left, and the effect, which had just cleared
+  the timer of the drawing before, set none. The controls then stood
+  disabled and `aria-busy` until something else drew the screen: on
+  Settings, whose screen has no clock, until John typed or changed
+  something. `theQuickRepliesEditorKeepsHisList` met it once in
+  `chromium-desktop`, at a load of 8 to 11 with the run at background
+  priority: after a move and an edit of a reply, `Remove` stayed disabled
+  for the click's 20 s. Each of the seven screens had the same three parts
+  written out, and so the same gap. The hook now asks core in the drawing
+  too, once the screen has told core of that drawing, and where the drawing
+  showed a wait that is over by the effect it draws the screen again at
+  once. What is left: the hook's reading in the drawing is taken a few
+  lines after the screen's own, so a drawing whose two readings fall either
+  side of the wait's last millisecond is not drawn again; the pane's and
+  the strip's are exact, the hook reading first there or of the same
+  number.
 - **One `flag`**, the function that writes a state as `true` or as no
   attribute: `ui/side/SessionRow.tsx` exports it, as it did for the Fleet's
   files, and the eleven other files that had it written out take it from

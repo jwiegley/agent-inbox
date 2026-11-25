@@ -28,6 +28,7 @@ import { Notice } from "../../src/ui/look/Notice";
 import { RootHeading } from "../../src/ui/look/RootHeading";
 import { SheetShell } from "../../src/ui/look/SheetShell";
 import { tapEnds, tapTaken } from "../../src/ui/look/tapEnds";
+import { settleIn } from "../../src/ui/look/useSettled";
 import { Time } from "../../src/ui/look/Time";
 import { PairFailed } from "../../src/ui/pair/PairScreen";
 import { ThemeSetting } from "../../src/ui/settings/ThemeSetting";
@@ -738,14 +739,40 @@ describe("what the screens share, each written once", () => {
   const files = listFiles("src/ui").filter((file) => file.endsWith(".ts") || file.endsWith(".tsx"));
   const textOfFile = (file: string): string => readText("src/ui/" + file);
 
+  // Found by the task's own end-to-end run (e2e/settings.spec.ts, theQuickRepliesEditorKeepsHisList, in chromium-desktop: Remove
+  // stayed `disabled`, `aria-busy`, for the click's 20 s). An effect runs a frame or more after its drawing. A drawing made in the
+  // last moments of a wait reads, of core, that its controls wait, and is drawn so; by its effect the wait is over, core says that
+  // nothing is left, and the effect, which has just cleared the timer of the drawing before, sets none: the controls stood
+  // drawn waiting, and taking nothing, until something else drew the screen. As each of the seven screens had it written out.
+  it("aDrawingThatDrewAWaitIsDrawnAgainThoughTheWaitWasOverByItsEffect", () => {
+    // What the effect sets its timer for: `drawnWaiting` is what core said in the drawing, `left` what it says in the effect.
+    // The wait still runs: its time is waited out, whatever the drawing read.
+    expect([settleIn(true, 120), settleIn(false, 120), settleIn(true, 1)]).toEqual([120, 120, 1]);
+    // Nothing waited in the drawing and nothing waits now: no timer, and no drawing.
+    expect(settleIn(false, null)).toBeNull();
+    // Drawn waiting, and the wait was over by the effect: drawn again at once.
+    expect(settleIn(true, null)).toBe(0);
+  });
+
   it("theOneHookDrawsAScreenAgainOnceAWaitHasHadItsTime", () => {
-    // Held whole and as one string (W4's residual round, E7), since each of its three parts alone leaves a control drawn waiting
-    // until something else draws the screen: a count that the drawing reads; an effect with NO list of inputs, so that each drawing
-    // asks core anew for what is left of the wait, in the effect, and sets the timer for it; and the timer, which moves the count
-    // and is cleared with the drawing it was set by.
+    // Held whole and as one string (W4's residual round, E7), since each of its parts alone leaves a control drawn waiting
+    // until something else draws the screen: a count that the drawing reads; core asked in the drawing whether anything waits,
+    // once the screen has told it of the drawing; an effect with NO list of inputs, so that each drawing asks core anew for what
+    // is left of the wait, in the effect, and sets the timer for it, or for a drawing at once where the drawing drew a wait that is
+    // over by then (settleIn); and the timer, which moves the count and is cleared with the drawing it was set by.
     expect(textOfFile("look/useSettled.ts")).toContain("export function useSettled(left: () => number | null): void {\n  const settled = useSignal(0);\n"
-      + "  void settled.value;\n  useEffect(() => {\n    const ms = left();\n    if (ms === null) return undefined;\n"
+      + "  void settled.value;\n  const drawnWaiting = left() !== null;\n  useEffect(() => {\n    const ms = settleIn(drawnWaiting, left());\n"
+      + "    if (ms === null) return undefined;\n"
       + "    const timer = window.setTimeout(() => {\n      settled.value += 1;\n    }, ms);\n    return () => window.clearTimeout(timer);\n  });\n}\n");
+    // Each caller asks only after it has told core of the drawing, so that the hook reads, in the drawing, the wait the drawing shows.
+    for (const [file, told] of [["health/HealthScreen.tsx", "acks.drew("], ["history/HistoryScreen.tsx", "writes.drew(view);"],
+      ["history/HistoryScreen.tsx", "undo.drawn(hidden);"], ["settings/SettingsScreen.tsx", "editor.drawn(settings.quick_replies);"],
+      ["health/ReviewScreen.tsx", "asked.drawn(hidden);"], ["health/Reload.tsx", "asked.drawn(hidden);"],
+      ["item/Strip.tsx", "const heldMs = stripHeldMs(place.current, read);"]] as const) {
+      const text = textOfFile(file);
+      expect(text.indexOf(told), file + " " + told).toBeGreaterThan(-1);
+      expect(text.indexOf(told), file + " " + told).toBeLessThan(text.indexOf("useSettled("));
+    }
     // Each screen that waits calls it once, with core's own answer of how long is left.
     const callers: [string, string][] = [
       ["health/HealthScreen.tsx", "useSettled(() => acks.waitsFor());"],
