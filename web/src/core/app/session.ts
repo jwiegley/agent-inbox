@@ -494,6 +494,9 @@ export class InboxSession {
       onFault: this.#fault,
       // By the newest snapshot the session holds of the chat, in the stream or out of it.
       heldAsPositron: async (chatId) => this.stored(chatId)?.positron === true,
+      // The channel between the tabs: an Undo's text the flow put back here is told on it, and another tab's telling is the
+      // flow's to hear, for the chat's open composer (W7's decision 9).
+      channel: deps.channel,
     });
     this.fleet = new FleetModel({
       call: (endpoint) => this.flow.call(endpoint),
@@ -536,7 +539,8 @@ export class InboxSession {
       this.line.subscribe((line) => {
         this.#lineUntilMs = line === null ? null : this.#now() + LINE_MS;
       }),
-      // Another tab wrote the settings' record; a message of any other shape is its own listener's.
+      // Another tab wrote the settings' record; a message of any other shape is its own listener's: a touch the voice's, a
+      // pane's taking the lease's, and an Undo told from another tab the flow's.
       deps.channel.subscribe((message) => {
         if (settingsTold(message)) void this.#hearSettings();
       }),

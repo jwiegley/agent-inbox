@@ -140,6 +140,20 @@
 // was tried never moves to one by its age: it waits in the outbox for its
 // chat's composer.
 //
+// Two windows and an Undo (the design, 7.8; W7's decision 9, built by
+// default, pending John's Q31). The Undo of a message is one window's, and
+// the chat's composer may be open in another, where the stored draft the
+// words went to here is what that composer's next write replaces. So each
+// text an Undo puts back through the flow (`putTextBack`) is told to the
+// browser's other windows on the channel, `{"t":"undone","chat":...,
+// "message":...}`, by the chat's id and the message's; and where the words
+// went to a personal chat's stored draft the message carries them too, as
+// `text`. That is the one message of the channel that holds text: in the
+// browser only, written to no store by the window that hears it, and never
+// a Positron chat's, whose telling is the two ids alone (C1.6). The flow
+// that hears one hands it to the chat's open composer (`chatOpened`), and
+// with none open does nothing: the words are in the stored draft.
+//
 // Who says a chat is Positron's when a message of it is sent or put back
 // (C3.4: nothing goes to a Positron chat from the outbox; C1.6: nothing of
 // one is stored): the flow asks `heldAsPositron`, which the session answers
@@ -164,7 +178,7 @@ import { answer as answerCall, answerBody, cancelHold, chatDone, drop as dropCal
 import type { AnswerParts, AnswerPath, Endpoint } from "../net/endpoints";
 import { Cell } from "../observe";
 import { LOCK_OUTBOX } from "../ports";
-import type { LockPort } from "../ports";
+import type { ChannelPort, LockPort } from "../ports";
 import { JournalError } from "../security/journal";
 import type { DraftStore } from "../store/drafts";
 import { OutboxRefused, goesByItself } from "../store/outbox";
@@ -257,6 +271,22 @@ export type WriteOp = { type: "read" } | { type: "noise" } | { type: "more" } | 
 // back from a hold undone, whose id hera has bound.
 export type TakeBack = (text: string, line: string | null, id: string | null) => void;
 
+// What an open chat's composer is told when another window of the browser
+// says that John undid there the message `messageId` of the chat
+// (`chatOpened`): `text` is its words, where that window's flow wrote them
+// to the chat's stored draft, and null where the telling is the two ids
+// alone, a Positron chat's and one whose words have another place.
+export type UndoneElsewhere = (messageId: string, text: string | null) => void;
+
+// An open chat's composer, as the flow holds it.
+interface Composer { takeBack: TakeBack; undoneElsewhere: UndoneElsewhere | null }
+
+// What became of a text the flow was to put into a chat's stored draft
+// (`toStoredDraft`): the store took it; the chat is held as Positron, and
+// nothing took it; or it has another place, an open composer's or the
+// flow's own memory, and for a closed flow none.
+type DraftWrite = "stored" | "positron" | "elsewhere";
+
 // A text the flow keeps for the composer a chat opens next
 // (`takeTextsBack`), with the message id it waited in the outbox under: null
 // for a text that came back from a hold undone, whose id hera has bound, and
@@ -295,11 +325,14 @@ export interface FlowMarks { sending: ReadonlySet<string>; queued: ReadonlySet<s
 // says whether the session holds the chat as a Positron chat, by the newest
 // snapshot it has of it, in the stream or out of it: a flow given none holds
 // no chat as Positron, and where it rejects, the flush, the move or the put
-// back that asked ends there, with nothing of that chat sent or stored.
+// back that asked ends there, with nothing of that chat sent or stored;
+// `channel` is this tab's port on the channel between the browser's tabs, on
+// which an Undo's text put back here is told to the other windows and theirs
+// is heard: a flow given none tells no one and hears nothing.
 export interface FlowDeps { client: Pick<GatewayClient, "call">; outbox: Outbox; drafts: DraftStore; locks: LockPort; holdMs: () => number;
   offline: () => boolean; now: () => number; timeZone: string; deviceId: string | null; newId?: () => string;
   onUndo?: (answerId: string | null, target: string) => void; onItemChanged?: (itemId: string) => void; onFault?: (error: unknown) => void;
-  heldAsPositron?: (chatId: string) => Promise<boolean> }
+  heldAsPositron?: (chatId: string) => Promise<boolean>; channel?: ChannelPort }
 
 // The receipt states an answer settles in (C1.2): every state after `sending`.
 const FINAL_RECEIPTS: ReadonlySet<string> = new Set(["recorded", "awaiting_confirmation", "unconfirmed", "uncertain", "refused", "sent", "applied",
@@ -659,6 +692,18 @@ const UNDONE: UndoOutcome = { type: "undone" };
 const WAITING: UndoOutcome = { type: "waiting" };
 const NOTHING: UndoOutcome = { type: "nothing" };
 
+// What a message of the channel tells of an Undo in another window: the
+// chat and the message it names and, where it carries them, the words;
+// `{"t":"undone","chat":...,"message":...}` with or without `text`. null for
+// a message of any other shape: the channel is every tab's, for whatever
+// the tabs tell each other.
+function undoneTold(message: JsonValue): { chat: string; message: string; text: string | null } | null {
+  if (typeof message !== "object" || message === null || Array.isArray(message) || message["t"] !== "undone") return null;
+  const chat = message["chat"], id = message["message"], text = message["text"];
+  if (typeof chat !== "string" || typeof id !== "string" || (text !== undefined && typeof text !== "string")) return null;
+  return { chat, message: id, text: text ?? null };
+}
+
 function refused(line: string): { type: "refused"; line: string } {
   return { type: "refused", line };
 }
@@ -797,7 +842,7 @@ export class AnswerFlow {
   // reads and sets across a wait (C1.6), as the session's text cache has one.
   #purges = 0;
   // The composer of each chat a screen has open, by chat id (`chatOpened`).
-  readonly #composers = new Map<string, TakeBack>();
+  readonly #composers = new Map<string, Composer>();
   // The texts kept for the composer a chat opens next, by chat id, oldest
   // first, in memory only (`takeTextsBack`), each with its message id and
   // with whether it is a Positron chat's. Those go at a purge of Positron
@@ -833,9 +878,12 @@ export class AnswerFlow {
   // more (`changing`).
   readonly #after: (() => void)[] = [];
   #closed = false;
+  // What ends the flow's listening on the channel between the tabs.
+  readonly #unhear: () => void;
 
   constructor(deps: FlowDeps) {
     this.#deps = deps;
+    this.#unhear = deps.channel?.subscribe((message) => this.#heard(message)) ?? (() => undefined);
   }
 
   // Takes out of the outbox what is not this device's, as a window still on
@@ -1262,9 +1310,14 @@ export class AnswerFlow {
   // this composer goes back to it now (`moveExpiredMessages`). What the flow
   // kept for the chat while none was open is the chat's to ask for
   // (`takeTextsBack`). A closed flow takes no composer.
-  chatOpened(chatId: string, takeBack: TakeBack): () => void {
+  //
+  // `undoneElsewhere`, where the composer gives one, is told of each message
+  // of the chat that another window of the browser says John undid there,
+  // with the words where that window sent them (`heard`). What it throws is
+  // handed to `onFault`.
+  chatOpened(chatId: string, takeBack: TakeBack, undoneElsewhere: UndoneElsewhere | null = null): () => void {
     if (this.#closed) return () => undefined;
-    this.#composers.set(chatId, takeBack);
+    this.#composers.set(chatId, { takeBack, undoneElsewhere });
     let waits = false;
     for (const [id, chat] of [...this.#leftWaiting]) {
       if (chat !== chatId) continue;
@@ -1273,7 +1326,7 @@ export class AnswerFlow {
     }
     if (waits) void this.moveExpiredMessages(this.#deps.now()).catch(() => undefined);
     return () => {
-      if (this.#composers.get(chatId) === takeBack) this.#composers.delete(chatId);
+      if (this.#composers.get(chatId)?.takeBack === takeBack) this.#composers.delete(chatId);
     };
   }
 
@@ -1295,10 +1348,23 @@ export class AnswerFlow {
   // (`forgetPositronDrafts`). One that is `storable` by its caller, whose
   // chat the session holds as Positron by now, is kept nowhere, as before. A
   // closed flow writes nothing and keeps nothing.
-  async putTextBack(text: string, chatId: string, line: string | null, storable: boolean): Promise<void> {
-    if (this.#closed || this.#handTo(chatId, text, line, null)) return;
-    if (storable) await this.#toStoredDraft(text, chatId, line, null);
-    else this.#keepFor(chatId, { text, id: null }, true);
+  //
+  // `messageId` is the id of the message whose hold was undone, where the
+  // caller knows it: once the text has its place, the Undo is told to the
+  // browser's other windows by the two ids (`tellUndone`), and by the words
+  // too only where the stored draft took them, since the composer of the
+  // chat that another window has open would write that draft over at its
+  // next key. A Positron chat's words, kept here in memory or nowhere, and
+  // words an open composer or this memory took, are never told. With no id
+  // nothing is told, and a closed flow tells nothing.
+  async putTextBack(text: string, chatId: string, line: string | null, storable: boolean, messageId: string | null = null): Promise<void> {
+    if (this.#closed) return;
+    let stored = false;
+    if (!this.#handTo(chatId, text, line, null)) {
+      if (storable) stored = (await this.#toStoredDraft(text, chatId, line, null)) === "stored";
+      else this.#keepFor(chatId, { text, id: null }, true);
+    }
+    if (messageId !== null) this.#tellUndone(chatId, messageId, stored ? text : null);
   }
 
   // The texts the flow keeps for the chat `chatId`, no composer of which was
@@ -1733,8 +1799,9 @@ export class AnswerFlow {
   // `device_revoked` line before anything is signed, sends and keeps nothing,
   // and drops every reply that comes back for a call made before. What it
   // tracked, its marks, its sheet drafts and its strip go at once, and so do
-  // the composers it was told of and the texts it kept for them; the store
-  // of drafts is the pairing's to empty, and the flow writes to it no more.
+  // the composers it was told of and the texts it kept for them, and it
+  // hears the channel no more; the store of drafts is the pairing's to
+  // empty, and the flow writes to it no more.
   close(): void {
     this.#changing(() => {
       this.#closed = true;
@@ -1751,6 +1818,7 @@ export class AnswerFlow {
       this.#reread.clear();
       this.#looks.clear();
       this.#composers.clear();
+      this.#unhear();
       this.#textsBack.clear();
       this.#turnedWhileOut.clear();
       this.#heraTook.clear();
@@ -3593,8 +3661,9 @@ export class AnswerFlow {
           const accepted = reply.value;
           await tookFromOutbox();
           const turned = this.#turnedWhileOut.has(id);
-          // The Undo puts the text back: into the chat's open composer, else its stored draft, which a chat held as Positron never has.
-          const putBack = (): void => void this.putTextBack(text, target, null, true).catch((error: unknown) => this.#fault(error));
+          // The Undo puts the text back: into the chat's open composer, else its stored draft, which a chat held as Positron never
+          // has; and it is told to the other windows, one of which may have queued the message and have the chat open.
+          const putBack = (): void => void this.putTextBack(text, target, null, true, id).catch((error: unknown) => this.#fault(error));
           this.#trackMessage(accepted, L.messageTo(entry.title), turned ? L.messageTo(L.positronItem) : null, turned, putBack,
             !this.#undoStripIsLive(null));
           return went({ type: "held", holdId: accepted.hold_id }, true);
@@ -3702,7 +3771,7 @@ export class AnswerFlow {
     // the composer the chat opens next, since a send of it may have been
     // tried.
     if (!heras) this.#keepFor(target, { text, id }, false);
-    else if (!(await this.#toStoredDraft(text, target, line, id))) this.#giveBack([{ text, id }], target);
+    else if ((await this.#toStoredDraft(text, target, line, id)) === "positron") this.#giveBack([{ text, id }], target);
   }
 
   // Takes `entry`, a message whose chat is held as Positron, out of the
@@ -3743,43 +3812,73 @@ export class AnswerFlow {
   // the id it comes back under, and says whether one is open. What the
   // composer throws is a fault of the page's own: the text was handed over.
   #handTo(chatId: string, text: string, line: string | null, id: string | null): boolean {
-    const takeBack = this.#composers.get(chatId);
-    if (takeBack === undefined) return false;
+    const composer = this.#composers.get(chatId);
+    if (composer === undefined) return false;
     try {
-      takeBack(text, line, id);
+      composer.takeBack(text, line, id);
     } catch (error) {
       this.#fault(error);
     }
     return true;
   }
 
+  // Tells the browser's other windows that John undid here the message
+  // `messageId` of the chat `chatId`, on the channel: by the two ids, and
+  // by `text`, its words, where they are given, which whoever calls gives
+  // only of words a personal chat's stored draft took (`putTextBack`).
+  // Nothing is told by a closed flow, nor by one that was given no channel.
+  #tellUndone(chatId: string, messageId: string, text: string | null): void {
+    if (this.#closed) return;
+    this.#deps.channel?.post(text === null ? { t: "undone", chat: chatId, message: messageId } : { t: "undone", chat: chatId, message: messageId, text });
+  }
+
+  // A message of the channel: another window's telling of an Undo
+  // (`undoneTold`) is handed to the open composer of the chat it names,
+  // with the words where it carries them; a message of any other shape is
+  // its own listener's. With no composer of the chat open nothing is done:
+  // the words are in the chat's stored draft, where that window put them,
+  // and no screen here would write it over. The flow keeps and stores
+  // nothing of what it hears. What the composer throws is a fault of the
+  // page's own.
+  #heard(message: JsonValue): void {
+    if (this.#closed) return;
+    const told = undoneTold(message);
+    const tell = told === null ? null : this.#composers.get(told.chat)?.undoneElsewhere ?? null;
+    if (told === null || tell === null) return;
+    try {
+      tell(told.message, told.text);
+    } catch (error) {
+      this.#fault(error);
+    }
+  }
+
   // Puts `text` into the stored draft of the chat `chatId`, before what the
-  // draft keeps, on a line of its own, and says whether the text has a
-  // place: false for a chat held as Positron, whose words no draft may keep
-  // (C1.6). That is asked last, with no wait between the answer and the
-  // write, so that the cache's write of a chat's first Positron snapshot,
-  // which sweeps the chat's draft, either is known here or comes after this
-  // write and sweeps it (the head of this file). A composer that opened
-  // while the store was read holds the draft as it read it, and takes the
-  // text itself, with `line` and `id`.
+  // draft keeps, on a line of its own, and says what became of it
+  // (`DraftWrite`): nothing took it for a chat held as Positron, whose words
+  // no draft may keep (C1.6). That is asked last, with no wait between the
+  // answer and the write, so that the cache's write of a chat's first
+  // Positron snapshot, which sweeps the chat's draft, either is known here
+  // or comes after this write and sweeps it (the head of this file). A
+  // composer that opened while the store was read holds the draft as it
+  // read it, and takes the text itself, with `line` and `id`.
   //
   // A store that does not take the write, its quota reached or its
   // transaction aborted, has kept nothing, and the text is in no outbox by
   // now: the composer that opened meanwhile takes it, else it is kept here,
   // in memory, for the composer the chat opens next (`takeTextsBack`), a
   // personal chat's as just asked. A flow closed meanwhile keeps nothing.
-  async #toStoredDraft(text: string, chatId: string, line: string | null, id: string | null): Promise<boolean> {
+  async #toStoredDraft(text: string, chatId: string, line: string | null, id: string | null): Promise<DraftWrite> {
     let kept: string | null = null;
     try {
       kept = await this.#deps.drafts.get(chatId);
     } catch {
       // A store that cannot be read gives no draft to put the text before.
     }
-    if (await this.#heldAsPositron(chatId)) return false;
-    if (this.#closed || this.#handTo(chatId, text, line, id)) return true;
-    if (await this.#store(chatId, kept === null ? text : text + "\n" + kept, false)) return true;
+    if (await this.#heldAsPositron(chatId)) return "positron";
+    if (this.#closed || this.#handTo(chatId, text, line, id)) return "elsewhere";
+    if (await this.#store(chatId, kept === null ? text : text + "\n" + kept, false)) return "stored";
     if (!this.#closed && !this.#handTo(chatId, text, line, id)) this.#keepFor(chatId, { text, id }, false);
-    return true;
+    return "elsewhere";
   }
 
   // Takes this device's message `id` out of the outbox, reads what the

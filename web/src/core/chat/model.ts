@@ -97,7 +97,23 @@
 // text sent again under such an id would be answered as a replay and
 // reach no session. Where hera lists the id the pair is let go, and words
 // of an undone message stand in the composer as an Undo's do, with no id
-// and no line.
+// and no line. The departures one reading shows are judged together,
+// against one read of the stored draft (`departed`): two messages the
+// other window moved between two of this window's readings stand in that
+// draft one after the other, and neither alone is what it holds.
+//
+// And where John undoes, in another window, a message of this chat, that
+// window says so on the browser's channel (W7's decision 9, built by
+// default, pending John's Q31), with the words where its flow wrote them
+// to the stored draft, which only a personal chat's are: the flow hands
+// the telling to this model (`undoneElsewhere`), and the words stand in
+// the composer John left open here at once, before what it holds, as an
+// Undo's do; the model's own write of the joined text is the stored draft
+// from then on. No key of his typed here before this window has read the
+// departure can cost him the words then, as it could while the stored
+// draft alone carried them. A window that the telling does not reach, or
+// reaches late, is right by its readings as before, and takes no word
+// twice.
 //
 // The stillness. The model owns the one clock of the chat's bottom
 // (still.ts), and says that the bottom moved:
@@ -307,6 +323,47 @@ function standsAtHead(text: string, draft: string): boolean {
   return draft === text || draft.startsWith(text + "\n");
 }
 
+// Which of `texts` stand at the head of the composer's `draft` one after
+// another, each as whole lines: their indexes, in the order they stand
+// there. Of two that stand at the same place the longer is taken, so that
+// a text which begins with another's lines is found whole.
+function standingAtHead(texts: readonly string[], draft: string): number[] {
+  const found: number[] = [];
+  let rest: string | null = draft;
+  while (rest !== null) {
+    let next: number | null = null;
+    for (const [index, text] of texts.entries()) {
+      if (found.includes(index) || !standsAtHead(text, rest)) continue;
+      if (next === null || text.length > (texts[next] ?? "").length) next = index;
+    }
+    const text = next === null ? undefined : texts[next];
+    if (next === null || text === undefined) break;
+    found.push(next);
+    rest = rest === text ? null : rest.slice(text.length + 1);
+  }
+  return found;
+}
+
+// Whether `whole` is exactly some of `texts`, those at the indexes `among`,
+// each once at most and each on lines of its own, one after another, before
+// `kept` (`putBefore`): their indexes in the order they stand, or null
+// where it is not. It is what a stored draft holds once another window has
+// put each of them before a composer's text `kept`, in whatever order.
+function arrangedBefore(whole: string, kept: string, texts: readonly string[], among: readonly number[]): number[] | null {
+  const tried = new Set<string>();
+  for (const index of among) {
+    const text = texts[index];
+    // Two that read the same stand for each other: one of them is tried at each place.
+    if (text === undefined || tried.has(text)) continue;
+    tried.add(text);
+    if (whole === putBefore(text, kept)) return [index];
+    if (!whole.startsWith(text + "\n")) continue;
+    const after = arrangedBefore(whole.slice(text.length + 1), kept, texts, among.filter((other) => other !== index));
+    if (after !== null) return [index, ...after];
+  }
+  return null;
+}
+
 // The control hera asks John to confirm, as its refusal's `args` name it (C11.1's `confirm_control`), or null where they name none.
 function controlOf(args: JsonValue | null): { name: string; effect: string } | null {
   if (typeof args !== "object" || args === null || Array.isArray(args)) return null;
@@ -406,6 +463,13 @@ export class ChatModel {
   // its message: where it shows one as undone, the line that said `Not
   // sent` of its words goes (`relist`).
   readonly #keptAtDeparture = new Set<string>();
+  // The ids of the undone messages whose words this composer has taken
+  // already: with a pair that was let go since, hera listing the message as
+  // undone, or from the window that undid it (`undoneElsewhere`). A telling
+  // of such an Undo that comes after puts nothing back a second time. An
+  // id hera has bound to an undone message goes under no later send, so
+  // none ever leaves; ids alone, in memory.
+  readonly #undoneTaken = new Set<string>();
   // How many fetches of the chat's messages were begun.
   #fetchesBegun = 0;
   // A message went since the composer last changed: the bottom offers Next.
@@ -711,6 +775,48 @@ export class ChatModel {
     if (this.#closed) return;
     const fetch = this.#takeSnapshot();
     this.#putBack(text, line, id);
+    if (fetch) void this.#fetch();
+    this.#set();
+  }
+
+  // Another window of the browser says that John undid there the message
+  // `id` of this chat, which the flow hands to the chat's composer; `text`
+  // is its words where that window's flow wrote them to the chat's stored
+  // draft, and null where the telling is the two ids alone (the flow's
+  // `putTextBack`). hera has bound the id either way. The chat is first the
+  // kind its newest snapshot says, as for any text that comes back.
+  //
+  // - A pair this composer keeps under the id is let go
+  //   (`letGoOfUndone`): its words came back here already, from the stored
+  //   draft at their departure, and stay, their Send a new message.
+  // - Else the words, where they are given, come back before what the
+  //   composer holds, on a line of its own, with no id, as an Undo's do;
+  //   and the composer's own write makes the joined text the stored draft,
+  //   whatever a key of John's had written there since the other window's
+  //   write. They are not put back where the composer holds them at its
+  //   head already, as after a load that read the stored draft, nor where
+  //   it took this message's words before (`#undoneTaken`).
+  // - A message told with its words is this model's to follow no longer:
+  //   it is neither queued nor awaited from here, so no reading of the
+  //   outbox judges its departure and puts the words back again, and the
+  //   line that says it waits goes. One told by its ids alone is left to
+  //   the readings: its words, if a stored draft has them, are theirs to
+  //   find.
+  undoneElsewhere(id: string, text: string | null): void {
+    if (this.#closed) return;
+    const fetch = this.#takeSnapshot();
+    if (this.#kept.has(id)) {
+      this.#letGoOfUndone(id);
+    } else if (text !== null && !this.#undoneTaken.has(id)) {
+      this.#undoneTaken.add(id);
+      if (!standsAtHead(text, this.#draft)) this.#comesBack(text);
+    }
+    if (text !== null) {
+      this.#queued.delete(id);
+      this.#shownWaiting.delete(id);
+      this.#awaited.delete(id);
+      if (this.#queuedId === id) this.#setSendLine(null);
+    }
     if (fetch) void this.#fetch();
     this.#set();
   }
@@ -1081,16 +1187,18 @@ export class ChatModel {
   // next (J47). So it does for a Positron chat's model that no screen draws
   // (`undrawn`), which is no composer: the message leaves its list, and the
   // words are the flow's to keep, since this model's composer goes with it
-  // when its last hold has settled.
+  // when its last hold has settled. Where the flow puts the text back it is
+  // given the message's id, by which it tells the browser's other windows
+  // of the Undo.
   #undone(message: Outgoing): void {
     this.#holds.delete(message.id);
     if (this.#closed) {
-      void this.#deps.flow.putTextBack(message.text, this.#chat.id, null, !this.#chat.positron).catch(() => undefined);
+      void this.#deps.flow.putTextBack(message.text, this.#chat.id, null, !this.#chat.positron, message.id).catch(() => undefined);
       return;
     }
     this.#echoes.delete(message.id);
     const fetch = this.#takeSnapshot();
-    if (this.#leaveComposer === null) void this.#deps.flow.putTextBack(message.text, this.#chat.id, null, false).catch(() => undefined);
+    if (this.#leaveComposer === null) void this.#deps.flow.putTextBack(message.text, this.#chat.id, null, false, message.id).catch(() => undefined);
     else this.#comesBack(message.text);
     this.#relist();
     if (fetch) void this.#fetch();
@@ -1214,7 +1322,8 @@ export class ChatModel {
   // reading had shown in the outbox, and that a later reading shows no
   // longer while it is still queued here, having neither come back through
   // `takeBack` nor been listed by hera, has departed, by this window's flush
-  // or by another window's flush or move (`departed`).
+  // or by another window's flush or move. Those one reading shows as
+  // departed are judged together, oldest first (`departed`).
   #outboxRead(): void {
     if (this.#closed) return;
     const waiting = this.#deps.flow.waitingMessages.get();
@@ -1226,10 +1335,12 @@ export class ChatModel {
       this.#set();
     }
     for (const shown of [...this.#shownWaiting]) if (!this.#queued.has(shown)) this.#shownWaiting.delete(shown);
+    const departed: string[] = [];
     for (const queued of [...this.#queued.keys()]) {
       if (waiting.has(queued)) this.#shownWaiting.add(queued);
-      else if (this.#shownWaiting.delete(queued)) void this.#departed(queued);
+      else if (this.#shownWaiting.delete(queued)) departed.push(queued);
     }
+    if (departed.length > 0) void this.#departed(departed);
   }
 
   // Whether the chat is Positron's, by the model's own copy or by the session's snapshot of it.
@@ -1238,43 +1349,51 @@ export class ChatModel {
   }
 
   // Takes the model's place as the chat's composer with the flow, or leaves
-  // it, as the model stands now: it is the composer until it is closed, but
-  // for a Positron chat's model while no screen draws it (`undrawn`), the
-  // chat being Positron's by the model's own copy or by the session's
-  // snapshot. It is asked wherever one of those is said, and changes
-  // nothing where none has changed: whoever keeps a model that no screen
-  // draws says so again after each change (`undrawn`), so a chat that
-  // turned Positron meanwhile is taken as that.
+  // it, as the model stands now, for the texts that come back and for what
+  // another window tells of an Undo (`undoneElsewhere`): it is the composer
+  // until it is closed, but for a Positron chat's model while no screen
+  // draws it (`undrawn`), the chat being Positron's by the model's own copy
+  // or by the session's snapshot. It is asked wherever one of those is
+  // said, and changes nothing where none has changed: whoever keeps a model
+  // that no screen draws says so again after each change (`undrawn`), so a
+  // chat that turned Positron meanwhile is taken as that.
   #placeAsComposer(): void {
     const composes = !this.#closed && !(this.#undrawn && this.#isPositrons());
     if (composes === (this.#leaveComposer !== null)) return;
     if (composes) {
-      this.#leaveComposer = this.#deps.flow.chatOpened(this.#chat.id, (text, line, id) => this.takeBack(text, line, id));
+      this.#leaveComposer = this.#deps.flow.chatOpened(this.#chat.id, (text, line, id) => this.takeBack(text, line, id),
+        (id, text) => this.undoneElsewhere(id, text));
     } else {
       this.#leaveComposer?.();
       this.#leaveComposer = null;
     }
   }
 
-  // The message `id`, which this model queued, has left the outbox, and
-  // neither this window's flow handed it back nor does hera's list show it.
-  // Another window's flow, with no composer of the chat, may have moved its
-  // words into the stored draft, at its 600 s or on hera's refusal, where
-  // this composer's next write would destroy them; or a flush, this
-  // window's or another's, sent it. The stored draft is read once, and then
-  // the model looks again: a closed model, a pair that came back or was
-  // listed meanwhile, and a chat that is Positron's end it, the last being
-  // the turn's own to mend (`takeSnapshot`). Then, in this order:
+  // The messages `ids`, which this model queued, have left the outbox, as
+  // one reading showed, oldest first, and neither did this window's flow
+  // hand them back nor does hera's list show them. Another window's flow,
+  // with no composer of the chat, may have moved their words into the
+  // stored draft, at their 600 s or on hera's refusal, where this
+  // composer's next write would destroy them; or a flush, this window's or
+  // another's, sent them. The stored draft is read once for all of them,
+  // and then the model looks again: a closed model and a chat that is
+  // Positron's end it, the last being the turn's own to mend
+  // (`takeSnapshot`), and a pair that came back or was listed meanwhile is
+  // judged no more. The others are judged together, since two that the
+  // other window moved between two of this window's readings stand in the
+  // stored draft one after the other, and neither alone is what it holds
+  // (W3's A3). In this order:
   //
-  // - The composer already holds the text at its head, as after a load that
-  //   read the stored draft: the pair is kept, `Not sent \u00B7 Send` shows,
-  //   and nothing is written.
-  // - The stored draft is exactly the text before what this composer holds:
-  //   the other window put it there. It comes back (`putBack`), before what
-  //   the composer holds, kept with its id, and the composer's own write
-  //   leaves it in the store once.
-  // - Else the store says nothing of it, the message may have been sent,
-  //   and only hera can tell: it is awaited (`judgeAwaited`).
+  // - Those the composer already holds at its head, one after another
+  //   (`standingAtHead`), as after a load that read the stored draft: each
+  //   pair is kept, `Not sent \u00B7 Send` shows, and nothing is written.
+  // - The stored draft is exactly some of the rest, each on lines of its
+  //   own, before what this composer holds (`arrangedBefore`): the other
+  //   window put them there. They come back (`putBack`) as the stored
+  //   draft has them, before what the composer holds, each kept with its
+  //   id, and the composer's own write leaves them in the store once.
+  // - Of the others the store says nothing, each may have been sent, and
+  //   only hera can tell: they are awaited (`judgeAwaited`).
   //
   // In each case the chat is fetched, and a fetch on its way runs again,
   // since its page was asked before this. That page is asked only to judge
@@ -1282,22 +1401,38 @@ export class ChatModel {
   // he had read back to (`landed`). The stored draft shows the words
   // of a message the other window sent and John undid there too, whose id
   // hera has bound: a pair kept by the first two is noted as kept at a
-  // departure, and hera's list of its message lets it go (`relist`). Where
-  // hera lists no such message the pair stays, and the text goes again
-  // under its own id.
-  async #departed(id: string): Promise<void> {
+  // departure, and hera's list of its message lets it go (`relist`), as
+  // that window's own telling does where it comes first
+  // (`undoneElsewhere`). Where hera lists no such message the pair stays,
+  // and the text goes again under its own id.
+  async #departed(ids: readonly string[]): Promise<void> {
     if (this.#closed || this.#isPositrons()) return;
     const stored = await this.#deps.drafts.get(this.#chat.id).catch(() => null);
-    const text = this.#queued.get(id);
-    if (this.#closed || text === undefined || this.#isPositrons()) return;
-    if (standsAtHead(text, this.#draft)) {
-      this.#keepAtHead(id, text);
-      this.#keptAtDeparture.add(id);
-    } else if (stored === putBefore(text, this.#draft)) {
-      this.#putBack(text, L.notSentSend, id);
-      if (this.#kept.has(id)) this.#keptAtDeparture.add(id);
-    } else {
-      this.#awaited.set(id, this.#fetchesBegun);
+    if (this.#closed || this.#isPositrons()) return;
+    const left: { id: string; text: string }[] = [];
+    for (const id of ids) {
+      const text = this.#queued.get(id);
+      if (text !== undefined) left.push({ id, text });
+    }
+    if (left.length === 0) return;
+    const texts = left.map((one) => one.text);
+    const atHead = new Set(standingAtHead(texts, this.#draft));
+    const rest = left.map((_, index) => index).filter((index) => !atHead.has(index));
+    const moved = stored === null ? [] : arrangedBefore(stored, this.#draft, texts, rest) ?? [];
+    for (const [index, { id, text }] of left.entries()) {
+      if (atHead.has(index)) {
+        this.#keepAtHead(id, text);
+        this.#keptAtDeparture.add(id);
+      } else if (!moved.includes(index)) {
+        this.#awaited.set(id, this.#fetchesBegun);
+      }
+    }
+    // Each before what the composer holds, so the last of them goes first and the composer reads as the stored draft does.
+    for (const index of [...moved].reverse()) {
+      const one = left[index];
+      if (one === undefined) continue;
+      this.#putBack(one.text, L.notSentSend, one.id);
+      if (this.#kept.has(one.id)) this.#keptAtDeparture.add(one.id);
     }
     void this.#fetch(false);
     this.#set();
@@ -1386,6 +1521,7 @@ export class ChatModel {
     this.#shownWaiting.clear();
     this.#awaited.clear();
     this.#keptAtDeparture.clear();
+    this.#undoneTaken.clear();
     this.#prompt = null;
     this.#pending = null;
     this.#sendLine = null;
@@ -1634,8 +1770,9 @@ export class ChatModel {
   // the composer and its line is cleared, since the words are in the chat.
   // A message that was undone is not listed, and its words stay, with no id
   // from then on: their Send is a new message. Where the pair was kept at a
-  // departure (`departed`), the line that says `Not sent` goes too: the
-  // words are an Undo's, which no line speaks of.
+  // departure (`departed`), the line that says `Not sent` goes too, unless
+  // another text is kept under an id still, of which it is as true: the
+  // words are an Undo's, which no line speaks of (`letGoOfUndone`).
   //
   // John's own messages in their hold are listed with hera's, each until
   // hera's list shows a message of its id. A hold is over once hera lists
@@ -1655,16 +1792,31 @@ export class ChatModel {
     for (const [id, text] of [...this.#kept]) {
       const held = this.#messages.get(id);
       if (held === undefined) continue;
-      this.#kept.delete(id);
-      const departed = this.#keptAtDeparture.delete(id);
       if (held.delivery?.state === "cancelled") {
-        if (departed && this.#sendLine === L.notSentSend) this.#setSendLine(null);
+        this.#letGoOfUndone(id);
         continue;
       }
+      this.#kept.delete(id);
+      this.#keptAtDeparture.delete(id);
       if (!standsAtHead(text, this.#draft)) continue;
       this.#setDraft(this.#draft === text ? "" : this.#draft.slice(text.length + 1));
       this.#setSendLine(null);
     }
+  }
+
+  // The pair kept under `id` is let go, hera having bound the id to a
+  // message John undid: hera's list shows it so (`relist`), or the window
+  // he undid it in says so (`undoneElsewhere`). Its words stay in the
+  // composer, with no id from then on, and are noted as taken
+  // (`#undoneTaken`). Where the pair was kept at a departure, the line that
+  // says `Not sent` with its Send goes with it, but only where no other
+  // text is kept under an id: of such a text the line is still true, and
+  // it stands.
+  #letGoOfUndone(id: string): void {
+    this.#kept.delete(id);
+    const departed = this.#keptAtDeparture.delete(id);
+    this.#undoneTaken.add(id);
+    if (departed && this.#kept.size === 0 && this.#sendLine === L.notSentSend) this.#setSendLine(null);
   }
 
   // The chat lists nothing from now on, until a fetch: its messages go, John's own in their hold among them, and what a

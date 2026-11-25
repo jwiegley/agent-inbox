@@ -1787,6 +1787,44 @@ describe("the chats of a pairing: this client's own", () => {
 // database, with a port of its own on the same channel and the same locks.
 const secondTab = (first: Bench): Promise<Bench> => bench({ db: first.db, clock: first.clock, locks: first.locks, channel: first.channel });
 
+// W7's Task 21 (the plan's decision 9, built by default, pending John's Q31).
+// The session hands its flow the channel between the tabs: the tab in which
+// John undoes a message that another tab queued tells the others, and the
+// tab whose composer of that chat is open has the words at once. The flow's
+// and the model's own cases are modelSend.test.ts's.
+describe("one session for a pairing: an Undo in another tab told to the chat's open composer (W7, Task 21)", () => {
+  it("anUndoInAnotherTabReachesTheChatOpenInThisOne", async () => {
+    const first = await following();
+    const second = await secondTab(first);
+    await live(second);
+    const told: JsonValue[] = [];
+    // What a third tab hears of an Undo: the tabs' touches are told on the channel too.
+    first.channel.port().subscribe((message) => {
+      if (JSON.stringify(message).includes("undone")) told.push(message);
+    });
+    first.f.on("GET", chatOf(TALK), fixturePage());
+    const model = await opened(first, sample(TALK));
+    // hera is not heard in this tab: the message waits in the outbox, which the two tabs share.
+    first.session.connectionChanged("backoff", CONNECTION);
+    model.typed("Migrate it.");
+    await model.send(tapOn(model));
+    expect([view(model).draft, view(model).line]).toEqual(["", QUEUED]);
+    model.typed("And then");
+    await settle();
+    // The other tab, where no screen shows the chat, sends it at its flush, and John undoes it there.
+    second.f.on("POST", chatOf(TALK), accepted(H, "message", TALK));
+    second.f.on("DELETE", holdOf(H), cancelled(H, "message", TALK));
+    await second.session.flow.flush();
+    await settle();
+    const sent = bodiesTo(second.f, chatOf(TALK));
+    expect(sent).toMatchObject([{ text: "Migrate it." }]);
+    expect(await second.session.flow.undo()).toEqual({ type: "undone" });
+    await settle();
+    expect(told).toEqual([{ t: "undone", chat: TALK, message: sent[0]!["message_id"], text: "Migrate it." }]);
+    expect([view(model).draft, await new DraftStore(first.db).get(TALK)]).toEqual(["Migrate it.\nAnd then", "Migrate it.\nAnd then"]);
+  });
+});
+
 describe("one session for a pairing: Settings' rules, and a change told to the other tabs (W5, Task 13)", () => {
   // The plan's case (the design, 7.8; the look's addendum, 2.2 and section 8).
   it("aChangeOfTheSettingsIsToldToTheOtherTabs", async () => {
