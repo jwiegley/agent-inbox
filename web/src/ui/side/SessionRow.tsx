@@ -22,6 +22,9 @@ import { shownKey } from "../../core/side/shown";
 import { Time } from "../look/Time";
 
 // A state's attribute: `true` while it holds, and no attribute otherwise.
+// The one such function of the page's components: each of them that writes
+// a state as `data-<name>="true"` or as an ARIA attribute takes it from
+// here (W7's Task 27; eleven of them had it written out).
 export function flag(on: boolean): "true" | undefined {
   return on ? "true" : undefined;
 }

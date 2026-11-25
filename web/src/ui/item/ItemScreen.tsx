@@ -124,6 +124,7 @@ import { ChatScreen, useChatKept } from "../chat/ChatScreen";
 import { detailTaker, itemKeyState, itemScreenKey, takerOf, waitDrawn } from "../keys";
 import type { ChatTaker, ItemKeyState, KeyTaker } from "../keys";
 import { Button } from "../look/Button";
+import { flag } from "../side/SessionRow";
 import type { BarActions } from "./AnswerBar";
 import { ConditionSheet } from "./ConditionSheet";
 import { Context } from "./Context";
@@ -197,11 +198,6 @@ type OpenLetters = Extract<OpenSheet, { kind: "condition" }>;
 // The control a press was made on.
 function pressed(event: MouseEvent): HTMLElement | null {
   return event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
-}
-
-// A state's attribute: `true` while it holds, and no attribute otherwise.
-function flag(on: boolean): "true" | undefined {
-  return on ? "true" : undefined;
 }
 
 export function ItemScreen(props: ItemScreenProps): VNode {

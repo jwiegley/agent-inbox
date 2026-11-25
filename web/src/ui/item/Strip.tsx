@@ -52,6 +52,7 @@ import * as L from "../../core/lines";
 import { signalOf } from "../cells";
 import { Button } from "../look/Button";
 import { tapTaken } from "../look/tapEnds";
+import { useSettled } from "../look/useSettled";
 
 // How often the bar of a hold is drawn again while the hold runs.
 const BAR_TICK_MS = 100;
@@ -131,15 +132,7 @@ export function Strip({ session, now, onUndo }: StripProps): VNode {
   const read = now();
   place.current = stripPlace(place.current, strip, read);
   const heldMs = stripHeldMs(place.current, read);
-  // It is drawn again once the place's settle time has passed: each drawing sets the timer anew.
-  const settled = useSignal(0);
-  void settled.value;
-  useEffect(() => {
-    if (heldMs <= 0) return undefined;
-    const timer = window.setTimeout(() => {
-      settled.value += 1;
-    }, heldMs);
-    return () => window.clearTimeout(timer);
-  });
+  // It is drawn again once the place's settle time has passed: each drawing sets the timer anew (the look's one hook).
+  useSettled(() => (heldMs > 0 ? heldMs : null));
   return <StripRegion strip={strip} bar={holdBar(strip, whole, at.value)} onUndo={onUndo} holding={stripHolds(place.current, read)} />;
 }

@@ -53,6 +53,7 @@ import { Icon } from "../Icon";
 import { signalOf } from "../cells";
 import type { KeyTaker } from "../keys";
 import { Button } from "../look/Button";
+import { useSettled } from "../look/useSettled";
 import { useHeadingFocus, useSideKeys } from "./DetailParts";
 import { flag } from "./SessionRow";
 
@@ -300,20 +301,11 @@ export function PaneScreen(props: PaneScreenProps): VNode {
   // What Copy says of the copy it made is core's record, this pane's on this
   // screen, which is told when the screen goes. Its word is read in the
   // drawing, and the screen is drawn again at each outcome and once the word
-  // has had its time: each drawing sets the timer anew.
+  // has had its time: each drawing sets the timer anew (the look's one hook).
   const said = useMemo(() => new CopySaid(now, (error) => session.fault(error)), [session, sessionId, now]);
   useEffect(() => () => said.gone(), [said]);
   void signalOf(said.changes).value;
-  const settled = useSignal(0);
-  void settled.value;
-  useEffect(() => {
-    const left = said.saysFor();
-    if (left === null) return undefined;
-    const timer = window.setTimeout(() => {
-      settled.value += 1;
-    }, left);
-    return () => window.clearTimeout(timer);
-  });
+  useSettled(() => said.saysFor());
   const copy = model === null || model.attach() === null ? null : (): void => {
     const command = model.attach();
     if (command !== null) void said.copy(() => copyText(command));

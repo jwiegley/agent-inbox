@@ -377,7 +377,8 @@ describe("the review's screen: its wiring", () => {
     expect(screen).toContain("useEffect(() => () => asked.gone(), [asked]);");
     expect(screen).toContain("void signalOf(asked.changes).value;");
     expect(screen).toContain("const question = asked.drawn(hidden);");
-    expect(screen).toContain("const left = asked.waitsFor();");
+    // One more drawing when the wait of the question's act has had its time, by the look's one hook (look/useSettled.ts; look.test.ts holds the hook).
+    expect(screen).toContain("useSettled(() => asked.waitsFor());");
     expect(screen).toContain("onApprove={(opener) => void asked.ask(opener instanceof HTMLElement ? opener : null)}");
     expect(screen).toContain("<ApproveConfirm asked={question} onApprove={() => void asked.confirm()} onCancel={() => void asked.cancel()} />");
     // The record is told of the drawing before anything is drawn of it, and no approval is named in the screen's file.

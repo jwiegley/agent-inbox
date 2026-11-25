@@ -510,7 +510,8 @@ export class InboxSession {
       onFault: this.#fault,
     });
     this.history = new HistoryModel({
-      call: (endpoint) => this.flow.call(endpoint),
+      // With the signal of a search's ask, which the model aborts once John has typed past it.
+      call: (endpoint, signal) => this.flow.call(endpoint, signal),
       flow: this.flow,
       timing: this.timing,
       // A decision undone is a correction of John's answer to its item, as Chat opened on it is (S5.6).
@@ -638,9 +639,12 @@ export class InboxSession {
   // again while a fleet view is shown (C2.4). The connection is kept for the
   // line of a call that got no answer (`offlineLine`). Each time hera is
   // lost or heard anew the history publishes its view, so that its own
-  // connection line stands or goes at that moment; it reads nothing then
-  // (the read a showing owed waits for a health or the minute, `changed`
-  // and `tick`).
+  // connection line stands or goes at that moment; and each time the engine
+  // turns live the history makes the read a showing owed (`wentLive`),
+  // which used to wait for the stream's first health frame or for the
+  // minute (`changed` and `tick`, which still make one that is owed then):
+  // a sync's own health comes while the engine is still syncing, and C2.4
+  // promises no frame after it.
   connectionChanged(state: SyncState["name"], connection: Connection): void {
     const was = this.#state;
     this.#state = state;
@@ -651,6 +655,7 @@ export class InboxSession {
       this.#guarded(() => this.history.connectionChanged());
     }
     if (state !== "live" || was === "live") return;
+    this.#guarded(() => this.history.wentLive());
     this.#flush();
     void this.fleet.reconnected().catch(this.#fault);
   }

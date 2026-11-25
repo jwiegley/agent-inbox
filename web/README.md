@@ -2013,9 +2013,9 @@ What the tests found of the page, of hera and of the engines:
   while hera is unheard), and not by its sentence that the rows stay under
   `goOffline`, which cannot hold through a hide's purge. Back online that
   line stands until the engine is live, and the rows return with the read
-  the showing owed, which is made at the stream's first `health` frame or at
-  the minute's tick (parked for W7 as `the History's owed read follows the
-  engine turning live`). `hiddenAndShownAgainOfflineItSaysNothingToShow`
+  the showing owed, which is made as the engine turns live (the parity
+  pass's Task 27; as first built, at the stream's first `health` frame or at
+  the minute's tick). `hiddenAndShownAgainOfflineItSaysNothingToShow`
   holds it in the two phone projects. The
   offline test loses hera as a phone that stays in front loses its network:
   every call is cut by a route, and the open stream, which a route reaches
@@ -5540,8 +5540,9 @@ moment by id, the greater first, as hera pages them. The day's line (`Today:
 {n} handled`, and its counts) stands once the pages read reach before today's
 start, with the median of what the device's own log says today's answers took.
 The search asks hera 400 ms after the last character typed, shows only what
-hera answered to the words now in the field, and is not cancelled on the wire:
-an answer to words John has typed past is dropped. A search's rows follow the
+hera answered to the words now in the field, and since the parity pass's Task
+27 is aborted on the wire once John has typed past it (below, "What the
+parity pass's Task 27 built"). A search's rows follow the
 stream as the pages' do: a hit whose item is back in its run, as after Mark
 unread, leaves the results, and one that left the stream again is replaced by
 the newer snapshot. A search whose call was never sent, as for pasted words
@@ -5576,13 +5577,82 @@ while the page may show no text: after the ten-minute idle purge the screen
 that is still in front stays empty until a key or a pointer, where it used to
 be read again at the next minute's tick with nobody there; John's return makes
 the read then, with no minute waited for. On a return ONLINE after a hide the
-unreachable line stands until the engine is live, and the owed read is made at
-the stream's first `health` frame, which the gateway sends as each stream
-opens, or at the minute's tick: going live reads nothing by itself. That last
-dependence is parked for W7 by name, `the History's owed read follows the
-engine turning live`, and pinned as built by
-`theOwedReadWaitsForTheStreamsHealthAfterLive` of
-`test/core/app/sessionApp.test.ts`.
+unreachable line stands until the engine is live, and the owed read is made
+as the engine turns live (the parity pass's Task 27; it used to wait for the
+stream's first `health` frame, which the gateway sends as each stream opens,
+or for the minute's tick, and was pinned so by
+`theOwedReadWaitsForTheStreamsHealthAfterLive`, in whose place
+`theOwedReadIsMadeWhenTheEngineTurnsLive` of
+`test/core/app/sessionApp.test.ts` now stands).
+
+**What the parity pass's Task 27 built.** Three rules of the History's model
+(`core/history/model.ts`), and four things written once that several files
+had each written out. Nothing John reads changed, and no line was added.
+
+- **A search John has typed past is aborted on the wire.** The answer flow's
+  `call` takes a signal (`AnswerFlow.call(endpoint, signal?)`), which the
+  client's `call` already took, and the History's model hands one with each
+  ask of a search. Every ask of a search is aborted at the keystroke that
+  makes the words in the field another search, and when the search ends with
+  a blank text, with its screen or at a purge; and, of two asks for the same
+  words' first page, the earlier one as the later goes out, the later one's
+  answer being the one read. An aborted call ends, in the flow's reading, as
+  one that got no answer; the model reads nothing of it, so it is no failure
+  of the search and shows no line: words typed past and typed again at once
+  are still being asked for. **An abort saves the answer's work and not the
+  bucket.** hera counts a read of the history against the device's ten a
+  minute as the request arrives (C3.2), so a search typed past still costs
+  its read; what the abort saves is hera's work on an answer nobody reads,
+  and the bytes. No other call of the page hands a signal: a write is never
+  aborted, since its request may have gone.
+- **The owed read is made as the engine turns live**
+  (`HistoryModel.wentLive()`, which the session's `connectionChanged` calls
+  after the publishing `connectionChanged()`). A showing that could not read,
+  hera being unheard, used to wait for a change that carried a health or for
+  the minute: a sync's own health comes while the engine is still syncing,
+  and C2.4 promises no frame after it. Going live reads nothing where
+  nothing is owed, and nothing while the screen has gone or the page may show
+  no text, which leaves the read owed for John's return.
+- **A showing's re-read keeps the furthest page.** A minute on, a showing
+  reads the first page again and goes on while a page still ends today, five
+  pages at the most. Each of those pages used to set the cursor, the reach
+  and the count of unreadable items anew: `More` then asked again for pages
+  already held, the day's line went while the re-read's pages were all of
+  today, and items that could not be read on the later pages were counted no
+  more. A page now moves the three only where it comes as far as the pages
+  held do (`#reaches`): it follows the furthest one, it is the last page, or
+  its last item left the stream no later than the furthest one's. Until
+  then the count shown is the held one, or the re-read's own where that is
+  greater; once a re-read has come as far, the count is its own, of the
+  pages as last read. With the last page held, the History has no page to
+  ask for until a purge, however short a re-read stops.
+- **One record for a confirmation's wait and cover** (`Asked<T>` of
+  `core/app/asked.ts`). The question before `D-n undo` (`UndoAsked`), before
+  the approval of the router copy's head (`ApproveAsked`) and before a Reload
+  that would drop a draft (`ReloadAsked`) each kept the same wait, cover,
+  count of changes and closing. Each is now a record over the one, and adds
+  what is its own: what may be asked about, what closes the question beside
+  John (a purge; a review that offers another head), its words and its act.
+  Reload's question is the watch's of updates to hold, so its record is made
+  over the watch as the question's holder and keeps nothing of its own. The
+  three keep their constructors, their methods and their unit cases.
+- **One reader of a failed call's line** (`failedLine(reply)` of
+  `core/item/answerFlow.ts`, beside `call`): hera's own reason as it stands,
+  or null, in whose place the reader puts the connection's line. The
+  History's pages and its search, the Fleet's model and the router review
+  each wrote it out.
+- **One hook for the redraw after a wait** (`useSettled(left)` of
+  `ui/look/useSettled.ts`), in place of the count, the effect and the timer
+  that Health, Reload, the router review, the History, Settings, the pane's
+  screen and the undo strip each wrote out. It asks core in the effect for
+  what is left of the wait and draws its screen once more then. The
+  stream's list keeps its own, by another rule: one timer for the earliest
+  wait of its rows, kept across the drawings between.
+- **One `flag`**, the function that writes a state as `true` or as no
+  attribute: `ui/side/SessionRow.tsx` exports it, as it did for the Fleet's
+  files, and the eleven other files that had it written out take it from
+  there. `test/ui/look.test.ts` holds the hook by its text, its seven
+  callers, and that no second `flag` is written.
 
 **What the browser itself may keep of a field** (the fix wave's X16). The
 page keeps the search's words in the model and the signed request's query
@@ -5944,7 +6014,8 @@ wave's X7). A chat
 refused from the palette shows its line as the page's notice. The History's
 list takes J, K, Return and O at every width, and the key help has no group
 for the pane. The worker's two fixed lines of a card are constants of the
-worker's own file. A search typed over is not cancelled on the wire, and still
+worker's own file. A search typed over is aborted on the wire since the
+parity pass's Task 27, and still
 counts against hera's ten history reads a minute. A notification tapped for
 the item that already stands under a pane or a detail leaves that screen in
 front. The page sends its push subscription to hera at every open. For every
@@ -6312,7 +6383,8 @@ the fix slice and the fix wave parked by name), as the fix wave leaves it:
     pass's Task 25".)
   - A search that is cancelled on the wire once John has typed past it: its
     late answer is dropped today, and still counts against hera's ten history
-    reads a minute.
+    reads a minute. (Built by the parity pass's Task 27: the request is
+    aborted; the read is still counted, hera counting it as it arrives.)
   - The mark of a send that was tried, taken off an outbox entry whose journal
     write failed: that entry is treated as possibly sent today.
   - An approval of the router copy that hera accepts, end to end, which needs
@@ -6340,13 +6412,15 @@ the fix slice and the fix wave parked by name), as the fix wave leaves it:
       asks for it now; the browser's own reload still loses it.
     - `the History's owed read follows the engine turning live`: today it is
       made at the stream's first `health` frame or at the minute's tick.
+      (Built by the parity pass's Task 27.)
     - `a search kept while a screen pushed from the History is in front`
       (John's word).
     - `a showing's re-read keeps the furthest cursor, reach and unreadable
-      count`.
+      count`. (Built by the parity pass's Task 27.)
     - `one record for a confirmation's wait and cover, one reader of a failed
       call's line, one hook for the redraw after a wait and one exported
-      flag`.
+      flag`. (Built by the parity pass's Task 27: above, "What the parity
+      pass's Task 27 built".)
     - `the palette takes nothing for a settle time after its entries moved by
       arrival`, with what the palette lists: Back where the taker in front
       refuses it. (Both built by the parity pass's Task 25.)
@@ -6372,7 +6446,10 @@ the fix slice and the fix wave parked by name), as the fix wave leaves it:
     the whole branch is to check against the code. From W4's list, `G` then
     `F` and the Fleet's entry of the navigation while a detail or a pane
     stands on `/fleet`. From W3's, the History's rows of a chat (`Done for
-    now` with its time, `Answered 3, then chat`), and the words of the quick
+    now` with its time, `Answered 3, then chat`; held since the parity pass's
+    Task 27 by `aChatsRowsReadHerasReasonAsSent` of
+    `test/core/history/days.test.ts`: the row reads hera's reason as it was
+    sent), and the words of the quick
     replies' strip changing under a button with no wait once the editor
     exists.
 - **The gateway stream, by the coordinator's request.**

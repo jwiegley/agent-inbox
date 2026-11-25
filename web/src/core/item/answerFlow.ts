@@ -641,6 +641,19 @@ export type CallResult<R> = { type: "accepted"; value: R } | { type: "refused"; 
 // A call that was never sent, and why where the reason is the journal's.
 export interface Unsent { type: "unsent"; cause?: "journal" }
 
+// hera's own line for the call that `reply` is of: her refusal's
+// `error.reason`, as it stands (C0.6). Null for every other reply: one that
+// was accepted, a refusal that something between the page and hera composed,
+// and a call that was lost, unreadable, unsent or dropped, of which hera
+// said nothing. What stands in its place is the reader's to say, the
+// connection's line for a read (`failedLine(reply) ?? offlineLine()`). The
+// one reader of that line, beside `call`, the one place a failed call is
+// read: the history's pages and its search, the Fleet and the router review
+// each wrote it out.
+export function failedLine(reply: CallResult<unknown>): string | null {
+  return reply.type === "refused" && isHerasOwn(reply.refusal) ? reply.refusal.error.reason : null;
+}
+
 // The line of a call that was never sent: `Store could not be read.` where
 // the journal could not keep its id (the design, 5.5), else `otherwise`, the
 // line of whoever reads the call for a request that could not be built or
@@ -4072,18 +4085,23 @@ export class AnswerFlow {
   // composed it, as a proxy does for a gateway it cannot reach or whose reply
   // it lost, and the request may have gone through (the design, 7.5), so it
   // is read as lost. hera's own 500 carries its code, and is its refusal.
-  // The flow gives a call no signal, so none is aborted; one that were would
-  // be read as lost, since its request may have gone.
+  //
+  // `signal` is the caller's way of giving the call up, where it has one:
+  // the request is aborted on the wire, and the call is read as lost, since
+  // its request may have gone. A caller that aborts reads nothing of that
+  // reply: the read history's search does, of the words John has typed past
+  // (history/model.ts). The flow's own calls, its writes among them, hand
+  // none, and none of them is aborted.
   //
   // The journal's failure is read here too, and nowhere else: the client
   // records the id a call signs under before it signs, and throws the
   // journal's error as it stands when the row was not kept (net/client.ts),
   // so such a call was never sent, and says why (`cause`).
-  async call<R>(endpoint: () => Endpoint<R>): Promise<CallResult<R>> {
+  async call<R>(endpoint: () => Endpoint<R>, signal?: AbortSignal): Promise<CallResult<R>> {
     if (this.#closed) return { type: "dropped" };
     let reply: CallResult<R>;
     try {
-      reply = { type: "accepted", value: await this.#deps.client.call(endpoint()) };
+      reply = { type: "accepted", value: await this.#deps.client.call(endpoint(), signal) };
     } catch (error) {
       if (error instanceof JournalError) reply = { type: "unsent", cause: "journal" };
       else if (!(error instanceof GatewayError)) reply = { type: "unsent" };

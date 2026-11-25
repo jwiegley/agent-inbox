@@ -36,7 +36,7 @@
 //   is shown, and the run ends there.
 //
 // A run has an end of its own, which three things bring: its caller's
-// signal, `forgetText()`, and a newer run. The flow gives a call no signal,
+// signal, `forgetText()`, and a newer run. The pane hands its call no signal,
 // so a read on its way at the end is not stopped: its reply is dropped when
 // it arrives, by that run's own end, and a wait in progress ends at once
 // and leaves no timer.

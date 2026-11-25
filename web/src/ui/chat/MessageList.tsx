@@ -48,6 +48,7 @@ import { entryId } from "../../core/chat/entries";
 import type { ChatEntry } from "../../core/chat/entries";
 import type { RowControls } from "../../core/chat/listControls";
 import type { ChatList } from "../../core/chat/scroll";
+import { flag } from "../side/SessionRow";
 import { FirstListed, attachListScroll, rowBoxes } from "./listScroll";
 import type { ListScroll } from "./listScroll";
 import { Message } from "./Message";
@@ -85,11 +86,6 @@ export interface ListRegionProps {
   sendAgain: (messageId: string) => () => void;
   // The list's element, for the screen that asks whether the list has the focus.
   listRef?: Ref<HTMLDivElement>;
-}
-
-// A state's attribute: `true` while it holds, and no attribute otherwise.
-function flag(on: boolean): "true" | undefined {
-  return on ? "true" : undefined;
 }
 
 // The list as it stands. It is a function of its props and keeps nothing.

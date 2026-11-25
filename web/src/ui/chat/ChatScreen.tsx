@@ -151,6 +151,7 @@ import { copyText } from "../../ports";
 import { signalOf } from "../cells";
 import { chatKey } from "../keys";
 import type { ChatTaker } from "../keys";
+import { flag } from "../side/SessionRow";
 import { ChatBar } from "./ChatBar";
 import { ChatBottom } from "./ChatBottom";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -201,11 +202,6 @@ const NO_ENTRIES: readonly ChatEntry[] = [];
 
 // John's own replies of a chat that has no model yet.
 const NO_REPLIES: OwnReplies = { words: [], disabled: false };
-
-// A state's attribute: `true` while it holds, and no attribute otherwise.
-function flag(on: boolean): "true" | undefined {
-  return on ? "true" : undefined;
-}
 
 // The control a press was made on.
 function pressed(event: MouseEvent): HTMLElement | null {

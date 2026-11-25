@@ -48,6 +48,7 @@ import { parseWireTime } from "../../core/wire/time";
 import { Button } from "../look/Button";
 import { Time } from "../look/Time";
 import { Markdown } from "../markdown/Markdown";
+import { flag } from "../side/SessionRow";
 
 export interface MessageProps {
   entry: ChatEntry;
@@ -68,11 +69,6 @@ export interface MessageProps {
   onUndo: () => void;
   // The listener of Send again under the message, which takes what the list had drawn first (tap.ts).
   onSendAgain: () => void;
-}
-
-// A state's attribute: `true` while it holds, and no attribute otherwise.
-function flag(on: boolean): "true" | undefined {
-  return on ? "true" : undefined;
 }
 
 // The mark of a write control of the list, as the button's `data-part`.

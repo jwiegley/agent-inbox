@@ -25,7 +25,6 @@
 // hook (Reload, ReloadConfirm); the hooks are ReloadButton's alone. The
 // record is keyed on the app, whose watch it is: one for the page, whatever
 // pairing is in force.
-import { useSignal } from "@preact/signals";
 import type { VNode } from "preact";
 import { useEffect, useMemo, useRef } from "preact/hooks";
 import type { InboxApp } from "../../core/app/inboxApp";
@@ -36,6 +35,7 @@ import { signalOf } from "../cells";
 import { Confirmation } from "../chat/ConfirmDialog";
 import type { ConfirmationIds } from "../chat/ConfirmDialog";
 import { Button } from "../look/Button";
+import { useSettled } from "../look/useSettled";
 
 export interface ReloadProps {
   // The button's test id: Health's, or Settings'.
@@ -96,17 +96,8 @@ export function ReloadButton({ app, hidden, now, testid }: ReloadButtonProps): V
   void signalOf(app.update.asking).value;
   const question = asked.drawn(hidden);
 
-  // It is drawn again once the wait of the question's act has had its time: each drawing sets the timer anew.
-  const settled = useSignal(0);
-  void settled.value;
-  useEffect(() => {
-    const left = asked.waitsFor();
-    if (left === null) return undefined;
-    const timer = window.setTimeout(() => {
-      settled.value += 1;
-    }, left);
-    return () => window.clearTimeout(timer);
-  });
+  // It is drawn again once the wait of the question's act has had its time: each drawing sets the timer anew (the look's one hook).
+  useSettled(() => asked.waitsFor());
 
   const reload = (pressed: EventTarget | null): void => {
     opener.current = pressed instanceof HTMLElement ? pressed : null;

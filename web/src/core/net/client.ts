@@ -200,7 +200,11 @@ export class GatewayClient {
 
   // Makes the call and reads its answer with the endpoint's decoder. It gives
   // up CALL_TIMEOUT_MS after the request went, by aborting it, as a transport
-  // failure; `signal` aborts it as `aborted`.
+  // failure; `signal` aborts it as `aborted`. The page's one caller that
+  // hands a signal is the read history's search, through the answer flow's
+  // `call`, for the words John has typed past: the abort saves the answer's
+  // work, and not hera's count of the read, which she takes as the request
+  // arrives.
   //
   // Throws a GatewayError of the kind that says why. An error of the
   // identity, the journal or the key is thrown as it stands, and nothing was

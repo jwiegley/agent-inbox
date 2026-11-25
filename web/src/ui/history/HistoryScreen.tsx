@@ -41,7 +41,6 @@
 // (HistoryList), and the hooks are the screen's alone. Every record here is
 // keyed on the session, since another pairing's history is another's. The
 // list stands inside its pane's one scroller, which is the frame's.
-import { useSignal } from "@preact/signals";
 import type { ComponentChildren, RefObject, VNode } from "preact";
 import { useEffect, useMemo, useRef } from "preact/hooks";
 import type { KeyAction } from "../../core/app/keyMap";
@@ -59,6 +58,8 @@ import { historyKey, takerOf } from "../keys";
 import type { KeyTaker } from "../keys";
 import { Button } from "../look/Button";
 import { Time } from "../look/Time";
+import { useSettled } from "../look/useSettled";
+import { flag } from "../side/SessionRow";
 import { HistoryRow } from "./HistoryRow";
 import { UndoConfirm } from "./UndoConfirm";
 
@@ -90,11 +91,6 @@ export interface HistoryListProps {
   onPointer: (event: PointerEvent) => void;
   // A control of the list took the focus: the screen's to read which row it stands in, if any.
   onFocusIn: (event: FocusEvent) => void;
-}
-
-// A state's attribute: `true` while it holds, and no attribute otherwise.
-function flag(on: boolean): "true" | undefined {
-  return on ? "true" : undefined;
 }
 
 // The History's list, drawn of core's one value, in the order the rows'
@@ -222,16 +218,10 @@ export function HistoryScreen({ session, layout, hidden, now, timeZone, push, ke
   const selected = signalOf(selection.selected).value;
 
   // The screen is drawn again once the first wait that runs has had its
-  // time, a row's or the question's: each drawing sets the timer anew.
-  const settled = useSignal(0);
-  void settled.value;
-  useEffect(() => {
+  // time, a row's or the question's: each drawing sets the timer anew (the look's one hook).
+  useSettled(() => {
     const lefts = [writes.waitsFor(), undo.waitsFor()].filter((left): left is number => left !== null);
-    if (lefts.length === 0) return undefined;
-    const timer = window.setTimeout(() => {
-      settled.value += 1;
-    }, Math.min(...lefts));
-    return () => window.clearTimeout(timer);
+    return lefts.length === 0 ? null : Math.min(...lefts);
   });
 
   // The selection follows its row: let go once the list draws it no more.

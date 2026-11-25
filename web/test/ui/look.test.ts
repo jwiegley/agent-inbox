@@ -32,8 +32,9 @@ import { Time } from "../../src/ui/look/Time";
 import { PairFailed } from "../../src/ui/pair/PairScreen";
 import { ThemeSetting } from "../../src/ui/settings/ThemeSetting";
 import { ThisDevice } from "../../src/ui/settings/ThisDevice";
+import { flag } from "../../src/ui/side/SessionRow";
 import { TestClock } from "../support/clock";
-import { readText } from "../support/node";
+import { listFiles, readText } from "../support/node";
 import { all, byTestId, expand, textOf } from "../support/vnode";
 import type { El } from "../support/vnode";
 
@@ -724,6 +725,57 @@ describe("a time (5)", () => {
       expect("title" in (expand(Time({ at, text: "4 min", timeZone: "UTC" }))[0] as El).props, at).toBe(false);
     // It is a function of its props: it keeps nothing, writes no style and holds no word of its own.
     expect(readText("src/ui/look/Time.tsx")).not.toMatch(/useState|useEffect|useRef|useSignal|style=|new Date|Date\.now/);
+  });
+});
+
+// W7's Task 27 (parked by W5's fix wave as `one hook for the redraw after a
+// wait and one exported flag`): two pieces that the screens each wrote out.
+// A hook cannot be run here, where there is no DOM: it is held by its text,
+// and a browser's own engine proves the waits it ends (the end-to-end cases
+// of the screens that call it).
+describe("what the screens share, each written once", () => {
+  // Every file of the page's components, by its path under src/ui.
+  const files = listFiles("src/ui").filter((file) => file.endsWith(".ts") || file.endsWith(".tsx"));
+  const textOfFile = (file: string): string => readText("src/ui/" + file);
+
+  it("theOneHookDrawsAScreenAgainOnceAWaitHasHadItsTime", () => {
+    // Held whole and as one string (W4's residual round, E7), since each of its three parts alone leaves a control drawn waiting
+    // until something else draws the screen: a count that the drawing reads; an effect with NO list of inputs, so that each drawing
+    // asks core anew for what is left of the wait, in the effect, and sets the timer for it; and the timer, which moves the count
+    // and is cleared with the drawing it was set by.
+    expect(textOfFile("look/useSettled.ts")).toContain("export function useSettled(left: () => number | null): void {\n  const settled = useSignal(0);\n"
+      + "  void settled.value;\n  useEffect(() => {\n    const ms = left();\n    if (ms === null) return undefined;\n"
+      + "    const timer = window.setTimeout(() => {\n      settled.value += 1;\n    }, ms);\n    return () => window.clearTimeout(timer);\n  });\n}\n");
+    // Each screen that waits calls it once, with core's own answer of how long is left.
+    const callers: [string, string][] = [
+      ["health/HealthScreen.tsx", "useSettled(() => acks.waitsFor());"],
+      ["health/Reload.tsx", "useSettled(() => asked.waitsFor());"],
+      ["health/ReviewScreen.tsx", "useSettled(() => asked.waitsFor());"],
+      ["history/HistoryScreen.tsx", "useSettled(() => {\n    const lefts = [writes.waitsFor(), undo.waitsFor()].filter((left): left is number => left !== null);\n"
+        + "    return lefts.length === 0 ? null : Math.min(...lefts);\n  });"],
+      ["item/Strip.tsx", "useSettled(() => (heldMs > 0 ? heldMs : null));"],
+      ["settings/SettingsScreen.tsx", "useSettled(() => (editor === null ? null : editor.waitsFor()));"],
+      ["side/PaneScreen.tsx", "useSettled(() => said.saysFor());"],
+    ];
+    for (const [file, call] of callers) {
+      expect(textOfFile(file), file).toContain(call);
+      expect(textOfFile(file).match(/useSettled\(/g), file).toHaveLength(1);
+    }
+    expect(files.filter((file) => /useSettled\(/.test(textOfFile(file)) && file !== "look/useSettled.ts")).toEqual(callers.map(([file]) => file));
+    // No other file writes the count out. The stream's list does, by another rule: one timer for the earliest wait of its rows,
+    // kept across the drawings between, which the hook's timer, set anew at each, is not.
+    expect(files.filter((file) => textOfFile(file).includes("settled.value += 1"))).toEqual(["look/useSettled.ts", "stream/StreamScreen.tsx"]);
+  });
+
+  it("aStatesAttributeIsWrittenByOneFunction", () => {
+    // `true` while the state holds, and no attribute otherwise: never `false`, which the sheets' selectors would read as set.
+    expect([flag(true), flag(false)]).toEqual(["true", undefined]);
+    expect(files.filter((file) => /function flag\(/.test(textOfFile(file)))).toEqual(["side/SessionRow.tsx"]);
+    expect(textOfFile("side/SessionRow.tsx")).toContain('export function flag(on: boolean): "true" | undefined {\n  return on ? "true" : undefined;\n}\n');
+    // Every file that calls it takes it from there.
+    const users = files.filter((file) => file !== "side/SessionRow.tsx" && /[^.\w]flag\(/.test(textOfFile(file)));
+    expect(users.length).toBeGreaterThanOrEqual(21);
+    for (const file of users) expect(textOfFile(file), file).toMatch(/^import \{ (?:\w+, )*flag(?:, \w+)* \} from "(?:\.\.\/side|\.)\/SessionRow";$/m);
   });
 });
 

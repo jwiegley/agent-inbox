@@ -52,6 +52,7 @@ import { ConditionSheet } from "../item/ConditionSheet";
 import { MoreOptionsSheet } from "../item/MoreOptionsSheet";
 import { Panel } from "../item/Panel";
 import { ReplySheet } from "../item/ReplySheet";
+import { flag } from "../side/SessionRow";
 
 // How often the ages on the panels are read again: an age is in whole minutes at its finest.
 const AGE_TICK_MS = 60_000;
@@ -61,11 +62,6 @@ const NO_QUESTIONS: readonly PinnedQuestion[] = [];
 
 // A press that does nothing: the hand of a control no pinned panel draws.
 const NOTHING = (): void => undefined;
-
-// A state's attribute: `true` while it holds, and no attribute otherwise.
-function flag(on: boolean): "true" | undefined {
-  return on ? "true" : undefined;
-}
 
 // What the list is made of, and what it follows.
 export interface PinnedSource {

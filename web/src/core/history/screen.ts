@@ -16,11 +16,11 @@
 // the item it asks about only until it is answered, the root is covered or
 // the session purges.
 import type { KeyAction } from "../app/keyMap";
+import { Asked } from "../app/asked";
 import { openChatFromList } from "../app/openChat";
 import type { ChatAsker } from "../app/openChat";
 import type { Route } from "../app/routes";
 import type { InboxSession } from "../app/session";
-import { BottomStill } from "../chat/still";
 import * as L from "../lines";
 import { Cell } from "../observe";
 import { idleLine } from "../side/header";
@@ -383,42 +383,30 @@ export interface UndoQuestion<O> { itemId: string; question: string; action: str
 // opens the question here (`ask`), draws what `drawn` gives it as the look's
 // one sheet, and makes the undo only on the item `confirm` hands it.
 //
-// The question comes under John's pointer, where the row's own button
-// stood, and a hurried second press would confirm it: its act takes nothing
-// for SETTLE_MS after it opens (still.ts's clock, begun at the open), is
-// drawn waiting meanwhile (`waits`), and `confirm` refuses a press made
-// then, whatever the drawing showed. Cancel starts no write and never waits.
-//
-// A sheet is a modal dialog, which the browser draws above the cover of a
-// hidden page: the drawing that covers the root draws none, and lets go of
-// the question for good, so that none opens again by itself when the page
-// is shown. And the question holds an item, with hera's words in it: a
-// purge of the session takes it away, as it takes everything hera served.
-//
-// An open and a close move `changes` on, by which a screen that reads it is
-// drawn again; letting go in `drawn` changes no cell, since the drawing
-// that asked is the one that draws without it. What a listener of `changes`
-// throws is handed to `onFault`, so that none stops a purge.
+// The question's wait and its cover are the one record's of a question
+// asked before an act (Asked of app/asked.ts), which this is a record over:
+// its act takes nothing for SETTLE_MS after it opens, where the row's own
+// button stood, and is drawn waiting meanwhile; the drawing that covers the
+// root draws none, and lets go of the question for good; and an open and a
+// close move `changes` on. What is this record's own: only an item that
+// offers the undo is asked about; the question's words; and the purge. The
+// question holds an item, with hera's words in it: a purge of the session
+// takes it away, as it takes everything hera served.
 export class UndoAsked<O> {
   // Counts the opens and the closes.
-  readonly changes = new Cell(0);
+  readonly changes: Cell<number>;
 
-  readonly #still: BottomStill;
-  readonly #now: () => number;
-  readonly #onFault: ((error: unknown) => void) | undefined;
+  // What is asked: the item, its decision's `D-n`, and the control that asked.
+  readonly #asked: Asked<{ item: Item; decision: string; opener: O | null }>;
   readonly #unsubscribe: () => void;
-  // What is asked: the item, its decision's `D-n`, and the control that asked; null while nothing is.
-  #asked: { item: Item; decision: string; opener: O | null } | null = null;
-  #gone = false;
 
   // `purges` is the session's count of purges; `now` the page's clock, in
   // milliseconds since the epoch; `onFault` is handed what a listener of
   // `changes` throws.
   constructor(purges: { subscribe: (listener: (count: number) => void) => () => void }, now: () => number, onFault?: (error: unknown) => void) {
-    this.#now = now;
-    this.#still = new BottomStill(now);
-    this.#onFault = onFault;
-    this.#unsubscribe = purges.subscribe(() => this.#close());
+    this.#asked = new Asked(now, onFault);
+    this.changes = this.#asked.changes;
+    this.#unsubscribe = purges.subscribe(() => void this.#asked.cancel());
   }
 
   // Asks before the `D-n undo` that `item` offers, `opener` being the
@@ -427,82 +415,53 @@ export class UndoAsked<O> {
   // no undo, and not once the screen has gone.
   ask(item: Item, opener: O | null): boolean {
     const undo = historyActions(item).find((action) => action.type === "undoDecision");
-    if (this.#gone || undo === undefined || undo.type !== "undoDecision") return false;
-    this.#asked = { item, decision: undo.decision, opener };
-    this.#still.moved();
-    this.#moved();
-    return true;
+    if (undo === undefined || undo.type !== "undoDecision") return false;
+    return this.#asked.ask({ item, decision: undo.decision, opener });
   }
 
   // Whether the question stands over the list: under it only Escape reaches
   // the list (section 8). It is asked at each press, and says so from the
   // open itself, drawn yet or not.
   covers(): boolean {
-    return this.#asked !== null;
+    return this.#asked.covers();
   }
 
   // Whether the question's act waits now.
   waits(): boolean {
-    return this.#asked !== null && this.#still.waits();
+    return this.#asked.waits();
   }
 
   // How long from now until the act's wait has had its time, when the screen is to be drawn again; null while it does not wait.
   waitsFor(): number | null {
-    return this.waits() ? this.#still.until - this.#now() : null;
+    return this.#asked.waitsFor();
   }
 
   // What stands in a drawing, `hidden` while the page is hidden and the
   // root covered: the question, or null for none. Under the cover the
   // question is let go of here, for good.
   drawn(hidden: boolean): UndoQuestion<O> | null {
-    if (hidden) this.#asked = null;
-    const asked = this.#asked;
-    if (asked === null) return null;
-    return { itemId: asked.item.id, question: undoConfirmation(asked.decision), action: L.undoDecision(asked.decision), waits: this.#still.waits(), opener: asked.opener };
+    const drawn = this.#asked.drawn(hidden);
+    if (drawn === null) return null;
+    const { item, decision, opener } = drawn.what;
+    return { itemId: item.id, question: undoConfirmation(decision), action: L.undoDecision(decision), waits: drawn.waits, opener };
   }
 
   // John confirmed: the item whose decision is to be undone, as its row was
   // drawn when he asked, and the question closes; null, with the question
   // left standing, while its act waits, and null with none asked.
   confirm(): Item | null {
-    const asked = this.#asked;
-    if (asked === null || this.#still.waits()) return null;
-    this.#close();
-    return asked.item;
+    return this.#asked.confirm()?.item ?? null;
   }
 
   // Cancel, Escape, the scrim and the close button: the question closes and nothing is sent. It says whether one stood.
   cancel(): boolean {
-    return this.#close();
+    return this.#asked.cancel();
   }
 
   // The screen has gone: the question goes with it, no purge is heard and nothing is asked again.
   gone(): void {
-    this.#gone = true;
-    this.#asked = null;
+    this.#asked.gone();
     this.#unsubscribe();
-  }
-
-  // Closes the question, if one stands, and says whether one did. What is
-  // held goes first, and the listeners are told after.
-  #close(): boolean {
-    if (this.#asked === null) return false;
-    this.#asked = null;
-    this.#moved();
-    return true;
-  }
-
-  // Tells the listeners of an open or a close. What one throws is handed on, and whoever opened or closed goes on.
-  #moved(): void {
-    try {
-      this.changes.set(this.changes.get() + 1);
-    } catch (error) {
-      try {
-        this.#onFault?.(error);
-      } catch {
-        // Nothing is left to tell.
-      }
-    }
   }
 }
 

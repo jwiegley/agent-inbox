@@ -51,6 +51,7 @@ import { signalOf } from "../cells";
 import { Sheet } from "../item/Sheet";
 import type { PaletteTaker } from "../keys";
 import { Button } from "../look/Button";
+import { flag } from "../side/SessionRow";
 
 export interface PaletteViewProps {
   // The palette, as core made it.
@@ -63,11 +64,6 @@ export interface PaletteViewProps {
   onEntered: () => void;
   // An entry was pressed: its id.
   onChoose: (id: string) => void;
-}
-
-// A state's attribute: `true` while it holds, and no attribute otherwise.
-function flag(on: boolean): "true" | undefined {
-  return on ? "true" : undefined;
 }
 
 // The palette, drawn of core's one value: the field, in a form whose submit

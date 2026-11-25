@@ -97,6 +97,7 @@
 // show when no chat came of it: nothing of it is held here once it has its
 // answer, and no line of it is the Fleet's.
 import type { SessionChatOpened } from "../chat/sessionChat";
+import { failedLine } from "../item/answerFlow";
 import type { AnswerFlow, CallResult } from "../item/answerFlow";
 import * as L from "../lines";
 import { fleet, sessionDetail, sessionsRead, stewardDetail } from "../net/endpoints";
@@ -600,11 +601,11 @@ export class FleetModel {
   }
 
   // The line for a read that failed with `reply`: hera's own refusal is its
-  // `error.reason` as it stands; a refusal that is not hera's own, a call
+  // `error.reason` as it stands (`failedLine`, the one reader of it); a refusal that is not hera's own, a call
   // that got no answer and an answer this build cannot read are the
   // connection's line.
   #lineOf(reply: Failed): string {
-    return reply.type === "refused" && isHerasOwn(reply.refusal) ? reply.refusal.error.reason : this.#deps.offlineLine();
+    return failedLine(reply) ?? this.#deps.offlineLine();
   }
 
   // The on-screen read.

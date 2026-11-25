@@ -463,7 +463,8 @@ describe("Health's screen and its Reload: their wiring", () => {
     expect([drawn.filter((name) => name === "acks.drew").length, drawn.filter((name) => name === "<HealthView>").length]).toEqual([1, 1]);
     expect(drawn.indexOf("acks.drew")).toBeLessThan(drawn.indexOf("<HealthView>"));
     expect(screen.match(/app\.acknowledge\(/g)).toHaveLength(1);
-    expect(screen).toContain("const left = acks.waitsFor();");
+    // One more drawing when the list's wait has had its time, by the look's one hook (look/useSettled.ts; look.test.ts holds the hook).
+    expect(screen).toContain("useSettled(() => acks.waitsFor());");
   });
 
   it("reviewRouterPushesTheReviewOverHealthAndThisDeviceStandsAtTheFoot", () => {
@@ -482,7 +483,8 @@ describe("Health's screen and its Reload: their wiring", () => {
     expect(reload).toContain("offered={updateIsReady(signalOf(app.update.state).value)} busy={signalOf(app.update.busy).value}");
     expect(reload).toContain("asked.ask();");
     expect(reload).toContain("onConfirm={() => void asked.confirm()} onCancel={() => asked.cancel()}");
-    expect(reload).toContain("const left = asked.waitsFor();");
+    // One more drawing when the wait of the question's act has had its time, by the look's one hook.
+    expect(reload).toContain("useSettled(() => asked.waitsFor());");
     // Nothing of the watch is called but through the record.
     expect(reload).not.toMatch(/update\.reloadAsked\(|update\.confirm\(|update\.cancel\(|location\.reload/);
   });

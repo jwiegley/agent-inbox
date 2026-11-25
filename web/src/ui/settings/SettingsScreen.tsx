@@ -41,9 +41,8 @@
 //
 // The view is drawn by a function of its props that calls no hook
 // (SettingsView), and the hooks are the screen's alone.
-import { useSignal } from "@preact/signals";
 import type { ComponentChildren, VNode } from "preact";
-import { useEffect, useMemo } from "preact/hooks";
+import { useMemo } from "preact/hooks";
 import type { InboxApp } from "../../core/app/inboxApp";
 import type { KeyAction } from "../../core/app/keyMap";
 import type { InboxSession } from "../../core/app/session";
@@ -56,6 +55,7 @@ import { installedWindow } from "../../ports";
 import { signalOf } from "../cells";
 import { ReloadButton } from "../health/Reload";
 import { Button } from "../look/Button";
+import { useSettled } from "../look/useSettled";
 import { Devices } from "./Devices";
 import { PushControl } from "./PushControl";
 import { QuickReplies } from "./QuickReplies";
@@ -201,17 +201,8 @@ export function SettingsScreen({ app, session, theme, hidden, now, timeZone, dis
   if (editor !== null) void signalOf(editor.changes).value;
   const replies = editor === null || settings === null ? null : editor.drawn(settings.quick_replies);
 
-  // The screen is drawn again once the editor's wait has had its time: each drawing sets the timer anew.
-  const settled = useSignal(0);
-  void settled.value;
-  useEffect(() => {
-    const left = editor === null ? null : editor.waitsFor();
-    if (left === null) return undefined;
-    const timer = window.setTimeout(() => {
-      settled.value += 1;
-    }, left);
-    return () => window.clearTimeout(timer);
-  });
+  // The screen is drawn again once the editor's wait has had its time: each drawing sets the timer anew (the look's one hook).
+  useSettled(() => (editor === null ? null : editor.waitsFor()));
 
   // A change of a setting: the whole settings, with what `changed` makes of
   // the ones in force at the press, kept by the session. A save the store

@@ -38,6 +38,7 @@ import * as L from "../../core/lines";
 import type { JsonValue } from "../../core/wire/json";
 import { signalOf } from "../cells";
 import { Button } from "../look/Button";
+import { useSettled } from "../look/useSettled";
 import { ThisDevice } from "../settings/ThisDevice";
 import { Alarms } from "./Alarms";
 import { ReloadButton } from "./Reload";
@@ -140,17 +141,8 @@ export function HealthScreen({ app, session, hidden, now, timeZone, push }: Heal
   // An acknowledgement that begins or ends draws the screen again.
   void signalOf(acks.busy).value;
 
-  // The screen is drawn again once the list's wait has had its time: each drawing sets the timer anew.
-  const settled = useSignal(0);
-  void settled.value;
-  useEffect(() => {
-    const left = acks.waitsFor();
-    if (left === null) return undefined;
-    const timer = window.setTimeout(() => {
-      settled.value += 1;
-    }, left);
-    return () => window.clearTimeout(timer);
-  });
+  // The screen is drawn again once the list's wait has had its time: each drawing sets the timer anew (the look's one hook).
+  useSettled(() => acks.waitsFor());
 
   return (
     <HealthView screen={view} waits={(id) => acks.waits(id)} onAck={(id, clicks) => void acks.run(id, clicks, (alarm) => app.acknowledge(alarm))}
