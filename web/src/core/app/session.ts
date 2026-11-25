@@ -435,9 +435,9 @@ export class InboxSession {
   readonly #supersessions = new Map<string, number>();
   // The engine's count of what it could not read, as the session was last told it (`couldNotRead`).
   #unreadable = 0;
-  // The chats open in this tab, by id: one model each, kept while a screen holds it, a hold of a message it sent is pending, or a side screen covers the chat.
+  // The chats open in this tab, by id: one model each, kept while a screen holds it, a hold of a message it sent is pending, or the chat is covered.
   readonly #chats = new Map<string, OpenChat>();
-  // The chats a side screen stands over, by id, as the item's screen says (`coverChat`).
+  // The chats the item's screen has in front, each under its own screen or under a side screen, by id, as that screen says (`coverChat`).
   readonly #covered = new Set<string>();
   // The panes open in this tab, by their session's id: one screen model each, kept while a screen holds it.
   readonly #panes = new Map<string, OpenPane>();
@@ -825,7 +825,7 @@ export class InboxSession {
 
   // A screen that took the model of the chat `chatId` closed. Once the last
   // such screen has, the model goes when no hold of a message it sent is
-  // pending and no side screen covers the chat (`coverChat`): at once, or
+  // pending and the chat is covered no longer (`coverChat`): at once, or
   // at the first change after the last of the holds settled, so that its
   // own Undo still reaches its composer meanwhile. A Positron chat's model
   // kept so, for its holds alone, is no composer: the words such an Undo
@@ -838,18 +838,25 @@ export class InboxSession {
     this.#releaseChats();
   }
 
-  // A pane, a detail or a topic stands in the place of the chat `chatId`
-  // from now on (`covered`), or does so no longer. The chat's own screen
-  // goes while the side screen stands, and gives its model back
-  // (`closeChat`); the item's screen says that the chat is covered before
-  // that screen goes, and that it is covered no longer once the chat's
-  // screen has taken the model again, or the item's screen itself has gone.
-  // While the chat is covered its model is kept as it is and not closed, so
-  // that the half-typed words of a Positron chat, which live in that model
-  // alone, and the messages it lists stand when the side screen goes (John's
-  // J59 of 2026-11-24). A purge of Positron text still takes such a chat's
-  // words (`purge`). A model that nothing else holds goes as the cover ends.
-  // A closed session keeps nothing covered.
+  // The chat `chatId` is covered from now on (`covered`), or is so no
+  // longer: a pane, a detail or a topic may stand in its place. The chat's
+  // own screen goes while such a side screen stands, and gives its model
+  // back (`closeChat`). While the chat is covered its model is kept as it
+  // is and not closed, whether a screen holds it or not, so that the
+  // half-typed words of a Positron chat, which live in that model alone,
+  // and the messages it lists stand when the side screen goes (John's J59
+  // of 2026-11-24). A purge of Positron text still takes the words of such a
+  // chat that no screen holds (`purge`). A model that nothing else holds
+  // goes as the cover ends. A closed session keeps nothing covered.
+  //
+  // The item's screen says the cover for as long as it has the chat in
+  // front at all, under the chat's own screen as under a side screen, and
+  // ends it when its pass has left the chat or it has gone itself: never as
+  // a side screen comes or goes. So the cover stands before the chat's
+  // screen can go for a side screen, and still stands when that screen
+  // takes the model again, at whatever moment it does; and a cover that
+  // ends with the chat's screen's own going lets the model go in either
+  // order of the two (ui/chat/ChatScreen.tsx, `useChatKept`).
   coverChat(chatId: string, covered: boolean): void {
     if (this.#closed) return;
     if (covered) this.#covered.add(chatId);
@@ -1181,10 +1188,12 @@ export class InboxSession {
   // what the cache's writes took out of the outbox for chats that turned
   // Positron and no change has handed the flow yet, which is taken here and
   // handed to the flow with its purge (`AnswerFlow.swift` takes it from its
-  // store there); and a Positron chat that a side screen covers
-  // (`coverChat`): its screen counts as closed, and its model is closed and
-  // let go with everything it holds, the half-typed words among them, so
-  // that the chat opens anew when the side screen goes.
+  // store there); and a Positron chat that is covered and that no screen
+  // holds, as under a side screen (`coverChat`): its screen counts as
+  // closed, and its model is closed and let go with everything it holds,
+  // the half-typed words among them, so that the chat opens anew when the
+  // side screen goes. A covered chat that a screen holds is a chat on
+  // screen, and keeps John's own words.
   // The history and the router review are emptied with it, of everything
   // hera served for them and of the words John typed into the history's
   // search (the design, 7.3): a History that is still shown is read again at
@@ -1368,8 +1377,8 @@ export class InboxSession {
     this.#releaseChats();
   }
 
-  // Lets go of each model that no screen holds, whose chat no side screen
-  // covers (`coverChat`), and that has no hold of a message it sent
+  // Lets go of each model that no screen holds, whose chat is not covered
+  // (`coverChat`), and that has no hold of a message it sent
   // pending: it is kept no longer, and closed, by which a Positron chat's
   // model lets go of all it holds and tells its view's listeners
   // (chat/model.ts): one that throws there keeps no other model from going.

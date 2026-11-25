@@ -1687,6 +1687,49 @@ describe("the chats of a pairing: this client's own", () => {
     expect(await recordsOf(v.b.db, "drafts")).toEqual([]);
   });
 
+  // The same, as the screens say it: the item's screen has the chat covered
+  // for as long as it has the chat in front (`coverChat`), so a chat's screen
+  // always closes under a cover, which ends once the pass has left the chat.
+  // The model kept for its hold is no composer from the cover's end on, and
+  // the Undo's words are the flow's to keep for the chat's next composer.
+  // Under a side screen, which is a cover that stands, the model is the
+  // chat's composer still: an Undo pressed there puts the words into it, and
+  // the chat's screen has them when the side screen goes.
+  it("sendLeaveUndoUnderTheItemsScreensCoverLosesNoWordEither", async () => {
+    // The pass leaves the chat inside the hold: the chat's screen closes, then the cover ends.
+    const { b, model } = await sentInAPositronChat();
+    b.session.coverChat(ARCHIVE, true);
+    b.session.closeChat(ARCHIVE);
+    b.session.coverChat(ARCHIVE, false);
+    expect(b.session.chatModel(ARCHIVE), "kept for its hold").toBe(model);
+    expect(await b.session.flow.undo()).toEqual({ type: "undone" });
+    await settle();
+    expect([b.session.chatModel(ARCHIVE) === model, view(model).draft], "no screen draws the model: the words are not put into it").toEqual([true, ""]);
+    await b.session.changed(change({ holds: [hold(H, "message", ARCHIVE, "cancelled")] }));
+    expect([b.session.chatModel(ARCHIVE), view(model).draft]).toEqual([null, ""]);
+    // The chat is in front again: covered, and its screen's new model has the words, once.
+    b.session.coverChat(ARCHIVE, true);
+    const again = await opened(b, b.session.stored(ARCHIVE)!);
+    expect([again === model, view(again).draft, view(again).line, view(again).listed, b.session.flow.takeTextsBack(ARCHIVE)]).toEqual([false, "Skip them.", NOT_SENT, true, []]);
+    await settle();
+    for (const [name, text] of await everyStore(b)) expect(text, name + " holds John's words").not.toContain("Skip them.");
+
+    // A side screen comes inside the hold, and the Undo is pressed under it: the cover stands, and the model that was kept has the words.
+    const s = await sentInAPositronChat();
+    s.b.session.coverChat(ARCHIVE, true);
+    s.b.session.closeChat(ARCHIVE);
+    expect(await s.b.session.flow.undo()).toEqual({ type: "undone" });
+    await settle();
+    await s.b.session.changed(change({ holds: [hold(H, "message", ARCHIVE, "cancelled")] }));
+    expect([s.b.session.chatModel(ARCHIVE) === s.model, view(s.model).draft, s.b.session.flow.takeTextsBack(ARCHIVE)]).toEqual([true, "Skip them.", []]);
+    // The side screen goes: the chat's screen takes that model, words and all, and no store holds them.
+    expect(s.b.session.openChat(s.b.session.stored(ARCHIVE)!)).toBe(s.model);
+    expect(view(s.model).draft).toBe("Skip them.");
+    await settle();
+    for (const [name, text] of await everyStore(s.b)) expect(text, name + " holds John's words").not.toContain("Skip them.");
+    expect(await recordsOf(s.b.db, "drafts")).toEqual([]);
+  });
+
   // The plan's decision 8, in J47's own words: what the page keeps of an
   // undone message's words is lost at a hidden page, at ten idle minutes,
   // and when the pairing ends, as it is at a reload. Nothing is given back

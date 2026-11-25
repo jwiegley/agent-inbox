@@ -38,7 +38,8 @@ import { PinnedQuestions } from "../../src/ui/chat/PinnedQuestions";
 import type { PinnedHands } from "../../src/ui/chat/PinnedQuestions";
 import { handover, messagesOf } from "../support/chat";
 import { T0 } from "../support/keys";
-import { fixture, readText } from "../support/node";
+import { fixture, listFiles, readText } from "../support/node";
+import { drawnInOrder } from "../support/parsed";
 import { all, byTestId, expand, textOf } from "../support/vnode";
 import type { El, Node } from "../support/vnode";
 
@@ -462,6 +463,39 @@ describe("the chat's list", () => {
     expect(screen).toContain("<ConfirmDialog prompt={stood.prompt} waits={view.waits}");
     expect(screen).not.toMatch(/offersUndoOfHold|delivery\.resend/);
     expect(list).not.toMatch(/offersUndoOfHold|delivery\.resend/);
+  });
+
+  // The keeping of a chat's model while a side screen stands in the chat's
+  // place (W7, Task 20; Review Focus 2), read from the two screens' text and
+  // their parsed source. The item's screen says which chat it has in front,
+  // by its view alone and so whether a side screen stands over the chat or
+  // not, to the one hook that tells the session of the cover; it says so
+  // before the drawing that puts a side screen in the chat's place returns,
+  // and tells the session nothing itself, in a drawing or in an effect. The
+  // hook says the cover once the drawing that first has the chat in front is
+  // in the page, and ends it once the drawing that has it no longer is, or
+  // as the screen goes: each at once, in a layout effect, and not after the
+  // page is painted. So the cover neither begins nor ends as a side screen
+  // comes or goes, and whichever of the two screens' effects runs first then,
+  // the chat's screen is given the model it gave back, with the words John
+  // had half typed. What the session does with the cover is its own
+  // (test/core/chat/sessionChat.test.ts), and that a page keeps the words is
+  // a browser's to show (e2e/chat-positron.spec.ts).
+  it("theItemsScreenHasAChatCoveredForAsLongAsItIsInFrontAndSaysSoInNoDrawing", () => {
+    const item = readText("src/ui/item/ItemScreen.tsx"), screen = readText("src/ui/chat/ChatScreen.tsx");
+    expect(item).toContain('const chatInFront = view?.screen?.item.kind === "chat" ? view.screen.item.id : null;\n  useChatKept(session, chatInFront);');
+    const drawn = drawnInOrder(item, "ItemScreen");
+    expect(drawn.filter((name) => name === "useChatKept")).toHaveLength(1);
+    expect(drawn.indexOf("props.side")).toBeGreaterThan(drawn.indexOf("useChatKept"));
+    expect(drawn.indexOf("<ChatScreen>")).toBeGreaterThan(drawn.indexOf("useChatKept"));
+    expect(drawn.filter((name) => name.endsWith("coverChat"))).toEqual([]);
+    expect(drawnInOrder(screen, "useChatKept")).toEqual(["useLayoutEffect", "session.coverChat", "session.coverChat"]);
+    expect(screen).toContain("  useLayoutEffect(() => {\n    if (chatId === null) return undefined;\n    session.coverChat(chatId, true);\n"
+      + "    return () => session.coverChat(chatId, false);\n  }, [session, chatId]);");
+    // No other component tells the session of a cover, and the chat's own screen tells it of none: it takes its model and gives it back.
+    const components = listFiles("src/ui").filter((f) => f.endsWith(".ts") || f.endsWith(".tsx")).map((f) => "src/ui/" + f);
+    expect(components.flatMap((f) => (readText(f).match(/\bcoverChat\(/g) ?? []).map(() => f))).toEqual(["src/ui/chat/ChatScreen.tsx", "src/ui/chat/ChatScreen.tsx"]);
+    expect(drawnInOrder(screen, "ChatScreen").filter((name) => name.endsWith("coverChat"))).toEqual([]);
   });
 
   // The wiring of the list's scroll, read from the list's text and the

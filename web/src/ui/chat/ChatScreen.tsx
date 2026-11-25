@@ -13,8 +13,9 @@
 //   the screen comes, given back once when it goes, and read when it is
 //   taken. A side screen pushed over the chat, a pane, a detail or a topic,
 //   stands in this screen's place, so this screen goes and gives the model
-//   back; the item's screen has told the session by then that the chat is
-//   covered, and the session keeps the model as it is (coverChat of
+//   back; the screen that draws this one, the item's, has the chat covered
+//   for as long as it has the chat in front, by the hook this file gives it
+//   (useChatKept), and the session keeps the model as it is (coverChat of
 //   app/session.ts). The screen that comes when the side screen has gone is
 //   given that same model, with the messages it lists and what John had
 //   typed, a Positron chat's half-typed words among them, which live in the
@@ -103,7 +104,7 @@
 // and a pass that moves on to another chat, begin with new ones.
 import { signal, useSignal } from "@preact/signals";
 import type { ComponentChildren, VNode } from "preact";
-import { useEffect, useMemo, useRef } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "preact/hooks";
 import type { InboxApp } from "../../core/app/inboxApp";
 import type { KeyAction } from "../../core/app/keyMap";
 import type { HistoryState, Route } from "../../core/app/routes";
@@ -240,6 +241,30 @@ export function ChatRegion(props: ChatRegionProps): VNode {
   );
 }
 
+// For the screen that draws a chat's screen, and draws a side screen in its
+// place: the chat it has in front, `chatId`, by the chat's own screen or
+// under a side screen, null while it has none. The session is told that the
+// chat is covered for as long as that holds, so that it keeps the model the
+// chat's screen gives back when a side screen comes, and hands that screen
+// the same model when the side screen has gone (the session's coverChat;
+// John's J59). The cover is said and ended in a layout effect, which runs as
+// its drawing reaches the page and not after the page is painted: it is said
+// in the drawing that first has the chat in front, so before any later
+// drawing can put a side screen in the chat's place; and it ends in the
+// drawing that has the chat in front no longer, after the chat's screen went
+// in that same drawing, or as the screen that calls this goes. It neither
+// begins nor ends as a side screen comes or goes, so which of two screens'
+// effects runs first at that moment changes nothing: a cover that ended
+// there let the model go, with the half-typed words of a Positron chat,
+// whenever its end came before the chat's screen had taken the model again.
+export function useChatKept(session: InboxSession, chatId: string | null): void {
+  useLayoutEffect(() => {
+    if (chatId === null) return undefined;
+    session.coverChat(chatId, true);
+    return () => session.coverChat(chatId, false);
+  }, [session, chatId]);
+}
+
 export function ChatScreen(props: ChatScreenProps): VNode {
   const { session, chat, now, timeZone } = props;
   const id = chat.id;
@@ -259,7 +284,8 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   // screen has it, read at once, and given back once when the screen goes or
   // shows another chat. It is drawn only while it is this session's model of
   // this very chat. Under a side screen the session keeps the model this
-  // screen gave back (coverChat), and the screen that follows takes it here.
+  // screen gave back (useChatKept), and the screen that follows takes it
+  // here, whenever this effect runs.
   const taken = useSignal<{ session: InboxSession; id: string; model: ChatModel } | null>(null);
   useEffect(() => {
     const made = session.openChat(page.current.chat);

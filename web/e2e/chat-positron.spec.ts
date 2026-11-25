@@ -42,8 +42,10 @@
 // hera's sessions: `aPaneOverAPositronChatKeepsItsHalfTypedWords` opens the
 // chat from the Fleet, by the session's detail and its Chat, which has hera
 // open the session's chat, or make it, and types nothing (C3.4), and sends
-// no message. The file leaves the session at its prompt, with no declared
-// question open, nothing held and nothing waiting. And it leaves
+// no message; and so does, in the desktop projects,
+// `aDrawingOfTheItemsScreenAsThePaneGoesLosesNoHalfTypedWord`. The file
+// leaves the session at its prompt, with no declared question open, nothing
+// held and nothing waiting. And it leaves
 // dev-positron's chat in the unread stream, in its rest run, as a Positron
 // row: hera made the chat for the first test's call and each message and
 // each reply keeps it there; nothing leaves it by Done for now, in any
@@ -63,7 +65,8 @@ import { readEnv } from "./support/env";
 import { declare, paneText, scan, typedIn, typedOnce } from "./support/fleet";
 import { openSession } from "./support/fleetPage";
 import {
-  dump, goOffline, goOnline, itemWrites, member, open, outbox, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, setVisibility, takeCutLines, WRITE_WAIT_MS,
+  dump, FRAMES_MS, goOffline, goOnline, itemWrites, letPass, member, open, outbox, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, setVisibility, stopClock, takeCutLines,
+  WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
 
@@ -123,6 +126,8 @@ const REPLY_WAIT_MS = 60_000;
 const NOTHING_SENT_MS = 2_000;
 // A test waits for the fleet to page its question, for hera to say it twice, for the pane and for the session's reply.
 const POSITRON_TEST_MS = 240_000;
+// A width of a desktop's window that leaves the inspector no room beside the detail (inspectorFits of core/side/inspector.ts: from 1,436 it has).
+const NO_INSPECTOR_PX = 1_400;
 // How far a thing may stand outside a box and still count as within it, in CSS pixels.
 const STILL_PX = 0.5;
 // The POST of a message to a chat.
@@ -616,6 +621,65 @@ test("aPaneOverAPositronChatKeepsItsHalfTypedWords", async ({ fresh }) => {
   await expect(listedChat(page, chatId)).toBeVisible({ timeout: TEXT_WAIT_MS });
   await expect(composer).toHaveValue("");
   await keepsNoWord(page, "once the chat is shown again");
+});
+
+// The same keeping in the one moment where it could be lost (the first
+// review of W7's Task 20; Review Focus 2): the pane has gone, the chat's
+// screen is drawn again in its place, and that screen has not yet taken its
+// model, which it does once the drawing is painted. A drawing of the item's
+// screen in that moment, as a change of the stream, of the marks or of the
+// window's width brings one, has that screen say what it had left to say
+// first. The moment is held open here by the page's clock, which stands, a
+// frame being a timer of that clock; and the drawing is brought by the
+// window's width, which leaves the inspector no room, so that its button
+// goes from the chat's bar. The chat is listed all the same, by the model
+// that was kept and with every read of the chat held back, and its composer
+// holds the words. In the desktop projects, where the inspector is offered.
+test("aDrawingOfTheItemsScreenAsThePaneGoesLosesNoHalfTypedWord", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: the drawing is brought by a width that leaves the inspector no room");
+  test.setTimeout(POSITRON_TEST_MS);
+  await fresh.clock.install();
+  const { page } = await ownDevice(fresh, 0);
+  const { session, chatId } = await chatFromTheFleet(page);
+  const { screen, composer } = chat(page);
+  const pane = page.getByTestId("pane"), toggle = page.getByTestId("inspector-toggle");
+  await expect(screen).toHaveAttribute("data-positron", "true");
+  await composer.fill(HALF_WRITTEN);
+  await expect(composer).toHaveValue(HALF_WRITTEN);
+  await page.getByTestId("chat-pane").click();
+  await expect(pane).toHaveAttribute("data-session", session);
+  await expect(screen).toHaveCount(0);
+
+  // The clock stands, and the pane is closed: the chat's screen is drawn, with the inspector's button in its bar, and has taken no model yet.
+  const reads = await holdBack(page, readsOf(chatId));
+  await stopClock(page);
+  await page.getByTestId("pane-back").click();
+  await expect(pane).toHaveCount(0);
+  await expect(screen).toHaveCount(1);
+  await expect(toggle).toBeVisible();
+  await expect(screen, "the chat's screen takes its model once its drawing is painted, at a frame of the clock that stands").not.toHaveAttribute("data-listed");
+
+  // The window is made narrower, and the item's screen is drawn again with the chat's: the model that was kept is the one the chat's screen takes.
+  const height = page.viewportSize()?.height ?? 0;
+  expect(height, "the window's height").toBeGreaterThan(0);
+  await page.setViewportSize({ width: NO_INSPECTOR_PX, height });
+  await expect(toggle).toHaveCount(0);
+  await expect(listedChat(page, chatId), "the chat, listed before anything of it is read again").toBeVisible();
+  await expect(composer).toHaveValue(HALF_WRITTEN);
+  // The frames the page had owed pass: nothing that was left to say takes the model or a word of it.
+  await letPass(page, FRAMES_MS);
+  await expect(listedChat(page, chatId)).toBeVisible();
+  await expect(composer).toHaveValue(HALF_WRITTEN);
+  await keepsNoWord(page, "back on the chat, drawn again");
+
+  // The clock runs again, and the screen's read of its model goes to hera: the chat stays listed, with the words.
+  await page.clock.resume();
+  await expect.poll(reads.asked, { message: "the chat's screen reads its model", timeout: LIVE_WAIT_MS }).toBeGreaterThan(0);
+  const read = page.waitForResponse((response) => response.request().method() === "GET" && readsOf(chatId)(new URL(response.url())));
+  reads.letGo();
+  await read;
+  await expect(listedChat(page, chatId)).toBeVisible();
+  await expect(composer).toHaveValue(HALF_WRITTEN);
 });
 
 test("offlineAPositronMessageStaysInItsComposer", async ({ fresh, guard, browserName }) => {

@@ -127,11 +127,13 @@ describe("the chat of any session: this client's own", () => {
 // The session keeps one model of a chat while a screen holds it or a hold of
 // a message it sent is pending (test/core/app/session.test.ts). A pane, a
 // detail or a topic pushed over a chat stands in the chat's place, so the
-// chat's own screen goes: the item's screen tells the session that the chat
-// is covered (`coverChat`), and the model stays, with all it holds, until the
-// cover ends (John's J59 of 2026-11-24: the half-typed words of a Positron
-// chat are kept in memory while the side screen stands; lost at a reload, a
-// hidden page or ten idle minutes).
+// chat's own screen goes: the item's screen has told the session that the
+// chat is covered (`coverChat`), and the model stays, with all it holds,
+// until the cover ends (John's J59 of 2026-11-24: the half-typed words of a
+// Positron chat are kept in memory while the side screen stands; lost at a
+// reload, a hidden page or ten idle minutes). The first test holds what a
+// cover is to the session, said and ended at any moment; the second holds
+// the cover as the screens say it, for as long as the chat is in front.
 describe("a chat under a side screen: this client's own (W7, Task 20)", () => {
   // archive-migrate's chat, the sample chat-handover, and ingest-worker-3's, stream-basic's item 8.
   const ARCHIVE = "chat:e6f7a8b9-1794060000", TALK = "chat:48d63b54-1793914207";
@@ -171,7 +173,7 @@ describe("a chat under a side screen: this client's own (W7, Task 20)", () => {
     const { b, model } = await withAHalfTypedPositronChat();
     const listed = view(model).entries;
     expect(listed.length).toBeGreaterThan(0);
-    // A side screen is pushed over the chat: the session is told before the chat's own screen goes.
+    // A side screen is pushed over the chat: the session was told of the cover before the chat's own screen goes.
     b.session.coverChat(ARCHIVE, true);
     b.session.closeChat(ARCHIVE);
     expect(b.session.chatModel(ARCHIVE)).toBe(model);
@@ -179,7 +181,7 @@ describe("a chat under a side screen: this client's own (W7, Task 20)", () => {
     await b.session.changed(change());
     await settle();
     expect([b.session.chatModel(ARCHIVE) === model, view(model).draft, view(model).listed, view(model).entries === listed]).toEqual([true, HALF, true, true]);
-    // The side screen goes: the chat's screen takes the model again, and then the cover ends.
+    // The side screen goes: the chat's screen takes the model again. A cover that ends after that takes nothing from the model.
     expect(b.session.openChat(held(b, ARCHIVE))).toBe(model);
     b.session.coverChat(ARCHIVE, false);
     expect([b.session.chatModel(ARCHIVE) === model, view(model).draft, view(model).listed, view(model).entries === listed]).toEqual([true, HALF, true, true]);
@@ -188,7 +190,8 @@ describe("a chat under a side screen: this client's own (W7, Task 20)", () => {
     await settle();
     expect(await recordsOf(b.db, "drafts")).toEqual([]);
 
-    // A cover that ends with no screen on the chat, as when the item's screen goes under the side screen: the model goes then.
+    // A cover that ends with no screen on the chat, as when the item's screen goes under the side screen: the model goes then. So the
+    // screens end no cover as a side screen goes, where the chat's screen may not have taken the model yet (the next test).
     b.session.coverChat(ARCHIVE, true);
     b.session.closeChat(ARCHIVE);
     expect(b.session.chatModel(ARCHIVE)).toBe(model);
@@ -214,6 +217,64 @@ describe("a chat under a side screen: this client's own (W7, Task 20)", () => {
     await b.session.close();
     b.session.coverChat(ARCHIVE, true);
     expect(b.session.chatModel(ARCHIVE)).toBeNull();
+  });
+
+  // Review Focus 2, as the screens say it since Task 20's first review. The
+  // item's screen says that a chat is covered for as long as it has the chat
+  // in front at all, under the chat's own screen as under a side screen, and
+  // says nothing as a side screen comes or goes: the chat's screen gives its
+  // model back and takes it again under a cover that stands throughout. So
+  // nothing rests on which of two screens' effects runs first when the side
+  // screen goes, where a cover that ended there let the model go, with John's
+  // half-typed words, if its end came before the chat's screen had taken the
+  // model. The cover ends when the pass leaves the chat or the item's screen
+  // goes, and in either order with the chat's screen's own going the model
+  // goes then.
+  it("aChatCoveredForAsLongAsItIsInFrontIsKeptWhicheverScreenSpeaksFirst", async () => {
+    const { b, model } = await withAHalfTypedPositronChat();
+    const listed = view(model).entries;
+    const kept = (): unknown[] => [b.session.chatModel(ARCHIVE) === model, view(model).draft, view(model).listed, view(model).entries === listed];
+    // The chat is in front, under its own screen: the item's screen has said so.
+    b.session.coverChat(ARCHIVE, true);
+    // A side screen comes, and the chat's screen goes; a release; the side screen goes, and the chat's screen takes the model, at whatever moment
+    // it does: no word of the cover is said meanwhile, and a release before the chat's screen has taken the model lets nothing go.
+    b.session.closeChat(ARCHIVE);
+    await b.session.changed(change());
+    expect(kept()).toEqual([true, HALF, true, true]);
+    await b.session.changed(change());
+    expect(b.session.openChat(held(b, ARCHIVE))).toBe(model);
+    await b.session.changed(change());
+    await settle();
+    expect(kept()).toEqual([true, HALF, true, true]);
+    expect(readsOf(b, ARCHIVE)).toBe(1);
+    expect(await recordsOf(b.db, "drafts")).toEqual([]);
+    // The pass leaves the chat: the chat's screen goes, and then the cover ends. The model goes with it.
+    b.session.closeChat(ARCHIVE);
+    expect(kept()).toEqual([true, HALF, true, true]);
+    b.session.coverChat(ARCHIVE, false);
+    expect([b.session.chatModel(ARCHIVE), view(model).draft, view(model).listed]).toEqual([null, "", false]);
+
+    // The other order at each end. The cover is said before the chat's screen has taken a model: it keeps none by itself, and the screen is given one anew.
+    b.session.coverChat(ARCHIVE, true);
+    expect(b.session.chatModel(ARCHIVE)).toBeNull();
+    const again = b.session.openChat(held(b, ARCHIVE));
+    await again.load();
+    again.typed(HALF);
+    expect([again === model, view(again).draft, view(again).listed, readsOf(b, ARCHIVE)]).toEqual([false, HALF, true, 2]);
+    // The item's screen goes with the chat on it, and its cover ends first: the chat's screen still holds the model, which goes when that screen does.
+    b.session.coverChat(ARCHIVE, false);
+    expect([b.session.chatModel(ARCHIVE) === again, view(again).draft, view(again).listed]).toEqual([true, HALF, true]);
+    b.session.closeChat(ARCHIVE);
+    expect([b.session.chatModel(ARCHIVE), view(again).draft]).toEqual([null, ""]);
+
+    // A chat that is covered and on its own screen keeps John's half-typed words through a purge (J40): the purge takes the model of a chat that
+    // no screen holds, and the cover alone makes no chat such a one.
+    const p = await withAHalfTypedPositronChat();
+    p.b.session.coverChat(ARCHIVE, true);
+    p.b.session.setVisible(false);
+    expect([p.b.session.chatModel(ARCHIVE) === p.model, view(p.model).draft, view(p.model).listed]).toEqual([true, HALF, false]);
+    await settle();
+    expect(await recordsOf(p.b.db, "drafts")).toEqual([]);
   });
 
   // J59's other half, and the plan's decision 8: under a side screen a
