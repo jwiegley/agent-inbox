@@ -2912,8 +2912,8 @@ for each project.
 | `hidingThePageCoversItAndDropsTheText` | positron | the cover and the purge (section 8): hidden, the page is covered and the row under the cover reads `Positron item`; shown again it reads so until the read it then makes has brought the text back | all four |
 | `offlineAPositronItemTakesNoAnswerAndNoSwipe` | positron | C1.6 out of hera's reach: loaded again offline, the row reads `Positron item` and offers no answer, a full swipe names nothing and leaves Open, the item's bar is `loading` with no option, and nothing is written or queued; in reach again the text is read and the question answered | all four; the swipe in the phone projects |
 | `afterMarkReadAndAHiddenPageTheStreamHoldsNoPositronText` | positron | C1.6 on the stream's screen, case 48 of the reviews' list (below, "The cases the reviews' fixes owe, by number"): a Positron row marked read from the list with its text on it, by its own button or, on a phone, by the button that a swipe from its trailing edge leaves: the strip names its session; hidden, the page is covered, the strip's line names `Positron item` in the session's place, and nothing the page draws or keeps holds a word of the question, of its options or of its session; shown again the line stays so, and the row that Undo brings back reads `Positron item` until its text is read again | all four; the swipe in the phone projects |
-| `aPositronReplysTextIsGoneAfterAHiddenPageAndAfterTheIdlePurge` | positron | C1.6 and section 8, case 34 of the reviews' list, by the parity pass's Task 34, on a device of the test's own whose clock is the test's: a question declared for `dev-positron`, which read whole is served with a router's Reply beside what hera said of it (no Positron item of the fleet has a Reply, and no digest covers one); words are typed into the Reply's sheet and never sent; hidden, the page is covered, no sheet stands under the cover, no field holds the words and nothing the page keeps does; shown again no sheet opens by itself, and the Reply opened by hand once the text is back holds nothing; the words typed again and ten idle minutes by the page's clock (below, "The waits a spec respects"): the sheet is gone, the bar reads `Positron item`, no field holds the words, and the page asked for nothing of the item: all it asked, as built, is the personal item next in its pass, whole, once; with the clock the machine's again a press brings the text back, and the Reply opened by hand holds nothing; no write to any item was made, and the question is then answered by its option | all four |
-| `afterTheIdlePurgeAKeyAloneBringsAPositronItemsTextBack` | positron | section 8, the screens' review's N16, case 37, by the parity pass's Task 34 and its plan's decision 12, on a device of the test's own whose clock is the test's: a question declared for `dev-positron` on its own screen; ten idle minutes by the page's clock: the bar reads `Positron item` under that title, the page draws no word of the question, of its options or of its session, and asks for nothing of the item, neither the item whole nor the rows' text: all it asks, as built and not as the plan's `the page asks nothing`, is the personal item next in its pass, whole, once; one key, R, which opens nothing on an item with no Reply: one read of the item, answered by the test with the body hera served for that read before the clock was moved, and the touch the page reports of the key, answered by the test as hera answers one; the question and its two options are on screen; the clock the machine's again, the question is answered by its option | desktop |
+| `aPositronReplysTextIsGoneAfterAHiddenPageAndAfterTheIdlePurge` | positron | C1.6 and section 8, case 34 of the reviews' list, by the parity pass's Task 34, on a device of the test's own whose clock is the test's: a question declared for `dev-positron`, which read whole is served with a router's Reply beside what hera said of it (no Positron item of the fleet has a Reply, and no digest covers one); words are typed into the Reply's sheet and never sent; hidden, the page is covered, no sheet stands under the cover, no field holds the words and nothing the page keeps does; shown again no sheet opens by itself, and the Reply opened by hand once the text is back holds nothing; the words typed again and ten idle minutes by the page's clock (below, "The waits a spec respects"): the sheet is gone, the bar reads `Positron item`, no field holds the words, and the page asked hera for nothing, of the item or of any other; with the clock the machine's again a press brings the text back, and the Reply opened by hand holds nothing; no write to any item was made, and the question is then answered by its option | all four |
+| `afterTheIdlePurgeAKeyAloneBringsAPositronItemsTextBack` | positron | section 8, the screens' review's N16, case 37, by the parity pass's Task 34 and its plan's decision 12, on a device of the test's own whose clock is the test's: a question declared for `dev-positron` on its own screen; ten idle minutes by the page's clock: the bar reads `Positron item` under that title, the page draws no word of the question, of its options or of its session, and asks nothing: not the item whole, not the rows' text, and not the item next in its pass, whose whole copy the purge took too; one key, R, which opens nothing on an item with no Reply: one read of the item and one of the item next in its pass, each answered by the test with the body hera served for that read before the clock was moved, and the touch the page reports of the key, answered by the test as hera answers one, and nothing else; the question and its two options are on screen; the clock the machine's again, the question is answered by its option | desktop |
 | `aHostileContextDrawsOnlyTheElementsTheParserNames` | hostile | P3 on `dev-menu`'s item, read whole with a Markdown context of markup, a script, a link that would run code, a link to the page's own origin, three addresses that may be links, two links with nothing to read (case 47 of the reviews' list, by the parity pass's Task 33: `[](<https://a.example>)`, and a label that is a zero-width space alone), a table and a fenced block: only the parser's elements are drawn; the two links with nothing to read are their characters; exactly three anchors, each opened apart from the page (`target="_blank"`, `rel="noopener noreferrer"`) with its host in the span after it; no handler on any element; nothing ran; and the guard's lists are empty, so nothing was asked of another origin, the picture least of all | all four |
 | `hostileTextInAnAskALabelATitleAndACommandIsDrawnAsText` | hostile | P1: markup as `dev-menu`'s question, its first option's label and its session's title, and as the command of `dev-permission`'s dialog, is drawn as its characters; the page's title stays the Inbox's; and a tap on that version is refused 409 `item_changed` by hera, which holds other words | all four |
 | `aFormShowsItsStep` | states | S6.11: the sample `c17-poll` as the first of three steps reads `1 of 3` over its options | all four |
@@ -3278,72 +3278,82 @@ point and how it is drawn, whatever the pointer's state, and
 `itemWrites(seen)` is every POST under `/v1/items/`, for a test that says
 nothing was written.
 
-**Ten idle minutes are the page's clock's** (the parity pass's Task 34;
-its plan's decision 12; `tenIdleMinutes` of `e2e/positron.spec.ts`). The
-idle purge is found due by the session's tick, a second apart, once ten
-minutes have passed on the page's clock since John's last input. A case
-stops the clock, puts it ten minutes on (`page.clock.setSystemTime`, which
-runs no timer) and lets it pass a tenth of a second at a time until the
-tick has purged. The clock is not run through the ten minutes
-(`letPass`): under a clock that stands no byte of the stream arrives in
-the page's time, and the stream's own 45 s without one would end it, which
-ten idle minutes with hera heard never do. What the page signs under a
-clock ten minutes on hera refuses, 401, with the browser's line in the
-console: so nothing of the page's may reach hera until the clock is the
-machine's again (`page.clock.setSystemTime(Date.now())`, then `resume`),
-and what it asks meanwhile is answered by the test, from what hera served
-before (`answerFrom`). Two things ask then. An item's screen draws two
-items, the one shown and the one its pass comes to next (`slots` of
+**Ten idle minutes are the page's clock's** (the parity pass's Task 34; its
+plan's decision 12; `tenIdleMinutes` of `e2e/positron.spec.ts`). The idle
+purge is found due by the session's tick, a second apart, once ten minutes
+have passed on the page's clock since John's last input. A case stops the
+clock, puts it ten minutes on (`page.clock.setSystemTime`, which runs no
+timer) and lets it pass a tenth of a second at a time until the tick has
+purged. The clock is not run through the ten minutes (`letPass`): under a
+clock that stands no byte of the stream arrives in the page's time, and the
+stream's own 45 s without one would end it, which ten idle minutes with
+hera heard never do. What the page signs under a clock ten minutes on hera
+refuses, 401, with the browser's line in the console: so nothing of the
+page's may reach hera until the clock is the machine's again
+(`page.clock.setSystemTime(Date.now())`, then `resume`), and what it asks
+meanwhile is answered by the test, from what hera served before
+(`answerFrom`). An idle page asks nothing (below), so what the test answers
+is what John's next input asks. An item's screen draws two items, the one
+shown and the one its pass comes to next (`slots` of
 `src/core/item/pager.ts`), and reads each whole. The purge takes the whole
 copy of each, a personal item's with a Positron one's (`leftFront` of
-`src/core/item/copies.ts`), and the screen then reads again, once under
-the count of the purges (`#read` of `src/core/item/screenModel.ts`), each
-item that it may: a personal one at once, the page being in front and
-hera heard, one read of the device's thirty a minute, and a Positron one
-only at John's next input. So an item's screen that stands idle with a
-personal item next in its pass asks hera for that item whole, once, with
-no input of John's; with a Positron item next, or none, it would ask
-nothing, which no run of these cases met. And John's next input, a key or
-a press, is a touch the page reports (`POST /v1/presence`). Cases 34 and
-37 state the first, each request by its method and path (`idleReads`):
-all that the idle page asks is that one read, and nothing of it is of the
-Positron item. Case 37 alone states the second: its one key is one read
-of that item and the touch the page reports of the key, each answered by
-the test, and nothing else. Case 34 counts no request of John's next
-input: that is a press made once the clock is the machine's again, and
-what it asks reaches hera.
+`src/core/item/copies.ts`), and John's next input, a key or a press, reads
+both again, once each, and is a touch the page reports (`POST
+/v1/presence`). Cases 34 and 37 state what the idle page asks, each request
+by its method and path: nothing. Case 37 alone states what its one key
+asks: one read of the item, one of the item next in its pass (`nextInPass`)
+and the touch the page reports of the key, each answered by the test, and
+nothing else. Case 34 counts no request of John's next input: that is a
+press made once the clock is the machine's again, and what it asks reaches
+hera.
 
-**What the idle page asks is the rule as built, and not the plan's value
-for case 37**, which reads `the page asks nothing` (found by the parity
-pass's Task 34; not mended there, and not ruled). With the plan's value
-in the place of `idleReads` both cases fail on the one read, `GET
-/v1/items/<the item next in the pass>`, seen in `chromium-desktop`. The
-read is no slip of one line. That a purge ends every whole copy, a
-personal item's too, is held twice in unit tests, for the screen's copies
-(`leavingTheFrontDropsEveryCopyAndThePositronTextOfEachVersionShown` of
-`test/core/item/copies.test.ts`, the Swift's `ItemCopies` carried) and for
-the session's (`heraNoLongerHeardThePageHiddenAndAPurgeEachEndEveryCopy`
-of `test/core/app/session.test.ts`); and since only a whole read brings an
-item's context, the read at once is what gives a personal item its
-context back on a page that John reads for ten minutes without touching
-it. The other rule would be a personal copy that outlives a purge, which
-holds no Positron text: the idle page would then ask nothing and lose
-nothing, and those two unit tests would turn. The plan's value is what
-the Swift app does, as its source reads (read by Task 34's third fix
-round, and not run): its pager loads no item whole while the app has
-idled, a personal item no more than a Positron one (`mayLoad` of
+**An idle page reads no item whole** (found by the parity pass's Task 34 at
+case 37, whose value in the plan reads `the page asks nothing`, and mended
+there in the item's screen, by that task's fourth fix round). As first
+built the screen read again at once, with no input of John's, each personal
+item whose whole copy the purge of ten idle minutes had just taken: `GET
+/v1/items/<the item next in the pass>`, seen in `chromium-desktop`, and the
+item shown too where that is a personal one (seen in the first of the unit
+tests below, before the mend). `#read` of `src/core/item/screenModel.ts`
+held back a Positron item alone. So a copy that C1.6 has the page drop
+after ten idle minutes was held again a moment later, and each idle purge
+spent one or two of the device's thirty reads a minute. The rule is now the
+Swift app's, as its source reads: its pager loads no item whole while the
+app has idled, a personal item no more than a Positron one (`mayLoad` of
 `app/AgentInbox/Views/ItemPagerView.swift`, which its `load` asks before
 every read; `mayShowPositronText` of the core's `InboxApp.swift`, false
-from `idle()` until a touch, a key press or the next coming to the
-front), and once it may again it loads each item it draws that needs it,
-the one next in the pass with the one shown. The page's `#read` holds
-back a Positron item alone meanwhile, so the read of a personal item at
-once is the web's own, and no rule of the Swift's. Carried as it stands,
-the Swift's rule is a third: the idle page would ask nothing, a personal
-item shown would stand without its whole copy until John's next input,
-and the one key of case 37 would bring two reads, the item's and the
-next one's, with its touch. Which of the three stands is the
-coordinator's to say; until then the cases hold the first.
+from `idle()` until a touch, a key press or the next coming to the front),
+and once it may again it loads each item it draws that needs it, the one
+next in the pass with the one shown. The session says whether the page
+stands in an idle spell (`idled` of `src/core/app/session.ts`: from the
+purge of ten idle minutes until John's next input or the page's next coming
+to the front); the model's `refresh` reads nothing while it does, and
+`touched`, John's input on the item's screen, looks again where the last
+drawing read nothing for that reason. A purge that is no idle spell's, with
+the page in front and hera heard, reads again at once, as before. Held by
+`anIdlePageReadsNoItemWholeUntilJohnsNextInput`,
+`anIdlePageReadsNeitherThePositronItemShownNorTheItemNextInItsPass` and
+`aPurgeThatIsNoIdleSpellsReadsTheItemsDrawnAgainAtOnce` of
+`test/core/item/screenModel.test.ts`, and end to end by cases 34 and 37:
+with the idle spell no longer asked in `refresh` both cases fail on the one
+read, seen in `chromium-desktop`. That a purge ends every whole copy, a
+personal item's too, stands as it was
+(`leavingTheFrontDropsEveryCopyAndThePositronTextOfEachVersionShown` of
+`test/core/item/copies.test.ts`, the Swift's `ItemCopies` carried;
+`heraNoLongerHeardThePageHiddenAndAPurgeEachEndEveryCopy` of
+`test/core/app/session.test.ts`). What the rule costs: a personal item
+shown on a page that John reads for ten minutes without a key or a press
+stands from then on as its snapshot gives it, without its context, until
+his next key or press on the item's screen, as in the Swift app. Two things
+beside it are left as built, for the fix wave. The questions pinned over a
+chat (`src/core/chat/questions.ts`) still read a personal question whole at
+once after an idle purge, where the Swift's `OpenQuestionsView` loads none
+while the app has idled; no case of the parity pass stages an idle purge on
+a chat. And an input of John's that the item's screen is not told of, a
+press elsewhere on the page, ends the idle spell and tells the item's model
+nothing, so that the copies come with the model's next drawing, a minute
+off at the most, where the Swift's pager loads again as soon as it may;
+which is how a Positron item's text has come back since N16.
 
 **A finger's tap on a control that is drawn waiting ends John's writing**,
 in Playwright's WebKit and in its Chromium with touch (found by the parity
@@ -3517,10 +3527,11 @@ bar reading no receipt (`settledLine` of `src/core/item/answerBar.ts`) the
 row's case fails, the panel reading hera's line of the answered question
 with no `Sent` before it. Two things these cases met of the page, neither
 of them a write, are said where the waits are (above, "The waits a spec
-respects"), and each is stated as built by the case that met it: what an
-idle page asks after its purge, which is not the plan's value and waits
-for a ruling, and a finger's tap on a control that is drawn waiting, which
-ends John's writing and is not mended.
+respects"): what an idle page asked after its purge, which was not the
+plan's value and is mended in the item's screen, so that cases 34 and 37
+hold the plan's; and a finger's tap on a control that is drawn waiting,
+which ends John's writing, is not mended, and is stated as built by the
+case that met it.
 
 Six more cases of that last round are of no number: they hold its own
 rulings. `theUndoStripMovesNoRowWhateverBecomesOfIt` and
@@ -3590,7 +3601,7 @@ it").
 | 34 | A Reply sheet on a Positron item with text typed is gone after the page was hidden, and after the idle purge | Built, by W7's Task 34: `aPositronReplysTextIsGoneAfterAHiddenPageAndAfterTheIdlePurge` (positron), in the four projects. No Positron item of the fleet has a Reply, so the declared question, read whole, is served with a router's Reply beside what hera said of it, and nothing is sent from its sheet. Two rules hold it, and each was taken out by itself: with the flow's Positron drafts kept through a purge (`purge` of `src/core/app/session.ts`) it fails after the hidden page, the Reply opened again holding the words; and with a Positron item's sheet no longer let go at a purge (`ItemOver` of `src/core/item/over.ts`) it fails after the ten idle minutes, the sheet standing on the idle page |
 | 35 | `/item/<tag>` cold: the item's way back, Escape and Review land on `/stream` in the same entry; an item opened from a row goes back by the browser's Back, through a reload too | Built, by W7's Task 33: `aColdItemGoesBackToTheStreamInItsOwnEntry` (item), in the four projects: the way back everywhere, and Escape and Review in the two desktop projects, where the list beside the cold item holds the pass to the polls by its filter (on a phone a cold item's pass is unfiltered and comes to a chat that waits for a reply, whose screen offers no way on that writes nothing). The same entry is held by `history.length` and by a mark on the window that a load of the page would lose. And, since the entry follows the pass (J56), a reload after J, or after the down chevron on a phone, shows the item the pass moved to. With every entry's way back made the browser's own (`wayBack` of `src/core/app/routes.ts`) it fails at the cold item's way back, the page gone to the entry before |
 | 36 | Phone, the thirtieth row opened, Back: the row in view and selected, its shut group opened; a touch clears the mark | Built, by W7's Task 33: `theThirtiethRowIsInViewAndSelectedAfterBack` (stream), in the two phone projects. The thirty rows are notices of a host out of reach, made as `longStream` makes its own and joined with that host down, so that they stand under a group, which `longStream`'s rows, items of hera, do not; the stream's opening is held, since its first frames are hera's own health. With no place owed (`ReturnPlace` of `src/core/stream/screen.ts`) it fails, the group shut after Back |
-| 37 | After the idle purge a key alone brings a Positron item's text back | Built, by W7's Task 34: `afterTheIdlePurgeAKeyAloneBringsAPositronItemsTextBack` (positron), in the two desktop projects, by the parity plan's decision 12: the ten minutes are the page's clock's, and the read that the key brings is answered by the test with the body hera served for it before. The key is R, which opens nothing on an item with no Reply. With a key no longer told to the item's screen as John's input (`itemKey` of `src/ui/keys.ts`) it fails, the bar reading `Positron item` still after the key. The plan's `the page asks nothing` is not what the idle page does: it reads the personal item next in its pass once more, which the case states as built and no one has ruled (above, "The waits a spec respects") |
+| 37 | After the idle purge a key alone brings a Positron item's text back | Built, by W7's Task 34: `afterTheIdlePurgeAKeyAloneBringsAPositronItemsTextBack` (positron), in the two desktop projects, by the parity plan's decision 12: the ten minutes are the page's clock's, and the read that the key brings is answered by the test with the body hera served for it before. The key is R, which opens nothing on an item with no Reply. With a key no longer told to the item's screen as John's input (`itemKey` of `src/ui/keys.ts`) it fails, the bar reading `Positron item` still after the key. The plan's `the page asks nothing` was not what the idle page did: it read the personal item next in its pass once more. The item's screen is mended in the same task, with its unit tests first (above, "The waits a spec respects": an idle page reads no item whole), and with the mend taken out the case fails on that one read, as case 34 does |
 | 38 | Chat from a row with hera delayed, another row or Settings opened meanwhile: no chat pushed | Built, by W7's Task 32: `chatFromARowWithHeraDelayedPushesNoChatOnceHeLeft` (chat), in the four projects. With the push no longer asked where the page stands (`stillWhere` of `src/core/stream/screen.ts`) it fails, the chat pushed over the item that was opened meanwhile |
 | 39 | From 700, an answer held, the list's filter opened: the strip's Undo brings the item back | Built, by W7's Task 32: `theStripsUndoBringsTheItemBackWhileTheFilterIsOpen` (item), in the two desktop projects. The deciding press is Return on the strip's Undo, the filter's panel standing open: a click's pointer, coming down outside the panel, shuts it first. With the strip's Undo given to the screen in front (`undoTaker` of `src/ui/keys.ts`) it fails, the hold cancelled and the pass left where it stood |
 | 40 | Two old answers, a double tap on Discard at a phone's width and at 700: one remains each time; the same for Send, one POST | W7 |
