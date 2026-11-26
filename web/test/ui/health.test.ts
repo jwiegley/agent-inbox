@@ -33,7 +33,7 @@ import { decodeHealth } from "../../src/core/wire/health";
 import { parseJson } from "../../src/core/wire/json";
 import { Frame } from "../../src/ui/Frame";
 import { Freshness } from "../../src/ui/FreshnessLine";
-import { Alarms } from "../../src/ui/health/Alarms";
+import { Acknowledged, Alarms } from "../../src/ui/health/Alarms";
 import { HealthView } from "../../src/ui/health/HealthScreen";
 import type { HealthViewProps } from "../../src/ui/health/HealthScreen";
 import { Reload, ReloadConfirm } from "../../src/ui/health/Reload";
@@ -53,9 +53,13 @@ const TWO: DeviceAlarm[] = [chainBroken(41, AT), stranger("a-1", "phone", "2026-
 // With them, a rewound audit's, whose control is the way to a new pairing (J51).
 const THREE: DeviceAlarm[] = [...TWO, chainRewound(905, AT)];
 
-// The screen core makes of `health` at T0 in Los Angeles, with `alarms` standing.
-function model(health: Health | null, alarms: readonly DeviceAlarm[] = [], updateReady: boolean = false): HealthScreenModel {
-  return healthScreen({ state: "live", connection: CONNECTION, health, counts: COUNTS, alarms, updateReady, nowMs: T0, timeZone: LA });
+// Two that John acknowledged, the later first: a break today, and a stranger's answer the day before (J50).
+const ACKNOWLEDGED: DeviceAlarm[] = [{ ...chainBroken(40, AT, "ab".repeat(32)), acknowledged_at: "2026-11-07T22:19:59.000Z" },
+  { ...stranger("a-0", "phone", AT), acknowledged_at: "2026-11-06T22:19:59.000Z" }];
+
+// The screen core makes of `health` at T0 in Los Angeles, with `alarms` standing and `acknowledged` listed under them.
+function model(health: Health | null, alarms: readonly DeviceAlarm[] = [], updateReady: boolean = false, acknowledged: readonly DeviceAlarm[] = []): HealthScreenModel {
+  return healthScreen({ state: "live", connection: CONNECTION, health, counts: COUNTS, alarms, acknowledged, updateReady, nowMs: T0, timeZone: LA });
 }
 
 // Every element whose `data-testid` is `id`.
@@ -261,6 +265,41 @@ describe("Health's view (section 8; C10.1)", () => {
     expect(withId(viewOf(model(HEALTH)).nodes, "alarms")).toEqual([]);
   });
 
+  // J50 (W7's Task 47): the alarms John acknowledged in the last 30 days,
+  // listed under those that stand so that an acknowledgement never vanishes
+  // from view. A row is the alarm's kept line over the time he acknowledged
+  // it: no quote of the danger's tone, which is the standing alarms', and no
+  // control, there being nothing to press.
+  it("theAcknowledgedListStandsUnderTheAlarmsWithNoControlAndIsAbsentWhileEmpty", () => {
+    const { nodes } = viewOf(model(HEALTH, TWO, false, ACKNOWLEDGED));
+    // Directly under the alarms, and above everything else, `Review router` among it.
+    expect((byTestId(nodes, "health").children as El[]).map((el) => el.props["data-testid"] ?? el.props.class)).toEqual(["health-head", "alarms", "acknowledged-alarms",
+      ...Array.from({ length: 9 }, () => "health-section")]);
+    const order = ids(nodes);
+    expect(order.indexOf("alarms")).toBeLessThan(order.indexOf("acknowledged-alarms"));
+    expect(order.indexOf("acknowledged-alarms")).toBeLessThan(order.indexOf("review-open"));
+    expect(order.lastIndexOf("alarm-ack")).toBeLessThan(order.indexOf("acknowledged-alarms"));
+    const section = byTestId(nodes, "acknowledged-alarms");
+    const [heading] = all([section], (el) => el.tag === "h2");
+    expect([section.tag, heading!.props.class, textOf(heading!)]).toEqual(["section", "label", "Acknowledged in the last 30 days"]);
+    const rows = withId(section, "acknowledged-alarm");
+    expect(rows.map((row) => [row.tag, row.props["data-alarm"], ids([row])])).toEqual([
+      ["li", "chain:40", ["acknowledged-alarm", "acknowledged-text", "acknowledged-at"]], ["li", "stranger:a-0", ["acknowledged-alarm", "acknowledged-text", "acknowledged-at"]]]);
+    expect(rows.map((row) => [textOf(byTestId([row], "acknowledged-text")), byTestId([row], "acknowledged-at").props.class, textOf(byTestId([row], "acknowledged-at"))])).toEqual([
+      ["The audit chain broke at record 40.", "row-mark", "14:19"], ["An answer was recorded in your phone's name that it did not send", "row-mark", "6 Nov 14:19"]]);
+    // No control, and no quote: nothing of the section takes a press or carries a tone.
+    expect(all([section], (el) => el.tag === "button" || el.tag === "a" || el.tag === "input")).toEqual([]);
+    expect(all([section], (el) => String(el.props.class ?? "").split(" ").includes("quote") || "data-tone" in el.props)).toEqual([]);
+    // With no alarm standing it still stands, where the alarms would; with no snapshot too, before `Review router`.
+    expect((byTestId(viewOf(model(null, [], false, ACKNOWLEDGED)).nodes, "health").children as El[]).map((el) => el.props["data-testid"] ?? el.props.class))
+      .toEqual(["health-head", "acknowledged-alarms", "health-acts"]);
+    // With no row there is no section: the component draws nothing, and the view none.
+    expect(expand(Acknowledged({ alarms: [] }))).toEqual([]);
+    expect(withId(viewOf(model(HEALTH, TWO)).nodes, "acknowledged-alarms")).toEqual([]);
+    // It is a function of its props, and calls no hook.
+    expect(readText("src/ui/health/Alarms.tsx")).not.toMatch(/\buse[A-Z]\w*\(/);
+  });
+
   it("theSlotsDrawNothingWhereTheScreenHandsNone", () => {
     for (const nothing of [false, null, undefined]) {
       const { nodes } = viewOf(model(null), { reload: nothing, device: nothing });
@@ -461,7 +500,7 @@ describe("Health's screen and its Reload: their wiring", () => {
   it("theScreenIsCoresValueOfTheAppsCellsAtANowThatASecondMoves", () => {
     expect(screen).toContain("const TICK_MS = 1_000;");
     expect(screen).toMatch(/const tick = window\.setInterval\(\(\) => \{\n\s+at\.value = now\(\);\n\s+\}, TICK_MS\);\n\s+return \(\) => window\.clearInterval\(tick\);/);
-    expect(screen).toMatch(/const view = healthScreen\(\{\n\s+state: signalOf\(app\.syncState\)\.value\.name, connection: signalOf\(app\.connection\)\.value, health: signalOf\(app\.health\)\.value, counts: signalOf\(app\.counts\)\.value,\n\s+alarms: signalOf\(app\.alarms\)\.value, updateReady: updateIsReady\(signalOf\(app\.update\.state\)\.value\), nowMs: at\.value, timeZone,\n\s+\}\);/);
+    expect(screen).toMatch(/const view = healthScreen\(\{\n\s+state: signalOf\(app\.syncState\)\.value\.name, connection: signalOf\(app\.connection\)\.value, health: signalOf\(app\.health\)\.value, counts: signalOf\(app\.counts\)\.value,\n\s+alarms: signalOf\(app\.alarms\)\.value, acknowledged: signalOf\(app\.acknowledgedAlarms\)\.value, updateReady: updateIsReady\(signalOf\(app\.update\.state\)\.value\), nowMs: at\.value, timeZone,\n\s+\}\);/);
     // It asks hera nothing, and reads no item.
     expect(screen).not.toMatch(/\.call\(|fetch\(|whole\(|flow\./);
   });

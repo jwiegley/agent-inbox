@@ -1,7 +1,8 @@
 // What Health draws of the snapshot (C10.1, C10.2, S12.10; the design,
 // section 8): the freshness line whole, the time of hera's snapshot, the
-// device's alarms that stand, and one section for each block of C10.1 the
-// snapshot holds, in C10.1's order. What HealthView.swift decides of its
+// device's alarms that stand, those John acknowledged in the last 30 days
+// (his J50), and one section for each block of C10.1 the snapshot holds, in
+// C10.1's order. What HealthView.swift decides of its
 // rows, carried, less the builds, the listener, the roster and its acts (the
 // design, 5.5 and section 8's list of what is not carried over); HealthLines
 // of Stream/Freshness.swift is the reconciliation's first row here and the
@@ -43,8 +44,14 @@ export interface HealthSection { key: string; title: string; rows: HealthRow[] }
 // pairing of the browser (John's J51), and `acknowledge` for every other.
 export interface HealthAlarm { id: string; text: string; since: string; act: "acknowledge" | "pair" }
 
+// One of the device's alarms that John acknowledged: its id, the line it was
+// raised with and kept, and when he acknowledged it. It has no control.
+export interface HealthAcknowledged { id: string; text: string; at: string }
+
 // The whole of Health but this device and the controls, which are the screen's.
-export interface HealthScreen { freshness: string; asOf: string | null; alarms: HealthAlarm[]; sections: HealthSection[]; updateReady: boolean }
+export interface HealthScreen {
+  freshness: string; asOf: string | null; alarms: HealthAlarm[]; acknowledged: HealthAcknowledged[]; sections: HealthSection[]; updateReady: boolean;
+}
 
 // The page's clock and the zone its times are read in.
 interface Clock { nowMs: number; timeZone: string }
@@ -181,12 +188,16 @@ function sectionsOf(health: Health, clock: Clock): HealthSection[] {
 // time of hera's snapshot with its seconds, null with no snapshot and for one
 // that gives no time. `alarms` are those handed in, which are the device's
 // alarms that stand, in their order, each with the line it was raised with,
-// since when, and the act of its control, by its kind. `sections` are the
-// snapshot's, none with no snapshot.
+// since when, and the act of its control, by its kind. `acknowledged` are
+// those handed in, which are the alarms John acknowledged in the last 30
+// days, in their order, the latest first: each with the line it was raised
+// with and the time of its acknowledgement, the dash of an absent value
+// where that cannot be read. The line counts the alarms that stand and no
+// other. `sections` are the snapshot's, none with no snapshot.
 // `updateReady` is the caller's own, for the screen's Reload.
 export function healthScreen(p: {
-  state: SyncState["name"]; connection: Connection; health: Health | null; counts: Counts | null; alarms: readonly DeviceAlarm[]; updateReady: boolean;
-  nowMs: number; timeZone: string;
+  state: SyncState["name"]; connection: Connection; health: Health | null; counts: Counts | null; alarms: readonly DeviceAlarm[];
+  acknowledged: readonly DeviceAlarm[]; updateReady: boolean; nowMs: number; timeZone: string;
 }): HealthScreen {
   const clock: Clock = { nowMs: p.nowMs, timeZone: p.timeZone };
   const at = p.health === null || p.health.at === null ? null : parseWireTime(p.health.at);
@@ -196,6 +207,7 @@ export function healthScreen(p: {
     asOf: at === null ? null : L.asOf(L.hms(at, p.timeZone)),
     alarms: p.alarms.map((alarm) => ({ id: alarm.id, text: alarm.text, since: L.since(timeOf(alarm.raised_at, clock) ?? L.noValue),
       act: alarm.kind === "chainRewound" ? "pair" : "acknowledge" })),
+    acknowledged: p.acknowledged.map((alarm) => ({ id: alarm.id, text: alarm.text, at: timeOf(alarm.acknowledged_at, clock) ?? L.noValue })),
     sections: p.health === null ? [] : sectionsOf(p.health, clock),
     updateReady: p.updateReady,
   };

@@ -44,7 +44,9 @@
   min-height: 2.75rem;
 }
 
-/* The alarms: one under another, under their heading. */
+/* The alarms: one under another, under their heading. The alarms John
+   acknowledged in the last 30 days, which stand under them, are a list of
+   the same kind under a heading of their own. */
 .health-alarm-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -53,7 +55,8 @@
 }
 
 /* An alarm: its line, since when, and its Acknowledge, one under another,
-   each at the start of its own line. */
+   each at the start of its own line. An acknowledged one is its line over
+   the time of its acknowledgement, laid out the same, with no control. */
 .health-alarm {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

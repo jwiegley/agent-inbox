@@ -5,7 +5,8 @@
 // what it signed (security/journal.ts); and the roster, against the devices this browser
 // has acknowledged (security/rosterWatch.ts). What one change's checks come
 // to is written in one transaction (security/state.ts), and the alarms that
-// stand are held in a cell for the screens.
+// stand are held in a cell for the screens, with those John acknowledged in
+// the last 30 days in a second cell beside it.
 //
 // The changes are checked one after another, in the order they were taken,
 // and the engine's question of where the audit stands (`auditAfter`) waits
@@ -45,6 +46,19 @@
 // journal is not pruned by a verified time that was not written. The
 // standing alarm is the one sign that the checks have stopped.
 //
+// A break of the chain ends at John's acknowledgement of its alarm, which
+// adopts the broken record as the checkpoint (his J50; state.ts): the store
+// does it, in the acknowledgement's own transaction, and nothing else
+// changes here. The engine's next sync asks from the store's checkpoint,
+// which `auditAfter` reads, and the check of its first page says again
+// whether the chain holds: a record that does not link on from the adopted
+// one is a break of its own. What a break's alarm carries for that is the
+// record the check broke at, as hera served it (`applied`). A break that has
+// no such record, a page that stopped short or a hash in no spelling of
+// C4.5's, adopts nothing, so each check names the breaks it found itself to
+// the store (`again`), which raises such a break again while it is found
+// (the parity plan's decision 23).
+//
 // A check that fails, because the store or the journal could not be read or
 // written, writes nothing: the checkpoint stays, the same records are asked
 // for again by the next sync, and the alarms are as they were. What failed
@@ -54,11 +68,11 @@
 import * as L from "../lines";
 import type { AuditStand, SyncChange } from "../net/sync";
 import { Cell } from "../observe";
-import type { AuditPage } from "../wire/sync";
+import type { AuditPage, AuditSummary } from "../wire/sync";
 import { formatWireTime, parseWireTime } from "../wire/time";
 import { chainBroken, chainPruned, chainRewound, newDevice, stranger } from "./alarms";
 import type { DeviceAlarm } from "./alarms";
-import { stopsShort, verify } from "./audit";
+import { stopsShort, verified } from "./audit";
 import type { AuditCheckpoint, AuditVerdict } from "./audit";
 import { auditIds, strangers } from "./journal";
 import type { Journal } from "./journal";
@@ -72,8 +86,9 @@ import type { SecurityState, StateWrite } from "./state";
 // - timeZone: the zone a new device's alarm dates its pairing in.
 // - onFault: handed what a check, an acknowledgement or the start threw or
 //   rejected with, once each, while the watch has not stopped; and what a
-//   listener of `alarms` throws, so that no listener stops a check, an
-//   acknowledgement or the stop. Nothing is told when left out.
+//   listener of `alarms` or of `acknowledged` throws, so that no listener
+//   stops a check, an acknowledgement or the stop. Nothing is told when left
+//   out.
 export interface WatchDeps {
   state: SecurityState;
   journal: Journal;
@@ -90,36 +105,59 @@ export interface WatchDeps {
 // then stands until a new pairing, and no later check moves the checkpoint
 // under it (the head of this file). A prune past the checkpoint raises its
 // alarm and then whatever the check from the base came to.
-function applied(verdict: AuditVerdict, at: string): { alarms: DeviceAlarm[]; checkpoint: AuditCheckpoint | null } {
+//
+// `broken` is the record the check broke at (`verified` of audit.ts): the
+// break's alarm carries its hash, as hera served it, for John's
+// acknowledgement to adopt. `again` lists the ids of the breaks among the
+// alarms, which the check itself found: the one a verdict `broken` makes,
+// and for a prune those of the check that followed it, never the prune's
+// own; none for an audit that ends before the checkpoint.
+function applied(verdict: AuditVerdict, broken: AuditSummary | null, at: string): { alarms: DeviceAlarm[]; checkpoint: AuditCheckpoint | null; again: string[] } {
   switch (verdict.type) {
-    case "ok": return { alarms: [], checkpoint: verdict.checkpoint };
-    case "broken": return { alarms: [chainBroken(verdict.atSeq, at)], checkpoint: null };
-    case "prunedPastCheckpoint": {
-      const then = applied(verdict.then, at);
-      return { alarms: [chainPruned(verdict.seq, at), ...then.alarms], checkpoint: then.checkpoint };
+    case "ok": return { alarms: [], checkpoint: verdict.checkpoint, again: [] };
+    case "broken": {
+      const alarm = chainBroken(verdict.atSeq, at, broken?.hash);
+      return { alarms: [alarm], checkpoint: null, again: [alarm.id] };
     }
-    case "endsBeforeCheckpoint": return { alarms: [chainRewound(verdict.seq, at)], checkpoint: null };
+    case "prunedPastCheckpoint": {
+      const then = applied(verdict.then, broken, at);
+      return { alarms: [chainPruned(verdict.seq, at), ...then.alarms], checkpoint: then.checkpoint, again: then.again };
+    }
+    case "endsBeforeCheckpoint": return { alarms: [chainRewound(verdict.seq, at)], checkpoint: null, again: [] };
   }
 }
 
 // What the chain's check of one audit page came to (`#chain` of the watch).
+// `again` lists the ids of the breaks it found, for the store (`StateWrite`).
 interface ChainCheck {
   checkpoint: AuditCheckpoint | null;
   toHead: boolean;
   from: number;
   overtaken: boolean;
+  again: string[];
 }
 
-// Whether two lists of standing alarms are the same alarms in the same
-// order. An alarm that stands is never changed, so its id says all of it.
+// Whether two lists of alarms, both of those that stand or both of those
+// acknowledged, are the same alarms in the same order. One record is kept
+// under an id, and what changes of it is when it was raised, an
+// acknowledged break raised again being kept anew (state.ts), and when it
+// was acknowledged: so the three say all of it.
 function sameAlarms(a: readonly DeviceAlarm[], b: readonly DeviceAlarm[]): boolean {
-  return a.length === b.length && a.every((alarm, index) => alarm.id === b[index]?.id);
+  return a.length === b.length && a.every((alarm, index) => {
+    const other = b[index];
+    return other !== undefined && alarm.id === other.id && alarm.raised_at === other.raised_at && alarm.acknowledged_at === other.acknowledged_at;
+  });
 }
 
 export class SecurityWatch {
   // The alarms John has not acknowledged, as the store last gave them:
   // earliest raised first. [] before start() and once the watch has stopped.
   readonly alarms: Cell<DeviceAlarm[]> = new Cell<DeviceAlarm[]>([]);
+  // The alarms John acknowledged in the last 30 days, as the store last gave
+  // them: latest acknowledged first (J50). It is set wherever `alarms` is,
+  // at the start, after each check and after an acknowledgement. [] before
+  // start() and once the watch has stopped.
+  readonly acknowledged: Cell<DeviceAlarm[]> = new Cell<DeviceAlarm[]>([]);
 
   readonly #deps: WatchDeps;
   // The last of the work queued, which never rejects: each check, each
@@ -159,8 +197,8 @@ export class SecurityWatch {
   start(): Promise<void> {
     return this.#queued(async () => {
       const { state, journal, now } = this.#deps;
-      this.#show(await state.standing());
       const nowMs = now();
+      this.#show(await state.standing(), await state.acknowledgedAlarms(nowMs));
       if (!this.#stopped) await state.prune(nowMs);
       const verifiedAtMs = await state.verifiedAtMs();
       if (!this.#stopped) await journal.prune(nowMs, verifiedAtMs);
@@ -208,16 +246,21 @@ export class SecurityWatch {
   }
 
   // John acknowledged the alarm `id`: the store notes when, with what
-  // follows from it (state.ts), and the alarm leaves the cell. A rewound
-  // audit's alarm takes none: the store writes nothing, and it stands.
-  // Nothing is sent to hera. It never rejects: where the store could not
-  // keep it, the alarm stands as it did, and what the store failed with is
-  // handed to `onFault`.
+  // follows from it (state.ts), and the alarm leaves the cell of those that
+  // stand for the cell of those acknowledged. For a break that is the
+  // adoption of its record as the checkpoint, and nothing else changes
+  // here: the engine's next question reads the store (`auditAfter`), and
+  // the next page's check says whether the chain holds from there. A
+  // rewound audit's alarm takes none: the store writes nothing, and it
+  // stands. Nothing is sent to hera. It never rejects: where the store
+  // could not keep it, the alarm stands as it did, and what the store
+  // failed with is handed to `onFault`.
   acknowledge(id: string): Promise<void> {
     return this.#queued(async () => {
       const { state, now } = this.#deps;
-      await state.acknowledge(id, formatWireTime(now()));
-      this.#show(await state.standing());
+      const nowMs = now();
+      await state.acknowledge(id, formatWireTime(nowMs));
+      this.#show(await state.standing(), await state.acknowledgedAlarms(nowMs));
     });
   }
 
@@ -227,14 +270,15 @@ export class SecurityWatch {
   }
 
   // The pairing ended: nothing more is checked or written, by a check on
-  // its way either, and the cell holds no alarm. A write whose transaction
+  // its way either, and neither cell holds an alarm. A write whose transaction
   // was opened before this is the store's to finish, before whatever empties
   // the stores after it.
   stop(): void {
     if (this.#stopped) return;
     this.#stopped = true;
     this.#name = null;
-    this.#set([]);
+    this.#set(this.alarms, []);
+    this.#set(this.acknowledged, []);
   }
 
   // Runs `work` once everything queued before it has run, unless the watch
@@ -274,7 +318,9 @@ export class SecurityWatch {
       // floor, then the journal, and only then the checkpoint, in `#chain`.
       const floor = await state.floor();
       const held = floor === null ? null : await this.#held(change.audit, floor);
-      const { checkpoint, toHead, from, overtaken } = await this.#chain(change.audit, raise, at);
+      const { checkpoint, toHead, from, overtaken, again } = await this.#chain(change.audit, raise, at);
+      // The breaks this check found itself, for the store: one of them that John acknowledged with nothing adopted is raised again (state.ts).
+      if (again.length > 0) write.again = again;
       // A page another tab overtook is no page of this check's: no
       // checkpoint, no verified time and no floor is written for it, none of
       // its records is held to the journal, and the engine is told what it
@@ -326,7 +372,7 @@ export class SecurityWatch {
     const rewound = standing.some((alarm) => alarm.kind === "chainRewound");
     if (rewound) this.#verified = false;
     else if (write.checkpoint !== undefined) this.#seq = write.checkpoint.seq;
-    this.#show(standing);
+    this.#show(standing, await state.acknowledgedAlarms(nowMs));
     if (write.verifiedAtMs !== undefined && !rewound && !this.#stopped) await journal.prune(nowMs, write.verifiedAtMs);
   }
 
@@ -334,7 +380,9 @@ export class SecurityWatch {
   // it gives the checkpoint to keep, null for none; whether that checkpoint
   // reaches the page's head, which is when the audit was verified to its
   // head; `from`, the seq of the checkpoint it read from the store, its one
-  // read for this check; and whether the page is one another tab overtook.
+  // read for this check; whether the page is one another tab overtook; and
+  // `again`, the ids of the breaks among the alarms it added, which the
+  // check itself found.
   //
   // The records are checked from the checkpoint the store keeps now, which
   // another tab may have moved since this page was asked for (7.8): two tabs
@@ -363,6 +411,7 @@ export class SecurityWatch {
   // short of its head (`stopsShort` of audit.ts), is a break at the record
   // after the last one verified: hera says the audit holds it and served
   // none of it. So it raises the break's own alarm, under that record's seq,
+  // with no record for an acknowledgement to adopt, hera having served none,
   // beside whatever the check raised, a prune's alarm among it; and, as
   // after any break, no checkpoint is kept of the page: the stored one
   // stays, the next sync asks the same records, and where hera then serves
@@ -372,16 +421,18 @@ export class SecurityWatch {
   async #chain(page: AuditPage, raise: DeviceAlarm[], at: string): Promise<ChainCheck> {
     const from = await this.#deps.state.checkpoint();
     if (page.head < from.seq && this.#asked !== null && page.head >= this.#asked) {
-      return { checkpoint: null, toHead: false, from: from.seq, overtaken: true };
+      return { checkpoint: null, toHead: false, from: from.seq, overtaken: true, again: [] };
     }
     const records = page.records.filter((record) => record.seq > from.seq);
-    const { alarms, checkpoint } = applied(await verify(records, from, page.base, page.head), at);
+    const { verdict, broken } = await verified(records, from, page.base, page.head);
+    const { alarms, checkpoint, again } = applied(verdict, broken, at);
     raise.push(...alarms);
     if (checkpoint !== null && stopsShort(checkpoint, page.head, page.more)) {
-      raise.push(chainBroken(checkpoint.seq + 1, at));
-      return { checkpoint: null, toHead: false, from: from.seq, overtaken: false };
+      const short = chainBroken(checkpoint.seq + 1, at);
+      raise.push(short);
+      return { checkpoint: null, toHead: false, from: from.seq, overtaken: false, again: [...again, short.id] };
     }
-    return { checkpoint, toHead: checkpoint !== null && checkpoint.seq >= page.head, from: from.seq, overtaken: false };
+    return { checkpoint, toHead: checkpoint !== null && checkpoint.seq >= page.head, from: from.seq, overtaken: false, again };
   }
 
   // The journal's answer for the ids that the page's records above the floor
@@ -400,18 +451,20 @@ export class SecurityWatch {
     return { ids: await journal.holding(ids), writes: await journal.writes(ids) };
   }
 
-  // Shows what the store gave as standing, unless the watch has stopped.
-  #show(standing: DeviceAlarm[]): void {
-    if (!this.#stopped) this.#set(standing);
+  // Shows what the store gave as standing and as acknowledged, unless the watch has stopped.
+  #show(standing: DeviceAlarm[], acknowledged: DeviceAlarm[]): void {
+    if (this.#stopped) return;
+    this.#set(this.alarms, standing);
+    this.#set(this.acknowledged, acknowledged);
   }
 
-  // Sets the cell, where the alarms are not the ones it holds. What a
+  // Sets `cell`, where the alarms are not the ones it holds. What a
   // listener throws is handed to `onFault`: the cell is set all the same, and
   // whoever set it goes on.
-  #set(alarms: DeviceAlarm[]): void {
-    if (sameAlarms(this.alarms.get(), alarms)) return;
+  #set(cell: Cell<DeviceAlarm[]>, alarms: DeviceAlarm[]): void {
+    if (sameAlarms(cell.get(), alarms)) return;
     try {
-      this.alarms.set(alarms);
+      cell.set(alarms);
     } catch (error) {
       this.#fault(error);
     }

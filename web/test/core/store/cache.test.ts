@@ -449,7 +449,7 @@ describe("a resync, a search by tag, and the seven days", () => {
     const marks = new MarksStore(db, () => T0), journal = new Journal(db), audit = new SecurityState(db);
     const checkpoint = { seq: 905, hash: "d".repeat(64) };
     const alarm: DeviceAlarm = { id: "faceid", kind: "chainBroken", text: "The audit chain broke at record 9.", raised_at: ago(1), acknowledged_at: null,
-      device_id: null };
+      device_id: null, adopt: null };
     await applyPage(page([poll("a")], 10), 0);
     await audit.commit({ checkpoint, raise: [alarm] });
     await marks.markOpened("qna:bbbbbbbbbbbb");

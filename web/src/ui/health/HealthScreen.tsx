@@ -3,7 +3,8 @@
 // when hera's snapshot was made; Reload, while an update is ready, in a row
 // that the head keeps with the button or without; the device's own alarms,
 // first, each with its Acknowledge, or the way to a new pairing for a
-// rewound audit's (John's J51); one section for each block of the
+// rewound audit's (John's J51); under them the alarms he acknowledged in
+// the last 30 days (his J50); one section for each block of the
 // snapshot, the router copy's with `Review router`; and this device at the
 // foot. It stands in the detail's pane, under the root's heading, which is
 // the frame's. What is drawn is core's, as one value
@@ -45,7 +46,7 @@ import { signalOf } from "../cells";
 import { Button } from "../look/Button";
 import { useSettled } from "../look/useSettled";
 import { ThisDevice } from "../settings/ThisDevice";
-import { Alarms } from "./Alarms";
+import { Acknowledged, Alarms } from "./Alarms";
 import { ReloadButton } from "./Reload";
 
 // How often the screen's `now` moves, so that the seconds of the line count up.
@@ -69,8 +70,9 @@ export interface HealthViewProps {
 // Health, drawn of core's one value, in its order: the line whole, the time
 // of the snapshot and Reload's row, which is drawn always and holds Reload
 // while one is handed, so that the sheet can keep it one height and Reload's
-// coming moves no Acknowledge under it; the alarms; `Review router` alone,
-// where the snapshot has no router copy to stand it in; each section as a
+// coming moves no Acknowledge under it; the alarms; directly under them the
+// alarms acknowledged in the last 30 days; `Review router` alone, where the
+// snapshot has no router copy to stand it in; each section as a
 // card under its title, a row its label over or beside its value, with its
 // note under it, a commit in the mono face; and this device. A function of
 // its props, which calls no hook.
@@ -89,6 +91,7 @@ export function HealthView({ screen, waits, reload, device, onAct, onReview }: H
         <div class="health-reload">{reload}</div>
       </div>
       <Alarms alarms={screen.alarms} waits={waits} onAct={onAct} />
+      <Acknowledged alarms={screen.acknowledged} />
       {place === null && review}
       {screen.sections.map((section) => (
         <section class="card" key={section.key} data-testid="health-section" data-section={section.key}>
@@ -140,7 +143,7 @@ export function HealthScreen({ app, session, hidden, now, timeZone, push }: Heal
   // come to its place is never drawn live.
   const view = healthScreen({
     state: signalOf(app.syncState).value.name, connection: signalOf(app.connection).value, health: signalOf(app.health).value, counts: signalOf(app.counts).value,
-    alarms: signalOf(app.alarms).value, updateReady: updateIsReady(signalOf(app.update.state).value), nowMs: at.value, timeZone,
+    alarms: signalOf(app.alarms).value, acknowledged: signalOf(app.acknowledgedAlarms).value, updateReady: updateIsReady(signalOf(app.update.state).value), nowMs: at.value, timeZone,
   });
   acks.drew(view.alarms.map((alarm) => alarm.id));
   // An acknowledgement that begins or ends draws the screen again.

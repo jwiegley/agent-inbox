@@ -9,7 +9,11 @@
 // Acknowledge (W7's Task 17); the alarm of an answer that the
 // audit records in this device's name and its journal lacks (Review Focus
 // 3); the alarm of an audit record that does not link, past which
-// nothing is verified; and the alarm of an audit that ends before the
+// nothing is verified; that alarm acknowledged, at which the broken record
+// is adopted as the checkpoint, the alarm is listed under
+// `Acknowledged in the last 30 days` and the next record that does not link
+// is a break of its own (John's J50; W7's Task 47); and the alarm of an
+// audit that ends before the
 // device's checkpoint, which has no Acknowledge and offers the way to a new
 // pairing, at which the browser starts clean (John's J51; W7's Task 46).
 //
@@ -18,13 +22,17 @@
 // revokes; the alarm that the second test leaves standing, the one that the
 // double click's test leaves and the one that Reload's test leaves, is a new
 // device's, which the fixtures acknowledge before the next test's page runs. The stranger's alarm, the
-// chain's and the rewound audit's are raised on a device of the test's own,
-// so that none stands on the worker's profile for a later test, whatever
-// became of this one.
+// chain's, both times, and the rewound audit's are raised on a device of the
+// test's own, so that none stands on the worker's profile for a later test,
+// whatever became of this one. A new device's alarm that the fixtures
+// acknowledged is listed in Health on the worker's profile from then on,
+// under `Acknowledged in the last 30 days`, as the page's own
+// acknowledgement would list it: no test here counts those rows on that
+// profile.
 //
-// What the file types and leaves, in a project. Typed operations: four,
-// each an answer to a poll declared for dev-prose, on three devices, with
-// `> Keep` typed into dev-prose's pane four times. It leaves no declared
+// What the file types and leaves, in a project. Typed operations: six,
+// each an answer to a poll declared for dev-prose, on four devices, with
+// `> Keep` typed into dev-prose's pane six times. It leaves no declared
 // question standing, no device of its own active, and on the worker's
 // profile no alarm but a new device's.
 import type { BrowserContext, Locator, Page } from "@playwright/test";
@@ -442,6 +450,89 @@ test("aLinkThatDoesNotVerifyRaisesItsAlarmAndIsNotVerifiedPast", async ({ fresh 
   expect(after.length, "the syncs asked for since").toBeGreaterThan(0);
   expect([...new Set(after)], "the audit_after of each sync after the break").toEqual([String(seq - 1)]);
   expect(await alarmIds(page)).toEqual(["chain:" + String(seq)]);
+});
+
+// An acknowledged break is adopted, and listed (John's J50; W7's Task 47; C2.4). The staging is that of the test
+// above, to its alarm `chain:<seq>`: the record carries a hash that links from nothing. A second answer of the
+// device's own gives hera's audit a record after it. Acknowledge: the alarm leaves those that stand for the list
+// under them, and the broken record, its seq and the hash that was served, is the device's checkpoint, so the next
+// sync asks the audit from it. The record after it links from the true hash and not from the one served, so it is
+// a second break, an alarm of its own, counted in the line. Its Acknowledge adopts that record, whose hash is
+// hera's own: the next sync asks from it, the chain holds, and no alarm stands, with both acknowledgements listed,
+// the later first.
+test("anAcknowledgedBreakIsAdoptedAndListedAndTheNextIsItsOwn", async ({ fresh }, info) => {
+  test.setTimeout(HEALTH_TEST_MS);
+  const poll = declaredPoll(askOf("adopted chain", info.project.name));
+  const { page } = await ownDevice(fresh, "adopt");
+  const asks = auditAsks(page);
+  const line = page.getByTestId("freshness"), acknowledge = page.getByTestId("alarm-ack");
+  const list = page.getByTestId("acknowledged-alarms"), rows = page.getByTestId("acknowledged-alarm");
+
+  // From now on the first audit record that a sync brings the page, and that record whenever it is served again,
+  // carries a hash that links from nothing.
+  const broken: { seq: number | null } = { seq: null };
+  await alter(page, SYNCS, (answer) => {
+    const [first] = recordsOf(answer);
+    const served = member(first, "seq");
+    if (broken.seq === null && typeof served === "number") broken.seq = served;
+    return withRecords(answer, (record) => (record["seq"] === broken.seq ? { ...record, hash: NO_LINK } : record));
+  });
+  await answered(page, poll, typedIn(PROSE));
+  await syncNow(page);
+  await openHealth(page);
+  await expect.poll(() => broken.seq, { message: "a sync brought the page an audit record", timeout: ACT_WAIT_MS }).not.toBeNull();
+  const seq = broken.seq ?? 0, first = "chain:" + String(seq), second = "chain:" + String(seq + 1);
+  await expect.poll(() => alarmIds(page), { timeout: ACT_WAIT_MS }).toEqual([first]);
+  await expect(list).toHaveCount(0);
+
+  // A second answer of the device's own: hera's audit holds a record after the broken one. Under the break that
+  // stands nothing past it is verified, and the one alarm stands as it stood.
+  const other = declaredPoll(askOf("adopted chain's next", info.project.name));
+  await toTheStream(page);
+  await answered(page, other, typedIn(PROSE));
+  await syncNow(page);
+  await openHealth(page);
+  expect(await alarmIds(page)).toEqual([first]);
+  expect(asks().at(-1), "the audit_after of the last sync under the break").toBe(String(seq - 1));
+
+  // Acknowledge, once it takes a press: the alarm stands no more, and is listed under those that would.
+  await expect(acknowledge).toBeEnabled();
+  await acknowledge.click();
+  await expect.poll(() => alarmIds(page), { timeout: ACT_WAIT_MS }).not.toContain(first);
+  await expect(list.getByRole("heading")).toHaveText("Acknowledged in the last 30 days");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.getByTestId("acknowledged-text")).toHaveText("The audit chain broke at record " + String(seq) + ".");
+  await expect(list.getByRole("button")).toHaveCount(0);
+
+  // The next sync asks from the adopted record. The record after it links from the true hash, not from the one
+  // that was served: a second break, an alarm of its own.
+  await syncNow(page);
+  expect(asks().at(-1), "the audit_after of the sync after the acknowledgement").toBe(String(seq));
+  await expect.poll(() => alarmIds(page), { timeout: ACT_WAIT_MS }).toEqual([second]);
+  await expect(page.getByTestId("alarm-text")).toHaveText("The audit chain broke at record " + String(seq + 1) + ".");
+  await expect(line).toHaveAttribute("data-alarms", "1");
+  await expect(rows).toHaveCount(1);
+
+  // Its Acknowledge, once it takes a press, adopts that record, whose hash is hera's own: the next sync asks from
+  // it and the chain holds.
+  await expect(acknowledge).toBeEnabled();
+  await acknowledge.click();
+  await expect.poll(() => alarmIds(page), { timeout: ACT_WAIT_MS }).toEqual([]);
+  await syncNow(page);
+  expect(await alarmIds(page)).toEqual([]);
+  await expect(line).toHaveAttribute("data-alarms", "0");
+  expect(asks().at(-1), "the audit_after of the sync after the second acknowledgement").toBe(String(seq + 1));
+  // Both are listed, the later acknowledged first, and Health fits its window with the list drawn.
+  await expect(rows).toHaveCount(2);
+  expect(await rows.evaluateAll((drawn) => drawn.map((row) => row.getAttribute("data-alarm")))).toEqual([second, first]);
+  await expect(rows.getByTestId("acknowledged-text")).toHaveText(["The audit chain broke at record " + String(seq + 1) + ".", "The audit chain broke at record " + String(seq) + "."]);
+  await fits(page);
+
+  // And one sync more: the audit is verified on from there, and no alarm stands.
+  await syncNow(page);
+  expect(await alarmIds(page)).toEqual([]);
+  await expect(line).toHaveAttribute("data-alarms", "0");
+  expect(Number(asks().at(-1)), "the audit_after of the last sync").toBeGreaterThan(seq);
 });
 
 // A rewound audit asks for a new pairing (John's J51; W7's Task 46). The device has verified hera's audit past its

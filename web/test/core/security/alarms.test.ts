@@ -88,7 +88,7 @@ describe("AuditContractTests.swift", () => {
       [newDevice(iPad, AT, T0, LA), "device:222222222222", "newDevice", "New device paired: Desk iPad (ipados), 14:20", "222222222222"],
     ];
     for (const [alarm, id, kind, text, deviceId] of alarms) {
-      expect(alarm, id).toStrictEqual({ id, kind, text, raised_at: AT, acknowledged_at: null, device_id: deviceId });
+      expect(alarm, id).toStrictEqual({ id, kind, text, raised_at: AT, acknowledged_at: null, device_id: deviceId, adopt: null });
     }
   });
 
@@ -131,17 +131,34 @@ describe("the alarms (S12.9; the design's 5.5)", () => {
   // break. Its line is the Swift's followed by the instruction.
   it("theBreakAndThePruneShareTheirIdAndTheRewindHasItsOwn", () => {
     expect(chainBroken(905, AT)).toStrictEqual({ id: "chain:905", kind: "chainBroken", text: "The audit chain broke at record 905.",
-      raised_at: AT, acknowledged_at: null, device_id: null });
+      raised_at: AT, acknowledged_at: null, device_id: null, adopt: null });
     expect(chainPruned(905, AT)).toStrictEqual({ id: "chain:905", kind: "chainBroken", text: "The audit was pruned past this device's checkpoint at record 905.",
-      raised_at: AT, acknowledged_at: null, device_id: null });
-    expect(chainRewound(905, AT)).toStrictEqual({ id: "rewind:905", kind: "chainRewound", text: "The audit ends before this device's checkpoint at record 905. Pair this browser again.", raised_at: AT, acknowledged_at: null, device_id: null });
+      raised_at: AT, acknowledged_at: null, device_id: null, adopt: null });
+    expect(chainRewound(905, AT)).toStrictEqual({ id: "rewind:905", kind: "chainRewound", text: "The audit ends before this device's checkpoint at record 905. Pair this browser again.", raised_at: AT, acknowledged_at: null, device_id: null, adopt: null });
     // A seq is plain digits in it too.
     expect(chainRewound(1_000_000, AT).id).toBe("rewind:1000000");
   });
 
+  // John's J50 (W7's Task 47; C2.4): a break carries the record that his
+  // Acknowledge makes the checkpoint, its seq and its hash as hera served
+  // it, where the hash is in C4.5's one spelling. A prune shares the break's
+  // kind and its id, and is told from it by this member alone.
+  it("aBreakCarriesItsRecordToAdoptAndNoOtherAlarmDoes", () => {
+    expect(chainBroken(905, AT, A1.h2).adopt).toEqual({ seq: 905, hash: A1.h2 });
+    // No hash, a hash in another spelling, an empty one, and a record that is none: nothing to adopt.
+    expect([chainBroken(905, AT).adopt, chainBroken(905, AT, "AB".repeat(32)).adopt, chainBroken(905, AT, "").adopt, chainBroken(0, AT, A1.h2).adopt]).toEqual([null, null, null, null]);
+    expect([chainBroken(905, AT, A1.h2.slice(2)).adopt, chainBroken(905, AT, A1.h2 + "00").adopt, chainBroken(-1, AT, A1.h2).adopt, chainBroken(1.5, AT, A1.h2).adopt,
+      chainBroken(2 ** 53, AT, A1.h2).adopt]).toEqual([null, null, null, null, null]);
+    // Its id, its kind and its line are the break's whatever it carries.
+    expect([chainBroken(905, AT, A1.h2).id, chainBroken(905, AT, A1.h2).kind, chainBroken(905, AT, A1.h2).text]).toEqual(["chain:905", "chainBroken", "The audit chain broke at record 905."]);
+    expect([chainPruned(905, AT).adopt, chainRewound(905, AT).adopt, stranger(UNKNOWN, "iPhone", AT).adopt, newDevice(dev("bbbbbbbbbbbb"), AT, T0, LA).adopt]).toEqual([null, null, null, null]);
+    // The store keeps it with the alarm, member for member.
+    expect(structuredClone(chainBroken(905, AT, A1.h2))).toStrictEqual(chainBroken(905, AT, A1.h2));
+  });
+
   it("aNewDevicesAlarmNamesItByTheDesignsLine", () => {      // 5.5
     expect(newDevice(dev("bbbbbbbbbbbb"), "2026-11-07T22:20:05.000Z", T0, LA)).toEqual({ id: "device:bbbbbbbbbbbb", kind: "newDevice",
-      text: "New device paired: Mac Chrome (web), 14:02", raised_at: "2026-11-07T22:20:05.000Z", acknowledged_at: null, device_id: "bbbbbbbbbbbb" });
+      text: "New device paired: Mac Chrome (web), 14:02", raised_at: "2026-11-07T22:20:05.000Z", acknowledged_at: null, device_id: "bbbbbbbbbbbb", adopt: null });
     expect(newDevice(dev("bbbbbbbbbbbb", { paired_at: "2026-11-06T22:02:00.000Z" }), "2026-11-07T22:20:05.000Z", T0, LA).text)
       .toBe("New device paired: Mac Chrome (web), 6 Nov 14:02");
   });

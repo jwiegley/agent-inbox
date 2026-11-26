@@ -187,7 +187,7 @@ const TAKEN: Connection = { ...NO_CONNECTION, fault: "internal" };
 // What a session is opened on where the cache could not be read, and was emptied: nothing, and no sync yet.
 const NO_CACHE: CacheSnapshot = { cursor: 0, items: [], counts: null, health: null, roster: null, syncedAt: null };
 
-// What the cell of the alarms reads while no pairing is in force: none, and always this one list.
+// What each cell of the alarms reads while no pairing is in force: none, and always this one list.
 const NO_ALARMS: DeviceAlarm[] = [];
 
 // The functions of AppEnv, each to be called with no receiver.
@@ -303,6 +303,10 @@ export class InboxApp {
   // first: Health shows them first, and the freshness line counts them. []
   // without a pairing.
   readonly alarms: Cell<DeviceAlarm[]> = new Cell<DeviceAlarm[]>(NO_ALARMS);
+  // The device alarms John acknowledged in the last 30 days, as that watch
+  // holds them, latest acknowledged first: Health lists them under those
+  // that stand (J50). [] without a pairing.
+  readonly acknowledgedAlarms: Cell<DeviceAlarm[]> = new Cell<DeviceAlarm[]>(NO_ALARMS);
   // The page's watch of updates (the design, 9.3; app/update.ts): whether
   // hera serves another bundle than the page's own, and John's Reload. One
   // for the page, made here, whatever pairing is in force.
@@ -458,8 +462,11 @@ export class InboxApp {
   }
 
   // John acknowledged the device alarm `id` (5.5): the store of the pairing
-  // in force notes when, and the alarm leaves `alarms` at once. Nothing is
-  // sent to hera. It never rejects, and does nothing without a pairing.
+  // in force notes when, and the alarm leaves `alarms` at once for
+  // `acknowledgedAlarms`. For a break of the audit chain the store adopts the
+  // broken record as the checkpoint with it, so that the next sync's checks
+  // go on past the break (J50; security/state.ts). Nothing is sent to hera.
+  // It never rejects, and does nothing without a pairing.
   acknowledge(id: string): Promise<void> {
     return this.#inForce?.watch.acknowledge(id) ?? Promise.resolve();
   }
@@ -683,14 +690,16 @@ export class InboxApp {
         session.couldNotRead(count);
         this.unreadable.set(count);
       }),
-      // What a listener of the app's alarms throws goes back through the watch's own set, to `sessionFault`.
+      // What a listener of the app's alarms, standing or acknowledged, throws goes back through the watch's own set, to `sessionFault`.
       watch.alarms.subscribe((alarms) => this.alarms.set(alarms)),
+      watch.acknowledged.subscribe((alarms) => this.acknowledgedAlarms.set(alarms)),
     ];
     const inForce: InForce = { deviceId: key.deviceId, point: key.point, client, cache, engine, session, watch, unmirror: () => mirrors.forEach((end) => end()) };
     this.#inForce = inForce;
     this.session.set(session);
     this.#guarded(() => this.watch.set(watch), sessionFault);
     this.#guarded(() => this.alarms.set(watch.alarms.get()), sessionFault);
+    this.#guarded(() => this.acknowledgedAlarms.set(watch.acknowledged.get()), sessionFault);
     this.#guarded(() => this.push.set(push), sessionFault);
     // What the cache held: shown, and neither set as the badge nor heard as
     // the bundle hera serves, which only a change of the engine says (`#changed`).
@@ -923,6 +932,7 @@ export class InboxApp {
     const told = (error: unknown): void => this.#sessionFault(error, () => undefined);
     this.#guarded(() => this.watch.set(null), told);
     this.#guarded(() => this.alarms.set(NO_ALARMS), told);
+    this.#guarded(() => this.acknowledgedAlarms.set(NO_ALARMS), told);
     this.#guarded(() => this.push.set(null), told);
     this.session.set(null);
     this.syncState.set(NO_STATE);

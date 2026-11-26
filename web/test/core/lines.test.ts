@@ -275,6 +275,8 @@ const constants: [string, string][] = [
   ["reloadDropsReply", "Reload and lose the reply you began?"],
   // John's own word (J58, for his J51): the instruction after a rewound audit's line. Entered in C11.7 at W7's close.
   ["pairAgain", "Pair this browser again."],
+  // John's own word (J58, for his J50): the heading of Health's list of the alarms he acknowledged. Entered in C11.7 at W7's close.
+  ["acknowledgedAlarms", "Acknowledged in the last 30 days"],
 ];
 
 describe("the lines this client composes", () => {

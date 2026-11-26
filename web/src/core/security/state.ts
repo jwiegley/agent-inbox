@@ -17,7 +17,45 @@
 // it. The store is every tab's of the browser (7.8), so what one tab keeps
 // the others find at their next read, and no tab's commit takes back what
 // another kept: a commit moves the checkpoint only forward and the verified
-// time only later. A record that no call here wrote reads as none kept.
+// time only later, and so does an acknowledgement. A record that no call
+// here wrote reads as none kept.
+//
+// AN ACKNOWLEDGED BREAK IS ADOPTED AS THE CHECKPOINT (C2.4; John's J50 of
+// 2026-11-23, "Adopt it, and list it"). Until John acknowledges a break all
+// is as a check left it: the alarm stands and the checkpoint has not moved,
+// so every sync is served the same records and finds the same break. His
+// acknowledgement of the break's alarm puts the record the chain broke at,
+// its seq and its hash as hera served it, as the checkpoint, in the
+// acknowledgement's own transaction (`acknowledge`): the next sync verifies
+// from it and holds to the journal what follows it, and a later record that
+// does not link is a break of its own, with an alarm of its own. The records
+// between the old checkpoint and the adopted one are trusted on his word.
+// It is the one case in which an acknowledgement moves the checkpoint, and
+// it moves it forward only; the floor stays and the journal is not emptied
+// (the fix wave's X1). Which alarm is a break's is said by the alarm's own
+// record, its `adopt` (security/alarms.ts): a prune's alarm, which shares the
+// break's kind and its id, carries none, and neither does a break that has
+// no record a chain could go on from. And the alarms acknowledged in the
+// 30 days their records are kept are read for Health (`acknowledgedAlarms`),
+// so that an acknowledgement never vanishes from view.
+//
+// A BREAK WITH NOTHING TO ADOPT IS RAISED AGAIN WHILE IT IS FOUND (the
+// parity plan's decision 23; John's J57). Such a break, a page that stopped
+// short of its head or a record whose hash is in no spelling of C4.5's, is
+// acknowledged like any alarm, and the acknowledgement moves nothing: so the
+// next sync is served the same records. Where its check finds the same
+// break, `commit` does not pass the acknowledged record over, as it passes
+// every other kept id: it keeps the alarm anew, standing. Where the fault
+// is gone nothing is raised, and the verification goes on from the
+// checkpoint as it stood. Only an adopted break's id is passed over, so no
+// state exists in which the checks have stopped and no alarm stands.
+//
+// ONE CORNER OF THE SHARED ID, AS BUILT (the plan's decision 21). A break and
+// a prune past the checkpoint share the id `chain:<seq>`. For the 30 days an
+// acknowledged break's record is kept, a prune past the checkpoint that the
+// break adopted has that record's id, and raises nothing; the check goes on
+// from the audit's base all the same. To meet it a browser must have
+// verified nothing for the audit's year.
 //
 // A CHECKPOINT GOES BACK AT THE STORES' WIPE AND NOWHERE ELSE (C2.4; John's
 // J51 of 2026-11-23). An audit that ends before the checkpoint, hera's audit
@@ -26,8 +64,9 @@
 // browser, or a revocation, wipes this store with the others (store/db.ts).
 // Meanwhile nothing is verified: while that alarm stands no commit puts a
 // checkpoint or a verified time, whatever page a check was served (`commit`),
-// so the alarm is the one sign that the checks have stopped, and it stays
-// for as long as they have. The floor is written once, by the first page
+// and no acknowledgement of a break adopts its record (`acknowledge`), so
+// the alarm is the one sign that the checks have stopped, and it stays for
+// as long as they have. The floor is written once, by the first page
 // this browser checks, and nothing moves it. A new pairing begins the
 // browser's checks at the restored audit's head, as any pairing begins
 // them; what it cannot do is vouch for the records written in the old
@@ -53,13 +92,22 @@ export const ALARM_KEPT_MS = 30 * 86_400_000;
 // one of a lower seq, and `verifiedAtMs` where it holds none or an earlier
 // time, and neither while the store keeps a rewound audit's alarm; `floor`
 // and `seedAcknowledged` are kept only where the store holds none; each
-// alarm of `raise` is kept unless one of its id is.
+// alarm of `raise` is kept unless one of its id is, with the one exception
+// that `again` makes.
+//
+// `again` lists the ids, among those of `raise`, of the breaks of the audit
+// chain that this very check found: a record that does not follow or does
+// not link, or a page that stopped short of its head. Never a prune's alarm,
+// a rewind's, a stranger's or a device's. An alarm of `raise` whose id is in
+// it, and whose kept record is acknowledged with nothing to adopt, is kept
+// anew, standing (the head of this file).
 export interface StateWrite {
   checkpoint?: AuditCheckpoint;
   floor?: number;
   verifiedAtMs?: number;
   seedAcknowledged?: readonly string[];
   raise: readonly DeviceAlarm[];
+  again?: readonly string[];
 }
 
 const STORE = "audit";
@@ -90,7 +138,10 @@ function idsOf(kept: unknown): string[] | null {
   return list.every((one): one is string => typeof one === "string") ? [...list] : null;
 }
 
-// The alarm a record is, or null for no record and for one that no call here wrote.
+// The alarm a record is, or null for no record and for one that no call here
+// wrote. Its `adopt` is the record's where that is a checkpoint, and null
+// where the record has none or anything else: a record that an earlier build
+// kept has no such member, and reads as an alarm with nothing to adopt.
 function alarmOf(kept: unknown): DeviceAlarm | null {
   if (typeof kept !== "object" || kept === null) return null;
   if (!("id" in kept) || !("kind" in kept) || !("text" in kept) || !("raised_at" in kept) || !("acknowledged_at" in kept) || !("device_id" in kept)) return null;
@@ -99,7 +150,13 @@ function alarmOf(kept: unknown): DeviceAlarm | null {
   if (kind !== "chainBroken" && kind !== "chainRewound" && kind !== "strangerAnswer" && kind !== "newDevice") return null;
   if (acknowledged_at !== null && typeof acknowledged_at !== "string") return null;
   if (device_id !== null && typeof device_id !== "string") return null;
-  return { id, kind, text, raised_at, acknowledged_at, device_id };
+  return { id, kind, text, raised_at, acknowledged_at, device_id, adopt: "adopt" in kept ? checkpointOf(kept.adopt) : null };
+}
+
+// The alarms among the records `kept` of the store: those under a key of
+// the alarms' that a call here wrote.
+function alarmsOf(kept: ReadonlyMap<IDBValidKey, unknown>): DeviceAlarm[] {
+  return [...kept].map(([key, record]) => (typeof key === "string" && key.startsWith(ALARM) ? alarmOf(record) : null)).filter((alarm) => alarm !== null);
 }
 
 // Whether the records `kept` of the store hold a rewound audit's alarm that
@@ -107,17 +164,46 @@ function alarmOf(kept: unknown): DeviceAlarm | null {
 // acknowledged by this build (`acknowledge`); a record that reads so is one
 // an earlier build wrote, and holds nothing.
 function rewindStands(kept: ReadonlyMap<IDBValidKey, unknown>): boolean {
-  for (const [key, record] of kept) {
-    const alarm = typeof key === "string" && key.startsWith(ALARM) ? alarmOf(record) : null;
-    if (alarm !== null && alarm.kind === "chainRewound" && alarm.acknowledged_at === null) return true;
-  }
-  return false;
+  return alarmsOf(kept).some((alarm) => alarm.kind === "chainRewound" && alarm.acknowledged_at === null);
+}
+
+// Whether a kept alarm is passed over when a check raises one of its id.
+// Every kept alarm is, one finding being one alarm, but an acknowledged one
+// with nothing to adopt whose break the check found again (`found`): that
+// one is kept anew (the head of this file). An acknowledged break whose
+// record carries its `adopt` is passed over like any other: it was adopted,
+// or the checkpoint already stood at or past it, or a rewind stands, and a
+// slower tab's late check of the same break must not bring it back.
+function passedOver(kept: DeviceAlarm, found: boolean): boolean {
+  return !(found && kept.acknowledged_at !== null && kept.adopt === null);
+}
+
+// Whether John acknowledged `alarm` more than ALARM_KEPT_MS before `nowMs`:
+// its record then goes at the next prune, and Health lists it no more.
+// Written as what must hold for an alarm to go, so that one that stands, and
+// one whose time of acknowledgement cannot be read, never has.
+function expired(alarm: DeviceAlarm, nowMs: number): boolean {
+  const acknowledgedMs = acknowledgedMsOf(alarm);
+  return acknowledgedMs !== null && nowMs - acknowledgedMs > ALARM_KEPT_MS;
+}
+
+// When John acknowledged `alarm`, in milliseconds since the epoch; null while it stands, and for a time that cannot be read.
+function acknowledgedMsOf(alarm: DeviceAlarm): number | null {
+  return alarm.acknowledged_at === null ? null : parseWireTime(alarm.acknowledged_at);
 }
 
 // Earliest raised first, then by id. A time in the wire's form has one
 // width, so two of them stand in the order of their moments as texts.
 function earlierFirst(a: DeviceAlarm, b: DeviceAlarm): number {
   if (a.raised_at !== b.raised_at) return a.raised_at < b.raised_at ? -1 : 1;
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+// Latest acknowledged first, then by id. A time of acknowledgement that
+// cannot be read, and none, come after every time that can.
+function laterAcknowledgedFirst(a: DeviceAlarm, b: DeviceAlarm): number {
+  const first = acknowledgedMsOf(a) ?? Number.NEGATIVE_INFINITY, second = acknowledgedMsOf(b) ?? Number.NEGATIVE_INFINITY;
+  if (first !== second) return first > second ? -1 : 1;
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
@@ -167,8 +253,23 @@ export class SecurityState {
     const tx = this.#db.transaction(STORE);
     let found: DeviceAlarm[] = [];
     whole(tx.objectStore(STORE), (kept) => {
-      const alarms = [...kept].map(([key, record]) => (typeof key === "string" && key.startsWith(ALARM) ? alarmOf(record) : null));
-      found = alarms.filter((alarm) => alarm !== null).filter((alarm) => alarm.acknowledged_at === null).sort(earlierFirst);
+      found = alarmsOf(kept).filter((alarm) => alarm.acknowledged_at === null).sort(earlierFirst);
+    });
+    await committed(tx);
+    return found;
+  }
+
+  // The alarms John acknowledged not more than ALARM_KEPT_MS before `nowMs`,
+  // latest acknowledged first, then by id: what Health lists under the alarms
+  // that stand (J50). They are the records `prune` keeps at `nowMs`, so the
+  // list reads the same before a prune and after it: an alarm whose time of
+  // acknowledgement cannot be read is among them, as `prune` deletes none
+  // such, after those whose time can.
+  async acknowledgedAlarms(nowMs: number): Promise<DeviceAlarm[]> {
+    const tx = this.#db.transaction(STORE);
+    let found: DeviceAlarm[] = [];
+    whole(tx.objectStore(STORE), (kept) => {
+      found = alarmsOf(kept).filter((alarm) => alarm.acknowledged_at !== null && !expired(alarm, nowMs)).sort(laterAcknowledgedFirst);
     });
     await committed(tx);
     return found;
@@ -198,7 +299,12 @@ export class SecurityState {
   //
   // An alarm whose id is already kept, standing or acknowledged, is passed
   // over: one finding is one alarm however many syncs, or tabs, find it
-  // again. It resolves with the alarms newly kept, in the order given.
+  // again. ONE KEPT ALARM IS NOT PASSED OVER (decision 23; J57): an
+  // acknowledged break with nothing to adopt whose id the write lists in
+  // `again`, the check having found that break again. The alarm as raised
+  // now is put over the record, standing, so that one record is kept under
+  // the id still. It resolves with the alarms newly kept and those kept
+  // anew, in the order given.
   async commit(write: StateWrite): Promise<DeviceAlarm[]> {
     const tx = this.#db.transaction(STORE, "readwrite");
     const store = tx.objectStore(STORE);
@@ -221,10 +327,12 @@ export class SecurityState {
         if (write.floor !== undefined && numberOf(kept.get(FLOOR)) === null) store.put(write.floor, FLOOR);
         if (write.seedAcknowledged !== undefined && idsOf(kept.get(ACKNOWLEDGED)) === null) store.put([...new Set(write.seedAcknowledged)], ACKNOWLEDGED);
         const taken = new Set<string>();
+        const again = new Set(write.again ?? []);
         for (const alarm of write.raise) {
-          if (taken.has(alarm.id) || alarmOf(kept.get(ALARM + alarm.id)) !== null) continue;
-          const { id, kind, text, raised_at, acknowledged_at, device_id } = alarm;
-          store.put({ id, kind, text, raised_at, acknowledged_at, device_id }, ALARM + id);
+          const already = alarmOf(kept.get(ALARM + alarm.id));
+          if (taken.has(alarm.id) || (already !== null && passedOver(already, again.has(alarm.id)))) continue;
+          const { id, kind, text, raised_at, acknowledged_at, device_id, adopt } = alarm;
+          store.put({ id, kind, text, raised_at, acknowledged_at, device_id, adopt: adopt === null ? null : { seq: adopt.seq, hash: adopt.hash } }, ALARM + id);
           taken.add(id);
           raised.push(alarm);
         }
@@ -244,7 +352,19 @@ export class SecurityState {
   // Marks the alarm `id` acknowledged at `at`, in one transaction, and
   // resolves true. With it, for a new device, its id joins the acknowledged
   // devices, so that no later roster raises it again. The alarm stays, as
-  // the record. No acknowledgement moves the checkpoint or the floor.
+  // the record. No acknowledgement moves the floor, and none empties the
+  // journal.
+  //
+  // A BREAK'S ACKNOWLEDGEMENT ADOPTS ITS RECORD (J50; the head of this
+  // file). For an alarm of the kind `chainBroken` that carries a record to
+  // adopt, that record is put as the checkpoint in the same transaction,
+  // where the store holds no checkpoint or one of a lower seq: a checkpoint
+  // never goes back, by this rule as by `commit`'s. It is the one
+  // acknowledgement that moves the checkpoint. A prune's alarm, which is of
+  // that kind too, carries no record, and neither does a break with nothing
+  // to adopt: each is noted, and moves nothing. And nothing is adopted while
+  // the store keeps a rewound audit's alarm that stands: under it nothing
+  // moves the checkpoint (J51), and the break's alarm is noted all the same.
   //
   // A REWOUND AUDIT'S ALARM IS NOT ACKNOWLEDGED (`chainRewound`; J51): the
   // call resolves false and writes nothing, the alarm stands, and the
@@ -262,6 +382,10 @@ export class SecurityState {
       const alarm = alarmOf(kept.get(ALARM + id));
       if (alarm === null || alarm.acknowledged_at !== null || alarm.kind === "chainRewound") return;
       store.put({ ...alarm, acknowledged_at: at }, ALARM + id);
+      if (alarm.kind === "chainBroken" && alarm.adopt !== null && !rewindStands(kept)) {
+        const checkpoint = checkpointOf(kept.get(CHECKPOINT));
+        if (checkpoint === null || alarm.adopt.seq > checkpoint.seq) store.put({ seq: alarm.adopt.seq, hash: alarm.adopt.hash }, CHECKPOINT);
+      }
       if (alarm.kind === "newDevice" && alarm.device_id !== null) {
         // Where no roster seeded the set it begins with this device alone,
         // and every other device still raises its alarm.
@@ -282,9 +406,7 @@ export class SecurityState {
     whole(store, (kept) => {
       for (const [key, record] of kept) {
         const alarm = typeof key === "string" && key.startsWith(ALARM) ? alarmOf(record) : null;
-        const acknowledgedMs = alarm === null || alarm.acknowledged_at === null ? null : parseWireTime(alarm.acknowledged_at);
-        // Written as what must hold for an alarm to go, so that a time that cannot be read takes none.
-        if (acknowledgedMs !== null && nowMs - acknowledgedMs > ALARM_KEPT_MS) store.delete(key);
+        if (alarm !== null && expired(alarm, nowMs)) store.delete(key);
       }
     });
     await committed(tx);

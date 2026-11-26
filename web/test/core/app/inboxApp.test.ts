@@ -1559,21 +1559,22 @@ describe("the watch of the pairing in force (5.5)", () => {
     expect([await state.checkpoint(), await state.verifiedAtMs(), await state.floor()]).toEqual([{ seq: 7, hash: records[6]!.hash }, parseWireTime(times[2]!), 7]);
   });
 
-  // AS BUILT, NOT AS WANTED (the fix wave's X3; S3 and S8 are John's to
-  // decide): whichever option he takes turns this test's last expectation.
+  // What John ruled of the fix wave's X3 (J50 of 2026-11-23, "Adopt it, and
+  // list it"; W7's Task 47; C2.4).
   //
-  // A break keeps the checkpoint, so every sync asks the audit again from it,
-  // hera serves the same first 1,000 records after it, and the sync ends
-  // there (M1): no link past the break is verified, and only those 1,000
-  // records are held to the journal. An answer recorded in this device's
-  // name more than 1,000 records past the checkpoint, the use of a copied
-  // key, raises nothing, while the break stands and after John acknowledged
-  // it; and once acknowledged the page is live with no alarm standing and
-  // nothing on screen that says the checks have stopped. The Swift reference
-  // has the same rule (SyncEngine.swift). The three options are the README's
-  // (`What W5 leaves`): a second cursor for the journal's check, a line or a
-  // list in Health, or an acknowledgement that adopts the broken record as
-  // the new checkpoint.
+  // Until he acknowledges a break everything is as it was built: the break
+  // keeps the checkpoint, so every sync asks the audit again from it, hera
+  // serves the same first 1,000 records after it, and the sync ends there
+  // (M1): no link past the break is verified, only those 1,000 records are
+  // held to the journal, and an answer recorded in this device's name more
+  // than 1,000 records past the checkpoint, the use of a copied key, raises
+  // nothing while the break stands. The alarm that stands says so.
+  //
+  // His Acknowledge adopts the broken record, its seq and its hash as hera
+  // served it, as the checkpoint. The next sync asks from it; a record that
+  // does not link on from it is a second break, an alarm of its own; and
+  // once the chain holds to its head the stranger past the first page is
+  // raised. The alarms he acknowledged are listed, the later first.
   describe("an audit longer than a page, with a stranger past it (X3)", () => {
     const STRANGE = "bbbbbbbb-0000-4000-8000-000000000002";
 
@@ -1611,14 +1612,36 @@ describe("the watch of the pairing in force (5.5)", () => {
       const app = await overTheLongAudit(true);
       await nextSync(app);
       await nextSync(app);
-      // Each sync asked the one page after the checkpoint, and no other.
-      expect([auditAsks(), alarmsOf(app), app.syncState.get()]).toEqual([[0, 2, 2], [["chain:3", "The audit chain broke at record 3."]], { name: "live" }]);
-      await app.acknowledge("chain:3");
+      // Each sync asked the one page after the checkpoint, and no other; the break's alarm stands and is the one alarm kept.
+      expect([auditAsks(), alarmsOf(app), app.syncState.get(), await alarmsKept()])
+        .toEqual([[0, 2, 2], [["chain:3", "The audit chain broke at record 3."]], { name: "live" }, ["alarm:chain:3"]]);
+    });
+
+    // Record 3 carries the hash `ab...` where hera's own record 4 links on
+    // from record 3's true hash: so the record adopted at the first
+    // acknowledgement does not link to the next, which is a break of its own.
+    it("afterItsAcknowledgementTheChecksGoOnPastTheBreakAndTheStrangerIsRaised", async () => {
+      const app = await overTheLongAudit(true);
       await nextSync(app);
-      expect([auditAsks(), await auditKept("checkpoint"), faults]).toEqual([[0, 2, 2, 2], { seq: 2, hash: (await chain(2, 2))[0]!.hash }, []]);
-      // Live, no alarm standing, and no stranger's alarm ever kept: the last
-      // expectation, which John's decision on S3 and S8 turns.
-      expect([app.syncState.get(), alarmsOf(app), await alarmsKept()]).toEqual([{ name: "live" }, [], ["alarm:chain:3"]]);
+      await nextSync(app);
+      await app.acknowledge("chain:3");
+      expect([alarmsOf(app), await auditKept("checkpoint")]).toEqual([[], { seq: 3, hash: "ab".repeat(32) }]);
+      expect(app.acknowledgedAlarms.get().map((alarm) => alarm.id)).toEqual(["chain:3"]);
+      // The sync asked from the adopted record, and met the second break: an alarm of its own.
+      await nextSync(app);
+      expect([auditAsks(), alarmsOf(app), app.syncState.get()]).toEqual([[0, 2, 2, 3], [["chain:4", "The audit chain broke at record 4."]], { name: "live" }]);
+      await app.acknowledge("chain:4");
+      await nextSync(app);
+      // The second page of that sync waits its gap (W7's Task 28).
+      await clock.advance(AUDIT_PAGE_GAP_MS);
+      // The chain is verified to its head, and the stranger past the first page is raised.
+      expect(auditAsks()).toEqual([0, 2, 2, 3, 4, 1004]);
+      expect(alarmsOf(app)).toEqual([["stranger:" + STRANGE, "An answer was recorded in your Mac Chrome's name that it did not send"]]);
+      expect((await new SecurityState(db).checkpoint()).seq).toBe(1010);
+      expect(await alarmsKept()).toEqual(["alarm:chain:3", "alarm:chain:4", "alarm:stranger:" + STRANGE]);
+      // The later acknowledged first: the test's clock moved between the two, by the sync's delay.
+      expect(app.acknowledgedAlarms.get().map((alarm) => alarm.id)).toEqual(["chain:4", "chain:3"]);
+      expect(faults).toEqual([]);
     });
 
     // The control: with record 3 intact the same stranger is raised, by the second page of the same sync.

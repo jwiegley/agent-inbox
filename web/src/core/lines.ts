@@ -7,9 +7,10 @@
 // "the design" is the web app's own. Nine members have none of the three: the
 // design asks for each and gives no text, so their words are this client's
 // own, each marked "Own" in its comment (the plan of History, Health and the
-// app, Appendix A). One more has none of the three and is not this client's
-// own either: `pairAgain`, John's own word by his decision, marked so in its
-// comment, which enters C11.7 at the parity pass's close.
+// app, Appendix A). Two more have none of the three and are not this
+// client's own either: `pairAgain` and `acknowledgedAlarms`, John's own
+// words by his decision, each marked so in its comment, which enter C11.7 at
+// the parity pass's close.
 //
 // The middle dot of C10.2's lines is written as its escape, "\u00B7", and so
 // are the pill's arrow, the full swipe's star, the deadline's clock and the
@@ -1281,6 +1282,10 @@ export const roster = "Roster";
 
 // Lines.swift. The section of the device's own alarms.
 export const alarms = "Alarms";
+
+// John's own word (W7; his J50, and his J58 on the plan's Q33, which accepted the words as proposed). The heading of Health's list of the alarms John
+// acknowledged, under those that stand: 30 days is how long an acknowledged alarm's record is kept (ALARM_KEPT_MS of security/state.ts).
+export const acknowledgedAlarms = "Acknowledged in the last 30 days";
 
 // Lines.swift. The gateway's `env`.
 export const environment = "Environment";

@@ -361,7 +361,8 @@ describe("AuditPrunedVerdictTests.swift", () => {
     // Record 501 does not link to the base's hash.
     await take({ audit: auditPage(await chain(501, 501), { head: 501, base }), serverTime: SERVED });
     const at = formatWireTime(clock.now());
-    expect(watch.alarms.get()).toEqual([chainPruned(10, at), chainBroken(501, at)]);
+    // The break carries its record, as hera served it, for John's Acknowledge to adopt (J50); the prune's alarm carries none.
+    expect(watch.alarms.get()).toEqual([chainPruned(10, at), chainBroken(501, at, (await chain(501, 501))[0]!.hash)]);
     expect([await state.checkpoint(), await state.verifiedAtMs()]).toEqual([checkpoint, null]);
   });
 });
@@ -1143,5 +1144,196 @@ describe("the watch's own (the design's 5.5 and 7.8)", () => {
     await take({ roster: [dev(OWN), dev("dddddddddddd"), dev("eeeeeeeeeeee")] });
     watch.stop();
     expect([faults.length, seen, watch.alarms.get()]).toEqual([4, [1, 0, 1, 0], []]);
+  });
+});
+
+// John's J50 of 2026-11-23, "Adopt it, and list it" (W7's Task 47; C2.4).
+// Until he acknowledges a break all is as built: the alarm stands and the
+// checkpoint does not move. His Acknowledge makes the broken record, its seq
+// and its hash as hera served it, the checkpoint: the next page is verified
+// from it and held to the journal, and a record that does not link on is a
+// break of its own. A prune's alarm, which shares the break's kind and id,
+// adopts nothing. A break with nothing to adopt, a page that stopped short
+// or a record whose hash is in another spelling, is noted and raised again
+// at the next sync while the fault is found (the plan's decision 23; John's
+// J57). And the alarms acknowledged in the last 30 days are held in a cell
+// of their own, for Health.
+describe("an acknowledged break is adopted, and what was acknowledged is listed (J50)", () => {
+  const ADOPTED = { seq: 2, hash: "ab".repeat(32) };
+
+  // The ids of the alarms the watch's cell lists as acknowledged, in its order.
+  function listed(of: SecurityWatch = watch): string[] {
+    return of.acknowledged.get().map((alarm) => alarm.id);
+  }
+
+  // The staging of aBreakRaisesItsAlarmOnceAndKeepsTheCheckpoint, acknowledged: record 2 of three carries a hash that links from nothing.
+  async function aBreakAtRecordTwoAdopted(): Promise<void> {
+    const records = await chain(1, 3); records[1] = { ...records[1]!, hash: ADOPTED.hash };
+    await take({ audit: auditPage(records) });
+    expect([ids(), await seqOf()]).toEqual([["chain:2"], 0]);
+    await watch.acknowledge("chain:2");
+    expect([ids(), await seqOf(), await state.checkpoint()]).toEqual([[], 2, ADOPTED]);
+  }
+
+  it("anAcknowledgedBreakIsAdoptedAndTheNextPageIsVerifiedFromIt", async () => {
+    await aBreakAtRecordTwoAdopted();
+    // Records that link on from the adopted hash.
+    await take({ audit: auditPage(await chain(3, 4, ADOPTED)), serverTime: SERVED });
+    expect([ids(), (await state.checkpoint()).seq, await state.verifiedAtMs()]).toEqual([[], 4, SERVED_MS]);
+    expect([await watch.auditAfter(), faults]).toEqual([{ seq: 4, verified: true }, []]);
+  });
+
+  it("aSecondBreakPastAnAdoptedOneRaisesAnAlarmOfItsOwn", async () => {
+    await aBreakAtRecordTwoAdopted();
+    // The page hera would serve: record 3 links from record 2's true hash, and not from the one adopted.
+    const [third] = await chain(3, 3);
+    await take({ audit: auditPage([third!]) });
+    expect([ids(), await seqOf()]).toEqual([["chain:3"], 2]);
+    expect(watch.alarms.get()[0]!.adopt).toEqual({ seq: 3, hash: third!.hash });
+    await watch.acknowledge("chain:3");
+    expect([ids(), await state.checkpoint()]).toEqual([[], { seq: 3, hash: third!.hash }]);
+    await take({ audit: auditPage(await chain(4, 4)), serverTime: SERVED });
+    expect([ids(), (await state.checkpoint()).seq, await state.verifiedAtMs(), listed(), faults]).toEqual([[], 4, SERVED_MS, ["chain:2", "chain:3"], []]);
+  });
+
+  it("afterAnAdoptionAStrangerPastTheBreakIsRaised", async () => {
+    // A first page of no record, so that the floor is 0.
+    await take({ audit: auditPage([]) });
+    expect(await state.floor()).toBe(0);
+    await aBreakAtRecordTwoAdopted();
+    const next = (await chain(3, 5, ADOPTED)).map((r) => (r.seq === 4 ? { ...r, device_id: OWN, answer_id: STRANGE } : r));
+    await take({ audit: auditPage(next) });
+    expect([ids(), await seqOf()]).toEqual([["stranger:" + STRANGE], 5]);
+  });
+
+  it("aPrunesAcknowledgementMovesNothing", async () => {
+    // The staging of aPrunePastTheCheckpointRaisesItsAlarmAndStoresTheCheckpointOfTheBase.
+    const base = { seq: 500, hash: "b".repeat(64) };
+    await state.commit({ checkpoint: { seq: 10, hash: "a".repeat(64) }, raise: [] });
+    await take({ audit: auditPage([], { head: 500, base }), serverTime: SERVED });
+    expect([ids(), watch.alarms.get()[0]!.adopt, await state.checkpoint()]).toEqual([["chain:10"], null, { seq: 500, hash: base.hash }]);
+    await watch.acknowledge("chain:10");
+    expect([ids(), listed(), await state.checkpoint()]).toEqual([[], ["chain:10"], { seq: 500, hash: base.hash }]);
+  });
+
+  it("aPageThatStoppedShortCarriesNothingToAdopt", async () => {
+    // Task 28's page: no more follow, and its last record stops short of its head. hera served no record 3.
+    await sync({ audit: auditPage(await chain(1, 2), { head: 4 }), serverTime: SERVED });
+    expect(watch.alarms.get().map((alarm) => [alarm.id, alarm.adopt])).toEqual([["chain:3", null]]);
+    await watch.acknowledge("chain:3");
+    expect([ids(), await state.checkpoint(), await state.verifiedAtMs()]).toEqual([[], START, null]);
+  });
+
+  it("anAcknowledgedShortPageIsRaisedAgainWhileItIsFoundAndTheChecksGoOnOnceItIsGone", async () => {
+    const short = auditPage(await chain(1, 2), { head: 4 });
+    await take({ audit: short });
+    expect(ids()).toHaveLength(1);
+    const [id = ""] = ids();
+    expect([id, await seqOf()]).toEqual(["chain:3", 0]);
+    await watch.acknowledge(id);
+    expect([ids(), listed(), await seqOf()]).toEqual([[], [id], 0]);
+    // The same page again: the alarm stands again, and the checks are not said to go on.
+    await clock.advance(1_000);
+    await take({ audit: short });
+    expect([ids(), watch.acknowledged.get(), await watch.auditAfter()]).toEqual([[id], [], { seq: 0, verified: false }]);
+    // It is the alarm as raised now, over the one record kept under its id.
+    expect([watch.alarms.get()[0]!.raised_at, (await auditKeys()).filter((key) => String(key).startsWith("alarm:"))]).toEqual([formatWireTime(T0 + 1_000), ["alarm:" + id]]);
+    await watch.acknowledge(id);
+    // The audit served whole: with the fault gone nothing is raised, and the verification goes on.
+    await take({ audit: auditPage(await chain(1, 4)), serverTime: SERVED });
+    expect([ids(), (await state.checkpoint()).seq, await state.verifiedAtMs(), listed(), faults]).toEqual([[], 4, SERVED_MS, [id], []]);
+  });
+
+  it("aBreakWhoseHashIsInAnotherSpellingIsRaisedAgainAfterItsAcknowledgement", async () => {
+    const records = await chain(1, 2); records[1] = { ...records[1]!, hash: records[1]!.hash.toUpperCase() };
+    await take({ audit: auditPage(records) });
+    expect(watch.alarms.get().map((alarm) => [alarm.id, alarm.adopt])).toEqual([["chain:2", null]]);
+    await watch.acknowledge("chain:2");
+    expect([ids(), await seqOf()]).toEqual([[], 0]);
+    await take({ audit: auditPage(records) });
+    expect(ids()).toEqual(["chain:2"]);
+    await watch.acknowledge("chain:2");
+    await take({ audit: auditPage(await chain(1, 2)), serverTime: SERVED });
+    expect([ids(), (await state.checkpoint()).seq]).toEqual([[], 2]);
+  });
+
+  it("aPrunesAlarmIsNotRaisedAgainAfterItsAcknowledgement", async () => {
+    // The staging of aBreakAfterThePruneRaisesBothAlarmsAndKeepsTheOldCheckpoint: record 501 does not link to the base's hash.
+    const base = { seq: 500, hash: "b".repeat(64) };
+    await state.commit({ checkpoint: { seq: 10, hash: "a".repeat(64) }, raise: [] });
+    const page = auditPage(await chain(501, 501), { head: 501, base });
+    await take({ audit: page, serverTime: SERVED });
+    expect(ids()).toEqual(["chain:10", "chain:501"]);
+    await watch.acknowledge("chain:10");
+    // The same page again: the prune's id is passed over as built, and the break it found stands as it stood.
+    await take({ audit: page, serverTime: SERVED });
+    expect([ids(), await seqOf()]).toEqual([["chain:501"], 10]);
+  });
+
+  // The plan's decision 21, stated as built and not mended: a break and a
+  // prune share the id `chain:<seq>`, so for the 30 days an acknowledged
+  // break's record is kept, a prune past the checkpoint it adopted has that
+  // record's id and raises nothing. The check goes on from the base all the
+  // same.
+  it("aPrunePastAnAdoptedCheckpointIsPassedOverWhileTheBreaksRecordIsKept", async () => {
+    const [eleventh] = await chain(11, 11);
+    await state.commit({ checkpoint: { seq: 11, hash: eleventh!.hash }, raise: [] });
+    const twelfth = { ...(await chain(12, 12))[0]!, hash: "cd".repeat(32) };
+    await take({ audit: auditPage([twelfth]) });
+    expect(ids()).toEqual(["chain:12"]);
+    await watch.acknowledge("chain:12");
+    expect([ids(), await state.checkpoint()]).toEqual([[], { seq: 12, hash: "cd".repeat(32) }]);
+    const base = { seq: 500, hash: "b".repeat(64) };
+    await take({ audit: auditPage([], { head: 500, base }), serverTime: SERVED });
+    expect([ids(), await state.checkpoint(), listed()]).toEqual([[], base, ["chain:12"]]);
+  });
+
+  it("theAcknowledgedAlarmsAreShownAtTheStartAfterEachCheckAndAfterAnAcknowledgement", async () => {
+    expect(watch.acknowledged.get()).toEqual([]);
+    const raised = formatWireTime(T0 - DAY);
+    await state.commit({ raise: [chainBroken(7, raised), chainBroken(8, raised), chainBroken(9, raised), chainBroken(10, raised)] });
+    await state.acknowledge("chain:7", formatWireTime(T0 - 60_000));
+    // At the start: what the store keeps as acknowledged in the last 30 days, beside what stands.
+    const fresh = watchOver(await openDb(factory));
+    expect(fresh.acknowledged.get()).toEqual([]);
+    await fresh.start();
+    expect([ids(fresh), listed(fresh)]).toEqual([["chain:10", "chain:8", "chain:9"], ["chain:7"]]);
+    expect(fresh.acknowledged.get()).toEqual([{ ...chainBroken(7, raised), acknowledged_at: formatWireTime(T0 - 60_000) }]);
+    // After an acknowledgement: the alarm leaves the one cell and heads the other, the later acknowledged first.
+    await clock.advance(1_000);
+    await fresh.acknowledge("chain:9");
+    expect([ids(fresh), listed(fresh)]).toEqual([["chain:10", "chain:8"], ["chain:9", "chain:7"]]);
+    // After each check: what John acknowledged in another window shows here at this window's next change.
+    expect(listed()).toEqual([]);
+    await take({});
+    expect([ids(), listed()]).toEqual([["chain:10", "chain:8"], ["chain:9", "chain:7"]]);
+    await clock.advance(1_000);
+    await watch.acknowledge("chain:8");
+    expect(listed(fresh)).toEqual(["chain:9", "chain:7"]);
+    await take({}, fresh);
+    expect([ids(fresh), listed(fresh)]).toEqual([["chain:10"], ["chain:8", "chain:9", "chain:7"]]);
+    // A change that leaves the list as it stands tells no listener of it.
+    const held = fresh.acknowledged.get();
+    let told = 0;
+    fresh.acknowledged.subscribe(() => { told += 1; });
+    await take({}, fresh);
+    expect([fresh.acknowledged.get() === held, told, faults]).toEqual([true, 0, []]);
+  });
+
+  it("aStoppedWatchListsNone", async () => {
+    await state.commit({ raise: [chainBroken(7, formatWireTime(T0)), chainBroken(8, formatWireTime(T0))] });
+    await take({});
+    await watch.acknowledge("chain:7");
+    expect([ids(), listed()]).toEqual([["chain:8"], ["chain:7"]]);
+    watch.stop();
+    expect([watch.alarms.get(), watch.acknowledged.get()]).toEqual([[], []]);
+    // Nothing is acknowledged or listed once it has stopped; and a revoked change stops a watch the same way.
+    await watch.acknowledge("chain:8");
+    expect([watch.acknowledged.get(), (await state.standing()).map((alarm) => alarm.id)]).toEqual([[], ["chain:8"]]);
+    const other = watchOver(await openDb(factory));
+    await other.start();
+    expect(listed(other)).toEqual(["chain:7"]);
+    await take({ revoked: true }, other);
+    expect([other.alarms.get(), other.acknowledged.get(), faults]).toEqual([[], [], []]);
   });
 });

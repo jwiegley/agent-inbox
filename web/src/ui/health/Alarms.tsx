@@ -14,8 +14,17 @@
 // of core/health/controls.ts), and the screen hands it in. A press is handed
 // on with the click's own count, which core reads; nothing is sent to hera
 // by either control. It is a function of its props, and calls no hook.
+//
+// Under them stands the list of the alarms John acknowledged in the last 30
+// days (`Acknowledged`; his J50), so that an acknowledgement never vanishes
+// from view: an alarm he acknowledges leaves the one list for the other.
+// Each row is the line the alarm was raised with over the time of its
+// acknowledgement, both core's. A row is no quote and carries no tone, the
+// danger's being that of an alarm that stands, and it holds no control:
+// there is nothing to press. With no row there is no section. It too is a
+// function of its props, and calls no hook.
 import type { VNode } from "preact";
-import type { HealthAlarm } from "../../core/health/screen";
+import type { HealthAcknowledged, HealthAlarm } from "../../core/health/screen";
 import * as L from "../../core/lines";
 import { Button } from "../look/Button";
 
@@ -41,6 +50,28 @@ export function Alarms({ alarms, waits, onAct }: AlarmsProps): VNode | null {
             {alarm.act === "pair"
               ? <Button testid="alarm-pair" busy={waits(alarm.id)} onClick={(event) => onAct(alarm.id, event.detail)}>{L.pairThisBrowser}</Button>
               : <Button testid="alarm-ack" busy={waits(alarm.id)} onClick={(event) => onAct(alarm.id, event.detail)}>{L.acknowledge}</Button>}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+export interface AcknowledgedProps {
+  // The alarms John acknowledged in the last 30 days, in their order: the latest first.
+  alarms: readonly HealthAcknowledged[];
+}
+
+export function Acknowledged({ alarms }: AcknowledgedProps): VNode | null {
+  if (alarms.length === 0) return null;
+  return (
+    <section data-testid="acknowledged-alarms">
+      <h2 class="label">{L.acknowledgedAlarms}</h2>
+      <ul class="health-alarm-list">
+        {alarms.map((alarm) => (
+          <li class="health-alarm" key={alarm.id} data-testid="acknowledged-alarm" data-alarm={alarm.id}>
+            <p data-testid="acknowledged-text">{alarm.text}</p>
+            <p class="row-mark" data-testid="acknowledged-at">{alarm.at}</p>
           </li>
         ))}
       </ul>

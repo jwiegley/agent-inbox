@@ -4,7 +4,9 @@
 // past what the device verified, and an audit that ends before it, each show
 // as a verdict of their own (C2.4). A page that says no record follows its
 // own and yet stops short of the audit's head is told apart here too
-// (`stopsShort`): the device's watch reads it as a break.
+// (`stopsShort`): the device's watch reads it as a break. The check gives,
+// beside its verdict, the record it broke at (`verified`): that record is
+// what John's acknowledgement of the break adopts as the checkpoint (J50).
 import { fromHex, toHex } from "../wire/hex";
 import type { AuditBase, AuditSummary } from "../wire/sync";
 
@@ -78,12 +80,35 @@ export async function verify(
   base: AuditBase | null,
   head: number | null,
 ): Promise<AuditVerdict> {
-  if (head !== null && head < from.seq) return { type: "endsBeforeCheckpoint", seq: from.seq };
+  return (await verified(records, from, base, head)).verdict;
+}
+
+// What a check of one sync's audit records came to: its verdict, and the
+// record of `records` at which the chain broke, itself and as hera served
+// it; null for a verdict that holds no break. For a prune past the
+// checkpoint whose remainder breaks, it is the remainder's record.
+export interface AuditChecked { verdict: AuditVerdict; broken: AuditSummary | null }
+
+// `verify`'s check, with the record it broke at: the verdict names that
+// record's seq alone, and what an acknowledged break adopts as the
+// checkpoint is the record's seq and its hash together (C2.4; John's J50).
+export async function verified(
+  records: readonly AuditSummary[],
+  from: AuditCheckpoint,
+  base: AuditBase | null,
+  head: number | null,
+): Promise<AuditChecked> {
+  if (head !== null && head < from.seq) return { verdict: { type: "endsBeforeCheckpoint", seq: from.seq }, broken: null };
   if (base !== null && from.seq < base.seq) {
     const then = await check(records, { seq: base.seq, hash: base.hash });
-    return from.seq > 0 ? { type: "prunedPastCheckpoint", seq: from.seq, then } : then;
+    return from.seq > 0 ? { verdict: { type: "prunedPastCheckpoint", seq: from.seq, then: then.verdict }, broken: then.broken } : then;
   }
   return check(records, from);
+}
+
+// Whether `text` is a hash in the one spelling C4.5 gives one: 64 lowercase hex digits.
+export function isHash(text: string): boolean {
+  return fromHex(text)?.length === HASH_BYTES;
 }
 
 // Whether a page whose check came to `checkpoint` stops short of the audit:
@@ -100,18 +125,18 @@ export function stopsShort(checkpoint: AuditCheckpoint, head: number, more: bool
   return !more && checkpoint.seq < head;
 }
 
-// Checks `records` link by link from `start`.
-async function check(records: readonly AuditSummary[], start: AuditCheckpoint): Promise<AuditVerdict> {
+// Checks `records` link by link from `start`: `ok` with no record broken, or `broken` with the first record that breaks the chain.
+async function check(records: readonly AuditSummary[], start: AuditCheckpoint): Promise<AuditChecked> {
   let last = start;
   for (const record of records) {
     // A seq the gateway sends can be any number, so the next one is taken
     // only between safe integers: past them a number equals its own successor.
     const next = Number.isSafeInteger(last.seq) && Number.isSafeInteger(record.seq) && record.seq === last.seq + 1;
     const hash = next ? await linked(last.hash, record.body_sha256) : null;
-    if (hash === null || record.hash !== hash) return { type: "broken", atSeq: record.seq };
+    if (hash === null || record.hash !== hash) return { verdict: { type: "broken", atSeq: record.seq }, broken: record };
     last = { seq: record.seq, hash };
   }
-  return { type: "ok", checkpoint: last };
+  return { verdict: { type: "ok", checkpoint: last }, broken: null };
 }
 
 // The link from `previousHex` to `bodySha256Hex`, or null unless both are 64 lowercase hex digits.
