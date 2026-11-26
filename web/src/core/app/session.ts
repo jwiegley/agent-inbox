@@ -733,6 +733,14 @@ export class InboxSession {
     return this.#mayHoldText();
   }
 
+  // Whether the page stands in an idle spell: from the purge of ten idle
+  // minutes until John's next input or the page's next coming to the front.
+  // The session reads nothing by itself meanwhile (`tick`), and an item's
+  // screen reads no item whole, a personal one no more than a Positron one.
+  get idled(): boolean {
+    return this.#idled;
+  }
+
   // Tells `listener` of each item to which hera refused a write with 409
   // `item_changed`, by its id, once the flow has taken the refusal, and of
   // each item a change names as one whose latest word could not be read,

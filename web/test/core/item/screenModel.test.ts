@@ -366,6 +366,80 @@ describe("the item screen's model: John's input after an idle purge", () => {
     expect([readsOf(POSITRON), m.view.get().screen!.bar.type, m.view.get().screen!.content.question]).toEqual([2, "options", "Retry the shard on gpu-7?"]);
     m.close();
   });
+
+  // W7's Task 34, which case 37 of the reviews' list found (the Swift
+  // pager's `mayLoad`, ItemPagerView.swift: no item is loaded while the app
+  // has idled, a personal one no more than a Positron one). The purge of ten
+  // idle minutes takes the whole copy of every item drawn, and the idle page
+  // asks hera for none of them again: not at the purge's own drawing, not at
+  // a later one. John's next input brings each back, the item shown and the
+  // one its pass comes to next.
+  it("anIdlePageReadsNoItemWholeUntilJohnsNextInput", async () => {
+    session.setVisible(true);
+    const m = await opened(POLL);
+    await settle();
+    expect([m.view.get().ahead, readsOf(POLL), readsOf(PERMISSION), readsOf(NOTICE), m.view.get().screen!.content.context, session.idled]).toEqual(
+      [PERMISSION, 1, 1, 0, "THE POLL'S CONTEXT", false]);
+    // Ten idle minutes: the purge, as the session's tick finds it due. The copies go, and nothing is asked for.
+    await clock.advance(10 * 60_000);
+    session.tick(clock.now()); m.refresh();
+    await settle();
+    expect([session.idled, session.holdsText, m.view.get().screen!.bar.type, m.view.get().screen!.content.context]).toEqual([true, false, "options", null]);
+    expect([readsOf(POLL), readsOf(PERMISSION)]).toEqual([1, 1]);
+    // Nor at a later drawing of the idle page, the minute's or a change's; and an input the session has not heard of ends nothing.
+    m.refresh(); m.touched();
+    await settle();
+    expect([readsOf(POLL), readsOf(PERMISSION), m.view.get().loading]).toEqual([1, 1, false]);
+    // John's next input: the session hears it, and the screen's word to the model reads both items again, at once.
+    session.inputNoted();
+    expect([session.idled, readsOf(POLL)]).toEqual([false, 1]);
+    m.touched();
+    await settle();
+    expect([readsOf(POLL), readsOf(PERMISSION), readsOf(NOTICE), m.view.get().screen!.content.context]).toEqual([2, 2, 0, "THE POLL'S CONTEXT"]);
+    // An input on a screen that waits for nothing asks for nothing more.
+    m.touched();
+    await settle();
+    expect([readsOf(POLL), readsOf(PERMISSION)]).toEqual([2, 2]);
+    m.close();
+  });
+
+  // The same with a Positron item shown and a personal one next in its pass,
+  // as case 37 stands end to end: the idle page asks for neither, and one
+  // input of John's is one read of each.
+  it("anIdlePageReadsNeitherThePositronItemShownNorTheItemNextInItsPass", async () => {
+    await synced([item("c17-positron"), item("c17-poll", { context: null })]);
+    const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
+    const sample = JSON.parse(fixture("c17-positron")) as { asker: Record<string, unknown> };
+    f.on("GET", wholeOf(POSITRON), whole("c17-positron", "SHARD CONTEXT WORDS", { withheld: false, ask: text.ask, options: text.options,
+      asker: { ...sample.asker, title: text.title } }));
+    session.setVisible(true);
+    const m = await opened(POSITRON);
+    await settle();
+    expect([m.view.get().ahead, m.view.get().screen!.bar.type, readsOf(POSITRON), readsOf(POLL)]).toEqual([POLL, "options", 1, 1]);
+    await clock.advance(10 * 60_000);
+    session.tick(clock.now()); m.refresh();
+    await settle();
+    expect([session.idled, m.view.get().screen!.bar.type, m.view.get().shown, readsOf(POSITRON), readsOf(POLL)]).toEqual([true, "loading", null, 1, 1]);
+    session.inputNoted();
+    m.touched();
+    await settle();
+    expect([readsOf(POSITRON), readsOf(POLL), m.view.get().screen!.bar.type, m.view.get().screen!.content.question]).toEqual([2, 2, "options", "Retry the shard on gpu-7?"]);
+    m.close();
+  });
+
+  // A purge that is no idle spell's leaves the rule as it was: with the page
+  // in front and hera heard, a personal item whose copy a purge took is read
+  // again at once, and a Positron one too, since the page may hold its text.
+  it("aPurgeThatIsNoIdleSpellsReadsTheItemsDrawnAgainAtOnce", async () => {
+    session.setVisible(true);
+    const m = await opened(POLL);
+    await settle();
+    expect([readsOf(POLL), readsOf(PERMISSION)]).toEqual([1, 1]);
+    session.purge(); m.refresh();
+    await settle();
+    expect([session.idled, readsOf(POLL), readsOf(PERMISSION), m.view.get().screen!.content.context]).toEqual([false, 2, 2, "THE POLL'S CONTEXT"]);
+    m.close();
+  });
 });
 
 describe("the item screen's model: this client's own", () => {
