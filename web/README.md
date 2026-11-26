@@ -3328,8 +3328,22 @@ item's context, the read at once is what gives a personal item its
 context back on a page that John reads for ten minutes without touching
 it. The other rule would be a personal copy that outlives a purge, which
 holds no Positron text: the idle page would then ask nothing and lose
-nothing, and those two unit tests would turn. Which of the two stands is
-the coordinator's to say; until then the cases hold the first.
+nothing, and those two unit tests would turn. The plan's value is what
+the Swift app does, as its source reads (read by Task 34's third fix
+round, and not run): its pager loads no item whole while the app has
+idled, a personal item no more than a Positron one (`mayLoad` of
+`app/AgentInbox/Views/ItemPagerView.swift`, which its `load` asks before
+every read; `mayShowPositronText` of the core's `InboxApp.swift`, false
+from `idle()` until a touch, a key press or the next coming to the
+front), and once it may again it loads each item it draws that needs it,
+the one next in the pass with the one shown. The page's `#read` holds
+back a Positron item alone meanwhile, so the read of a personal item at
+once is the web's own, and no rule of the Swift's. Carried as it stands,
+the Swift's rule is a third: the idle page would ask nothing, a personal
+item shown would stand without its whole copy until John's next input,
+and the one key of case 37 would bring two reads, the item's and the
+next one's, with its touch. Which of the three stands is the
+coordinator's to say; until then the cases hold the first.
 
 **A finger's tap on a control that is drawn waiting ends John's writing**,
 in Playwright's WebKit and in its Chromium with touch (found by the parity
