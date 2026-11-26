@@ -10,7 +10,10 @@
 // parity pass's Task 31 built: Escape, which lets an armed answer go before
 // it goes back (case 9); and, from 700, the list's filter left open beside
 // the item while a Reply is opened by the keyboard, whose send key and first
-// Escape are then the item's sheet's (case 13).
+// Escape are then the item's sheet's (case 13). And, by its Task 33, case 28:
+// a Reply that hera holds moves the pass on and is logged as answered, once;
+// and a No, then chat that hera holds pushes the chat over its item and
+// leaves the one record, the item under the chat opened no second time.
 //
 // No, then chat is the router copy's to take (C8.9's `no_then_chat`): the
 // copy of abe264a takes it, and the director's corrected line, 01a6eb0, does
@@ -23,7 +26,7 @@
 // a question that one test answered stays answered. So each test asks for
 // its question first (`openForm`, `declare`), and ends with its own write
 // settled: undone inside its hold, or applied and seen in the pane.
-import type { Locator } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, pairIn, test } from "./fixtures";
 import { carriesNoThenChat } from "./support/chat";
 import { readEnv } from "./support/env";
@@ -52,6 +55,15 @@ const TWO_WIDTHS_MS = 240_000;
 // The Reply of rows 2 and 3, and the text of row 6's No, then chat.
 const REPLY = "Strict, with the audit log on";
 const INSTEAD = "Run only the fast tests.";
+
+// What the page's time log holds of the item `id` (S6.12; src/core/store/timing.ts), read from everything the page
+// keeps: each record's outcome, option key and path, oldest opened first.
+async function logged(page: Page, id: string): Promise<{ outcome: unknown; key: unknown; path: unknown }[]> {
+  const records: unknown = member(member(JSON.parse(await dump(page)), "stores"), "timing");
+  if (!Array.isArray(records)) throw new Error("the dump names no store timing");
+  return records.map((record: unknown) => member(record, "value")).filter((value) => member(value, "item_id") === id)
+    .map((value) => ({ outcome: member(value, "outcome"), key: member(value, "key"), path: member(value, "path") }));
+}
 
 test.beforeEach(() => {
   test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
@@ -534,4 +546,92 @@ test("aDigitOnAProtectedPollSendsNothingUntilReturn", async ({ page, profile, gu
   await typedOnce("dev-prose", typed, "> Hold");
   expect(seen.bodies("POST", "/answer")).toHaveLength(1);
   await takeSelectReports(guard, browserName, 1);
+});
+
+// Case 28 of the reviews' list, its Reply (S6.5, S6.9, S6.12; `sheetEnded` of src/core/item/screenModel.ts). A
+// Reply is an answer: once hera holds it, 202, the sheet closes, the pass goes on from the item as after an
+// option's tap, and the time log closes the item as answered, with neither a key nor a path, since no option was
+// chosen. On a device of the test's own, under a hold of 5 s: dev-menu's Reply is sent, the screen shows another
+// item, or the pass's end, and the log holds that one record of dev-menu's question. The Reply is undone inside
+// its hold, the pass comes back, and nothing of it reaches the pane; the record stays the one, since the item on
+// screen again is an opening that nothing has closed.
+test("aHeldReplyMovesOnAndIsLoggedAnswered", async ({ fresh }) => {
+  test.setTimeout(OWN_DEVICE_MS);
+  openForm("dev-menu");
+  const before = paneText("dev-menu");
+  expect(before).toContain(MENU_OPEN);
+  const seen = watch(fresh);
+  const { page } = await pairIn(fresh, uniqueName("held"));
+  await openStream(page, HOLD_S);
+  const id = await openItem(page, "dev-menu");
+  const item = page.getByTestId("item"), sheet = page.getByTestId("sheet"), undo = page.getByTestId("strip-undo");
+  expect(await logged(page, id), "an item on screen has no record yet").toEqual([]);
+  await page.getByTestId("escape-reply").click();
+  await page.getByTestId("sheet-text").fill(REPLY);
+  await page.getByTestId("sheet-send").click();
+  await expect(page.getByTestId("strip-line")).toHaveText("Replied \u00B7 dev-menu");
+  await expect.poll(() => seen.responses("POST", "/v1/items/" + id + "/reply").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+  const hold = String(member(seen.responses("POST", "/v1/items/" + id + "/reply")[0]?.json, "hold_id"));
+  // hera holds the Reply: the sheet is closed, and the pass has moved on from the item.
+  await expect(sheet).toHaveCount(0);
+  await expect(item, "the pass has moved on").not.toHaveAttribute("data-item", id);
+
+  // Undone inside its hold: the pass is back on the item, and hera has cancelled the hold.
+  await undo.click();
+  await expect(item).toHaveAttribute("data-item", id, { timeout: WRITE_WAIT_MS });
+  await expect(undo).toHaveCount(0, { timeout: WRITE_WAIT_MS });
+  await expect.poll(() => seen.responses("DELETE", "/v1/holds/" + hold), { timeout: WRITE_WAIT_MS })
+    .toEqual([{ status: 200, json: expect.objectContaining({ state: "cancelled", target: id }) }]);
+  // The log: the held Reply closed the item as answered, once, with no option's key and no path.
+  await expect.poll(() => logged(page, id), "what the time log holds of dev-menu's question").toEqual([{ outcome: "answered", key: null, path: null }]);
+
+  // One Reply was written, and nothing of it reaches the pane, whose menu stands as it stood.
+  expect(itemWrites(seen).map((path) => path.split("/").at(-1)), "the writes to any item").toEqual(["reply"]);
+  await page.waitForTimeout(AFTER_UNDO_MS);
+  expect(paneText("dev-menu")).toBe(before);
+});
+
+// Case 28, its No, then chat (S6.9, S6.12; `sheetEnded` and `#closeAnswered` of src/core/item/screenModel.ts). A
+// No, then chat that hera holds is an answer too, and its chat is pushed over the item, which stays beneath it:
+// the log closes the item as answered once, and the item under the chat is opened no second time. The copy's
+// capability is read first (C8.9's `no_then_chat`), and the case holds either way. With it: the text is sent from
+// its sheet, the chat's own screen stands in front, the log holds the one record of the dialog's question, and the
+// session's pane takes the text. Without it, what the app shows in its place: the dialog's Chat disabled under
+// hera's reason, no sheet, no chat, nothing written, no record of an item that is still on screen, and the dialog
+// in its pane as it stood.
+test("aHeldNoThenChatPushesTheChatAndLeavesOneAnsweredRecord", async ({ fresh }) => {
+  test.setTimeout(OWN_DEVICE_MS);
+  openForm("dev-permission");
+  const seen = watch(fresh);
+  const { page } = await pairIn(fresh, uniqueName("nochat"));
+  await openStream(page);
+  const carried = await carriesNoThenChat(page);
+  const id = await openItem(page, "dev-permission");
+  const sheet = page.getByTestId("sheet"), chat = page.getByTestId("chat");
+  if (!carried) {
+    await chatNeedsThePane(page);
+    await page.getByTestId("escape-chat").click({ force: true });
+    await page.waitForTimeout(HAND_MS);
+    await expect(sheet).toHaveCount(0);
+    await expect(chat).toHaveCount(0);
+    await expect(page.getByTestId("item")).toHaveAttribute("data-item", id);
+    expect(itemWrites(seen)).toEqual([]);
+    expect(await logged(page, id), "an item that is still on screen, unanswered, has no record").toEqual([]);
+    expect(paneText("dev-permission")).toContain(DIALOG_OPEN);
+    expect(fleetFile("ALWAYS-ALLOW-CHOSEN"), "the dialog's always-allow row was never chosen").toBe(false);
+    return;
+  }
+  await page.getByTestId("escape-chat").click();
+  await expect(page.getByTestId("sheet-prompt")).toHaveText("What should the agent do instead?");
+  await page.getByTestId("sheet-text").fill(INSTEAD);
+  await page.getByTestId("sheet-send").click();
+  await expect(page.getByTestId("strip-line")).toHaveText("No, then chat \u00B7 dev-permission");
+  // hera holds it, and the session's chat is pushed over the item, on the chat's own screen.
+  await expect(chat).toHaveAttribute("data-item", /^chat:[0-9a-f]{8}-\d+$/, { timeout: WRITE_WAIT_MS });
+  await expect(sheet).toHaveCount(0);
+  await expect.poll(() => logged(page, id), "what the time log holds of the dialog's question").toEqual([{ outcome: "answered", key: null, path: null }]);
+  expect(itemWrites(seen).map((path) => path.split("/").at(-1)), "the writes to any item").toEqual(["chat"]);
+  await paneHolds("dev-permission", "Understood: " + INSTEAD);
+  expect(await logged(page, id), "the record is the one still, once the hold has been applied").toEqual([{ outcome: "answered", key: null, path: null }]);
+  expect(fleetFile("ALWAYS-ALLOW-CHOSEN"), "the dialog's always-allow row was never chosen").toBe(false);
 });

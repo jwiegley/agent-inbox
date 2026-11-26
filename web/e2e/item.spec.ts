@@ -18,22 +18,34 @@
 // beside the item, which brings the pass back to the item. And, on a phone,
 // that no line which comes and goes over the item moves an option under a
 // finger: the passing notice, and the freshness line as its words grow past
-// one line (W7's Task 17).
+// one line (W7's Task 17). And, by its Task 33: a sheet that is its item's,
+// and is neither drawn over the item a refusal brought the screen back to nor
+// open again when its own item returns (case 26); the cover of a hidden
+// page, which shuts the Reply's sheet and More options for good, the Reply's
+// text kept for the next sheet (case 33; the review and the phone's filter
+// are stream.spec.ts's); an item opened cold by its link, whose way back,
+// Escape and Review put the stream in the entry's own place, beside an item
+// opened from a row, which the browser's Back leaves, through a reload too,
+// and a reload after the pass moved, which shows the item it moved to (case
+// 35); and the depth of a new item's context in the time log, which is its
+// own and never the one before's (the review's N15).
 //
 // The run has one fleet, which the four projects use one after another: the
 // steward's question is asked once for each fleet, so no test here lets an
 // answer to it go, and a notice that was read stays read, so the test that
 // reads one makes its own.
+import type { Page, Route } from "@playwright/test";
+import { fixture } from "../test/support/node";
 import { expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test } from "./fixtures";
 import { carriesNoThenChat } from "./support/chat";
-import { digestOf, withItem, ZEROS } from "./support/digest";
+import { CONFLICT_LINE, digestOf, objectOf, withItem, ZEROS } from "./support/digest";
 import { readEnv } from "./support/env";
 import { declare, fleet, openForm, paneHolds, paneText, scan, typedIn, typedOnce } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
-  ACT_WAIT_MS, alter, backToTheStream, chatNeedsThePane, FRAMES_MS, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, letPass, live, longStream, member, middleOf,
-  noticeSaid, open, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, SETTLE_MS, setVisibility, standInClipboard, stopClock,
-  takeCutLines, takeSelectReports, watch, WRITE_WAIT_MS,
+  ACT_WAIT_MS, alter, backToTheStream, chatNeedsThePane, dump, FRAMES_MS, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, join, letPass, live, longStream, member,
+  middleOf, noticeSaid, open, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, SETTLE_MS, setVisibility, standInClipboard,
+  stopClock, takeCutLines, takeSelectReports, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import { movedSince, outsideTheWindow, refuse, SCANNER_SILENT, standsAtRest, STILL_PX, unheardFreshness, whatStands } from "./support/parity";
 
@@ -78,6 +90,29 @@ const INSIDE_PX = 8;
 // Every option of the item's screen; and its panel, which with the context behind is the pane's scroller.
 const OPTIONS = '[data-testid="option"]';
 const PANEL = '[data-testid="panel"]';
+// hera's line for an answer to a version that it does not hold (C11), as a test's own refusal carries it under the code `item_changed`.
+const CHANGED_LINE = "Item changed: look again.";
+// Every sheet of the app is a modal dialog, and this is every one that is open.
+const OPEN_DIALOGS = "dialog[open]";
+// The sample `c17-poll`, a menu's routine poll, by its id; and how many options a test gives it, so that its bar offers More options.
+const SAMPLE_POLL = "qna:2b3b5c56de32";
+const SAMPLE_OPTIONS = 6;
+// What a test types into a Reply that it never sends.
+const NEVER_SENT = "Kept under the cover";
+// The paths of the stream and of an item's screen.
+const STREAM_URL = /\/stream$/;
+const ITEM_PATH = /^\/item\/([0-9a-f]{16})$/;
+// The name, on a page's window, of a mark that a load of the page would lose.
+const LOADED_MARK = "inboxE2eItemMark";
+// Every read of one item, whole: the path ends with the item's id, so no write to an item and no read of several is named.
+const WHOLE_READS = "**/v1/items/*";
+// The two contexts that a test serves in an item's place: one of many paragraphs, far longer than its scroller, by its last; and one line.
+const LONG_PARAGRAPHS = 300;
+const LAST_PARAGRAPH = "Paragraph " + String(LONG_PARAGRAPHS) + " of the long context.";
+const SHORT_CONTEXT = "One line of context.";
+// How far the context scrolled to its end is logged at the least: a whole percent, cut and never rounded up, of a
+// depth that an engine may give a fraction of a pixel short of the whole.
+const AT_THE_END = 99;
 
 test.beforeEach(() => {
   test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
@@ -790,4 +825,338 @@ test("noLineMovesAnOptionAsItComesAndGoes", async ({ page, profile, guard }, inf
   // Nothing was written to any item but the Chat that the test refused, and the browser wrote its one line for that refusal.
   expect(itemWrites(seen), "the writes to items").toEqual(["/v1/items/" + id + "/chat"]);
   expect(takeLines(guard, UNPROCESSABLE_LINE), "the browser's line for the staged refusal").toBe(1);
+});
+
+// The stream's list filtered to its polls, by the filter's own controls: the pass, which walks the stream under
+// its filter, then comes to no session's chat, which a screen of its own draws. The filter offers the kinds that the
+// stream holds, and a poll is always one of them here: each test that calls this has asked for dev-menu's question,
+// and the steward's stands beside it until the last spec of a run spends it.
+async function onlyPolls(page: Page): Promise<void> {
+  await page.getByTestId("filter-open").click();
+  await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
+  await page.getByTestId("filter-done").click();
+  await expect(page.getByTestId("filter-bar")).toBeVisible();
+}
+
+// What the page's time log holds of the item `id`: each record's outcome and the deepest scroll of its context, oldest opened first.
+async function loggedDepths(page: Page, id: string): Promise<{ outcome: unknown; depth: unknown }[]> {
+  const records: unknown = member(member(JSON.parse(await dump(page)), "stores"), "timing");
+  if (!Array.isArray(records)) throw new Error("the dump names no store timing");
+  return records.map((record: unknown) => member(record, "value")).filter((value) => member(value, "item_id") === id)
+    .map((value) => ({ outcome: member(value, "outcome"), depth: member(value, "max_scroll_percent") }));
+}
+
+// Case 26 of the reviews' list (S6.4, S6.9; `sheetStands` of src/core/item/screenModel.ts, `drawn` of
+// src/core/item/over.ts: a sheet is its item's). dev-menu's question is answered by a tap, and the pass moves on at
+// the tap, to another poll, whose Reply is opened: a text sheet, or the letter sheet of a steward's question. The
+// answer's call is held by the test meanwhile and then refused in hera's own form, as hera refuses an answer to a
+// version it does not hold, so that it reaches hera in no form: a refusal brings the pass back to the item of the
+// write, and that is the stream's move, not John's. The screen then shows dev-menu's question under the strip's
+// line, and no sheet: the one that was open is the other item's, and is drawn over no other. And when the pass comes
+// to that other item again, by the down chevron, no sheet opens by itself. The pass is held to the polls by the
+// filter, so that it comes to no chat.
+test("aSheetIsNotDrawnOverTheItemTheStreamMovedToAndDoesNotReopen", async ({ page, profile, guard, browserName }) => {
+  openForm("dev-menu");
+  const before = paneText("dev-menu");
+  const seen = watch(profile.context);
+  await openStream(page);
+  const item = page.getByTestId("item"), sheet = page.getByTestId("sheet"), dialogs = page.locator(OPEN_DIALOGS), reply = page.getByTestId("escape-reply");
+  await expect(question(page, "dev-menu")).toBeVisible({ timeout: ROW_WAIT_MS });
+  await onlyPolls(page);
+  const first = await openItem(page, "dev-menu");
+  const write = "/v1/items/" + first + "/answer";
+
+  // The answer's call waits with the test, and is refused once the test lets it go.
+  let asked: () => void = () => undefined, letGo: () => void = () => undefined;
+  const made = new Promise<void>((resolve) => { asked = resolve; }), released = new Promise<void>((resolve) => { letGo = resolve; });
+  const answers = (url: URL): boolean => url.pathname === write;
+  const refusedLate = async (route: Route): Promise<void> => {
+    asked();
+    await released;
+    await route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: { code: "item_changed", reason: CHANGED_LINE, args: {}, retry_after_s: null } }) });
+  };
+  await page.route(answers, refusedLate);
+  try {
+    await option(page, "1").click();
+    await made;
+    // The pass moved on at the tap, to another item, and that item's Reply is opened over it.
+    await expect(item, "the pass has moved on").not.toHaveAttribute("data-item", first);
+    await expect(item, "the pass came to another item").toHaveAttribute("data-item", /./);
+    const second = (await item.getAttribute("data-item")) ?? "";
+    await expect(reply).toBeEnabled({ timeout: WRITE_WAIT_MS });
+    await reply.click();
+    await expect(sheet).toHaveAttribute("data-sheet", /^(?:reply|condition)$/);
+    await expect(dialogs).toHaveCount(1);
+    await expect(item).toHaveAttribute("data-item", second);
+
+    // hera's refusal, late: the screen is back on the item of the write, under the strip's line, and the other item's sheet is drawn over nothing.
+    letGo();
+    await expect(item, "the refusal brought the pass back").toHaveAttribute("data-item", first, { timeout: WRITE_WAIT_MS });
+    await expect(page.getByTestId("strip-line")).toHaveText(CHANGED_LINE);
+    await expect(sheet, "no sheet is drawn over the item the screen moved to").toHaveCount(0);
+    await expect(dialogs).toHaveCount(0);
+    await expect(option(page, "1")).toBeEnabled({ timeout: WRITE_WAIT_MS });
+
+    // The pass comes to the other item again: its sheet does not open by itself.
+    await page.getByTestId("item-next").click();
+    await expect(item).toHaveAttribute("data-item", second);
+    await page.waitForTimeout(HAND_MS);
+    await expect(sheet, "the sheet does not open again when its item returns").toHaveCount(0);
+    await expect(dialogs).toHaveCount(0);
+  } finally {
+    letGo();
+    await page.unroute(answers, refusedLate);
+  }
+  // The one answer was refused by the test and reached hera in no form: dev-menu's menu stands as it stood.
+  expect(seen.responses("POST", "/answer").map((answer) => answer.status), "the one answer, which the test refused").toEqual([409]);
+  expect(itemWrites(seen), "the writes to any item").toEqual([write]);
+  expect(paneText("dev-menu")).toBe(before);
+  await expect.poll(() => guard.console, "the browser's line for the staged refusal").toContain(CONFLICT_LINE);
+  expect(takeLines(guard, CONFLICT_LINE)).toBe(1);
+  await takeSelectReports(guard, browserName, 1);
+});
+
+// Case 33 of the reviews' list, the item's two sheets (the look-and-feel addendum, 4.15; `drawn` of
+// src/core/item/over.ts, which the screen asks with the root's cover, `hidden`, in src/ui/item/ItemScreen.tsx). A
+// sheet is a modal dialog, which the browser draws above the cover of a hidden page, and the picture a system takes
+// of a page in the background must hold nothing of an item: so the drawing that covers the root draws no sheet,
+// and lets go of it for good. The Reply's sheet on dev-menu's question, with a text typed and never sent; and More
+// options on a poll of six options, a wire sample joined to the page's syncs, which hera does not hold. Each in
+// turn: the page is hidden, and no dialog is open under the cover; it is shown again, and none opens by itself.
+// The Reply's text is there when Reply is opened again: it is the flow's draft, which no cover takes of an item
+// that is no Positron item. Nothing is written to any item. The review of the answers not sent and the phone's
+// filter are held by the test of this name in stream.spec.ts.
+test("theCoverShutsEveryDialogAndNoneReopens", async ({ fresh }, info) => {
+  test.setTimeout(WAIT_TEST_MS);
+  openForm("dev-menu");
+  const seen = watch(fresh);
+  const { page } = await pairIn(fresh, uniqueName("cover"));
+  const read: unknown = JSON.parse(fixture("c17-poll"));
+  const six = { ...objectOf(read), options: Array.from({ length: SAMPLE_OPTIONS }, (_, place) => ({
+    key: String(place + 1), label: "Lane " + String(place + 1), description: null, recommended: false, enabled: true, disabled_reason: null,
+  })) };
+  const end = await join(page, [{ ...six, display_digest: await digestOf({ item: six }) }]);
+  try {
+    await openStream(page);
+    const item = page.getByTestId("item"), sheet = page.getByTestId("sheet"), dialogs = page.locator(OPEN_DIALOGS), cover = page.getByTestId("cover");
+    const reply = page.getByTestId("escape-reply"), field = page.getByTestId("sheet-text");
+    // The page hidden under the open sheet `what`, and shown again: no dialog is open under the cover, and none opens by itself after it.
+    const hiddenAndShown = async (what: string): Promise<void> => {
+      await expect(dialogs, what + " is a modal dialog").toHaveCount(1);
+      await setVisibility(page, "hidden");
+      await expect(cover).toBeVisible();
+      await expect(dialogs, "no dialog is open under the cover: " + what).toHaveCount(0);
+      await expect(sheet).toHaveCount(0);
+      await setVisibility(page, "visible");
+      await expect(cover).toBeHidden();
+      await live(page);
+      await page.waitForTimeout(HAND_MS);
+      await expect(dialogs, "shown again, nothing opens by itself: " + what).toHaveCount(0);
+      await expect(sheet).toHaveCount(0);
+    };
+
+    // The Reply's sheet, with a text typed.
+    const id = await openItem(page, "dev-menu");
+    await reply.click();
+    await expect(sheet).toHaveAttribute("data-sheet", "reply");
+    await field.fill(NEVER_SENT);
+    await hiddenAndShown("the Reply's sheet");
+    await expect(item).toHaveAttribute("data-item", id);
+    // Opened again by hand, the Reply holds the text that was typed.
+    await expect(reply).toBeEnabled({ timeout: WRITE_WAIT_MS });
+    await reply.click();
+    await expect(sheet).toHaveAttribute("data-sheet", "reply");
+    await expect(field).toHaveValue(NEVER_SENT);
+    await page.getByTestId("sheet-cancel").click();
+    await expect(sheet).toHaveCount(0);
+
+    // More options, on the poll of six.
+    if (info.project.name.endsWith("-phone")) await backToTheStream(page);
+    await open(page, rowOf(page, SAMPLE_POLL));
+    await page.getByTestId("more-options").click();
+    await expect(sheet).toHaveAttribute("data-sheet", "more-options");
+    await expect(sheet.getByTestId("sheet-option")).toHaveCount(SAMPLE_OPTIONS);
+    await hiddenAndShown("More options");
+    await expect(item).toHaveAttribute("data-item", SAMPLE_POLL);
+    await expect(item).toHaveAttribute("data-bar", "options");
+    expect(itemWrites(seen), "nothing was written to any item").toEqual([]);
+  } finally {
+    await end();
+  }
+});
+
+// Case 35 of the reviews' list (D14; `wayBack`, `passOwed` and `passStep` of src/core/app/routes.ts; John's J56, by
+// which the history's entry follows the pass). Three things of an item's entry, on a device of the test's own.
+//
+// An item opened from its row is one new entry, whose state names the item: the browser's Back leaves it for the
+// list, and does so through a reload of the page too, since a pushed entry keeps its state and the entries before it.
+//
+// A move of the pass writes no entry, and the entry follows it: its path comes to name the item the pass moved to,
+// by J in the desktop projects and by the down chevron on a phone, so that a reload shows that item, and not the
+// one the pass began at; and one Back of the browser leaves the pass from there.
+//
+// An item opened cold, by a load of its own address as a link, a second tab or a notification opens it, has
+// nothing of the page before it: its entry's state names no item, and the browser's Back would leave the inbox or
+// do nothing. So the screen's own way back puts the stream in the entry's place: the bar's way back, in the four
+// projects; Escape, in the desktop projects; and Review at the end of the pass, in the desktop projects, where the
+// list beside the item holds the pass to the polls by its filter (on a phone a cold item's pass is unfiltered,
+// and comes to a chat that waits for a reply, whose screen offers no way on that writes nothing). Each lands on
+// `/stream` with `history.length` as it was and with no load of the page, which a mark on the window shows; and
+// through the walk to the pass's end the entry gains no item, so that Review's way is the stream still.
+test("aColdItemGoesBackToTheStreamInItsOwnEntry", async ({ fresh, guard, browserName }, info) => {
+  const keyboard = !info.project.name.endsWith("-phone");
+  test.setTimeout(WAIT_TEST_MS);
+  openForm("dev-menu");
+  const seen = watch(fresh);
+  const { page } = await pairIn(fresh, uniqueName("cold"));
+  await openStream(page);
+  const item = page.getByTestId("item"), stream = page.getByTestId("stream"), shown = item.or(page.getByTestId("chat")), menu = question(page, "dev-menu");
+  const entries = (): Promise<number> => page.evaluate(() => history.length);
+  const state = (): Promise<unknown> => page.evaluate(() => history.state as unknown);
+  const tagNow = (): string => ITEM_PATH.exec(new URL(page.url()).pathname)?.[1] ?? "";
+  // The stream stands in front, at its own path, with no item's screen.
+  const atTheStream = async (): Promise<void> => {
+    await expect(page).toHaveURL(STREAM_URL);
+    await expect(shown).toHaveCount(0);
+    await expect(stream).toBeVisible();
+  };
+
+  // From its row: one new entry, which names the item, and the browser's Back leaves it.
+  const atTheList = await entries();
+  const id = await open(page, menu);
+  const tag = tagNow();
+  expect(tag, "the tag in the path of the item's route").not.toBe("");
+  expect([await entries(), await state()], "a row's open is one entry, whose state names its item").toEqual([atTheList + 1, { v: 1, item_id: id }]);
+  await page.goBack();
+  await atTheStream();
+  // And through a reload: the entry keeps its state, and Back is the list still.
+  await open(page, menu);
+  await paced(page);
+  await page.reload();
+  await expect(item).toHaveAttribute("data-item", id, { timeout: LIVE_WAIT_MS });
+  expect(await state(), "the entry's state after the reload").toEqual({ v: 1, item_id: id });
+  await page.goBack();
+  await atTheStream();
+  await live(page);
+
+  // The pass moves on: no entry is written, the entry's path follows, and a reload shows the item the pass moved to.
+  await open(page, menu);
+  const beforeTheMove = await entries();
+  await page.waitForTimeout(HAND_MS);
+  if (keyboard) await page.keyboard.press("j");
+  else await page.getByTestId("item-next").click();
+  await expect(shown, "the pass has moved on").not.toHaveAttribute("data-item", id);
+  await expect(shown, "the pass came to another item").toHaveAttribute("data-item", /./);
+  const movedTo = (await shown.getAttribute("data-item")) ?? "";
+  await expect.poll(tagNow, "the entry's path follows the pass").not.toBe(tag);
+  const movedTag = tagNow();
+  expect([movedTag === "", await entries()], "the move wrote no entry").toEqual([false, beforeTheMove]);
+  expect(member(await state(), "item_id"), "the entry names the item the pass moved to").toBe(movedTo);
+  await paced(page);
+  await page.reload();
+  await expect(shown, "the reload shows the item the pass moved to").toHaveAttribute("data-item", movedTo, { timeout: LIVE_WAIT_MS });
+  expect(tagNow()).toBe(movedTag);
+  await page.goBack();
+  await atTheStream();
+  await live(page);
+
+  // Cold: a load of the item's own address. The entry names no item; the window is marked, which a load would lose.
+  const cold = async (): Promise<number> => {
+    await paced(page);
+    await page.goto("/item/" + tag);
+    await expect(item).toHaveAttribute("data-item", id, { timeout: LIVE_WAIT_MS });
+    expect(member(await state(), "item_id"), "the entry of an item opened by its link names no item").toBeUndefined();
+    await page.evaluate((name) => { Reflect.set(window, name, true); }, LOADED_MARK);
+    return entries();
+  };
+  // The stream in the cold entry's own place: no entry more or fewer, and the very page.
+  const inItsOwnEntry = async (were: number, by: string): Promise<void> => {
+    await atTheStream();
+    expect([await entries(), await page.evaluate((name): unknown => Reflect.get(window, name), LOADED_MARK)], by + ": the entries, and the mark of the page that was loaded cold")
+      .toEqual([were, true]);
+  };
+  let were = await cold();
+  await page.getByTestId("item-back").click();
+  await inItsOwnEntry(were, "the way back");
+  if (keyboard) {
+    were = await cold();
+    await page.waitForTimeout(HAND_MS);
+    await page.keyboard.press("Escape");
+    await inItsOwnEntry(were, "Escape");
+
+    // Review, at the end of the pass, which the list's filter holds to the polls: every move of the walk is the entry's own.
+    were = await cold();
+    await onlyPolls(page);
+    const end = page.getByTestId("end-line");
+    for (let skips = 0; skips < 40 && (await end.count()) === 0; skips += 1) {
+      const at = await item.getAttribute("data-item");
+      if (at === null) break;
+      await page.getByTestId("item-next").click();
+      await expect(item).not.toHaveAttribute("data-item", at);
+    }
+    await expect(end).toHaveText(/^End of stream/);
+    expect([await entries(), member(await state(), "item_id")], "the walk to the pass's end wrote no entry, and the entry gained no item").toEqual([were, undefined]);
+    await page.getByTestId("end-review").click();
+    await inItsOwnEntry(were, "Review");
+    await takeSelectReports(guard, browserName, 1);
+  }
+  expect(itemWrites(seen), "nothing was written to any item").toEqual([]);
+});
+
+// The review's N15 (S6.12; src/ui/item/ItemScreen.tsx, the scroller's key: the context's scroller is its item's
+// own, a new element for each item). dev-menu's question is served with a context of three hundred paragraphs, and
+// every other item with one line: the context is no part of an item's digest, so each is the version hera holds.
+// The long context is scrolled to its end, and the down chevron moves the pass on to a poll whose one line
+// leaves its scroller nothing to scroll. That item's scroller stands at its own top, and once its screen is left
+// the time log holds the two records: the first skipped at its end, and the second left at a depth of 0, its own.
+// Drawn in the scroller of the item before, it was first drawn at that one's offset and told of that depth: a
+// scroller with nothing to scroll then reads as scrolled to its end, and the log said 100. The pass is held to the
+// polls by the filter: a chat is no item of the log's.
+test("aNewItemsDepthStartsAtItsOwn", async ({ fresh, guard, browserName }) => {
+  openForm("dev-menu");
+  const seen = watch(fresh);
+  const { page } = await pairIn(fresh, uniqueName("depth"));
+  await openStream(page);
+  const item = page.getByTestId("item"), context = page.getByTestId("item-context"), scroller = page.locator(".item-scroll"), menu = question(page, "dev-menu");
+  await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+  await onlyPolls(page);
+  const first = (await menu.getAttribute("data-item")) ?? "";
+  const long = Array.from({ length: LONG_PARAGRAPHS }, (_, place) => "Paragraph " + String(place + 1) + " of the long context.").join("\n\n");
+  const end = await alter(page, WHOLE_READS, (answer) => {
+    const id = member(member(answer, "item"), "id");
+    if (typeof id !== "string") return answer;
+    return withItem(answer, { context_format: "markdown", context: id === first ? long : SHORT_CONTEXT });
+  });
+  try {
+    // The long context, scrolled to its end.
+    await open(page, menu);
+    await expect(context).toContainText(LAST_PARAGRAPH);
+    const depth = await scroller.evaluate((box) => {
+      box.scrollTop = box.scrollHeight;
+      return { top: box.scrollTop, room: box.scrollHeight - box.clientHeight };
+    });
+    expect(depth.room, "how much longer the long context is than its scroller").toBeGreaterThan(0);
+    expect(depth.top, "how far the long context is scrolled").toBeGreaterThan(0);
+    await page.waitForTimeout(HAND_MS);
+
+    // Next: an item of one line, in a scroller of its own, at its own top.
+    await page.getByTestId("item-next").click();
+    await expect(item, "the pass has moved on").not.toHaveAttribute("data-item", first);
+    await expect(item, "the pass came to another item").toHaveAttribute("data-item", /./);
+    const second = (await item.getAttribute("data-item")) ?? "";
+    await expect(context).toHaveText(SHORT_CONTEXT);
+    expect(await scroller.evaluate((box) => [box.scrollTop, box.scrollHeight - box.clientHeight]), "where the second item's scroller stands, and what it has to scroll").toEqual([0, 0]);
+    await page.waitForTimeout(HAND_MS);
+    await backToTheStream(page);
+
+    // The log: the first item at its end, and the second at its own depth.
+    await expect.poll(async () => [await loggedDepths(page, first), await loggedDepths(page, second)], "what the time log holds of the two items").toEqual([
+      [{ outcome: "skipped", depth: expect.any(Number) }], [{ outcome: "left", depth: 0 }],
+    ]);
+    expect(member((await loggedDepths(page, first))[0], "depth"), "the depth logged of the long context").toBeGreaterThanOrEqual(AT_THE_END);
+  } finally {
+    await end();
+  }
+  expect(itemWrites(seen), "nothing was written to any item").toEqual([]);
+  await takeSelectReports(guard, browserName, 1);
 });

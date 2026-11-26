@@ -43,6 +43,9 @@ const HOSTILE = "<img src=x onerror=\"window.pwned=1\">";
 const SCRIPT = "<script>window.pwned=1</script>";
 // What the fenced block of the context holds: an end of the block, as markup would write one, and a script after it.
 const IN_THE_FENCE = "</code></pre>" + SCRIPT;
+// Two links with nothing to read: a label that is empty, and one that is a zero-width space (U+200B) alone.
+const EMPTY_LABEL = "[](<https://a.example>)";
+const UNSEEN_LABEL = "[\u200B](https://b.example)";
 // The elements a Markdown text is drawn with, and no other (src/ui/markdown/Markdown.tsx).
 const DRAWN: readonly string[] = ["P", "H3", "H4", "H5", "H6", "PRE", "CODE", "UL", "LI", "BLOCKQUOTE", "HR", "TABLE", "THEAD", "TBODY", "TR", "TH", "TD", "STRONG", "EM", "A", "SPAN"];
 // What a link that leaves the page carries (src/core/markdown/links.ts).
@@ -96,7 +99,12 @@ function recordCopies(name: string): void {
 // markup and a script; a link that would run code and one to the page's own
 // origin, which would be asked as John; three addresses that may be links,
 // written as a link, in angle brackets and as a picture; a table of two
-// columns; and a fenced block.
+// columns; and a fenced block. And two links with nothing to read (case 47 of
+// the reviews' list; rule 4 of src/core/markdown/inline.ts): one whose label
+// is empty, its address in angle brackets, and one whose label is a
+// zero-width space alone. A link that shows no word is no link: each is drawn
+// as its characters, the address in the angle brackets too, and adds no
+// anchor to the three.
 function hostileContext(origin: string): string {
   return [
     "# Plan",
@@ -107,6 +115,8 @@ function hostileContext(origin: string): string {
     "[fine](https://example.com/a)",
     "<https://example.org/x>",
     "![picture](https://example.com/p.png)",
+    EMPTY_LABEL,
+    UNSEEN_LABEL,
     "| Lane | State |",
     "| --- | --- |",
     "| seven | held |",
@@ -169,9 +179,11 @@ test("aHostileContextDrawsOnlyTheElementsTheParserNames", async ({ page, guard }
     { href: "https://example.org/x", ...OUTWARD, text: "https://example.org/x", host: "example.org" },
     { href: "https://example.com/p.png", ...OUTWARD, text: "picture", host: "example.com" },
   ]);
-  // The markup, the script and the two links that are refused are text; and the fenced block is its characters.
+  // The markup, the script and the two links that are refused are text, and so are the two links with nothing to
+  // read, each to its last character; and the fenced block is its characters.
   const words = context.locator("p");
-  for (const text of [HOSTILE, SCRIPT, "click me", "own origin"]) await expect(words).toContainText(text);
+  for (const text of [HOSTILE, SCRIPT, "click me", "own origin", EMPTY_LABEL, UNSEEN_LABEL]) await expect(words).toContainText(text);
+  expect(drawn.links.map((link) => link.href).filter((href) => href !== null && /[ab]\.example\b/.test(href)), "the anchors to the addresses of the links with nothing to read").toEqual([]);
   expect(await context.locator("pre code").textContent()).toBe(IN_THE_FENCE);
   expect(await context.locator("th").allTextContents()).toEqual(["Lane", "State"]);
   expect(await context.locator("td").allTextContents()).toEqual(["seven", "held"]);
@@ -335,6 +347,7 @@ test("aHostileTitleReasonAndLastResponseAreDrawnAsText", async ({ page, guard })
     { href: "https://example.com/p.png", ...OUTWARD, text: "picture", host: "example.com" },
   ]);
   expect(drawn.handlers).toEqual([]);
+  for (const text of [EMPTY_LABEL, UNSEEN_LABEL]) await expect(response.locator("p")).toContainText(text);
   expect(await response.locator("pre code").textContent()).toBe(IN_THE_FENCE);
   expect(await ran(page)).toEqual({ pwned: undefined, made: 0 });
   await endDetail();

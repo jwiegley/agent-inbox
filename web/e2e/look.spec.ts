@@ -9,7 +9,10 @@
 // is on the root before anything is drawn, and the metas follow the choice;
 // the stores hold what the design lists; the policy admits the one write of
 // the CSSOM; the cover is opaque and over everything; the focus survives the
-// freshness line's tick; and the console holds nothing a test did not provoke.
+// freshness line's tick; a fault of the page's own, raised while hera is
+// heard, has the line say to reload where `Live` would stand (case 45 of the
+// reviews' list, by the parity pass's Task 33); and the console holds nothing
+// a test did not provoke.
 // And the screenshot matrix (10.2): the table of e2e/screenshots/README.md
 // names a shot for every screen of the app, for the two steps of the pairing,
 // for the gallery and for each of its page states; with INBOX_SHOTS=1 each is
@@ -30,7 +33,7 @@ import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserContext, Page } from "@playwright/test";
 import { ROW_FETCH_PACE_MS } from "../src/core/positron/rowFetch";
-import { expect, FORBIDDEN_LINE, LIVE_WAIT_MS, paced, pairCode, takeLines, takeViolations, test } from "./fixtures";
+import { expect, FORBIDDEN_LINE, LIVE_WAIT_MS, paced, pairCode, pairIn, takeLines, takeViolations, test } from "./fixtures";
 import type { Guard } from "./fixtures";
 import { takeSettingsReports } from "./support/appPage";
 import { readEnv } from "./support/env";
@@ -41,7 +44,8 @@ import {
   shotFile, SHOT_REFUSAL, SHOT_THEMES, SHOT_WINDOWS, SHOTS_DIR, stores,
 } from "./support/look";
 import type { Screen } from "./support/look";
-import { SELECT_REPORT } from "./support/page";
+import { openStream, SELECT_REPORT } from "./support/page";
+import { armFaults, provokeFault } from "./support/parity";
 
 // The five entries of the one navigation, in their order: each one's test id, the path it leads to and the label it shows.
 const ENTRIES: readonly { testid: string; path: string; label: string }[] = [
@@ -677,6 +681,54 @@ test("focusSurvivesTheFreshnessLinesTick", async ({ page }) => {
   const drawnRing = await ring(page, entry);
   expect([drawnRing.visible, drawnRing.style, drawnRing.width]).toEqual([true, "solid", "2px"]);
   expect(drawnRing.ratio).toBeGreaterThanOrEqual(BOUNDARY_FLOOR);
+});
+
+// The line of a page that stopped on an error (C11.7), the page's own report of the fault that the test raises, and how `Live` begins.
+const STOPPED = "This page stopped on an error. Reload it.";
+const FAULT_REPORT = "sync fault (internal): QuotaExceededError";
+const LIVE_LINE = /^Live \u00B7 /;
+
+// Case 45 of the reviews' list (C11.7; the design, 7.4; `connectionSegment` of src/core/stream/freshness.ts). A
+// fault of the page's own, an error thrown inside a sync's own work, stops what the page does with hera's answers
+// while its engine goes on syncing: the state stays `live`, and a line that read `Live` would say that the stream
+// can be trusted. So the first segment reads the reload line in its place, on every root, until the page is loaded
+// again. On a device of the test's own, whose pages can be made to fault (armFaults): the line reads `Live`; the
+// fault is raised while hera is heard (provokeFault: the device's check of a sync's audit page is refused its
+// write); and the line's first segment is the reload line, under the state `live` and its filled dot, still a
+// link to Health, through its tick and on Health and on the stream alike. A reload ends it: the line reads `Live`
+// again. The page reported the one fault to its console, which the test takes out.
+test("aFaultWhileLiveReadsTheReloadLine", async ({ fresh, guard }) => {
+  await armFaults(fresh);
+  const { page } = await pairIn(fresh, uniqueName("faulted"));
+  await openStream(page);
+  const line = page.getByTestId("freshness"), first = line.locator(".freshness-seg").first();
+  await expect(first).toHaveText(LIVE_LINE);
+
+  await provokeFault(page);
+  await expect(first).toHaveText(STOPPED, { timeout: LIVE_WAIT_MS });
+  await expect(line, "the engine goes on, live").toHaveAttribute("data-state", "live");
+  expect(await line.evaluate((element) => [element.tagName, element.getAttribute("href")]), "the line is the link to Health still").toEqual(["A", "/health"]);
+  // The line's tick draws it again, and it reads the same: no count of seconds stands where the reload line does.
+  await page.waitForTimeout(2 * PAGE_TICK_MS);
+  await expect(first).toHaveText(STOPPED);
+  await expect(line).toHaveAttribute("data-state", "live");
+  // On another root, and back on the stream: the fault is the page's, and its line stands wherever the page is.
+  await line.click();
+  await expect(page.getByTestId("health")).toBeVisible();
+  await expect(page.getByTestId("freshness").locator(".freshness-seg").first()).toHaveText(STOPPED);
+  await page.getByTestId("nav-stream").click();
+  await expect(page.getByTestId("stream")).toBeVisible();
+  await expect(first).toHaveText(STOPPED);
+  await expect(line).toHaveAttribute("data-state", "live");
+  await expect.poll(() => guard.console, "the page's report of its fault").toEqual([FAULT_REPORT]);
+  expect(guard.errors).toEqual([]);
+  guard.console.length = 0;
+
+  // A reload ends it.
+  await paced(page);
+  await page.reload();
+  await expect(line).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
+  await expect(first).toHaveText(LIVE_LINE);
 });
 
 test("theConsoleIsWhatTheTestProvoked", async ({ page, guard, browserName }, info) => {
