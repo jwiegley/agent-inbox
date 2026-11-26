@@ -17,48 +17,24 @@
 // it. The store is every tab's of the browser (7.8), so what one tab keeps
 // the others find at their next read, and no tab's commit takes back what
 // another kept: a commit moves the checkpoint only forward and the verified
-// time only later. A checkpoint goes back at the acknowledgement of a
-// rewind, which deletes it, and at the stores' wipe, and nowhere else
-// (C2.4). A record that no call here wrote reads as none kept.
+// time only later. A record that no call here wrote reads as none kept.
 //
-// THE FLOOR IS WRITTEN ONCE, and a rewind's acknowledgement does not move
-// it: the reference's rule (the fix wave's X2, which raised the floor there,
-// is withdrawn; the residual round's E11). The acknowledgement deletes the
-// checkpoint and does nothing else to the store's other keys, so the next
-// sync verifies the audit from its base and holds to the journal every
-// record above the floor in this device's name. What it costs: the journal
-// lets go of a row after 30 days (journal.ts), so after a rewind's
-// acknowledgement this browser's own answers older than that read as
-// strangers, one alarm each, FALSE and loud. That is accepted over a floor
-// raised at the acknowledgement: every rule tried that raised it left an
-// order in which a record written after a restore of hera's audit, in this
-// device's name and above the floor the first page wrote, was never held to
-// the journal. The two ways out of the false alarms are beside
-// `acknowledge`: a new pairing of the browser, and, for the future, the
-// journal's rows kept for as long as hera keeps the audit.
+// A CHECKPOINT GOES BACK AT THE STORES' WIPE AND NOWHERE ELSE (C2.4; John's
+// J51 of 2026-11-23). An audit that ends before the checkpoint, hera's audit
+// having been rewound or restored, raises an alarm that takes no
+// acknowledgement (`acknowledge`): it stands until a new pairing of the
+// browser, or a revocation, wipes this store with the others (store/db.ts).
+// Meanwhile nothing is verified: while that alarm stands no commit puts a
+// checkpoint or a verified time, whatever page a check was served (`commit`),
+// so the alarm is the one sign that the checks have stopped, and it stays
+// for as long as they have. The floor is written once, by the first page
+// this browser checks, and nothing moves it. A new pairing begins the
+// browser's checks at the restored audit's head, as any pairing begins
+// them; what it cannot do is vouch for the records written in the old
+// pairing's name before it.
 //
-// WHAT THE RULE LEAVES UNCHECKED. False alarms are not its only cost: three
-// orders stay SILENT under it. They come of the rule as built, which is the
-// reference's, were measured by the residual round's last re-review (its
-// probes Q1, N8, O14 and Q2) and are not mended in W5 (the round's E12; they
-// are put to John).
-// (a) A record AT OR BELOW THE FLOOR is held to nothing, whenever it was
-//     written. So where hera's audit is restored to a head below this
-//     browser's floor (a backup older than the browser's first checked
-//     page), the records hera then writes anew at or below the floor are
-//     verified and never held to the journal: one of them in this device's
-//     name, which it never signed, raises no alarm, then or later
-//     (aRecordAtOrBelowTheFloorIsHeldToNothingAfterARestoreBelowTheFloor of
-//     watch.test.ts states it as built). The way out is a new pairing of the
-//     browser after any restore of hera's audit.
-// (b) A rewind found again under the checkpoint seq of a rewind whose alarm
-//     is kept acknowledged is passed over by `commit`, its id being kept,
-//     for the 30 days that record is kept: no alarm stands, nothing on
-//     screen says so, and the checks have stopped. It comes where a page
-//     served before the restore puts the checkpoint back at that seq after
-//     the acknowledgement, and where the audit regrows to exactly that seq,
-//     is verified and is restored again. It goes with the break's question
-//     for John (the fix wave's X3).
+// WHAT THE RULE LEAVES UNCHECKED. One order stays SILENT under it, the
+// residual round's (c); it is John's Q6, and is not mended.
 // (c) Two windows at the browser's first checked page each read no floor
 //     and each give their page's head as one, and `commit` keeps the first
 //     put. Where the lower head is the one kept, a record between the two
@@ -75,8 +51,9 @@ export const ALARM_KEPT_MS = 30 * 86_400_000;
 
 // What one write keeps. `checkpoint` is kept where the store holds none or
 // one of a lower seq, and `verifiedAtMs` where it holds none or an earlier
-// time; `floor` and `seedAcknowledged` are kept only where the store holds
-// none; each alarm of `raise` is kept unless one of its id is.
+// time, and neither while the store keeps a rewound audit's alarm; `floor`
+// and `seedAcknowledged` are kept only where the store holds none; each
+// alarm of `raise` is kept unless one of its id is.
 export interface StateWrite {
   checkpoint?: AuditCheckpoint;
   floor?: number;
@@ -123,6 +100,18 @@ function alarmOf(kept: unknown): DeviceAlarm | null {
   if (acknowledged_at !== null && typeof acknowledged_at !== "string") return null;
   if (device_id !== null && typeof device_id !== "string") return null;
   return { id, kind, text, raised_at, acknowledged_at, device_id };
+}
+
+// Whether the records `kept` of the store hold a rewound audit's alarm that
+// stands: one of the kind `chainRewound` that is not acknowledged. None is
+// acknowledged by this build (`acknowledge`); a record that reads so is one
+// an earlier build wrote, and holds nothing.
+function rewindStands(kept: ReadonlyMap<IDBValidKey, unknown>): boolean {
+  for (const [key, record] of kept) {
+    const alarm = typeof key === "string" && key.startsWith(ALARM) ? alarmOf(record) : null;
+    if (alarm !== null && alarm.kind === "chainRewound" && alarm.acknowledged_at === null) return true;
+  }
+  return false;
 }
 
 // Earliest raised first, then by id. A time in the wire's form has one
@@ -195,6 +184,18 @@ export class SecurityState {
   // holds none, so each is written once: no commit moves the floor, and no
   // acknowledgement does (`acknowledge`).
   //
+  // UNDER A STANDING REWIND NEITHER IS PUT (J51). Where the store, as this
+  // transaction reads it, keeps an alarm of the kind `chainRewound` that is
+  // not acknowledged, `checkpoint` and `verifiedAtMs` are passed over,
+  // whatever page they came of: one hera served before its audit was
+  // restored, or an audit regrown past the checkpoint, links on and is still
+  // not written as verified. The rule is here, in the commit's own
+  // transaction, because the store is every tab's: a second window's check
+  // that read the checkpoint before the first window's commit raised the
+  // rewind is held by it too. The floor, the seed and the alarms of `raise`
+  // are written as ever. A rewind that this very write raises does not hold
+  // the write's own checkpoint; the watch never gives both.
+  //
   // An alarm whose id is already kept, standing or acknowledged, is passed
   // over: one finding is one alarm however many syncs, or tabs, find it
   // again. It resolves with the alarms newly kept, in the order given.
@@ -209,12 +210,14 @@ export class SecurityState {
       // for, here and not in an event of the transaction's: so the
       // transaction is ended here, with whatever of the write went before.
       try {
-        const checkpoint = checkpointOf(kept.get(CHECKPOINT));
-        if (write.checkpoint !== undefined && (checkpoint === null || write.checkpoint.seq > checkpoint.seq)) {
-          store.put({ seq: write.checkpoint.seq, hash: write.checkpoint.hash }, CHECKPOINT);
+        if (!rewindStands(kept)) {
+          const checkpoint = checkpointOf(kept.get(CHECKPOINT));
+          if (write.checkpoint !== undefined && (checkpoint === null || write.checkpoint.seq > checkpoint.seq)) {
+            store.put({ seq: write.checkpoint.seq, hash: write.checkpoint.hash }, CHECKPOINT);
+          }
+          const verifiedAtMs = numberOf(kept.get(VERIFIED_AT));
+          if (write.verifiedAtMs !== undefined && (verifiedAtMs === null || write.verifiedAtMs > verifiedAtMs)) store.put(write.verifiedAtMs, VERIFIED_AT);
         }
-        const verifiedAtMs = numberOf(kept.get(VERIFIED_AT));
-        if (write.verifiedAtMs !== undefined && (verifiedAtMs === null || write.verifiedAtMs > verifiedAtMs)) store.put(write.verifiedAtMs, VERIFIED_AT);
         if (write.floor !== undefined && numberOf(kept.get(FLOOR)) === null) store.put(write.floor, FLOOR);
         if (write.seedAcknowledged !== undefined && idsOf(kept.get(ACKNOWLEDGED)) === null) store.put([...new Set(write.seedAcknowledged)], ACKNOWLEDGED);
         const taken = new Set<string>();
@@ -239,55 +242,15 @@ export class SecurityState {
   }
 
   // Marks the alarm `id` acknowledged at `at`, in one transaction, and
-  // resolves true. With it, for an audit that ends before the checkpoint
-  // (`chainRewound`), the checkpoint is deleted, so that the next sync
-  // verifies from the audit's base (C2.4); and for a new device, its id joins
-  // the acknowledged devices, so that no later roster raises it again. The
-  // alarm stays, as the record.
+  // resolves true. With it, for a new device, its id joins the acknowledged
+  // devices, so that no later roster raises it again. The alarm stays, as
+  // the record. No acknowledgement moves the checkpoint or the floor.
   //
-  // A REWIND'S ACKNOWLEDGEMENT deletes the checkpoint and does nothing else
-  // to the store's other keys: THE FLOOR STAYS where the first page this
-  // browser checked wrote it. So the verification from the base holds to the
-  // journal again every record above the floor in this device's name, John's
-  // own old answers and whatever hera recorded in its name above the floor
-  // after a restore alike: no seq above the floor is exempt, and every seq
-  // at or below it is, as before the acknowledgement.
-  //
-  // WHAT IT COSTS. The journal has let go of the rows of the answers older
-  // than its 30 days that lay before a verified audit (journal.ts). After a
-  // rewind's acknowledgement each of them that the audit still holds above
-  // the floor, this browser's own answer, reads as a stranger's: one alarm
-  // each, FALSE and loud
-  // (afterARewindIsAcknowledgedThisBrowsersAnswersOlderThanTheJournalReadAsStrangers
-  // of watch.test.ts states it as built). The coordinator's ruling takes a
-  // loud false alarm after a restore of hera's audit over a floor raised at
-  // the acknowledgement: the floor was raised there for a time (the fix
-  // wave's X2), and each form of that rule left an order in which a record
-  // written after a restore, above the floor the first page wrote, was never
-  // held to the journal (the four cases after that test, each at a floor of
-  // 0).
-  //
-  // WHAT IT LEAVES UNCHECKED (the head of this file, (a) to (c); none is
-  // mended in W5). The false alarms are not the only cost. (a) The floor
-  // that stays is itself above a restore to a head below it: the records
-  // hera writes anew at or below the floor after such a restore are held to
-  // nothing, and a stranger's among them is never raised, by the
-  // verification from the base or by any sync after it
-  // (aRecordAtOrBelowTheFloorIsHeldToNothingAfterARestoreBelowTheFloor of
-  // watch.test.ts). (b) The alarm stays as the record for 30 days, and
-  // `commit` passes over an alarm whose id is kept: a rewind found again
-  // under this alarm's checkpoint seq in that time raises nothing, with no
-  // alarm standing and the checks stopped. (c) is the first page's, two
-  // windows' floors, and no acknowledgement's.
-  //
-  // THE WAYS OUT. Of the false alarms, two. A new pairing of the browser:
-  // its stores are wiped and its floor begins at the audit's head as it then
-  // stands. And, for the future, keeping the journal's rows for as long as
-  // hera keeps the audit, so that the verification from the base finds every
-  // row: John's decision, parked for W7 as `the journal kept for the audit's
-  // year`. Of (a), one: a new pairing of the browser after any restore of
-  // hera's audit. Of (b), none is built: it waits on John's word on the
-  // break (X3).
+  // A REWOUND AUDIT'S ALARM IS NOT ACKNOWLEDGED (`chainRewound`; J51): the
+  // call resolves false and writes nothing, the alarm stands, and the
+  // checkpoint is where it was. What ends that alarm is the stores' wipe at
+  // a new pairing, which the alarm's own line asks for (the head of this
+  // file).
   //
   // An alarm that is not kept, or is acknowledged already, resolves false
   // and changes nothing.
@@ -297,9 +260,8 @@ export class SecurityState {
     let acknowledged = false;
     whole(store, (kept) => {
       const alarm = alarmOf(kept.get(ALARM + id));
-      if (alarm === null || alarm.acknowledged_at !== null) return;
+      if (alarm === null || alarm.acknowledged_at !== null || alarm.kind === "chainRewound") return;
       store.put({ ...alarm, acknowledged_at: at }, ALARM + id);
-      if (alarm.kind === "chainRewound") store.delete(CHECKPOINT);
       if (alarm.kind === "newDevice" && alarm.device_id !== null) {
         // Where no roster seeded the set it begins with this device alone,
         // and every other device still raises its alarm.

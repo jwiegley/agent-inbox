@@ -4,22 +4,30 @@
 // by the camera. The text goes to the pairing flow as it stands; whether it
 // is a pairing link is the flow's to say. The field is a field of the look
 // (the look-and-feel addendum, 4.5), under its hint, which is its label.
+//
+// The same field stands over a paired page that asked to be paired again,
+// from a rewound audit's alarm (John's J51; `paired`): without the line,
+// which would be false there, and with a Cancel under the form, which lets
+// the pairing screen go and leaves the page, and its alarm, as they were.
 import { useRef } from "preact/hooks";
 import type { InboxApp } from "../../core/app/inboxApp";
 import * as L from "../../core/lines";
+import { Button } from "../look/Button";
 
 // The field's id, which its label names.
 const FIELD_ID = "pair-paste";
 
 export interface UnpairedProps {
   app: InboxApp;
+  // Whether the page is paired, and asked for this field to pair again; false when left out.
+  paired?: boolean;
 }
 
-export function Unpaired({ app }: UnpairedProps) {
+export function Unpaired({ app, paired = false }: UnpairedProps) {
   const field = useRef<HTMLInputElement>(null);
   return (
     <>
-      <p data-testid="unpaired">{L.notPaired}</p>
+      {!paired && <p data-testid="unpaired">{L.notPaired}</p>}
       <form
         onSubmit={(event) => {
           // Return in the field: the form is never sent anywhere.
@@ -45,6 +53,11 @@ export function Unpaired({ app }: UnpairedProps) {
           }}
         />
       </form>
+      {paired && (
+        <Button testid="pair-again-cancel" onClick={() => app.leavePairAgain()}>
+          {L.cancel}
+        </Button>
+      )}
     </>
   );
 }

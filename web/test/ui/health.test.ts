@@ -24,7 +24,7 @@ import type { ReloadQuestion } from "../../src/core/health/controls";
 import { healthScreen } from "../../src/core/health/screen";
 import type { HealthScreen as HealthScreenModel } from "../../src/core/health/screen";
 import { NoticeBoard } from "../../src/core/notice";
-import { chainBroken, stranger } from "../../src/core/security/alarms";
+import { chainBroken, chainRewound, stranger } from "../../src/core/security/alarms";
 import type { DeviceAlarm } from "../../src/core/security/alarms";
 import { fleetSourceFailure } from "../../src/core/side/header";
 import { freshnessParts, freshnessSegments, freshnessText } from "../../src/core/stream/freshness";
@@ -50,6 +50,8 @@ import type { El, Node } from "../support/vnode";
 const LA = "America/Los_Angeles";
 const AT = "2026-11-07T22:02:00.000Z";
 const TWO: DeviceAlarm[] = [chainBroken(41, AT), stranger("a-1", "phone", "2026-11-06T22:02:00.000Z")];
+// With them, a rewound audit's, whose control is the way to a new pairing (J51).
+const THREE: DeviceAlarm[] = [...TWO, chainRewound(905, AT)];
 
 // The screen core makes of `health` at T0 in Los Angeles, with `alarms` standing.
 function model(health: Health | null, alarms: readonly DeviceAlarm[] = [], updateReady: boolean = false): HealthScreenModel {
@@ -68,23 +70,23 @@ const ids = (nodes: Node[]): string[] => all(nodes, (el) => typeof el.props["dat
 const held = (el: El): [unknown, unknown] => [el.props.disabled, el.props["aria-busy"]];
 
 // What the view's hands were handed.
-interface Noted { acks: [string, number][]; reviews: number }
+interface Noted { acts: [string, number][]; reviews: number }
 
 // The view of `screen`, drawn, with what its hands were handed noted.
 function viewOf(screen: HealthScreenModel, more: Partial<HealthViewProps> = {}): { nodes: El[]; noted: Noted } {
-  const noted: Noted = { acks: [], reviews: 0 };
-  const nodes = expand(HealthView({ screen, waits: () => false, onAck: (id, clicks) => void noted.acks.push([id, clicks]), onReview: () => void (noted.reviews += 1), ...more })) as El[];
+  const noted: Noted = { acts: [], reviews: 0 };
+  const nodes = expand(HealthView({ screen, waits: () => false, onAct: (id, clicks) => void noted.acts.push([id, clicks]), onReview: () => void (noted.reviews += 1), ...more })) as El[];
   return { nodes, noted };
 }
 
 describe("the device's alarms (5.5; the addendum, 4.4)", () => {
   it("withNoAlarmThereIsNoSection", () => {
-    expect(expand(Alarms({ alarms: [], waits: () => false, onAck: () => undefined }))).toEqual([]);
+    expect(expand(Alarms({ alarms: [], waits: () => false, onAct: () => undefined }))).toEqual([]);
   });
 
   it("eachAlarmIsAQuoteInTheDangersToneWithItsLineSinceWhenAndAcknowledge", () => {
-    const acks: [string, number][] = [];
-    const drawn = expand(Alarms({ alarms: model(HEALTH, TWO).alarms, waits: () => false, onAck: (id, clicks) => void acks.push([id, clicks]) })) as El[];
+    const acts: [string, number][] = [];
+    const drawn = expand(Alarms({ alarms: model(HEALTH, THREE).alarms, waits: () => false, onAct: (id, clicks) => void acts.push([id, clicks]) })) as El[];
     const section = byTestId(drawn, "alarms");
     expect([section.tag, drawn.length]).toEqual(["section", 1]);
     // Under the heading `Alarms`, in the label style.
@@ -92,22 +94,32 @@ describe("the device's alarms (5.5; the addendum, 4.4)", () => {
     expect([heading!.props.class, textOf(heading!)]).toEqual(["label", "Alarms"]);
     const alarms = withId(section, "alarm");
     expect(alarms.map((alarm) => [alarm.tag, alarm.props.class, alarm.props["data-tone"], alarm.props["data-alarm"]])).toEqual([
-      ["li", "quote health-alarm", "danger", "chain:41"], ["li", "quote health-alarm", "danger", "stranger:a-1"]]);
+      ["li", "quote health-alarm", "danger", "chain:41"], ["li", "quote health-alarm", "danger", "stranger:a-1"], ["li", "quote health-alarm", "danger", "rewind:905"]]);
     expect(alarms.map((alarm) => [textOf(byTestId([alarm], "alarm-text")), textOf(byTestId([alarm], "alarm-since"))])).toEqual([
       ["The audit chain broke at record 41.", "since 14:02"],
-      ["An answer was recorded in your phone's name that it did not send", "since 6 Nov 14:02"]]);
-    expect(alarms.map((alarm) => ids([alarm]))).toEqual([["alarm", "alarm-text", "alarm-since", "alarm-ack"], ["alarm", "alarm-text", "alarm-since", "alarm-ack"]]);
+      ["An answer was recorded in your phone's name that it did not send", "since 6 Nov 14:02"],
+      ["The audit ends before this device's checkpoint at record 905. Pair this browser again.", "since 14:02"]]);
+    // A rewound audit's alarm has no Acknowledge: in its place, the way to a new pairing (J51).
+    expect(alarms.map((alarm) => ids([alarm]))).toEqual([["alarm", "alarm-text", "alarm-since", "alarm-ack"], ["alarm", "alarm-text", "alarm-since", "alarm-ack"],
+      ["alarm", "alarm-text", "alarm-since", "alarm-pair"]]);
     // Acknowledge is a real button named so, and its press is handed on with the click's own count.
     const ack = byTestId([alarms[1]!], "alarm-ack");
     expect([ack.tag, ack.props.type, ack.props.class, textOf(ack), held(ack)]).toEqual(["button", "button", "btn", "Acknowledge", [undefined, undefined]]);
     (ack.props.onClick as (event: unknown) => void)({ detail: 1 });
     (byTestId([alarms[0]!], "alarm-ack").props.onClick as (event: unknown) => void)({ detail: 2 });
-    expect(acks).toEqual([["stranger:a-1", 1], ["chain:41", 2]]);
+    // And so is the rewind's one control, in the words the pairing screen's own button has.
+    const pair = byTestId([alarms[2]!], "alarm-pair");
+    expect([pair.tag, pair.props.type, pair.props.class, textOf(pair), held(pair)]).toEqual(["button", "button", "btn", "Pair this browser", [undefined, undefined]]);
+    (pair.props.onClick as (event: unknown) => void)({ detail: 1 });
+    expect(acts).toEqual([["stranger:a-1", 1], ["chain:41", 2], ["rewind:905", 1]]);
   });
 
   it("anAcknowledgeIsDrawnWaitingWhileCoreSaysSo", () => {
-    const drawn = expand(Alarms({ alarms: model(HEALTH, TWO).alarms, waits: (id) => id === "chain:41", onAck: () => undefined })) as El[];
+    const drawn = expand(Alarms({ alarms: model(HEALTH, TWO).alarms, waits: (id) => id === "chain:41", onAct: () => undefined })) as El[];
     expect(withId(drawn, "alarm-ack").map(held)).toEqual([[true, "true"], [undefined, undefined]]);
+    // The rewind's control waits by the same word of core's.
+    const three = expand(Alarms({ alarms: model(HEALTH, THREE).alarms, waits: (id) => id === "rewind:905", onAct: () => undefined })) as El[];
+    expect([withId(three, "alarm-ack").map(held), withId(three, "alarm-pair").map(held)]).toEqual([[[undefined, undefined], [undefined, undefined]], [[true, "true"]]]);
   });
 });
 
@@ -239,10 +251,12 @@ describe("Health's view (section 8; C10.1)", () => {
   });
 
   it("theAlarmsAreHandedCoresWaitAndTheirPresses", () => {
-    const { nodes, noted } = viewOf(model(HEALTH, TWO), { waits: (id) => id === "stranger:a-1" });
+    const { nodes, noted } = viewOf(model(HEALTH, THREE), { waits: (id) => id === "stranger:a-1" });
     expect(withId(nodes, "alarm-ack").map(held)).toEqual([[undefined, undefined], [true, "true"]]);
     (withId(nodes, "alarm-ack")[0]!.props.onClick as (event: unknown) => void)({ detail: 1 });
-    expect(noted.acks).toEqual([["chain:41", 1]]);
+    // The rewind's control is handed on by the same hand, with its own id.
+    (byTestId(nodes, "alarm-pair").props.onClick as (event: unknown) => void)({ detail: 1 });
+    expect(noted.acts).toEqual([["chain:41", 1], ["rewind:905", 1]]);
     // With no alarm the section is absent, and the sections follow the head.
     expect(withId(viewOf(model(HEALTH)).nodes, "alarms")).toEqual([]);
   });
@@ -456,7 +470,11 @@ describe("Health's screen and its Reload: their wiring", () => {
     expect(screen).toContain("const acks = useMemo(() => new AlarmAcks(now, (error) => session?.fault(error)), [session, now]);");
     expect(screen).toContain("acks.drew(view.alarms.map((alarm) => alarm.id));");
     expect(screen).toContain("void signalOf(acks.busy).value;");
-    expect(screen).toContain("onAck={(id, clicks) => void acks.run(id, clicks, (alarm) => app.acknowledge(alarm))}");
+    // One press, one record: the control of an alarm takes its press through the record whatever its act is, core's
+    // word for the alarm (J51): the way to a new pairing for a rewound audit's, the acknowledgement for every other.
+    expect(screen).toContain('const act = (id: string): Promise<void> => (view.alarms.some((alarm) => alarm.id === id && alarm.act === "pair") ? app.askPairAgain() : app.acknowledge(id));');
+    expect(screen).toContain("onAct={(id, clicks) => void acks.run(id, clicks, act)}");
+    expect([screen.match(/acks\.run\(/g), screen.match(/app\.askPairAgain\(/g)].map((found) => found?.length)).toEqual([1, 1]);
     // The record is told in the drawing, before anything is drawn of it, and nothing else acknowledges.
     // The order is read from the parsed source (drawnInOrder), of the screen's own function, where the telling is a call and the view an element.
     const drawn = drawnInOrder(screen, "HealthScreen");

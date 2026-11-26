@@ -2,8 +2,11 @@
 // the journal's floor, the time of the last audit verified to its head, the
 // devices this browser acknowledged, and the device's alarms, each write one
 // transaction. A test in a block named for a Swift file is that file's test
-// translated; the others are this client's own. Every test has a database of
-// its own.
+// translated; the others are this client's own. SyncEngineContractTests'
+// acknowledgingTheRewindResetsTheCheckpointAndKeepsTheAlarm has none here: a
+// web device's rewound audit takes no acknowledgement and asks for a new
+// pairing (J51; test/ledger/map.json), which aRewindTakesNoAcknowledgement
+// holds. Every test has a database of its own.
 import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it } from "vitest";
 import { chainBroken, chainPruned, chainRewound, newDevice, stranger } from "../../../src/core/security/alarms";
@@ -55,21 +58,6 @@ async function plant(key: string, value: unknown): Promise<void> {
 function acknowledgedAt(alarm: DeviceAlarm, at: string): DeviceAlarm {
   return { ...alarm, acknowledged_at: at };
 }
-
-describe("SyncEngineContractTests.swift", () => {
-  it("acknowledgingTheRewindResetsTheCheckpointAndKeepsTheAlarm", async () => {   // C2.4
-    await state.commit({ checkpoint: { seq: 905, hash: "ab".repeat(32) }, raise: [chainRewound(905, "2026-11-07T22:20:05.000Z")] });
-    // The Swift's first acknowledgement, of a break raised before: the checkpoint stays.
-    await state.commit({ raise: [chainBroken(7, "1970-01-01T00:00:00.001Z")] });
-    await state.acknowledge("chain:7", "1970-01-01T00:00:00.002Z");
-    expect((await state.checkpoint()).seq).toBe(905);
-    // The rewind's id is its own here, where the Swift's is `chain:905` (the port ledger).
-    await state.acknowledge("rewind:905", "2026-11-07T22:21:00.000Z");
-    expect(await state.checkpoint()).toEqual(START);
-    expect(await requested(db.transaction("audit").objectStore("audit").get("alarm:rewind:905"))).toMatchObject({ acknowledged_at: "2026-11-07T22:21:00.000Z" });
-    expect(await raw("checkpoint")).toBeUndefined();
-  });
-});
 
 // The alarms of the Swift's store, which are the store `audit`'s here. The
 // Swift's `now` is T0; its `raise` is a commit that raises one alarm; and
@@ -163,8 +151,7 @@ describe("the store audit (the design's 7.3)", () => {
 
   // Two windows over one store (7.8; the fix wave's X1): what a slower tab
   // verified, or an older page's time, never takes the place of what the
-  // store keeps. Only the rewind's acknowledgement, and the stores' wipe,
-  // take a checkpoint back (C2.4).
+  // store keeps. Only the stores' wipe takes a checkpoint back (C2.4; J51).
   it("aCommitNeverMovesTheCheckpointOrTheVerifiedTimeBack", async () => {
     await state.commit({ checkpoint: { seq: 2, hash: A1.h2 }, verifiedAtMs: T0, raise: [] });
     await state.commit({ checkpoint: { seq: 1, hash: A1.h1 }, raise: [] });
@@ -180,12 +167,6 @@ describe("the store audit (the design's 7.3)", () => {
     const other = new SecurityState(await openDb(factory));
     await other.commit({ checkpoint: { seq: 1, hash: A1.h1 }, verifiedAtMs: T0 - DAY, raise: [] });
     expect([await state.checkpoint(), await state.verifiedAtMs()]).toEqual([{ seq: 2, hash: A1.h2 }, T0]);
-    // After a rewind's acknowledgement none is kept, and any checkpoint is kept again.
-    await state.commit({ raise: [chainRewound(2, "2026-11-07T22:20:05.000Z")] });
-    await state.acknowledge("rewind:2", "2026-11-07T22:21:00.000Z");
-    expect(await state.checkpoint()).toEqual(START);
-    await state.commit({ checkpoint: { seq: 1, hash: A1.h1 }, raise: [] });
-    expect(await state.checkpoint()).toEqual({ seq: 1, hash: A1.h1 });
     // A record no call here wrote is none kept, and is written over.
     await plant("checkpoint", { seq: "905", hash: A1.h2 });
     await plant("verified_at", "then");
@@ -205,8 +186,8 @@ describe("the store audit (the design's 7.3)", () => {
     expect(await state.commit({ raise: [pruned, chainBroken(9, "2026-11-07T22:22:00.000Z"), other] })).toEqual([pruned, other]);
     expect(await raw("alarm:chain:9")).toStrictEqual(pruned);
     // A rewind's id is its own (the mid-stream ruling M2). At record 7, whose
-    // break is kept, it is kept and shown beside it, and its acknowledgement,
-    // not the break's, resets the checkpoint.
+    // break is kept, it is kept and shown beside it. The break's
+    // acknowledgement moves no checkpoint, and the rewind takes none (J51).
     const checkpoint = { seq: 7, hash: "ab".repeat(32) };
     const rewound = chainRewound(7, "2026-11-07T22:23:00.000Z");
     expect(await state.commit({ checkpoint, raise: [rewound, chainBroken(7, "2026-11-07T22:23:00.000Z")] })).toEqual([rewound]);
@@ -214,13 +195,13 @@ describe("the store audit (the design's 7.3)", () => {
       ["rewind:7", "chainRewound"]]);
     expect(await raw("alarm:rewind:7")).toStrictEqual(rewound);
     expect([await state.acknowledge("chain:7", "2026-11-07T22:24:00.000Z"), await state.checkpoint()]).toEqual([true, checkpoint]);
-    expect([await state.acknowledge("rewind:7", "2026-11-07T22:25:00.000Z"), await state.checkpoint()]).toEqual([true, START]);
-    // Nor does an acknowledged rewind silence a later break, or a prune, at the same record; the rewind itself is kept once.
+    expect([await state.acknowledge("rewind:7", "2026-11-07T22:25:00.000Z"), await state.checkpoint()]).toEqual([false, checkpoint]);
+    // Nor does a rewind that stands silence a later break, or a prune, at the same record; the rewind itself is kept once.
     await state.commit({ raise: [chainRewound(12, "2026-11-07T22:26:00.000Z")] });
-    await state.acknowledge("rewind:12", "2026-11-07T22:27:00.000Z");
+    expect(await state.acknowledge("rewind:12", "2026-11-07T22:27:00.000Z")).toBe(false);
     const later = chainBroken(12, "2026-11-07T22:28:00.000Z");
     expect(await state.commit({ raise: [chainRewound(12, "2026-11-07T22:28:00.000Z"), later, chainRewound(7, "2026-11-07T22:28:00.000Z")] })).toEqual([later]);
-    expect((await state.standing()).map((x) => x.id)).toEqual(["chain:9", "stranger:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "chain:12"]);
+    expect((await state.standing()).map((x) => x.id)).toEqual(["chain:9", "stranger:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "rewind:7", "rewind:12", "chain:12"]);
   });
 
   it("theAlarmStandsUntilAcknowledgedAndNeverComesBack", async () => {      // Review Focus 5
@@ -234,6 +215,44 @@ describe("the store audit (the design's 7.3)", () => {
     expect(await state.commit({ raise: [alarm] })).toEqual([]);                                             // kept as the record; not raised again
     expect(await state.acknowledge("device:bbbbbbbbbbbb", "2026-11-07T22:31:00.000Z")).toBe(false);
     expect(await raw("alarm:device:bbbbbbbbbbbb")).toStrictEqual(acknowledgedAt(alarm, "2026-11-07T22:30:00.000Z"));
+  });
+
+  // J51: a rewound audit's alarm has no acknowledgement. The Swift's rule,
+  // which SyncEngineContractTests' acknowledgingTheRewindResetsTheCheckpointAndKeepsTheAlarm
+  // holds there, is not the web's (test/ledger/map.json): the press resolves
+  // false, the alarm stands and the checkpoint is kept.
+  it("aRewindTakesNoAcknowledgement", async () => {
+    const checkpoint = { seq: 905, hash: "ab".repeat(32) };
+    await state.commit({ checkpoint, raise: [chainRewound(905, "2026-11-07T22:20:05.000Z")] });
+    // A break kept beside it is still acknowledged, and moves nothing.
+    await state.commit({ raise: [chainBroken(7, "1970-01-01T00:00:00.001Z")] });
+    expect(await state.acknowledge("chain:7", "1970-01-01T00:00:00.002Z")).toBe(true);
+    expect(await state.checkpoint()).toEqual(checkpoint);
+    expect(await state.acknowledge("rewind:905", "2026-11-07T22:21:00.000Z")).toBe(false);
+    expect(await state.checkpoint()).toEqual(checkpoint);
+    expect(await raw("alarm:rewind:905")).toMatchObject({ acknowledged_at: null });
+    expect((await state.standing()).map((x) => x.id)).toEqual(["rewind:905"]);
+  });
+
+  // The rule of `commit` under a standing rewind (J51; the coordinator's
+  // second rulings of 2026-11-23): no check writes a checkpoint or a verified
+  // time, whatever page arrives, in the store's own transaction, since the
+  // store is every tab's. The alarms, the floor and the seed are kept as ever.
+  it("underAStandingRewindACommitPutsNoCheckpointAndNoVerifiedTime", async () => {
+    // The rewind is this write's own, and does not hold the write's own checkpoint and time.
+    await state.commit({ checkpoint: { seq: 10, hash: "ab".repeat(32) }, verifiedAtMs: T0, raise: [chainRewound(10, "2026-11-07T22:20:05.000Z")] });
+    expect([await state.checkpoint(), await state.verifiedAtMs()]).toEqual([{ seq: 10, hash: "ab".repeat(32) }, T0]);
+    const broken = chainBroken(11, "2026-11-07T22:21:00.000Z");
+    expect(await state.commit({ checkpoint: { seq: 12, hash: "cd".repeat(32) }, verifiedAtMs: T0 + 60_000, floor: 5, seedAcknowledged: ["aaaaaaaaaaaa"], raise: [broken] }))
+      .toEqual([broken]);
+    expect([await state.checkpoint(), await state.verifiedAtMs(), await state.floor(), await state.acknowledged()])
+      .toEqual([{ seq: 10, hash: "ab".repeat(32) }, T0, 5, new Set(["aaaaaaaaaaaa"])]);
+    // The same commit by another connection to the database, as another tab's (7.8), leaves the two as they were too.
+    const other = new SecurityState(await openDb(factory));
+    expect(await other.commit({ checkpoint: { seq: 12, hash: "cd".repeat(32) }, verifiedAtMs: T0 + 60_000, floor: 5, seedAcknowledged: ["aaaaaaaaaaaa"], raise: [broken] }))
+      .toEqual([]);
+    expect([await state.checkpoint(), await state.verifiedAtMs(), await state.floor(), await state.acknowledged()])
+      .toEqual([{ seq: 10, hash: "ab".repeat(32) }, T0, 5, new Set(["aaaaaaaaaaaa"])]);
   });
 
   it("acknowledgingABreakLeavesTheCheckpointWhereItWas", async () => {
@@ -262,24 +281,20 @@ describe("the store audit (the design's 7.3)", () => {
     expect(await state.checkpoint()).toEqual(checkpoint);
     expect(await state.acknowledged()).toEqual(new Set(["aaaaaaaaaaaa"]));
     expect((await state.standing()).map((x) => x.id)).toEqual(["rewind:905"]);
-    // An alarm acknowledged already keeps its first acknowledgement, and resets nothing a second time.
-    expect(await state.acknowledge("rewind:905", "2026-11-07T22:22:00.000Z")).toBe(true);
+    // Nor is the rewind that is kept acknowledged, at a first press or at a second (J51): it stands, and nothing of it is written.
+    expect(await state.acknowledge("rewind:905", "2026-11-07T22:22:00.000Z")).toBe(false);
     await state.commit({ checkpoint, raise: [] });
     expect(await state.acknowledge("rewind:905", "2026-11-07T22:23:00.000Z")).toBe(false);
     expect(await state.checkpoint()).toEqual(checkpoint);
-    expect(await raw("alarm:rewind:905")).toMatchObject({ acknowledged_at: "2026-11-07T22:22:00.000Z" });
+    expect(await raw("alarm:rewind:905")).toMatchObject({ acknowledged_at: null });
   });
 
-  // The reference's rule, the web's again (the residual round's E11, which
-  // withdrew the fix wave's X2): a rewind's acknowledgement notes when and
-  // deletes the checkpoint, and does nothing else to the store. The floor
-  // stays where the first page wrote it, so that the verification from the
-  // audit's base holds every record above it to the journal again; what that
-  // costs is watch.test.ts's
-  // afterARewindIsAcknowledgedThisBrowsersAnswersOlderThanTheJournalReadAsStrangers.
-  // A key `rewound_head`, which the builds of the fix wave kept and raised
-  // the floor to, is ignored and left where a profile has one.
-  it("aRewindsAcknowledgementDeletesTheCheckpointAndLeavesTheFloor", async () => {
+  // A rewound audit's alarm takes no acknowledgement (J51, which replaces the
+  // reference's rule, the residual round's E11): the press writes nothing,
+  // the alarm stands, and the checkpoint and the floor stay where they were,
+  // until a new pairing empties the store. A key `rewound_head`, which the
+  // builds of the fix wave kept, is ignored and left where a profile has one.
+  it("aRewindTakesNoAcknowledgementAndTheStoreIsLeftAsItWas", async () => {
     const rewound = chainRewound(10, "2026-11-07T22:20:05.000Z");
     const others = [chainBroken(7, "2026-11-07T22:20:05.000Z"), stranger("0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "Mac Chrome", "2026-11-07T22:20:05.000Z")];
     await state.commit({ checkpoint: { seq: 10, hash: "ab".repeat(32) }, floor: 3, verifiedAtMs: T0, seedAcknowledged: ["aaaaaaaaaaaa"], raise: [rewound, ...others] });
@@ -287,25 +302,23 @@ describe("the store audit (the design's 7.3)", () => {
     const before = await everything();
     expect([...before.keys()]).toEqual(["acknowledged", "alarm:chain:7", "alarm:rewind:10", "alarm:stranger:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "checkpoint", "floor", "rewound_head",
       "verified_at"]);
-    expect(await state.acknowledge("rewind:10", "2026-11-07T22:21:00.000Z")).toBe(true);
-    // Every record as it was, but for the checkpoint, which is gone, and the alarm's time of acknowledgement.
-    const after = new Map(before);
-    after.delete("checkpoint");
-    after.set("alarm:rewind:10", acknowledgedAt(rewound, "2026-11-07T22:21:00.000Z"));
-    expect(await everything()).toEqual(after);
-    expect([await state.floor(), await state.checkpoint(), await state.verifiedAtMs(), await state.standing()]).toEqual([3, START, T0, others]);
-    // Nor does anything after it write the floor: the page verified from the base gives its head, and the floor is kept.
+    expect(await state.acknowledge("rewind:10", "2026-11-07T22:21:00.000Z")).toBe(false);
+    // Every record as it was, the planted one too.
+    expect(await everything()).toEqual(before);
+    expect([await state.floor(), await state.checkpoint(), await state.verifiedAtMs()]).toEqual([3, { seq: 10, hash: "ab".repeat(32) }, T0]);
+    expect((await state.standing()).map((x) => x.id)).toEqual(["chain:7", "rewind:10", "stranger:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"]);
+    // Nor does anything after it write the floor, or the checkpoint under the standing rewind: both are kept.
     await state.commit({ checkpoint: { seq: 8, hash: "cd".repeat(32) }, floor: 8, raise: [] });
-    expect([await state.floor(), (await state.checkpoint()).seq, await raw("rewound_head")]).toEqual([3, 8, 6]);
+    expect([await state.floor(), (await state.checkpoint()).seq, await raw("rewound_head")]).toEqual([3, 10, 6]);
     // Nor does a lower one given move it down: nothing lowers the floor (the residual round's E12).
     await state.commit({ floor: 1, raise: [] });
     expect(await state.floor()).toBe(3);
-    // Where no floor is kept, the acknowledgement writes none: the next page's head becomes it.
+    // Where no floor is kept, the press writes none either: the store is the checkpoint and the alarm, as it was.
     const one = await openDb(new IDBFactory());
     const other = new SecurityState(one);
     await other.commit({ checkpoint: { seq: 10, hash: "ab".repeat(32) }, raise: [rewound] });
-    expect(await other.acknowledge("rewind:10", "2026-11-07T22:21:00.000Z")).toBe(true);
-    expect([await requested(one.transaction("audit").objectStore("audit").getAllKeys()), await other.floor()]).toEqual([["alarm:rewind:10"], null]);
+    expect(await other.acknowledge("rewind:10", "2026-11-07T22:21:00.000Z")).toBe(false);
+    expect([await requested(one.transaction("audit").objectStore("audit").getAllKeys()), await other.floor()]).toEqual([["alarm:rewind:10", "checkpoint"], null]);
   });
 
   it("aNewDevicesAcknowledgementIsKeptWhereNoRosterSeededTheSet", async () => {

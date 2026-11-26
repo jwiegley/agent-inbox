@@ -529,8 +529,9 @@ unit test, `test/policy/alarms.test.ts`). **An alarm of any other kind is
 left exactly as it is**, told by its kind and never by its id: a broken or
 rewound chain or a stranger's answer that the product raises on the
 worker's profile, by a fault or by a test, stands in the next test's page,
-and a spec that raises one clears it itself through the page's own
-Acknowledge, which alone resets the checkpoint for a rewound chain. The
+and a spec that raises one raises it on a device of its own or clears it
+itself through the page's own Acknowledge; a rewound chain's alarm takes
+none, and ends only with its pairing (below, "The security checks"). The
 page is left at that path, and a test loads what it needs as before. In WebKit that load
 leaves one report in the guard, the engine's own viewer of a text file
 styling its text by an attribute, which the fixture awaits and takes out
@@ -2079,8 +2080,8 @@ What the tests found of the page, of hera and of the engines:
 
 **Health, the alarms, the review and Settings, end to end**
 (`e2e/health.spec.ts`, `e2e/review.spec.ts`, `e2e/settings.spec.ts`; the
-design's 5.3 to 5.5, section 8 and 10.2; S12.1). Twenty-three tests against
-the fixture fleet: twenty in the four projects, the double click on
+design's 5.3 to 5.5, section 8 and 10.2; S12.1). Twenty-four tests against
+the fixture fleet: twenty-one in the four projects, the double click on
 Acknowledge in the two desktop projects, the strip over Settings in
 `chromium-desktop` and `webkit-phone`, and the lines over Settings in the
 two phone projects.
@@ -2098,6 +2099,7 @@ files for one project, in a little over two minutes.
 | `reloadsComingMovesNoAcknowledge` | the parity pass's Task 17, in the four projects. A browser paired elsewhere raises the one alarm, and Health draws it with its Acknowledge and no Reload. The run's second bundle is served while the page is put away (`secondBundle`, `serveBundle`), so that the page's next sync and every frame of its stream name it: the line reads `data-update="ready"`, Health offers Reload, and Acknowledge stands where it stood. With the first bundle served again and the page loaded on it (`backToFirstBundle`), no Reload is offered and Acknowledge is there still. The alarm is left standing, a new device's, which the fixtures acknowledge before the next test's page |
 | `aStrangersAnswerRaisesTheAlarmInHealth` | Review Focus 3. A device of the test's own answers a declared poll: a sync serves the record of that answer under the id the device signed, and nothing is raised. Then every audit record in the device's name that names an answer is served under another id (`alter`), and the same flow raises one alarm, `stranger:<that id>`, reading `An answer was recorded in your <the device's name>'s name that it did not send` |
 | `aLinkThatDoesNotVerifyRaisesItsAlarmAndIsNotVerifiedPast` | one audit record is served with a hash of 64 `a`: `chain:<seq>`, `The audit chain broke at record <seq>.`; the sync that was served it asked `audit_after=<seq - 1>`, and so does the next |
+| `aRewoundAuditOffersANewPairingAndNoAcknowledge` | the parity pass's Task 46 (J51), in the four projects, on a device of the test's own that has verified hera's audit past its start. Every sync is then served an audit of no record whose head is 0 (`alter`): one alarm, `rewind:<n>`, `n` the `audit_after` of each sync since, reading `The audit ends before this device's checkpoint at record <n>. Pair this browser again.`, with no Acknowledge and one `Pair this browser`; the line reads `data-alarms="1"` and live. That control, once it takes a press, opens the pairing screen over the paired page: the paste field under its hint, no line that the browser is not paired, `Cancel`, and the page fits its window at every width (`fits`). Cancel shows Health again with the alarm standing. The control again, hera's audit served as it stands, and a pairing link pasted: `Replace this browser's pairing?`, Replace, the terminal's code the page's, and the page is the new device, live, with no alarm, whose engine's first sync asked `audit_after=0` |
 | `theReviewReadsAsHeraServesIt` (review) | `Review router` on Health: the review, at Health's own path, with as many commits and files as `GET /v1/router` served and no line of a failed read; its way back shows Health |
 | `eachDiffIsOneTextNode` | the sample `router` (`alter`), one diff of which spells `<img src=x onerror="document.title='x'">` and a Markdown link: the `pre` holds that string as one text node and no element, the title stays the app's own, and the guard holds nothing |
 | `approveNamesTheHeadAndSendsItOnlyAfterTheAnswer` | the sample's head: the question reads `Approve 9e8d7c6?`; Cancel sends nothing; the confirmation sends `POST /v1/router/approve` once, `{"commit":"9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d"}`, which hera refuses 422 `unknown_commit`, and the review reads `Unknown commit.` and was read again |
@@ -6273,83 +6275,66 @@ of the navigation while it stands, and is kept for 30 days after his
 acknowledgement, as the record. One finding is one alarm, however many syncs
 or tabs find it again, and an alarm whose id is kept is not raised a second
 time: so after an acknowledgement the same finding is shown no more while its
-record is kept.
+record is kept. One alarm takes no acknowledgement, a rewound audit's: it
+stands until the browser is paired anew (John's J51 of 2026-11-23; the
+table's third row and the paragraph under the table).
 
 | Alarm | Its line | What raises it | What Acknowledge does |
 |---|---|---|---|
 | `chain:<seq>`, a break | `The audit chain broke at record {seq}.` | A record of the audit page that does not follow from the last one this browser verified. Verification stops at the record before it; a page that verified nothing ends the sync live, under the alarm (M1) | Notes when, and moves no checkpoint. While a break stands, and after it is acknowledged, every sync asks the audit again from the stored checkpoint, hera serves the same first 1,000 records after it, and the sync ends there: no link past the break is verified, and only those 1,000 records are held to the journal, so an answer recorded in this browser's name more than 1,000 records past the checkpoint raises no alarm. Once acknowledged the break is shown no more for the 30 days its record is kept, with nothing on screen that says the checks have stopped, and is then raised again |
 | `chain:<seq>`, a prune | `The audit was pruned past this device's checkpoint at record {seq}.` | An audit whose base is past the checkpoint, so that records were removed that this browser never checked. The checkpoint moves to the base | Notes when |
-| `rewind:<seq>` | `The audit ends before this device's checkpoint at record {seq}.` | An audit whose head is below the checkpoint: the chain was rewound or replaced on hera. Nothing moves | Notes when, and deletes the checkpoint so that the next sync verifies every link from the audit's base. It does nothing else: the journal's floor stays where it was written, so every record above the floor in this browser's name is held to the journal again, and its own answers older than the journal's 30 days then read as strangers, one alarm each, false and loud (below). A record at or below the floor is held to nothing then as before, so after a restore of hera's audit to a head below the floor the records hera writes anew at or below it are never held (below, "What the rule leaves unchecked"). And a rewind found again under the checkpoint seq of a rewind whose alarm is kept acknowledged is passed over for the 30 days that record is kept, with nothing on screen and the checks stopped (the same paragraph, and "The break: John's to decide"). It is the one acknowledgement that resets the checkpoint, which is why its id is its own (M2) |
-| `stranger:<id>` | `An answer was recorded in your {name}'s name that it did not send` | A record above the floor that the audit attributes to this device, whose `answer_id` or `message_id` the journal does not hold: how the use of a copied key shows. An answer another tab of this browser signed raises none, the journal being the browser's. The orders in which such a use is not shown are below ("What the rule leaves unchecked") | Notes when |
+| `rewind:<seq>` | `The audit ends before this device's checkpoint at record {seq}. Pair this browser again.` | An audit whose head is below the checkpoint: the chain was rewound or replaced on hera, as by a restore of its store. Nothing moves, and the page is live under the alarm (J44) | It has none (J51). In its place the alarm carries `Pair this browser`, which opens the pairing screen over the paired page: the paste field under its hint, and a `Cancel` that returns to Health with the alarm standing. A link pasted there asks `Replace this browser's pairing?` as any link does, and the new pairing's commit empties the browser's stores, this alarm among them. Until then the alarm stands, the checkpoint and the floor do not move, and nothing is verified (below). Its id is its own (M2), so that it is raised whatever break of the same record is kept |
+| `stranger:<id>` | `An answer was recorded in your {name}'s name that it did not send` | A record above the floor that the audit attributes to this device, whose `answer_id` or `message_id` the journal does not hold: how the use of a copied key shows. An answer another tab of this browser signed raises none, the journal being the browser's. Where such a use is not shown is below ("What the rule leaves unchecked") | Notes when |
 | `device:<device id>` | `New device paired: {name} ({platform}), {time}` | A device that reads active in a sync's roster, or after a `roster` event of the stream, that is not this device and that this browser has not acknowledged. The first roster a browser reads is its seed: every device that reads active on it is taken as acknowledged, and nothing is raised | Notes when, and adds the device to those acknowledged, so that no later roster raises it again |
 
 A new pairing does not recover a break that is in hera's own chain: it
 verifies from the audit's base into the same record. A break ends when hera's
 one-year prune passes the checkpoint, which raises the prune's alarm and
 verifies from the base, the records between never checked, or when hera's
-audit is rewound and that alarm acknowledged. What to build in its place is
-John's to decide (below, "What W5 leaves").
+audit is restored to a head without the broken record and the browser is
+paired anew, as the rewound audit's alarm then asks. What to build in its
+place is John's to decide (below, "What W5 leaves").
 
-What the rewind's acknowledgement costs. The floor is written once and the
-acknowledgement does not move it, which is the native app's rule: the
-verification from the base holds to the journal again every record above the
-floor that the audit attributes to this browser. The journal lets go of a row
-after 30 days, so each answer that John gave from this browser longer ago than
-that, and that the restored audit still holds, is then raised as a stranger's,
-under the stranger's own line: one alarm each, false and loud, and one
-Acknowledge each. That is accepted over a floor raised at the acknowledgement
-(it is not all the rule costs: the next paragraph). The fix wave
-raised the floor at the acknowledgement to spare him those alarms (its X2: to
-the lowest audit head seen under the rewind), and four rounds of review found,
-in each form of that rule, an order in which a record written after a restore
-in this browser's name, above the floor the first page wrote, was never held
-to the journal: a second restore from an
-older backup, a lower head committed after the acknowledgement, a checkpoint
-put back by a page that was served before the restore, and a deeper restore
-that no check judged a rewind. The raised floor is withdrawn (the residual
-round's E11). Those four orders are cases of
-`test/core/security/watch.test.ts`, each run at a floor of 0 and each ending
-with the stranger raised,
-after `afterARewindIsAcknowledgedThisBrowsersAnswersOlderThanTheJournalReadAsStrangers`,
-which states the cost as built. There are two ways out of the false alarms. A
-new pairing of the browser: its stores are wiped, and its floor begins at the
-audit's head as it then stands. And, for the future, keeping the journal's
-rows for as long as hera keeps the audit, so that the verification from the
-base finds every row: John's decision, parked for W7 as `the journal kept for
-the audit's year`.
+A rewound audit asks for a new pairing (J51). Its alarm has no Acknowledge:
+its line tells John to pair this browser again, and it stands until he does.
+While a rewind's alarm stands no check writes a checkpoint or a verified
+time, whatever page arrives: a page that hera served before the restore, or
+an audit regrown past the checkpoint, links on and is still not written as
+verified, so the alarm is the one sign that the checks have stopped, and it
+stays until the new pairing. The rule is the store's own, in the transaction
+of each check's one write (`commit` of `state.ts`), since the store is every
+window's: a second window's check that read the checkpoint before the first
+window's commit raised the rewind is held by it too; and the watch tells its
+engine that such a page verified nothing, so that no further page of that
+sync is asked, and prunes no journal by a time that was not written. A new
+pairing's commit empties the browser's stores, so the browser starts clean
+at the restored audit's head: its first page is asked from record 0, the
+head of that page is its floor, and no alarm of the old pairing is kept,
+standing or acknowledged. What a new pairing cannot do is vouch for the
+records written in the old pairing's name before it: they lie at or below
+the new floor, and nothing holds them to a journal. The journal's 30 days
+stand (J43): no journal is kept for the audit's year. The store's cases are
+`aRewindTakesNoAcknowledgement` and
+`underAStandingRewindACommitPutsNoCheckpointAndNoVerifiedTime` of
+`test/core/security/state.test.ts`; the watch's, the five that follow
+`underARewindNoneOfThisBrowsersOwnOldAnswersIsRaised` of
+`test/core/security/watch.test.ts`, each a restore of hera's audit that ends
+with the one alarm standing, nothing verified and nothing raised falsely;
+the app's, to the new pairing,
+`aRewindsAlarmStandsUntilANewPairingWhichVerifiesTheRestoredAuditToItsHead`
+of `test/core/app/inboxApp.test.ts`; and in a browser,
+`aRewoundAuditOffersANewPairingAndNoAcknowledge` of `e2e/health.spec.ts`.
 
-What the rule leaves unchecked. The false alarms are not its only cost, and
-not every record written after a restore of hera's audit is held to the
-journal. Three orders stay silent under the floor written once. They come of
-the rule as built, which is the plan's and the native app's, and not of the
-residual round's change; the last re-review of that round measured each (its
-probes Q1, N8, O14 and Q2), and none is mended in W5 (the round's E12): they
-are John's to rule on (below, "What W5 leaves").
+What the rule leaves unchecked. W5 left three orders silent under the floor
+written once, and two of them are gone: (a), a record at or below the floor
+held to nothing after a restore of hera's audit to a head below the floor,
+and (b), a rewind found again under the checkpoint seq of a rewind whose
+alarm was kept acknowledged. A rewound audit now asks for a new pairing,
+which begins the browser's checks at the restored audit's head and keeps no
+acknowledged rewind (J51); and with no verification from the audit's base,
+the false alarms for this browser's own old answers are gone with them. One
+order stays, as built and not mended (it is John's Q6):
 
-- (a) **A record at or below the floor is held to nothing**, whenever it was
-  written. Where hera's audit is restored to a head below this browser's
-  floor (a backup older than the browser's first checked page, which for a
-  browser paired before W5's deploy is its first W5 page), the records that
-  hera then writes anew at or below the floor are verified and never held to
-  the journal: an answer among them in this browser's name, which it never
-  signed, raises no alarm, at the verification from the base or at any sync
-  after it. One window, one restore and no race are enough. The way out is a
-  new pairing of the browser after any restore of hera's audit.
-  `aRecordAtOrBelowTheFloorIsHeldToNothingAfterARestoreBelowTheFloor`
-  of `test/core/security/watch.test.ts` states it as built (floor 380, a
-  restore to 350, record 355 not raised), and a mend turns it.
-- (b) **A rewind found again under the checkpoint seq of a rewind whose alarm
-  is kept acknowledged is passed over** for the 30 days that record is kept,
-  an alarm whose id is kept not being raised a second time: no alarm stands,
-  nothing on screen says so, and the checks have stopped. It comes in two
-  ways: a page that hera served before the restore is committed by a second
-  window after John's Acknowledge and puts the checkpoint back at that seq;
-  or the audit regrows to exactly that seq, is verified, and is restored
-  again. A record written after the restore in this browser's name is then
-  not held while the acknowledged alarm is kept, and not at all where the
-  audit regrows past the checkpoint first, which reads as a break. It is of
-  the break's class and goes with the break's question for John (the fix
-  wave's X3; below, "The break: John's to decide").
 - (c) **Two windows at the browser's first checked page can each give a
   floor.** Each reads that none is kept, holds none of its page's records,
   and gives its page's head; the first put is kept. Where the lower head is
@@ -6380,17 +6365,17 @@ that the earlier phases left empty:
   check: the audit's head at the device's first verified page, which is the
   first audit page this browser checks. No record at or below it is held to
   the journal, so answers given before this browser kept one raise nothing.
-  Nor does a record that hera writes at or below it later: after a restore of
-  hera's audit to a head below the floor, the records written anew up to the
-  floor are held to nothing, unchecked and silent (above, "What the rule
-  leaves unchecked", (a)). And where two windows make that first check at
+  After a restore of hera's audit to a head below the checkpoint, whether
+  below the floor or above it, no record is called verified at all: the
+  rewind's alarm stands until a new pairing (above), whose first page writes
+  a floor of its own. And where two windows make that first check at
   the same time, each gives its own page's head and the first put is kept,
-  so that a record between the two heads can go unheld ((c) there).
-  Nothing raises it afterwards and nothing lowers it: no commit, and not the
-  acknowledgement of a rewind, which deletes the checkpoint and writes no
-  other key (above, with what that costs and what it leaves). The builds of the fix wave kept a
-  key `rewound_head` beside it and raised the floor to it at that
-  acknowledgement. Nothing reads or writes that key now, and a profile that
+  so that a record between the two heads can go unheld (above, "What the
+  rule leaves unchecked", (c)).
+  Nothing raises it afterwards and nothing lowers it: no commit and no
+  acknowledgement. The builds of the fix wave kept a
+  key `rewound_head` beside it and raised the floor to it where a rewind was
+  acknowledged. Nothing reads or writes that key now, and a profile that
   has one keeps it, unread, until its stores are wiped (W5 was not live).
 - **The roster watch**, `acknowledged` in the store `audit`: the ids of the
   devices this browser does not raise an alarm for, seeded once from the
@@ -6410,7 +6395,7 @@ before the other's check was written. Three rules keep one window from reading
 the other's progress as hera's fault. A commit keeps the higher checkpoint and
 the later verified time, in its own transaction, so a window whose check ends
 after another's moves neither back: a checkpoint goes back only at the
-acknowledgement of a rewind and at the stores' wipe. The watch remembers the
+stores' wipe. The watch remembers the
 seq it last gave its engine to ask from, and a page whose head is below the
 store's checkpoint but not below that seq is a page another window overtook,
 hera's audit having grown between the two answers: it raises nothing and

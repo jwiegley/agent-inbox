@@ -68,7 +68,7 @@ describe("the page fixture's acknowledgement of a new device's alarm", () => {
     const after = await audit(db);
     for (const key of ["alarm:chain:7", "alarm:chain:9", "alarm:rewind:905", "alarm:stranger:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "checkpoint", "floor", "verified_at"])
       expect(after.get(key), key).toStrictEqual(before.get(key));
-    // The rewind's checkpoint is kept: it is John's acknowledgement in the page, and no fixture's, that resets it.
+    // The rewind's checkpoint is kept: nothing but the stores' wipe at a new pairing takes it back, no fixture and no acknowledgement (J51).
     expect(await state.checkpoint()).toEqual(CHECKPOINT);
     // The two devices' alarms are acknowledged, and their devices joined the list.
     expect([after.get("alarm:device:dddddddddddd"), after.get("alarm:device:eeeeeeeeeeee")])

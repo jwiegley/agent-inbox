@@ -5,6 +5,11 @@
 // look-and-feel addendum, 4.1 and 4.3 to 4.5): the screen is its own scroller
 // and the root's own child, with the freshness line at its top and under it
 // the pairing card, which is the whole page under 700 CSS pixels.
+//
+// The screen stands over a paired page too: from a code's offer to the end
+// of its attempt, and while John asked to pair the browser again from a
+// rewound audit's alarm (John's J51; `pairingInFront` of core's inboxApp.ts).
+// There the paste field is drawn in its paired form (Unpaired.tsx).
 import { cloneElement } from "preact";
 import type { ComponentChildren, VNode } from "preact";
 import { useEffect, useRef } from "preact/hooks";
@@ -81,15 +86,18 @@ export function PairFailed({ line }: { line: string }) {
 // pairing, and keeps the button of the `ready` before it; `paired` is shown
 // here only until the app has opened on the new key, and keeps the wait's
 // view until then, since the unpaired line would be false of a browser hera
-// has just taken.
-function StepView({ app, step, last }: { app: InboxApp; step: PairingStep; last: Ready | Confirm | null }) {
+// has just taken. `paired` is whether the page keeps an active key: the
+// paste field then stands in its paired form, for a page that asked to be
+// paired again, with a failed attempt's line under it as on the unpaired
+// screen.
+function StepView({ app, step, last, paired }: { app: InboxApp; step: PairingStep; last: Ready | Confirm | null; paired: boolean }) {
   if (step.name === "ready") return <Tap app={app} replacing={step.replacing} posting={false} />;
   if (step.name === "posting") return <Tap app={app} replacing={last?.name === "ready" && last.replacing} posting={true} />;
   if (step.name === "confirm") return <Wait step={step} />;
   if (step.name === "paired" && last?.name === "confirm") return <Wait step={last} />;
   return (
     <>
-      <Unpaired app={app} />
+      <Unpaired app={app} paired={paired} />
       {step.name === "failed" && <PairFailed line={step.line} />}
     </>
   );
@@ -105,7 +113,7 @@ export function PairScreen({ app, freshness }: PairScreenProps) {
     <div class="pair">
       {freshness}
       <main class="card">
-        <StepView app={app} step={step} last={before.current} />
+        <StepView app={app} step={step} last={before.current} paired={signalOf(app.phase).value === "paired"} />
       </main>
     </div>
   );

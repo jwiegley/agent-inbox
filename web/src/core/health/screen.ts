@@ -37,8 +37,11 @@ export interface HealthRow { key: string; label: string | null; value: string; n
 // One block of the snapshot. `key` names the section, never shown; `title` is its heading.
 export interface HealthSection { key: string; title: string; rows: HealthRow[] }
 
-// One of the device's alarms that stand: its id, the line it was raised with, and since when.
-export interface HealthAlarm { id: string; text: string; since: string }
+// One of the device's alarms that stand: its id, the line it was raised
+// with, since when, and what its one control does: `pair` for a rewound
+// audit's, which takes no acknowledgement and offers the way to a new
+// pairing of the browser (John's J51), and `acknowledge` for every other.
+export interface HealthAlarm { id: string; text: string; since: string; act: "acknowledge" | "pair" }
 
 // The whole of Health but this device and the controls, which are the screen's.
 export interface HealthScreen { freshness: string; asOf: string | null; alarms: HealthAlarm[]; sections: HealthSection[]; updateReady: boolean }
@@ -177,8 +180,9 @@ function sectionsOf(health: Health, clock: Clock): HealthSection[] {
 // `connection`, with `alarms` counted and `updateReady` named. `asOf` is the
 // time of hera's snapshot with its seconds, null with no snapshot and for one
 // that gives no time. `alarms` are those handed in, which are the device's
-// alarms that stand, in their order, each with the line it was raised with
-// and since when. `sections` are the snapshot's, none with no snapshot.
+// alarms that stand, in their order, each with the line it was raised with,
+// since when, and the act of its control, by its kind. `sections` are the
+// snapshot's, none with no snapshot.
 // `updateReady` is the caller's own, for the screen's Reload.
 export function healthScreen(p: {
   state: SyncState["name"]; connection: Connection; health: Health | null; counts: Counts | null; alarms: readonly DeviceAlarm[]; updateReady: boolean;
@@ -190,7 +194,8 @@ export function healthScreen(p: {
     freshness: freshnessText(freshnessSegments({ state: p.state, connection: p.connection, alarms: p.alarms.length, health: p.health, counts: p.counts,
       updateReady: p.updateReady, nowMs: p.nowMs, timeZone: p.timeZone })),
     asOf: at === null ? null : L.asOf(L.hms(at, p.timeZone)),
-    alarms: p.alarms.map((alarm) => ({ id: alarm.id, text: alarm.text, since: L.since(timeOf(alarm.raised_at, clock) ?? L.noValue) })),
+    alarms: p.alarms.map((alarm) => ({ id: alarm.id, text: alarm.text, since: L.since(timeOf(alarm.raised_at, clock) ?? L.noValue),
+      act: alarm.kind === "chainRewound" ? "pair" : "acknowledge" })),
     sections: p.health === null ? [] : sectionsOf(p.health, clock),
     updateReady: p.updateReady,
   };

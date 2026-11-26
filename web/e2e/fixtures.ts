@@ -517,7 +517,8 @@ const VIEWER_REPORT = "style-src-attr inline";
 // of any other kind is left exactly as it is: a broken or rewound chain or
 // a stranger's answer that the product raised on this profile, by a fault
 // or by a test, stands in the next test's page, and a spec that raises one
-// clears it itself through the page's own Acknowledge. The page is left at
+// raises it on a device of its own or clears it itself through the page's
+// own Acknowledge, which a rewound chain's alarm has not. The page is left at
 // that path. Its load is one request of the address's limit and no load of
 // the client, so the clock of `paced` is moved by one request's worth and
 // no further. In WebKit (`engine`) the load leaves the viewer's one report

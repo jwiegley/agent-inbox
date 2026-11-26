@@ -7,7 +7,9 @@
 // "the design" is the web app's own. Nine members have none of the three: the
 // design asks for each and gives no text, so their words are this client's
 // own, each marked "Own" in its comment (the plan of History, Health and the
-// app, Appendix A).
+// app, Appendix A). One more has none of the three and is not this client's
+// own either: `pairAgain`, John's own word by his decision, marked so in its
+// comment, which enters C11.7 at the parity pass's close.
 //
 // The middle dot of C10.2's lines is written as its escape, "\u00B7", and so
 // are the pill's arrow, the full swipe's star, the deadline's clock and the
@@ -1459,6 +1461,15 @@ export function auditPrunedPastCheckpoint(seq: number): string {
 // C11.7; Lines.swift. An audit whose head is below `seq`, the checkpoint this device had verified.
 export function auditEndsBeforeCheckpoint(seq: number): string {
   return "The audit ends before this device's checkpoint at record " + seq + ".";
+}
+
+// John's own word (W7; his J51, and his J58 on the plan's Q33, which accepted the words as proposed). The instruction after a rewound audit's line.
+export const pairAgain = "Pair this browser again.";
+
+// The line of a web device's alarm for an audit that ends before its checkpoint (J51): C11.7's line, then the instruction, since the alarm takes no
+// acknowledgement and stands until the browser is paired anew.
+export function auditRewound(seq: number): string {
+  return auditEndsBeforeCheckpoint(seq) + " " + pairAgain;
 }
 
 // S12.9, C11.8 (`answer-unsigned`); Lines.swift. An answer recorded in this device's name that its journal lacks, and since John's decision

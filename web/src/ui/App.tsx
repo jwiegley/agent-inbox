@@ -56,6 +56,7 @@
 import { useComputed, useSignal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef } from "preact/hooks";
+import { pairingInFront } from "../core/app/inboxApp";
 import type { InboxApp } from "../core/app/inboxApp";
 import { KeyReader } from "../core/app/keyMap";
 import type { KeyAction } from "../core/app/keyMap";
@@ -562,8 +563,9 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
   const phase = signalOf(app.phase).value;
   const step = signalOf(app.pairing.step).value;
   // The pairing screens stand while the page is unpaired, and over a paired
-  // page from a code's offer to the end of its attempt.
-  const pairing = phase === "unpaired" || step.name === "ready" || step.name === "posting" || step.name === "confirm";
+  // page from a code's offer to the end of its attempt, and while John asked
+  // to pair the browser again from a rewound audit's alarm (J51): core's rule.
+  const pairing = pairingInFront(phase, step.name, signalOf(app.pairAgain).value);
   // The frame is drawn on a paired page with no pairing screen in front, and
   // the one navigation with it, as the root's first child. Its Health entry
   // carries the count of the device's alarms that stand.

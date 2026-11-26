@@ -273,6 +273,8 @@ const constants: [string, string][] = [
   ["thisBrowser", "this browser"],
   // Own, pending John's word (W5's fix wave, X6): not in C11 until he rules.
   ["reloadDropsReply", "Reload and lose the reply you began?"],
+  // John's own word (J58, for his J51): the instruction after a rewound audit's line. Entered in C11.7 at W7's close.
+  ["pairAgain", "Pair this browser again."],
 ];
 
 describe("the lines this client composes", () => {
@@ -492,6 +494,8 @@ describe("the lines this client composes", () => {
     expect(L.auditChainBroke(412)).toBe("The audit chain broke at record 412.");
     expect(L.auditPrunedPastCheckpoint(1000000)).toBe("The audit was pruned past this device's checkpoint at record 1000000.");
     expect(L.auditEndsBeforeCheckpoint(905)).toBe("The audit ends before this device's checkpoint at record 905.");
+    // The web's alarm of it: that line and the instruction (J51).
+    expect(L.auditRewound(905)).toBe("The audit ends before this device's checkpoint at record 905. Pair this browser again.");
     expect(L.strangerAnswer("Cafe\u0301 ")).toBe("An answer was recorded in your Cafe\u0301 's name that it did not send");
     expect(L.newDevicePaired("Phone Safari", "web", "14:02")).toBe("New device paired: Phone Safari (web), 14:02");
   });

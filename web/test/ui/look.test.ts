@@ -530,6 +530,21 @@ describe("the pairing screens (4.3 to 4.5)", () => {
     expect(unpaired).toMatch(/<label class="field-label" for=\{FIELD_ID\}>\s*\{L\.pasteHint\}\s*<\/label>\s*<input\s+ref=\{field\}\s+class="field"\s+id=\{FIELD_ID\}\s+data-testid="pair-paste"\s+type="text"/);
     expect(unpaired.match(/<input\b/g)).toHaveLength(1);
   });
+
+  // Over a paired page that asked to be paired again (J51; the plan's
+  // decision 20) the same field stands under the same hint, without the line
+  // that says the browser is not paired, which would be false there, and
+  // with a plain Cancel under the form that lets the screen go. The screen
+  // says which form by the app's phase.
+  it("onAPairedPageThePasteFieldStandsWithoutTheUnpairedLineAndWithItsCancel", () => {
+    expect(unpaired).toContain("export function Unpaired({ app, paired = false }: UnpairedProps) {");
+    expect(unpaired).toContain('{!paired && <p data-testid="unpaired">{L.notPaired}</p>}');
+    expect(unpaired).toMatch(/<\/form>\s*\{paired && \(\s*<Button testid="pair-again-cancel" onClick=\{\(\) => app\.leavePairAgain\(\)\}>\s*\{L\.cancel\}\s*<\/Button>\s*\)\}/);
+    expect(unpaired.match(/L\.notPaired|pair-again-cancel/g)).toEqual(["L.notPaired", "pair-again-cancel"]);
+    expect(screen).toContain('<StepView app={app} step={step} last={before.current} paired={signalOf(app.phase).value === "paired"} />');
+    expect(screen).toContain("<Unpaired app={app} paired={paired} />");
+    expect(screen.match(/<Unpaired /g)).toHaveLength(1);
+  });
 });
 
 describe("the freshness line (4.10)", () => {

@@ -4,15 +4,17 @@
 // or a device reads active that this browser has not acknowledged. An alarm's
 // `id` names what it is about, so one finding raises one alarm however many
 // syncs find it again; it stands until John acknowledges it, and is kept
-// after that as the record (security/state.ts).
+// after that as the record (security/state.ts). One kind takes no
+// acknowledgement: an audit that ends before the checkpoint asks for a new
+// pairing of the browser in its own line, and stands until the stores are
+// wiped (John's J51).
 //
 // A break and a prune past the checkpoint share the id `chain:<seq>`, as the
 // native app has them. An audit that ends before the checkpoint has an id of
-// its own, `rewind:<seq>`, where the native app's is `chain:<seq>` too: its
-// acknowledgement alone resets the checkpoint, so a kept break of the same
-// record must not pass it over, and its own record, once acknowledged, must
-// not silence a later break there. No reader takes an id apart: what an
-// alarm is, is its `kind`.
+// its own, `rewind:<seq>`, where the native app's is `chain:<seq>` too: it
+// stands whatever is acknowledged, so a kept break of the same record must
+// not pass it over, and its own record must not silence a later break
+// there. No reader takes an id apart: what an alarm is, is its `kind`.
 import * as L from "../lines";
 import type { Device } from "../wire/device";
 import { parseWireTime } from "../wire/time";
@@ -21,8 +23,9 @@ import { parseWireTime } from "../wire/time";
 // - `chainBroken`: a record does not follow the last one verified, or the
 //   audit was pruned past the checkpoint.
 // - `chainRewound`: the audit ends before the checkpoint. Its kind is its
-//   own, and so is its id, since John's acknowledgement of it, and of no
-//   other alarm, resets the checkpoint (C2.4).
+//   own, and so is its id, since it alone takes no acknowledgement, holds
+//   every check's checkpoint and verified time while it stands, and offers
+//   the way to a new pairing in an Acknowledge's place (C2.4; J51).
 // - `strangerAnswer`: an answer, a message or another signed write in this
 //   device's name that its journal lacks.
 // - `newDevice`: a device that reads active and that this browser has not
@@ -64,9 +67,10 @@ export function chainPruned(seq: number, at: string): DeviceAlarm {
 // The audit's head is below `seq`, this device's checkpoint, so the chain
 // was rewound or replaced on hera (C2.4). Its id is its own, `rewind:<seq>`,
 // so that it is raised whatever break of record `seq` is kept (the head of
-// this file).
+// this file), and its line carries the instruction to pair the browser
+// again, which is the one way it ends (J51).
 export function chainRewound(seq: number, at: string): DeviceAlarm {
-  return chain("rewind:" + seq, "chainRewound", L.auditEndsBeforeCheckpoint(seq), at);
+  return chain("rewind:" + seq, "chainRewound", L.auditRewound(seq), at);
 }
 
 // The audit attributes `id`, an answer's, a message's or that of another

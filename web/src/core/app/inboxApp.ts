@@ -78,7 +78,7 @@
 // the engine that carries counts, a page's and a `counts` frame's alike, and
 // to 0 once a revocation's wipe was made.
 //
-// The screens read the cells and call the four methods. Nothing here draws.
+// The screens read the cells and call the methods. Nothing here draws.
 import { KeyStore, fingerprint } from "../crypto/key";
 import type { ActiveKey } from "../crypto/key";
 import { GatewayClient } from "../net/client";
@@ -104,6 +104,7 @@ import type { Health } from "../wire/health";
 import type { Item } from "../wire/item";
 import type { Counts } from "../wire/sync";
 import { PairingFlow } from "./pairingFlow";
+import type { PairingStep } from "./pairingFlow";
 import { InboxSession } from "./session";
 import type { ScreenNow } from "./session";
 import { UpdateWatch } from "./update";
@@ -157,6 +158,17 @@ export interface AppEnv {
 // - unpaired: the page keeps no active key (`This browser is not paired.`).
 // - paired: it keeps one, and an engine works for it.
 export type Phase = "starting" | "unpaired" | "paired";
+
+// Whether a pairing screen stands in the frame's place, for a page in
+// `phase` whose pairing flow is at `step`: while the page is unpaired; from
+// a code's offer to the end of its attempt, whatever the page; and over a
+// paired page while `again`, John having asked to pair the browser again
+// from a rewound audit's alarm (J51; `InboxApp.pairAgain`), through its
+// paste field and a failed attempt's line. A page that has not started
+// draws none for the asking.
+export function pairingInFront(phase: Phase, step: PairingStep["name"], again: boolean): boolean {
+  return phase === "unpaired" || step === "ready" || step === "posting" || step === "confirm" || (phase === "paired" && again);
+}
 
 // This device, as Settings shows it.
 export interface DeviceSummary {
@@ -299,6 +311,12 @@ export class InboxApp {
   // push.ts); null without a pairing, from a pairing's end until the next is
   // opened, and in a page that was handed no push port.
   readonly push: Cell<PushModel | null> = new Cell<PushModel | null>(null);
+  // Whether John asked to pair this browser again, from the control of a
+  // rewound audit's alarm (J51): the pairing screen then stands over the
+  // paired page with its paste field (`pairingInFront`). False at the start,
+  // and again once he lets it go or the pairing it was asked of is the
+  // page's no more.
+  readonly pairAgain: Cell<boolean> = new Cell<boolean>(false);
 
   readonly #db: IDBDatabase;
   readonly #origin: string;
@@ -328,6 +346,8 @@ export class InboxApp {
   // for, settled or on its way: a pairing's push is read only after it. It
   // never rejects.
   #pushEnded: Promise<void> = Promise.resolve();
+  // The point of the key of the pairing that `pairAgain` was asked of; null while it is not asked.
+  #pairAgainOf: string | null = null;
 
   constructor(env: AppEnv) {
     this.#db = env.db;
@@ -444,6 +464,34 @@ export class InboxApp {
     return this.#inForce?.watch.acknowledge(id) ?? Promise.resolve();
   }
 
+  // John pressed the control of a rewound audit's alarm (J51), which takes
+  // no acknowledgement: the pairing screen is asked to stand over the paired
+  // page, where a pairing link is pasted. `pairAgain` turns true while a
+  // pairing is in force, and nothing happens otherwise: an unpaired page
+  // shows that screen already. Nothing is sent to hera, and nothing of the
+  // pairing in force changes until hera has taken a new one. It never
+  // rejects.
+  //
+  // It is asked of the pairing in force, and is let go where that pairing
+  // is the page's no more (`#open`): at a new pairing's commit, at a
+  // revocation, and once the page runs under a key another window paired.
+  // An attempt that failed, and a commit that found nothing to make, leave
+  // the page under the same key, and the screen that was asked for stands.
+  askPairAgain(): Promise<void> {
+    const inForce = this.#inForce;
+    if (this.phase.get() === "paired" && inForce !== null) {
+      this.#pairAgainOf = inForce.point;
+      this.pairAgain.set(true);
+    }
+    return Promise.resolve();
+  }
+
+  // John let the pairing screen go that he asked for (`askPairAgain`): the paired page stands as it did, its alarm with it.
+  leavePairAgain(): void {
+    this.#pairAgainOf = null;
+    this.pairAgain.set(false);
+  }
+
   // Takes the code of a pairing link the page was opened with. Nothing is sent before the tap (5.2).
   offerCode(code: string): Promise<void> {
     return this.pairing.offer(code);
@@ -501,6 +549,8 @@ export class InboxApp {
     if (this.#inForce !== null) this.#end(this.#inForce);
     if (this.#closed) return;
     const paired = await this.#activeDevice();
+    // A pairing that was to be made again (`askPairAgain`) is the page's no more: the screen that was asked for goes with it.
+    if (this.#pairAgainOf !== null && paired?.key.point !== this.#pairAgainOf) this.leavePairAgain();
     if (paired === null) {
       this.#unpaired();
       return;

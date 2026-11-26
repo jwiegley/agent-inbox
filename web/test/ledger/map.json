@@ -527,5 +527,10 @@
         "test/core/chat/modelSend.test.ts#aClosedPositronChatsUndoneTextIsNeverStoredAndIsHandedBackOnce"
       ]
     }
+  },
+  "SyncEngineContractTests.swift": {
+    "acknowledgingTheRewindResetsTheCheckpointAndKeepsTheAlarm": {
+      "none": "a web device's rewound audit takes no acknowledgement and asks for a new pairing (J51; the design's 5.5)"
+    }
   }
 }

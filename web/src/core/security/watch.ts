@@ -33,6 +33,18 @@
 //   an answer this browser signed, wherever that tab's commit and prune fall
 //   among this one's reads.
 //
+// An audit that ends before the checkpoint, hera's audit having been rewound
+// or restored, raises an alarm that takes no acknowledgement and stands
+// until the browser is paired anew (John's J51; state.ts). While it stands
+// nothing is verified, whatever page arrives: the store's commit puts no
+// checkpoint and no verified time under it, and each check here reads the
+// outcome from the alarms that stand after its commit. Where a rewind's is
+// among them, the engine is told that the page verified none, as after a
+// break, so that it asks no further page of that sync; the seq this watch
+// holds is not moved to a checkpoint the commit did not keep; and the
+// journal is not pruned by a verified time that was not written. The
+// standing alarm is the one sign that the checks have stopped.
+//
 // A check that fails, because the store or the journal could not be read or
 // written, writes nothing: the checkpoint stays, the same records are asked
 // for again by the next sync, and the alarms are as they were. What failed
@@ -74,8 +86,10 @@ export interface WatchDeps {
 // What an audit verdict raises, in order, and the checkpoint it leaves to
 // keep: none after a break and after an audit that ends before the
 // checkpoint, so that the stored one stays and the next sync is asked for
-// the same records. A prune past the checkpoint raises its alarm and then
-// whatever the check from the base came to.
+// the same records. The alarm of an audit that ends before the checkpoint
+// then stands until a new pairing, and no later check moves the checkpoint
+// under it (the head of this file). A prune past the checkpoint raises its
+// alarm and then whatever the check from the base came to.
 function applied(verdict: AuditVerdict, at: string): { alarms: DeviceAlarm[]; checkpoint: AuditCheckpoint | null } {
   switch (verdict.type) {
     case "ok": return { alarms: [], checkpoint: verdict.checkpoint };
@@ -124,11 +138,13 @@ export class SecurityWatch {
   // the watch then does not know what the store held when the page was asked
   // for, and no page is taken for one another tab overtook.
   #asked: number | null = null;
-  // Whether the check of the last audit page taken came to a checkpoint. It
-  // is false only once such a check came to none, the chain having broken,
-  // the page having stopped short of its head or the audit ending before the
-  // checkpoint, and what it raised was written.
-  // So it is true before any page, and stays true where a check failed.
+  // Whether the check of the last audit page taken came to a checkpoint
+  // that the store kept. It is false only once such a check came to none,
+  // the chain having broken, the page having stopped short of its head or
+  // the audit ending before the checkpoint, and what it raised was written;
+  // and once a check found a rewound audit's alarm standing after its write,
+  // under which no checkpoint is kept (the head of this file).
+  // So it is true before any change, and stays true where a check failed.
   #verified = true;
 
   constructor(deps: WatchDeps) {
@@ -192,10 +208,11 @@ export class SecurityWatch {
   }
 
   // John acknowledged the alarm `id`: the store notes when, with what
-  // follows from it (state.ts), and the alarm leaves the cell. Nothing is
-  // sent to hera. It never rejects: where the store could not keep it, the
-  // alarm stands as it did, and what the store failed with is handed to
-  // `onFault`.
+  // follows from it (state.ts), and the alarm leaves the cell. A rewound
+  // audit's alarm takes none: the store writes nothing, and it stands.
+  // Nothing is sent to hera. It never rejects: where the store could not
+  // keep it, the alarm stands as it did, and what the store failed with is
+  // handed to `onFault`.
   acknowledge(id: string): Promise<void> {
     return this.#queued(async () => {
       const { state, now } = this.#deps;
@@ -296,13 +313,21 @@ export class SecurityWatch {
     if (this.#stopped) return;
     const writes = write.checkpoint !== undefined || write.verifiedAtMs !== undefined || write.floor !== undefined || write.seedAcknowledged !== undefined;
     if (writes || raise.length > 0) await state.commit(write);
-    if (write.checkpoint !== undefined) this.#seq = write.checkpoint.seq;
     // Told only now, with the alarm of the break kept.
     if (verifiedNone) this.#verified = false;
     // Whatever this change raised: what another tab raised or John
-    // acknowledged in it shows here too.
-    this.#show(await state.standing());
-    if (write.verifiedAtMs !== undefined && !this.#stopped) await journal.prune(nowMs, write.verifiedAtMs);
+    // acknowledged in it shows here too. And the alarms that stand say what
+    // the commit kept (the head of this file): under a rewound audit's,
+    // whichever window raised it, it put neither the checkpoint nor the
+    // verified time. Where one was raised only after this commit, the seq
+    // held here lags the store's until the engine's next question reads it
+    // (`auditAfter`), which costs nothing.
+    const standing = await state.standing();
+    const rewound = standing.some((alarm) => alarm.kind === "chainRewound");
+    if (rewound) this.#verified = false;
+    else if (write.checkpoint !== undefined) this.#seq = write.checkpoint.seq;
+    this.#show(standing);
+    if (write.verifiedAtMs !== undefined && !rewound && !this.#stopped) await journal.prune(nowMs, write.verifiedAtMs);
   }
 
   // The chain's check of an audit page: its alarms are added to `raise`, and

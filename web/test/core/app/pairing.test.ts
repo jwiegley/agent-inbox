@@ -19,6 +19,7 @@
 // test's name is that test on this flow.
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { pairingInFront } from "../../../src/core/app/inboxApp";
 import { codeFromFragment, codeFromLocation, codeFromPaste } from "../../../src/core/app/pairLink";
 import { PENDING_MS, POLL_MS, PairingFlow } from "../../../src/core/app/pairingFlow";
 import type { PairingDeps, PairingStep } from "../../../src/core/app/pairingFlow";
@@ -1850,6 +1851,24 @@ describe("a pasted link (5.2)", () => {
 describe("the flow and the app together (5.2, 5.5)", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  // When the pairing screen stands in the frame's place (J51; the plan's
+  // decision 20): while the page is unpaired; from a code's offer to the end
+  // of its attempt, whatever the page; and over a paired page that asked to
+  // be paired again, through its paste field and a failed attempt's line.
+  // A page that has not started draws none.
+  it("thePairingScreenStandsOverAPairedPageOnlyWhileAskedOrWhileAnAttemptRuns", () => {
+    expect(pairingInFront("paired", "idle", false)).toBe(false);
+    expect(pairingInFront("paired", "idle", true)).toBe(true);
+    expect(pairingInFront("paired", "failed", true)).toBe(true);
+    expect(pairingInFront("paired", "ready", false)).toBe(true);
+    expect(pairingInFront("paired", "posting", false)).toBe(true);
+    expect(pairingInFront("paired", "confirm", false)).toBe(true);
+    expect(pairingInFront("unpaired", "idle", false)).toBe(true);
+    expect(pairingInFront("starting", "idle", true)).toBe(false);
+    // As built before it: a failed attempt on a paired page that did not ask leaves the frame, and so does the step `paired`.
+    expect([pairingInFront("paired", "failed", false), pairingInFront("paired", "paired", false)]).toEqual([false, false]);
   });
 
   // PairingFlowContractTests.aPairingKnowsHerasWholeRoster. The Swift's known

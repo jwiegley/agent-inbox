@@ -8,25 +8,27 @@
 // alarms standing, which acknowledges one; Reload's coming, which moves no
 // Acknowledge (W7's Task 17); the alarm of an answer that the
 // audit records in this device's name and its journal lacks (Review Focus
-// 3); and the alarm of an audit record that does not link, past which
-// nothing is verified.
+// 3); the alarm of an audit record that does not link, past which
+// nothing is verified; and the alarm of an audit that ends before the
+// device's checkpoint, which has no Acknowledge and offers the way to a new
+// pairing, at which the browser starts clean (John's J51; W7's Task 46).
 //
 // The alarms of a pairing are raised on the worker's profile, by a second
 // browser paired in the test's own (`secondProfile`), which the test's end
 // revokes; the alarm that the second test leaves standing, the one that the
 // double click's test leaves and the one that Reload's test leaves, is a new
-// device's, which the fixtures acknowledge before the next test's page runs. The stranger's alarm and
-// the chain's are raised on a device of the test's own, so that neither
-// stands on the worker's profile for a later test, whatever became of this
-// one.
+// device's, which the fixtures acknowledge before the next test's page runs. The stranger's alarm, the
+// chain's and the rewound audit's are raised on a device of the test's own,
+// so that none stands on the worker's profile for a later test, whatever
+// became of this one.
 //
-// What the file types and leaves, in a project. Typed operations: three,
-// each an answer to a poll declared for dev-prose, on two devices, with
-// `> Keep` typed into dev-prose's pane three times. It leaves no declared
+// What the file types and leaves, in a project. Typed operations: four,
+// each an answer to a poll declared for dev-prose, on three devices, with
+// `> Keep` typed into dev-prose's pane four times. It leaves no declared
 // question standing, no device of its own active, and on the worker's
 // profile no alarm but a new device's.
 import type { BrowserContext, Locator, Page } from "@playwright/test";
-import { expect, LIVE_WAIT_MS, paced, pairIn, test } from "./fixtures";
+import { expect, FORBIDDEN_LINE, LIVE_WAIT_MS, noteDevice, paced, pairCode, pairIn, shownDeviceId, takeLines, test } from "./fixtures";
 import {
   alarmIds, answered, declaredPoll, HEX64, markWindow, openHealth, PROSE, sameWindow, secondProfile, STORAGE_LINES, syncNow, SYNCS, toTheStream,
 } from "./support/appPage";
@@ -34,7 +36,8 @@ import { backToFirstBundle, secondBundle, serveBundle } from "./support/bundle";
 import { objectOf } from "./support/digest";
 import { readEnv } from "./support/env";
 import { typedIn } from "./support/fleet";
-import { uniqueName } from "./support/gateway";
+import { startPair, uniqueName } from "./support/gateway";
+import { fits } from "./support/look";
 import { ACT_WAIT_MS, alter, live, member, openStream, setVisibility, watch } from "./support/page";
 import type { Watched } from "./support/page";
 import { movedSince, standsAtRest } from "./support/parity";
@@ -135,6 +138,24 @@ function auditAsks(page: Page): () => string[] {
     asked.push(new URL(url).searchParams.get("audit_after") ?? "");
   });
   return () => [...asked];
+}
+
+// One sync that a page asked for: the device that signed it, how many events it asked for, and its `audit_after`.
+interface SyncAsked { signer: string; limit: string; auditAfter: string }
+
+// Every sync that `page` asks for from now on, in order. The signer is the device of the key id that the request's
+// `Signature-Input` names (C4.2), "" where it names none. A pairing's own question while hera waits is a sync too,
+// asked with `limit=1` under the device hera gave it.
+function syncsAsked(page: Page): () => Promise<SyncAsked[]> {
+  const asked: Promise<SyncAsked>[] = [];
+  page.on("request", (request) => {
+    const url = request.url();
+    if (request.method() !== "GET" || !URL.canParse(url) || new URL(url).pathname !== "/v1/sync") return;
+    const query = new URL(url).searchParams, limit = query.get("limit") ?? "", auditAfter = query.get("audit_after") ?? "";
+    asked.push(request.allHeaders().then((headers) => /keyid="([^"]+)\.sig"/.exec(headers["signature-input"] ?? "")?.[1] ?? "", () => "")
+      .then((signer) => ({ signer, limit, auditAfter })));
+  });
+  return () => Promise.all(asked);
 }
 
 test.beforeEach(() => {
@@ -421,4 +442,97 @@ test("aLinkThatDoesNotVerifyRaisesItsAlarmAndIsNotVerifiedPast", async ({ fresh 
   expect(after.length, "the syncs asked for since").toBeGreaterThan(0);
   expect([...new Set(after)], "the audit_after of each sync after the break").toEqual([String(seq - 1)]);
   expect(await alarmIds(page)).toEqual(["chain:" + String(seq)]);
+});
+
+// A rewound audit asks for a new pairing (John's J51; W7's Task 46). The device has verified hera's audit past its
+// start; from then on every sync is served an audit of no record whose head is 0, as after a restore of hera's
+// store from a backup older than the device's checkpoint. The alarm's line carries the instruction, and it has no
+// Acknowledge: in its place `Pair this browser` opens the pairing screen over the paired page, with the paste field
+// under its hint, no line that the browser is not paired, and a Cancel that returns to Health with the alarm
+// standing. A link pasted there asks before it replaces the pairing, as any link does; and the new pairing's
+// commit empties the browser's stores, so the page is the new device with no alarm, and its first sync asks hera's
+// audit, served as it stands again, from record 0.
+test("aRewoundAuditOffersANewPairingAndNoAcknowledge", async ({ fresh, guard }, info) => {
+  test.setTimeout(HEALTH_TEST_MS);
+  const poll = declaredPoll(askOf("rewind", info.project.name));
+  const { page, deviceId } = await ownDevice(fresh, "rewind");
+  const asks = auditAsks(page), syncs = syncsAsked(page);
+  const line = page.getByTestId("freshness"), alarm = page.getByTestId("alarm"), pair = page.getByTestId("alarm-pair");
+
+  // An answer of the device's own is a record for the audit, and the sync after it asks from the device's
+  // checkpoint, which is past the audit's start.
+  await answered(page, poll, typedIn(PROSE));
+  await syncNow(page);
+  await expect.poll(() => Number(asks().at(-1) ?? "0"), { message: "the audit_after of the device's last sync", timeout: ACT_WAIT_MS }).toBeGreaterThan(0);
+  await openHealth(page);
+  expect(await alarmIds(page)).toEqual([]);
+
+  // hera's audit, as every sync serves it from now on: no record, no more, and a head of 0.
+  const serveHerasOwn = await alter(page, SYNCS, (answer) => {
+    const heras = objectOf(answer);
+    return { ...heras, audit: { ...objectOf(heras["audit"]), records: [], more: false, head: 0 } };
+  });
+  const before = asks().length;
+  await syncNow(page);
+  await expect.poll(() => alarmIds(page), { timeout: ACT_WAIT_MS }).toHaveLength(1);
+  const [id = ""] = await alarmIds(page);
+  expect(id).toMatch(/^rewind:\d+$/);
+  const n = id.slice("rewind:".length);
+  // Its number is the checkpoint's: what the sync that was served the rewound audit asked from, and every sync since.
+  expect([...new Set(asks().slice(before))], "the audit_after of each sync under the rewound audit").toEqual([n]);
+  await expect(page.getByTestId("alarm-text")).toHaveText("The audit ends before this device's checkpoint at record " + n + ". Pair this browser again.");
+  await expect(alarm.getByTestId("alarm-ack")).toHaveCount(0);
+  await expect(pair).toHaveCount(1);
+  await expect(pair).toHaveText("Pair this browser");
+  await expect(line).toHaveAttribute("data-alarms", "1");
+  await expect(line).toHaveAttribute("data-state", "live");
+
+  // Its one control, once it takes a press: the pairing screen, over the paired page.
+  await expect(pair).toBeEnabled();
+  await pair.click();
+  const field = page.getByTestId("pair-paste"), cancel = page.getByTestId("pair-again-cancel");
+  await expect(field).toBeVisible();
+  await expect(page.locator('label[for="pair-paste"]')).toHaveText("Paste the pairing link from agent-inbox pair on hera.");
+  await expect(page.getByTestId("unpaired")).toHaveCount(0);
+  await expect(cancel).toHaveText("Cancel");
+  await expect(page.getByTestId("health")).toHaveCount(0);
+  await fits(page);
+
+  // Cancel: Health again, the alarm standing.
+  await cancel.click();
+  await expect(page.getByTestId("health")).toBeVisible();
+  expect(await alarmIds(page)).toEqual([id]);
+  await expect(line).toHaveAttribute("data-alarms", "1");
+
+  // The control again, and a link pasted there: the question, Replace, the code, and hera's audit served as it stands.
+  await expect(pair).toBeEnabled();
+  await pair.click();
+  await expect(field).toBeVisible();
+  await serveHerasOwn();
+  const pairing = startPair(uniqueName("again"));
+  try {
+    await field.fill(await pairing.link());
+    await field.press("Enter");
+    await expect(page.getByTestId("pair-question")).toHaveText("Replace this browser's pairing?");
+    await page.getByTestId("pair-replace").click();
+    const code = await pairCode(page);
+    expect(await pairing.shown(), "the terminal's comparison code is the page's").toBe(code);
+    const paired = await pairing.confirm();
+    noteDevice(fresh, paired);
+    expect(paired).not.toBe(deviceId);
+
+    // The page is the new device, live, with no alarm: the browser's stores were emptied at the pairing's commit.
+    await page.getByTestId("nav-health").click({ timeout: LIVE_WAIT_MS });
+    await expect.poll(() => shownDeviceId(page), { message: "the page runs as the device that the terminal printed", timeout: LIVE_WAIT_MS }).toBe(paired);
+    await expect(line).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
+    expect(await alarmIds(page)).toEqual([]);
+    await expect(line).toHaveAttribute("data-alarms", "0");
+    // And it starts clean: the first sync that the new device's engine made asked hera's audit from record 0.
+    const [first] = (await syncs()).filter((sync) => sync.signer === paired && sync.limit !== "1");
+    expect(first?.auditAfter, "the audit_after of the new device's first sync").toBe("0");
+  } finally {
+    pairing.kill();
+  }
+  // The refusals of the questions asked while hera waited; once the page is live it is refused nothing.
+  takeLines(guard, FORBIDDEN_LINE);
 });

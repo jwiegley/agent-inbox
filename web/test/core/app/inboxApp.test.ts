@@ -821,6 +821,18 @@ describe("the key another window changed (7.8)", () => {
     expect([one.device.get()?.deviceId, one.syncState.get(), two.syncState.get()]).toEqual([DEVICE, { name: "live" }, { name: "live" }]);
   });
 
+  // A window that asked to be paired again (J51) asked it of the pairing it
+  // then ran under: once it runs under the key another window paired, the
+  // pairing screen it asked for stands no more.
+  it("aWindowThatAskedToPairAgainLetsItGoOnceItRunsUnderAnotherWindowsPairing", async () => {
+    const { two } = await oneRepairsBesideTwo();
+    await two.askPairAgain();
+    expect([two.device.get()?.deviceId, two.pairAgain.get()]).toEqual([EARLIER, true]);
+    closeStream(openStreams(EARLIER)[0]!);
+    await clock.advance(1_000);
+    expect([two.phase.get(), two.device.get()?.deviceId, two.pairAgain.get()]).toEqual(["paired", DEVICE, false]);
+  });
+
   it("aWindowRestartsUnderTheDatabasesKeyWhenItIsShownAgain", async () => {
     const { two } = await oneRepairsBesideTwo();
     two.setVisible(false);
@@ -1750,6 +1762,86 @@ describe("the watch of the pairing in force (5.5)", () => {
     expect([await auditKept("checkpoint"), await auditKept("alarm:device:eeeeeeeeeeee"), app.alarms.get()]).toEqual([{ seq: 0, hash: "0".repeat(64) }, undefined, []]);
   });
 
+  // J51: a rewound audit's alarm takes no acknowledgement and stands, the
+  // page live under it (J44), until the browser is paired anew. The new
+  // pairing's commit empties the store `audit` with the rest (commitPairing),
+  // so the new device's watch begins from nothing, as in the test above: its
+  // first page is asked from record 0, the restored audit is verified to its
+  // head, and no alarm of the old pairing is kept, standing or acknowledged.
+  it("aRewindsAlarmStandsUntilANewPairingWhichVerifiesTheRestoredAuditToItsHead", async () => {
+    await pairedAs(EARLIER, await generateKey());
+    const records = await chain(1, 4);
+    // hera's audit as it stands, and whether hera has taken the new device.
+    let heras = records, taken = false;
+    f.on("GET", "/v1/sync", (sent) => {
+      const device = (keyId(sent) ?? "").replace(/\.sig$/, "");
+      if (device === DEVICE && !taken) return PENDING;
+      const after = Number(/&audit_after=(\d+)&/.exec(sent.query)?.[1]);
+      const seq = device === DEVICE ? 2001 : 1001;
+      return auditedPage({ events: /^after=0&/.test(sent.query) ? [itemEvent(seq, device === DEVICE ? "prose-yesno" : "c17-poll")] : [], next: seq, head: seq,
+        roster: device === DEVICE ? [dev(DEVICE), dev(EARLIER)] : [dev(EARLIER)] }, auditPage(heras.filter((record) => record.seq > after), { head: heras.length }));
+    });
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    expect([app.syncState.get(), app.alarms.get(), await auditKept("checkpoint")]).toEqual([{ name: "live" }, [], { seq: 4, hash: records[3]!.hash }]);
+    // hera's audit is restored to its first three records: the sync that follows the stream's end finds it.
+    heras = records.slice(0, 3);
+    closeStream(streams[0]!);
+    await clock.advance(1_000);
+    const rewound: [string, string][] = [["rewind:4", "The audit ends before this device's checkpoint at record 4. Pair this browser again."]];
+    expect([alarmsOf(app), app.syncState.get(), faults]).toEqual([rewound, { name: "live" }, []]);
+    // The press that an Acknowledge would be does nothing: the alarm stands, and the checkpoint is where it was.
+    await app.acknowledge("rewind:4");
+    expect([alarmsOf(app), await auditKept("checkpoint")]).toEqual([rewound, { seq: 4, hash: records[3]!.hash }]);
+    expect(await auditKept("alarm:rewind:4")).toMatchObject({ id: "rewind:4", kind: "chainRewound", acknowledged_at: null });
+    // The alarm's own control asks for the pairing screen, and a link pasted there is a code offered.
+    expect(app.pairAgain.get()).toBe(false);
+    await app.askPairAgain();
+    expect(app.pairAgain.get()).toBe(true);
+    await app.offerCode(CODE);
+    expect([app.pairing.step.get(), app.pairAgain.get(), alarmsOf(app)]).toEqual([{ name: "ready", replacing: true }, true, rewound]);
+    await toConfirm(app);
+    taken = true;
+    await clock.advance(POLL_MS);
+    expect([app.phase.get(), app.device.get()?.deviceId, app.syncState.get()]).toEqual(["paired", DEVICE, { name: "live" }]);
+    expect([app.pairAgain.get(), app.alarms.get(), faults]).toEqual([false, [], []]);
+    // The browser starts clean at the restored audit's head: nothing of the old pairing's checks is kept.
+    expect([await auditKept("checkpoint"), await auditKept("floor"), await auditKept("alarm:rewind:4")]).toEqual([{ seq: 3, hash: records[2]!.hash }, 3, undefined]);
+    expect(signedBy(DEVICE).map((sent) => sent.path + "?" + sent.query).filter((path) => !path.includes("limit=1&"))[0]).toBe(FIRST_SYNC);
+    expect(await alarmsKept()).toEqual([]);
+  });
+
+  it("askingToPairAgainDoesNothingWithoutAPairingAndIsLetGoAtARevocation", async () => {
+    // Without a pairing there is nothing to pair again, and the pairing screen stands already.
+    const unpaired = makeApp();
+    expect(unpaired.pairAgain.get()).toBe(false);
+    await unpaired.askPairAgain();
+    expect(unpaired.pairAgain.get()).toBe(false);
+    await unpaired.start(true);
+    await settle();
+    await unpaired.askPairAgain();
+    expect([unpaired.phase.get(), unpaired.pairAgain.get()]).toEqual(["unpaired", false]);
+    // With one, it is asked and let go by John's own two presses.
+    await setUp();
+    await pairedAs(DEVICE, await testKey());
+    f.on("GET", "/v1/sync", ONE_ITEM());
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    await app.askPairAgain();
+    expect([app.phase.get(), app.pairAgain.get()]).toEqual(["paired", true]);
+    app.leavePairAgain();
+    expect(app.pairAgain.get()).toBe(false);
+    // And asked again, it goes with the pairing it was asked of: hera revokes the device.
+    await app.askPairAgain();
+    expect(app.pairAgain.get()).toBe(true);
+    f.on("GET", "/v1/sync", REVOKED);
+    closeStream(streams[0]!);
+    await clock.advance(1_000);
+    expect([app.phase.get(), app.pairAgain.get()]).toEqual(["unpaired", false]);
+  });
+
   it("aListenerOfTheAlarmsThatThrowsIsToldAndShownAsTheInternalFaultAndTheChecksGoOn", async () => {
     await pairedAs(DEVICE, await testKey());
     f.on("GET", "/v1/sync", page({ events: [itemEvent(1001, "c17-poll")], next: 1001, head: 1001, roster: [dev(DEVICE)] }));
@@ -1920,6 +2012,14 @@ describe("InboxAppContractTests.swift", () => {
   // a browser has: a second break stands where the Swift has the alarm of a
   // Face ID change (5.1). hera answers no sync, as the Swift's rig answers
   // none, so the line's first segment is the never-synced `Offline`.
+  //
+  // The Swift's two rounds of acknowledgement are pressed as it presses
+  // them, and the counts are the web's (J51; the port ledger): a rewound
+  // audit's alarm takes no acknowledgement and stands until a new pairing,
+  // so the line never comes down to the Swift's bare `Offline`. The first
+  // round leaves two, the rewind's and the last, the stranger's; the second,
+  // on the first that stands, is on the rewind's own and leaves both; and
+  // with the stranger's acknowledged the one that stands is the rewind's.
   it("theFreshnessLineCountsTheAlarmsThatStand", async () => {
     await pairedAs(DEVICE, await testKey());
     await new SecurityState(db).commit({ raise: [chainBroken(7, AT), chainRewound(9, AT), stranger("6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", "iPhone", AT),
@@ -1931,9 +2031,12 @@ describe("InboxAppContractTests.swift", () => {
     expect(app.alarms.get().length).toBe(5);
     expect(freshness(app)).toBe("Offline \u00B7 5 alarms");
     for (const alarm of app.alarms.get().slice(0, -1)) await app.acknowledge(alarm.id);
-    expect(freshness(app)).toBe("Offline \u00B7 1 alarm");
+    expect(freshness(app)).toBe("Offline \u00B7 2 alarms");
+    expect(app.alarms.get().map((alarm) => alarm.id)).toEqual(["rewind:9", "stranger:6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b"]);
     await app.acknowledge(app.alarms.get()[0]!.id);
-    expect(freshness(app)).toBe("Offline");
+    expect(freshness(app)).toBe("Offline \u00B7 2 alarms");
+    await app.acknowledge("stranger:6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b");
+    expect([freshness(app), app.alarms.get().map((alarm) => alarm.id)]).toEqual(["Offline \u00B7 1 alarm", ["rewind:9"]]);
   });
 
   // An engine is one loop, so no two syncs of one page are ever out (7.4):
