@@ -16,7 +16,8 @@
 // by that control. And last, the parity pass's Task 24: the menu of the
 // chat's bar, More, whose Copy id copies the chat's id; and, by John's J60,
 // a menu of seven options pinned over the composer, answered from More
-// options.
+// options. And its Task 31, case 46 of the reviews' list: neither menu of a
+// chat, its row's in the stream nor its bar's, offers Not a question.
 // web/README.md, "The W3 runbook rows", names the row each test stands for.
 //
 // The run has one fleet, which the four projects use one after another, and
@@ -106,6 +107,8 @@ const LONG_TEST_MS = 240_000;
 // the page draws what a blur or a press began. A press that Playwright's `click()` makes is down and up at once,
 // before any such drawing, and shows nothing of what a drawing between the two does to the control under it.
 const HELD_PRESS_MS = 150;
+// Two entries of a menu, by the words John reads: the mark no chat takes, and the entry every menu holds.
+const NOT_A_QUESTION = "Not a question", COPY_ID = "Copy id";
 
 // The agent's messages of the chat's list.
 const AGENTS = '[data-testid="message"][data-from="agent"]';
@@ -908,6 +911,46 @@ test("theChatsBarsMoreOpensItsMenuAndCopyIdCopiesTheChatsId", async ({ fresh }, 
   await expect(chat).toHaveAttribute("data-item", id);
   await page.waitForTimeout(NOTHING_SENT_MS);
   expect(written(), "nothing of the menu wrote to hera").toEqual(before);
+});
+
+// Case 46 of the reviews' list (C3.3: hera takes no read of a chat, which leaves with Done for now). A chat has had
+// no item-screen menu since W3, whose own screen stands in the item's place, so the case reads the two menus a
+// chat has: its row's menu in the stream, opened by the row's More under a pointer that hovers, and the menu of the
+// chat's bar's More. Neither holds an entry `Not a question`, by its words or, on the row, by its action; each holds
+// `Copy id`, so that neither is read empty. Nothing of it writes to hera.
+test("noMenuOfAChatOffersNotAQuestion", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a pointer that hovers");
+  const { page, seen } = await ownDevice(fresh, 0);
+  const row = chatRow(page, PROSE), entries = row.getByTestId("row-menu").getByTestId("menu-item");
+  await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
+  expect((await row.getAttribute("data-item")) ?? "", "the row is a chat's").toMatch(/^chat:/);
+  const written = (): string[] => seen.paths("POST").filter((path) => path !== "/v1/presence");
+  const before = written();
+
+  // The chat's row's menu, in the stream.
+  await row.hover();
+  await row.getByTestId("row-more").click();
+  await expect(row.getByTestId("row-menu")).toBeVisible();
+  const ofTheRow = await entries.allTextContents(), actions = await entries.evaluateAll((all) => all.map((one) => one.getAttribute("data-action")));
+  await page.keyboard.press("Escape");
+  await expect(row.getByTestId("row-menu")).toHaveCount(0);
+
+  // The chat's own screen has no menu of an item's screen, and its bar's More opens the chat's menu.
+  await openChat(page, PROSE);
+  await expect(page.getByTestId("item-menu"), "a chat's screen draws no item-screen menu").toHaveCount(0);
+  const more = page.getByTestId("chat-more"), menu = page.getByTestId("chat-bar").locator(".menu");
+  await more.click();
+  await expect(more).toHaveAttribute("aria-expanded", "true");
+  const ofTheBar = await menu.getByRole("button").allTextContents();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+
+  expect({ row: ofTheRow.includes(COPY_ID), bar: ofTheBar.includes(COPY_ID) }, "each menu was read with its entries: " + JSON.stringify({ ofTheRow, ofTheBar }))
+    .toEqual({ row: true, bar: true });
+  expect({ row: ofTheRow.includes(NOT_A_QUESTION), bar: ofTheBar.includes(NOT_A_QUESTION) }, "which menu of a chat offers Not a question: " + JSON.stringify({ ofTheRow, ofTheBar }))
+    .toEqual({ row: false, bar: false });
+  expect(actions, "the row's menu holds no action of that mark").not.toContain("noise");
+  expect(written(), "nothing of either menu wrote to hera").toEqual(before);
 });
 
 // John's J62 (2026-11-24; the parity pass's Task 49): Copy id of the chat's menu says what became of the copy on the

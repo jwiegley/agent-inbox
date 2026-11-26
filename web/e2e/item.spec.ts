@@ -9,7 +9,9 @@
 // rows", names the row each test stands for. And the item's wait (S6.5; the
 // design, section 8): for SETTLE_MS after what can be answered on the screen
 // changed, its first drawing among them, neither a tap nor a key answers
-// (web/README.md, "The waits a spec respects"). And, on a phone, that no line
+// (web/README.md, "The waits a spec respects"). And the item's menu, which a
+// hidden page and a pane pushed over the item shut for good (case 49 of the
+// reviews' list, by the parity pass's Task 31). And, on a phone, that no line
 // which comes and goes over the item moves an option under a finger: the
 // passing notice, and the freshness line as its words grow past one line
 // (W7's Task 17).
@@ -26,8 +28,8 @@ import { declare, fleet, openForm, paneHolds, paneText, scan, typedIn, typedOnce
 import { uniqueName } from "./support/gateway";
 import {
   ACT_WAIT_MS, alter, backToTheStream, chatNeedsThePane, FRAMES_MS, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, letPass, live, member, middleOf, noticeSaid,
-  open, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, SETTLE_MS, standInClipboard, stopClock, takeCutLines,
-  takeSelectReports, watch, WRITE_WAIT_MS,
+  open, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, SETTLE_MS, setVisibility, standInClipboard, stopClock,
+  takeCutLines, takeSelectReports, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import { movedSince, outsideTheWindow, refuse, SCANNER_SILENT, standsAtRest, STILL_PX, unheardFreshness, whatStands } from "./support/parity";
 
@@ -293,6 +295,76 @@ test("copyIdOnAnItemSaysCopiedOnTheNoticeAndCouldNotCopyWhereTheBrowserRefuses",
   await expect.poll(said, { message: "what the notice went on to say", timeout: ACT_WAIT_MS }).toEqual([...once, ["Could not copy.", "warning"], ["", "neutral"]]);
   await expect(page.getByTestId("item")).toHaveAttribute("data-item", id);
   expect(itemWrites(seen), "nothing was written to any item").toEqual([]);
+});
+
+// Case 49 of the reviews' list (`drawn` of src/core/item/over.ts: the menu is its item's, and goes under a cover as
+// a sheet does), on dev-menu's question. The item's menu is open, its entry with the focus, and the page is
+// hidden: shown again, no menu is open, and a digit answers the item. And the menu is open again, and the session's
+// pane is pushed over the item and left again by the keyboard alone, Return on the bar's Pane and Escape: back from
+// the pane no menu is open, and a digit answers. A press anywhere outside an open menu shuts it, the pane's own
+// Back among them, so no pointer is pressed between the menu's opening and the item's return. A menu left in the
+// record would be drawn again when its item is, and under it no key but Escape reaches the item. Each answer is
+// undone inside its hold, and nothing of either reaches the pane. The device is the test's own, since it answers and
+// undoes twice and reads its items anew each time (web/README.md, "hera paces a device").
+test("anItemsMenuIsShutByAHiddenPageAndByAPaneAndADigitThenAnswers", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a keyboard");
+  openForm("dev-menu");
+  const before = paneText("dev-menu");
+  const seen = watch(fresh);
+  const { page } = await pairIn(fresh, uniqueName("menu"));
+  await openStream(page, HOLD_S);
+  const id = await openItem(page, "dev-menu");
+  const item = page.getByTestId("item"), more = page.getByTestId("item-menu"), entry = page.getByTestId("menu-copy"), paneScreen = page.getByTestId("pane");
+  const cover = page.getByTestId("cover"), undo = page.getByTestId("strip-undo");
+  const answers = (): unknown[] => seen.bodies("POST", "/answer").map((body) => [member(body, "choice"), member(body, "path")]);
+  // The item's menu opened by its button: its entry that starts no write has the focus.
+  const openMenu = async (): Promise<void> => {
+    await page.waitForTimeout(HAND_MS);
+    await more.click();
+    await expect(more).toHaveAttribute("aria-expanded", "true");
+    await expect(entry).toBeFocused();
+  };
+  // No menu is open over the item, and the digit `key` answers it by the keyboard's path: `sent` are the answers
+  // of the test so far, this one last. The answer is undone inside its hold.
+  const noMenuAndTheDigitAnswers = async (key: string, sent: readonly string[]): Promise<void> => {
+    await expect(item).toHaveAttribute("data-item", id);
+    await expect(more, "no menu is open").toHaveAttribute("aria-expanded", "false");
+    await expect(entry).toHaveCount(0);
+    await expect(option(page, key)).toBeEnabled({ timeout: WRITE_WAIT_MS });
+    await page.waitForTimeout(HAND_MS);
+    await page.keyboard.press(key);
+    await expect(page.getByTestId("strip-line")).toHaveText("Answered " + key + " \u00B7 dev-menu");
+    await expect.poll(answers).toEqual(sent.map((one) => [one, "keyboard"]));
+    await expect.poll(() => seen.responses("POST", "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual(sent.map(() => 202));
+    await undo.click();
+    await expect(item).toHaveAttribute("data-item", id, { timeout: WRITE_WAIT_MS });
+    await expect(undo).toHaveCount(0, { timeout: WRITE_WAIT_MS });
+    await expect(option(page, key)).toBeEnabled({ timeout: WRITE_WAIT_MS });
+  };
+
+  // The page hidden under the open menu, and shown again.
+  await openMenu();
+  await setVisibility(page, "hidden");
+  await expect(cover).toBeVisible();
+  await setVisibility(page, "visible");
+  await expect(cover).toBeHidden();
+  await live(page);
+  await noMenuAndTheDigitAnswers("1", ["1"]);
+
+  // The pane pushed over the item under the open menu, and left again, by the keyboard.
+  await openMenu();
+  await page.getByTestId("item-pane").focus();
+  await page.keyboard.press("Enter");
+  await expect(paneScreen).toBeVisible();
+  await expect(item, "the pane stands in the item's place").toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(paneScreen).toHaveCount(0);
+  await noMenuAndTheDigitAnswers("2", ["1", "2"]);
+
+  // Two keys, two answers, each undone: nothing of either reaches the pane, whose menu stands as it stood.
+  expect(itemWrites(seen), "the writes to any item").toHaveLength(2);
+  await page.waitForTimeout(AFTER_UNDO_MS);
+  expect(paneText("dev-menu")).toBe(before);
 });
 
 test("anItemJustDrawnTakesNoTapUntilItsWaitIsOver", async ({ fresh, guard, browserName }, info) => {

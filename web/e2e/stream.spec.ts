@@ -16,7 +16,10 @@
 // And what the parity pass's Task 18 owed: a press aimed at the strip's Undo
 // as the hold ends, and a press on the notice where it stands over a row,
 // each of which reaches no row; and a row that K brings into view from
-// above, which stands clear of its run's heading.
+// above, which stands clear of its run's heading. And what its Task 31
+// built, case 10 of the reviews' list: under what stands over the list, a
+// row's menu, the filter's panel or the review of the answers not sent, no
+// key answers the selected row or marks it read.
 //
 // The run has one fleet, which the four projects use one after another, and
 // a question that one test answered stays answered. So each test that needs
@@ -31,9 +34,9 @@ import { TOO_MANY_LINE } from "./support/fleetPage";
 import { OUTCOME_MS } from "../src/core/item/strip";
 import { resetBreaker, uniqueName } from "./support/gateway";
 import {
-  ACT_WAIT_MS, alter, answersOf, backToTheStream, buttonAt, CHANGED_SETTLE_MS, FRAMES_MS, HAND_MS, HOLD_S, holdPointer, itemWrites, letPass, LIST_SETTLE_MS, live, longStream,
-  member, middleOf, noticeSaid, open, openItem, openStream, option, pressAtRest, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS,
-  setVisibility, standInClipboard, stopClock, takeSelectReports, waitedOut, watch, WRITE_WAIT_MS,
+  ACT_WAIT_MS, alter, answersOf, backToTheStream, buttonAt, CHANGED_SETTLE_MS, FRAMES_MS, goOffline, goOnline, HAND_MS, HOLD_S, holdPointer, itemWrites, letPass,
+  LIST_SETTLE_MS, live, longStream, member, middleOf, noticeSaid, open, openItem, openStream, option, outbox, pressAtRest, question, RECORDED_WAIT_MS, ROW_START,
+  ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS, setVisibility, standInClipboard, stopClock, takeCutLines, takeSelectReports, waitedOut, watch, WRITE_WAIT_MS,
 } from "./support/page";
 
 // In the page: every state of the row of the item `id` from now on, in
@@ -1886,6 +1889,129 @@ test("aDigitWritesFromTheStreamOnlyWithTheFocusInTheSelectedRowAndTheRowInView",
   if (lowerId === menuId) await paneHolds("dev-menu", STRICT_TAKEN);
   else await typedOnce("dev-prose", typed, KEPT);
   expect(itemWrites(seen)).toHaveLength(2);
+  await takeSelectReports(guard, browserName, 1);
+});
+
+// How far a test's clock is set back before a tap whose answer is to wait for John's review: more than the 600 s
+// within which an answer of the outbox goes by itself (the design, 7.5).
+const SET_BACK_MS = 700_000;
+// The keys that write from the stream's selected row: a digit and Y, which answer it or open it, and E, which marks it read.
+const WRITING_KEYS: readonly string[] = ["1", "y", "e"];
+
+// On the item's screen, hera in reach: the page goes offline, its clock is set back by more than ten minutes, the
+// option `key` is tapped and kept in the outbox, and the clock is set to now again, so that the answer was given
+// more than ten minutes ago by the time hera is in reach again. It is outbox.spec.ts's `answerLongAgo`, which says
+// why the page is hidden and shown between: the item's wait begins anew under a clock that reads earlier. The
+// page's context took Playwright's clock before its first page.
+async function answeredLongAgo(page: Page, key: string): Promise<void> {
+  await goOffline(page);
+  await page.clock.setSystemTime(Date.now() - SET_BACK_MS);
+  await setVisibility(page, "hidden");
+  await setVisibility(page, "visible");
+  await option(page, key).click();
+  await expect.poll(() => outbox(page), "the outbox keeps the answer").toHaveLength(1);
+  await page.clock.setSystemTime(Date.now());
+}
+
+// Case 10 of the reviews' list (the design, section 8: under an open sheet only Escape reaches the screen behind
+// it; `covers` of src/core/stream/over.ts). A declared, routine poll's row is selected by J, which a digit answers
+// and E marks read. With each of the three things that stand over the list open in turn, a digit, Y and E write
+// nothing to any item and open none: the review of the answers not sent, a modal sheet, which holds dev-menu's
+// answer given more than ten minutes ago offline; the filter's panel, with the focus where the panel put it and
+// with the focus on the selected row itself, where a key would write were the panel not open; and the row's own
+// menu, whose focus is inside the selected row. Escape shuts each. After the last, the menu's, the focus is on the
+// row's More again, inside the selected row, and the same digit answers the row, once, by the keyboard's path. The
+// answer that waited is discarded unsent, so that dev-menu's question stands in its pane as it stood.
+test("aRowUnderItsMenuTheFiltersPanelOrTheReviewTakesNoAnsweringKey", async ({ fresh, guard, browserName }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a keyboard, and the filter as the list's own panel");
+  test.setTimeout(STILLNESS_TEST_MS);
+  // The clock is the test's own from before the first page of the profile.
+  await fresh.clock.install();
+  const { page } = await pairIn(fresh, uniqueName("under"));
+  const seen = watch(fresh);
+  openForm("dev-menu");
+  const typed = typedIn("dev-prose");
+  const asked = "ask:" + declare("dev-prose", ["--ask", "Keep the fixture keys from a covered row?", ...KEEP_OR_NOT, "--blocking"]);
+  scan();
+  await openStream(page);
+  const poll = rowOf(page, asked), control = poll.getByTestId("row-open"), more = poll.getByTestId("row-more"), rowMenu = poll.getByTestId("row-menu");
+  const review = page.getByTestId("review-row"), sheet = page.getByTestId("review-sheet"), panel = page.getByTestId("filter-sheet"), item = page.getByTestId("item");
+  await expect(poll).toBeVisible({ timeout: ROW_WAIT_MS });
+
+  // dev-menu's answer, given long ago and offline: with hera in reach again it waits under the review.
+  const menuId = await openItem(page, "dev-menu");
+  await answeredLongAgo(page, "1");
+  await backToTheStream(page);
+  await goOnline(page);
+  await expect(review).toHaveText("Not sent (1) \u00B7 Review");
+
+  // J until the declared poll's row is the selected one, which gives it the focus.
+  const selected = page.locator('[data-testid="row"][data-selected="true"]');
+  const rows = await page.getByTestId("row").count();
+  for (let presses = 0; presses < rows; presses += 1) {
+    if ((await selected.count()) === 1 && (await selected.getAttribute("data-item")) === asked) break;
+    await page.keyboard.press("j");
+  }
+  await expect(poll).toHaveAttribute("data-selected", "true");
+  await expect(control).toBeFocused();
+  // A digit, Y and E, pressed under `what`: nothing is written to any item, none is opened, and the row is the selected one still.
+  const nothingUnder = async (what: string): Promise<void> => {
+    for (const key of WRITING_KEYS) await page.keyboard.press(key);
+    await page.waitForTimeout(NOTHING_SENT_MS);
+    expect(itemWrites(seen), "a digit, Y and E under " + what + " wrote nothing").toEqual([]);
+    await expect(item, "and opened no item, under " + what).toHaveCount(0);
+    await expect(poll, "the row selected under " + what).toHaveAttribute("data-selected", "true");
+  };
+
+  // The review of the answers not sent.
+  await review.click();
+  await expect(sheet).toBeVisible();
+  await expect(sheet.getByTestId("review-entry")).toHaveCount(1);
+  await nothingUnder("the review");
+  await expect(sheet.getByTestId("review-entry"), "the answer that waits was neither sent nor discarded").toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+
+  // The filter's panel, a panel of the list's own at this width: with the focus where the panel put it, and with the focus on the selected row.
+  await page.getByTestId("filter-open").click();
+  await expect(panel).toBeVisible();
+  await expect(page.locator("dialog[open]"), "from 700 the filter is a panel, and no modal sheet").toHaveCount(0);
+  await expect(page.getByTestId("filter-kind").first(), "the panel takes the focus as it opens").toBeFocused();
+  await nothingUnder("the filter's panel, the focus in it");
+  await control.focus();
+  await expect(control).toBeFocused();
+  await nothingUnder("the filter's panel, the focus on the selected row");
+  await expect(panel, "no key shut the panel").toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+
+  // The row's own menu, whose item with the focus stands inside the selected row.
+  await poll.hover();
+  await more.click();
+  await expect(rowMenu).toBeVisible();
+  await expect(poll.locator('[data-testid="menu-item"][data-focus="true"]')).toBeFocused();
+  await nothingUnder("the row's menu");
+  await expect(rowMenu, "no key pressed anything in the menu").toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(rowMenu).toHaveCount(0);
+  await expect(more, "the menu's opener has the focus again, inside the selected row").toBeFocused();
+
+  // Nothing stands over the list now: the digit answers the selected row, once, by the keyboard's path, and its session takes the answer.
+  await page.keyboard.press("1");
+  await expect.poll(() => itemWrites(seen)).toEqual([write(asked, "answer")]);
+  expect(seen.bodies("POST", write(asked, "answer"))).toEqual([expect.objectContaining({ choice: "A", path: "keyboard" })]);
+  await typedOnce("dev-prose", typed, KEPT);
+
+  // dev-menu's answer is discarded under the review, and was never sent: its question stands in its pane as it stood.
+  await review.click();
+  await sheet.getByTestId("review-discard").click();
+  await expect(sheet).toHaveCount(0);
+  await expect(review).toHaveCount(0);
+  await expect.poll(() => outbox(page), "the outbox once the answer is discarded").toEqual([]);
+  expect(seen.bodies("POST", write(menuId, "answer")), "the answer that waited was never sent").toEqual([]);
+  expect(itemWrites(seen), "one key, one write").toHaveLength(1);
+  expect(paneText("dev-menu")).toContain(MENU_OPEN);
+  takeCutLines(guard);
   await takeSelectReports(guard, browserName, 1);
 });
 

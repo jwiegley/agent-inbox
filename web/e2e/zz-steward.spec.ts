@@ -6,7 +6,10 @@
 // ways to an answer, each undone inside its hold: its send key, which sends
 // one answer with the letter chosen wherever in the sheet the focus is; and
 // its Send, which moves the pass on once hera has taken the answer, and
-// keeps the sheet, the letter and the condition where hera refuses it.
+// keeps the sheet, the letter and the condition where hera refuses it. And
+// Drop's confirmation as it opens and under the keys, neither of which
+// sends or closes anything: Return on it as it opens, and a digit and E
+// under it, with the focus given back to the menu's button once it has shut.
 //
 // The fleet asks its one steward question, dev-1, once, and an answer that
 // takes effect closes it for the rest of the run. So this file is named to
@@ -293,6 +296,46 @@ test("dropsConfirmationOpensOnCancelAndReturnThereDropsNothing", async ({ page, 
   expect(seen.bodies("POST", write("drop")), "Return on the confirmation as it opened dropped nothing").toEqual([]);
   expect(itemWrites(seen), "and wrote nothing to any item").toEqual([]);
   await expect(item).toHaveAttribute("data-item", STEWARD_QUESTION);
+});
+
+// Case 11 of the reviews' list, its Drop half, and the rest of case 14 (S6.9; the design, section 8: under an open
+// sheet only Escape reaches the screen behind it). On the steward's question a digit answers with a letter and E
+// marks read: with Drop's confirmation open over it neither writes anything, and the confirmation stands. Escape
+// closes it and leaves the item, nothing dropped; and the focus is then on the item's More, the control that
+// opened the menu Drop was chosen from, since the menu's own entry went with the menu. Were the page ever to write
+// to the question here, hera is not to receive it, since the fleet asks the steward's question once: every write
+// to it is cut on its way, and is noted all the same, which fails the case. More options is held in the same way
+// by the test of this name in states.spec.ts.
+test("underMoreOptionsAndUnderDropsConfirmationADigitAndESendNothing", async ({ page, profile }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a keyboard");
+  const seen = watch(profile.context);
+  await page.route((url) => url.pathname.startsWith("/v1/items/" + STEWARD_QUESTION + "/"), (route) => (route.request().method() === "POST" ? route.abort() : route.continue()));
+  await openStream(page);
+  await openItem(page, "dev-steward");
+  const item = page.getByTestId("item"), sheet = page.getByTestId("sheet"), opener = page.getByTestId("item-menu");
+  await expect(item).toHaveAttribute("data-item", STEWARD_QUESTION);
+  await opener.click();
+  await page.getByTestId("menu-drop").click();
+  await expect(sheet).toHaveAttribute("data-sheet", "drop");
+  await expect(page.getByTestId("drop-line")).toHaveText("Confirm: drop dev-1.");
+  await expect(page.getByTestId("drop-confirm")).toBeEnabled();
+  await expect(page.getByTestId("drop-cancel")).toBeFocused();
+
+  // A digit and E under the confirmation: nothing is written, and the confirmation stands.
+  await page.keyboard.press("1");
+  await page.keyboard.press("e");
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(itemWrites(seen), "a digit and E under Drop's confirmation wrote nothing").toEqual([]);
+  await expect(sheet).toHaveAttribute("data-sheet", "drop");
+
+  // Escape closes the confirmation and leaves the item, and the control that opened the menu has the focus again.
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+  await expect(item).toHaveAttribute("data-item", STEWARD_QUESTION);
+  await expect(item).toHaveAttribute("data-bar", "options");
+  await expect(opener).toBeFocused();
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(itemWrites(seen), "and Escape dropped nothing").toEqual([]);
 });
 
 test("theStewardsQuestionFromMoreToApplied", async ({ page, profile }, info) => {

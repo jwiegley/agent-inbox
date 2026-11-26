@@ -192,6 +192,42 @@ test("moreOptionsOpensOnItsCloseControlAndReturnThereSendsNothing", async ({ fre
   await expect(page.getByTestId("item")).toHaveAttribute("data-bar", "options");
 });
 
+// Case 11 of the reviews' list, its More options half, and the rest of case 14 (S6.4; the design, section 8: under
+// an open sheet only Escape reaches the screen behind it). The poll is a routine one, on which a digit answers at
+// once and E marks read: with More options open over it neither writes anything, and the sheet stands with its
+// six options. Escape closes the sheet and leaves the item; and the focus is then on More options, the control
+// that opened the sheet. Drop's confirmation is held in the same way by the test of this name in zz-steward.spec.ts.
+test("underMoreOptionsAndUnderDropsConfirmationADigitAndESendNothing", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a keyboard");
+  const seen = watch(fresh);
+  const page = await paired(fresh, "under");
+  await join(page, [await digested(sample("c17-poll", { options: sixOptions() }))]);
+  await openStream(page);
+  const sheet = page.getByTestId("sheet"), item = page.getByTestId("item"), opener = page.getByTestId("more-options");
+  await open(page, rowOf(page, POLL));
+  await page.waitForTimeout(HAND_MS);
+  await opener.click();
+  await expect(sheet).toHaveAttribute("data-sheet", "more-options");
+  await expect(sheet.getByTestId("sheet-option")).toHaveCount(6);
+  for (const one of await sheet.getByTestId("sheet-option").all()) await expect(one).toBeEnabled();
+
+  // A digit and E under the sheet: nothing is written, the sheet stands, and the item under it is as it was.
+  await page.keyboard.press("1");
+  await page.keyboard.press("e");
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(itemWrites(seen), "a digit and E under More options wrote nothing").toEqual([]);
+  await expect(sheet).toHaveAttribute("data-sheet", "more-options");
+  await expect(sheet.getByTestId("sheet-option")).toHaveCount(6);
+
+  // Escape closes the sheet and leaves the item, and the control that opened the sheet has the focus again.
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+  await expect(item).toHaveAttribute("data-item", POLL);
+  await expect(item).toHaveAttribute("data-bar", "options");
+  await expect(opener).toBeFocused();
+  expect(itemWrites(seen), "and Escape wrote nothing").toEqual([]);
+});
+
 // The coordinator's ruling Q27. A row of more than three options drew its buttons across its whole first line,
 // More options in its words among them: at 390 they began 18 CSS pixels from the row's edge and at 1,440 43 from
 // it, a press meant to open the row landed on an answer under a pointer that hovers, and in Chromium with touch the

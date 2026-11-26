@@ -10,6 +10,9 @@
 // hidden has read the fleet anew. The pane's text stands in a box that
 // scrolls by itself and opens at its foot, with no field anywhere; and that
 // box, while it has the focus, keeps the arrow keys from the list beside it.
+// And a pane pushed over an item takes no key that answers that item, marks
+// it read or moves its pass (case 12 of the reviews' list; web/README.md,
+// "The cases the reviews' fixes owe, by number").
 //
 // The two-window test opens two pages in the worker's profile, a persistent
 // context: `page`, and `second` beside it, which are two tabs of one device.
@@ -32,7 +35,9 @@
 //
 // The run has one fleet, which the four projects use one after another.
 // Nothing here types into a pane, sets the fleet or opens a chat, and every
-// pane is left by its own way back, so that no read of it runs on. The panes
+// pane is left by its own way back, so that no read of it runs on. The one
+// thing asked of the fleet is dev-menu's menu, for the case of the keys
+// under a pane, which leaves that menu open as it found it. The panes
 // read are dev-menu's, one of the fleet's five, dev-positron's, for its
 // heading alone, and dev-remote-shell's, a session with no pane of its own,
 // which is opened for Copy's text alone.
@@ -42,8 +47,9 @@ import { PANE_EVERY_MS } from "../src/core/side/pane";
 import { PANE_HANDOVER_MS } from "../src/core/side/paneLease";
 import { expect, LIVE_WAIT_MS, paced, takeLines, test as paired } from "./fixtures";
 import { readEnv } from "./support/env";
+import { MENU_OPEN, openForm, paneText } from "./support/fleet";
 import { openFleet, openSession, paneRequests, sessionRow, TOO_MANY_LINE } from "./support/fleetPage";
-import { ACT_WAIT_MS, member, setVisibility } from "./support/page";
+import { ACT_WAIT_MS, HAND_MS, itemWrites, member, openItem, openStream, setVisibility, watch } from "./support/page";
 
 // The browser's second tab: a new page of the worker's profile, beside
 // `page`. The guard is named so that it is torn down after the page.
@@ -92,6 +98,8 @@ const FOOT_SLACK_PX = 2;
 const COPIED = "e2ePaneCopied", KEYS = "e2ePaneKeys", SAID = "e2ePaneSaid";
 // The two arrow keys the last test presses in the pane's box.
 const ARROWS: readonly string[] = ["ArrowUp", "ArrowDown"];
+// How long a test looks for a request that must not have gone.
+const NOTHING_SENT_MS = 1_500;
 
 // The pane's screen, and its text.
 function pane(page: Page): Locator {
@@ -468,4 +476,43 @@ test("theArrowsScrollAFocusedPaneAndNotTheListBesideIt", async ({ page, browserN
     await page.setViewportSize(size);
   }
   allServed(seen);
+});
+
+// Case 12 of the reviews' list (the design, section 8; `paneKey` of src/core/app/keyMap.ts and `frontOf` of
+// src/ui/keys.ts): the pane of dev-menu's session pushed over dev-menu's question, a routine one that a digit
+// answers and E marks read on its own screen. Under the pane a digit, Y and E write nothing to any item. J is the
+// list's beside the pane from 700, as the README's "Keys, since the parity pass's Task 25" has it: it moves the
+// keys' own row of that list and nothing of the item, so the pass does not move, the row that reads as selected
+// is still the item's, and the pane stands. Escape then goes back from the pane, and the same item shows, with
+// its options. dev-menu's menu stands in its pane as it stood.
+test("underAPaneADigitYAndESendNothingAndJMovesNothing", async ({ page, profile }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a keyboard, and the list beside the pane");
+  openForm(MENU);
+  const reads = paneRequests(page), seen = watch(profile.context);
+  await openStream(page);
+  const id = await openItem(page, MENU);
+  const item = page.getByTestId("item"), selected = page.locator('[data-testid="row"][data-selected="true"]');
+  await expect(selected).toHaveAttribute("data-item", id);
+  await page.waitForTimeout(HAND_MS);
+  await page.getByTestId("item-pane").click();
+  await expect(pane(page)).toHaveAttribute("data-turn", "reading");
+  const session = await pane(page).getAttribute("data-session");
+  await expect(item, "the pane stands in the item's place").toHaveCount(0);
+
+  // The keys under the pane: nothing is written, the pane stands, and the item's row is the one that reads as selected.
+  for (const key of ["1", "y", "e", "j"]) await page.keyboard.press(key);
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(itemWrites(seen), "a digit, Y, E and J under the pane wrote nothing").toEqual([]);
+  await expect(pane(page)).toHaveAttribute("data-session", session ?? "");
+  await expect(selected).toHaveCount(1);
+  await expect(selected).toHaveAttribute("data-item", id);
+
+  // Escape closes the pane: the same item, unanswered.
+  await page.keyboard.press("Escape");
+  await expect(pane(page)).toHaveCount(0);
+  await expect(item).toHaveAttribute("data-item", id);
+  await expect(item).toHaveAttribute("data-bar", "options");
+  expect(itemWrites(seen), "and Escape wrote nothing").toEqual([]);
+  expect(paneText(MENU)).toContain(MENU_OPEN);
+  allServed(reads);
 });
