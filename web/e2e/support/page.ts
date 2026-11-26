@@ -9,11 +9,12 @@
 // page keeps, as one text, and the records of its outbox read from it; and
 // what several specs find and do on the item's screen and a row: an option
 // by its key, a row's mark `queued` and the answers it offers, the way back
-// to the stream, and a pointer held down. And the waits of the page that a
-// test respects, by the client's own constants, with the page's clock
-// stopped and let pass for the tests that act inside one. And, for the
-// cases of `Copy id` (J62): a clipboard that stands in for the browser's,
-// which takes a copy or refuses it, and what the page's notice has said.
+// to the stream, a pointer held down, and a row swiped by a finger. And the
+// waits of the page that a test respects, by the client's own constants,
+// with the page's clock stopped and let pass for the tests that act inside
+// one. And, for the cases of `Copy id` (J62): a clipboard that stands in for
+// the browser's, which takes a copy or refuses it, and what the page's
+// notice has said.
 //
 // Every interception here rests on the fixtures' rule that a page of an
 // ordinary spec is controlled by no service worker (fixtures.ts,
@@ -546,6 +547,26 @@ export async function holdPointer(page: Page, on: Locator, touch: boolean): Prom
     await page.mouse.move(2, 2);
     await page.mouse.up();
   };
+}
+
+// The pointer id of the finger that swipes.
+export const SWIPE_FINGER = 32;
+
+// A swipe on `row`, a row of the stream, by one finger, as dispatched
+// pointer events of the type `touch`: down at `fromX`, across by `by` CSS
+// pixels in two moves, the first of which takes the direction, and held
+// there; to the right for a number above 0, from the row's leading edge, and
+// to the left for one below, from its trailing edge. The function given back
+// lifts the finger where it is.
+export async function swipe(row: Locator, fromX: number, by: number): Promise<() => Promise<void>> {
+  const box = await row.boundingBox();
+  if (box === null) throw new Error("the row to swipe is not drawn");
+  const finger = { pointerId: SWIPE_FINGER, pointerType: "touch", isPrimary: true, clientY: box.y + box.height / 2 };
+  const control = row.getByTestId("row-open");
+  await control.dispatchEvent("pointerdown", { ...finger, clientX: fromX });
+  await control.dispatchEvent("pointermove", { ...finger, clientX: fromX + 30 * Math.sign(by) });
+  await control.dispatchEvent("pointermove", { ...finger, clientX: fromX + by });
+  return () => row.dispatchEvent("pointerup", { ...finger, clientX: fromX + by });
 }
 
 // The Chat of a permission dialog's item on screen where the router copy

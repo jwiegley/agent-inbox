@@ -11,10 +11,14 @@
 // changed, its first drawing among them, neither a tap nor a key answers
 // (web/README.md, "The waits a spec respects"). And the item's menu, which a
 // hidden page and a pane pushed over the item shut for good (case 49 of the
-// reviews' list, by the parity pass's Task 31). And, on a phone, that no line
-// which comes and goes over the item moves an option under a finger: the
-// passing notice, and the freshness line as its words grow past one line
-// (W7's Task 17).
+// reviews' list, by the parity pass's Task 31). And, by its Task 32, what
+// case 24 still owed, a phone's literal double tap on a row low in the list,
+// whose second tap lands where an option of the item's screen stands; and
+// case 39, the strip's Undo pressed while the list's filter stands open
+// beside the item, which brings the pass back to the item. And, on a phone,
+// that no line which comes and goes over the item moves an option under a
+// finger: the passing notice, and the freshness line as its words grow past
+// one line (W7's Task 17).
 //
 // The run has one fleet, which the four projects use one after another: the
 // steward's question is asked once for each fleet, so no test here lets an
@@ -27,8 +31,8 @@ import { readEnv } from "./support/env";
 import { declare, fleet, openForm, paneHolds, paneText, scan, typedIn, typedOnce } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
-  ACT_WAIT_MS, alter, backToTheStream, chatNeedsThePane, FRAMES_MS, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, letPass, live, member, middleOf, noticeSaid,
-  open, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, SETTLE_MS, setVisibility, standInClipboard, stopClock,
+  ACT_WAIT_MS, alter, backToTheStream, chatNeedsThePane, FRAMES_MS, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, letPass, live, longStream, member, middleOf,
+  noticeSaid, open, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, SETTLE_MS, setVisibility, standInClipboard, stopClock,
   takeCutLines, takeSelectReports, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import { movedSince, outsideTheWindow, refuse, SCANNER_SILENT, standsAtRest, STILL_PX, unheardFreshness, whatStands } from "./support/parity";
@@ -61,6 +65,16 @@ const CHAT_REFUSED = { status: 422, code: "chat_unavailable", line: "Chat with t
 const UNPROCESSABLE_LINE = "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)";
 // How long the page's passing notice has to go: it stands for 2 s, and the session takes it away at its next tick, a second apart.
 const NOTICE_GONE_MS = 8_000;
+// How many notices a test joins to its page's syncs, so that the list is longer than its scroller (support/page.ts, longStream).
+const LONG_ROWS = 30;
+// How long hera has to say a question just declared a second time: its item comes at one revision and goes to the
+// next within seconds, in the runs seen within some ten of the declaration.
+const SECOND_WORD_MS = 12_000;
+// How far apart the two taps of a double tap are, of the page's clock: half the item's wait, and well inside the
+// interval within which a system takes two taps for one double tap.
+const DOUBLE_TAP_MS = 150;
+// How much of the row and of an option a tap has around it, in CSS pixels, so that it is no tap on an edge of either.
+const INSIDE_PX = 8;
 // Every option of the item's screen; and its panel, which with the context behind is the pane's scroller.
 const OPTIONS = '[data-testid="option"]';
 const PANEL = '[data-testid="panel"]';
@@ -451,6 +465,107 @@ test("anItemJustDrawnTakesNoTapUntilItsWaitIsOver", async ({ fresh, guard, brows
   await takeSelectReports(guard, browserName, 1);
 });
 
+// What case 24 of the reviews' list still owed: the literal double tap (S6.5; the design, section 8: `SETTLE_MS`
+// of src/core/settle.ts). In one column the item's screen stands in the list's place, its options at the foot of
+// the pane, where a row low in the list stood a moment before: the second tap of a double tap on such a row lands
+// on an option of the item that the first tap opened. A long list, and a routine poll of the test's own in it,
+// whose two options stand side by side at the foot of its screen: the screen is opened once, to read where they
+// stand, and left; the list is then scrolled until the poll's row stands where one of them stood, and the point of
+// the taps is inside both. Under the page's stopped clock the row is tapped there, and 150 ms of that clock later,
+// inside the item's wait, the same point is tapped again: the item's screen stands by then, the option stands
+// under the tap, and nothing is written. Once the wait has had its time one tap there answers, by the screen's
+// path, and the poll's session takes it.
+test("aDoubleTapOnALowRowAnswersNothing", async ({ fresh }, info) => {
+  test.skip(!info.project.name.endsWith("-phone"), "the phone projects: a finger, and the item's screen in the list's place");
+  test.setTimeout(WAIT_TEST_MS);
+  // The clock is the test's own from before the first page of the profile.
+  await fresh.clock.install();
+  const seen = watch(fresh);
+  const { page } = await pairIn(fresh, uniqueName("double"));
+  const end = await longStream(page, LONG_ROWS);
+  try {
+    const typed = typedIn("dev-prose");
+    const asked = "ask:" + declare("dev-prose", ["--ask", "Keep the fixture taps apart?", "--option", "A|Keep", "--option", "B|Let go"]);
+    scan();
+    await openStream(page);
+    const rows = page.getByTestId("row"), row = rowOf(page, asked), item = page.getByTestId("item"), options = page.getByTestId("option");
+    const write = "/v1/items/" + asked + "/answer";
+    await expect.poll(() => rows.count(), { message: "the rows of the long list", timeout: ROW_WAIT_MS }).toBeGreaterThanOrEqual(LONG_ROWS);
+    await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
+    // hera says a question just declared at one revision and then at the next, seconds later: the item is left until hera has said both.
+    await page.waitForTimeout(SECOND_WORD_MS);
+
+    // Where the options of the poll's screen stand: the screen opened once, and left.
+    await open(page, row);
+    await expect(options).toHaveCount(2);
+    const stand = await options.evaluateAll((all) => all.map((one) => {
+      const box = one.getBoundingClientRect();
+      return { key: one.getAttribute("data-key") ?? "", left: box.left, right: box.right, top: box.top, bottom: box.bottom };
+    }));
+    await backToTheStream(page);
+    await expect(row).toBeVisible();
+    // The list is scrolled until the middle of the poll's row stands at the middle of an option's place, or as near
+    // to it as the list goes; and the tap is aimed at the middle of what the row and that place share.
+    let aim: { key: string; x: number; y: number } | null = null;
+    const placed: unknown[] = [];
+    for (const one of stand) {
+      const now = await row.evaluate((element, middle) => {
+        const scroller = element.closest(".scroll");
+        if (scroller === null) throw new Error("the list has no scroller");
+        const box = element.getBoundingClientRect();
+        scroller.scrollTop += (box.top + box.bottom) / 2 - middle;
+        const stands = element.getBoundingClientRect();
+        return { top: stands.top, bottom: stands.bottom };
+      }, (one.top + one.bottom) / 2);
+      placed.push(now);
+      const top = Math.max(now.top, one.top), bottom = Math.min(now.bottom, one.bottom);
+      if (bottom - top < 2 * INSIDE_PX) continue;
+      aim = { key: one.key, x: (one.left + one.right) / 2, y: (top + bottom) / 2 };
+      break;
+    }
+    const said = "of " + JSON.stringify({ stand, placed });
+    if (aim === null) throw new Error("no option of the item's screen stands where a row of the list can be brought, " + said);
+    const point = { x: aim.x, y: aim.y }, key = aim.key;
+    // What stands at the point of the taps: the row of an item of the list, by its id, or an option of the item's
+    // screen, by its key with whether it is disabled and what `aria-busy` says; null for neither.
+    const under = (): Promise<{ row: string | null } | { option: string | null; disabled: boolean; busy: string | null } | null> => page.evaluate((at) => {
+      const hit = document.elementFromPoint(at.x, at.y);
+      const answer = hit?.closest('[data-testid="option"]') ?? null, listed = hit?.closest('[data-testid="row"]') ?? null;
+      if (answer !== null) return { option: answer.getAttribute("data-key"), disabled: answer instanceof HTMLButtonElement && answer.disabled, busy: answer.getAttribute("aria-busy") };
+      return listed === null ? null : { row: listed.getAttribute("data-item") };
+    }, point);
+    expect(await under(), "the poll's row stands under the first tap, " + said).toEqual({ row: asked });
+
+    // The page's clock stands from here on. The first tap opens the row; 150 ms of the page's clock later the
+    // item's screen stands in the list's place, inside its wait, with an option where the row stood.
+    await stopClock(page);
+    await page.touchscreen.tap(point.x, point.y);
+    await letPass(page, DOUBLE_TAP_MS);
+    await expect(item).toHaveAttribute("data-item", asked);
+    expect(await under(), "an option stands under the second tap, " + said).toEqual(expect.objectContaining({ option: key }));
+    // The second tap, at the same point: nothing is written, the item stays, and its option is drawn waiting still.
+    await page.touchscreen.tap(point.x, point.y);
+    await page.waitForTimeout(NOTHING_SENT_MS);
+    expect(itemWrites(seen), "the second tap of a double tap, where an option stands").toEqual([]);
+    await expect(item).toHaveAttribute("data-item", asked);
+    expect(await under(), "the option under the taps, inside the item's wait").toEqual({ option: key, disabled: true, busy: "true" });
+
+    // Once the wait has had its time, one tap at that point answers, by the screen's path.
+    await letPass(page, SETTLE_MS);
+    await expect(option(page, key)).toBeEnabled();
+    await page.touchscreen.tap(point.x, point.y);
+    await expect.poll(() => itemWrites(seen)).toEqual([write]);
+    expect(seen.bodies("POST", write)).toEqual([expect.objectContaining({ choice: key, path: "screen" })]);
+    await expect.poll(() => seen.responses("POST", write).map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+    // The poll's session takes its one answer in its pane.
+    await page.clock.resume();
+    await typedOnce("dev-prose", typed, key === "A" ? KEPT : LET_GO);
+    expect(itemWrites(seen)).toHaveLength(1);
+  } finally {
+    await end();
+  }
+});
+
 test("aKeyAtOnceAfterTheScreenChangedAnswersNothing", async ({ fresh, guard, browserName }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a keyboard");
   test.setTimeout(WAIT_TEST_MS);
@@ -539,6 +654,69 @@ test("aKeyAtOnceAfterTheScreenChangedAnswersNothing", async ({ fresh, guard, bro
   guard.violations.splice(0, guard.violations.length, ...guard.violations.filter((line) => line !== differs));
   expect(takeLines(guard, differs)).toBeGreaterThan(0);
   await takeSelectReports(guard, browserName, 1);
+});
+
+// Case 39 of the reviews' list (S6.6; `undoTaker` of src/ui/keys.ts). From 700 the list stands beside the item,
+// and while its filter is open the list is in front for the keys; the strip's Undo is no key, and stays the item's
+// screen's, whose undo brings the pass back to the item of the write. dev-menu's question is answered on its
+// screen, under a hold of 5 s, and the pass moves on; the list's filter is opened, a panel of the list's own; and
+// the strip's Undo is pressed. Twice: by Return on the button, the focus put on it with no pointer pressed, so that
+// the panel stands open at the press and after it; and by a click, whose pointer coming down outside the panel
+// shuts it. Each time the item is back on screen with its options, and hera has cancelled the hold. Nothing of
+// either answer reaches the pane.
+test("theStripsUndoBringsTheItemBackWhileTheFilterIsOpen", async ({ page, profile, guard, browserName }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: the list beside the item, its filter a panel of the list's own");
+  openForm("dev-menu");
+  const before = paneText("dev-menu");
+  const seen = watch(profile.context);
+  await openStream(page, HOLD_S);
+  const id = await openItem(page, "dev-menu");
+  const item = page.getByTestId("item"), line = page.getByTestId("strip-line"), undo = page.getByTestId("strip-undo"), panel = page.getByTestId("filter-sheet");
+  const answers = (): { status: number; json: unknown }[] => seen.responses("POST", "/v1/items/" + id + "/answer");
+  // The question answered with its first option, the `count`th answer of the test: the pass has moved on, hera
+  // holds the answer, and the list's filter stands open beside the item, the focus in it. The id of the hold.
+  const answeredUnderTheFilter = async (count: number): Promise<string> => {
+    await expect(option(page, "1")).toBeEnabled({ timeout: WRITE_WAIT_MS });
+    await option(page, "1").click();
+    await expect(line).toHaveText("Answered 1 \u00B7 dev-menu");
+    await expect(item, "the pass has moved on").not.toHaveAttribute("data-item", id);
+    await expect.poll(() => answers().map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual(Array.from({ length: count }, () => 202));
+    await page.getByTestId("filter-open").click();
+    await expect(panel).toBeVisible();
+    await expect(page.locator("dialog[open]"), "from 700 the filter is a panel, and no modal sheet").toHaveCount(0);
+    await expect(page.getByTestId("filter-kind").first(), "the panel takes the focus as it opens").toBeFocused();
+    return String(member(answers()[count - 1]?.json, "hold_id"));
+  };
+  // The item of the write is back on screen with its options, and hera has cancelled the hold `hold`.
+  const back = async (hold: string): Promise<void> => {
+    await expect(item, "the pass is back on the item of the write").toHaveAttribute("data-item", id, { timeout: WRITE_WAIT_MS });
+    await expect(option(page, "1")).toBeEnabled({ timeout: WRITE_WAIT_MS });
+    await expect.poll(() => seen.responses("DELETE", "/v1/holds/" + hold), { timeout: WRITE_WAIT_MS })
+      .toEqual([{ status: 200, json: expect.objectContaining({ state: "cancelled", target: id }) }]);
+  };
+
+  // Return on the strip's Undo, the focus put there with no pointer pressed: the panel stands at the press, and after it.
+  let hold = await answeredUnderTheFilter(1);
+  await undo.focus();
+  await expect(undo).toBeFocused();
+  await expect(panel, "the filter stands open as Undo is pressed").toBeVisible();
+  await page.keyboard.press("Enter");
+  await back(hold);
+  await expect(panel, "the filter stands open still").toBeVisible();
+  await page.getByTestId("filter-done").click();
+  await expect(panel).toHaveCount(0);
+
+  // A click on the strip's Undo: the pointer that comes down outside the panel shuts it, and the Undo is the item's all the same.
+  hold = await answeredUnderTheFilter(2);
+  await undo.click();
+  await back(hold);
+  await expect(panel).toHaveCount(0);
+
+  // Two answers, each undone inside its hold: nothing of either reaches the pane, whose menu stands as it stood.
+  expect(itemWrites(seen), "the writes to any item").toHaveLength(2);
+  await page.waitForTimeout(AFTER_UNDO_MS);
+  expect(paneText("dev-menu")).toBe(before);
+  await takeSelectReports(guard, browserName, 2);
 });
 
 // Under 700 no line that comes and goes over an item moves an option (W7's Task 17; the design, section 8: no

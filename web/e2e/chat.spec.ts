@@ -17,7 +17,11 @@
 // chat's bar, More, whose Copy id copies the chat's id; and, by John's J60,
 // a menu of seven options pinned over the composer, answered from More
 // options. And its Task 31, case 46 of the reviews' list: neither menu of a
-// chat, its row's in the stream nor its bar's, offers Not a question.
+// chat, its row's in the stream nor its bar's, offers Not a question. And
+// its Task 32: case 38, Chat from a row while hera is slow to answer, which
+// pushes no chat once John has opened another row or gone to Settings; and
+// what the ruling D16 still owed a browser, Done for now by the trailing
+// swipe on a chat's row and by the full swipe.
 // web/README.md, "The W3 runbook rows", names the row each test stands for.
 //
 // The run has one fleet, which the four projects use one after another, and
@@ -39,14 +43,20 @@
 // that its message has the session's reply as row 7's has.
 // The last test, the menu of seven, types one more: the sixth option, into
 // dev-menu's pane, and then brings dev-menu back to its own menu.
+// The parity pass's two cases of Task 32 type nothing: two Done for nows,
+// each undone inside its hold, and three Chats that open dev-prose's chat
+// and are no holds. A run of the swipe's case alone first writes one message
+// in dev-menu's chat, which hera holds unsent at the session's menu.
 // It leaves dev-menu at an open menu, with messages of John's held in its
 // chat under their Send again; dev-prose's chat in the stream; dev-limited's
 // chat out of it and no hold on that session; the steward's question open;
 // and no declared question of its own, the held chip's poll having ended
 // with the session's reply.
 import type { Locator, Page, Request } from "@playwright/test";
+import { SWIPE_BUTTON_PX } from "../src/core/stream/swipe";
 import { isUuid } from "../src/core/wire/ids";
 import { expect, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
+import { openSettings, takeSettingsReports, toTheStream } from "./support/appPage";
 import { agentIds, agentsAfter, box, chatRow, message, openChat, openSessionChat, own, ownDevice, recordLines, said, say, taps } from "./support/chat";
 import { readEnv } from "./support/env";
 import {
@@ -54,10 +64,11 @@ import {
   typedOnce,
 } from "./support/fleet";
 import {
-  ACT_WAIT_MS, dump, HAND_MS, HOLD_S, itemWrites, member, noticeSaid, open, openItem, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, SETTLE_MS, standInClipboard, waitedOut,
-  WRITE_WAIT_MS,
+  ACT_WAIT_MS, backToTheStream, dump, HAND_MS, HOLD_S, itemWrites, LIST_SETTLE_MS, member, noticeSaid, open, openItem, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton,
+  rowOf, SETTLE_MS, standInClipboard, swipe, waitedOut, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
+import { holdBack } from "./support/parity";
 
 // The sessions of the fleet that these tests chat with, by their titles, and the pane of the steward's.
 const PROSE = "dev-prose";
@@ -107,6 +118,8 @@ const LONG_TEST_MS = 240_000;
 // the page draws what a blur or a press began. A press that Playwright's `click()` makes is down and up at once,
 // before any such drawing, and shows nothing of what a drawing between the two does to the control under it.
 const HELD_PRESS_MS = 150;
+// How far past one button's width a swipe goes that is to leave its edge's buttons standing, in CSS pixels.
+const PAST_A_BUTTON_PX = 28;
 // Two entries of a menu, by the words John reads: the mark no chat takes, and the entry every menu holds.
 const NOT_A_QUESTION = "Not a question", COPY_ID = "Copy id";
 
@@ -685,6 +698,165 @@ test("eOnAChatsRowIsDoneForNowOnlyWithTheFocusInsideIt", async ({ fresh }, info)
   await cancelled(seen, hold);
   await expect(rowOf(page, id)).toBeVisible({ timeout: WRITE_WAIT_MS });
   expect(dones(seen), "one press sent one Done for now").toHaveLength(1);
+});
+
+// A swipe on `row` from its trailing edge, a little past one button's width and short of a full one: lifted, it
+// commits nothing and leaves that edge's buttons standing, each a tap's.
+async function trailingButtons(row: Locator): Promise<void> {
+  const at = await box(row);
+  const lift = await swipe(row, at.x + at.width - 40, -(SWIPE_BUTTON_PX + PAST_A_BUTTON_PX));
+  await expect(row).toHaveAttribute("data-swiping", "true");
+  await expect(row.getByTestId("swipe-label"), "a swipe short of a full one names nothing").toHaveCount(0);
+  await lift();
+  await expect(row.getByTestId("swipe-action").first()).toBeVisible();
+}
+
+// What the pre-flight ruling D16 still owed a browser (S5.6, C3.4; `rowActions` of src/core/stream/rowActions.ts):
+// Done for now from a chat's row by a finger. A swipe from the trailing edge of dev-prose's chat's row, short of a
+// full one, sends nothing and leaves that edge's buttons, Done for now and Chat; a tap on Done for now is one POST
+// of `done`, held, under which the strip reads its line with Undo and the row leaves, and Undo brings the row
+// back. And a chat that asks nothing closes by a full swipe: dev-menu's own chat, which the session's question is
+// no item of, and which stands in the stream once John has written in it. The full swipe from its trailing edge
+// names Done for now before the finger lifts, and the lift is one POST of `done` for that chat, under the same
+// strip, which Undo takes back too. The device is the test's own.
+test("aSwipeOnAChatsRowIsDoneForNow", async ({ fresh }, info) => {
+  test.skip(!info.project.name.endsWith("-phone"), "the phone projects: a finger");
+  test.setTimeout(LONG_TEST_MS);
+  openForm(MENU);
+  const { page, seen } = await ownDevice(fresh, HOLD_S);
+  const prose = chatRow(page, PROSE), menus = chatRow(page, MENU), line = page.getByTestId("strip-line"), undo = page.getByTestId("strip-undo");
+  await expect(prose).toBeVisible({ timeout: ROW_WAIT_MS });
+  // dev-menu's chat stands in the stream where a test before wrote in it; a run of this test alone writes its own
+  // message there, which hera holds unsent while the session's menu is open.
+  if ((await menus.count()) === 0) {
+    await openMenusChat(page);
+    await saidAtTheMenu(page, seen);
+    await page.getByTestId("chat-back").click();
+    await expect(page.getByTestId("chat")).toHaveCount(0);
+    await backToTheStream(page);
+  }
+  await expect(menus).toBeVisible({ timeout: ROW_WAIT_MS });
+  const proseId = (await prose.getAttribute("data-item")) ?? "", menuId = (await menus.getAttribute("data-item")) ?? "";
+  expect([proseId, menuId], "the two rows are chats'").toEqual([expect.stringMatching(/^chat:/), expect.stringMatching(/^chat:/)]);
+  const done = (id: string): string => "/v1/chats/" + id + "/done";
+  // The chat of `id` was left by the test's `count`th Done for now, under `title`: one request more, held, the
+  // strip's line with Undo, and the row gone; and Undo, by a finger's tap, brings the row back.
+  const leftAndBack = async (id: string, title: string, count: number, sent: readonly string[]): Promise<void> => {
+    await expect(line).toHaveText("Done for now \u00B7 " + title);
+    await expect(undo).toBeVisible();
+    const hold = await holdOf(seen, "/done", count);
+    expect(seen.responses("POST", "/done").map((answer) => answer.status)).toEqual(sent.map(() => 202));
+    expect(dones(seen), "one POST of done for each chat that was left").toEqual(sent);
+    await expect(rowOf(page, id), "the chat's row has left the list").toHaveCount(0, { timeout: WRITE_WAIT_MS });
+    await undo.tap();
+    await cancelled(seen, hold);
+    await expect(rowOf(page, id)).toBeVisible({ timeout: WRITE_WAIT_MS });
+  };
+
+  // The trailing swipe, short of a full one, and a tap on the button it leaves.
+  await waitedOut(page, LIST_SETTLE_MS);
+  await trailingButtons(prose);
+  expect(await prose.getByTestId("swipe-action").evaluateAll((all) => all.map((one) => one.getAttribute("data-action"))), "the buttons at the trailing edge").toEqual(["done", "chat"]);
+  expect(dones(seen), "the swipe itself sent nothing").toEqual([]);
+  await prose.locator('[data-testid="swipe-action"][data-action="done"]').tap();
+  await leftAndBack(proseId, PROSE, 1, [done(proseId)]);
+
+  // The full swipe, on the chat that asks nothing: it names what lifting the finger does, and the lift does it.
+  await waitedOut(page, LIST_SETTLE_MS);
+  const at = await box(menus);
+  const lift = await swipe(menus, at.x + at.width - 40, -(Math.ceil(at.width * 0.6) + 8));
+  await expect(menus.getByTestId("swipe-label")).toHaveText("Done for now");
+  expect(dones(seen), "nothing is sent before the finger lifts").toEqual([done(proseId)]);
+  await lift();
+  await leftAndBack(menuId, MENU, 2, [done(proseId), done(menuId)]);
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(dones(seen), "two chats left, two requests").toHaveLength(2);
+});
+
+// Case 38 of the reviews' list (S6.9; `stillWhere` of src/core/stream/screen.ts). Chat from a row types nothing:
+// hera is asked for the chat, and its screen is pushed when hera has answered, which may take seconds. It is
+// pushed only where the page still stands where the press was made. Chat is pressed on the row of dev-prose's
+// chat, by the row's own button under a pointer and, on a phone, by the button that a swipe from the trailing edge
+// leaves, with the call held back on its way to hera each time. Once with dev-menu's question opened meanwhile,
+// and once with Settings: hera's answer then lands, and no chat is pushed over what John is looking at, the item
+// or Settings, nor a second entry made for it. And once with nothing opened meanwhile, where the same answer
+// pushes the chat. Nothing is written but the three calls. The device is the test's own.
+test("chatFromARowWithHeraDelayedPushesNoChatOnceHeLeft", async ({ fresh, guard, browserName }, info) => {
+  test.setTimeout(LONG_TEST_MS);
+  const phone = info.project.name.endsWith("-phone");
+  openForm(MENU);
+  const { page, seen } = await ownDevice(fresh, 0);
+  const row = chatRow(page, PROSE), other = question(page, MENU), chat = page.getByTestId("chat"), item = page.getByTestId("item");
+  await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(other).toBeVisible({ timeout: ROW_WAIT_MS });
+  const id = (await row.getAttribute("data-item")) ?? "", path = "/v1/items/" + id + "/chat";
+  const opened = (): number[] => seen.responses("POST", path).map((answer) => answer.status);
+  const entries = (): Promise<number> => page.evaluate(() => history.length);
+  // Chat, pressed on the row, which has stood at its place for the list's settle time.
+  const pressChat = async (): Promise<void> => {
+    await waitedOut(page, LIST_SETTLE_MS);
+    if (phone) {
+      await trailingButtons(row);
+      await row.locator('[data-testid="swipe-action"][data-action="chat"]').tap();
+    } else {
+      await row.hover();
+      await rowButton(row, "chat").click();
+    }
+  };
+  // hera's answer to the test's `count`th Chat has landed, and the page has had the time in which it would push the chat.
+  const landed = async (count: number): Promise<void> => {
+    await expect.poll(opened, { message: "hera's answers to the Chats that were let go", timeout: WRITE_WAIT_MS }).toEqual(Array.from({ length: count }, () => 200));
+    await page.waitForTimeout(NOTHING_SENT_MS);
+  };
+
+  // Another row opened meanwhile: dev-menu's question stays on screen, in the one entry that opening it made.
+  let held = await holdBack(page, "POST", path);
+  let stood = { url: "", entries: 0 }, otherId = "";
+  try {
+    await pressChat();
+    await held.asked;
+    otherId = await open(page, other);
+    stood = { url: page.url(), entries: await entries() };
+  } finally {
+    await held.release();
+  }
+  await landed(1);
+  await expect(chat, "no chat is pushed over the item that John opened meanwhile").toHaveCount(0);
+  await expect(item).toHaveAttribute("data-item", otherId);
+  expect({ url: page.url(), entries: await entries() }, "where the page stands once hera has answered").toEqual(stood);
+
+  // Settings opened meanwhile: it stays on screen.
+  await backToTheStream(page);
+  held = await holdBack(page, "POST", path);
+  try {
+    await pressChat();
+    await held.asked;
+    await openSettings(page);
+    stood = { url: page.url(), entries: await entries() };
+  } finally {
+    await held.release();
+  }
+  await landed(2);
+  await expect(chat, "no chat is pushed over Settings").toHaveCount(0);
+  await expect(page.getByTestId("settings")).toBeVisible();
+  expect({ url: page.url(), entries: await entries() }, "where the page stands once hera has answered").toEqual(stood);
+
+  // And with nothing opened meanwhile, the same answer pushes the chat.
+  await toTheStream(page);
+  held = await holdBack(page, "POST", path);
+  try {
+    await pressChat();
+    await held.asked;
+    await page.waitForTimeout(NOTHING_SENT_MS);
+    await expect(chat, "no chat stands while hera has not answered").toHaveCount(0);
+  } finally {
+    await held.release();
+  }
+  await landed(3);
+  await expect(chat).toHaveAttribute("data-item", id);
+  expect(itemWrites(seen), "the three Chats, and no other write to an item").toEqual([path, path, path]);
+  // Settings was drawn once, with its one select.
+  await takeSettingsReports(guard, browserName, 1);
 });
 
 // The pre-flight ruling's F3, as the fix wave widened it (W11, W21): while John writes, a press on a control of the
