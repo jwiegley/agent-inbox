@@ -3305,9 +3305,13 @@ personal item next in its pass asks hera for that item whole, once, with
 no input of John's; with a Positron item next, or none, it would ask
 nothing, which no run of these cases met. And John's next input, a key or
 a press, is a touch the page reports (`POST /v1/presence`). Cases 34 and
-37 state both, each request by its method and path (`idleReads`): all
-that the idle page asks is that one read, nothing of it is of the
-Positron item, and one key is one read of that item.
+37 state the first, each request by its method and path (`idleReads`):
+all that the idle page asks is that one read, and nothing of it is of the
+Positron item. Case 37 alone states the second: its one key is one read
+of that item and the touch the page reports of the key, each answered by
+the test, and nothing else. Case 34 counts no request of John's next
+input: that is a press made once the clock is the machine's again, and
+what it asks reaches hera.
 
 **What the idle page asks is the rule as built, and not the plan's value
 for case 37**, which reads `the page asks nothing` (found by the parity
