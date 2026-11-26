@@ -8,8 +8,8 @@
 // John might have written: none of them may come back.
 import { describe, expect, it } from "vitest";
 import { layoutFor } from "../../../src/core/app/layout";
-import { cleanHistoryState, pageTitle, parseRoute, passAt, passOwed, passStep, pushRoute, pushScreen, pushStep, pushedOver, replaceWithPath, routePath, routeToldByWorker,
-  toldStep, wayBack } from "../../../src/core/app/routes";
+import { cleanHistoryState, listStep, pageTitle, parseRoute, passAt, passOwed, passStep, pushRoute, pushScreen, pushStep, pushedOver, replaceWithPath, routePath,
+  routeToldByWorker, toldStep, wayBack } from "../../../src/core/app/routes";
 import type { HistoryPort, HistoryState, PassAt, Route } from "../../../src/core/app/routes";
 
 // A history that records what is written to it, each call as [how, state, unused, url].
@@ -240,6 +240,43 @@ describe("what a push comes to", () => {
     expect([OTHER_ITEM.item_id, OTHER_SESSION.session_id]).toEqual(["qna:9f3c0d1e2a4b", "c3d4e5f6-1794010000"]);
     expect(pushStep(A, A, PANE, { tag: B.tag }, OTHER_ITEM)).toEqual({ entry: true, newPass: true });
     expect(pushStep(A, A, PANE, { tag: A.tag }, OTHER_SESSION)).toEqual({ entry: true, newPass: false });
+  });
+
+  // The other half of the W2 review's N1, which the parity pass's case 29
+  // found end to end. From 700 the list stands beside the detail, and the
+  // row of the item that lies under its own pane, or under a session's
+  // detail, a steward's or a topic, is a row John can press. Its open asks
+  // for the item's own screen at the path already shown, with a state that
+  // names no screen: a push of it writes no entry (pushStep), so the row was
+  // dead, and the side screen stayed in front. There the open is the way
+  // back, as a panel's title over its own item is since X10 of W4's fix wave
+  // (openPanelItem of core/side/screens.ts): while the item's screen under
+  // the side screen has that very item in front, or has not said yet.
+  it("anOpenFromTheListOfTheItemUnderAScreenPushedOverItIsTheWayBack", () => {
+    const covering = [PANE, SESSION, { v: 1, steward: "nix-steward" }, { v: 1, topic: "nix-config" }].map((state) => cleanHistoryState(state));
+    for (const entry of covering) {
+      const said = JSON.stringify(entry);
+      expect(listStep(A, A, OPEN, { tag: A.tag }, entry), said).toBe("back");
+      expect(listStep(A, A, OPEN, null, entry), said).toBe("back");
+      // A word beside the item's id makes no other open of it.
+      expect(listStep(A, A, { ...OPEN, ask: "Shall I?" }, { tag: A.tag }, entry), said).toBe("back");
+      // The pass moved on beneath the side screen, or ended there: Back would show another item than the row's, or none. It is a push, as before.
+      expect(listStep(A, A, OPEN, { tag: B.tag }, entry), said).toBe("push");
+      expect(listStep(A, A, OPEN, { tag: null }, entry), said).toBe("push");
+      // The row of another item, and an item's row while a side screen stands over a root: a push to another path.
+      expect(listStep(B, A, OPEN, { tag: B.tag }, entry), said).toBe("push");
+      expect(listStep({ name: "stream" }, A, OPEN, null, entry), said).toBe("push");
+      expect(listStep({ name: "fleet" }, A, OPEN, null, entry), said).toBe("push");
+    }
+    // A screen asked for over the item is a push, whatever is in front: Open pane of the row's menu, over the item, over a detail and over the pane itself.
+    for (const entry of [OPENED, FIRST, ...covering]) expect(listStep(A, A, PANE, { tag: A.tag }, entry), JSON.stringify(entry)).toBe("push");
+    // With the item itself in front there is nothing to go back from: a push, which writes nothing.
+    for (const entry of [OPENED, FIRST]) {
+      expect(listStep(A, A, OPEN, { tag: A.tag }, entry)).toBe("push");
+      expect(listStep(A, A, OPEN, { tag: B.tag }, entry)).toBe("push");
+    }
+    // And what a push comes to under a side screen is as it was: no entry, which is why the row was dead.
+    for (const entry of covering) expect(pushStep(A, A, OPEN, { tag: A.tag }, entry)).toEqual({ entry: false, newPass: false });
   });
 
   // The fleet plan's pre-flight, ruling E11: a steward's detail and a topic

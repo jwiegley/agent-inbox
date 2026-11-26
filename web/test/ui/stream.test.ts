@@ -1359,7 +1359,11 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(shell).toContain("place={place}");
     // And the screen is told that the root is covered, which it hands to core's record of what stands over the list (stream/over.ts, held by over.test.ts): that record then
     // gives the drawing no sheet, and lets go of the one that was open.
-    expect(shell).toContain("push={push} hidden={covered.value} layout={layout.value}");
+    expect(shell).toContain("push={pushFromList} hidden={covered.value} layout={layout.value}");
+    // What the list pushes goes through core's rule for it (listStep of app/routes.ts, held by routes.test.ts), and through nothing else: the row of the item that lies
+    // under the side screen in front is the page's own way back, and every other open from the list is the push it was. No other screen is handed that.
+    expect(shell).toContain('if (listStep(route.value, to, state, inFront.value, entry.value) === "back") back();\n    else push(to, state);');
+    expect(shell.match(/pushFromList\b/g)).toHaveLength(2);
     expect(readText("src/ui/stream/StreamScreen.tsx")).toContain("const stood = over.drawn(hidden, layout);");
     expect(shell.match(/new ReturnPlace\(/g)).toHaveLength(1);
     expect(shell).not.toContain("openedAt");

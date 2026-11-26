@@ -69,7 +69,7 @@ import type { Root } from "../core/app/nav";
 import { AppOver, screenNow, standsAt } from "../core/app/over";
 import type { ScreenHolder } from "../core/app/over";
 import type { PaletteTarget } from "../core/app/palette";
-import { cleanHistoryState, pageTitle, parseRoute, passAt, passOwed, passStep, pushRoute, pushScreen, pushStep, replaceWithPath, routePath, routeToldByWorker, toldStep, wayBack } from "../core/app/routes";
+import { cleanHistoryState, listStep, pageTitle, parseRoute, passAt, passOwed, passStep, pushRoute, pushScreen, pushStep, replaceWithPath, routePath, routeToldByWorker, toldStep, wayBack } from "../core/app/routes";
 import type { HistoryState, PassAt, Route } from "../core/app/routes";
 import { takeEntry } from "../core/app/sheets";
 import type { ThemeController } from "../core/app/theme";
@@ -290,6 +290,16 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
   const back = (): void => {
     if (wayBack(entry.value) === "stream") toStream();
     else history.back();
+  };
+
+  // What the stream's list pushes, a row's open, its menu's Open pane and its
+  // Chat: a push, but for the row of the item that lies under the side screen
+  // in front, whose open is the way back to that item (listStep of
+  // routes.ts): a push of it would write nothing at the path already shown,
+  // and leave the side screen in front.
+  const pushFromList = (to: Route, state: JsonValue): void => {
+    if (listStep(route.value, to, state, inFront.value, entry.value) === "back") back();
+    else push(to, state);
   };
 
   // The keys (section 8). One listener for the page: it reads the press off
@@ -610,7 +620,7 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
   // The stream of the session in force, which the frame places in the list.
   // Its selected row is the item in front, where an item's screen says which.
   const stream = framed && session !== null && (
-    <StreamScreen app={app} session={session} shownTag={inFront.value === null ? shownTag : inFront.value.tag} link={link} place={place} now={now} timeZone={timeZone} push={push} hidden={covered.value} layout={layout.value} keys={streamKeys}
+    <StreamScreen app={app} session={session} shownTag={inFront.value === null ? shownTag : inFront.value.tag} link={link} place={place} now={now} timeZone={timeZone} push={pushFromList} hidden={covered.value} layout={layout.value} keys={streamKeys}
       onSelected={(itemId) => {
         selected.value = itemId;
       }} />

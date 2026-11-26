@@ -231,6 +231,35 @@ export function toldStep(shown: Route, told: Route, front: { tag: string | null 
   return routePath(told) === routePath(shown) && pushedOver(entry) ? { entry: true, newPass: step.newPass } : step;
 }
 
+// What an open asked from the stream's list comes to, on a page whose route
+// is `shown` and whose entry in front holds `entry`: the list asked for the
+// screen `to` with `state`, as a row's open, its menu's Open pane and its
+// Chat do. It is a push (pushStep), but for one case, in which it is the way
+// back, the page's own:
+//
+// From 700 the list stands beside the detail, so the row of the item that
+// lies under its own pane, or under a session's detail, a steward's or a
+// topic, is a row John can press. Its open asks for the item's own screen,
+// by a state that names no screen, at the path already shown, and a push of
+// that writes no entry (pushStep): the row was dead, and the side screen
+// stayed in front (the other half of the W2 review's N1, which the parity
+// pass's case 29 found). The item's own entry lies under the side
+// screen's, so the open is the way back to it, as a panel's title over its
+// own item is (openPanelItem of core/side/screens.ts; X10 of W4's fix
+// wave), and by the same sign: while the item's screen under the side
+// screen has that very item in front (`front`: its tag), or has not said
+// yet (`front` null). Where its pass moved on beneath the side screen, or
+// ended, Back would show another item than the row's, or none, and the open
+// stays a push.
+//
+// One Back is taken, and no count of the screens stacked over an item is
+// kept: under a side screen that was itself pushed over another, the way
+// back is to that one.
+export function listStep(shown: Route, to: Route, state: JsonValue, front: { tag: string | null } | null, entry: HistoryState): "back" | "push" {
+  if (to.name !== "item" || routePath(to) !== routePath(shown) || !pushedOver(entry) || pushedOver(cleanHistoryState(state))) return "push";
+  return front === null || front.tag === to.tag ? "back" : "push";
+}
+
 // The item the entry in front is owed, on a page whose route is `shown` and
 // whose entry in front holds `entry` (as cleanHistoryState gave it): the
 // entry follows the pass (the parity plan's decision 7; John's J56). `front`
