@@ -36,8 +36,8 @@ import { askSteward, dropSteward, paneHolds, paneText, typedIn, typedOnce } from
 import { conductorRow, openFleet } from "./support/fleetPage";
 import { resetBreaker, uniqueName } from "./support/gateway";
 import {
-  ACT_WAIT_MS, alter, dump, HOLD_S, itemWrites, member, open, openItem, openStream, question, ROW_WAIT_MS, rowOf, takeSelectReports, watch, WRITE_ID,
-  WRITE_WAIT_MS,
+  ACT_WAIT_MS, alter, dump, HAND_MS, HOLD_S, itemWrites, member, open, openItem, openStream, question, ROW_WAIT_MS, rowOf, takeSelectReports, watch,
+  WRITE_ID, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
 
@@ -305,7 +305,9 @@ test("dropsConfirmationOpensOnCancelAndReturnThereDropsNothing", async ({ page, 
 // opened the menu Drop was chosen from, since the menu's own entry went with the menu. Were the page ever to write
 // to the question here, hera is not to receive it, since the fleet asks the steward's question once: every write
 // to it is cut on its way, and is noted all the same, which fails the case. More options is held in the same way
-// by the test of this name in states.spec.ts.
+// by the test of this name in states.spec.ts. The item is given a hand's time before its menu is opened: an item
+// just drawn refuses its keys for its own wait whatever stands over it, and inside that wait the keys below would
+// write nothing with the sheet's rule gone.
 test("underMoreOptionsAndUnderDropsConfirmationADigitAndESendNothing", async ({ page, profile }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a keyboard");
   const seen = watch(profile.context);
@@ -314,6 +316,7 @@ test("underMoreOptionsAndUnderDropsConfirmationADigitAndESendNothing", async ({ 
   await openItem(page, "dev-steward");
   const item = page.getByTestId("item"), sheet = page.getByTestId("sheet"), opener = page.getByTestId("item-menu");
   await expect(item).toHaveAttribute("data-item", STEWARD_QUESTION);
+  await page.waitForTimeout(HAND_MS);
   await opener.click();
   await page.getByTestId("menu-drop").click();
   await expect(sheet).toHaveAttribute("data-sheet", "drop");
