@@ -75,9 +75,10 @@
 //
 // John's own Reload goes in any state and whatever the tab has to lose,
 // with one question first for what memory alone holds and a reload would
-// therefore drop (`reloadDrop`): a Positron draft, and a personal item's
-// kept letter sheet, the letter he chose and the condition he typed, which
-// no store keeps either. While either is held the watch asks (`asking`),
+// therefore drop (`reloadDrop`): a Positron draft, and the letter he chose
+// on a personal item's kept letter sheet, which no store keeps either. The
+// condition he typed on that sheet is in the store of drafts, and asks
+// nothing by itself. While either is held the watch asks (`asking`),
 // says which of the two it asks about (`asked`: the Positron draft where
 // both are held), and goes on only at `confirm`. It asks a waiting worker
 // to take over, by the name of the bundle heard last, waits for that, and
@@ -137,13 +138,17 @@ export function nothingToLose(p: LoseInputs): boolean {
 
 // What John's own Reload would drop that only memory holds, and so asks
 // about first: a Positron draft, or the reply he began on a personal item's
-// letter sheet.
+// letter sheet by choosing its letter.
 export type ReloadDrop = "positronDraft" | "replyBegun";
 
 // Which question his Reload asks, the one place that decides it. `positron`:
-// a Positron draft is held; `letter`: a letter sheet is kept, of any item.
-// The Positron draft's where both hold; null where neither does, and nothing
-// is asked.
+// a Positron draft is held, and what a Positron item's letter sheet holds,
+// its letter or its condition, is one; `letter`: a letter is chosen on a
+// kept letter sheet, of any item, which no store keeps. The Positron draft's
+// where both hold; null where neither does, and nothing is asked: a
+// condition alone, typed on a personal item's letter sheet, is in the store
+// of drafts and is no input here, since a reload loses nothing of it (the
+// parity pass's Task 30).
 export function reloadDrop(held: { positron: boolean; letter: boolean }): ReloadDrop | null {
   if (held.positron) return "positronDraft";
   return held.letter ? "replyBegun" : null;

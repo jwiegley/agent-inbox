@@ -16,7 +16,7 @@ import { CACHE_MAX_AGE_MS, Cache, cachedForm, itemKey, keptAsPositron, movedUnde
 import type { PageWrite, Stand } from "../../../src/core/store/cache";
 import { STORES, committed, openDb, requested, wipeAll } from "../../../src/core/store/db";
 import type { StoreName } from "../../../src/core/store/db";
-import { draftKey } from "../../../src/core/store/drafts";
+import { conditionKey, draftKey } from "../../../src/core/store/drafts";
 import { MarksStore } from "../../../src/core/store/marks";
 import { entriesOf } from "../../../src/core/store/outbox";
 import type { OutboxEntry } from "../../../src/core/store/outbox";
@@ -1067,8 +1067,90 @@ describe("a Positron snapshot's write sweeps its draft and its waiting messages 
     opened.mockRestore();
   });
 
+  // The parity pass's Task 30 (C1.6; the outbox fixes' residue M26, and S9's): beside the draft, the write of a
+  // Positron snapshot takes the condition kept under its id, the words John typed on its letter sheet while it was a
+  // personal item; and of an answer to it that waits in the outbox it takes the title, the one word of the item that
+  // such a record carries, which becomes the item's id, as for an item that gave no title. All of it is in the
+  // transaction that writes the snapshot, whatever device the record is of. The answer itself stays, and waits.
+  const A2 = "5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8d", A3 = "6b7c8d9e-0f1a-4b2c-9d3e-4f5a6b7c8d9e";
+  const titled = (id: string, target: string, deviceId: string = DEVICE): OutboxEntry & { device_id: string } =>
+    ({ ...entry(id, target, "2026-11-07T22:20:01.000Z", "answer"), title: "ares-pipeline", device_id: deviceId });
+
+  it("theWriteOfAPositronSnapshotTakesItsConditionAndTheTitleOfAnAnswerThatWaitsForIt", async () => {
+    await put("drafts", conditionKey(POSITRON_POLL), "only on gpu-3");
+    await put("drafts", conditionKey(POLL), "only on the staging lock");
+    await put("outbox", A1, titled(A1, POSITRON_POLL));
+    await put("outbox", A2, titled(A2, POSITRON_POLL, OTHER_DEVICE));
+    await put("outbox", A3, titled(A3, POLL));
+    expect(await applyPage(page([item("c17-poll"), item("c17-positron")], 1044), 0)).toBe(true);
+    expect(await keysOf("drafts")).toEqual([conditionKey(POLL)]);
+    // Every other key of each record stands; the personal item's answer keeps its title.
+    expect(await recordsOf("outbox")).toEqual([{ ...titled(A1, POSITRON_POLL), title: POSITRON_POLL }, { ...titled(A2, POSITRON_POLL, OTHER_DEVICE), title: POSITRON_POLL },
+      titled(A3, POLL)]);
+    // An answer is no message: none was removed, and none is handed out.
+    expect(cache.takeTurnedPositron()).toEqual([]);
+  });
+
+  // At the start of a session nothing is written to the cache, so no write sweeps. A record may stand under the id of
+  // an item the cache already holds as a Positron item all the same: a window that had not yet heard of the item's
+  // turn wrote it after the write that swept, or a build before this one left it. So the session's start asks for
+  // the sweep by itself (`sweepPositron`): one transaction over the three stores reads which items the cache holds
+  // as Positron items, and takes out for each what a write of its snapshot takes out. The order is the database's:
+  // the sweep is asked for before the session reads the outbox, and what was written before it is gone when it ends.
+  it("aDraftOfAnItemThatTurnedPositronIsGoneAtTheSessionsStart", async () => {
+    // The cache holds the personal poll, the Positron poll and the chat that turned Positron.
+    expect(await applyPage(page([item("c17-poll"), item("c17-positron"), turned], 1044), 0)).toBe(true);
+    // Written after that write: a draft and a condition under each item's id, and a message that waits for the chat.
+    for (const id of [POLL, POSITRON_POLL, CHAT]) {
+      await put("drafts", draftKey(id), "a draft of " + id);
+      await put("drafts", conditionKey(id), "a condition of " + id);
+    }
+    await keep(entry(M1, CHAT, "2026-11-07T22:20:05.000Z", "message"));
+    await keep(entry(M3, OTHER_CHAT, "2026-11-07T22:20:04.000Z", "message"));
+    const kept = await records(db);
+    const opened = vi.spyOn(db, "transaction");
+    await cache.sweepPositron();
+    expect(opened.mock.calls).toEqual([[["cache", "outbox", "drafts"], "readwrite"]]);
+    opened.mockRestore();
+    // The personal item's records stay, and so does the message of a chat the cache does not hold as a Positron chat.
+    expect(await keysOf("drafts")).toEqual([conditionKey(POLL), draftKey(POLL)]);
+    expect((await recordsOf<OutboxEntry>("outbox")).map((e) => e.id)).toEqual([M3]);
+    // The removed message is handed out once, as after a write; and the cache itself is as it was.
+    expect(entriesOf(cache.takeTurnedPositron(), DEVICE).map((e) => [e.id, e.text])).toEqual([[M1, "WAITING WORDS " + M1]]);
+    expect(cache.takeTurnedPositron()).toEqual([]);
+    expect(await records(db)).toEqual(kept);
+    for (const name of STORES) for (const id of [POSITRON_POLL, CHAT]) for (const words of ["a draft of " + id, "a condition of " + id, "WAITING WORDS " + M1])
+      expect(JSON.stringify(await recordsOf(name)), name).not.toContain(words);
+
+    // A cache that holds no Positron item sweeps nothing; nor does an empty one.
+    await afresh();
+    await put("drafts", conditionKey(POSITRON_POLL), "only on gpu-3");
+    const before = await swept();
+    await cache.sweepPositron();
+    expect(await applyPage(page([item("c17-poll")], 1044), 0)).toBe(true);
+    await cache.sweepPositron();
+    expect([await swept(), cache.takeTurnedPositron()]).toEqual([before, []]);
+  });
+
+  it("aPositronItemsStoredTitleIsEmptiedAtTheSessionsStart", async () => {
+    expect(await applyPage(page([item("c17-poll"), item("c17-positron")], 1044), 0)).toBe(true);
+    // Entered after that write, under the title the item's asker had while it was a personal item: this device's and another's.
+    await put("outbox", A1, titled(A1, POSITRON_POLL));
+    await put("outbox", A2, titled(A2, POSITRON_POLL, OTHER_DEVICE));
+    await put("outbox", A3, titled(A3, POLL));
+    await cache.sweepPositron();
+    expect(await recordsOf("outbox")).toEqual([{ ...titled(A1, POSITRON_POLL), title: POSITRON_POLL }, { ...titled(A2, POSITRON_POLL, OTHER_DEVICE), title: POSITRON_POLL },
+      titled(A3, POLL)]);
+    expect(cache.takeTurnedPositron()).toEqual([]);
+    // A second sweep finds every record under its item's id, and leaves each as it is.
+    const withheld = await recordsOf("outbox");
+    await cache.sweepPositron();
+    expect(await recordsOf("outbox")).toEqual(withheld);
+  });
+
   it("each store's key is spelt by its own module, and a kept record says whether it is a Positron item's", async () => {
     expect([itemKey(CHAT), draftKey(CHAT)]).toEqual(["item:chat:e6f7a8b9-1794060000", "draft:chat:e6f7a8b9-1794060000"]);
+    expect(conditionKey(POSITRON_POLL)).toBe("condition:qna:7d0e4b1c9a2f");
     await applyPage(page([item("c17-poll"), item("c17-positron")], 1043), 0);
     const kept = await records(db);
     expect([...kept.keys()].filter((key) => key.startsWith("item:"))).toEqual([itemKey(POLL), itemKey(POSITRON_POLL)]);

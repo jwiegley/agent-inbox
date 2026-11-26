@@ -59,7 +59,13 @@
 // what it writes meanwhile lands in the store the new pairing owns. Such a
 // record, and one that names no device, is no entry here: it is never
 // listed, counted, sent, taken or moved, it stands in no answer's way, and
-// `removeOthers`, which the start of a session calls, takes it out.
+// `removeOthers`, which the start of a session calls, takes it out. Until
+// that next start it stays in the store, unlisted and unsent: accepted as
+// built (the outbox fixes' residue M25, recorded by the parity pass's Task
+// 30). It holds no Positron text: an answer or a message of a Positron item
+// is refused before anything is written, and of an item that has turned
+// Positron since, the cache's sweep takes the messages out and withholds
+// the title, whatever device the record is of (cache.ts).
 //
 // A record also carries, once a send of its entry was tried, the mark
 // `tried`. Whoever sends an entry out of the outbox writes it before the
@@ -98,7 +104,7 @@ import type { Run } from "../stream/local";
 import { hasUnknownValues } from "../wire/item";
 import type { Item } from "../wire/item";
 import { parseWireTime } from "../wire/time";
-import { itemKey, keptAsPositron } from "./cache";
+import { itemKey, keptAsPositron, titledFor } from "./cache";
 import { committed, requested } from "./db";
 import { draftKey } from "./drafts";
 
@@ -124,7 +130,8 @@ export interface OutboxEntry {
   // A message's text; null for an answer.
   text: string | null;
   // The asker's title as the item gave it, or the item's id when it gave
-  // none, and once the item has turned Positron (`withholdTitle`).
+  // none, and once the item has turned Positron (`withholdTitle`, and the
+  // cache's sweep).
   title: string;
   // The run the item was in when the entry was given; null for an item in none.
   run: Run | null;
@@ -230,14 +237,6 @@ function triedOnce(stored: unknown): boolean {
   if (typeof stored !== "object" || stored === null) return false;
   const kept: { tried_once?: unknown } = stored;
   return kept.tried_once === true;
-}
-
-// Whether a record of the store names the item `itemId` as its target under
-// a title other than that id.
-function titledFor(stored: unknown, itemId: string): stored is object {
-  if (typeof stored !== "object" || stored === null || Array.isArray(stored)) return false;
-  const kept: { target?: unknown; title?: unknown } = stored;
-  return kept.target === itemId && kept.title !== itemId;
 }
 
 // The entries of the device `deviceId` among the store's records, oldest
@@ -612,7 +611,11 @@ export class Outbox {
   // item gives no title, in one transaction. A Positron item's title is text
   // the store may not hold (C1.6; the design, 7.3), whatever device the
   // record is of. Every other key of the record stands, so the answer still
-  // waits and goes as it was given.
+  // waits and goes as it was given. Which record carries such a title is the
+  // cache's to say (`titledFor` of cache.ts), whose write of the item's
+  // Positron snapshot, and whose sweep at the start of a session, rewrite it
+  // by the same rule in their own transactions; this is for the window whose
+  // flow hears of the item's turn with the entry in its hands.
   async withholdTitle(itemId: string): Promise<void> {
     const store = this.#write();
     const keys = store.getAllKeys();
@@ -622,7 +625,7 @@ export class Outbox {
       const records: unknown[] = values.result;
       keys.result.forEach((key, index) => {
         const record = records[index];
-        if (titledFor(record, itemId)) store.put({ ...record, title: itemId }, key);
+        if (titledFor(record, [itemId])) store.put({ ...record, title: itemId }, key);
       });
     });
     await committed(store.transaction);

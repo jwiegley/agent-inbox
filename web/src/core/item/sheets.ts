@@ -36,9 +36,15 @@
 // kept. Its letter and its text are the sheet's own; so that they survive
 // the sheet going by any way, another item shown under it or the screen gone
 // at the browser's Back, as a text sheet's draft does, each change of them is
-// kept by item id in a store of the session's (KeptLetters), in memory alone,
+// kept by item id in a store of the session's (KeptLetters), in memory,
 // a new sheet opens on what is kept of its item, and what was sent is kept no
-// more. A letter is kept with the version it was chosen on, and comes back
+// more. A personal item's condition is written to the store of drafts as
+// well, as it is typed (the parity pass's Task 30), so that a reload of the
+// page loses none of it: a sheet that opens with nothing kept of its item in
+// memory looks there, and what it finds comes into the field once it is
+// there, unless something was kept or dropped for the item meanwhile. The
+// letter is never stored, and of a Positron item nothing is (C1.6). A letter
+// is kept with the version it was chosen on, and comes back
 // only on a version hera served under the same digest: on any other the
 // words it was chosen for may have changed under the same key, and the sheet
 // opens with no letter. The same holds of a sheet that stays open while the
@@ -52,6 +58,7 @@
 // stays as it is.
 import { sameServedDigest } from "../digest";
 import { Cell } from "../observe";
+import type { DraftStore } from "../store/drafts";
 import type { Item } from "../wire/item";
 import type { AnswerFlow, FlowResult } from "./answerFlow";
 import type { Shown } from "./copies";
@@ -222,37 +229,97 @@ export interface ConditionState { letter: string | null; text: string; line: str
 // purge.
 export interface KeptLetter { letter: string | null; chosenOn: Item | null; text: string; line: string | null; positron: boolean }
 
-// The words of the letter sheets, by item id, in memory alone: the session's,
-// for its life.
+// What the kept letters of a session stand on: the store of drafts, which
+// keeps a personal item's condition, and whether the session holds an item
+// as a Positron item now, by the newest snapshot it has of it, which may be
+// newer than the version a sheet opened on.
+export interface LettersDeps { drafts: Pick<DraftStore, "condition" | "setCondition">; heldAsPositron: (itemId: string) => boolean }
+
+// The words of the letter sheets, by item id: the session's, for its life.
+// They are in memory; and with `deps`, as the session makes them, a personal
+// item's condition is in the store of drafts too, under `condition:<item
+// id>`, written at each change of it, read back by the sheet that opens
+// with nothing kept of its item (`stored`), and deleted once the sheet has
+// sent its answer. The letter is in memory alone, whatever the item. Of a
+// Positron item nothing is written, and what the store held under its id
+// goes at the next change of its words: an item is one where the sheet says
+// so, where it was kept as one before, and where the session holds it as
+// one. Without `deps` everything is in memory alone.
 export class KeptLetters {
   readonly #kept = new Map<string, KeptLetter>();
+  readonly #deps: LettersDeps | null;
+  // The looks into the store that are out, by item id: one for an item, the latest asked.
+  readonly #looks = new Map<string, object>();
   // Counts the purges of Positron text.
   #purges = 0;
 
-  // What is kept of the sheet of the item `itemId`; null for nothing.
+  constructor(deps: LettersDeps | null = null) {
+    this.#deps = deps;
+  }
+
+  // What is kept of the sheet of the item `itemId`; null for nothing. Its
+  // `positron` is as it was when the words were last kept.
   of(itemId: string): KeptLetter | null {
     return this.#kept.get(itemId) ?? null;
   }
 
+  // The condition the store keeps of the item `itemId`, which an earlier
+  // visit left, for a sheet that opens with nothing kept of the item in
+  // memory; null for none, and where there is nothing to look in or for:
+  // memory holds words of the item, the session holds it as a Positron item,
+  // then or once the store has answered, or the store cannot be read. It is
+  // null as well where the item's condition was kept or dropped while the
+  // store was read, since what the store held is older than that, and where
+  // a later look for the same item was begun, so that of two sheets only
+  // the later takes what is found.
+  async stored(itemId: string): Promise<string | null> {
+    const deps = this.#deps;
+    if (deps === null || this.#kept.has(itemId) || deps.heldAsPositron(itemId)) return null;
+    const look = {};
+    this.#looks.set(itemId, look);
+    let text: string | null = null;
+    try {
+      text = await deps.drafts.condition(itemId);
+    } catch {
+      // A store that cannot be read holds no condition the sheet can show.
+    }
+    if (this.#looks.get(itemId) !== look) return null;
+    this.#looks.delete(itemId);
+    return deps.heldAsPositron(itemId) ? null : text;
+  }
+
   // Keeps the letter, with the version it was chosen on, the condition and
   // the line of the sheet of `item`; with no letter and no text there is
-  // nothing to keep.
+  // nothing to keep. Where the condition is another than the one kept
+  // before, the store's record becomes it, or goes with an empty one; for a
+  // Positron item the store keeps nothing, and lets go of what it held, as
+  // it does at the first keeping after the item was found to be one.
   keep(item: Pick<Item, "id" | "positron">, letter: { key: string; chosenOn: Item } | null, text: string, line: string | null): void {
+    const was = this.#kept.get(item.id);
+    const positron = item.positron || was?.positron === true || this.#deps?.heldAsPositron(item.id) === true;
     if (letter === null && text === "") this.#kept.delete(item.id);
-    else this.#kept.set(item.id, { letter: letter?.key ?? null, chosenOn: letter?.chosenOn ?? null, text, line, positron: item.positron });
+    else this.#kept.set(item.id, { letter: letter?.key ?? null, chosenOn: letter?.chosenOn ?? null, text, line, positron });
+    const turned = positron && was !== undefined && !was.positron;
+    if ((was?.text ?? "") !== text || turned) this.#store(item.id, text, positron);
   }
 
-  // The sheet of the item `itemId` sent its answer: nothing of it is kept.
+  // The sheet of the item `itemId` sent its answer: nothing of it is kept, in memory or in the store.
   forget(itemId: string): void {
     this.#kept.delete(itemId);
+    this.#store(itemId, "", false);
   }
 
-  // What a reload of the page would lose here (the design, 9.3), these words
-  // being in memory alone: whether anything is kept, a letter John chose or
-  // a condition he typed, and whether anything of a Positron item is.
-  held(): { any: boolean; positron: boolean } {
-    const kept = [...this.#kept.values()];
-    return { any: kept.length > 0, positron: kept.some((one) => one.positron) };
+  // What a reload of the page would lose here (the design, 9.3):
+  // - any: whether anything is kept, a letter John chose or a condition he
+  //   typed, which a tab's own reload does not go over;
+  // - positron: whether anything of a Positron item is, of which no store
+  //   keeps a word;
+  // - letter: whether a letter is, which no store keeps of any item.
+  // A personal item's condition by itself is in the store of drafts, and a
+  // reload loses nothing of it: it is `any`, and neither of the other two.
+  held(): { any: boolean; positron: boolean; letter: boolean } {
+    const kept = [...this.#kept];
+    return { any: kept.length > 0, positron: kept.some(([itemId, one]) => this.#positron(itemId, one)), letter: kept.some(([, one]) => one.letter !== null) };
   }
 
   // The purge of Positron text (C1.6): what a Positron item's sheet held
@@ -260,12 +327,28 @@ export class KeptLetters {
   // whose Send was out meanwhile writes nothing back (`purges`).
   forgetPositron(): void {
     this.#purges += 1;
-    for (const [itemId, kept] of [...this.#kept]) if (kept.positron) this.#kept.delete(itemId);
+    for (const [itemId, kept] of [...this.#kept]) if (this.#positron(itemId, kept)) this.#kept.delete(itemId);
   }
 
   // The store's epoch: how many purges of Positron text it has been told of.
   get purges(): number {
     return this.#purges;
+  }
+
+  // Whether what is kept of the item `itemId` is a Positron item's: it was kept as one, or the session holds the item as one now.
+  #positron(itemId: string, kept: KeptLetter): boolean {
+    return kept.positron || this.#deps?.heldAsPositron(itemId) === true;
+  }
+
+  // Writes `text` as the condition of the item `itemId` in the store of
+  // drafts, the empty text for none; for a Positron item the store keeps
+  // nothing, and lets go of what it held under the id. What a look into the
+  // store would bring for the item is older than this from now on, so its
+  // look ends. A write the store refuses, as every write is once the pairing
+  // has ended, leaves the words in memory, where they are kept anyway.
+  #store(itemId: string, text: string, positron: boolean): void {
+    this.#looks.delete(itemId);
+    void this.#deps?.drafts.setCondition(itemId, text, { positron }).catch(() => undefined);
   }
 }
 
@@ -295,7 +378,9 @@ export class ConditionSheet {
   // each choice and at each Send. With `kept`, it opens on what is kept of
   // its item: the condition and its line, and the letter while the version
   // is served under the digest of the one it was chosen on and still offers
-  // it, enabled; and each change of them is kept there.
+  // it, enabled; and each change of them is kept there. Where nothing is
+  // kept of a personal item, it asks `kept` for the condition the store of
+  // drafts holds of it, which comes into the field once it is found.
   constructor(flow: LetterAnswer, version: () => Shown<Item> | null, kept: KeptLetters | null = null) {
     this.#flow = flow;
     this.#version = version;
@@ -308,6 +393,8 @@ export class ConditionSheet {
     const letter = same ? was.letter : null;
     if (same) this.#chosenOn = was.chosenOn;
     this.state = new Cell<ConditionState>({ letter, text: was?.text ?? "", line: was?.line ?? null, sending: false, closed: false });
+    // A personal item of which memory keeps nothing: an earlier visit may have left its condition in the store.
+    if (kept !== null && item !== null && !item.positron && was === null) void kept.stored(item.id).then((text) => this.#found(text));
   }
 
   // John chose `letter`, one the version on screen offers, enabled; any other is not taken.
@@ -353,6 +440,17 @@ export class ConditionSheet {
     if (result === null) return this.#set({ ...sending, sending: false });
     if (result.type === "refused") return this.#set({ ...sending, sending: false, line: result.line });
     this.#set({ ...sending, sending: false, closed: true });
+  }
+
+  // The store keeps `text` as the condition an earlier visit left of the
+  // sheet's item, and nothing was kept or dropped of that condition while
+  // the store was read: it comes into the field, beside a letter chosen
+  // meanwhile, and is kept from then on as any condition. Null, nothing was
+  // found. A sheet whose Send is out, or that has ended, takes nothing.
+  #found(text: string | null): void {
+    const state = this.state.get();
+    if (text === null || state.text !== "" || state.sending || state.closed) return;
+    this.#set({ ...state, text });
   }
 
   // The sheet shows `next`, and its words are kept as they now stand: none

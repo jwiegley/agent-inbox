@@ -8,11 +8,22 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { nothingToLose, reloadDrop, UpdateWatch } from "../../../src/core/app/update";
 import type { LoseInputs, WorkerPort } from "../../../src/core/app/update";
+import { ItemCopies } from "../../../src/core/item/copies";
+import type { Shown } from "../../../src/core/item/copies";
+import { ConditionSheet, KeptLetters } from "../../../src/core/item/sheets";
+import { decodeItem } from "../../../src/core/wire/item";
+import type { Item } from "../../../src/core/wire/item";
+import { parseJson } from "../../../src/core/wire/json";
 import { settle } from "../../support/clock";
+import { fixture } from "../../support/node";
 
 const OWN = "a".repeat(64);
 const NEW = "b".repeat(64);
 const LATER = "c".repeat(64);
+
+// A decoded wire sample, and the version of an item a screen has shown.
+const sample = (name: string): Item => decodeItem(parseJson(fixture(name)));
+const show = (of: Item): Shown<Item> => new ItemCopies().show(of);
 
 // The six inputs that lose nothing.
 const clean: LoseInputs = { route: "stream", overRoot: false, sheetOpen: false, holdRunning: false, composerHasText: false, outboxEmpty: true };
@@ -803,6 +814,47 @@ describe("John's own Reload (9.3)", () => {
     await watch.reloadAsked(); expect(watch.asked()).toBe("replyBegun");
     await watch.confirm();
     expect([watch.asking.get(), watch.asked(), reloads]).toEqual([false, null, 1]);
+  });
+
+  // The parity pass's Task 30: a personal item's condition is in the store
+  // of drafts now, and a reload loses nothing of it, so his Reload asks
+  // nothing for a condition alone. It asks for what memory alone holds still:
+  // a letter he chose, which no store keeps, in the reply's line; and
+  // anything a Positron item's letter sheet holds, in the Positron draft's.
+  // `drops` is composed as the session composes it (`reloadDrops`): of the
+  // kept letter sheets, whether anything of a Positron item is kept, and
+  // whether a letter is.
+  it("reloadAsksOnlyForALetterOrAPositronSheet", async () => {
+    const sheets = new KeptLetters(), answers = { answer: (): Promise<null> => Promise.resolve(null) };
+    const steward = show(sample("steward-ready")), work = show({ ...sample("steward-nix-ready"), positron: true });
+    const held = (): void => {
+      ({ positron, letter } = sheets.held());
+    };
+    await watch.heard(NEW);
+    // A condition alone, a personal item's: his Reload goes at once.
+    const mine = new ConditionSheet(answers, () => steward, sheets);
+    mine.type("only on the staging lock");
+    held(); await watch.reloadAsked();
+    expect([sheets.held().any, watch.asking.get(), watch.asked(), reloads]).toEqual([true, false, null, 1]);
+    // A letter chosen: the reply's question, with the condition or without it.
+    mine.choose("B");
+    held(); await watch.reloadAsked();
+    expect([watch.asking.get(), watch.asked(), reloads]).toEqual([true, "replyBegun", 1]);
+    watch.cancel();
+    mine.type("");
+    held(); await watch.reloadAsked();
+    expect([watch.asking.get(), watch.asked(), reloads]).toEqual([true, "replyBegun", 1]);
+    watch.cancel();
+    // A Positron item's sheet with a condition alone: the Positron draft's question, since no store keeps a word of it.
+    sheets.forget(steward.item.id);
+    new ConditionSheet(answers, () => work, sheets).type("after the cache is warm");
+    held(); await watch.reloadAsked();
+    expect([watch.asking.get(), watch.asked(), reloads]).toEqual([true, "positronDraft", 1]);
+    watch.cancel();
+    // Nothing kept, nothing asked.
+    sheets.forgetPositron();
+    held(); await watch.reloadAsked();
+    expect([sheets.held(), watch.asking.get(), reloads]).toEqual([{ any: false, positron: false, letter: false }, false, 2]);
   });
 
   it("theQuestionIsThePositronDraftsWhereBothAreHeld", async () => {

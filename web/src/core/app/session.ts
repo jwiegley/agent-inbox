@@ -36,8 +36,15 @@
 // or frozen, after ten idle minutes, and at the session's end. A snapshot is
 // kept in its withheld form whatever hera sent. No store written here holds
 // any text of a Positron item: as the session takes a snapshot that turns an
-// item Positron, it deletes the draft the store kept of it, whatever the
-// flow holds in memory (7.3).
+// item Positron, it deletes the draft and the letter sheet's condition the
+// store kept of it, whatever the flow and the kept letters hold in memory
+// (7.3); and at its start it has the cache sweep the drafts and the outbox
+// for every item the cache already holds as a Positron item
+// (`Cache.sweepPositron`), since a record may have been written under such
+// an item's id after the write that made it one here: a draft or a
+// condition goes, and the title an answer waiting in the outbox was entered
+// under becomes the item's id. That sweep is one transaction of its own,
+// asked for before the session reads the outbox and waited for.
 //
 // The session belongs to one pairing. Once closed it sends nothing, and its
 // four stores, the opened marks, the drafts, the outbox and the time log,
@@ -148,8 +155,10 @@
 // a Positron chat or item, or a Positron item's letter sheet, is held
 // (`positronDraftHeld`), which no store keeps and John's own Reload would
 // drop, and which of its two questions that Reload asks first
-// (`reloadDrops`): a personal item's kept letter sheet is in memory alone
-// too, and has the question of its own.
+// (`reloadDrops`): the letter chosen on a personal item's letter sheet is in
+// memory alone too, and has the question of its own. That sheet's condition
+// is in the store of drafts (the parity pass's Task 30), comes back after a
+// reload, and by itself asks nothing.
 //
 // The development check of the served digests (C5.1; the design, 7.6 item
 // 5). The engine checks each item a sync brings. The items the session reads
@@ -343,8 +352,11 @@ export class InboxSession {
   readonly line = new Cell<string | null>(null);
   // Counts the purges: a screen that holds Positron text drops it when this moves.
   readonly purges = new Cell<number>(0);
-  // What John chose and typed in a steward's letter sheet, by item id, while that sheet is away: memory only, and a Positron item's goes at the purge.
-  readonly letters = new KeptLetters();
+  // What John chose and typed in a steward's letter sheet, by item id, while
+  // that sheet is away: in memory, and a Positron item's goes at the purge.
+  // A personal item's condition is in the store of drafts too, and outlives
+  // a reload; the letter never is.
+  readonly letters: KeptLetters;
   // Whether a sync has ended on what the stream shows: false before the first
   // sync on a cache no sync has confirmed, and from a resynced change until
   // the next change that reaches hera's head, so that `Stream clear` is never
@@ -473,6 +485,8 @@ export class InboxSession {
     this.#digestMismatch = (itemId) => onDigestMismatch?.(itemId);
     this.#marks = new MarksStore(db, this.#now);
     this.#drafts = new DraftStore(db);
+    // By the newest snapshot the session holds of the item, in the stream or out of it, as the flow is told of a chat.
+    this.letters = new KeptLetters({ drafts: this.#drafts, heldAsPositron: (itemId) => this.stored(itemId)?.positron === true });
     this.#outbox = new Outbox(db, deps.deviceId);
     this.timing = new TimingLog(db, this.#now);
     // The page is hidden until setVisible says otherwise, and the log counts no time meanwhile.
@@ -552,18 +566,24 @@ export class InboxSession {
 
   // Opens the session on what the cache held, before the engine's first
   // change: the stream's items, the counts and the health are the cache's;
-  // the opened marks and the log's records past their 30 days go; the
-  // settings, the opened marks and the outbox's marks are read; the full
-  // swipe is judged; and the stream is shown, unless the cache is empty and
-  // no sync has yet ended on it. It never rejects: a store that cannot be
-  // read reads as one that holds nothing.
+  // the opened marks and the log's records past their 30 days go, and with
+  // them what the drafts and the outbox hold of an item the cache holds as
+  // a Positron item, a draft, a condition, a waiting message and a waiting
+  // answer's title (`Cache.sweepPositron`; C1.6); the settings, the opened
+  // marks and the outbox's marks are read, the outbox after that sweep, so
+  // that the flow lists no title the sweep withheld; the full swipe is
+  // judged; and the stream is shown, unless the cache is empty and no sync
+  // has yet ended on it. It never rejects: a store that cannot be read reads
+  // as one that holds nothing, and one that cannot be swept is swept by the
+  // writes of the sync that follows.
   async start(snapshot: CacheSnapshot): Promise<void> {
     for (const item of snapshot.items) this.#take(item);
     this.#counts = snapshot.counts;
     this.#health = snapshot.health;
     this.synced.set(snapshot.syncedAt !== null);
     const at = Math.round(this.#now());
-    await Promise.all([this.#marks.prune(at).catch(() => undefined), this.timing.prune(at).catch(() => undefined)]);
+    await Promise.all([this.#marks.prune(at).catch(() => undefined), this.timing.prune(at).catch(() => undefined),
+      this.#cache.sweepPositron().catch(() => undefined)]);
     const [settings, opened] = await Promise.all([
       this.#settingsStore.read().catch(() => null),
       this.#marks.opened().catch(() => null),
@@ -1291,7 +1311,8 @@ export class InboxSession {
   // - composerHasText: the composer of a chat this tab holds a model of, or
   //   the sheet of an item, holds text; or a steward's letter sheet is kept
   //   (`letters`), with the letter John chose or the condition he typed,
-  //   whether the sheet is open or away.
+  //   whether the sheet is open or away, and whether or not a store keeps
+  //   the words: the tab does not reload by itself over a reply he began.
   // - outboxEmpty: this device's outbox holds no entry, of this tab or of
   //   another (7.8).
   // The outbox is read first, and what is in memory after it, so that what
@@ -1310,9 +1331,10 @@ export class InboxSession {
   // of a Positron chat this tab holds a model of, or in the sheet of a
   // Positron item, or the letter or the condition kept of a Positron item's
   // letter sheet. A personal chat's and a personal item's drafts are in the
-  // store of drafts, and come back after a reload; a personal item's letter
-  // sheet is in memory alone too: `loses` counts it for the tab's own
-  // reload, and John's Reload asks for it by `reloadDrops`.
+  // store of drafts, and come back after a reload, and so does the condition
+  // of a personal item's letter sheet; its letter is in memory alone:
+  // `loses` counts the sheet for the tab's own reload, and John's Reload
+  // asks for the letter by `reloadDrops`.
   positronDraftHeld(): boolean {
     return [...this.#chats.values()].some((open) => open.model.chat.positron && open.model.view.get().draft !== "")
       || [...this.flow.sheetDrafts.get().values()].some((draft) => draft.positron && draft.text !== "") || this.letters.held().positron;
@@ -1320,10 +1342,12 @@ export class InboxSession {
 
   // What John's own Reload would drop that only memory holds, and so asks
   // about first (app/update.ts's `reloadDrop`, which decides): a Positron
-  // draft, or else the reply begun on a personal item's kept letter sheet;
-  // null for nothing.
+  // draft, a Positron item's letter sheet among them, or else the letter
+  // chosen on a personal item's kept letter sheet; null for nothing, as
+  // where all that is kept is a personal item's condition, which the store
+  // of drafts holds.
   reloadDrops(): ReloadDrop | null {
-    return reloadDrop({ positron: this.positronDraftHeld(), letter: this.letters.held().any });
+    return reloadDrop({ positron: this.positronDraftHeld(), letter: this.letters.held().letter });
   }
 
   // A fault of a screen's own model that stands on this session, a detail's
@@ -1440,10 +1464,13 @@ export class InboxSession {
   //
   // Where the snapshot is a Positron item's and what was held was not, the
   // item has turned Positron, or is first seen as one: the draft the store
-  // keeps under its id is deleted, whether or not the flow holds a draft of
+  // keeps under its id is deleted, and the letter sheet's condition with it
+  // (`DraftStore.set`), whether or not the flow holds a draft of
   // it in memory, since the store never holds a Positron item's draft (the
   // design, 7.3; P9) and the flow deletes only a draft it holds, which it
   // does not after a reload or in another tab than the one John typed in.
+  // What the kept letters hold of the item in memory is a Positron item's
+  // from then on, by what the session holds of it (`letters`).
   // The write is the store's own, with nothing awaited here; one the store
   // refuses, as once the pairing has ended, deletes nothing.
   #place(item: Item, held: Item | null): void {

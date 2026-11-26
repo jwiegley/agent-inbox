@@ -419,14 +419,19 @@ describe("the app's wiring of one pairing's badge, updates and push", () => {
   });
 
   describe("John's own Reload and a personal item's kept letter sheet (9.3; the fix wave's X6)", () => {
-    // S4 and S6: a personal item's letter sheet is in memory alone, so his
-    // Reload asks before it drops one, in the reply's own line.
+    // S4 and S6: the letter chosen on a personal item's letter sheet is in
+    // memory alone, so his Reload asks before it drops one, in the reply's
+    // own line. The condition typed there is in the store of drafts since
+    // the parity pass's Task 30, and by itself asks nothing.
     it("aKeptPersonalLetterMakesJohnsReloadAskTheReplysLine", async () => {
       b.f.on("GET", "/v1/sync", ONE_ITEM());
       let reloads = 0;
       const app = await started({ reload: () => { reloads += 1; } });
       const session = app.session.get()!, steward = item("steward-ready");
-      new ConditionSheet(session.flow, () => show(steward), session.letters).type("only on the staging lock");
+      const sheet = new ConditionSheet(session.flow, () => show(steward), session.letters);
+      sheet.type("only on the staging lock");
+      expect([session.positronDraftHeld(), session.reloadDrops()]).toEqual([false, null]);
+      sheet.choose("B");
       expect([session.positronDraftHeld(), session.reloadDrops()]).toEqual([false, "replyBegun"]);
       const asked = new ReloadAsked(app.update, b.clock.now);
       asked.ask();
@@ -733,10 +738,14 @@ describe("what a reload would lose (9.3; Review Focus 2)", () => {
 
   // The mid-stream ruling M5, and the fix wave's X6. A steward's letter
   // sheet keeps the letter John chose and the condition he typed in memory
-  // alone while the sheet is away, for a personal item and a Positron one
-  // alike: a tab that holds one does not reload by itself, and John's own
-  // Reload asks first for either, the Positron draft's question for a
-  // Positron item's and the reply's for a personal item's (`reloadDrops`).
+  // while the sheet is away, for a personal item and a Positron one alike:
+  // a tab that holds one does not reload by itself. Of a personal item's,
+  // the condition is in the store of drafts too (the parity pass's Task 30)
+  // and the letter in memory alone; of a Positron item's, all of it is
+  // memory's. So John's own Reload asks first for what a reload would drop:
+  // the Positron draft's question for anything of a Positron item's, the
+  // reply's for a letter of a personal item's, and nothing for a personal
+  // item's condition alone (`reloadDrops`).
   it("aKeptLetterSheetIsSomethingToLoseAndAPositronItemsIsHeldInMemoryAlone", async () => {
     const b = await following();
     const nothing = { ...clean, holdRunning: false, composerHasText: false, outboxEmpty: true };
@@ -746,7 +755,7 @@ describe("what a reload would lose (9.3; Review Focus 2)", () => {
     const typed = new ConditionSheet(b.session.flow, () => show(steward), b.session.letters);
     typed.type("only on the staging lock");
     expect([await b.session.loses(clean), b.session.positronDraftHeld(), b.session.reloadDrops(), nothingToLose(await b.session.loses(clean))])
-      .toEqual([{ ...nothing, composerHasText: true }, false, "replyBegun", false]);
+      .toEqual([{ ...nothing, composerHasText: true }, false, null, false]);
     typed.type("");
     expect([await b.session.loses(clean), b.session.reloadDrops(), nothingToLose(await b.session.loses(clean))]).toEqual([nothing, null, true]);
     // A letter chosen and no condition is kept too.
@@ -762,8 +771,9 @@ describe("what a reload would lose (9.3; Review Focus 2)", () => {
     expect([await b.session.loses(clean), b.session.positronDraftHeld(), b.session.reloadDrops()]).toEqual([nothing, false, null]);
     // A personal item's alone stays through a purge, and ends with `forget`.
     typed.type("only on the staging lock");
+    typed.choose("B");
     b.session.purge();
-    expect([b.session.positronDraftHeld(), b.session.reloadDrops()]).toEqual([false, "replyBegun"]);
+    expect([b.session.letters.of(steward.id)?.text, b.session.positronDraftHeld(), b.session.reloadDrops()]).toEqual(["only on the staging lock", false, "replyBegun"]);
     b.session.letters.forget(steward.id);
     expect([await b.session.loses(clean), b.session.reloadDrops()]).toEqual([nothing, null]);
   });

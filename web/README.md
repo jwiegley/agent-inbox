@@ -3874,6 +3874,76 @@ holds the device's own stores beside the foundation's, `marks`, `drafts`,
 `outbox` and `timing`. It ends with its pairing, and no store takes a write
 of it after.
 
+**What the stores keep of a reply begun, and of an item that turned
+Positron** (the parity pass's Task 30; C1.6, the design's 7.3).
+
+- **A personal item's condition is stored, and its letter never.** The
+  condition John types on a steward's letter sheet is written to the store
+  `drafts` as he types, the text itself under `condition:<item id>`
+  (`conditionKey` of `src/core/store/drafts.ts`), beside the draft of the
+  same item under `draft:<item id>`. A sheet that opens with nothing kept
+  of its item in the page's memory reads it back, and takes it unless John
+  has typed meanwhile (`KeptLetters.stored`, `ConditionSheet` of
+  `src/core/item/sheets.ts`), so the browser's own reload loses none of it.
+  The record is deleted when the sheet's answer is sent, when the field is
+  emptied, when its item turns Positron and with every record of the store
+  at the pairing's end. The letter is in no store: it stands for the words
+  it was chosen on, and after a reload he chooses again. Of a Positron item
+  nothing is written, whoever says that the item is one: the version the
+  sheet opened on, or the session's newest snapshot, which may have turned
+  while the sheet stood open. A record whose item's sheet is never sent,
+  as where the question was answered by an option's button or went away,
+  stays until the pairing's end: it is a personal item's words, and is read
+  only by a sheet of that item.
+- **What Reload asks.** `Reload and lose the reply you began?` (accepted by
+  John as written, J52) is asked only while a letter is chosen on a personal
+  item's kept sheet. A condition alone is in the store and asks nothing.
+  Anything a Positron item's letter sheet holds asks
+  `Reload and lose the Positron draft?`, as before (`reloadDrop` of
+  `src/core/app/update.ts`; `KeptLetters.held`). The tab's own reload for an
+  update still does not go over a kept letter sheet, stored or not.
+- **The sweep.** The cache's write of a Positron snapshot takes out of the
+  other stores, in its own transaction, what they may not hold of that
+  item (`sweep` of `src/core/store/cache.ts`): the records `draft:<id>` and
+  `condition:<id>`, every chat message that waits for it in the outbox, and
+  the title under which an answer to it waits there, which becomes the
+  item's id (the outbox fixes' residue M26; the rule is `titledFor`, which
+  `Outbox.withholdTitle` shares). The transaction is over the three stores
+  `cache`, `outbox` and `drafts`, so every one of these is made with the
+  write itself.
+- **At the start of a session** no write of the cache is made, and a record
+  can stand under the id of an item the cache already holds as a Positron
+  item: a window that had not yet heard of the item's turn wrote it after
+  the write that swept, or a build before this one left it. So
+  `InboxSession.start` has the cache make the same sweep for every item it
+  holds as a Positron item (`Cache.sweepPositron`), in one transaction of
+  its own over the three stores, which reads the cache's records and
+  deletes and rewrites by what it read. The order is the database's: the
+  sweep is asked for before the session reads the outbox, and `start`
+  waits for it, so the flow never lists a title the sweep withheld
+  (`aDraftOfAnItemThatTurnedPositronIsGoneAtTheSessionsStart` and
+  `aPositronItemsStoredTitleIsEmptiedAtTheSessionsStart` of
+  `test/core/store/cache.test.ts` and `test/core/app/session.test.ts`).
+  What it does not close: a window that still shows the item as a personal
+  one can write such a record again until its own sync brings the turn,
+  and the session's taking of that snapshot then deletes the draft and the
+  condition (`#place`), and the flow withholds the title, as before.
+- **Accepted, with no code** (the outbox fixes' residue M25): a record that
+  another device left in the outbox, as a window still on a pairing that
+  another window replaced can, stays in the store, unlisted and unsent,
+  until the next start of a session takes it out (`Outbox.removeOthers`).
+  It holds no Positron text: the outbox refuses an answer and a message of
+  a Positron item before anything is written, and the sweep above reaches
+  the records of every device.
+- **How it is held.** `noStoreHoldsPositronTextAfterEveryFlowOfThisPlan`
+  of `test/core/app/session.test.ts` reads every record of the nine stores
+  after the flows the reviews found missing from it (M31): a Positron
+  snapshot written through a real `Cache` write, a swipe, Mark read, a live
+  answer whose call got no answer, a held Chat, a No, then chat with its
+  text, lost and then held and undone, a link's tag read from hera, and a
+  condition with its letter on a Positron steward's question; and again
+  after the purge.
+
 **One read of an item for every asker** (`src/core/app/itemReads.ts`; the
 coordinator's ruling R1 of 2026-11-20). hera gives a device 30 reads of an
 item a minute, and one opening had several askers of the same item whole:
@@ -6072,14 +6142,18 @@ failed makes the update's test once`). Every other tab reads `Update ready` and
 waits for John's own Reload, in Health and in Settings, which goes whatever
 the tab has to lose and asks first for what memory alone holds and the reload
 would therefore drop: `Reload and lose the Positron draft?` while a Positron
-draft is held, and `Reload and lose the reply you began?` while a personal
-item's letter sheet is kept, the letter chosen or the condition typed, which no
-store keeps either (the fix wave's X6; the second line is this client's own
-word, pending John's, and is in the contracts' C11 only once he rules). Where
-both are held the question is the Positron draft's. No question can stand
-before the browser's own reload, or before an installed app that the system
-puts away: those still lose a personal item's kept letter and condition, which
-only memory holds. Either reload asks the waiting worker to take over, by
+draft is held, and `Reload and lose the reply you began?` while a letter is
+chosen on a personal item's kept letter sheet, which no store keeps (the fix
+wave's X6; the second line John accepted as written, J52, and the parity
+pass's Task 45 enters it in the contracts' C11.7). Where both are held the
+question is the Positron draft's. The condition typed on a personal item's
+letter sheet is in the store `drafts` since the parity pass's Task 30 and
+asks nothing by itself (above, "What the stores keep of a reply begun, and of
+an item that turned Positron"). No question can stand before the browser's
+own reload, or before an installed app that the system puts away: those keep
+a personal item's condition, which the store holds, and still lose its
+letter, which only memory holds. Either reload asks the waiting worker to
+take over, by
 the bundle heard last, and waits for that, 5 s at the most (`TAKEOVER_MS` of
 `src/ports.ts`), or until the worker turns `redundant`, as one does that was
 replaced and will never take over. John's own Reload then loads the page
@@ -6639,7 +6713,11 @@ the fix slice and the fix wave parked by name), as the fix wave leaves it:
       of` stand above the alarms. (Built by the parity pass's Task 17, but
       for `as of`, which comes once and stays.)
     - `a personal letter sheet's condition kept in the store drafts`: Reload
-      asks for it now; the browser's own reload still loses it.
+      asks for it now; the browser's own reload still loses it. (Built by the
+      parity pass's Task 30: the condition is stored and outlives a reload,
+      the letter is not, and Reload asks for the letter alone; above, "What
+      the stores keep of a reply begun, and of an item that turned
+      Positron".)
     - `the History's owed read follows the engine turning live`: today it is
       made at the stream's first `health` frame or at the minute's tick.
       (Built by the parity pass's Task 27.)

@@ -50,10 +50,12 @@ import type { ShownAtTap } from "../../../src/core/chat/drawn";
 import { entryId } from "../../../src/core/chat/entries";
 import type { ChatModel, ChatView } from "../../../src/core/chat/model";
 import { answerBar } from "../../../src/core/item/answerBar";
+import { ConditionSheet } from "../../../src/core/item/sheets";
 import { hm } from "../../../src/core/lines";
 import { mergeDisplay } from "../../../src/core/positron/merge";
 import { DAY_MS, fullSwipeTripLine } from "../../../src/core/settings/rules";
 import { SETTLE_MS } from "../../../src/core/settle";
+import { Cache } from "../../../src/core/store/cache";
 import { STORES, requested } from "../../../src/core/store/db";
 import { DraftStore } from "../../../src/core/store/drafts";
 import { seenKey } from "../../../src/core/store/marks";
@@ -188,6 +190,74 @@ describe("one session for a pairing: the plan's own cases", () => {
     await b.session.markOpened(POSITRON);
     b.session.timing.opened(fetched);
     await b.session.timing.closed(POSITRON, "left", null, null);
+
+    // The flows the review found missing (M31; the parity pass's Task 30). Each is made on a Positron item of its own,
+    // the fetched poll under another id, so that no flow stands in another's way, and each has a word of the item's
+    // text in what hera served, in what the device composed of it or in what John typed.
+    const other = (letter: string, over: Partial<Item> = {}): Item => ({ ...fetched, id: "qna:" + letter.repeat(12), tag: letter.repeat(16), ...over });
+    const routine = { ...fetched.risk, level: "routine" as const };
+    const chatVia = (via: "router-chat" | "no-then-chat"): Item["escapes"] => ({ ...fetched.escapes, chat: { enabled: true, via, reason: null } });
+    const taken = (holdId: string, op: string, target: string): ((request: { body: Uint8Array | null }) => Scripted) =>
+      (request) => accepted(holdId, op, target, { message_id: (JSON.parse(new TextDecoder().decode(request.body ?? new Uint8Array())) as { message_id?: unknown }).message_id ?? null,
+        chat_id: "chat:9b8a7c6d-1794005000" });
+    // A Positron snapshot written through a real Cache write, as a gateway that did not withhold would send it: the
+    // cache keeps it withheld, and the session likewise.
+    const unwithheld = { ...fetched, seq: fetched.seq + 1, rev: fetched.rev + 1 };
+    await cached(b, unwithheld.seq, unwithheld);
+    await b.session.changed(frame(unwithheld));
+    expect(await b.cache.item(POSITRON)).toMatchObject({ withheld: true, ask: null, options: null, context: null, asker: { title: null } });
+    expect(b.session.stored(POSITRON)).toMatchObject({ withheld: true, ask: null, options: null });
+    // A swipe, held by hera: the strip names the item by its title, in memory, and the time log takes the answer.
+    const swiped = other("a", { risk: routine });
+    b.f.on("POST", answerOf(swiped.id), accepted(H, "answer", swiped.id));
+    expect(await b.session.swipeAnswer(show(swiped), "1", true)).toEqual({ type: "held", holdId: H });
+    expect(b.session.flow.strip.get()?.text).toContain("pos-train");
+    // Mark read, held likewise.
+    const marked = other("b");
+    b.f.on("POST", readOf(marked.id), accepted(H2, "read", marked.id));
+    expect(await b.session.flow.write({ type: "read" }, show(marked))).toEqual({ type: "held", holdId: H2 });
+    expect(b.session.flow.strip.get()?.text).toBe("Marked read \u00B7 pos-train \u00B7 Undo");
+    // A live answer whose call gets no answer: a Positron item's never waits in the outbox.
+    const lost = other("c", { risk: routine });
+    b.f.on("POST", answerOf(lost.id), { fail: true });
+    expect(await b.session.flow.answer(show(lost), "2", null, "screen")).toMatchObject({ type: "uncertain" });
+    // A held Chat: lost once, which keeps its message id in memory, then held.
+    const chatted = other("d", { escapes: chatVia("router-chat") });
+    const chats: (Scripted | ((request: { body: Uint8Array | null }) => Scripted))[] = [{ fail: true }, taken("7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d", "chat", chatted.id)];
+    b.f.on("POST", "/v1/items/" + chatted.id + "/chat", (request) => {
+      const next = chats.shift() ?? { fail: true };
+      return typeof next === "function" ? next(request) : next;
+    });
+    expect((await b.session.flow.heldChat(show(chatted), null, false)).result).toEqual({ type: "refused", line: NOT_SENT });
+    expect(await b.session.flow.heldChat(show(chatted), null, false)).toMatchObject({ result: { type: "held" }, chatId: "chat:9b8a7c6d-1794005000" });
+    // A No, then chat with its text: lost, the text stays in its sheet; held and undone, it is put back there. In memory both times.
+    const refusing = other("e", { escapes: chatVia("no-then-chat") });
+    const SAID = "No: Skip gpu-7 and Retry the SHARD on gpu-3";
+    const HELD = "8b9c0d1e-2f3a-4b4c-9d5e-6f7a8b9c0d1e";
+    const noThenChats: (Scripted | ((request: { body: Uint8Array | null }) => Scripted))[] = [{ fail: true }, taken(HELD, "chat", refusing.id)];
+    b.f.on("POST", "/v1/items/" + refusing.id + "/chat", (request) => {
+      const next = noThenChats.shift() ?? { fail: true };
+      return typeof next === "function" ? next(request) : next;
+    });
+    b.f.on("DELETE", holdOf(HELD), cancelled(HELD, "chat", refusing.id));
+    b.session.flow.keepTyping(SAID, refusing, "noThenChat");
+    expect((await b.session.flow.heldChat(show(refusing), SAID, false)).result).toEqual({ type: "refused", line: NOT_SENT });
+    expect(b.session.flow.sheetDraft(refusing, "noThenChat")).toMatchObject({ text: SAID, positron: true });
+    expect((await b.session.flow.heldChat(show(refusing), SAID, false)).result).toEqual({ type: "held", holdId: HELD });
+    expect(await b.session.flow.undo()).toEqual({ type: "undone" });
+    await b.session.changed(change({ holds: [hold(HELD, "chat", refusing.id, "cancelled")] }));
+    expect(b.session.flow.sheetDraft(refusing, "noThenChat")).toMatchObject({ text: SAID, positron: true });
+    // A link's tag that names a Positron item the page does not hold, which hera serves with its text: kept withheld.
+    const linked = other("f");
+    b.f.on("GET", ITEMS, (request) => (request.query === "tag=" + linked.tag ? { status: 200, json: { item: linked } } : { status: 200, json: { items: [rowCopy] } }));
+    expect(await b.session.resolveTag(linked.tag)).toEqual({ type: "item", id: linked.id, tag: linked.tag });
+    expect(b.session.stored(linked.id)).toMatchObject({ withheld: true, ask: null, options: null, asker: { title: null } });
+    // A condition typed on a Positron steward's question, with a letter: the kept letters write nothing of it.
+    const asked = new ConditionSheet(b.session.flow, () => show(item("steward-nix-ready", { positron: true })), b.session.letters);
+    asked.choose("A"); asked.type("Skip gpu-7 until the SHARD is warm");
+    expect(b.session.letters.of(STEWARD)).toMatchObject({ letter: "A", text: "Skip gpu-7 until the SHARD is warm", positron: true });
+    await settle();
+
     // Offline: an answer refused, a Reply typed, kept and refused, and a personal item's answer queued.
     b.session.connectionChanged("backoff", CONNECTION);
     expect(await b.session.flow.answer(show(fetched), "1", null, "screen")).toEqual({ type: "refused", line: "Offline: answer it when hera is reachable." });
@@ -203,7 +273,10 @@ describe("one session for a pairing: the plan's own cases", () => {
     for (const name of STORES) kept.set(name, JSON.stringify(await recordsOf(b.db, name)));
     for (const [name, text] of kept) for (const word of ["pos-train", "Retry", "Skip", "gpu-7", "SHARD"]) expect(text, name + " holds " + word).not.toContain(word);
     expect(JSON.parse(kept.get("marks")!)).toEqual([{ at: T0 }]);
-    expect(JSON.parse(kept.get("timing")!)).toMatchObject([{ item_id: POSITRON, kind: "poll", risk: "protected", outcome: "left" }]);
+    expect(JSON.parse(kept.get("timing")!)).toMatchObject([{ item_id: POSITRON, kind: "poll", risk: "protected", outcome: "left" },
+      { item_id: "qna:aaaaaaaaaaaa", kind: "poll", risk: "routine", outcome: "answered", key: "1", path: "swipe", full_swipe: true }]);
+    // The cache holds the one snapshot that was written through it, withheld.
+    expect(JSON.parse(kept.get("cache")!)).toEqual(expect.arrayContaining([expect.objectContaining({ id: POSITRON, positron: true, withheld: true, ask: null })]));
     expect(JSON.parse(kept.get("outbox")!)).toMatchObject([{ kind: "answer", target: POLL, key: "1", title: "ares-pipeline" }]);
     expect(JSON.parse(kept.get("drafts")!)).toEqual([]);
 
@@ -213,6 +286,11 @@ describe("one session for a pairing: the plan's own cases", () => {
     expect(b.session.purges.get()).toBe(purges + 1);
     expect(b.session.rowCopies.get().size).toBe(0);
     expect(b.session.flow.sheetDraft(fetched, "reply")).toBeNull();
+    // The purge takes what memory held of the new flows too, and writes none of it anywhere.
+    expect([b.session.flow.sheetDraft(refusing, "noThenChat"), b.session.letters.of(STEWARD), b.session.flow.strip.get()?.text.includes("pos-train") ?? false])
+      .toEqual([null, null, false]);
+    await settle();
+    for (const [name, text] of await everyStore(b)) for (const word of ["pos-train", "Retry", "Skip", "gpu-7", "SHARD"]) expect(text, name + " holds " + word).not.toContain(word);
     // The text cache counts 0: a page that is hidden stores nothing, and what a read gives it is the cache's copy.
     b.session.setVisible(false);
     expect((await b.session.whole(POSITRON)).item).toBeNull();
@@ -281,6 +359,134 @@ describe("one session for a pairing: the plan's own cases", () => {
     expect(await b.session.resolveTag(POLL_TAG)).toEqual({ type: "item", id: POLL, tag: POLL_TAG });
     await settle();
     expect(await recordsOf(db, "drafts")).toEqual([]);
+  });
+
+  // Review Focus 2 (the parity pass's Task 30; the fix wave's parked `a
+  // personal letter sheet's condition kept in the store drafts`): the
+  // condition John types on a personal steward's question is written to the
+  // store of drafts as he types, and stands in the sheet again after the
+  // browser's own reload, which asks nothing. The letter is in no store: it
+  // stands for the words it was chosen on, and after a reload he chooses
+  // again.
+  it("aPersonalConditionOutlivesAReloadAndALetterDoesNot", async () => {
+    const CONDITION = "only on the staging lock";
+    const steward = sample(STQ), work = item("steward-nix-ready", { positron: true });
+    const a = await bench();
+    await live(a);
+    await a.session.changed(page([steward]));
+    const typed = new ConditionSheet(a.session.flow, () => show(steward), a.session.letters);
+    typed.choose("B"); typed.type(CONDITION);
+    // A Positron item's letter and condition, typed in the same visit, are memory's alone.
+    const works = new ConditionSheet(a.session.flow, () => show(work), a.session.letters);
+    works.choose("A"); works.type("after the cache is warm");
+    await settle();
+    expect([await keysOf(a.db, "drafts"), await recordsOf(a.db, "drafts")]).toEqual([["condition:" + STQ], [CONDITION]]);
+    expect([a.session.letters.of(STQ)?.letter, a.session.letters.of(work.id)?.text]).toEqual(["B", "after the cache is warm"]);
+    for (const text of (await everyStore(a)).values()) expect(text).not.toContain("cache is warm");
+
+    // The reload: the page's memory is gone, and a new session opens over the same database.
+    const b = await bench({ db: a.db, snapshot: { ...NO_CACHE, items: [steward], syncedAt: T0 } });
+    await live(b);
+    expect([b.session.letters.of(STQ), b.session.letters.of(work.id), b.session.reloadDrops()]).toEqual([null, null, null]);
+    const again = new ConditionSheet(b.session.flow, () => show(steward), b.session.letters);
+    await settle();
+    // The condition is back, and no letter.
+    expect(again.state.get()).toEqual({ letter: null, text: CONDITION, line: null, sending: false, closed: false });
+    // The Positron item's sheet opens on nothing.
+    expect(new ConditionSheet(b.session.flow, () => show(work), b.session.letters).state.get()).toMatchObject({ letter: null, text: "" });
+    // A reload loses nothing of a condition alone, so his Reload asks nothing; the tab still does not reload by itself over it.
+    expect([b.session.reloadDrops(), (await b.session.loses({ route: "stream", overRoot: false, sheetOpen: false })).composerHasText]).toEqual([null, true]);
+    // A letter chosen again is what a reload would lose, and his Reload asks for it.
+    again.choose("A");
+    expect(b.session.reloadDrops()).toBe("replyBegun");
+    // Sent with the condition, the record leaves the store.
+    b.f.on("POST", answerOf(STQ), accepted(H, "answer", STQ));
+    await again.send();
+    await settle();
+    expect(bodiesTo(b.f, answerOf(STQ))).toMatchObject([{ choice: "A", condition: CONDITION, path: "screen" }]);
+    expect([again.state.get().closed, await keysOf(b.db, "drafts"), b.session.reloadDrops()]).toEqual([true, [], null]);
+  });
+
+  // An item that turns Positron while its condition is kept: the record
+  // leaves the store as the session takes the snapshot, the words are a
+  // Positron item's from then on, which his Reload asks for in the Positron
+  // draft's line and the purge takes, and nothing typed afterwards on the
+  // sheet that stood open is stored.
+  it("aConditionOfAnItemThatTurnsPositronLeavesTheStoreAndIsMemorysAlone", async () => {
+    const CONDITION = "only on the staging lock";
+    const steward = sample(STQ);
+    const b = await bench();
+    await live(b);
+    await b.session.changed(page([steward]));
+    const sheet = new ConditionSheet(b.session.flow, () => show(steward), b.session.letters);
+    sheet.type(CONDITION);
+    await settle();
+    expect([await recordsOf(b.db, "drafts"), b.session.positronDraftHeld(), b.session.reloadDrops()]).toEqual([[CONDITION], false, null]);
+    await b.session.changed(frame(withheldForm(sample(STQ, { positron: true, seq: steward.seq + 100, rev: steward.rev + 1 }))));
+    await settle();
+    expect([await keysOf(b.db, "drafts"), b.session.letters.of(STQ)?.text, b.session.positronDraftHeld(), b.session.reloadDrops()])
+      .toEqual([[], CONDITION, true, "positronDraft"]);
+    // The sheet stood open over the turn, on the personal version it opened on: what it is typed now is kept in memory alone.
+    sheet.type(CONDITION + " at night");
+    await settle();
+    expect([await keysOf(b.db, "drafts"), b.session.letters.of(STQ)?.text]).toEqual([[], CONDITION + " at night"]);
+    for (const text of (await everyStore(b)).values()) expect(text).not.toContain("staging lock");
+    b.session.purge();
+    expect([b.session.letters.of(STQ), b.session.reloadDrops()]).toEqual([null, null]);
+  });
+
+  // The parity pass's Task 30 (S9's residue): the write of an item's first
+  // Positron snapshot takes its draft and its condition out of the store in
+  // its own transaction (cache.test.ts). A record written under its id after
+  // that write, by a window that had not yet heard of the turn, is taken out
+  // at the next start of a session: the start asks the cache to sweep for
+  // every item it holds as a Positron item, in one transaction, and waits
+  // for it, so that the records are gone before the session reads anything.
+  it("aDraftOfAnItemThatTurnedPositronIsGoneAtTheSessionsStart", async () => {
+    const turned = (id: string): Item => withheldForm(sample(id, { positron: true, seq: sample(id).seq + 100, rev: sample(id).rev + 1 }));
+    const a = await bench();
+    // The cache holds the poll and the steward's question as Positron items, and clio's menu as a personal one.
+    await a.cache.applyPage({ items: [turned(POLL), turned(STQ), sample(MENU)], next: 1200, counts: COUNTS, health: null, roster: [], syncedAt: T0 }, await a.cache.stand());
+    // Written after it: a Reply's draft and a letter sheet's condition under each id.
+    const store = new DraftStore(a.db);
+    for (const id of [POLL, STQ, MENU]) {
+      await store.set(id, "a reply to " + id, { positron: false });
+      await store.setCondition(id, "a condition of " + id, { positron: false });
+    }
+    expect(await keysOf(a.db, "drafts")).toHaveLength(6);
+    const sweeps = vi.spyOn(Cache.prototype, "sweepPositron");
+    const b = await bench({ db: a.db, snapshot: await a.cache.read() });
+    // The start waited for the sweep: nothing is settled here first.
+    expect(sweeps).toHaveBeenCalledTimes(1);
+    expect([await keysOf(b.db, "drafts"), await recordsOf(b.db, "drafts")]).toEqual([["condition:" + MENU, "draft:" + MENU], ["a condition of " + MENU, "a reply to " + MENU]]);
+    // A sheet of the Positron question opens on nothing, and one of the personal item on its condition.
+    await live(b);
+    const positron = new ConditionSheet(b.session.flow, () => show(b.session.stored(STQ)!), b.session.letters);
+    const personal = new ConditionSheet(b.session.flow, () => show(sample(MENU)), b.session.letters);
+    await settle();
+    expect([positron.state.get().text, personal.state.get().text]).toEqual(["", "a condition of " + MENU]);
+  });
+
+  // The outbox fixes' residue M26: an answer that waits in the outbox
+  // carries its item's title, and the flow withholds it when a sync shows
+  // the item as a Positron item (item/answerFlow.ts). Where the page closed
+  // first, or another window's write made the item Positron's here, the
+  // title stood in the store until this session's first sync. The start's
+  // sweep rewrites it under the item's id, before the flow reads the outbox.
+  it("aPositronItemsStoredTitleIsEmptiedAtTheSessionsStart", async () => {
+    const turned = withheldForm(sample(POLL, { positron: true, seq: sample(POLL).seq + 100, rev: sample(POLL).rev + 1 }));
+    const a = await bench();
+    await a.cache.applyPage({ items: [turned, sample(MENU)], next: 1200, counts: COUNTS, health: null, roster: [], syncedAt: T0 }, await a.cache.stand());
+    // Entered after that write by a window that still showed the personal poll, and an answer to the personal menu.
+    await waiting(sample(POLL), T0)(a.db);
+    await waiting(sample(MENU), T0)(a.db);
+    expect((await recordsOf(a.db, "outbox")).map((record) => (record as { title: string }).title).sort()).toEqual(["ares-pipeline", "clio-research"]);
+    const b = await bench({ db: a.db, snapshot: await a.cache.read() });
+    expect((await recordsOf(b.db, "outbox")).map((record) => [(record as { target: string }).target, (record as { title: string }).title]).sort())
+      .toEqual([[POLL, POLL], [MENU, "clio-research"]].sort());
+    for (const [name, text] of await everyStore(b)) expect(text, name).not.toContain("ares-pipeline");
+    // The answer waits as it was given, and the session lists it as queued.
+    expect(queued(b)).toEqual(expect.arrayContaining([POLL, MENU]));
   });
 
   it("aTagThePageDoesNotHoldIsReadFromHera", async () => {
