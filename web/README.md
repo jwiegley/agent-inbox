@@ -81,10 +81,15 @@ its last line, and `dist` was the development gateway's alone.
 their own names, with no hash: `manifest.webmanifest` (the design's 9.1:
 seven fields and no colour, since the bar's two colours are the index's two
 `theme-color` metas) and the four icons under `icons/`, which are 192, 512, a
-maskable 512 and the 180-pixel touch icon. The index links the manifest and
-the touch icon, and nothing else; the gateway serves each by a route of its
-own, `no-cache`, and all five stand in `build.json`'s `files`, so the bundle
-id covers them.
+maskable 512 and the 180-pixel touch icon. The index links the manifest, the
+touch icon and, since the parity pass's Task 29, the tab's icon
+(`<link rel="icon" href="/icons/icon-192.png">`, the manifest's 192-pixel
+one), and nothing else; the gateway serves each by a route of its own,
+`no-cache`, and all five files stand in `build.json`'s `files`, so the bundle
+id covers them. Without the third link a whole browser asked for
+`/favicon.ico` at every load, which hera serves under no route and answered
+401 (below, "The installed app, the worker's rules and the app with no
+network").
 
 The icons are the look layer's `mark` (`src/ui/icons.ts`), drawn in the
 tokens' two page colours by a script of the project's own, which needs
@@ -154,9 +159,12 @@ of `src/sw/rules.ts`.
 - **Nothing is kept at run time.** No handler of a request puts anything
   into the cache or makes one, so the cache holds what install put and
   nothing hera served afterwards.
-- **A message.** `{"t":"skipWaiting"}` from a page makes a waiting worker
-  take over (9.3). The worker does not skip its wait by itself and takes no
-  page that it did not load.
+- **A message.** `{"t":"skipWaiting","bundle":"<64 hex>"}` from a page makes
+  a waiting worker take over (9.3) where the bundle named is the worker's
+  own, the one it was built with, and nothing where it names another or
+  none (the parity pass's Task 29: the page cannot tell whose bundle the
+  worker that waits is of, and the worker can). The worker does not skip its
+  wait by itself and takes no page that it did not load.
 - **A push.** Its data is a payload only when `checkPush` of
   `src/core/pushPayload.ts` took all of it: a text of at most 4,096
   characters that is an object of the nine keys of C7.10, each in its form,
@@ -2298,7 +2306,7 @@ since the harness's task changed it (row N14 of the phase's plan).
 
 | Test | What it holds | Projects |
 |---|---|---|
-| `chromiumFindsNothingAgainstInstalling` (install) | the whole Chromium's own reading of installability (the DevTools' `Page.getInstallabilityErrors`): of `/build.json`, which links no manifest, it says `no-manifest`; of the client's page at `/stream`, in a browser that was never paired, under its worker, it holds nothing. Nothing is thrown in that page, and nothing is refused it but the browser's own request for `/favicon.ico` | the Chromium projects |
+| `chromiumFindsNothingAgainstInstalling` (install) | the whole Chromium's own reading of installability (the DevTools' `Page.getInstallabilityErrors`): of `/build.json`, which links no manifest, it says `no-manifest`; of the client's page at `/stream`, in a browser that was never paired, under its worker, it holds nothing. Nothing is thrown in that page and nothing it asks for is refused, the tab's icon among it, which the index links (the parity pass's Task 29); the one request refused is the browser's own for `/favicon.ico` of the bare page `/build.json`, which links no icon | the Chromium projects |
 | `theWorkersCacheIsTheBuildsFilesAndTheIndex` (worker) | the origin has one cache, `inbox-<bundle>`, whose paths are the files of the served `build.json` and `/index.html`, and nothing else: the list holds the manifest, the four icons, a script and a sheet, and no path under `/v1`, neither `/sw.js` nor `/build.json` | all four |
 | `anApiCallIsNeverServedFromTheCache` | Review Focus 1. On a device of the test's own, from a reload on: the sync and the stream, the History's page and a search (`GET /v1/history?q=zebra&limit=200`), the review's read, the Fleet's, Settings' `GET /v1/push` where the browser has web push, and the answer to a declared poll, each answered by hera, the reads 200 every time and the answer 202 (`watch`); the search's own answer is the network's by the engine's word; no answer under `/v1/` came from a worker (`apiFromWorker`); and the cache is path for path what it was before, with none under `/v1` | all four |
 | `theBuildsFilesComeFromTheWorker` | after a reload, with each file then asked for by the page itself: the load's own answer is the worker's; no answer for a file of the build came from the network, and the page's own request for each was answered by the worker; in Chromium so was every request of the load. `/sw.js` and `/build.json`, asked for by the page, were answered by the network and by no worker | all four |
@@ -2333,18 +2341,22 @@ What the tests found of the engines, of the page and of hera:
   The install test launches a context of its own with it, on a profile
   under the run's state directory, which it removes; no other test does. No
   error of the reading named the browser's mode, so none is left out.
-- **A whole browser asks for `/favicon.ico`, and hera answers 401.** The
-  index links the manifest and the touch icon and no icon of the tab, so a
-  tab of Chromium asks for `/favicon.ico` at each load, the gateway answers
-  it 401, as it answers every path it does not serve, and the browser
-  writes its line for a 401 to the console. Neither the headless
-  shell nor Playwright's WebKit asks for it, so no other spec meets it. It
-  breaks nothing; whether the gateway should serve an icon there, or the
-  index name one, is the coordinator's to say. Playwright reports no
-  request for a tab's icon, so the install test reads each answer that
-  refuses from the DevTools' own `Network.responseReceived`, and takes
-  exactly that request, and the browser's line for it, out of what it
-  holds its page to.
+- **A whole browser asks for `/favicon.ico` of a page that links no icon,
+  and hera answers 401.** As W5 left it the index linked the manifest and
+  the touch icon and no icon of the tab, so a tab of Chromium asked for
+  `/favicon.ico` at each load, the gateway answered it 401, as it answers
+  every path it does not serve, and the browser wrote its line for a 401 to
+  the console. Neither the headless shell nor Playwright's WebKit asks for
+  it, so no other spec met it, and it broke nothing. The parity pass's Task
+  29 ended it in the index, by the coordinator's word: the index names the
+  tab's icon, `/icons/icon-192.png`, a file the gateway already serves
+  unsigned, and the gateway is as it was. Playwright reports no request for
+  a tab's icon, so the install test reads every request from the DevTools'
+  own `Network.requestWillBeSent` and `Network.responseReceived`, each
+  answer that refuses with the document it was asked for: no request of
+  the client's page is refused, and the one that is, with the browser's
+  line for it, is for `/favicon.ico` of the bare page that the test opens
+  first, `/build.json`, which is JSON and links nothing.
 - **Playwright reports the requests of a controlled page in both engines.**
   WebKit hands them to no route (above, "No service worker over a test's
   page"), but the context's `request` and `response` events come for each,
@@ -2415,7 +2427,7 @@ proof that the first bundle is served again.
 |---|---|---|
 | `updateReadyShowsAndReloadTakesTheNewBundle` | with Settings in front, the second bundle served and the page's next sync: the freshness line has `data-update="ready"` and reads `Update ready`, Settings offers `Reload` (`settings-reload`), the second bundle's worker waits with its cache beside the first's, each whole, and the page was not loaded again. Health offers the same (`health-reload`); pressed, the button is drawn waiting from the tap, the worker that waited becomes the active one, and only then is the page loaded: the second bundle's, live, `data-update="current"`, no Reload offered, a worker in control and none waiting, and the one cache `inbox-<second>` | all four |
 | `aTabOnTheStreamsRootReloadsByItself` | on `/stream` with no sheet, no Undo on the strip and an empty outbox, with no click: the page is the second bundle's, loaded again at `/stream`, on the second bundle's worker and cache alone, and the record `reloaded` of the store `marks`, which it did not keep before, names the second bundle | all four |
-| `aNewBundleIsWhatTheNextNavigationLoads` | Review Focus 1. With the page put away, so that it hears nothing, and the second bundle served: `goto("/history")` is the first bundle's worker's to answer, and the page is the second bundle's at once, while that worker's cache stands whole and the index it keeps is the first bundle's, both read after the navigation. The second bundle's worker then installs and, at the page's next sync, takes over with no load of the page: the one cache is the second's | all four |
+| `aNewBundleIsWhatTheNextNavigationLoads` | Review Focus 1. With the page put away, so that it hears nothing, and the second bundle served: the first bundle's worker is the active one, its cache stands whole and the index it keeps is the first bundle's, read before the navigation; `goto("/history")` is that worker's to answer, and the page is the second bundle's at once. The second bundle's worker then installs and takes over as it comes to wait, with no load of the page and no sync made for it (the parity pass's Task 29): the one cache is the second's | all four |
 | `theOtherTabKeepsItsDraftAndReadsUpdateReady` | section 11's two pages; Review Focus 2. Two pages of one profile: the first on Settings, the second with the Reply's sheet of `dev-menu`'s question open and `keep this draft` in it. The second bundle served, the first hears by its sync and the second by its stream alone, and neither is loaded again as the worker comes to wait. Reload in the first, drawn waiting from the tap: the first is the second bundle's. The second was not loaded again though its controller changed: its sheet is open with the draft, its line reads `Update ready`, and it is the first bundle's page. Then its own: the sheet cancelled, Settings, Reload; it is the second bundle's page, and the same item's Reply opens on `keep this draft` | all four |
 | `anAnswerWithinItsHoldKeepsTheTabFromReloading` | on `/stream` under a hold of 5 s: the digit 1 on the selected row of a poll declared for `dev-prose` answers A, and the strip reads `Answered A \u00B7 dev-prose` with Undo. The second bundle is served and heard inside the hold: its worker comes to wait while the strip still offers Undo, and the page is not loaded again. hera records the answer and the pane takes `> Keep`; the page is the page it was, the first bundle's, and reads `Update ready` | all four |
 | `reloadAsksBeforeItDropsAPositronDraft` | in `dev-positron`'s chat, opened from a declared question's menu, under a doubled hold of 10 s, with the update ready: a message is sent, and while hera holds it half of another is written. Reload in Health then shows `reload-ask` with `Reload and lose the Positron draft?` and `Reload`; Cancel closes it, the page is not loaded again and is the first bundle's, and the chat's composer, gone back to, holds the half-written text; Reload again asks again, and its confirmation loads the second bundle's page. The pane takes the message once its hold is over | desktop |
@@ -2462,27 +2474,33 @@ What the tests found of hera, of the engines and of the page:
   Reload (the fix wave's X7). No test stages either: it would need the old
   worker kept busy for 5 s, and nothing the fixture fleet serves is that
   slow (parked for W7 as `the takeover past its wait, staged in Chromium`).
-- **A worker that waits is told to take over only by a page that hears.**
+- **A worker of the page's own bundle is taken over as it comes to wait.**
   After the navigation of `aNewBundleIsWhatTheNextNavigationLoads` the page
   is the second bundle's under the first bundle's worker, and the second's
   installs a moment after the page's first sync and its stream's first
-  `health` frame, both of which found none waiting. It then waits until the
-  page next hears hera name its bundle, which is the next sync or the next
-  change of hera's health: the test makes that sync. Until then a load with
-  no network would be answered from the first bundle's cache, with the
-  first bundle's shell; with a network every load is the second's. The test
-  reads the first worker's cache, and the index in it, after the navigation,
-  while that worker is still the active one (Review Focus 1: the navigation
-  was answered with the network's index though the worker's own cache keeps
-  the first bundle's).
-- **A worker's coming to wait is a tab's own moment, and tells the worker
-  nothing.** The fix wave's X7 had a page whose last-heard bundle was its
-  own tell a worker that came to wait to take over at once, taking it for a
-  worker of its own bundle, so that the shell of the paragraph above would
-  not answer offline. The watch cannot tell whose bundle a waiting worker is
-  of, and every page has heard its own bundle after its first sync. The
-  wave's last slice met it in `theOtherTabKeepsItsDraftAndReadsUpdateReady`,
-  which failed at `a worker waits behind the active one` in both desktop
+  `health` frame, both of which found none waiting. As first built, and
+  again after the residual round's E1, it then waited until the page next
+  heard hera name its bundle, the next sync or the next change of hera's
+  health, and until then a load with no network was answered from the first
+  bundle's cache, with the first bundle's shell. Since the parity pass's
+  Task 29 the page, which has heard hera name its own bundle, asks a worker
+  that comes to wait to take over by that bundle's name, and this worker is
+  of it: it takes over at its coming, with no load, and the test makes no
+  sync for it. In WebKit that takeover comes before a test has read
+  anything of the page that was loaded, the first bundle's cache gone with
+  it (seen in `webkit-desktop` under the fix wave's X7), so the test reads
+  the first worker's cache, and the index in it, before the navigation, and
+  after it holds that the worker answered and the page is the second
+  bundle's (Review Focus 1: the navigation is answered with the network's
+  index though the worker's own cache keeps the first bundle's).
+- **A takeover names its bundle** (the parity pass's Task 29, which built
+  what the residual round parked as `the takeover names its bundle`). The
+  fix wave's X7 had a page whose last-heard bundle was its own tell a worker
+  that came to wait to take over at once, taking it for a worker of its own
+  bundle. The watch cannot tell whose bundle a waiting worker is of, and
+  every page has heard its own bundle after its first sync. The wave's last
+  slice met it in `theOtherTabKeepsItsDraftAndReadsUpdateReady`, which
+  failed at `a worker waits behind the active one` in both desktop
   projects: the first tab hears of the second bundle by its sync and has
   the registration look; the second tab has heard nothing yet, its stream
   waking 15 s later at the latest, and the registration is the browser's,
@@ -2494,18 +2512,38 @@ What the tests found of hera, of the engines and of the page:
   either had to lose; no tab was loaded again by it, but a tab that heard
   of the bundle afterwards found no worker waiting and no moment left, and
   read `Update ready` where one with nothing to lose would have reloaded by
-  itself. The residual round withdrew that takeover (its E1): a worker's
-  coming to wait is the tab's own test and nothing else, whatever the page
-  heard last, and a worker of the page's own bundle is told to take over
-  when the page next hears hera name that bundle, as first built. In
-  `test/core/app/update.test.ts` the cases of `two tabs over one
-  registration` hold it, and the two tabs' test passes unchanged. What is
-  left as built by it: a worker of the page's own bundle that comes to wait
-  after the page heard waits until hera is heard again, the paragraph
-  above. The way to close that without the over-reach, a takeover that
-  names the bundle it means and a worker that takes over only if it is of
-  that bundle, is not built (parked for W7 as `the takeover names its
-  bundle`).
+  itself. The residual round withdrew that takeover (its E1), which left a
+  worker of the page's own bundle waiting until hera was heard again. What
+  holds now closes both: the page's message names the bundle it means
+  (`{"t":"skipWaiting","bundle":...}`, `activateWaiting(bundle)` of
+  `src/ports.ts`), and the worker takes over only where that bundle is the
+  one it was built with (`onMessage` of `src/sw/handlers.ts`). The page asks
+  only by the name of a bundle it has heard hera name, the one heard last:
+  its own when hera names it and when a worker comes to wait while it is
+  the one heard last, the other bundle's in a tab's own test and at John's
+  Reload. So the second tab of that test still posts at the worker's coming,
+  by its own bundle's name, and the second bundle's worker takes nothing of
+  it and waits; the two tabs' test passes unchanged. In
+  `test/core/app/update.test.ts` the cases
+  `aWaitingWorkerOfThePagesOwnBundleIsTakenOverAtOnce`,
+  `aNewerBundlesWorkerIsNeverTakenOverWithoutItsTest` and those of `two tabs
+  over one registration` hold the page's side, in `test/sw/handlers.test.ts`
+  `aMessageThatNamesAnotherBundleTakesNothingOver` and
+  `aMessageWithNoBundleTakesNothingOver` the worker's, and in
+  `test/ports.test.ts` `theTakeoversMessageNamesTheBundleThePageAskedFor` the
+  message. What it costs: a worker asked by another bundle's name says
+  nothing back, so the port's wait for it runs its 5 s; a tab's own test
+  that named a bundle the waiting worker is not of ends there with nothing
+  loaded, and John's Reload in that state loads after those 5 s. **A page
+  of a bundle built before this one posts no bundle, and takes no worker
+  of this build or a later one over**: at the update that brings this
+  build, a window still running the earlier one reads `Update ready` and
+  does not reload by itself, its own test ending at the worker that still
+  waits; John's Reload there loads the new bundle's page after the port's
+  5 s, through the old worker and from the network, and that page, hearing
+  its own bundle, takes its worker over. A window closed and opened again
+  does the same without the wait. The runbook's "After each later update"
+  is to say so (the parity pass's Task 45).
 - **A Positron chat's draft is held off its screen only while a message of
   that chat is in its hold.** The plan's test reads: text in
   `dev-positron`'s composer, then Reload. Reload stands in Health and in
@@ -6014,13 +6052,23 @@ stays and spends nothing; and what it has to lose is asked once more as the
 very last step, in every branch, so that nothing but the reload follows the
 answer. A tab makes no load by itself under a takeover that has not come:
 where the worker still waits once the port's wait is over, the tab stays, its
-record unwritten, and the controller's change is its next moment. A worker's
-coming to wait is that moment and nothing more: the page cannot tell whose
-bundle a waiting worker is of, so while it has heard no other bundle than its
-own it tells the worker nothing, and a worker of the page's own bundle is told
-to take over, with no reload, when the page next hears hera name that bundle
-(the residual round's E1, which withdrew X7's takeover at the worker's coming;
-above, "Updates with two bundles"). Every other tab reads `Update ready` and
+record unwritten, and the controller's change is its next moment. **A
+takeover names its bundle** (the parity pass's Task 29): the page cannot tell
+whose bundle a waiting worker is of, so it asks by the name of the bundle it
+heard hera name last, and the worker takes over only where that is its own.
+A worker of the page's own bundle is so taken over, with no reload, when the
+page hears hera name that bundle and, where that bundle is the one heard
+last, as the worker comes to wait; a worker of a newer bundle than the page
+has heard of waits on, whatever the page asked, until the tab's own test or
+John's Reload names its bundle (above, "Updates with two bundles", with what
+a window of a bundle built before the message named one does at the update
+that brings this build). Before hera named any bundle the page asks no worker
+anything. **A page whose registration failed** has no worker and none of the
+three moments, though the browser has service workers: it makes the test of
+a page without a worker, once for a bundle, when the bundle is heard with the
+registration known to have failed (`registered` of the worker's port; the
+parity pass's Task 29, the fix wave's parked `a page whose registration
+failed makes the update's test once`). Every other tab reads `Update ready` and
 waits for John's own Reload, in Health and in Settings, which goes whatever
 the tab has to lose and asks first for what memory alone holds and the reload
 would therefore drop: `Reload and lose the Positron draft?` while a Positron
@@ -6031,12 +6079,13 @@ word, pending John's, and is in the contracts' C11 only once he rules). Where
 both are held the question is the Positron draft's. No question can stand
 before the browser's own reload, or before an installed app that the system
 puts away: those still lose a personal item's kept letter and condition, which
-only memory holds. Either reload tells the waiting worker to take over and
-waits for that, 5 s at the most (`TAKEOVER_MS` of `src/ports.ts`), or until
-the worker turns `redundant`, as one does that was replaced and will never
-take over. John's own Reload then loads the page whatever the takeover came
-to, so past the 5 s as well; the tab's own does not. Nothing is posted between
-the tabs for an update: each applies the test for itself.
+only memory holds. Either reload asks the waiting worker to take over, by
+the bundle heard last, and waits for that, 5 s at the most (`TAKEOVER_MS` of
+`src/ports.ts`), or until the worker turns `redundant`, as one does that was
+replaced and will never take over. John's own Reload then loads the page
+whatever the takeover came to, so past the 5 s as well; the tab's own does
+not. Nothing is posted between the tabs for an update: each applies the test
+for itself.
 
 **At W5's first deploy, every open window of each browser is reloaded or
 closed once W5 is served.** A window that was open before runs the earlier
@@ -6252,9 +6301,10 @@ names `indexedDB`, none signs, and it imports nothing of the client but
 cache holds the files `build.json` lists and the index, put at install and at
 no other time (`nothingIsPutIntoTheCacheAfterInstall`). It never claims a
 page: a page loaded before the first worker stays uncontrolled until its next
-load. And a worker that waits takes over only when a page tells it to
-(`{"t":"skipWaiting"}`), which a page does when it already runs the bundle
-hera serves, and before a reload.
+load. And a worker that waits takes over only when a page asks it to by the
+name of the worker's own bundle (`{"t":"skipWaiting","bundle":...}`), which a
+page does when it already runs the bundle hera serves, and before a reload
+for the bundle it heard.
 
 To remove the worker from a browser, clear the site's data for the inbox's
 origin, in the browser's own settings. That removes the worker and its cache,
@@ -6537,8 +6587,11 @@ the fix slice and the fix wave parked by name), as the fix wave leaves it:
   failed by it in both desktop projects. That takeover is withdrawn: a
   worker's coming to wait is the tab's own moment again, and a worker of the
   page's own bundle is taken over when the page next hears hera name that
-  bundle. What was seen and what holds now are above ("Updates with two
-  bundles").
+  bundle. Since the parity pass's Task 29 a takeover names its bundle and
+  the worker takes over only for its own, so a worker of the page's own
+  bundle is taken over as it comes to wait as well, and a newer bundle's
+  never without the tab's test. What was seen and what holds now are above
+  ("Updates with two bundles").
 - **W5's first deploy** (the fix wave's X18; entered for John). Every open
   window of each browser is reloaded or closed once W5 is served: a window
   still running the earlier bundle signs without a journal row and has no
@@ -6611,7 +6664,7 @@ the fix slice and the fix wave parked by name), as the fix wave leaves it:
       audit records counted, since past about 120,000 a first sync would meet
       429.
     - `a page whose registration failed makes the update's test once, as a
-      page without a worker`.
+      page without a worker`. (Built by the parity pass's Task 29.)
     - `the takeover past its wait, staged in Chromium`.
     - `a double press in a browser on Undo D-n and on Approve`, and `the three
       wiring pins read the parsed source` (`test/ui/history.test.ts`,
@@ -6620,7 +6673,8 @@ the fix slice and the fix wave parked by name), as the fix wave leaves it:
     - W4's name stands: `the item's own More and Drop take a second press once
       the first's 202 lands`.
     - Left as built, and not ruled: a `link rel=icon` in the index, to end the
-      401 for `/favicon.ico`.
+      401 for `/favicon.ico`. (Built by the parity pass's Task 29: the index
+      names `/icons/icon-192.png`.)
   - And what this record could not place: the things that the earlier phases'
     lists left to W5 and that no task of this plan names, which the review of
     the whole branch is to check against the code. From W4's list, `G` then

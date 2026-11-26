@@ -201,7 +201,9 @@ async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<v
   // A registration that fails is written once, as an error: the error's name
   // and no more (registerWorker, ports.ts). It sets no fault and shows no line.
   // The registration goes through what keeps it, so that the app's worker
-  // port, made above, learns of it, and of its failure as no registration.
+  // port, made above, learns of it, and of its failure as no registration:
+  // the watch of updates then makes the test of a page without a worker
+  // (`registered` of the port).
   if (registering !== null)
     void registerWorker(registering.container, policy.scriptUrl() as unknown as string, (line) => console.error(line));
 

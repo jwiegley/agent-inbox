@@ -408,35 +408,28 @@ test("aNewBundleIsWhatTheNextNavigationLoads", async ({ fresh }) => {
     await serveBundle(second.dir);
     expect(await bundleOf(page)).toBe(env.bundle);
     expect(await workerState(page)).toMatchObject({ controlled: true, waiting: false });
+    // The first bundle's worker is the active one, and its own cache stands as it stood, whole, the index it keeps
+    // the first bundle's (Review Focus 1): read before the navigation, since the worker of the page that the
+    // navigation brings is asked to take over as soon as it comes to wait, and deletes this cache then (9.2), in
+    // WebKit before the test has read anything of the page that was loaded.
+    expect(await cacheContents(page), "the first bundle's cache, while its worker is the active one").toEqual([first]);
+    expect(await page.evaluate(cachedIndexBundle, { name: first.name, key: INDEX_KEY }), "the bundle of the index that the first worker's cache keeps").toBe(env.bundle);
 
     // The next navigation: the first bundle's worker answers it, with the network's index, which is the second
-    // bundle's, at once; though the worker's own cache stands as it stood, whole, and the index it keeps is the
-    // first bundle's. Both are read after the navigation (Review Focus 1): the second bundle's worker, when it
-    // comes to wait, is told nothing until the page next hears hera name its bundle, so the first one's cache
-    // stands for as long as the test reads it.
+    // bundle's, at once, whatever index its own cache keeps.
     await paced(page);
     const answer = await page.goto("/history");
     expect(await bundleOf(page)).toBe(second.bundle);
-    const caches = await cacheContents(page);
     expect(answer?.fromServiceWorker(), "the navigation was the worker's to answer").toBe(true);
-    expect(caches, "the first bundle's cache, while its worker is the active one").toContainEqual(first);
-    expect(await page.evaluate(cachedIndexBundle, { name: first.name, key: INDEX_KEY }), "the bundle of the index that the first worker's cache keeps").toBe(env.bundle);
     await expect(page.getByTestId("history")).toBeVisible();
     await live(page);
 
     // The second bundle's worker installs for the page that is its own, and takes over at the page's word, with
-    // no load: a page that hears hera name its own bundle tells a worker that waits to take over. On Health,
-    // which asks hera nothing of its own when it is shown.
+    // no load and with nothing more heard of hera: the page has heard hera name its own bundle, and asks a
+    // worker that comes to wait to take over by that bundle's name, which this worker is of (W7's Task 29). The
+    // test makes no sync for it. On Health, which asks hera nothing of its own when it is shown.
     await openHealth(page);
     await markWindow(page);
-    const installed = async (): Promise<boolean> => {
-      const state = await workerState(page), now = await cacheContents(page);
-      return state.waiting || (now.length === 1 && now[0]?.name === cacheOf(second.dir).name);
-    };
-    await expect.poll(installed, { message: "the second bundle's worker waits, or has taken over already", timeout: WORKER_WAIT_MS }).toBe(true);
-    await setVisibility(page, "hidden");
-    await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "hidden");
-    await setVisibility(page, "visible");
     await onTheSecondAlone(page, second);
     expect(await sameWindow(page), "the page was not loaded again").toBe(true);
   });

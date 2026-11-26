@@ -94,6 +94,10 @@ class Badge {
 class Worker implements WorkerPort {
   updates = 0;
 
+  registered(): boolean {
+    return true;
+  }
+
   update(): Promise<void> {
     this.updates += 1;
     return Promise.resolve();
