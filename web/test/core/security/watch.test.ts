@@ -510,6 +510,107 @@ describe("the watch's own (the design's 5.5 and 7.8)", () => {
     expect([standing(), await watch.auditAfter()]).toEqual([[], { seq: 0, verified: true }]);
   });
 
+  // W7's Task 28 (the plan's decision 11). hera reads an audit page's
+  // records and its head together, and says `more` where records follow the
+  // page's (C2.4): so a page that says none follow and whose records stop
+  // short of its head is not one hera serves. It is a break at the record
+  // after the last one verified, of which hera served nothing: the break's
+  // own alarm and line, the checkpoint where it stood, and nothing verified
+  // of that page, the records that did link among it.
+  it("aPageThatStopsShortOfItsHeadWithNoMoreIsABreak", async () => {
+    const records = await chain(1, 6);
+    const short = auditPage(records.slice(0, 2), { head: 4 });
+    await sync({ audit: short, serverTime: SERVED });
+    expect(watch.alarms.get()).toEqual([chainBroken(3, formatWireTime(T0))]);
+    expect(standing()).toEqual([["chain:3", "The audit chain broke at record 3."]]);
+    expect([await state.checkpoint(), await state.verifiedAtMs(), await watch.auditAfter()]).toEqual([START, null, { seq: 0, verified: false }]);
+    // As after any break: its alarm, and the floor its page wrote as this browser's first.
+    expect(await auditKeys()).toEqual(["alarm:chain:3", "floor"]);
+    // The next sync asks the same records, and the same page raises nothing new.
+    await clock.advance(1_000);
+    await sync({ audit: short, serverTime: SERVED });
+    expect(watch.alarms.get()).toEqual([chainBroken(3, formatWireTime(T0))]);
+    expect(await seqOf()).toBe(0);
+    // Where hera then serves the rest, the chain goes on from the checkpoint as it stood, under the alarm that stands.
+    await sync({ audit: auditPage(records.slice(0, 4)), serverTime: SERVED });
+    expect([await state.checkpoint(), await state.verifiedAtMs(), await watch.auditAfter()]).toEqual([{ seq: 4, hash: records[3]!.hash }, SERVED_MS, { seq: 4, verified: true }]);
+    expect(ids()).toEqual(["chain:3"]);
+    // A page with no record at all under a head past the checkpoint stops short at the record after the checkpoint.
+    await sync({ audit: auditPage([], { head: 6 }), serverTime: formatWireTime(SERVED_MS + 1_000) });
+    expect([ids(), await state.checkpoint(), await state.verifiedAtMs()]).toEqual([["chain:3", "chain:5"], { seq: 4, hash: records[3]!.hash }, SERVED_MS]);
+    expect(await watch.auditAfter()).toEqual({ seq: 4, verified: false });
+  });
+
+  // After a prune past the checkpoint the check goes on from the base, and a
+  // page that then stops short raises both alarms and keeps the old
+  // checkpoint, as a break after the prune does.
+  it("aPageThatStopsShortAfterAPruneRaisesBothAlarmsAndKeepsTheOldCheckpoint", async () => {
+    const kept = { seq: 1, hash: A1.h1 };
+    await state.commit({ checkpoint: kept, raise: [] });
+    const base = { seq: 500, hash: "b".repeat(64) };
+    await sync({ audit: auditPage(await chain(501, 502, base), { head: 504, base }), serverTime: SERVED });
+    expect(standing()).toEqual([["chain:1", L.auditPrunedPastCheckpoint(1)], ["chain:503", L.auditChainBroke(503)]]);
+    expect([await state.checkpoint(), await state.verifiedAtMs()]).toEqual([kept, null]);
+  });
+
+  // Two windows are served the same short page (7.8). Each one's check finds
+  // the break; the store keeps the alarm of the window whose check committed
+  // first, and the other's is passed over by its id (the fix wave's X1): one
+  // alarm, raised once, at the first window's time, in both windows.
+  it("twoWindowsRaiseItOnce", async () => {
+    const other = watchOver(await openDb(factory));
+    await other.start();
+    expect([await seqOf(), await seqOf(other)]).toEqual([0, 0]);
+    const short = auditPage(await chain(1, 2), { head: 4 });
+    await take({ audit: short }, other);
+    await clock.advance(1_000);
+    await take({ audit: short });
+    const raised = [chainBroken(3, formatWireTime(T0))];
+    expect([await state.standing(), watch.alarms.get(), other.alarms.get()]).toEqual([raised, raised, raised]);
+    expect([await auditKeys(), await watch.auditAfter(), await other.auditAfter(), faults]).toEqual([["alarm:chain:3", "floor"], { seq: 0, verified: false }, { seq: 0, verified: false }, []]);
+    // And where the two checks cross: a window whose check began first, read
+    // the checkpoint before the other's commit, and commits after it. The
+    // alarm kept is the other's, whose check committed, at that check's time.
+    const third = await openDb(new IDBFactory());
+    const slow = new HeldState(third);
+    const a = watchOver(third), b = watchOver(third, slow);
+    await a.start();
+    await b.start();
+    const reached = slow.hold("afterCheckpoint");
+    b.took(change({ audit: short }));
+    await reached;
+    await clock.advance(1_000);
+    await take({ audit: short }, a);
+    slow.release();
+    await b.idle();
+    const crossed = [chainBroken(3, formatWireTime(T0 + 2_000))];
+    expect([await new SecurityState(third).standing(), a.alarms.get(), b.alarms.get(), faults]).toEqual([crossed, crossed, crossed, []]);
+  });
+
+  // What the rule leaves alone: a page whose last record is its head; a page
+  // that stops short of its head and says more follow, which is how hera
+  // serves an audit past 1,000 records; a page with no record whose head is
+  // the checkpoint; and a short page under a checkpoint that another window
+  // has brought to that page's head meanwhile, the browser having verified
+  // every record the page left out.
+  it("aPageThatReachesItsHeadRaisesNothing", async () => {
+    const records = await chain(1, 8);
+    await sync({ audit: auditPage([]), serverTime: SERVED });
+    await sync({ audit: auditPage(records.slice(0, 2)), serverTime: SERVED });
+    await sync({ audit: auditPage(records.slice(2, 4), { head: 6, more: true }) });
+    expect([standing(), await watch.auditAfter(), await state.verifiedAtMs()]).toEqual([[], { seq: 4, verified: true }, SERVED_MS]);
+    await sync({ audit: auditPage(records.slice(4, 6)), serverTime: formatWireTime(SERVED_MS + 1_000) });
+    await sync({ audit: auditPage([], { head: 6 }), serverTime: formatWireTime(SERVED_MS + 2_000) });
+    expect([standing(), await watch.auditAfter(), await state.verifiedAtMs()]).toEqual([[], { seq: 6, verified: true }, SERVED_MS + 2_000]);
+    // This window is asked from 6 and served a page that stops at 7 under a head of 8; another window verifies to 8 before its check.
+    const other = watchOver(await openDb(factory));
+    await other.start();
+    expect([await seqOf(), await seqOf(other)]).toEqual([6, 6]);
+    await take({ audit: auditPage(records.slice(6, 8)), serverTime: formatWireTime(SERVED_MS + 3_000) }, other);
+    await take({ audit: auditPage(records.slice(6, 7), { head: 8 }), serverTime: formatWireTime(SERVED_MS + 4_000) });
+    expect([standing(), standing(other), await state.standing(), await watch.auditAfter(), faults]).toEqual([[], [], [], { seq: 8, verified: true }, []]);
+  });
+
   // The case the id of its own is for (the mid-stream ruling M2): a prune
   // past checkpoint 10 whose remainder breaks keeps the checkpoint at 10
   // under `chain:10`, a break by its kind. An audit that then ends below 10

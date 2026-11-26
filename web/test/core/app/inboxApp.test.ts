@@ -33,6 +33,7 @@ import { contentDigest, signatureBase, verify } from "../../../src/core/crypto/s
 import { updateIsReady } from "../../../src/core/health/controls";
 import { ItemCopies } from "../../../src/core/item/copies";
 import { itemsCouldNotBeRead } from "../../../src/core/lines";
+import { AUDIT_PAGE_GAP_MS } from "../../../src/core/net/sync";
 import type { SyncChange } from "../../../src/core/net/sync";
 import type { PushPort } from "../../../src/core/push";
 import { chainBroken, chainRewound, newDevice, stranger } from "../../../src/core/security/alarms";
@@ -1535,6 +1536,9 @@ describe("the watch of the pairing in force (5.5)", () => {
     const app = makeApp();
     await app.start(true);
     await settle();
+    // Each further page waits its gap (W7's Task 28): one request so far, and the sync still on its way.
+    expect([app.syncState.get().name, syncs()]).toEqual(["syncing", [FIRST_SYNC]]);
+    await clock.advance(2 * AUDIT_PAGE_GAP_MS);
     expect([app.syncState.get().name, syncs()]).toEqual(["live",
       [FIRST_SYNC, "/v1/sync?after=1001&limit=500&audit_after=3&build=" + BUNDLE, "/v1/sync?after=1001&limit=500&audit_after=6&build=" + BUNDLE]]);
     expect([app.alarms.get(), faults, streams.length]).toEqual([[], [], 1]);
@@ -1609,6 +1613,8 @@ describe("the watch of the pairing in force (5.5)", () => {
     it("withNoBreakThatStrangerIsRaised", async () => {
       const app = await overTheLongAudit(false);
       await nextSync(app);
+      // The second page waits its gap (W7's Task 28).
+      await clock.advance(AUDIT_PAGE_GAP_MS);
       expect([auditAsks(), app.syncState.get(), faults]).toEqual([[0, 2, 1002], { name: "live" }, []]);
       expect(alarmsOf(app)).toEqual([["stranger:" + STRANGE, "An answer was recorded in your Mac Chrome's name that it did not send"]]);
       expect([(await new SecurityState(db).checkpoint()).seq, await alarmsKept()]).toEqual([1010, ["alarm:stranger:" + STRANGE]]);

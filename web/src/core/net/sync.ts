@@ -15,7 +15,8 @@
 //   page has more, when the device's own check of it decides (C2.4;
 //   #catchUp): it verified none, `connecting` all the same, under the
 //   device's alarm; the checkpoint moved, the next page is asked from the
-//   same place; it did not move, `backoff`.
+//   same place, once AUDIT_PAGE_GAP_MS have passed; it did not move,
+//   `backoff`.
 // - `syncing` or `connecting`, on the round's first 410 `resync`: `resyncing`.
 // - `resyncing`, once the open items have replaced the cache: `syncing`.
 // - `connecting`, when the stream opens, which is hera's 200 with the content
@@ -28,7 +29,9 @@
 // - The same three, on 401 `signature_stale`: the clock mark is set, in the
 //   place of any line of hera's; `backoff`.
 // - The same three, on any other refusal: hera's line is kept, in the place
-//   of the clock mark; `backoff`.
+//   of the clock mark; `backoff`. Where the refusal is hera's 429 of a page
+//   asked for an audit that has more, the delay is the wait hera names
+//   (`retry_after_s`) and none of reconnect.ts's.
 // - The same three, on no answer or no pairing: `backoff`.
 // - The same three, and `live`, on a fault: the fault is set on the
 //   connection; `backoff`.
@@ -264,9 +267,10 @@ export interface SyncDeps {
   // it is asked again after a page that reached head whose audit page says it
   // has more (C2.4 serves at most 1,000 summaries a page). A check that
   // verified none ends the sync as synced, and the stream opens; else a seq
-  // above the one that page was asked with asks another page, and one that
-  // is not ends the sync in the delay. So what verifies a change's records
-  // has checked them before onChange returns, or answers only once it has.
+  // above the one that page was asked with asks another page, once
+  // AUDIT_PAGE_GAP_MS have passed, and one that is not ends the sync in the
+  // delay. So what verifies a change's records has checked them before
+  // onChange returns, or answers only once it has.
   // Left out, the audit's `more` is not read.
   auditAfter?: () => Promise<AuditStand>;
   // Whether C5.1's check of the served digests is on (7.6 item 5): asked before each item; off when left out.
@@ -280,10 +284,31 @@ export interface SyncDeps {
 // - seq: the last audit record the device verified.
 // - verified: whether the check of the last audit page the device took came
 //   to a checkpoint. It is false only where that check verified none of the
-//   page, the chain having broken or the audit ending before the checkpoint
-//   (C2.4): the device's alarm stands then, the checkpoint stays, and another
-//   page asked from it would bring the same records.
+//   page, the chain having broken, the page having stopped short of its head
+//   or the audit ending before the checkpoint (C2.4): the device's alarm
+//   stands then, the checkpoint stays, and another page asked from it would
+//   bring the same records.
 export interface AuditStand { seq: number; verified: boolean }
+
+// How long the engine waits after a page that reached head whose audit has
+// more, before it asks the next. C3.1 gives a device 600 signed requests a
+// minute with bursts of 120, so a bucket takes one request back each 100 ms;
+// a browser's first verification of a long audit is page after page of 1,000
+// records, and asked as fast as hera answers it would spend the burst and
+// be refused. At this gap it spends less than the bucket takes back, however
+// long the audit is.
+export const AUDIT_PAGE_GAP_MS = 150;
+
+// The status of the refusal by which hera paces a device, with its `retry_after_s` (C3.1).
+const TOO_MANY_REQUESTS = 429;
+
+// How long hera asks the device to wait, where `error` is its 429 and names a
+// `retry_after_s` above 0; null for any other failure.
+function herasWaitMs(error: unknown): number | null {
+  if (!(error instanceof GatewayError) || error.kind !== "refused" || error.status !== TOO_MANY_REQUESTS) return null;
+  const waitS = error.refusal?.error.retry_after_s ?? null;
+  return waitS !== null && waitS > 0 ? waitS * 1_000 : null;
+}
 
 // A sync page whose `next` neither reached `head` nor moved past the cursor: asking again from the same cursor would loop.
 class SyncStalled extends Error {}
@@ -472,6 +497,12 @@ export class SyncEngine {
   // sync's until a sync reaches head, the stream's until a stream opens. The
   // connection's fault is the sync's, or else the stream's.
   readonly #faults: { sync: FaultKind | null; stream: FaultKind | null } = { sync: null, stream: null };
+  // True from a page that reached head whose audit has more and whose check
+  // moved the checkpoint, until hera next answers a sync with a page: the
+  // sync asked meanwhile is a page of that audit's verification, the same one
+  // asked again where hera refused it. A round that hera ends with a 429
+  // meanwhile is waited as hera says (#run).
+  #verifying = false;
 
   constructor(deps: SyncDeps) {
     const { client, cache, build, lastSyncedMs, now, setTimeout, clearTimeout } = deps;
@@ -557,11 +588,15 @@ export class SyncEngine {
       // How long the round's stream was open; null when none opened.
       let lived: number | null = null;
       let step: Step = "backoff";
+      // The wait hera named where it refused a page of an audit's
+      // verification for the device's rate; null for every other round.
+      let herasWait: number | null = null;
       try {
         try {
           lived = await this.#round(signal, resyncFirst);
         } catch (error) {
           step = await this.#failed(error, signal, resyncs === 0, reloads === 0);
+          if (this.#verifying) herasWait = herasWaitMs(error);
         }
       } catch (error) {
         this.#fault("internal", error);
@@ -581,7 +616,8 @@ export class SyncEngine {
       resyncs = 0;
       reloads = 0;
       if (signal.aborted) return;
-      await this.#delay(delays.delayMs(lived), signal);
+      // hera's own wait is none of the spell's delays: the next of them is still the next.
+      await this.#delay(herasWait ?? delays.delayMs(lived), signal);
     }
   }
 
@@ -750,8 +786,16 @@ export class SyncEngine {
   // the checkpoint: the sync ends as it did, with the device's alarm, and
   // the stream opens. It came to a checkpoint above the seq the page was
   // asked with: another page is asked from the same place, in the same
-  // state. It came to one that is not above it: the sync ends in the delay
-  // (AuditStalled), with no fault, the page it reached head with kept.
+  // state, once AUDIT_PAGE_GAP_MS have passed, so that a long audit's first
+  // verification stays under the device's budget of requests (C3.1). It came
+  // to one that is not above it: the sync ends in the delay (AuditStalled),
+  // with no fault, the page it reached head with kept.
+  //
+  // Where hera refuses such a further page for the device's rate all the
+  // same (429; other windows of the browser spend the same budget), the sync
+  // ends in the delay under hera's line, as any refused sync does, and the
+  // delay is the wait hera named (#run). The round after it asks the page
+  // again from the checkpoint the device kept, which no refusal moved.
   //
   // A page is written by #keep, as far as the cache has not taken it already,
   // and is reported whole either way: the engine's place becomes the page's
@@ -765,6 +809,7 @@ export class SyncEngine {
       const at = await this.#place();
       const auditAfter = (await this.#fn.auditAfter()).seq;
       const page = await this.#client.call(sync({ after: at.cursor, auditAfter, build: this.#build }), signal);
+      this.#verifying = false;
       const atHead = page.next === page.head;
       if (!atHead && page.next <= at.cursor) throw new SyncStalled();
       const { items: brought, messages, holds, unreadable } = readEvents(page.events, page.next);
@@ -791,6 +836,8 @@ export class SyncEngine {
       if (!stands.verified) return;
       if (stands.seq <= auditAfter) throw new AuditStalled();
       signal.throwIfAborted();
+      this.#verifying = true;
+      await this.#fn.sleep(AUDIT_PAGE_GAP_MS, signal);
     }
   }
 

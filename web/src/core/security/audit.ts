@@ -2,7 +2,9 @@
 // C4.5; the design's 5.5). Each record's hash covers the hash before it, so a
 // record rewritten on hera shows as a break and not as an extension; a prune
 // past what the device verified, and an audit that ends before it, each show
-// as a verdict of their own (C2.4).
+// as a verdict of their own (C2.4). A page that says no record follows its
+// own and yet stops short of the audit's head is told apart here too
+// (`stopsShort`): the device's watch reads it as a break.
 import { fromHex, toHex } from "../wire/hex";
 import type { AuditBase, AuditSummary } from "../wire/sync";
 
@@ -82,6 +84,20 @@ export async function verify(
     return from.seq > 0 ? { type: "prunedPastCheckpoint", seq: from.seq, then } : then;
   }
   return check(records, from);
+}
+
+// Whether a page whose check came to `checkpoint` stops short of the audit:
+// the page says no record follows its own (`more`, the sync's `audit.more`,
+// is false), and the last record verified lies below `head`, the sync's
+// `audit.head`. hera reads a page's records and its head together and serves
+// every record up to the head unless it says more follow (C2.4), so no page
+// of a whole audit reads so: the records from `checkpoint.seq + 1` to `head`
+// are ones hera says it holds and did not serve. The checkpoint is the one
+// the page's check came to, whichever records it began from: where another
+// window has verified to the head meanwhile, nothing was left out for this
+// browser, and the page does not stop short.
+export function stopsShort(checkpoint: AuditCheckpoint, head: number, more: boolean): boolean {
+  return !more && checkpoint.seq < head;
 }
 
 // Checks `records` link by link from `start`.

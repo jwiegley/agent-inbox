@@ -46,7 +46,7 @@ import type { AuditPage } from "../wire/sync";
 import { formatWireTime, parseWireTime } from "../wire/time";
 import { chainBroken, chainPruned, chainRewound, newDevice, stranger } from "./alarms";
 import type { DeviceAlarm } from "./alarms";
-import { verify } from "./audit";
+import { stopsShort, verify } from "./audit";
 import type { AuditCheckpoint, AuditVerdict } from "./audit";
 import { auditIds, strangers } from "./journal";
 import type { Journal } from "./journal";
@@ -125,8 +125,9 @@ export class SecurityWatch {
   // for, and no page is taken for one another tab overtook.
   #asked: number | null = null;
   // Whether the check of the last audit page taken came to a checkpoint. It
-  // is false only once such a check came to none, the chain having broken or
-  // the audit ending before the checkpoint, and what it raised was written.
+  // is false only once such a check came to none, the chain having broken,
+  // the page having stopped short of its head or the audit ending before the
+  // checkpoint, and what it raised was written.
   // So it is true before any page, and stays true where a check failed.
   #verified = true;
 
@@ -332,6 +333,17 @@ export class SecurityWatch {
   // the seq a page was asked with and a checkpoint another tab moved
   // meanwhile is not raised by that page. It is raised at the next sync,
   // whose page is asked from the store's checkpoint.
+  //
+  // A page whose records all link, which says no more follow and yet stops
+  // short of its head (`stopsShort` of audit.ts), is a break at the record
+  // after the last one verified: hera says the audit holds it and served
+  // none of it. So it raises the break's own alarm, under that record's seq,
+  // beside whatever the check raised, a prune's alarm among it; and, as
+  // after any break, no checkpoint is kept of the page: the stored one
+  // stays, the next sync asks the same records, and where hera then serves
+  // the rest the chain goes on from there. Two tabs served the same short
+  // page each find it, and the store keeps the alarm of the one whose check
+  // commits first (state.ts).
   async #chain(page: AuditPage, raise: DeviceAlarm[], at: string): Promise<ChainCheck> {
     const from = await this.#deps.state.checkpoint();
     if (page.head < from.seq && this.#asked !== null && page.head >= this.#asked) {
@@ -340,6 +352,10 @@ export class SecurityWatch {
     const records = page.records.filter((record) => record.seq > from.seq);
     const { alarms, checkpoint } = applied(await verify(records, from, page.base, page.head), at);
     raise.push(...alarms);
+    if (checkpoint !== null && stopsShort(checkpoint, page.head, page.more)) {
+      raise.push(chainBroken(checkpoint.seq + 1, at));
+      return { checkpoint: null, toHead: false, from: from.seq, overtaken: false };
+    }
     return { checkpoint, toHead: checkpoint !== null && checkpoint.seq >= page.head, from: from.seq, overtaken: false };
   }
 

@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { itemsCouldNotBeRead } from "../../../src/core/lines";
 import { GatewayClient, GatewayError } from "../../../src/core/net/client";
 import type { Identity } from "../../../src/core/net/client";
-import { SyncEngine, faultReport } from "../../../src/core/net/sync";
+import { AUDIT_PAGE_GAP_MS, SyncEngine, faultReport } from "../../../src/core/net/sync";
 import type { FaultKind, SyncChange, SyncDeps } from "../../../src/core/net/sync";
 import { Cache, cachedForm } from "../../../src/core/store/cache";
 import type { Found, PageWrite, Stand } from "../../../src/core/store/cache";
@@ -31,7 +31,7 @@ import { decodeChatMessage, decodeHold } from "../../../src/core/wire/events";
 import { decodeHealth } from "../../../src/core/wire/health";
 import { decodeItem, hasUnknownValues } from "../../../src/core/wire/item";
 import type { Item } from "../../../src/core/wire/item";
-import { parseJson } from "../../../src/core/wire/json";
+import { parseJson, parseJsonByParts } from "../../../src/core/wire/json";
 import type { JsonObject, JsonValue } from "../../../src/core/wire/json";
 import { decodeCounts } from "../../../src/core/wire/sync";
 import { TestClock, settle } from "../../support/clock";
@@ -641,6 +641,9 @@ describe("an audit that has more (C2.4)", () => {
     });
     engine.setVisible(true);
     await settle();
+    // The second page waits its gap (W7's Task 28), which the Swift's engine has not: one request so far, and no state but `syncing`.
+    expect([f.requests.map((r) => r.path), states]).toEqual([["/v1/sync"], ["syncing"]]);
+    await clock.advance(AUDIT_PAGE_GAP_MS);
     expect(engine.state.get()).toEqual({ name: "live" });
     // The second page is asked from the same cursor with the new checkpoint, and the state is `syncing` throughout.
     expect(f.requests.filter((r) => r.path === "/v1/sync").map((r) => r.query.split("&").filter((part) => /^(?:audit_)?after=/.test(part))))
@@ -648,7 +651,7 @@ describe("an audit that has more (C2.4)", () => {
     expect(states).toEqual(["syncing", "connecting", "live"]);
     expect([changes.map((reported) => reported.audit?.records.map((kept) => kept.seq)), checkpoint]).toEqual([[[1], [2]], 2]);
     expect(changes.map((reported) => reported.audit?.records.map((kept) => kept.hash))).toEqual([[HASH1], [HASH2]]);
-    expect(engine.connection.get().lastSyncedMs).toBe(T0);
+    expect(engine.connection.get().lastSyncedMs).toBe(T0 + AUDIT_PAGE_GAP_MS);
     expect([changes.map((reported) => reported.counts?.badge), (await cache.read()).counts?.badge]).toEqual([[3, 4], 4]);
   });
 
@@ -737,6 +740,135 @@ describe("an audit that has more (C2.4)", () => {
     expect(engine.state.get()).toEqual({ name: "live" });
     expect(syncsAfter()).toEqual(["after=0", "after=5"]);
     expect(asked).toBe(2);                                                             // once before each page, and never for a `more` that was not read
+  });
+
+  // W7's Task 28. C3.1 gives a device 600 signed requests a minute with
+  // bursts of 120 (the gateway's DEVICE_PER_MINUTE and DEVICE_BURST), which is
+  // one request each 100 ms once a burst is spent. A browser's first
+  // verification of a long audit asks page after page, 1,000 records each:
+  // 300 pages asked as fast as hera answers would spend the burst and be
+  // refused. So after a page whose audit has more the engine waits
+  // AUDIT_PAGE_GAP_MS before the next, which keeps the verification under
+  // what the bucket takes back, whatever its length.
+  //
+  // The one test here whose pages come from a client of the test's own and
+  // not through the signing client: it answers each sync from the script,
+  // read by the endpoint's own decoder, and leaves the stream to the bench's
+  // client. 300 signatures say nothing of the pace, and cost this test more
+  // than its limit on a loaded machine.
+  it("theAuditsPagesArePacedUnderTheDevicesBudget", async () => {
+    const PAGES = 300, DEVICE_PER_MINUTE = 600;
+    const times: number[] = [];
+    const askedFrom: string[] = [];
+    let checkpoint = 0;
+    makeEngine({
+      client: {
+        call: async (endpoint) => {
+          times.push(clock.now());
+          askedFrom.push(endpoint.query.map(([name, value]) => name + "=" + value).filter((part) => /^(?:audit_)?after=/.test(part)).join("&"));
+          const served = auditPage({ next: 0, head: 0 }, { records: [auditRecord(times.length, BODY1, HASH1)], head: PAGES, more: times.length < PAGES });
+          return endpoint.decode(parseJsonByParts(JSON.stringify("json" in served ? served.json : null)));
+        },
+        open: (endpoint, signal) => client.open(endpoint, signal),
+      },
+      auditAfter: async () => ({ seq: checkpoint, verified: true }),
+      onChange: (reported) => { checkpoint = reported.audit?.records.at(-1)?.seq ?? checkpoint; },
+    });
+    engine.setVisible(true);
+    await clock.advance((PAGES - 1) * 150);
+    expect([engine.state.get(), times.length, checkpoint, faults]).toEqual([{ name: "live" }, PAGES, PAGES, []]);
+    // Each page from the same cursor, and from the checkpoint the page before it brought the device to.
+    expect(askedFrom).toEqual(times.map((_, index) => "after=0&audit_after=" + String(index)));
+    // The test's clock between any two pages: at least 150 ms, which is longer than the 100 ms a request costs the bucket.
+    const gaps = times.slice(1).map((time, index) => time - (times[index] ?? Number.NaN));
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(150);
+    expect([AUDIT_PAGE_GAP_MS, AUDIT_PAGE_GAP_MS > 60_000 / DEVICE_PER_MINUTE]).toEqual([150, true]);
+    // The sync was one sync throughout, and the stream opened after its last page.
+    expect(states).toEqual(["syncing", "connecting", "live"]);
+  });
+
+  // The gap is the loop's own wait: a page hidden inside it leaves no timer
+  // and asks no further page, and shown again it syncs at once, from the
+  // checkpoint the device kept.
+  it("aPageHiddenInsideTheGapAsksNothingMoreAndShownAgainGoesOnFromTheKeptCheckpoint", async () => {
+    f.on("GET", "/v1/sync", inTurn(
+      auditPage({ next: 0, head: 0 }, { records: [auditRecord(1, BODY1, HASH1)], head: 2, more: true }),
+      auditPage({ next: 0, head: 0 }, { records: [auditRecord(2, BODY2, HASH2)], head: 2 }),
+    ));
+    let checkpoint = 0;
+    makeEngine({
+      auditAfter: async () => ({ seq: checkpoint, verified: true }),
+      onChange: (reported) => { checkpoint = reported.audit?.records.at(-1)?.seq ?? checkpoint; },
+    });
+    engine.setVisible(true);
+    await clock.advance(AUDIT_PAGE_GAP_MS - 1);
+    expect([f.requests.map((r) => r.path), clock.pending]).toEqual([["/v1/sync"], 1]);
+    engine.setVisible(false);
+    expect(clock.pending).toBe(0);                                                     // the gap's timer went with the loop
+    await clock.advance(1_000);
+    expect([f.requests.map((r) => r.path), clock.pending, states, faults]).toEqual([["/v1/sync"], 0, ["syncing", "hidden"], []]);
+    engine.setVisible(true);
+    await settle();
+    expect([engine.state.get(), f.requests.map((r) => r.path + "?" + (r.query.split("&")[2] ?? ""))])
+      .toEqual([{ name: "live" }, ["/v1/sync?audit_after=0", "/v1/sync?audit_after=1", "/v1/stream?"]]);
+  });
+
+  // The engine's half of the Swift's
+  // lastSyncAtWaitsForTheAuditToBeVerifiedToItsHead, whose name stands on the
+  // watch's half (test/core/security/watch.test.ts), with the Swift's values:
+  // hera refuses the audit's second page for the device's rate. Where the
+  // Swift's test advances its clock and asks its engine for the next sync,
+  // this engine waits hera's `retry_after_s` itself, in the delay's state and
+  // under hera's line as for any refused sync, and then asks the same page
+  // again from the checkpoint the device kept. hera's wait is none of the
+  // engine's own delays (reconnect.ts), which a refusal of any other sync
+  // still waits (failuresGoOfflineAndOnlyASuccessClearsTheRefusal).
+  it("aRefusalMidVerificationResumesFromTheKeptCheckpoint", async () => {
+    const limited: Answer = { status: 429, json: { error: { code: "rate_limited", reason: "Too many requests: wait 5 s.", args: {}, retry_after_s: 5 } } };
+    const answers = inTurn(
+      auditPage({ next: 0, head: 0 }, { records: [auditRecord(1, BODY1, HASH1)], head: 2, more: true }),
+      limited,
+      limited,
+      auditPage({ next: 0, head: 0 }, { records: [auditRecord(2, BODY2, HASH2)], head: 2 }),
+      limited,
+      auditPage({ next: 0, head: 0 }, { head: 2 }),
+    );
+    const times: number[] = [];
+    f.on("GET", "/v1/sync", () => {
+      times.push(clock.now() - T0);
+      return answers();
+    });
+    let checkpoint = 0;
+    makeEngine({
+      auditAfter: async () => ({ seq: checkpoint, verified: true }),
+      onChange: (reported) => { checkpoint = reported.audit?.records.at(-1)?.seq ?? checkpoint; },
+    });
+    engine.setVisible(true);
+    await clock.advance(150);
+    expect([times, checkpoint]).toEqual([[0, 150], 1]);
+    expect(engine.state.get()).toEqual({ name: "backoff", untilMs: T0 + 150 + 5_000 });
+    expect(engine.connection.get()).toEqual({ lastHeardMs: T0, lastSyncedMs: T0, refusalLine: "Too many requests: wait 5 s.", clockOff: false, fault: null });
+    // The page asked after hera's wait is the verification's still: refused again, it waits hera's time again.
+    await clock.advance(4_999);
+    expect(times).toEqual([0, 150]);
+    await clock.advance(1);
+    expect([times, engine.state.get()]).toEqual([[0, 150, 5_150], { name: "backoff", untilMs: T0 + 5_150 + 5_000 }]);
+    await clock.advance(5_000);
+    expect([times, checkpoint, engine.state.get(), faults]).toEqual([[0, 150, 5_150, 10_150], 2, { name: "live" }, []]);
+    expect(engine.connection.get()).toEqual({ lastHeardMs: T0 + 10_150, lastSyncedMs: T0 + 10_150, refusalLine: null, clockOff: false, fault: null });
+    // Every page of it from the same cursor, and the refused one from the checkpoint the device kept.
+    expect(f.requests.filter((r) => r.path === "/v1/sync").map((r) => r.query.split("&").filter((part) => /^(?:audit_)?after=/.test(part))))
+      .toEqual([["after=0", "audit_after=0"], ["after=0", "audit_after=1"], ["after=0", "audit_after=1"], ["after=0", "audit_after=1"]]);
+    expect(states).toEqual(["syncing", "backoff", "syncing", "backoff", "syncing", "connecting", "live"]);
+    // hera's waits took none of the engine's own delays: the stream's end waits the first of them, and a refusal of
+    // the sync after it, which is no page of a verification, the second and not hera's 5 s.
+    s.end();
+    await settle();
+    expect(engine.state.get()).toEqual({ name: "backoff", untilMs: T0 + 10_150 + 1_000 });
+    await clock.advance(1_000);
+    expect(engine.state.get()).toEqual({ name: "backoff", untilMs: T0 + 11_150 + 2_000 });
+    await clock.advance(2_000);
+    expect([engine.state.get(), times]).toEqual([{ name: "live" }, [0, 150, 5_150, 10_150, 11_150, 13_150]]);
   });
 });
 
