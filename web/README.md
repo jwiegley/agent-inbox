@@ -899,7 +899,14 @@ touch)` brings a pointer down at the middle of an element and holds it, the
 mouse or, with `touch`, a touch as dispatched pointer events, and gives back
 the function that lifts it away from any control. `rowOf(page, id)` is the
 row of an item by its id, `rowButton(row, action)` one of its own buttons by
-what `data-action` says, and `middleOf(control)` a control's middle; the
+what `data-action` says, and `middleOf(control)` a control's middle.
+`standInClipboard(page, takes)` puts a clipboard of the test's own in the
+browser's place on the page as it stands, one that takes every copy or, as
+a browser refuses a write, none, and gives the function that reads what the
+page handed it; `noticeSaid(page)` gives the function that reads each text
+and tone the page's notice has shown since the call, the one it showed then
+first, kept in the page so that a word of 2 s is read whatever the
+machine's load (the cases of `Copy id`, the parity pass's Task 49). The
 page's waits and the stopped clock stand there too (below, "The waits a spec
 respects"). `e2e/support/digest.ts` holds what the specs that change an item
 on its way to the page share: hera's answer taken apart (`objectOf`,
@@ -1445,6 +1452,7 @@ for a phone project and eight for a desktop one.
 | `aQuestionAnsweredInThePaneLeavesWithItsReason` | stream | the same table, rows 3 and 4: a row whose item leaves under a pointer stays, reads its `reason.text`, fades and goes; and a swipe on such a row ends with nothing done | all four; the swipe in the phone projects |
 | `theFilterNamesWhatItHides` | stream | S5.5: the filter's bar says what it shows and how many rows it hides, and Clear brings them back | all four |
 | `aRowsButtonsAndMenuWithoutTouch` | stream | S5.6 without touch: a row's own buttons under a hover, its More, and the context menu | desktop |
+| `copyIdOnARowsMenuSaysCopiedOnTheNotice` | stream | John's J62 (the parity pass's Task 49): `Copy id` of `dev-menu`'s row's menu hands the test's own clipboard the row's id, the menu is gone, and the page's notice, recorded from before the press, said nothing, then `Copied` in the success tone, then nothing again; no item's screen opened and nothing was written to any item | desktop |
 | `aSwipeAnswersARoutineRowAndOnlyThat` | stream | S5.6's guards: the label before the release, the hold, a risky row's Open alone, the screen's left edge | phone |
 | `theKeysOfTheStream` | stream | the design's section 8, the stream's keys: J, K, Return, a digit and Y on the selected row, and none while a field has the focus | desktop |
 | `aHeldDigitAnswersOnce` | stream | section 8: a key held down acts once | desktop |
@@ -1464,7 +1472,8 @@ for a phone project and eight for a desktop one.
 | `theItemScreenReadsAsTheDesignDrawsIt` | item | S6.1 to S6.4: the header, the status, the question, the default line, the options, the command of a permission dialog, its refusing option first, and its Chat as the router copy has it: `Chat (No, then chat)`, or `Chat` disabled under hera's reason | all four |
 | `aNoticeIsReadAndThePassGoesOn` | item | S5.7 and S8.3: a notice's Next and Mark read, and the line the pass ends on | all four |
 | `aLinkToAnItemThePageDoesNotHoldIsReadByItsTag` | item | D14: an item read from hera by its tag, and the two lines of a link that opens none | all four |
-| `thePaneTheChatAndTheSessionOpenTheirLaterScreens` | item | the session's pane and the session's detail, which W4 built, each pushed over the item and left by its own way back, and the chat's own screen, which W3 built; and what the history's state holds of each | all four |
+| `thePaneTheChatAndTheSessionOpenTheirLaterScreens` | item | the session's pane and the session's detail, which W4 built, each pushed over the item and left by its own way back, and the chat's own screen, which W3 built; and what the history's state holds of each; and the pane's heading reads `Pane dev-menu` (J63) | all four |
+| `copyIdOnAnItemSaysCopiedOnTheNoticeAndCouldNotCopyWhereTheBrowserRefuses` | item | John's J62 (the parity pass's Task 49), on `dev-menu`'s item: `Copy id` of the item's menu hands the test's own clipboard the item's id, the menu shuts, and the page's notice, recorded from before the press, said nothing, then `Copied` in the success tone, then nothing again; with a clipboard that refuses the write as a browser does, the same press goes on to `Could not copy.` as a warning and then nothing, five readings in all; nothing was written to any item | all four |
 | `anItemJustDrawnTakesNoTapUntilItsWaitIsOver` | item | S6.5, the item's wait: at an item's first drawing, and on the item the pass moves on to, the options are drawn disabled and busy, a tap where one stands sends nothing, and one tap answers once the wait is over | phone |
 | `aKeyAtOnceAfterTheScreenChangedAnswersNothing` | item | the same wait for the keys: a digit at once after Show new version, and at once after J, answers nothing, and the same digit answers once the wait is over | desktop |
 | `noLineMovesAnOptionAsItComesAndGoes` | item | the parity pass's Task 17, in a window 390 by 479 with `dev-menu`'s question open and its context behind: Chat about this is refused by the test in hera's own form (`refuse`, 422 `chat_unavailable`), and its line is the page's passing notice, laid over the top of the panel and gone 2 s on; then, with the stream's opening held, the page's syncs are given a health that says the scanner silent and the notifications down, and the freshness line, two segments longer, wraps past its one line. Every option is read before, while and after each line stands, in one reading with the line's own words, and stands where it stood; the one write to an item is the Chat that the test refused | phone |
@@ -1612,6 +1621,7 @@ open decision 3; W7 takes them should one engine not be enough).
 | `aHeldPressOnSendAgainResendsWhileJohnWrites` | chat | the same for a write control of the list: held so on Send again under a message that was not sent at the menu, the press is one Send again, which hera holds at the menu still, with nothing typed | desktop |
 | `aHeldPressOnAMessagesUndoUndoesItWhileJohnWrites` | chat | the same for a message's Undo: a message sent by Cmd-Return or Ctrl-Return, the focus staying in the composer, is undone inside its 5 s hold by a press held so on its Undo: one cancelled hold, the text the composer's again, and the pane as it stood | desktop |
 | `theChatsBarsMoreOpensItsMenuAndCopyIdCopiesTheChatsId` | chat | the parity pass's Task 24, in `dev-prose`'s chat: More on the chat's bar (`chat-more`) opens the chat's menu, whose one entry is `Copy id`, in view and with the focus, and which holds no `Not a question`; a press elsewhere shuts it, and with a keyboard Escape shuts it, leaves the chat on screen and hands More the focus again; `Copy id` shuts it and hands the clipboard the chat's own id, once; nothing of it writes to hera | all four |
+| `copyIdOnAChatsMenuSaysCopiedOnTheNotice` | chat | John's J62 (the parity pass's Task 49), in `dev-prose`'s chat, opened from its row: `Copy id` of the chat's menu hands the test's own clipboard the chat's id, the menu shuts, and the page's notice, recorded from before the press, said nothing, then `Copied` in the success tone, then nothing again; nothing of it writes to hera | all four |
 | `aPinnedMenuOfSevenAnswersItsSixthFromMoreOptions` | chat | John's J60 (the parity pass's Task 24), in `dev-menu`'s chat with its menu of seven open (`menuOf("seven")`): the pinned panel shows four options and More options, which takes its press once the panel's controls wait no more; the sheet lists all seven, and the sixth, which only the sheet lists, tapped there closes the sheet and is one answer, 202, with the key hera served for it, by the path `screen`; `dev-menu` is brought back to its own menu (`settleMenu`) | all four |
 | `whatWasSentIsWhatTheDomListedAtTheClick` | handover | the design's 7.7, points 1 to 3, as an invariant under a race: three messages, each sent while a question of the session's is on its way to the list, with Send pressed at once, at the very drawing that lists a new message of the agent's, and once the round's question stands; each request's `shown_message_id` is the newest agent message that the document listed at its own click | all four |
 | `aMessageQueuedOfflineCarriesTheValueOfItsTap` | handover | 7.7's point 4, and the app's row 2, its first half: a message sent while hera cannot be reached reads `Queued: sends when hera answers`, has no place in the list, and waits in the outbox with what the document listed at its tap; hera's chat takes a newer message meanwhile; once hera answers the message goes, once, with the tap's value, though the document lists a newer message by then | all four |
@@ -2666,6 +2676,7 @@ made of it and the click's path are the client's code, unchanged.
 | `turningItOffEndsItOnBothSides` | the switch off: `push` has `data-view="off"` with no state and no `Send a test`, the browser holds no subscription, and hera answered the one `DELETE /v1/push/subscription` 200 `{"subscription": null}`; Health's row reads `off \u00B7 0 browsers`; and after a reload `GET /v1/push` serves `subscription` null, the block reads off, and the page has put nothing and removed nothing more | all four |
 | `aSubscriptionThePushServiceEndedIsMadeAgainAtTheNextOpen` | with the fake told to answer 410, a test push: the fake answers hera's one call 410, Health's row reads `off \u00B7 0 browsers`, and the browser still holds its subscription. The fake told 201 again and the page loaded anew: its `GET /v1/push` is served the row `expired`, under the same hash; the browser's subscription is another, at another endpoint of the fake's; that load's `PUT` carries it, and hera's row of it is `ok`; Health reads `ok \u00B7 1 browser` and Settings `127.0.0.1 \u00B7 ok` | all four |
 | `aRecordedCardIsShownAndItsTapOpensTheItem` | with push on and the page put away, a blocking poll declared for `dev-prose`: the fake holds hera's `item` payload for it, the nine keys, `POLL ! \u00B7 dev-prose \u00B7 hera` over a body that holds the ask, `level` `active`, `path` `/item/<tag>`. Handed to the page's worker, it shows one card with that title, that body and that tag, not silent, and the badge is the payload's count. Its tap: the page, in the window it had, is at `/item/<tag>` and shows that poll with its options, and the card is gone. The poll is then answered, so that none is left standing | Chromium |
+| `aCardPressedForTheItemUnderItsPaneBringsTheItemToTheFront` | John's J64 (the parity pass's Task 49), by the same staging: the card's tap opens its item, and Pane covers the item with `dev-prose`'s pane. The same card handed to the worker again and tapped: the pane is gone, the item's screen shows that item at the same address, `history.state` is `{ v: 1 }` and the history is one entry longer. The browser's Back shows the pane over the item again, and the pane's own way back the item. The poll is then answered | Chromium |
 | `aReplacementTakesTheCardsPlaceSilently` | the same staging, and the poll answered, A, which hera types into the session's pane and records: the fake holds a `replacement` under the card's own tag, the card's title over `Answered A \u00B7 <n> s \u00B7 HH:MM`, `level` `passive`, `path` `/item/<tag>`. The card's payload handed to the worker, and then the line's: one card of that tag still, now with the line's body, and `silent` true | Chromium |
 | `aForgedPayloadShowsTheFixedCardAndItsTapOpensTheStream` | Review Focus 4. A payload with every key in its form but `path`, which is `https://evil.example/login`: the one card reads `Agent inbox` and `Open it in the app to read it whole.` under the tag `inbox-unread`, with nothing of the payload in it, its title, its body, its tag and its path, and its count never reaches the badge; its tap shows `/stream` in the window there was, the profile has no other page, and the guard holds no request to another origin. The text `not json`: the same card and the same tap | Chromium |
 
@@ -4818,8 +4829,9 @@ found:
   item's own screen.
 
   The chat's bar has More (`chat-more`) since the same task: its menu holds
-  `Copy id`, which copies the chat's id and says nothing (Q12; Task 49
-  gives it its two words). The native chat's menu holds one entry, Open in
+  `Copy id`, which copies the chat's id and, since Task 49, says `Copied`
+  or `Could not copy.` on the page's notice (J62; below, "A pane's Copy
+  says what became of the copy"). The native chat's menu holds one entry, Open in
   New Window, which is the bar's own anchor here, so the menu repeats
   nothing of the bar, and it never offers Not a question. The menu is the
   chat's record's (`ChatOver`): under it only Escape reaches the chat, a
@@ -5159,11 +5171,53 @@ above wherever the two differ:
   `copyGivesTheAttachCommand` of `e2e/pane.spec.ts` holds the word in the
   four projects, `Copy`, `Copied`, `Copy`; with the label fixed to `Copy`,
   planted in `PaneScreen.tsx` and put back, it failed in
-  `chromium-desktop`, the button never reading `Copied`. `Could not copy.`
-  has no browser case: the spec's clipboard is a stand-in that takes every
-  copy. The two
-  Copy id controls, the stream's and the item's, say nothing, as W2 built
-  them: J46 names a pane's Copy.
+  `chromium-desktop`, the button never reading `Copied`. That spec's
+  clipboard is a stand-in that takes every copy. `Copy id` on a row, on an
+  item and on a chat says the same two words since the parity pass's Task
+  49, by John's decision J62 of 2026-11-24 (the parity plan's Q12), where
+  W2 and Task 24 built them silent: on the page's notice, the session's
+  passing line, for that line's 2 s. The rule is `copyId` of
+  `core/app/copyId.ts`: the write's answer is awaited, a write that answers
+  false, rejects or throws is a copy that was not made, and the line is
+  taken away and set again at each outcome, so that a word said again while
+  it stands is a notice of its own with its own 2 s. The three screens hand
+  it the port's `copyText` and the session's line and make no copy of their
+  own. `Copied` is drawn in the success tone and every other passing line
+  as a warning, `Could not copy.` among them (`passingTone` of the same
+  file, which the root asks for the notice's tone). Three cases hold it in
+  a browser, each with a clipboard of the test's own
+  (`standInClipboard` of `e2e/support/page.ts`) and a record of what the
+  notice said from before the press (`noticeSaid`):
+  `copyIdOnAnItemSaysCopiedOnTheNoticeAndCouldNotCopyWhereTheBrowserRefuses`
+  of `e2e/item.spec.ts`, `copyIdOnARowsMenuSaysCopiedOnTheNotice` of
+  `e2e/stream.spec.ts` and `copyIdOnAChatsMenuSaysCopiedOnTheNotice` of
+  `e2e/chat.spec.ts`. So `Could not copy.` now has a browser case, the
+  item's, whose stand-in refuses the second copy as a browser refuses one.
+  With the stream's case made `return void copyText(itemId);` again, planted
+  in `StreamScreen.tsx` and put back, the row's case failed in
+  `chromium-desktop`, the notice never reading `Copied`.
+- **A pane's heading names its session** (the parity pass's Task 49, by
+  John's decision J63 of 2026-11-24, the parity plan's Q15; W4 parked it
+  as `the pane's screen names its session`). The heading reads `Pane`, a
+  space and the session's name: its title as the fleet's row has it, and
+  its id where it has none. The name is core's (`paneSessionName` of
+  `core/side/detailScreens.ts`), by the judgement the page's own title
+  follows for a pane (`paneTitleIsPositron`): `Positron item` stands in the
+  name's place for a Positron session, and until the fleet has said that
+  the session is none, so with no snapshot held, as before the first read
+  and after every purge. It is read of the fleet's model in memory at each
+  drawing, an open pane being a view of the fleet, and nothing new is asked
+  of hera. The name is drawn in the heading alone, in a span of its own
+  (`pane-session` within `pane-title`), in the heading's own weight and
+  colour, and `.bar-title` cuts the one line at its end, so that `Pane`
+  always shows; it goes to no title, no URL, no `history.state` and no
+  store, and the page's title is unchanged. So a Positron session's pane
+  reads `Pane Positron item` where its detail's heading reads its title.
+  `aPanesHeadingNamesItsSessionAndAPositronSessionsReadsPositronItem` of
+  `e2e/pane.spec.ts` holds both in the four projects, on `dev-menu`'s pane
+  and on `dev-positron`'s, and
+  `thePaneTheChatAndTheSessionOpenTheirLaterScreens` of `e2e/item.spec.ts`
+  holds the name on the pane pushed over an item.
 
 The wave's browser cases are in the tables below. Each changed spec was
 run by itself, one file and one project at a time, on a gateway and a
@@ -5343,6 +5397,7 @@ focuses in a browser where the unit tests hold them in core:
 | `aReloadOnAPaneIsServedItsFirstRead` | pane | the page is loaded again on `dev-menu`'s pane straight after hera answered a read of it: the new page asks for the pane no sooner than the hand-over's 1,250 ms after the load began, and hera served every read of the pane before and after the load | all four |
 | `theArrowsScrollAFocusedPaneAndNotTheListBesideIt` | pane | in a window 480 CSS pixels tall, with the pane beside the Fleet's list and its box focused: the page leaves Up to the browser, the list's selected row and the focus stay where they were, and Shift-Space scrolls the box back by a page; in Chromium Up itself scrolls the box by a line | desktop |
 | `copyGivesTheAttachCommand` | pane | Copy on `dev-menu`'s pane writes `agent-deck session attach` and its id to the clipboard, and on `dev-remote-shell`'s, opened by P on its selected row beside the list and by the detail's Pane in one column, `ssh -t dev-remote agent-deck session attach` and its id; after the first tap the button reads `Copied` in its own place and `Copy` again within the time core gives the word (`COPY_SAID_MS`), by a record of the button's texts kept in the page, so that a word of 2 s is read whatever the machine's load; the second pane, opened straight after the first was left, is read before it is left, and hera served every read of both | all four |
+| `aPanesHeadingNamesItsSessionAndAPositronSessionsReadsPositronItem` | pane | John's J63 (the parity pass's Task 49): the heading of `dev-menu`'s pane reads `Pane dev-menu`, its name in the span `pane-session`; the heading of `dev-positron`'s reads `Pane Positron item`, the pane's bar holds nothing of that session's name, and the page's title is `Positron item` | all four |
 | `thePaneScrollsInItsOwnBoxAndOpensAtItsFoot` | pane | in a window 480 CSS pixels tall the pane's text is taller than its box, and the box stands within 2 pixels of its foot; the text's `white-space` is `pre` and it can be selected; the document is no wider than the window; and the pane's screen holds no field | all four |
 | `row16TheWideFleetWithAKeyboard` | fleet-wide | S11: the layout of three panes; the sidebar's four entries, each of which brings its section's heading into view and gives it the focus; J, J, K over the rows, and a key held down with its repeats moves one row; Return and O each open the selected row's screen beside the list with the selection kept, and two rows opened are two entries of the history (E11); by status the run's rows stand in C3.8's precedence, by last activity newest first by what hera served, and by host the hosts' sections are back; with `dev-prose`'s detail open, P opens its pane, Escape returns, and C asks hera for its chat, once. The order by last activity is the exact order of times the test serves in each snapshot, a minute apart and none for one session of the run, which stands last, and is first held to be neither the order by status nor the one by host | desktop |
 | `theInspectorFollowsTheSelectedItem` | fleet-wide | S11: I shows the inspector and its button says so; J pressed three times within 600 ms over the stream, read off the page's own record of the inspected session: each session the selection passed was left within the inspector's second, and hera was asked for the one it rested on and for no other; `dev-menu`'s item opened, the status line stands at once, and within 4 s the word and the reason are what hera served, the last response and the pane's text are drawn; P shows the pane in the detail, the inspector draws none, and over 8 s the page makes from three to five reads of it, one view's; Escape gives the inspector its pane back; no button beside the Fleet; beside a chat the button stands in the chat's bar, pressed; I again hides the inspector; and at 900 CSS pixels wide, and at 1,435, a pixel under the room the inspector needs, there is no button, and I changes nothing: back at the project's 1,440 the switch is as it was left | desktop |
@@ -5530,7 +5585,8 @@ parked by name):
   and after each purge today; `the Fleet's list keeps its scroll offset
   across a purge, and with no row selected`; a detail's Markdown parsed
   again at every tick of the fleet's clock; `the pane's screen names its
-  session`; the bookkeeping that still lives in hooks, the rows the
+  session` (built by the parity pass's Task 49, by John's J63: above, "A
+  pane's heading names its session"); the bookkeeping that still lives in hooks, the rows the
   observer counts and the focus's way back, moved to core with unit
   cases; the idle line on a pane, a detail and the inspector after an
   idle purge; a tab that comes to the front before the tab it replaced
@@ -6244,8 +6300,22 @@ for the pane. The worker's two fixed lines of a card are constants of the
 worker's own file. A search typed over is aborted on the wire since the
 parity pass's Task 27, and still
 counts against hera's ten history reads a minute. A notification tapped for
-the item that already stands under a pane or a detail leaves that screen in
-front. The page sends its push subscription to hera at every open. For every
+the item, or for the stream, that already stands under a pane, a session's
+detail, a steward's or a topic brings it to the front, since the parity
+pass's Task 49 and by John's decision J64 of 2026-11-24 (the parity plan's
+Q22); before it the tap left that screen in front. What a card's press
+comes to is `toldStep` of `core/app/routes.ts`: a push as any other, but
+that at the path already shown, with such a screen's entry in front, it is
+one new entry at the same path whose state holds nothing. That entry names
+no side screen, so the covering screen is drawn no longer and its model is
+closed as at any close, and the item is in front, at the card's own item
+where the pass had moved on. The covering screen's entry stays under the
+new one, one Back of the browser away, and the item's own Back leads to the
+stream, as from any card. No history is walked back: the page keeps no
+count of the screens stacked over an item. Every other push of a state
+that holds nothing to the path shown still writes nothing (`pushStep`,
+unchanged). `aCardPressedForTheItemUnderItsPaneBringsTheItemToTheFront` of
+`e2e/push.spec.ts` holds it in the two Chromium projects. The page sends its push subscription to hera at every open. For every
 message John sends, to a Positron session too, the browser keeps the message's
 random id and the time, and nothing else of it, for 30 days or more, since the
 journal needs it to tell an answer made with a copied key from his own
@@ -6649,7 +6719,8 @@ the fix slice and the fix wave parked by name), as the fix wave leaves it:
 - **Nothing more to the phase's fix wave,** which followed the review of the
   whole branch (rulings X1 to X20) and has built what this list named for it
   and what that review found. No longer left: the word that Copy worked or
-  failed (X14); the push model that stayed busy for ever where no worker came
+  failed (X14), which `Copy id` on a row, an item and a chat says too since
+  the parity pass's Task 49 (J62; it said nothing here); the push model that stayed busy for ever where no worker came
   (X8); the History's line that followed the connection a minute late, and
   the blank History after a hide and a show offline (X9); and the false
   alarms of two windows over one store (X1). What the wave parked is in the
@@ -6705,7 +6776,10 @@ the fix slice and the fix wave parked by name), as the fix wave leaves it:
     plan's decision 13.)
   - A notification's tap for the item or the stream that already stands under
     a detail or a pane: whether it should bring that item to the front. One
-    unit case states what happens today, which is nothing.
+    unit case states what happens today, which is nothing. (Built by the
+    parity pass's Task 49, by John's J64: the tap brings it to the front, by
+    one new entry; `toldStep` of `core/app/routes.ts`, and that unit case
+    turned, `aCardPressedForWhatStandsUnderASideScreenIsAnEntryOverIt`.)
   - And these, which the fix wave parked, each by the name its ruling gave it:
     - `the stillness of the frame's own detail pane beyond the strip`: the
       notice, a failed pairing's line and a wrapped freshness line still move

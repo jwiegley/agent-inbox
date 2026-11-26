@@ -204,6 +204,33 @@ export function pushStep(shown: Route, to: Route, state: JsonValue, front: { tag
   return { entry: pushedOver(over) && !inFront, newPass: movedOn };
 }
 
+// What a press on a push's card comes to (the design, 10.2; John's decision
+// J64 of 2026-11-24), on a page whose route is `shown` and whose entry in
+// front holds `entry`: the worker told the page the route `told`, the stream
+// or an item (routeToldByWorker), and the root opens it with a state that
+// holds nothing. It is pushStep's answer for such a push, with one
+// difference: where the path told is the one shown and a screen pushed over
+// it is in front (pushedOver: a pane, a session's detail, a steward's or a
+// topic), an entry is written. pushStep alone writes none there, the path
+// being the one shown and the state naming no screen, and the card would
+// leave the side screen in front.
+//
+// The new entry is at the same path and holds nothing, so it names no side
+// screen: the item, or the stream, is in front, the item at the card's own
+// where the pass had moved on beneath the side screen or ended (`newPass`,
+// as pushStep says it), and its own way back is the stream, as from any
+// card and any link (wayBack). The side screen's entry stays under the new
+// one, one Back of the browser away. No history is walked back: the page
+// keeps no count of the screens stacked over an item, and each entry walked
+// through would mount its screen and read hera for it.
+//
+// The rule is the card's alone: every other push of a state that holds
+// nothing to the path shown still writes nothing (pushStep, unchanged).
+export function toldStep(shown: Route, told: Route, front: { tag: string | null } | null, entry: HistoryState): { entry: boolean; newPass: boolean } {
+  const step = pushStep(shown, told, { v: 1 }, front, entry);
+  return routePath(told) === routePath(shown) && pushedOver(entry) ? { entry: true, newPass: step.newPass } : step;
+}
+
 // The item the entry in front is owed, on a page whose route is `shown` and
 // whose entry in front holds `entry` (as cleanHistoryState gave it): the
 // entry follows the pass (the parity plan's decision 7; John's J56). `front`

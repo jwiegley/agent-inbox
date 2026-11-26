@@ -11,7 +11,9 @@
 // by its key, a row's mark `queued` and the answers it offers, the way back
 // to the stream, and a pointer held down. And the waits of the page that a
 // test respects, by the client's own constants, with the page's clock
-// stopped and let pass for the tests that act inside one.
+// stopped and let pass for the tests that act inside one. And, for the
+// cases of `Copy id` (J62): a clipboard that stands in for the browser's,
+// which takes a copy or refuses it, and what the page's notice has said.
 //
 // Every interception here rests on the fixtures' rule that a page of an
 // ordinary spec is controlled by no service worker (fixtures.ts,
@@ -677,4 +679,73 @@ export async function outbox(page: Page): Promise<unknown[]> {
   const records = member(member(kept, "stores"), "outbox");
   if (!Array.isArray(records)) throw new Error("the dump names no store outbox");
   return records.map((record: unknown) => member(record, "value"));
+}
+
+// How many stand-ins and recorders this file has installed, so that each keeps what it keeps under a name of its own.
+let installed = 0;
+
+// In the page: from now on what the page writes to the clipboard is kept
+// under `window[p.name]`, in order, and goes nowhere else: the clipboard's
+// own `writeText` is replaced, and where the browser gives the page no
+// clipboard one is given, as recordCopies of pane.spec.ts does. Where
+// `p.takes`, the write resolves; where not, it is rejected as a browser
+// refuses a write.
+function standIn(p: { name: string; takes: boolean }): void {
+  const written: string[] = [];
+  Reflect.set(window, p.name, written);
+  const writeText = (text: string): Promise<void> => {
+    written.push(text);
+    return p.takes ? Promise.resolve() : Promise.reject(new DOMException("Write permission denied.", "NotAllowedError"));
+  };
+  const clipboard: Clipboard | undefined = navigator.clipboard;
+  if (clipboard === undefined) Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  else Object.defineProperty(clipboard, "writeText", { configurable: true, value: writeText });
+}
+
+// A clipboard of the test's own on the page as it stands, in the browser's
+// place, which takes every copy where `takes` and refuses every one where
+// not; what the function returned reads is what the page has handed it
+// since, in order. A later stand-in takes the place of an earlier one, and
+// keeps its own.
+export async function standInClipboard(page: Page, takes: boolean): Promise<() => Promise<string[]>> {
+  installed += 1;
+  const name = "__e2eClipboard" + String(installed);
+  await page.evaluate(standIn, { name, takes });
+  return async () => {
+    const kept: unknown = await page.evaluate((key): unknown => Reflect.get(window, key), name);
+    return Array.isArray(kept) ? kept.map(String) : [];
+  };
+}
+
+// In the page: from now on each [text, tone] that the page's notice shows
+// is kept under `window[name]`, in order, the one it shows now first: by a
+// MutationObserver on the element's text and on its attribute `data-tone`,
+// so that a word that stands for 2 s is read whatever the machine's load,
+// and not looked for inside its time.
+function recordNotice(name: string): void {
+  const notice = document.querySelector('[data-testid="stream-line"]');
+  if (notice === null) throw new Error("the page draws no notice");
+  const now = (): [string, string] => [(notice.textContent ?? "").trim(), notice.getAttribute("data-tone") ?? ""];
+  const said: [string, string][] = [now()];
+  Reflect.set(window, name, said);
+  new MutationObserver(() => {
+    const next = now(), last = said.at(-1);
+    if (last === undefined || next[0] !== last[0] || next[1] !== last[1]) said.push(next);
+  }).observe(notice, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["data-tone"] });
+}
+
+// What the page's notice (`stream-line`) says from now on, on the page as
+// it stands: what the function returned reads is each [text, data-tone] the
+// one element has shown since, in order, the one it showed at the call
+// first. The frame draws the notice once, in the pane that has what is
+// pinned, so the record is of the screen that stood at the call.
+export async function noticeSaid(page: Page): Promise<() => Promise<[string, string][]>> {
+  installed += 1;
+  const name = "__e2eNotice" + String(installed);
+  await page.evaluate(recordNotice, name);
+  return async () => {
+    const kept: unknown = await page.evaluate((key): unknown => Reflect.get(window, key), name);
+    if (!Array.isArray(kept)) return [];
+    return kept.map((one: unknown): [string, string] => (Array.isArray(one) ? [String(one[0]), String(one[1])] : ["", ""]));
+  };
 }

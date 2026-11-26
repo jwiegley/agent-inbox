@@ -33,7 +33,7 @@
 // "\u00B7".
 import { describe, expect, it } from "vitest";
 import { LastResponseDrawn, aboveOpenItems, aboveStewardsControls, detailAskedBy, detailDoing, detailHeading, detailRow, keyTargetOf, lastResponseView, openItemsOf,
-  paneSessionOf, paneTitleIsPositron, positronTitled, shownConductor, shownLine, shownSession, stewardShown, titleIsPositron, topicShown }
+  paneSessionName, paneSessionOf, paneTitleIsPositron, positronTitled, shownConductor, shownLine, shownSession, stewardShown, titleIsPositron, topicShown }
   from "../../../src/core/side/detailScreens";
 import type { DetailDoing } from "../../../src/core/side/detailScreens";
 import type { FleetModel } from "../../../src/core/side/fleetModel";
@@ -641,6 +641,32 @@ describe("the plan's own cases", () => {
     expect([paneTitleIsPositron(IDS.ares, model), paneTitleIsPositron(IDS.positron, model), paneTitleIsPositron(NOBODY, model)]).toEqual([false, true, true]);
     model.forget();
     expect(paneTitleIsPositron(IDS.ares, model)).toBe(true);
+  });
+
+  // J63: a pane's heading names its session beside `Pane`, by the session's
+  // title as its row has it, and reads `Positron item` in the name's place
+  // exactly where the page's title does: for a Positron session, and until
+  // the fleet has said the session is none.
+  it("aPanesHeadingNamesItsSessionAndNoPositronOne", async () => {
+    // The one judgement: the name is `Positron item` where, and only where, the pane's page is titled so.
+    const named = (id: string, fleet: FleetModel | null): string => {
+      const name = paneSessionName(id, fleet);
+      expect(name === "Positron item", id).toBe(paneTitleIsPositron(id, fleet));
+      return name;
+    };
+    const { f, model } = await fleetFixture(); scriptFleet(f);
+    expect([named(IDS.ares, null), named(IDS.ares, model)]).toEqual(["Positron item", "Positron item"]);   // no model, and nothing read yet
+    await model.show({ type: "fleet" });
+    expect([named(IDS.ares, model), named(IDS.positron, model), named(NOBODY, model)]).toEqual(["ares-pipeline", "Positron item", "Positron item"]);
+    model.forget();
+    expect(named(IDS.ares, model)).toBe("Positron item");                                                  // after every purge, until the fleet is read again
+
+    // A session with no title is named by its id, as its row has it.
+    const s = await fleetFixture(), h = hera(s.f, s.clock);
+    h.setFleet(fleetBody("fleet-full", (raw) => { rowOf(raw, IDS.ares).title = null; }));
+    await s.model.refresh();
+    expect(s.model.session(IDS.ares)?.title).toBeNull();
+    expect([named(IDS.ares, s.model), named(IDS.positron, s.model)]).toEqual([IDS.ares, "Positron item"]);
   });
 
   // What stands over a detail's open items is keyed by the texts whose

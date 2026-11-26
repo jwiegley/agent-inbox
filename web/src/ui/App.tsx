@@ -51,11 +51,13 @@
 // of updates asks before a tab reloads by itself (9.3). It hears the page's
 // service worker (10.2): a card of a push that was clicked names a path, and
 // the root pushes the route core makes of that message, the stream or an
-// item and no other. And it has the theme read the settings again whenever
-// another tab says it wrote them (the look's addendum, 2.2).
+// item and no other, in front of a side screen that stands over it (J64).
+// And it has the theme read the settings again whenever another tab says it
+// wrote them (the look's addendum, 2.2).
 import { useComputed, useSignal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef } from "preact/hooks";
+import { passingTone } from "../core/app/copyId";
 import { pairingInFront } from "../core/app/inboxApp";
 import type { InboxApp } from "../core/app/inboxApp";
 import { KeyReader } from "../core/app/keyMap";
@@ -67,7 +69,7 @@ import type { Root } from "../core/app/nav";
 import { AppOver, screenNow, standsAt } from "../core/app/over";
 import type { ScreenHolder } from "../core/app/over";
 import type { PaletteTarget } from "../core/app/palette";
-import { cleanHistoryState, pageTitle, parseRoute, passAt, passOwed, passStep, pushRoute, pushScreen, pushStep, replaceWithPath, routePath, routeToldByWorker, wayBack } from "../core/app/routes";
+import { cleanHistoryState, pageTitle, parseRoute, passAt, passOwed, passStep, pushRoute, pushScreen, pushStep, replaceWithPath, routePath, routeToldByWorker, toldStep, wayBack } from "../core/app/routes";
 import type { HistoryState, PassAt, Route } from "../core/app/routes";
 import { takeEntry } from "../core/app/sheets";
 import type { ThemeController } from "../core/app/theme";
@@ -236,24 +238,33 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
   // screen pushed over the item that is not the one already in front, and a
   // new pass at the route's item where the item's screen shows another or
   // none, so that its row in the list beside the item opens it again.
-  const push = (to: Route, state: JsonValue): void => {
-    const step = pushStep(route.value, to, state, inFront.value, entry.value);
+  //
+  // `take` does what a step says, whoever asked core for it: it writes the
+  // entry the step names, and the page stands at the route with the new pass
+  // the step names.
+  const take = (step: { entry: boolean; newPass: boolean }, to: Route, state: JsonValue): void => {
     if (step.entry) pushScreen(history, to, state);
     stand(to, step.newPass);
   };
+  const push = (to: Route, state: JsonValue): void => take(pushStep(route.value, to, state, inFront.value, entry.value), to, state);
 
   // A card of a push that John clicked (the design, 10.2): the page's
   // service worker tells an open page which path the card is for, and the
   // page checks again what it is told, by its own rule (routeToldByWorker of
-  // routes.ts): only the stream or an item is pushed, as a screen is pushed
-  // over the one shown, with a state that holds nothing, and an item's route
-  // then finds its item by its tag as any link's does (D14), and its way
-  // back is the stream, as a link's is (wayBack). A path that is the one
-  // already shown writes no entry (pushStep), so a card for the item that
-  // stands under a pane or a detail leaves that screen in front.
+  // routes.ts): only the stream or an item is opened, with a state that holds
+  // nothing, and an item's route then finds its item by its tag as any
+  // link's does (D14), and its way back is the stream, as a link's is
+  // (wayBack). What the press comes to is core's to say (toldStep of
+  // routes.ts; John's decision J64): a push as any other, but for a card
+  // whose item, or the stream, already stands under a pane, a session's
+  // detail, a steward's or a topic. There it is one new entry at the same
+  // path, which names no side screen: that screen is drawn no longer and its
+  // model is closed as at any close, the item is in front, at the card's
+  // item where the pass had moved on, and the screen's own entry stays under
+  // the new one, one Back of the browser away. No history is walked back.
   useEffect(() => hearWorker((data) => {
     const told = routeToldByWorker(data);
-    if (told !== null) push(told, { v: 1 });
+    if (told !== null) take(toldStep(route.value, told, inFront.value, entry.value), told, { v: 1 });
   }), []);
 
   // A screen pushed over the item shown, the pane of the session that asks
@@ -543,14 +554,15 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
     document.title = title;
   }, [title]);
 
-  // The session's passing line (D14's two, a refusal with no row to sit on)
-  // is the page's notice for as long as the session shows it.
+  // The session's passing line (D14's two, a refusal with no row to sit on,
+  // and what became of a `Copy id`, J62) is the page's notice for as long as
+  // the session shows it, in the tone core gives the line (passingTone).
   useEffect(() => {
     if (session === null) return undefined;
     let end: (() => void) | null = null;
     const show = (line: string | null): void => {
       end?.();
-      end = line === null ? null : notices.showWhile(line, "warning");
+      end = line === null ? null : notices.showWhile(line, passingTone(line));
     };
     show(session.line.get());
     const unsubscribe = session.line.subscribe(show);

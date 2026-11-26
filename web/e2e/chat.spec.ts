@@ -52,7 +52,10 @@ import {
   answerMenuInThePane, declare, fleet, later, laterSoon, MENU_OPEN, menuOf, openForm, paneHolds, paneText, queueOff, queueOn, scan, settleMenu, STRICT_TAKEN, times, typedIn,
   typedOnce,
 } from "./support/fleet";
-import { dump, HAND_MS, HOLD_S, itemWrites, member, open, openItem, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, SETTLE_MS, waitedOut, WRITE_WAIT_MS } from "./support/page";
+import {
+  ACT_WAIT_MS, dump, HAND_MS, HOLD_S, itemWrites, member, noticeSaid, open, openItem, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, SETTLE_MS, standInClipboard, waitedOut,
+  WRITE_WAIT_MS,
+} from "./support/page";
 import type { Watched } from "./support/page";
 
 // The sessions of the fleet that these tests chat with, by their titles, and the pane of the steward's.
@@ -905,6 +908,28 @@ test("theChatsBarsMoreOpensItsMenuAndCopyIdCopiesTheChatsId", async ({ fresh }, 
   await expect(chat).toHaveAttribute("data-item", id);
   await page.waitForTimeout(NOTHING_SENT_MS);
   expect(written(), "nothing of the menu wrote to hera").toEqual(before);
+});
+
+// John's J62 (2026-11-24; the parity pass's Task 49): Copy id of the chat's menu says what became of the copy on the
+// page's notice, as a row's and an item's do: `Copied`, in the success tone, for the passing line's 2 s. dev-prose's
+// chat is opened from its row, which writes nothing; the clipboard is the test's own stand-in, and what the notice
+// said is recorded from before the press.
+test("copyIdOnAChatsMenuSaysCopiedOnTheNotice", async ({ fresh }) => {
+  const { page, seen } = await ownDevice(fresh, 0);
+  await openChat(page, PROSE);
+  const chat = page.getByTestId("chat"), copy = page.getByTestId("chat-menu-copy");
+  const id = (await chat.getAttribute("data-item")) ?? "";
+  expect(id, "the chat's own id").toMatch(/^chat:/);
+  const written = (): string[] => seen.paths("POST").filter((path) => path !== "/v1/presence");
+  const before = written();
+  const taken = await standInClipboard(page, true), told = await noticeSaid(page);
+  await page.getByTestId("chat-more").click();
+  await copy.click();
+  await expect(copy, "the menu is shut").toHaveCount(0);
+  await expect.poll(taken, "what Copy id put on the clipboard").toEqual([id]);
+  await expect.poll(told, { message: "what the notice said, from before the press", timeout: ACT_WAIT_MS }).toEqual([["", "neutral"], ["Copied", "success"], ["", "neutral"]]);
+  await expect(chat).toHaveAttribute("data-item", id);
+  expect(written(), "nothing of it wrote to hera").toEqual(before);
 });
 
 // John's J60 (2026-11-24; the parity pass's Task 24): a question of more than four options shows four on its pinned

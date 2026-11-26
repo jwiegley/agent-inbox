@@ -1363,7 +1363,8 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(readText("src/ui/stream/StreamScreen.tsx")).toContain("const stood = over.drawn(hidden, layout);");
     expect(shell.match(/new ReturnPlace\(/g)).toHaveLength(1);
     expect(shell).not.toContain("openedAt");
-    expect(shell).toContain('end = line === null ? null : notices.showWhile(line, "warning");');
+    // The line's tone is core's to say (passingTone of app/copyId.ts; J62): the word of a copy the browser took is no warning.
+    expect(shell).toContain('end = line === null ? null : notices.showWhile(line, passingTone(line));');
     expect(shell).toContain("const unsubscribe = session.line.subscribe(show);");
     expect(shell).toContain("const title = pageTitle(titleCount(counts), positronOnScreen);");
     expect(shell).toContain("session.stream.rows.some((item) => item.tag === shownTag && item.positron)");
@@ -1434,9 +1435,11 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toContain("const item = writes.item(itemId), began = shownTag;");
     expect(text).toContain('if (opened.chatId !== null && stillWhere(began, standing.current)) push({ name: "item", tag: opened.tag }, { v: 1, item_id: opened.chatId });');
     expect(text).toMatch(/standing\.current = \{ tag: shownTag \};\n\s+useEffect\(\(\) => \(\) => \{\n\s+standing\.current = null;\n\s+\}, \[\]\);/);
-    // Open pane pushes the item's screen with the session's id and the word of its view; Copy id copies the id.
+    // Open pane pushes the item's screen with the session's id and the word of its view; Copy id copies the id, and says what became of the copy on the
+    // page's passing notice, by core's rule (copyId of app/copyId.ts; J62).
     expect(text).toContain('push({ name: "item", tag: item.tag }, { v: 1, item_id: itemId, session_id: sessionId, view: "pane" });');
-    expect(text).toContain('case "copyId": return void copyText(itemId);');
+    expect(text).toContain('case "copyId": return void copyId(itemId, copyText, session.line);');
+    expect(text).not.toContain("copyText(");
     // The row's actions are core's, under the session's full-swipe rule, which the screen reads.
     expect(text).toContain("const fullSwipe = signalOf(session.fullSwipe).value;");
   });

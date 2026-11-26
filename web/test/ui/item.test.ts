@@ -680,11 +680,17 @@ describe("the frame's place for the item (3.2)", () => {
     expect(text).not.toMatch(/pushState|replaceState|document\.title|keydown|style=|\.style\./);
     // A Drop is never sent from the menu: it waits for its confirmation.
     expect(text).not.toMatch(/\.drop\(/);
+    // Copy id copies the id of the item in front, and says what became of the copy on the page's passing notice, by core's rule (copyId of app/copyId.ts; J62): the
+    // screen hands it the port's write and makes no copy of its own.
+    expect(text).toContain('case "copy": return void (shownId === null ? undefined : copyId(shownId, copyText, session.line));');
+    expect(text).not.toContain("copyText(");
     const shell = readText("src/ui/App.tsx");
     expect(shell.match(/<ItemScreen /g)).toHaveLength(1);
     expect(shell).toContain("pushScreen(history, route.value, state);");
-    // What a push comes to is core's to say (pushStep, held by routes.test.ts): the root writes the entry it names, and stands at the route with the new pass it names.
-    expect(shell).toContain("const step = pushStep(route.value, to, state, inFront.value, entry.value);\n    if (step.entry) pushScreen(history, to, state);\n    stand(to, step.newPass);");
+    // What a push comes to is core's to say (pushStep, held by routes.test.ts): the root writes the entry the step names, and stands at the route with the new pass it
+    // names. A card's press is taken the same way, by the step core makes of it (toldStep; J64).
+    expect(shell).toContain("const take = (step: { entry: boolean; newPass: boolean }, to: Route, state: JsonValue): void => {\n    if (step.entry) pushScreen(history, to, state);\n    stand(to, step.newPass);");
+    expect(shell).toContain("const push = (to: Route, state: JsonValue): void => take(pushStep(route.value, to, state, inFront.value, entry.value), to, state);");
     // Which pass the item's screen walks is core's too (passAt, held by routes.test.ts; W7's Task 19): the root keeps the tag the pass began at and the count of
     // passes, and asks at every change of the route but the pass's own move.
     expect(shell).toContain("const walked = useSignal<PassAt>(passAt({ tag: null, count: 0 }, route.peek(), route.peek(), false));");

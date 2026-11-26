@@ -808,7 +808,9 @@ describe("the chat's pinned bottom", () => {
     // The wiring: the list is handed no line and has no place for one, and the bottom draws the view's line in each of its two panels.
     const screen = readText("src/ui/chat/ChatScreen.tsx"), listed = readText("src/ui/chat/MessageList.tsx");
     for (const text of [screen, listed]) expect(text).not.toMatch(/unloaded/);
-    expect(screen.match(/\.line\b/g)).toBeNull();
+    // The one line the screen names is no chat's: the session's passing line, the page's notice, which it hands to core for the word of its Copy id (J62) and never reads.
+    expect(screen.match(/(?<!session)\.line\b/g)).toBeNull();
+    expect(screen.match(/session\.line\b/g)).toEqual(["session.line"]);
     expect(readText("src/ui/chat/ChatBottom.tsx").match(/<Line line=\{view\.line\} \/>/g)).toHaveLength(2);
   });
 
@@ -1200,10 +1202,13 @@ describe("the questions pinned over a chat's composer", () => {
     expect(screen).toContain("<QuestionSheet open={sheet} question={asked} busy={sending} onSend={() => void sendOpen(sheet)}");
     // A tap in the sheet of every option is the bar's own answer, a write of the bottom's.
     expect(screen).toContain("onAnswer={(key) => answer(sheet.itemId, key)} onClose={() => over.close()} />");
-    // The bar's menu is core's record's: More toggles it, with the control pressed kept as the one that takes the focus back, and Copy id shuts it and copies the chat's id, saying nothing (Q12).
+    // The bar's menu is core's record's: More toggles it, with the control pressed kept as the one that takes the focus back, and Copy id shuts it and copies the chat's id, and says what became
+    // of the copy on the page's passing notice, by core's rule (copyId of app/copyId.ts; J62).
     expect(screen).toContain("const menuShown = stood.menu;");
     expect(screen).toContain("if (!stood.menu) menuOpener.current = pressed(event);\n    over.toggleMenu();");
-    expect(screen).toContain("const copyChatId = (): void => {\n    over.shutMenu();\n    void copyText(id);\n  };");
+    expect(screen).toContain("const copyChatId = (): void => {\n    over.shutMenu();\n    void copyId(id, copyText, session.line);\n  };");
+    expect(screen.match(/copyId\(/g)).toHaveLength(1);
+    expect(screen).not.toContain("copyText(");
     expect(screen).toContain("if (focusGoesBack(focusAtShut(document.activeElement, document.body))) menuOpener.current?.focus();\n      menuOpener.current = null;");
     expect(screen).toContain("menuOpen={menuShown} onMenu={toggleMenu} onCopyId={copyChatId}");
     expect(screen).toContain("pinned={<PinnedQuestions questions={questions} sending={sending} hands={hands} />}");

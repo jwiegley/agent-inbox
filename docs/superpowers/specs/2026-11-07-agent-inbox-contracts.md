@@ -3065,7 +3065,7 @@ These are the app's own (§5.3, §5.7, §9.5, §13.3, §14.3):
 - `This page stopped on an error. Reload it.`, in the freshness line's place under the page's `internal` fault, an error of its own (web design 7.4);
 - `then`, between the two keys of a sequence in the key help, as `G then I` (web design, section 8);
 - `{host} · {state}`, this browser's push subscription in Settings, under the web push setting, both as hera served them (C7.10);
-- `Copied` and `Could not copy.`, in the place of a pane's `Copy` for about 2 seconds after a copy the browser took, and after one it refused or could not make (J46, 2026-11-22);
+- `Copied` and `Could not copy.`, in the place of a pane's `Copy` for about 2 seconds after a copy the browser took, and after one it refused or could not make (J46, 2026-11-22), and on the page's notice line for about 2 seconds after `Copy id` on a row, an item or a chat, by the same two outcomes (J62, 2026-11-24);
 - `this browser`, the `{name}` of the stranger's line above before any roster names this device.
 
 ### 11.8 The gateway's notices (§8.1)

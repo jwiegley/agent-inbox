@@ -33,8 +33,9 @@
 // The run has one fleet, which the four projects use one after another.
 // Nothing here types into a pane, sets the fleet or opens a chat, and every
 // pane is left by its own way back, so that no read of it runs on. The panes
-// read are dev-menu's, one of the fleet's five, and dev-remote-shell's, a
-// session with no pane of its own, which is opened for Copy's text alone.
+// read are dev-menu's, one of the fleet's five, dev-positron's, for its
+// heading alone, and dev-remote-shell's, a session with no pane of its own,
+// which is opened for Copy's text alone.
 import type { Locator, Page } from "@playwright/test";
 import { COPY_SAID_MS } from "../src/core/side/copySaid";
 import { PANE_EVERY_MS } from "../src/core/side/pane";
@@ -59,6 +60,8 @@ const test = paired.extend<{ second: Page }>({
 
 // A fixture session with a pane of its own, and one of the remote host's, which has none.
 const MENU = "dev-menu", REMOTE_SHELL = "dev-remote-shell", REMOTE = "dev-remote";
+// The fleet's one session of the Positron group, which has a pane of its own too.
+const POSITRON = "dev-positron";
 // The two lines of 7.8, as the design writes them.
 const OPEN_ELSEWHERE = "The pane is open in another window.";
 const SHOW_IT_HERE = "Show it here";
@@ -335,6 +338,27 @@ test("copyGivesTheAttachCommand", async ({ page }, info) => {
   await expect(pane(page)).toHaveCount(0);
   // Two openings of a pane, the second straight after the first was left: hera served every read of both.
   allServed(seen);
+});
+
+// John's J63 (2026-11-24; the parity pass's Task 49): a pane's heading names its session beside `Pane`, by the
+// session's title as the fleet's row has it; and for a Positron session it reads `Positron item` in the name's
+// place, as the page's title does, so that the bar holds nothing of that session's name.
+test("aPanesHeadingNamesItsSessionAndAPositronSessionsReadsPositronItem", async ({ page }) => {
+  const title = page.getByTestId("pane-title"), named = page.getByTestId("pane-session");
+  await openPane(page, MENU);
+  await expect(title).toHaveText("Pane dev-menu");
+  await expect(named).toHaveText("dev-menu");
+  await page.getByTestId("pane-back").click();
+  await page.getByTestId("detail-back").click();
+  await expect(page.getByTestId("session-detail")).toHaveCount(0);
+
+  await openPane(page, POSITRON);
+  await expect(title).toHaveText("Pane Positron item");
+  await expect(named).toHaveText("Positron item");
+  await expect(pane(page).locator("header.bar"), "the pane's bar names nothing of the session").not.toContainText(POSITRON);
+  await expect(page).toHaveTitle("Positron item");
+  await page.getByTestId("pane-back").click();
+  await expect(pane(page)).toHaveCount(0);
 });
 
 test("thePaneScrollsInItsOwnBoxAndOpensAtItsFoot", async ({ page }) => {

@@ -25,9 +25,9 @@ import { readEnv } from "./support/env";
 import { declare, fleet, openForm, paneHolds, paneText, scan, typedIn, typedOnce } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
-  alter, backToTheStream, chatNeedsThePane, FRAMES_MS, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, letPass, live, member, middleOf, open, openItem,
-  openStream, option, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, SETTLE_MS, stopClock, takeCutLines, takeSelectReports, watch,
-  WRITE_WAIT_MS,
+  ACT_WAIT_MS, alter, backToTheStream, chatNeedsThePane, FRAMES_MS, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, letPass, live, member, middleOf, noticeSaid,
+  open, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, SETTLE_MS, standInClipboard, stopClock, takeCutLines,
+  takeSelectReports, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import { movedSince, outsideTheWindow, refuse, SCANNER_SILENT, standsAtRest, STILL_PX, unheardFreshness, whatStands } from "./support/parity";
 
@@ -240,6 +240,8 @@ test("thePaneTheChatAndTheSessionOpenTheirLaterScreens", async ({ page }, info) 
   // section 8). An open pane reads the fleet, so with dev-menu's pane on top the title comes to read the Inbox's
   // count again, and stays so no longer than that read takes.
   await expect(page).toHaveTitle(INBOX_TITLE, { timeout: LIVE_WAIT_MS });
+  // And the pane's heading names its session beside `Pane` (J63), by that same read.
+  await expect(page.getByTestId("pane-title")).toHaveText("Pane dev-menu");
   await page.getByTestId("pane-back").click();
   await expect(paneScreen).toHaveCount(0);
   await expect(item).toHaveAttribute("data-item", id);
@@ -261,6 +263,36 @@ test("thePaneTheChatAndTheSessionOpenTheirLaterScreens", async ({ page }, info) 
   await expect(page.getByTestId("chat")).toHaveAttribute("data-item", /^chat:[0-9a-f]{8}-\d+$/, { timeout: WRITE_WAIT_MS });
   await expect(page).toHaveURL(/\/item\/[0-9a-f]{16}$/);
   expect(await state()).toEqual({ v: 1, item_id: expect.stringMatching(/^chat:[0-9a-f]{8}-\d+$/), from: "item" });
+});
+
+// John's J62 (2026-11-24; the parity pass's Task 49): Copy id of an item's menu says what became of the copy on the
+// page's notice, `Copied` in the success tone after a copy the browser took and `Could not copy.` as a warning after
+// one it refused, each for the passing line's 2 s, and writes nothing to hera. The clipboard is the test's own
+// stand-in, which takes the first copy and refuses the second as a browser refuses one; what the notice said is
+// recorded from before the first press, so that a word of 2 s is read whatever the machine's load.
+test("copyIdOnAnItemSaysCopiedOnTheNoticeAndCouldNotCopyWhereTheBrowserRefuses", async ({ page, profile }) => {
+  openForm("dev-menu");
+  await openStream(page);
+  const id = await openItem(page, "dev-menu");
+  const seen = watch(profile.context);
+  const taken = await standInClipboard(page, true), said = await noticeSaid(page);
+  const copy = page.getByTestId("menu-copy");
+  await page.getByTestId("item-menu").click();
+  await copy.click();
+  await expect(copy, "the menu is shut").toHaveCount(0);
+  await expect.poll(taken, "what Copy id put on the clipboard").toEqual([id]);
+  const once: [string, string][] = [["", "neutral"], ["Copied", "success"], ["", "neutral"]];
+  await expect.poll(said, { message: "what the notice said, from before the press", timeout: ACT_WAIT_MS }).toEqual(once);
+
+  // A copy the browser refuses: the same press says so, as a warning, and that word goes as the first did.
+  const refused = await standInClipboard(page, false);
+  await page.getByTestId("item-menu").click();
+  await copy.click();
+  await expect(copy, "the menu is shut").toHaveCount(0);
+  await expect.poll(refused, "what Copy id handed the clipboard that refused it").toEqual([id]);
+  await expect.poll(said, { message: "what the notice went on to say", timeout: ACT_WAIT_MS }).toEqual([...once, ["Could not copy.", "warning"], ["", "neutral"]]);
+  await expect(page.getByTestId("item")).toHaveAttribute("data-item", id);
+  expect(itemWrites(seen), "nothing was written to any item").toEqual([]);
 });
 
 test("anItemJustDrawnTakesNoTapUntilItsWaitIsOver", async ({ fresh, guard, browserName }, info) => {

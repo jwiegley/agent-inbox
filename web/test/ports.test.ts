@@ -990,7 +990,7 @@ describe("the browser's side of updates, push and the badge: its wiring", () => 
   // worker. The root hears it, through the one function of ports.ts, and
   // pushes only what core's check of the message gives.
   it("theRootHearsTheWorkerAndPushesOnlyTheRouteCoreMakesOfAMessage", () => {
-    expect(shell).toMatch(/useEffect\(\(\) => hearWorker\(\(data\) => \{\n\s+const told = routeToldByWorker\(data\);\n\s+if \(told !== null\) push\(told, \{ v: 1 \}\);\n\s+\}\), \[\]\);/);
+    expect(shell).toMatch(/useEffect\(\(\) => hearWorker\(\(data\) => \{\n\s+const told = routeToldByWorker\(data\);\n\s+if \(told !== null\) take\(toldStep\(route\.value, told, inFront\.value, entry\.value\), told, \{ v: 1 \}\);\n\s+\}\), \[\]\);/);
     expect(shell.match(/hearWorker\(/g)).toHaveLength(1);
     expect(shell.match(/routeToldByWorker\(/g)).toHaveLength(1);
     for (const [name, text] of [["main.tsx", main], ["App.tsx", shell]] as const) expect(text, name).not.toMatch(/navigator\.serviceWorker\.(?:addEventListener|onmessage)|"message"/);

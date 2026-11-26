@@ -9,7 +9,7 @@
 import { describe, expect, it } from "vitest";
 import { layoutFor } from "../../../src/core/app/layout";
 import { cleanHistoryState, pageTitle, parseRoute, passAt, passOwed, passStep, pushRoute, pushScreen, pushStep, pushedOver, replaceWithPath, routePath, routeToldByWorker,
-  wayBack } from "../../../src/core/app/routes";
+  toldStep, wayBack } from "../../../src/core/app/routes";
 import type { HistoryPort, HistoryState, PassAt, Route } from "../../../src/core/app/routes";
 
 // A history that records what is written to it, each call as [how, state, unused, url].
@@ -464,25 +464,63 @@ describe("a path the worker tells the page (10.2)", () => {
     expect(routeToldByWorker({ t: "open", path: "/stream", to: "https://evil.example/" })).toEqual({ name: "stream" });
   });
 
-  // The launch ruling on the pre-flight's F2, stated and not mended (parked
-  // for the parity pass): the root pushes what the worker told with a state
-  // that holds nothing, and such a push to the path already shown writes no
-  // entry. So a card tapped for the item, or for the stream, that already
-  // stands under a side screen, a pane or a detail, leaves that screen in
-  // front, with the item one Back away; for any other path it is an entry.
-  it("aPathToldForWhatAlreadyStandsUnderASideScreenWritesNoEntry", () => {
-    const tag = "0123456789abcdef", other = "4eb450bb3e22b520";
-    const item = routeToldByWorker({ t: "open", path: "/item/" + tag }), stream = routeToldByWorker({ t: "open", path: "/stream" });
-    if (item === null || stream === null) throw new Error("the two forms are routes");
-    const PANED = cleanHistoryState({ v: 1, item_id: "qna:2b3b5c56de32", session_id: "48d63b54-1793914207", view: "pane" });
-    const DETAILED = cleanHistoryState({ v: 1, session_id: "48d63b54-1793914207", view: "session" }), STEWARD = cleanHistoryState({ v: 1, steward: "nix-steward" });
-    for (const entry of [PANED, DETAILED, STEWARD]) {
+  // John's decision J64 of 2026-11-24, on the launch ruling's F2 (the parity
+  // plan's Q22): a card pressed for the item, or for the stream, that stands
+  // under a side screen, a pane, a session's detail, a steward's or a topic,
+  // brings it to the front, by one new entry over that screen's whose state
+  // holds nothing. Before it the root pushed what the worker told as any
+  // push of a state that holds nothing, and such a push to the path already
+  // shown writes no entry, so the card left the side screen in front. The
+  // rule is the card's alone (toldStep): pushStep is as it was.
+  const tag = "0123456789abcdef", other = "4eb450bb3e22b520";
+  // The two routes are the ones the page makes of what the worker tells it.
+  const item = routeToldByWorker({ t: "open", path: "/item/" + tag }), stream = routeToldByWorker({ t: "open", path: "/stream" });
+  if (item === null || stream === null) throw new Error("the two forms are routes");
+  const FIRST = cleanHistoryState(null), OPENED = cleanHistoryState({ v: 1, item_id: "qna:2b3b5c56de32" });
+  const PANED = cleanHistoryState({ v: 1, item_id: "qna:2b3b5c56de32", session_id: "48d63b54-1793914207", view: "pane" });
+  const DETAILED = cleanHistoryState({ v: 1, session_id: "48d63b54-1793914207", view: "session" }), STEWARD = cleanHistoryState({ v: 1, steward: "nix-steward" });
+  const TOPIC = cleanHistoryState({ v: 1, topic: "nix-config" });
+
+  it("aCardPressedForWhatStandsUnderASideScreenIsAnEntryOverIt", () => {
+    expect([PANED, DETAILED, STEWARD, TOPIC].map(pushedOver)).toEqual([true, true, true, true]);
+    for (const entry of [PANED, DETAILED, STEWARD, TOPIC]) {
+      expect(toldStep(item, item, { tag }, entry)).toEqual({ entry: true, newPass: false });
+      expect(toldStep(stream, stream, null, entry)).toEqual({ entry: true, newPass: false });
+      // The pass had moved on beneath the side screen, or ended: the card's item is shown anew.
+      expect(toldStep(item, item, { tag: other }, entry)).toEqual({ entry: true, newPass: true });
+      expect(toldStep(item, item, { tag: null }, entry)).toEqual({ entry: true, newPass: true });
+      // The rule is the card's alone: any other push of a state that holds nothing at the path shown still writes nothing.
       expect(pushStep(item, item, { v: 1 }, { tag }, entry)).toEqual({ entry: false, newPass: false });
       expect(pushStep(stream, stream, { v: 1 }, null, entry)).toEqual({ entry: false, newPass: false });
-      // From anywhere else the card's path is a new entry, whatever stands in front there.
-      expect(pushStep({ name: "item", tag: other }, item, { v: 1 }, { tag: other }, entry)).toEqual({ entry: true, newPass: false });
-      expect(pushStep({ name: "fleet" }, stream, { v: 1 }, null, entry)).toEqual({ entry: true, newPass: false });
-      expect(pushStep(item, stream, { v: 1 }, { tag }, entry)).toEqual({ entry: true, newPass: false });
+    }
+  });
+
+  // The entry the root writes for a card: at the card's path, with a state
+  // that holds nothing, so that it names no side screen, which is then drawn
+  // no longer, and the item's own Back leads to the stream, as from any link.
+  it("theEntryACardWritesNamesNoSideScreenAndLeadsBackToTheStream", () => {
+    const { history, calls } = recordedHistory(PANED);
+    pushScreen(history, item, { v: 1 });
+    expect(calls).toEqual([["push", { v: 1 }, "", "/item/0123456789abcdef"]]);
+    expect(pushedOver(cleanHistoryState({ v: 1 }))).toBe(false);
+    expect(wayBack(cleanHistoryState({ v: 1 }))).toBe("stream");
+  });
+
+  it("aCardPressedForWhatIsAlreadyInFrontWritesNothing", () => {
+    for (const entry of [FIRST, OPENED]) {
+      expect(toldStep(item, item, { tag }, entry)).toEqual({ entry: false, newPass: false });
+      expect(toldStep(item, item, null, entry)).toEqual({ entry: false, newPass: false });
+      expect(toldStep(stream, stream, null, entry)).toEqual({ entry: false, newPass: false });
+      // The item's screen shows another item of its pass in the drawing before the entry has followed: no entry, and the card's item anew, as pushStep has it.
+      expect(toldStep(item, item, { tag: other }, entry)).toEqual({ entry: false, newPass: true });
+    }
+  });
+
+  it("aCardPressedFromAnywhereElseIsAnEntryWhateverStandsThere", () => {
+    for (const entry of [FIRST, PANED, DETAILED, STEWARD]) {
+      expect(toldStep({ name: "item", tag: other }, item, { tag: other }, entry)).toEqual({ entry: true, newPass: false });
+      expect(toldStep({ name: "fleet" }, stream, null, entry)).toEqual({ entry: true, newPass: false });
+      expect(toldStep(item, stream, { tag }, entry)).toEqual({ entry: true, newPass: false });
     }
   });
 });

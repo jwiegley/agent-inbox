@@ -63,6 +63,7 @@
 import { useSignal } from "@preact/signals";
 import type { VNode } from "preact";
 import { useEffect, useMemo, useRef } from "preact/hooks";
+import { copyId } from "../../core/app/copyId";
 import type { InboxApp } from "../../core/app/inboxApp";
 import type { KeyAction } from "../../core/app/keyMap";
 import type { Layout } from "../../core/app/layout";
@@ -487,6 +488,8 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // shuts, or by a button a swipe left. One that starts a write is the rows'
   // to judge and to make, by how the press came (stream/rowWrites.ts);
   // opening the row, its pane and Copy id start none, and are never held.
+  // Copy id says what became of the copy on the page's passing notice, as
+  // core has it (copyId of core/app/copyId.ts; J62).
   const act = (itemId: string, action: RowAction, press: RowPress): void => {
     shut();
     if (writes.act(itemId, action, press)) return;
@@ -495,7 +498,7 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
       case "open": return open(itemId);
       case "chat": return writes.run(itemId, press, () => chat(itemId));
       case "openPane": return openPane(itemId);
-      case "copyId": return void copyText(itemId);
+      case "copyId": return void copyId(itemId, copyText, session.line);
       // Every other action starts a write, which the rows have made or refused already.
       default: return;
     }

@@ -97,8 +97,9 @@
 //   opens and shuts: it takes the focus as it opens, is shut by a press
 //   anywhere but in it and on its button, and by Escape, and gives the
 //   focus back to its button where the shutting left the focus nowhere, as
-//   an item's menu does; its Copy id copies the chat's id, and says nothing
-//   (Q12);
+//   an item's menu does; its Copy id copies the chat's id, and says what
+//   became of the copy on the page's passing notice, as core has it (copyId
+//   of core/app/copyId.ts; J62);
 // - where the chat goes on to (chat/goOn.ts): back, where it was pushed over
 //   an item's screen, and else on through the pass the item's screen walks.
 //   Leaving the chat writes through the model and goes on at once; a send
@@ -122,6 +123,7 @@
 import { signal, useSignal } from "@preact/signals";
 import type { ComponentChildren, VNode } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "preact/hooks";
+import { copyId } from "../../core/app/copyId";
 import type { InboxApp } from "../../core/app/inboxApp";
 import type { KeyAction } from "../../core/app/keyMap";
 import type { HistoryState, Route } from "../../core/app/routes";
@@ -454,14 +456,14 @@ export function ChatScreen(props: ChatScreenProps): VNode {
     document.addEventListener("pointerdown", away, true);
     return () => document.removeEventListener("pointerdown", away, true);
   }, [menuShown, over]);
-  // More opens the menu, and shuts it; Copy id copies the chat's id, and the menu shuts.
+  // More opens the menu, and shuts it; Copy id copies the chat's id, the menu shuts, and the page's notice says what became of the copy (J62).
   const toggleMenu = (event: MouseEvent): void => {
     if (!stood.menu) menuOpener.current = pressed(event);
     over.toggleMenu();
   };
   const copyChatId = (): void => {
     over.shutMenu();
-    void copyText(id);
+    void copyId(id, copyText, session.line);
   };
 
   // John's own quick replies in this drawing, as core gives them of his list, and of whether a pinned panel offers options.

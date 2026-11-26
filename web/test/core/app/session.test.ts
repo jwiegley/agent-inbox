@@ -41,6 +41,7 @@
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { copyId } from "../../../src/core/app/copyId";
 import type { InboxApp } from "../../../src/core/app/inboxApp";
 import { cleanHistoryState, pageTitle } from "../../../src/core/app/routes";
 import { linkLine } from "../../../src/core/app/session";
@@ -736,6 +737,22 @@ describe("one session for a pairing: the plan's own cases", () => {
     await b.clock.advance(1_500);
     b.session.tick(b.clock.now());
     expect(b.session.line.get()).toBe("No item for that link.");
+  });
+
+  // J62: `Copy id` says its word through `line` (copyId of app/copyId.ts),
+  // and the same word said again while it stands has its own 2 s, since the
+  // line is taken away and said again at each outcome.
+  it("aCopysWordSaidAgainBeginsItsOwnTwoSeconds", async () => {
+    const b = await following();
+    await copyId("qna:2b3b5c56de32", () => Promise.resolve(true), b.session.line);
+    await b.clock.advance(1_500);
+    await copyId("qna:2b3b5c56de32", () => Promise.resolve(true), b.session.line);
+    await b.clock.advance(1_500);
+    b.session.tick(b.clock.now());
+    expect(b.session.line.get()).toBe("Copied");
+    await b.clock.advance(500);
+    b.session.tick(b.clock.now());
+    expect(b.session.line.get()).toBeNull();
   });
 
   // The theme is the theme controller's key of the one settings record: what the session writes never puts an older theme back.

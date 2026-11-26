@@ -31,9 +31,9 @@ import { TOO_MANY_LINE } from "./support/fleetPage";
 import { OUTCOME_MS } from "../src/core/item/strip";
 import { resetBreaker, uniqueName } from "./support/gateway";
 import {
-  alter, answersOf, backToTheStream, buttonAt, CHANGED_SETTLE_MS, FRAMES_MS, HAND_MS, HOLD_S, holdPointer, itemWrites, letPass, LIST_SETTLE_MS, live, longStream, member,
-  middleOf, open, openItem, openStream, option, pressAtRest, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS, setVisibility, stopClock,
-  takeSelectReports, waitedOut, watch, WRITE_WAIT_MS,
+  ACT_WAIT_MS, alter, answersOf, backToTheStream, buttonAt, CHANGED_SETTLE_MS, FRAMES_MS, HAND_MS, HOLD_S, holdPointer, itemWrites, letPass, LIST_SETTLE_MS, live, longStream,
+  member, middleOf, noticeSaid, open, openItem, openStream, option, pressAtRest, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS,
+  setVisibility, standInClipboard, stopClock, takeSelectReports, waitedOut, watch, WRITE_WAIT_MS,
 } from "./support/page";
 
 // In the page: every state of the row of the item `id` from now on, in
@@ -403,6 +403,30 @@ test("aRowsButtonsAndMenuWithoutTouch", async ({ page }, info) => {
   expect(await items.allTextContents()).toEqual(byMore);
   await page.keyboard.press("Escape");
   await expect(menu.getByTestId("row-menu")).toHaveCount(0);
+});
+
+// John's J62 (2026-11-24; the parity pass's Task 49): Copy id of a row's menu hands the clipboard the row's id, the
+// menu shuts, and the page's notice says `Copied`, in the success tone, for the passing line's 2 s. No item's screen
+// opens and nothing is written to hera. The clipboard is the test's own stand-in, and what the notice said is
+// recorded from before the press. `Could not copy.` is held on the item's screen (item.spec.ts).
+test("copyIdOnARowsMenuSaysCopiedOnTheNotice", async ({ page, profile }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a pointer that hovers");
+  openForm("dev-menu");
+  const seen = watch(profile.context);
+  await openStream(page);
+  const menu = question(page, "dev-menu");
+  await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+  const id = (await menu.getAttribute("data-item")) ?? "";
+  expect(id, "the row's own id").not.toBe("");
+  const taken = await standInClipboard(page, true), said = await noticeSaid(page);
+  await menu.hover();
+  await menu.getByTestId("row-more").click();
+  await menu.getByTestId("row-menu").locator('[data-testid="menu-item"][data-action="copy"]').click();
+  await expect(menu.getByTestId("row-menu"), "the menu is gone").toHaveCount(0);
+  await expect.poll(taken, "what Copy id put on the clipboard").toEqual([id]);
+  await expect.poll(said, { message: "what the notice said, from before the press", timeout: ACT_WAIT_MS }).toEqual([["", "neutral"], ["Copied", "success"], ["", "neutral"]]);
+  await expect(page.getByTestId("item"), "no item's screen opened").toHaveCount(0);
+  expect(itemWrites(seen), "nothing was written to any item").toEqual([]);
 });
 
 test("aSwipeAnswersARoutineRowAndOnlyThat", async ({ page, profile }, info) => {

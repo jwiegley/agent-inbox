@@ -524,6 +524,63 @@ test.describe("a push handed to the page's own worker", () => {
     }
   });
 
+  // John's J64 (2026-11-24; the parity pass's Task 49): a card pressed for the item that already stands under its
+  // session's pane brings the item to the front. The page writes one new entry at the item's own path, whose state
+  // holds nothing, so that the pane is drawn no longer; the pane's entry stays under it, one Back of the browser
+  // away, and from there the pane's own way back leads to the item as it always did. The card is hera's own,
+  // handed to the worker a second time once the first tap has opened the item and Pane has covered it.
+  test("aCardPressedForTheItemUnderItsPaneBringsTheItemToTheFront", async ({ fresh }, info) => {
+    test.setTimeout(CARD_TEST_MS);
+    const env = readEnv(), ask = askOf("front", info.project.name);
+    const { page, seen } = await ownPage(fresh);
+    try {
+      await settings(page, "off");
+      await turnOn(page);
+      const { id, payload, tag } = await declaredAndPushed(page, ask);
+      await deliver(page, payload);
+      await showsCards(page, [cardOf(payload, false)]);
+
+      // The card's tap opens its item, as it does from anywhere; and Pane covers the item with its session's pane.
+      await tapCard(fresh, tag);
+      await setVisibility(page, "visible");
+      const item = page.getByTestId("item"), pane = page.getByTestId("pane");
+      await expect(item).toHaveAttribute("data-item", id, { timeout: LIVE_WAIT_MS });
+      await page.getByTestId("item-pane").click();
+      await expect(pane).toBeVisible();
+      await expect(page).toHaveURL(env.origin + ITEM_PREFIX + tag);
+      const length = await page.evaluate(() => history.length);
+
+      // The same card again, and its tap: the pane is gone and the item is in front, by one new entry at the same
+      // path that names no side screen.
+      await deliver(page, payload);
+      await showsCards(page, [cardOf(payload, false)]);
+      await tapCard(fresh, tag);
+      await expect(pane).toHaveCount(0);
+      await expect(item).toHaveAttribute("data-item", id);
+      await expect(page).toHaveURL(env.origin + ITEM_PREFIX + tag);
+      expect(await page.evaluate((): unknown => history.state), "the state of the entry in front").toEqual({ v: 1 });
+      expect(await page.evaluate(() => history.length), "one entry more than under the pane").toBe(length + 1);
+
+      // The pane's entry is one Back of the browser away, over the item still; and its own way back leads to the item.
+      await page.goBack();
+      await expect(pane).toBeVisible();
+      await expect(page).toHaveURL(env.origin + ITEM_PREFIX + tag);
+      await page.getByTestId("pane-back").click();
+      await expect(pane).toHaveCount(0);
+      await expect(item).toHaveAttribute("data-item", id);
+
+      // The poll is answered, so that no declared question is left standing.
+      const typed = typedIn(PROSE);
+      await option(page, "A").click();
+      await keepRecorded(page, typed, RECEIPT_WAIT_MS);
+
+      await settings(page, "on");
+      await turnOff(page, seen);
+    } finally {
+      answerWith(201);
+    }
+  });
+
   test("aReplacementTakesTheCardsPlaceSilently", async ({ fresh }, info) => {
     test.setTimeout(CARD_TEST_MS);
     const ask = askOf("line", info.project.name);

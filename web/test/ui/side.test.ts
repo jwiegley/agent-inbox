@@ -1242,7 +1242,7 @@ function paneBodyOf(view: PaneScreenView | null, more: Partial<PaneBodyDrawnProp
 // The pane's screen of the session `ares` as it draws `view`, its body within it.
 function paneScreenOf(view: PaneScreenView | null, more: Partial<PaneScreenDrawnProps> = {}, body: Partial<PaneBodyDrawnProps> = {}): El[] {
   return expand(PaneScreenDrawn({ sessionId: IDS.ares, turn: view === null ? undefined : view.turn, copy: () => undefined, copyLabel: "Copy", onBack: () => undefined,
-    children: PaneBodyDrawn({ view, atFoot: true, onLatest: () => undefined, onShowHere: () => undefined, ...body }), ...more })) as El[];
+    name: "ares-pipeline", children: PaneBodyDrawn({ view, atFoot: true, onLatest: () => undefined, onShowHere: () => undefined, ...body }), ...more })) as El[];
 }
 
 describe("the pane's screen (S6.9; the design, 7.8; the addendum, 4.14)", () => {
@@ -1263,7 +1263,10 @@ describe("the pane's screen (S6.9; the design, 7.8; the addendum, 4.14)", () => 
     const back = byTestId([bar], "pane-back"), copy = byTestId([bar], "pane-copy");
     expect([bar.tag, back.tag, back.props["aria-label"], back.props.class, (back.children[0] as El).props["data-icon"]]).toEqual(["header", "button", "Back", "btn btn--icon btn--quiet", "back"]);
     const [title] = all([bar], (el) => el.tag === "h1") as [El];
-    expect([title.props.class, title.props.tabindex, textOf(title)]).toEqual(["bar-title", -1, "Pane"]);
+    // The heading names the session beside `Pane` (J63): the word, a space, and the name it is handed, in a span of its own.
+    expect([title.props.class, title.props["data-testid"], title.props.tabindex, textOf(title)]).toEqual(["bar-title", "pane-title", -1, "Pane ares-pipeline"]);
+    const named = byTestId([title], "pane-session");
+    expect([named.tag, textOf(named)]).toEqual(["span", "ares-pipeline"]);
     expect([copy.tag, textOf(copy), copy.props.disabled, (copy.children[0] as El).props["data-icon"]]).toEqual(["button", "Copy", undefined, "copy"]);
     press(back);
     press(copy);
@@ -1282,6 +1285,16 @@ describe("the pane's screen (S6.9; the design, 7.8; the addendum, 4.14)", () => 
     expect(all(drawn, (el) => el.tag === "a" || el.tag === "input" || el.tag === "textarea" || el.tag === "select")).toEqual([]);
     expect(all(drawn, (el) => el.tag === "button").map((el) => el.props["data-testid"])).toEqual(["pane-back", "pane-copy"]);
     for (const absent of ["pane-line", "pane-elsewhere", "pane-show-here", "pane-latest"]) expect(withId(drawn, absent), absent).toEqual([]);
+  });
+
+  // J63: what the heading names is core's to say (paneSessionName of
+  // core/side/detailScreens.ts), and the screen draws the name it is handed:
+  // `Positron item` for a Positron session, and until the fleet has said
+  // that the session is none.
+  it("thePanesHeadingReadsPaneAndPositronItemForASessionCoreNamesSo", () => {
+    const drawn = paneScreenOf(null, { name: "Positron item" });
+    const [title] = all(drawn, (el) => el.tag === "h1") as [El];
+    expect([title.props["data-testid"], textOf(title), textOf(byTestId([title], "pane-session"))]).toEqual(["pane-title", "Pane Positron item", "Positron item"]);
   });
 
   // X4 of W4's fix wave: the box says that it is a region which scrolls by
@@ -1551,6 +1564,10 @@ describe("the pane's screen is wired to core and holds no rule (Q24)", () => {
     // What became of the copy is core's to say (CopySaid, J46): the press hands it the write, and the port's answer is its outcome.
     expect(pane).toContain("const command = model.attach();\n    if (command !== null) void said.copy(() => copyText(command));");
     expect(pane.match(/copyText\(/g)).toHaveLength(1);
+    // What the heading names of the session is core's (paneSessionName, J63), read of the fleet's model in each drawing: the screen reads no title of its own.
+    expect(pane).toContain("name={paneSessionName(sessionId, session.fleet)}");
+    expect(pane.match(/paneSessionName\(/g)).toHaveLength(1);
+    expect(pane).not.toMatch(/\.title\b/);
     // The record is this pane's on this screen, made on the page's clock, and is told when the screen goes.
     expect(pane).toContain("const said = useMemo(() => new CopySaid(now, (error) => session.fault(error)), [session, sessionId, now]);");
     expect(pane).toContain("useEffect(() => () => said.gone(), [said]);");

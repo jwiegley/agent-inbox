@@ -219,7 +219,8 @@ export class LastResponseDrawn<D> {
 
 // The name the fleet gives the screen `what`; null where the fleet has not
 // said that its session is no Positron one (`titleIsPositron`). It is read
-// for that judgement alone, and is put in no title.
+// for that judgement and for a pane's heading (`paneSessionName`), and is
+// put in no title.
 function nameOf(what: FleetShown, fleet: FleetModel | null): string | null {
   switch (what.type) {
     case "fleet":
@@ -261,6 +262,18 @@ export function titleIsPositron(what: FleetShown, fleet: FleetModel | null): boo
 // and before any read.
 export function paneTitleIsPositron(sessionId: string, fleet: FleetModel | null): boolean {
   return titleIsPositron({ type: "session", id: sessionId }, fleet);
+}
+
+// What the heading of the pane of the session `sessionId` names beside
+// `Pane` (John's decision J63 of 2026-11-24): the session's title as its row
+// has it, its id where it has none, read of the fleet's model in memory,
+// which an open pane is a view of; and `Positron item` in the name's place
+// exactly where `paneTitleIsPositron` is true, by the one judgement: for a
+// Positron session, and until the fleet has said that the session is none.
+// The name is drawn in the screen's content alone, as a detail's heading
+// draws it, and goes to no title, no URL, no entry's state and no store.
+export function paneSessionName(sessionId: string, fleet: FleetModel | null): string {
+  return nameOf({ type: "session", id: sessionId }, fleet) ?? L.positronItem;
 }
 
 // Whether the page's title names no item (P9; C1.6): `itemIsPositron`, the

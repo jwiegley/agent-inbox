@@ -1187,10 +1187,10 @@ export function topicRowSpoken(name: string, line: string, asOf: string | null):
 // Lines.swift. The pane's one control, which copies the command that attaches a terminal to the session.
 export const copy = "Copy";
 
-// C11.7; John's decision J46 (2026-11-22). What a pane's Copy reads, in the button's place, for about 2 seconds after a copy the browser took.
+// C11.7; John's decisions J46 (2026-11-22) and J62 (2026-11-24). What a pane's Copy reads, in the button's place, for about 2 seconds after a copy the browser took, and what the page's notice line reads for about 2 seconds after `Copy id` on a row, an item or a chat, by the same outcome.
 export const copied = "Copied";
 
-// C11.7; John's decision J46 (2026-11-22). What a pane's Copy reads, in the button's place, for about 2 seconds after a copy the browser refused or could not make.
+// C11.7; John's decisions J46 (2026-11-22) and J62 (2026-11-24). What a pane's Copy reads, in the button's place, for about 2 seconds after a copy the browser refused or could not make, and what the page's notice line reads for about 2 seconds after `Copy id` on a row, an item or a chat, by the same outcome.
 export const couldNotCopy = "Could not copy.";
 
 // Lines.swift. The control that shows and hides the inspector.

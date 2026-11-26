@@ -96,6 +96,7 @@
 import { useSignal } from "@preact/signals";
 import type { ComponentChildren, VNode } from "preact";
 import { useEffect, useMemo, useRef } from "preact/hooks";
+import { copyId } from "../../core/app/copyId";
 import type { InboxApp } from "../../core/app/inboxApp";
 import type { KeyAction } from "../../core/app/keyMap";
 import { openChatFromList } from "../../core/app/openChat";
@@ -650,14 +651,15 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   };
   // An entry of the menu, which then shuts. Drop is sent only once John has
   // confirmed it: the entry opens its confirmation, whose way back is the
-  // control that opened the menu.
+  // control that opened the menu. Copy id says what became of the copy on the
+  // page's passing notice, as core has it (copyId of core/app/copyId.ts; J62).
   const act = (which: MenuAct): void => {
     const from = opener.current;
     over.shutMenu();
     switch (which) {
       case "read": return void current?.markRead(false);
       case "noise": return void current?.markRead(true);
-      case "copy": return void (shownId === null ? undefined : copyText(shownId));
+      case "copy": return void (shownId === null ? undefined : copyId(shownId, copyText, session.line));
       case "chat": return void (screen === null ? undefined : during(() => chatWithSession(screen.item)));
       case "drop": return void over.open(view, { kind: "drop" }, from);
     }
