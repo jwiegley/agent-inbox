@@ -1205,11 +1205,12 @@ test("aPinnedMenuOfSevenAnswersItsSixthFromMoreOptions", async ({ fresh }) => {
 // declared pinned over the composer, as the held chip's case stages the two. The bottom then changes by John's own
 // hand: the composer takes the focus, and the pinned panel is collapsed, which moves everything that stands there.
 // A tap on the chip Yes and one on the pinned option A, each at the control's own point and inside that wait, send
-// nothing and answer nothing, and both are drawn waiting for as long as the clock stands. Once the settle time was
-// let pass both take a press, and one press on the chip is one message, its word, which the session's pane takes.
-// Nothing is written to the pinned question, whose declaration ends by hera's own rule once the session has said
-// more. A finger's tap in the phone projects and a mouse's click in the desktop ones, on a device of the test's
-// own, whose clock is the test's.
+// nothing and answer nothing, and both are drawn waiting for as long as the clock stands. What the taps did to
+// John's writing is stated as built, a mouse's click leaving him writing and a finger's tap not, which is a
+// finding. Once the settle time was let pass both take a press, and one press on the chip is one message, its
+// word, which the session's pane takes. Nothing is written to the pinned question, whose declaration ends by
+// hera's own rule once the session has said more. A finger's tap in the phone projects and a mouse's click in the
+// desktop ones, on a device of the test's own, whose clock is the test's.
 test("aChipAndAPinnedOptionTakeNoTapForTheSettleTimeAfterTheBottomChanged", async ({ fresh }, info) => {
   test.setTimeout(LONG_TEST_MS);
   // The clock is the test's own from before the first page of the profile.
@@ -1236,9 +1237,10 @@ test("aChipAndAPinnedOptionTakeNoTapForTheSettleTimeAfterTheBottomChanged", asyn
   const typed = typedIn(PROSE);
   const newest = (await agentIds(page)).at(-1);
   // A tap at the middle of `control`, whatever state it is drawn in: a finger's on a phone, a mouse's click elsewhere.
+  const finger = info.project.name.endsWith("-phone");
   const tapAt = async (control: Locator): Promise<void> => {
     const at = await middleOf(control);
-    if (info.project.name.endsWith("-phone")) await page.touchscreen.tap(at.x, at.y);
+    if (finger) await page.touchscreen.tap(at.x, at.y);
     else await page.mouse.click(at.x, at.y);
   };
   // `control` is drawn waiting: disabled, and saying that it is busy.
@@ -1263,11 +1265,28 @@ test("aChipAndAPinnedOptionTakeNoTapForTheSettleTimeAfterTheBottomChanged", asyn
   await waits(yes, "the chip, while the clock stands inside the wait");
   await waits(first, "the pinned option, while the clock stands inside the wait");
 
-  // Once the wait has had its time both take a press, and one press on the chip sends its word. A tap on a control
-  // that is drawn waiting may itself take the focus from the composer, as a finger's did in Chromium, and the panel
-  // then opens out a frame later, a move of the bottom of its own, with its own wait: so what the taps began is let
-  // finish first, and the settle time is let pass after it.
+  // What the taps did to John's writing, by the order in which an engine tells of each (web/README.md, "A finger's
+  // tap on a control that is drawn waiting ends John's writing"). A control that waits is drawn disabled and takes
+  // no focus, so the tap on the chip took the focus from the composer to nothing. A mouse's press does that while
+  // it is down (pointerdown, the composer's blur, pointerup), and core's record keeps John writing through a blur
+  // under a press on the bottom (`blurred` of src/core/chat/writing.ts): the panel stays collapsed. A finger's tap
+  // does it once the finger was lifted (pointerdown, pointerup, the blur), in WebKit and in Chromium alike: the
+  // record reads a blur that nothing caused, writing ends, and the panel opens out a frame later, under the
+  // finger, a move of the bottom of its own, with its own wait. That is a finding against the record's rule that a
+  // press on a control of the bottom keeps him writing, not mended by the task that found it and stated here as
+  // built: the mend turns the phone projects' two lines into the desktop projects'.
   await letPass(page, FRAMES_MS);
+  await expect(composer, "the tap on the chip took the focus from the composer").not.toBeFocused();
+  if (finger) {
+    await expect(chat, "as built: a finger's tap on a chip that is drawn waiting ended John's writing").not.toHaveAttribute("data-writing", "true");
+    await expect(panel, "as built: the pinned panel opened out under the finger").not.toHaveAttribute("data-collapsed", "true");
+  } else {
+    await expect(chat, "a mouse's click on a chip that is drawn waiting left John writing").toHaveAttribute("data-writing", "true");
+    await expect(panel, "the pinned panel stayed collapsed under the pointer").toHaveAttribute("data-collapsed", "true");
+  }
+
+  // Once the wait has had its time both take a press, and one press on the chip sends its word: the settle time is
+  // let pass after what the taps began, since a panel that opened out began the bottom's wait anew.
   await letPass(page, SETTLE_MS);
   await expect(yes).toBeEnabled();
   await expect(first).toBeEnabled();
