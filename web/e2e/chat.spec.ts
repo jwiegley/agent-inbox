@@ -21,7 +21,9 @@
 // its Task 32: case 38, Chat from a row while hera is slow to answer, which
 // pushes no chat once John has opened another row or gone to Settings; and
 // what the ruling D16 still owed a browser, Done for now by the trailing
-// swipe on a chat's row and by the full swipe.
+// swipe on a chat's row and by the full swipe. And its Task 34, what W3 left
+// to a browser: under the page's stopped clock, a chip and a pinned option
+// take no tap for the settle time after the bottom changed.
 // web/README.md, "The W3 runbook rows", names the row each test stands for.
 //
 // The run has one fleet, which the four projects use one after another, and
@@ -47,6 +49,8 @@
 // each undone inside its hold, and three Chats that open dev-prose's chat
 // and are no holds. A run of the swipe's case alone first writes one message
 // in dev-menu's chat, which hera holds unsent at the session's menu.
+// Its case of Task 34, the bottom's wait, types one line in every project:
+// a chip's word, into dev-prose's pane.
 // It leaves dev-menu at an open menu, with messages of John's held in its
 // chat under their Send again; dev-prose's chat in the stream; dev-limited's
 // chat out of it and no hold on that session; the steward's question open;
@@ -64,8 +68,8 @@ import {
   typedOnce,
 } from "./support/fleet";
 import {
-  ACT_WAIT_MS, backToTheStream, dump, HAND_MS, HOLD_S, itemWrites, LIST_SETTLE_MS, member, noticeSaid, open, openItem, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton,
-  rowOf, SETTLE_MS, standInClipboard, swipe, waitedOut, WRITE_WAIT_MS,
+  ACT_WAIT_MS, backToTheStream, dump, FRAMES_MS, HAND_MS, HOLD_S, itemWrites, letPass, LIST_SETTLE_MS, member, middleOf, noticeSaid, open, openItem, question,
+  RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS, standInClipboard, stopClock, swipe, waitedOut, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
 import { holdBack } from "./support/parity";
@@ -1193,4 +1197,93 @@ test("aPinnedMenuOfSevenAnswersItsSixthFromMoreOptions", async ({ fresh }) => {
   } finally {
     settleMenu();
   }
+});
+
+// The bottom's wait, under the page's stopped clock (the parity pass's Task 34; what W3 left to a browser: the
+// pre-flight ruling D4, `BottomStill` of src/core/chat/still.ts, one clock for everything under the chat's list).
+// dev-prose's chat with hera's chips under its newest message, a yes/no question, and a poll that the session
+// declared pinned over the composer, as the held chip's case stages the two. The bottom then changes by John's own
+// hand: the composer takes the focus, and the pinned panel is collapsed, which moves everything that stands there.
+// A tap on the chip Yes and one on the pinned option A, each at the control's own point and inside that wait, send
+// nothing and answer nothing, and both are drawn waiting for as long as the clock stands. Once the settle time was
+// let pass both take a press, and one press on the chip is one message, its word, which the session's pane takes.
+// Nothing is written to the pinned question, whose declaration ends by hera's own rule once the session has said
+// more. A finger's tap in the phone projects and a mouse's click in the desktop ones, on a device of the test's
+// own, whose clock is the test's.
+test("aChipAndAPinnedOptionTakeNoTapForTheSettleTimeAfterTheBottomChanged", async ({ fresh }, info) => {
+  test.setTimeout(LONG_TEST_MS);
+  // The clock is the test's own from before the first page of the profile.
+  await fresh.clock.install();
+  const asked = "Shall I wait out the settle time, " + info.project.name + "?";
+  later(PROSE, asked, { unposted: true });
+  scan();
+  const { page, seen } = await ownDevice(fresh, 0);
+  await expect(chatRow(page, PROSE)).toBeVisible({ timeout: ROW_WAIT_MS });
+  const poll = "ask:" + declare(PROSE, ["--ask", "Which lane waits while the bottom settles, " + info.project.name + ".", "--option", "A|The first", "--option", "B|The second"]);
+  scan();
+  await openChat(page, PROSE);
+  const chat = page.getByTestId("chat"), composer = page.getByTestId("composer"), panel = pinnedOf(page, poll);
+  const yes = page.locator('[data-testid="chip"][data-word="Yes"]'), first = pinnedOption(page, poll, "A");
+  await expect(page.locator(AGENTS).filter({ hasText: asked }).last()).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(panel).toBeVisible({ timeout: ROW_WAIT_MS });
+  // hera takes the chat out of the stream once the pass after the declaration finds the yes/no question gone from
+  // the pane, and the bottom then offers Next: a move of the bottom at a time of hera's own, awaited before the
+  // clock is stopped, as the held chip's case awaits it.
+  await expect(chat, "the chat has left the stream").toHaveAttribute("data-bottom", "next", { timeout: ROW_WAIT_MS });
+  await expect(page.getByTestId("chip")).toHaveText(["Yes", "No"]);
+  await expect(yes).toBeEnabled();
+  await expect(first).toBeEnabled();
+  const typed = typedIn(PROSE);
+  const newest = (await agentIds(page)).at(-1);
+  // A tap at the middle of `control`, whatever state it is drawn in: a finger's on a phone, a mouse's click elsewhere.
+  const tapAt = async (control: Locator): Promise<void> => {
+    const at = await middleOf(control);
+    if (info.project.name.endsWith("-phone")) await page.touchscreen.tap(at.x, at.y);
+    else await page.mouse.click(at.x, at.y);
+  };
+  // `control` is drawn waiting: disabled, and saying that it is busy.
+  const waits = async (control: Locator, what: string): Promise<void> => {
+    await expect(control, what).toBeDisabled();
+    await expect(control, what).toHaveAttribute("aria-busy", "true");
+  };
+
+  // The page's clock stands from here on. The composer takes the focus, and the pinned panel is collapsed: the bottom changed.
+  await stopClock(page);
+  await composer.click();
+  await letPass(page, FRAMES_MS);
+  await expect(composer).toBeFocused();
+  await expect(chat).toHaveAttribute("data-writing", "true");
+  await expect(panel).toHaveAttribute("data-collapsed", "true");
+  // A tap on the chip and one on the pinned option, inside the wait: no message is sent, and nothing is answered.
+  await tapAt(yes);
+  await tapAt(first);
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(posted(seen), "a tap on a chip inside the bottom's wait").toEqual([]);
+  expect(itemWrites(seen), "a tap on a pinned option inside the bottom's wait").toEqual([]);
+  await waits(yes, "the chip, while the clock stands inside the wait");
+  await waits(first, "the pinned option, while the clock stands inside the wait");
+
+  // Once the wait has had its time both take a press, and one press on the chip sends its word. A tap on a control
+  // that is drawn waiting may itself take the focus from the composer, as a finger's did in Chromium, and the panel
+  // then opens out a frame later, a move of the bottom of its own, with its own wait: so what the taps began is let
+  // finish first, and the settle time is let pass after it.
+  await letPass(page, FRAMES_MS);
+  await letPass(page, SETTLE_MS);
+  await expect(yes).toBeEnabled();
+  await expect(first).toBeEnabled();
+  await yes.click();
+  await expect.poll(() => answered(seen), { message: "the chip sent its word", timeout: WRITE_WAIT_MS }).toEqual([202]);
+  expect(posted(seen)).toEqual([expect.objectContaining({ text: "Yes", shown_message_id: newest })]);
+  // The word is typed into the session, once, and nothing was written to the pinned question.
+  await page.clock.resume();
+  await typedOnce(PROSE, typed, "> Yes");
+  expect(posted(seen), "one press, one message").toHaveLength(1);
+  expect(itemWrites(seen), "nothing was written to the pinned question").toEqual([]);
+  // The session has said more since it declared its question, so the declaration ends by hera's own rule, and the
+  // question leaves the chat's bottom or stands there resolved: the test leaves no question of its own open.
+  await expect.poll(() => pinnedOf(page, poll).evaluateAll((panels) => (panels.length === 0 ? "gone" : panels[0]?.getAttribute("data-bar") ?? "none")),
+    { message: "the declared question has left, or is resolved", timeout: ROW_WAIT_MS }).toMatch(/^(?:resolved|gone)$/);
+  // And the session's reply to the word has brought the chat back into the stream, for the tests that open it from its row.
+  await page.getByTestId("chat-back").click();
+  await expect(chatRow(page, PROSE), "the chat is a row of the stream again").toBeVisible({ timeout: ROW_WAIT_MS });
 });

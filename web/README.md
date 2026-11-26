@@ -716,7 +716,13 @@ so that the next such case finds none open. A case that only opens a sheet
 or a confirmation on `dev-1` and closes nothing may run in both desktop
 projects, before `theStewardsQuestionFromMoreToApplied`. The first case
 that asks so is `aStewardsLetterWithAConditionIsSentFromItsDetailsPanel`
-(the parity pass's Task 24), the last test of `zz-steward.spec.ts`.
+(the parity pass's Task 24), and behind it stand the three of its Task 34,
+the last tests of `zz-steward.spec.ts`:
+`aLetterAndAConditionOutliveTheBrowsersBack`,
+`aLetterChosenOnAQuestionThatChangedIsNotKept` and
+`sentThenAppliedShowsOnAStewardsDetailPanel`. The last of them lets its
+letter go, and the steward applies it: its `dropSteward()` then finds no
+question open and returns null, which the case holds.
 
 **The specs that restart the gateway** (`e2e/support/restart.ts`,
 `notifier.ts` and `log.ts`; their proof is `e2e/zzzz-harness.spec.ts`). A
@@ -1657,6 +1663,7 @@ open decision 3; W7 takes them should one engine not be enough).
 | `noMenuOfAChatOffersNotAQuestion` | chat | C3.3, case 46 of the reviews' list, by the parity pass's Task 31, on a device of the test's own: the menu of `dev-prose`'s chat's row in the stream, opened by the row's More, and the menu of the chat's bar's More each hold `Copy id` and no `Not a question`, the row's no action `noise`; the chat's screen draws no menu of an item's screen (`item-menu`); and nothing of it writes to hera | desktop |
 | `copyIdOnAChatsMenuSaysCopiedOnTheNotice` | chat | John's J62 (the parity pass's Task 49), in `dev-prose`'s chat, opened from its row: `Copy id` of the chat's menu hands the test's own clipboard the chat's id, the menu shuts, and the page's notice, recorded from before the press, said nothing, then `Copied` in the success tone, then nothing again; nothing of it writes to hera | all four |
 | `aPinnedMenuOfSevenAnswersItsSixthFromMoreOptions` | chat | John's J60 (the parity pass's Task 24), in `dev-menu`'s chat with its menu of seven open (`menuOf("seven")`): the pinned panel shows four options and More options, which takes its press once the panel's controls wait no more; the sheet lists all seven, and the sixth, which only the sheet lists, tapped there closes the sheet and is one answer, 202, with the key hera served for it, by the path `screen`; `dev-menu` is brought back to its own menu (`settleMenu`) | all four |
+| `aChipAndAPinnedOptionTakeNoTapForTheSettleTimeAfterTheBottomChanged` | chat | the pre-flight ruling D4, what W3 left to a browser, by the parity pass's Task 34, on a device of the test's own, under the page's stopped clock: `dev-prose`'s chat with hera's chips Yes and No under a yes/no question and a declared poll pinned over the composer; the composer takes the focus and the pinned panel is collapsed, which moves the bottom; a tap on the chip Yes and one on the pinned option A, each at the control's own point and inside that wait, send no message and write nothing to any item, and both are drawn disabled and busy while the clock stands; once the settle time was let pass both take a press, and one press on the chip is one message, `Yes`, with the newest agent message the document listed, which the session's pane takes once; nothing is written to the pinned question, which leaves or stands resolved | all four; a finger's tap in the phone projects |
 | `whatWasSentIsWhatTheDomListedAtTheClick` | handover | the design's 7.7, points 1 to 3, as an invariant under a race: three messages, each sent while a question of the session's is on its way to the list, with Send pressed at once, at the very drawing that lists a new message of the agent's, and once the round's question stands; each request's `shown_message_id` is the newest agent message that the document listed at its own click | all four |
 | `aMessageQueuedOfflineCarriesTheValueOfItsTap` | handover | 7.7's point 4, and the app's row 2, its first half: a message sent while hera cannot be reached reads `Queued: sends when hera answers`, has no place in the list, and waits in the outbox with what the document listed at its tap; hera's chat takes a newer message meanwhile; once hera answers the message goes, once, with the tap's value, though the document lists a newer message by then | all four |
 | `aQueuedMessageKeepsItsValueAcrossAReload` | handover | 7.7's point 4 across a reload: the page loaded again while cut off shows the chat not listed, `Offline: opens when hera answers` under its composer, and the outbox's record as it was; once hera answers the message goes, once, with the tap's value | all four |
@@ -2843,6 +2850,9 @@ e2e/zz-steward.spec.ts` runs them, in about a minute for each project.
 | `underMoreOptionsAndUnderDropsConfirmationADigitAndESendNothing` | zz-steward | section 8, case 11 of the reviews' list, its Drop half, and the rest of case 14, by the parity pass's Task 31: with Drop's confirmation open over the steward's question a digit and E write nothing and the confirmation stands; Escape closes it, nothing dropped, the item stays, and the focus is on the item's More, which opened the menu Drop was chosen from; every write to the question, were one ever sent, is cut on its way and still noted | desktop |
 | `theStewardsQuestionFromMoreToApplied` | zz-steward | the steward's question: More, the letter sheet that sends nothing without a letter, Drop's confirmation cancelled, then a letter with its condition, which hera takes, and its two receipts on the strip: sent to the steward, then applied | chromium-desktop |
 | `aStewardsLetterWithAConditionIsSentFromItsDetailsPanel` | zz-steward | John's J60 (the parity pass's Task 24), behind the tests that spend `dev-1`: the steward asks again (`askSteward`), and on its detail of the Fleet the new question's panel carries its two letters and `Reply (letter, condition)`, and no More, no Chat, no Not a question and no More options; Reply opens the letter sheet over the detail, on the question as the panel shows it, its Send waiting for a letter; a letter and a condition, sent, are one answer that holds both, 202, by the path `screen`; the sheet goes and the detail stands; the fleet closes the question as the test ends (`dropSteward`) | chromium-desktop |
+| `aLetterAndAConditionOutliveTheBrowsersBack` | zz-steward | S6.4 and C3.3, case 31 of the reviews' list, its personal half, by the parity pass's Task 34, behind the tests that spend `dev-1`, on a device of the test's own: the steward asks again; on the question's own screen Reply is opened, the letter B chosen and the condition `only until the fixture lands` typed; the browser's Back, with the sheet open, leaves the item for `/stream`, with no item and no sheet; the item opened again from its row, Reply shows B chosen, A not, and the condition as typed; no write to any item was made; the fleet closes the question as the test ends | chromium-desktop |
+| `aLetterChosenOnAQuestionThatChangedIsNotKept` | zz-steward | S6.4, C3.3 and 7.6, case 32, by the parity pass's Task 34, behind the tests that spend `dev-1`, on a device of the test's own: the steward asks again; the letter A is chosen with a condition and the item left by the browser's Back; the question then changes under the same item: its read whole is served with another ask and a higher `rev`, under the digest that is that version's own by the client's function, and that version is joined to the page's next sync as an event after hera's own (`alter`, `withItem`, `digestOf`); the item opened again shows the other question, and Reply opens with no letter chosen and the condition as typed; Send is disabled and its key sends nothing, until a letter is chosen on the words now shown; no write to any item was made | chromium-desktop |
+| `sentThenAppliedShowsOnAStewardsDetailPanel` | zz-steward | S10.6 and C11.2, the dashboard's row 11, its clause of the receipts, by the parity pass's Task 34, behind the tests that spend `dev-1`, on a device of the test's own under no hold: the steward asks again; on its detail of the Fleet the letter A is tapped on the panel of the new question, one answer, 202, by the path `screen`, with no condition; the strip over the detail reads `Sent \u00B7 the steward applies it at its next turn` and then `\u2713 Applied`, each read at the change of the document; and the panel's own bar reads that `Sent`, and after it nothing but hera's line of the answered question, `Answered A \u00B7 {n} s`; the fleet's drop at the test's end finds no question open and returns null | chromium-desktop |
 
 What these tests found of the page and of hera, and what they leave:
 
@@ -2902,6 +2912,8 @@ for each project.
 | `hidingThePageCoversItAndDropsTheText` | positron | the cover and the purge (section 8): hidden, the page is covered and the row under the cover reads `Positron item`; shown again it reads so until the read it then makes has brought the text back | all four |
 | `offlineAPositronItemTakesNoAnswerAndNoSwipe` | positron | C1.6 out of hera's reach: loaded again offline, the row reads `Positron item` and offers no answer, a full swipe names nothing and leaves Open, the item's bar is `loading` with no option, and nothing is written or queued; in reach again the text is read and the question answered | all four; the swipe in the phone projects |
 | `afterMarkReadAndAHiddenPageTheStreamHoldsNoPositronText` | positron | C1.6 on the stream's screen, case 48 of the reviews' list (below, "The cases the reviews' fixes owe, by number"): a Positron row marked read from the list with its text on it, by its own button or, on a phone, by the button that a swipe from its trailing edge leaves: the strip names its session; hidden, the page is covered, the strip's line names `Positron item` in the session's place, and nothing the page draws or keeps holds a word of the question, of its options or of its session; shown again the line stays so, and the row that Undo brings back reads `Positron item` until its text is read again | all four; the swipe in the phone projects |
+| `aPositronReplysTextIsGoneAfterAHiddenPageAndAfterTheIdlePurge` | positron | C1.6 and section 8, case 34 of the reviews' list, by the parity pass's Task 34, on a device of the test's own whose clock is the test's: a question declared for `dev-positron`, which read whole is served with a router's Reply beside what hera said of it (no Positron item of the fleet has a Reply, and no digest covers one); words are typed into the Reply's sheet and never sent; hidden, the page is covered, no sheet stands under the cover, no field holds the words and nothing the page keeps does; shown again no sheet opens by itself, and the Reply opened by hand once the text is back holds nothing; the words typed again and ten idle minutes by the page's clock (below, "The waits a spec respects"): the sheet is gone, the bar reads `Positron item`, no field holds the words, and the page asked for nothing of the item; with the clock the machine's again a press brings the text back, and the Reply opened by hand holds nothing; no write to any item was made, and the question is then answered by its option | all four |
+| `afterTheIdlePurgeAKeyAloneBringsAPositronItemsTextBack` | positron | section 8, the screens' review's N16, case 37, by the parity pass's Task 34 and its plan's decision 12, on a device of the test's own whose clock is the test's: a question declared for `dev-positron` on its own screen; ten idle minutes by the page's clock: the bar reads `Positron item` under that title, the page draws no word of the question, of its options or of its session, and asks for nothing of the item, neither the item whole nor the rows' text; one key, R, which opens nothing on an item with no Reply: one read of the item, answered by the test with the body hera served for that read before the clock was moved, and the touch the page reports of the key, answered by the test as hera answers one; the question and its two options are on screen; the clock the machine's again, the question is answered by its option | desktop |
 | `aHostileContextDrawsOnlyTheElementsTheParserNames` | hostile | P3 on `dev-menu`'s item, read whole with a Markdown context of markup, a script, a link that would run code, a link to the page's own origin, three addresses that may be links, two links with nothing to read (case 47 of the reviews' list, by the parity pass's Task 33: `[](<https://a.example>)`, and a label that is a zero-width space alone), a table and a fenced block: only the parser's elements are drawn; the two links with nothing to read are their characters; exactly three anchors, each opened apart from the page (`target="_blank"`, `rel="noopener noreferrer"`) with its host in the span after it; no handler on any element; nothing ran; and the guard's lists are empty, so nothing was asked of another origin, the picture least of all | all four |
 | `hostileTextInAnAskALabelATitleAndACommandIsDrawnAsText` | hostile | P1: markup as `dev-menu`'s question, its first option's label and its session's title, and as the command of `dev-permission`'s dialog, is drawn as its characters; the page's title stays the Inbox's; and a tap on that version is refused 409 `item_changed` by hera, which holds other words | all four |
 | `aFormShowsItsStep` | states | S6.11: the sample `c17-poll` as the first of three steps reads `1 of 3` over its options | all four |
@@ -3034,7 +3046,13 @@ leave:
   pane: each of the three typed operations a project makes there, an
   answer to `dev-menu`'s menu and the steward's Digest and letter, is
   undone inside its hold, and its check holds the pane's typed lines to
-  themselves. Many of those lines are the
+  themselves. The parity pass's Task 34 adds to both: a fourth such
+  operation in `fleet-detail`, the Digest of the detail's wait, undone
+  like the others; and lines that are typed, a chip's `> Yes` into
+  `dev-prose` in every project (`chat`), `> Retry it` into `dev-positron`
+  in every project and once more in the desktop ones (`positron`, cases
+  34 and 37), and one letter into the steward's pane in
+  `chromium-desktop` (`zz-steward`). Many of those lines are the
   same words, `> Keep` above all. A check that counted how often a line
   stood in the pane
   before and after, as these specs did, stops holding there: the count
@@ -3260,6 +3278,46 @@ point and how it is drawn, whatever the pointer's state, and
 `itemWrites(seen)` is every POST under `/v1/items/`, for a test that says
 nothing was written.
 
+**Ten idle minutes are the page's clock's** (the parity pass's Task 34;
+its plan's decision 12; `tenIdleMinutes` of `e2e/positron.spec.ts`). The
+idle purge is found due by the session's tick, a second apart, once ten
+minutes have passed on the page's clock since John's last input. A case
+stops the clock, puts it ten minutes on (`page.clock.setSystemTime`, which
+runs no timer) and lets it pass a tenth of a second at a time until the
+tick has purged. The clock is not run through the ten minutes
+(`letPass`): under a clock that stands no byte of the stream arrives in
+the page's time, and the stream's own 45 s without one would end it, which
+ten idle minutes with hera heard never do. What the page signs under a
+clock ten minutes on hera refuses, 401, with the browser's line in the
+console: so nothing of the page's may reach hera until the clock is the
+machine's again (`page.clock.setSystemTime(Date.now())`, then `resume`),
+and what it asks meanwhile is answered by the test, from what hera served
+before (`answerFrom`). Two things ask then. The purge takes every whole
+copy that a screen holds, a personal item's among them (`leftFront` of
+`src/core/item/copies.ts`), so an item's screen that stands idle reads the
+personal items its pass draws once more at once, the item it comes to
+next among them, each one read of the device's thirty a minute; a
+Positron item it reads only at John's next input. And that input, a key
+or a press, is a touch the page reports (`POST /v1/presence`). Case 37
+holds both: the idle page asks for nothing of the Positron item, and one
+key is one read of it.
+
+**A finger's tap on a chip that is drawn waiting ends John's writing**, in
+Playwright's Chromium with touch (found by the parity pass's Task 34, and
+not mended there: it writes nothing). While John writes, a press on a
+control of the chat's bottom keeps him writing (`pressed` of
+`src/core/chat/writing.ts`), by the `pointerdown` that the chat's root
+hears. A control that waits is drawn disabled and takes no focus: at a
+finger's tap on such a chip the composer lost the focus to nothing,
+writing ended at once, and the pinned panel opened out a frame later,
+under the finger, which moved the bottom and began its wait anew. Which
+of the record's rules ended it, the tap's press not heard or lifted before
+the blur, was not looked into. A mouse's click on the same chip took the
+focus from the composer too, and left him writing. So
+`aChipAndAPinnedOptionTakeNoTapForTheSettleTimeAfterTheBottomChanged` lets
+what its taps began finish before it lets the settle time pass. Whether a
+phone's own browser does the same is John's to see on the device.
+
 What the cases of these waits found of hera and of the fleet:
 
 - **hera paces a device.** One device has two risky answers a minute, five
@@ -3375,7 +3433,27 @@ depth of a new item's context in the time log
 second item logged at 100, with the context's scroller no longer its item's
 own (its key, in `src/ui/item/ItemScreen.tsx`). Case 29 found a rule
 missing, the row of the item under its own pane, which was written with it
-(below, in the table).
+(below, in the table). Its Task 34 built the cases 31, 32, 34 and 37, each
+seen in the same two ways, the failing run in `chromium-desktop`; and, of
+no number, what W3 and W4 left to a browser, the bottom's wait and a
+detail's under the stopped clock
+(`aChipAndAPinnedOptionTakeNoTapForTheSettleTimeAfterTheBottomChanged` of
+`e2e/chat.spec.ts` and
+`aDetailsOptionAndDigestTakeNoTapForTheSettleTimeAfterThePanelsChanged` of
+`e2e/fleet-detail.spec.ts`, with the one second of
+`aDoubleClickOnALowRowOpensItsDetailAndNoChat` read from that clock), and
+the dashboard's row 11, its receipts on a steward's detail
+(`sentThenAppliedShowsOnAStewardsDetailPanel` of `e2e/zz-steward.spec.ts`).
+With the bottom's clock made to wait for nothing (`waits` of
+`src/core/chat/still.ts`) the three of the waits fail, seen in
+`chromium-phone`: the chip's tap sends its word, the option's tap on the
+detail writes, and the foot's Chat is drawn free at once. With a settled
+bar reading no receipt (`settledLine` of `src/core/item/answerBar.ts`) the
+row's case fails, the panel reading hera's line of the answered question
+with no `Sent` before it. Two things these cases met of the page, neither
+of them a write, are said where the waits are (above, "The waits a spec
+respects"): what an idle page asks after its purge, and a finger's tap on
+a chip that is drawn waiting.
 
 Six more cases of that last round are of no number: they hold its own
 rulings. `theUndoStripMovesNoRowWhateverBecomesOfIt` and
@@ -3439,13 +3517,13 @@ it").
 | 28 | A held Reply moves on and is logged answered; a held No, then chat pushes the chat and leaves one answered record | Built, by W7's Task 33: `aHeldReplyMovesOnAndIsLoggedAnswered` and `aHeldNoThenChatPushesTheChatAndLeavesOneAnsweredRecord` (dialog), in the four projects, the time log read from everything the page keeps (`dump`). The second reads the router copy's capability and holds either way: under the director's corrected line, which every run since has used, it is the branch without No, then chat that runs, and the branch with it was written from the row 6 test and has not been run. With the item of a held Reply no longer closed as answered (`sheetEnded` of `src/core/item/screenModel.ts`) the first fails, the log holding no record of the item |
 | 29 | Open A, J to B, click A's row: A shows; Open pane from A's row menu while A shows opens the pane | Built, by W7's Task 33: `aRowOfAnItemBehindThePassShowsItAndItsMenuOpensThePane` (stream), in the two desktop projects, at 1,440 and at 800 wide. Since the entry follows the pass (J56) the row of the item behind the pass is a new entry, which the case holds. And the case found the other half of the W2 review's N1: the row of the item under its own pane was dead, its open writing nothing at the path already shown. That open is the way back to the item now, as a panel's title over its own item is since X10 (`listStep` of `src/core/app/routes.ts`, with its unit test `anOpenFromTheListOfTheItemUnderAScreenPushedOverItIsTheWayBack`), the history no longer for it; without that rule, as the case first ran, it fails, the pane still in front after the click |
 | 30 | From 700, Open pane from a row's menu while that item's pane is in front: no second entry, one Back returns | Built, by W7's Task 33: `openPaneTwiceFromARowsMenuIsOneEntry` (stream), in the two desktop projects. With the screen in front made an entry again (`pushStep` of `src/core/app/routes.ts`) it fails, the history one entry longer after the second Open pane |
-| 31 | A letter and a condition chosen, the browser's Back, Reply again: both there; on a Positron steward question, gone after the page was hidden | W7 |
-| 32 | A letter chosen with a condition, the item left, the question changed under the same letters: Reply opens with no letter, the condition kept, and Send waits | W7 |
+| 31 | A letter and a condition chosen, the browser's Back, Reply again: both there; on a Positron steward question, gone after the page was hidden | Built, by W7's Task 34, the personal half: `aLetterAndAConditionOutliveTheBrowsersBack` (zz-steward), in `chromium-desktop` alone, on a question the steward asks again. With nothing found of what is kept of a letter sheet (`of` of `KeptLetters`, `src/core/item/sheets.ts`) it fails, Reply opening with no letter chosen. The Positron half is held in Vitest, `aPositronItemsKeptWordsGoAtThePurge` of `test/core/item/sheets.test.ts`, and has no browser case: the fixture fleet cannot ask a steward's question on a Positron session. Its steward's session is of the group `conductor`, and a question declared for `dev-positron` (`dev-fleet declare`) is an `ask:` item, which has no Reply at all (C8.12; `gateway/agent_inbox/shape/declared.py`), so no letter sheet opens on it: the letters travel by a Reply via `steward-condition`, which the steward's shaper alone serves (`shape/steward.py`) |
+| 32 | A letter chosen with a condition, the item left, the question changed under the same letters: Reply opens with no letter, the condition kept, and Send waits | Built, by W7's Task 34: `aLetterChosenOnAQuestionThatChangedIsNotKept` (zz-steward), in `chromium-desktop` alone, on a question the steward asks again, which the test changes under its item on its way to the page: another ask, a higher `rev`, and the digest that is that version's own. With a kept letter given back whatever digest the version on screen was served under (the sheet's opening, `ConditionSheet` of `src/core/item/sheets.ts`) it fails, Reply opening with the letter A chosen |
 | 33 | The cover with a Reply sheet, More options, the review and the phone's filter open: hidden, no dialog is open; shown, none reopens, and the Reply's text is there when it is opened again | Built, by W7's Task 33: `theCoverShutsEveryDialogAndNoneReopens`, a test of that name in each of two specs, in the four projects: the Reply's sheet and More options in `item`, and the review and the phone's filter in `stream`. A row's menu and, from 700, the filter's panel are no modal dialog: the cover lies over each as over the rest of the page, each is in the page under it and stands open as John left it once the page is shown, which the stream's test reads in the two desktop projects. With the root's cover no longer told to the item's record (`src/ui/item/ItemScreen.tsx`) the item's test fails, and with a sheet over the list kept under the cover (`drawn` of `src/core/stream/over.ts`) the stream's, the review's in a desktop project and the filter's on a phone, each with a dialog open under the cover |
-| 34 | A Reply sheet on a Positron item with text typed is gone after the page was hidden, and after the idle purge | W7 |
+| 34 | A Reply sheet on a Positron item with text typed is gone after the page was hidden, and after the idle purge | Built, by W7's Task 34: `aPositronReplysTextIsGoneAfterAHiddenPageAndAfterTheIdlePurge` (positron), in the four projects. No Positron item of the fleet has a Reply, so the declared question, read whole, is served with a router's Reply beside what hera said of it, and nothing is sent from its sheet. Two rules hold it, and each was taken out by itself: with the flow's Positron drafts kept through a purge (`purge` of `src/core/app/session.ts`) it fails after the hidden page, the Reply opened again holding the words; and with a Positron item's sheet no longer let go at a purge (`ItemOver` of `src/core/item/over.ts`) it fails after the ten idle minutes, the sheet standing on the idle page |
 | 35 | `/item/<tag>` cold: the item's way back, Escape and Review land on `/stream` in the same entry; an item opened from a row goes back by the browser's Back, through a reload too | Built, by W7's Task 33: `aColdItemGoesBackToTheStreamInItsOwnEntry` (item), in the four projects: the way back everywhere, and Escape and Review in the two desktop projects, where the list beside the cold item holds the pass to the polls by its filter (on a phone a cold item's pass is unfiltered and comes to a chat that waits for a reply, whose screen offers no way on that writes nothing). The same entry is held by `history.length` and by a mark on the window that a load of the page would lose. And, since the entry follows the pass (J56), a reload after J, or after the down chevron on a phone, shows the item the pass moved to. With every entry's way back made the browser's own (`wayBack` of `src/core/app/routes.ts`) it fails at the cold item's way back, the page gone to the entry before |
 | 36 | Phone, the thirtieth row opened, Back: the row in view and selected, its shut group opened; a touch clears the mark | Built, by W7's Task 33: `theThirtiethRowIsInViewAndSelectedAfterBack` (stream), in the two phone projects. The thirty rows are notices of a host out of reach, made as `longStream` makes its own and joined with that host down, so that they stand under a group, which `longStream`'s rows, items of hera, do not; the stream's opening is held, since its first frames are hera's own health. With no place owed (`ReturnPlace` of `src/core/stream/screen.ts`) it fails, the group shut after Back |
-| 37 | After the idle purge a key alone brings a Positron item's text back | W7 |
+| 37 | After the idle purge a key alone brings a Positron item's text back | Built, by W7's Task 34: `afterTheIdlePurgeAKeyAloneBringsAPositronItemsTextBack` (positron), in the two desktop projects, by the parity plan's decision 12: the ten minutes are the page's clock's, and the read that the key brings is answered by the test with the body hera served for it before. The key is R, which opens nothing on an item with no Reply. With a key no longer told to the item's screen as John's input (`itemKey` of `src/ui/keys.ts`) it fails, the bar reading `Positron item` still after the key |
 | 38 | Chat from a row with hera delayed, another row or Settings opened meanwhile: no chat pushed | Built, by W7's Task 32: `chatFromARowWithHeraDelayedPushesNoChatOnceHeLeft` (chat), in the four projects. With the push no longer asked where the page stands (`stillWhere` of `src/core/stream/screen.ts`) it fails, the chat pushed over the item that was opened meanwhile |
 | 39 | From 700, an answer held, the list's filter opened: the strip's Undo brings the item back | Built, by W7's Task 32: `theStripsUndoBringsTheItemBackWhileTheFilterIsOpen` (item), in the two desktop projects. The deciding press is Return on the strip's Undo, the filter's panel standing open: a click's pointer, coming down outside the panel, shuts it first. With the strip's Undo given to the screen in front (`undoTaker` of `src/ui/keys.ts`) it fails, the hold cancelled and the pass left where it stood |
 | 40 | Two old answers, a double tap on Discard at a phone's width and at 700: one remains each time; the same for Send, one POST | W7 |
@@ -4685,8 +4763,10 @@ files make some 33 to 36 in a phone project and 39 to 42 in a desktop one:
 one of `chat-harness`, four of `chat-positron`, nine of `chat-scroll`,
 eight of `handover`, and eleven to fourteen of `chat` in a phone project and
 seventeen to twenty in a desktop one (row 8's real message, which W7 added,
-is one of them), as its three sends that hera refuses with a 422 are
-counted or not. The four of a desktop project that the fix
+is one of them; the chip's word of the bottom's wait, which W7's Task 34
+added in every project, is one more than these counts), as its three sends
+that hera refuses with a 422 are counted or not. The four of a desktop
+project that the fix
 wave added are its held presses: an answer of `dev-menu`'s menu, a chip's
 word, a Send again and a message that is undone; the Send again's case
 sends a message of its own besides where the chat holds none that was not
@@ -4767,7 +4847,9 @@ parked by name):
     on them.
   - A browser case with the stopped clock for the bottom's wait: a chip and
     a pinned option that take no tap for the settle time after the bottom
-    changed. Unit tests in core hold it.
+    changed. Unit tests in core hold it. (Built by the parity pass's Task
+    34: `aChipAndAPinnedOptionTakeNoTapForTheSettleTimeAfterTheBottomChanged`
+    of `e2e/chat.spec.ts`.)
   - The handover's runbook rows in WebKit, should one engine not be enough.
     (The working fixture session for phase 2A's row 8, `Queued; the session
     is working`, which was parked here, is built: `dev-fleet set <title>
@@ -5443,7 +5525,7 @@ rest of the native header on the Fleet's own line (E18).
 | 8 | `row8ThreeTapsReachASessionsChat` | fleet-detail | the message and its reply: sending in a chat is the chat's specs' (above, "The W3 runbook rows"), and the dashboard's specs write nothing into a chat |
 | 9 | `row9APositronSessionsRowDetailAndTitle`, `aPositronSessionsDetailAndPaneLeaveNothingBehind` | fleet, positron | the app switcher's card: a browser has none, and the cover over a hidden page stands for it |
 | 10 | `row10ASessionsDetail` | fleet-detail | |
-| 11 | `row11TheStewardsDetail`; `row11TheDecisionJohnGaveIsListed` in `chromium-desktop` alone | fleet-detail, zz-steward | the Digest's reply in the steward's chat: the Digest is undone inside its hold. `Sent` and then `Applied` on a detail's panel is Vitest's, the fleet asking the steward's question once |
+| 11 | `row11TheStewardsDetail`; `row11TheDecisionJohnGaveIsListed` and `sentThenAppliedShowsOnAStewardsDetailPanel` in `chromium-desktop` alone | fleet-detail, zz-steward | the Digest's reply in the steward's chat: the Digest is undone inside its hold. `Sent` and then `Applied` on a steward's detail is `sentThenAppliedShowsOnAStewardsDetailPanel` of zz-steward since the parity pass's Task 34, on a question the steward asks again (`askSteward`), in `chromium-desktop` alone: one engine holds the clause, as it holds the decision's |
 | 12 | `row12ThePausedSteward` | fleet-detail | |
 | 13 | `row13AConductorThatIsNeithersIsASessionWithItsMark` | fleet | a message sent there, which the fleet's stand-in refuses for a session with no pane |
 | 14 | `row14ATopic` | fleet | |
@@ -5475,7 +5557,8 @@ focuses in a browser where the unit tests hold them in core:
 | `escapeInTheSearchClearsItThenLeavesItAndOnlyThenGoesBack` | fleet-wide | with `dev-prose`'s detail beside the list and words typed in the search: Escape empties the field, which keeps the focus; Escape again leaves the field; the detail stands through both, and a third Escape goes back from it | desktop |
 | `aPhoneHasNoInspectorAndNoSort` | fleet-wide | in one column the inspector's button, the inspector and the table's sort are absent on the stream, where I does nothing, on an item and on the Fleet | phone |
 | `backInOneColumnReturnsToTheRowJohnOpened` | fleet | the list's last session's row brought on screen, so that the list stands below its top, and opened: after the detail's own way back the row is in the viewport, selected, and the list is not at its top; and the same through the detail's Pane, the pane's way back and the detail's | phone |
-| `aDoubleClickOnALowRowOpensItsDetailAndNoChat` | fleet-detail | a double click at a point that is on a session's row of the list and, once that row's detail is drawn, on the foot's Chat: the detail of that session opens, Chat takes a press within a second, hera is asked for no chat, and the page stands on the detail at `/fleet` | phone |
+| `aDoubleClickOnALowRowOpensItsDetailAndNoChat` | fleet-detail | a double click at a point that is on a session's row of the list and, once that row's detail is drawn, on the foot's Chat, on a device of the test's own, under the page's stopped clock since the parity pass's Task 34: the detail of that session opens, the foot's Chat is drawn disabled and busy while the clock stands inside the detail's wait, and takes a press once a second of the page's clock was let pass; hera is asked for no chat, and the page stands on the detail at `/fleet` | phone |
+| `aDetailsOptionAndDigestTakeNoTapForTheSettleTimeAfterThePanelsChanged` | fleet-detail | the fleet plan's stillness of a detail, what W4 left to a browser, by the parity pass's Task 34, on a device of the test's own under a hold of 5 s, under the page's stopped clock, on the steward's detail: a tap on the option A of its question's panel and one on Digest, each at the control's own point and inside the wait of the detail's first drawing, write nothing, and both are drawn disabled and busy while the clock stands; once the settle time was let pass both take a press, and one press on Digest is one POST, 202, undone inside its hold; a Digest's answer moves the detail's clock, so the option is drawn waiting anew and a tap on it writes nothing; nothing is typed into the steward's pane; every write to the steward's question, were one ever sent, is cut on its way and still noted | all four; a finger's tap in the phone projects |
 | `noLineMovesADetailsPanels` | fleet-detail | the parity pass's Task 17, on `dev-menu`'s detail and on the steward's: the foot's Chat is refused by the test in hera's own form (`refuse` on `POST /v1/chats`, 422 `chat_unavailable`), and its line is the page's passing notice, laid over the top of the detail's scroller and gone 2 s on; the options of the detail's panel, and on the steward's its Digest, are read before, while and after it stands, in one reading with the notice's words, and stand where they stood; nothing is written to any item | phone |
 | `aPositronSessionsDetailAndPaneLeaveNothingBehind` | positron | P9 for a session's detail and its pane, the plan's Review Focus 5, on `dev-positron`: the detail and the pane are titled `Positron item`; the pane's entry of the history holds the session's id and the client's word `pane` alone; after a reload on the pane the title reads so before any text shows; with the text read again, nothing the page keeps holds the session's title, the head of its last response's first block or a line of its pane that the page drew, under the address `/fleet`; hidden, the page is covered and the pane's text is gone, and shown again the view passes through `away` to `reading`, the text read anew; back on the detail, hidden and shown, the last response is absent until the detail is read again | all four |
 | `hostilePaneTextIsDrawnAsTextAndThePageStillAnswers` | hostile | P1 and the plan's Review Focus 4, on hera's own answer to each read of `dev-menu`'s pane with the hostile text as the pane's: markup, an escape sequence, a link that would run code, and one line of two million characters: the `pre` holds one text and no element; the markup and the link are their characters, the escape character is U+FFFD before its letters, and the text is cut, of no more than 1,002,000 characters; nothing ran; a click on Copy is taken and handled within 2 s; and the guard's lists are empty | all four |
@@ -5689,7 +5772,10 @@ parked by name):
     stand in flow above a detail's panels, as above the chat's list.
   - A browser case with the stopped clock for a detail's wait, a panel's
     option and Digest taking no tap for the settle time after the panels
-    changed; unit tests in core hold it.
+    changed; unit tests in core hold it. (Built by the parity pass's Task
+    34: `aDetailsOptionAndDigestTakeNoTapForTheSettleTimeAfterThePanelsChanged`
+    of `e2e/fleet-detail.spec.ts`, which also took the one second of
+    `aDoubleClickOnALowRowOpensItsDetailAndNoChat` off wall time.)
   - Rows of `SCREENS` in `e2e/support/look.ts`, and states of the gallery,
     for the session's detail, the steward's, the topic, the pane and the
     inspector.
