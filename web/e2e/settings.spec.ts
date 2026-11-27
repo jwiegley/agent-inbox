@@ -353,6 +353,10 @@ test("aThemeChosenInOneTabIsTheOthersAtOnce", async ({ fresh, guard, browserName
   await takeSettingsReports(guard, browserName, 1);
 });
 
+// The Home Assistant path as hera serves it to a run whose notifier is off, and its other states staged: a device
+// is named by a sync altered on its way (`alter`). The name that hera itself serves once the notifier is on for a
+// phone is held where a gateway runs so, by `step1TheNotifierIsOnForThePhoneAndPostsNothingForWhatStood` of
+// zzzz-notifier.spec.ts, and the path's `off` once that phone is revoked by its `row16RevokingThePhoneEndsThePath`.
 test("theHomeAssistantPathIsShownAndNotOffered", async ({ page, profile, guard, browserName }) => {
   const seen = watch(profile.context);
   await openStream(page);

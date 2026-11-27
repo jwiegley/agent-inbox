@@ -722,7 +722,12 @@ the last tests of `zz-steward.spec.ts`:
 `aLetterChosenOnAQuestionThatChangedIsNotKept` and
 `sentThenAppliedShowsOnAStewardsDetailPanel`. The last of them lets its
 letter go, and the steward applies it: its `dropSteward()` then finds no
-question open and returns null, which the case holds.
+question open and returns null, which the case holds. Behind that file
+the notifier's row 8 asks once more (`row8TheStewardsCardTakesALetter` of
+`e2e/zzzz-notifier.spec.ts`), and first drops a question that stands open:
+`zzz-handover-rows.spec.ts`, between the two files, starts the fleet again
+as new, and a new fleet asks `dev-1` again, as a fresh fleet has it where
+the notifier's file runs by itself.
 
 **The specs that restart the gateway** (`e2e/support/restart.ts`,
 `notifier.ts` and `log.ts`; their proof is `e2e/zzzz-harness.spec.ts`). A
@@ -2055,6 +2060,178 @@ leave:
   stream with the session's reply to row 7's message its newest, and the
   served bundle as it was.
 
+**The notifier's run, in the browser** (`e2e/zzzz-notifier.spec.ts`;
+`gateway/README.md`, "Phase 2C's notifier run" and "In the web mode"; the
+design's 5.6, 10.1 and D14). The gateway's sixteen rows were run by hand
+against the fixture fleet's fake Home Assistant, with the Simulator's app
+beside it. Here each row that a page can show is a test named for it, with
+a browser beside the phone: the phone is the fake's, its cards read and its
+buttons tapped through `dev-fleet tap` (`e2e/support/notifier.ts`), and
+the page is the worker's own, which shows what each tap left. The file is
+one of those that restart the gateway (above, "The specs that restart the
+gateway"): `chromium-desktop` alone, serial, behind `zzzz-harness.spec.ts`.
+Before its first test it starts the fake (`startFakeHa`), pairs a browser
+of its own as the phone (`phoneProfile`) and starts the gateway again with
+the fake's lines and `ha_iphone = "<the phone's name>"`
+(`restartGateway(withHa(...))`); after its last, whatever happened, it
+enables answers, resets the breaker, stops the fake, starts the gateway
+again on the `gateway.toml` that the setup wrote, and revokes the phone,
+and then holds that the file is the setup's and holds no `ha_` line.
+`AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/zzzz-notifier.spec.ts
+e2e/zzzz-harness.spec.ts --project=chromium-desktop` runs it, fourteen
+tests in some ten minutes, of which the outage's test waits three.
+
+The runs of 2026-11-26, at the director's `01a6eb0`, each on a gateway and
+a fleet of its own. The command above, with the file as it stands: 18
+passed in 11.5 minutes, this file 10.5 of them, between 21:47 and 21:59
+PST at loads of 3 to 6. The four last files that block the worker, in
+their order (`zz-steward`, `zzz-handover-rows`, `zzzz-harness`, this one),
+which is how a whole run meets the file, behind a fleet started again as
+new and with `dev-prose` bound to a discussion: 35 passed in 22.5 minutes,
+this file 13.9 of them, between 21:10 and 21:33 PST at loads of 7 to 17,
+with the file as it stands but for one rule added after it, that the card
+awaited carry the button of option 1. Two runs of those four files before
+that one each failed once in this file. The first failed at row 1, for an
+outage's return, which `freshCard` now waits out (below). The second
+failed at rows 3 and 4: the Watch's tap ended with the tool's exit 1 and
+no status. The assertion as it then stood kept nothing of what the tool
+had said, the same tap passed in the five other runs of the row, and the
+cause was not found; a tap's failure now says the tool's whole outcome
+(`holds`), what it printed on both streams among it.
+
+A blocking card goes 20 s after its question arrives and waits while a
+device is in front and was touched within the last 60 s. So every test
+that waits for a card hides its page first (`setVisibility`), which tells
+hera at once that the device has left the front, and a card stands some
+25 s after its question. "A card for `dev-menu`" is the spec's own
+`freshCard`: where the session's form stands open it is answered in its
+pane first (`1` and Enter, then a pass), the form is opened anew
+(`openForm`), and the card awaited is one that did not stand before,
+names the session and carries the button of option 1. `untilCard` alone
+would not do for it: the line that hera leaves under an earlier question's
+tag, as `Not sent`, keeps that question's title, so the first notification
+whose title holds `dev-menu` may be such a line. The steward's card and
+`dev-prose`'s are awaited by `untilCard`.
+
+hera gives a question no card of its own while an outage concerns it and
+for 180 s after that outage ended: the question joins the one summary
+(C7.8). The scanner's silence is such an outage, and a fleet started again
+as new opens one, since hera then knows of no pass until the new loop's
+first: `zzz-handover-rows.spec.ts`, two files before this one, starts the
+fleet again twice. Behind it, the file's first fresh question got `1
+blocking item from hera` and no card (seen on 2026-11-26, with the four
+files run in their order; the next such run's store held a
+`scanner-silent` episode that had cleared under 180 s before that
+question fell due). So where the fake took a summary and no card
+for a fresh question, `freshCard` waits the 180 s out, once, and asks
+again; a question that joins the summary a second time fails its test by
+that name. By itself the file meets no such return.
+
+| Row | Test | What it holds |
+|---|---|---|
+| Step 1 | `step1TheNotifierIsOnForThePhoneAndPostsNothingForWhatStood` | the sync's `health.notifier` reads `state` `ok` and `device` the name of the phone's pairing; Settings' path reads `ok` and that name, as served, with no control in it; the fake's record is empty before and after |
+| 1 | `row1ACardsLinkIsAPageOfThisOriginAndItsAnswerReadsFromTheIPhone` | a card for `dev-menu`: its Open prints `<origin>/item/<tag>`; `tap <tag> 1` is 202; the pane reads `Using Strict (Recommended) for the evaluation.`; the History's newest row is `dev-menu`'s and reads `Answered 1 from the iPhone` |
+| D14 | `theCardsLinkOpensItsItemAndLaterItsSettledBar` | the link's path opened in the page: the item's screen, its question holding `Which policy should be used for this`; `tap <tag> 2`: 202; a new page of the browser at the same address shows the item under the bar `resolved` |
+| 2 | `row2ARiskyAnswerWaitsForTheUnlock` | a card for `dev-permission`: `tap <tag> 1` exits 1 with `needs unlock` and no status, and the dialog stands; with `--unlocked` it is 202, the pane reads `The fixture tests pass.`, and no always-allow file is there |
+| 3 and 4 | `rows3And4LaterPostsNothingAndTheWatchAnswers` | a card for `dev-permission`, which carries Later: `tap <tag> later` exits 0 with the status 0, and the fake records a tap that posted nothing; the page still shows the dialog's row, and the dialog stands in its pane; `tap <tag> 1 --watch --stale --unlocked`: 202, the pane reads `The fixture tests pass.`, and the History's newest row reads `Answered 1 from the Watch` |
+| 5 | `row5APaneAnswerWithdrawsTheCardAndTheRow` | a card for `dev-menu`, its row on the page; `1` and Enter in the pane: within 90 s the fake took, under that tag, a body that holds `Answered in the pane` and after it a clear, and the row leaves the page |
+| 6 and 7 | `rows6And7AVoidedAndAUsedNonceAreRefused` | `tap <row 5's tag> 1 --stale`: 409 `nonce_invalid`, and the fake takes `Not sent` under the tag; `tap <row 1's tag> 1 --stale`: 409 `nonce_used`, and nothing more under the tag. The page is hidden for each tap, and the sync at its return (`watch`) tells it nothing of row 1's item, and of row 5's nothing but an item still out of the stream under `Answered in the pane` |
+| 8 | `row8TheStewardsCardTakesALetter` | the steward asks again (`askSteward`); the card's button for the letter A, by the word the card gives it: 202; the steward's detail lists `D-<n> HH:MMZ \u00B7 <q-id> A \u00B7 by John`; the panel of `stq:dev-steward:<q-id>` on that detail read nothing but hera's `Sent \u00B7 the steward applies it at its next turn` and after it `Answered A from the iPhone`; the steward's pane was typed `<q-id> A`; the History's newest row reads `Answered A from the iPhone` |
+| 9 | `row9WhileAnswersArePausedBothSaySo` | a card for `dev-menu`; `agent-inbox disable`; `tap <tag> 1`: 503 `writes_disabled`, and the fake takes `Not sent: answers paused on hera` under the tag; the page's line holds `Answers paused on hera`; `agent-inbox enable`: the segment is gone and the menu stands; the same button with `--stale` is 409 `nonce_used`; the tap of a card for a fresh question is 202 |
+| 14 | `row14WrongCallsAreRefusedThreeWrongSecretsTripTheBreakerAndTheTerminalClearsIt` | a card for `dev-menu`; `--user y` and `--no-user`: 403 `ha_user`; `--action nonsense`: 400 `ha_action`; `--secret x` three times: 401 `ha_secret` each. Health's breaker row reads `tripped since` with the note `Reset it at hera's terminal: agent-inbox breaker reset`, and its Writes section holds no control; option 1 pressed on the item's own screen: the strip reads hera's `Answers paused: too many in a short time. Reset it at hera's terminal: agent-inbox breaker reset.`, and the menu stands; `agent-inbox breaker reset`: the row reads `not tripped`, with no note |
+| 2D's row 6 | `g2dRow6ADeclaredChatsCardTakesAReply` | `dev-fleet declare dev-prose --ask "Which host takes the canary?" --blocking`: a card whose buttons hold `reply` and `done`; `tap <tag> reply --text "The fixture host takes it." --unlocked`: 202; in `dev-prose`'s chat a message of John's with that text, and one of hera's delivery lines (C11.4) under it. The pane is not read: whether the text is typed at once is the handover's rule, where its rows left `dev-prose` bound to a discussion |
+| 10 and 11 | `rows10And11AnOutageSaysSoAndARestartCountsWhatWasUnsent` | the fake stopped, and a fresh question on `dev-menu` and on `dev-permission`: within 240 s the page's line holds `Notifications down since HH:MM`; the gateway restarted (`restartGateway()`): the stream holds a notice `Gateway restarted with <n> unsent notifications`, or `1 unsent notification`; the fake started again on the port it had: within 120 s it takes a summary whose body holds `<n> blocking items from hera`, and the line holds no `Notifications down` |
+| 13 | `row13AReportShowsAsANoticeAndInTheLine` | `tap --report rate_limited --detail "Rate limit exceeded sending notification to x"`: 200, and within 15 s of a sync the stream holds a notice `Home Assistant's limit: <n> of 500 today`; `tap --report notify_failed`: 200, and the line comes to hold `Notifications down` |
+| 16 | `row16RevokingThePhoneEndsThePath` | `agent-inbox revoke <the phone's device>`; `tap <the newest tag> 1 --stale`: 403 `ha_device`; Settings' path reads `off` and names no device |
+
+Two rows are not run here. **Row 12**, the limited modes, takes the day's
+count set in the gateway's own store, which no test of a page writes: the
+page's half is `theFreshnessLineSaysWhatTheNotifierSays` of
+`e2e/parity.spec.ts`, which reads both segments from a staged health, and
+the policy's is `gateway/tests/test_policy.py`
+(`test_from_300_a_window_holds_one_card_and_from_450_only_the_hourly_summary`).
+**Row 15**, `ha_source`, shows nothing on a page: it is two more restarts
+of the gateway, on another `ha_host` and back, for a refusal that the
+phone alone hears. It is `gateway/tests/test_ha_intake.py`'s
+(`test_h2_the_source_and_the_body_and_h3_the_user_in_that_order`,
+`test_three_refusals_for_the_source_trip_the_breaker_and_the_users_never_do`).
+
+What the rows found of hera and of the fake, where the plan's text read
+otherwise, and what they leave:
+
+- **`dev-menu`'s card carries no Later.** A routine question with a
+  recommended option gets its answers and Open (C7.2), so `tap <tag> later`
+  on it is refused by the fake, `no button later`. Rows 3 and 4 are run on
+  the dialog's card, which carries Later, as the gateway's own run of row 3
+  was ("the pane's dialog untouched"); its answer asks for the unlock, so
+  the Watch's tap carries `--unlocked` beside `--watch --stale`.
+- **Later is the tool's status 0, not none.** `dev-fleet tap <tag> later`
+  prints `{"status": 0, "response": null, "fallback": null}` and `tap`
+  reads `http` 0 for it; `http` is null only where no such line was
+  printed, as for Open and for a tap that the fake refused. The row holds
+  the 0, and that the fake's record of the tap holds no response.
+- **A refused tap takes the card off the fake's phone**, as any tap of a
+  button does, and leaves the automation's own line under the tag. So row
+  14's later taps name the button with `--stale`, as the gateway's README
+  says of a button tapped after Later; `--action` looks for no button and
+  needs none.
+- **A card's Reply asks for the unlock** (`"auth": true`), so the declared
+  chat's reply carries `--unlocked`.
+- **A tap refused for paused answers has spent its button.** hera consumes
+  the nonce before it meets the pause (C7.3's H5), says `Not sent: answers
+  paused on hera` under the tag, and voids the tag's other buttons. Once
+  answers are enabled the same button is refused `nonce_used`, and it is
+  the card of a fresh question whose tap is taken, which the row holds in
+  the place of the plan's 202 for the stale tap.
+- **A notification's answer reads the winner's line, and `Sent` may pass
+  unseen.** On the steward's detail the panel of a question answered from
+  the phone reads hera's `Sent`, while the answer is typed and not yet
+  read back, and then `Answered A from the iPhone`, never `Applied`: an
+  answer given from a notification or on another device shows the winner's
+  line, as the gateway's row 8 was ruled. hera settles the letter in the
+  tick in which it reads the steward's answer, which may be the very next,
+  and the panel goes once the question is closed, so a page may draw
+  either line or neither: one run read both, the next the second alone.
+  The row holds that the panel read nothing else and in that order, and
+  takes its proof from what stays: the decision listed on the detail, the
+  letter in the steward's pane, and the History's row.
+- **A voided button's refusal is told of its item.** hera's `Not sent`
+  under the tag is counted in the item's `notified` (C7.5), which is an
+  event of that item: the sync after row 6's tap brings the item once, out
+  of the stream and under the reason it had. Row 7's tap, a second use, is
+  refused in silence, and the page is told nothing. The row holds both.
+- **`dev-prose` queues while its reply is read.** A session with a pane
+  replies at once, after which John's message reads no line. The test sets
+  `dev-prose` to queue (`queueOn`, ended in a `finally`) so that hera's
+  line stands under the reply for as long as the page reads it.
+- **Row 8 drops a question that stands open.** `zz-steward.spec.ts`
+  spends `dev-1`, but `zzz-handover-rows.spec.ts` behind it starts the
+  fleet again as new, and a new fleet asks `dev-1` again: the steward's
+  ledger read `dev-1` open when this file began, behind those files as on
+  a fresh fleet by itself (seen on 2026-11-26). The fleet refuses to ask
+  while a question is open, so the row begins with `dropSteward()`, which
+  closes nothing where none is open, and asks under the next id.
+- **During the restart the page holds none of the client.** Row 11 loads
+  the build's list (`/build.json`) before `restartGateway()`, as
+  `aRestartKeepsThePairingAndLeavesOneGateway` leaves its page, and opens
+  the stream again after it: a page in front through a restart is
+  `zzzz-restart.spec.ts`'s.
+- **What the file types and leaves.** Seven typed operations, every one a
+  tap of the phone's that hera took: `dev-menu`'s menu three times (rows 1
+  and 9, option 1; the link's test, option 2), `dev-permission`'s dialog
+  twice (row 2, and row 4 from the Watch), the steward's letter, and one
+  reply to `dev-prose`. The page's one answer, row 14's, is refused. A
+  question that stands open when a test asks a fresh one is answered in
+  its pane by the test. It leaves `dev-menu`'s menu and `dev-permission`'s
+  dialog open, as a fresh fleet has them, no question of the steward's
+  open, no queue on `dev-prose`, the breaker not tripped, answers enabled,
+  no fake running and `gateway.toml` as the setup wrote it; and in the
+  stream three notices of hera's own, unread, which stay until John reads
+  them: `Notification answer refused: user`, `Home Assistant's limit: <n>
+  of 500 today` and `Gateway restarted with <n> unsent notifications`.
+  `Notifications down` and the breaker's notice clear by themselves, the
+  first at the latest with the restart that turns the path off.
+
 **The History's run** (`e2e/history.spec.ts`, and the last test of
 `e2e/zz-steward.spec.ts`; S5.4, the design's section 8 and 7.3). The History
 end to end against the fixture fleet, in the four projects. The history is
@@ -2199,7 +2376,7 @@ files for one project, in a little over two minutes.
 | `storageReadsOneOfTheTwoLines` | `settings-storage` is one of 5.4's two lines |
 | `theQuickRepliesEditorKeepsHisList` | two replies added, the second moved up, the first edited, one removed, the store's `quick_replies` after each step; a reply of 41 characters reads `Not added: at most 40 characters, this one has 41.`, stays in its field and writes nothing; `1 of 12`; after a reload the rows and the record are the list he left |
 | `aThemeChosenInOneTabIsTheOthersAtOnce` | two pages of one browser: Dark chosen in the first, the second's root reads `data-theme="dark"` within 2 s and was not loaded for it; System chosen, the attribute is gone from both |
-| `theHomeAssistantPathIsShownAndNotOffered` | the path's state as the sync's `health.notifier` served it, no control in it, and no device named while hera names none; under a sync whose `notifier.device` is `Phone Safari` (`alter`), with the stream held, the path names it |
+| `theHomeAssistantPathIsShownAndNotOffered` | the path's state as the sync's `health.notifier` served it, no control in it, and no device named while hera names none; under a sync whose `notifier.device` is `Phone Safari` (`alter`), with the stream held, the path names it. The name that hera itself serves, with the notifier on for a phone, and `off` once that phone is revoked, are held by `e2e/zzzz-notifier.spec.ts` (`step1TheNotifierIsOnForThePhoneAndPostsNothingForWhatStood`, `row16RevokingThePhoneEndsThePath`) |
 | `theInstallHintShowsInATab` | a test's page is a tab: `Install: Add to Home Screen, Add to Dock, or the browser's Install` |
 | `theTimeLogIsAFileMadeInThePage` | a notice opened and left is a record of the log; `Export time log` downloads `agent-inbox-times.json`, an array that is the store's records, whose first has exactly the twelve keys, and no request is made between the press and the file |
 | `theStripsStepsMoveNoControlOfSettings` | `chromium-desktop` and `webkit-phone`, on a device of the test's own with the hold at 5 s, doubled, and one quick reply. A notice of `dev-limited`'s is marked read by its item's menu, its body carrying `"hold_ms":10000`, and Settings is opened within the hold, the strip standing over it with `Marked read \u00B7 dev-limited` and Undo: the tops of `open-key-map` and of the quick reply's Remove are read. Undo: hera cancels the hold, the strip holds nothing, and neither top has moved by more than half a pixel. The one mark was undone, and the notice stands in the stream |
