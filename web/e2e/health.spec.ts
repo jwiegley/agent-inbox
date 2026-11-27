@@ -5,7 +5,9 @@
 // the alarm of a device paired elsewhere, raised while the page is live and
 // while it is hidden, kept through a reload until Acknowledge and never
 // raised again (Review Focus 5); a double click on Acknowledge with two
-// alarms standing, which acknowledges one; Reload's coming, which moves no
+// alarms standing, which acknowledges one; a second press, a click of its
+// own, on the alarm that moved up under the first, which acknowledges
+// nothing (W7's Task 40); Reload's coming, which moves no
 // Acknowledge (W7's Task 17); the alarm of an answer that the
 // audit records in this device's name and its journal lacks (Review Focus
 // 3); the alarm of an audit record that does not link, past which
@@ -22,6 +24,7 @@
 // revokes; the alarm that the second test leaves standing, the one that the
 // double click's test leaves and the one that Reload's test leaves, is a new
 // device's, which the fixtures acknowledge before the next test's page runs. The stranger's alarm, the
+// two of the second press's test, the
 // chain's, both times, and the rewound audit's are raised on a device of the
 // test's own, so that none stands on the worker's profile for a later test,
 // whatever became of this one. A new device's alarm that the fixtures
@@ -30,9 +33,9 @@
 // acknowledgement would list it: no test here counts those rows on that
 // profile.
 //
-// What the file types and leaves, in a project. Typed operations: six,
-// each an answer to a poll declared for dev-prose, on four devices, with
-// `> Keep` typed into dev-prose's pane six times. It leaves no declared
+// What the file types and leaves, in a project. Typed operations: eight,
+// each an answer to a poll declared for dev-prose, on five devices, with
+// `> Keep` typed into dev-prose's pane eight times. It leaves no declared
 // question standing, no device of its own active, and on the worker's
 // profile no alarm but a new device's.
 import type { BrowserContext, Locator, Page } from "@playwright/test";
@@ -46,7 +49,7 @@ import { readEnv } from "./support/env";
 import { typedIn } from "./support/fleet";
 import { startPair, uniqueName } from "./support/gateway";
 import { fits } from "./support/look";
-import { ACT_WAIT_MS, alter, live, member, openStream, setVisibility, watch } from "./support/page";
+import { ACT_WAIT_MS, alter, FRAMES_MS, letPass, live, member, middleOf, openStream, SETTLE_MS, setVisibility, stopClock, watch } from "./support/page";
 import type { Watched } from "./support/page";
 import { movedSince, standsAtRest } from "./support/parity";
 
@@ -61,6 +64,8 @@ const NEW_DEVICE = /^New device paired: pw2-.+ \(web\), \d\d:\d\d$/;
 const ONE_ALARM = "1 alarm";
 // The id that the altered audit gives each answer recorded in the device's name: one that the device never signed.
 const STRANGER = "5d1f0c9a-7b3e-4a86-9c12-0e4f6a8b2d70";
+// The two ids that the second press's altered audit gives the device's two answers, one each.
+const STRANGERS: readonly string[] = ["6e2a1d0b-8c4f-4b97-ad23-1f5a7b9c3e81", "7f3b2e1c-9d5a-4ca8-be34-2a6b8cad4f92"];
 // The hash that the altered audit gives one record: 64 hex digits that link from nothing.
 const NO_LINK = "a".repeat(64);
 
@@ -78,6 +83,9 @@ const NOTHING_SENT_MS = 2_000;
 // alarms to be drawn anew after the first click, so that the second comes down where the next alarm's
 // Acknowledge now stands, and well inside the time a second click still counts as the same double click.
 const DOUBLE_CLICK_MS = 150;
+// How long after a press a second one of its own follows it, by the page's clock: inside the settle time of the
+// list that the first press drew anew (SETTLE_MS), and no later click of a double click.
+const SECOND_PRESS_MS = 150;
 // A test that pairs a browser, waits for the fleet and ends once a pane holds its answer.
 const HEALTH_TEST_MS = 300_000;
 // Every Acknowledge that Health draws.
@@ -330,6 +338,89 @@ test("aDoubleClickOnAcknowledgeLeavesTheNextAlarmStanding", async ({ page, fresh
   // And it goes on standing: nothing that the second click began is still on its way.
   await page.waitForTimeout(NOTHING_SENT_MS);
   expect(await alarmIds(page), "the alarm that stands a while after the double click").toEqual([lower]);
+  await expect(line).toHaveAttribute("data-alarms", "1");
+});
+
+// A second press on the alarm that moved up (W7's Task 40; what W5's fix wave parked for a browser: the settle time
+// of the list of alarms, AlarmAcks of src/core/health/controls.ts). The double click's case above stays green with
+// that wait taken out, the click's own count refusing its second click alone (web/README.md, "A double click
+// acknowledges one alarm, by two rules"): here each press is a click of its own, the first of its count, which the
+// wait alone refuses. The two alarms are a stranger's, raised on a device of the test's own, whose clock is the
+// test's: each of its two answers is served under an id that it never signed (`alter`). Under the page's stopped
+// clock the upper alarm's Acknowledge is pressed at its middle: that alarm is acknowledged, and the list is drawn
+// anew with the lower one in its place, its Acknowledge under the point, drawn waiting. 150 ms of the page's clock
+// later the same point is pressed again: nothing is acknowledged, and so too a millisecond short of the wait's
+// end. Once the wait has had its time the button takes a press again, and the lower alarm stands. A finger's tap
+// in the phone projects and a mouse's click in the desktop ones.
+test("aSecondPressOnAnAlarmThatMovedUpAcknowledgesNothing", async ({ fresh }, info) => {
+  test.setTimeout(HEALTH_TEST_MS);
+  const touch = info.project.name.endsWith("-phone");
+  // The clock is the test's own from before the first page of the profile.
+  await fresh.clock.install();
+  const one = declaredPoll(askOf("upper alarm", info.project.name));
+  const { page, deviceId } = await ownDevice(fresh, "press");
+  const line = page.getByTestId("freshness"), alarms = page.getByTestId("alarm");
+  // From now on each answer that the audit records in the device's name is served under an id of its own that the
+  // device never signed: one for each id that the device did sign, in every record that names it.
+  const given = new Map<unknown, string>();
+  await alter(page, SYNCS, (answer) => withRecords(answer, (record) => {
+    if (record["device_id"] !== deviceId || record["answer_id"] === null) return record;
+    if (!given.has(record["answer_id"])) given.set(record["answer_id"], STRANGERS[given.size] ?? STRANGER);
+    return { ...record, answer_id: given.get(record["answer_id"]) };
+  }));
+  await answered(page, one, typedIn(PROSE));
+  const other = declaredPoll(askOf("lower alarm", info.project.name));
+  await toTheStream(page);
+  await answered(page, other, typedIn(PROSE));
+  await syncNow(page);
+  await openHealth(page);
+  await expect.poll(() => alarmIds(page), { message: "the two alarms, one for each answer", timeout: ACT_WAIT_MS }).toHaveLength(2);
+  const [upper = "", lower = ""] = await alarmIds(page);
+  expect([upper, lower].sort(), "the two alarms that stand").toEqual(STRANGERS.map((id) => "stranger:" + id).sort());
+  await expect(line).toHaveAttribute("data-alarms", "2");
+
+  // The point of both presses: the middle of the upper alarm's Acknowledge, once it takes a press.
+  const acknowledge = alarms.first().getByTestId("alarm-ack");
+  await acknowledge.scrollIntoViewIfNeeded();
+  await expect(acknowledge).toBeEnabled();
+  const point = await middleOf(acknowledge);
+  const press = async (): Promise<void> => {
+    if (touch) await page.touchscreen.tap(point.x, point.y);
+    else await page.mouse.click(point.x, point.y);
+  };
+  // What stands at that point: the Acknowledge of which alarm, whether it is disabled, and what `aria-busy` says; null for none.
+  const under = (): Promise<{ alarm: string | null; disabled: boolean; busy: string | null } | null> => page.evaluate((at) => {
+    const button = document.elementFromPoint(at.x, at.y)?.closest('[data-testid="alarm-ack"]') ?? null;
+    if (button === null) return null;
+    return { alarm: button.closest('[data-testid="alarm"]')?.getAttribute("data-alarm") ?? null, disabled: button instanceof HTMLButtonElement && button.disabled, busy: button.getAttribute("aria-busy") };
+  }, point);
+  expect(await under(), "the upper alarm's Acknowledge stands under the first press").toEqual(expect.objectContaining({ alarm: upper, disabled: false }));
+
+  // The page's clock stands from here on. The first press acknowledges the upper alarm, and the list is drawn anew
+  // with the lower one in its place: its wait begins with that drawing, and none of it passes unasked.
+  await stopClock(page);
+  await press();
+  await expect(alarms).toHaveCount(1);
+  expect(await alarmIds(page), "the alarm that stands after the first press").toEqual([lower]);
+  await letPass(page, SECOND_PRESS_MS);
+  expect(await under(), "the lower alarm's Acknowledge stands under the second press, drawn waiting").toEqual({ alarm: lower, disabled: true, busy: "true" });
+  // The second press, a click of its own, at the same point: nothing is acknowledged.
+  await press();
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(await alarmIds(page), "the alarm that stands after the second press").toEqual([lower]);
+  await expect(line).toHaveAttribute("data-alarms", "1");
+  // And a millisecond short of the wait's end.
+  await letPass(page, SETTLE_MS - SECOND_PRESS_MS - 1);
+  expect(await under(), "the lower alarm's Acknowledge, a millisecond short of its wait's end").toEqual({ alarm: lower, disabled: true, busy: "true" });
+  await press();
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(await alarmIds(page), "the alarm that stands after a press a millisecond short of the wait's end").toEqual([lower]);
+
+  // Once the wait has had its time the button takes a press again; none is made, and the lower alarm stands.
+  await letPass(page, 1 + FRAMES_MS);
+  await expect(alarms.first().getByTestId("alarm-ack")).toBeEnabled();
+  await page.clock.resume();
+  expect(await alarmIds(page)).toEqual([lower]);
   await expect(line).toHaveAttribute("data-alarms", "1");
 });
 

@@ -13,9 +13,14 @@
 // screen pushed from the History is in front (John's decision J53): Back
 // from a result returns to the same words, results, selected row and scroll
 // place, with nothing asked of hera, and a hidden page or a History left by
-// the navigation keeps none of it. The undo that hera takes, and types to
-// the steward, is the last test of e2e/zz-steward.spec.ts, behind the one
-// answer the fleet's steward question is given (the pre-flight ruling F21).
+// the navigation keeps none of it; a chat that a row's own Chat opened is
+// such a screen too. And what W7's Task 40 holds beside them: a hurried
+// second press on the question that `Undo D-n` opens, which undoes nothing;
+// and the row of a chat that was put down by Done for now, which reads
+// hera's own words with the time in them. The undo that hera takes, and
+// types to the steward, is the last test of e2e/zz-steward.spec.ts, behind
+// the one answer the fleet's steward question is given (the pre-flight
+// ruling F21).
 //
 // The history is hera's, and the same for every device, so each test makes
 // what it reads: a poll declared for dev-prose and answered, a notice of
@@ -29,26 +34,30 @@
 // by the time it comes to this file, and a search is one more; the tests of
 // one device would spend one another's.
 //
-// What the file types and leaves, in a project. Typed operations: three,
-// each an answer to a poll declared for dev-prose, on three devices, with
-// `> Keep` typed into dev-prose's pane three times. dev-menu's menu is
-// answered once in its pane. A decision's undo is sent once and refused by
-// hera, which types nothing. It leaves dev-menu at its prompt with no card,
-// no hold on dev-limited, no declared question standing, and the steward's
-// question as it found it.
+// What the file types and leaves, in a project. Typed operations: four,
+// each an answer to a poll declared for dev-prose, on four devices, with
+// `> Keep` typed into dev-prose's pane four times. dev-menu's menu is
+// answered once in its pane. A decision's undo is sent twice, on two
+// devices, and refused by hera each time, which types nothing. dev-prose
+// says two questions of its own with no prompt before them, and its chat is
+// put down by Done for now between the two: the second brings it back. It
+// leaves dev-menu at its prompt with no card, no hold on dev-limited, no
+// declared question standing, dev-prose's chat in the stream with the
+// session's second question its newest message, and the steward's question
+// as it found it.
 import type { Locator, Page, Route, TestInfo } from "@playwright/test";
 import { SEARCH_DEBOUNCE_MS } from "../src/core/history/search";
 import { STREAM_IDLE_MS } from "../src/core/net/stream";
 import { fixture } from "../test/support/node";
 import { expect, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
 import { answered, declaredPoll, LIMITED, noNotice, noticeRow, openHistory, PROSE, raiseNotice, syncNow, toTheStream } from "./support/appPage";
-import { ownDevice } from "./support/chat";
+import { chatRow, openChat, ownDevice } from "./support/chat";
 import { digestOf, objectOf } from "./support/digest";
 import { readEnv } from "./support/env";
-import { answerMenuInThePane, openForm, typedIn } from "./support/fleet";
+import { answerMenuInThePane, later, openForm, scan, typedIn } from "./support/fleet";
 import {
-  ACT_WAIT_MS, alter, dump, goOffline, goOnline, HOLD_S, letPass, member, open, openStream, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, stopClock, takeCutLines,
-  waitedOut, WRITE_ID, WRITE_WAIT_MS,
+  ACT_WAIT_MS, alter, dump, FRAMES_MS, goOffline, goOnline, HOLD_S, letPass, member, middleOf, open, openStream, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, SETTLE_MS,
+  stopClock, takeCutLines, waitedOut, WRITE_ID, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
 
@@ -99,6 +108,16 @@ const DECISION = "D-9";
 const UNDO_PATH = "/v1/decisions/" + STEWARD + "/" + DECISION + "/undo";
 // Every read of the history, the first page, a later one and a search's.
 const HISTORY_READS = "**/v1/history*";
+// How long after a press a hurried second one follows it, by the page's clock: inside the settle time of what the
+// first press opened (SETTLE_MS), and long enough for the page to have drawn it.
+const DOUBLE_PRESS_MS = 150;
+
+// hera's reason for a chat that was put down (C1.5 `done_for_now`): its words, and the time of it as hera's clock reads it.
+const DONE_FOR_NOW = /^Done for now \d\d:\d\d$/;
+const DONE_CODE = "done_for_now";
+// The kind a chat's row reads (C11), and the name of a row's Chat (C11.6).
+const CHAT_KIND = "CHAT";
+const CHAT = "Chat";
 // The browser's own line in the console for hera's 404.
 const NOT_FOUND_LINE = "Failed to load resource: the server responded with a status of 404 (Not Found)";
 
@@ -145,6 +164,21 @@ async function press(row: Locator, control: Locator, touch: boolean): Promise<vo
   }
   await row.hover();
   await control.click();
+}
+
+// A press at the middle of `control`, brought into view first, whatever state it is drawn in, disabled too: a
+// finger's tap on a phone (`touch`), and a mouse's click elsewhere, which moves there first.
+async function pressAt(page: Page, control: Locator, touch: boolean): Promise<void> {
+  await control.scrollIntoViewIfNeeded();
+  const at = await middleOf(control);
+  if (touch) await page.touchscreen.tap(at.x, at.y);
+  else await page.mouse.click(at.x, at.y);
+}
+
+// `control` is drawn waiting: disabled, and saying that it is busy.
+async function drawnWaiting(control: Locator, when: string): Promise<void> {
+  await expect(control, when).toBeDisabled();
+  await expect(control, when).toHaveAttribute("aria-busy", "true");
 }
 
 // The ids of the items whose rows the History draws now, in the order drawn.
@@ -626,6 +660,117 @@ test("theDecisionsUndoAsksFirstAndSendsOnlyAfterTheAnswer", async ({ fresh, guar
   expect(takeLines(guard, NOT_FOUND_LINE)).toBe(1);
 });
 
+// A double press on `Undo D-n` (W7's Task 40; what W5's fix wave parked for a browser: the settle time of the
+// question before a decision's undo, UndoAsked of src/core/history/screen.ts over the one record of
+// src/core/app/asked.ts, proved in Vitest alone until now). The question opens in John's press, and its act, which
+// undoes, comes to stand under a hand that pressed a moment before. Under the page's stopped clock the row's Undo
+// is pressed, and 150 ms of that clock later, inside the question's wait, the question's act is pressed where it
+// stands: nothing is sent, the question stands, and its act is drawn waiting; so too a millisecond short of the
+// wait's end. Once the wait has had its time one press there sends the undo, once, confirmed and under the device's
+// hold, and hera, whose steward made no such decision, refuses it. A finger's tap in the phone projects and a
+// mouse's click in the desktop ones.
+test("aDoublePressOnUndoOfADecisionSendsOne", async ({ fresh, guard }, info) => {
+  test.setTimeout(HISTORY_TEST_MS);
+  const touch = info.project.name.endsWith("-phone");
+  // The clock is the test's own from before the first page of the profile.
+  await fresh.clock.install();
+  const { page, seen } = await ownDevice(fresh, HOLD_S);
+  const decided = await decidedSample();
+  await alter(page, HISTORY_READS, (answer) => {
+    const heras = objectOf(answer), items: unknown = heras["items"];
+    return { ...heras, items: [decided, ...(Array.isArray(items) ? items : [])] };
+  });
+  const undone = (): string[] => seen.paths("POST").filter((path) => path.startsWith("/v1/decisions/"));
+  await openHistory(page);
+  await historyRead(seen);
+  const row = listed(page, DECIDED), undo = action(row, "undo");
+  const asked = page.getByTestId("history-confirm-question"), confirm = page.getByTestId("history-confirm-undo");
+  await expect(row).toBeVisible({ timeout: ACT_WAIT_MS });
+  // The row's own Undo, in view, takes a press once the row has stood in its place for the list's settle time; a
+  // mouse has come over the row by then.
+  await undo.scrollIntoViewIfNeeded();
+  if (!touch) await row.hover();
+  await expect(undo).toBeEnabled();
+
+  // The page's clock stands from here on: the question's wait begins with the press that opens it, and none of it passes unasked.
+  await stopClock(page);
+  await pressAt(page, undo, touch);
+  await letPass(page, DOUBLE_PRESS_MS);
+  await expect(asked).toHaveText("Confirm: undo decision " + DECISION + ".");
+  await expect(confirm).toHaveText("Undo " + DECISION);
+  await drawnWaiting(confirm, "the question's act, 150 ms after the press that opened it");
+  // The second press, on the question's act: nothing is sent, and the question stands.
+  await pressAt(page, confirm, touch);
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(undone(), "the second press of a double press, on the question's act").toEqual([]);
+  await expect(asked).toHaveText("Confirm: undo decision " + DECISION + ".");
+  // And a millisecond short of the wait's end.
+  await letPass(page, SETTLE_MS - DOUBLE_PRESS_MS - 1);
+  await drawnWaiting(confirm, "the question's act, a millisecond short of its wait's end");
+  await pressAt(page, confirm, touch);
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(undone(), "a press a millisecond short of the wait's end").toEqual([]);
+  await expect(asked).toHaveText("Confirm: undo decision " + DECISION + ".");
+
+  // Once the wait has had its time, one press there sends the one undo, which hera refuses, and the strip reads her line.
+  await letPass(page, 1 + FRAMES_MS);
+  await expect(confirm).toBeEnabled();
+  await page.clock.resume();
+  await pressAt(page, confirm, touch);
+  await expect.poll(() => seen.responses("POST", UNDO_PATH), { timeout: WRITE_WAIT_MS })
+    .toEqual([{ status: 404, json: expect.objectContaining({ error: expect.objectContaining({ code: "unknown_decision", reason: NO_SUCH_DECISION }) }) }]);
+  expect(seen.bodies("POST", UNDO_PATH)).toEqual([{ confirmed: true, hold_ms: HOLD_S * 1_000, write_id: expect.stringMatching(WRITE_ID) }]);
+  await expect(page.getByTestId("strip-line")).toHaveText(NO_SUCH_DECISION);
+  await expect(asked).toHaveCount(0);
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(undone(), "the one undo, and none after it").toEqual([UNDO_PATH]);
+  // hera's 404 is the test's own doing.
+  await expect.poll(() => guard.console, "the browser's line for hera's 404").toContain(NOT_FOUND_LINE);
+  expect(takeLines(guard, NOT_FOUND_LINE)).toBe(1);
+});
+
+// The History's row of a chat that was put down (W7's Task 40; what W3 left to a browser, and W7's Task 27 holds in
+// core by `aChatsRowsReadHerasReasonAsSent` of test/core/history/days.test.ts). dev-prose asks a question of its
+// own with no prompt before it, and a pass pages it: the question is its chat's newest message, and the chat stands
+// in the stream, whatever a test before left of it. The chat is opened from its row and put down by Done for now,
+// under no hold: its row leaves the stream, and the History lists it under Today as a chat, with the reason that
+// hera's page served for it, letter for letter, which is hera's words for a chat put down and the time of it; the
+// row offers no action, a chat put down being neither answered nor marked read. Whatever became of the test, the
+// session then asks a second question, which brings its chat back into the stream (S7.3), where every later spec
+// finds it.
+test("aChatsRowReadsDoneForNowWithItsTime", async ({ fresh }, info) => {
+  test.setTimeout(HISTORY_TEST_MS);
+  const asks = askOf("chat's first word", info.project.name), asksAgain = askOf("chat's second word", info.project.name);
+  const { page, seen } = await ownDevice(fresh, NO_HOLD);
+  const row = chatRow(page, PROSE), saying = (text: string): Locator => page.locator('[data-testid="message"][data-from="agent"]').filter({ hasText: text });
+  later(PROSE, asks, { unposted: true });
+  scan();
+  try {
+    // The chat, with the session's question its newest message: nothing of the session's is on its way to the chat when it is put down.
+    await openChat(page, PROSE);
+    const chat = (await page.getByTestId("chat").getAttribute("data-item")) ?? "";
+    await expect(saying(asks), "the session's question, a message of its chat").toBeVisible({ timeout: ROW_WAIT_MS });
+    await page.getByTestId("done-for-now").click();
+    await expect.poll(() => seen.responses("POST", "/done").map((answer) => answer.status), { message: "hera took Done for now", timeout: WRITE_WAIT_MS }).toEqual([202]);
+    await expect(row, "the chat's row has left the stream").toHaveCount(0, { timeout: WRITE_WAIT_MS });
+
+    // Its row of the History, under Today: a chat's, with hera's reason as served, and no action.
+    await openHistory(page);
+    const left = today(page).locator(listed(page, chat));
+    expect(await reasonAsServed(left, seen, chat)).toMatch(DONE_FOR_NOW);
+    expect(member(member(served(seen, chat), "reason"), "code"), "the served reason's code").toBe(DONE_CODE);
+    await expect(left.getByTestId("history-kind")).toHaveText(CHAT_KIND);
+    await expect(left.getByTestId("history-row-title")).toHaveText(PROSE);
+    await expect(left.getByTestId("history-action")).toHaveCount(0);
+  } finally {
+    later(PROSE, asksAgain, { unposted: true });
+    scan();
+  }
+  // The session's second question brought its chat back into the stream.
+  await toTheStream(page);
+  await expect(row, "the chat's row is back in the stream").toBeVisible({ timeout: ROW_WAIT_MS });
+});
+
 test("offlineItKeepsItsRowsAndSaysSo", async ({ fresh, guard }, info) => {
   test.setTimeout(HISTORY_TEST_MS);
   const reason = reasonOf(info);
@@ -769,6 +914,57 @@ test("backFromAResultReturnsToTheSameWordsResultsRowAndPlace", async ({ fresh },
   } finally {
     noNotice();
   }
+});
+
+// The other screen that the History pushes over itself: the chat that a row's own Chat opens (what W7's Task 48
+// left to Task 40; `openHistoryChat` of src/core/history/screen.ts, which pushes only once hera has answered). A
+// poll of dev-prose's that this device answered offers Chat on its row of the History. The search, the poll's row
+// low in it, in view and selected as a key selects it; its Chat, which has hera open the session's chat and types
+// nothing: the chat's screen stands, and the History's is gone. The browser's Back: the same words, the same rows
+// in the same order, the row selected, and the scroller where it stood, with nothing asked of hera for the search.
+test("backFromAChatThatARowOpenedReturnsToTheSameWordsResultsRowAndPlace", async ({ fresh }, info) => {
+  test.setTimeout(HISTORY_TEST_MS);
+  const touch = info.project.name.endsWith("-phone");
+  const poll = declaredPoll(askOf("chat", info.project.name));
+  const { page, seen } = await ownDevice(fresh, NO_HOLD);
+  const named = requestsNaming(page, KEPT_WORD);
+  await answered(page, poll, typedIn(PROSE), RECEIPT_WAIT_MS);
+  // The search, a list of two panes and more, and the poll's row low in it, in view.
+  const { row, rows } = await searchedLow(page, seen, poll);
+  const field = page.getByTestId("history-search"), chat = action(row, "chat"), selected = page.locator('[data-testid="history-row"][data-selected="true"]');
+  expect(named(), "the one search").toEqual([KEPT_ASKED]);
+  await expect(chat).toHaveText(CHAT);
+  // The row is selected, as J or Tab selects it: the focus comes to its own control, with the list left where it stands.
+  await row.getByTestId("row-open").evaluate((control) => { if (control instanceof HTMLElement) control.focus({ preventScroll: true }); });
+  await expect(row).toHaveAttribute("data-selected", "true");
+  const offset = await scrolledTo(page);
+
+  // The row's Chat: hera opens the session's chat, and the page pushes it over the History, at its own tag's path.
+  await press(row, chat, touch);
+  await expect(page.locator('[data-testid="chat"][data-listed="true"]'), "dev-prose's chat, listed").toBeVisible({ timeout: WRITE_WAIT_MS });
+  await expect(page.getByTestId("history")).toHaveCount(0);
+  expect(new URL(page.url()).pathname).toMatch(/^\/item\/[0-9a-f]{16}$/);
+  expect(await keptOutsideTheScreen(page), "everything the page keeps, under the chat's screen").not.toMatch(KEPT_WORD);
+
+  // The browser's Back: the same words, the same rows in the same order, the row selected, and the scroller where it stood.
+  await page.goBack();
+  await expect(page.getByTestId("history")).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe("/history");
+  await expect(field).toHaveValue(KEPT_WORDS);
+  await expect(row).toBeVisible();
+  expect(await drawn(page), "the rows of the search, as before the chat was opened").toEqual(rows);
+  await expect(row).toHaveAttribute("data-selected", "true");
+  await expect(selected).toHaveCount(1);
+  await expect.poll(async () => Math.abs((await scrolledTo(page)) - offset), { message: "the scroller stands where it stood, at " + String(offset), timeout: ACT_WAIT_MS })
+    .toBeLessThanOrEqual(SAME_PLACE_PX);
+  await expect(row).toBeInViewport();
+
+  // Nothing was asked of hera for the search at the return, nor is anything once its pause would have had its time.
+  await waitedOut(page, SEARCH_DEBOUNCE_MS);
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(named(), "the one search, and none at the return").toEqual([KEPT_ASKED]);
+  expect(await drawn(page)).toEqual(rows);
+  expect(await keptOutsideTheScreen(page), "everything the page keeps, at the return").not.toMatch(KEPT_WORD);
 });
 
 test("aKeptSearchGoesWhenThePageWasHidden", async ({ fresh }, info) => {
