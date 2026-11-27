@@ -1,10 +1,12 @@
-// The port ledger's check (W7, Task 1; the plan's decision 1). test/PORT-LEDGER.md
+// The port ledger's check (W7, Tasks 1 and 43; the plan's decision 1). test/PORT-LEDGER.md
 // has one row for each Swift test file, and a row that reads `done` says that
 // every `@Test` of its file has a web test of its name or a reason. This tool
 // reads the names: the Swift tests as they stand (test/ledger/swift-tests.json,
 // written by `snapshot`), the titles of the web tests in a row's files, and the
 // map of exceptions (test/ledger/map.json), and says what is not accounted for.
-// test/ledger.test.ts holds the tree to it.
+// The UI tests are held by file: the ledger's second table has one row for each
+// file of the snapshot's `ui`, with its number of tests and the specs that stand
+// for it. test/ledger.test.ts holds the tree to it: no finding, for any file.
 //
 //   node scripts/ledger.mjs snapshot                  writes test/ledger/swift-tests.json
 //   node scripts/ledger.mjs report [<Swift file> ...]  the findings, by file
@@ -21,7 +23,7 @@ import { fileURLToPath } from "node:url";
 /** @typedef {{ as: string[] } | { none: string }} MapEntry */
 /** @typedef {Record<string, Record<string, MapEntry>>} LedgerMap */
 /** @typedef {{ rule: string, file: string, test: string | null, says: string }} Finding */
-/** @typedef {{ snapshot: Snapshot, rows: LedgerRow[], map: LedgerMap, titlesOf(path: string): string[] | null }} Checked */
+/** @typedef {{ snapshot: Snapshot, rows: LedgerRow[], ui: UiRow[], map: LedgerMap, titlesOf(path: string): string[] | null }} Checked */
 
 // From the repository's root: the Swift package's tests, and the app's UI tests.
 const CORE_TESTS = "app/AgentInboxCore/Tests/AgentInboxCoreTests";
@@ -35,9 +37,10 @@ const LEDGER = "test/PORT-LEDGER.md";
 /** @type {readonly string[]} */
 export const RULES = Object.freeze([
   "no-row", "stale-row", "count", "state", "counterpart-missing", "unaccounted", "map-target", "map-reason", "map-stale", "state-none",
+  "ui-no-row", "ui-count", "ui-spec-missing",
 ]);
-// `part` leaves this list when Task 43 closes the ledger.
-const STATES = ["done", "none", "part"];
+// The plan's decision 2. `part`, a row that still owed a test, left this list when Task 43 closed the ledger.
+const STATES = ["done", "none"];
 // What a `none` of the map must at least hold to be a reason.
 const REASON_AT_LEAST = 20;
 // The entry of a file's map that stands for each of its tests that has none of its own.
@@ -452,7 +455,7 @@ export function parseLedger(text) {
  *   no-row               a Swift file with tests and no row (its tests are then not looked at)
  *   stale-row            a row whose Swift file holds no test now (nothing else of the row is looked at)
  *   count                a row's number is not the snapshot's
- *   state                a state other than `done`, `none` and, until Task 43, `part`
+ *   state                a state other than `done` and `none`
  *   counterpart-missing  a file a row names is not there
  *   unaccounted          a test with no title of its name in the row's files and no entry
  *   map-target           an `as` that names nothing, or a file that is missing or holds no such title
@@ -461,13 +464,23 @@ export function parseLedger(text) {
  *   state-none           a row `none` some test of which is matched by name or has an `as`,
  *                        or a row `done` whose every test is `none`
  *
+ * The UI tests are accounted for by file, in the ledger's second table:
+ *
+ *   ui-no-row            a file of the UI tests with no row
+ *   ui-count             a row's number is not the snapshot's; for a row whose file the
+ *                        snapshot does not hold, that number is none at all (and nothing
+ *                        else of the row is looked at)
+ *   ui-spec-missing      a spec a row names is not there
+ *
  * The findings are given by Swift file in the snapshot's order, then the rows
- * and the map's files the snapshot does not hold; within a file by rule.
+ * and the map's files the snapshot does not hold; within a file by rule. The
+ * UI tests' follow, by file in the snapshot's order and then the rows it does
+ * not hold.
  * @param {Checked} input
  * @returns {Finding[]}
  */
 export function check(input) {
-  const { snapshot, rows, map, titlesOf } = input;
+  const { snapshot, rows, ui, map, titlesOf } = input;
   /** @type {Finding[]} */
   const findings = [];
   /** @type {(rule: string, file: string, test: string | null, says: string) => void} */
@@ -544,25 +557,40 @@ export function check(input) {
   for (const file of Object.keys(map)) {
     if (!Object.hasOwn(snapshot.core, file)) find("map-stale", file, null, "the map names it and the snapshot holds no test of such a file");
   }
+
+  // The UI tests, by file.
+  for (const [file, held] of Object.entries(snapshot.ui)) {
+    const row = ui.find((one) => one.file === file);
+    if (row === undefined) find("ui-no-row", file, null, "the file holds " + String(held) + " UI tests and the ledger's second table has no row for it");
+    else {
+      if (row.tests !== held) find("ui-count", file, null, "its row counts " + String(row.tests) + " tests and the file holds " + String(held));
+      for (const spec of row.specs) {
+        if (titlesOf(spec) === null) find("ui-spec-missing", file, null, "its row names `" + spec + "`, which is not there");
+      }
+    }
+  }
+  for (const row of ui) {
+    if (!Object.hasOwn(snapshot.ui, row.file)) find("ui-count", row.file, null, "its row counts " + String(row.tests) + " tests and the snapshot holds no test of such a file");
+  }
   return findings;
 }
 
 /**
- * How many findings each file has, by file in order of name: what
- * test/ledger/owed.json holds. A file with none is not named.
+ * How many findings each file has, by file in order of name. A file with
+ * none is not named.
  * @param {Finding[]} findings
  * @returns {Record<string, number>}
  */
-export function owedBy(findings) {
+function countsByFile(findings) {
   /** @type {Record<string, number>} */
-  const owed = {};
-  for (const file of [...new Set(findings.map((finding) => finding.file))].sort()) owed[file] = findings.filter((finding) => finding.file === file).length;
-  return owed;
+  const counts = {};
+  for (const file of [...new Set(findings.map((finding) => finding.file))].sort()) counts[file] = findings.filter((finding) => finding.file === file).length;
+  return counts;
 }
 
 /**
  * What `check` is given for the tree as committed under web/: the snapshot,
- * the ledger's rows, the map, and the titles of a file by its path from web/
+ * the rows of the ledger's two tables, the map, and the titles of a file by its path from web/
  * (null where it is not there). `report` and test/ledger.test.ts both read
  * through here, so that the one says what the other holds.
  * @param {string} webRoot
@@ -573,9 +601,11 @@ export function committed(webRoot) {
   const read = (path) => readFileSync(join(webRoot, path), "utf8");
   /** @type {Map<string, string[] | null>} */
   const kept = new Map();
+  const ledger = parseLedger(read(LEDGER));
   return {
     snapshot: JSON.parse(read(SNAPSHOT)),
-    rows: parseLedger(read(LEDGER)).core,
+    rows: ledger.core,
+    ui: ledger.ui,
     map: JSON.parse(read(MAP)),
     titlesOf(path) {
       if (!kept.has(path)) kept.set(path, statSync(join(webRoot, path), { throwIfNoEntry: false })?.isFile() === true ? webTitles(read(path)) : null);
@@ -603,29 +633,30 @@ function writeSnapshot(webRoot) {
 
 /**
  * The findings by file, each file with its count; then the count by rule and
- * the totals; and, where no file was named, what test/ledger/owed.json reads
- * for them.
+ * the totals. A ledger that is closed has no finding line.
  * @param {string} webRoot
  * @param {string[]} files
  * @returns {string}
  */
 function report(webRoot, files) {
   const input = committed(webRoot);
-  const known = new Set([...Object.keys(input.snapshot.core), ...input.rows.map((row) => row.file), ...Object.keys(input.map)]);
+  const known = new Set([
+    ...Object.keys(input.snapshot.core), ...input.rows.map((row) => row.file), ...Object.keys(input.map),
+    ...Object.keys(input.snapshot.ui), ...input.ui.map((row) => row.file),
+  ]);
   for (const file of files) if (!known.has(file)) throw new Error("no Swift file of the snapshot, the ledger or the map is named " + file);
   const findings = check(input).filter((finding) => files.length === 0 || files.includes(finding.file));
-  const owed = owedBy(findings);
+  const counts = countsByFile(findings);
   /** @type {string[]} */
   const lines = [];
-  for (const [file, count] of Object.entries(owed)) {
+  for (const [file, count] of Object.entries(counts)) {
     lines.push(file + ": " + String(count));
     for (const finding of findings.filter((one) => one.file === file)) lines.push("  " + finding.rule + (finding.test === null ? "" : " " + finding.test) + ": " + finding.says);
   }
   const byRule = RULES.map((rule) => [rule, findings.filter((finding) => finding.rule === rule).length]).filter(([, count]) => count !== 0);
   lines.push("by rule: " + (byRule.length === 0 ? "none" : byRule.map(([rule, count]) => String(rule) + " " + String(count)).join(", ")));
-  lines.push("total: " + String(findings.length) + " findings in " + String(Object.keys(owed).length) + " files; unaccounted: "
+  lines.push("total: " + String(findings.length) + " findings in " + String(Object.keys(counts).length) + " files; unaccounted: "
     + String(findings.filter((finding) => finding.rule === "unaccounted").length));
-  if (files.length === 0) lines.push("test/ledger/owed.json for this report:", JSON.stringify(owed, null, 2));
   return lines.join("\n");
 }
 
