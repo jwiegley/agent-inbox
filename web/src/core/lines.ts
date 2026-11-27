@@ -1448,7 +1448,7 @@ export const reload = "Reload";
 // Own, 2 (the design, 9.3). The question Reload asks before it drops a Positron draft.
 export const reloadDropsDraft = "Reload and lose the Positron draft?";
 
-// Own, pending John's word (W5's fix wave, X6): the question Reload asks before it drops a personal item's kept letter sheet. NOT in C11 until he rules.
+// C11.7, by John's J52 (2026-11-23), who accepted the words of W5's fix wave (X6) as written. The question Reload asks before it drops a letter chosen on a personal item's reply.
 export const reloadDropsReply = "Reload and lose the reply you began?";
 
 // The device's alarms (S12.9; the design, 5.5)

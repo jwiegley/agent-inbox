@@ -3036,7 +3036,7 @@ These are the app's own (§5.3, §5.7, §9.5, §13.3, §14.3):
 - `One line, at most 2,000 characters`, the Reply sheet's and the No, then chat sheet's hint;
 - `Capabilities`, the health view's label for `router_copy.capabilities` (C10.1), its values shown as the names of those that are true, `R1 R2 R6 R8`, where R8 reads `R8 (answers only)` while `r8` is true and `no_then_chat` false, and `Handover` follows them while `handover` is true, as `R1 R2 R6 R8 Handover`;
 - `The audit was pruned past this device's checkpoint at record {seq}.` (the alarm `chain:<seq>` of C2.4's base rule, added 2026-11-08);
-- `The audit ends before this device's checkpoint at record {seq}.` (the alarm `chain:<seq>` of C2.4, for a page whose `audit.head` is below the checkpoint; acknowledging it resets the checkpoint in the native app, and a web device, whose alarm of it takes no acknowledgement, offers `Pair this browser` in its place: C2.4, J51);
+- `The audit ends before this device's checkpoint at record {seq}.` (the alarm `chain:<seq>` of C2.4, for a page whose `audit.head` is below the checkpoint; acknowledging it resets the checkpoint in the native app, and a web device, whose alarm of it takes no acknowledgement, offers `Pair this browser` in its place: C2.4, J51); a web device ends the alarm's line with its instruction, ` Pair this browser again.`, so that the line reads `The audit ends before this device's checkpoint at record {seq}. Pair this browser again.` (John's decision J51 of 2026-11-23, in the words he accepted on 2026-11-24, J58);
 - `This build expires in {n} days` (`This build expires in 1 day` when one);
 - `Pairing failed: codes differ`;
 - `Confirm on hera: {code}`, with the code shown as `239 620`;
@@ -3056,6 +3056,7 @@ These are the app's own (§5.3, §5.7, §9.5, §13.3, §14.3):
 - `Double the hold`, in Settings; the web's form of the doubled hold (web design, section 8, E17);
 - `Web push on this device`, `Install the app to the Home Screen to turn web push on` and `Send a test`, in Settings, per browser (web design 10.2);
 - `Reload and lose the Positron draft?`, the question `Reload` asks before it drops a Positron draft (web design 9.3);
+- `Reload and lose the reply you began?`, the question `Reload` asks before it drops a letter chosen on a personal item's reply, the letter sheet of a steward's question: the letter is in memory alone, where the condition typed beside it is stored on the device and outlives a reload, so that a condition alone asks nothing, and whatever a Positron item's sheet holds asks the Positron draft's question (the words as the web client wrote them, accepted by John as written on 2026-11-23, J52; web design 9.3);
 - `Web push is blocked for this site in the browser's settings`, in Settings, under the web push setting, where the browser refuses the permission;
 - `Reset it at hera's terminal: agent-inbox breaker reset`, in the health view under a tripped breaker, which no browser clears (web design 5.6 row 15, E10);
 - `Install: Add to Home Screen, Add to Dock, or the browser's Install`, in Settings while the page is not installed (web design 9.1);
@@ -3066,6 +3067,8 @@ These are the app's own (§5.3, §5.7, §9.5, §13.3, §14.3):
 - `then`, between the two keys of a sequence in the key help, as `G then I` (web design, section 8);
 - `{host} · {state}`, this browser's push subscription in Settings, under the web push setting, both as hera served them (C7.10);
 - `Copied` and `Could not copy.`, in the place of a pane's `Copy` for about 2 seconds after a copy the browser took, and after one it refused or could not make (J46, 2026-11-22), and on the page's notice line for about 2 seconds after `Copy id` on a row, an item or a chat, by the same two outcomes (J62, 2026-11-24);
+- `menu`, `review`, `goal draft`, `prompt` and `permission dialog`, the `{place}` of an item's status segment `Waiting at a {place} for {age}` (§6.2), by the item's `source`: `menu`, `review`, `goal-draft`, `prose-yesno` or `declared` (C8.12), and `permission`; an item of another source reads no such segment (the native app's words, entered here at the web client's parity pass, 2026-11-27);
+- `Acknowledged in the last 30 days`, in the health view of a web device, the heading of the alarms acknowledged within the 30 days for which their records are kept, listed under those that stand, each with its line and the time of its acknowledgement and with no control (C2.4; John's decision J50 of 2026-11-23, in the words he accepted on 2026-11-24, J58);
 - `this browser`, the `{name}` of the stranger's line above before any roster names this device.
 
 ### 11.8 The gateway's notices (§8.1)
@@ -3142,11 +3145,12 @@ These are the app's own, composed from the fleet's values (C3.7) and the health 
 | the Fleet's list, under its header, while the Mac has idled in front and the fleet is dropped (§13.13); a click or a key brings the fleet back | `Hidden while this Mac is idle` |
 | the Fleet's list, under its header, where the device holds no snapshot to draw and hera cannot be reached (the fleet is held in memory only, C1.6, and goes when the app leaves the front); with a snapshot the header's `Offline · last synced {time}` and the grey rows say it | `Nothing to show while hera is unreachable` |
 | a second pane view, in any tab of the browser, while another view polls for the device (web design 7.8) | `The pane is open in another window.`; its control `Show it here` |
-| the Fleet's list while the page has stood in front for 10 minutes with no key or pointer input, on every device (web design, section 8) | `Hidden while this page is idle` |
+| the Fleet's list while the page has stood in front for 10 minutes with no key or pointer input, on every device (web design, section 8); and, since the web client's parity pass, a pane, a session's detail, a steward's, the inspector and the History, each of which stands empty of its text then | `Hidden while this page is idle` |
 | a steward's detail (§10.5, §10.6) | `Status`; `Purpose`; `Members`; `Open questions`; `Decisions`; `Digest`; `Read DIGEST.md`; `No DIGEST.md`; `DIGEST.md cut at 32 KB` |
 | a member's row | `{name} · {host} · {harness}` |
 | a decision's line, by its `by` (`john`, `default`, `worker`, `other`); a decision with no q-id leaves out its ` · {q_id} {letter}` | `{decision} {HH:MM}Z · {q_id} {letter} · by John`; `{decision} {HH:MM}Z · {q_id} {letter} · by steward default`; `{decision} {HH:MM}Z · {q_id} {letter} · by a worker`; `{decision} {HH:MM}Z · {q_id} {letter} · by {who}` |
 | a Positron session's detail, its title (C1.6) | `Positron item` |
+| a pane's heading in the web client: `Pane`, then the session's title as its row has it, or its id where it has none; for a Positron session, and until the fleet has said that the session is none, `Positron item` in the name's place (C1.6; John's decision J63 of 2026-11-24). The name is drawn in the screen alone, and goes to no title, no address and no store | `Pane {title}`; `Pane Positron item` |
 
 ### 11.11 The notification's lines (§9.2, §9.3; CC-58)
 

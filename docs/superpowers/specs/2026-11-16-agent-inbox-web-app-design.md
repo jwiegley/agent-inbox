@@ -718,6 +718,8 @@ The fixture samples and the port ledger were taken in W2 and W7, so nothing the 
 
 ## 15. John's own acts, in order
 
+*Note of 2026-11-27, at the close of the parity pass (W7). Acts 2 to 4 and 9 to 14 below name Vulcan: its certificates, its vhosts, the route on hera behind them and the name `inbox.vulcan.lan`. They are superseded by John's decision of 2026-11-18 (the note at this document's head). The acts as they now stand are sections B to D of the first-use runbook, `docs/first-use-runbook.md`, and `web/README.md`'s "John's rows". The text below is left as it was written.*
+
 **For staging, at W0**
 - [ ] 1. Answer section 16's questions, or let the recommendations stand.
 - [ ] 2. Issue the staging certificate on Vulcan, `renew-certificate.sh "inbox-dev.vulcan.lan" -o /var/lib/nginx-certs -d 365 --owner nginx:nginx`, and add the name to `DOMAINS` in `renew-nginx-certs.sh` (A.5).

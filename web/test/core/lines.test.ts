@@ -271,7 +271,7 @@ const constants: [string, string][] = [
   ["homeAssistant", "Home Assistant"],
   ["proxy", "Proxy"],
   ["thisBrowser", "this browser"],
-  // Own, pending John's word (W5's fix wave, X6): not in C11 until he rules.
+  // C11.7, by John's J52 (2026-11-23), who accepted the words of W5's fix wave (X6) as written.
   ["reloadDropsReply", "Reload and lose the reply you began?"],
   // John's own word (J58, for his J51): the instruction after a rewound audit's line. Entered in C11.7 at W7's close.
   ["pairAgain", "Pair this browser again."],

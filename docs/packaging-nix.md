@@ -8,15 +8,17 @@ Corrected on 2026-11-17 from what the nix-config session reported after it prepa
 
 Revised on 2026-11-18 for John's decision of that day: the agent inbox is served from hera under a name of hera's own, `https://inbox.hera.lan`, a virtual host on hera's nginx with TLS on port 443, and not through a vhost on Vulcan. Production is one proxy where it was two. The package itself is untouched by the decision: the two derivations, `inbox-declare`, the agent and the suites stand as this session prepared them. Two things change. The route on port 8447 becomes a vhost, asked in `docs/requests/2026-11-18-production-vhost-hera.md`, which takes the place of the route's request of 2026-11-17; the request for a vhost on Vulcan is withdrawn. And two keys of `gateway.toml`, the file John writes, change: `origin` is `"https://inbox.hera.lan"`, and `forwarders` is the empty list. A production gateway takes the empty list only from the commit that carries that change, so the commit to pin must hold it (section 7.1). The gateway's side of the decision is on the branch to pin from the commit 87e4207, and from it the README's section on the proxy is headed "What hera's nginx must preserve", which is how it is cited below.
 
+Revised on 2026-11-27, at the close of the web client's parity pass (the phase W7, built on `work/web-app`). Four things change, and the rest stands as it was. The commit to pin is the commit of the parity pass's acceptance record (the placeholder `<commit>`, and section 7.1). The store's version is 12, not 11: the pass's Task 8 added one column, `audit.write_id`, and with it a rule that binds the deploy, which sections 6 and 7.1 now say. Section 1.6 says what the suites are as the pass leaves them. And no staging name is asked: by John's decision of 2026-11-23 (J55) his own rows are run on the production name alone (section 8, and open question 17).
+
 Placeholders, each written once here and used below as it stands. No address, secret, token or personal address is written in this file. Where a value is settled it stands in the last column.
 
 | Placeholder | Stands for | Who fills it | Value |
 |---|---|---|---|
-| `<commit>` | the commit that the input pins, 40 lowercase hex; its first form is on the branch `work/web-first-use` | the coordinator names the final one once answering is built and reviewed | not named yet |
+| `<commit>` | the commit that the input pins, 40 lowercase hex; its first form is on the branch `work/web-first-use` | the coordinator names the final one once answering is built and reviewed | the commit of the parity pass's acceptance record: the commit, made on `work/web-app` and merged by the coordinator into `work/web-first-use` and `main`, whose `web/README.md` records the acceptance run under "Acceptance run" (the parity plan's Task 44), or the later commit that the coordinator names in its place where the fix wave that follows that run adds to it. Its id is the coordinator's to give this session once that record is committed. Earlier forms: `e6a5880ba933e770ab9ef9724d08df4f0deaad85`, named on 2026-11-18 and pinned by this session's candidate, which lacks the gateway's changes for the director's corrected line; and `main` at `b572fdeb1bf70026d3233b1e2e1b327608dd2030`, the close of the phase W5 |
 | `<P_gw>` | the gateway's loopback port on hera, to which hera's vhost proxies | this session chose it, by the route's request of 2026-11-17 | chosen on 2026-11-17: `7443`, the gateway's default; it stays |
 | `<P_route>` | until 2026-11-18, the port of hera's route for the production name | nobody any more | no longer used since 2026-11-18. `8447` was chosen on 2026-11-17; the vhost on port 443 takes the route's place |
 | `<Vulcan_addr>` | until 2026-11-18, Vulcan's address as hera sees it, for `forwarders` | nobody any more | no longer used since 2026-11-18: `forwarders` is the empty list |
-| `<HA_addr>` | Home Assistant's address as hera's nginx sees it; Home Assistant runs on Vulcan | this session reports what it knows, by the vhost's request, or John measures it at hera; John confirms it and writes it | not reported yet |
+| `<HA_addr>` | Home Assistant's address as hera's nginx sees it; Home Assistant runs on Vulcan | this session reports what it knows, by the vhost's request, or John measures it at hera; John confirms it and writes it | proposed on 2026-11-19 and still unconfirmed: Vulcan's LAN address as this session's host registry holds it (`hosts.vulcan.ipv4.lan`); John measures it and confirms it (his runbook's step C1) |
 | `<bundle_dir>` | the path that `web_root` names: the bundle derivation's output directory, or one link to it | this session, by section 3.2 | reported on 2026-11-17: `~/.local/share/agent-inbox-web`, one Home Manager link to the bundle derivation's output directory |
 | `<John's address>` | the contact address the push services see | John, by his own hand | never written here |
 | `<token>` | the read-only token that fetches the private repository | John creates it and puts it among his secrets | never written here; where it is kept is proposed and not decided (section 7) |
@@ -175,6 +177,17 @@ Four needs this section first missed, each found by the nix-config session when 
 - **`/usr/bin/env`.** One test of `inbox-declare` runs the file by its own first line, through `/usr/bin/env`. The nix package leaves that one test out, and checks that exactly one is omitted.
 
 As builds, at commit 84eed32, the nix-config session reports on 2026-11-17: the gateway's suite with `-m 'not hera'`, 8,236 passed, 38 skipped and 56 deselected; the web client's, 1,736; `inbox-declare`'s, 64. Under aiohttp 3.14.3 two of the gateway's tests fail (section 1.2).
+
+**The suites as the parity pass leaves them** (2026-11-27, `work/web-app`; each number is of the repository's own run on hera, from a checkout with `tmux` on `PATH` and with `gateway/.venv`, and none is a build's, so a build's counts differ by what a sandbox skips and are this session's to measure at the commit it pins):
+
+| Suite | As the pass leaves it | What a check must know that is new |
+|---|---|---|
+| gateway | with `-m 'not hera'`: 8,454 passed and 59 deselected, with none skipped, run in five parts | the same command and the same needs. The suite's last change is the pass's Task 8 (the store at version 12, `write_id`). The tests marked `hera`, 59 of them, are still no check's |
+| web | `npm test`: 4,685 tests in 178 files, all passed | Node 22 and no browser, as before. The suite reads files outside `web/`, as it did for its fixtures (`web/test/fixtures.test.ts` and `web/test/core/item/replyText.test.ts` read under `gateway/`): since the pass, `web/test/parity.test.ts` also looks for the files of `gateway/tests/` that `web/test/PARITY.md` names and reads the titles of the specs under `web/e2e/`, and `web/test/ledger.test.ts` compares its kept list of the Swift tests' names with `app/AgentInboxCore/Tests` where that directory is in the tree, and passes that one comparison over where it is not. So the check builds from the repository's tree and not from `web/` alone; that the suite passes as a build at the pass's commit is **unchecked** |
+| tools | `inbox-declare`'s tests are untouched by the pass: no file under `tools/` changed | nothing |
+| homeassistant | 21 tests, all passed; no file under `homeassistant/` changed | nothing |
+
+Two commands of `web/` are never a check's, as `npm run e2e` never was: the end-to-end run, which needs tmux, nixpkgs' browsers and the conductor repository's objects, and `sh scripts/acceptance.sh`, the pass's one scripted run of every suite, which is the coordinator's on a quiet hera and whose record in `web/README.md` ("Acceptance run") is what names the commit to pin.
 
 ## 2. The service
 
@@ -401,6 +414,8 @@ Two more things are nix-config's and are recorded in the repository:
 
 **The store migrates itself, forward only.** `inbox.sqlite3` records `meta.schema_version`; the code on `work/web-gateway` reads version 11 (`gw/store.py`, `SCHEMA_VERSION`). The web mode added two steps: version 10 adds one column, `pair_codes.name`, and version 11 adds web push's three tables, whether or not `gateway.toml` holds `push_contact`. The first command that opens a store of an earlier version, `serve` among them and `report` and `noise` aside, which only read it, brings it to 11, one step after another in one transaction, keeping its rows. There is no step back. A build whose version differs from the store's refuses it: `the store has schema version N; this gateway reads version M` (`README`, "Rolling back").
 
+**Since the parity pass the version is 12** (its Task 8, John's decision J54 of 2026-11-23). The step to version 12 adds one column, `audit.write_id`, with its index: the id that every signed write which is no answer and no message now names, so that a browser's own check of the audit covers every write it signs. Two things follow for the first deploy of a commit that holds it. The step is one-way, like those before it: a production store first opened at version 11 is brought to 12, and the generation before that switch then refuses it, so the copy that keeps a way back is made before the switch (the bullets below, and the runbook's "After each later update"). And the gateway and the page change together: a page of the earlier bundle names no `write_id`, and the new gateway refuses each such write of it, 400 `malformed`, until that page has reloaded (the contracts' CC-96); the native app names none and is refused them outright.
+
 So:
 
 - An upgrade needs nothing from activation. The new build migrates at its first start.
@@ -448,7 +463,7 @@ The commit named for first use is one where answering works in the web client. I
 
 | The commit holds | Read it by |
 |---|---|
-| the store at version 11 | `grep -n '^SCHEMA_VERSION' gateway/agent_inbox/store.py` prints `SCHEMA_VERSION = "11"`. At aea3bb0 it prints `"10"` |
+| the store at version 12 (version 11 until the parity pass: a commit from the close of W5 back, `e6a5880` among them, reads 11) | `grep -n '^SCHEMA_VERSION' gateway/agent_inbox/store.py` prints `SCHEMA_VERSION = "12"`. At `b572fdeb` it prints `"11"`, and at aea3bb0 `"10"`. An install check of the package that holds this row to `"11"` fails at the pass's commit and is brought to `"12"` with the pin |
 | `ha_iphone` by name | `grep -c 'def phone_name' gateway/agent_inbox/config.py` prints 1. At aea3bb0 it prints 0 |
 | `push_contact` and the commit's variable | `grep -c 'push_contact' gateway/agent_inbox/config.py` is above 0; `grep -c AGENT_INBOX_COMMIT gateway/agent_inbox/health.py` is above 0 |
 | a whole bundle | `grep -n 'OWED = ' web/scripts/stamp.mjs` shows an empty list, and the build's stderr holds no `not yet whole`. At aea3bb0 the list names `/manifest.webmanifest`, and a production gateway refuses that build (section 1.5) |
@@ -471,7 +486,7 @@ The Home Assistant package's `link_re` holds the new origin, `https://inbox.hera
 
 ## 8. Keeping clear of the development gateway
 
-The development gateway stays outside nix: it is run from the checkout, in terminals, as `gateway/bin/agent-inbox --env dev ...`, and staging fronts it. Until 2026-11-18 staging was `inbox-dev.vulcan.lan`, through hera's staging route. By John's decision of that day the staging name becomes `inbox-dev.hera.lan`, a second vhost on hera's nginx in front of loopback 7444, asked in section 9 of the vhost's request; it is not needed for first use. The code keeps the two apart; the unit only has to not undo it.
+The development gateway stays outside nix: it is run from the checkout, in terminals, as `gateway/bin/agent-inbox --env dev ...`, and staging fronts it. Until 2026-11-18 staging was `inbox-dev.vulcan.lan`, through hera's staging route. By John's decision of that day the staging name becomes `inbox-dev.hera.lan`, a second vhost on hera's nginx in front of loopback 7444, asked in section 9 of the vhost's request; it is not needed for first use. Since 2026-11-23 it is not asked at all: John decided (J55) that his own rows are run on the production name alone, so the staging vhost is not stood up and nothing fronts the development gateway but its own loopback port. The code keeps the two apart; the unit only has to not undo it.
 
 | | Production | Development |
 |---|---|---|
@@ -539,7 +554,7 @@ Not done by that session, as of the report: the refresh LaunchAgent (section 9, 
 Most important first. Each is the coordinator's or John's to answer; none is settled by a file read for this brief. Five have since been answered by the nix-config session's report of 2026-11-17, and each of those says so and keeps its number, since the sections above name the questions by number. Questions 11 to 18 were added on 2026-11-18 with the vhost.
 
 1. **How does `web_root` follow a store path that changes with every bundle?** Section 3.2 recommends a stable link kept by activation and `gateway.toml` left John's own file. The other course is a rendered `gateway.toml`, which `agent-inbox factor install` would then overwrite and whose private values would enter nix-config. **Answered:** by the stable link, `~/.local/share/agent-inbox-web`, which John writes once.
-2. **Which commit is `<commit>`?** Section 7.1 gives four rows it must pass. The branch `work/web-first-use` passes them and holds the commit's first form; the coordinator names the final commit once answering is built and reviewed.
+2. **Which commit is `<commit>`?** Section 7.1 gives four rows it must pass. The branch `work/web-first-use` passes them and holds the commit's first form; the coordinator names the final commit once answering is built and reviewed. **Answered as far as it can be on 2026-11-27:** the commit of the parity pass's acceptance record, as the placeholder's row says; its id follows the record.
 3. **When is the commit's branch pushed to GitHub?** The coordinator pushes it, at John's word. The fetch needs the commit there.
 4. Is `hera-factor` built by John with `swiftc` from a checkout, as the README has it, or by a derivation? Either way `agent-inbox factor install` is his act. **Answered:** by John with `swiftc`, on the nix-config session's recommendation (section 7.2).
 5. Which hosts and accounts get `inbox-declare` beyond hera, given that only hera's spool is read? And does each harness's sandbox allow writes to `~/.local/state/agent-inbox/`? Still open: the nix-config session has changed no harness's settings (section 5).
@@ -557,7 +572,7 @@ Added on 2026-11-18. Questions 11 to 15 are the five of `docs/requests/2026-11-1
 14. **Does hera's nginx add anything to every vhost, a response header above all?** None may reach this vhost's responses: the gateway sets the page's security policy itself, and a test reads it.
 15. **What is `<HA_addr>`?** Home Assistant's address as hera's nginx sees it. This session reports what its host registry holds for Vulcan and whether Home Assistant's calls come from that address, as far as it can tell, and says how John may read the address at hera, given that the vhost logs nothing. John confirms the value.
 16. **Which commit carries a production gateway that takes `forwarders = []`?** **Answered:** 87e4207 of `work/web-gateway`, which `work/web-first-use` holds at 5f45b98; section 7.1 gives the line to read. The final commit to pin is still the coordinator's to name (question 2).
-17. **Is the staging name `inbox-dev.hera.lan` wanted now?** It is not needed for first use. And are hera's staging route and Vulcan's staging vhost, where they are switched in, taken out? John's word.
+17. **Is the staging name `inbox-dev.hera.lan` wanted now?** It is not needed for first use. And are hera's staging route and Vulcan's staging vhost, where they are switched in, taken out? John's word. **Answered in its first half:** it was the parity plan's question Q1 (`docs/superpowers/plans/2026-11-23-web-parity.md`, "What waits on John"), and John answered it on 2026-11-23 (J55): production only. No staging vhost is asked and no request for one is drafted. Whether a staging route or a staging vhost that was switched in earlier is taken out is still his word.
 18. **Is the route on port 8447, where it is already in nix-config, taken out with the vhost's change?** The vhost's request asks that it be; John may say otherwise.
 
 Closed by John's decision of 2026-11-18: the route's port, `<P_route>`; Vulcan's address in `forwarders`, `<Vulcan_addr>`; and the wait for the Vulcan session's report of `<HA_addr>`, since nothing is asked of that session any more.
