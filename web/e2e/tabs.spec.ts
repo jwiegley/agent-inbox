@@ -8,24 +8,34 @@
 // voice, in front while any tab is visible, by the lock `front` and the
 // channel `inbox`. And what 7.8 states as a limit, so that nobody takes it
 // for a fault: every tab holds its own stream, and the holding of arrivals
-// is each tab's own.
+// is each tab's own. And two rules of an Undo beside another window's flush
+// (cases 42 and 43 of the reviews' list; web/README.md, "The cases the
+// reviews' fixes owe, by number"): an answer that waited and whose send by
+// another window was lost on its way back may be with hera, so its Undo is
+// never said done, and its DELETE goes once hera's hold is seen; and the
+// Undo of an answer that no window sent is done at once, though another
+// window holds the lock `outbox` for another entry's flush.
 //
-// Each test opens two pages in the worker's profile, a persistent context:
-// `page`, and `second` beside it.
+// Each test opens two pages of one profile, a persistent context: `page`,
+// and `second` beside it, in the worker's profile; the two cases of an
+// Undo, which stop the page's clock, in a profile of their own, whose clock
+// is the test's from before its first page.
 //
 // hera is the judge of the outbox's case: its one 202 for the answer's id,
 // and the pane that took the answer once. No call of the gateway returns a
 // device's presence, so the presence case reads what each page reported, the
 // context's reports in their order (`watch`) and each page's own beside
 // them, and hera's 204 for each.
-import type { Page } from "@playwright/test";
-import { expect, test as paired } from "./fixtures";
+import type { Page, Route } from "@playwright/test";
+import { expect, pairIn, takeLines, test as paired } from "./fixtures";
 import { readEnv } from "./support/env";
-import { answerMenuInThePane, openForm, paneHolds, paneText, STRICT_TAKEN, times } from "./support/fleet";
+import { answerMenuInThePane, declare, MENU_OPEN, openForm, paneHolds, paneText, scan, STRICT_TAKEN, times, typedIn, typedOnce } from "./support/fleet";
+import { uniqueName } from "./support/gateway";
 import {
-  answersOf, backToTheStream, goOffline, goOnline, holdPointer, live, member, open, openStream, option, outbox, question, queuedMark,
-  RECORDED_WAIT_MS, ROW_WAIT_MS, setVisibility, takeCutLines, watch, WRITE_WAIT_MS,
+  answersOf, backToTheStream, goOffline, goOnline, HOLD_S, holdPointer, live, member, open, openStream, option, outbox, question, queuedMark,
+  RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, setVisibility, stopClock, takeCutLines, watch, WRITE_WAIT_MS,
 } from "./support/page";
+import { holdBack, lose } from "./support/parity";
 
 // The browser's second tab: a new page of the worker's profile, beside
 // `page`. The guard is named so that it is torn down after the page.
@@ -64,6 +74,37 @@ const PAST_MS = 1_000;
 
 // A test of two pages loads both and waits for a question of the fleet.
 const TWO_PAGES_MS = 240_000;
+
+// The strip's lines of the two cases of an Undo (C11.7): of an answer that waits in the outbox, and of an Undo
+// that waits for hera's word of an answer that hera may hold.
+const QUEUED = "Queued: sends when hera answers";
+const OFFLINE = "Offline";
+// The browser's own line in the console for an answer of 502, the same in both engines.
+const BAD_GATEWAY_LINE = "Failed to load resource: the server responded with a status of 502 (Bad Gateway)";
+// Every call of the client to hera, the sync and the stream among them.
+const HERAS_CALLS = "**/v1/**";
+// The routine poll that the case of the held flush declares for dev-prose, and what dev-prose's pane shows once it has taken its option A.
+const ROUTINE_ASK = "Keep the fixture answer that another window sends?";
+const KEEP_OR_NOT: readonly string[] = ["--option", "A|Keep", "--option", "B|Let go"];
+const KEPT = "> Keep";
+
+// The path of the answer call of the item `id`.
+function answerPath(id: string): string {
+  return "/v1/items/" + id + "/answer";
+}
+
+// What every call of a page to hera meets while that page alone is kept cut off.
+function cutOff(route: Route): Promise<void> {
+  return route.abort("internetdisconnected");
+}
+
+// From now on `page` alone stays cut off from hera, whatever becomes of goOffline's cut, which is its whole
+// context's: a route of the page's own, which stands before the context's. So one window of a profile is offline
+// while the other finds hera again. The function that is given back ends it; the page then finds hera by goOnline.
+async function keepCutOff(page: Page): Promise<() => Promise<void>> {
+  await page.route(HERAS_CALLS, cutOff);
+  return () => page.unroute(HERAS_CALLS, cutOff);
+}
 
 // The bodies of the requests that `page` itself makes from now on by
 // `method` to the path `path`, in order, null for one without a body: the
@@ -230,4 +271,200 @@ test("eachTabHasItsOwnStreamAndItsOwnHolding", async ({ page, second }, info) =>
   await expect(held).toBeVisible();
   await expect(pill).toHaveCount(0);
   await expect(held).toHaveAttribute("data-item", (await shown.getAttribute("data-item")) ?? "");
+});
+
+// Case 42 of the reviews' list (the design, 7.5 and 7.8; `take` of src/core/store/outbox.ts, `undo` and
+// `#mayBeHeld` of src/core/item/answerFlow.ts; the parity pass's Task 12). An answer is given in the first window
+// while hera cannot be reached, and waits; the page's clock stands from before the tap, so that the strip offers
+// its Undo for as long as the test says. The first window stays cut off (keepCutOff) while the second finds hera
+// again, whose flush sends the answer. That send is lost at the proxy: hera is handed the request and takes it,
+// by a route of this test's own that passes each such POST on to hera and keeps what hera said, and the page is
+// answered by Task 10's `lose`, a 502 with a proxy's page and no code of hera's. `lose` alone would hand hera
+// nothing, and no hold would ever be seen. So the entry is kept, marked as one a send of which was tried, and hera
+// holds the answer. Undo in the first window then takes the entry out and is never said done: the strip reads
+// `Offline`, the line of an Undo that waits for hera's word, no DELETE is asked for a hold that the window does not
+// know, and from 700, where the list stands beside the item, the question's row is away, its answer on its way.
+// Once the first window finds hera, its sync names the hold and the DELETE goes, once, which hera answers
+// `cancelled`: the question is back in both windows, and its menu stands open in its pane as it stood.
+test("anAnswerWhoseSendTheOtherWindowLostIsNeverCalledUndone", async ({ fresh, guard }, info) => {
+  test.setTimeout(TWO_PAGES_MS);
+  // The clock is the test's own from before the first page of the profile.
+  await fresh.clock.install();
+  const { page } = await pairIn(fresh, uniqueName("lost"));
+  const second = await fresh.newPage();
+  const seen = watch(fresh);
+  openForm("dev-menu");
+  await openStream(page, HOLD_S);
+  await openStream(second);
+  const mine = question(page, "dev-menu"), others = question(second, "dev-menu");
+  await expect(mine).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(others).toBeVisible({ timeout: ROW_WAIT_MS });
+  // The question as hera serves it once its menu is read whole: a version that the page was cut off with before
+  // then would need the pane, and take no answer.
+  await expect(answersOf(mine), "the row of a routine question offers its answers").not.toHaveCount(0);
+
+  // Both windows lose hera, and the first stays cut off by a cut of its own.
+  await goOffline(page);
+  await goOffline(second);
+  const id = await open(page, mine);
+  const letBack = await keepCutOff(page);
+  const strip = page.getByTestId("strip-line"), undo = page.getByTestId("strip-undo");
+  await expect(option(page, "1")).toBeEnabled();
+
+  // The page's clock stands from here on. The answer is given in the first window, and waits: no send of it was tried.
+  await stopClock(page);
+  await option(page, "1").click();
+  await expect(strip).toHaveText(QUEUED);
+  await expect(undo).toBeVisible();
+  await expect.poll(() => outbox(page), "the outbox keeps the answer").toHaveLength(1);
+  const [entry] = await outbox(page);
+  expect(entry).toMatchObject({ kind: "answer", target: id, key: "1", hold_ms: HOLD_S * 1000 });
+  expect(member(entry, "tried"), "no send of the answer was tried").toBeUndefined();
+  const answerId = member(entry, "id");
+
+  // What hera said to each POST of the answer that the proxy lost the answer of.
+  const heras: { status: number; json: unknown }[] = [];
+  const handedToHera = async (route: Route): Promise<void> => {
+    if (route.request().method() === "POST") {
+      const answer = await route.fetch();
+      heras.push({ status: answer.status(), json: await answer.json().catch((): unknown => null) });
+    }
+    await route.fallback();
+  };
+  const theAnswers = (url: URL): boolean => url.pathname === answerPath(id);
+  const lostStatuses = (): number[] => seen.responses("POST", answerPath(id)).map((answer) => answer.status);
+  // `lose` first, and the route that hands hera the request after it: a context's routes run the last one first.
+  const found = await lose(second, "POST", "/answer");
+  await fresh.route(theAnswers, handedToHera);
+  let hold = "";
+  try {
+    // The second window finds hera again, and its flush sends the answer: hera takes it, and the proxy loses hera's word.
+    await goOnline(second);
+    await expect.poll(() => lostStatuses().length, { message: "the second window's send of the answer, lost at the proxy", timeout: WRITE_WAIT_MS }).toBeGreaterThan(0);
+    expect(heras[0], "hera took the answer that the proxy lost the answer of").toEqual({
+      status: 202, json: expect.objectContaining({ hold_id: expect.any(String), answer_id: answerId }),
+    });
+    hold = String(member(heras[0]?.json, "hold_id"));
+    // The entry is kept, with the mark of a send tried.
+    expect(await outbox(page), "the outbox after the lost send").toEqual([expect.objectContaining({ id: answerId, target: id, tried: true })]);
+
+    // Undo in the first window, whose strip offers it still: it is never said done. The entry leaves the outbox,
+    // the strip reads the line of an Undo that waits for hera's word, and no DELETE is asked blind.
+    await undo.click();
+    await expect(strip, "the strip after the Undo of an answer that hera may hold").toHaveText(OFFLINE);
+    expect(seen.paths("DELETE"), "no DELETE before the hold is seen").toEqual([]);
+    if (!info.project.name.endsWith("-phone")) await expect(mine, "the question's row is away: its answer is on its way, and not undone").toHaveCount(0);
+
+    // The first window finds hera: its sync names the hold, and the DELETE goes, which hera takes inside the hold.
+    await page.clock.resume();
+    await letBack();
+    await goOnline(page);
+    await expect.poll(() => seen.responses("DELETE", "/v1/holds/" + hold), { message: "the DELETE of the hold that hera named", timeout: WRITE_WAIT_MS })
+      .toEqual([{ status: 200, json: expect.objectContaining({ state: "cancelled", target: id }) }]);
+  } finally {
+    await fresh.unroute(theAnswers, handedToHera);
+    await found();
+  }
+
+  // The answer was undone on hera: the question is back in both windows, nothing waits, and nothing was typed for it.
+  await expect.poll(() => outbox(page), "the outbox after the Undo").toEqual([]);
+  await backToTheStream(page);
+  await expect(mine).toBeVisible({ timeout: RECORDED_WAIT_MS });
+  await expect(others).toBeVisible({ timeout: RECORDED_WAIT_MS });
+  await expect(queuedMark(mine)).toHaveCount(0);
+  await expect(answersOf(mine)).not.toHaveCount(0);
+  await page.waitForTimeout(HOLD_S * 1000);
+  expect(paneText("dev-menu"), "dev-menu's menu stands open: the answer was never applied").toContain(MENU_OPEN);
+  expect(seen.paths("DELETE"), "one DELETE, of the hold that hera named").toEqual(["/v1/holds/" + hold]);
+  // Every send of the answer was lost at the proxy, and hera read each after the first as the first again.
+  expect(new Set(lostStatuses()), "what the page was answered for each send of the answer").toEqual(new Set([502]));
+  expect(heras.slice(1).filter((answer) => answer.status !== 202 || member(answer.json, "hold_id") !== hold), "hera's answers to the later sends").toEqual([]);
+  expect(takeLines(guard, BAD_GATEWAY_LINE), "the browser's lines for the answers lost at the proxy").toBe(lostStatuses().length);
+  takeCutLines(guard);
+});
+
+// Case 43 of the reviews' list (the design, 7.5; `undo` of src/core/item/answerFlow.ts: an Undo decides at the tap,
+// in the one transaction that takes the entry out, and waits for no lock). Two questions stand, dev-menu's and a
+// routine poll that the test declares for dev-prose. The first window, cut off, answers the poll, which waits; it
+// stays cut off (keepCutOff) while the second finds hera again, whose flush sends the poll's answer under the lock
+// `outbox`, its POST held back on its way to hera. While that flush is held the first window answers dev-menu's
+// question, which waits, and undoes it at once, under the page's stopped clock: the entry is out of the outbox
+// while the other's POST is still held, the strip is clear, and no request was made for it. The held POST is then
+// let go, and dev-prose takes the poll's answer once; the first window finds hera, and still nothing is asked for
+// dev-menu's answer, no POST and no DELETE: its row offers its answers again, and its menu stands open in its pane.
+test("anUndoOfAQueuedAnswerIsUndoneAtOnceWhileAnotherEntrysFlushIsHeld", async ({ fresh, guard }) => {
+  test.setTimeout(TWO_PAGES_MS);
+  // The clock is the test's own from before the first page of the profile.
+  await fresh.clock.install();
+  const { page } = await pairIn(fresh, uniqueName("held"));
+  const second = await fresh.newPage();
+  const seen = watch(fresh);
+  openForm("dev-menu");
+  const typed = typedIn("dev-prose");
+  const asked = "ask:" + declare("dev-prose", ["--ask", ROUTINE_ASK, ...KEEP_OR_NOT, "--blocking"]);
+  scan();
+  await openStream(page, 0);
+  await openStream(second);
+  const menu = question(page, "dev-menu"), poll = rowOf(page, asked);
+  await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(poll).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(rowOf(second, asked)).toBeVisible({ timeout: ROW_WAIT_MS });
+  // Each question as hera serves it once it is read whole: a version that the page was cut off with before then
+  // would need the pane, and take no answer.
+  await expect(answersOf(menu), "the row of a routine question offers its answers").not.toHaveCount(0);
+  await expect(answersOf(poll), "the row of a routine poll offers its answers").not.toHaveCount(0);
+
+  // Both windows lose hera. In the first the poll is answered, and its answer waits.
+  await goOffline(page);
+  await goOffline(second);
+  await open(page, poll);
+  await option(page, "A").click();
+  await expect.poll(() => outbox(page), "the outbox keeps the poll's answer").toHaveLength(1);
+  const pollsAnswer = member((await outbox(page))[0], "id");
+  await backToTheStream(page);
+  const menuId = await open(page, menu);
+  const strip = page.getByTestId("strip-line"), undo = page.getByTestId("strip-undo");
+  await expect(strip, "the strip of the poll's answer has had its time").toHaveCount(0);
+
+  // The first window stays cut off; the second finds hera, and its flush's POST of the poll's answer is held back.
+  const letBack = await keepCutOff(page);
+  const held = await holdBack(second, "POST", "/answer");
+  try {
+    await goOnline(second);
+    await held.asked;
+    await expect.poll(() => outbox(page), "the entry that the second window is sending, marked as tried").toEqual([expect.objectContaining({ id: pollsAnswer, tried: true })]);
+
+    // dev-menu's question is answered in the first window, and undone at once, the page's clock standing.
+    await expect(option(page, "1")).toBeEnabled();
+    await stopClock(page);
+    await option(page, "1").click();
+    await expect(strip).toHaveText(QUEUED);
+    await expect.poll(() => outbox(page), "the outbox keeps dev-menu's answer beside the poll's").toHaveLength(2);
+    await undo.click();
+    // Undone at once: its entry is out of the outbox while the other entry's POST is still held, and the strip is clear.
+    await expect.poll(() => outbox(page), "the outbox after the Undo, the other entry's flush still held").toEqual([expect.objectContaining({ id: pollsAnswer })]);
+    await expect(strip, "the strip of an answer that was undone").toHaveCount(0);
+    expect(seen.responses("POST", "/answer"), "the held POST has no answer yet").toEqual([]);
+    expect(seen.bodies("POST", answerPath(menuId)), "no POST was made for the answer that was undone").toEqual([]);
+    expect(seen.paths("DELETE"), "and no DELETE").toEqual([]);
+    await page.clock.resume();
+  } finally {
+    await held.release();
+  }
+
+  // The held POST goes on: hera takes the poll's answer, and its session is typed it once.
+  await expect.poll(() => seen.responses("POST", answerPath(asked)).map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+  await typedOnce("dev-prose", typed, KEPT);
+  // The first window finds hera, and nothing is asked for dev-menu's answer: its row offers its answers again.
+  await letBack();
+  await goOnline(page);
+  await backToTheStream(page);
+  await expect(queuedMark(menu)).toHaveCount(0);
+  await expect(answersOf(menu)).not.toHaveCount(0);
+  await expect.poll(() => outbox(page), "the outbox once the poll's answer has gone").toEqual([]);
+  await page.waitForTimeout(QUIET_MS);
+  expect(seen.bodies("POST", "/answer"), "one POST over the whole test, the poll's").toEqual([expect.objectContaining({ answer_id: pollsAnswer, choice: "A", outbox: true })]);
+  expect(seen.paths("DELETE"), "no DELETE over the whole test").toEqual([]);
+  expect(paneText("dev-menu")).toContain(MENU_OPEN);
+  takeCutLines(guard);
 });

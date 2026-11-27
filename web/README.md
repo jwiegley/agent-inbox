@@ -1665,15 +1665,15 @@ open decision 3; W7 takes them should one engine not be enough).
 | `aPinnedMenuOfSevenAnswersItsSixthFromMoreOptions` | chat | John's J60 (the parity pass's Task 24), in `dev-menu`'s chat with its menu of seven open (`menuOf("seven")`): the pinned panel shows four options and More options, which takes its press once the panel's controls wait no more; the sheet lists all seven, and the sixth, which only the sheet lists, tapped there closes the sheet and is one answer, 202, with the key hera served for it, by the path `screen`; `dev-menu` is brought back to its own menu (`settleMenu`) | all four |
 | `aChipAndAPinnedOptionTakeNoTapForTheSettleTimeAfterTheBottomChanged` | chat | the pre-flight ruling D4, what W3 left to a browser, by the parity pass's Task 34, on a device of the test's own, under the page's stopped clock: `dev-prose`'s chat with hera's chips Yes and No under a yes/no question and a declared poll pinned over the composer; the composer takes the focus and the pinned panel is collapsed, which moves the bottom; a tap on the chip Yes and one on the pinned option A, each at the control's own point and inside that wait, send no message and write nothing to any item, and both are drawn disabled and busy while the clock stands; what the taps did to John's writing is stated as built (below, "The waits a spec respects"): the composer has lost the focus, and after a mouse's click he still writes and the panel stays collapsed, while after a finger's tap he writes no longer and the panel has opened out; once the settle time was let pass both take a press, and one press on the chip is one message, `Yes`, with the newest agent message the document listed, which the session's pane takes once; nothing is written to the pinned question, which leaves or stands resolved | all four; a finger's tap in the phone projects |
 | `whatWasSentIsWhatTheDomListedAtTheClick` | handover | the design's 7.7, points 1 to 3, as an invariant under a race: three messages, each sent while a question of the session's is on its way to the list, with Send pressed at once, at the very drawing that lists a new message of the agent's, and once the round's question stands; each request's `shown_message_id` is the newest agent message that the document listed at its own click | all four |
-| `aMessageQueuedOfflineCarriesTheValueOfItsTap` | handover | 7.7's point 4, and the app's row 2, its first half: a message sent while hera cannot be reached reads `Queued: sends when hera answers`, has no place in the list, and waits in the outbox with what the document listed at its tap; hera's chat takes a newer message meanwhile; once hera answers the message goes, once, with the tap's value, though the document lists a newer message by then | all four |
+| `aMessageQueuedOfflineCarriesTheValueOfItsTap` | handover | 7.7's point 4, and the app's row 2, its first half: a message sent while hera cannot be reached reads `Queued: sends when hera answers`, has no place in the list, and waits in the outbox with what the document listed at its tap; hera's chat takes a newer message meanwhile; hera in reach again for everything but the send, which alone stays cut off until the document lists that newer message (the parity pass's Task 35; below, "The send that waited is made anew once the page has learned"), the message goes at the page's next flush, hera takes it once, and every send of it, those that were cut off and the one hera took, names the tap's value | all four |
 | `aQueuedMessageKeepsItsValueAcrossAReload` | handover | 7.7's point 4 across a reload: the page loaded again while cut off shows the chat not listed, `Offline: opens when hera answers` under its composer, and the outbox's record as it was; once hera answers the message goes, once, with the tap's value | all four |
 | `aChatNotListedTakesNoSend` | handover | 7.7's point 6: in a chat that is not listed, a text written and Send pressed ask nothing of hera and keep nothing in the outbox, and the composer keeps the text; once hera answers the chat lists, and Send sends the text with what the document lists at that tap | all four |
 | `twoTabsSendAQueuedMessageOnce` | handover | 7.8: a message that waited while two tabs were open on its chat goes once when both find hera again together, under the id it was kept by | all four |
 | `aQuickReplyNamesWhatTheDomListedAtItsTap` | handover | the pre-flight ruling D22: one of John's own quick replies, given through the page's own settings record, is a tap that sends, and its message names what the document listed at that tap | all four |
 | `row1AReplyUnderTheOpeningIsTypedUnderIt` | zzz-handover-rows | the gateway's row 1, the app's row 1: a message sent at once after a discussion's opening names the opening, is typed under the director's lead with the opening as its context, is never held, and the session's reply joins | chromium-desktop |
-| `row2AStaleReplyIsHeldAndSendAgainGoesUnderTheNewerMessage` | zzz-handover-rows | the gateway's rows 2 and 3, the app's row 2: a message that waited in the outbox while the session said more names the message it was written under, and is held, `Held: nothing sent`, with Send again and nothing typed; the later message is in the chat once, its newest; Send again, tapped with it on screen, names it and is typed with it as its context | chromium-desktop |
+| `row2AStaleReplyIsHeldAndSendAgainGoesUnderTheNewerMessage` | zzz-handover-rows | the gateway's rows 2 and 3, the app's row 2: a message that waited in the outbox while the session said more names the message it was written under, in every send of it, the one hera takes made only once the chat on screen lists the later message (the parity pass's Task 35), and is held, `Held: nothing sent`, with Send again and nothing typed; the later message is in the chat once, its newest; Send again, tapped with it on screen, names it and is typed with it as its context | chromium-desktop |
 | `row3ALaterMessageBringsTheChatBackToTheStream` | zzz-handover-rows | the gateway's row 3, seen apart, and the app's row 3: a chat left by Done for now is back in the stream within 15 s of a later message, which the chat holds once, as its newest; where the list stands away from its top, as in a whole run, whose list is longer than its window and was scrolled to the chat's row at its opening, the row waits behind the pill as every arrival does (S5.7), and the case presses the pill | chromium-desktop |
-| `row4AMessageShownAfterAHoldIsAnswered` | zzz-handover-rows | the gateway's row 4, the app's row 4: after a hold the later message joins, and after it the session's current message, shown after the hold, the chat's newest; a reply written under it names it and is typed with it as its context | chromium-desktop |
+| `row4AMessageShownAfterAHoldIsAnswered` | zzz-handover-rows | the gateway's row 4, the app's row 4: a message that waited goes, as row 2's does, once the chat on screen lists the later message, and is held; after the hold the session's current message joins after the later one, shown after the hold, the chat's newest; a reply written under it names it and is typed with it as its context | chromium-desktop |
 | `row6AReplyUnderAMessageTheDirectorDoesNotHoldGoesByTheDirectRoute` | zzz-handover-rows | the gateway's row 6, the app's row 5: a reply under a prose question's page in a chat that a discussion binds names that page, reads `Sent; no reply matched yet`, is typed bare, one line and no lead of the director's, and the session's reply joins; the chat stays in the stream and its row never reads `Answered in the pane` | chromium-desktop |
 | `row7ADirectReplyWaitsForTheDiscussionsOwnWriter` | zzz-handover-rows | the gateway's row 7, the app's row 6: with the fleet's loop held still, a message under the opening stays `Saved`, and a reply under a prose question's page reads `Held: nothing sent` with Send again, for 15 s, with nothing typed; once the loop runs again and the first turn has settled, Send again is typed bare and reads `Sent; no reply matched yet` | chromium-desktop |
 
@@ -1783,6 +1783,32 @@ What the handover's two files found, and what they leave:
   And a tap that names nothing failed all six tests. What no browser test
   can stage is the other order, a message in the page's memory and not yet
   drawn (the plan's open decision 4): that is the unit tests'.
+- **The send that waited is made anew once the page has learned.** The
+  offline row, and rows 2 and 4 of the run, sent the message that waited
+  at the page's first flush, at once after hera was in reach, and looked
+  for the newer message afterwards: the flush came before the page had
+  learned of that message, so a send that named whatever the chat listed
+  at its own moment named the tap's message too, and each case passed for
+  it (the W3 review's m12). The parity plan's mend, the POST alone held
+  back on its way to hera until the document lists the newer message and
+  then let go (`holdBack`), was built first and measured: a request is
+  made, its body with it, before a route can hold it, and with the
+  outbox's send made to name the newest agent message the document lists
+  at the send (a scratch change of `#sendMessage`,
+  `src/core/item/answerFlow.ts`) the offline row still passed, the one
+  request naming the tap's message. So the three cases keep the send from
+  hera another way (the parity pass's Task 35): hera is in reach again
+  for everything but the sends of a message, which alone stay cut off, by
+  a route of the page's own, as goOffline cuts every call; a send that got
+  no answer keeps its entry and ends its flush; once the document lists
+  the newer message the sends are let through and the page syncs
+  (`syncNow`), whose flush makes the request anew. Every send of the
+  message, those cut off and the one hera took, must name the tap's
+  message, and hera takes one. With the same scratch change the offline
+  row fails, the sends made after the page had learned naming the newer
+  message, and so does row 2; row 4 holds the same through the same
+  helper and was not seen to fail by itself, the rows being serial behind
+  row 2.
 - **A chat that is not listed has no `data-listed`.** The plan wrote
   `data-listed="false"`; the screen writes the attribute only while the
   chat is listed (`flag`, `src/ui/chat/ChatScreen.tsx`).
@@ -3531,7 +3557,19 @@ respects"): what an idle page asked after its purge, which was not the
 plan's value and is mended in the item's screen, so that cases 34 and 37
 hold the plan's; and a finger's tap on a control that is drawn waiting,
 which ends John's writing, is not mended, and is stated as built by the
-case that met it.
+case that met it. Its Task 35 built the cases 40 to 43, the last of the
+forty-nine, each seen in the same two ways, the failing run in
+`chromium-desktop` and, for case 40, in `chromium-phone` too. Each of the
+two-window cases keeps one window cut off while the other finds hera, by a
+route of that page's own beside goOffline's, which is its whole
+context's; and case 42 found that Task 10's `lose` alone could not stage
+it, since a request that `lose` answers reaches hera in no form (its row,
+below). With them that task mended three cases of the handover, which
+could pass for the order in which the send and the page's learning
+happened to fall (above, "The send that waited is made anew once the page
+has learned"), took the one tolerated 429 out of the pane's two-window
+test (below, "What a tab cannot know is another window's read"), and
+measured W4's m25 (below, "A tab that comes to the front, measured").
 
 Six more cases of that last round are of no number: they hold its own
 rulings. `theUndoStripMovesNoRowWhateverBecomesOfIt` and
@@ -3604,10 +3642,10 @@ it").
 | 37 | After the idle purge a key alone brings a Positron item's text back | Built, by W7's Task 34: `afterTheIdlePurgeAKeyAloneBringsAPositronItemsTextBack` (positron), in the two desktop projects, by the parity plan's decision 12: the ten minutes are the page's clock's, and the read that the key brings is answered by the test with the body hera served for it before. The key is R, which opens nothing on an item with no Reply. With a key no longer told to the item's screen as John's input (`itemKey` of `src/ui/keys.ts`) it fails, the bar reading `Positron item` still after the key. The plan's `the page asks nothing` was not what the idle page did: it read the personal item next in its pass once more. The item's screen is mended in the same task, with its unit tests first (above, "The waits a spec respects": an idle page reads no item whole), and with the mend taken out the case fails on that one read, as case 34 does |
 | 38 | Chat from a row with hera delayed, another row or Settings opened meanwhile: no chat pushed | Built, by W7's Task 32: `chatFromARowWithHeraDelayedPushesNoChatOnceHeLeft` (chat), in the four projects. With the push no longer asked where the page stands (`stillWhere` of `src/core/stream/screen.ts`) it fails, the chat pushed over the item that was opened meanwhile |
 | 39 | From 700, an answer held, the list's filter opened: the strip's Undo brings the item back | Built, by W7's Task 32: `theStripsUndoBringsTheItemBackWhileTheFilterIsOpen` (item), in the two desktop projects. The deciding press is Return on the strip's Undo, the filter's panel standing open: a click's pointer, coming down outside the panel, shuts it first. With the strip's Undo given to the screen in front (`undoTaker` of `src/ui/keys.ts`) it fails, the hold cancelled and the pass left where it stood |
-| 40 | Two old answers, a double tap on Discard at a phone's width and at 700: one remains each time; the same for Send, one POST | W7 |
-| 41 | The review closed while a Send is out and the filter opened: the late reading closes nothing | W7 |
-| 42 | Two windows: an answer queued offline in one, its send by the second lost at the proxy (502) with the entry kept, then Undo in the first: never `undone`, and the DELETE goes once the hold is seen | W7 |
-| 43 | Undo of a queued answer while another window's flush of another entry is held at the gateway: undone at once, no request for it | W7 |
+| 40 | Two old answers, a double tap on Discard at a phone's width and at 700: one remains each time; the same for Send, one POST | Built, by W7's Task 35: `aDoubleTapOnDiscardAndOnSendTakesOneEach` (outbox), in the four projects: at the phone's 390, where the sheet stands at the window's foot and the entry above takes the tapped one's place, and from 700 in the desktop projects, their window set 700 wide, where it is a dialog near the window's top and the entry below does. The two taps are at one point, the second once the list is drawn anew, under the page's stopped clock. With the sheet no longer waiting after its list was drawn anew (`#during` of `src/core/stream/review.ts`) it fails, seen in `chromium-desktop` and in `chromium-phone`: the neighbour's Discard stands where the first tap landed, live |
+| 41 | The review closed while a Send is out and the filter opened: the late reading closes nothing | Built, by W7's Task 35: `aLateReadingClosesNothing` (outbox), in the four projects, the Send's POST held back on its way to hera (`holdBack`) while the review is closed by its Done and the filter opened. With a review that has gone no longer stopped before its close (`gone`, read in `#during` of `src/core/stream/review.ts`) it fails, the filter shut once hera has answered |
+| 42 | Two windows: an answer queued offline in one, its send by the second lost at the proxy (502) with the entry kept, then Undo in the first: never `undone`, and the DELETE goes once the hold is seen | Built, by W7's Task 35: `anAnswerWhoseSendTheOtherWindowLostIsNeverCalledUndone` (tabs), in the four projects. The loss is a proxy's in full: hera is handed the request and takes it, by a route of the test's own before `lose`, and the page is answered `lose`'s 502; `lose` alone hands hera nothing, and no hold would ever be seen. `undone` is no word of the page: what it shows of an Undo that is not done is the strip's `Offline`, the question's row away from 700, and no DELETE until its sync names the hold. With an entry taken out read as unsent whatever its mark (`take` of `src/core/store/outbox.ts`) it fails, the strip never reading `Offline` |
+| 43 | Undo of a queued answer while another window's flush of another entry is held at the gateway: undone at once, no request for it | Built, by W7's Task 35: `anUndoOfAQueuedAnswerIsUndoneAtOnceWhileAnotherEntrysFlushIsHeld` (tabs), in the four projects, the other entry's POST held back on its way to hera (`holdBack`) under the lock `outbox`. With the Undo's taking made to wait for that lock (`undo` of `src/core/item/answerFlow.ts`) it fails, the entry still in the outbox while the other's flush is held |
 | 44 | An item whose update cannot be read twice, with a whole copy read between: the bar needs the pane, a tap sends nothing | Built, by W7's Task 33: `anItemWhoseUpdateCannotBeReadTwiceNeedsThePane` (states), in the four projects. Each update is one event that the test joins to a sync, as `join` joins an item's, which names `dev-menu`'s question and cannot be read; and each of those syncs follows the end of the page's stream, which the test ends (`streamsCanBeEnded` of the spec), and not a hidden page, which lets its whole copies go by itself and would show the rule by a purge alone. With the marks no longer heeded (`#heedMarks` of `src/core/item/screenModel.ts`) it fails after the second update, the copy read between the two still shown with its options |
 | 45 | A session fault while the engine is live: the freshness line reads the reload line | Built, by W7's Task 33: `aFaultWhileLiveReadsTheReloadLine` (look), in the four projects, by `provokeFault`: the first segment reads the reload line under the state `live`, through the line's tick, on Health and on the stream, until a reload. With the `internal` fault's line no longer said while live (`connectionSegment` of `src/core/stream/freshness.ts`) it fails, the line reading `Live` |
 | 46 | A chat's item-screen menu has no Not a question | Built, by W7's Task 31: `noMenuOfAChatOffersNotAQuestion` (chat), in the two desktop projects. A chat has had no item-screen menu since W3, its own screen standing in the item's place, so the case reads the two menus a chat has, its row's in the stream and its bar's More, and holds that the chat's screen draws no `item-menu`. With the entry added to both (`rowActions` of `src/core/stream/rowActions.ts`, `src/ui/chat/ChatBar.tsx`) it fails, naming both |
@@ -4328,9 +4366,13 @@ pages of one browser, here:
 | `aQueuedAnswerSurvivesAReloadAndGoesOnce` | outbox | a waiting answer outlives a reload of the page | all four |
 | `anAnswerOlderThanTenMinutesWaitsForJohn` | outbox | the 600 s: an answer given more than ten minutes ago goes only on John's Send, under the review of those not sent, and not at all once he discards it | all four |
 | `anUndoOfAQueuedAnswerTakesItOutOfTheOutbox` | outbox | an Undo inside the two seconds of its strip takes a waiting answer out again | all four |
+| `aDoubleTapOnDiscardAndOnSendTakesOneEach` | outbox | the screens' review, U15, case 40 of the reviews' list (above, "The cases the reviews' fixes owe, by number"), by the parity pass's Task 35, on a device of the test's own: two answers given more than ten minutes ago and offline, `dev-menu`'s and one to a routine poll declared for `dev-prose`, wait under `Not sent (2) \u00B7 Review`; a double tap is two taps at one point, the second made once the list is drawn anew, under the page's stopped clock: on the entry whose place the other takes, the last where the sheet stands at the window's foot and the first where it is a dialog near the window's top; the neighbour's own button stands at that point, disabled and busy, and the second tap starts nothing: after Discard one answer waits and nothing was sent, and after Send, the discarded answer given again first, one answer waits and hera was sent one POST, which the poll's session takes once; once the settle time was let pass the neighbour's button takes a press, and `dev-menu`'s answer is discarded by one tap, its menu open in its pane as it stood | all four: at the phone's 390, and from 700 in the desktop projects, their window set 700 wide |
+| `aLateReadingClosesNothing` | outbox | case 41 of the reviews' list, by the parity pass's Task 35, on a device of the test's own: `dev-menu`'s answer, given more than ten minutes ago and offline, is sent under the review with its POST held back on its way to hera (`holdBack`); the review is closed by its Done while the Send is out, and the list's filter opened, a sheet on a phone and the list's panel from 700; the POST let go, hera takes the answer, the outbox is empty, the review's row is gone, and the filter stands open still | all four |
 | `theGatewayTakesOneRequestForAnAnswerQueuedInTwoTabs` | tabs | the lock `outbox`: hera is sent one request for an answer that waited while two tabs were open, and the pane takes it once | all four |
 | `theDeviceIsInFrontWhileAnyTabIsVisible` | tabs | presence's one voice, by the lock `front` and the channel `inbox`, read from what each page reported, since no call of the gateway returns a device's presence | all four |
 | `eachTabHasItsOwnStreamAndItsOwnHolding` | tabs | 7.8's limit, so that nobody takes it for a fault: every tab holds its own stream, and the holding of arrivals is each tab's own | all four |
+| `anAnswerWhoseSendTheOtherWindowLostIsNeverCalledUndone` | tabs | 7.5 and 7.8, case 42 of the reviews' list, by the parity pass's Tasks 12 and 35, in two windows of a device of the test's own, under the page's stopped clock: an answer given in the first window while hera cannot be reached waits, with no mark of a send tried; the first stays cut off while the second finds hera, whose flush sends the answer; hera is handed that request and takes it, 202 with its hold, and the page is answered 502 with a proxy's page (`lose`); the entry is kept, marked `tried`; Undo in the first, whose strip still offers it, takes the entry out and is not said done: the strip reads `Offline`, no DELETE is asked, and from 700 the question's row is away; once the first finds hera its sync names the hold and one DELETE goes, which hera answers `cancelled`; the question is back in both windows and its menu open in its pane | all four |
+| `anUndoOfAQueuedAnswerIsUndoneAtOnceWhileAnotherEntrysFlushIsHeld` | tabs | 7.5, case 43 of the reviews' list, by the parity pass's Task 35, in two windows of a device of the test's own: the first, cut off, answers a routine poll declared for `dev-prose`, which waits; it stays cut off while the second finds hera, whose flush sends that answer under the lock `outbox`, its POST held back on its way to hera (`holdBack`), the entry marked `tried`; meanwhile the first answers `dev-menu`'s question and undoes it at once, under the page's stopped clock: its entry is out of the outbox while the other's POST is still held, the strip is clear, and no request was made for it; the POST let go, `dev-prose` takes the poll's answer once; the first finds hera, and over the whole test hera was sent one POST and no DELETE, `dev-menu`'s row offering its answers again and its menu open in its pane | all four |
 
 A whole run has one fleet, and W2's took 73 minutes over the four
 projects: it is the coordinator's to make, and was made once the phase had
@@ -5565,6 +5607,39 @@ the mend stands on the plan's own instrument, and is recorded with both.
 The inspector's last response and a steward's DIGEST.md are drawn anew at
 each tick as before: neither was measured, and neither was touched.
 
+**A tab that comes to the front, measured** (W4's m25; the parity pass's
+Task 35, measured first). A tab that comes to the front asks for the pane
+as it is shown; were the tab it replaced not yet hidden then, or its lock
+not yet freed, the one coming forward would be refused and draw `The pane
+is open in another window.` with no other window showing the pane. The
+plan's instrument was run by a spec that is not kept
+(`e2e/m25-measure.spec.ts`, one test, `m25TheTabThatComesToTheFrontMeasured`):
+two pages of one persistent context of the test's own, which reads the
+engine's own `document.visibilityState` where a fixture's context reads a
+value that only a test sets; each page on `dev-menu`'s pane, the first
+reading and the second drawing the line; `bringToFront()` alternated
+twenty times each way, forty switches; and 3,250 ms after each switch, a
+read's 2 s and the hand-over's time, both pages read: what the page that
+came forward draws, what the other draws, and what the engine says of
+each. The count is of the switches after which the page that came forward
+draws the other-window line while the other page shows no pane. Its
+command, once in each of the two desktop projects:
+
+```
+cd web && AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/m25-measure.spec.ts --project=chromium-desktop
+```
+
+It counted 0 of 40 in `chromium-desktop` and 0 of 40 in `webkit-desktop`,
+on hera on 2026-11-26 at a load average of 6 to 7, the runs at background
+priority. At zero in both engines nothing is built, as the plan rules. And
+the zero says little of a real browser: at every one of the eighty
+readings both pages read `visible` and focused, by the engine's own word,
+so no page was ever hidden by a switch, the page that read went on
+reading, and the page brought forward drew the line with the other pane
+shown, as it should. Two Playwright pages are both visible, and
+`bringToFront()` hides neither. The same switch between two real tabs,
+each on a pane, is John's to make by hand (the parity pass's Task 41).
+
 **How it is held.** `npm test` runs 3,366 tests in 136 files as the fix
 wave leaves it (3,229 in 133 as the phase's last task did, and 3,285 in
 136 with the main line merged in), the Swift
@@ -5619,7 +5694,7 @@ focuses in a browser where the unit tests hold them in core:
 | `row5AnUnreachableHostGreysItsRowsAtOnce` | fleet-stale | S10.4: `dev-remote` set unreachable: within 90 s both its rows read `unreachable`, and at that same sight each is grey under the word `Unreachable`, hera's reason `dev-remote unreachable since` its time and `as of` its time, its last line grey with it and with no `as of` of its own, and the Fleet's line holds `dev-remote unreachable` and an age; within reach again, neither row is grey | all four |
 | `row6MailPausedShowsInTheHeader` | fleet-stale | C10.2: the first host's `mail_paused` set in hera's snapshot on its way to the page: the Fleet's line holds `mail paused on hera` within 35 s; and with nothing changed on the way, after `dev-fleet set --mail paused=true`, within 330 s | all four; hera's own reading in `chromium-desktop` |
 | `row7AQuietFleetAgesAndAStoppedGatewayGreysEverythingAtNinetySeconds` | fleet-stale | the plan's Review Focus 2: left alone for 70 s while hera answers, no row of a host in reach is grey, the snapshot is not old, and `dev-idle`'s age, of a last activity that the test serves in each snapshot, half a minute before it began, reads a later minute than it did; the gateway stopped, the freshness line reads `Offline \u00B7 last synced` with the rows still drawn, and within 125 s of the stop the list is old, the Fleet's line begins `as of` its time, every session's, conductor's and topic's row is grey, and the list draws no line of its own; the gateway let go on, the page is live, the snapshot fresh and, within 10 s, by the read the page makes 5 s after it heard hera again (the parity pass's Task 26), `dev-idle`'s row not grey. The stop writes no line to the console | all four |
-| `thePaneIsOpenInOneWindowAtATime` | pane | 7.8 and the plan's Review Focus 3, in two tabs of one device: the first reads `dev-menu`'s pane, and the second, at the same pane, draws `The pane is open in another window.` with `Show it here` and no text; over 12 s the second makes no read and the first from four to seven, none answered 429; Show it here moves the reading within 5 s, and over the next 12 s the first makes none; the second gone, the first still draws the line and reads nothing until its own Show it here; over the whole test at most one read met a hand-over's second | all four |
+| `thePaneIsOpenInOneWindowAtATime` | pane | 7.8 and the plan's Review Focus 3, in two tabs of one device: the first reads `dev-menu`'s pane, and the second, at the same pane, draws `The pane is open in another window.` with `Show it here` and no text; over 12 s the second makes no read and the first from four to seven, none answered 429; Show it here moves the reading within 5 s, and over the next 12 s the first makes none; the second gone, the first still draws the line and reads nothing until its own Show it here; then the first leaves the pane just as it asks for a read and the second, on the session's detail, opens the pane at once, the lock free, and reads; over the whole test hera served every read of either window, none answered 429, and the guard holds no line of one (the parity pass's Tasks 26 and 35) | all four |
 | `aHiddenTabPollsNoPane` | pane | a hidden page is covered, its view is `away` with no text, and over 6 s it begins no read of the pane; shown again it reads within 5 s, and Copy, offered before the hide, is offered again once the pane on top has read the fleet anew, which in one column no other view does | all four |
 | `aReloadOnAPaneIsServedItsFirstRead` | pane | the page is loaded again on `dev-menu`'s pane straight after hera answered a read of it: the new page asks for the pane no sooner than the hand-over's 1,250 ms after the load began, and hera served every read of the pane before and after the load | all four |
 | `theArrowsScrollAFocusedPaneAndNotTheListBesideIt` | pane | in a window 480 CSS pixels tall, with the pane beside the Fleet's list and its box focused: the page leaves Up to the browser, the list's selected row and the focus stay where they were, and Shift-Space scrolls the box back by a page; in Chromium Up itself scrolls the box by a line | desktop |
@@ -5671,9 +5746,10 @@ fleet, and what they leave:
   inspector's each hold that hera served every read of a pane their page
   made, the second pane's first read and the detail's among them, which
   both failed, on a 429, with the lease's memory taken out. No test but
-  the two-window one allows a 429: its hand-overs wait their time and
-  are held to at most one read that met it (E35), its first twelve seconds
-  to none. The fix wave gave the wait its margin and made it the rest of
+  the two-window one allowed a 429: its hand-overs wait their time and
+  were held to at most one read that met it (E35), its first twelve seconds
+  to none; since the parity pass's Task 35 it allows none either (below).
+  The fix wave gave the wait its margin and made it the rest of
   the gap where the lock was free (above, "W4's fix wave", P1).
 - **What a tab cannot know is another window's read; a page just loaded
   now knows enough.** A tab that did not hold the lock knows nothing of
@@ -5700,8 +5776,18 @@ fleet, and what they leave:
   (above, "The pane, and its one view for the device"; unit cases
   `aViewWaitsOutTheGapSinceAnotherWindowsRead` and
   `aPanesReadIsToldToTheOtherWindowsWhichWaitOutHerasGapSinceIt`). The
-  two-window test's own allowance of one 429 stands until the parity
-  pass's Task 35, whose spec it is.
+  two-window test's own allowance of one 429 stood until the parity
+  pass's Task 35, which took it out: the test holds that hera served
+  every read of both windows, and its guard holds no line of a 429. As it
+  stood the test never came to the case the telling is for, its last
+  Show it here being pressed three seconds after the other window had
+  left, so it gained that case at its end: the first window leaves the
+  pane just as it asks for a read, and the second, on the session's
+  detail since it left its own pane, opens the pane at once, the lock
+  free. With a lease that no longer keeps a read another window told
+  (`#known` of what the channel brings, `src/core/side/paneLease.ts`) the
+  test fails, seen in `chromium-desktop`: the second window's first read
+  answered 429, with the browser's line in the guard.
 - **A stopped gateway writes nothing to the console.** The page gives up
   each call that hera does not answer, at its own time, and neither engine
   writes a line for a request that its page ended: row 7 holds the count
@@ -5820,7 +5906,9 @@ parked by name):
   cases; the idle line on a pane, a detail and the inspector after an
   idle purge; a tab that comes to the front before the tab it replaced
   has let the lock go, which draws the other-window line with no other
-  window, to be measured first in two real tabs; the page's title while
+  window, to be measured first in two real tabs (measured by the parity
+  pass's Task 35, as far as Playwright can: below, "A tab that comes to
+  the front, measured"); the page's title while
   the inspector shows a Positron session; and a failure's line that stays
   on a pane under the other-window line. (Built by the parity pass's Task
   26: the list's scroll offset, the Markdown, measured first, the hooks'
@@ -5875,7 +5963,7 @@ parked by name):
     read reads at once (above, "What a tab cannot know is another
     window's read"). The page just loaded, parked here with it by the
     phase's tasks, is mended (P1). (Mended by the parity pass's Task 26,
-    in the lease; the spec's allowance is Task 35's.)
+    in the lease; the spec's allowance went with its Task 35.)
   - The composer growing, and text zoom, moving a detail's panels; and a
     run's sticky heading covering a row that the keys count as in view on
     the Fleet's list, as parked for the stream.

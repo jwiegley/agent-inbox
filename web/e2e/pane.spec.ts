@@ -26,12 +26,17 @@
 // let the pane go; and a lease counts its own making as a letting go, so a
 // page just loaded, as after a reload on a pane or at a test's start, asks
 // for its first pane no sooner than a hand-over after it was loaded, the
-// page before it having read no later than that. So every test here holds
-// that hera served every read of a pane its page made, the reload's own
-// among them, and none lets time pass before its first pane. The one thing
-// a tab cannot know is when ANOTHER window last read: the two-window test,
-// alone, takes the line of one such read out of the guard and holds that
-// there was at most one, and that it was a read of the pane.
+// page before it having read no later than that. And each read is told to
+// the device's other windows (`{"t":"pane-read","at":...}` on the channel,
+// since the parity pass's Task 26), so that a view which finds the lock free
+// waits out the hand-over since the latest read it knows of, another
+// window's among them. So every test here holds that hera served every read
+// of a pane its page made, the reload's own among them, and none lets time
+// pass before its first pane: the two-window test too, of both its windows,
+// which until the parity pass's Task 35 allowed itself one read that met a
+// hand-over's second. It ends with the case that the telling is for: one
+// window leaves the pane just as it asks for a read, and the other opens the
+// pane at once.
 //
 // The run has one fleet, which the four projects use one after another.
 // Nothing here types into a pane, sets the fleet or opens a chat, and every
@@ -45,10 +50,10 @@ import type { Locator, Page } from "@playwright/test";
 import { COPY_SAID_MS } from "../src/core/side/copySaid";
 import { PANE_EVERY_MS } from "../src/core/side/pane";
 import { PANE_HANDOVER_MS } from "../src/core/side/paneLease";
-import { expect, LIVE_WAIT_MS, paced, takeLines, test as paired } from "./fixtures";
+import { expect, LIVE_WAIT_MS, paced, test as paired } from "./fixtures";
 import { readEnv } from "./support/env";
 import { MENU_OPEN, openForm, paneText } from "./support/fleet";
-import { openFleet, openSession, paneRequests, sessionRow, TOO_MANY_LINE } from "./support/fleetPage";
+import { openFleet, openSession, paneRequests, sessionRow } from "./support/fleetPage";
 import { ACT_WAIT_MS, HAND_MS, itemWrites, member, openItem, openStream, setVisibility, watch } from "./support/page";
 
 // The browser's second tab: a new page of the worker's profile, beside
@@ -73,8 +78,8 @@ const OPEN_ELSEWHERE = "The pane is open in another window.";
 const SHOW_IT_HERE = "Show it here";
 // Copy's own word, and the word it says in its place once the browser took a copy (C11.7; John's decision J46).
 const COPY = "Copy", COPIED_SAID = "Copied";
-// What hera answers a read it serves, and one beyond a device's pace.
-const SERVED = 200, TOO_MANY = 429;
+// What hera answers a read it serves.
+const SERVED = 200;
 
 // How long each window is watched for its reads of the pane, and how many
 // the one view that reads makes meanwhile: one each 2 s and the time hera
@@ -100,6 +105,10 @@ const COPIED = "e2ePaneCopied", KEYS = "e2ePaneKeys", SAID = "e2ePaneSaid";
 const ARROWS: readonly string[] = ["ArrowUp", "ArrowDown"];
 // How long a test looks for a request that must not have gone.
 const NOTHING_SENT_MS = 1_500;
+// The lock that the one view which reads a pane holds (src/core/ports.ts, LOCK_PANE).
+const PANE_LOCK = "pane";
+// How often a test looks for a window's next read of the pane, where it acts at that read.
+const READ_SEEN_MS = 25;
 
 // The pane's screen, and its text.
 function pane(page: Page): Locator {
@@ -126,6 +135,11 @@ async function reads(page: Page, within?: number): Promise<void> {
   await expect(pane(page)).toHaveAttribute("data-turn", "reading", within === undefined ? {} : { timeout: within });
   await expect(text(page)).not.toBeEmpty();
   await expect(page.getByTestId("pane-elsewhere")).toHaveCount(0);
+}
+
+// How many hold the lock `pane` now among the pages of the origin, as the browser of `page` says.
+function paneHolders(page: Page): Promise<number> {
+  return page.evaluate(async (name) => ((await navigator.locks.query()).held ?? []).filter((lock) => lock.name === name).length, PANE_LOCK);
 }
 
 // hera served every read of a pane among `seen` (paneRequests): none met its second for a device's captures.
@@ -221,7 +235,7 @@ test.beforeEach(() => {
   test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
 });
 
-test("thePaneIsOpenInOneWindowAtATime", async ({ page: a, second: b, guard }) => {
+test("thePaneIsOpenInOneWindowAtATime", async ({ page: a, second: b }) => {
   test.setTimeout(TWO_WINDOWS_MS);
   const readsOfA = paneRequests(a), readsOfB = paneRequests(b);
   // How many reads of the pane each window begins while both are watched for WATCH_MS.
@@ -240,7 +254,8 @@ test("thePaneIsOpenInOneWindowAtATime", async ({ page: a, second: b, guard }) =>
   expect(first.b, "the reads of the pane by the window that draws the line").toBe(0);
   expect(first.a, "the reads of the pane by the window that reads").toBeGreaterThanOrEqual(READS_LEAST);
   expect(first.a).toBeLessThanOrEqual(READS_MOST);
-  expect([...readsOfA.statuses, ...readsOfB.statuses].filter((status) => status !== SERVED), "the reads hera did not serve, before any hand-over").toEqual([]);
+  allServed(readsOfA);
+  allServed(readsOfB);
 
   // Show it here moves the reading: the second reads, and the first draws the line and no text.
   await b.getByTestId("pane-show-here").click();
@@ -260,18 +275,29 @@ test("thePaneIsOpenInOneWindowAtATime", async ({ page: a, second: b, guard }) =>
   expect(readsOfA.times.length - before, "the reads of the pane by a window that was not asked to show it").toBe(0);
   await a.getByTestId("pane-show-here").click();
   await reads(a, TURN_WAIT_MS);
-  await expect(a.getByTestId("pane-line"), "a read that met the hand-over's second is waited out with nothing shown").toHaveCount(0);
+  await expect(a.getByTestId("pane-line"), "the view shows no line of a read that hera refused").toHaveCount(0);
+
+  // A window that opens the pane within hera's second of another window's read (the parity pass's Task 26). The
+  // first window leaves the pane just as it asks for a read; and the second, on the session's detail since it left
+  // its own pane, opens the pane at once, the lock free. Its own tab let the pane go long ago, so only the read
+  // that the first window told on the channel keeps its first read a hand-over away: hera serves it.
+  const askedByA = readsOfA.times.length;
+  await expect.poll(() => readsOfA.times.length, { message: "the first window's next read of the pane", timeout: TURN_WAIT_MS, intervals: [READ_SEEN_MS] })
+    .toBeGreaterThan(askedByA);
   await a.getByTestId("pane-back").click();
   await expect(pane(a)).toHaveCount(0);
+  await expect.poll(() => paneHolders(b), { message: "the lock is free once the first window has left the pane", intervals: [READ_SEEN_MS] }).toBe(0);
+  await b.getByTestId("detail-pane").click();
+  await reads(b, TURN_WAIT_MS);
+  await expect(b.getByTestId("pane-line"), "the view shows no line of a read that hera refused").toHaveCount(0);
+  await b.getByTestId("pane-back").click();
+  await expect(pane(b)).toHaveCount(0);
 
-  // Over the whole test hera served every read of either window, but for at most one that met a hand-over's
-  // second: the browser's line for an answer of 429 stands in the guard once for each such read of the pane, and
-  // for nothing else.
-  const paced = (): number => [...readsOfA.statuses, ...readsOfB.statuses].filter((status) => status === TOO_MANY).length;
-  expect([...readsOfA.statuses, ...readsOfB.statuses].filter((status) => status !== SERVED && status !== TOO_MANY), "the reads hera neither served nor paced").toEqual([]);
-  await expect.poll(() => guard.console.filter((line) => line === TOO_MANY_LINE).length - paced(), "the browser's line for each read of the pane that hera paced, and for no other 429")
-    .toBe(0);
-  expect(takeLines(guard, TOO_MANY_LINE), "the reads of the pane that met a hand-over's second").toBeLessThanOrEqual(1);
+  // Over the whole test hera served every read of either window, the first one after each hand-over among them and
+  // the second window's at the end: none met hera's second for a device's captures, so the browser wrote no line
+  // for a 429, and the guard's lists hold nothing, which the guard itself holds the test to.
+  allServed(readsOfA);
+  allServed(readsOfB);
 });
 
 test("aHiddenTabPollsNoPane", async ({ page }) => {
