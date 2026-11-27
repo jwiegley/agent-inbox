@@ -1475,6 +1475,190 @@ The red step's place is taken by Step 1's check.
 
 ---
 
+## Part G: the fix wave (Tasks 50 to 59)
+
+Written on 2026-11-27, after every task above was built, from three sources: John's decisions J66 and J67; the whole-branch review of `b572fdeb..d769f85e` (nine seats, no Critical finding, thirteen Important; its findings are in the workspace file `final-review/review-results.md` under ids such as `G1`, `C21` (seat C2's first), `U1`, `E2a1`, `E2b3`, `D1` and `L2`, each with its scenario and the mend its reviewer proposed); and the coordinator's rulings of the build, in the workspace's `progress.md`, wherever an entry says "fix wave". **Each task below names its items by those ids and dates: read each item's own text there before you write.** A reviewer's proposed mend is the default; where this part says otherwise, this part stands. The tasks run in their order, 50 to 59, one at a time.
+
+The first whole end-to-end run (2026-11-27, stopped after three of four projects, not a run of record) failed four cases; each is an item of Task 56. Its evidence is in `/Users/johnw/Products/agent-inbox-design/notes/w7-acceptance-run-1/` (each failed case's `error-context.md` under `test-results/`).
+
+Rules of this part, beside the Global Constraints: every mend of product code is made test first (the failing test seen failing, then the code); no new word is drawn on any screen but J67's line (a mend that seems to need one stops and says so); the store's version stays 12 (version 12 has been released to no machine: a column or an index a task needs joins `_migrate_from_11` and its tests); end-to-end cases are run one spec and one project at a time, at background priority (`/usr/sbin/taskpolicy -b`), never a whole project and never the acceptance script: the whole run is the coordinator's, after this part.
+
+### Task 50: An id is bound by the first record that names it; an approval and a chat opened with no hold are named in the audit (G1; J54)
+
+**Files:**
+- Modify: `gateway/agent_inbox/api/writes.py`, `gateway/agent_inbox/api/chats.py`, `gateway/agent_inbox/api/dialog.py`, `gateway/agent_inbox/api/app.py`, `gateway/agent_inbox/api/builds.py`, `gateway/agent_inbox/store.py` (a lookup, and what it needs of `_migrate_from_11`), `docs/superpowers/specs/2026-11-07-agent-inbox-contracts.md` (C0.5, C2.4, C3.1), `gateway/README.md`
+- Modify: the web file that sends `POST /v1/chats` and `POST /v1/items/{id}/chat` with no hold, and the journal's reading of it (`src/core/security/journal.ts`, `src/core/security/watch.ts` as needed)
+- Test: `gateway/tests/test_audit.py`, `gateway/tests/test_item_writes.py`, the web tests of the files changed
+
+**Interfaces:**
+- Consumes: Task 8's `write_id`, `_refusal_recorded`, `request_sig`, `bind_write`, `binding_sha256`; the review's finding `G1` and seat G's answers 1 to 3.
+- Produces:
+  - **The first record binds.** For an `answer_id` and a `message_id` (an answer, a reply, a chat message, a held chat, a Send again): where `answers` holds no row for the id, hera looks for an earlier audit record of the same device that names the id. One whose binding hash is the request's own lets the request go on as now (John's own re-send after a 503, a 429 or a pause). One with another hash, another op, or no hash (a body refused as malformed) makes the request `422 idempotency_mismatch`, recorded as such, with nothing held and nothing sent. A refusal's audit body therefore carries the binding tuple's hash (`binding_sha256`) wherever the tuple could be computed. The corner where prune deleted the `answers` row before the journal's 30 days ran out is closed by the same lookup.
+  - **`POST /v1/builds/approve` is refused for a device whose platform is `web`** (the web design, section 5.5: the page never calls it), by a refusal code the contracts already hold; for any other device its `build-approve` record names `device_id` and `write_id` as `router-approve` does.
+  - **A chat opened with no hold names a `write_id`** in its request and its record, and the page's journal holds it, so that a stranger's opening raises the device's alarm like any other write. The client change is the smallest that sends and journals the id.
+  - **The contracts say it:** C2.4 gains the sentences that an attempt under a spent id is refused, recorded and raises no alarm, and that an id is bound by the first record that names it; C0.5's id table lists `write_id`; C3.1's "These name none" loses the two calls; C2.4 states presence as a limit with its effect (a copied key that reports presence holds back a blocking item's card with no alarm).
+
+- [ ] **Step 1: the gateway's failing tests.** `anIdARefusalNamedIsBoundToWhatWasRefused`: an answer refused `target_paused` under id A; another item's answer under A is 422 `idempotency_mismatch` with no hold placed and nothing sent; the first answer again under A, the pause lifted, is 202. The same three steps for a chat message's text under one `message_id`. `aMalformedBodysIdIsSpent`: a body refused `malformed` under A, then any answer under A is 422. `aWebDeviceMayNotApproveABuild`. `aChatOpenedWithNoHoldNamesItsWrite`: the record's summary carries `device_id` and `write_id`.
+- [ ] **Step 2: run them and see each fail** for its own reason.
+- [ ] **Step 3: implement**, the lookup bounded (an index in `_migrate_from_11` if it needs one, with that migration's tests brought along).
+- [ ] **Step 4: the web side**, test first: the opening's `write_id` sent and journaled; a stranger's opening in a sync raises `stranger:<id>`.
+- [ ] **Step 5: the gateway's suite without hera, and `npm test`.** Expected: PASS.
+- [ ] **Step 6: the contracts and `gateway/README.md`.**
+- [ ] **Step 7: Commit.**
+
+### Task 51: The stranger alarm reads John's new line (J67)
+
+**Files:**
+- Modify: `src/core/lines.ts` (the one member that returns the line), `docs/superpowers/specs/2026-11-07-agent-inbox-contracts.md` (C11.7, C2.4), `README.md`
+- Test: `test/core/lines.test.ts`, and every unit test and end-to-end case that reads the old line
+
+**Interfaces:**
+- Produces: the device's own alarm `stranger:<id>` reads exactly `An action was recorded in your {name}'s name that it did not take.` (with its full stop), in place of `An answer was recorded in your {name}'s name that it did not send`. C11.8's notice `answer-unsigned` is hera's own line and keeps its words: C11.7 no longer says the alarm is "in the words of" that notice.
+
+- [ ] **Step 1: turn the tests** that read the line (find them by the old words across `test/` and `e2e/`); see them fail.
+- [ ] **Step 2: the line.** Run the changed unit files, and `aStrangersAnswerRaisesTheAlarmInHealth` with its neighbours in one desktop and one phone project. Expected: PASS.
+- [ ] **Step 3: C11.7, C2.4 and the README's rows that quote the line. Commit.**
+
+### Task 52: Positron's half-typed words: kept through a hide under a side screen, counted where the flow keeps them, handed back at an Undo (J66; C22, C23)
+
+**Files:**
+- Modify: `src/core/chat/model.ts`, `src/core/item/answerFlow.ts`, `src/core/app/session.ts`, and the file that lets a covered chat's model go at a hide (find it from Task 20's commit)
+- Test: `test/core/chat/*.test.ts`, `test/core/item/*.test.ts`, `test/core/app/session.test.ts`, `e2e/chat-positron.spec.ts`
+- Modify: `README.md`
+
+**Interfaces:**
+- Consumes: Task 20 as built; J40, J47, J59 and J66 in the rulings; the findings `C22` and `C23` (seat C2's second and third); `progress.md` 2026-11-25 11:08 and 22:39.
+- Produces:
+  - **J66:** a Positron chat covered by a pane or a detail keeps its model, and its half-typed words with it, through a hidden page, by the rule of a Positron chat on screen: never stored, gone at a reload and at the purge of ten idle minutes. The two tests Task 20 wrote for "a covered chat counts as closed at a hide" turn.
+  - `loses` and `positronDraftHeld` (the Reload's question, J52) count the Positron words the flow keeps as well as a composer's.
+  - **C22:** `putTextBack` keeps a Positron chat's words in memory where no composer is open, as `#moveBack` does (J47: the Undo of a message to a Positron chat whose screen is closed loses none of his words).
+  - **C23:** the Undo of a message a personal chat's undrawn model sent tells the other windows, as `putTextBack` does.
+
+- [ ] **Step 1: the failing tests**: the two of Task 20 turned; a unit case for each of `loses`, C22 and C23 as their findings word them; one case in `e2e/chat-positron.spec.ts`: half-typed words in a Positron chat, a pane pushed over it, the page hidden and shown, the pane left, the words still in the composer and in no store.
+- [ ] **Step 2: see them fail. Step 3: implement. Step 4:** the changed unit files, then `chat-positron.spec.ts` in `chromium-desktop` and `webkit-desktop`. Expected: PASS.
+- [ ] **Step 5: the README's paragraphs on what is kept of a Positron chat. Commit.**
+
+### Task 53: An idle page: John's return by a card or by Back ends the spell, a pinned question waits like an item, and four smaller mends of the core (C21)
+
+**Files:**
+- Modify: `src/core/item/screenModel.ts`, `src/core/app/session.ts`, `src/ui/App.tsx` (the two calls), `src/core/chat/questions.ts`, `src/core/item/answerFlow.ts`, `src/core/chat/model.ts`, and the file each smaller item names
+- Test: the unit tests beside each; `e2e/push.spec.ts`, `e2e/positron.spec.ts`
+- Modify: `README.md`
+
+**Interfaces:**
+- Consumes: commit `c9266172`; the finding `C21`; seat C2's answers 3 and 4; `progress.md` 2026-11-27 04:19 (Task 34's ruling), 2026-11-24 17:54 (Tasks 13 and 15), 2026-11-25 22:39 (Tasks 21 and 30).
+- Produces:
+  - **C21:** a click on a push card routed into a visible idle window, and the browser's Back and Forward, are John's return: `session.inputNoted()` is called where `App.tsx` takes the worker's `open` message and in its popstate handler, before the route is taken; the item's model learns of an input elsewhere on the page at once (it refreshes on the session's sign, not at its next drawing).
+  - `src/core/chat/questions.ts` reads no personal question whole after an idle purge until John's next input, as the item's screen does.
+  - Case 34 of `e2e/positron.spec.ts` pins that its pass has an item next, as case 37 does; the model's head comment names the page's coming to the front beside John's next input.
+  - Task 13: the outbox entry's `sending` mark is ended at a tick where its call has ended without clearing it. Task 15: the four tie-breaks take `byCodeUnit`. Task 21: `#judgeAwaited` judges the awaited items together, and the first read doubles no word. Task 30: a stored condition whose sheet is never sent is deleted when its item leaves the cache.
+
+- [ ] **Step 1: the failing tests**: in `test/core/item/screenModel.test.ts`, the idle spell standing, the hook the App calls run, a NEW model made on another item: one whole read and the context drawn; a case for `questions.ts`; one for each smaller item; an end-to-end case in `e2e/push.spec.ts`: a card clicked on a visible idle page shows the item's context with no key pressed.
+- [ ] **Step 2: see them fail. Step 3: implement. Step 4:** the changed unit files; `push.spec.ts` and cases 34 and 37 of `positron.spec.ts` in the two desktop projects. Expected: PASS.
+- [ ] **Step 5: the README's paragraph on what an idle page asks. Commit.**
+
+### Task 54: Routes and the title: no count for one drawing, a row that is never dead, Health's own entry under the review (C11, C12, C13)
+
+**Files:**
+- Modify: `src/ui/App.tsx`, `src/core/app/routes.ts`, `src/core/app/nav.ts`, the file of `inFrontOf` and of `openChatFromList`
+- Test: `test/core/app/routes.test.ts`, `test/core/app/nav.test.ts`, `test/ui/*.test.ts` as needed; `e2e/pane.spec.ts` or `e2e/stream.spec.ts`
+
+**Interfaces:**
+- Consumes: the findings `C11`, `C12`, `C13` (seat C1's three) and its answers 1 and 4; `progress.md` 2026-11-24 17:54 (Task 16) and 2026-11-25 22:39 (Task 25).
+- Produces:
+  - **C11:** the title's reading of what is in front takes the at-once rule the inspector has: no count shows for one drawing as a Positron item opens over a personal one, or as the pass moves to one (P9, C11.7's title rule). `inFrontOf`'s unread `sessionId` is dropped.
+  - **C12:** where the pass moved on, or ended, beneath a side screen, a press on a list's row writes one entry over the side screen in J64's shape (`take({ entry: true, newPass: true }, to, state)`), so that the first press shows the item.
+  - **C13:** `rootStep` judges by the routes' own sign (`shown !== to || pushedOver(entry)`), so that Health's own entry pressed under the router review returns to Health.
+  - Task 25: the stream's row Chat tells the session of no correction, as the item's screen and the History do (`openChatFromList`).
+
+- [ ] **Step 1: the failing tests**, each as its finding words it, and one end-to-end case for C12: a pane over item A, the pass moved beneath it, one click on A's row shows A.
+- [ ] **Step 2: see them fail. Step 3: implement. Step 4:** the changed unit files; the spec in the two desktop projects. Expected: PASS. **Commit.**
+
+### Task 55: Controls under the finger: a sheet's options wait, the panes keep their instances, a folded line's link is words, Health's line keeps its room, and a tap on a waiting chip ends no writing (U1, U2)
+
+**Files:**
+- Modify: `src/core/chat/questions.ts`, `src/ui/item/AnswerBar.tsx`, `src/ui/Frame.tsx`, the file that draws a folded chat line, `src/ui/health/*`, `src/styles/*` as needed, `src/core/chat/writing.ts`
+- Test: `test/core/chat/questions.test.ts`, `test/ui/*.test.ts`, `e2e/chat.spec.ts`, `e2e/health.spec.ts`, `e2e/parity.spec.ts`
+
+**Interfaces:**
+- Consumes: the findings `U1`, `U2` and seat U's answer 2; `progress.md` 2026-11-24 17:54 (Tasks 15 and 17), 2026-11-25 22:39 (Task 24), 2026-11-27 04:19 (Task 34's chip) and 2026-11-24 03:06 (chunk A: the count of what could not be read).
+- Produces:
+  - **U1:** `OpenQuestions.moreOptions` calls `still.moved()` when it returns a sheet's options, so that every option waits SETTLE_MS from the sheet's opening; the item's own sheet (`ItemScreen.tsx`, the same gap, older) takes the same rule.
+  - Task 24: `More options` on a panel is drawn waiting during the settle time.
+  - **U2:** the list's pane and the frame's own detail pane are keyed, so that no pane is mounted anew when the window goes from two panes to one or back; `look.spec.ts`'s counts are brought along only where a count truly changes, each said in the result.
+  - Task 15: in a FOLDED chat line a link is drawn as its label's words with no anchor; the open message draws the live anchor with its host.
+  - Task 17: under 700 px Health's own freshness paragraph keeps the room of two lines whatever it holds; an end-to-end case stages the longer line (`unheardFreshness().longer()`) and holds Acknowledge still.
+  - The chip: a finger's tap on a chip drawn waiting, while the composer has the focus and the pinned panel is collapsed, ends John's writing in no engine and opens no panel under the finger. Find the rule in `src/core/chat/writing.ts` first; if the cause is the engine's and not the page's, say so with the evidence and mend nothing.
+  - The count of items a sync could not read: Health draws the History's existing line for it (`itemsCouldNotBeRead` of `lines.ts`) in its own freshness part while the count is above 0. No new word.
+
+- [ ] **Step 1: the failing tests**: in `questions.test.ts`, `moreOptions(POLL)` followed at once by `tapOption(POLL, "6")` posts nothing, and posts after SETTLE_MS; a phone end-to-end case with two `touchscreen.tap` on `more-options` that sees no POST of an answer; a unit case for each other item.
+- [ ] **Step 2: see them fail. Step 3: implement. Step 4:** the changed unit files; each changed spec in one phone and one desktop project. Expected: PASS. **Commit.**
+
+### Task 56: The cases the first whole run failed, and the cases that cannot fail
+
+**Files:**
+- Modify: `e2e/history.spec.ts`, `e2e/chat.spec.ts`, `e2e/policy.spec.ts`, `e2e/fixtures.ts`, `e2e/support/look.ts`, `e2e/support/parity.ts`, `e2e/parity.spec.ts`, `e2e/pane.spec.ts`, `e2e/zzzz-notifier.spec.ts`, `e2e/stream.spec.ts`, `README.md`
+- No file under `src/`: a case that will not pass without a product change stops the task with its evidence.
+
+**Interfaces:**
+- Consumes: the findings `E2a1`, `E2a2`, `E2b1`, `E2b2`, `E2b3`, `E2b4`, `E11`, `E13`, `E14`, `L2`, with seats E2a's, E2b's and E1's answers; the first run's evidence.
+- Produces:
+  - **E2a1** (`history.spec.ts:925`, failed in three projects): the case waits for the row's Chat to be enabled before it reads the scroller's offset and presses; the same wait in any neighbour that presses a row's control after a search.
+  - **E2a2** (`chat.spec.ts:1159`): the case waits for the row that reads the seven's question before it takes its id.
+  - **E2b1** (`policy.spec.ts:184`, and `:133`): a `historyPaced` beside `paced` in `e2e/fixtures.ts`, which waits until the context has asked `GET /v1/history` fewer than five times in the last minute, called before each load of `/history` and each press of `nav-history`, and from `root("history")` of `e2e/support/look.ts`, so that the sweeps of `look.spec.ts` and `parity.spec.ts` are covered too.
+  - **E2b2** (`parity.spec.ts:340`): `tabStops` has no cap a real list outgrows: it walks until the focus returns to its start, with a guard far above any screen; or the sweep's History is a device's own, short. Whichever is chosen, the case must still fail for a control Tab cannot reach (its mutant seen).
+  - **E2b3** (`pane.spec.ts`, the arrows case): the client's clauses stay required; the engine's two scroll clauses are held by a bounded retry (press, the page left the key, the box moved), as seat E2b's answer 3 words it.
+  - **E2b4:** `no session twice within 59 s` compares what hera's floor counts.
+  - **E11:** step 1 of `zzzz-notifier.spec.ts` is made able to fail for its title's second half (a blocking question stands, the page hidden, 30 s, no call and nothing standing), its mutant seen. **E13:** the spec skips without the fleet as its neighbours do. **E14:** row 14 reads the notice's line `Notification answer refused: user` (and `: secret` before it, as seat E1's answer 2 words it).
+  - **L2:** one case in `e2e/stream.spec.ts` that scrolls the list from its top, has an arrival come, reads the pill, presses it and sees the row with the list back at its top (FM.1, FM.2, D.34).
+
+- [ ] **Step 1: each mend**, then its case alone in the project that failed it (and for E2a1 in `webkit-phone`, `chromium-phone` and `webkit-desktop`). A case that only a whole run fails is argued from its cause as well: say in the result what was run and what was reasoned.
+- [ ] **Step 2: the mutants** named above. **Step 3: the README's rows** for the changed and the new cases. **Commit.**
+
+### Task 57: What the harness leaves behind
+
+**Files:**
+- Modify: `e2e/parity-harness.spec.ts`, `e2e/support/page.ts`, `e2e/support/restart.ts`, `e2e/support/*.ts` as each item names, `e2e/outbox.spec.ts`, `e2e/harness.spec.ts`, `e2e/stream.spec.ts`, `e2e/look.spec.ts`, `e2e/update.spec.ts`, `e2e/item.spec.ts`, `README.md`
+
+**Interfaces:**
+- Consumes: the findings `E12`, `E15`; `progress.md` 2026-11-24 03:06 (chunk A's parked list), 2026-11-27 04:19 (chunk C's list); `stream-minors-C.md` Task 31's first two entries.
+- Produces: `parity-harness.spec.ts` resets the hold it sets; the set-back routine (`answeredLongAgo`, three copies) lives once in `e2e/support/page.ts`; `look.spec.ts`'s quick sweeps bring a screen to rest before they leave it, as `parity.spec.ts`'s do; `update.spec.ts`'s 8 s waits are the rule's own; `join` lives in one place; each helper of Task 9's that no spec uses is deleted; the fleet loop whose scans always fail (chunk A) is mended or its case removed with the reason; **E12:** `startServing` writes the new serve's process id at the spawn; **E15:** row 10's comment says what its race still is; `item.spec.ts` pins `aria-expanded` on More before the Return of case 49.
+
+- [ ] **Step 1: each mend**, then the changed spec in one project (two where the item is an engine's). **Step 2: `npm test`** (the policy tests read the specs). Expected: PASS. **Commit.**
+
+### Task 58: The acceptance summary and the two tables say only what was held
+
+**Files:**
+- Modify: `scripts/acceptance.sh`, `scripts/acceptance-summary.mjs`, `test/PARITY.md`, `README.md` (`## John's rows`: two rows)
+- Test: `test/acceptance.test.ts`, `test/parity.test.ts`
+
+**Interfaces:**
+- Consumes: the findings `L1`, `L2`, `L3`, `L4`, `E14`, seat E2a's answer 3, seat L's answers; Task 56's new cases; `progress.md` 2026-11-27 07:45 (chunk D's list).
+- Produces:
+  - **L1:** the two pytest steps run with `-rs`; the summary reads the last line of `pytest.log` and `pytest-hera.log` into `summary.json` as counts, and `green` needs `pytest-hera` passed above 0. **L3:** the out directory holds the router copy's commit and reads `commit` and `dirty` again at the run's end; a tree that changed under the run is not green.
+  - **The parity table:** FM.1, FM.2 and D.34 name Task 56's case; D.43 and D.36 read `part` with what is left, or name a test that holds the rest; G2C.14's note says what row 14 now reads; G2C.0 names step 1 as Task 56 left it; 2A.6's note says the case's first branch proves nothing row 6 does not.
+  - **John's rows:** two rows that no id named, each with its PARITY entries: Voice Control itself (FM.10, ML.5, D.12) and the installed app's icon badge on a Dock or Home Screen (L.16).
+
+- [ ] **Step 1: the failing tests** in `test/acceptance.test.ts`: an out directory whose `pytest-hera.log` ends `59 skipped, 8454 deselected` with status 0 reads `green: false`; one ending `50 passed, 9 skipped` carries those two numbers; a `commit` that differs at the end is not green.
+- [ ] **Step 2: see them fail. Step 3: implement. Step 4: `npm test -- test/acceptance.test.ts test/parity.test.ts test/policy`.** Expected: PASS. **Commit.**
+
+### Task 59: The documents after the fix wave
+
+**Files:**
+- Modify: `README.md`, `docs/first-use-runbook.md`, `docs/packaging-nix.md`, `gateway/README.md`, `docs/superpowers/specs/2026-11-16-agent-inbox-web-app-design.md` (the look's addendum 4.9 to 4.11 only, if it lives there; else the file that holds it), `docs/superpowers/plans/2026-11-23-web-parity.md` (its File structure and "What waits on John"), and comments only in `src/core/app/session.ts`, `src/core/side/screens.ts` and its test, `src/ui/side/FleetHeader.tsx` and the four field comments Task 45's result names
+
+**Interfaces:**
+- Consumes: Tasks 50 to 58 as built; the findings `D1` to `D7` and seat D's answers; Task 45's concerns 6 and 7 (`stream-concerns-D.md`); `stream-minors-D.md` Task 41's entries.
+- Produces:
+  - **D1:** row JS2.4 is struck with its reason (`nginx` is not a command John runs on hera; the vhost's switch is the nix-config session's act) and points to the runbook's C2. **D2:** JD.10 and JD.3 warn that the taps are on a real session's chat and say what each sends; JD.10's default names both phone projects and the right paragraph, and says what Task 55 found. **D6:** JU.1 says when it can be run.
+  - **D3, D7:** "What W7 leaves" and "For John's record" hold everything John can meet and nothing the fix wave has built: J66 and J67 read as built; each mend of Tasks 50 to 57 that he can meet has its line; the runbook says the same in its own words wherever the README says it does.
+  - **D4:** the runbook's "A copied browser key" says what Task 50 closed and what stays a limit (presence). **D5:** "After each later update" says what going back WITH the copy costs (everything hera recorded after the copy; a restore under K6).
+  - README `:248` tells the CSS spike from the design's S5 by name; the stale comments are brought to the code; the plan's File structure no longer lists the staging request.
+
+- [ ] **Step 1: write them.** `npm test -- test/policy` (the scans of the documents). Expected: PASS. ASCII, no line of a secret, a team id, a personal address or a machine's address. **Step 2: Commit.**
+
+---
+
 ## Parked beyond W7
 
 Each is named so that nobody takes its absence for an oversight. None stops a task.
