@@ -4576,32 +4576,12 @@ its four links and a sentence.
 
 ### The look on John's devices
 
-What no headless engine shows: the true keyboard, the home indicator, the
-rubber band, the zoom on focus, the first frame of a load, and the browser's
-own bar. These rows are John's, read on the device itself, in Safari and in
-the app on the Home Screen; no test runs them, and no test opens the staging
-name.
-
-| Row | Do | Must show | Result | Date |
-|---|---|---|---|---|
-| 1 | On the iPhone, tap a field; then close the keyboard | The keyboard comes up, the field stays above it and the bottom bar is gone; after the keyboard closes the page is whole again, with the bar at the foot and nothing left short | | |
-| 2 | On the iPhone, look at the foot of a root, and of an open sheet | The bottom bar and the sheet's foot clear the home indicator, and nothing is drawn twice the inset's height above the bar | | |
-| 3 | Pull down, and push up, on each screen | The pane moves, and never the page: the bars stay where they are | | |
-| 4 | Tap each field | The page does not zoom | | |
-| 5 | With the system light, choose Dark in Settings; then reload | No light frame of the app is shown. What is seen of the bare first frame, before the app is drawn, is written down in Result | | |
-| 6 | Look at the browser's bar, and at the installed app's, with the system light, with it dark, and with Light and with Dark chosen against it | The bar takes the page's colour in the system's scheme and in the chosen one | | |
-
-Row 5 has a limit that is the design's own: nothing synchronous may hold the
-choice, so the first frame of a load, before the script has read the store,
-is drawn in the system's scheme. The app itself is never mounted under the
-wrong theme (`aStoredThemeIsOnTheRootBeforeAnythingIsDrawn`); the row is
-there to write down what that first frame looks like on the device.
-
-Until W2 the app's one field was the unpaired screen's, where no bottom bar
-stands, and no screen opened a sheet. Since W2 (below, "W2: what is built")
-the Reply sheet is a field on a paired screen and the first sheet, so rows 1
-and 2 can be read whole, and row 4 on each field of the item's sheets; the
-installed app of row 6 waits for the plan that makes the manifest.
+What no headless engine shows of the look, the true keyboard, the home
+indicator, the rubber band, the zoom on focus, the first frame of a load and
+the browser's own bar, is John's to read on the device itself, in Safari and
+in the app on the Home Screen, and its six rows stand since the parity pass
+under "John's rows" (below) as `JL.1` to `JL.6`, with the limit that the
+fifth of them writes down.
 
 ## W2: what is built
 
@@ -4980,21 +4960,10 @@ found:
 
 ### John's row on staging
 
-The design's section 13 ends each phase with one row that John runs on his
-own phone, against staging; this is W2's. It is run once
-`inbox-dev.hera.lan` fronts the build session's development gateway and
-its fixture fleet, in the phone's Safari. Pairing on staging takes no
-factor: the build session runs `agent-inbox --env dev pair` and prints the
-link, and John reads the page's code back to it. No test opens the staging
-name, and what he finds wrong is fixed in the next phase.
-
-| Row | Do | Must show | Result | Date |
-|---|---|---|---|---|
-| 1 | Open the link that the build session prints, tap `Pair this browser`, and read the page's six digits back to the session | The session's terminal asks about the same six digits, and once it has answered yes the page runs paired: Settings shows this device | | |
-| 2 | Open the Inbox | The fixture stream shows, its sessions `dev-menu`, `dev-permission`, `dev-steward` and `dev-prose` among it, and the freshness line reads Live with its count of seconds | | |
-| 3 | Open `dev-menu`'s question and answer it by a tap | The strip reads Answered, with the option's key, `dev-menu` and Undo, and then Recorded; the session's pane has taken the answer | | |
-| 4 | Have the session ask it again (`dev-fleet menu dev-menu`), answer by a tap, and tap Undo inside the hold | The question is back on screen with its options, and its pane is untouched: the menu still stands there | | |
-| 5 | Swipe a routine row to the right, to its end, and read the label before lifting the finger | Before the finger lifts, the row's edge names the answer the swipe would give: its key, its words, and the star where hera recommends it | | |
+The row that the design's section 13 ends W2 with, which John runs on his
+own phone in five steps, stands since the parity pass under "John's rows"
+(below) as `JW2.1` to `JW2.5`, written there for the production name by his
+decision J55, and has no result yet.
 
 ## W3: what is built
 
@@ -5686,34 +5655,11 @@ found:
 
 ### John's row on staging
 
-The design's section 13 ends each phase with one row that John runs on his
-own phone, against staging; this is W3's, in six steps. It is run once
-`inbox-dev.hera.lan` fronts the build session's development gateway and
-its fixture fleet, on a router copy that carries the handover (Health reads
-`R1 R2 R6 R8 Handover`), in the phone's Safari, paired as W2's row has it.
-No test opens the staging name, and what he finds wrong is fixed in the
-next phase; a fault of the keyboard's room is mended in
-`src/ui/viewport.ts` and `src/styles/chat.css` alone.
-
-For step 5 the session must say more with no prompt of John's before it:
-`dev-fleet later dev-prose <text>` posts a later message only under a
-main-channel discussion that stands under the session's last request
-(`dev-fleet bind dev-prose --channel`, on a fleet started anew); on any
-fleet, `dev-fleet later --unposted dev-prose <text>` with a text that ends
-with a question mark, and then `dev-fleet scan`, brings the text as a prose
-question's message. For step 6 a held message is one sent in `dev-menu`'s
-chat while its menu is open (`dev-fleet menu dev-menu`), which reads `Not
-sent: a menu or a draft is open in the session` with Send again; the menu
-is then answered on the panel pinned over the composer.
-
-| Row | Do | Must show | Result | Date |
-|---|---|---|---|---|
-| 1 | Open `dev-prose`'s chat from its row in the Inbox | The chat opens at its first unread message, or at its end where nothing is unread | | |
-| 2 | Tap the composer | The keyboard comes up, the composer stays above it, and the list keeps its end in sight | | |
-| 3 | Type a message on the keyboard and tap Send | The strip reads `Message to dev-prose` with Undo, and then hera's lines stand under the message in the list | | |
-| 4 | Dictate a message by the keyboard's own microphone and tap Send | The dictated words are the composer's text, and they go as the typed message did | | |
-| 5 | Scroll the list back by touch, and have the build session make the session say more (above) | The list stays where it is read: the new message joins below, out of sight, and nothing moves under the finger | | |
-| 6 | On a held message, scroll the list by touch so that its Send again stands in view, and tap Send again | The one tap sends the message again: the strip reads `Message to dev-menu` with Undo, and nothing else on the screen was pressed | | |
+The row that the design's section 13 ends W3 with, which John runs on his
+own phone in six steps, stands since the parity pass under "John's rows"
+(below) as `JW3.1` to `JW3.6`, written there for the production name by his
+decision J55 and with a seventh step, `JW3.7`, that the parity pass adds, and
+has no result yet.
 
 ## W4: what is built
 
@@ -6532,20 +6478,11 @@ decision it left, in one project.
 
 ### John's row on staging
 
-The design's section 13 ends each phase with one row that John runs
-himself, against staging; this is W4's, in five steps, the first three on
-his phone and the last two in the Mac's browser. It is run once
-`inbox-dev.hera.lan` fronts the build session's development gateway and
-its fixture fleet, each browser paired as W2's row has it. No test opens
-the staging name, and what he finds wrong is fixed in the next phase.
-
-| Row | Do | Must show | Result | Date |
-|---|---|---|---|---|
-| 1 | On the phone, open the Fleet from the navigation | The freshness line reads Live, the sections stand under it, Needs you first, and a session's row shows its last line, what it said or what it does | | |
-| 2 | Open `dev-menu`'s detail from its row, and its pane by Pane; pan the pane sideways with a finger; tap Copy | The pane's text is at its foot, it pans sideways inside its box while the page stays still, and Copy puts `agent-deck session attach` and the session's id on the clipboard and the button reads Copied for about 2 seconds | | |
-| 3 | Lock the phone, and unlock it | The cover showed over the page as it came back, and the Fleet reads again: its rows return, their last lines a moment after them | | |
-| 4 | In the Mac's browser at full width, open the Fleet, press the Status head of the table, then open the Inbox and press I | The three columns, the sidebar's four entries under Fleet, the sessions under the hosts as one run sorted by status, the most urgent word first and Stopped last, and on the Inbox the inspector as a fourth pane | | |
-| 5 | Open `dev-menu`'s pane in the Mac's browser, and the same pane in a second window; press `Show it here` in the second | The second window reads `The pane is open in another window.` and shows no text until `Show it here`, after which it shows the pane and the first window reads the line | | |
+The row that the design's section 13 ends W4 with, which John runs himself
+in five steps, the first three on his phone and the last two in the Mac's
+browser, stands since the parity pass under "John's rows" (below) as `JW4.1`
+to `JW4.5`, written there for the production name by his decision J55, and
+has no result yet.
 
 ## W5 and W6: what is built
 
@@ -7841,63 +7778,318 @@ acknowledgement.
 
 ### John's rows on staging
 
-The design's section 13 ends each phase with one row that John runs himself,
-against staging. These are W5's and W6's, each in its steps, run once
-`inbox-dev.hera.lan` fronts the build session's development gateway and its
-fixture fleet. No test opens the staging name, and what he finds wrong is
-fixed in the next phase. W6's rows need hera's side of web push on that
-gateway, and its row 4 is run only if spike S3 passed on the phone.
-
-| Phase | Row | Do | Must show | Result | Date |
-|---|---|---|---|---|---|
-| W5 | 1 | On the phone, in Safari, open staging and add it to the Home Screen | The app's icon on the Home Screen, the look's mark, under the name `Inbox` | | |
-| W5 | 2 | Open the Home Screen app. Have the build session run `agent-inbox --env dev pair`, paste the link it prints into the unpaired screen's field, and read the page's code back to it | The app opens unpaired, `This browser is not paired.`; after the code is read back the freshness line reads Live and the stream is drawn | | |
-| W5 | 3 | Turn airplane mode on, close the app and open it again | The app opens with no network: the shell is drawn, the freshness line reads Offline, and the stream shows the items of the last sync | | |
-| W5 | 4 | Turn airplane mode off and open Health from the freshness line; with Health in front, have the build session rebuild the bundle; then tap Reload | The line reads Live again; after the rebuild it gains `Update ready` and Reload stands in Health; after Reload the line reads Live without it, and the build at Health's foot is the new one | | |
-| W6 | 1 | In the Mac's browser, open Settings and turn `Web push on this device` on; allow the browser's prompt; press `Send a test` | The block reads the push service's host and `ok`, and a card of the test arrives, drawn by the system | | |
-| W6 | 2 | Put the Mac's page away; have a session of the fixture fleet ask a question; tap its card | A card for that question, and its tap brings the app's window to the front at its item | | |
-| W6 | 3 | Have a session ask another question and leave its card standing; have that question replaced by a new version of it | One card: the new version's takes the first card's place, and does not stand beside it | | |
-| W6 | 4 | If spike S3 passed: in the phone's Home Screen app, open Settings, turn web push on, and repeat rows 2 and 3 there with the phone locked | The switch is offered in the Home Screen app, where a Safari tab reads `Install the app to the Home Screen to turn web push on`; a card on the lock screen, whose tap opens the app at the item, and its replacement in its place | | |
+The rows that the design's section 13 ends W5 and W6 with, which John runs
+himself, four steps for each phase, stand since the parity pass under "John's
+rows" (below) as `JW5.1` to `JW5.4` and `JW6.1` to `JW6.4`, written there for
+the production name by his decision J55, and have no result yet.
 
 ## Spikes
 
 | Spike | Must show | Result | Date |
 |---|---|---|---|
 | S1 | In Playwright's WebKit and Chromium on `http://127.0.0.1:<port>`: a non-extractable P-256 key is made, stored in IndexedDB, survives a reload and a relaunch of a persistent context, and signs vector S1's base so that `verify_raw` accepts it; Web Locks and `BroadcastChannel` work between two pages. Also: nixpkgs' browsers run on hera | All of it held, in WebKit 27.2 and in Chromium 156.0.8078.4, the versions that Playwright 1.64.1 reports, each headless on `http://127.0.0.1:<port>` of the run's own gateway. In each engine: loopback is a secure context; a P-256 key made with `extractable` false is stored in IndexedDB and read back, still not extractable, after a reload and after a relaunch of the persistent context; hera's `verify_raw` accepts its signature over S1's base after the reload and after the relaunch, and refuses that signature over the base with `PUT` for `POST`; a Web Lock that one page holds is refused to a second page that asks with `ifAvailable`, and given to it once the first lets go; a `BroadcastChannel` message posted in the second page reaches the first within 1 s. The browsers were nixpkgs' (`playwright-driver.browsers` 1.64.1), and they ran on hera. The run is `INBOX_E2E_NO_FLEET=1 npm run e2e -- e2e/spikes/s1-key.spec.ts`, which needs no fleet and whose json report (`--reporter=json`) names each engine and its version | 2026-11-17 |
-| S2 | The stream read by a signed `fetch`: frames arrive one by one within a second; an abort ends it; a body idle for 45 s is seen. Then the same through the staging name | On loopback all of it held in both engines, but for one delay, which is hera's and no engine's (below). WebKit 27.2 and Chromium 156.0.8078.4, the versions that Playwright 1.64.1 reports, each headless on `http://127.0.0.1:<port>` of the run's own gateway. In each engine a script of the page's own signed `GET /v1/stream?after=<cursor>` with the key of the database `inbox`, and read the body chunk by chunk. **A frame of the serving gateway's own event**: the `roster` frame of a second browser's `POST /v1/pair` was a chunk of its own, read in the millisecond in which the test saw the response to the POST, in each engine, so within the second. **A frame of the terminal's event**: the `roster` frame of the terminal's confirmation was a separate chunk, 14,310 ms after the terminal printed `paired` in WebKit and 14,306 ms in Chromium, so not within the second. `agent-inbox pair` confirms in a process of its own, whose write wakes no stream, and a stream sends such an event at its next wake, the keepalive's 15 s after its last round at most (`gateway/agent_inbox/api/reads.py`); the test gives that frame 16 s, and the 1 s stands for the POST's. Whether an event written at the terminal should reach the streams sooner is the coordinator's and John's to decide. **The keepalive**: two comments in a row, each a chunk of its own, 15,003 ms apart in each engine. **An abort**: the read in hand rejected with `AbortError` 2 ms after the abort in WebKit and in the abort's own millisecond in Chromium, one more read rejected in the same way, and no chunk followed. **The client's 45 s**, against a gateway stopped where it stood (`SIGSTOP`): the freshness line still read Live 25 s after the stop, left Live 45.4 s after the stop in each engine and read Offline, and read Live again within 45 s of the gateway going on (`SIGCONT`). The run is `INBOX_E2E_NO_FLEET=1 npm run e2e -- e2e/spikes/s2-stream.spec.ts`, which needs no fleet and whose json report (`--reporter=json`) names each engine and each measurement. Through the staging name: the rows of "S2 on staging", not yet run | 2026-11-17 |
+| S2 | The stream read by a signed `fetch`: frames arrive one by one within a second; an abort ends it; a body idle for 45 s is seen. Then the same through the staging name, which by John's decision J55 is the production name | On loopback all of it held in both engines, but for one delay, which is hera's and no engine's (below). WebKit 27.2 and Chromium 156.0.8078.4, the versions that Playwright 1.64.1 reports, each headless on `http://127.0.0.1:<port>` of the run's own gateway. In each engine a script of the page's own signed `GET /v1/stream?after=<cursor>` with the key of the database `inbox`, and read the body chunk by chunk. **A frame of the serving gateway's own event**: the `roster` frame of a second browser's `POST /v1/pair` was a chunk of its own, read in the millisecond in which the test saw the response to the POST, in each engine, so within the second. **A frame of the terminal's event**: the `roster` frame of the terminal's confirmation was a separate chunk, 14,310 ms after the terminal printed `paired` in WebKit and 14,306 ms in Chromium, so not within the second. `agent-inbox pair` confirms in a process of its own, whose write wakes no stream, and a stream sends such an event at its next wake, the keepalive's 15 s after its last round at most (`gateway/agent_inbox/api/reads.py`); the test gives that frame 16 s, and the 1 s stands for the POST's. Whether an event written at the terminal should reach the streams sooner is the coordinator's and John's to decide. **The keepalive**: two comments in a row, each a chunk of its own, 15,003 ms apart in each engine. **An abort**: the read in hand rejected with `AbortError` 2 ms after the abort in WebKit and in the abort's own millisecond in Chromium, one more read rejected in the same way, and no chunk followed. **The client's 45 s**, against a gateway stopped where it stood (`SIGSTOP`): the freshness line still read Live 25 s after the stop, left Live 45.4 s after the stop in each engine and read Offline, and read Live again within 45 s of the gateway going on (`SIGCONT`). The run is `INBOX_E2E_NO_FLEET=1 npm run e2e -- e2e/spikes/s2-stream.spec.ts`, which needs no fleet and whose json report (`--reporter=json`) names each engine and each measurement. Through hera's nginx, on the production name: the rows `JS2.1` to `JS2.4` of "John's rows", not yet run | 2026-11-17 |
+| S3 | The design's S3, on John's iPhone, under his own CA: a service worker registers on the page in Safari and in a Home Screen app; a push subscription is granted in the Home Screen app; a pushed card shows and its tap opens the app; a replacement under the same tag replaces | John's row `JS3` of "John's rows", on the production name by his decision J55; not yet run | |
 | S4 | The policy of 6.1 with the pinned Preact's production bundle: the page mounts in both engines with no violation; an `innerHTML` assignment throws in Chromium; the worker registers through the `inbox` policy | All of it held, in WebKit 27.2 and in Chromium 156.0.8078.4, the versions that Playwright 1.64.1 reports, each headless on `http://127.0.0.1:<port>` of the run's own gateway, under the gateway's own header, over the built bundle (Preact 10.29.1, the build of production) on the worker's paired page. Neither engine refused the `trusted-types` directive. **The page mounts with no violation**, in each engine: at `/stream`, moved to `/settings` by its entry and reloaded, the freshness line read Live, with no `securitypolicyviolation` event, no line of the console that names the policy, no request to another origin and no error. **Trusted Types exist and enforce in both** (`"trustedTypes" in globalThis` is true in WebKit as in Chromium): markup assigned as a string to `innerHTML` of an element that was made and never attached threw `TypeError` in each, with the one report `require-trusted-types-for` of `trusted-types-sink`. **`eval` and an injected script did not run**, in each engine: `eval` of a string, in a task of the page's own, threw `EvalError`; a `script` element's `text` given as a string threw `TypeError`, and the element, appended to the head, set no mark; a `script` element given its code as a text node, which is no sink, was appended and set no mark. Each of the three was reported as a refused sink, so where Trusted Types are enforced they refuse code from a string before `script-src 'self'` is asked. (An `eval` written in the function that `page.evaluate` runs does evaluate, in both engines: that is the inspector's own evaluation, which the policy does not bind, so the test calls `eval` from a timer of the page's.) **The worker registered through the policy**, in each engine: `navigator.serviceWorker.ready` resolved, in a test that took about a second in all, with `active.scriptURL` the origin and `/sw.js` and `scope` the origin and `/`, and `caches.keys()` was `inbox-<bundle id>` alone; `trustedTypes.createPolicy("other", {})` threw `TypeError` (the header allows the one name), `trustedTypes.createPolicy("inbox", {})` threw `TypeError` (the page made it first), and `navigator.serviceWorker.register("/sw.js")`, by a plain string, was refused with `TypeError`: the sink is guarded, so the registration that worked was the policy's. The run is `INBOX_E2E_NO_FLEET=1 npm run e2e -- e2e/spikes/s4-policy.spec.ts`, which needs no fleet and whose json report (`--reporter=json`) names each engine and what each test saw. `e2e/policy.spec.ts` holds the shell to the same policy in all four projects: the refusal of `innerHTML`, no request to another origin (P5), every route under the header with no violation (P2), nothing kept but the database `inbox` and the worker's one cache, which was empty when this spike ran and holds the build's files and the index since W5 built the worker (7.3, 9.2), and the URL, the title and `history.state` (P9) | 2026-11-17 |
-| S5 | In Playwright's WebKit and Chromium, on a page the test wrote, with no gateway (`sh scripts/engines.sh`): `light-dark()` follows `color-scheme` under the system's scheme and under `data-theme` on the root; a translucent colour and a `color-mix()` compute; a modal dialog's backdrop inherits a token of the root; `dvh`, `env(safe-area-inset-bottom)` and `overscroll-behavior: contain` are taken | WebKit 27.2: all seven held. Chromium 156.0.8078.4: all seven held. Both are nixpkgs' browsers under `@playwright/test` 1.64.1, headless. The form taken is A: `tokens.css` writes each colour once, as `light-dark(<light>, <dark>)`, and `data-theme` changes `color-scheme` alone. A mixed colour is serialized as `color(srgb r g b)`, its channels from 0 to 1, and never as `rgb()`: `color-mix(in srgb, rgb(255 102 115) 12%, rgb(10 11 14))` computed to `color(srgb 0.15451 0.085961 0.102431)` in WebKit and to `color(srgb 0.15451 0.0859608 0.102431)` in Chromium. A translucent token computed to `rgba(246, 181, 69, 0.22)`. A custom property keeps its text, `light-dark(` included, and a `background-color` made of it computes to a plain `rgb()`: the page's colour is read from a background, never from the property. The backdrop read the root's `--scrim` as `rgba(0, 0, 0, 0.45)`, so the scrim's token stays on the root | 2026-11-16 |
+| S5 | The design's S5, on John's iPhone: a Home Assistant notification whose `url` is a page of the app opens in Safari proper, where a paired key lives; the same for an Open button's `uri`; on the Watch, what Open does | John's row `JS5` of "John's rows", on the production name by his decision J55; not yet run | |
+| The CSS spike (this file's own, which this table called S5 until the parity pass; it is not the design's S5) | In Playwright's WebKit and Chromium, on a page the test wrote, with no gateway (`sh scripts/engines.sh`): `light-dark()` follows `color-scheme` under the system's scheme and under `data-theme` on the root; a translucent colour and a `color-mix()` compute; a modal dialog's backdrop inherits a token of the root; `dvh`, `env(safe-area-inset-bottom)` and `overscroll-behavior: contain` are taken | WebKit 27.2: all seven held. Chromium 156.0.8078.4: all seven held. Both are nixpkgs' browsers under `@playwright/test` 1.64.1, headless. The form taken is A: `tokens.css` writes each colour once, as `light-dark(<light>, <dark>)`, and `data-theme` changes `color-scheme` alone. A mixed colour is serialized as `color(srgb r g b)`, its channels from 0 to 1, and never as `rgb()`: `color-mix(in srgb, rgb(255 102 115) 12%, rgb(10 11 14))` computed to `color(srgb 0.15451 0.085961 0.102431)` in WebKit and to `color(srgb 0.15451 0.0859608 0.102431)` in Chromium. A translucent token computed to `rgba(246, 181, 69, 0.22)`. A custom property keeps its text, `light-dark(` included, and a `background-color` made of it computes to a plain `rgb()`: the page's colour is read from a background, never from the property. The backdrop read the root's `--scrim` as `rgba(0, 0, 0, 0.45)`, so the scrim's token stays on the root | 2026-11-16 |
 
 ### S2 on staging
 
 The nginx between a browser and the gateway, hera's own, with no proxy
-before it since John's decision of 2026-11-18, is no test's target, so these
-rows are John's, run once `inbox-dev.hera.lan` is up (D12): in a browser
-paired with staging, the page open and in front. "The line" is the freshness
-line, named here by its words: Live with its count of seconds, or Offline.
-
-| Row | Do | Must show | Result | Date |
-|---|---|---|---|---|
-| 1 | Watch the line for two minutes | It reads Live with its count of seconds, and the count never passes 16: a keepalive every 15 s arrives unbuffered | | |
-| 2 | The same two minutes | It never reads Offline: no hop cuts the stream | | |
-| 3 | Pair a second browser at the terminal (`agent-inbox pair`), and watch the first's line as the second's `Pair this browser` is pressed | No difference of a second between the two: the first's count goes back to 0 in the second of the press, since a frame is not held back | | |
-| 4 | Run `nginx -s reload` on hera | The line reads Offline, and then Live again, within a minute | | |
-
-Row 3 is timed by the press in the second browser and not by the `y` at the
-terminal. The press is the second browser's `POST /v1/pair`, whose frame the
-gateway sends at once. The frame of the terminal's `y` comes at the stream's
-next wake, 15 s later at most, on loopback as through the proxy (S2's row
-above), so a count that does not go back to 0 at the `y` shows nothing about
-the proxy.
+before it since John's decision of 2026-11-18, is no test's target, so the
+second half of S2 is John's, and its four rows stand since the parity pass
+under "John's rows" (below) as `JS2.1` to `JS2.4`, written there for the
+production name by his decision J55.
 
 ### S5 on John's devices
 
-The engines above are Playwright's own builds. This row is the runbook's, read
-on the device itself.
+The engines of the CSS spike, which the table above called S5 until the
+parity pass, are Playwright's own builds, and its row on the device itself
+stands under "John's rows" (below) as `JCSS.1`, where `JS5` is the design's
+own S5, the link of a Home Assistant notification.
 
-| Device | Must show | Result | Date |
-|---|---|---|---|
-| iOS Safari 17.5 or later | The page is drawn in the system's scheme, light and dark, and in the chosen one when the theme is set to Light or to Dark against the system | | |
+## John's rows
+
+Every row of this section is John's own act, made with his own hands on his
+own devices. By his decision of 2026-11-23 (J55) the rows are run on
+production alone, `https://inbox.hera.lan`, as part of first real use: the
+staging name `inbox-dev.hera.lan` is not stood up, no certificate, DNS
+record or vhost is asked of him for it, and no request for one is drafted or
+sent. On production a browser is paired at hera's terminal with the factor
+(`agent-inbox pair --name <name>`; the first-use runbook,
+`docs/first-use-runbook.md`, steps I1, I2 and L2) and the sessions are real,
+so a row that an earlier phase wrote for a session of the fixture fleet is
+written here for a real session, and a row, or the part of one, that only
+the staging name or the fixture fleet could show is struck with its reason.
+No test and no session runs a row, opens the production name or pairs with
+it.
+
+How the tables read. `Id` is what `test/PARITY.md` names a row by, and no id
+is used again. `Result` and `Date` are John's to fill, with what he saw and
+the day: a cell is empty until he has run the row, and no session writes
+one. A struck row keeps its words and reads `Struck` in `Result`, with the
+reason; where a part of a row is struck, the paragraph under its table
+quotes the words that went and gives the reason. Where a row waits on what
+first use cannot be made to show at will,
+a tab left for a week, a deploy, a long chat, its `Do` says so, and the row
+is run when that is met. What he finds wrong he tells the coordinator. The
+parts stand in the order in which the parity pass's plan lists them, which
+is not the order of the acts: `JU.1` comes before any pairing, and the
+runbook gives the order of first use.
+
+### Before any staging row (`JA.1` to `JA.4`)
+
+The four acts that the staging name would have asked of John before any row
+could be run there. All four are struck: J55 asks none of them. What the
+production name asks in their place is no row of this section but the
+runbook's own steps, which come before every row below: the certificate for
+`inbox.hera.lan` placed beside hera's key (B1), its DNS record (B2), his
+word for the vhost and its switch (C2), and the phone's and the iPad's
+addresses given to the nix-config session for the vhost's sources (C1),
+without which hera's nginx answers those devices 403.
+
+| Id | Do | Must show | Result | Date |
+|---|---|---|---|---|
+| JA.1 | Place the certificate for `inbox-dev.hera.lan`, and its key, beside hera's key | hera's nginx reads both files | Struck (J55): no staging name is stood up, so no certificate is asked for one | |
+| JA.2 | Add the DNS record `inbox-dev.hera.lan`, pointing at hera | The name resolves on his devices | Struck (J55): no staging name is stood up, so no record is asked for one | |
+| JA.3 | Give his word for the staging vhost, a second vhost of hera's nginx to the development gateway's loopback port, and for its switch | The name answers: 502 until the development gateway runs | Struck (J55): no staging vhost is asked for, and the request for one is neither drafted nor sent | |
+| JA.4 | Have the phone's and the iPad's addresses put among the staging vhost's sources | Each device is admitted, and not answered 403 | Struck (J55): there is no staging vhost to admit them; for the production vhost the same act is the runbook's C1 | |
+
+### Act 8, which gates the parity pass (`J8.1` to `J8.9`)
+
+The design's section 15, act 8, read for hera. The design names
+`inbox.vulcan.lan` and says "all on staging", and both are superseded: the
+first by John's decision of 2026-11-18, the second by J55. The design proves
+W7 by these rows having results (section 13, the W7 row); they are run on
+production, at first real use. "The line" is the freshness line.
+
+| Id | Do | Must show | Result | Date |
+|---|---|---|---|---|
+| J8.1 | On the iPhone, on Wi-Fi, open `https://inbox.hera.lan` in Safari, paired (`JW2.1`), and answer a real session's question by a tap | The name resolves, the page loads, the line reads Live, and the answer is recorded: the strip reads Recorded, and the session's pane has taken the answer | | |
+| J8.2 | The same with the phone's Wi-Fi off and the tunnel up | The same four: the name resolves on the tunnel, the page loads, the line reads Live, and an answer is recorded. Whose a failure is, the runbook's J6 says | | |
+| J8.3 | Open the Home Screen app, paired by a pasted link (`JW5.1`, `JW5.2`), in airplane mode | The app opens with no network: the shell is drawn, the line reads Offline, and the stream shows the items of the last sync | | |
+| J8.4 | In the Home Screen app, open Settings | Under this device it reads `Storage: persistent`. Where it reads `Storage: the browser may clear it, and this browser would then be paired again`, that is what is written down | | |
+| J8.5 | With a Positron item on screen, in Safari and then in the Home Screen app, open the app switcher | The switcher's card shows the cover, and no word of the item. What the card shows is written down either way: whether the system takes its picture after the cover is drawn is the browser's (the design's section 8) | | |
+| J8.6 | Web push on the Mac: a card, its tap and its replacement, which are `JW6.1` to `JW6.3` | A card that the system draws; its tap brings the app's window to the front at the item; and after the replacement one card stands under its tag | | |
+| J8.7 | The same in the phone's Home Screen app, only if spike S3 passed (`JS3`), which is `JW6.4` | As `J8.6`, the card on the lock screen and its tap opening the app at the item | | |
+| J8.8 | Leave a paired tab unused for a week, and open it again; noted when it is known | Whether the tab is still paired, or reads `This browser is not paired.`, is written down | | |
+| J8.9 | On the Mac, from a paired browser, install the app (Add to Dock, or the browser's Install) and open the installed window | Whether the window holds its browser's pairing and opens on the stream, or opens on `This browser is not paired.` and is then paired by a pasted link under a name of its own, is written down | | |
+
+### The spikes that are his (`JS3`, `JS5`, `JS2.1` to `JS2.4`, `JCSS.1`)
+
+Two of the design's spikes are John's and have no result: its S3 and its S5
+(section 13, "The spikes"), each written there for a staging page and run on
+the production name by J55. The design's S2 has its loopback half in the
+Spikes table above and its other half here, through hera's nginx. `JCSS.1`
+is the device row of this file's own CSS spike, which the Spikes table
+called S5 until the parity pass. For the `JS2` rows the page is open and in
+front, in a paired browser, and "the line" is the freshness line, named by
+its words: Live with its count of seconds, or Offline.
+
+| Id | Do | Must show | Result | Date |
+|---|---|---|---|---|
+| JS3 | The design's S3. On the iPhone, under his own CA, at `https://inbox.hera.lan`: open the page in Safari, and the app from the Home Screen (`JW5.1`, `JW5.2`), each with a network and then in airplane mode; in the Home Screen app turn `Web push on this device` on and allow the prompt (the runbook's L7, after its L3 to L5); lock the phone and wait for a real session's question; tap its card; then leave a second question's card standing and answer that question elsewhere | A service worker registers in Safari and in the Home Screen app: each draws its shell with no network. A push subscription is granted in the Home Screen app: the box stays ticked, over the push service's host and `ok`. A pushed card shows, and its tap opens the app at the item. A replacement under the same tag takes the card's place. If no worker registers, the phone has no offline shell and the tab still works; if no push comes, web push is the Mac's alone (the design's D8), and `J8.7` and `JW6.4` are not run | | |
+| JS5 | The design's S5. On the iPhone, tap a Home Assistant notification whose link is a page of `https://inbox.hera.lan`: the package's own card at the first real question (the runbook's J1 and J2), or, before the package is pasted, one notification sent by hand from Home Assistant's own service call with such a page as its `url`. Tap a card's Open button as well. On the Watch, press Open | The link, and the Open button's, open in Safari proper, where the paired key lives: the page is the item's or the stream's, and not `This browser is not paired.` in a view of the companion app. Where it opens in such a view, the companion app is set to open links in Safari (the runbook's H4). What Open does on the Watch is written down | | |
+| JS2.1 | Watch the line for two minutes | It reads Live with its count of seconds, and the count never passes 16: a keepalive every 15 s arrives unbuffered | | |
+| JS2.2 | The same two minutes | It never reads Offline: no hop cuts the stream | | |
+| JS2.3 | Pair a second browser at the terminal (`agent-inbox pair`; the runbook's I2 is such a pairing), and watch the first's line as the second's `Pair this browser` is pressed | No difference of a second between the two: the first's count goes back to 0 in the second of the press, since a frame is not held back | | |
+| JS2.4 | Run `nginx -s reload` on hera | The line reads Offline, and then Live again, within a minute | | |
+| JCSS.1 | The CSS spike, on the device itself. In iOS Safari 17.5 or later, look at the page with the system light and with it dark, and with the theme set to Light and to Dark against the system | The page is drawn in the system's scheme, light and dark, and in the chosen one when the theme is set to Light or to Dark against the system | | |
+
+`JS2.3` is timed by the press in the second browser and not by the `y` at
+the terminal. The press is the second browser's `POST /v1/pair`, whose frame
+the gateway sends at once. The frame of the terminal's `y` comes at the
+stream's next wake, 15 s later at most, on loopback as through the proxy
+(S2's row of the Spikes table), so a count that does not go back to 0 at the
+`y` shows nothing about the proxy. What J55 changed in these rows: the
+`JS2` rows were to be run in a browser paired with staging, once
+`inbox-dev.hera.lan` was up, and S3 and S5 on a staging page; each is run on
+the production name, and none of them needs the fixture fleet.
+
+### Rows of the earlier phases (`JL`, `JW2` to `JW6`)
+
+The look's plan and each phase from W2 wrote rows for John's own devices
+into this file, the phases' for the staging name, and none had a result.
+They are moved here in their own words. What J55 changes in them is said
+under each table: a session of the fixture fleet becomes a real session, the
+build session's pairing, which took no factor, becomes the terminal's with
+the factor, and what only the fixture fleet could stage is struck.
+
+**The look** (`JL.1` to `JL.6`; above, "The look on John's devices"). What
+no headless engine shows: the true keyboard, the home indicator, the rubber
+band, the zoom on focus, the first frame of a load, and the browser's own
+bar. Read on the device itself, in Safari and in the app on the Home Screen.
+
+| Id | Do | Must show | Result | Date |
+|---|---|---|---|---|
+| JL.1 | On the iPhone, tap a field; then close the keyboard | The keyboard comes up, the field stays above it and the bottom bar is gone; after the keyboard closes the page is whole again, with the bar at the foot and nothing left short | | |
+| JL.2 | On the iPhone, look at the foot of a root, and of an open sheet | The bottom bar and the sheet's foot clear the home indicator, and nothing is drawn twice the inset's height above the bar | | |
+| JL.3 | Pull down, and push up, on each screen | The pane moves, and never the page: the bars stay where they are | | |
+| JL.4 | Tap each field | The page does not zoom | | |
+| JL.5 | With the system light, choose Dark in Settings; then reload | No light frame of the app is shown. What is seen of the bare first frame, before the app is drawn, is written down in Result | | |
+| JL.6 | Look at the browser's bar, and at the installed app's, with the system light, with it dark, and with Light and with Dark chosen against it | The bar takes the page's colour in the system's scheme and in the chosen one | | |
+
+`JL.5` has a limit that is the design's own: nothing synchronous may hold
+the choice, so the first frame of a load, before the script has read the
+store, is drawn in the system's scheme. The app itself is never mounted
+under the wrong theme (`aStoredThemeIsOnTheRootBeforeAnythingIsDrawn`); the
+row is there to write down what that first frame looks like on the device.
+`JL.1` and `JL.2` are read whole on a paired screen, where the Reply sheet
+is a field and a sheet, and `JL.4` on each field of the item's sheets; the
+installed app of `JL.6` is the Home Screen app of `JW5.1`. None of the six
+named staging or the fixture fleet, and J55 changes no word of them.
+
+**W2: the stream and answering** (`JW2.1` to `JW2.5`; the design's section
+13, W2's row), on his own phone, in Safari.
+
+| Id | Do | Must show | Result | Date |
+|---|---|---|---|---|
+| JW2.1 | At hera's terminal, run `agent-inbox pair --name phone` and approve the factor; open the link it prints with the phone's camera, in Safari; tap `Pair this browser`; and when the terminal's six digits are the page's, answer `y` and approve the factor again (the runbook's I1) | The terminal asks about the same six digits, and once it has answered yes the page runs paired: Settings shows this device | | |
+| JW2.2 | Open the Inbox | The stream shows, his real sessions' open questions in it, and the freshness line reads Live with its count of seconds | | |
+| JW2.3 | Open a real session's question that offers its options, and answer it by a tap | The strip reads Answered, with the option's key, the session's name and Undo, and then Recorded; the session's pane has taken the answer | | |
+| JW2.4 | At the next such question, answer by a tap, and tap Undo inside the hold | The question is back on screen with its options, and its pane is untouched: the menu still stands there | | |
+| JW2.5 | When a routine question stands in the stream, swipe its row to the right, to its end, and read the label before lifting the finger | Before the finger lifts, the row's edge names the answer the swipe would give: its key, its words, and the star where hera recommends it | | |
+
+What J55 changed. `JW2.1` was "Open the link that the build session prints,
+tap `Pair this browser`, and read the page's six digits back to the
+session": struck, since `agent-inbox --env dev pair`, which takes no factor,
+is the development gateway's alone; the terminal's pairing stands in its
+place. `JW2.2` showed "the fixture stream", with `dev-menu`,
+`dev-permission`, `dev-steward` and `dev-prose` among its sessions: struck,
+since no fixture fleet stands behind production. `JW2.3` named `dev-menu`'s
+question and `dev-menu` on the strip. `JW2.4` began "Have the session ask it
+again (`dev-fleet menu dev-menu`)": struck, a command of the fixture
+fleet's; the Undo is made on the next real question. In `JW2.5` the lifted
+finger answers a real question, so he swipes a row whose named answer he
+means to give; the hold's Undo stands after it.
+
+**W3: the chat** (`JW3.1` to `JW3.7`; W3's row), on his own phone, in
+Safari, paired as `JW2.1` has it, on an approved router copy that carries
+the handover (Health reads `R1 R2 R6 R8 Handover`). A fault of the
+keyboard's room is mended in `src/ui/viewport.ts` and `src/styles/chat.css`
+alone.
+
+| Id | Do | Must show | Result | Date |
+|---|---|---|---|---|
+| JW3.1 | Open a real session's chat from its row in the Inbox | The chat opens at its first unread message, or at its end where nothing is unread | | |
+| JW3.2 | Tap the composer | The keyboard comes up, the composer stays above it, and the list keeps its end in sight | | |
+| JW3.3 | Type a message on the keyboard and tap Send | The strip reads `Message to` and the session's name, with Undo, and then hera's lines stand under the message in the list | | |
+| JW3.4 | Dictate a message by the keyboard's own microphone and tap Send | The dictated words are the composer's text, and they go as the typed message did | | |
+| JW3.5 | Once a message has gone (`JW3.3`), scroll the list back by touch before the session has replied, and wait for its reply | The list stays where it is read: the new message joins below, out of sight, and nothing moves under the finger | | |
+| JW3.6 | On a held message, scroll the list by touch so that its Send again stands in view, and tap Send again | The one tap sends the message again: the strip reads `Message to` and the session's name, with Undo, and nothing else on the screen was pressed | | |
+| JW3.7 | With a question pinned over a chat and the composer focused, scroll the list with a finger | The pinned panels stay collapsed, and nothing opens under the finger | | |
+
+For `JW3.6` a held message is one sent in the chat of a real session while
+its menu is open, which reads `Not sent: a menu or a draft is open in the
+session` with Send again; the menu is then answered on the panel pinned over
+the composer. `JW3.7` is new with the parity pass, and is the step that the
+residual round of W3 owed this row (its E2 and E3): on a phone a touch on
+the list leaves the field focused and the keyboard up, and must open no
+collapsed panel out under the finger, which no browser of a test can show.
+
+What J55 changed. `JW3.1` named `dev-prose`'s chat, and the strips of
+`JW3.3` and `JW3.6` named `dev-prose` and `dev-menu`. `JW3.5` read "have the
+build session make the session say more", by `dev-fleet later`: struck, a
+command of the fixture fleet's; on production the session's own reply to the
+message of `JW3.3` is what joins below. `JW3.6`'s held message was staged by
+`dev-fleet menu dev-menu`: struck for the same reason, and the row waits for
+a real session whose menu stands open.
+
+**W4: the Fleet, the pane and the inspector** (`JW4.1` to `JW4.5`; W4's
+row), the first three on his phone and the last two in the Mac's browser,
+each browser paired as `JW2.1` has it.
+
+| Id | Do | Must show | Result | Date |
+|---|---|---|---|---|
+| JW4.1 | On the phone, open the Fleet from the navigation | The freshness line reads Live, the sections stand under it, Needs you first, and a session's row shows its last line, what it said or what it does | | |
+| JW4.2 | Open a real session's detail from its row, and its pane by Pane; pan the pane sideways with a finger; tap Copy | The pane's text is at its foot, it pans sideways inside its box while the page stays still, and Copy puts `agent-deck session attach` and the session's id on the clipboard and the button reads Copied for about 2 seconds | | |
+| JW4.3 | Lock the phone, and unlock it | The cover showed over the page as it came back, and the Fleet reads again: its rows return, their last lines a moment after them | | |
+| JW4.4 | In the Mac's browser, in a window at least 1,436 CSS pixels wide, open the Fleet, press the Status head of the table, then open the Inbox and press I | The three columns, the sidebar's four entries under Fleet, the sessions under the hosts as one run sorted by status, the most urgent word first and Stopped last, and on the Inbox the inspector as a fourth pane. The inspector needs a window at least 1,436 CSS pixels wide: in a narrower window of three panes it has no button, and I is the browser's | | |
+| JW4.5 | Open a real session's pane in the Mac's browser, and the same pane in a second window; press `Show it here` in the second | The second window reads `The pane is open in another window.` and shows no text until `Show it here`, after which it shows the pane and the first window reads the line | | |
+
+What J55 changed. `JW4.2` and `JW4.5` named `dev-menu`'s detail and pane;
+nothing of the five is struck. `JW4.4` read "at full width": the width that
+the inspector needs is now said in the row (above, "The inspector").
+
+**W5: the installed app, with no network, and an update** (`JW5.1` to
+`JW5.4`; W5's row), on his own phone.
+
+| Id | Do | Must show | Result | Date |
+|---|---|---|---|---|
+| JW5.1 | On the phone, in Safari, open `https://inbox.hera.lan` and add it to the Home Screen (the runbook's L1) | The app's icon on the Home Screen, the look's mark, under the name `Inbox` | | |
+| JW5.2 | Open the Home Screen app. At hera's terminal, run `agent-inbox pair --name "phone app"`, or another name that is not `phone`, and approve the factor; paste the link it prints into the unpaired screen's field; and when the terminal's six digits are the app's, answer `y` and approve the factor again (the runbook's L2) | The app opens unpaired, `This browser is not paired.`; after the terminal has answered yes the freshness line reads Live and the stream is drawn | | |
+| JW5.3 | Turn airplane mode on, close the app and open it again | The app opens with no network: the shell is drawn, the freshness line reads Offline, and the stream shows the items of the last sync | | |
+| JW5.4 | Turn airplane mode off and open Health from the freshness line. Then, at a later deploy of a new bundle (the runbook's "After each later update"), with Health in front through the switch of hera, tap Reload | The line reads Live again. After the switch, through which it reads Offline for some seconds, it gains `Update ready` and Reload stands in Health; after Reload the line reads Live without it, and the build at Health's foot is the new one | | |
+
+What J55 changed. `JW5.1` read "open staging". `JW5.2` read "Have the build
+session run `agent-inbox --env dev pair`" and "read the page's code back to
+it": struck, the development gateway's pairing; the terminal's stands in its
+place, under a name of the app's own. `JW5.4` read "have the build session
+rebuild the bundle": struck, an act of the development gateway's; production
+serves a new bundle only at a deploy, so the row's second half waits for the
+first deploy after the one that brings this build (`JU.2` says what that one
+asks of every window).
+
+**W6: web push** (`JW6.1` to `JW6.4`; W6's row). The rows need hera's side
+of web push (the runbook's L3 to L5), and `JW6.4` is run only if spike S3
+passed on the phone (`JS3`).
+
+| Id | Do | Must show | Result | Date |
+|---|---|---|---|---|
+| JW6.1 | In the Mac's browser, open Settings and turn `Web push on this device` on; allow the browser's prompt; press `Send a test` | The block reads the push service's host and `ok`, and a card of the test arrives, drawn by the system | | |
+| JW6.2 | Put the Mac's page away; wait for a real session's question; tap its card | A card for that question, and its tap brings the app's window to the front at its item | | |
+| JW6.3 | At a real session's next question, leave its card standing, and answer the question elsewhere, on the phone or in the session's pane | One card: the replacement takes the first card's place under its tag, a quiet line that says how the question ended, and does not stand beside it | | |
+| JW6.4 | If spike S3 passed: in the phone's Home Screen app, open Settings, turn web push on, and repeat `JW6.2` and `JW6.3` there with the phone locked | The switch is offered in the Home Screen app, where a Safari tab reads `Install the app to the Home Screen to turn web push on`; a card on the lock screen, whose tap opens the app at the item, and its replacement in its place | | |
+
+What J55 changed. `JW6.2` read "have a session of the fixture fleet ask a
+question". `JW6.3` read "Have a session ask another question and leave its
+card standing; have that question replaced by a new version of it", with
+"the new version's takes the first card's place": struck, since only the
+fixture fleet asks a question again at will; the replacement that production
+shows is the one hera sends under a card's tag when its question closes (the
+design's 10.2, "Withdrawal").
+
+### Looks that only a device gives (`JD.1` to `JD.14`)
+
+What no headless engine and no fixture shows, each with the default that the
+parity pass took, which stands until John's result says otherwise. `JD.1` to
+`JD.9` are the plan's own; `JD.10` to `JD.14` are what the pass's builders
+handed on while they built its cases. Each uses real sessions and none is
+struck, but for the one clause of `JD.1`.
+
+| Id | Do | Must show | The default taken | Result | Date |
+|---|---|---|---|---|---|
+| JD.1 | With VoiceOver on, on the iPhone and on the Mac: move over a row of the stream and its actions; over an item's question and its options; and, after an answer, over the strip's Undo. In a chat, let VoiceOver scroll the list while its session says more | Each is read by a name that says what it is, each action can be taken, and Undo is reached inside the hold. What VoiceOver reads badly, and whether the chat's list jumps to its end under the reader's own scroll, is written down | Every control's name and the Tab order are held headless (`everyControlHasANameOnEveryScreen`, `tabReachesEveryControlOnEveryScreen`). Nothing is built for a reader's scroll of a chat's list, which no input tells of and which is read as the list's own: it waits for this row. Haptics, the native runbook's other device row, are struck: the design's section 1 gives them up, and a browser on iOS has none | | |
+| JD.2 | On the iPhone, in a chat whose list is short, tap the composer, and with the keyboard up send a message and press its Undo | The list stands above the composer, and the strip has its room: nothing moves as the strip comes and goes. What is left of the list with the keyboard up is written down | The strip keeps its one constant room with the keyboard up as without it (as W3 built it and left it for this row) | | |
+| JD.3 | In a chat with a chip or `Done for now` drawn, and then with a confirmation open, bring the keyboard up by the composer and put it away, tapping the chip, `Done for now` or the confirmation's button as the keyboard moves | Whether any of the three moves under the finger as the keyboard comes and goes, and whether a tap then lands on another control, is written down | The on-screen keyboard moves the bottom and begins no wait: a control that moved with the keyboard takes a tap at once (as built; W3's parked name) | | |
+| JD.4 | With the keyboard up, in a chat with a question pinned whole over the composer, look at the pinned options and at the list above them | The pinned panels scroll in a region of their own, and the list keeps its least height. Whether an option can be read and tapped in that region is written down | The list keeps at least `4.5rem` and the pinned panels have the rest: at 390 by 480 a strip of 65 px against an option of 77 px. The bound holds, and the number is his to tune | | |
+| JD.5 | Turn the phone on its side, at the large type size, and open an item whose question has options; answer it and press Undo | The item's panel offers its Context button and is left about 110 px, and the strip moves no option. Whether about 110 px is enough to read and to tap an option is written down | The item's pane keeps the strip's room above the panel always, so that the panel's box never changes (above, "The strip moves no option of an item whose context is behind") | | |
+| JD.6 | In Safari on the Mac, open a session's pane, put the focus in the pane's box, and press Up, and then Down, Space and Shift-Space | The box scrolls by the key, and neither the list beside it nor the page moves. What Safari does otherwise is written down | While the pane's box has the focus the four keys are the browser's and no action of any screen; J, K and Escape are as they were (the fix wave's X4) | | |
+| JD.7 | In Safari on the Mac, with its console open, open the stream's filter and then Settings | Whether the console reports `style-src-attr` where the filter's form is drawn, four selects, and at Settings, one, is written down. Nothing is broken either way | The native selects stay, and with them the tests' allowance for Playwright's WebKit, which reports each (the plan's Q10, kept by J65) | | |
+| JD.8 | When a chat of his holds some 200 messages, type a sentence in its composer on the phone | Whether the typing lags is written down | A keystroke redraws the composer alone: the list's element is made anew only when what it draws from is another (the parity pass's Task 23; the plan's Q29, kept by J65). It was built without the measure | | |
+| JD.9 | In the Mac's browser, open one session's pane in two tabs of one window, so that only one of the two shows at a time; switch from each to the other twenty times, and wait some four seconds after each switch | After each switch the tab that came to the front shows the pane's text. The count of switches after which it reads `The pane is open in another window.` while no other tab shows the pane is written down | Nothing is built. The scripted measure counted 0 of 40 switches in each desktop engine, and says little: its two pages, which it calls windows, both read visible throughout, so no switch hid either (above, "A tab that comes to the front, measured") | | |
+| JD.10 | On the phone, in a chat with a question pinned over it and a chip drawn: tap the composer, so that the pinned panel collapses, and at once tap the chip, while it is still drawn waiting | Nothing is sent. Whether the tap ended his writing, the composer losing the focus and the pinned panel opening out under the finger, or left him writing with the panel collapsed, is written down; and whether an enabled button of the bottom takes the focus at a tap | As built, and not mended in the parity pass: in Playwright's phone Chromium the tap ended his writing and opened the panel, and a mouse's click did neither. The fix wave looks for the rule in `src/core/chat/writing.ts` (above, "The waits a spec respects") | | |
+| JD.11 | In Chrome on the Mac, and in the phone's browser: open a Reply on a personal session's question, and later on a Positron session's; type a word that stands nowhere else and do not send it; close the tab and bring it back by the browser's own restore, and then quit the browser and open it again with its tabs; open the Reply again | Whether the Reply's field holds the word after each restore is written down. On a personal question the page's own draft store may give it back. On a Positron question the page holds the word in memory alone, so a word that is back there was kept by the browser itself, which is a finding | The fields that can hold a Positron session's words carry `autocomplete="off"` (the fix wave's X16). It is measured for Playwright's headless Chromium alone, whose profile held the word in the page's own database and in no file of the browser's (`noFieldsWordsAreKeptByTheBrowser`) | | |
+| JD.12 | In a browser on the Mac that draws a scroll bar, in a long chat whose session is still writing: drag the list's scroll bar up and hold it while a message joins; let go; then return to the list's end | The list stays where the bar holds it and does not jump to its end while the pointer is down; after the lift, at its end again, it follows the next message | A pointer that comes down on the list's own element is on its bar, and John scrolls for as long as it is down and for 200 ms after its lift (the parity pass's Task 23). No headless engine of the run draws a bar, so the test presses the list's own padding | | |
+| JD.13 | On the iPhone, in the Inbox's list: after an answer, tap the very edge of the undo strip where a row lies under it; and where a notice stands over a row, tap the notice's lower edge | No row opens and nothing is written. Where a row does open, that is written down | A finger's tap on the strip's own ground, and on the notice's, ends there (the parity pass's Task 18, after Playwright's WebKit gave a tap 1.5 px inside the notice's lower edge to the row beneath). Whether an iPhone does as that engine did was not known | | |
+| JD.14 | In the Mac's browser, on a page that has shown no Fleet yet: press Cmd-K, type a session's name and press Return at once | Whether the Return is dropped, the palette standing with its entry found and nothing said, is written down, and whether he meets it in ordinary use | The palette takes no entry for the settle time, 300 ms, after its entries arrived, and says nothing of a Return it did not take (the parity pass's Task 25) | | |
+
+### Acts at first real use (`JU.1` to `JU.4`)
+
+What only hera's production store, a real deploy and real use can show.
+`JU.1` is the one row that comes before any pairing. The switch-over's own
+rows of the design's act 16, the real package's card and its tap, the
+Watch's buttons, a real session's question answered and recorded, and the
+name reached on the tunnel, are the runbook's section J and, in this
+section, `JS5`, `J8.1` and `J8.2`.
+
+| Id | Do | Must show | Result | Date |
+|---|---|---|---|---|
+| JU.1 | Before any browser's first sync, and so before the first pairing (`JW2.1`), count the records of hera's production audit, at hera's terminal: `sqlite3 -readonly ~/.local/share/agent-inbox/inbox.sqlite3 'select count(*) from audit'` | A number, which is written down. Past about 100,000 records he tells the coordinator before he pairs. The first verification is paced either way, 150 ms between its pages (the parity pass's Task 28), and is begun in one window of a browser: two windows that verify a long audit at once ask hera for more pages than a device is allowed, and are refused now and then, each refusal waited out as hera says | | |
+| JU.2 | At the first deploy that holds W5 or later, where a browser was paired on an earlier version: once the new bundle is served, reload or close every open window of each paired browser (the runbook's "After each later update") | Each window's `Build`, at the foot of Health, is the bundle that is served, and no alarm is raised for an answer of his own given from a window left behind. A window left on an earlier bundle does not reload by itself at this deploy: one from before W5 is told nothing; one from before the parity pass's build reads `Update ready` and waits for his Reload; and hera refuses such a window's marks, undos and approvals as `malformed` until it is reloaded | | |
+| JU.3 | After the first Approve in a page, in the router review | The review no longer offers Approve, and Health's `Router copy` names the commit. If not, he approves at hera's terminal (the runbook's F3) and tells the coordinator | | |
+| JU.4 | Through first real use, note each time a page reads `Too many requests: wait 2 s.`, and what he was doing | What he met of it is written down. It is what the plan's Q9 waits on: whether 30 whole reads of items and 10 pages of the history a minute are right for a device (J48) | | |
 
 ## Rules
 
