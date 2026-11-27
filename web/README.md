@@ -855,7 +855,11 @@ e2e/zzzz-harness.spec.ts e2e/zzzz-restart.spec.ts
 e2e/zzzz-review-approve.spec.ts e2e/zzzzz-gateway-log.spec.ts
 --project=chromium-desktop` runs them behind the two files whose lines the
 log's tests read, in some six minutes, close to four of them the
-handover's rows (18 tests; seen green so on 2026-11-26).
+handover's rows (18 tests; seen green so on 2026-11-26, and again on
+2026-11-27, in 5.4 minutes at a load of 10 to 13). That run holds
+none of the specs whose words the log's first test lists; the file was
+seen behind those in six runs more (below, "The log read behind its
+sources").
 
 | Test | What it holds |
 |---|---|
@@ -918,6 +922,56 @@ What the tests found, and what they leave:
   `gateway.toml` as the setup wrote it, the approved copy at the fleet's
   commit, the stand-in for the conductor's repository under the state
   directory, and `dev-menu` with its menu answered.
+
+**The log read behind its sources.** The log's file reads what every other
+file left, and the run above has no spec that declares for `dev-positron`,
+none that types into the search, none that takes a host out of reach,
+holds the gateway still or pauses the mail, and no notifier: there the
+file's first test read a log that could hold none of its words, and its
+second a log that few of the specs that trouble the fleet had written. A
+whole project is past the ten minutes that a command has here, and is the
+coordinator's. So the file, as committed, was run behind such specs in six
+runs of `chromium-desktop`,
+each on a gateway and a fleet of its own, on 2026-11-27 between 00:03 and
+00:52 PST at loads of 4 to 13, at the director's `01a6eb0`:
+`AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- <the files>
+e2e/zzzzz-gateway-log.spec.ts --project=chromium-desktop --grep-invert
+'theHandoversHeldLinesHoldIdsAlone|noStartFailedButThePlantedOne'`. The
+flag leaves out the two tests that fail by name in a run without the
+handover's rows and without the planted file. The last run, which has
+`zzzz-harness.spec.ts`, leaves out the first of the two alone, and the two
+runs of `fleet-stale.spec.ts` name that file's other rows in the same
+flag, its row 6 taking five minutes by itself. Every test that ran passed,
+in each run, and none was run twice:
+
+| The files before the log's | Tests | Playwright's time | What the log held, beside each start's three lines and `run.done` |
+|---|---|---|---|
+| `positron.spec.ts`, `chat-positron.spec.ts`, `digest.spec.ts` | 20 passed | 8.3 minutes | 12 `declare.accepted`, 11 of them for `dev-positron`: the declaration's id, the session's id, the verdict `item`, and `options`, `blocking` or `recommended` as true where one was stated; 10 `fleet.said_read` |
+| `history.spec.ts`, `offline.spec.ts` | 18 passed, 1 skipped (a phone's) | 4.8 minutes | 3 `declare.accepted`, for `dev-prose`; no line for a search |
+| `parity.spec.ts` | 19 passed | 7.1 minutes | 1 `declare.accepted`, for `dev-positron`; 39 `fleet.said_read` |
+| `fleet-stale.spec.ts`, its rows 5 and 7 | 5 passed | 5.1 minutes | 24 `fleet.said_read`, 2 of them `dev-remote`'s; no line for the remote out of reach or for the gateway held still |
+| `fleet-stale.spec.ts`, its row 6 | 4 passed | 5.4 minutes | 20 `fleet.said_read`; for the mail's pause one `run.done` with the code 1, as the row ended: agent-mail's `doctor`, which exits 1 when it has a finding to tell, and hera reads both exits (`readers/agentmail.py`) |
+| `zzzz-harness.spec.ts`, `zzzz-notifier.spec.ts` | 22 passed | 11.1 minutes | six starts and five `server.stopped`; the one `server.failed`; 3 `notifier.phone_chosen`; 3 `ha.refused`, each `ha_secret`; 6 `ha.post_failed`, each with a card's tag and the cause `connect`; 2 `ha.report`, the detail of each a length and a hash; 1 `declare.accepted`, for `dev-prose`; 2 `fleet.said_read` |
+
+Every other `run.done` of the six logs, 1,031 of them, has the code 0, and
+in each the command and its output are a length and a hash. So
+`theLogHoldsNoWordOfAPositronSessionOrOfASearch` has read logs in which
+hera wrote of `dev-positron`'s declarations, eleven lines in the first run
+and one in the third, by the declaration's id and the session's id alone,
+and wrote nothing for a search; `noLoopFailedAndNothingFailedToShape` has
+read the log of a remote out of reach, of a gateway held still, of mail
+paused, and of a Home Assistant gone for three minutes with the gateway
+started again meanwhile; and `theBreakerReadsNotTrippedAtTheRunsEnd` has
+read `not tripped` behind the notifier's row 14, which trips the breaker
+and clears it at the terminal.
+The last run's command ran past ten minutes; the harness moved it to the
+background by itself and it was waited for, with nothing started
+meanwhile. Not seen under the log's file by this task, and the whole
+run's to show: `stream.spec.ts`, `phase2d.spec.ts` and `update.spec.ts`,
+which declare for `dev-positron` too; `keys.spec.ts` and `worker.spec.ts`,
+which type into the search; and the specs that hold the fleet's loop
+still, but for `zzz-handover-rows.spec.ts`, which the run of 2026-11-26
+has.
 
 **What a test does to a page** (`e2e/support/page.ts`). `setVisibility(page,
 "hidden" | "visible")` tells the page that it is hidden or shown.
