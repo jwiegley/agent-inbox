@@ -498,7 +498,8 @@ describe("the lines this client composes", () => {
     expect(L.auditEndsBeforeCheckpoint(905)).toBe("The audit ends before this device's checkpoint at record 905.");
     // The web's alarm of it: that line and the instruction (J51).
     expect(L.auditRewound(905)).toBe("The audit ends before this device's checkpoint at record 905. Pair this browser again.");
-    expect(L.strangerAnswer("Cafe\u0301 ")).toBe("An answer was recorded in your Cafe\u0301 's name that it did not send");
+    // John's own words (J67), full stop and all, where Lines.swift and hera's notice read `An answer ... that it did not send`.
+    expect(L.strangerAnswer("Cafe\u0301 ")).toBe("An action was recorded in your Cafe\u0301 's name that it did not take.");
     expect(L.newDevicePaired("Phone Safari", "web", "14:02")).toBe("New device paired: Phone Safari (web), 14:02");
   });
 

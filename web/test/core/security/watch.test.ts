@@ -334,7 +334,7 @@ describe("SyncEngineTests.swift", () => {
     next[0] = { ...next[0]!, answer_id: SIGNED }; next[1] = { ...next[1]!, answer_id: STRANGE };
     await journal.record(SIGNED, "answer", T0);
     watch.took(change({ audit: auditPage(next) })); await watch.idle();
-    expect(watch.alarms.get().map((a) => [a.id, a.text])).toEqual([["stranger:" + STRANGE, "An answer was recorded in your Phone Safari's name that it did not send"]]);
+    expect(watch.alarms.get().map((a) => [a.id, a.text])).toEqual([["stranger:" + STRANGE, "An action was recorded in your Phone Safari's name that it did not take."]]);
     expect(await state.floor()).toBe(2);
   });
 });
@@ -410,7 +410,7 @@ describe("the watch's own (the design's 5.5 and 7.8)", () => {
     next[4] = { ...next[4]!, op: "hold-apply" };
     await journal.record(SIGNED, "write", T0);
     watch.took(change({ audit: auditPage(next) })); await watch.idle();
-    expect(watch.alarms.get().map((a) => [a.id, a.text])).toEqual([["stranger:" + STRANGE, "An answer was recorded in your Phone Safari's name that it did not send"]]);
+    expect(watch.alarms.get().map((a) => [a.id, a.text])).toEqual([["stranger:" + STRANGE, "An action was recorded in your Phone Safari's name that it did not take."]]);
     expect([await state.floor(), await seqOf()]).toEqual([2, 7]);
   });
 
@@ -456,7 +456,7 @@ describe("the watch's own (the design's 5.5 and 7.8)", () => {
     next[3] = { ...next[3]!, op: "router-approve", write_id: SIGNED }; next[4] = { ...next[4]!, op: "answer", answer_id: MARKED };
     next[5] = { ...next[5]!, op: "read", device_id: "0123456789ab", write_id: SIGNED };
     watch.took(change({ audit: auditPage(next) })); await watch.idle();
-    const line = "An answer was recorded in your Phone Safari's name that it did not send";
+    const line = "An action was recorded in your Phone Safari's name that it did not take.";
     expect(watch.alarms.get().map((a) => [a.id, a.text])).toEqual([["stranger:" + SIGNED, line], ["stranger:" + MARKED, line]]);
     expect([await state.floor(), await seqOf()]).toEqual([2, 8]);
   });
@@ -474,7 +474,7 @@ describe("the watch's own (the design's 5.5 and 7.8)", () => {
   it("theStrangersNameIsThisBrowserBeforeAnyRosterNamesTheDevice", async () => {
     await take({ audit: auditPage([]) });
     await take({ audit: auditPage((await chain(1, 1)).map((r) => ({ ...r, device_id: OWN, answer_id: STRANGE }))), roster: [dev("aaaaaaaaaaaa")] });
-    expect(standing()).toEqual([["stranger:" + STRANGE, "An answer was recorded in your this browser's name that it did not send"]]);
+    expect(standing()).toEqual([["stranger:" + STRANGE, "An action was recorded in your this browser's name that it did not take."]]);
   });
 
   it("aDevicePairedElsewhereRaisesOneAlarmOnThisBrowser", async () => {   // Review Focus 5

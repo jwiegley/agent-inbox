@@ -47,8 +47,10 @@ describe("AuditTests.swift", () => {
   it("alarmsByIdAndText", () => {
     const chain = chainBroken(906, EPOCH);
     expect([chain.id, chain.text]).toEqual(["chain:906", "The audit chain broke at record 906."]);
+    // The stranger's line is John's own for a web device (J67), where the
+    // Swift's reads `An answer ... that it did not send`.
     const answer = stranger(UNKNOWN, "iPhone", EPOCH);
-    expect([answer.id, answer.text]).toEqual(["stranger:" + UNKNOWN, "An answer was recorded in your iPhone's name that it did not send"]);
+    expect([answer.id, answer.text]).toEqual(["stranger:" + UNKNOWN, "An action was recorded in your iPhone's name that it did not take."]);
     // The Swift's `unseen:222222222222` and its line are the design's here
     // (5.5); a device with no pairing time is dated by the clock handed in.
     const paired = newDevice(dev("222222222222", { name: "iPad", platform: "ipados", key_storage: "secure-enclave", paired_at: null }), EPOCH, T0, LA);
@@ -84,7 +86,7 @@ describe("AuditContractTests.swift", () => {
     const iPad = native("222222222222", "active", "Desk iPad");
     const alarms: [DeviceAlarm, string, AlarmKind, string, string | null][] = [
       [chainBroken(905, AT), "chain:905", "chainBroken", "The audit chain broke at record 905.", null],
-      [stranger(UNKNOWN, "iPhone", AT), "stranger:" + UNKNOWN, "strangerAnswer", "An answer was recorded in your iPhone's name that it did not send", null],
+      [stranger(UNKNOWN, "iPhone", AT), "stranger:" + UNKNOWN, "strangerAnswer", "An action was recorded in your iPhone's name that it did not take.", null],
       [newDevice(iPad, AT, T0, LA), "device:222222222222", "newDevice", "New device paired: Desk iPad (ipados), 14:20", "222222222222"],
     ];
     for (const [alarm, id, kind, text, deviceId] of alarms) {
@@ -97,7 +99,7 @@ describe("AuditContractTests.swift", () => {
     // and U+0301, which NFC would compose).
     const name = "Cafe\u0301 ";
     expect(bytes(L.strangerAnswer(name)))
-      .toEqual([...bytes("An answer was recorded in your Cafe"), 0xCC, 0x81, 0x20, ...bytes("'s name that it did not send")]);
+      .toEqual([...bytes("An action was recorded in your Cafe"), 0xCC, 0x81, 0x20, ...bytes("'s name that it did not take.")]);
     expect(bytes(stranger(UNKNOWN, name, AT).text)).toEqual(bytes(L.strangerAnswer(name)));
     // The Swift's line on a device nobody approved is the design's here (5.5).
     expect(bytes(newDevice(dev("222222222222", { name }), AT, T0, LA).text))

@@ -101,7 +101,7 @@ describe("the device's alarms (5.5; the addendum, 4.4)", () => {
       ["li", "quote health-alarm", "danger", "chain:41"], ["li", "quote health-alarm", "danger", "stranger:a-1"], ["li", "quote health-alarm", "danger", "rewind:905"]]);
     expect(alarms.map((alarm) => [textOf(byTestId([alarm], "alarm-text")), textOf(byTestId([alarm], "alarm-since"))])).toEqual([
       ["The audit chain broke at record 41.", "since 14:02"],
-      ["An answer was recorded in your phone's name that it did not send", "since 6 Nov 14:02"],
+      ["An action was recorded in your phone's name that it did not take.", "since 6 Nov 14:02"],
       ["The audit ends before this device's checkpoint at record 905. Pair this browser again.", "since 14:02"]]);
     // A rewound audit's alarm has no Acknowledge: in its place, the way to a new pairing (J51).
     expect(alarms.map((alarm) => ids([alarm]))).toEqual([["alarm", "alarm-text", "alarm-since", "alarm-ack"], ["alarm", "alarm-text", "alarm-since", "alarm-ack"],
@@ -286,7 +286,7 @@ describe("Health's view (section 8; C10.1)", () => {
     expect(rows.map((row) => [row.tag, row.props["data-alarm"], ids([row])])).toEqual([
       ["li", "chain:40", ["acknowledged-alarm", "acknowledged-text", "acknowledged-at"]], ["li", "stranger:a-0", ["acknowledged-alarm", "acknowledged-text", "acknowledged-at"]]]);
     expect(rows.map((row) => [textOf(byTestId([row], "acknowledged-text")), byTestId([row], "acknowledged-at").props.class, textOf(byTestId([row], "acknowledged-at"))])).toEqual([
-      ["The audit chain broke at record 40.", "row-mark", "14:19"], ["An answer was recorded in your phone's name that it did not send", "row-mark", "6 Nov 14:19"]]);
+      ["The audit chain broke at record 40.", "row-mark", "14:19"], ["An action was recorded in your phone's name that it did not take.", "row-mark", "6 Nov 14:19"]]);
     // No control, and no quote: nothing of the section takes a press or carries a tone.
     expect(all([section], (el) => el.tag === "button" || el.tag === "a" || el.tag === "input")).toEqual([]);
     expect(all([section], (el) => String(el.props.class ?? "").split(" ").includes("quote") || "data-tone" in el.props)).toEqual([]);

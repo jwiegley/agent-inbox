@@ -501,7 +501,7 @@ test("aStrangersAnswerRaisesTheAlarmInHealth", async ({ fresh }, info) => {
   await syncNow(page);
   await openHealth(page);
   await expect.poll(() => alarmIds(page), { timeout: ACT_WAIT_MS }).toEqual(["stranger:" + STRANGER]);
-  await expect(page.getByTestId("alarm-text")).toHaveText("An answer was recorded in your " + name + "'s name that it did not send");
+  await expect(page.getByTestId("alarm-text")).toHaveText("An action was recorded in your " + name + "'s name that it did not take.");
   await expect(page.getByTestId("freshness")).toHaveAttribute("data-alarms", "1");
   expect(answersInTheNameOf(seen, deviceId), "the altered audit named the stranger's id to the page").toContain(STRANGER);
 });

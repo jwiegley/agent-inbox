@@ -187,7 +187,7 @@ describe("what Health draws of the snapshot (C10.1, S12.10; the design, section 
       chainBroken(7, "2026-11-07T08:00:00.000Z")];
     const s = screen(HEALTH, { alarms });
     expect(s.alarms).toEqual([
-      { id: "stranger:aaaaaaaa-3c1d-4b8e-9a77-5d2c8e1f6b10", text: "An answer was recorded in your Safari on hera's name that it did not send", since: "since 14:19",
+      { id: "stranger:aaaaaaaa-3c1d-4b8e-9a77-5d2c8e1f6b10", text: "An action was recorded in your Safari on hera's name that it did not take.", since: "since 14:19",
         act: "acknowledge" },
       { id: "rewind:906", text: "The audit ends before this device's checkpoint at record 906. Pair this browser again.", since: "since 6 Nov 14:02", act: "pair" },
       { id: "chain:7", text: "The audit chain broke at record 7.", since: "since 00:00", act: "acknowledge" },
@@ -224,7 +224,7 @@ describe("what Health draws of the snapshot (C10.1, S12.10; the design, section 
     // Today's reads as its time alone, and another day's carries its day and month, as `dated` gives them.
     expect(s.acknowledged).toEqual([
       { id: "chain:7", text: "The audit chain broke at record 7.", at: "14:19" },
-      { id: "stranger:aaaaaaaa-3c1d-4b8e-9a77-5d2c8e1f6b10", text: "An answer was recorded in your Safari on hera's name that it did not send", at: "6 Nov 14:19" },
+      { id: "stranger:aaaaaaaa-3c1d-4b8e-9a77-5d2c8e1f6b10", text: "An action was recorded in your Safari on hera's name that it did not take.", at: "6 Nov 14:19" },
     ]);
     expect(s.acknowledged.map((one) => one.at)).toEqual([L.dated(Date.parse("2026-11-07T22:19:59.000Z"), T0, LA, false), L.dated(Date.parse("2026-11-06T22:19:59.000Z"), T0, LA, false)]);
     // The kept line, whatever the lines compose now; a time that cannot be read, and none, read as the dash of an absent value, and the row still shows.

@@ -1636,7 +1636,7 @@ describe("the watch of the pairing in force (5.5)", () => {
       await clock.advance(AUDIT_PAGE_GAP_MS);
       // The chain is verified to its head, and the stranger past the first page is raised.
       expect(auditAsks()).toEqual([0, 2, 2, 3, 4, 1004]);
-      expect(alarmsOf(app)).toEqual([["stranger:" + STRANGE, "An answer was recorded in your Mac Chrome's name that it did not send"]]);
+      expect(alarmsOf(app)).toEqual([["stranger:" + STRANGE, "An action was recorded in your Mac Chrome's name that it did not take."]]);
       expect((await new SecurityState(db).checkpoint()).seq).toBe(1010);
       expect(await alarmsKept()).toEqual(["alarm:chain:3", "alarm:chain:4", "alarm:stranger:" + STRANGE]);
       // The later acknowledged first: the test's clock moved between the two, by the sync's delay.
@@ -1651,7 +1651,7 @@ describe("the watch of the pairing in force (5.5)", () => {
       // The second page waits its gap (W7's Task 28).
       await clock.advance(AUDIT_PAGE_GAP_MS);
       expect([auditAsks(), app.syncState.get(), faults]).toEqual([[0, 2, 1002], { name: "live" }, []]);
-      expect(alarmsOf(app)).toEqual([["stranger:" + STRANGE, "An answer was recorded in your Mac Chrome's name that it did not send"]]);
+      expect(alarmsOf(app)).toEqual([["stranger:" + STRANGE, "An action was recorded in your Mac Chrome's name that it did not take."]]);
       expect([(await new SecurityState(db).checkpoint()).seq, await alarmsKept()]).toEqual([1010, ["alarm:stranger:" + STRANGE]]);
     });
   });
