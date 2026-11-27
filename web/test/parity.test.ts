@@ -1,0 +1,162 @@
+// The parity table's own rules (W7, Task 42; the plan's Review Focus 5).
+// test/PARITY.md has one line for each row of the native runbooks
+// (app/README.md and gateway/README.md), | Row | Applies | Held by | Note |,
+// and a line that names a test says that the test holds the row. Nothing read
+// those names until this file: a test renamed, moved to another spec or
+// removed would leave its row reading `yes` over nothing. So every entry of
+// `Held by`, and every such name in a note, is judged here by file and title
+// together: one title may stand in two specs, each holding half, and an entry
+// names the spec that has it.
+import { describe, expect, it } from "vitest";
+import { webTitles } from "../scripts/ledger.mjs";
+import { exists, readText, repoRoot } from "./support/node";
+
+const TABLE = "test/PARITY.md";
+const HEAD = "| Row | Applies | Held by | Note |";
+
+// `<prefix>.<from>` to `<prefix>.<to>`.
+function run(prefix: string, from: number, to: number): string[] {
+  return Array.from({ length: to - from + 1 }, (_, at) => prefix + "." + String(from + at));
+}
+
+// The rows, in the order of the tables they are read from. `T40`, `2A`, `2B`,
+// `2D` and `HO` are the tables of app/README.md's "Runbook"; `FM` its "What
+// fixture mode cannot run"; `ML` its "The manual list"; `KM` its "The key
+// map" (1 the keys its UI test types; 2 Return, Cmd-Return, Cmd-Shift-Return
+// and Escape; 3 a modifier lost; 4 a key after a field was tapped; 5 Full
+// Keyboard Access); `D` and `L` its two device tables, `D.27a` where that
+// table has it, after `D.27`; `G2B`, `G2C` (0 is its "Step 1"), `G2D` (0 is
+// its "Step 1") and `GHO` the four runs of gateway/README.md.
+const IDS: readonly string[] = [
+  "T40.1", "T40.2", ...run("T40.3", 1, 4),
+  ...run("2A", 1, 13), ...run("2B", 1, 17), ...run("2D", 1, 15), ...run("HO", 1, 6),
+  ...run("FM", 1, 10), ...run("ML", 1, 11), ...run("KM", 1, 5),
+  ...run("D", 1, 27), "D.27a", ...run("D", 28, 44), ...run("L", 1, 28),
+  ...run("G2B", 1, 9), ...run("G2C", 0, 16), ...run("G2D", 0, 9), ...run("GHO", 1, 7),
+];
+
+interface Row { id: string; applies: string; held: string[]; note: string }
+
+// What a cell names between backticks.
+function inBackticks(cell: string): string[] {
+  return [...cell.matchAll(/`([^`]+)`/g)].map((found) => String(found[1]));
+}
+
+// The table's lines: each begins with a bar and an id in backticks. No cell
+// holds a bar of its own.
+function parse(text: string): Row[] {
+  return text.split("\n").filter((line) => line.startsWith("| `")).map((line) => {
+    const cells = line.split("|").slice(1, -1).map((cell) => cell.trim());
+    const held = cells[2] ?? "";
+    return {
+      id: (cells[0] ?? "").replace(/^`(.*)`$/, "$1"),
+      applies: cells[1] ?? "",
+      held: held === "-" ? [] : held.split("; ").map((entry) => entry.replace(/^`(.*)`$/, "$1")),
+      note: cells.slice(3).join("|"),
+    };
+  });
+}
+
+// The ids of John's own rows that can hold something: the first cell of each
+// line of the tables under web/README.md's "John's rows", but for a row that
+// is struck, which nobody runs.
+function johnsRows(readme: string): Set<string> {
+  const from = readme.indexOf("\n## John's rows\n");
+  const end = readme.indexOf("\n## ", from + 1);
+  const section = from === -1 ? "" : readme.slice(from, end === -1 ? readme.length : end);
+  const ids = new Set<string>();
+  for (const line of section.split("\n")) {
+    const cells = line.split("|").slice(1, -1).map((cell) => cell.trim());
+    const id = cells[0] ?? "";
+    if (/^J[A-Z0-9]*(?:\.\d+)?$/.test(id) && !cells.some((cell) => cell.startsWith("Struck"))) ids.add(id);
+  }
+  return ids;
+}
+
+const A_TEST = /^((?:e2e|test)\/[A-Za-z0-9_.\/-]+\.(?:spec|test)\.ts)#(.+)$/;
+const A_GATEWAY_FILE = /^gateway\/tests\/test_[a-z0-9_]+\.py$/;
+const JOHNS = /^john:(.+)$/;
+
+// What is wrong with each name of the table, one line a name: `<row>: <name>:
+// <what>`. An entry of `Held by` is one of the three forms and nothing else;
+// in a note, whatever stands in backticks and begins as one of them is judged
+// in the same way, and a test file may be named there without a title.
+function findings(text: string): string[] {
+  const titles = new Map<string, string[] | null>();
+  const titlesOf = (path: string): string[] | null => {
+    if (!titles.has(path)) titles.set(path, exists(path) ? webTitles(readText(path)) : null);
+    return titles.get(path) ?? null;
+  };
+  const johns = johnsRows(readText("README.md"));
+  const wrong = (name: string, inANote: boolean): string | null => {
+    const test = A_TEST.exec(name);
+    if (test !== null) {
+      const path = String(test[1]), found = titlesOf(path);
+      if (found === null) return "no file " + path;
+      return found.includes(String(test[2])) ? null : "no test of that title in " + path;
+    }
+    if (name.startsWith("gateway/tests/")) return A_GATEWAY_FILE.test(name) && exists(repoRoot + "/" + name) ? null : "no such file of the gateway's tests";
+    const john = JOHNS.exec(name);
+    if (john !== null) return johns.has(String(john[1])) ? null : "no row of John's that can be run begins with that id";
+    if (inANote && /^(?:e2e|test)\/[A-Za-z0-9_.\/-]+\.(?:spec|test)\.ts$/.test(name)) return exists(name) ? null : "no such file";
+    return "not one of the forms `e2e/<file>#<title>`, `test/<file>#<title>`, `gateway/tests/<file>` and `john:<id>`";
+  };
+  const found: string[] = [];
+  for (const row of parse(text)) {
+    for (const entry of row.held) {
+      const says = wrong(entry, false);
+      if (says !== null) found.push(row.id + ": " + entry + ": " + says);
+    }
+    for (const name of inBackticks(row.note)) {
+      if (!/^(?:e2e\/|test\/|gateway\/tests\/|john:)/.test(name)) continue;
+      const says = wrong(name, true);
+      if (says !== null) found.push(row.id + ": " + name + " (in the note): " + says);
+    }
+  }
+  return found;
+}
+
+describe("the parity table (W7, Task 42)", () => {
+  it("everyIdHasOneRow", () => {
+    expect(IDS.length).toBe(199);
+    const text = readText(TABLE);
+    expect(text.split("\n").filter((line) => line === HEAD).length, "the one table's head").toBe(1);
+    expect(parse(text).map((row) => row.id)).toEqual(IDS);
+  });
+
+  it("everyHeldByNamesSomethingThatExists", () => {
+    const rows = parse(readText(TABLE));
+    // The table names tests, files of the gateway's and rows of John's, each more than once, or this test reads nothing.
+    for (const form of [/^e2e\//, /^test\//, /^gateway\/tests\//, /^john:/])
+      expect(rows.filter((row) => row.held.some((entry) => form.test(entry))).length, String(form)).toBeGreaterThan(1);
+    expect(findings(readText(TABLE))).toEqual([]);
+  });
+
+  it("aRowThatAppliesIsHeldBySomething", () => {
+    for (const row of parse(readText(TABLE))) {
+      expect(["yes", "part", "no"], row.id).toContain(row.applies);
+      // A row that applies is held by a test, and not by John's own row alone.
+      if (row.applies === "yes") expect(row.held.filter((entry) => !JOHNS.test(entry)), row.id).not.toEqual([]);
+      // What is held of a row in part is named, and the note says what is left.
+      if (row.applies === "part") expect([row.held.length > 0, row.note !== ""], row.id).toEqual([true, true]);
+      // A row that does not apply says why.
+      if (row.applies === "no") expect(row.note, row.id).not.toBe("");
+    }
+  });
+
+  it("aRenamedTestIsFound", () => {
+    const text = readText(TABLE);
+    const first = parse(text)[0];
+    const entry = first?.held[0] ?? "";
+    const named = A_TEST.exec(entry);
+    expect(named, "the first row's first entry names a test").not.toBeNull();
+    const path = String(named?.[1]), title = String(named?.[2]);
+    // One letter of the title changed, in the one place: the row is named, with the entry as it now reads.
+    const renamed = path + "#" + title.slice(0, -1) + (title.endsWith("x") ? "y" : "x");
+    expect(findings(text.replace("`" + entry + "`", "`" + renamed + "`"))).toEqual([String(first?.id) + ": " + renamed + ": no test of that title in " + path]);
+    // And the title as it stands, under a spec that has no test of it: an entry is a file and a title together.
+    const moved = "e2e/smoke.spec.ts#" + title;
+    expect(path).not.toBe("e2e/smoke.spec.ts");
+    expect(findings(text.replace("`" + entry + "`", "`" + moved + "`"))).toEqual([String(first?.id) + ": " + moved + ": no test of that title in e2e/smoke.spec.ts"]);
+  });
+});
