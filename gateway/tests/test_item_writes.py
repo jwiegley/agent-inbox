@@ -85,6 +85,7 @@ STQ = "stq:nix-steward:nix-4"
 STEWARD_CHAT = "chat:5e6f7a8b-1794003600"
 DEDUPE = "43d7c292c192d038f8dc63e7bc0d86d97d9ae5b7017f7b3c03ab4b9a0a7143ae"
 MESSAGE_ID = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
+OTHER_MESSAGE_ID, THIRD_MESSAGE_ID = "5d3a0b2f-9c4e-4a7b-8d2f-3e4a5b6c7d8e", "6e4b1c3a-0d5f-4b8c-9e3a-4f5b6c7d8e9f"
 FIX = Path(__file__).parent / "fixtures"
 HOLD_KEYS = ["hold_id", "due_at", "op", "target", "answer_id", "message_id", "replayed"]  # C3.1's 202, in its order
 SIG_KEYS = ("keyid", "signature", "signature_input", "content_digest")
@@ -511,7 +512,9 @@ def test_a_reply_to_a_steward_question_is_use_the_answer_bar(tmp_path, text):
     add(ctx, QNA, "poll"); add(ctx, STQ, "poll", escapes=STEWARD_REPLY)
     async def go():
         async with client_for(build_app(ctx)) as c:
-            return [await refusal(await reply(c, d, item_id, text)) for item_id in (STQ, QNA)]
+            # two Replies, to two items, each under an id of its own (C3.1; the fix wave's Task 50)
+            return [await refusal(await reply(c, d, item_id, text, message_id=mid))
+                    for item_id, mid in ((STQ, MESSAGE_ID), (QNA, OTHER_MESSAGE_ID))]
     assert run(go()) == [(422, "use_answer_bar"), (422, "not_answerable")]
     assert hold_states(ctx) == []
 
@@ -542,16 +545,20 @@ def test_a_reply_to_an_item_held_or_decided_names_the_winner_and_the_switches_co
     add(ctx, QNA, "poll"); add(ctx, "qna:000000000002", "poll")
     async def go():
         async with client_for(build_app(ctx)) as c:
+            # three Replies, to three items, each under an id of its own (C3.1; the fix wave's Task 50)
             assert await refusal(await reply(c, d, "qna:00000000000f", "Use file (2).")) == (404, "not_found")
             await read(c, d, QNA)
-            assert await refusal(await reply(c, d, QNA, "Use file (2).")) == (409, "already_answered")
+            assert await refusal(await reply(c, d, QNA, "Use file (2).", message_id=OTHER_MESSAGE_ID)) == (
+                409, "already_answered")
             ctx.cfg.kill_switch_path.write_text("")
-            assert await refusal(await reply(c, d, "qna:000000000002", "Use file (2).")) == (503, "writes_disabled")
+            assert await refusal(await reply(c, d, "qna:000000000002", "Use file (2).", message_id=THIRD_MESSAGE_ID)) == (
+                503, "writes_disabled")
     run(go())
     got = records(ctx, "reply")
     assert [(r["verdict"], r["code"], r["target"], r["message_id"]) for r in got] == [
-        ("refused", "not_found", "qna:00000000000f", MESSAGE_ID), ("refused", "already_answered", QNA, MESSAGE_ID),
-        ("refused", "writes_disabled", "qna:000000000002", MESSAGE_ID)]
+        ("refused", "not_found", "qna:00000000000f", MESSAGE_ID),
+        ("refused", "already_answered", QNA, OTHER_MESSAGE_ID),
+        ("refused", "writes_disabled", "qna:000000000002", THIRD_MESSAGE_ID)]
     assert all(r["device_id"] == d and r["keyid"] == d + ".sig" for r in got)
 
 # Chat on an item.
@@ -1022,7 +1029,9 @@ from agent_inbox.devfleet import fakepush, review
 from agent_inbox.executors.conductor import conductor_session, new_chat
 from agent_inbox.limits import AddressLimiter, Switches
 from agent_inbox.store import open_store
+from agent_inbox.builds import approve_build
 from tests.helpers import push_ctx
+from tests.test_builds import app_repo, commit_to
 from tests.test_conductor_route import setup as steward_ctx
 from tests.test_devfleet_review import approved
 from tests.test_routercopy import PIN
@@ -1037,7 +1046,10 @@ WRITES = {  # each write, by the name John knows it by: how it is staged, and th
     "done for now": ("steward", "done"), "digest": ("steward", "digest"),
     "the undo of a hold": ("steward", "hold-cancel"), "approve": ("review", "router-approve"),
     "a push subscription put": ("push", "push-subscribe"),
-    "a push subscription removed": ("push", "push-unsubscribe"), "a push test": ("push", "push-test")}
+    "a push subscription removed": ("push", "push-unsubscribe"), "a push test": ("push", "push-test"),
+    # the fix wave's Task 50: a chat opened with no hold, by its session and from an item, and the build's approval
+    "a chat opened": ("steward", "chat"), "chat on an item": ("steward", "chat"),
+    "a build approved": ("build", "build-approve")}
 
 
 def staged(tmp_path, name):
@@ -1057,6 +1069,12 @@ def staged(tmp_path, name):
                       switches=Switches(store, cfg), addresses=AddressLimiter())
         d = enrol(ctx)
         return ctx, d, ("POST", "/v1/router/approve", {"commit": review.change(cfg)["head"]})
+    if rig == "build":
+        repo, first = app_repo(tmp_path)
+        ctx = make_ctx(tmp_path / "s", app_repo=repo)
+        d = enrol(ctx)
+        approve_build(ctx.db, ctx.cfg, first, "terminal", float(NOW), listed_only=False)
+        return ctx, d, ("POST", "/v1/builds/approve", {"commit": commit_to(repo, "app/Main.swift", "// 2\n", "two")})
     ctx, d = steward_ctx(tmp_path)
     add(ctx, QNA, "poll"); add(ctx, PAGE, "notice"); add(ctx, READ_ITEM, "poll")
     in_state(ctx, d, READ_ITEM, "marked_read")
@@ -1075,7 +1093,9 @@ def staged(tmp_path, name):
         "mark unread": ("POST", f"/v1/items/{READ_ITEM}/read", {"read": False, "reason": None, **HELD}),
         "a decision's undo": ("POST", "/v1/decisions/nix-steward/D-1/undo", {"confirmed": True, **HELD}),
         "done for now": ("POST", f"/v1/chats/{STEWARD_CHAT}/done", HELD),
-        "digest": ("POST", "/v1/stewards/nix-steward/digest", HELD)}[name]
+        "digest": ("POST", "/v1/stewards/nix-steward/digest", HELD),
+        "a chat opened": ("POST", "/v1/chats", {"session": "5e6f7a8b-1794003600"}),
+        "chat on an item": ("POST", f"/v1/items/{STQ}/chat", {})}[name]
 
 
 def write(c, ctx, d, call, write_id, query=None):
@@ -1098,12 +1118,14 @@ def since(ctx, seq):
 
 
 def stood(ctx):
-    """What a refused write must leave as it was: the holds, the items' states and the device's push subscription."""
+    """What a refused write must leave as it was: the holds, the items' states, the device's push subscription, and
+    the approved copy and the approved build."""
     return ([tuple(row) for row in ctx.db.execute("SELECT hold_id, state FROM holds ORDER BY rowid")],
             [tuple(row) for row in ctx.db.execute("SELECT id, state FROM items ORDER BY id")],
             [tuple(row) for row in ctx.db.execute("SELECT device_id, endpoint FROM push_subscriptions")],
             [tuple(row) for row in ctx.db.execute("SELECT device_id, what FROM push_queue")],
-            ctx.db.execute("SELECT value FROM meta WHERE key = 'router_copy'").fetchone()["value"])
+            ctx.db.execute("SELECT value FROM meta WHERE key = 'router_copy'").fetchone()["value"],
+            [row["value"] for row in ctx.db.execute("SELECT value FROM meta WHERE key = 'build_approved'")])
 
 
 @pytest.mark.parametrize("name", WRITES)
@@ -1219,3 +1241,156 @@ def test_a_write_under_the_id_of_another_write_that_a_sync_served_is_refused(tmp
     got, fresh, undone = run(go())
     assert got == [(400, "malformed")] * 9
     assert (fresh, undone) == ([202, 202, 202, 202], 200)
+
+
+# The fix wave's Task 50 (the whole-branch review's G1; C2.4, C3.1, "The first record binds"): an answer's and a
+# message's id is bound by the first record that names it in its device's name, a refusal's among them. A sync serves
+# a device the ids of its own records, a refused answer's too, and the device's journal holds each as its own: so
+# under an id that hera refused and bound to nothing, a holder of a copied key could answer any item, or type any
+# text into a session, in the device's name and unseen. A refusal's record therefore keeps the hash of the binding
+# tuple it refused, and where `answers` holds no row for an id, a request under it goes on only as what that first
+# record refused: John's own answer, sent again after a pause. Any other tuple or op, and any request under an id
+# whose first record keeps no hash, a body refused out of its shape or a write accepted and since pruned, is
+# `idempotency_mismatch`, recorded, with nothing held and nothing sent.
+
+from agent_inbox.store import txn
+from tests import test_answer as answers_rig
+from tests import test_session_chats as chats_rig
+
+BOUND_ID = "6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b"
+FRESH_ID = "7a2f3e4d-5c6b-4a89-9b7c-6d5e4f3a2b1c"
+PAUSED_SESSION = "0a1b2c3d-1794000000"  # ares-pipeline, D1's session
+OTHER_SESSION = "c3d4e5f6-1794010000"
+
+
+def held_and_bound(ctx):
+    """What a refused answer or message must leave empty: the holds and the ids bound in `answers`."""
+    return ([row["hold_id"] for row in ctx.db.execute("SELECT hold_id FROM holds")],
+            [row["answer_id"] for row in ctx.db.execute("SELECT answer_id FROM answers")])
+
+
+def test_an_id_a_refusal_named_is_bound_to_what_was_refused(tmp_path):
+    ctx, d, _ = answers_rig.setup(tmp_path)
+    # another card, of a session that no pause holds, which the device could answer under an id of its own
+    elsewhere = {**get_item(ctx.db, answers_rig.ITEM)["asker"], "session_id": OTHER_SESSION, "title": "ingest-worker-3"}
+    digest = answers_rig.card(ctx, 2, asker=elsewhere)
+    for _ in range(3):  # the router's third refusal pauses answers to the session, until 20 s from now
+        ctx.switches.note_refusal(PAUSED_SESSION, NOW - 580)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await refusal(await answers_rig.post(c, d, answer_id=BOUND_ID)) == (503, "target_paused")
+            head = audit_summaries(ctx.db, 0)["head"]
+            # the id, which a sync serves, under another item's answer and under another choice of the same item
+            other = await refusal(await answers_rig.post_to(c, d, "qna:000000000002", answer_id=BOUND_ID,
+                                                            display_digest=digest))
+            left = held_and_bound(ctx), get_item(ctx.db, "qna:000000000002")["state"], since(ctx, head)
+            ctx.clock.advance(30)  # the pause lifted
+            changed = await refusal(await answers_rig.post(c, d, answer_id=BOUND_ID, choice="2"))
+            between = held_and_bound(ctx)
+            again = await answers_rig.post(c, d, answer_id=BOUND_ID)  # John's own answer, as he gave it
+            taken = again.status, await again.json()
+            # and the other item is answered under an id of its own, as it could be all along
+            fresh = await answers_rig.post_to(c, d, "qna:000000000002", answer_id=FRESH_ID, display_digest=digest)
+            return other, left, changed, between, taken, fresh.status
+    other, (nothing, state, refused), changed, between, (status, accepted), fresh = run(go())
+    assert other == (422, "idempotency_mismatch") and nothing == ([], []) and state == "open"
+    assert [(r["op"], r["verdict"], r["code"], r["device_id"], r["answer_id"], r["target"]) for r in refused] == [
+        ("answer", "refused", "idempotency_mismatch", d, BOUND_ID, "qna:000000000002")]  # recorded as such
+    assert changed == (422, "idempotency_mismatch") and between == ([], [])
+    assert (status, accepted["answer_id"], accepted["replayed"], accepted["target"]) == (
+        202, BOUND_ID, False, answers_rig.ITEM)
+    assert fresh == 202 and answers_rig.routed(ctx) == []  # nothing sent: both holds still wait
+    # each refusal's record keeps the hash of the tuple it refused, the first of them the one that binds
+    hashes = [r.get("binding_sha256") for r in answers_rig.records(ctx) if r["answer_id"] == BOUND_ID]
+    assert len(hashes) == 4 and hashes[3] is None and len({hashes[0], hashes[1], hashes[2]}) == 3
+    assert hashes[0] == writes.binding_sha256(answers_rig.ITEM, "1", None, answers_rig.D1, "screen")
+
+
+def test_a_message_id_a_refusal_named_is_bound_to_the_text_that_was_refused(tmp_path):
+    ctx, d = chats_rig.setup(tmp_path)
+    chat, path = f"chat:{chats_rig.WORKER}", f"/v1/chats/chat:{chats_rig.WORKER}/messages"
+    first, other = chats_rig.msg("Append speed most."), chats_rig.msg("Delete the release branch.")
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await post(c, d, "/v1/chats", {"session": chats_rig.WORKER})).status == 200
+            ctx.switches.pause_path("conductor", "router_drift", float(NOW))
+            assert await refusal(await post(c, d, path, first)) == (503, "router_drift")
+            # while the pause stands it is the pause that answers, as C3.1 orders the checks
+            paused = await refusal(await post(c, d, path, other))
+            ctx.switches.resume_path("conductor")
+            head = audit_summaries(ctx.db, 0)["head"]
+            changed = await refusal(await post(c, d, path, other))
+            left = held_and_bound(ctx), since(ctx, head)
+            again = await post(c, d, path, first)  # John's own words, as he wrote them
+            taken = again.status, await again.json()
+            replayed = (await (await post(c, d, path, first)).json())["replayed"]
+            return paused, changed, left, taken, replayed, await refusal(await post(c, d, path, other))
+    paused, changed, (nothing, refused), (status, accepted), replayed, bound = run(go())
+    assert paused == (503, "router_drift")
+    assert changed == (422, "idempotency_mismatch") and nothing == ([], [])  # no hold placed
+    assert [(r["op"], r["verdict"], r["code"], r["device_id"], r["message_id"], r["target"]) for r in refused] == [
+        ("message", "refused", "idempotency_mismatch", d, chats_rig.MID, chat)]
+    assert (status, accepted["message_id"], accepted["replayed"]) == (202, chats_rig.MID, False)
+    assert replayed is True and bound == (422, "idempotency_mismatch")  # and from its 202 on, bound in `answers`
+    texts = [json.loads(row["data"])["text"] for row in ctx.db.execute("SELECT data FROM messages WHERE chat_id = ?",
+                                                                       (chat,))]
+    assert texts == ["Append speed most."] and chats_rig.agent_deck_sends(ctx) == []  # nothing of the other typed
+    kept = [r.get("binding_sha256") for r in chats_rig.records(ctx, "message") if r["verdict"] == "refused"]
+    assert kept[0] == writes.binding_sha256(chat, "Append speed most.") and None not in kept
+
+
+def test_a_malformed_bodys_id_is_spent(tmp_path):
+    ctx, d, _ = answers_rig.setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            # a body out of its shape, whose id is in its form, so that its refusal's record names it
+            assert await refusal(await answers_rig.post(c, d, answer_id=BOUND_ID, choice=1)) == (400, "malformed")
+            (malformed,) = answers_rig.records(ctx)
+            spent = await refusal(await answers_rig.post(c, d, answer_id=BOUND_ID))
+            left = held_and_bound(ctx), get_item(ctx.db, answers_rig.ITEM)["state"]
+            # nor does it go as a message, a reply or a held chat: an id is one write's
+            other = await refusal(await post(c, d, f"/v1/items/{answers_rig.ITEM}/reply", {
+                "message_id": BOUND_ID, "text": "Use file (2).", "display_digest": answers_rig.D1, "hold_ms": 3000}))
+            fresh = (await answers_rig.post(c, d, answer_id=FRESH_ID)).status
+            return malformed, spent, left, other, fresh
+    malformed, spent, left, other, fresh = run(go())
+    assert (malformed["answer_id"], malformed["code"], "binding_sha256" in malformed) == (BOUND_ID, "malformed", False)
+    assert spent == (422, "idempotency_mismatch") and left == (([], []), "open")
+    assert other == (422, "idempotency_mismatch") and fresh == 202
+
+
+def test_an_id_whose_row_of_answers_was_pruned_is_spent(tmp_path):
+    # The corner the same lookup closes: an answer accepted under an id, and its row of `answers` gone since, as prune
+    # deletes it 30 days after it was made once its item has left the stream, while the journal may still hold the id.
+    ctx, d, _ = answers_rig.setup(tmp_path)
+    digest = answers_rig.card(ctx, 2)  # another card, open
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await answers_rig.post(c, d, answer_id=BOUND_ID, hold_ms=0)).status == 202
+            await ctx.holds.tick(NOW)
+            with txn(ctx.db):
+                ctx.db.execute("DELETE FROM answers")
+            placed = held_and_bound(ctx)[0]
+            under_it = await refusal(await answers_rig.post_to(c, d, "qna:000000000002", answer_id=BOUND_ID,
+                                                               display_digest=digest))
+            same = await refusal(await answers_rig.post(c, d, answer_id=BOUND_ID))  # nor the same answer once more
+            return under_it, same, held_and_bound(ctx) == (placed, []), get_item(ctx.db, "qna:000000000002")["state"]
+    assert run(go()) == ((422, "idempotency_mismatch"), (422, "idempotency_mismatch"), True, "open")
+
+
+def test_a_chat_opened_with_no_hold_names_its_write(tmp_path):
+    ctx, d = steward_ctx(tmp_path)
+    opened, on_item = "8b3a4f5e-6d7c-4b9a-8c8d-7e6f5a4b3c2d", "9c4b5a6f-7e8d-4cab-9d9e-8f7a6b5c4d3e"
+    head = audit_summaries(ctx.db, 0)["head"]
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            by_session = await post(c, d, "/v1/chats", {"session": "5e6f7a8b-1794003600", "write_id": opened})
+            by_item = await post(c, d, f"/v1/items/{STQ}/chat", {"write_id": on_item})
+            return [(r.status, await r.json()) for r in (by_session, by_item)]
+    assert run(go()) == [(200, {"chat_id": STEWARD_CHAT, "created": True}),
+                         (200, {"chat_id": STEWARD_CHAT, "created": False})]
+    served = [r for r in audit_summaries(ctx.db, head)["records"] if r["op"] == "chat"]
+    assert [(r["device_id"], r["write_id"], r["answer_id"], r["message_id"]) for r in served] == [
+        (d, opened, None, None), (d, on_item, None, None)]  # the record's summary, as a sync serves it (C2.4)
+    assert [(b["device_id"], b["write_id"], b["target"], b["verdict"]) for b in records(ctx, "chat")] == [
+        (d, opened, STEWARD_CHAT, "accepted"), (d, on_item, STQ, "accepted")]

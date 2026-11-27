@@ -46,7 +46,8 @@ import { readEnv } from "./support/env";
 import { MENU_OPEN, openForm, paneHolds, typedIn } from "./support/fleet";
 import { conductorRow, lastFleet, openFleet, openSession, sessionRow, topicRow } from "./support/fleetPage";
 import {
-  ACT_WAIT_MS, FRAMES_MS, HOLD_S, itemWrites, letPass, member, middleOf, openItem, openStream, question, ROW_WAIT_MS, SETTLE_MS, stopClock, watch, WRITE_WAIT_MS,
+  ACT_WAIT_MS, FRAMES_MS, HOLD_S, itemWrites, letPass, member, middleOf, openItem, openStream, question, ROW_WAIT_MS, SETTLE_MS, stopClock, watch, WRITE_ID,
+  WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
 import { movedSince, outsideTheWindow, refuse, standsAtRest, STILL_PX, whatStands } from "./support/parity";
@@ -179,7 +180,8 @@ test("row8ThreeTapsReachASessionsChat", async ({ page, profile }) => {
   // hera was asked once for that session's chat, and the chat's own screen shows it: an item of its own.
   await expect(page.getByTestId("chat")).toHaveAttribute("data-item", "chat:" + id, { timeout: WRITE_WAIT_MS });
   expect(id).toMatch(SESSION_ID);
-  expect(seen.bodies("POST", "/v1/chats")).toEqual([{ session: id }]);
+  // The opening names its own write (C3.1; W7's Task 50), under which hera records it.
+  expect(seen.bodies("POST", "/v1/chats")).toEqual([{ session: id, write_id: expect.stringMatching(WRITE_ID) }]);
   await expect(page).toHaveURL(ITEM_URL);
   expect(await state(page)).toEqual({ v: 1, item_id: "chat:" + id });
 });

@@ -2986,7 +2986,8 @@ describe("Reply, the held Chat and the other writes: this client's own", () => {
     const w = await world(), steward = dialog(STQ);
     w.f.on("POST", chatOf(STQ), { status: 200, json: { chat_id: "chat:6f7a8b9c-1794003700", created: true } });
     expect(await w.flow.openChat(steward)).toEqual({ type: "opened", chatId: "chat:6f7a8b9c-1794003700" });
-    expect([textOf(w.f.requests[0]!), w.flow.strip.get(), sending(w)]).toEqual(["{}", null, []]);
+    // The body names the opening's own `write_id` (C3.1; W7's Task 50), and nothing else.
+    expect([withoutWriteId(textOf(w.f.requests[0]!)), w.flow.strip.get(), sending(w)]).toEqual(["{}", null, []]);
     // hera's refusal is the line, as it stands; no answer at all is the offline line.
     w.f.on("POST", chatOf(STQ), refuses(422, "chat_unavailable", "No chat for that session."));
     expect(await w.flow.openChat(steward)).toEqual(refusedWith("No chat for that session."));

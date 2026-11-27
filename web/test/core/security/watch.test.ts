@@ -414,6 +414,22 @@ describe("the watch's own (the design's 5.5 and 7.8)", () => {
     expect([await state.floor(), await seqOf()]).toEqual([2, 7]);
   });
 
+  // W7's Task 50 (the whole-branch review's seat G, answer 3; C2.4, C3.1): a
+  // chat opened with no hold names a `write_id` in its record since, so one
+  // that this browser did not open is a stranger's like any other write, and
+  // its own opening, journaled before it was signed, raises nothing. A record
+  // of an opening that names no id, as hera wrote them before, is held to
+  // nothing.
+  it("aChatOpenedInThisDevicesNameThatItDidNotOpenRaisesItsAlarm", async () => {
+    watch.took(change({ audit: auditPage(await chain(1, 2)), roster: [dev(OWN, { name: "Phone Safari" })] })); await watch.idle();     // the floor is 2
+    const next = (await chain(3, 5)).map((r) => ({ ...r, op: "chat", device_id: OWN }));
+    next[0] = { ...next[0]!, write_id: SIGNED }; next[1] = { ...next[1]!, write_id: STRANGE };
+    await journal.record(SIGNED, "write", T0);
+    watch.took(change({ audit: auditPage(next) })); await watch.idle();
+    expect(watch.alarms.get().map((a) => a.id)).toEqual(["stranger:" + STRANGE]);
+    expect([await state.floor(), await seqOf()]).toEqual([2, 5]);
+  });
+
   it("aWriteAnotherTabSignedRaisesNone", async () => {
     await take({ audit: auditPage(await chain(1, 2)) });
     // Another tab of the browser signs the write: its journal is the one database's (7.8).

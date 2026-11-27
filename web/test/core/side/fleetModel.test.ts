@@ -38,6 +38,7 @@ import { OFFLINE_LINE, fleetFixture, scriptFleet } from "../../support/fleetFixt
 import { AT, IDS, detailBody, fleetBody, fleetFull } from "../../support/fleetSamples";
 import { T0 } from "../../support/keys";
 import { refusal } from "../../support/pages";
+import { withoutWriteId } from "../../support/scriptedFetch";
 import type { ScriptedFetch } from "../../support/scriptedFetch";
 
 const FLEET = "/v1/fleet";
@@ -50,9 +51,10 @@ type Given = { status: number; json: unknown };
 // How many reads of the snapshot the gateway has met.
 const fleetReads = (f: ScriptedFetch) => (): number => f.requests.filter((r) => r.path === FLEET).length;
 
-// The body of each `POST /v1/chats` the gateway has met, as its text.
+// The body of each `POST /v1/chats` the gateway has met, as its text beside its own `write_id` (C3.1; W7's Task 50),
+// which every one of them names in its form.
 const chatsAsked = (f: ScriptedFetch) => (): string[] => f.requests.filter((r) => r.method === "POST" && r.path === CHATS)
-  .map((r) => new TextDecoder().decode(r.body));
+  .map((r) => withoutWriteId(new TextDecoder().decode(r.body)));
 
 // The sample `fleet-full` as hera serves it at another revision.
 function revision(n: number): JsonValue {

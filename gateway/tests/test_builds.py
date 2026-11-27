@@ -1215,3 +1215,63 @@ def test_a_review_head_that_a_later_commit_superseded_is_stale_whatever_paths_ei
         with pytest.raises(GatewayError) as e:
             approve_build(ctx.db, ctx.cfg, commit, "device:7c1e2b9a40d3", T0 + 1, listed_only=True)
         assert e.value.code == code, commit
+
+
+# The fix wave's Task 50 (the whole-branch review's seat G, answer 3; John's J54; C3.5): the build's approval is no
+# call of a web device's, whose page never makes it (the web app's design, 5.5 and section 8), so a web device's key
+# approves no build, on any network: 403 `roster_required`, as the roster's calls answer it, before anything of the
+# body is read, with nothing approved and no refresh asked for. And an approval by any other device names the device
+# and a `write_id` of its making in its record, as the router's approval does (`writes.signed_write`).
+
+from agent_inbox.audit import audit_summaries
+from tests.helpers import as_loopback, enrol_web
+
+WRITE = "9b2d6f4e-1a3c-4e5f-8a7b-6c5d4e3f2a1b"
+
+
+def test_a_web_device_may_not_approve_a_build(tmp_path):
+    repo, first = app_repo(tmp_path)
+    ctx = as_loopback(make_ctx(tmp_path / "s", app_repo=repo))
+    browser = enrol_web(ctx)
+    approve_build(ctx.db, ctx.cfg, first, "terminal", T0, listed_only=False)
+    second = commit_to(repo, "app/Main.swift", "// 2\n", "app: two")  # the review's head, which a phone could approve
+    asked = (ctx.cfg.refresh_dir / "request.json").read_text()
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            got = []
+            for body in ({"commit": second, "write_id": WRITE}, {"commit": second}, {}):
+                r = await signed(c, "POST", "/v1/builds/approve", keyid=browser + ".sig", scalar=1, created=NOW,
+                                 body=json.dumps(body).encode(), bare=True)
+                got.append((r.status, (await r.json())["error"]["code"]))
+            return got
+    assert run(go()) == [(403, "roster_required")] * 3
+    assert [b["commit"] for b in approvals(ctx.db, "build-approve")] == [first]
+    assert json.loads((ctx.cfg.builds_dir / "approved.json").read_text())["commit"] == first
+    assert (ctx.cfg.refresh_dir / "request.json").read_text() == asked
+    refused = [b for b in records(ctx, "build-approve") if b["verdict"] == "refused"]
+    assert [(b["code"], b["device_id"], b["by"], b["commit"], b["write_id"]) for b in refused] == [
+        ("roster_required", browser, f"device:{browser}", None, None)] * 3
+
+
+def test_a_devices_build_approval_names_the_device_and_its_write(tmp_path):
+    repo, first = app_repo(tmp_path)
+    ctx = make_ctx(tmp_path / "s", app_repo=repo)
+    d = enrol(ctx)
+    approve_build(ctx.db, ctx.cfg, first, "terminal", T0, listed_only=False)
+    second = commit_to(repo, "app/Main.swift", "// 2\n", "app: two")
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            post = lambda body: signed(c, "POST", "/v1/builds/approve", keyid=d + ".sig", scalar=1, created=NOW,
+                                       body=json.dumps(body).encode(), bare=True)
+            unnamed = await post({"commit": second})  # as a build that names no id sends it
+            approved = await post({"commit": second, "write_id": WRITE})
+            return (unnamed.status, (await unnamed.json())["error"]["code"]), approved.status
+    assert run(go()) == ((400, "malformed"), 200)
+    terminal, refused, accepted = records(ctx, "build-approve")
+    assert ("device_id" in terminal, "write_id" in terminal) == (False, False)  # the terminal's names neither
+    assert (refused["verdict"], refused["code"], refused["device_id"], refused["write_id"]) == (
+        "refused", "malformed", d, None)
+    assert (accepted["verdict"], accepted["device_id"], accepted["write_id"], accepted["by"], accepted["commit"]) == (
+        "accepted", d, WRITE, f"device:{d}", second)
+    served = [r for r in audit_summaries(ctx.db, 0)["records"] if r["op"] == "build-approve"]  # as a sync serves them
+    assert [(r["device_id"], r["write_id"]) for r in served] == [(None, None), (d, None), (d, WRITE)]

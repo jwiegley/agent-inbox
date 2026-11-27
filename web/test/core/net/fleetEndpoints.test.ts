@@ -55,8 +55,8 @@ describe("the plan's own cases", () => {
     expect([pane(IDS.ares).method, pane(IDS.ares).path]).toEqual(["GET", "/v1/sessions/" + IDS.ares + "/pane"]);
     expect([typeDigest("nix-steward", 3000, W).method, typeDigest("nix-steward", 3000, W).path, text(typeDigest("nix-steward", 3000, W))])
       .toEqual(["POST", "/v1/stewards/nix-steward/digest", '{"hold_ms":3000,"write_id":"' + W + '"}']);
-    expect([startChat(IDS.ares).method, startChat(IDS.ares).path, text(startChat(IDS.ares))])
-      .toEqual(["POST", "/v1/chats", '{"session":"' + IDS.ares + '"}']);
+    expect([startChat(IDS.ares, W).method, startChat(IDS.ares, W).path, text(startChat(IDS.ares, W))])
+      .toEqual(["POST", "/v1/chats", '{"session":"' + IDS.ares + '","write_id":"' + W + '"}']);
   });
 
   it("noCallOfTheFleetTakesAnIdentifierOutOfItsForm", () => {

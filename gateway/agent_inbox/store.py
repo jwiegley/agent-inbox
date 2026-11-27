@@ -69,7 +69,10 @@ BUSY_TIMEOUT_S = 5.0  # how long a connection to the store waits out another's l
 # device's making that a signed write names which is no answer and no message (C3.1), copied from the record's body as
 # its `answer_id` and `message_id` are, null in a record that names none and in every record of a version 11 store,
 # so that a sync's summary serves it beside the two (C2.4) and a device holds each such write to its journal; and an
-# index on it, of the records that name one, by which a write's id is found spent (`audit.write_named`; C3.1).
+# index on it, of the records that name one, by which a write's id is found spent (`audit.write_named`; C3.1). And it
+# adds two more indexes of the audit, of the records that name an `answer_id` and of those that name a `message_id`,
+# each led by the record's device, by which the first record that names an answer's or a message's id in a device's
+# name is found, the record that binds the id (`first_record_naming`; C3.1; the fix wave's Task 50).
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE items (id TEXT PRIMARY KEY, seq INTEGER NOT NULL, rev INTEGER NOT NULL, kind TEXT NOT NULL,
@@ -113,6 +116,8 @@ CREATE TABLE audit (seq INTEGER PRIMARY KEY, at TEXT NOT NULL, op TEXT NOT NULL,
   write_id TEXT);
 CREATE INDEX audit_op ON audit (op);
 CREATE INDEX audit_write ON audit (write_id) WHERE write_id IS NOT NULL;
+CREATE INDEX audit_answer ON audit (device_id, answer_id) WHERE answer_id IS NOT NULL;
+CREATE INDEX audit_message ON audit (device_id, message_id) WHERE message_id IS NOT NULL;
 CREATE TABLE ha_nonces (hash TEXT PRIMARY KEY, item_id TEXT NOT NULL, tag TEXT NOT NULL, choice TEXT NOT NULL,
   kind TEXT NOT NULL, auth INTEGER NOT NULL, destructive INTEGER NOT NULL, display_digest TEXT NOT NULL,
   issued_at REAL NOT NULL, expires_at REAL NOT NULL, state TEXT NOT NULL);
@@ -179,9 +184,12 @@ _ADDED_IN_11 = tuple(statement.strip() for statement in SCHEMA.split(";")
                      if any(f"CREATE TABLE {table} (" in statement
                             for table in ("push_subscriptions", "push_queue", "push_cards")))
 # What version 12 adds to a version 11 store: the audit's `write_id`, as SCHEMA declares it, last in its table, and
-# that column's index (`_migrate_from_11`).
+# three indexes of the audit, that column's and the two of the ids that the first record binds, each statement as
+# SCHEMA declares it and in SCHEMA's order (`_migrate_from_11`).
 _ADDED_IN_12 = (("audit", "write_id", "TEXT"),)
-_INDEXED_IN_12 = tuple(statement.strip() for statement in SCHEMA.split(";") if "CREATE INDEX audit_write" in statement)
+_INDEXED_IN_12 = tuple(statement.strip() for statement in SCHEMA.split(";")
+                       if any(f"CREATE INDEX {index} ON" in statement
+                              for index in ("audit_write", "audit_answer", "audit_message")))
 # How version 2 told a stale steward STATUS page and a stall page from an error page: by the scanner's `where` for the
 # one and its own line for the other, which a page's notice holds as its ask. They are version 2's, so they are kept
 # here as it wrote them and never imported: a later scanner that words a stall otherwise changes no item stored then.
@@ -468,10 +476,11 @@ def _migrate_from_10(db: sqlite3.Connection) -> None:
 
 def _migrate_from_11(db: sqlite3.Connection) -> None:
     """Bring a version 11 store to version 12, inside the caller's transaction: add each column of `_ADDED_IN_12` that
-    its table lacks (`_add_columns`) and make that column's index, as SCHEMA declares it, where the store lacks it
-    as well, then record version 12. An audit record of version 11 keeps its row, its body, its digest and its hash,
-    so that the chain links as it did and a device's checkpoint stands; its `write_id` is null, as its body names
-    none, which is what the verify holds the column to (`audit_record_whole`), so the index holds none of them."""
+    its table lacks (`_add_columns`) and make each index of `_INDEXED_IN_12`, as SCHEMA declares it, where the store
+    lacks it as well, then record version 12. An audit record of version 11 keeps its row, its body, its digest and
+    its hash, so that the chain links as it did and a device's checkpoint stands; its `write_id` is null, as its body
+    names none, which is what the verify holds the column to (`audit_record_whole`), so that column's index holds
+    none of them, and the two of `answer_id` and `message_id` take each record that names one, as it stands."""
     _add_columns(db, _ADDED_IN_12)
     made = {row["name"] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
     for statement in _INDEXED_IN_12:
@@ -572,6 +581,21 @@ def left_by_prune(row: sqlite3.Row, named: dict[int, str]) -> bool:
     no other (`audit.verify_chain`); prune deals with such a record as its own, and leaves any other as it found it."""
     return (named.get(row["seq"]) == row["body_sha256"] and row["op"] in KEPT_AUDIT_OPS
             and audit_record_whole(row))
+
+
+def first_record_naming(db: sqlite3.Connection, device_id: str, named: str) -> sqlite3.Row | None:
+    """The first record of the audit, by its seq, that names `named` in `device_id`'s name as an answer's id or as a
+    message's, with its `seq`, its `op` and its `body`; None where no record of that device names it. It is the
+    record that binds the id (C3.1, "The first record binds"; `api.writes.held_to_its_first_record`). The two columns
+    are one id space: a reply's and a held chat's record name the id as `message_id` and their hold's as `answer_id`
+    (C2.4), so both are asked. An id is its device's: another device's record of it is not looked at. Each column is
+    read by its own index, which the device leads (`audit_answer`, `audit_message`), and one row of each, the lowest
+    seq, so that the read costs the same however many records name the id; it goes back as far as the audit does,
+    which prune cuts after a year. A record that names the id as a write's (`write_id`) is none of these
+    (`audit.write_named`)."""
+    found = [db.execute(f"SELECT seq, op, body FROM audit WHERE device_id = ? AND {column} = ? ORDER BY seq LIMIT 1",
+                        (device_id, named)).fetchone() for column in ("answer_id", "message_id")]
+    return min((row for row in found if row is not None), key=lambda row: row["seq"], default=None)
 
 
 def append_event(db: sqlite3.Connection, type: str, target: str | None, data: dict, now: float) -> int:

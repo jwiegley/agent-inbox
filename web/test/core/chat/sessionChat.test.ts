@@ -33,7 +33,7 @@ import { TestClock, settle } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestLocks } from "../../support/locks";
 import { refusal } from "../../support/pages";
-import { ScriptedFetch } from "../../support/scriptedFetch";
+import { ScriptedFetch, withoutWriteId } from "../../support/scriptedFetch";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
 import { STREAM, bench, change, item, live, page, recordsOf, sample, sentTo, wholeOf } from "../../support/session";
 import type { Bench } from "../../support/session";
@@ -72,8 +72,9 @@ function inTurn(...answers: Scripted[]): () => Scripted {
 }
 
 // The body of each `POST /v1/chats` sent, as its text.
+// What each opening's body says beside its own `write_id` (C3.1; W7's Task 50), which every one of them names in its form.
 const bodies = (): string[] => f.requests.filter((request) => request.method === "POST" && request.path === CHATS)
-  .map((request) => new TextDecoder().decode(request.body));
+  .map((request) => withoutWriteId(new TextDecoder().decode(request.body)));
 
 describe("SessionChatContractTests.swift", () => {
   it("anyListedSessionOpensItsChat", async () => {

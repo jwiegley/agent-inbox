@@ -43,7 +43,7 @@ import { agentsAfter, message, ON_ITS_WAY, ownDevice, recordLines, said } from "
 import { readEnv } from "./support/env";
 import { conductorRow, lastFleet, openFleet, openSession, paneRequests, restoreFleet, sessionRow, setFleet, topicRow } from "./support/fleetPage";
 import { idle, ratioOf } from "./support/look";
-import { ACT_WAIT_MS, dump, member, RECORDED_WAIT_MS, setVisibility, waitedOut, watch, WRITE_WAIT_MS } from "./support/page";
+import { ACT_WAIT_MS, dump, member, RECORDED_WAIT_MS, setVisibility, waitedOut, watch, WRITE_ID, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 
 // The nine words of C3.8, each by the status hera serves: the test's own table, which no file of the client is read for.
@@ -555,7 +555,8 @@ test("row13AConductorThatIsNeithersIsASessionWithItsMark", async ({ page, profil
   await page.getByTestId("detail-chat").click();
   await expect(page.getByTestId("chat")).toHaveAttribute("data-item", "chat:" + id, { timeout: WRITE_WAIT_MS });
   await expect(page).toHaveURL(ITEM_URL);
-  expect(seen.bodies("POST", "/v1/chats")).toEqual([{ session: id }]);
+  // The opening names its own write (C3.1; W7's Task 50), under which hera records it.
+  expect(seen.bodies("POST", "/v1/chats")).toEqual([{ session: id, write_id: expect.stringMatching(WRITE_ID) }]);
 });
 
 // Row 8's clause that the dashboard's specs left to the chat's (the parity pass's Task 39): the message and its

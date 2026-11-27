@@ -229,9 +229,10 @@ def test_host_unreachable_comes_after_the_chats_checks_and_before_the_texts(tmp_
     calls(ctx, d, ("/v1/chats", {"session": WORKER}), ("/v1/chats", {"session": REMOTE}))
     hosts = ctx.catalog.hosts()
     ctx.catalog.set_hosts({**hosts, "hera": HostState(False, NOW - 60, hosts["hera"].listed_at)})
+    # three messages, to three chats, each under an id of its own (C3.1; the fix wave's Task 50)
     unknown, hera, andoria = calls(ctx, d, ("/v1/chats/chat:ffffffff-1794000000/messages", msg(text="")),
-                                   (f"/v1/chats/chat:{WORKER}/messages", msg(text="")),
-                                   (f"/v1/chats/chat:{REMOTE}/messages", msg(text="")))
+                                   (f"/v1/chats/chat:{WORKER}/messages", msg(text="", mid=RESEND)),
+                                   (f"/v1/chats/chat:{REMOTE}/messages", msg(text="", mid=RESEND_2)))
     assert (unknown[0], unknown[1]["error"]["code"]) == (404, "not_found")  # the chat's checks first
     assert (hera[0], hera[1]["error"]["code"]) == (503, "host_unreachable")  # then the host, before the empty text
     assert hera[1]["error"]["reason"] == "hera unreachable: answer when it is back."

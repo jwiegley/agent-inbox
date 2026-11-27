@@ -816,6 +816,15 @@ def audit_indexes(db):
                                              "AND tbl_name = 'audit' AND sql IS NOT NULL")]
 
 
+# What version 12 adds to the audit's indexes, in SCHEMA's order: the index of `write_id`, by which a write's id is
+# found spent (`audit.write_named`), and those of `answer_id` and `message_id`, each led by the device, by which the
+# first record that names an answer's or a message's id in a device's name is found (`first_record_naming`; C3.1).
+AUDIT_INDEXES_OF_12 = [
+    ("audit_write", "CREATE INDEX audit_write ON audit (write_id) WHERE write_id IS NOT NULL"),
+    ("audit_answer", "CREATE INDEX audit_answer ON audit (device_id, answer_id) WHERE answer_id IS NOT NULL"),
+    ("audit_message", "CREATE INDEX audit_message ON audit (device_id, message_id) WHERE message_id IS NOT NULL")]
+
+
 def test_a_new_store_is_version_5_with_the_judged_build_the_sends_stamp_and_the_audits_op_index(store):
     # amended for work/mac: the name keeps version 5's introduction, and the assertions follow the current version, 6,
     # which adds roster_guard
@@ -831,9 +840,8 @@ def test_a_new_store_is_version_5_with_the_judged_build_the_sends_stamp_and_the_
                                                                                    "roster_guard"]
     assert [row[1] for row in store.execute("PRAGMA table_info(conductor_sends)")][-1] == "created_at"
     # amended for the first review of the parity pass's Task 8: version 12 adds the index of the audit's write_id too
-    assert audit_indexes(store) == [
-        ("audit_op", "CREATE INDEX audit_op ON audit (op)"),
-        ("audit_write", "CREATE INDEX audit_write ON audit (write_id) WHERE write_id IS NOT NULL")]
+    # amended for the fix wave's Task 50: and the two by which an answer's or a message's id is found bound
+    assert audit_indexes(store) == [("audit_op", "CREATE INDEX audit_op ON audit (op)"), *AUDIT_INDEXES_OF_12]
     plan = " ".join(row[3] for row in store.execute("EXPLAIN QUERY PLAN " + APPROVALS, ("build-approve",)))
     assert "USING INDEX audit_op" in plan and "TEMP B-TREE" not in plan
 
@@ -1331,8 +1339,9 @@ def test_a_version_11_store_gains_the_audits_write_id_at_version_12(tmp_path):
     with closing(open_store(path)) as new:
         made = (meta_get(new, "schema_version"), columns(new), audit_indexes(new))
         assert made[0] == "12" == SCHEMA_VERSION
-        # the column's index, by which a write's id is found spent (`audit.write_named`; C3.1)
-        assert made[2][-1] == ("audit_write", "CREATE INDEX audit_write ON audit (write_id) WHERE write_id IS NOT NULL")
+        # the column's index, by which a write's id is found spent (`audit.write_named`; C3.1), and, since the fix
+        # wave's Task 50, the two by which an id's first record is found (`first_record_naming`)
+        assert made[2][-3:] == AUDIT_INDEXES_OF_12
         assert [row["name"] for row in new.execute("PRAGMA table_info(audit)")] == [
             "seq", "at", "op", "device_id", "answer_id", "message_id", "body", "body_sha256", "hash", "write_id"]
         append_audit(new, audit_body("pair-confirm", 1.0, device_id=device), 1.0)
@@ -1340,7 +1349,8 @@ def test_a_version_11_store_gains_the_audits_write_id_at_version_12(tmp_path):
         kept = [tuple(row) for row in new.execute("SELECT seq, at, op, device_id, answer_id, message_id, body, "
                                                   "body_sha256, hash FROM audit ORDER BY seq")]
         with txn(new):                                       # a version 11 store: the column gone, two records in it
-            new.execute("DROP INDEX audit_write")            # with its index, which a column's drop needs gone first
+            for name, _ in AUDIT_INDEXES_OF_12:              # with version 12's indexes, the column's gone first
+                new.execute(f"DROP INDEX {name}")
             new.execute("ALTER TABLE audit DROP COLUMN write_id")
             meta_set(new, "schema_version", "11")
     for _ in range(2):                                       # and opened again, at version 12 now, left as it is

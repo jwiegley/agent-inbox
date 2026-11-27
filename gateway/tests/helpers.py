@@ -122,10 +122,12 @@ def client_for(app: web.Application) -> TestClient:
 
 
 # The signed writes that are no answer and no message (C3.1; the parity pass's Task 8, John's J54): each names a
-# `write_id` of the device's making, a DELETE in its query and any other in its body.
+# `write_id` of the device's making, a DELETE in its query and any other in its body. Since the fix wave's Task 50
+# they include a chat opened with no hold, by its session and from an item, and the build's approval. Chat on an
+# item is one of them only in its unheld form: its held form names a `message_id` and no `write_id` (C3.3).
 _NAMES_A_WRITE = {
-    "POST": re.compile(r"/v1/(?:items/read|items/[^/]+/(?:more|drop|read)|chats/[^/]+/done|stewards/[^/]+/digest|"
-                       r"decisions/[^/]+/[^/]+/undo|router/approve|push/test)"),
+    "POST": re.compile(r"/v1/(?:items/read|items/[^/]+/(?:more|drop|read|chat)|chats|chats/[^/]+/done|"
+                       r"stewards/[^/]+/digest|decisions/[^/]+/[^/]+/undo|router/approve|builds/approve|push/test)"),
     "PUT": re.compile(r"/v1/push/subscription"),
     "DELETE": re.compile(r"/v1/(?:holds/[^/]+|push/subscription)")}
 
@@ -134,7 +136,8 @@ def naming_its_write(method: str, path: str, body: bytes, query: str) -> tuple[b
     """`body` and `query` as a device sends them to one of the writes that name a `write_id` (C3.1): with a new id, as
     the app makes one for each write, where the test wrote none, in the query of a DELETE that has no query and in the
     body of any other whose body is a JSON object without the key. Whatever else a test wrote goes as written: a body
-    that is no JSON object, a query of its own, a `write_id` it named, and every call that names none."""
+    that is no JSON object, a query of its own, a `write_id` it named, the held form of Chat on an item, which names
+    a `message_id`, and every call that names none."""
     names = _NAMES_A_WRITE.get(method)
     if names is None or not names.fullmatch(path):
         return body, query
@@ -144,7 +147,7 @@ def naming_its_write(method: str, path: str, body: bytes, query: str) -> tuple[b
         given = json.loads(body)
     except ValueError:
         return body, query
-    if not isinstance(given, dict) or "write_id" in given:
+    if not isinstance(given, dict) or "write_id" in given or (path.endswith("/chat") and "message_id" in given):
         return body, query
     return json.dumps({**given, "write_id": new_uuid()}).encode(), query
 

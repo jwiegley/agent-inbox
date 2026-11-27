@@ -51,6 +51,7 @@ import { settle } from "../../support/clock";
 import { scriptFleet } from "../../support/fleetFixture";
 import { AT, IDS, detailBody, fleetBody, paneBody, stewardBody } from "../../support/fleetSamples";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
+import { withoutWriteId } from "../../support/scriptedFetch";
 import { CONNECTION, COUNTS, DEVICE, H, ITEMS, POLL, POSITRON, STREAM, accepted, bench, cancelled, change, displayed, fetchedPositron, following, gate, holdOf, item, live,
   page, sample, sentTo, until } from "../../support/session";
 import type { Bench } from "../../support/session";
@@ -508,7 +509,7 @@ describe("the plan's own cases", () => {
     // A chat is opened by the session's own `startChat`.
     f.on("POST", CHATS, { status: 200, json: { chat_id: "chat:" + IDS.andoria, created: false } });
     expect(await fleet.openChat(IDS.andoria)).toEqual({ chatId: "chat:" + IDS.andoria, line: null });
-    expect(sentTo(f, "POST", CHATS).map((sent) => new TextDecoder().decode(sent.body))).toEqual(['{"session":"' + IDS.andoria + '"}']);
+    expect(sentTo(f, "POST", CHATS).map((sent) => withoutWriteId(new TextDecoder().decode(sent.body)))).toEqual(['{"session":"' + IDS.andoria + '"}']);
   });
 
   // Review Focus 2: the ticks go on asking while the stream is down, so that

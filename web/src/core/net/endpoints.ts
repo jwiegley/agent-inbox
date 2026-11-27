@@ -30,10 +30,13 @@
 // already, a refusal's among them, since a sync serves those ids to whoever
 // holds the device's key (C3.1). So a call built here is sent once, and a
 // write tried again is built again, under a new id, which is what every
-// caller's `() => Endpoint` does. There are fourteen: More, Drop, Mark
+// caller's `() => Endpoint` does. There are sixteen: More, Drop, Mark
 // read with Not a question and Mark unread, the batch, the Undo of a hold,
-// Done for now, Digest, a decision's undo, the router's approval, and web
-// push's subscription put, its removal and its test.
+// Done for now, Digest, a decision's undo, the router's approval, web
+// push's subscription put, its removal and its test, and, since W7's Task
+// 50, a chat opened without a hold, from an item and by its session: it
+// types nothing and is not held, but hera records it in the device's name,
+// and a record that names no id is one the journal cannot be asked about.
 //
 // The digest that a body carries is the one the page computed from what it
 // showed (the design, 7.6). Its key on the wire is spelt in this file alone,
@@ -382,17 +385,18 @@ export function heldChat(itemId: string, body: HeldChatBody, journalId: string):
   return heldWrite(itemId, "chat", { ...body }, journalOf(journalId, body.message_id, "message"));
 }
 
-// `POST /v1/items/{item_id}/chat` where it types nothing (C3.3): the empty
-// body says which form of the call the page showed, and the answer is a 200
-// that names the chat.
-export function openChat(itemId: string): Endpoint<ChatOpened> {
+// `POST /v1/items/{item_id}/chat` where it types nothing (C3.3): the body
+// that names no message says which form of the call the page showed, and the
+// answer is a 200 that names the chat. Its one key is its own `writeId`
+// (C3.1), under which hera records the opening.
+export function openChat(itemId: string, writeId: string = newUuid()): Endpoint<ChatOpened> {
   return {
     method: "POST",
     path: "/v1/items/" + itemIdOf(itemId) + "/chat",
     query: [],
-    body: {},
+    body: written({}, writeId),
     signWith: "sig",
-    journal: null,
+    journal: writeJournal(writeId),
     decode: (answer) => decodeChatOpened(answer),
   };
 }
@@ -517,15 +521,16 @@ function sessionIdOf(id: string): string {
 
 // `POST /v1/chats` (C3.4): the chat of an agent-deck session, opened or made
 // now. It types nothing, so it is not held, and the answer is a 200 that
-// names the chat.
-export function startChat(sessionId: string): Endpoint<ChatOpened> {
+// names the chat. It goes under its own `writeId` (C3.1), under which hera
+// records the opening.
+export function startChat(sessionId: string, writeId: string = newUuid()): Endpoint<ChatOpened> {
   return {
     method: "POST",
     path: "/v1/chats",
     query: [],
-    body: { session: sessionIdOf(sessionId) },
+    body: written({ session: sessionIdOf(sessionId) }, writeId),
     signWith: "sig",
-    journal: null,
+    journal: writeJournal(writeId),
     decode: (answer) => decodeChatOpened(answer),
   };
 }

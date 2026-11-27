@@ -122,8 +122,11 @@ a Digest asked while one still waits on that steward's chat passes the same chec
 typed operation, and is answered with the body of the hold that waits, whichever device asks (`_standing_digest`).
 
 Every one of these calls is recorded under its op, `chat`, `message`, `resend`, `done`, `digest` or `undo-decision`,
-accepted or refused, with the request's signature. Done for now, Digest and D-n undo, which name no answer and no
-message, each name a `write_id` in their body, which their records keep (C3.1; `writes.signed_write`)."""
+accepted or refused, with the request's signature. A chat opened, Done for now, Digest and D-n undo, which name no
+answer and no message, each name a `write_id` in their body, which their records keep (C3.1; `writes.signed_write`).
+A message's and a Send again's id is bound by the first record that names it (C3.1; the fix wave's Task 50): the
+record of a refusal keeps the hash of the binding tuple that was refused, and a request under an id that `answers`
+holds no row for goes on only as what that first record refused (`writes.held_to_its_first_record`)."""
 import json
 import sqlite3
 from collections.abc import Awaitable, Callable
@@ -133,13 +136,13 @@ from aiohttp import web
 from agent_inbox import copycaps, ids
 from agent_inbox.api.app import DEVICE, _refusal_recorded, json_body, json_response, request_sig
 # The writes' own helpers, each kept in one copy there: C3.1's `hold_ms` and its 202, the binding tuple's hash, an id
-# bound in `answers` and its replay, the states in which a write's hold or send is its pending write, the item a
-# record names, a write that holds an item out of the stream, C3.1's 409 with its winner, the id that a write which is
-# no answer and no message names and what its records keep of its request, and the steward calls' own: a steward's
-# conductor session and files, and the hold that a steward call places.
+# bound in `answers` and its replay, an id held to its first record, the states in which a write's hold or send is
+# its pending write, the item a record names, a write that holds an item out of the stream, C3.1's 409 with its
+# winner, the id that a write which is no answer and no message names and what its records keep of its request, and
+# the steward calls' own: a steward's conductor session and files, and the hold that a steward call places.
 from agent_inbox.api.writes import (_IN_FLIGHT, _already_answered, _held_by_write, _hold_body, _hold_ms, _named_item,
-                                    _steward_files, bind_write, binding_sha256, named_write, place_typed,
-                                    replay_bound, signed_write, steward_route)
+                                    _steward_files, bind_write, binding_sha256, held_to_its_first_record,
+                                    named_write, place_typed, replay_bound, signed_write, steward_route)
 from agent_inbox.api.dialog import held_chat_of, steward_of
 from agent_inbox.appliers import HOLD_APPLIERS, NOT_SENT, Applier, NotSent
 from agent_inbox.audit import append_audit, audit_body
@@ -168,46 +171,51 @@ _PATHS = {"discussion": "discussion", "conductor": "conductor"}  # the write pat
 def routes(ctx: Context) -> list[web.RouteDef]:
     async def chat(request: web.Request) -> web.Response:
         """C3.4: the chat with any session the catalog lists, 200 with `{"chat_id", "created"}`, or the first refusal
-        of `_open`. Each is recorded as `chat`, with the device and the chat, where the request names a session of
-        C0.5's form. Named for its record, as each handler here is, so that it shadows no executor's `open_chat` (the
-        coordinator's ruling on Task 35c, in 40d)."""
+        of `_open`. Its body names a `write_id` beside the session (C3.1): one that names none in its form, or one
+        that is spent, is `malformed` first (`writes.signed_write`). Each is recorded as `chat`, with the device, the
+        write's id and the chat, each where the request names it in its form. Named for its record, as each handler
+        here is, so that it shadows no executor's `open_chat` (the coordinator's ruling on Task 35c, in 40d)."""
         device_id = request[DEVICE]["device_id"]
-        named = {"device_id": device_id, "target": None}
+        named = {"device_id": device_id, "write_id": None, "target": None}
         with _refusal_recorded(ctx, request, "chat", **named):
             body = json_body(request)
+        named["write_id"] = named_write(body.get("write_id"))
         session_id = body.get("session")
         if isinstance(session_id, str) and ids.SESSION_ID.fullmatch(session_id):
             named["target"] = f"chat:{session_id}"
         with _refusal_recorded(ctx, request, "chat", **named):
-            opened = await _open(ctx, request, device_id, session_id)
+            sig = signed_write(ctx, request, body.get("write_id"))
+            opened = await _open(ctx, sig, device_id, session_id)
         return json_response(opened)
 
     async def message(request: web.Request) -> web.Response:
         """C3.4: John's text for the chat, held for `hold_ms` (C3.1): 202 with C3.1's body and the message's id, a
         replay's included, or the first refusal of `_message`. Each is recorded as `message`, with the device, the
-        message id and the chat, each where the request names one in its form."""
+        message id and the chat, each where the request names one in its form, and a refusal with the hash of the
+        binding tuple it refused, once the body is read in its form (`_message`)."""
         device_id, chat_id = request[DEVICE]["device_id"], request.match_info["chat_id"]
         named = {"device_id": device_id, "message_id": None, "target": _named_item(chat_id)}
         with _refusal_recorded(ctx, request, "message", **named):
             body = json_body(request)
         named["message_id"] = _uuid(body.get("message_id"))
-        with _refusal_recorded(ctx, request, "message", **named):
-            accepted = _message(ctx, request, device_id, chat_id, body)
+        with _refusal_recorded(ctx, request, "message", **named) as noted:
+            accepted = _message(ctx, request, device_id, chat_id, body, noted)
         return json_response(accepted, 202)
 
     async def resend(request: web.Request) -> web.Response:
         """C3.4, CC-20: Send again, held for `hold_ms` (C3.1): 202 with C3.1's body and the new message's id, a
         replay's included, or the first refusal of `_resend`. Each is recorded as `resend`, with the device, the chat,
         the message to send again as `resend_of` and the new one's id, `resend_id`, as `message_id`, each where the
-        request names one in its form."""
+        request names one in its form, and a refusal with the hash of the binding tuple it refused, once the body is
+        read in its form (`_resend`)."""
         device_id, chat_id, again = (request[DEVICE]["device_id"], request.match_info["chat_id"],
                                      request.match_info["message_id"])
         named = {"device_id": device_id, "message_id": None, "resend_of": _uuid(again), "target": _named_item(chat_id)}
         with _refusal_recorded(ctx, request, "resend", **named):
             body = json_body(request)
         named["message_id"] = _uuid(body.get("resend_id"))
-        with _refusal_recorded(ctx, request, "resend", **named):
-            accepted = _resend(ctx, request, device_id, chat_id, again, body)
+        with _refusal_recorded(ctx, request, "resend", **named) as noted:
+            accepted = _resend(ctx, request, device_id, chat_id, again, body, noted)
         return json_response(accepted, 202)
 
     async def done(request: web.Request) -> web.Response:
@@ -280,8 +288,9 @@ def _chat(ctx: Context, chat_id: str) -> dict | None:
 
 # A chat with any session (C3.4, §7.8; the coordinator's ruling 1 of phase 2A).
 
-async def _open(ctx: Context, request: web.Request, device_id: str, session_id: object) -> dict:
-    """The chat that `session_id` opens, `{"chat_id", "created"}`: `session` a session id of C0.5's form, else
+async def _open(ctx: Context, sig: dict, device_id: str, session_id: object) -> dict:
+    """The chat that `session_id` opens, `{"chat_id", "created"}`, for the request whose record keeps `sig`, its
+    signature with the device and the write's id (`writes.signed_write`): `session` a session id of C0.5's form, else
     `malformed`; a session that the catalog lists, else `chat_unavailable`; then `chat:<session>`, the stored one, else
     made empty by `executors.conductor.session_chat`, and recorded as `chat`, with the chat and whether it was made
     (`executors.conductor.open_chat`)."""
@@ -291,16 +300,20 @@ async def _open(ctx: Context, request: web.Request, device_id: str, session_id: 
     chat = await session_chat(ctx, session_id, now)
     if chat is None:
         raise GatewayError("chat_unavailable")
-    return open_chat(ctx, chat["id"], chat, device_id=device_id, target=chat["id"], sig=request_sig(request), now=now)
+    return open_chat(ctx, chat["id"], chat, device_id=device_id, target=chat["id"], sig=sig, now=now)
 
 
 # John's message (C3.4, §7.4).
 
-def _message(ctx: Context, request: web.Request, device_id: str, chat_id: str, body: dict) -> dict:
+def _message(ctx: Context, request: web.Request, device_id: str, chat_id: str, body: dict, noted: dict) -> dict:
     """The checks of John's text for `chat_id`, in their order, and then its acceptance (`_accept`) or its replay
     (`_replay`): C3.1's 202 body with the message's id. Nothing is awaited, so that the checks that read the store and
-    the write see one state of it."""
+    the write see one state of it. The binding tuple's hash is `noted` as soon as the body is read in its form, for
+    the record of whatever refuses the message after (`api.app._refusal_recorded`), and an id that `answers` holds no
+    row for is held to the first record that names it, where a replay is held to its row
+    (`writes.held_to_its_first_record`)."""
     given = _message_given(body)
+    binding = noted["binding_sha256"] = binding_sha256(chat_id, given["text"])
     now = ctx.clock.now()
     chat = _chat(ctx, chat_id)
     bound = ctx.db.execute("SELECT * FROM answers WHERE device_id = ? AND answer_id = ?",
@@ -309,9 +322,9 @@ def _message(ctx: Context, request: web.Request, device_id: str, chat_id: str, b
     route = route_of(ctx.db, chat, captured) if bound is None else _kept_route(bound, "message") or route_of(
         ctx.db, chat, None)
     _check_switches(ctx, route, now)
-    binding = binding_sha256(chat_id, given["text"])
     if bound is not None:
         return _replay(ctx, request, bound, binding, now)
+    held_to_its_first_record(ctx.db, device_id, given["message_id"], "message", binding)
     text = _check_chat(ctx, chat, given, now, route)
     ctx.switches.take_typed(device_id, False, now)
     return _accept(ctx, request, device_id, chat, given, text, binding, now, route, captured)
@@ -579,13 +592,15 @@ def settle(ctx: Context, key: str, message: dict, chat: dict | None, given: dict
 # Send again (C3.4, CC-20, §7.7).
 
 def _resend(ctx: Context, request: web.Request, device_id: str, chat_id: str, message_id: str,
-            body: dict) -> dict:
+            body: dict, noted: dict) -> dict:
     """The checks of Send again of the chat's message `message_id`, in C3.4's order, and then its acceptance
     (`_accept_resend`) or its replay: `resend_id` a lowercase UUID v4 and `shown_message_id` in its form
     (`_shown_given`), else `malformed`, and `hold_ms` (`_hold_ms`);
     the switches, the copy and the pause of the path that the original's route takes (`_resend_route`;
     `executors.router.writable_copy`), the `conductor` path's for a message that the chat lacks; idempotency, by the
-    device and `resend_id`, bound to the chat id and `message_id`, a replay answering C3.1's body again; the chat,
+    device and `resend_id`, bound to the chat id and `message_id`, a replay answering C3.1's body again, and an id
+    that `answers` holds no row for held to the first record that names it (`writes.held_to_its_first_record`), the
+    tuple's hash `noted` for a refusal's record as soon as the body is read in its form; the chat,
     `not_found`, and one held or being sent, `already_answered` with the winner; a held Chat on an item of the chat's
     session under way (`dialog.held_chat_of`), `already_answered` with that Chat as the winner, as a message is
     refused, since Send again types John's text into the same session (C3.3); the original message,
@@ -601,6 +616,7 @@ def _resend(ctx: Context, request: web.Request, device_id: str, chat_id: str, me
         raise GatewayError("malformed")
     shown = _shown_given(body)
     hold_ms = _hold_ms(body)
+    binding = noted["binding_sha256"] = binding_sha256(chat_id, message_id)
     now = ctx.clock.now()
     bound = ctx.db.execute("SELECT * FROM answers WHERE device_id = ? AND answer_id = ?",
                            (device_id, resend_id)).fetchone()
@@ -608,11 +624,11 @@ def _resend(ctx: Context, request: web.Request, device_id: str, chat_id: str, me
     captured = None if bound is not None else _resend_captured(ctx.db, chat_id, named, shown)
     route = (None if bound is None else _kept_route(bound, "resend")) or _resend_route(ctx.db, named, captured)
     writable_copy(ctx, now, _PATHS[route])
-    binding = binding_sha256(chat_id, message_id)
     if bound is not None:
         due_at = replay_bound(ctx, request, bound, "resend", binding, now, message_id=resend_id,
                               resend_of=message_id, hold_id=bound["hold_id"])
         return _accepted(bound["hold_id"], due_at, "resend", bound["target"], resend_id, replayed=True)
+    held_to_its_first_record(ctx.db, device_id, resend_id, "resend", binding)
     chat = _chat(ctx, chat_id)
     if chat is None:
         raise GatewayError("not_found")

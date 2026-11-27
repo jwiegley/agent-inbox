@@ -99,8 +99,9 @@ describe("the item reads and an item's writes (C3.2, C3.3)", () => {
     expect(text(heldChat("qna:2b3b5c56de32", { message_id: M, display_digest: D, text: null, as_command: false, hold_ms: 0 }, M)))
       .toBe('{"as_command":false,"display_digest":"' + D + '","hold_ms":0,"message_id":"' + M + '","text":null}');
     expect(reply("qna:2b3b5c56de32", { message_id: M, text: "x", display_digest: D, hold_ms: 0 }, M).journal).toEqual({ id: M, kind: "message" });
-    expect(text(openChat("stq:nix-steward:nix-4"))).toBe("{}");
-    // Each of the writes below names its own `write_id` (C3.1; W7's Task 8), the last key of its body.
+    // Each of the writes below names its own `write_id` (C3.1; W7's Task 8), the last key of its body: a chat opened
+    // without a hold among them since W7's Task 50, whose body holds that key alone.
+    expect(text(openChat("stq:nix-steward:nix-4", W))).toBe('{"write_id":"' + W + '"}');
     expect(text(more("stq:nix-steward:nix-4", 3000, W))).toBe('{"hold_ms":3000,"write_id":"' + W + '"}');
     expect(text(drop("stq:nix-steward:nix-4", D, 3000, W))).toBe('{"confirmed":true,"display_digest":"' + D + '","hold_ms":3000,"write_id":"' + W + '"}');
     expect(text(markRead("qna:2b3b5c56de32", true, "noise", 3000, W))).toBe('{"hold_ms":3000,"read":true,"reason":"noise","write_id":"' + W + '"}');
@@ -189,12 +190,12 @@ describe("the item reads and an item's writes (C3.2, C3.3)", () => {
     expect(readItems([POLL]).decode({ items: [parseJson(fixture("c17-poll")), { id: 7 }] })).toEqual({ items: [poll, null] });
     // The rows on screen are read part by part, so that one row costs no other; an item read alone is checked whole.
     expect([readItems([POLL]).byParts, readItem(POLL).byParts, readItemByTag("4eb450bb3e22b520").byParts]).toEqual([true, undefined, undefined]);
-    // An answer, a Reply and a held Chat sign under an answer's or a message's id; More, Drop, a mark and an Undo each under a
-    // write's (C3.1; W7's Task 8); a chat opened without a hold, presence and the reads under none.
+    // An answer, a Reply and a held Chat sign under an answer's or a message's id; More, Drop, a mark, an Undo and, since W7's
+    // Task 50, a chat opened without a hold each under a write's (C3.1; W7's Task 8); presence and the reads under none.
     const WRITE = { id: W, kind: "write" };
-    expect([more(STQ, 0, W).journal, drop(STQ, D, 0, W).journal, markRead(POLL, true, "read", 0, W).journal, openChat(STQ).journal,
+    expect([more(STQ, 0, W).journal, drop(STQ, D, 0, W).journal, markRead(POLL, true, "read", 0, W).journal, openChat(STQ, W).journal,
       cancelHold(HOLD, W).journal, presence({ foreground: false, touched_at: null }).journal, readItem(POLL).journal, readItems([POLL]).journal,
-      readItemByTag("4eb450bb3e22b520").journal]).toEqual([WRITE, WRITE, WRITE, null, WRITE, null, null, null, null]);
+      readItemByTag("4eb450bb3e22b520").journal]).toEqual([WRITE, WRITE, WRITE, WRITE, WRITE, null, null, null, null]);
   });
 
   it("aTornRowOfTheRowsOnScreenCostsTheCallNothingElse", async () => {
@@ -240,7 +241,8 @@ describe("the five chat calls (C3.2, C3.4)", () => {
     const again = resendMessage(CHAT, M, { resend_id: R, hold_ms: 3000, shown_message_id: "m-2004" }, R);
     expect([again.path, again.journal]).toEqual(["/v1/chats/" + CHAT + "/messages/" + M + "/resend", { id: R, kind: "message" }]);
     expect([chatDone(CHAT, 3000, W).path, text(chatDone(CHAT, 3000, W))]).toEqual(["/v1/chats/" + CHAT + "/done", '{"hold_ms":3000,"write_id":"' + W + '"}']);
-    expect([startChat("7e8f9a0b-1794020000").path, text(startChat("7e8f9a0b-1794020000"))]).toEqual(["/v1/chats", '{"session":"7e8f9a0b-1794020000"}']);
+    expect([startChat("7e8f9a0b-1794020000", W).path, text(startChat("7e8f9a0b-1794020000", W)), startChat("7e8f9a0b-1794020000", W).journal])
+      .toEqual(["/v1/chats", '{"session":"7e8f9a0b-1794020000","write_id":"' + W + '"}', { id: W, kind: "write" }]);
     expect(encodeQuery(chatMessages(CHAT, null).query)).toBe("limit=200");
     expect(encodeQuery(chatMessages(CHAT, 995, 50).query)).toBe("before=995&limit=50");
     expect(chatMessages(CHAT, null).body).toBeNull();
@@ -312,7 +314,7 @@ describe("the five chat calls (C3.2, C3.4)", () => {
       expect(write.decode(accepted), write.path).toEqual(held);
       expect([write.method, write.signWith, write.query, write.byParts], write.path).toEqual(["POST", "sig", [], undefined]);
     }
-    const opened = startChat("7e8f9a0b-1794020000");
+    const opened = startChat("7e8f9a0b-1794020000", W);
     expect([opened.method, opened.signWith, opened.query, opened.byParts]).toEqual(["POST", "sig", [], undefined]);
     expect(opened.decode({ chat_id: "chat:7e8f9a0b-1794020000", created: true })).toEqual({ chat_id: "chat:7e8f9a0b-1794020000", created: true });
     // A page is read part by part, so that a message which cannot be read costs no other.
@@ -325,7 +327,7 @@ describe("the five chat calls (C3.2, C3.4)", () => {
     expect(MESSAGES_LIMIT).toBe(200);
     expect(chatMessages(CHAT, 2001).query).toEqual([["before", "2001"], ["limit", "200"]]);
     // A message and a Send again sign under an id of their own, each as a message of the device's, and Done for now under a write's (C3.1).
-    expect([chatDone(CHAT, 0, W).journal, opened.journal, page.journal]).toEqual([{ id: W, kind: "write" }, null, null]);
+    expect([chatDone(CHAT, 0, W).journal, opened.journal, page.journal]).toEqual([{ id: W, kind: "write" }, { id: W, kind: "write" }, null]);
   });
 
   it("aTornMessageOfAPageCostsTheCallNothingElse", async () => {
@@ -648,7 +650,8 @@ describe("WireModelsContractTests.swift", () => {
   // no counterpart: the web makes none of those calls (the design, 5.5 and
   // section 8, "Not carried over"). Since W7's Task 8 (John's decision J54)
   // the bodies of the writes that are no answer and no message hold one key
-  // more than the Swift's, `write_id`, the last of each (C3.1).
+  // more than the Swift's, `write_id`, the last of each (C3.1), and since
+  // its Task 50 the two bodies of a chat opened without a hold do as well.
   it("everyBodyWritesEveryKeyItsCallNames", () => {
     const digest = "d".repeat(64);
     const uuid = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10";
@@ -682,8 +685,8 @@ describe("WireModelsContractTests.swift", () => {
       .toEqual(utf8('{"as_command":false,"confirm":null,"hold_ms":0,"message_id":"' + uuid + '","shown_message_id":null,"text":"  e\u0301\\n\\n"}'));
     expect(text(resendMessage(CHAT, uuid, { resend_id: uuid, hold_ms: 3000, shown_message_id: null }, uuid)))
       .toBe('{"hold_ms":3000,"resend_id":"' + uuid + '","shown_message_id":null}');
-    expect(text(startChat("5e6f7a8b-1794003600"))).toBe('{"session":"5e6f7a8b-1794003600"}');
-    expect(text(openChat(STQ))).toBe("{}");
+    expect(text(startChat("5e6f7a8b-1794003600", W))).toBe('{"session":"5e6f7a8b-1794003600","write_id":"' + W + '"}');
+    expect(text(openChat(STQ, W))).toBe('{"write_id":"' + W + '"}');
     expect(text(presence({ foreground: true, touched_at: "2026-11-07T22:20:05.123Z" }))).toBe('{"foreground":true,"touched_at":"2026-11-07T22:20:05.123Z"}');
     expect(text(presence({ foreground: false, touched_at: null }))).toBe('{"foreground":false,"touched_at":null}');
     expect(text(approveRouter("a".repeat(40), W))).toBe('{"commit":"' + "a".repeat(40) + '","write_id":"' + W + '"}');
@@ -745,6 +748,8 @@ describe("GatewayClientContractTests.swift", () => {
   // Task 8 (John's decision J54) the rows of the writes that are no answer and
   // no message differ from the Swift's by their `write_id` (C3.1): in the
   // body, or for the Undo of a hold in the query, and as the journal's id.
+  // Since its Task 50 the two rows of a chat opened without a hold are of
+  // them.
   it("everyCallOfC31", () => {
     const digest = "a".repeat(64);
     const MESSAGE_ID = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", RESEND_ID = "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a";
@@ -772,9 +777,9 @@ describe("GatewayClientContractTests.swift", () => {
       [shape(heldChat(POLL, { message_id: CHAT_ID, display_digest: digest, text: null, as_command: false, hold_ms: 3000 }, CHAT_ID)),
         'POST /v1/items/qna:2b3b5c56de32/chat {"as_command":false,"display_digest":"' + digest + '","hold_ms":3000,"message_id":"' + CHAT_ID
         + '","text":null} sig journal message ' + CHAT_ID],
-      [shape(openChat(STQ)), "POST /v1/items/stq:ingest-steward:ingest-2/chat {} sig"],
+      [shape(openChat(STQ, W)), 'POST /v1/items/stq:ingest-steward:ingest-2/chat {"write_id":"' + W + '"} sig journal write ' + W],
       [shape(chatDone(CHAT, 3000, W)), 'POST /v1/chats/chat:48d63b54-1793914207/done {"hold_ms":3000,"write_id":"' + W + '"} sig journal write ' + W],
-      [shape(startChat("6f7a8b9c-1794003700")), 'POST /v1/chats {"session":"6f7a8b9c-1794003700"} sig'],
+      [shape(startChat("6f7a8b9c-1794003700", W)), 'POST /v1/chats {"session":"6f7a8b9c-1794003700","write_id":"' + W + '"} sig journal write ' + W],
       [shape(chatMessages(CHAT, 1043, 200)), "GET /v1/chats/chat:48d63b54-1793914207/messages?before=1043&limit=200 sig"],
       [shape(chatMessages(CHAT, null)), "GET /v1/chats/chat:48d63b54-1793914207/messages?limit=200 sig"],
       [shape(postMessage(CHAT, { message_id: MESSAGE_ID, text: "Append speed most, size least. Keep it greppable.", as_command: false, confirm: null,
@@ -902,6 +907,9 @@ describe("the journal's id of every call (the design, 5.5; Review Focus 3)", () 
     putPushSubscription: (id) => putPushSubscription({ endpoint: "http://127.0.0.1:7446/push/tok", p256dh: "p".repeat(87), auth: "a".repeat(22) }, id),
     deletePushSubscription: (id) => deletePushSubscription(id),
     pushTest: (id) => pushTest(id),
+    // W7's Task 50: a chat opened without a hold, from an item and by its session.
+    openChat: (id) => openChat(STQ, id),
+    startChat: (id) => startChat("6f7a8b9c-1794003700", id),
   };
 
   // The ids a call carries as its write's: its body's `write_id`, or for a DELETE, which sends no body, each `write_id` of its query.
@@ -925,10 +933,12 @@ describe("the journal's id of every call (the design, 5.5; Review Focus 3)", () 
       for (const other of [W.toUpperCase(), W + " ", W.replace("-4e5f-", "-1e5f-"), ""]) expect(outOfForm(() => build(other)).message, name + " " + other).toBe("a write id out of form");
     }
     // The table is whole: of every call that is no read, each names an id for
-    // the journal but the four that write nothing John decided, the pairing,
-    // a chat opened without a hold, twice, and presence.
+    // the journal but two, the pairing, which is signed before the device has
+    // an id, and presence, of which hera makes no record (C2.4). Until W7's
+    // Task 50 a chat opened without a hold, from an item and by its session,
+    // named none either.
     const built = Object.entries(SAMPLES).map(([name, build]) => ({ name, call: build() })).filter(({ call }) => call.method !== "GET");
-    expect(built.filter(({ call }) => call.journal === null).map(({ name }) => name)).toEqual(["pair", "openChat", "presence", "startChat"]);
+    expect(built.filter(({ call }) => call.journal === null).map(({ name }) => name)).toEqual(["pair", "presence"]);
     // And those journalled as a write are the constructors of the table above, and no other.
     expect(built.filter(({ call }) => call.journal?.kind === "write").map(({ name }) => name).sort())
       .toEqual([...new Set(Object.keys(WRITES).map((name) => (name === "notAQuestion" || name === "markUnread" ? "markRead" : name)))].sort());

@@ -10,8 +10,12 @@
 // An id vouches for a record only as what it was signed as (C2.4). A sync
 // serves a device the ids of its own records, so whoever holds its key reads
 // them there, and every one of them is an id this journal keeps. hera
-// refuses a write under a `write_id` that a record names already (C3.1);
-// what is left to this check is an id of the other kind: an answer's or a
+// refuses a write under a `write_id` that a record names already (C3.1),
+// and takes a request under an answer's or a message's id only as what the
+// first record of that id names, a refused one's among them (C3.1, "The
+// first record binds"; W7's Task 50): a try under such an id is refused and
+// recorded, under an id this journal holds, and raises nothing here. What
+// is left to this check is an id of the other kind: an answer's or a
 // message's sent as a write's, and a write's sent as an answer's or a
 // message's. So a record's `write_id` is held to a row signed as a write's
 // alone, and its `answer_id` and `message_id` to a row signed as anything
@@ -32,7 +36,7 @@ import type { AuditSummary } from "../wire/sync";
 // What an id was signed as. Send again's id becomes the new message's id, and
 // is a message's (C3.4). A write's is the id of a signed write that is no
 // answer and no message: a mark, an undo, a steward's call, an approval, a
-// change of the push subscription (C3.1).
+// change of the push subscription, a chat opened without a hold (C3.1).
 export type JournalKind = "answer" | "message" | "write";
 
 // The journal could not be read or written: `cause` is what the database

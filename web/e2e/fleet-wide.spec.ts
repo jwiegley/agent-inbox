@@ -34,7 +34,9 @@ import { expect, LIVE_WAIT_MS, test } from "./fixtures";
 import { readEnv } from "./support/env";
 import { MENU_OPEN, openForm } from "./support/fleet";
 import { lastFleet, noteFleet, openFleet, openSession, paneRequests, sessionRow } from "./support/fleetPage";
-import { ACT_WAIT_MS, alter, backToTheStream, member, openItem, openStream, question, ROW_WAIT_MS, rowOf, SETTLE_MS, waitedOut, watch, WRITE_WAIT_MS } from "./support/page";
+import {
+  ACT_WAIT_MS, alter, backToTheStream, member, openItem, openStream, question, ROW_WAIT_MS, rowOf, SETTLE_MS, waitedOut, watch, WRITE_ID, WRITE_WAIT_MS,
+} from "./support/page";
 
 // The nine words of C3.8, each by the status hera serves: the test's own table, which no file of the client is read for.
 const WORDS: Readonly<Record<string, string>> = {
@@ -376,7 +378,8 @@ test("row16TheWideFleetWithAKeyboard", async ({ page, profile }, info) => {
   await expect(detail).toHaveAttribute("data-session", id);
   await page.keyboard.press("c");
   await expect(page.getByTestId("chat")).toHaveAttribute("data-item", "chat:" + id, { timeout: WRITE_WAIT_MS });
-  expect(seen.bodies("POST", "/v1/chats")).toEqual([{ session: id }]);
+  // The opening names its own write (C3.1; W7's Task 50), under which hera records it.
+  expect(seen.bodies("POST", "/v1/chats")).toEqual([{ session: id, write_id: expect.stringMatching(WRITE_ID) }]);
   await expect(page.getByTestId("freshness")).toHaveText(/^Live/);
   // One opening of a pane, minutes after any other: hera served every read of it.
   expect(panes.statuses.filter((status) => status !== SERVED), "the reads of a pane that hera did not serve").toEqual([]);
@@ -691,7 +694,7 @@ test("cActsOnlyOnASelectedRowJohnSeesAndFromTheRowThatHasTheFocus", async ({ pag
     // C again, on the row John now sees: hera is asked once for that session's chat.
     await page.keyboard.press("c");
     await expect(chat).toHaveAttribute("data-item", "chat:" + id, { timeout: WRITE_WAIT_MS });
-    expect(chats().slice(before)).toEqual([{ session: id }]);
+    expect(chats().slice(before)).toEqual([{ session: id, write_id: expect.stringMatching(WRITE_ID) }]);
 
     // Back on the Fleet, the focus put on another session's row: that row is the selected one, and C asks for its session's chat.
     await page.goBack();
@@ -707,7 +710,7 @@ test("cActsOnlyOnASelectedRowJohnSeesAndFromTheRowThatHasTheFocus", async ({ pag
     await expect(ops).toHaveAttribute("data-selected", "true");
     await page.keyboard.press("c");
     await expect(chat).toHaveAttribute("data-item", "chat:" + other, { timeout: WRITE_WAIT_MS });
-    expect(chats().slice(before)).toEqual([{ session: id }, { session: other }]);
+    expect(chats().slice(before)).toEqual([{ session: id, write_id: expect.stringMatching(WRITE_ID) }, { session: other, write_id: expect.stringMatching(WRITE_ID) }]);
   } finally {
     await page.setViewportSize(size);
   }

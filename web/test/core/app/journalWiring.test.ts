@@ -6,7 +6,7 @@
 // again, and an answer and a message of the outbox as its flush sends them.
 // In each the id the journal holds is the id read off the body hera was sent.
 // The writes that are neither an answer nor a message are a second table,
-// OTHER_WRITES, fourteen calls, each under the `write_id` it names.
+// OTHER_WRITES, sixteen calls, each under the `write_id` it names.
 //
 // Every test has an app of its own, paired as the device 7c1e2b9a40d3 over a
 // database of its own and the scripted hera (test/support/app.ts), visible
@@ -29,8 +29,8 @@ import { AnswerFlow, unsentLine } from "../../../src/core/item/answerFlow";
 import type { CallResult, FlowResult, HeldChat } from "../../../src/core/item/answerFlow";
 import { ItemCopies } from "../../../src/core/item/copies";
 import type { Shown } from "../../../src/core/item/copies";
-import { approveRouter, cancelHold, chatDone, deletePushSubscription, drop, markRead, markReadBatch, more, pushTest, putPushSubscription, typeDigest,
-  undoDecision } from "../../../src/core/net/endpoints";
+import { approveRouter, cancelHold, chatDone, deletePushSubscription, drop, markRead, markReadBatch, more, openChat, pushTest, putPushSubscription,
+  startChat, typeDigest, undoDecision } from "../../../src/core/net/endpoints";
 import type { Endpoint } from "../../../src/core/net/endpoints";
 import { JournalError } from "../../../src/core/security/journal";
 import { openDb, requested } from "../../../src/core/store/db";
@@ -318,6 +318,9 @@ const OTHER_WRITES: OtherWrite[] = [
     answer: { status: 200, json: PUSH_STATE } },
   { name: "deletePushSubscription", make: () => deletePushSubscription(), answer: { status: 200, json: { subscription: null } } },
   { name: "pushTest", make: () => pushTest(), answer: { status: 202, json: { queued: true } } },
+  // W7's Task 50 (the whole-branch review's seat G): a chat opened with no hold, from an item and by its session.
+  { name: "openChat", make: () => openChat(STQ), answer: { status: 200, json: { chat_id: ARCHIVE, created: false } } },
+  { name: "startChat", make: () => startChat("e6f7a8b9-1794060000"), answer: { status: 200, json: { chat_id: ARCHIVE, created: false } } },
 ];
 
 // The id a write's request carries as its own: its body's, or its query's for a DELETE, which sends no body.
@@ -744,9 +747,8 @@ describe("a failed call is read in one place, the journal's failure too (the pre
   });
 
   it("everyOtherReaderOfACallThatWasNeverSentShowsTheStoresLineForThatCause", async () => {
-    // Of the calls below a chat opened without a hold signs under no id of its own, so the client asks the journal
-    // nothing for it; a Mark read and an Undo each name a write's id since W7's Task 8. Whichever it is, a client that
-    // rejected so is read alike, by the one function.
+    // Each of the calls below names a write's id: a Mark read and an Undo since W7's Task 8, and a chat opened without a
+    // hold since its Task 50. Whichever it is, a client that rejected so is read alike, by the one function.
     const refusing = flowOver(journalFails);
     expect(await refusing.write({ type: "read" }, shown(POLL))).toEqual({ type: "refused", line: STORE });
     expect(refusing.strip.get()).toMatchObject({ text: STORE, undoable: false });

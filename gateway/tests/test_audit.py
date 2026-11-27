@@ -7,7 +7,7 @@ import sqlite3
 import pytest
 from agent_inbox import cli
 from agent_inbox.canonical import canonical_json, sha256_hex
-from agent_inbox.store import AUDIT_ID_COLUMNS, audit_kept, meta_get, meta_set, prune, txn
+from agent_inbox.store import AUDIT_ID_COLUMNS, audit_kept, first_record_naming, meta_get, meta_set, prune, txn
 import json
 
 
@@ -619,3 +619,39 @@ def test_a_write_id_is_spent_by_any_record_of_its_device_and_by_no_other_devices
     plan = " ".join(row[3] for row in db.execute(
         "EXPLAIN QUERY PLAN SELECT 1 FROM audit WHERE write_id = ? AND device_id = ? LIMIT 1", (WRITE, DEVICE)))
     assert "USING INDEX audit_write" in plan and "SCAN" not in plan
+
+
+# The fix wave's Task 50 (the whole-branch review's G1; C3.1, "The first record binds"): an answer's or a message's
+# id is bound by the first record that names it in its device's name, whichever of the two columns names it, since
+# the two share one id space and a reply's hold names its message's id as its `answer_id`. What finds that record is
+# the store's lookup, one row by each of two indexes of the audit, however many records name the id.
+def test_the_first_record_that_names_an_id_is_its_devices_in_either_column(tmp_path):
+    db = open_store(tmp_path / "inbox.sqlite3")
+    other, unnamed, binding = "0123456789ab", "5d3c1b2a-4f6e-4a8b-9c0d-1e2f3a4b5c6d", "ab" * 32
+    assert first_record_naming(db, DEVICE, ANSWER) is None  # an empty audit names none
+    append_audit(db, audit_body("answer", T0, device_id=other, answer_id=ANSWER, verdict="accepted"), T0)
+    assert first_record_naming(db, DEVICE, ANSWER) is None  # an id is its device's: another's record binds nothing
+    append_audit(db, audit_body("answer", T0 + 1, device_id=DEVICE, answer_id=ANSWER, verdict="refused",
+                                code="target_paused", binding_sha256=binding), T0 + 1)
+    append_audit(db, audit_body("hold-place", T0 + 2, device_id=DEVICE, answer_id=ANSWER), T0 + 2)
+    append_audit(db, audit_body("answer", T0 + 3, device_id=DEVICE, answer_id=ANSWER, verdict="accepted"), T0 + 3)
+    first = first_record_naming(db, DEVICE, ANSWER)
+    assert (first["seq"], first["op"], json.loads(first["body"])["binding_sha256"]) == (2, "answer", binding)
+    # a message's id in a refusal's `message_id`, and then in its hold's `answer_id`, as a reply's hold names it
+    append_audit(db, audit_body("hold-place", T0 + 4, device_id=DEVICE, answer_id=MESSAGE), T0 + 4)
+    append_audit(db, audit_body("reply", T0 + 5, device_id=DEVICE, message_id=MESSAGE, verdict="accepted"), T0 + 5)
+    assert (first_record_naming(db, DEVICE, MESSAGE)["seq"], first_record_naming(db, DEVICE, MESSAGE)["op"]) == (
+        5, "hold-place")
+    append_audit(db, audit_body("message", T0 + 6, device_id=DEVICE, message_id=unnamed, verdict="refused",
+                                code="not_found", binding_sha256=binding), T0 + 6)
+    append_audit(db, audit_body("hold-place", T0 + 7, device_id=DEVICE, answer_id=unnamed), T0 + 7)
+    assert (first_record_naming(db, DEVICE, unnamed)["seq"], first_record_naming(db, DEVICE, unnamed)["op"]) == (
+        7, "message")
+    # a write's id is none of these: it is spent, not bound (`write_named`)
+    append_audit(db, audit_body("read", T0 + 8, device_id=DEVICE, write_id=WRITE, verdict="accepted"), T0 + 8)
+    assert first_record_naming(db, DEVICE, WRITE) is None
+    for column, index in (("answer_id", "audit_answer"), ("message_id", "audit_message")):
+        plan = " ".join(row[3] for row in db.execute(
+            f"EXPLAIN QUERY PLAN SELECT seq, op, body FROM audit WHERE device_id = ? AND {column} = ? "
+            "ORDER BY seq LIMIT 1", (DEVICE, ANSWER)))
+        assert f"USING INDEX {index}" in plan and "SCAN" not in plan and "TEMP B-TREE" not in plan

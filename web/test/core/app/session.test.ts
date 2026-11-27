@@ -80,6 +80,7 @@ import { TestClock, settle } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { fixture } from "../../support/node";
 import { itemEvent, refusal, sseOf, syncPage } from "../../support/pages";
+import { A_WRITE_ID } from "../../support/scriptedFetch";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
 import { BATCH, CONNECTION, COUNTS, DEVICE, H, H2, HEALTH, ITEMS, MENU, NOTICE, NO_CACHE, PERMISSION, POLL, POLL_READ, POLL_TAG, POSITRON, PRESENCE,
   RECORDED, STEWARD, STEWARD_TAG, STQ, STREAM, accepted, answerOf, answerOfDevice, bench, bodiesTo, bodyOf, cancelled, change, deletes, displayed,
@@ -2997,7 +2998,7 @@ describe("InboxAppContractTests.swift", () => {
     expect(found).toEqual({ chatId: conductors, line: null });
     expect((await b.session.whole(conductors)).item?.id).toBe(conductors);
     expect((await b.session.whole(unknown)).item).toBeNull();
-    expect(bodiesTo(b.f, "/v1/chats").at(-1)).toEqual({ session: "0d1e2c3f-1793990000" });
+    expect(bodiesTo(b.f, "/v1/chats").at(-1)).toEqual({ session: "0d1e2c3f-1793990000", write_id: A_WRITE_ID });
   });
 
   // Its conductor's chat: one that hera opens and no sync has brought is
