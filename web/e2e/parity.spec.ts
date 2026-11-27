@@ -451,18 +451,16 @@ test("aPageOpenedHiddenAsksForNoTextAndIsNotInFront", async ({ fresh }) => {
 
 // D.22, L.10. A resize across the layouts keeps the screen: dev-menu's question with its Reply's sheet open and a
 // text typed; the window is made 800, 390 and 1,440 wide, and at each the app names that width's layout and the
-// item stands. From three panes to two, and from one pane to three, the item's screen is the element that stood,
-// with its sheet open and the text in it. From two panes to one it is not, which is a finding against these rows,
-// not mended by the task that found it and stated here as built: narrowed under 700 from a width of two panes,
-// the item's screen is made anew, another element, and the sheet that was open over it is gone with no act of
+// item's screen is the element that stood, with its sheet open and the text in it. The step from two panes to one
+// was this test's finding, and the frame was mended for it: narrowed under 700 from a width of two panes, the
+// item's screen was made anew, another element, and the sheet that was open over it was gone with no act of
 // John's, since what stands over an item is that screen's own record (`ItemOver`, which
 // src/ui/item/ItemScreen.tsx keeps for as long as it is mounted). Seen in a scratch run of thirteen resizes, in
-// `chromium-desktop`: the screen was made anew at each of the three steps from two panes to one (800 to 390 twice,
-// and 700 to 699) and at no other, not from three panes to one, nor from one pane to two or to three. No word of
-// John's is lost by it: the flow keeps what he typed as the item's draft, and the Reply, pressed again, opens on
-// it. A mend is the frame's (src/ui/Frame.tsx, which draws the detail's pane in each layout), and turns the lines
-// that read `as built` to those of the other steps. The test pairs a device of its own, since the text it types is
-// kept as a draft by the profile that typed it.
+// `chromium-desktop`: at each of the three steps from two panes to one (800 to 390 twice, and 700 to 699) and at
+// no other, not from three panes to one, nor from one pane to two or to three. The pane that has the detail whole
+// now has one key in every layout (src/ui/Frame.tsx; theWholePaneIsOneKeyedElementInEveryLayout of
+// test/ui/item.test.ts), and every step here is read alike. The test pairs a device of its own, since the text it
+// types is kept as a draft by the profile that typed it.
 test("aResizeAcrossTheLayoutsKeepsTheScreen", async ({ fresh }, info) => {
   test.skip(phone(info.project.name), "the desktop projects: a window that a hand resizes");
   openForm(MENU);
@@ -470,13 +468,11 @@ test("aResizeAcrossTheLayoutsKeepsTheScreen", async ({ fresh }, info) => {
   await openStream(page);
   const id = await openItem(page, MENU);
   const app = page.getByTestId("app"), item = page.getByTestId("item"), sheet = page.getByTestId("sheet"), field = page.getByTestId("sheet-text");
-  const reply = page.getByTestId("escape-reply");
   const whole = windowOf(page);
   await expect(app).toHaveAttribute("data-layout", "three");
-  await reply.click();
+  await page.getByTestId("escape-reply").click();
   await expect(sheet).toHaveAttribute("data-sheet", "reply");
   await field.fill(KEPT);
-  let from = "three";
   for (const [width, layout] of RESIZED) {
     const at = "at " + String(width) + " wide";
     await item.evaluate((element, name) => { Reflect.set(element, name, true); }, MARKED);
@@ -484,23 +480,11 @@ test("aResizeAcrossTheLayoutsKeepsTheScreen", async ({ fresh }, info) => {
     await expect(app, at).toHaveAttribute("data-layout", layout);
     await expect(item, at).toHaveAttribute("data-item", id);
     await expect(item, at).toBeVisible();
-    const sameScreen = await item.evaluate((element, name) => Reflect.get(element, name) === true, MARKED);
-    if (!(from === "two" && layout === "one")) {
-      // The item's screen is the one that stood, with its sheet and the text in it.
-      expect(sameScreen, at + ": the item's screen is the element that stood").toBe(true);
-      await expect(sheet, at).toHaveAttribute("data-sheet", "reply");
-      await expect(sheet, at).toBeVisible();
-      await expect(field, at).toHaveValue(KEPT);
-    } else {
-      expect(sameScreen, at + ", as built: the item's screen was made anew, from two panes to one").toBe(false);
-      await expect(sheet, at + ", as built: the sheet that was open is gone").toHaveCount(0);
-      // The words are kept: the Reply, pressed again, opens on them.
-      await expect(reply, at).toBeEnabled();
-      await reply.click();
-      await expect(sheet, at).toHaveAttribute("data-sheet", "reply");
-      await expect(field, at + ": the Reply opened again holds what was typed").toHaveValue(KEPT);
-    }
-    from = layout;
+    // The item's screen is the one that stood, with its sheet and the text in it.
+    expect(await item.evaluate((element, name) => Reflect.get(element, name) === true, MARKED), at + ": the item's screen is the element that stood").toBe(true);
+    await expect(sheet, at).toHaveAttribute("data-sheet", "reply");
+    await expect(sheet, at).toBeVisible();
+    await expect(field, at).toHaveValue(KEPT);
   }
 });
 

@@ -216,13 +216,21 @@ export function Frame({ notices, layout, route, freshness, failed, strip, stream
   // The detail as a screen of its own fills it: the pane, and in it the
   // screen whole. An item's screen on the item's route; on the Fleet's and
   // the stream's, the side screen on top of the list; on Health's, the
-  // router review pushed over Health.
+  // router review pushed over Health. The pane has a key, one in every
+  // layout: in one pane it is all that the frame draws, and beside a list it
+  // is the third of the frame's places, two of which hold nothing at a width
+  // of two panes. Preact gives a child that has no key the empty place of its
+  // own index and makes it anew, and looks for one that has a key wherever
+  // it stood. So a window narrowed from two panes to one keeps the screen
+  // that stands, and with an item's screen the sheet that is open over it
+  // (the native runbooks' rows D.22 and L.10, which the parity pass's Task 37
+  // found wanting at that one step).
   const onFleet = route.name === "fleet", onHistory = route.name === "history";
   const whole = route.name === "item" && typeof item === "function" ? item
     : (onFleet || route.name === "stream") && typeof side === "function" ? side
     : route.name === "health" && typeof review === "function" ? review : null;
   const wholePane = (screen: (pinned: ComponentChildren) => ComponentChildren, under: ComponentChildren): VNode => (
-    <section class="col col--detail" data-testid="detail">
+    <section key="detail" class="col col--detail" data-testid="detail">
       {screen(under)}
     </section>
   );

@@ -15,8 +15,10 @@
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7", the star "\u2605".
 import { IDBFactory } from "fake-indexeddb";
-import { h } from "preact";
+import { Fragment, h, isValidElement } from "preact";
+import type { ComponentChildren, VNode } from "preact";
 import { describe, expect, it } from "vitest";
+import type { Route } from "../../src/core/app/routes";
 import { InboxSession } from "../../src/core/app/session";
 import { shownScreen } from "../../src/core/item/itemScreen";
 import type { ShownScreen } from "../../src/core/item/itemScreen";
@@ -611,6 +613,45 @@ describe("the frame's place for the item (3.2)", () => {
     for (const none of [false, null, undefined] as const) {
       const plain = expand(Frame({ notices, layout: "two", route: { name: "item", tag: "0123456789abcdef" }, freshness: line, item: none })) as El[];
       expect((byTestId(plain, "detail").children as El[]).map((el) => el.props.class), String(none)).toEqual(["bar", "strip-room", "scroll scroll--last"]);
+    }
+  });
+
+  // A change of layout keeps the screen that has the detail whole (the native
+  // runbooks' rows D.22 and L.10, which aResizeAcrossTheLayoutsKeepsTheScreen
+  // of e2e/parity.spec.ts runs in a browser). In one pane the frame draws
+  // that pane alone, and beside a list it is the third of four places, two of
+  // which hold nothing at a width of two panes. Preact gives a child that has
+  // no key the empty place of its own index and makes it anew, and looks for
+  // a child that has a key wherever it stood: so the pane has one key in
+  // every layout, and no other child of the frame has it. An item's screen
+  // made anew drops the sheet that stood over it.
+  it("theWholePaneIsOneKeyedElementInEveryLayout", () => {
+    const clock = new TestClock();
+    const notices = new NoticeBoard({ setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
+    const line = h("div", { "data-testid": "freshness" });
+    const screen = (): ComponentChildren => h("div", { "data-testid": "whole" });
+    // The frame's own children: a fragment without a key is its children, as Preact reads what a component returns.
+    const childrenOf = (drawn: VNode): VNode[] => {
+      const held: unknown = (drawn.props as { children?: unknown }).children;
+      const members: unknown[] = drawn.type === Fragment && (drawn.key === null || drawn.key === undefined) ? (Array.isArray(held) ? held : [held]) : [drawn];
+      return members.filter((member): member is VNode => isValidElement(member));
+    };
+    const wholes: readonly (readonly [string, Route, object])[] = [
+      ["an item's screen", { name: "item", tag: "0123456789abcdef" }, { item: screen }],
+      ["a side screen over the stream", { name: "stream" }, { side: screen }],
+      ["a side screen over the Fleet", { name: "fleet" }, { side: screen }],
+      ["the review over Health", { name: "health" }, { review: screen }],
+    ];
+    for (const [what, route, more] of wholes) {
+      const keys = (["three", "two", "one"] as const).map((layout) => {
+        const children = childrenOf(Frame({ notices, layout, route, freshness: line, ...more }));
+        const panes = children.filter((child) => child.type === "section" && (child.props as { "data-testid"?: unknown })["data-testid"] === "detail");
+        expect(panes.length, what + ", " + layout + ": one whole pane among the frame's children").toBe(1);
+        const key: unknown = panes[0]?.key;
+        expect(children.filter((child) => child.key === key).length, what + ", " + layout + ": the key is the pane's alone").toBe(1);
+        return key;
+      });
+      expect(keys, what).toEqual(["detail", "detail", "detail"]);
     }
   });
 
