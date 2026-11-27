@@ -1339,6 +1339,157 @@ def test_a_message_id_a_refusal_named_is_bound_to_the_text_that_was_refused(tmp_
     assert kept[0] == writes.binding_sha256(chat, "Append speed most.") and None not in kept
 
 
+# The other three calls that the first record binds (the first review of Task 50): a Reply, a held Chat and a Send
+# again each make their own call of `held_to_its_first_record`, so each has the three steps of its own, and the hash
+# its refusal's record keeps. A held Chat and a Reply type John's text into a session's dialog, and a Send again
+# types a message's text into its session: under an id that a sync has served, none of them carries another.
+
+from tests import test_held_chat as held_rig
+from tests import test_reply as reply_rig
+
+OTHER_TEXT = "Delete the release branch."
+
+
+def paused_for_20s(ctx, session_id):
+    """Answers to `session_id` paused until 20 s from now: the router's third refusal within 600 s (the design,
+    13.9)."""
+    for _ in range(3):
+        ctx.switches.note_refusal(session_id, NOW - 580)
+
+
+def test_a_replys_id_a_refusal_named_is_bound_to_the_text_that_was_refused(tmp_path):
+    ctx, d = reply_rig.menu_ctx(tmp_path)
+    menu, mid, digest = reply_rig.MENU_ID, reply_rig.MID, get_item(ctx.db, reply_rig.MENU_ID)["display_digest"]
+    paused_for_20s(ctx, get_item(ctx.db, menu)["asker"]["session_id"])
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await refusal(await reply_rig.reply(c, d, reply_rig.body_for(ctx))) == (503, "target_paused")
+            # while the pause stands it is the pause that answers, as C3.1 orders the checks
+            paused = await refusal(await reply_rig.reply(c, d, reply_rig.body_for(ctx, text=OTHER_TEXT)))
+            ctx.clock.advance(30)  # the pause lifted
+            head = audit_summaries(ctx.db, 0)["head"]
+            changed = await refusal(await reply_rig.reply(c, d, reply_rig.body_for(ctx, text=OTHER_TEXT)))
+            # nor does the id go as a held Chat on the item, another op
+            chat = await refusal(await post(c, d, f"/v1/items/{menu}/chat", {
+                "message_id": mid, "display_digest": digest, "text": None, "as_command": False, "hold_ms": 3000}))
+            left = held_and_bound(ctx), get_item(ctx.db, menu)["state"], since(ctx, head)
+            again = await reply_rig.reply(c, d, reply_rig.body_for(ctx))  # John's own line, as he wrote it
+            return paused, changed, chat, left, again.status, await again.json()
+    paused, changed, chat, (nothing, state, refused), status, accepted = run(go())
+    assert paused == (503, "target_paused")
+    assert changed == (422, "idempotency_mismatch") and chat == (422, "idempotency_mismatch")
+    assert nothing == ([], []) and state == "open"  # no hold placed, and the menu still asks
+    assert [(r["op"], r["verdict"], r["code"], r["device_id"], r["message_id"], r["target"]) for r in refused] == [
+        ("reply", "refused", "idempotency_mismatch", d, mid, menu),
+        ("chat", "refused", "idempotency_mismatch", d, mid, menu)]  # recorded as such
+    assert (status, accepted["message_id"], accepted["replayed"], accepted["op"]) == (202, mid, False, "reply")
+    assert get_item(ctx.db, menu)["answer"]["text"] == reply_rig.TEXT  # the line that was signed first, and no other
+    assert reply_rig.holds(ctx) == [{"op": "reply", "target": menu, "state": "held"}]
+    assert reply_rig.router_payloads(ctx) == []  # nothing typed: the one hold still waits
+    # each refusal's record keeps the hash of the tuple it refused, the first of them the one that binds
+    kept = [r.get("binding_sha256") for r in reply_rig.records(ctx, "reply") if r["verdict"] == "refused"]
+    assert kept == [writes.binding_sha256(menu, reply_rig.TEXT, digest)] + [
+        writes.binding_sha256(menu, OTHER_TEXT, digest)] * 2
+    (as_chat,) = [r for r in reply_rig.records(ctx, "chat") if r["verdict"] == "refused"]
+    assert as_chat["binding_sha256"] == writes.binding_sha256(menu, None, digest)
+
+
+def test_a_held_chats_id_a_refusal_named_is_bound_to_what_was_refused(tmp_path):
+    ctx, d = held_rig.setup(tmp_path)
+    mid, menu, dialog = held_rig.MID, held_rig.MENU_ID, held_rig.PERMISSION_ID
+    digest = get_item(ctx.db, dialog)["display_digest"]
+    no_then_chat = lambda text: held_rig.chat_of(ctx, dialog, text=text)  # John's text, typed into the dialog's No
+    paused_for_20s(ctx, held_rig.WORKER)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await refusal(await post(c, d, *no_then_chat(held_rig.TEXT))) == (503, "target_paused")
+            # while the pause stands it is the pause that answers, as C3.1 orders the checks
+            paused = await refusal(await post(c, d, *no_then_chat(OTHER_TEXT)))
+            ctx.clock.advance(30)  # the pause lifted
+            head = audit_summaries(ctx.db, 0)["head"]
+            # the id, which a sync serves, under another text for the same dialog and under another item's Chat
+            changed = await refusal(await post(c, d, *no_then_chat(OTHER_TEXT)))
+            other = await refusal(await post(c, d, *held_rig.chat_of(ctx, menu)))
+            left = (held_and_bound(ctx), [get_item(ctx.db, item)["state"] for item in (dialog, menu)],
+                    get_item(ctx.db, held_rig.CHAT), since(ctx, head))
+            again = await post(c, d, *no_then_chat(held_rig.TEXT))  # John's own Chat, as he made it
+            taken = again.status, await again.json()
+            # and the menu's Chat goes under an id of its own, as it could all along
+            fresh = await post(c, d, *held_rig.chat_of(ctx, menu, message_id=held_rig.OTHER_MID))
+            return paused, changed, other, left, taken, fresh.status
+    paused, changed, other, (nothing, states, chat, refused), (status, accepted), fresh = run(go())
+    assert paused == (503, "target_paused")
+    assert changed == (422, "idempotency_mismatch") and other == (422, "idempotency_mismatch")
+    assert nothing == ([], []) and states == ["open", "open"] and chat is None  # no hold placed, no chat made
+    assert [(r["op"], r["verdict"], r["code"], r["device_id"], r["message_id"], r["target"]) for r in refused] == [
+        ("chat", "refused", "idempotency_mismatch", d, mid, dialog),
+        ("chat", "refused", "idempotency_mismatch", d, mid, menu)]  # recorded as such
+    assert (status, accepted["message_id"], accepted["replayed"], accepted["target"], accepted["chat_id"]) == (
+        202, mid, False, dialog, held_rig.CHAT)
+    assert get_item(ctx.db, dialog)["answer"]["text"] == held_rig.TEXT  # the text that was signed first, and no other
+    assert fresh == 202 and held_rig.holds(ctx) == [{"op": "chat", "target": dialog, "state": "held"},
+                                                    {"op": "chat", "target": menu, "state": "held"}]
+    # nothing typed: both holds still wait
+    assert ctx.programs.launched("router") == [] and ctx.programs.agent_deck_sends() == []
+    # each refusal's record keeps the hash of the tuple it refused, the first of them the one that binds
+    kept = [r.get("binding_sha256") for r in held_rig.records(ctx, "chat") if r["verdict"] == "refused"]
+    assert kept[:4] == [writes.binding_sha256(dialog, held_rig.TEXT, digest)] + [
+        writes.binding_sha256(dialog, OTHER_TEXT, digest)] * 2 + [
+        writes.binding_sha256(menu, None, get_item(ctx.db, menu)["display_digest"])]
+
+
+def test_a_send_agains_id_a_refusal_named_is_bound_to_the_message_that_was_refused(tmp_path):
+    ctx, d = chats_rig.setup(tmp_path)
+    again_id, other_id = chats_rig.RESEND, chats_rig.RESEND_2
+    remote, worker = f"chat:{chats_rig.REMOTE}", f"chat:{chats_rig.WORKER}"
+    # two messages of John's that were not sent, the session working, in two chats: each offers Send again
+    ctx.sends.extend([chats_rig.WORKING, chats_rig.WORKING])
+    chats_rig.calls(ctx, d, ("/v1/chats", {"session": chats_rig.REMOTE}),
+                    (f"/v1/chats/{remote}/messages", chats_rig.msg(chats_rig.ORIGINAL_TEXT)),
+                    ("/v1/chats", {"session": chats_rig.WORKER}),
+                    (f"/v1/chats/{worker}/messages", chats_rig.msg(OTHER_TEXT, mid=other_id)), tick=NOW + 4)
+    assert [chats_rig.message(ctx, m)["delivery"]["resend"] for m in (chats_rig.ORIGINAL, other_id)] == [True, True]
+    first, another = chats_rig.resend_path(remote), chats_rig.resend_path(worker, other_id)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            ctx.switches.pause_path("conductor", "router_drift", float(NOW))
+            assert await refusal(await post(c, d, first, chats_rig.AGAIN)) == (503, "router_drift")
+            # while the pause stands it is the pause that answers, as C3.4 orders the checks
+            paused = await refusal(await post(c, d, another, chats_rig.AGAIN))
+            ctx.switches.resume_path("conductor")
+            head, placed = audit_summaries(ctx.db, 0)["head"], held_and_bound(ctx)
+            typed = chats_rig.agent_deck_sends(ctx)
+            # the id, which a sync serves, under the other chat's message, and as a message's own id, another op
+            changed = await refusal(await post(c, d, another, chats_rig.AGAIN))
+            message = await refusal(await post(c, d, f"/v1/chats/{remote}/messages",
+                                               chats_rig.msg(OTHER_TEXT, mid=again_id)))
+            left = (held_and_bound(ctx) == placed, chats_rig.agent_deck_sends(ctx) == typed, since(ctx, head),
+                    [chats_rig.message(ctx, m)["delivery"]["resend"] for m in (chats_rig.ORIGINAL, other_id)])
+            again = await post(c, d, first, chats_rig.AGAIN)  # John's own Send again, of the message he chose
+            taken = again.status, await again.json()
+            # and the other chat's message is sent again under an id of its own, as it could be all along
+            fresh = await post(c, d, another, {"resend_id": FRESH_ID, "hold_ms": 3000})
+            return paused, changed, message, left, taken, fresh.status, len(typed)
+    paused, changed, message, (no_hold, none_typed, refused, offered), (status, accepted), fresh, typed = run(go())
+    assert paused == (503, "router_drift")
+    assert changed == (422, "idempotency_mismatch") and message == (422, "idempotency_mismatch")
+    assert no_hold and none_typed and offered == [True, True]  # no hold placed, nothing sent, both still offered
+    assert [(r["op"], r["verdict"], r["code"], r["device_id"], r["message_id"], r.get("resend_of"), r["target"])
+            for r in refused] == [
+        ("resend", "refused", "idempotency_mismatch", d, again_id, other_id, worker),
+        ("message", "refused", "idempotency_mismatch", d, again_id, None, remote)]  # recorded as such
+    assert (status, accepted["message_id"], accepted["replayed"], accepted["target"]) == (202, again_id, False, remote)
+    new = chats_rig.message(ctx, again_id)
+    assert (new["chat_id"], new["text"]) == (remote, chats_rig.ORIGINAL_TEXT)  # the message chosen first, no other
+    assert fresh == 202 and len(chats_rig.agent_deck_sends(ctx)) == typed == 2  # nothing sent: both holds still wait
+    # each refusal's record keeps the hash of the tuple it refused, the first of them the one that binds
+    kept = [r.get("binding_sha256") for r in chats_rig.records(ctx, "resend") if r["verdict"] == "refused"]
+    assert kept == [writes.binding_sha256(remote, chats_rig.ORIGINAL)] + [
+        writes.binding_sha256(worker, other_id)] * 2
+    (as_message,) = [r for r in chats_rig.records(ctx, "message") if r["verdict"] == "refused"]
+    assert as_message["binding_sha256"] == writes.binding_sha256(remote, OTHER_TEXT)
+
+
 def test_a_malformed_bodys_id_is_spent(tmp_path):
     ctx, d, _ = answers_rig.setup(tmp_path)
     async def go():
