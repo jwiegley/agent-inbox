@@ -1433,7 +1433,7 @@ def test_a_held_chats_id_a_refusal_named_is_bound_to_what_was_refused(tmp_path):
     assert ctx.programs.launched("router") == [] and ctx.programs.agent_deck_sends() == []
     # each refusal's record keeps the hash of the tuple it refused, the first of them the one that binds
     kept = [r.get("binding_sha256") for r in held_rig.records(ctx, "chat") if r["verdict"] == "refused"]
-    assert kept[:4] == [writes.binding_sha256(dialog, held_rig.TEXT, digest)] + [
+    assert kept == [writes.binding_sha256(dialog, held_rig.TEXT, digest)] + [
         writes.binding_sha256(dialog, OTHER_TEXT, digest)] * 2 + [
         writes.binding_sha256(menu, None, get_item(ctx.db, menu)["display_digest"])]
 
