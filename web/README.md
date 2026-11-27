@@ -575,7 +575,13 @@ fixtures' option `pageWorker`, at the top of its file:
 `test.use({ pageWorker: "allow" })`, as `e2e/policy.spec.ts`,
 `e2e/spikes/s4-policy.spec.ts`, `e2e/look.spec.ts`, one test of which
 counts the worker's cache, `e2e/harness-app.spec.ts`, `e2e/install.spec.ts`,
-`e2e/offline.spec.ts`, `e2e/push.spec.ts`, `e2e/update.spec.ts` and `e2e/worker.spec.ts` do. The reason is WebKit's: it hands the requests
+`e2e/offline.spec.ts`, `e2e/push.spec.ts`, `e2e/update.spec.ts` and `e2e/worker.spec.ts` do. One file more asks
+for it with no worker for its subject, `e2e/zzzzz-gateway-log.spec.ts`
+(the parity pass's Task 39): it reads the gateway's log and the breaker
+once every other file is through, so it must be the run's last file, and
+the files that allow the worker are what a project runs last; its name
+sorts last among them, its tests stage no route, and it runs in
+`chromium-desktop` alone. The reason for the rule is WebKit's: it hands the requests
 of a page that a worker controls to no `page.route`, as it did even while
 the worker listened for no fetch, so a refusal staged, a sample served or an
 answer held would silently not happen there. Under `block` Playwright answers the page's
@@ -683,8 +689,10 @@ through after three, and it throws if the fifth try is refused;
 `reviewChange()` makes one commit more for the router review to show
 (`dev-fleet review`) and gives what the command printed, `{ repo, base,
 parent, head, file, line }`: every page of the run shows that commit from
-then on, so a case that calls it stands in a spec that sorts last, and
-`e2e/parity-harness.spec.ts` does not call it (seen once on 2026-11-23, in
+then on, so a case that calls it stands in a spec that sorts last: its one
+caller is `aChangeIsReviewedAndApprovedAndAnswersGoOn` of
+`e2e/zzzz-review-approve.spec.ts`, and `e2e/parity-harness.spec.ts` does
+not call it (seen once on 2026-11-23, in
 a run of its own: `base` and `parent` the approved commit, `head` a new
 one, `file` `director/notify_discord.py`); `fleetFile(name)` says whether
 the fleet's directory holds a file, as `ALWAYS-ALLOW-CHOSEN`, which no test
@@ -738,10 +746,15 @@ Such a case stands in a file whose name sorts after
 `zzz-handover-rows.spec.ts`: `zzzz-harness.spec.ts`, and behind it the
 files that the parity pass names for the notifier, a restart, the review
 and the log (`zzzz-notifier.spec.ts`, `zzzz-restart.spec.ts`,
-`zzzz-review-approve.spec.ts` and `zzzzz-gateway-log.spec.ts`). Each is
-serial and begins, in a `beforeEach`, with
+`zzzz-review-approve.spec.ts` and `zzzzz-gateway-log.spec.ts`). Each
+begins, in a `beforeEach`, with
 `test.skip(test.info().project.name !== "chromium-desktop", "restarts the
-run's one gateway")`.
+run's one gateway")`, and each but the last is serial. Two of them restart
+nothing and carry the group's line all the same: the review's file, whose
+approval changes the approved router copy for whatever runs behind it, and
+the log's, which reads what the others left and allows the service worker
+so as to be the run's last file (below, "A restart, an approval and the
+log").
 
 - **Why they sort last.** A restart ends every stream that is open and
   drops what hera keeps in memory alone, the counts of its limits and each
@@ -756,15 +769,18 @@ run's one gateway")`.
   is the configuration's last project (`chromiumDesktopIsTheLastProject`).
   In an earlier project the same file would restart the gateway before
   the next project's first spec.
-- **They are not the run's last files.** The eight files that allow the
+- **They are not the run's last files.** The files that allow the
   service worker run in a worker of their own after the others of their
   project (above, "No service worker over a test's page"): in
   `chromium-desktop` `harness-app`, `install`, `look`, `offline`, `policy`,
   `push`, `update` and `worker` run behind these files, on a gateway that a
-  test restarted, and they are what a whole run ends with. So a restart
+  test restarted and through the router copy that
+  `zzzz-review-approve.spec.ts` approved, and `zzzzz-gateway-log.spec.ts`,
+  which allows the worker for that reason alone, runs behind those eight
+  and is what a whole run ends with. So a restart
   leaves the gateway as the setup had it, the same `gateway.toml` and no
   fake Home Assistant running, and nothing is read "after the whole run"
-  by a file of this kind: the eight come after it. Seen on 2026-11-23 in
+  by a file that blocks the worker: the eight come after it. Seen on 2026-11-23 in
   `chromium-desktop`, in four runs that each began with a file that blocks
   the worker, as a whole run does: behind `zzzz-harness.spec.ts`'s two
   restarts, one of them over a start that failed, the eight files passed,
@@ -827,6 +843,81 @@ of the files it was rotated into that parses as a JSON object, oldest first;
 `logEvents(event, sinceMs?)` those whose `event` is the one named, from a
 time on where one is given; and `logText()` the text whole. A restart goes
 on in the same file, so a run's log holds every start's lines.
+
+**A restart, an approval and the log** (`e2e/zzzz-restart.spec.ts`,
+`e2e/zzzz-review-approve.spec.ts`, `e2e/zzzzz-gateway-log.spec.ts`; the
+parity pass's Task 39). Eight tests, in `chromium-desktop` alone: two under
+a gateway that is stopped and started while a page runs the client, one
+that approves a change of the router from the page for real, and five that
+read what the run left, in the run's last file.
+`AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/zzz-handover-rows.spec.ts
+e2e/zzzz-harness.spec.ts e2e/zzzz-restart.spec.ts
+e2e/zzzz-review-approve.spec.ts e2e/zzzzz-gateway-log.spec.ts
+--project=chromium-desktop` runs them behind the two files whose lines the
+log's tests read, in some six minutes, close to four of them the
+handover's rows (18 tests; seen green so on 2026-11-26).
+
+| Test | What it holds |
+|---|---|
+| `aRestartedGatewayBringsAFreshSnapshot` (restart) | phase 2B's row 7, its restart (the gateway's row 6). With the Fleet open, each snapshot reaches the page with its `fleet_rev` raised by 1,000,000 until the gateway is gone, so that the page holds a revision that no gateway of a run comes to. `stopServing()`: within 50 s the freshness line begins `Offline`. `dev-idle` is set `running` while no gateway runs. `startServing()`: within 60 s the line begins `Live` and `dev-idle` reads `Working`, `turn running`, in the document that stood before the stop; every snapshot that the new gateway served has a revision below the one the page held. The fleet is put back in a `finally`, and the gateway started there where the test failed between its stop and its start |
+| `aPairedPageNeverReadsUnpairedAcrossARestart` | the terminal runbook's row of a pairing that outlives a restart, in the web's form. The worker's page at the stream, live; a recorder made by `page.evaluate` keeps every value that `data-phase` of `app` takes, at each change of the document, a value replaced within one turn of the page among them. `restartGateway()`: with no load the page opens its stream anew and reads live, and the phases are `paired` alone. Then the page is loaded again, the recorder in the new document from its first moment (`page.addInitScript`): live, Health's `device-id` reads the worker's device, the last phase is `paired`, and neither record holds `unpaired` |
+| `aChangeIsReviewedAndApprovedAndAnswersGoOn` (review-approve) | `reviewChange()` makes one commit on what is approved, in development's stand-in for the conductor's repository. The review shows that commit, and for `director/notify_discord.py` a diff that is one text node and holds the added line; `Approve <seven characters>?`; confirmed, one `POST /v1/router/approve` with `{"commit": <the head, whole>, "write_id"}`, answered 200 with that commit; the review, read again, offers no Approve and no line; Health's `Router copy` reads those seven characters after a sync; and `dev-menu`'s menu, asked anew, takes option 1, 202, the strip reads `\u2713 Recorded` and the pane `Using Strict (Recommended) for the evaluation.`: the copy approved from the page runs |
+| `theLogHoldsNoWordOfAPositronSessionOrOfASearch` (gateway-log) | the gateway runbook's row 8 of phase 2B. The log's text holds none of the words the spec lists, each with where it comes from: `dev-positron` and `fixture evaluation`, the runbook's own two; every question, label and consequence that a spec declares for `dev-positron`, `lane nine` of the parity pass's Task 37 among them; what a spec types for a Positron item or chat; `kept across a resize` and `zqxj-kept-nowhere`; and every word a spec types into `history-search`. **A spec that declares for `dev-positron` anew, or types other words into a search, adds them to that list** |
+| `noLoopFailedAndNothingFailedToShape` | no line whose event is `server.loop_failed`, `shape.failed` or `fleet.refresh_failed` |
+| `theHandoversHeldLinesHoldIdsAlone` | the gateway's handover run, row 5. Two or more `handover.held` lines, and every value of each is a string of at most 80 characters with no space: its time, the event's name, ids and a kind. It needs the rows of `zzz-handover-rows.spec.ts` in the same run, and fails without them |
+| `theBreakerReadsNotTrippedAtTheRunsEnd` | the plan's decision 18. On the worker's page, Health: the row `breaker` of the writes begins `not tripped` and carries no note of where it is reset. A run that ends with the breaker tripped fails here |
+| `noStartFailedButThePlantedOne` | exactly one `server.failed`, whose error is `valueerror`: the gateway.toml that `aFileThatHeraRefusesIsPutBack` of `zzzz-harness.spec.ts` plants. It needs that file in the same run, and fails without it |
+
+What the tests found, and what they leave:
+
+- **A page that runs the client while no gateway listens has its calls
+  refused at the socket**, and Chromium writes `Failed to load resource:
+  net::ERR_CONNECTION_REFUSED` to the console for each: three of them in the
+  first test and two in the second, in the runs of 2026-11-26, and no other
+  line, hera answering what is on its way before it stops listening. The
+  tests take exactly that line out of the guard, the first holding that
+  there was one at the least. In the first test's run of that day the new
+  gateway's `server.started` followed the stopped one's `server.stopped` by
+  five seconds in the log, the line having read `Offline` in between.
+- **The lower revision is staged, since a run's gateway is young.**
+  `fleet_rev` counts the changes of the snapshot's content from 1 at each
+  start, and the file runs behind others that restart the gateway: the
+  revision that the page holds at the stop need not be above the one that
+  a gateway started anew comes to. So the snapshots are served with their
+  revision raised, by a route of the test's own that stands until the
+  gateway is gone, so that no snapshot of the gateway that is stopping
+  reaches the page as hera counted it; a read that finds no gateway there
+  is failed as the socket fails it. With a snapshot of a lower revision than the held one not kept,
+  planted in `#read` of `src/core/side/fleetModel.ts` and put back, the
+  test failed: `dev-idle` read `Idle` through the 60 s.
+- **The recorder of phases names what it saw.** With the worker's device
+  revoked while the gateway was stopped, planted in the test and taken out
+  again, the second test failed on `phases: ["paired", "unpaired"]`, the
+  line `unpaired` and no stream opened again.
+- **An approval that hera accepts changes the approved copy for the rest of
+  the run**, which is why the review's file sorts behind every other file
+  that blocks the worker: the eight files that allow it run through the
+  copy of the fleet's commit, which is the setup's with one comment more
+  at the end of one file. With the approval made to name another commit
+  than the head, planted in `approveRouter` of `src/core/net/endpoints.ts`
+  and put back, the test failed on hera's 422 `unknown_commit`.
+- **The log of a short run reads clean too.** In a run of these files
+  with the two cases that `fleet.spec.ts` gained (below, W4's rows 8 and
+  13), the log held `server.started`, `server.listening`,
+  `server.recovered`, `server.stopped`, the one `server.failed`,
+  `run.done`, `fleet.said_read` and, for the message to
+  `conductor-dev-ops`, `conductor.no_identity` and
+  `conductor.no_baseline`: no value with a
+  capital or a space in it, a value that is no id and no code being its
+  length and its hash. With `server.started` put into the spec's list,
+  planted and taken out again, the first test failed and named it. No run
+  was made with the breaker tripped.
+- **What they type and leave.** One typed operation, `dev-menu`'s option 1,
+  in its pane. One approval that hera accepted, which its audit records.
+  `dev-idle` set and put back. They leave the gateway started on the
+  `gateway.toml` as the setup wrote it, the approved copy at the fleet's
+  commit, the stand-in for the conductor's repository under the state
+  directory, and `dev-menu` with its menu answered.
 
 **What a test does to a page** (`e2e/support/page.ts`). `setVisibility(page,
 "hidden" | "visible")` tells the page that it is hidden or shown.
@@ -1086,7 +1177,10 @@ failed by its own assertion, in `chromium-desktop` on 2026-11-23.
 
 **The chat's harness** (`e2e/support/chat.ts`, and what
 `e2e/support/fleet.ts` gained for the chat's specs; its proof is
-`e2e/chat-harness.spec.ts`, in the four projects). **`AGENT_INBOX_DIALOG_COMMIT`
+`e2e/chat-harness.spec.ts`, in the four projects). It holds `ON_ITS_WAY`
+too, hera's lines for a message on its way as one expression, which
+`e2e/chat.spec.ts` and, since the parity pass's Task 39,
+`e2e/fleet.spec.ts` read. **`AGENT_INBOX_DIALOG_COMMIT`
 must name a router copy that carries the handover**, one whose Health reads
 `R1 R2 R6 R8 Handover` (`gateway/README.md`, "The development gateway",
 step 2), as `abe264a777681d92969d10dae91ef60ae1f66f46`, or `R1 R2 R6 R8
@@ -2451,13 +2545,14 @@ What the tests found of the page, of hera and of the engines:
   but a new device's, which the next test's page acknowledges.
 
 **The keys and the palette, across the screens** (`e2e/keys.spec.ts`; the
-design's section 8, its key rows; S11; the addendum's section 7). Sixteen
-tests against the fixture fleet: fifteen in the two desktop projects, by the
+design's section 8, its key rows; S11; the addendum's section 7). Seventeen
+tests against the fixture fleet: sixteen in the two desktop projects, by the
 keyboard, and one in the two phone projects, which have none.
 `AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/keys.spec.ts
---project=<name>` runs the file for one project, a desktop's fifteen tests
+--project=<name>` runs the file for one project, a desktop's sixteen tests
 in four to seven minutes on a loaded hera and a phone's one in seconds. The
-table lists W5's twelve and the two of the parity pass's Task 25; the file
+table lists W5's twelve, the two of the parity pass's Task 25 and the one of
+its Task 39; the file
 holds two more, of its Task 19 (`theEntryFollowsThePassAndAReloadShowsTheItemItCameTo`
 and `theFleetsEntryReturnsToTheListFromADetailAndAPane`), which the spec's
 own head describes.
@@ -2474,6 +2569,7 @@ own head describes.
 | `escapeIsTheBrowsersOnTheHistorysListAndGoesBackFromTheReview` | on a device of the test's own. On the History, the focus outside its search: Escape is a `keydown` that the page keeps from no one, and `location.pathname`, `history.length` and `history.state` are what they were, the History still in front. On the router review, pushed over Health: Escape goes back, the review is gone and Health stands at `/health` | the desktops |
 | `zUndoesOnEveryScreen` | under a hold of 5 s a notice of `dev-limited`'s is marked read on the stream, by its row's own button, and leaves; `G` then `R`, and `Z` on the History: hera's hold `cancelled`; `G` then `I`: the notice is in the stream | the desktops |
 | `commandOneToThreeActWhereThePageReceivesThem` | a `keydown` made in the page with `metaKey`, since a tab's browser keeps the real press: `2` shows the History, `1` the stream and `3` the Fleet, each kept from the browser | the desktops |
+| `theFleetsChordOpensTheFleetFromAnotherRoot` | the parity pass's Task 39, the dashboard run's row 16. The chord is read from the key map's own help (`keyHelp()`): the one press with Command held that shows the Fleet on every screen, `3`. Made in the page with `metaKey` on the stream's root and on Settings', it is kept from the browser and shows the Fleet at `/fleet` in one new entry, and one Back is the root it was pressed on, at its own path and with its entry's state. With `showFleet` made to show nothing, planted in `src/ui/keys.ts` and put back, the test failed: the root stayed `stream` | the desktops |
 | `aKeyHeldDownActsOnce` | `J` held through four repeats selects the first row and no other; pressed again, the second. The send key held through four repeats under a Reply that holds text, Cmd-Return in WebKit and Ctrl-Return in Chromium: one `POST /v1/items/{id}/reply`, no sheet again, and the Reply undone inside its hold | the desktops |
 | `theKeySheetNamesThePanesKeysUnderPane` | the parity pass's Task 25. `?` over a pane pushed over `dev-menu`'s item by P, and over `dev-prose`'s pane pushed over the Fleet's list from its detail: the sheet's groups are those of `keyHelp()`, `anywhere`, `stream`, `item`, `chat`, `fleet` and `pane`, each with as many rows, and under `Pane` stand J, the down arrow, K, the up arrow, Return, O, C, P and I, each beside its action; `C` beside `Chat` still stands under `Fleet`. Escape closes the sheet and the pane stands. The palette opened beside the first pane lists `Back`, and a click on it, once the fleet's sessions have stood for the settle time, goes back to the item; Escape, the sheet closed, goes back from the second pane to the detail | the desktops |
 | `thePaletteTakesNothingThatJustArrived` | the parity pass's Task 25 and its Review Focus 1, on a device of the test's own whose clock is the test's. The palette's read of the fleet, the page's first, is held on its way to hera (`holdBack`); the first eight characters of a session's id that no listed entry holds are typed, and nothing is found. The clock stopped, the read is let go: the session is listed and highlighted. Return at once and a click on the entry take nothing, the palette standing with the entry in front as it was, and so does Return 299 ms on; 300 ms on (`SETTLE_MS`) Return takes it, and the session's detail stands. With `if (!highlight.takes(now())) return;` taken out of `Palette.tsx` and put back, it failed in `chromium-desktop`: the first Return took the session | the desktops |
@@ -5898,20 +5994,20 @@ rest of the native header on the Fleet's own line (E18).
 |---|---|---|---|
 | 1 | `row1TheFleetOpensWithItsHeaderAndSections` | fleet | |
 | 2 | `row2EveryWordWithItsReasonAsServed` | fleet | |
-| 3 | `row3RowsOnScreenAreAskedForAloneAndKeepTheirLines`, `anIdleFleetAsksOnlyForItsSnapshotAndItsRowsOnScreen` | fleet | hera's own log of its reads (`fleet.said_read`): the tests hold the client's half, the requests the page made |
+| 3 | `row3RowsOnScreenAreAskedForAloneAndKeepTheirLines`, `anIdleFleetAsksOnlyForItsSnapshotAndItsRowsOnScreen`; hera's own log of its reads (`fleet.said_read`) is `herasLogReadsOnlyTheRowsOnScreenAndNoneTwiceInAMinute`, in the desktop projects, since the parity pass's Task 37 | fleet, parity | |
 | 4 | `row4ASetShowsWithinTwentySecondsWithNoReload` | fleet | |
 | 5 | `row5AnUnreachableHostGreysItsRowsAtOnce`; the grey reason's contrast in `theDashboardMeetsSectionEightsRulesForControlsAndGrey` | fleet-stale, fleet | |
 | 6 | `row6MailPausedShowsInTheHeader` | fleet-stale | hera's own reading of the pause, up to 330 s, in `chromium-desktop` alone; in the four projects the pause is put into hera's snapshot on its way to the page |
-| 7 | `row7AQuietFleetAgesAndAStoppedGatewayGreysEverythingAtNinetySeconds` | fleet-stale | the restart: the harness stops the gateway where it stands and lets it go on, and cannot start another on its port, so the lower revision of a gateway started anew is `aLowerRevisionAfterARestartReadsAgain` of `test/core/side/fleetModel.test.ts` |
-| 8 | `row8ThreeTapsReachASessionsChat` | fleet-detail | the message and its reply: sending in a chat is the chat's specs' (above, "The W3 runbook rows"), and the dashboard's specs write nothing into a chat |
+| 7 | `row7AQuietFleetAgesAndAStoppedGatewayGreysEverythingAtNinetySeconds`; the restart is `aRestartedGatewayBringsAFreshSnapshot`, in `chromium-desktop` alone, since the parity pass's Task 39: `serve` stopped and another started under the open Fleet, whose snapshot the page draws though its revision is the lower (above, "A restart, an approval and the log") | fleet-stale, zzzz-restart | |
+| 8 | `row8ThreeTapsReachASessionsChat`; the message and its reply are `aMessageToASessionAndItsReplyShowInItsChat`, since the parity pass's Task 39, on a device of the test's own: by the Fleet's three taps to `dev-prose`'s composer, `Append speed matters more here.` is answered 202, the strip reads `Message to dev-prose`, the message reads one of hera's lines for a message on its way (`ON_ITS_WAY` of `e2e/support/chat.ts`, which the chat's row 7 reads too), and the session's reply joins after it | fleet-detail, fleet | |
 | 9 | `row9APositronSessionsRowDetailAndTitle`, `aPositronSessionsDetailAndPaneLeaveNothingBehind` | fleet, positron | the app switcher's card: a browser has none, and the cover over a hidden page stands for it |
 | 10 | `row10ASessionsDetail` | fleet-detail | |
 | 11 | `row11TheStewardsDetail`; `row11TheDecisionJohnGaveIsListed` and `sentThenAppliedShowsOnAStewardsDetailPanel` in `chromium-desktop` alone | fleet-detail, zz-steward | the Digest's reply in the steward's chat: the Digest is undone inside its hold. `Sent` and then `Applied` on a steward's detail is `sentThenAppliedShowsOnAStewardsDetailPanel` of zz-steward since the parity pass's Task 34, on a question the steward asks again (`askSteward`), in `chromium-desktop` alone: one engine holds the clause, as it holds the decision's |
 | 12 | `row12ThePausedSteward` | fleet-detail | |
-| 13 | `row13AConductorThatIsNeithersIsASessionWithItsMark` | fleet | a message sent there, which the fleet's stand-in refuses for a session with no pane |
+| 13 | `row13AConductorThatIsNeithersIsASessionWithItsMark`; a message sent there is `aMessageToAConductorWithNoPaneIsHeldAndSaysSo`, since the parity pass's Task 39, on a device of the test's own: the message is answered 202 and comes to offer `Send again`; the page is loaded again on the chat, and the `delivery.line` that hera served for that message in the chat's messages is the one the page draws, letter for letter, `Held: nothing sent` (`vocab.py`'s row `held_unsent`): the fleet's stand-in refuses a session with no pane, and hera's log has `conductor.no_identity` and `conductor.no_baseline` for it. The chat is then left by Done for now, where the message brought it into the stream | fleet | |
 | 14 | `row14ATopic` | fleet | |
 | 15 | `row15AnItemsHeaderOpensItsSessionOrItsSteward` | fleet-detail | |
-| 16 | `row16TheWideFleetWithAKeyboard`, `theInspectorFollowsTheSelectedItem`; the Fleet in a window of its own is a second tab, `thePaneIsOpenInOneWindowAtATime` | fleet-wide, pane | Cmd-3: its web form is G then F, W5's, and `nav-fleet` stands for it. The desktop projects alone |
+| 16 | `row16TheWideFleetWithAKeyboard`, `theInspectorFollowsTheSelectedItem`; the Fleet in a window of its own is a second tab, `thePaneIsOpenInOneWindowAtATime`; Cmd-3 is `theFleetsChordOpensTheFleetFromAnotherRoot`, from the stream and from Settings, since the parity pass's Task 39, and `theFleetsEntryReturnsToTheListFromADetailAndAPane`, from a detail and a pane, since its Task 19 | fleet-wide, pane, keys | the real press of Cmd-3, which a tab's browser keeps for its own tabs: the tests make the event in the page, as an installed window hands it one. The desktop projects alone |
 | 17 | `row17NothingOfTheFleetIsInAnyStore` | fleet | |
 
 The tests of the phase's last task, which hold the plan's five review
@@ -6095,6 +6191,13 @@ in a whole run, each undone inside its hold on a device of its own: the
 answer to `dev-menu`'s menu on its session's detail, and the steward's
 Digest and letter on its detail. The last task's files make none: opening
 a chat is no typed operation, and nothing of theirs is written into one.
+The two cases that the parity pass's Task 39 added to `fleet` make one
+more in each project, on a device of its own: row 8's message, a line in
+`dev-prose`'s pane, which the session replies to; row 13's message is
+held by hera and typed nowhere. They leave `dev-prose`'s chat in the
+stream with that reply as its newest message, one more message of John's
+held in `conductor-dev-ops`'s chat under its Send again, and that chat
+out of the stream.
 What they leave standing in the fleet: the chat of `dev-prose`, opened
 again and written nothing into; the chat of `dev-positron`, which row 9
 opens again; a chat for `conductor-dev-ops`, which row 13 MAKES where
@@ -6520,9 +6623,12 @@ Markdown, never a link, never an attribute (`scanTextOnly`). Approve is
 offered for the review's head and no other commit, while a commit was approved
 before, the head is not that commit and no file's diff is altered; it asks
 `Approve {c}?` first, and after every approval that was sent the review is
-read again. An approval that hera accepts is proved in the unit tests alone:
-the fixture fleet stages no change of the router, so end to end it is shown as
-hera's refusal.
+read again. An approval that hera accepts is held end to end since the parity
+pass's Task 39, by `aChangeIsReviewedAndApprovedAndAnswersGoOn` of
+`e2e/zzzz-review-approve.spec.ts`, on a commit that the fixture fleet makes
+for it (`dev-fleet review`), in `chromium-desktop` alone, since it changes the
+approved copy for the rest of a run; `e2e/review.spec.ts` shows hera's
+refusal, in the four projects, and the unit tests hold both in core.
 
 **Settings** (`settings/rules.ts`, `quickReplies.ts`, `screen.ts`;
 `SettingsScreen.tsx` and its parts; S5.6, S6.6; the design's 5.3, 5.4, 10.2

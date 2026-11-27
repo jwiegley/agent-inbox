@@ -16,7 +16,10 @@
 // projects: J moves the pass and the history's entry follows it, so that a
 // reload shows the item the pass came to; and `G` then `F` and Cmd-3 return
 // to the Fleet's list from a session's detail and from its pane, with one
-// Back the way to that screen again. And W7's Task 25, in the desktop
+// Back the way to that screen again. And its Task 39, the dashboard run's
+// row 16: the chord that the key map gives the Fleet, pressed on another
+// root, the stream and Settings, shows the Fleet, with one Back the way to
+// that root again. And W7's Task 25, in the desktop
 // projects: the key map's sheet names the pane's keys under `Pane`, opened
 // over a pane wherever that pane was opened from, and the palette lists Back
 // beside a pane and none on the stream's root; and the palette takes nothing
@@ -694,6 +697,43 @@ test("theFleetsEntryReturnsToTheListFromADetailAndAPane", async ({ page }, info)
   await expect(detail).toHaveAttribute("data-session", id);
   await page.getByTestId("detail-back").click();
   await expect(detail).toHaveCount(0);
+});
+
+// The dashboard run's row 16, its Cmd-3 (app/README.md, "Phase 2B's dashboard
+// run"; W7's Task 39). The chord is read from the key map itself, by its own
+// help: the one press, with Command held, that shows the Fleet on every
+// screen. Pressed on another root, the stream and then Settings, it shows
+// the Fleet's list in a new entry at the Fleet's path, and one Back is the
+// root it was pressed on. The case above holds the same chord from a
+// session's detail and from its pane. It types nothing and writes nothing;
+// Settings is drawn twice, at its opening and at the way back to it.
+test("theFleetsChordOpensTheFleetFromAnotherRoot", async ({ page, guard, browserName }, info) => {
+  test.skip(onAPhone(info), "the desktop projects: a keyboard");
+  const chords = keyHelp().flatMap((group) => (group.group === "anywhere" ? group.rows : []))
+    .filter((row) => row.action.type === "showFleet" && row.presses.length === 1 && row.presses.every((press) => press.meta));
+  expect(chords.map((row) => row.presses.map((press) => [press.key, press.meta, press.ctrl, press.alt, press.shift])), "the one chord that the key map gives the Fleet")
+    .toEqual([[["3", true, false, false, false]]]);
+  const key = chords[0]?.presses[0]?.key ?? "";
+
+  await openStream(page);
+  const app = page.getByTestId("app");
+  const roots: readonly (readonly [string, () => Promise<void>])[] = [["stream", () => toTheStream(page)], ["settings", () => openSettings(page)]];
+  for (const [root, reach] of roots) {
+    await reach();
+    await expect(app, "the root " + root).toHaveAttribute("data-route", root);
+    const held = await entryOf(page);
+    expect(held.path, "the path of the root " + root).toBe("/" + root);
+    await atHand(page);
+    // A tab's browser keeps the real press of Cmd and a digit for its own tabs: the event is made in the page, as an installed window hands it one.
+    expect(await keydown(page, { key, metaKey: true }), "Cmd-" + key + " on " + root + " is kept from the browser").toEqual({ prevented: true, composing: false });
+    await shows(page, "fleet", "Cmd-" + key + " on " + root);
+    expect((await entryOf(page)).entries, "the chord wrote one entry, from " + root).toBe(held.entries + 1);
+    await page.goBack();
+    await expect(app, "one Back after Cmd-" + key + ", from " + root).toHaveAttribute("data-route", root);
+    await expect(page.getByTestId(root), "the screen of the root " + root).toBeVisible();
+    expect([(await entryOf(page)).path, (await entryOf(page)).state], "the entry Back returned to, " + root).toEqual([held.path, held.state]);
+  }
+  await takeSettingsReports(guard, browserName, 2);
 });
 
 // W7's Task 25: the key map knows the pane as a screen of its own, so the

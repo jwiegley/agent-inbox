@@ -61,7 +61,7 @@ import { SWIPE_BUTTON_PX } from "../src/core/stream/swipe";
 import { isUuid } from "../src/core/wire/ids";
 import { expect, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
 import { openSettings, takeSettingsReports, toTheStream } from "./support/appPage";
-import { agentIds, agentsAfter, box, chatRow, message, openChat, openSessionChat, own, ownDevice, recordLines, said, say, taps } from "./support/chat";
+import { agentIds, agentsAfter, box, chatRow, message, ON_ITS_WAY, openChat, openSessionChat, own, ownDevice, recordLines, said, say, taps } from "./support/chat";
 import { readEnv } from "./support/env";
 import {
   answerMenuInThePane, declare, fleet, later, laterSoon, MENU_OPEN, menuOf, openForm, paneHolds, paneText, queueOff, queueOn, scan, settleMenu, STRICT_TAKEN, times, typedIn,
@@ -94,9 +94,9 @@ const DRAFT = "half a thought, kept";
 const ROW11_REASON = "the composer holds a draft";
 const EMPTY_REASON = "the composer holds a second draft";
 
-// hera's lines under a message (C11.4), each as hera composed it: for one on its way; for one that a working session
-// queued; for one that agent-deck refused at a menu; and for one sent by the direct route.
-const ON_ITS_WAY = /^(?:Sending|Saved|Sent; no reply matched yet|Sent \d{2}:\d{2}:\d{2})$/;
+// hera's lines under a message (C11.4), each as hera composed it: for one on its way, which is support/chat.ts's
+// ON_ITS_WAY; for one that a working session queued; for one that agent-deck refused at a menu; and for one sent by
+// the direct route.
 const QUEUED_LINE = "Queued; the session is working";
 const NOT_SENT_AT_A_MENU = "Not sent: a menu or a draft is open in the session";
 const SENT_NO_REPLY = "Sent; no reply matched yet";

@@ -11,23 +11,40 @@
 // row that K brings into view from above, which stands clear of its
 // section's heading (the parity pass, Task 18); and,
 // last, that nothing of the fleet is in any store. Each test is named for
-// its row. Rows 8, 10 to 12 and 15 are fleet-detail.spec.ts's.
+// its row. Rows 8, 10 to 12 and 15 are fleet-detail.spec.ts's. And two
+// clauses of the run that no browser held until the parity pass's Task 39,
+// each on a device of the test's own: row 8's, a message sent in the chat
+// that the Fleet's three taps reach, and the session's reply; and row 13's,
+// a message to the conductor's session that the fleet only lists, which
+// hera holds with nothing sent, and says so.
 //
 // The run has one fleet, which the four projects use one after another, and
 // this file runs on the worker's own profile, so that its last test reads
 // the stores of the page that every test before it drew the Fleet in. A test
 // that sets the fleet puts it back in a `finally` and then waits until the
-// page reads it as it began. Nothing here types into a pane: the chats of
-// dev-positron and conductor-dev-ops that rows 9 and 13 open are opened and
-// left, with nothing written into them; conductor-dev-ops has none until row
-// 13 makes it, an item of hera's store that outlives a reset of the fleet.
+// page reads it as it began. The rows' own tests type into no pane: the
+// chats of dev-positron and conductor-dev-ops that rows 9 and 13 open are
+// opened and left, with nothing written into them; conductor-dev-ops has
+// none until row 13 makes it, an item of hera's store that outlives a reset
+// of the fleet.
+//
+// What the two cases of Task 39 type and leave, in a project. One typed
+// operation: row 8's message, a line in dev-prose's pane, which the session
+// replies to; row 13's is held by hera, the session having no pane, and
+// types nothing. They leave dev-prose's chat in the stream with the reply
+// as its newest message, as the chat's own row 7 leaves it; in
+// conductor-dev-ops's chat one more message of John's held under its Send
+// again, and that chat out of the stream, by Done for now where the message
+// brought it in; and no device of their own active.
 import type { Locator, Page, Request } from "@playwright/test";
 import { ROWS_AGAIN_MS, ROWS_MOST, ROWS_PACE_MS } from "../src/core/side/visible";
 import { expect, LIVE_WAIT_MS, paced, test } from "./fixtures";
+import { agentsAfter, message, ON_ITS_WAY, ownDevice, recordLines, said } from "./support/chat";
 import { readEnv } from "./support/env";
 import { conductorRow, lastFleet, openFleet, openSession, paneRequests, restoreFleet, sessionRow, setFleet, topicRow } from "./support/fleetPage";
 import { idle, ratioOf } from "./support/look";
-import { ACT_WAIT_MS, dump, member, setVisibility, waitedOut, watch, WRITE_WAIT_MS } from "./support/page";
+import { ACT_WAIT_MS, dump, member, RECORDED_WAIT_MS, setVisibility, waitedOut, watch, WRITE_WAIT_MS } from "./support/page";
+import type { Watched } from "./support/page";
 
 // The nine words of C3.8, each by the status hera serves: the test's own table, which no file of the client is read for.
 const WORDS: Readonly<Record<string, string>> = {
@@ -91,6 +108,18 @@ const FLEET_ONLY_TEXTS: readonly string[] = ["turn running", "background workflo
 const SAID_HEAD = 40;
 // A session's id, as hera names one (C0.5).
 const SESSION_ID = /^[0-9a-f]{8}-\d+$/;
+
+// The two sessions that the cases of Task 39 write to: one with a pane, which replies, and the conductor's, which the fleet only lists.
+const PROSE = "dev-prose", OPS = "conductor-dev-ops";
+// What John writes to each: row 8's message as the native run sent it, and row 13's.
+const ROW8_TEXT = "Append speed matters more here.";
+const ROW13_TEXT = "Hold the fixture pins as they are.";
+// hera's line for a send that it held with nothing sent (C11.4; vocab.py's row `held_unsent`), and the client's word beside it.
+const HELD_UNSENT = "Held: nothing sent";
+const SEND_AGAIN = "Send again";
+// How long the session has to reply to a message, and a case that pairs a device, opens the Fleet and waits for a reply.
+const REPLY_WAIT_MS = 60_000;
+const CHAT_TEST_MS = 240_000;
 
 // Every said line that hera served a page of this file (GET /v1/sessions), by its session's id: row 17 looks for
 // those of the sessions that only the fleet's reads bring.
@@ -180,6 +209,37 @@ async function rowsOnScreen(page: Page): Promise<{ ever: string[]; now: [string,
   if (typeof ever !== "object" || ever === null || typeof now !== "object" || now === null || typeof drawn !== "number")
     throw new Error("the page records no rows on screen: the recorder is added before the page is loaded");
   return { ever: Object.keys(ever), now: Object.entries(now).map(([id, last]): [string, string | null] => [id, typeof last === "string" ? last : null]), drawn };
+}
+
+// The chat's screen once a page of the messages of the chat of the session `session` has come.
+function listedChat(page: Page, session: string): Locator {
+  return page.locator('[data-testid="chat"][data-listed="true"][data-item="chat:' + session + '"]');
+}
+
+// The chat of the session `title`, reached from the Fleet as John reaches it, by three taps: the session's row, and
+// Chat at the foot of its detail, which asks hera for that session's chat. The session's id, once the chat is listed.
+async function chatFromTheFleet(page: Page, title: string): Promise<string> {
+  await openFleet(page);
+  const session = await openSession(page, title);
+  await page.getByTestId("detail-chat").click();
+  await expect(listedChat(page, session), "the chat of " + title + ", listed").toBeVisible({ timeout: WRITE_WAIT_MS });
+  return session;
+}
+
+// What hera answered each message that the context's pages posted so far, by its status.
+function answered(seen: Watched): number[] {
+  return seen.responses("POST", "/messages").map((answer) => answer.status);
+}
+
+// The line that hera served for John's message `id` (`delivery.line`, C2.2), in the newest page of a chat's messages
+// that holds the message among those answered after the first `skip` of them; null while none of those holds it.
+function servedLine(seen: Watched, id: string, skip: number): unknown {
+  for (const page of seen.responses("GET", "/messages").slice(skip).reverse()) {
+    const messages = member(page.json, "messages");
+    const mine = (Array.isArray(messages) ? messages : []).find((one: unknown) => member(one, "message_id") === id);
+    if (mine !== undefined) return member(member(mine, "delivery"), "line") ?? null;
+  }
+  return null;
 }
 
 // What the entry in front holds.
@@ -496,6 +556,68 @@ test("row13AConductorThatIsNeithersIsASessionWithItsMark", async ({ page, profil
   await expect(page.getByTestId("chat")).toHaveAttribute("data-item", "chat:" + id, { timeout: WRITE_WAIT_MS });
   await expect(page).toHaveURL(ITEM_URL);
   expect(seen.bodies("POST", "/v1/chats")).toEqual([{ session: id }]);
+});
+
+// Row 8's clause that the dashboard's specs left to the chat's (the parity pass's Task 39): the message and its
+// reply. On a device of the test's own, under no hold: the Fleet, dev-prose's row, its detail and Chat are the three
+// taps to the composer; the message is taken, the strip names the session, the message reads one of hera's lines
+// for a message on its way, and the session's reply joins after it, as row 7 of the chat's own specs waits for it.
+test("aMessageToASessionAndItsReplyShowInItsChat", async ({ fresh }) => {
+  test.setTimeout(CHAT_TEST_MS);
+  const { page, seen } = await ownDevice(fresh, 0);
+  await chatFromTheFleet(page, PROSE);
+  const lines = await recordLines(page);
+
+  const id = await said(page, seen, ROW8_TEXT);
+  await expect.poll(() => answered(seen), { message: "hera took the message", timeout: WRITE_WAIT_MS }).toEqual([202]);
+  await expect.poll(async () => (await lines.strip()).map(([line]) => line), "the strip's lines").toContain("Message to " + PROSE);
+  await expect.poll(() => lines.delivery(id), { message: "the lines under the message", timeout: REPLY_WAIT_MS }).toContainEqual(expect.stringMatching(ON_ITS_WAY));
+  await expect.poll(() => agentsAfter(page, id), { message: "an agent message joins after John's", timeout: REPLY_WAIT_MS }).toBeGreaterThan(0);
+  expect(seen.bodies("POST", "/messages"), "one message was posted").toHaveLength(1);
+});
+
+// Row 13's clause, a message to a conductor that the fleet only lists (the parity pass's Task 39). The native run's
+// row read a held message: the fleet's stand-in for agent-deck refuses a session with no pane, and hera holds the
+// message with nothing sent. On a device of the test's own, under no hold: conductor-dev-ops's chat, opened as row
+// 13 opens it; a message, which hera takes; and the message comes to offer Send again. The page is then loaded
+// again, so that it reads the chat's messages from hera, and the line that hera served for that message is the one
+// the page draws, letter for letter, which is hera's line for a send that it held with nothing sent. The chat is
+// left out of the stream: the message brought it in where no project before had left it for now, and Done for now
+// takes it out again, so that no later spec finds a row more in its stream.
+test("aMessageToAConductorWithNoPaneIsHeldAndSaysSo", async ({ fresh }) => {
+  test.setTimeout(CHAT_TEST_MS);
+  const { page, seen } = await ownDevice(fresh, 0);
+  const session = await chatFromTheFleet(page, OPS);
+
+  const id = await said(page, seen, ROW13_TEXT);
+  await expect.poll(() => answered(seen), { message: "hera took the message", timeout: WRITE_WAIT_MS }).toEqual([202]);
+  const drawn = message(page, id).getByTestId("delivery-line"), again = message(page, id).getByTestId("send-again");
+  await expect(again, "the held message offers Send again").toHaveText(SEND_AGAIN, { timeout: RECORDED_WAIT_MS });
+
+  // Loaded again on the chat, the page reads its messages from hera: what hera served for this one, and what the page draws.
+  const before = seen.responses("GET", "/messages").length;
+  await paced(page);
+  await page.reload();
+  await expect(listedChat(page, session), "the chat, listed again after the load").toBeVisible({ timeout: LIVE_WAIT_MS });
+  await expect.poll(() => servedLine(seen, id, before), { message: "hera served a line for the message", timeout: WRITE_WAIT_MS }).not.toBeNull();
+  const served = servedLine(seen, id, before);
+  await expect.poll(() => drawn.textContent(), "the page draws the line that hera served, letter for letter").toBe(served);
+  expect(served, "hera's line for a send that it held with nothing sent").toBe(HELD_UNSENT);
+  await expect(again).toHaveText(SEND_AGAIN);
+  expect([seen.bodies("POST", "/messages").length, seen.bodies("POST", "/resend").length], "one message was posted, and none sent again").toEqual([1, 0]);
+
+  // The chat out of the stream again. The bottom offers Next after a send until the composer changes (S7.2): it is
+  // written in and emptied, and the bottom then says whether the chat stands in the stream, where Done for now
+  // takes it out, or was left for now by a project before, where John's message does not bring it back (S7.3).
+  const chat = page.getByTestId("chat"), composer = page.getByTestId("composer");
+  await composer.fill("x");
+  await expect(chat).toHaveAttribute("data-bottom", "send");
+  await composer.fill("");
+  await expect(chat).toHaveAttribute("data-bottom", /^(?:doneForNow|next)$/, { timeout: RECORDED_WAIT_MS });
+  if ((await chat.getAttribute("data-bottom")) === "doneForNow") {
+    await page.getByTestId("done-for-now").click();
+    await expect.poll(() => seen.responses("POST", "/done").map((answer) => answer.status), { message: "hera took Done for now", timeout: WRITE_WAIT_MS }).toEqual([202]);
+  }
 });
 
 test("row14ATopic", async ({ page }) => {

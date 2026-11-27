@@ -14,7 +14,10 @@
 // no repository holds, so hera refuses its approval, `unknown_commit`, and
 // the approved router copy of the run stays what the setup approved (the
 // pre-flight ruling F21: an approval that hera accepts changes the copy for
-// the rest of a run, and is proved by the unit tests).
+// the rest of a run). An approval that hera accepts is
+// zzzz-review-approve.spec.ts's, of a commit that the fixture fleet makes
+// for it (`dev-fleet review`), in the last project alone and behind every
+// other file that blocks the service worker; the unit tests hold it in core.
 //
 // What the file types and leaves, in a project: no typed operation; one
 // approval sent and refused, which hera records as refused; the approved
