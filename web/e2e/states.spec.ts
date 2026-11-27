@@ -7,9 +7,10 @@
 // joined to hera's own answer to the page's syncs on its way to the page
 // (`join` of support/page.ts, by `alter`): the request is the page's own, signed, and hera's to judge, and
 // the page reads the item as it reads any that a sync brings. hera holds no
-// such item, so no test here sends a write for one: what hera would say to an
-// answer to a form's step or to a fifth option is judged by no test of this
-// run (web/README.md, "The digest, judged by the gateway"). And two states
+// such item, so no test here sends a write for one: what hera says to an
+// answer to a form's step and to an option past the bar's four is judged in
+// form.spec.ts, on the form and the menu of seven that the fleet opens
+// (web/README.md, "The digest, judged by the gateway"). And two states
 // that the fleet does reach and no other spec holds: an item that is resolved
 // while it is read, and the count of the questions marked read at the end of
 // a pass. And, by the parity pass's Task 33, case 44 of the reviews' list: an

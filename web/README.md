@@ -2855,14 +2855,17 @@ a device, and nothing above stands for them:
   and WebKit's own worker taking a push at all.
 
 **The digest, judged by the gateway** (`e2e/digest.spec.ts`,
-`e2e/zz-steward.spec.ts`; the design's 7.6). hera computes its own digest of
-an item as it stands and refuses an answer that carries another, so these
-tests leave the verdict to it: a 202 says that the page hashed what hera
-holds, and a 409 `item_changed` that it hashed what it showed. What a digest
-must be is said by the client's own `digestOfItem`, run in Node on the item
-as hera served it to the page (`watch`).
+`e2e/form.spec.ts`, `e2e/zz-steward.spec.ts`; the design's 7.6). hera
+computes its own digest of an item as it stands and refuses an answer that
+carries another, so these tests leave the verdict to it: a 202 says that
+the page hashed what hera holds, and a 409 `item_changed` that it hashed
+what it showed. What a digest must be is said by the client's own
+`digestOfItem`, run in Node on the item as hera served it to the page
+(`watch`).
 `AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/digest.spec.ts
-e2e/zz-steward.spec.ts` runs them, in about a minute for each project.
+e2e/form.spec.ts e2e/zz-steward.spec.ts` runs them, in about a minute for
+each project, and for `form.spec.ts` a minute more in a phone project and a
+minute and a half in a desktop one.
 
 | Test | Spec | What it holds | Projects |
 |---|---|---|---|
@@ -2870,6 +2873,8 @@ e2e/zz-steward.spec.ts` runs them, in about a minute for each project.
 | `aTapOnAVersionHeraNoLongerHoldsIsRefusedAndTheBarThenReadsChanged` | digest | 7.6's change case: a tap on a version hera does not hold carries that version's digest and is refused 409 `item_changed`; the strip reads hera's line, the bar says that the item changed (`changedShowNewVersion`) over the version John read, and the new version takes an answer | all four |
 | `theDigestIsNeverTheServedValueSentBack` | digest | an item served with a digest that is not its own: the page says so (`C5.1: display digest differs`), and its answer carries the digest the page computed, which hera takes | all four |
 | `aRowsButtonKeyAndSwipeCarryTheDigestOfTheRowAsDrawn` | digest | 7.6 item 4, case 19 of the reviews' list, by the parity pass's Task 32, on a device of the test's own: `dev-menu`'s item is altered on its way to the page, one revision back and under another title, with the digest that hera serves of its own, newer item left on it, for which the page says `C5.1: display digest differs`; the row reads the earlier title; and an answer from the row, by a digit on the selected row and by the row's own button in the desktop projects and by a full swipe in the phone projects, carries the client's own digest of the row as drawn, neither hera's nor the one served, which hera refuses 409 `item_changed` each time; nothing reaches the pane | all four; the key and the button in the desktop projects, the swipe in the phone projects |
+| `aFormIsAnsweredStepByStepAndItsReviewSubmits` | form | 6.11, 7.6 and C1.2's Form, by the parity pass's Task 36, on the form that the fleet opens in place of `dev-menu`'s menu (`menuOf("form")`), on a device of the test's own under no hold: one item, at each of its three steps as hera last served it whole to the page: `Which lanes should the evaluation cover?` as step 1 of 3, `Which records should the evaluation keep?` as step 2 of 3, and the review, `Ready to submit your answers?`, as step 3 of 3; the panel's question is the served one, its step line the served step of its steps, and its options the served keys, labels and recommended one in order, the labels being the pane's rows without Claude's mark; the first option tapped is one answer more, 202, with the served key, the path `screen` and the client's own digest of the served item; the pane then stands at the next tab or at the review, and after a pass the same item's row is in the stream again and reads the next step's question; after the third the pane says `Using All lanes (Recommended) and Every record (Recommended) for the evaluation.`; the three digests differ, and the page said of no step that its served digest differed; `dev-menu` is brought back to its own menu (`settleMenu`) | all four |
+| `aMenuOfSevenShowsFourOnItsBarAndAnswersFromItsSheet` | form | 6.4 and 7.6, by the parity pass's Task 36, on the menu of seven that the fleet opens in place of `dev-menu`'s menu (`menuOf("seven")`), on a device of the test's own under no hold: the item as hera served it whole has the seven options of the pane's rows, the first recommended, and no form; the bar shows the first four as served, the first of them recommended, and no step line; More options opens the sheet of all seven as served, in order, and answers nothing; the sixth, which only the sheet lists, tapped there closes the sheet and is one answer, 202, with the sixth served key, the path `screen` and the client's digest of the served item, and the pane says `Using Export for the evaluation.`; with a keyboard, on a second such menu, an item of its own, the key 7 answers the seventh option, which the bar does not show and with the sheet never opened: one write to the item, an answer, 202, with the seventh served key, the path `keyboard` and that item's digest, and the pane says `Using Archive for the evaluation.`; `dev-menu` is brought back to its own menu | all four; the key in the desktop projects |
 | `theSendKeySendsTheLetterSheetOnceWhereverTheFocusIs` | zz-steward | the letter sheet's send key, Cmd-Return or Ctrl-Return: one answer with the letter chosen, by a click or by Return on its button, with the focus on that button or in the condition's field; each undone inside its hold | desktop |
 | `aLettersSendMovesThePassOnAndARefusedSendKeepsItsSheet` | zz-steward | the letter sheet's Send: refused by hera, 409 `item_changed`, it leaves the sheet, the letter, the condition and hera's line, and no answer in the time log; taken, it moves the pass on and leaves one record, answered, with the letter and the path `screen`; undone inside its hold | all four |
 | `dropsConfirmationOpensOnCancelAndReturnThereDropsNothing` | zz-steward | S6.9, case 14 of the reviews' list, its focus half: Drop chosen from the steward question's menu opens its confirmation with the focus on Cancel, and Return there closes it with no request; a Drop, were one ever sent, is cut on its way and still noted | desktop |
@@ -2882,13 +2887,53 @@ e2e/zz-steward.spec.ts` runs them, in about a minute for each project.
 
 What these tests found of the page and of hera, and what they leave:
 
-- **A form's step is answered in no end-to-end test.** The fleet has no
-  form of more than one step, so the gateway judges no answer to one here,
-  though 7.6 lists it. What stands for it is
+- **A form's step and an option past the bar's four are answered, and hera
+  judges each.** Through W5 the fleet had no form of more than one step and
+  no menu of more than four options, so the gateway judged no answer to
+  either, though 7.6 lists the step: what stood for it was
   `theQuestionIndexIsTheCurrentStepsAsItStands` of `test/core/digest.test.ts`,
   which holds the step's index in the digest's document to the gateway's own
-  reading, and the form that Task 34 draws from a wire sample
-  (`e2e/states.spec.ts`).
+  reading, and the form and the six options that `e2e/states.spec.ts` draws
+  from a wire sample and answers nowhere. The parity pass gave the fleet
+  both (its Task 5: `menuOf`, above, "The fixture fleet in a test"), and its
+  Task 36's `e2e/form.spec.ts` answers them: each of a form's three steps,
+  the sixth of seven from the sheet, and the seventh by its key. Each case
+  passed as it was written, in the four projects, and was then seen to fail
+  in `chromium-desktop` with its rule taken out in a scratch change: with
+  the digest's document given the index 0 at every step
+  (`src/core/digest.ts`), hera took the first step's answer and refused the
+  second's, 409, and the page said `C5.1: display digest differs` of the
+  item; with the sheet given the bar's four alone (`moreSheet` of
+  `src/core/item/answerBar.ts`), the sheet listed four of the seven; and
+  with a key held to the options on the bar (`optionFor` of
+  `src/core/app/keyMap.ts`), the key 7 sent nothing.
+- **hera serves a label without Claude's mark.** The pane draws the
+  recommended row of a tab and of the seven with ` (Recommended)` after its
+  label, and Claude's own line after the review names each answer as its row
+  was drawn, mark and all. hera serves the label without the mark and says
+  `recommended` of the option, which the page draws as its star: so
+  `form.spec.ts` holds the page to what hera served, and what hera served to
+  the pane's rows with the mark put back after the recommended one.
+- **A form is one item, and each answered step leaves and returns.** hera
+  serves a form as one item at the step of its newest row (C1.2's Form). An
+  answered step takes the item out of the stream as any answer does, and the
+  pass that pages the next tab returns it at the next step, under the same
+  id and with another question, other options and so another digest. A page
+  that stood on the item's screen when a step was answered has moved on by
+  then: `form.spec.ts` loads the stream anew for each step and opens the
+  item from its row once the row reads that step's question. Its three
+  answers and the seven's two are five typed operations in a desktop
+  project and four in a phone one, the form's on one device and the seven's
+  on another, all into `dev-menu`'s pane at a form or a menu, where no line
+  is typed into a composer.
+- **`form.spec.ts` sets no hold on the worker's profile.** Its answers are
+  made under no hold, and the hold is a setting that a profile keeps
+  (`setHold`). The file sorts between the `fleet` files and
+  `gallery.spec.ts`, and specs after it answer on the worker's profile
+  under the hold they find there: `anOptionTapIsHeldThenRecordedAndThePaneMovesOn`
+  of `item.spec.ts` opens the stream with no hold named and expects the
+  strip's Undo. So each of its two tests pairs a device of its own
+  (`fresh`, `pairIn`), which is revoked and removed with the test.
 - **A read that a test changes arrives as a change of the item.** The page
   draws an item from the stream's snapshot at once and reads it whole behind
   that, and it keeps the version John read on screen while hera serves
@@ -2969,10 +3014,12 @@ leave:
   that is that version's own (`digestOf`), or the page's check of the served
   digest would report it (C5.1).
 - **No write is sent for a sample.** hera would refuse it as an item it does
-  not know. So a form's step and a fifth option are drawn here and answered
-  nowhere, as the plan has it: the key that shows a fifth option is pressed
-  on a protected copy of the item, where it arms and sends nothing, and a
-  routine item, on which the same key would answer, is given no key.
+  not know. So a form's step and a fifth option are drawn here and not
+  answered here: the key that shows a fifth option is pressed on a protected
+  copy of the item, where it arms and sends nothing, and a routine item, on
+  which the same key would answer, is given no key. Both are answered where
+  hera holds the item, on the form and the menu of seven that the fleet
+  opens (`e2e/form.spec.ts`; above, "The digest, judged by the gateway").
 - **A sample needs the fleet.** The samples are items of the host `hera`. A
   gateway without the fixture fleet reports that host as out of reach, and
   the rows of the samples are then gathered under its group, shut. So
@@ -4416,10 +4463,14 @@ is owed before the merge:
 And what the phase found and did not settle, each recorded where it was
 found:
 
-- A form's step and a menu of more than four options have no fixture: both
-  are drawn from a wire sample and answered in no end-to-end test (above,
-  "Positron, hostile text, and the states the fleet cannot reach"). The
-  gateway stream is to be asked for a fixture form before the parity pass.
+- A form's step and a menu of more than four options had no fixture in W2:
+  both were drawn from a wire sample and answered in no end-to-end test
+  (above, "Positron, hostile text, and the states the fleet cannot reach").
+  The gateway stream was asked for a fixture form, and the parity pass has
+  both: the fleet opens a form of two questions and its review, and a menu
+  of seven options, and `e2e/form.spec.ts` answers each step of the one and
+  the sixth and seventh options of the other, each answer judged by hera
+  (above, "The digest, judged by the gateway").
 - A row of more than three options had its own buttons across its first
   line (the same section). It was ruled (Q27) and has the buttons of a row
   of three now; what the ruling cost is that such a row draws no button
