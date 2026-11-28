@@ -69,7 +69,8 @@ import type { Root } from "../core/app/nav";
 import { AppOver, screenNow, standsAt } from "../core/app/over";
 import type { ScreenHolder } from "../core/app/over";
 import type { PaletteTarget } from "../core/app/palette";
-import { cleanHistoryState, listStep, pageTitle, parseRoute, passAt, passOwed, passStep, pushRoute, pushScreen, pushStep, replaceWithPath, routePath, routeToldByWorker, toldStep, wayBack } from "../core/app/routes";
+import { cleanHistoryState, listStep, pageTitle, parseRoute, passAt, passOwed, passStep, positronInFront, pushRoute, pushScreen, pushStep, replaceWithPath, routePath, routeToldByWorker, toldStep,
+  wayBack } from "../core/app/routes";
 import type { HistoryState, PassAt, Route } from "../core/app/routes";
 import { takeEntry } from "../core/app/sheets";
 import type { ThemeController } from "../core/app/theme";
@@ -220,10 +221,10 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
   // One of the roots, by its entry of the navigation or by its keys: a new
   // history entry at the root's path, whose state holds nothing yet, and no
   // load of the page. Whether one is written is core's to say (rootStep of
-  // nav.ts): the root already shown gets no second entry, unless a side
-  // screen stands on it, a session's detail, a steward's, a topic or a pane,
-  // from which the press returns to the root's own list, with Back the way
-  // to that screen again.
+  // nav.ts): the root already shown gets no second entry, unless a screen
+  // pushed over it is in front, a session's detail, a steward's, a topic, a
+  // pane or the router review over Health, from which the press returns to
+  // the root's own screen, with Back the way to that screen again.
   const navigate = (root: Root): void => {
     if (rootStep(route.value.name, root, entry.value).entry) pushRoute(history, { name: root });
     stand({ name: root }, false);
@@ -309,13 +310,17 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
   };
 
   // What the stream's list pushes, a row's open, its menu's Open pane and its
-  // Chat: a push, but for the row of the item that lies under the side screen
-  // in front, whose open is the way back to that item (listStep of
-  // routes.ts): a push of it would write nothing at the path already shown,
-  // and leave the side screen in front.
+  // Chat, is core's to say (listStep of routes.ts): the step of a push, taken
+  // as any push's is, but for the row of the item that lies under the side
+  // screen in front. A push of that row's open would write nothing at the
+  // path already shown, and leave the side screen in front: it is the way
+  // back to the item, or, where the pass moved on beneath the side screen or
+  // ended there, one new entry over that screen, on a new pass at the row's
+  // item, so that the first press shows the item.
   const pushFromList = (to: Route, state: JsonValue): void => {
-    if (listStep(route.value, to, state, inFront.value, entry.value) === "back") back();
-    else push(to, state);
+    const step = listStep(route.value, to, state, inFront.value, entry.value);
+    if (step === "back") back();
+    else take(step, to, state);
   };
 
   // The keys (section 8). One listener for the page: it reads the press off
@@ -558,16 +563,19 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
 
   // The title carries the count the Inbox entry's badge carries, so that the
   // two agree; and while the item on screen is a Positron item, as its
-  // screen says, and before that as far as the stream's rows say, it names
-  // no count and no item (P9). Nor does it under a side screen whose title
-  // may name nothing of its session: a session's detail, a steward's and a
-  // pane, each from its first drawing and until the fleet has said that the
-  // session is no Positron one. The judgement is core's, whole
-  // (positronTitled); it follows the fleet's model, and the root is drawn
-  // again when the judgement changes, not at each move of the fleet's clock.
+  // screen has said of the pass in front, and before that as far as the
+  // stream's rows say, it names no count and no item (P9): core's judgement
+  // (positronInFront of routes.ts), which reads nothing that the screen of
+  // an earlier pass said, so that no count shows for the one drawing that
+  // opens a Positron item over a personal one. Nor does it under a side
+  // screen whose title may name nothing of its session: a session's detail,
+  // a steward's and a pane, each from its first drawing and until the fleet
+  // has said that the session is no Positron one. The judgement is core's,
+  // whole (positronTitled); it follows the fleet's model, and the root is
+  // drawn again when the judgement changes, not at each move of the fleet's
+  // clock.
   const counts = signalOf(app.counts).value;
-  const itemIsPositron = shownTag !== null && session !== null
-    && (inFront.value?.positron ?? session.stream.rows.some((item) => item.tag === shownTag && item.positron));
+  const itemIsPositron = session !== null && positronInFront(route.value, saidUnder(inFront.value, beganTag, passCount), session.stream.rows);
   const sideTitled = useComputed(() => {
     const pairing = signalOf(app.session).value, onTop = sideScreenOf(entry.value);
     if (pairing !== null && onTop !== null) void signalOf(pairing.fleet.state).value;

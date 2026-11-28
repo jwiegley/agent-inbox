@@ -34,13 +34,15 @@
 // stay (case 33; an item's sheets are item.spec.ts's); and, on a phone, the
 // place John comes back to from the thirtieth row of a host's group, which
 // is opened again, the row in view and selected until the next touch (case
-// 36).
+// 36). And the fix wave's Task 54: the row of the item under its own pane,
+// pressed where the pass has moved on beneath that pane, which shows its
+// item at the first press.
 //
 // The run has one fleet, which the four projects use one after another, and
 // a question that one test answered stays answered. So each test that needs
 // a question asks for it first (`openForm`), and ends with its own write
 // settled: undone inside its hold, or applied.
-import type { Locator, Page } from "@playwright/test";
+import type { Locator, Page, Route } from "@playwright/test";
 import { fixture } from "../test/support/node";
 import { expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test } from "./fixtures";
 import { CONFLICT_LINE, digestOf, objectOf, underTheTitle } from "./support/digest";
@@ -2486,6 +2488,108 @@ test("openPaneTwiceFromARowsMenuIsOneEntry", async ({ fresh }, info) => {
   await expect(item).toHaveAttribute("data-item", first);
   expect(await state()).toEqual({ v: 1, item_id: first });
   expect(itemWrites(seen), "nothing was written to any item").toEqual([]);
+});
+
+// The whole-branch review's C12 (the fix wave's Task 54; `listStep` of src/core/app/routes.ts). The row of the item
+// under its own pane is the way back to that item only while the item's screen beneath the pane still has it in
+// front. Where the pass moved on beneath the pane, Back would show another item, and the row's open was a push that
+// wrote no entry and began a new pass under the pane, which stayed in front: the row was dead on its first press.
+//
+// Under a pane no key and no Undo moves the pass: the item's screen takes none of them while it is covered. The pass
+// moves beneath a pane where an Undo pressed on the item's screen is answered by hera only once the pane stands,
+// and that is what is staged. dev-permission's question is opened from its row. Beside it, dev-menu's question is
+// answered by its row's own button, inside a hold, and the strip's Undo is pressed: the Undo is the item's screen's,
+// which comes back to the item of the write once hera has answered. hera's answer is held back by the test, the
+// hold dropped on hera meanwhile; dev-permission's pane is pushed over its item from the row's menu; and the answer
+// is let go. Beneath the pane the pass is on dev-menu's question now. The list says so: the row that reads as
+// selected is the row of the item in front, and it is dev-menu's, while the path and the pane are dev-permission's
+// still. One click on dev-permission's row then shows its question: one entry over the pane's, at the same path,
+// which names the item and no pane. The pane's own entry lies under it, one Back of the browser away, and a second
+// Back leaves the pane for the item beneath it. The one write is dev-menu's answer, undone inside its hold.
+test("oneClickOnTheRowOfTheItemUnderAPaneShowsItWhereThePassMovedOnBeneath", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: the list beside the item's pane, and a pointer that hovers");
+  test.setTimeout(STILLNESS_TEST_MS);
+  openForm("dev-menu");
+  openForm("dev-permission");
+  const seen = watch(fresh);
+  const { page } = await pairIn(fresh, uniqueName("beneath"));
+  await openStream(page, HOLD_S);
+  const item = page.getByTestId("item"), paneScreen = page.getByTestId("pane"), undo = page.getByTestId("strip-undo");
+  const menu = question(page, "dev-menu"), permission = question(page, "dev-permission");
+  const entries = (): Promise<number> => page.evaluate(() => history.length);
+  const state = (): Promise<unknown> => page.evaluate(() => history.state as unknown);
+  const path = (): string => new URL(page.url()).pathname;
+  await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+  const menuId = (await menu.getAttribute("data-item")) ?? "";
+
+  // hera's answer to the Undo, its `DELETE` of the hold, which reaches hera at once and is kept from the page until the test lets it go.
+  let letGo: () => void = () => undefined, taken: () => void = () => undefined;
+  const heldBack = new Promise<void>((resolve) => { letGo = resolve; }), dropped = new Promise<void>((resolve) => { taken = resolve; });
+  const holds = (url: URL): boolean => url.pathname.startsWith("/v1/holds/");
+  const late = async (route: Route): Promise<void> => {
+    if (route.request().method() !== "DELETE") {
+      await route.fallback();
+      return;
+    }
+    const response = await route.fetch();
+    taken();
+    await heldBack;
+    await route.fulfill({ response });
+  };
+  await page.route(holds, late);
+  try {
+    // dev-permission's question; beside it, dev-menu's is answered from its row, and hera holds the answer.
+    const under = await open(page, permission), itemPath = path();
+    await menu.hover();
+    await rowButton(menu, "answer:2").click();
+    await expect(page.getByTestId("strip-line")).toHaveText("Answered 2 \u00B7 dev-menu");
+    await expect.poll(() => seen.responses("POST", "/answer").map((one) => one.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+    await expect(item, "the item beside the list stands open").toHaveAttribute("data-item", under);
+
+    // Undo, the item's screen's: hera drops the hold, and its answer does not reach the page yet.
+    await undo.click();
+    await dropped;
+
+    // dev-permission's pane over its item, meanwhile: an entry at the same path, whose state names the pane.
+    await openPaneFromTheMenuOf(permission);
+    await expect(paneScreen).toBeVisible();
+    await expect(page.getByTestId("pane-title")).toHaveText("Pane dev-permission");
+    const paned = await state(), stacked = await entries();
+    expect([path(), paned]).toEqual([itemPath, { v: 1, item_id: under, session_id: expect.stringMatching(SESSION_ID), view: "pane" }]);
+
+    // hera's answer comes: beneath the pane the pass goes back to dev-menu's question, which the list marks as the item in front. The pane stands, and the path and
+    // the entry are as they were.
+    letGo();
+    await expect(undo).toHaveCount(0, { timeout: WRITE_WAIT_MS });
+    await expect(menu).toBeVisible({ timeout: WRITE_WAIT_MS });
+    await expect(menu, "beneath the pane the pass is on the item of the write").toHaveAttribute("data-selected", "true", { timeout: WRITE_WAIT_MS });
+    await expect(permission).not.toHaveAttribute("data-selected", "true");
+    await expect(paneScreen).toBeVisible();
+    expect([path(), await entries(), await state()], "the pane's entry is in front still").toEqual([itemPath, stacked, paned]);
+
+    // One click on the row of the item under the pane: its item shows, in one entry over the pane's.
+    await permission.getByTestId("row-open").click({ position: ROW_START });
+    await expect(paneScreen, "the first press on the row of the item under the pane shows the item").toHaveCount(0);
+    await expect(item).toHaveAttribute("data-item", under);
+    await expect(item).toHaveAttribute("data-bar", "options");
+    await expect(permission).toHaveAttribute("data-selected", "true");
+    expect([path(), await entries(), await state()], "one entry over the pane's, at the same path, which names the item and no pane")
+      .toEqual([itemPath, stacked + 1, { v: 1, item_id: under }]);
+
+    // The pane's own entry lies under the new one, one Back of the browser away; and a second Back leaves the pane for the item beneath it.
+    await page.goBack();
+    await expect(paneScreen, "one Back returns to the pane's entry").toBeVisible();
+    expect([path(), await state()]).toEqual([itemPath, paned]);
+    await page.goBack();
+    await expect(paneScreen, "a second Back leaves the pane").toHaveCount(0);
+    await expect(item).toHaveAttribute("data-item", under);
+    expect(await state()).toEqual({ v: 1, item_id: under });
+  } finally {
+    letGo();
+    await page.unroute(holds, late);
+  }
+  expect(itemWrites(seen), "the one answer, undone inside its hold, and nothing else").toEqual([write(menuId, "answer")]);
+  expect(seen.bodies("POST", "/answer")).toHaveLength(1);
 });
 
 // Case 33 of the reviews' list, what stands over the list (the look-and-feel addendum, 4.15; `drawn` of

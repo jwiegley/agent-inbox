@@ -1361,8 +1361,9 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     // gives the drawing no sheet, and lets go of the one that was open.
     expect(shell).toContain("push={pushFromList} hidden={covered.value} layout={layout.value}");
     // What the list pushes goes through core's rule for it (listStep of app/routes.ts, held by routes.test.ts), and through nothing else: the row of the item that lies
-    // under the side screen in front is the page's own way back, and every other open from the list is the push it was. No other screen is handed that.
-    expect(shell).toContain('if (listStep(route.value, to, state, inFront.value, entry.value) === "back") back();\n    else push(to, state);');
+    // under the side screen in front is the page's own way back, and every other open from the list is the step core makes of it, taken as any push's is: the push it
+    // was, but for the row pressed where the pass moved on beneath the side screen, which is one entry over it (the fix wave's Task 54). No other screen is handed that.
+    expect(shell).toContain('const step = listStep(route.value, to, state, inFront.value, entry.value);\n    if (step === "back") back();\n    else take(step, to, state);');
     expect(shell.match(/pushFromList\b/g)).toHaveLength(2);
     expect(readText("src/ui/stream/StreamScreen.tsx")).toContain("const stood = over.drawn(hidden, layout);");
     expect(shell.match(/new ReturnPlace\(/g)).toHaveLength(1);
@@ -1371,7 +1372,8 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(shell).toContain('end = line === null ? null : notices.showWhile(line, passingTone(line));');
     expect(shell).toContain("const unsubscribe = session.line.subscribe(show);");
     expect(shell).toContain("const title = pageTitle(titleCount(counts), positronOnScreen);");
-    expect(shell).toContain("session.stream.rows.some((item) => item.tag === shownTag && item.positron)");
+    // The stream's rows answer for the item the path names until its screen has said, by core's judgement of the title (positronInFront of app/routes.ts, held by routes.test.ts).
+    expect(shell).toContain("positronInFront(route.value, saidUnder(inFront.value, beganTag, passCount), session.stream.rows);");
   });
 
   // The row a link brought the page to (the addendum, section 6): the screen

@@ -93,12 +93,24 @@ describe("the navigation", () => {
     for (const { root } of NAV) {
       // The root itself: the entry holds nothing, or a screen's own number.
       for (const state of [{ v: 1 }, { v: 1, scroll: 120 }] as const) expect(rootStep(root, root, state), root + " " + JSON.stringify(state)).toEqual({ entry: false });
-      // A state that names no side screen: an item's id alone, a session's with no word for its screen, and a word with no session.
-      for (const state of [{ v: 1, item_id: "qna:2b3b5c56de32" }, { v: 1, session_id: "48d63b54-1793914207" }, { v: 1, view: "pane" }, { v: 1, view: "session" }] as const)
+      // A state of no screen pushed over another (pushedOver of core/app/routes.ts): an item's id alone, and a session's with no word for its screen.
+      for (const state of [{ v: 1, item_id: "qna:2b3b5c56de32" }, { v: 1, session_id: "48d63b54-1793914207" }] as const)
         expect(rootStep(root, root, state), root + " " + JSON.stringify(state)).toEqual({ entry: false });
     }
-    // The router review over Health is no side screen (sideScreenOf): Health's entry pressed there is as it was built, and writes none.
-    expect(rootStep("health", "health", { v: 1, view: "review" })).toEqual({ entry: false });
+  });
+
+  // The fix wave's Task 54 (the whole-branch review's C13): the rule is the
+  // routes' own sign of a screen pushed over another (pushedOver), and no
+  // longer the side screens' alone. So the router review over Health, which
+  // is no side screen, is left by Health's own entry as a row's screen on
+  // the Fleet is by the Fleet's (held whole by test/core/app/nav.test.ts);
+  // and a state that carries the client's word for a screen with no session
+  // beside it, which the page never writes, is judged by its word too.
+  it("theRootsOwnEntryIsJudgedByTheRoutesOwnSignOfAPushedScreen", () => {
+    expect(rootStep("health", "health", { v: 1, view: "review" })).toEqual({ entry: true });
+    for (const { root } of NAV)
+      for (const state of [{ v: 1, view: "pane" }, { v: 1, view: "session" }, { v: 1, view: "review" }] as const)
+        expect(rootStep(root, root, state), root + " " + JSON.stringify(state)).toEqual({ entry: true });
   });
 
   // The coordinator's ruling 1: the frame draws no entry any more, in any

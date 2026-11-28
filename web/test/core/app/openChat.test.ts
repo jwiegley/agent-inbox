@@ -72,9 +72,9 @@ async function bench(given: { tag?: () => Promise<TagFound> } = {}) {
 describe("the one opener of a chat asked from a list (W7, Task 25)", () => {
   it("everyListOpensAChatByTheOneOpener", async () => {
     // An item's Chat, from the stream, from the item's screen and from the History: hera opens the item's chat through the flow, and the chat comes with its tag.
-    // Chat opened on an item's screen and on a row of the History counts as a correction of John's answer to the item (S5.6), told once hera has opened it.
+    // Chat opened on an item counts as a correction of John's answer to the item (S5.6), told once hera has opened it, from whichever list it was asked.
     for (const from of ["stream", "item", "history"] as const) {
-      const corrected = from === "stream" ? [] : ["corrected:" + decision().id];
+      const corrected = ["corrected:" + decision().id];
       const b = await bench();
       expect(await openChatFromList(b.session, { item: b.item, sessionId: null, from }), from).toEqual({ chatId: ITEM_CHAT, tag: TAG, line: null });
       expect([b.asked, b.posts(b.chatOf), b.posts(CHATS), b.session.line.get()], from).toEqual([[...corrected, "tag:" + ITEM_CHAT], 1, 0, null]);
@@ -149,5 +149,31 @@ describe("the one opener of a chat asked from a list (W7, Task 25)", () => {
       .toStrictEqual([[[{ name: "item", tag: TAG }, { v: 1, item_id: ITEM_CHAT }]], ["corrected:" + opened.item.id, "tag:" + ITEM_CHAT], null, null]);
     expect([beside.pushed, beside.asked, beside.session.heldChatPushed.get(), beside.session.line.get()])
       .toStrictEqual([[[{ name: "item", tag: TAG }, { v: 1, item_id: SESSION_CHAT }]], ["tag:" + SESSION_CHAT], null, null]);
+  });
+
+  // The fix wave's Task 54, from the parity pass's Task 25 (the coordinator's
+  // ruling of 2026-11-25). The stream's row Chat told the session of no
+  // correction, where the item's screen and the History told it; natively
+  // the one opener told it for every list (`RootView.open`'s unheld
+  // opening). A Chat opened on an item is a correction of John's answer to
+  // that item (S5.6) whichever list it was asked from, told once, and only
+  // once hera has opened the chat; the Fleet names no item, and tells none.
+  it("aChatOpenedOnAnItemFromTheStreamsRowIsToldAsACorrectionAsFromEveryList", async () => {
+    const told = async (from: "stream" | "item" | "history"): Promise<string[]> => {
+      const b = await bench();
+      await openChatFromList(b.session, { item: b.item, sessionId: null, from });
+      return b.asked.filter((one) => one.startsWith("corrected:"));
+    };
+    const corrected = ["corrected:" + decision().id];
+    expect([await told("stream"), await told("item"), await told("history")]).toEqual([corrected, corrected, corrected]);
+    // A refused Chat from the stream's row is no correction: hera opened nothing.
+    const refused = await bench();
+    refused.f.on("POST", refused.chatOf, RESTARTING);
+    expect(await openChatFromList(refused.session, { item: refused.item, sessionId: null, from: "stream" })).toEqual({ chatId: null, tag: null, line: "hera is restarting." });
+    expect(refused.asked).toEqual([]);
+    // And the Fleet's chat, which names no item, tells none.
+    const fleet = await bench();
+    await openChatFromList(fleet.session, { item: null, sessionId: IDS.andoria, from: "fleet" });
+    expect(fleet.asked).toEqual(["tag:" + SESSION_CHAT]);
   });
 });

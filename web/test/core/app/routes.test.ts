@@ -8,8 +8,8 @@
 // John might have written: none of them may come back.
 import { describe, expect, it } from "vitest";
 import { layoutFor } from "../../../src/core/app/layout";
-import { cleanHistoryState, listStep, pageTitle, parseRoute, passAt, passOwed, passStep, pushRoute, pushScreen, pushStep, pushedOver, replaceWithPath, routePath,
-  routeToldByWorker, toldStep, wayBack } from "../../../src/core/app/routes";
+import { cleanHistoryState, listStep, pageTitle, parseRoute, passAt, passOwed, passStep, positronInFront, pushRoute, pushScreen, pushStep, pushedOver, replaceWithPath,
+  routePath, routeToldByWorker, toldStep, wayBack } from "../../../src/core/app/routes";
 import type { HistoryPort, HistoryState, PassAt, Route } from "../../../src/core/app/routes";
 
 // A history that records what is written to it, each call as [how, state, unused, url].
@@ -251,7 +251,9 @@ describe("what a push comes to", () => {
   // dead, and the side screen stayed in front. There the open is the way
   // back, as a panel's title over its own item is since X10 of W4's fix wave
   // (openPanelItem of core/side/screens.ts): while the item's screen under
-  // the side screen has that very item in front, or has not said yet.
+  // the side screen has that very item in front, or has not said yet. Every
+  // other open from the list is the push it was, by the step pushStep makes
+  // of it.
   it("anOpenFromTheListOfTheItemUnderAScreenPushedOverItIsTheWayBack", () => {
     const covering = [PANE, SESSION, { v: 1, steward: "nix-steward" }, { v: 1, topic: "nix-config" }].map((state) => cleanHistoryState(state));
     for (const entry of covering) {
@@ -260,23 +262,54 @@ describe("what a push comes to", () => {
       expect(listStep(A, A, OPEN, null, entry), said).toBe("back");
       // A word beside the item's id makes no other open of it.
       expect(listStep(A, A, { ...OPEN, ask: "Shall I?" }, { tag: A.tag }, entry), said).toBe("back");
-      // The pass moved on beneath the side screen, or ended there: Back would show another item than the row's, or none. It is a push, as before.
-      expect(listStep(A, A, OPEN, { tag: B.tag }, entry), said).toBe("push");
-      expect(listStep(A, A, OPEN, { tag: null }, entry), said).toBe("push");
-      // The row of another item, and an item's row while a side screen stands over a root: a push to another path.
-      expect(listStep(B, A, OPEN, { tag: B.tag }, entry), said).toBe("push");
-      expect(listStep({ name: "stream" }, A, OPEN, null, entry), said).toBe("push");
-      expect(listStep({ name: "fleet" }, A, OPEN, null, entry), said).toBe("push");
+      // The row of another item, and an item's row while a side screen stands over a root: a push to another path, an entry as any.
+      expect(listStep(B, A, OPEN, { tag: B.tag }, entry), said).toEqual({ entry: true, newPass: false });
+      expect(listStep({ name: "stream" }, A, OPEN, null, entry), said).toEqual({ entry: true, newPass: false });
+      expect(listStep({ name: "fleet" }, A, OPEN, null, entry), said).toEqual({ entry: true, newPass: false });
     }
     // A screen asked for over the item is a push, whatever is in front: Open pane of the row's menu, over the item, over a detail and over the pane itself.
-    for (const entry of [OPENED, FIRST, ...covering]) expect(listStep(A, A, PANE, { tag: A.tag }, entry), JSON.stringify(entry)).toBe("push");
-    // With the item itself in front there is nothing to go back from: a push, which writes nothing.
+    for (const entry of [OPENED, FIRST, ...covering]) expect(listStep(A, A, PANE, { tag: A.tag }, entry), JSON.stringify(entry)).toEqual(pushStep(A, A, PANE, { tag: A.tag }, entry));
+    expect([OPENED, FIRST, ...covering].map((entry) => listStep(A, A, PANE, { tag: A.tag }, entry))).toEqual([{ entry: true, newPass: false }, { entry: true, newPass: false },
+      { entry: false, newPass: false }, { entry: true, newPass: false }, { entry: true, newPass: false }, { entry: true, newPass: false }]);
+    // With the item itself in front there is nothing to go back from: a push, which writes nothing, and a new pass where the entry has not followed the pass yet.
     for (const entry of [OPENED, FIRST]) {
-      expect(listStep(A, A, OPEN, { tag: A.tag }, entry)).toBe("push");
-      expect(listStep(A, A, OPEN, { tag: B.tag }, entry)).toBe("push");
+      expect(listStep(A, A, OPEN, { tag: A.tag }, entry)).toEqual({ entry: false, newPass: false });
+      expect(listStep(A, A, OPEN, { tag: B.tag }, entry)).toEqual({ entry: false, newPass: true });
+      expect(listStep(A, A, OPEN, { tag: null }, entry)).toEqual({ entry: false, newPass: true });
     }
     // And what a push comes to under a side screen is as it was: no entry, which is why the row was dead.
     for (const entry of covering) expect(pushStep(A, A, OPEN, { tag: A.tag }, entry)).toEqual({ entry: false, newPass: false });
+  });
+
+  // The whole-branch review's C12 (the fix wave's Task 54). Where the pass
+  // moved on beneath the side screen, or ended there, Back would show
+  // another item than the row's, or none, so the open is no way back; and a
+  // push of it wrote no entry and began a new pass beneath the side screen,
+  // which stayed in front: the row was dead on its first press still, as
+  // where an Undo pressed on the item's screen was answered by hera only
+  // once a pane had been pushed over the item, and brought the pass beneath
+  // it back to the item of the write. There the open writes one entry over
+  // the side screen, in the shape of a card's (J64; toldStep): at the same
+  // path, with the row's own state, which names no side screen, and on a new
+  // pass at the row's item, so that the first press shows the item.
+  it("aRowPressedWhereThePassMovedOnBeneathASideScreenIsOneEntryOverIt", () => {
+    const covering = [PANE, SESSION, { v: 1, steward: "nix-steward" }, { v: 1, topic: "nix-config" }].map((state) => cleanHistoryState(state));
+    for (const entry of covering) {
+      const said = JSON.stringify(entry);
+      expect(listStep(A, A, OPEN, { tag: B.tag }, entry), said).toEqual({ entry: true, newPass: true });
+      expect(listStep(A, A, OPEN, { tag: null }, entry), said).toEqual({ entry: true, newPass: true });
+      // A push of it, which the list's open was, writes none: the side screen stayed in front over the new pass.
+      expect(pushStep(A, A, OPEN, { tag: B.tag }, entry), said).toEqual({ entry: false, newPass: true });
+      expect(pushStep(A, A, OPEN, { tag: null }, entry), said).toEqual({ entry: false, newPass: true });
+    }
+    // The entry it writes is the row's own open, at the path already shown: it names the item and no side screen, and its way back is the browser's, to the side screen's entry beneath it.
+    const { history, calls } = recordedHistory(PANE);
+    const step = listStep(A, A, OPEN, { tag: B.tag }, cleanHistoryState(history.state));
+    if (step !== "back" && step.entry) pushScreen(history, A, OPEN);
+    expect(calls).toEqual([["push", OPEN, "", "/item/4eb450bb3e22b520"]]);
+    expect([pushedOver(OPENED), wayBack(OPENED)]).toEqual([false, "back"]);
+    // And the pass is a new one at the row's item, whatever pass the item's screen beneath the side screen was on.
+    expect(passAt({ tag: A.tag, count: 3 }, A, A, true)).toEqual({ tag: A.tag, count: 4 });
   });
 
   // The fleet plan's pre-flight, ruling E11: a steward's detail and a topic
@@ -563,6 +596,36 @@ describe("a path the worker tells the page (10.2)", () => {
 });
 
 describe("the title", () => {
+  // The whole-branch review's C11 (the fix wave's Task 54; the coordinator's
+  // ruling of 2026-11-24 on Task 16). Whether the item on screen is a
+  // Positron item is what the item's screen has said of the pass in front;
+  // and until it has said, what the stream's rows say of the item the path
+  // names. What a screen said under an earlier pass is of an item that is in
+  // front no more (saidUnder of ui/keys.ts gives null for it, held by
+  // keys.test.ts), and is not read: a Positron item opened over a personal
+  // one is titled `Positron item` in the drawing that opens it, and no
+  // count shows for that drawing.
+  it("thePositronJudgementOfTheTitleIsOfThePassInFrontAndElseOfTheRows", () => {
+    const P: Route = { name: "item", tag: "0123456789abcdef" }, X: Route = { name: "item", tag: "fedcba9876543210" };
+    const rows = [{ tag: X.tag, positron: false }, { tag: P.tag, positron: true }];
+    // The drawing that opens the Positron item: its screen has said nothing of this pass, and the rows say what it is.
+    expect(positronInFront(P, null, rows)).toBe(true);
+    expect(positronInFront(X, null, rows)).toBe(false);
+    // An item the rows do not hold, as one opened by its link before the stream has it: no Positron item is known.
+    expect(positronInFront(P, null, [])).toBe(false);
+    expect(positronInFront(P, null, [{ tag: X.tag, positron: true }])).toBe(false);
+    // Once the item's screen has said what its pass shows, that is the judgement, whatever the rows say of the path's item: the pass moves on from it, to a
+    // Positron item and from one, and the entry's path follows a drawing later.
+    expect(positronInFront(X, { positron: true }, rows)).toBe(true);
+    expect(positronInFront(P, { positron: false }, rows)).toBe(false);
+    expect(positronInFront(P, { positron: true }, [])).toBe(true);
+    // On every other route no item is on screen, whatever a screen that is going said last.
+    for (const name of ["stream", "history", "fleet", "health", "settings", "pair"] as const) expect(positronInFront({ name }, { positron: true }, rows), name).toBe(false);
+    // So the title of the drawing that opens the Positron item names no count, where the count was read while the personal item was in front.
+    expect([pageTitle(5, positronInFront(X, { positron: false }, rows)), pageTitle(5, positronInFront(P, null, rows))]).toEqual(["Inbox (5)", "Positron item"]);
+  });
+
+
   it("the title is the client's own words and a count", () => {
     expect([pageTitle(null, false), pageTitle(9, false), pageTitle(9, true)]).toEqual(["Inbox", "Inbox (9)", "Positron item"]);
   });

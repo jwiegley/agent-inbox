@@ -6,9 +6,9 @@
 // browser's history. Nothing here names the browser: Nav.tsx draws the
 // entries and App.tsx moves the focus, writes the title and the entry.
 import { fleet, health, inbox, read, settings } from "../lines";
-import { sideScreenOf } from "../side/screens";
 import type { Counts } from "../wire/sync";
 import type { Layout } from "./layout";
+import { pushedOver } from "./routes";
 import type { HistoryState, Route } from "./routes";
 
 // A root: a screen the navigation leads to, by its route's name.
@@ -48,13 +48,15 @@ export function rootOf(route: Route["name"]): Root | null {
 // that holds nothing (pushRoute).
 //
 // - From any other route, an item's among them: a new entry.
-// - On the root itself with a side screen standing on it, a session's
-//   detail, a steward's, a topic or a pane (sideScreenOf): a new entry too,
-//   so that the root's own list is what is shown, and Back returns to that
-//   screen. The Fleet's entry pressed from a row's screen is this.
+// - On the root itself with a screen pushed over it, by the routes' own
+//   sign of one (pushedOver): a session's detail, a steward's, a topic or a
+//   pane, and the router review over Health. A new entry too, so that the
+//   root's own screen is what is shown, and Back returns to the screen that
+//   was pushed. The Fleet's entry pressed from a row's screen is this, and
+//   so is Health's pressed under the review.
 // - On the root itself with nothing over it: none, the root is in front.
 export function rootStep(shown: Route["name"], to: Root, entry: HistoryState): { entry: boolean } {
-  return { entry: shown !== to || sideScreenOf(entry) !== null };
+  return { entry: shown !== to || pushedOver(entry) };
 }
 
 // The count beside each entry; 0 draws no badge. The Inbox entry carries the

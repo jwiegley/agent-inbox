@@ -782,10 +782,9 @@ export function saidUnder<S extends { under: SaidUnder }>(said: S | null, tag: s
 
 // What is in front on the route `route`, whose entry in front holds `entry`
 // (cleanHistoryState), in a drawing of the root: `itemId`, the item the
-// detail shows, and `sessionId`, the session whose screen the entry names
-// over that item, a pane's or a session's detail's. `shown` is what the
-// item's screen has said it shows under this route and pass (saidUnder), its
-// id null once its pass has ended; null while it has said nothing.
+// detail shows. `shown` is what the item's screen has said it shows under
+// this route and pass (saidUnder), its id null once its pass has ended; null
+// while it has said nothing.
 //
 // Until the item's screen has said, the item is the one the entry names,
 // which the drawing that opens an item already holds: a row's open, a
@@ -795,10 +794,11 @@ export function saidUnder<S extends { under: SaidUnder }>(said: S | null, tag: s
 // pass only once that screen has said (passOwed of core/app/routes.ts). An
 // entry that names no item, as one opened by its link, gives none until the
 // screen says. On every other route nothing is in front, whatever a screen
-// that is going said last.
-export function inFrontOf(route: Route, entry: HistoryState, shown: { id: string | null } | null): { itemId: string | null; sessionId: string | null } {
-  if (route.name !== "item") return { itemId: null, sessionId: null };
-  return { itemId: shown === null ? entry.item_id ?? null : shown.id, sessionId: entry.session_id ?? null };
+// that is going said last. The title's judgement of a Positron item takes
+// the same rule (positronInFront of core/app/routes.ts).
+export function inFrontOf(route: Route, entry: HistoryState, shown: { id: string | null } | null): { itemId: string | null } {
+  if (route.name !== "item") return { itemId: null };
+  return { itemId: shown === null ? entry.item_id ?? null : shown.id };
 }
 
 // What a chat's screen does for its keys, each hand one thing the screen

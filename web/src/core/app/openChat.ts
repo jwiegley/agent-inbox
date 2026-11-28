@@ -6,8 +6,8 @@
 // list.
 //
 // What it does: asks hera for the chat; says the line where none comes, on
-// the page's notice; tells the session of a Chat opened on an item, where
-// that counts as a correction; and has the chat's tag of the session, by
+// the page's notice; tells the session of a Chat opened on an item, which
+// counts as a correction; and has the chat's tag of the session, by
 // which its path is written. What it does not do is push: whether the chat
 // still arrives once hera has been waited for is each list's own to judge,
 // by where the page stands then, and so is what a held Chat's return
@@ -35,7 +35,8 @@ export type ChatAsker = Pick<InboxSession, "line" | "chatOpenedOn" | "tagOf"> & 
 //   palette, and an item's menu's Chat with the session. Null with an item
 //   whose own Chat is asked for (C3.3), and for a target of the Fleet that
 //   has no session to chat with.
-// - from: the list that asks.
+// - from: the list that asks. The opener does the same for every list, and
+//   judges nothing by it: it names the asker at the call.
 export interface ChatAsked { item: Item | null; sessionId: string | null; from: "stream" | "item" | "history" | "fleet" }
 
 // What the asking came to: the chat's id with its tag and no line, or no
@@ -55,13 +56,13 @@ export type ChatFromList = { chatId: string; tag: string; line: null } | { chatI
 //   chat with (`openChat` of side/fleetModel.ts).
 //
 // A refusal's line is hera's as it stands, and nothing else is asked. Once
-// hera has opened the chat, a Chat asked on an item's screen or on a row of
-// the History is a correction of John's answer to that item, which the
-// session is told (S5.6); a row of the stream's is not told, as it never
-// was, and the Fleet names no item. The chat's tag is then had of the
-// session (`tagOf`): where none can be had the line is the session's for
-// it, as it is given, hera's own for a read refused for its rate and else
-// that the item opens when hera answers.
+// hera has opened the chat, a Chat asked on an item is a correction of
+// John's answer to that item, which the session is told (S5.6), whichever
+// list asked: a row of the stream's as the item's screen and a row of the
+// History, as natively; the Fleet names no item. The chat's tag is then had
+// of the session (`tagOf`): where none can be had the line is the session's
+// for it, as it is given, hera's own for a read refused for its rate and
+// else that the item opens when hera answers.
 //
 // Each of the two waits may last seconds. The caller judges only after them
 // whether the chat is still pushed.
@@ -81,7 +82,7 @@ export async function openChatFromList(session: ChatAsker, asked: ChatAsked): Pr
     if (opened.chatId === null) return none(opened.line);
     chatId = opened.chatId;
   }
-  if (item !== null && (asked.from === "item" || asked.from === "history")) void session.chatOpenedOn(item.id);
+  if (item !== null) void session.chatOpenedOn(item.id);
   const found = await session.tagOf(chatId);
   return found.tag === null ? none(found.line) : { chatId, tag: found.tag, line: null };
 }

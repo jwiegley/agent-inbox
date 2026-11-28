@@ -18,6 +18,7 @@ import type { DetailTop, FleetKeyEffect } from "../../src/core/side/keys";
 import { historyKeyEffect } from "../../src/core/history/screen";
 import type { HistoryKeyEffect } from "../../src/core/history/screen";
 import type { SideScreen } from "../../src/core/side/screens";
+import { positronInFront } from "../../src/core/app/routes";
 import type { HistoryState, Route } from "../../src/core/app/routes";
 import { FLEET_SEARCH, HISTORY_SEARCH, actOn, appKey, backGoes, chatKey, detailTaker, escapeOrder, fieldHasFocus, fleetKey, frontOf, historyKey, inFrontOf, inspectorKey, itemKey, itemKeyState,
   itemScreenKey, keyDown, keyEvent, keyStep, paletteArrow, passCounted, pickedIds, pressOf, pressesControl, reviewTaker, rootTaker, saidUnder, scrollHasFocus, sheetStands, sideKey,
@@ -1443,25 +1444,26 @@ describe("what the screens leave to plain code (W7, Task 16)", () => {
   // The fleet review's parked item (W4): the inspector named the stream's selected row's session for a drawing after an item opened, since the item's screen
   // says what it shows in an effect. What is in front is known in the drawing that opens the item: the item the entry in front names, until the item's
   // screen has said what it shows; from then what that screen says, since its pass moves on from the entry's item and ends, which no drawing of the root
-  // can know. The session is the one the entry names, where a screen of a session's was pushed over the item.
+  // can know. It names the item alone: the session a screen pushed over the item is of had no reader, and is read off the entry where it is wanted (the fix
+  // wave's Task 54, on the coordinator's ruling of 2026-11-24).
   it("whatIsInFrontIsKnownInTheDrawingThatOpensIt", () => {
     const POLL = "qna:2b3b5c56de32", NEXT = "qna:9f3c0d1e2a4b", ARES = "0a1b2c3d-1794000000";
     const item: Route = { name: "item", tag: "0123456789abcdef" };
     // The drawing that opens the item, by its row: the screen has said nothing yet, and the entry names the item.
-    expect(inFrontOf(item, { v: 1, item_id: POLL }, null)).toEqual({ itemId: POLL, sessionId: null });
+    expect(inFrontOf(item, { v: 1, item_id: POLL }, null)).toStrictEqual({ itemId: POLL });
     // Once the screen says what it shows, that is in front: the same item, the one its pass moved on to, or none once the pass has ended.
-    expect(inFrontOf(item, { v: 1, item_id: POLL }, { id: POLL })).toEqual({ itemId: POLL, sessionId: null });
-    expect(inFrontOf(item, { v: 1, item_id: POLL }, { id: NEXT })).toEqual({ itemId: NEXT, sessionId: null });
-    expect(inFrontOf(item, { v: 1, item_id: POLL }, { id: null })).toEqual({ itemId: null, sessionId: null });
+    expect(inFrontOf(item, { v: 1, item_id: POLL }, { id: POLL })).toStrictEqual({ itemId: POLL });
+    expect(inFrontOf(item, { v: 1, item_id: POLL }, { id: NEXT })).toStrictEqual({ itemId: NEXT });
+    expect(inFrontOf(item, { v: 1, item_id: POLL }, { id: null })).toStrictEqual({ itemId: null });
     // An item opened by its link has an entry that names none: nothing is known until its screen says.
-    expect(inFrontOf(item, { v: 1 }, null)).toEqual({ itemId: null, sessionId: null });
-    expect(inFrontOf(item, { v: 1 }, { id: POLL })).toEqual({ itemId: POLL, sessionId: null });
-    // A pane or a session's detail pushed over the item: the entry names the session beside the item.
-    expect(inFrontOf(item, { v: 1, item_id: POLL, session_id: ARES, view: "pane" }, null)).toEqual({ itemId: POLL, sessionId: ARES });
-    expect(inFrontOf(item, { v: 1, item_id: POLL, session_id: ARES, view: "session" }, { id: NEXT })).toEqual({ itemId: NEXT, sessionId: ARES });
+    expect(inFrontOf(item, { v: 1 }, null)).toStrictEqual({ itemId: null });
+    expect(inFrontOf(item, { v: 1 }, { id: POLL })).toStrictEqual({ itemId: POLL });
+    // A pane or a session's detail pushed over the item: the item is the one under it, and the session the entry names is none of this.
+    expect(inFrontOf(item, { v: 1, item_id: POLL, session_id: ARES, view: "pane" }, null)).toStrictEqual({ itemId: POLL });
+    expect(inFrontOf(item, { v: 1, item_id: POLL, session_id: ARES, view: "session" }, { id: NEXT })).toStrictEqual({ itemId: NEXT });
     // On every other route no item is in front, whatever an entry holds and whatever a screen that is going said last.
     for (const name of ["stream", "history", "fleet", "health", "settings"] as const)
-      expect(inFrontOf({ name }, { v: 1, item_id: POLL, session_id: ARES, view: "pane" }, { id: NEXT }), name).toEqual({ itemId: null, sessionId: null });
+      expect(inFrontOf({ name }, { v: 1, item_id: POLL, session_id: ARES, view: "pane" }, { id: NEXT }), name).toStrictEqual({ itemId: null });
     // That screen says what it shows a drawing late, so the root keeps it with the route's tag and the count of passes it was said under, and takes it only for
     // the item's screen as it stands: what was said under another tag, under another pass at this tag, or on a route that is no item's is passed over.
     const said = { id: NEXT, under: { tag: item.tag, pass: 2 } };
@@ -1470,10 +1472,38 @@ describe("what the screens leave to plain code (W7, Task 16)", () => {
       .toEqual([null, null, null, null, null]);
     // So the drawing that opens another item while one stood names the item its entry names, and not for a drawing the one the screen before it showed;
     const other: Route = { name: "item", tag: "fedcba9876543210" };
-    expect(inFrontOf(other, { v: 1, item_id: POLL }, saidUnder(said, other.tag, 2))).toEqual({ itemId: POLL, sessionId: null });
+    expect(inFrontOf(other, { v: 1, item_id: POLL }, saidUnder(said, other.tag, 2))).toStrictEqual({ itemId: POLL });
     // and so does the drawing that begins a new pass at the route's item, whose screen had moved on to another.
-    expect(inFrontOf(item, { v: 1, item_id: POLL }, saidUnder(said, item.tag, 3))).toEqual({ itemId: POLL, sessionId: null });
-    expect(inFrontOf(item, { v: 1, item_id: POLL }, saidUnder(said, item.tag, 2))).toEqual({ itemId: NEXT, sessionId: null });
+    expect(inFrontOf(item, { v: 1, item_id: POLL }, saidUnder(said, item.tag, 3))).toStrictEqual({ itemId: POLL });
+    expect(inFrontOf(item, { v: 1, item_id: POLL }, saidUnder(said, item.tag, 2))).toStrictEqual({ itemId: NEXT });
+  });
+
+  // The whole-branch review's C11 (the fix wave's Task 54; P9, C11.7's title rule). The title read the raw word of the item's screen, which for the one
+  // drawing that opens another item is still what the screen before said: a Positron item opened from its row beside a personal one, from 700, was titled
+  // with the count for that drawing. The title's judgement takes the inspector's rule: what was said under the pass in front (saidUnder), and until that
+  // screen has said, what the stream's rows say of the item the path names (positronInFront of core/app/routes.ts, held by routes.test.ts).
+  it("theTitleReadsNothingThatTheScreenOfAnEarlierPassSaid", () => {
+    const X: Route = { name: "item", tag: "fedcba9876543210" }, P: Route = { name: "item", tag: "0123456789abcdef" };
+    const rows = [{ tag: X.tag, positron: false }, { tag: P.tag, positron: true }];
+    // The personal item X is in front, on the first pass, and its screen has said so.
+    const saidOfX = { id: "qna:2b3b5c56de32", tag: X.tag, positron: false, under: { tag: X.tag, pass: 1 } };
+    expect(positronInFront(X, saidUnder(saidOfX, X.tag, 1), rows)).toBe(false);
+    // John clicks the Positron item's row: a new pass at P, of which no screen has said anything yet. What X's screen said is not read, and the rows answer.
+    expect(saidUnder(saidOfX, P.tag, 2)).toBeNull();
+    expect(positronInFront(P, saidUnder(saidOfX, P.tag, 2), rows)).toBe(true);
+    // Read raw, as the title read it, the earlier screen's word hid the row's: the count for one drawing.
+    expect(positronInFront(P, saidOfX, rows)).toBe(false);
+    // A new pass at the very path shown, as a row pressed where the pass had moved on begins: the earlier pass's word is not read there either.
+    const movedOn = { id: "qna:2b3b5c56de32", tag: X.tag, positron: false, under: { tag: P.tag, pass: 2 } };
+    expect(positronInFront(P, saidUnder(movedOn, P.tag, 3), rows)).toBe(true);
+    // The pass's own move, from X on to P by Next: the same pass, and the screen's word of P is the judgement in the drawing that hears it, before the entry's
+    // path has followed.
+    const saidOfP = { id: "ask:0a1b2c3d", tag: P.tag, positron: true, under: { tag: X.tag, pass: 1 } };
+    expect(positronInFront(X, saidUnder(saidOfP, X.tag, 1), rows)).toBe(true);
+    // The root asks it so, of the pass in front, and writes the rule out nowhere.
+    const shell = readText("src/ui/App.tsx");
+    expect(shell).toContain("const itemIsPositron = session !== null && positronInFront(route.value, saidUnder(inFront.value, beganTag, passCount), session.stream.rows);");
+    expect(shell).not.toMatch(/inFront\.value\?\.positron/);
   });
 });
 

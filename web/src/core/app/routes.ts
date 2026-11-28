@@ -224,8 +224,10 @@ export function pushStep(shown: Route, to: Route, state: JsonValue, front: { tag
 // keeps no count of the screens stacked over an item, and each entry walked
 // through would mount its screen and read hera for it.
 //
-// The rule is the card's alone: every other push of a state that holds
-// nothing to the path shown still writes nothing (pushStep, unchanged).
+// The rule is the card's, and pushStep is unchanged: a push of a state that
+// holds nothing to the path shown still writes nothing. The one other asker
+// that writes an entry there is the list's row, pressed where the pass
+// moved on beneath the side screen (listStep).
 export function toldStep(shown: Route, told: Route, front: { tag: string | null } | null, entry: HistoryState): { entry: boolean; newPass: boolean } {
   const step = pushStep(shown, told, { v: 1 }, front, entry);
   return routePath(told) === routePath(shown) && pushedOver(entry) ? { entry: true, newPass: step.newPass } : step;
@@ -234,8 +236,8 @@ export function toldStep(shown: Route, told: Route, front: { tag: string | null 
 // What an open asked from the stream's list comes to, on a page whose route
 // is `shown` and whose entry in front holds `entry`: the list asked for the
 // screen `to` with `state`, as a row's open, its menu's Open pane and its
-// Chat do. It is a push (pushStep), but for one case, in which it is the way
-// back, the page's own:
+// Chat do. It is a push, by the step pushStep makes of it, but for one row,
+// the one of the item that lies under a side screen:
 //
 // From 700 the list stands beside the detail, so the row of the item that
 // lies under its own pane, or under a session's detail, a steward's or a
@@ -243,21 +245,32 @@ export function toldStep(shown: Route, told: Route, front: { tag: string | null 
 // by a state that names no screen, at the path already shown, and a push of
 // that writes no entry (pushStep): the row was dead, and the side screen
 // stayed in front (the other half of the W2 review's N1, which the parity
-// pass's case 29 found). The item's own entry lies under the side
-// screen's, so the open is the way back to it, as a panel's title over its
-// own item is (openPanelItem of core/side/screens.ts; X10 of W4's fix
-// wave), and by the same sign: while the item's screen under the side
-// screen has that very item in front (`front`: its tag), or has not said
-// yet (`front` null). Where its pass moved on beneath the side screen, or
-// ended, Back would show another item than the row's, or none, and the open
-// stays a push.
+// pass's case 29 found). What the press comes to there is told by what the
+// item's screen under the side screen has in front (`front`: its tag, null
+// once its pass has ended; and null while that screen has not said):
 //
-// One Back is taken, and no count of the screens stacked over an item is
-// kept: under a side screen that was itself pushed over another, the way
-// back is to that one.
-export function listStep(shown: Route, to: Route, state: JsonValue, front: { tag: string | null } | null, entry: HistoryState): "back" | "push" {
-  if (to.name !== "item" || routePath(to) !== routePath(shown) || !pushedOver(entry) || pushedOver(cleanHistoryState(state))) return "push";
-  return front === null || front.tag === to.tag ? "back" : "push";
+// - That very item, or nothing said yet: `back`, the way back, the page's
+//   own. The item's own entry lies under the side screen's, so the open is
+//   the way back to it, as a panel's title over its own item is
+//   (openPanelItem of core/side/screens.ts; X10 of W4's fix wave). One Back
+//   is taken, and no count of the screens stacked over an item is kept:
+//   under a side screen that was itself pushed over another, the way back
+//   is to that one.
+// - Another item, or none: the pass moved on beneath the side screen, or
+//   ended. An Undo pressed on the item's screen does it, where hera answers
+//   it only once a side screen has been pushed over the item: the pass
+//   beneath then goes back to the item of the write. Back would show
+//   another item than the row's, or none, and a push would begin a new pass
+//   beneath the side screen and leave that screen in front: the row dead on
+//   its first press still (the whole-branch review's C12). So it is one
+//   entry written over the side screen, in the shape of a card's (toldStep;
+//   J64): at the same path, with the row's own state, which names the item
+//   and no side screen, and on a new pass at the row's item. The side
+//   screen's entry stays under the new one, one Back away, and no history is
+//   walked back.
+export function listStep(shown: Route, to: Route, state: JsonValue, front: { tag: string | null } | null, entry: HistoryState): "back" | { entry: boolean; newPass: boolean } {
+  if (to.name !== "item" || routePath(to) !== routePath(shown) || !pushedOver(entry) || pushedOver(cleanHistoryState(state))) return pushStep(shown, to, state, front, entry);
+  return front === null || front.tag === to.tag ? "back" : { entry: true, newPass: true };
 }
 
 // The item the entry in front is owed, on a page whose route is `shown` and
@@ -359,6 +372,29 @@ export function wayBack(state: HistoryState): "back" | "stream" {
 export function replaceWithPath(history: HistoryPort, pathname: string, state?: HistoryState): void {
   const end = pathname.search(/[?#]/);
   history.replaceState(cleanHistoryState(state ?? history.state), "", end === -1 ? pathname : pathname.slice(0, end));
+}
+
+// Whether the item on screen is a Positron item, for the title (P9; C11.7),
+// on a page whose route is `shown`. `said` is what the item's screen has
+// said of the pass in front, null while it has said nothing of it; `rows`
+// are the stream's rows as the session holds them.
+//
+// The item's screen says what it shows in an effect, a drawing after the
+// root has drawn, so the drawing that opens an item has no word of it yet:
+// the caller hands in only what was said under the pass in front (saidUnder
+// of ui/keys.ts), and never what the screen of an earlier pass said, which
+// is of an item that is in front no more. Until that screen has said, the
+// rows answer for the item the path names, so that a Positron item opened
+// over a personal one is known in the drawing that opens it, and no count
+// shows in the title for that drawing. From then the screen's word is the
+// judgement, whatever the rows say of the path's item: the pass moves on
+// from it, and the entry's path follows a drawing later. An item the rows
+// do not hold, as one opened by its link before the stream has it, is known
+// for no Positron item until its screen says. On every other route no
+// item's screen is shown.
+export function positronInFront(shown: Route, said: { positron: boolean } | null, rows: readonly { tag: string; positron: boolean }[]): boolean {
+  if (shown.name !== "item") return false;
+  return said === null ? rows.some((item) => item.tag === shown.tag && item.positron) : said.positron;
 }
 
 // The page's title: `Positron item` while a Positron item's screen is shown,
