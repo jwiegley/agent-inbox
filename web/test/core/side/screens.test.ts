@@ -290,10 +290,12 @@ describe("the item a detail's panel opens: the plan's own cases", () => {
   });
 
   // Which item a side screen stands over is the route's, and only while the
-  // item's screen under it still has that item in front: the route keeps the
-  // tag its pass began at while the pass moves on (pushStep), and Back from
-  // a detail over a pass that has moved on shows the item the pass is at,
-  // not the route's. There the title is no way back, and is pushed as before.
+  // item's screen under it still has that item in front: the item's entry
+  // follows its pass, but not while a side screen's entry is in front
+  // (passOwed), so the route keeps the tag of the item the pass showed as
+  // the side screen came, and Back from a detail over a pass that has moved
+  // on shows the item the pass is at, not the route's. There the title is no
+  // way back, and is pushed as before.
   it("theItemUnderASideScreenIsTheRoutesWhileItsScreenStillShowsIt", () => {
     const route: Route = { name: "item", tag: TAG };
     expect([itemUnder(route, { tag: TAG }), itemUnder(route, null)]).toEqual([TAG, TAG]);

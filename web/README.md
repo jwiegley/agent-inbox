@@ -245,9 +245,13 @@ WebKit and in Chromium, headless always: the projects `webkit-phone` and
 Playwright as it stands: a project, a file, `-g <words of a test's name>`.
 One worker runs the tests one after another, since one gateway serves them
 all.
-This run collects neither spike S5 (`e2e/spikes/s5-css.spec.ts`), which has a
-configuration of its own and no gateway and is run by `sh scripts/engines.sh`,
-nor anything under `e2e/gallery`, the gallery being a test's entry and no spec.
+This run collects neither the CSS spike (`e2e/spikes/s5-css.spec.ts`), which
+has a configuration of its own and no gateway and is run by
+`sh scripts/engines.sh`, nor anything under `e2e/gallery`, the gallery being a
+test's entry and no spec. The CSS spike is this file's own, of the look's
+CSS in the two engines; its file keeps the number it was first called by, and
+it is not the design's S5, which is the link of a Home Assistant notification
+on John's iPhone (below, "Spikes", where each has its row).
 
 **The two router copies.** `AGENT_INBOX_DIALOG_COMMIT` names one of two
 commits of the conductor's repository, and the suite is right for either:
@@ -3896,10 +3900,24 @@ number of its own:
   `reloadsComingMovesNoAcknowledge` (health). What stays as it was: a
   failed pairing's line stands until the next load, and for that long
   covers the head of what the scroller holds, as it does over the list
-  since Q28; and Health's own copy of the line, whole in its head, still
-  wraps where its words are longer than the pane is wide, so that a
-  segment which comes, `Update ready` with Reload among them, can add a
-  line over the alarms on a narrow phone.
+  since Q28. Health's own copy of the line, whole in its head, wraps
+  where its words are longer than the pane is wide, and as Task 17 left
+  it a segment which came, `Update ready` with Reload among them, added a
+  line over the alarms on a narrow phone and moved each Acknowledge with
+  it. Since the fix wave's Task 55 that copy stands in a part of its own
+  (`health-freshness` of `src/styles/health.css`), which under 700 keeps
+  the room of two lines whatever it holds, so that a second line's coming
+  and going moves no Acknowledge: `aLongerLineOnHealthMovesNoAcknowledge`
+  of `e2e/health.spec.ts`, in the phone projects, stages the line on one
+  line, on two and, by the stage's `longer`, on three. Two limits stay,
+  and the case states the first as it measures it. A third line moves the
+  alarms down by a line. And the same part holds, under the line, how
+  many items a sync could not read, in the History's own words
+  (`itemsCouldNotBeRead` of `src/core/lines.ts`: `1 item could not be
+  read`), while that count is above 0: no screen drew the count until
+  then. For as long as it stands it has one of the two lines, so that a
+  line which wraps then moves the alarms by a line as before; no case
+  draws the two together.
 - **Two movements are kept, by John's word** (the parity plan's Q32, whose
   default he kept: J65), and nothing is built for either. The composer growing by rows under John's
   own typing moves the panels pinned over it, on a chat and on a detail:
@@ -4083,9 +4101,10 @@ tells the session the same: it follows a key or a press of his, at once or
 once that press's write has its answer, and the key or the press had ended
 the spell already.
 
-**A finger's tap on a control that is drawn waiting ends John's writing**,
+**A finger's tap on a control that is drawn waiting ended John's writing**,
 in Playwright's WebKit and in its Chromium with touch (found by the parity
-pass's Task 34, and not mended there: it writes nothing). While John
+pass's Task 34, which did not mend it, since it writes nothing; mended by
+the fix wave's Task 55, as this paragraph's end says). While John
 writes, a press on a control of the chat's bottom keeps him writing
 (`pressed` of `src/core/chat/writing.ts`): core's record notes the pointer
 that came down there, by the `pointerdown` that the chat's root hears, and
@@ -4102,24 +4121,33 @@ Yes inside the bottom's wait, as the page heard them:
 
 A finger's tap moves the focus only once the finger was lifted: in both
 engines the blur followed the tap's `touchend`. So at a finger's tap on a
-chip that is drawn waiting John's writing ends, and the pinned panel
-opens out a frame later, under the finger, which moves the bottom and
-begins its wait anew: against the record's own rule, and a control that
-moves under his finger. The tap itself sends nothing, the control being
-disabled. By the same order the same would follow at a finger's tap on
+chip that is drawn waiting John's writing ended, and the pinned panel
+opened out a frame later, under the finger, which moved the bottom and
+began its wait anew: against the record's own rule, and a control that
+moved under his finger. The tap itself sent nothing, the control being
+disabled. By the same order the same followed at a finger's tap on
 any spot of the bottom that takes no focus; no case stages one, and what
 a finger's tap on an enabled control of the bottom does to the focus was
 not looked at.
+
+The cause was the page's and no engine's, and the fix wave's Task 55
+mended it in the record: a pointer that is lifted from the bottom, or
+from a write control of the list, while the composer still has the focus
+stays noted, as lifted, for `TAP_MS`, the settle time's 300 ms, by the
+page's clock, so that the blur its tap causes, and the focus that follows
+it, end no writing and open no panel under the finger (`released` of
+`src/core/chat/writing.ts`; `aFingersTapOnAControlKeepsWritingThroughTheBlurThatFollowsItsLift`
+and `aLiftedPressKeepsNoBlurThatItsTapDidNotCause` of
+`test/core/chat/writing.test.ts`). A blur after that time is no tap's,
+as when John puts the keyboard away, and ends writing as before.
 `aChipAndAPinnedOptionTakeNoTapForTheSettleTimeAfterTheBottomChanged`
-states it as built: after its two taps the composer has not the focus in
-any project; in the desktop projects John still writes and the panel
-stays collapsed, and in the phone projects he writes no longer and the
-panel has opened out; and it lets the settle time pass after that. A mend
-is the record's (the pointer's lift has to outlast the blur its tap
-causes, and no later one), with its unit tests, and it turns the phone
-projects' two lines of that case to the desktop ones'. It was not made in
-this task: what a phone's own browser does at such a tap, and whether an
-enabled button there takes the focus, is John's to see on the device.
+states it: after its two taps the composer has not the focus in any
+project, and in every project, the phone ones with a finger's tap, John
+still writes and the panel stays collapsed; and it lets the settle time
+pass after that. What stays John's to see on the device (`JD.10`):
+whether an iPhone's Safari moves the focus at all at a tap on a control
+that is drawn waiting, whether its blur comes inside the 300 ms, and
+whether an enabled button of the bottom takes the focus at a tap.
 
 What the cases of these waits found of hera and of the fleet:
 
@@ -4258,8 +4286,9 @@ of them a write, are said where the waits are (above, "The waits a spec
 respects"): what an idle page asked after its purge, which was not the
 plan's value and is mended in the item's screen, so that cases 34 and 37
 hold the plan's; and a finger's tap on a control that is drawn waiting,
-which ends John's writing, is not mended, and is stated as built by the
-case that met it. Its Task 35 built the cases 40 to 43, the last of the
+which ended John's writing, was not mended there and was stated as built
+by the case that met it, until the fix wave's Task 55 mended it and
+turned that case. Its Task 35 built the cases 40 to 43, the last of the
 forty-nine, each seen in the same two ways, the failing run in
 `chromium-desktop` and, for case 40, in `chromium-phone` too. Each of the
 two-window cases keeps one window cut off while the other finds hera, by a
@@ -4647,8 +4676,12 @@ a file that is not there, from the gateway, which has none of the gallery's
 (seen in Chromium, where the gallery's sheet then came as hera's 404).
 Settings draws one select, which WebKit reports (above, "The later
 screens"): each test of the spec that draws Settings says how often it drew
-it and takes exactly those reports, three in `noWidthScrollsThePage`, whose
-window crosses 700 twice on its way through the five widths and back.
+it and takes exactly those reports, one in `noWidthScrollsThePage`, whose
+window crosses 700 twice on its way through the five widths and back: the
+frame's own detail pane has one key in every layout since the fix wave's
+Task 55 (the whole-branch review's U2), so Settings is the screen that was
+opened and is drawn once, where it was made anew at each crossing and the
+count was three.
 
 ### The standing rules
 
@@ -5986,7 +6019,7 @@ John answered it (J47) and Task 20 built it, with a chat that keeps its model
 and its typed words under a pane or a detail (J59); the list's scroll place
 under a side screen is Parked beyond W7, and a covered Positron chat's words
 are kept through a hide of the page since the fix wave's Task 52 (J66; below,
-"What W7 leaves"). Done for now's swipes on a chat's row, Task 32. A row for
+"For John's record"). Done for now's swipes on a chat's row, Task 32. A row for
 the chat and for the item's screen in `SCREENS`, Task 11. The stopped clock's
 case for
 the bottom's wait, Task 34. A working fixture session for row 8, Task 5. The
@@ -7187,9 +7220,9 @@ and as UTF-16. The word stood in one file, the page's own database
 personal Reply's draft), and in no file of the browser's own. That
 profile has no session-restore file and no saved-form database at all, so
 what a desktop Chrome or a phone's browser keeps for its tab restore is not
-shown by it: that is John's row `JD.11`. The comments over the fields in
-`src/ui` still say that the measurement is parked, and are the fix wave's
-to bring up (below, "What W7 leaves"). What it costs: a browser no longer offers a half-typed message
+shown by it: that is John's row `JD.11`. The comments over the five fields
+in `src/ui` say so since the fix wave's Task 59; until then they read that
+the measurement was parked. What it costs: a browser no longer offers a half-typed message
 back after its own tab restore, which the page's draft store already does
 for a personal chat. And a History row's write is guarded as the alarms'
 acknowledgement is (`HistoryWrites`): a write that rejects and a listener
@@ -7398,11 +7431,18 @@ for Ctrl-K (the plan's decision 11). The rest of what that task built:
   the chat still arrives is each list's own to judge after it, and so is
   what a held Chat's return becomes at that push. An item's menu's Chat with
   the session goes through it too, and so through the fleet's model, which
-  asks hera once at a time for one session. A row of the stream's Chat tells
-  the session of no correction, as before; the native app's one opener
-  tells it for every list, which is the coordinator's to rule. The four
+  asks hera once at a time for one session. As Task 25 left it a row of
+  the stream's Chat told the session of no correction, as before it, where
+  the native app's one opener tells it for every list. The coordinator
+  ruled for the native rule, and the fix wave's Task 54 built it: a Chat
+  opened on an item is told to the session as a correction of John's
+  answer to that item (S5.6: of the latest full-swipe answer to it, within
+  its 10 minutes), whichever list asked, the stream's row as the item's
+  screen and a row of the History; the Fleet names no item. The four
   copies' cases are one, `everyListOpensAChatByTheOneOpener` of
-  `test/core/app/openChat.test.ts`.
+  `test/core/app/openChat.test.ts`, and
+  `aChatOpenedOnAnItemFromTheStreamsRowIsToldAsACorrectionAsFromEveryList`
+  beside it holds the row's telling.
 
 **The installable app** (`public/manifest.webmanifest`, `public/icons/`; the
 design's 9.1) is above, "The manifest and the icons": the manifest, the four
@@ -7910,13 +7950,34 @@ the runbook's rule of one window at a pairing, John kept: J65):
   happen once for a pairing, or at a browser's first W5 page.
 
 And one thing the journal's check does not reach, since the parity pass's
-Task 8 gave every other signed write its id. Three signed calls are still
-named by no id (the review of that task): a chat opened without a hold
+Task 8 gave every other signed write its id. As that task left it three
+signed calls were named by no id (its review): a chat opened without a hold
 (`POST /v1/chats`, and `POST /v1/items/{id}/chat` with an empty body), a
-build's approval, which a web device's key can sign, and the page's reports
-of presence. A copied key's use of them raises no alarm. Naming the first
-two is the fix wave's, and presence, which is no write of record, is the
-limit (below, "What W7 leaves").
+build's approval, which a web device's key could sign, and the page's reports
+of presence. The fix wave's Task 50 closed the first two. A chat opened
+without a hold names a `write_id` of its own, which the page writes into its
+journal before it signs (`openChat` and `startChat` of
+`src/core/net/endpoints.ts`), so that an opening this browser did not make
+raises the stranger's alarm like any other write
+(`aChatOpenedInThisDevicesNameThatItDidNotOpenRaisesItsAlarm` of
+`test/core/security/watch.test.ts`). And hera answers a web device's
+`POST /v1/builds/approve` 403 `roster_required`, whatever it sends, and
+approves nothing: the page never made the call. With them went the hole
+that the whole-branch review found beside them (its G1): an answer's or a
+message's id that hera had refused was bound to nothing, so that a holder
+of a copied key could answer another item, or type another text, under it,
+and the journal, which holds that id as this browser's own, raised nothing.
+hera now holds an id to the first record that names it: under a refused id
+it takes only the same answer or the same text again, as the outbox sends
+it once a pause is lifted, and anything else is 422
+`idempotency_mismatch`, recorded, with nothing held and nothing sent
+(C2.4, C3.1 "The first record binds", CC-97). Presence is the limit that
+stays, and C2.4 states it with its effect: `POST /v1/presence` is signed
+and leaves no record, and while a device counts as present a blocking
+item's notification is held back, so a copied key that reports presence
+each minute holds back those cards with no alarm. The items still stand in
+the stream, nothing is answered by it, and revoking the device ends it
+(below, "What W7 leaves").
 
 Where each check writes, all of it in the one database `inbox`, in two stores
 that the earlier phases left empty:
@@ -8118,7 +8179,10 @@ the fix slice and the fix wave parked by name), as the fix wave leaves it:
       budget`, with the coordinator's check before first real use: hera's
       audit records counted, since past about 120,000 a first sync would meet
       429. (Paced by the parity pass's Task 28, 150 ms between the pages of a
-      verification, `AUDIT_PAGE_GAP_MS`; the count is John's row `JU.1`.)
+      verification, `AUDIT_PAGE_GAP_MS`; the count is John's row `JU.1`,
+      whose mark for telling the coordinator is the one number to go by,
+      about 100,000 records: W5's 120,000 was of a first sync that was not
+      paced, which no browser makes any more.)
     - `a page whose registration failed makes the update's test once, as a
       page without a worker`. (Built by the parity pass's Task 29.)
     - `the takeover past its wait, staged in Chromium`. (Built by the parity
@@ -8316,8 +8380,9 @@ History's rows of a chat, Task 27, with the row's browser case in Task 40. The
 mark of a send that was tried, Task 12. An approval of the router copy that
 hera accepts, end to end, Task 39. Rows and gallery states for the key map's
 sheet and for the palette, Task 11. `the stillness of the frame's own detail
-pane beyond the strip`, Task 17; Health's own first line, which can still gain
-a line over the alarms, is owed to the fix wave (below, "What W7 leaves"). `a
+pane beyond the strip`, Task 17; Health's own first line, which could still
+gain a line over the alarms, keeps the room of two since the fix wave's Task
+55 (below, "For John's record"). `a
 personal letter sheet's condition kept in the store drafts`, Task 30. `a
 search kept while a screen pushed from the History is in front`, Task 48
 (J53). `an audit page that stops short of its head with no more is read as a
@@ -8367,18 +8432,36 @@ the production name by his decision J55, and have no result yet.
 ## The parity pass
 
 The phase W7, built on `work/web-app` by the plan
-`docs/superpowers/plans/2026-11-23-web-parity.md`, forty-nine tasks. What it
-built is recorded where each thing stands: in the sections of the phases
-above, each of whose "What W2 leaves" to "What W5 leaves" ends with a
-paragraph "Closed by W7"; in `test/PORT-LEDGER.md`, closed, and
-`test/PARITY.md`, the native runbooks' rows each with the test that holds it;
-and under "John's rows" (below), which are his own and are run on the
-production name alone (J55). The pass's one whole run of every suite, its
-acceptance run (`sh scripts/acceptance.sh`), is the coordinator's, on a quiet
-hera. It was not yet made when this section was begun, on 2026-11-27, by the
-pass's Task 45, and its record joins this section when it is made (Task 44):
-what the pass built by part, the ledger's and the parity table's counts, and
-the run itself.
+`docs/superpowers/plans/2026-11-23-web-parity.md`: forty-nine tasks, and
+after them the plan's Part G, the fix wave of Tasks 50 to 59. The fix wave
+followed a review of the whole branch, nine seats, which found no Critical
+defect and thirteen Important ones; it mended those with what the pass's own
+reviews had handed on, and built John's two decisions that came after the
+tasks they turn, J66 and J67. What the pass built is recorded where each
+thing stands: in the sections of the phases above, each of whose "What W2
+leaves" to "What W5 leaves" ends with a paragraph "Closed by W7"; in
+`test/PORT-LEDGER.md`, closed, and `test/PARITY.md`, the native runbooks'
+rows each with the test that holds it; and under "John's rows" (below),
+which are his own and are run on the production name alone (J55).
+
+The pass's one whole run of every suite, its acceptance run
+(`sh scripts/acceptance.sh`), is the coordinator's, on a quiet hera. A first
+whole run, on 2026-11-27, was stopped after three of the four projects and
+is no run of record: the four cases it failed were each the test's own or
+the harness's, by the reviewers' reading, and the fix wave's Task 56 mended
+them. The run of record follows the fix wave. It was not yet made when this
+section was last written, on 2026-11-28, by the fix wave's Task 59, and its
+record joins this section when it is made (Task 44): what the pass built by
+part, the ledger's and the parity table's counts, and the run itself. A run
+is green only where every suite ran whole, on a living fleet, from one clean
+commit. Since the fix wave's Task 58 its summary,
+`acceptance-out/summary.json`, carries under `pytest` what each of the two
+pytest steps counted, and asks of each a test that passed and none that
+failed, so that a suite whose tests all skipped themselves is not green; and
+the out directory holds the router copy's commit (`dialog-commit`) and the
+tree as it was read again once every step was through (`commit-after`,
+`dirty-after`), a tree that was not one clean commit from the run's start to
+its end being not green.
 
 ### What W7 leaves
 
@@ -8386,147 +8469,108 @@ Nothing of the pass waits on a question to John: he answered each one the plan
 put to him, and the plan's "What waits on John" is the record of his answers
 (J54 to J68). What the pass parks for good, with the reason of each, is the
 plan's "Parked beyond W7", and each "Closed by W7" paragraph above names the
-lines of its phase that went there. What follows is what is owed after the
-pass's tasks, to the fix wave that follows the acceptance run.
+lines of its phase that went there. The fix wave has built what the pass's
+reviews, the review of the whole branch and John's two late decisions handed
+to it, and nothing of that is owed any more: what of it John can meet is
+under "For John's record" (below), each with its task. What follows is what
+stands after the fix wave.
 
-**Decided by John after the tasks they turn.** Two of his decisions came
-after the tasks they turn, and the fix wave builds them and brings their lines
-of this file and of the contracts. Both are built.
+**Still to be made**, both the coordinator's: the one re-review of the fix
+wave's own changes, and the acceptance run of record with its record in this
+section (above).
 
-- **J66** (2026-11-25, "Keep them"). Built by the fix wave's Task 52. A
-  Positron chat that a pane or a detail covers keeps its half-typed words
-  through a hide of the page, as a Positron chat on screen does (J40): the
-  purge at a hide, and at a page put away or frozen, leaves such a chat its
-  model with John's words in it and takes what hera served of the chat, as it
-  does of a chat on screen, and the chat's screen reads the chat anew when
-  the side screen goes (`purge` of `src/core/app/session.ts`). No page of
-  the chat's messages is read while the side screen stands, and no store
-  holds the words at any time. As Task 20 built it, a covered Positron chat
-  counted as closed at every purge, and its model went with its half-typed
-  words. The purge of ten idle minutes still ends it so, and a reload does:
-  after either the chat opens anew with an empty composer. Ten minutes
-  spent hidden are no idle purge, for a covered chat as for one on screen:
-  a hidden page purges once, at its hide, and its idle time begins anew at
-  its return. `aPaneOverAPositronChatKeepsItsHalfTypedWords` of
-  `e2e/chat-positron.spec.ts` holds it in its last lines, and
-  `aCoveredPositronChatKeepsItsWordsThroughAHideAndLosesThemAtTheIdlePurge`
-  of `test/core/chat/sessionChat.test.ts` in Vitest, which until this task
-  was `aCoveredPositronChatStillLosesItsWordsAtAPurge`.
-- **J67** (2026-11-25, "New line"). Built by the fix wave's Task 51. The alarm
-  for a write this browser did not make, which since J54 is raised for an
-  approval, a mark, an undo and a push setting too, reads `An action was
-  recorded in your {name}'s name that it did not take.`, with its full stop:
-  `strangerAnswer` of `src/core/lines.ts`, C11.7 and C2.4 have it so, in the
-  place of `An answer was recorded in your {name}'s name that it did not
-  send`. The alarm's id, its kind and what raises it are as they were, and
-  an alarm that a browser raised before it loaded this bundle keeps the line
-  it was stored with. hera's own notice `answer-unsigned` (C11.8) and the
-  native app's `Lines.swift` keep the earlier words.
+**Limits that stay, which John can meet.**
 
-**Mends that the pass's reviews handed to the fix wave**, by the coordinator's
-rulings, each found by a task and outside that task's files. Those that John
-can meet:
-
-- Health's own copy of the first line, which stands whole above the alarms and
-  can gain or lose a line, moves each Acknowledge with it on a narrow phone:
-  under 700 it is to keep the room of two lines, with a case that stages the
-  longer line on Health (Task 17's finding; a third line is the limit that
-  stays).
-- A link in a folded line of a chat can lose the host that is drawn beside it,
-  the line being cut at its end: in a folded line a link is to be drawn as its
-  label's words, with no anchor, and the open message keeps the anchor with
-  its host (Task 15's finding; P3).
-- A tab that holds only the words the flow keeps for a Positron chat reloaded
-  by itself for an update, and Reload asked nothing for them: both count them
-  since the fix wave's Task 52 (Task 20's finding; above, "A Positron chat's
-  draft is held off its screen"). With it went two findings of the
-  whole-branch review, each of words that could be lost without a sign. The
-  Undo of a message that the outbox sent for a chat which turned Positron
-  inside the hold kept its words nowhere where the chat was not open: the flow
-  now keeps them in memory for the chat's next composer, as it keeps the words
-  of any message undone in a Positron chat (J47), until a purge (C22;
-  `anUndoneMessageWhoseChatTurnedPositronInItsHoldIsKeptInMemoryForItsNextComposer`
-  of `test/core/item/flowMessages.test.ts`). And the Undo pressed on the
-  stream's strip after John left a personal chat told no other window, whose
-  open composer of that chat could then write over the stored draft: it is
-  told on the channel now (C23; above, "The two tab rules").
-- Three signed calls are named by no id in the audit: a chat opened without a
-  hold and a build's approval are to be named, and presence is stated as the
-  limit; and whether an answer's id that hera refused is to be spent, as a
-  write's id is, so that a later answer under it by a copied key is refused,
-  is the whole-branch review's to weigh (the review of Task 8).
-- A `sending` mark of a write whose reply was lost could outlast its minute on
-  a live stream that brings no sync page: it ends at the session's tick since
-  the fix wave's Task 53, a minute after the write's request by the device's
-  clock, as a sync served then ends it (Task 13; `tick` and `dropUnheld` of
-  `src/core/item/answerFlow.ts`;
-  `aLostWritesSendingMarkIsEndedAtTheTickAMinuteAfterItsRequest` of
-  `test/core/item/flowText.test.ts`). An answer, a Reply and a held Chat are
-  settled by what their item says alone, as before
-  (`noTickDropsAnAnswerWhoseUndoWaitsForASync` of
-  `test/core/item/answerFlow.test.ts`).
-- The page's title is to take what is in front in the drawing that opens it,
-  as the inspector does since Task 16, so that no count shows for one drawing
-  as a Positron item opens over a personal one (P9).
-- `More options` on a panel is to be drawn waiting inside the settle time,
-  where a press there opens nothing and says nothing today (Task 24); the
-  stream's row Chat is to tell the session of no correction, as the item's
-  screen and the History do (Task 25).
-- A stored condition whose sheet was never sent stayed until the pairing's
-  end: it goes when its item leaves the stream, and so the cache, since the
-  fix wave's Task 53 (Task 30; above, "What the stores keep of a reply begun,
-  and of an item that turned Positron").
-- The questions pinned over a chat read a personal question whole at once
-  after an idle purge, and an input of John's elsewhere on the page was not
-  told to the item's screen, which then read its items again a minute off at
-  the most: neither stands since the fix wave's Task 53, which also made a
-  click on a push card and the browser's Back and Forward his return to an
-  idle page (Task 34 and the whole-branch review's C21; above, "What an idle
-  page asks, and what ends its spell").
-- With that task came three smaller mends of the core, which John could meet
-  only in a rare race between two windows, if at all: every order of records
-  that ends on a tie-break by an id takes the one comparison of two names
-  (`byCodeUnit`; Task 15); the messages a chat's model awaits hera's page for
-  are judged together when it lands, so that two whose words stand at the
-  composer's head are each kept and neither comes back twice; and words that
-  another window's Undo tells a composer of while its first read of the stored
-  draft is under way are joined once with what that draft holds (Task 21).
-- A finger's tap on a chip that is drawn waiting ended John's writing and
-  opened the pinned panel under the finger, in Playwright's phone Chromium:
-  the rule is to be found in `src/core/chat/writing.ts` (Task 34; his row
-  `JD.10`).
+- **Presence is signed and leaves no record.** Since the fix wave's Task 50
+  every signed write is named in hera's audit by an id of the device's own
+  making, or is refused to a browser's key (above, "The security checks").
+  `POST /v1/presence`, the page's report that John touched it, is signed and
+  is no write of record: hera keeps it in memory and makes no record of it,
+  and while a device counts as present a blocking item's notification is
+  held back. So a copied key that reports presence each
+  minute holds back the cards of blocking items, on the phone, the Watch and
+  by web push, with no alarm. The items still stand in the stream and in
+  every page, and nothing is answered by it. Revoking the device ends it
+  (C2.4, which states the limit with its effect).
+- **A third line on Health, and the count beside the line.** Under 700
+  Health's own copy of the first line keeps the room of two lines since the
+  fix wave's Task 55. A third line, as when the notifications are down and
+  the scanner is silent at once on a phone 390 wide, moves each Acknowledge
+  down by a line. And the count of the items a sync could not read, which
+  stands in the same part while it is above 0, has one of the two lines for
+  as long as it stands, so that a line which wraps then moves the alarms by
+  a line too (above, "Under 700 nothing that comes and goes").
+- **Only Health says that an item could not be read.** An item or an event
+  that the page cannot read is passed over and counted. The count is drawn
+  on Health alone, under its line, in the History's words (`1 item could not
+  be read`): the first line of the Inbox has no segment for it (C10.2 gives
+  it none), and the navigation's entry `Health` carries the alarms' count
+  and not this one. So a question that the page could not read is missing
+  from the stream with no sign on the stream itself. No end-to-end case
+  draws the count; its value and its drawing are held in Vitest
+  (`theItemsASyncCouldNotReadAreSaidInTheHistorysWords` of
+  `test/core/health/screen.test.ts`, and `test/ui/health.test.ts`).
+- **The page that has just been paired stays on the pairing screen.** Found
+  on 2026-11-27 by the coordinator's own look at a demonstration gateway,
+  and by no test, since the harness's pairing presses Health at once: after
+  a pairing completes the page stays at `/pair` with its list column
+  empty, though the navigation counts the Inbox's items and the first line
+  reads Live. A press on `Inbox` shows the stream. Its mend is a
+  task of its own after the fix wave, which no task of the fix wave built:
+  the page takes the stream's route when its pairing completes, with a case
+  that pairs and reads the stream's rows with no press.
+- **`More options` takes no focus for the settle time after its sheet
+  opened.** Since Task 55 the button waits with its sheet's options, 300 ms
+  from the opening. A sheet closed by Escape inside those 300 ms returns the
+  focus to a button that is drawn disabled and takes none, so the focus
+  falls to the page: a keyboard's edge, which a press or Tab ends.
+- **Two entries of the history can name one item**, after the row of an
+  item behind the pass (below, "Back during a pass"): the page cannot see
+  the entry beneath, and this is not mended.
 
 **Not proved end to end.** Of case 28, the half in which No, then chat pushes
 the chat and leaves one answered record: the director's line that every run
 takes carries that capability off, and the unit tests hold the rule
-(`test/PARITY.md`, its row). Row 10 of phase 2D reads `Not sent` and `Question
-gone`, and no longer the native row's `Not sent: already answered in the
-pane`, whose line no end-to-end case holds. And no browser case looks at a
-folded line of a chat that holds inline Markdown, a link or an emphasis, as
-Task 15 has it drawn: `test/ui/chat.test.ts` holds the drawing.
+(`test/PARITY.md`, its row `2A.6`). Row 10 of phase 2D reads `Not sent` and
+`Question gone`, and no longer the native row's `Not sent: already answered
+in the pane`, whose line no end-to-end case holds. A folded line of a chat
+is looked at by one browser case since the fix wave's Task 55, for a link
+(`aFoldedLineLongerThanItsColumnHoldsNoAnchorAndTheOpenMessageDrawsItWithItsHost`
+of `e2e/chat.spec.ts`); no browser case looks at an emphasis in a folded
+line, as Task 15 has it drawn, and `test/ui/chat.test.ts` holds that
+drawing. And the parity table's rows that read `part` each say
+what is left of them (`test/PARITY.md`: `2B.11`, the Digest's reply joining
+the steward's chat on a page, `D.36`, `D.43` and `G2C.14` among them).
 
-**Words that describe the past, in files that no task of the pass could
-write.** Each says that something is parked which the pass has built or
-measured, and is the fix wave's to bring up: `src/core/app/session.ts`, on the
-three transactions of an outbox reading (one since Task 12);
-`src/core/side/screens.ts`, over `itemUnder`, and its test's comment, on the
-route keeping the tag its pass began at (the entry follows the pass since Task
-19); the comments over the fields in `src/ui/chat/Composer.tsx`,
+**Words that describe the past.** The pass's Task 45 listed here the
+comments and the one document that said something was parked which the pass
+had built or measured, in files that no task of the pass could write. The
+fix wave's Task 59 brought each to the code: `src/core/app/session.ts`, on
+the one transaction of an outbox reading (three until Task 12);
+`src/core/side/screens.ts`, over `itemUnder`, and its test's comment, on why
+the route under a side screen can name another item than the pass shows
+(the entry follows the pass since Task 19, but not under a side screen's
+entry); the comments over the fields in `src/ui/chat/Composer.tsx`,
 `src/ui/item/ReplySheet.tsx`, `src/ui/item/ConditionSheet.tsx`,
 `src/ui/history/HistoryScreen.tsx` and `src/ui/side/FleetHeader.tsx`, on the
-measurement of what a browser keeps of a field (measured by Task 37, as far as
-a headless engine shows); and the look's addendum,
+measurement of what a browser keeps of a field (measured by Task 37, as far
+as a headless engine shows); and the look's addendum,
 `docs/superpowers/specs/2026-11-17-agent-inbox-web-look-and-feel.md`, whose
-4.9 to 4.11 describe the notice, a failed pairing's line and the freshness
-line for the list's pane alone, where since Task 17 a detail's pane lays them
-over its scroller too (above, "The waits a spec respects").
+4.9 to 4.11 now say what a detail's pane does with the notice, a failed
+pairing's line, the freshness line and the strip's room (above, "The waits a
+spec respects"). One comment is left as it reads: the head of
+`src/core/lines.ts` says that `pairAgain` and `acknowledgedAlarms` "enter
+C11.7 at the parity pass's close", and C11.7 has held both since Task 45.
 
 ### For John's record
 
 What the pass changed that he can see, beside what his own decisions asked
-for, each with the task that made it. The first-use runbook,
-`docs/first-use-runbook.md`, says the same to him in its own words, under "How
-the pages behave" and "What you give up for now".
+for, each with the task that made it: first what the pass's forty-nine tasks
+changed, and then what its fix wave did. The first-use runbook,
+`docs/first-use-runbook.md`, says each of these to him in its own words,
+under "What is not in the app yet", "How the pages behave", "What you give
+up for now" and "After each later update", but for what the last bullet
+holds, which the runbook leaves out, as that bullet says.
 
 - **Back during a pass** (Task 19; J56). Seven cases read otherwise than
   before. Back from a chat opened on a later item of a pass, and that chat's
@@ -8547,21 +8591,47 @@ the pages behave" and "What you give up for now".
   not mended.
 - **The list's row of the item under a side screen** is the way back to that
   item, by one Back and no new entry; before, the press did nothing (Task 33's
-  mend: `listStep` of `core/app/routes.ts`).
+  mend: `listStep` of `core/app/routes.ts`). Since the fix wave's Task 54 the
+  row is dead in no case: where the pass moved on beneath the side screen, or
+  ended, as an Undo answered late can make it do, one press writes one new
+  entry over the side screen and shows the row's item, and Back from it
+  returns to the side screen (the whole-branch review's C12;
+  `oneClickOnTheRowOfTheItemUnderAPaneShowsItWhereThePassMovedOnBeneath` of
+  `e2e/stream.spec.ts`).
 - **An idle page asks hera nothing**: a personal item shown through ten idle
   minutes stands as its snapshot gives it, answerable and without its context,
   until his return: a key or a press anywhere on the page, a click on a push
   card, the browser's Back or Forward, or the page's coming to the front (Task
   34's mend; the fix wave's Task 53 for all but a key or a press on the item's
-  own screen).
-- **A window narrowed from two panes to one keeps the item's screen and its
-  open sheet** (Task 37's mend); a phone turned from its side to upright met
-  the loss.
+  own screen, and for the questions pinned over a chat and on a detail, which
+  read no question whole while the page is idle either: the whole-branch
+  review's C21; above, "What an idle page asks, and what ends its spell").
+- **A window that changes its layout keeps what is open.** A window narrowed
+  from two panes to one keeps the item's screen and its open sheet (Task 37's
+  mend); a phone turned from its side to upright met the loss. Since the fix
+  wave's Task 55 the list's pane, and the pane in which Health and Settings
+  stand, are each the same pane in every layout (the whole-branch review's
+  U2), so that such a turn or a resize keeps what stood there too: on the
+  stream, Select's picks and an open filter or review sheet; on the History,
+  the search with its results, for which hera is asked nothing again; and in
+  Settings, a quick reply half typed
+  (`aResizeAcrossTheLayoutsKeepsTheScreen` of `e2e/parity.spec.ts`, which
+  holds the History's and Settings' screens through the widths).
 - **The undo strip's bar stays, empty, for 300 ms after its Undo goes** (Task
   18); he kept it as built (J68).
 - **A lost Digest holds its steward's button for up to a minute**, where it
   was free at once; and Z more than a minute after an answer whose reply was
-  lost returns nothing, where it waited for a sync (Task 13).
+  lost returns nothing, where it waited for a sync (Task 13). Since the fix
+  wave's Task 53 the `Sending` mark of a write whose reply was lost ends a
+  minute after the write's request, by the device's clock, at the session's
+  own tick, as a sync served then ends it; on a live stream that brought no
+  sync it could stand on (`tick` and `dropUnheld` of
+  `src/core/item/answerFlow.ts`;
+  `aLostWritesSendingMarkIsEndedAtTheTickAMinuteAfterItsRequest` of
+  `test/core/item/flowText.test.ts`). An answer, a Reply and a held Chat are
+  settled by what their item says alone, as before
+  (`noTickDropsAnAnswerWhoseUndoWaitsForASync` of
+  `test/core/item/answerFlow.test.ts`).
 - **A Return in the palette inside its settle time is dropped and says
   nothing** (Task 25; `JD.14`).
 - **What stays under 700** (Task 17): a failed pairing's line covers the first
@@ -8572,7 +8642,9 @@ the pages behave" and "What you give up for now".
 - **At the update that brings this build**, a window still on the earlier
   bundle reads `Update ready` and does not reload by itself, and hera refuses
   its marks, undos and approvals until it is reloaded (Tasks 29 and 8;
-  `JU.2`); the store's version rose to 12, one way.
+  `JU.2`), and, since the fix wave's Task 50, every chat that it opens with no
+  hold, from the Fleet, a session's detail or an item; the store's version
+  rose to 12, one way, and stays 12 through the fix wave.
 - **Two windows that verify a long audit at once** ask hera for 13.3 pages a
   second against the device's 10, and are refused now and then, each refusal
   waited out as hera says (Task 28; `JU.1`).
@@ -8586,15 +8658,121 @@ the pages behave" and "What you give up for now".
   asserted of it).
 - **By his hands alone**: no real scroll bar was dragged in any browser
   (`JD.12`); what a desktop Chrome and a phone's browser keep of a Reply's
-  half-typed words for tab restore (`JD.11`); and the two-window switch of a
-  pane (`JD.9`).
+  half-typed words for tab restore (`JD.11`); the two-window switch of a
+  pane (`JD.9`); Voice Control itself (`JD.15`) and the installed app's badge
+  on its icon (`JD.16`), two rows that no id named until the fix wave's Task
+  58. And one row is struck since its Task 59, `JS2.4`: `nginx` is no command
+  he runs on hera.
+
+What the fix wave did, beside the lines it added to the bullets above:
+
+- **A Positron chat under a pane or a detail keeps its half-typed words when
+  the page is hidden** (J66, 2026-11-25, "Keep them"; Task 52), as a Positron
+  chat on screen does (J40): never stored, and gone at a reload and after ten
+  idle minutes, after either of which the chat opens with an empty composer.
+  As Task 20 built it such a chat counted as closed at every purge, and its
+  model went with its half-typed words. Now the purge at a hide, and at a
+  page put away or frozen, leaves such a chat its model with his words in it
+  and takes what hera served of the chat, as it does of a chat on screen, and
+  the chat's screen reads the chat anew when the side screen goes (`purge` of
+  `src/core/app/session.ts`); no page of the chat's messages is read while
+  the side screen stands. Ten minutes spent hidden are no idle purge, for a
+  covered chat as for one on screen: a hidden page purges once, at its hide,
+  and its idle time begins anew at its return. Held by
+  `aPaneOverAPositronChatKeepsItsHalfTypedWords` of
+  `e2e/chat-positron.spec.ts`, in its last lines, and by
+  `aCoveredPositronChatKeepsItsWordsThroughAHideAndLosesThemAtTheIdlePurge`
+  of `test/core/chat/sessionChat.test.ts`, which until that task was
+  `aCoveredPositronChatStillLosesItsWordsAtAPurge`. With it, the words that
+  the page keeps in memory for a Positron chat's next composer, those of a
+  message undone after its screen closed (J47), count as what a reload would
+  lose: a tab that holds them does not reload by itself for an update, and
+  `Reload` asks `Reload and lose the Positron draft?` for them (Task 20's
+  finding; above, "A Positron chat's draft is held off its screen"). And two
+  losses without a sign are closed. The Undo of a message that the outbox
+  sent for a chat which turned Positron inside the hold kept its words
+  nowhere where the chat was not open: the flow keeps them in memory for the
+  chat's next composer, until a purge (the whole-branch review's C22;
+  `anUndoneMessageWhoseChatTurnedPositronInItsHoldIsKeptInMemoryForItsNextComposer`
+  of `test/core/item/flowMessages.test.ts`). And an Undo pressed on the
+  stream's strip after he left a personal chat told no other window, whose
+  open composer of that chat could then write over the stored draft: it is
+  told on the channel (C23; above, "The two tab rules").
+- **The alarm for a write this browser did not make reads `An action was
+  recorded in your {name}'s name that it did not take.`** (J67; Task 51), in
+  the place of `An answer was recorded in your {name}'s name that it did not
+  send`, which said `An answer` of an approval, a mark, an undo and a push
+  setting too: `strangerAnswer` of `src/core/lines.ts`, C11.7 and C2.4 have
+  it so. The alarm's id, its kind and what raises it are as they were, and an
+  alarm that a browser raised before it loaded this bundle keeps the line it
+  was stored with. hera's own notice `answer-unsigned` (C11.8) and the native
+  app's `Lines.swift` keep the earlier words.
+- **What a copied key can do unseen is narrower** (Task 50; the whole-branch
+  review's G1; J54). An answer's or a message's id that hera refused is held
+  to what was refused: under it hera takes the same answer or the same text
+  again, as the page sends it by itself once a pause or a rate's wait is
+  over, and anything else is refused and recorded, with nothing typed. A chat
+  opened with no hold names an id of its own, so that one opened with a copy
+  of this browser's key raises the alarm above. And a browser's key approves
+  no build: hera refuses it whatever it sends, and the page never asked.
+  Nothing of this shows in ordinary use. Presence stays the limit (above,
+  "What W7 leaves").
+- **`More options` and its sheet wait from the sheet's opening** (Task 55;
+  the whole-branch review's U1). The sheet that lists every option, on a
+  question pinned over a chat, on a detail's panel and on the item's own
+  screen, takes no option for 300 ms after it opened, and `More options`
+  itself is drawn waiting with the options: the second tap of a double tap
+  on `More options` answers nothing
+  (`aDoubleTapOnMoreOptionsAnswersNothing` of `e2e/chat.spec.ts`).
+- **A link in a folded line of a chat is its label's words** (Task 55; P3):
+  no anchor and no host there, the line being cut where its column ends;
+  `Show more` draws the message whole, each link as its anchor with its host
+  after it. One more press to follow a link from a folded message.
+- **Health's line keeps the room of two lines on a phone, and Health says
+  what a sync could not read** (Task 55; Task 17's finding, and the count
+  that no screen drew): a segment that comes or goes on Health's own copy of
+  the first line moves no Acknowledge, up to two lines, and under the line
+  stands `1 item could not be read`, or `<n> items could not be read`, while
+  there are any. The two limits are above ("What W7 leaves").
+- **A finger's tap on a chip that is drawn waiting ends no writing** (Task
+  55; Task 34's finding): the composer keeps him writing and the pinned panel
+  stays collapsed, where in both of Playwright's phone engines the tap ended
+  his writing and opened the panel under the finger. The cause was the
+  page's. Whether an iPhone does as those engines do is his row `JD.10`.
+- **Health's entry of the navigation, pressed under the router review,
+  returns to Health** (Task 54; the whole-branch review's C13), by a new
+  entry, so that one Back returns to the review; before, the press did
+  nothing there.
+- **A Chat opened on an item from its row in the Inbox counts as a
+  correction of his answer to it** (Task 54; Task 25's finding, ruled for the
+  native app's rule), as one opened from the item's screen and from a row of
+  the History always did: where it follows a full-swipe answer to that item
+  within its 10 minutes it is counted in `Full swipe turned off: <n> of <m>
+  corrected`, and under `Automatic` it can turn the full swipe off.
+- **A condition typed on a steward's question and never sent goes when its
+  item leaves the stream** (Task 53; Task 30's finding), and so the cache,
+  where it stayed in the browser's store until the pairing's end (above,
+  "What the stores keep of a reply begun, and of an item that turned
+  Positron").
+- **Not in the runbook**, each being a single drawing or a rare race between
+  two windows that he could meet only by looking for it. The page's title
+  shows no count for the one drawing in which a Positron item opens over a
+  personal one, the pass moves to one, or a personal item opens over a
+  Positron one (Task 54; the whole-branch review's C11; P9). Every order of
+  records that ends on a tie-break by an id takes the one comparison of two
+  names (`byCodeUnit`; Task 53, from Task 15). The messages that a chat's
+  model awaits hera's page for are judged together when it lands, so that two
+  whose words stand at the composer's head are each kept and neither comes
+  back twice; and words that another window's Undo tells a composer of while
+  its first read of the stored draft is under way are joined once with what
+  that draft holds (Task 53, from Task 21).
 
 ## Spikes
 
 | Spike | Must show | Result | Date |
 |---|---|---|---|
 | S1 | In Playwright's WebKit and Chromium on `http://127.0.0.1:<port>`: a non-extractable P-256 key is made, stored in IndexedDB, survives a reload and a relaunch of a persistent context, and signs vector S1's base so that `verify_raw` accepts it; Web Locks and `BroadcastChannel` work between two pages. Also: nixpkgs' browsers run on hera | All of it held, in WebKit 27.2 and in Chromium 156.0.8078.4, the versions that Playwright 1.64.1 reports, each headless on `http://127.0.0.1:<port>` of the run's own gateway. In each engine: loopback is a secure context; a P-256 key made with `extractable` false is stored in IndexedDB and read back, still not extractable, after a reload and after a relaunch of the persistent context; hera's `verify_raw` accepts its signature over S1's base after the reload and after the relaunch, and refuses that signature over the base with `PUT` for `POST`; a Web Lock that one page holds is refused to a second page that asks with `ifAvailable`, and given to it once the first lets go; a `BroadcastChannel` message posted in the second page reaches the first within 1 s. The browsers were nixpkgs' (`playwright-driver.browsers` 1.64.1), and they ran on hera. The run is `INBOX_E2E_NO_FLEET=1 npm run e2e -- e2e/spikes/s1-key.spec.ts`, which needs no fleet and whose json report (`--reporter=json`) names each engine and its version | 2026-11-17 |
-| S2 | The stream read by a signed `fetch`: frames arrive one by one within a second; an abort ends it; a body idle for 45 s is seen. Then the same through the staging name, which by John's decision J55 is the production name | On loopback all of it held in both engines, but for one delay, which is hera's and no engine's (below). WebKit 27.2 and Chromium 156.0.8078.4, the versions that Playwright 1.64.1 reports, each headless on `http://127.0.0.1:<port>` of the run's own gateway. In each engine a script of the page's own signed `GET /v1/stream?after=<cursor>` with the key of the database `inbox`, and read the body chunk by chunk. **A frame of the serving gateway's own event**: the `roster` frame of a second browser's `POST /v1/pair` was a chunk of its own, read in the millisecond in which the test saw the response to the POST, in each engine, so within the second. **A frame of the terminal's event**: the `roster` frame of the terminal's confirmation was a separate chunk, 14,310 ms after the terminal printed `paired` in WebKit and 14,306 ms in Chromium, so not within the second. `agent-inbox pair` confirms in a process of its own, whose write wakes no stream, and a stream sends such an event at its next wake, the keepalive's 15 s after its last round at most (`gateway/agent_inbox/api/reads.py`); the test gives that frame 16 s, and the 1 s stands for the POST's. Whether an event written at the terminal should reach the streams sooner is the coordinator's and John's to decide. **The keepalive**: two comments in a row, each a chunk of its own, 15,003 ms apart in each engine. **An abort**: the read in hand rejected with `AbortError` 2 ms after the abort in WebKit and in the abort's own millisecond in Chromium, one more read rejected in the same way, and no chunk followed. **The client's 45 s**, against a gateway stopped where it stood (`SIGSTOP`): the freshness line still read Live 25 s after the stop, left Live 45.4 s after the stop in each engine and read Offline, and read Live again within 45 s of the gateway going on (`SIGCONT`). The run is `INBOX_E2E_NO_FLEET=1 npm run e2e -- e2e/spikes/s2-stream.spec.ts`, which needs no fleet and whose json report (`--reporter=json`) names each engine and each measurement. Through hera's nginx, on the production name: the rows `JS2.1` to `JS2.4` of "John's rows", not yet run | 2026-11-17 |
+| S2 | The stream read by a signed `fetch`: frames arrive one by one within a second; an abort ends it; a body idle for 45 s is seen. Then the same through hera's nginx, on the production name: the design says the staging name, which John's decision J55 took out | On loopback all of it held in both engines, but for one delay, which is hera's and no engine's (below). WebKit 27.2 and Chromium 156.0.8078.4, the versions that Playwright 1.64.1 reports, each headless on `http://127.0.0.1:<port>` of the run's own gateway. In each engine a script of the page's own signed `GET /v1/stream?after=<cursor>` with the key of the database `inbox`, and read the body chunk by chunk. **A frame of the serving gateway's own event**: the `roster` frame of a second browser's `POST /v1/pair` was a chunk of its own, read in the millisecond in which the test saw the response to the POST, in each engine, so within the second. **A frame of the terminal's event**: the `roster` frame of the terminal's confirmation was a separate chunk, 14,310 ms after the terminal printed `paired` in WebKit and 14,306 ms in Chromium, so not within the second. `agent-inbox pair` confirms in a process of its own, whose write wakes no stream, and a stream sends such an event at its next wake, the keepalive's 15 s after its last round at most (`gateway/agent_inbox/api/reads.py`); the test gives that frame 16 s, and the 1 s stands for the POST's. Whether an event written at the terminal should reach the streams sooner is the coordinator's and John's to decide. **The keepalive**: two comments in a row, each a chunk of its own, 15,003 ms apart in each engine. **An abort**: the read in hand rejected with `AbortError` 2 ms after the abort in WebKit and in the abort's own millisecond in Chromium, one more read rejected in the same way, and no chunk followed. **The client's 45 s**, against a gateway stopped where it stood (`SIGSTOP`): the freshness line still read Live 25 s after the stop, left Live 45.4 s after the stop in each engine and read Offline, and read Live again within 45 s of the gateway going on (`SIGCONT`). The run is `INBOX_E2E_NO_FLEET=1 npm run e2e -- e2e/spikes/s2-stream.spec.ts`, which needs no fleet and whose json report (`--reporter=json`) names each engine and each measurement. Through hera's nginx, on the production name: the rows `JS2.1` to `JS2.3` of "John's rows", not yet run (`JS2.4`, the proxy's reload, is struck there) | 2026-11-17 |
 | S3 | The design's S3, on John's iPhone, under his own CA: a service worker registers on the page in Safari and in a Home Screen app; a push subscription is granted in the Home Screen app; a pushed card shows and its tap opens the app; a replacement under the same tag replaces | John's row `JS3` of "John's rows", on the production name by his decision J55; not yet run | |
 | S4 | The policy of 6.1 with the pinned Preact's production bundle: the page mounts in both engines with no violation; an `innerHTML` assignment throws in Chromium; the worker registers through the `inbox` policy | All of it held, in WebKit 27.2 and in Chromium 156.0.8078.4, the versions that Playwright 1.64.1 reports, each headless on `http://127.0.0.1:<port>` of the run's own gateway, under the gateway's own header, over the built bundle (Preact 10.29.1, the build of production) on the worker's paired page. Neither engine refused the `trusted-types` directive. **The page mounts with no violation**, in each engine: at `/stream`, moved to `/settings` by its entry and reloaded, the freshness line read Live, with no `securitypolicyviolation` event, no line of the console that names the policy, no request to another origin and no error. **Trusted Types exist and enforce in both** (`"trustedTypes" in globalThis` is true in WebKit as in Chromium): markup assigned as a string to `innerHTML` of an element that was made and never attached threw `TypeError` in each, with the one report `require-trusted-types-for` of `trusted-types-sink`. **`eval` and an injected script did not run**, in each engine: `eval` of a string, in a task of the page's own, threw `EvalError`; a `script` element's `text` given as a string threw `TypeError`, and the element, appended to the head, set no mark; a `script` element given its code as a text node, which is no sink, was appended and set no mark. Each of the three was reported as a refused sink, so where Trusted Types are enforced they refuse code from a string before `script-src 'self'` is asked. (An `eval` written in the function that `page.evaluate` runs does evaluate, in both engines: that is the inspector's own evaluation, which the policy does not bind, so the test calls `eval` from a timer of the page's.) **The worker registered through the policy**, in each engine: `navigator.serviceWorker.ready` resolved, in a test that took about a second in all, with `active.scriptURL` the origin and `/sw.js` and `scope` the origin and `/`, and `caches.keys()` was `inbox-<bundle id>` alone; `trustedTypes.createPolicy("other", {})` threw `TypeError` (the header allows the one name), `trustedTypes.createPolicy("inbox", {})` threw `TypeError` (the page made it first), and `navigator.serviceWorker.register("/sw.js")`, by a plain string, was refused with `TypeError`: the sink is guarded, so the registration that worked was the policy's. The run is `INBOX_E2E_NO_FLEET=1 npm run e2e -- e2e/spikes/s4-policy.spec.ts`, which needs no fleet and whose json report (`--reporter=json`) names each engine and what each test saw. `e2e/policy.spec.ts` holds the shell to the same policy in all four projects: the refusal of `innerHTML`, no request to another origin (P5), every route under the header with no violation (P2), nothing kept but the database `inbox` and the worker's one cache, which was empty when this spike ran and holds the build's files and the index since W5 built the worker (7.3, 9.2), and the URL, the title and `history.state` (P9) | 2026-11-17 |
 | S5 | The design's S5, on John's iPhone: a Home Assistant notification whose `url` is a page of the app opens in Safari proper, where a paired key lives; the same for an Open button's `uri`; on the Watch, what Open does | John's row `JS5` of "John's rows", on the production name by his decision J55; not yet run | |
@@ -8606,7 +8784,8 @@ The nginx between a browser and the gateway, hera's own, with no proxy
 before it since John's decision of 2026-11-18, is no test's target, so the
 second half of S2 is John's, and its four rows stand since the parity pass
 under "John's rows" (below) as `JS2.1` to `JS2.4`, written there for the
-production name by his decision J55.
+production name by his decision J55. The fourth, the proxy's reload, is
+struck since the pass's fix wave, with its reason there.
 
 ### S5 on John's devices
 
@@ -8637,12 +8816,13 @@ the day: a cell is empty until he has run the row, and no session writes
 one. A struck row keeps its words and reads `Struck` in `Result`, with the
 reason; where a part of a row is struck, the paragraph under its table
 quotes the words that went and gives the reason. Where a row waits on what
-first use cannot be made to show at will,
-a tab left for a week, a deploy, a long chat, its `Do` says so, and the row
-is run when that is met. What he finds wrong he tells the coordinator. The
-parts stand in the order in which the parity pass's plan lists them, which
-is not the order of the acts: `JU.1` comes before any pairing, and the
-runbook gives the order of first use.
+first use cannot be made to show at will, a tab left for a week, a deploy, a
+long chat, its `Do` says so, and the row is run when that is met. Where a
+row's taps act on a real session, its `Do` says what each sends. What he
+finds wrong he tells the coordinator. The parts stand in the order in which
+the parity pass's plan lists them, which is not the order of the acts:
+`JU.1`, where it applies, comes before a pairing, and the runbook gives the
+order of first use.
 
 ### Before any staging row (`JA.1` to `JA.4`)
 
@@ -8691,7 +8871,8 @@ Spikes table above and its other half here, through hera's nginx. `JCSS.1`
 is the device row of this file's own CSS spike, which the Spikes table
 called S5 until the parity pass. For the `JS2` rows the page is open and in
 front, in a paired browser, and "the line" is the freshness line, named by
-its words: Live with its count of seconds, or Offline.
+its words: Live with its count of seconds, or Offline. `JS2.4` is struck,
+for the reason under the table.
 
 | Id | Do | Must show | Result | Date |
 |---|---|---|---|---|
@@ -8700,7 +8881,7 @@ its words: Live with its count of seconds, or Offline.
 | JS2.1 | Watch the line for two minutes | It reads Live with its count of seconds, and the count never passes 16: a keepalive every 15 s arrives unbuffered | | |
 | JS2.2 | The same two minutes | It never reads Offline: no hop cuts the stream | | |
 | JS2.3 | Pair a second browser at the terminal (`agent-inbox pair`; the runbook's I2 is such a pairing), and watch the first's line as the second's `Pair this browser` is pressed | No difference of a second between the two: the first's count goes back to 0 in the second of the press, since a frame is not held back | | |
-| JS2.4 | Run `nginx -s reload` on hera | The line reads Offline, and then Live again, within a minute | | |
+| JS2.4 | Run `nginx -s reload` on hera | The line reads Offline, and then Live again, within a minute | Struck (the parity pass's fix wave): `nginx` is not a command John runs on hera, and a change of hera's nginx is the nix-config session's act, on his word (the runbook's C2) | |
 | JCSS.1 | The CSS spike, on the device itself. In iOS Safari 17.5 or later, look at the page with the system light and with it dark, and with the theme set to Light and to Dark against the system | The page is drawn in the system's scheme, light and dark, and in the chosen one when the theme is set to Light or to Dark against the system | | |
 
 `JS2.3` is timed by the press in the second browser and not by the `y` at
@@ -8712,6 +8893,24 @@ stream's next wake, 15 s later at most, on loopback as through the proxy
 `JS2` rows were to be run in a browser paired with staging, once
 `inbox-dev.hera.lan` was up, and S3 and S5 on a staging page; each is run on
 the production name, and none of them needs the fixture fleet.
+
+`JS2.4` is struck since the parity pass's fix wave (its Task 59; the
+whole-branch review's D1), and keeps its words. It cannot be run as it was
+written. `nginx` is not on hera's `PATH`: hera's nginx is started by its
+launcher from the store, as root, one for each listen address and each with
+a configuration of its own, so the command as written is not found, and
+the form that would work needs root, the store's binary and the right
+instance's configuration. That nginx also serves hera's oMLX gateway on the
+same port (the runbook's B1), so a reload of it by hand is a reload of the
+proxy that his other sessions' model traffic goes through. And a change of
+hera's nginx is not his to make at a terminal: it is the nix-config
+session's act, made on his word, as the vhost's own switch is (the runbook's
+C2). What the row was for, that a page finds hera again once its proxy was
+restarted under it, shows without an act of its own at any later switch of
+hera that restarts its nginx or the gateway (the runbook's "After each later
+update"): an open page reads Offline for some seconds and then Live again.
+Where nginx reloads gracefully, an open stream can stay on the worker that
+served it and the line may never read Offline; that is no fault.
 
 ### Rows of the earlier phases (`JL`, `JW2` to `JW6`)
 
@@ -8871,14 +9070,14 @@ Each uses real sessions and none is struck, but for the one clause of `JD.1`.
 |---|---|---|---|---|---|
 | JD.1 | With VoiceOver on, on the iPhone and on the Mac: move over a row of the stream and its actions; over an item's question and its options; and, after an answer, over the strip's Undo. In a chat, let VoiceOver scroll the list while its session says more | Each is read by a name that says what it is, each action can be taken, and Undo is reached inside the hold. What VoiceOver reads badly, and whether the chat's list jumps to its end under the reader's own scroll, is written down | Every control's name and the Tab order are held headless (`everyControlHasANameOnEveryScreen`, `tabReachesEveryControlOnEveryScreen`). Nothing is built for a reader's scroll of a chat's list, which no input tells of and which is read as the list's own: it waits for this row. Haptics, the native runbook's other device row, are struck: the design's section 1 gives them up, and a browser on iOS has none | | |
 | JD.2 | On the iPhone, in a chat whose list is short, tap the composer, and with the keyboard up send a message and press its Undo | The list stands above the composer, and the strip has its room: nothing moves as the strip comes and goes. What is left of the list with the keyboard up is written down | The strip keeps its one constant room with the keyboard up as without it (as W3 built it and left it for this row) | | |
-| JD.3 | In a chat with a chip or `Done for now` drawn, and then with a confirmation open, bring the keyboard up by the composer and put it away, tapping the chip, `Done for now` or the confirmation's button as the keyboard moves | Whether any of the three moves under the finger as the keyboard comes and goes, and whether a tap then lands on another control, is written down | The on-screen keyboard moves the bottom and begins no wait: a control that moved with the keyboard takes a tap at once (as built; W3's parked name) | | |
+| JD.3 | In a chat with a chip or `Done for now` drawn, and then with a confirmation open, bring the keyboard up by the composer and put it away, tapping the chip, `Done for now` or the confirmation's button as the keyboard moves. The chat is a real session's, and each of the three taps acts on it: use a chat, and a moment, where he means the tap (under the table) | Whether any of the three moves under the finger as the keyboard comes and goes, and whether a tap then lands on another control, is written down | The on-screen keyboard moves the bottom and begins no wait: a control that moved with the keyboard takes a tap at once (as built; W3's parked name) | | |
 | JD.4 | With the keyboard up, in a chat with a question pinned whole over the composer, look at the pinned options and at the list above them | The pinned panels scroll in a region of their own, and the list keeps its least height. Whether an option can be read and tapped in that region is written down | The list keeps at least `4.5rem` and the pinned panels have the rest: at 390 by 480 a strip of 65 px against an option of 77 px. The bound holds, and the number is his to tune | | |
 | JD.5 | Turn the phone on its side, at the large type size, and open an item whose question has options; answer it and press Undo | The item's panel offers its Context button and is left about 110 px, and the strip moves no option. Whether about 110 px is enough to read and to tap an option is written down | The item's pane keeps the strip's room above the panel always, so that the panel's box never changes (above, "The strip moves no option of an item whose context is behind") | | |
 | JD.6 | In Safari on the Mac, open a session's pane, put the focus in the pane's box, and press Up, and then Down, Space and Shift-Space | The box scrolls by the key, and neither the list beside it nor the page moves. What Safari does otherwise is written down | While the pane's box has the focus the four keys are the browser's and no action of any screen; J, K and Escape are as they were (the fix wave's X4) | | |
 | JD.7 | In Safari on the Mac, with its console open, open the stream's filter and then Settings | Whether the console reports `style-src-attr` where the filter's form is drawn, four selects, and at Settings, one, is written down. Nothing is broken either way | The native selects stay, and with them the tests' allowance for Playwright's WebKit, which reports each (the plan's Q10, kept by J65) | | |
 | JD.8 | When a chat of his holds some 200 messages, type a sentence in its composer on the phone | Whether the typing lags is written down | A keystroke redraws the composer alone: the list's element is made anew only when what it draws from is another (the parity pass's Task 23; the plan's Q29, kept by J65). It was built without the measure | | |
 | JD.9 | In the Mac's browser, open one session's pane in two tabs of one window, so that only one of the two shows at a time; switch from each to the other twenty times, and wait some four seconds after each switch | After each switch the tab that came to the front shows the pane's text. The count of switches after which it reads `The pane is open in another window.` while no other tab shows the pane is written down | Nothing is built. The scripted measure counted 0 of 40 switches in each desktop engine, and says little: its two pages, which it calls windows, both read visible throughout, so no switch hid either (above, "A tab that comes to the front, measured") | | |
-| JD.10 | On the phone, in a chat with a question pinned over it and a chip drawn: tap the composer, so that the pinned panel collapses, and at once tap the chip, while it is still drawn waiting | Nothing is sent. Whether the tap ended his writing, the composer losing the focus and the pinned panel opening out under the finger, or left him writing with the panel collapsed, is written down; and whether an enabled button of the bottom takes the focus at a tap | As built, and not mended in the parity pass: in Playwright's phone Chromium the tap ended his writing and opened the panel, and a mouse's click did neither. The fix wave looks for the rule in `src/core/chat/writing.ts` (above, "The waits a spec respects") | | |
+| JD.10 | On the phone, in a chat with a question pinned over it and a chip drawn: tap the composer, so that the pinned panel collapses, and at once tap the chip, while it is still drawn waiting. The chat is a real session's, and the chip waits only 0.3 s after the tap on the composer: a tap that falls later sends the chip's short answer to the session (under the table), so use a chat whose chip he means to send | Nothing is sent where the tap on the chip fell inside the 0.3 s; where it fell later, the chip's answer goes under its hold, the strip reading `Message to` and the session's name with Undo. Either way, whether the tap ended his writing, the composer losing the focus and the pinned panel opening out under the finger, or left him writing with the panel collapsed, is written down; and whether an enabled button of the bottom takes the focus at a tap | Mended by the parity pass's fix wave (its Task 55). As the pass's Task 34 found it, a finger's tap on a chip that is drawn waiting ended his writing and opened the panel under the finger in both phone projects, Playwright's WebKit and its Chromium with touch, and a mouse's click did neither. Task 55 found the cause in the page's own record of whether he writes (`src/core/chat/writing.ts`) and in no engine: an engine moves the focus for a finger's tap only once the finger was lifted, and the record forgot a press at its lift. A lifted press now stays noted for 300 ms, so that the blur its tap causes ends no writing and opens no panel, in both projects. Whether an iPhone's Safari moves the focus at such a tap at all, and whether its blur comes inside the 300 ms, was not known (above, "A finger's tap on a control that is drawn waiting ended John's writing") | | |
 | JD.11 | In Chrome on the Mac, and in the phone's browser: open a Reply on a personal session's question, and later on a Positron session's; type a word that stands nowhere else and do not send it; close the tab and bring it back by the browser's own restore, and then quit the browser and open it again with its tabs; open the Reply again | Whether the Reply's field holds the word after each restore is written down. On a personal question the page's own draft store may give it back. On a Positron question the page holds the word in memory alone, so a word that is back there was kept by the browser itself, which is a finding | The fields that can hold a Positron session's words carry `autocomplete="off"` (the fix wave's X16). It is measured for Playwright's headless Chromium alone, whose profile held the word in the page's own database and in no file of the browser's (`noFieldsWordsAreKeptByTheBrowser`) | | |
 | JD.12 | In a browser on the Mac that draws a scroll bar, in a long chat whose session is still writing: drag the list's scroll bar up and hold it while a message joins; let go; then return to the list's end | The list stays where the bar holds it and does not jump to its end while the pointer is down; after the lift, at its end again, it follows the next message | A pointer that comes down on the list's own element is on its bar, and John scrolls for as long as it is down and for 200 ms after its lift (the parity pass's Task 23). No headless engine of the run draws a bar, so the test presses the list's own padding | | |
 | JD.13 | On the iPhone, in the Inbox's list: after an answer, tap the very edge of the undo strip where a row lies under it; and where a notice stands over a row, tap the notice's lower edge | No row opens and nothing is written. Where a row does open, that is written down | A finger's tap on the strip's own ground, and on the notice's, ends there (the parity pass's Task 18, after Playwright's WebKit gave a tap 1.5 px inside the notice's lower edge to the row beneath). Whether an iPhone does as that engine did was not known | | |
@@ -8886,10 +9085,28 @@ Each uses real sessions and none is struck, but for the one clause of `JD.1`.
 | JD.15 | With Voice Control on, on the iPhone, in Safari and in the app on the Home Screen: on the stream, on an item whose question offers its options, in a chat, and, after an answer, while the strip's Undo stands, speak the words that a button shows, each button in turn | Each button answers to the label it shows, and Undo is reached inside the hold. A button that does not answer to the words it shows, or that answers only to another name, is written down, with the screen it stands on | Every control of every screen has a name, held headless (`everyControlHasANameOnEveryScreen`). Nothing is built for Voice Control itself, which no headless engine runs: whether a button whose name is longer than the words it shows answers to those words was not known | | |
 | JD.16 | With the app installed, in the Mac's Dock (`J8.9`) and on the phone's Home Screen (`JW5.1`, `JW5.2`), while the navigation's Inbox entry carries a count: look at the app's icon; answer a question that the count holds, and look again; and on the phone look once before web push is turned on there and once after (`JW6.4`) | Whether the icon carries a badge, whether its number is the count of the Inbox entry and of the page's title, and whether it follows that count down and goes at 0, is written down for the Dock and for the Home Screen each; and whether the phone's icon carries one at all before web push is on | The page sets the app's badge through the Badging API where the browser has one, to the count that the title and the Inbox entry carry, and clears it at 0 (`browserBadge` of `src/ports.ts`); the worker sets it from a push's count. No prompt is asked at pairing for it. No headless engine draws an icon: the count is held in the title and in the navigation (`theTitleTheBadgeAndTheCountsAgree`), and the worker's call by `test/sw/push.test.ts` | | |
 
+`JD.3` and `JD.10` are run in a real session's chat, and their taps are real
+(the whole-branch review's D2). A tap on a chip sends the chip's short
+answer, `Yes` for one, to the session as a message: it stands in the list in
+its hold, the strip reads `Message to` and the session's name, and Undo
+takes it back for the hold's 3 seconds, after which it is typed into the
+session. A tap on `Done for now` closes the chat until the agent writes
+again; it types nothing into the session, and its Undo stands for the same
+3 seconds. A confirmation is hera's question before a message goes, `Send as
+a command?` or a steward's control named by what it does: its own button
+lets that message go, and its Cancel sends nothing. So each row is run in a
+chat, and at a moment, where he means the tap, and with an eye on the strip
+for its Undo. In `JD.10` nothing is sent only where the second tap falls
+inside the bottom's wait, 0.3 s after the tap on the composer, which two
+taps by hand at two places seldom do: the tests needed a stopped clock for
+it. Past the wait the chip is enabled, and the one tap sends its answer.
+
 ### Acts at first real use (`JU.1` to `JU.4`)
 
 What only hera's production store, a real deploy and real use can show.
-`JU.1` is the one row that comes before any pairing. The switch-over's own
+`JU.1` is the one row that comes before a pairing, and it is run only where
+its `Do` says: at first use of a store that the gateway has just made there
+is nothing to count. The switch-over's own
 rows of the design's act 16, the real package's card and its tap, the
 Watch's buttons, a real session's question answered and recorded, and the
 name reached on the tunnel, are the runbook's section J and, in this
@@ -8897,7 +9114,7 @@ section, `JS5`, `J8.1` and `J8.2`.
 
 | Id | Do | Must show | Result | Date |
 |---|---|---|---|---|
-| JU.1 | Before any browser's first sync, and so before the first pairing (`JW2.1`), count the records of hera's production audit, at hera's terminal: `sqlite3 -readonly ~/.local/share/agent-inbox/inbox.sqlite3 'select count(*) from audit'` | A number, which is written down. Past about 100,000 records he tells the coordinator before he pairs. The first verification is paced either way, 150 ms between its pages (the parity pass's Task 28), and is begun in one window of a browser: two windows that verify a long audit at once ask hera for more pages than a device is allowed, and are refused now and then, each refusal waited out as hera says | | |
+| JU.1 | Only where a browser is paired with a store that has been in use: a production store carried over from earlier use, or a browser paired anew after long use, as after a restore (the runbook's K6) or a lost pairing. Then, once the gateway has run (the runbook's D6: before it the store's file does not exist, and the command fails to open it), and before that browser's first sync, so before its pairing (`JW2.1`), count the records of hera's production audit, at hera's terminal: `sqlite3 -readonly ~/.local/share/agent-inbox/inbox.sqlite3 'select count(*) from audit'`. At first use the row is not run: the runbook's D3 has production begin with no store, and the audit of a store just made holds a handful of records | A number, which is written down. Past about 100,000 records he tells the coordinator before he pairs. The first verification is paced either way, 150 ms between its pages (the parity pass's Task 28), and is begun in one window of a browser: two windows that verify a long audit at once ask hera for more pages than a device is allowed, and are refused now and then, each refusal waited out as hera says | | |
 | JU.2 | At the first deploy that holds W5 or later, where a browser was paired on an earlier version: once the new bundle is served, reload or close every open window of each paired browser (the runbook's "After each later update") | Each window's `Build`, at the foot of Health, is the bundle that is served, and no alarm is raised for an answer of his own given from a window left behind. A window left on an earlier bundle does not reload by itself at this deploy: one from before W5 is told nothing; one from before the parity pass's build reads `Update ready` and waits for his Reload; and hera refuses such a window's marks, undos and approvals as `malformed` until it is reloaded | | |
 | JU.3 | After the first Approve in a page, in the router review | The review no longer offers Approve, and Health's `Router copy` names the commit. If not, he approves at hera's terminal (the runbook's F3) and tells the coordinator | | |
 | JU.4 | Through first real use, note each time a page reads `Too many requests: wait 2 s.`, and what he was doing | What he met of it is written down. It is what the plan's Q9 waits on: whether 30 whole reads of items and 10 pages of the history a minute are right for a device (J48) | | |

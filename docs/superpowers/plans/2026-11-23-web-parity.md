@@ -131,7 +131,7 @@ Each is the planner's, for the coordinator to confirm or reverse; reversing one 
 
 Each has an id that the tasks and the closing table cite. A question's default is what a builder takes meanwhile. "No task" means this plan builds nothing for it until he answers; what an answer would cost is said so that the coordinator can plan it.
 
-**Brought to his answers on 2026-11-27, by Task 45 on the pre-flight rulings' word. Nothing in this section waits on him any more.** John answered every question of the table between 2026-11-23 and 2026-11-25, in three further sittings (J54 to J68, recorded in `~/Products/agent-inbox-design/notes/scope-2/rulings-2e.md`). The table below is kept as the record of what was asked and of the default that stands, each of them kept by his own word and each still his to reverse.
+**Brought to his answers on 2026-11-27, by Task 45 on the pre-flight rulings' word, and to the fix wave (Part G) on 2026-11-28, by its Task 59. Nothing in this section waits on him any more.** John answered every question of the table between 2026-11-23 and 2026-11-25, in three further sittings (J54 to J68, recorded in `~/Products/agent-inbox-design/notes/scope-2/rulings-2e.md`). The table below is kept as the record of what was asked and of the default that stands, each of them kept by his own word and each still his to reverse.
 
 Nineteen ids are no longer in the table, and no id is used again. John answered six of them on 2026-11-23, by four decisions: Q2 by J50 (a break is adopted at his Acknowledge and the acknowledged alarms are listed: Task 47); Q3, Q4 and Q5 by J51 (a rewound audit asks for a new pairing: Task 46; the journal's 30 days stand and `the journal kept for the audit's year` is not built); Q11 by J52 (the Reload question's words accepted as written: Task 45 enters them in C11.7); Q24 by J53 (the History keeps its search: Task 48). Q26 and Q27 were not asked and are decision 17. Q30 to Q33 joined the table with the coordinator's rulings of the same day, and Q34 with his second rulings, after the re-check. Eleven more left it by decisions of his own, each the option's label as he chose it:
 
@@ -140,14 +140,14 @@ Nineteen ids are no longer in the table, and no id is used again. John answered 
 - Q30 by J56, "Entry follows the pass": as decision 7 and Task 19 build it, his decision and no longer a default.
 - Q34 by J57, "Alarm returns while the fault lasts": as decision 23 and Task 47 build it, his decision and no longer a default.
 - Q33 by J58 (2026-11-24), "Accept both": ` Pair this browser again.` and `Acknowledged in the last 30 days` are his words as proposed, and Task 45 enters them in C11.7.
-- Q13 by J59, "Keep them in memory": the half-typed words of a Positron chat stay in the page's memory while a side screen stands over it (Task 20). By J66 (2026-11-25), "Keep them", they stay through a hide of the page as well, as a Positron chat's on screen do (J40); Task 20 built the other rule for a hide, and the fix wave after the acceptance run turns it.
+- Q13 by J59, "Keep them in memory": the half-typed words of a Positron chat stay in the page's memory while a side screen stands over it (Task 20). By J66 (2026-11-25), "Keep them", they stay through a hide of the page as well, as a Positron chat's on screen do (J40); Task 20 built the other rule for a hide, and the fix wave's Task 52 (Part G) turned it.
 - Q14 by J60, "The answering controls": `More options` and the steward's letter sheet on a pinned question and on a detail's panel; Drop and `Not a question` stay on the item's own screen (Task 24).
 - Q23 by J61, "Leave it empty for now": nothing is built for the list column beside Health and Settings; to be looked at again after first real use.
 - Q12 by J62, "Say the two words": `Copy id` on a row, an item and a chat says `Copied` or `Could not copy.` on the page's notice (Task 49).
 - Q15 by J63, "Name the session": a pane's heading names its session, `Positron item` for a Positron one (Task 49).
 - Q22 by J64, "Bring the item to the front": a card pressed for the item that stands under a pane or a detail (Task 49).
 
-Every question that remains in the table he answered together on 2026-11-24 (J65), "Keep all the defaults": each stays as built or as this plan builds it. One row joined the table for that answer and is in it, Q35, the finding of Task 11. Two more questions that chunk B1's builders raised were never rows of the table: the stranger alarm's line, which since J54 is raised for a write that is no answer, and which he answered on 2026-11-25 (J67) with a new line, `An action was recorded in your {name}'s name that it did not take.`, built by the fix wave after the acceptance run and by no task of this plan; and the undo strip's empty bar, held for three tenths of a second after its Undo goes (Task 18), which he kept as built (J68). The table has 16 rows.
+Every question that remains in the table he answered together on 2026-11-24 (J65), "Keep all the defaults": each stays as built or as this plan builds it. One row joined the table for that answer and is in it, Q35, the finding of Task 11. Two more questions that chunk B1's builders raised were never rows of the table: the stranger alarm's line, which since J54 is raised for a write that is no answer, and which he answered on 2026-11-25 (J67) with a new line, `An action was recorded in your {name}'s name that it did not take.`, built by the fix wave's Task 51 (Part G); and the undo strip's empty bar, held for three tenths of a second after its Undo goes (Task 18), which he kept as built (J68). The table has 16 rows.
 
 | Id | The question | Options | The default, kept by J65 | Task |
 |---|---|---|---|---|
@@ -169,6 +169,8 @@ Every question that remains in the table he answered together on 2026-11-24 (J65
 | Q35 | In the Fleet's table a row's control under the pointer takes the soft fill that on a stream's row means selected (Task 11's finding: case 8's exception covers a stream's row and not the table's) | (a) as built; (b) no fill under the pointer there | (a) | none. Cost of (b): one rule in `side.css`, with the look's specs |
 
 John's own acts, which no session can make, are the rows of Task 41: the device rows of section 15's act 8, the rows of W2 to W6 that still have no result, spikes S3 and S5, the count of hera's production audit before first use, the first Approve, W5's first deploy, and the looks that only a phone or Safari can give.
+
+Three things the fix wave changed in those rows, each in `web/README.md` under "John's rows". Its Task 58 added two that no id had named: `JD.15`, Voice Control itself, and `JD.16`, the installed app's badge on its icon. Its Task 59 struck `JS2.4`, the reload of hera's nginx, which is no command he runs on hera (the vhost's switch is the nix-config session's act, on his word: the first-use runbook's C2), and wrote into `JD.3`, `JD.10` and `JU.1` what each sends to a real session or when it can be run. And two decisions of his fifth sitting (2026-11-27, J69 to J71, in the same record) bear on what follows this plan and answer no row of the table: first use starts on the build that holds the fix wave, its re-review and the whole run, merged to `main`, and on no earlier one (J69); and nothing is prepared for first use on the real fleet until then (J71). J70 is the coordinator's hours for a whole run on hera.
 
 ## File structure
 
@@ -198,10 +200,11 @@ web/
   e2e/parity.spec.ts                                               (Task 37)
   e2e/zzzz-notifier.spec.ts                                        (Task 38)
   e2e/zzzz-restart.spec.ts  zzzz-review-approve.spec.ts  zzzzz-gateway-log.spec.ts   (Task 39)
-docs/requests/2026-11-23-staging-vhost-hera.md                     drafted, unsent (Task 41)
 ```
 
-Not in the tree and made by no commit: `web/acceptance-out/`, the acceptance run's out directory, which Task 44 has `web/.gitignore` ignore. Tasks 46 to 48 create no file. Task 49 creates `web/src/core/app/copyId.ts` and `web/test/core/app/copyId.test.ts`.
+Not in the tree and made by no commit: `web/acceptance-out/`, the acceptance run's out directory, which Task 44 has `web/.gitignore` ignore. Tasks 46 to 48 create no file. Task 49 creates `web/src/core/app/copyId.ts` and `web/test/core/app/copyId.test.ts`. Two files that their tasks made beyond this list: `web/src/ui/look/tapEnds.ts` (Task 18) and `web/test/types/linkTarget.typetest.ts` (Task 15). The fix wave (Part G, Tasks 50 to 59) creates no file.
+
+No longer listed, and never created: `docs/requests/2026-11-23-staging-vhost-hera.md`, which this section gave to Task 41 as "drafted, unsent" until the fix wave's Task 59 took the line out. By John's decision J55 his rows are run on the production name alone, so no staging vhost is asked for and no request for one is drafted or sent.
 
 ---
 

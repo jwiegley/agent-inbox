@@ -149,8 +149,12 @@ export async function openFleetChat(session: ChatAsker & Pick<InboxSession, "sho
 // very item in front (`front`: what that screen says, its tag null once its
 // pass has ended) or has not said yet (`front` null). Null on every other
 // route; and null where the pass has moved the item's screen on to another
-// item, or has ended: the route keeps the tag its pass began at (pushStep),
-// so Back would then show the item the pass is at and not the route's.
+// item, or has ended. The item's entry follows its pass (passOwed and
+// passStep of app/routes.ts, since the parity pass's Task 19), but not
+// while a side screen's entry is in front, where the page cannot write the
+// entry beneath, nor once the pass has ended: the route then names the item
+// the pass showed before, so Back would show the item the pass is at, or
+// none, and not the route's.
 export function itemUnder(route: Route, front: { tag: string | null } | null): string | null {
   if (route.name !== "item") return null;
   return front === null || front.tag === route.tag ? route.tag : null;

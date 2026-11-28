@@ -713,7 +713,7 @@ A blocking card goes 20 s after its question arrives, and waits while the app is
 - Reply and Done for now on a chat that no declaration made blocking. A chat notifies only once it is blocking, and on the running fleet only a declared question sets that (`dev-fleet declare <title> --ask … --blocking`, whose card carries Later, Reply, Done for now and Open: row 6 of "Phase 2D's run" below); no card of a menu or a dialog carries Reply. The intake's `reply` and `done` paths run through the fake's own validation, record and tap in the tests, from a stored chat whose blocking mark the test sets.
 - `nonce_expired`, which takes a clock a day on.
 - A changed item, a burst past five, a blocking Positron item and an item that does not fit. `dev-fleet menu` opens questions on `dev-menu` and `dev-permission` alone, each with its fixed words, and `dev-positron` asks nothing.
-- A real push service, and the card on a real device. The fleet's fake stands in for the service (below, "The fake push service"), and nothing here has a browser draw a card or open its tap. No test runs these either: they are John's rows on staging, by hand (the web app's design, section 11).
+- A real push service, and the card on a real device. The fleet's fake stands in for the service (below, "The fake push service"), and nothing here has a browser draw a card or open its tap. No test runs these either: they are John's rows, by hand (the web app's design, section 11, which gives them to staging). By his decision of 2026-11-23 (J55) he runs them on the production name alone, and they stand in `web/README.md` under "John's rows", `JW6.1` to `JW6.4` and `JS3` among them.
 
 ### The fake push service
 
@@ -744,7 +744,7 @@ It then serves plain HTTP on 127.0.0.1 at its port, and `http://127.0.0.1:7444` 
 
 Pairing takes no factor and prints the link on its own line, after its QR code where `qrencode` can draw one: `gateway/bin/agent-inbox --env dev pair --name "hera Safari"` prints `http://127.0.0.1:7444/pair#<code>`, which John opens in the browser, and then `y` at the comparison code.
 
-Once staging fronts the development gateway, by a virtual host of hera's nginx as production's is (above, "What hera's nginx must preserve"), `origin` names the staging name. `forwarders` stays out or empty, development's default, there being no proxy before hera's nginx:
+No staging name is stood up: by John's decision of 2026-11-23 (J55) his own rows are run on the production name alone, and no vhost, certificate or DNS record is asked of him for `inbox-dev.hera.lan`. What follows is how the development gateway would be set up behind such a name, and nothing uses it today. Once staging fronts the development gateway, by a virtual host of hera's nginx as production's is (above, "What hera's nginx must preserve"), `origin` names the staging name. `forwarders` stays out or empty, development's default, there being no proxy before hera's nginx:
 
 ```toml
 listen = "loopback"

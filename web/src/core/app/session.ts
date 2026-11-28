@@ -63,15 +63,17 @@
 // they are at a flush: a waiting answer, this tab's own or another's, goes
 // under its run's review row within a second of the end of its 600 s, where
 // it would otherwise wait there for the next flush or the next write of this
-// tab to its outbox. And each reading is three read-only transactions on the
-// store `outbox`, once a second for as long as the tab is visible, with one
-// tab open or several, and whatever the outbox holds.
+// tab to its outbox. And each reading is one read-only transaction on the
+// store `outbox` (`Outbox.reading` of store/outbox.ts: one listing, of which
+// the marks, the review and the counts are all made), once a second for as
+// long as the tab is visible, with one tab open or several, and whatever the
+// outbox holds. Until the parity pass's Task 12 it was three.
 //
 // Ruled by the coordinator on 2026-11-18 (ruling A5 of this phase's
 // pre-flight rulings, for its Task 33). The reading at every tick of a
-// visible tab stands as built: its cost is accepted for first use, and
-// folding the three reads into one transaction and slowing the beat, or a
-// notice between tabs, is parked for the parity plan (W7). And the 600 s
+// visible tab stands as built: its cost is accepted, and the parity pass
+// folded its three reads into one transaction (Task 12); the beat is not
+// slowed, and no notice goes between tabs for it. And the 600 s
 // judged at a tick are wanted: a waiting answer goes under its run's review
 // row at the first tick 600 s after its tap, which agrees with the rule that
 // an answer older than 600 s is never sent without John's review.

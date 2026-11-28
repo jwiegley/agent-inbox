@@ -19,9 +19,13 @@
 // written to a store (J40): it says `autocomplete="off"`, so that the
 // browser keeps nothing of it either with the entry it saves for a tab's
 // restore (W5's fix wave, X16). Its spell checking and its capitals stay the
-// browser's, since John writes sentences here. NOT MEASURED: this rests on
-// the engines' rule that a control whose autocomplete is off is left out of
-// the saved form state; the measurement is parked for W7.
+// browser's, since John writes sentences here. This rests on the engines'
+// rule that a control whose autocomplete is off is left out of the saved
+// form state. It is measured for Playwright's headless Chromium alone (the
+// parity pass's Task 37, `noFieldsWordsAreKeptByTheBrowser` of
+// e2e/parity.spec.ts): a word typed into the field stood in no file of the
+// browser's own. What a desktop Chrome or a phone's browser keeps for its
+// tab restore is John's to see (his row JD.11 of README.md).
 import type { VNode } from "preact";
 import type { ConditionSheet as Condition } from "../../core/item/sheets";
 import * as L from "../../core/lines";

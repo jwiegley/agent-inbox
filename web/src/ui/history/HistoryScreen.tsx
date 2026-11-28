@@ -113,9 +113,13 @@ export interface HistoryListProps {
 // the words (W5's fix wave, X16): they are the model's and the signed
 // request's query and nowhere else, and without `autocomplete="off"` an
 // engine may save a field's value with the entry it keeps for a tab's
-// restore, which no purge of the page reaches. NOT MEASURED: this rests on
-// the engines' rule that a control whose autocomplete is off is left out of
-// the saved form state; the measurement is parked for W7.
+// restore, which no purge of the page reaches. This rests on the engines'
+// rule that a control whose autocomplete is off is left out of the saved
+// form state. It is measured for Playwright's headless Chromium alone (the
+// parity pass's Task 37, `noFieldsWordsAreKeptByTheBrowser` of
+// e2e/parity.spec.ts): a word typed into the field stood in no file of the
+// browser's own. What a desktop Chrome or a phone's browser keeps for its
+// tab restore is John's to see (his row JD.11 of README.md).
 export function HistoryList({ screen, selected, timeZone, waits, root, more, question, onTyped, onRecent, onMore, onOpen, onAct, onPointer, onFocusIn }: HistoryListProps): VNode {
   return (
     <div class="history" data-testid="history" data-searching={flag(screen.searching)} ref={root} onPointerDown={onPointer} onPointerMove={onPointer} onFocusIn={onFocusIn}>
