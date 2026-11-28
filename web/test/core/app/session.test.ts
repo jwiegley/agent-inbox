@@ -2005,6 +2005,64 @@ describe("the chats of a pairing: this client's own", () => {
     const stays = await kept();
     expect(view(await opened(stays, stays.session.stored(ARCHIVE)!)).draft).toBe("Skip them.");
   });
+
+  // W7's fix wave, Task 52 (the coordinator's ruling of 2026-11-25 on Task
+  // 20; J52). What the flow keeps of a Positron chat for its next composer
+  // is memory of the page alone, as the words in a composer are: a reload
+  // would drop it. So the tab's own test for a reload counts it (`loses`:
+  // only a tab with nothing to lose reloads by itself), and so does John's
+  // own Reload, which asks `Reload and lose the Positron draft?` first
+  // (`positronDraftHeld`, `reloadDrops`). Once a purge has taken the words,
+  // or the chat's composer has, nothing of the flow's is counted.
+  it("theWordsTheFlowKeepsForAPositronChatAreCountedAsWhatAReloadWouldLose", async () => {
+    const clean = { route: "stream", overRoot: false, sheetOpen: false } as const;
+    const nothing = { ...clean, holdRunning: false, composerHasText: false, outboxEmpty: true };
+    const counted = async (b: Bench): Promise<unknown[]> => [await b.session.loses(clean), b.session.positronDraftHeld(), b.session.reloadDrops()];
+    // A message sent in a Positron chat, its screen closed inside the hold: nothing is kept yet but the hold, which is running.
+    const { b, model } = await sentInAPositronChat();
+    b.session.closeChat(ARCHIVE);
+    expect(await counted(b)).toEqual([{ ...nothing, holdRunning: true }, false, null]);
+    // The Undo, and the hold's end in a change: the model has gone, and the words are the flow's alone. They are counted.
+    expect(await b.session.flow.undo()).toEqual({ type: "undone" });
+    await settle();
+    await b.session.changed(change({ holds: [hold(H, "message", ARCHIVE, "cancelled")] }));
+    expect([b.session.chatModel(ARCHIVE), view(model).draft]).toEqual([null, ""]);
+    expect(await counted(b)).toEqual([{ ...nothing, composerHasText: true }, true, "positronDraft"]);
+    // Asking takes nothing: the chat's next composer has the words, and then they are counted as that composer's.
+    const again = await opened(b, b.session.stored(ARCHIVE)!);
+    expect([view(again).draft, b.session.flow.takeTextsBack(ARCHIVE)]).toEqual(["Skip them.", []]);
+    expect(await counted(b)).toEqual([{ ...nothing, composerHasText: true }, true, "positronDraft"]);
+    // The screen closes with them, and they go with it (J40): nothing is left to lose.
+    b.session.closeChat(ARCHIVE);
+    expect(await counted(b)).toEqual([nothing, false, null]);
+
+    // A purge takes what the flow keeps, and with it what was counted.
+    const purged = await sentInAPositronChat();
+    purged.b.session.closeChat(ARCHIVE);
+    expect(await purged.b.session.flow.undo()).toEqual({ type: "undone" });
+    await settle();
+    await purged.b.session.changed(change({ holds: [hold(H, "message", ARCHIVE, "cancelled")] }));
+    expect(await counted(purged.b)).toEqual([{ ...nothing, composerHasText: true }, true, "positronDraft"]);
+    purged.b.session.setVisible(false);
+    purged.b.session.setVisible(true);
+    expect(await counted(purged.b)).toEqual([nothing, false, null]);
+
+    // A personal chat's undone words are in the store of drafts, which a reload keeps: the flow holds none of them, and nothing is counted.
+    const p = await bench();
+    await live(p);
+    p.f.on("GET", chatOf(TALK), fixturePage());
+    p.f.on("POST", chatOf(TALK), accepted(H, "message", TALK));
+    p.f.on("DELETE", holdOf(H), cancelled(H, "message", TALK));
+    const talk = await opened(p, sample(TALK));
+    talk.typed("Keep it greppable.");
+    await talk.send(tapOn(talk));
+    p.session.closeChat(TALK);
+    expect(await p.session.flow.undo()).toEqual({ type: "undone" });
+    await settle();
+    await p.session.changed(change({ holds: [hold(H, "message", TALK, "cancelled")] }));
+    expect([p.session.chatModel(TALK), await new DraftStore(p.db).get(TALK)]).toEqual([null, "Keep it greppable."]);
+    expect(await counted(p)).toEqual([nothing, false, null]);
+  });
 });
 
 // A second tab of `first`'s browser: a session of its own over the same

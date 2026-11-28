@@ -2144,8 +2144,9 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
   });
 
   // C1.6: the one message of the channel that holds text is a personal chat's. A Positron chat's Undo is told by the two
-  // ids alone, whichever way its words went: into the flow's own memory, where no screen draws the chat (J47, Task 20),
-  // or nowhere, where the chat turned Positron after its message was queued.
+  // ids alone, and its words go into the flow's own memory, for the chat's next composer, either way: where no screen
+  // draws the chat (J47, Task 20), and where the chat turned Positron after its message was queued, so that whoever puts
+  // the text back still takes it for one a draft may keep (the whole-branch review's C22; W7's fix wave, Task 52).
   it("noWordOfAPositronChatIsPostedOnTheChannel", async () => {
     const locks = new TestLocks(), channel = new TestChannel(), told: JsonValue[] = [];
     channel.port().subscribe((message) => told.push(message));
@@ -2166,13 +2167,85 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     expect([view(watching).draft, view(watching).line, await recordsOf("drafts")]).toEqual(["", null, []]);
     expect(mine.takeTextsBack(TALK)).toEqual([{ text: "Retry the shard on gpu-7.", id: null }]);
     // A chat the session holds as Positron by the time its message's Undo puts the text back, though the caller could
-    // store it: the same two ids, and no word.
+    // store it: the same two ids, and no word. The words are kept as the first were, in the memory of the window that
+    // put them back, handed out once, and no store holds them.
     snapshots.set(CHAT, withheldForm(item("chat-handover", { positron: true })));
     await other.putTextBack("Skip lane seven.", CHAT, null, true, A);
     await settle();
     expect(told).toEqual([{ t: "undone", chat: TALK, message: M }, { t: "undone", chat: CHAT, message: A }]);
     expect(JSON.stringify(told)).not.toMatch(/Retry|shard|gpu|Skip|lane|seven/);
+    expect([other.takeTextsBack(CHAT), other.takeTextsBack(CHAT), mine.takeTextsBack(CHAT)]).toEqual([[{ text: "Skip lane seven.", id: null }], [], []]);
     expect(await recordsOf("drafts")).toEqual([]);
+    // A personal chat's model that no screen draws tells its own Undo with the words (C23, the next test). One whose chat
+    // turned Positron inside the hold, before anyone told the model so, tells the two ids alone: it is no composer for
+    // that Undo, and the words are the flow's to keep, in memory.
+    nextIds = [B];
+    f.on("GET", PROSE_POST, page([]));
+    f.on("POST", PROSE_POST, accepted(G, PROSE));
+    f.on("DELETE", holdOf(G), cancelled(G, PROSE));
+    const turning = await open(item("prose-chat"), null, depsOver(mine, outbox));
+    turning.typed("Keep the gpu-7 shard.");
+    await turning.send(tap(turning));
+    turning.undrawn();
+    await settle();
+    snapshots.set(PROSE, withheldForm(item("prose-chat", { positron: true, rev: 2 })));
+    expect(await mine.undo()).toEqual({ type: "undone" });
+    await settle();
+    expect(told.at(-1)).toEqual({ t: "undone", chat: PROSE, message: B });
+    expect(JSON.stringify(told)).not.toMatch(/Retry|shard|gpu|Skip|lane|seven|Keep/);
+    expect([view(turning).draft, mine.takeTextsBack(PROSE), await recordsOf("drafts")]).toEqual(["", [{ text: "Keep the gpu-7 shard.", id: null }], []]);
+  });
+
+  // The whole-branch review's C23 (W7's fix wave, Task 52): the plan's decision 9 for the ordinary Undo, the one pressed
+  // on the stream's strip. John sends a message in a personal chat, leaves the chat inside the hold, and undoes it: the
+  // model that sent it, kept for that hold with no screen drawing it, takes the words into its own composer and so into
+  // the stored draft, and through no `putTextBack`. The other window has the chat open, and its composer's next write
+  // would replace that stored draft: so this Undo is told on the channel too, with the words, and the composer John left
+  // open there has them at once, before what it holds, once.
+  it("anUndoIntoAPersonalChatsUndrawnModelIsToldToTheOtherWindows", async () => {
+    nextIds = [M, A];
+    const locks = new TestLocks(), channel = new TestChannel(), told: JsonValue[] = [];
+    channel.port().subscribe((message) => told.push(message));
+    const mine = await flowOver({ locks, channel: channel.port() });
+    const other = await flowOver({ locks, channel: channel.port(), outbox: new Outbox(db, DEVICE), drafts: new DraftStore(db) });
+    // The chat is open in both windows. John sends in this one, and has half a thought typed in the other.
+    const chat = item("chat-discussion");
+    const sent = await open(chat, [], depsOver(mine, outbox)), watching = await open(chat, [], depsOver(other, outbox));
+    f.on("POST", TALK_POST, inTurn(accepted(H, TALK), accepted(G, TALK)));
+    f.on("DELETE", holdOf(H), cancelled(H, TALK));
+    f.on("DELETE", holdOf(G), cancelled(G, TALK));
+    sent.typed("Keep it greppable.");
+    await sent.send(tap(sent));
+    await settle();
+    watching.typed("next thought");
+    await settle();
+    expect([view(sent).draft, await held(watching), told]).toEqual(["", ["next thought", null, "next thought"], []]);
+    // He leaves the chat in this window, and undoes the message on the stream's strip: the model no screen draws has
+    // the words, the channel carries them, and the other window's composer and the stored draft hold them once.
+    sent.undrawn();
+    expect(await mine.undo()).toEqual({ type: "undone" });
+    await settle();
+    expect(told).toEqual([{ t: "undone", chat: TALK, message: M, text: "Keep it greppable." }]);
+    expect(view(sent).draft).toBe("Keep it greppable.");
+    expect(await held(watching)).toEqual(["Keep it greppable.\nnext thought", null, "Keep it greppable.\nnext thought"]);
+    // His next key there keeps them, and the same Undo told a second time brings them no second time.
+    const edited = "Keep it greppable, please.\nnext thought";
+    watching.typed(edited);
+    await settle();
+    channel.port().post({ t: "undone", chat: TALK, message: M, text: "Keep it greppable." });
+    await settle();
+    expect(await held(watching)).toEqual([edited, null, edited]);
+
+    // A model that a screen draws tells nothing of its Undo: the words are in the composer John looks at.
+    const toldSoFar = [...told];
+    sent.drawnAnew();
+    sent.typed("Size least.");
+    await settled();
+    await sent.send(tap(sent));
+    expect(sentBodies().map((body) => body.message_id)).toEqual([M, A]);
+    expect(await mine.undo()).toEqual({ type: "undone" });
+    await settle();
+    expect([view(sent).draft, told]).toEqual(["Size least.", toldSoFar]);
   });
 
   // W3's A3. Two messages of this window's wait in the outbox, and the other window moves both to the stored draft at

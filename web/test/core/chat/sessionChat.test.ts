@@ -131,10 +131,12 @@ describe("the chat of any session: this client's own", () => {
 // chat's own screen goes: the item's screen has told the session that the
 // chat is covered (`coverChat`), and the model stays, with all it holds,
 // until the cover ends (John's J59 of 2026-11-24: the half-typed words of a
-// Positron chat are kept in memory while the side screen stands; lost at a
-// reload, a hidden page or ten idle minutes). The first test holds what a
-// cover is to the session, said and ended at any moment; the second holds
-// the cover as the screens say it, for as long as the chat is in front.
+// Positron chat are kept in memory while the side screen stands; and his
+// J66 of 2026-11-25: through a hide of the page too, as a Positron chat's on
+// screen are; lost at a reload or after ten idle minutes). The first test
+// holds what a cover is to the session, said and ended at any moment; the
+// second holds the cover as the screens say it, for as long as the chat is
+// in front; the third holds what a purge takes of a covered chat.
 describe("a chat under a side screen: this client's own (W7, Task 20)", () => {
   // archive-migrate's chat, the sample chat-handover, and ingest-worker-3's, stream-basic's item 8.
   const ARCHIVE = "chat:e6f7a8b9-1794060000", TALK = "chat:48d63b54-1793914207";
@@ -278,38 +280,75 @@ describe("a chat under a side screen: this client's own (W7, Task 20)", () => {
     expect(await recordsOf(p.b.db, "drafts")).toEqual([]);
   });
 
-  // J59's other half, and the plan's decision 8: under a side screen a
-  // Positron chat's words are memory of the page alone, so a purge takes
-  // them, at a hidden page and at ten idle minutes. The chat's screen counts
-  // as closed there: the model goes with everything it holds, and the chat
-  // opens anew when the side screen goes. A chat on screen keeps its
-  // half-typed words through a purge (J40; session.test.ts).
-  it("aCoveredPositronChatStillLosesItsWordsAtAPurge", async () => {
+  // J66 (John, 2026-11-25; W7's fix wave, Task 52), which turns the rule
+  // Task 20 built for a hide: a Positron chat under a side screen keeps its
+  // model, and John's half-typed words with it, through a hidden page, by
+  // the rule of a Positron chat on screen (J40). What hera served of the
+  // chat goes there, as from a chat's own screen, no page of its messages
+  // is read while no screen holds it, and the screen that takes the model
+  // when the side screen goes reads the chat anew, under the words John
+  // left in its composer. No store holds the words at any time. Ten idle
+  // minutes still end it, as J66's own record has it: the chat's screen
+  // counts as closed there, the model goes with everything it holds, and
+  // the chat opens anew.
+  it("aCoveredPositronChatKeepsItsWordsThroughAHideAndLosesThemAtTheIdlePurge", async () => {
     const { b, model } = await withAHalfTypedPositronChat();
+    const clean = { route: "stream", overRoot: false, sheetOpen: false } as const;
     b.session.coverChat(ARCHIVE, true);
     b.session.closeChat(ARCHIVE);
     expect([b.session.chatModel(ARCHIVE) === model, view(model).draft]).toEqual([true, HALF]);
-    // The page is hidden.
+    // The page is hidden: the model is kept, with the words; of what hera served it holds nothing.
     b.session.setVisible(false);
-    expect([b.session.chatModel(ARCHIVE), view(model).draft, view(model).listed, view(model).entries]).toEqual([null, "", false, []]);
+    expect([b.session.chatModel(ARCHIVE) === model, view(model).draft, view(model).listed, view(model).entries]).toEqual([true, HALF, false, []]);
+    // A tab that holds such words does not reload by itself, and John's Reload asks first (J52).
+    expect([(await b.session.loses(clean)).composerHasText, b.session.positronDraftHeld(), b.session.reloadDrops()]).toEqual([true, true, "positronDraft"]);
+    // Shown again under the side screen: the model is the same, and no page is read of a chat that no screen holds.
     b.session.setVisible(true);
     await settle();
-    // The side screen goes: the chat's screen is given a model anew, which reads the chat again and holds no word of John's.
+    expect([b.session.chatModel(ARCHIVE) === model, view(model).draft, view(model).listed, readsOf(b, ARCHIVE)]).toEqual([true, HALF, false, 1]);
+    // The side screen goes: the chat's screen takes that model and reads the chat anew, and its composer holds the words, under no line.
     const again = b.session.openChat(held(b, ARCHIVE));
     await again.load();
-    b.session.coverChat(ARCHIVE, false);
-    expect([again === model, view(again).draft, view(again).line, view(again).listed, b.session.flow.takeTextsBack(ARCHIVE)]).toEqual([false, "", null, true, []]);
+    expect([again === model, view(again).draft, view(again).line, view(again).listed, b.session.flow.takeTextsBack(ARCHIVE)]).toEqual([true, HALF, null, true, []]);
     expect([b.session.chatModel(ARCHIVE) === again, readsOf(b, ARCHIVE)]).toEqual([true, 2]);
     await settle();
     expect(await recordsOf(b.db, "drafts")).toEqual([]);
+    // The cover ends with the chat's screen gone, as when the pass leaves the chat: the model goes then, and the words with it, as before.
+    b.session.closeChat(ARCHIVE);
+    b.session.coverChat(ARCHIVE, false);
+    expect([b.session.chatModel(ARCHIVE), view(model).draft, b.session.positronDraftHeld()]).toEqual([null, "", false]);
 
-    // Ten idle minutes do the same.
+    // The page's own purge, as at a page put away or frozen (main.tsx), is a hide's: the covered chat keeps its model and the words.
+    const away = await withAHalfTypedPositronChat();
+    away.b.session.coverChat(ARCHIVE, true);
+    away.b.session.closeChat(ARCHIVE);
+    away.b.session.purge();
+    expect([away.b.session.chatModel(ARCHIVE) === away.model, view(away.model).draft, view(away.model).listed]).toEqual([true, HALF, false]);
+    await settle();
+    expect(await recordsOf(away.b.db, "drafts")).toEqual([]);
+
+    // Ten idle minutes end it: the model goes with everything it holds, and the chat's screen is given a model anew, with no word of John's.
     const idle = await withAHalfTypedPositronChat();
     idle.b.session.coverChat(ARCHIVE, true);
     idle.b.session.closeChat(ARCHIVE);
     await idle.b.clock.advance(600_000);
     idle.b.session.tick(idle.b.clock.now());
-    expect([idle.b.session.shows.get(), idle.b.session.chatModel(ARCHIVE), view(idle.model).draft]).toEqual([false, null, ""]);
+    expect([idle.b.session.shows.get(), idle.b.session.chatModel(ARCHIVE), view(idle.model).draft, view(idle.model).listed]).toEqual([false, null, "", false]);
+    idle.b.session.inputNoted();
+    const anew = idle.b.session.openChat(held(idle.b, ARCHIVE));
+    await anew.load();
+    expect([anew === idle.model, view(anew).draft, view(anew).line, view(anew).listed, readsOf(idle.b, ARCHIVE)]).toEqual([false, "", null, true, 2]);
+    // Ten minutes spent hidden are no idle purge, for a covered chat as for one on screen: a hidden page purges once, at its hide, and its idle
+    // time begins anew at its return.
+    const both = await withAHalfTypedPositronChat();
+    both.b.session.coverChat(ARCHIVE, true);
+    both.b.session.closeChat(ARCHIVE);
+    both.b.session.setVisible(false);
+    await both.b.clock.advance(600_000);
+    both.b.session.tick(both.b.clock.now());
+    both.b.session.setVisible(true);
+    both.b.session.tick(both.b.clock.now());
+    expect([both.b.session.shows.get(), both.b.session.chatModel(ARCHIVE) === both.model, view(both.model).draft]).toEqual([true, true, HALF]);
 
     // A covered personal chat is left as it is by a purge: its words are in the store of drafts, and its model stays.
     const p = await withAHalfTypedPositronChat();

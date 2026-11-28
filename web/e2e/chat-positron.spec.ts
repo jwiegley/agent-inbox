@@ -13,13 +13,14 @@
 // half-written message stays in the composer, in memory (John's ruling of
 // 2026-11-18, the pre-flight's D2); a pane pushed over the chat keeps that
 // half-written message too, in the chat's model, which the page keeps as it
-// is while the pane stands in the chat's place, and a page hidden meanwhile
-// loses it (John's J59 of 2026-11-24; W7's Task 20); a message that could
-// not be sent stays in the composer and never waits in the outbox, and a
-// chat that is not listed sends nothing (the pre-flight's D30); and a
-// Positron question pinned over the composer offers no answer until its
-// text is read, and is then answered on the version John read, with that
-// version's digest.
+// is while the pane stands in the chat's place (John's J59 of 2026-11-24;
+// W7's Task 20), and through a hide of the page meanwhile, as a chat on
+// screen keeps it (his J66 of 2026-11-25; the fix wave's Task 52); a message
+// that could not be sent stays in the composer and never waits in the
+// outbox, and a chat that is not listed sends nothing (the pre-flight's
+// D30); and a Positron question pinned over the composer offers no answer
+// until its text is read, and is then answered on the version John read,
+// with that version's digest.
 //
 // What the page keeps is read from the page itself (`dump`): every record of
 // its database, the cache storage, the title, the URL and the state of the
@@ -151,6 +152,11 @@ function readsOf(chatId: string): (url: URL) => boolean {
 // The read of the item `id` whole.
 function wholeReadsOf(id: string): (url: URL) => boolean {
   return (url) => url.pathname === "/v1/items/" + id;
+}
+
+// The reads of a page of the chat `chatId`'s messages, which a chat's own screen alone makes.
+function pageReadsOf(chatId: string): (url: URL) => boolean {
+  return (url) => url.pathname === "/v1/chats/" + chatId + "/messages";
 }
 
 interface Held {
@@ -565,8 +571,11 @@ test("hidingThePageDropsAPositronChatsText", async ({ fresh }) => {
 // the chat's model meanwhile, and the screen that comes back is given it as
 // it was: listed, before anything of the chat is read again, and with the
 // words John had half typed, which no store ever held. A page that is hidden
-// while the pane stands loses them, as J59 says: back on the chat, the
-// composer is empty and the chat is read anew.
+// while the pane stands keeps them too, by the rule of a Positron chat on
+// screen (John's J66 of 2026-11-25, which turns what Task 20 built for a
+// hide; the fix wave's Task 52): what hera served of the chat goes at the
+// hide, so back on the chat it is read anew, and the composer holds the
+// words, which nothing the page keeps held at any time.
 test("aPaneOverAPositronChatKeepsItsHalfTypedWords", async ({ fresh }) => {
   test.setTimeout(POSITRON_TEST_MS);
   const { page } = await ownDevice(fresh, 0);
@@ -603,23 +612,38 @@ test("aPaneOverAPositronChatKeepsItsHalfTypedWords", async ({ fresh }) => {
   await expect(composer).toHaveValue(HALF_WRITTEN);
   await keepsNoWord(page, "back on the chat");
 
-  // The pane again, and the page hidden under it and shown: the pane reads its text anew.
+  // The pane again, and the page hidden under it and shown: the pane reads its text anew. The hidden page draws no word
+  // of the half-written message, keeps none, and asks nothing of the chat: neither the chat whole, which the item's
+  // screen under the pane reads at the return, nor a page of its messages, which the chat's own screen alone reads.
   await page.getByTestId("chat-pane").click();
   await expect(pane).toHaveAttribute("data-session", session);
   await expect(paneWords).toHaveText(/[\p{L}\p{Nd}]/u, { timeout: LIVE_WAIT_MS });
+  const wholes = await holdBack(page, wholeReadsOf(chatId)), pages = await holdBack(page, pageReadsOf(chatId));
   await setVisibility(page, "hidden");
   await expect(cover).toBeVisible();
   await expect(paneWords).toHaveCount(0);
+  expect((await drawn(page)).includes(HALF_WRITTEN), "what the hidden page draws holds the half-written message").toBe(false);
   await keepsNoWord(page, "while it is hidden under the pane");
+  await page.waitForTimeout(HIDDEN_SETTLE_MS);
+  expect([wholes.asked(), pages.asked()], "a hidden page asks for no text of the chat").toEqual([0, 0]);
+  wholes.letGo();
   await setVisibility(page, "visible");
   await expect(cover).toBeHidden();
   await expect(paneWords).toHaveText(/[\p{L}\p{Nd}]/u, { timeout: LIVE_WAIT_MS });
+  expect(pages.asked(), "no page of a chat under the pane is read as the page is shown again").toBe(0);
 
-  // Back on the chat it is read anew, and its composer holds none of the words; nor did anything the page keeps, at any time.
+  // Back on the chat, the pane left: the hide took what hera had served of it, so it lists nothing until the read its
+  // screen then makes has brought the text back; and its composer holds the words through all of it, which nothing the
+  // page keeps held at any time (J66).
   await page.getByTestId("pane-back").click();
   await expect(pane).toHaveCount(0);
+  await expect(screen).toHaveAttribute("data-item", chatId);
+  await expect.poll(pages.asked, { message: "the chat's messages are asked for again", timeout: LIVE_WAIT_MS }).toBeGreaterThan(0);
+  await expect(screen).not.toHaveAttribute("data-listed");
+  await expect(composer).toHaveValue(HALF_WRITTEN);
+  pages.letGo();
   await expect(listedChat(page, chatId)).toBeVisible({ timeout: TEXT_WAIT_MS });
-  await expect(composer).toHaveValue("");
+  await expect(composer).toHaveValue(HALF_WRITTEN);
   await keepsNoWord(page, "once the chat is shown again");
 });
 

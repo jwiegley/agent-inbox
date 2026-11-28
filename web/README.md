@@ -3130,12 +3130,21 @@ What the tests found of hera, of the engines and of the page:
   Reload is the parity pass's question, with J47 (the words of a Positron
   chat kept in memory once its screen has closed). The pass's Task 20
   answered it in part: a Positron chat's draft is now also held off its
-  screen while a pane or a detail stands over the chat (J59), and the
-  words of a message undone after its screen closed are kept by the flow
-  for its next composer (J47). Neither is counted yet by a tab's own test
-  for a reload (`loses`) or by Reload's question (`positronDraftHeld`),
-  so a tab that holds only such words can reload by itself: that is the
-  fix wave's (below, "What W7 leaves").
+  screen while a pane or a detail stands over the chat (J59), through a
+  hide of the page too since the fix wave's Task 52 (J66), and the words
+  of a message undone after its screen closed are kept by the flow for
+  its next composer (J47). The draft under a side screen is a model's
+  that the tab holds, and was counted from the first; the words the flow
+  keeps are counted since Task 52 (`AnswerFlow.keepsPositronWords`), by a
+  tab's own test for a reload (`loses`) and by Reload's question
+  (`positronDraftHeld`): a tab that holds only such words no longer
+  reloads by itself, and John's Reload asks `Reload and lose the Positron
+  draft?` first
+  (`theWordsTheFlowKeepsForAPositronChatAreCountedAsWhatAReloadWouldLose`
+  of `test/core/app/session.test.ts`). A personal chat's words that the
+  flow keeps in memory, because the store of drafts took no write or
+  because a message's time ran out as its composer closed, are counted by
+  neither, as before.
 - **The address's limit, which a worker's install spends.** hera gives one
   address 300 requests a minute, with bursts of 60, and `paced` counts a
   page's loads. A test of this file asks some forty requests more: a
@@ -4906,7 +4915,16 @@ undone words. It is a personal chat's alone: for a Positron chat the message
 carries the two ids and no word, and where the words have another place in the
 posting window, its own open composer among them, none is carried either. It
 lives in the browser alone and no window that hears it stores it. John kept it
-so (the parity plan's Q31, J65). With it, two messages that another window
+so (the parity plan's Q31, J65). Since the fix wave's Task 52 the same message
+is posted for the ordinary Undo too, the one pressed on the stream's strip
+after John left a personal chat inside a message's hold: the chat's model,
+kept for that hold with no screen drawing it, takes the words into its own
+composer and so into the stored draft, and tells the other windows as the flow
+does (`AnswerFlow.tellUndone`;
+`anUndoIntoAPersonalChatsUndrawnModelIsToldToTheOtherWindows` of
+`test/core/chat/modelSend.test.ts`; the whole-branch review's C23). A model
+that a screen draws tells nothing of its Undo: its composer is the one John
+looks at. With it, two messages that another window
 moved between two readings both come back, in the stored draft's order, and
 the line `Not sent` of another kept text is kept when an undone message's pair
 is let go. Two composers of one chat open in two windows are still the last
@@ -5446,7 +5464,7 @@ on a loaded machine.
 | `hidingThePageDropsAPositronChatsText` | chat-positron | the cover and the purge (section 8; the pre-flight ruling D2): with the chat's messages on screen and half a message in the composer, the page is hidden: it is covered, the chat lists nothing, no message is in the document, no word of one, of the question or of the session is drawn or kept, nor a text or an id of a message that the list drew, and through two of the page's ticks no text is asked for; shown again, the chat lists nothing until the read it then makes has brought its text back, with John's own half-written message in the composer still; listed anew, it opens as a chat opens, the list at its end with the session's reply in sight | all four |
 | `offlineAPositronMessageStaysInItsComposer` | chat-positron | C1.6 for a message that cannot be sent (the pre-flight ruling D30): the message's own request is cut on its way, hera in reach otherwise and the page never hidden: the chat stays listed, the text stays in the composer under `Not sent`, and neither the outbox nor the drafts hold anything of it; out of hera's reach, which hides the page for a moment, the chat is not listed and reads `Offline: opens when hera answers`, John's text is in the composer still, and a tap on Send sends and keeps nothing; in reach again the chat lists and nothing is sent by itself; Send then sends it, once, under the id its first send gave it, and each request names what the document listed at its own tap, the tap on a chat not listed having named nothing | all four |
 | `aPinnedPositronQuestionIsAnsweredOnlyOnceItsTextIsRead` | chat-positron | 7.6 for a Positron question pinned over the composer: the panel reads its question whole by itself, and while that read is held back it reads `Positron item`, with no question and no option, and nothing is written; its text read, a tap on option A is taken by hera, 202, by the path `screen`, with a digest of 64 hex that is the client's own of the item as hera served it whole; the session's pane takes the answer once, and the guard holds no violation | all four |
-| `aPaneOverAPositronChatKeepsItsHalfTypedWords` | chat-positron | John's J59 (the parity pass's Task 20; Review Focus 2), in `dev-positron`'s chat, opened from the Fleet by the session's detail and its Chat, so that nothing is declared and nothing typed: with half a message in the composer, Pane is pushed over the chat and left again, and the chat that comes back is listed before anything of it is read again, with the words in its composer, which no store held meanwhile; and a page that is hidden while the pane stands over the chat loses them, the composer empty at the return and the chat read anew, which is the rule as built and which J66 turns (below, "What W7 leaves") | all four |
+| `aPaneOverAPositronChatKeepsItsHalfTypedWords` | chat-positron | John's J59 (the parity pass's Task 20; Review Focus 2), in `dev-positron`'s chat, opened from the Fleet by the session's detail and its Chat, so that nothing is declared and nothing typed: with half a message in the composer, Pane is pushed over the chat and left again, and the chat that comes back is listed before anything of it is read again, with the words in its composer, which no store held meanwhile; and a page that is hidden while the pane stands over the chat keeps them too (John's J66; the fix wave's Task 52, which turned the rule Task 20 built): hidden, the page draws and keeps no word of them and asks nothing of the chat, and with the pane left the chat lists nothing until the read its screen then makes has brought the text back, the words in its composer throughout and in nothing the page keeps | all four |
 | `aDrawingOfTheItemsScreenAsThePaneGoesLosesNoHalfTypedWord` | chat-positron | the same keeping in the one moment where it could be lost (the first review of that task): the pane has gone, the chat's screen is drawn again and has not yet taken its model, the page's clock standing, and a change of the window's width draws the item's screen anew; the chat is listed all the same, by the model that was kept and with every read of it held back, and its composer holds the words | desktop |
 
 What the Positron chat's tests found of hera, of the fleet and of the page:
@@ -5827,9 +5845,10 @@ item it was opened from. `a Positron chat's words once its screen has gone`:
 John answered it (J47) and Task 20 built it, with a chat that keeps its model
 and its typed words under a pane or a detail (J59); the list's scroll place
 under a side screen is Parked beyond W7, and a covered Positron chat's words
-through a hide of the page are owed to the fix wave (J66; below, "What W7
-leaves"). Done for now's swipes on a chat's row, Task 32. A row for the chat
-and for the item's screen in `SCREENS`, Task 11. The stopped clock's case for
+are kept through a hide of the page since the fix wave's Task 52 (J66; below,
+"What W7 leaves"). Done for now's swipes on a chat's row, Task 32. A row for
+the chat and for the item's screen in `SCREENS`, Task 11. The stopped clock's
+case for
 the bottom's wait, Task 34. A working fixture session for row 8, Task 5. The
 handover's rows in WebKit, and a browser case for two windows and a queued
 message past its 600 s: named in `test/PARITY.md` with why neither is built,
@@ -8232,16 +8251,27 @@ pass's tasks, to the fix wave that follows the acceptance run.
 
 **Decided by John after the tasks they turn.** Two of his decisions came
 after the tasks they turn, and the fix wave builds them and brings their lines
-of this file and of the contracts. J66 is not built yet; J67 is.
+of this file and of the contracts. Both are built.
 
-- **J66** (2026-11-25, "Keep them"). A Positron chat that a pane or a detail
-  covers keeps its half-typed words through a hide of the page, as a Positron
-  chat on screen does (J40). As built by Task 20, a covered Positron chat
-  counts as closed at a purge: its model is let go and its half-typed words
-  with it, which `aPaneOverAPositronChatKeepsItsHalfTypedWords` of
-  `e2e/chat-positron.spec.ts` states in its last lines and
-  `aCoveredPositronChatStillLosesItsWordsAtAPurge` holds in Vitest. The idle
-  purge and a reload still end it after the mend.
+- **J66** (2026-11-25, "Keep them"). Built by the fix wave's Task 52. A
+  Positron chat that a pane or a detail covers keeps its half-typed words
+  through a hide of the page, as a Positron chat on screen does (J40): the
+  purge at a hide, and at a page put away or frozen, leaves such a chat its
+  model with John's words in it and takes what hera served of the chat, as it
+  does of a chat on screen, and the chat's screen reads the chat anew when
+  the side screen goes (`purge` of `src/core/app/session.ts`). No page of
+  the chat's messages is read while the side screen stands, and no store
+  holds the words at any time. As Task 20 built it, a covered Positron chat
+  counted as closed at every purge, and its model went with its half-typed
+  words. The purge of ten idle minutes still ends it so, and a reload does:
+  after either the chat opens anew with an empty composer. Ten minutes
+  spent hidden are no idle purge, for a covered chat as for one on screen:
+  a hidden page purges once, at its hide, and its idle time begins anew at
+  its return. `aPaneOverAPositronChatKeepsItsHalfTypedWords` of
+  `e2e/chat-positron.spec.ts` holds it in its last lines, and
+  `aCoveredPositronChatKeepsItsWordsThroughAHideAndLosesThemAtTheIdlePurge`
+  of `test/core/chat/sessionChat.test.ts` in Vitest, which until this task
+  was `aCoveredPositronChatStillLosesItsWordsAtAPurge`.
 - **J67** (2026-11-25, "New line"). Built by the fix wave's Task 51. The alarm
   for a write this browser did not make, which since J54 is raised for an
   approval, a mark, an undo and a push setting too, reads `An action was
@@ -8266,9 +8296,20 @@ can meet:
   the line being cut at its end: in a folded line a link is to be drawn as its
   label's words, with no anchor, and the open message keeps the anchor with
   its host (Task 15's finding; P3).
-- A tab that holds only the words the flow keeps for a Positron chat reloads
-  by itself for an update, and Reload asks nothing for them: both are to count
-  them (Task 20).
+- A tab that holds only the words the flow keeps for a Positron chat reloaded
+  by itself for an update, and Reload asked nothing for them: both count them
+  since the fix wave's Task 52 (Task 20's finding; above, "A Positron chat's
+  draft is held off its screen"). With it went two findings of the
+  whole-branch review, each of words that could be lost without a sign. The
+  Undo of a message that the outbox sent for a chat which turned Positron
+  inside the hold kept its words nowhere where the chat was not open: the flow
+  now keeps them in memory for the chat's next composer, as it keeps the words
+  of any message undone in a Positron chat (J47), until a purge (C22;
+  `anUndoneMessageWhoseChatTurnedPositronInItsHoldIsKeptInMemoryForItsNextComposer`
+  of `test/core/item/flowMessages.test.ts`). And the Undo pressed on the
+  stream's strip after John left a personal chat told no other window, whose
+  open composer of that chat could then write over the stored draft: it is
+  told on the channel now (C23; above, "The two tab rules").
 - Three signed calls are named by no id in the audit: a chat opened without a
   hold and a build's approval are to be named, and presence is stated as the
   limit; and whether an answer's id that hera refused is to be spent, as a

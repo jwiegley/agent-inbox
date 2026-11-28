@@ -90,7 +90,11 @@
 // has one model in a tab (chat/model.ts), made when its first screen takes it
 // and kept while a screen holds it, and after that while a message it sent is
 // still in its hold, so that the Undo of that hold still reaches its
-// composer. The session is what a model stands on: its snapshots, its read
+// composer, and while a pane, a detail or a topic stands in the chat's place
+// (`coverChat`), so that the half-typed words of a Positron chat, which no
+// store may keep, stand when that side screen goes: through a hide of the
+// page too, and until ten idle minutes or a reload (John's J59 and J66).
+// The session is what a model stands on: its snapshots, its read
 // of an item whole, its flow, stores and timers, and whether Positron text
 // may be shown. After each change every model hears that hera was heard,
 // and the ones the change names, by a snapshot of their chat, a message of
@@ -150,11 +154,13 @@
 // What a reload would lose (the design, 9.3). The page reloads by itself for
 // an update only when nothing is to lose (app/update.ts), and the session
 // says its part of that (`loses`): whether a write is in its hold or on its
-// way, whether a composer or a sheet holds text or a letter sheet's words
-// are kept, and whether the outbox is empty. And it says whether a draft of
-// a Positron chat or item, or a Positron item's letter sheet, is held
-// (`positronDraftHeld`), which no store keeps and John's own Reload would
-// drop, and which of its two questions that Reload asks first
+// way, whether a composer or a sheet holds text, the flow keeps words for a
+// Positron chat's next composer or a letter sheet's words are kept, and
+// whether the outbox is empty. And it says whether a draft of a Positron
+// chat or item, in a composer or kept so by the flow, or a Positron item's
+// letter sheet, is held (`positronDraftHeld`), which no store keeps and
+// John's own Reload would drop, and which of its two questions that Reload
+// asks first
 // (`reloadDrops`): the letter chosen on a personal item's letter sheet is in
 // memory alone too, and has the question of its own. That sheet's condition
 // is in the store of drafts (the parity pass's Task 30), comes back after a
@@ -884,9 +890,12 @@ export class InboxSession {
   // is and not closed, whether a screen holds it or not, so that the
   // half-typed words of a Positron chat, which live in that model alone,
   // and the messages it lists stand when the side screen goes (John's J59
-  // of 2026-11-24). A purge of Positron text still takes the words of such a
-  // chat that no screen holds (`purge`). A model that nothing else holds
-  // goes as the cover ends. A closed session keeps nothing covered.
+  // of 2026-11-24). Through a hide of the page such a chat keeps its model
+  // and John's words, by the rule of a Positron chat on screen, and what
+  // hera served of it goes (his J66 of 2026-11-25); the purge of ten idle
+  // minutes still takes the model of one that no screen holds, words and
+  // all (`purge`). A model that nothing else holds goes as the cover ends.
+  // A closed session keeps nothing covered.
   //
   // The item's screen says the cover for as long as it has the chat in
   // front at all, under the chat's own screen as under a side screen, and
@@ -1207,7 +1216,7 @@ export class InboxSession {
     if (this.#idle.due(nowMs)) {
       this.#idled = true;
       this.#tellShows();
-      this.purge();
+      this.#purge(true);
       return;
     }
     if (this.#state === "live") this.#fetchRows(nowMs);
@@ -1226,17 +1235,23 @@ export class InboxSession {
   // staying, in memory (chat/model.ts); and `purges` moves on, for the
   // screens that hold text.
   //
-  // John's words that no screen shows go (the plan's decision 8; his J47 and
-  // J59): what the flow keeps for the next composer of a Positron chat, with
-  // what the cache's writes took out of the outbox for chats that turned
-  // Positron and no change has handed the flow yet, which is taken here and
-  // handed to the flow with its purge (`AnswerFlow.swift` takes it from its
-  // store there); and a Positron chat that is covered and that no screen
-  // holds, as under a side screen (`coverChat`): its screen counts as
-  // closed, and its model is closed and let go with everything it holds,
-  // the half-typed words among them, so that the chat opens anew when the
-  // side screen goes. A covered chat that a screen holds is a chat on
-  // screen, and keeps John's own words.
+  // What the flow keeps of John's words for the next composer of a Positron
+  // chat goes (the plan's decision 8; his J47), with what the cache's writes
+  // took out of the outbox for chats that turned Positron and no change has
+  // handed the flow yet, which is taken here and handed to the flow with its
+  // purge (`AnswerFlow.swift` takes it from its store there).
+  //
+  // A Positron chat that is covered and that no screen holds, as under a
+  // side screen (`coverChat`), is purged as a chat on screen is, wherever
+  // the page is hidden or put away: its model stays, with John's half-typed
+  // words, and the screen that takes it when the side screen goes reads the
+  // chat anew (John's J66 of 2026-11-25, which turned what was built for his
+  // J59: such a chat counted as closed at every purge). The purge of ten
+  // idle minutes (`tick`) still ends it, as J66's record has it: there its
+  // screen counts as closed, and its model is closed and let go with
+  // everything it holds, the half-typed words among them, so that the chat
+  // opens anew when the side screen goes. A covered chat that a screen
+  // holds is a chat on screen, and keeps John's own words through either.
   // The history and the router review are emptied with it, of everything
   // hera served for them and of the words John typed into the history's
   // search (the design, 7.3): a History that is still shown is read again at
@@ -1244,6 +1259,12 @@ export class InboxSession {
   // not before. A listener of the fleet's, of a pane's, of the
   // history's or of the review's that throws stops nothing of it.
   purge(): void {
+    this.#purge(false);
+  }
+
+  // The purge, `idle` where ten idle minutes brought it (`tick`), which
+  // alone lets go of the covered Positron chats that no screen holds.
+  #purge(idle: boolean): void {
     this.#guarded(() => this.fleet.forget());
     for (const open of [...this.#panes.values()]) this.#guarded(() => open.screen.purged());
     this.#guarded(() => this.history.forget());
@@ -1255,7 +1276,7 @@ export class InboxSession {
     this.letters.forgetPositron();
     if (this.rowCopies.get().size > 0) this.rowCopies.set(new Map());
     for (const [id, open] of [...this.#chats]) {
-      if (open.screens === 0 && this.#covered.has(id) && (open.model.chat.positron || this.stored(id)?.positron === true)) {
+      if (idle && open.screens === 0 && this.#covered.has(id) && (open.model.chat.positron || this.stored(id)?.positron === true)) {
         this.#chats.delete(id);
         this.#guarded(() => open.model.close());
       } else {
@@ -1317,10 +1338,13 @@ export class InboxSession {
   //   from its write's tap until a sync shows what hera made of it, so past
   //   the hold too.
   // - composerHasText: the composer of a chat this tab holds a model of, or
-  //   the sheet of an item, holds text; or a steward's letter sheet is kept
-  //   (`letters`), with the letter John chose or the condition he typed,
-  //   whether the sheet is open or away, and whether or not a store keeps
-  //   the words: the tab does not reload by itself over a reply he began.
+  //   the sheet of an item, holds text; or the flow keeps words for the next
+  //   composer of a Positron chat, which are memory of the page alone (his
+  //   J47; the flow's `keepsPositronWords`); or a steward's letter sheet is
+  //   kept (`letters`), with the letter John chose or the condition he
+  //   typed, whether the sheet is open or away, and whether or not a store
+  //   keeps the words: the tab does not reload by itself over a reply he
+  //   began.
   // - outboxEmpty: this device's outbox holds no entry, of this tab or of
   //   another (7.8).
   // The outbox is read first, and what is in memory after it, so that what
@@ -1329,22 +1353,24 @@ export class InboxSession {
   async loses(screen: ScreenNow): Promise<LoseInputs> {
     const outboxEmpty = (await this.#outbox.all()).length === 0;
     const holdRunning = this.flow.strip.get()?.undoable === true || this.flow.marks.get().sending.size > 0;
-    const composerHasText = [...this.#chats.values()].some((open) => open.model.view.get().draft !== "")
+    const composerHasText = [...this.#chats.values()].some((open) => open.model.view.get().draft !== "") || this.flow.keepsPositronWords()
       || [...this.flow.sheetDrafts.get().values()].some((draft) => draft.text !== "") || this.letters.held().any;
     return { route: screen.route, overRoot: screen.overRoot, sheetOpen: screen.sheetOpen, holdRunning, composerHasText, outboxEmpty };
   }
 
   // Whether a draft is held that lives in memory alone (the design, 7.3;
   // C1.6), and that a reload would therefore drop: the text in the composer
-  // of a Positron chat this tab holds a model of, or in the sheet of a
-  // Positron item, or the letter or the condition kept of a Positron item's
-  // letter sheet. A personal chat's and a personal item's drafts are in the
+  // of a Positron chat this tab holds a model of, on its screen or under a
+  // side screen, or the words the flow keeps for the next composer of a
+  // Positron chat, or the text in the sheet of a Positron item, or the
+  // letter or the condition kept of a Positron item's letter sheet. A
+  // personal chat's and a personal item's drafts are in the
   // store of drafts, and come back after a reload, and so does the condition
   // of a personal item's letter sheet; its letter is in memory alone:
   // `loses` counts the sheet for the tab's own reload, and John's Reload
   // asks for the letter by `reloadDrops`.
   positronDraftHeld(): boolean {
-    return [...this.#chats.values()].some((open) => open.model.chat.positron && open.model.view.get().draft !== "")
+    return [...this.#chats.values()].some((open) => open.model.chat.positron && open.model.view.get().draft !== "") || this.flow.keepsPositronWords()
       || [...this.flow.sheetDrafts.get().values()].some((draft) => draft.positron && draft.text !== "") || this.letters.held().positron;
   }
 

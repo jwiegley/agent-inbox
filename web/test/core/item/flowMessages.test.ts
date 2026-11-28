@@ -542,8 +542,9 @@ describe("The flow's part in a chat: the plan's own cases", () => {
   // text is storable and the chat is not held as Positron. A text that is not
   // storable, a Positron chat's, reaches no store (C1.6): the flow keeps it
   // in memory for the composer the chat opens next, with no id, and hands it
-  // out once (J47; W7, Task 20). One that is storable by its caller, whose
-  // chat the session holds as Positron by now, is kept nowhere, as before.
+  // out once (J47; W7, Task 20). So it keeps one that is storable by its
+  // caller, whose chat the session holds as Positron by now (the
+  // whole-branch review's C22; W7's fix wave, Task 52; the next test).
   it("textPutBackGoesToTheOpenComposerElseToTheStoredDraftElseIsKeptInMemory", async () => {
     await drafts.set(CHAT, "And the 2025 archive.", { positron: false });
     await flow.putTextBack("Keep it greppable.", CHAT, null, true);
@@ -552,7 +553,8 @@ describe("The flow's part in a chat: the plan's own cases", () => {
     await flow.putTextBack("Never stored.", CHAT, null, false);
     w.positron.add(CHAT);
     await flow.putTextBack("Nor this.", CHAT, NOT_SENT, true);
-    expect([await drafts.get(CHAT), flow.takeTextsBack(CHAT), flow.takeTextsBack(CHAT)]).toEqual([kept, [{ text: "Never stored.", id: null }], []]);
+    expect([await drafts.get(CHAT), flow.takeTextsBack(CHAT), flow.takeTextsBack(CHAT)]).toEqual([kept,
+      [{ text: "Never stored.", id: null }, { text: "Nor this.", id: null }], []]);
 
     const chat = opened(w, CHAT);
     await flow.putTextBack("In memory.", CHAT, null, false);
@@ -567,6 +569,72 @@ describe("The flow's part in a chat: the plan's own cases", () => {
     // A chat with no draft takes the text alone.
     await flow.putTextBack("First.", OTHER, null, true);
     expect(await drafts.get(OTHER)).toBe("First.");
+  });
+
+  // The whole-branch review's C22 (W7's fix wave, Task 52; John's J47). A
+  // message that waited in the outbox for a personal chat is sent by the
+  // flush, and hera holds it; its Undo puts the text back as one a draft may
+  // keep. The chat's first Positron snapshot comes inside the hold, and John
+  // presses Undo with the chat not open: no draft may keep the words now,
+  // and the flow keeps them, in memory, as a Positron chat's, for the
+  // composer the chat opens next. They are handed out once, no store holds
+  // them, and a purge of Positron text takes them, as it takes every text
+  // kept so. A composer of the chat that opened while the store was read
+  // takes them itself, and a flow closed meanwhile keeps nothing.
+  it("anUndoneMessageWhoseChatTurnedPositronInItsHoldIsKeptInMemoryForItsNextComposer", async () => {
+    // The message goes from `of`'s outbox, hera holds it under H, the chat turns Positron, and John undoes it.
+    const sentTurnedAndUndone = async (of: World, meanwhile: () => void = () => undefined): Promise<void> => {
+      await queue(tapOf(handover), of.outbox);
+      of.f.on("POST", POST, { status: 202, json: { ...ACCEPTED, due_at: "2026-11-07T22:20:08.000Z" } });
+      of.f.on("DELETE", holdOf(H), cancelled(H, "message", CHAT));
+      await of.flow.flush();
+      expect([await of.outbox.all(), of.flow.strip.get()?.text, of.flow.strip.get()?.undoable]).toEqual([[], TO_ARCHIVE, true]);
+      of.positron.add(CHAT);
+      meanwhile();
+      expect(await of.flow.undo()).toEqual({ type: "undone" });
+      await settle();
+    };
+    await sentTurnedAndUndone(w);
+    expect([flow.takeTextsBack(CHAT), flow.takeTextsBack(CHAT), await drafts.get(CHAT), await outbox.all(), w.faults]).toEqual([[{ text: WORDS, id: null }], [],
+      null, [], []]);
+    expect(await requested(w.db.transaction("drafts").objectStore("drafts").getAll())).toEqual([]);
+
+    // A purge of Positron text takes them, as it does the words of a message undone in a chat that was Positron's from the first.
+    const purged = await world();
+    await sentTurnedAndUndone(purged);
+    purged.flow.forgetPositronDrafts();
+    expect([purged.flow.takeTextsBack(CHAT), await purged.drafts.get(CHAT)]).toEqual([[], null]);
+
+    // The chat's composer, open at the Undo, takes them, with no line and no id, and nothing is kept beside it.
+    const open = await world(), there = opened(open, CHAT);
+    await sentTurnedAndUndone(open);
+    expect([there.back, open.flow.takeTextsBack(CHAT), await open.drafts.get(CHAT)]).toEqual([[[WORDS, null, null]], [], null]);
+
+    // A composer that opens while the store of drafts is read, and the chat is asked for, takes them itself: nothing is kept twice.
+    let slow: GatedDrafts | null = null;
+    const late = await world({}, { drafts: (db) => (slow = new GatedDrafts(db)) }), read = latch();
+    slow!.reading = read.shut;
+    const undoing = sentTurnedAndUndone(late);
+    await until(() => late.f.requests.some((request) => request.method === "DELETE"));
+    await settle();
+    const came = opened(late, CHAT);
+    read.open();
+    await undoing;
+    await settle();
+    expect([came.back, late.flow.takeTextsBack(CHAT), await late.drafts.get(CHAT)]).toEqual([[[WORDS, null, null]], [], null]);
+
+    // A flow closed while the store was read keeps nothing.
+    let held: GatedDrafts | null = null;
+    const closed = await world({}, { drafts: (db) => (held = new GatedDrafts(db)) }), reading = latch();
+    held!.reading = reading.shut;
+    const ending = sentTurnedAndUndone(closed);
+    await until(() => closed.f.requests.some((request) => request.method === "DELETE"));
+    await settle();
+    closed.flow.close();
+    reading.open();
+    await ending;
+    await settle();
+    expect(closed.flow.takeTextsBack(CHAT)).toEqual([]);
   });
 
   it("aMessageWithNoTextLeavesTheOutboxAndTheFlushGoesOn", async () => {
@@ -682,11 +750,12 @@ describe("The flow's part in a chat: the plan's own cases", () => {
     await turnsWhileOut(took, { status: 202, json: { ...ACCEPTED, due_at: "2026-11-07T22:20:08.000Z" } });
     expect([took.flow.takeTextsBack(CHAT), took.flow.strip.get()]).toEqual([[], { text: TO_ARCHIVE, undoable: true, tone: "neutral", target: CHAT,
       untilMs: T0 + 3000, holdId: H }]);
-    // Its Undo puts the text back into no stored draft: the chat is Positron's now.
+    // Its Undo puts the text back into no stored draft: the chat is Positron's now, and the words are kept in memory for its next composer,
+    // with no id, once (C22; J47).
     took.f.on("DELETE", holdOf(H), cancelled(H, "message", CHAT));
     await took.flow.undo();
     await settle();
-    expect([await took.drafts.get(CHAT), took.flow.takeTextsBack(CHAT)]).toEqual([null, []]);
+    expect([await took.drafts.get(CHAT), took.flow.takeTextsBack(CHAT), took.flow.takeTextsBack(CHAT)]).toEqual([null, [{ text: WORDS, id: null }], []]);
 
     const refusedIt = await world();
     await turnsWhileOut(refusedIt, refuses(422, "empty_text", NOTHING_TO_SEND));

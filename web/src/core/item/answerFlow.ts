@@ -152,7 +152,10 @@
 // browser only, written to no store by the window that hears it, and never
 // a Positron chat's, whose telling is the two ids alone (C1.6). The flow
 // that hears one hands it to the chat's open composer (`chatOpened`), and
-// with none open does nothing: the words are in the stored draft.
+// with none open does nothing: the words are in the stored draft. An Undo
+// whose words a chat's model takes itself while no screen draws it, and so
+// writes to the stored draft with no `putTextBack`, is told in the same way,
+// by that model (`tellUndone`; chat/model.ts, `undone`).
 //
 // Who says a chat is Positron's when a message of it is sent or put back
 // (C3.4: nothing goes to a Positron chat from the outbox; C1.6: nothing of
@@ -1358,26 +1361,34 @@ export class AnswerFlow {
   // the Undo of a message sent in a Positron chat, pressed after its screen
   // closed, loses none of his words). It is kept as a Positron chat's: a
   // purge of Positron text takes it, and so do the flow's close and a reload
-  // (`forgetPositronDrafts`). One that is `storable` by its caller, whose
-  // chat the session holds as Positron by now, is kept nowhere, as before. A
-  // closed flow writes nothing and keeps nothing.
+  // (`forgetPositronDrafts`). So is one that is `storable` by its caller,
+  // whose chat the session holds as Positron by now, as where a chat turned
+  // Positron inside the hold of a message the outbox sent: no draft may keep
+  // it, and it goes to the composer that opened while the store was read,
+  // else into this memory, as a Positron chat's (`moveBack` does the same).
+  // A closed flow writes nothing and keeps nothing.
   //
   // `messageId` is the id of the message whose hold was undone, where the
   // caller knows it: once the text has its place, the Undo is told to the
   // browser's other windows by the two ids (`tellUndone`), and by the words
   // too only where the stored draft took them, since the composer of the
   // chat that another window has open would write that draft over at its
-  // next key. A Positron chat's words, kept here in memory or nowhere, and
-  // words an open composer or this memory took, are never told. With no id
-  // nothing is told, and a closed flow tells nothing.
+  // next key. A Positron chat's words, kept here in memory, and words an
+  // open composer or this memory took, are never told. With no id nothing
+  // is told, and a closed flow tells nothing.
   async putTextBack(text: string, chatId: string, line: string | null, storable: boolean, messageId: string | null = null): Promise<void> {
     if (this.#closed) return;
     let stored = false;
     if (!this.#handTo(chatId, text, line, null)) {
-      if (storable) stored = (await this.#toStoredDraft(text, chatId, line, null)) === "stored";
-      else this.#keepFor(chatId, { text, id: null }, true);
+      if (!storable) {
+        this.#keepFor(chatId, { text, id: null }, true);
+      } else {
+        const write = await this.#toStoredDraft(text, chatId, line, null);
+        stored = write === "stored";
+        if (write === "positron" && !this.#closed && !this.#handTo(chatId, text, line, null)) this.#keepFor(chatId, { text, id: null }, true);
+      }
     }
-    if (messageId !== null) this.#tellUndone(chatId, messageId, stored ? text : null);
+    if (messageId !== null) this.tellUndone(chatId, messageId, stored ? text : null);
   }
 
   // The texts the flow keeps for the chat `chatId`, no composer of which was
@@ -1390,6 +1401,16 @@ export class AnswerFlow {
     const kept = this.#textsBack.get(chatId) ?? [];
     this.#textsBack.delete(chatId);
     return kept.map(({ text, id }) => ({ text, id }));
+  }
+
+  // Whether the flow keeps words of John's for the next composer of a
+  // Positron chat (`takeTextsBack`): memory of the page alone, which a
+  // reload would drop, as it would the text in a Positron chat's composer.
+  // Whoever judges what a reload loses counts them with those (the
+  // session's `loses` and `positronDraftHeld`). Asking takes nothing.
+  keepsPositronWords(): boolean {
+    for (const kept of this.#textsBack.values()) if (kept.some((one) => one.positron)) return true;
+    return false;
   }
 
   // Moves each message of the outbox that no longer goes by itself at
@@ -3688,7 +3709,8 @@ export class AnswerFlow {
           await tookFromOutbox();
           const turned = this.#turnedWhileOut.has(id);
           // The Undo puts the text back: into the chat's open composer, else its stored draft, which a chat held as Positron never
-          // has; and it is told to the other windows, one of which may have queued the message and have the chat open.
+          // has, its words being kept in memory for its next composer (`putTextBack`); and it is told to the other windows, one of
+          // which may have queued the message and have the chat open.
           const putBack = (): void => void this.putTextBack(text, target, null, true, id).catch((error: unknown) => this.#fault(error));
           this.#trackMessage(accepted, L.messageTo(entry.title), turned ? L.messageTo(L.positronItem) : null, turned, putBack,
             !this.#undoStripIsLive(null));
@@ -3851,9 +3873,12 @@ export class AnswerFlow {
   // Tells the browser's other windows that John undid here the message
   // `messageId` of the chat `chatId`, on the channel: by the two ids, and
   // by `text`, its words, where they are given, which whoever calls gives
-  // only of words a personal chat's stored draft took (`putTextBack`).
-  // Nothing is told by a closed flow, nor by one that was given no channel.
-  #tellUndone(chatId: string, messageId: string, text: string | null): void {
+  // only of words a personal chat's stored draft took: the flow itself
+  // (`putTextBack`), and a personal chat's model that took an Undo's words
+  // into its own composer, and so into that draft, while no screen drew it
+  // (chat/model.ts, `undone`). Nothing is told by a closed flow, nor by one
+  // that was given no channel.
+  tellUndone(chatId: string, messageId: string, text: string | null): void {
     if (this.#closed) return;
     this.#deps.channel?.post(text === null ? { t: "undone", chat: chatId, message: messageId } : { t: "undone", chat: chatId, message: messageId, text });
   }

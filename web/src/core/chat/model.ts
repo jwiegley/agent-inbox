@@ -108,7 +108,9 @@
 // And where John undoes, in another window, a message of this chat, that
 // window says so on the browser's channel (W7's decision 9, built by
 // default, pending John's Q31), with the words where its flow wrote them
-// to the stored draft, which only a personal chat's are: the flow hands
+// to the stored draft, which only a personal chat's are, or where that
+// window's model of the chat, kept with no screen drawing it, took them
+// into its own composer and so into that draft (`undone`): the flow hands
 // the telling to this model (`undoneElsewhere`), and the words stand in
 // the composer John left open here at once, before what it holds, as an
 // Undo's do; the model's own write of the joined text is the stored draft
@@ -1351,6 +1353,20 @@ export class ChatModel {
   // when its last hold has settled. Where the flow puts the text back it is
   // given the message's id, by which it tells the browser's other windows
   // of the Undo.
+  //
+  // A personal chat's model that no screen draws is the chat's composer
+  // still, and takes the words itself, into the stored draft: John left the
+  // chat inside the hold and pressed Undo on the stream's strip. Another
+  // window that has the chat open would write that draft over at its next
+  // key, so this Undo is told to the other windows too, as the flow tells
+  // the ones it puts back (the flow's `tellUndone`; W7's decision 9): by the
+  // two ids, and by the words, which a personal chat's alone are told by.
+  // So the model's place as the composer is asked anew first, with the
+  // chat's newest snapshot in hand: a chat that turned Positron since the
+  // model was last told that no screen draws it is no composer here, its
+  // words are the flow's to keep, and no word of it is told. An Undo into
+  // the composer of a model that a screen draws tells nothing: the words
+  // are in the composer John looks at.
   #undone(message: Outgoing): void {
     this.#holds.delete(message.id);
     if (this.#closed) {
@@ -1359,8 +1375,13 @@ export class ChatModel {
     }
     this.#echoes.delete(message.id);
     const fetch = this.#takeSnapshot();
-    if (this.#leaveComposer === null) void this.#deps.flow.putTextBack(message.text, this.#chat.id, null, false, message.id).catch(() => undefined);
-    else this.#comesBack(message.text);
+    this.#placeAsComposer();
+    if (this.#leaveComposer === null) {
+      void this.#deps.flow.putTextBack(message.text, this.#chat.id, null, false, message.id).catch(() => undefined);
+    } else {
+      this.#comesBack(message.text);
+      if (this.#undrawn) this.#deps.flow.tellUndone(this.#chat.id, message.id, message.text);
+    }
     this.#relist();
     if (fetch) void this.#fetch();
     this.#set();
