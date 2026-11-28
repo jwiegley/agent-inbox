@@ -598,6 +598,21 @@ def first_record_naming(db: sqlite3.Connection, device_id: str, named: str) -> s
     return min((row for row in found if row is not None), key=lambda row: row["seq"], default=None)
 
 
+def accepted_under(db: sqlite3.Connection, device_id: str, named: str) -> bool:
+    """Whether any record of the audit that names `named` in `device_id`'s name, as an answer's id or as a message's,
+    is other than a refusal's: the record of a write that was accepted under the id, its own or its hold's. Such a
+    record spends the id (C3.1, "The first record binds"; `api.writes.held_to_its_first_record`; W7's Task 61): after
+    a refusal, an acceptance and the pruning of its row of `answers`, the first record alone, the refusal's, would let
+    the same request be applied again. A refusal's record never spends an id, whatever it refused, so that a
+    stranger's tries under John's id cannot shut out John's own request sent again. Each column is read by its own
+    index, as `first_record_naming` reads it, and the read stops at the first such record. A body that is no JSON,
+    which the gateway never writes, counts as one."""
+    return any(db.execute(
+        f"SELECT 1 FROM audit WHERE device_id = ? AND {column} = ? AND NOT (json_valid(body) "
+        "AND COALESCE(json_extract(body, '$.verdict'), '') = 'refused') LIMIT 1",
+        (device_id, named)).fetchone() is not None for column in ("answer_id", "message_id"))
+
+
 def append_event(db: sqlite3.Connection, type: str, target: str | None, data: dict, now: float) -> int:
     """Append one event of C2.1 and return its seq. `target` says what the event is about, for the store's own use
     and never served: an `item` event's item id, which compaction reads, and a `message` event's chat id."""

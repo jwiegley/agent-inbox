@@ -131,7 +131,8 @@ from agent_inbox.receipts import holds_answer, line_receipt, new_receipt, record
 from agent_inbox.sanitize import outbound
 from agent_inbox.shape import escapes
 from agent_inbox.shape.steward import GATE_LINE
-from agent_inbox.store import first_record_naming, get_item, items_by_ids, put_item, return_at, set_return_at, txn
+from agent_inbox.store import (accepted_under, first_record_naming, get_item, items_by_ids, put_item, return_at,
+                               set_return_at, txn)
 from agent_inbox.vocab import ANSWER_IN_PANE, HELD_UNTITLED, REASONS, RECEIPTS, GatewayError, error_body, line
 from agent_inbox.withdrawal import OPEN_ROWS, steward_outcome
 
@@ -509,6 +510,10 @@ def held_to_its_first_record(db: sqlite3.Connection, device_id: str, write_id: s
     except (ValueError, AttributeError):  # a body that is no JSON object keeps no hash
         refused = None
     if first["op"] != op or refused != binding:
+        raise GatewayError("idempotency_mismatch")
+    # The first record is the request's own refusal. A later record that is no refusal's spends the id as well: the
+    # request was accepted since, and its row of `answers` is gone (W7's Task 61).
+    if accepted_under(db, device_id, write_id):
         raise GatewayError("idempotency_mismatch")
 
 

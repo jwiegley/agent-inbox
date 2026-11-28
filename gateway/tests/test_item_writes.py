@@ -1529,6 +1529,51 @@ def test_an_id_whose_row_of_answers_was_pruned_is_spent(tmp_path):
     assert run(go()) == ((422, "idempotency_mismatch"), (422, "idempotency_mismatch"), True, "open")
 
 
+def test_an_id_refused_then_accepted_and_pruned_is_spent(tmp_path):
+    # Task 50's parked corner (W7's Task 61): the id's FIRST record is a refusal that keeps the request's own hash, the
+    # request was then accepted and applied, and its row of `answers` has gone as prune deletes it. The first record
+    # alone would let the same request go on and be applied a second time; the record of its acceptance spends the id.
+    ctx, d, _ = answers_rig.setup(tmp_path)
+    for _ in range(3):  # the router's third refusal pauses answers to the session, until 20 s from now
+        ctx.switches.note_refusal(PAUSED_SESSION, NOW - 580)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await refusal(await answers_rig.post(c, d, answer_id=BOUND_ID, hold_ms=0)) == (503, "target_paused")
+            ctx.clock.advance(30)  # the pause lifted
+            assert (await answers_rig.post(c, d, answer_id=BOUND_ID, hold_ms=0)).status == 202  # John's own, again
+            await ctx.holds.tick(NOW + 30)
+            sent = len(answers_rig.routed(ctx))
+            with txn(ctx.db):
+                ctx.db.execute("DELETE FROM answers")
+            placed = held_and_bound(ctx)[0]
+            same = await refusal(await answers_rig.post(c, d, answer_id=BOUND_ID, hold_ms=0))
+            await ctx.holds.tick(NOW + 31)
+            return sent, same, held_and_bound(ctx) == (placed, []), len(answers_rig.routed(ctx))
+    assert run(go()) == (1, (422, "idempotency_mismatch"), True, 1)
+
+
+def test_a_message_refused_then_accepted_and_pruned_is_not_typed_again(tmp_path):
+    # The same corner for a message, where no item's state stands in the way: Task 50's re-review saw the text typed a
+    # second time. Refused while the path was paused, accepted on John's re-send, the row of `answers` gone since.
+    ctx, d = chats_rig.setup(tmp_path)
+    chat, path = f"chat:{chats_rig.WORKER}", f"/v1/chats/chat:{chats_rig.WORKER}/messages"
+    first = chats_rig.msg("Append speed most.")
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await post(c, d, "/v1/chats", {"session": chats_rig.WORKER})).status == 200
+            ctx.switches.pause_path("conductor", "router_drift", float(NOW))
+            assert await refusal(await post(c, d, path, first)) == (503, "router_drift")
+            ctx.switches.resume_path("conductor")
+            assert (await post(c, d, path, first)).status == 202  # John's own words, again
+            with txn(ctx.db):
+                ctx.db.execute("DELETE FROM answers")
+            placed = held_and_bound(ctx)[0]
+            return await refusal(await post(c, d, path, first)), held_and_bound(ctx) == (placed, [])
+    assert run(go()) == ((422, "idempotency_mismatch"), True)
+    assert [json.loads(row["data"])["text"] for row in ctx.db.execute(
+        "SELECT data FROM messages WHERE chat_id = ?", (chat,))] == ["Append speed most."]
+
+
 def test_a_chat_opened_with_no_hold_names_its_write(tmp_path):
     ctx, d = steward_ctx(tmp_path)
     opened, on_item = "8b3a4f5e-6d7c-4b9a-8c8d-7e6f5a4b3c2d", "9c4b5a6f-7e8d-4cab-9d9e-8f7a6b5c4d3e"

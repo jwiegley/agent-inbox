@@ -655,3 +655,8 @@ def test_the_first_record_that_names_an_id_is_its_devices_in_either_column(tmp_p
             f"EXPLAIN QUERY PLAN SELECT seq, op, body FROM audit WHERE device_id = ? AND {column} = ? "
             "ORDER BY seq LIMIT 1", (DEVICE, ANSWER)))
         assert f"USING INDEX {index}" in plan and "SCAN" not in plan and "TEMP B-TREE" not in plan
+        # and the read that looks for a record of an acceptance under the id (W7's Task 61) goes by the same index
+        plan = " ".join(row[3] for row in db.execute(
+            f"EXPLAIN QUERY PLAN SELECT 1 FROM audit WHERE device_id = ? AND {column} = ? AND NOT (json_valid(body) "
+            "AND COALESCE(json_extract(body, '$.verdict'), '') = 'refused') LIMIT 1", (DEVICE, ANSWER)))
+        assert f"USING INDEX {index}" in plan and "SCAN" not in plan
