@@ -53,7 +53,9 @@
 // the root pushes the route core makes of that message, the stream or an
 // item and no other, in front of a side screen that stands over it (J64).
 // And it has the theme read the settings again whenever another tab says it
-// wrote them (the look's addendum, 2.2).
+// wrote them (the look's addendum, 2.2). And at the moment a pairing
+// completes on the pairing's own route it stands at the stream, in that
+// route's entry, as core says (replaceWhenPaired of routes.ts).
 import { useComputed, useSignal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "preact/hooks";
@@ -68,9 +70,10 @@ import { badges, focusesHeading, plainClick, rootOf, rootStep, titleCount } from
 import type { Root } from "../core/app/nav";
 import { AppOver, screenNow, standsAt } from "../core/app/over";
 import type { ScreenHolder } from "../core/app/over";
+import type { PairingStep } from "../core/app/pairingFlow";
 import type { PaletteTarget } from "../core/app/palette";
-import { cleanHistoryState, listStep, pageTitle, parseRoute, passAt, passOwed, passStep, positronInFront, pushRoute, pushScreen, pushStep, replaceWithPath, routePath, routeToldByWorker, toldStep,
-  wayBack } from "../core/app/routes";
+import { cleanHistoryState, listStep, pageTitle, parseRoute, passAt, passOwed, passStep, positronInFront, pushRoute, pushScreen, pushStep, replaceWhenPaired, replaceWithPath, routePath,
+  routeToldByWorker, toldStep, wayBack } from "../core/app/routes";
 import type { HistoryState, PassAt, Route } from "../core/app/routes";
 import { takeEntry } from "../core/app/sheets";
 import type { ThemeController } from "../core/app/theme";
@@ -190,6 +193,31 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
       window.removeEventListener("resize", resized);
     };
   }, [app, route, layout, fits, type]);
+
+  // A pairing that completes shows the inbox (the design, 5.2). hera's link
+  // opens the page at `/pair`, where the frame of a paired page draws no
+  // list. So at the moment the pairing flow says `paired`, which it says
+  // once hera has taken the device and its key is the page's own, core is
+  // asked what that comes to on the route as it stands (replaceWhenPaired of
+  // routes.ts): on the pairing's route the stream is put in the entry's
+  // place, with no new entry, and the page stands there; on every other
+  // route nothing is written and the page stays. It is asked as the step is
+  // taken, and not of a drawing: the frame that then stands, at once over a
+  // pairing that is replaced and else when the app has opened on the new
+  // key, is drawn at the stream. No other step asks it, so a paired page
+  // that merely stands at `/pair` is not moved. The step is read once as the
+  // listening begins, too: an effect runs after the page's first paint, which
+  // a tab in the background puts off, and a wait that a reload took up can
+  // have ended by then.
+  useEffect(() => {
+    const taken = (step: PairingStep): void => {
+      if (step.name !== "paired") return;
+      const to = replaceWhenPaired(history, route.value);
+      if (to !== null) stand(to, false);
+    };
+    taken(app.pairing.step.get());
+    return app.pairing.step.subscribe(taken);
+  }, [app]);
 
   // The cover (the look's addendum, 4.15; the design, section 8): while the
   // page is hidden the root says so, and the sheet draws the cover over

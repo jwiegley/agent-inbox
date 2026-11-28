@@ -140,3 +140,31 @@ describe("the navigation", () => {
     expect(shell.slice(root)).toMatch(/^[^\n]*>\n\s*\{framed && <Nav /);
   });
 });
+
+// A pairing that completes shows the inbox (the parity pass's Task 60). The
+// route `/pair` is no root's and the frame draws no list at it, so a page
+// that stayed there once it was paired stood under the navigation with its
+// list empty. What the completion comes to is core's (replaceWhenPaired of
+// routes.ts, with its tests); here, that the root asks it at the moment the
+// pairing flow says `paired`, of the route as it stands then, at no other
+// step, and stands at the route it is given; and that it reads the step
+// once as it begins to listen, for a pairing that completed before the
+// root's first effect ran. A browser holds the whole of it
+// (aPairingThatCompletesShowsTheStreamInThePairingsEntry of e2e/pair.spec.ts).
+describe("the root at a pairing's completion", () => {
+  it("theRootAsksCoreAtTheStepPairedAndStandsWhereItSays", () => {
+    const shell = readText("src/ui/App.tsx");
+    expect(shell).toContain("  useEffect(() => {\n"
+      + "    const taken = (step: PairingStep): void => {\n"
+      + "      if (step.name !== \"paired\") return;\n"
+      + "      const to = replaceWhenPaired(history, route.value);\n"
+      + "      if (to !== null) stand(to, false);\n"
+      + "    };\n"
+      + "    taken(app.pairing.step.get());\n"
+      + "    return app.pairing.step.subscribe(taken);\n"
+      + "  }, [app]);");
+    // The one place that asks it, and the one listener of the step that the root keeps.
+    expect(shell.match(/replaceWhenPaired\(/g)).toHaveLength(1);
+    expect(shell.match(/app\.pairing\.step\.subscribe\(/g)).toHaveLength(1);
+  });
+});

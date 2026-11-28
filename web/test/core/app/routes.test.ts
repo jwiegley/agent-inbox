@@ -8,8 +8,8 @@
 // John might have written: none of them may come back.
 import { describe, expect, it } from "vitest";
 import { layoutFor } from "../../../src/core/app/layout";
-import { cleanHistoryState, listStep, pageTitle, parseRoute, passAt, passOwed, passStep, positronInFront, pushRoute, pushScreen, pushStep, pushedOver, replaceWithPath,
-  routePath, routeToldByWorker, toldStep, wayBack } from "../../../src/core/app/routes";
+import { cleanHistoryState, listStep, pageTitle, parseRoute, passAt, passOwed, passStep, positronInFront, pushRoute, pushScreen, pushStep, pushedOver, replaceWhenPaired,
+  replaceWithPath, routePath, routeToldByWorker, toldStep, wayBack } from "../../../src/core/app/routes";
 import type { HistoryPort, HistoryState, PassAt, Route } from "../../../src/core/app/routes";
 
 // A history that records what is written to it, each call as [how, state, unused, url].
@@ -503,6 +503,81 @@ describe("the way back from an item's screen", () => {
     pushScreen(history, { name: "item", tag: "4eb450bb3e22b520" }, { v: 1, steward: "nix-steward" });
     expect(calls.map((call) => wayBack(cleanHistoryState(call[1])))).toEqual(["back", "back", "back", "back"]);
     expect([wayBack({ v: 1, steward: "nix-steward" }), wayBack({ v: 1, topic: "nix" })]).toEqual(["back", "back"]);
+  });
+});
+
+// A pairing that completes shows the inbox (the parity pass's Task 60; the
+// design, 5.2). hera's link opens the page at `/pair`, which is no root's and
+// draws no list: a page that stayed there once it was paired stood under the
+// navigation with its list empty, until John pressed Inbox. So at the moment
+// a pairing completes on that route the entry in place becomes the stream's.
+// It is replaced and none is written: Back finds no entry of a link that is
+// spent, and the browser's history is no longer by one.
+//
+// The browser here is its entries alone, each a URL and a state, and the
+// place of the one in front: what a push and a replace do to them is the
+// browser's own rule.
+function browserAt(url: string): { history: HistoryPort; entries: { url: string; state: unknown }[]; pushes: () => number } {
+  const entries: { url: string; state: unknown }[] = [{ url: "/", state: null }, { url, state: null }];
+  let at = entries.length - 1, pushed = 0;
+  const history: HistoryPort = {
+    get state() {
+      return entries[at]!.state;
+    },
+    pushState: (state, _unused, to) => {
+      entries.splice(at + 1, entries.length, { url: to, state });
+      at += 1;
+      pushed += 1;
+    },
+    replaceState: (state, _unused, to) => {
+      entries[at] = { url: to, state };
+    },
+  };
+  return { history, entries, pushes: () => pushed };
+}
+
+describe("a pairing that completes shows the stream", () => {
+  it("aPairingThatCompletesOnThePairRoutePutsTheStreamInItsEntry", () => {
+    // The page was opened by hera's link, over the entry of a page before it: the code is in the fragment.
+    const browser = browserAt("/pair#day6-mTEWr8OgGabwfPAjg");
+    // The page's start reads the code and takes the fragment from the URL (5.2 step 3; main.tsx).
+    replaceWithPath(browser.history, "/pair#day6-mTEWr8OgGabwfPAjg");
+    expect(browser.entries).toStrictEqual([{ url: "/", state: null }, { url: "/pair", state: { v: 1 } }]);
+    // The pairing completes while the route is the pairing's: the page stands at the stream from now on.
+    expect(replaceWhenPaired(browser.history, { name: "pair" })).toStrictEqual({ name: "stream" });
+    // By a replace: the history is as long as it was, the entry that was the pairing's is the stream's, and the entry before it is as it was.
+    expect(browser.entries).toHaveLength(2);
+    expect(browser.pushes()).toBe(0);
+    expect(browser.entries).toStrictEqual([{ url: "/", state: null }, { url: "/stream", state: { v: 1 } }]);
+    // And no entry holds a fragment, or the code in any part of it.
+    for (const entry of browser.entries) {
+      expect(entry.url).not.toContain("#");
+      expect(JSON.stringify(entry)).not.toContain("day6-mTEWr8OgGabwfPAjg");
+    }
+  });
+
+  // The stream's entry is a root's own, as the navigation's entry writes it
+  // (pushRoute): whatever the pairing's entry held, it names no item and no
+  // screen pushed over the stream, and holds no number of another screen.
+  it("theStreamsEntryHoldsNothingOfThePairingsEntry", () => {
+    const { history, calls } = recordedHistory({ v: 1, item_id: "qna:2b3b5c56de32", session_id: "48d63b54-1793914207", view: "pane", steward: "nix-steward", topic: "nix-config", from: "item",
+      scroll: 120, ask: "Shall I?" });
+    expect(replaceWhenPaired(history, { name: "pair" })).toStrictEqual({ name: "stream" });
+    expect(calls).toStrictEqual([["replace", { v: 1 }, "", "/stream"]]);
+    expect(wayBack(cleanHistoryState(calls[0]![1]))).toBe("stream");
+    expect(pushedOver(cleanHistoryState(calls[0]![1]))).toBe(false);
+  });
+
+  // The rule is the pairing route's alone. A pairing that completes on any
+  // other route leaves the page where it stands, with nothing written: a link
+  // pasted into the unpaired screen's field at the stream's path or a root's,
+  // and one pasted over Health, where a rewound audit's alarm asked for the
+  // pairing (J51), each of which draws its own screen once the page is paired.
+  it("aPairingThatCompletesOnAnyOtherRouteWritesNothing", () => {
+    const { history, calls } = recordedHistory({ v: 1, scroll: 120 });
+    const others: Route[] = [{ name: "stream" }, { name: "history" }, { name: "fleet" }, { name: "health" }, { name: "settings" }, { name: "item", tag: "4eb450bb3e22b520" }];
+    for (const shown of others) expect(replaceWhenPaired(history, shown), shown.name).toBeNull();
+    expect(calls).toStrictEqual([]);
   });
 });
 

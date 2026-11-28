@@ -495,8 +495,13 @@ terminal and returns once the page runs as the device that the terminal
 printed: it moves the page to Health and reads its block for this device
 there until that device's id stands, and only then awaits the line's `live`,
 which a pairing that is being replaced still shows; the page is left on
-Health. Its own load is a paced one (below, "The gateway's limit by
-address"). **A test's own profile leaves no active device behind**: `pairIn`
+Health. Since the fix wave's Task 60 the page takes the stream's route by
+itself at the moment its pairing completes, so that press finds the page at
+the stream and no longer at `/pair`; it holds as it did, and the one case
+that pairs and presses nothing is
+`aPairingThatCompletesShowsTheStreamInThePairingsEntry` of
+`e2e/pair.spec.ts`. Its own load is a paced one (below, "The gateway's
+limit by address"). **A test's own profile leaves no active device behind**: `pairIn`
 notes each device it pairs against its context, a test that pairs by hand
 notes its own (`noteDevice(context, deviceId)`), and `fresh` revokes what
 was noted for it once the profile is closed, so that none of its pages hears
@@ -8437,8 +8442,10 @@ after them the plan's Part G, the fix wave of Tasks 50 to 59. The fix wave
 followed a review of the whole branch, nine seats, which found no Critical
 defect and thirteen Important ones; it mended those with what the pass's own
 reviews had handed on, and built John's two decisions that came after the
-tasks they turn, J66 and J67. What the pass built is recorded where each
-thing stands: in the sections of the phases above, each of whose "What W2
+tasks they turn, J66 and J67. Part G's Task 60 came after those ten, from
+the coordinator's own look at a demonstration gateway: a pairing that
+completes shows the inbox (below, "For John's record"). What the pass built
+is recorded where each thing stands: in the sections of the phases above, each of whose "What W2
 leaves" to "What W5 leaves" ends with a paragraph "Closed by W7"; in
 `test/PORT-LEDGER.md`, closed, and `test/PARITY.md`, the native runbooks'
 rows each with the test that holds it; and under "John's rows" (below),
@@ -8510,15 +8517,14 @@ section (above).
   draws the count; its value and its drawing are held in Vitest
   (`theItemsASyncCouldNotReadAreSaidInTheHistorysWords` of
   `test/core/health/screen.test.ts`, and `test/ui/health.test.ts`).
-- **The page that has just been paired stays on the pairing screen.** Found
-  on 2026-11-27 by the coordinator's own look at a demonstration gateway,
-  and by no test, since the harness's pairing presses Health at once: after
-  a pairing completes the page stays at `/pair` with its list column
-  empty, though the navigation counts the Inbox's items and the first line
-  reads Live. A press on `Inbox` shows the stream. Its mend is a
-  task of its own after the fix wave, which no task of the fix wave built:
-  the page takes the stream's route when its pairing completes, with a case
-  that pairs and reads the stream's rows with no press.
+- **A paired page that stands at `/pair` with no pairing made there shows
+  an empty list.** The route is no root's, and the frame draws no list at
+  it. Since the fix wave's Task 60 a pairing that completes there shows the
+  inbox (below, "For John's record"), so he meets the empty list only where
+  no pairing completes: after `Cancel` on `Replace this browser's pairing?`,
+  after a link that was no pairing link or whose attempt failed, and at the
+  address `/pair` opened by hand on a paired browser. A press on `Inbox`
+  shows the stream.
 - **`More options` takes no focus for the settle time after its sheet
   opened.** Since Task 55 the button waits with its sheet's options, 300 ms
   from the opening. A sheet closed by Escape inside those 300 ms returns the
@@ -8754,6 +8760,38 @@ What the fix wave did, beside the lines it added to the bullets above:
   where it stayed in the browser's store until the pairing's end (above,
   "What the stores keep of a reply begun, and of an item that turned
   Positron").
+- **A pairing that completes shows the inbox** (Task 60). Found on
+  2026-11-27 by the coordinator's own look at a demonstration gateway, and by
+  no test, since the harness's pairing presses Health at once after the
+  terminal's yes: the page stayed at `/pair` with its list column empty,
+  though the navigation counted the Inbox's items and the first line read
+  Live, until he pressed `Inbox`. Now, at the moment the pairing flow says
+  `paired` on the route `/pair`, the stream is put in that entry's place and
+  the page stands at `/stream` (`replaceWhenPaired` of
+  `src/core/app/routes.ts`, which the root asks at that step and at no
+  other: `src/ui/App.tsx`). The entry is replaced and none is written, with
+  a state that holds nothing: the history is as long as it was on the
+  pairing screen, Back does not return to a link that is spent, and no entry
+  holds the code, whose fragment left the URL at the page's start. The rule
+  is the route's alone, whichever pairing completed there: a browser's
+  first, one that replaces a pairing (`Replace`), and one that a rewound
+  audit's alarm asked for (J51) where its link is opened in the browser. A
+  pairing that completes on another route leaves the page there, since that
+  route draws its own screen: a link pasted into the unpaired screen's
+  field, and one pasted into the field that `Pair this browser` opens over
+  Health, after which Health stands again as the new device. No word is
+  drawn for any of it. Held by three tests of
+  `test/core/app/routes.test.ts`
+  (`aPairingThatCompletesOnThePairRoutePutsTheStreamInItsEntry`,
+  `theStreamsEntryHoldsNothingOfThePairingsEntry`,
+  `aPairingThatCompletesOnAnyOtherRouteWritesNothing`), by the root's pin
+  `theRootAsksCoreAtTheStepPairedAndStandsWhereItSays` of
+  `test/ui/nav.test.ts`, and in a browser by the row below. The limit that
+  stays is above ("What W7 leaves").
+
+  | Test of `e2e/pair.spec.ts` | What it holds | Projects |
+  |---|---|---|
+  | `aPairingThatCompletesShowsTheStreamInThePairingsEntry` | on a device of the test's own, which pairs by its link over the entry of the unpaired page at `/` and presses nothing after the terminal's yes: the address is `/stream` with no fragment, `data-route` reads `stream`, the first line is live, the heading reads `Inbox <n>`, a row of the stream is visible, no control of the pairing screen is drawn, and `history.length` is what it was while the page showed the code. Back loads the entry before the link's, the paired page at `/` with no pairing screen; Forward shows the entry that was the pairing's, which is the stream's. Then a second link in the same profile, `Replace`, and nothing pressed after the terminal's yes: the stream again, in a history one entry longer than the first, the second link's own; and only then Health is pressed, which reads the second device. Seen to fail in `chromium-desktop` before the root asked the rule, the address reading `/pair` 30 s after the terminal's yes | all four |
 - **Not in the runbook**, each being a single drawing or a rare race between
   two windows that he could meet only by looking for it. The page's title
   shows no count for the one drawing in which a Positron item opens over a

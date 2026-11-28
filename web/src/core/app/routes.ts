@@ -374,6 +374,38 @@ export function replaceWithPath(history: HistoryPort, pathname: string, state?: 
   history.replaceState(cleanHistoryState(state ?? history.state), "", end === -1 ? pathname : pathname.slice(0, end));
 }
 
+// What a pairing's completion comes to (the design, 5.2), on a page whose
+// route is `shown`, at the moment hera has taken the device and its key is
+// the page's own: the route the page stands at from now on, or null where it
+// stays as it is and nothing is written.
+//
+// hera's link opens the page at `/pair`, which is no root's: the frame of a
+// paired page draws no list at it and no detail, so a page that stayed there
+// stood under the navigation with its list empty, though the Inbox's entry
+// counted its items, until John pressed Inbox. So on that route the stream
+// is put in the entry's place (replaceWithPath), and the page shows the
+// inbox. The entry is replaced and none is written: Back does not return to
+// a link that is spent, and the history is no longer by one. The fragment
+// that held the code left the URL at the page's start, so no entry holds the
+// code afterwards. The stream's entry is a root's own, with a state that
+// holds nothing, whatever the pairing's entry held: it names no item and no
+// screen pushed over the stream, and its way back is the stream's (wayBack).
+//
+// The rule is the route's alone, whichever pairing completed there: a
+// browser's first, one that replaces a pairing, and one that a rewound
+// audit's alarm asked for (J51). On every other route the page draws that
+// route's own screen once it is paired, and stays: a link pasted into the
+// unpaired screen's field, at the stream's path or a root's, and one pasted
+// over Health. Nor is a paired page moved that merely stands at `/pair`
+// with no pairing made there: the root asks this at a completion and at no
+// other time.
+export function replaceWhenPaired(history: HistoryPort, shown: Route): Route | null {
+  if (shown.name !== "pair") return null;
+  const stream: Route = { name: "stream" };
+  replaceWithPath(history, routePath(stream), cleanHistoryState(null));
+  return stream;
+}
+
 // Whether the item on screen is a Positron item, for the title (P9; C11.7),
 // on a page whose route is `shown`. `said` is what the item's screen has
 // said of the pass in front, null while it has said nothing of it; `rows`
