@@ -285,13 +285,15 @@ describe("a message in each of its forms (4.13)", () => {
     const preview = foldedPreview(long.text!, long.format);
     expect(preview.map((line) => line.code)).toEqual([false, false, false]);
     // One paragraph a line. A line of Markdown is drawn with its inline Markdown read, as the whole message's is (W7's Task 15, decision 10): its marks are
-    // not shown, a link is an anchor with its host after it, and the paragraph carries the context's class, by which its code and its links are styled.
+    // not shown, and the paragraph carries the context's class, by which its code is styled. A link in it is the words of its label and no anchor (the
+    // ruling on Task 15's finding, built by the fix wave's Task 55): a folded line is one line, cut where its column ends, and an anchor whose host is
+    // cut off does not name what it opens (P3).
     const lines = byTestId([block], "message-text").children as El[];
     expect(lines.map((el) => [el.tag, el.props.class])).toEqual([["p", "item-context"], ["p", "item-context"], ["p", "item-context"]]);
-    expect(lines.map(textOf)).toEqual(["Two layouts would work for the archive: day segments or one file per source. See archive layoutsexample.com.",
+    expect(lines.map(textOf)).toEqual(["Two layouts would work for the archive: day segments or one file per source. See archive layouts.",
       "Day segments:", "\u2022 appends stay cheap"]);
     expect(all(lines, (el) => el.tag !== "p").map((el) => [el.tag, el.props.class, textOf(el)])).toEqual([["strong", undefined, "day segments"],
-      ["strong", undefined, "one file per source"], ["a", undefined, "archive layouts"], ["span", "md-host", "example.com"]]);
+      ["strong", undefined, "one file per source"]]);
     // A fenced block's line is drawn as it stands, never read as Markdown: its stars stay.
     const fenced = { ...long, ask: null, text: "Run *this*:\n```sh\nmake *all*\nrm build/*.o lib/*.a\n```\n" + "more\n".repeat(12) };
     expect((byTestId(drawn(entryOf(fenced, true)), "message-text").children as El[]).map((el) => [el.tag, el.props.class, textOf(el)]))
@@ -313,6 +315,28 @@ describe("a message in each of its forms (4.13)", () => {
     const [whole] = drawn(entryOf(long, true), { opened: true }) as [El];
     expect([whole.props["data-folded"], withId([whole], "show-more"), textOf(byTestId([whole], "message-ask"))]).toEqual([undefined, [], "Tell me what matters most to you."]);
     expect(tags([whole])).toContain("ul");
+  });
+
+  // The ruling on Task 15's finding (2026-11-24), built by the fix wave's Task 55. In a folded line a link is drawn as its label's words, at any
+  // depth of the line's marks, with no anchor and no host; the open message draws the live anchor with its host after it, as before. A link the
+  // rule refuses is its label's words in both.
+  it("inAFoldedLineALinkIsItsLabelsWordsAndTheOpenMessageDrawsTheAnchorWithItsHost", () => {
+    const text = "See the [archive **layouts**](https://example.com/archive-layouts), **and [the plan](https://example.org/plan)**, <https://example.net/a>, or [here](javascript:alert).\n"
+      + "more\n".repeat(12);
+    const linked = { ...sample("m-995"), ask: null, text };
+    expect(foldedPreview(text, linked.format)[0]).toEqual({ text: text.split("\n")[0], code: false });
+    const [folded] = drawn(entryOf(linked, true)) as [El];
+    const first = (byTestId([folded], "message-text").children as El[])[0]!;
+    expect([first.tag, first.props.class, textOf(first)]).toEqual(["p", "item-context", "See the archive layouts, and the plan, https://example.net/a, or here."]);
+    expect(all([folded], (el) => el.tag === "a" || el.props.class === "md-host")).toEqual([]);
+    // The marks around a link stay, and those inside its label are its words alone.
+    expect(all([first], (el) => el.tag !== "p").map((el) => [el.tag, textOf(el)])).toEqual([["strong", "and the plan"]]);
+    // Opened, the same line draws each link the rule lets through as an anchor, its host after it.
+    const [whole] = drawn(entryOf(linked, true), { opened: true }) as [El];
+    const paragraph = (byTestId([whole], "message-text").children as El[])[0]!;
+    expect(all([paragraph], (el) => el.tag === "a" || el.props.class === "md-host").map((el) => [el.tag, textOf(el)])).toEqual([
+      ["a", "archive layouts"], ["span", "example.com"], ["a", "the plan"], ["span", "example.org"], ["a", "https://example.net/a"], ["span", "example.net"]]);
+    expect(textOf(paragraph)).toContain("or here.");
   });
 
   it("aWithheldMessageDrawsItsNameAndItsTimeAlone", () => {
@@ -906,8 +930,9 @@ describe("the chat's pinned bottom", () => {
     // Whether John writes is core's record's to say (core/chat/writing.ts; the fix wave's W11): one for a session's chat, asked
     // in each drawing with whether the chat takes text, and told where the focus and each press landed, by the part of the
     // chat it stands in. The composer's focus takes the list to its end; its blur says what took the focus. No effect and no
-    // signal of the screen's own decides it.
-    expect(screen).toContain("const writing = useMemo(() => new Writing(), [session, id]);");
+    // signal of the screen's own decides it. The record reads the page's clock, by which a lifted press stays noted for a tap's time (the
+    // fix wave's Task 55).
+    expect(screen).toContain("const writing = useMemo(() => new Writing(now), [session, id, now]);");
     expect(screen).toContain("void signalOf(writing.changes).value;\n  const johnWrites = writing.drawn(takesText);");
     expect(screen).toContain("onFocused={(part) => writing.focused(part)} onPressed={(part) => writing.pressed(part)} onReleased={() => writing.released()}");
     expect(screen).toContain("onFocus={toEnd} onBlur={(event) => writing.blurred(takerOf(event.relatedTarget))}");

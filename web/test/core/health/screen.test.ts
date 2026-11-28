@@ -38,7 +38,7 @@ const LA = "America/Los_Angeles";
 // acknowledged, no update, the clock at T0 and Los Angeles.
 interface Extra {
   state?: SyncState["name"]; connection?: Connection; counts?: Counts | null; alarms?: readonly DeviceAlarm[]; acknowledged?: readonly DeviceAlarm[];
-  updateReady?: boolean; nowMs?: number; timeZone?: string;
+  updateReady?: boolean; unreadable?: number; nowMs?: number; timeZone?: string;
 }
 
 function screen(health: Health | null, extra: Extra = {}): HealthScreen {
@@ -341,6 +341,19 @@ describe("what Health draws of the snapshot (C10.1, S12.10; the design, section 
     expect(screen(null, { connection, nowMs: T0 + 6_000 }).freshness).toBe("Live \u00B7 synced 10 s ago");
   });
 
+  // Chunk A's parked concern, built by the fix wave's Task 55: the sync's count of what it could not read was kept and
+  // had its words, and no screen drew it. Health says it beside its line, in the History's own words for its pages'
+  // count (`itemsCouldNotBeRead`; Lines.swift), while the count is above 0. The line itself is C10.2's, which lists no
+  // such segment, and stays as the frame composes it.
+  it("theItemsASyncCouldNotReadAreSaidInTheHistorysWords", () => {
+    const line = screen(HEALTH).freshness;
+    expect([screen(HEALTH).unreadable, screen(HEALTH, { unreadable: 0 }).unreadable]).toEqual([null, null]);
+    expect([1, 2, 40].map((count) => screen(HEALTH, { unreadable: count }).unreadable)).toEqual(["1 item could not be read", "2 items could not be read", "40 items could not be read"]);
+    expect(screen(HEALTH, { unreadable: 3 }).freshness).toBe(line);
+    // With no snapshot, and while hera is not heard, the count is said all the same: it is the device's own.
+    expect([screen(null, { unreadable: 1 }).unreadable, screen(HEALTH, { state: "backoff", unreadable: 1 }).unreadable]).toEqual(["1 item could not be read", "1 item could not be read"]);
+  });
+
   it("asOfIsTheSnapshotsOwnTimeWithItsSeconds", () => {
     expect(screen(only('"at": "2026-11-07T22:19:58.000Z"')).asOf).toBe("as of 14:19:58");
     expect(screen(only('"at": "2026-11-07T22:19:58.000Z"'), { timeZone: "UTC" }).asOf).toBe("as of 22:19:58");
@@ -364,7 +377,7 @@ describe("what Health draws of the snapshot (C10.1, S12.10; the design, section 
     const first = screen(health, { alarms }), second = screen(health, { alarms });
     expect(JSON.stringify([health, alarms, CONNECTION])).toBe(before);
     expect(second).toEqual(first);
-    expect(Object.keys(first).sort()).toEqual(["acknowledged", "alarms", "asOf", "freshness", "sections", "updateReady"]);
+    expect(Object.keys(first).sort()).toEqual(["acknowledged", "alarms", "asOf", "freshness", "sections", "unreadable", "updateReady"]);
   });
 });
 

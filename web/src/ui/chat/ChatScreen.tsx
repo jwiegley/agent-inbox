@@ -388,9 +388,9 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   const offered = controls.drawn(entries, strip, id);
 
   // Whether John writes, in this drawing: core's record says, of where the
-  // focus and each press landed, and of whether the chat takes text. A chat
-  // that takes none has no composer, and he writes in none.
-  const writing = useMemo(() => new Writing(), [session, id]);
+  // focus and each press landed, by the page's clock, and of whether the chat
+  // takes text. A chat that takes none has no composer, and he writes in none.
+  const writing = useMemo(() => new Writing(now), [session, id, now]);
   const composer = useRef<HTMLTextAreaElement>(null);
   const takesText = view !== null && view.bottom.type !== "needsPane";
   void signalOf(writing.changes).value;

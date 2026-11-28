@@ -11,8 +11,11 @@
 //   after the rest in bold, and is never read as Markdown. A folded message
 //   that John has not opened draws its first lines, each as one line, and
 //   Show more: a line of Markdown with its inline Markdown read, as the
-//   whole message's is, and a fenced block's line, like every line of
-//   another format, as it stands.
+//   whole message's is, but that a link in it is the words of its label and
+//   no anchor, since the line is cut where its column ends and an anchor
+//   whose host is cut off does not name what it opens (P3); and a fenced
+//   block's line, like every line of another format, as it stands. The
+//   message opened whole draws each link as its anchor, its host after it.
 // - A message from a sender this build does not know runs the same way,
 //   under its time alone.
 // - John's is the tinted block at the end, his words as he wrote them, never
@@ -34,8 +37,8 @@
 // item's context is (item.css, `item-context`), and an agent's text carries
 // that class beside its own, so that a message's Markdown reads as an item's
 // context does. A folded line that is read as Markdown carries the class on
-// its own paragraph: its code and its links then read as the context's do,
-// and the lines keep their own spacing.
+// its own paragraph: its code then reads as the context's does, and the
+// lines keep their own spacing.
 //
 // It is a function of its props and keeps nothing.
 import type { VNode } from "preact";
@@ -99,7 +102,8 @@ function whole(text: string, message: ChatMessage, origin: string): VNode {
 // A folded message's first lines: pane text in the pane's element, any other
 // one paragraph a line. A line that core marks as code is drawn as it
 // stands; every other is a line of Markdown, drawn with its inline Markdown
-// read (core/chat/entries.ts, `foldedPreview`).
+// read (core/chat/entries.ts, `foldedPreview`), a link in it as the words of
+// its label (`inlineOnly` of ui/markdown/Markdown.tsx).
 function preview(text: string, format: string, origin: string): VNode {
   const lines = foldedPreview(text, format);
   return (

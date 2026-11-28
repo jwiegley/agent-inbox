@@ -87,6 +87,8 @@ const SECOND_WORD_MS = 12_000;
 
 // What John types into the Reply's sheet before the window changes its width, and the widths with the layout each has (the design, section 8).
 const KEPT = "kept across a resize";
+// The words of the History's search that the same case holds across the widths.
+const SEARCHED = "fixture";
 const RESIZED: readonly (readonly [number, string])[] = [[800, "two"], [390, "one"], [1440, "three"]];
 // The name of the mark that the test puts on the item's own element, which an element made anew has not.
 const MARKED = "e2eParityStood";
@@ -461,7 +463,18 @@ test("aPageOpenedHiddenAsksForNoTextAndIsNotInFront", async ({ fresh }) => {
 // now has one key in every layout (src/ui/Frame.tsx; theWholePaneIsOneKeyedElementInEveryLayout of
 // test/ui/item.test.ts), and every step here is read alike. The test pairs a device of its own, since the text it
 // types is kept as a draft by the profile that typed it.
-test("aResizeAcrossTheLayoutsKeepsTheScreen", async ({ fresh }, info) => {
+//
+// The list's pane is held the same way (the whole-branch review's U2, the fix wave's Task 55): it and the frame's
+// own detail pane have each a key of their own in every layout. The History's search is its screen's own, the
+// words typed and what hera found for them, and a History made anew drops both: so, the sheet closed, the History
+// is searched once, and through the same three widths its screen is the element that stood, searching still, with
+// the words in its field and the rows it listed, and hera is asked for no search again. Without the keys the list's
+// pane was made anew from two panes to one, and from one to three, where the sidebar took its place. And Settings,
+// which stands in the frame's own detail pane, is the element that stood through the same widths: without that
+// pane's key it was made anew from two panes to one, and without its scroller's from one pane to two, where the
+// strip's room took the scroller's place; a quick reply half typed there went with it. WebKit says how often
+// Settings was drawn, by its one select: once.
+test("aResizeAcrossTheLayoutsKeepsTheScreen", async ({ fresh, guard, browserName }, info) => {
   test.skip(phone(info.project.name), "the desktop projects: a window that a hand resizes");
   openForm(MENU);
   const { page } = await pairIn(fresh, uniqueName("resize"));
@@ -486,6 +499,54 @@ test("aResizeAcrossTheLayoutsKeepsTheScreen", async ({ fresh }, info) => {
     await expect(sheet, at).toBeVisible();
     await expect(field, at).toHaveValue(KEPT);
   }
+
+  // The History, searched once: its screen, its words and its rows through the same widths.
+  await page.getByTestId("sheet-cancel").click();
+  await expect(sheet).toHaveCount(0);
+  await openHistory(page);
+  const history = page.getByTestId("history"), search = page.getByTestId("history-search");
+  const searches: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (request.method() === "GET" && url.pathname === "/v1/history" && url.searchParams.has("q")) searches.push(url.search);
+  });
+  const found = page.waitForResponse((one) => one.request().method() === "GET" && /\/v1\/history\?q=/.test(one.url()), { timeout: WRITE_WAIT_MS });
+  await search.fill(SEARCHED);
+  expect((await found).status(), "hera's answer to the search").toBe(200);
+  await expect(history).toHaveAttribute("data-searching", "true");
+  await expect(page.getByTestId("history-progress")).toHaveCount(0, { timeout: REVIEW_WAIT_MS });
+  // What the search lists: each row's item, in order, and the line of a search that found nothing, where that stands.
+  const listed = (): Promise<{ rows: (string | null)[]; nothing: string | null }> => history.evaluate((screen) => ({
+    rows: [...screen.querySelectorAll('[data-testid="history-row"]')].map((row) => row.getAttribute("data-item")),
+    nothing: screen.querySelector('[data-testid="history-nothing"]')?.textContent ?? null,
+  }));
+  const before = await listed();
+  for (const [width, layout] of RESIZED) {
+    const at = "the History, at " + String(width) + " wide";
+    await history.evaluate((element, name) => { Reflect.set(element, name, true); }, MARKED);
+    await page.setViewportSize({ width, height: whole.height });
+    await expect(app, at).toHaveAttribute("data-layout", layout);
+    await expect(history, at).toBeVisible();
+    expect(await history.evaluate((element, name) => Reflect.get(element, name) === true, MARKED), at + ": the History's screen is the element that stood").toBe(true);
+    await expect(history, at).toHaveAttribute("data-searching", "true");
+    await expect(search, at).toHaveValue(SEARCHED);
+    expect(await listed(), at + ": what the search lists").toEqual(before);
+  }
+  expect(searches, "hera was asked for the one search").toHaveLength(1);
+
+  // Settings: its screen through the same widths.
+  await openSettings(page);
+  const settings = page.getByTestId("settings");
+  for (const [width, layout] of RESIZED) {
+    const at = "Settings, at " + String(width) + " wide";
+    await settings.evaluate((element, name) => { Reflect.set(element, name, true); }, MARKED);
+    await page.setViewportSize({ width, height: whole.height });
+    await expect(app, at).toHaveAttribute("data-layout", layout);
+    await expect(settings, at).toBeVisible();
+    expect(await settings.evaluate((element, name) => Reflect.get(element, name) === true, MARKED), at + ": Settings' screen is the element that stood").toBe(true);
+  }
+  // Settings was drawn once, as it was opened.
+  await takeSettingsReports(guard, browserName, 1);
 });
 
 // D.43. Escape goes back at every width: at 1,440, 800 and 500 wide, a session's detail opened from its row of

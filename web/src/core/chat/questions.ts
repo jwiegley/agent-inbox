@@ -67,11 +67,13 @@
 // comes or goes; when its bar becomes another; when what its bar draws
 // beyond the version's digest changes (`barFace`): the offline line, which
 // follows the connection alone, an option's or an escape's being enabled,
-// and the reason under one; and when a panel collapses or opens. Each
-// question says that its controls wait (`waits`), a tap, on the bar or in
-// the sheet of every option, a letter sheet's Send, Chat about this and the
-// press that opens a sheet are refused here meanwhile, whatever a screen
-// drew, and the list sets its view again once the wait has had its time.
+// and the reason under one; when a panel collapses or opens; and when a
+// press opens the sheet of every option, which comes under the finger
+// (`moreOptions`). Each question says that its controls wait (`waits`), a
+// tap, on the bar or in the sheet of every option, a letter sheet's Send,
+// Chat about this and the press that opens a sheet are refused here
+// meanwhile, whatever a screen drew, and the list sets its view again once
+// the wait has had its time.
 //
 // A notice among the questions, which a detail lists and no chat pins, is
 // marked read on the version on screen (`markRead`), where a tap answers.
@@ -405,9 +407,17 @@ export class OpenQuestions {
   // does not list, where its bar offers no such sheet, having four options
   // or fewer or none to tap, while its version is withheld, and while the
   // bottom's controls wait. A tap in the sheet is `tapOption`'s to answer.
+  //
+  // The sheet comes under the finger that pressed: under 700 it stands at
+  // the window's foot, over the button. So a press that opens it is a move
+  // of the bottom, which the clock is told: every option waits for the
+  // settle time from the sheet's opening, in the sheet and on the bar, and
+  // the second tap of a double tap on More options answers nothing. A press
+  // that opens nothing moves nothing.
   moreOptions(id: string): OptionButton[] | null {
     const question = this.#question(id), bar = question?.screen.bar;
     if (question === null || bar === undefined || bar.type !== "options" || question.shown === null || this.#deps.still.waits()) return null;
+    if (bar.moreSheet !== null) this.#deps.still.moved();
     return bar.moreSheet;
   }
 

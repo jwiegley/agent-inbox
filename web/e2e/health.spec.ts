@@ -39,6 +39,7 @@
 // question standing, no device of its own active, and on the worker's
 // profile no alarm but a new device's.
 import type { BrowserContext, Locator, Page } from "@playwright/test";
+import { notificationsDown } from "../src/core/lines";
 import { expect, FORBIDDEN_LINE, LIVE_WAIT_MS, noteDevice, paced, pairCode, pairIn, shownDeviceId, takeLines, test } from "./fixtures";
 import {
   alarmIds, answered, declaredPoll, HEX64, markWindow, openHealth, PROSE, sameWindow, secondProfile, STORAGE_LINES, syncNow, SYNCS, toTheStream,
@@ -51,7 +52,7 @@ import { startPair, uniqueName } from "./support/gateway";
 import { fits } from "./support/look";
 import { ACT_WAIT_MS, alter, FRAMES_MS, letPass, live, member, middleOf, openStream, SETTLE_MS, setVisibility, stopClock, watch } from "./support/page";
 import type { Watched } from "./support/page";
-import { movedSince, standsAtRest } from "./support/parity";
+import { movedSince, SCANNER_SILENT, standsAtRest, STILL_PX, unheardFreshness } from "./support/parity";
 
 // The router copy's capabilities as Health reads them (C11.7), for a copy that takes No, then chat and for one that does not (web/README.md, "The two router copies").
 const CAPABILITIES = "R1 R2 R6 R8 Handover";
@@ -472,6 +473,90 @@ test("reloadsComingMovesNoAcknowledge", async ({ page, fresh }) => {
   await expect(reload).toHaveCount(0);
   await expect(acknowledge).toBeEnabled();
   expect(movedSince(before, await standsAtRest(page, ACKNOWLEDGES)), "the Acknowledge that moved as Reload went, from " + JSON.stringify(before)).toEqual([]);
+});
+
+// A longer line on Health moves no Acknowledge (the ruling on W7's Task 17's finding, built by the fix wave's Task
+// 55; Review Focus 4). Health draws its own freshness line whole, over the alarms, and under 700 its segments wrap as
+// they come: a second line's coming moved every alarm, with its Acknowledge, down by a line, with no change of the
+// list of alarms and so no wait of its buttons. The line's part keeps the room of two lines now, whatever it holds.
+// An alarm stands, a browser's paired elsewhere; the page then syncs without hearing its stream
+// (`unheardFreshness`), and its line stands on one line. hera's health is then served with the notifications down,
+// one segment more: Health's line is drawn on two lines, and Acknowledge is where it stood. The room is two lines
+// and no more, which is the limit this case states as it measures it: with the scanner silent too, two segments
+// more (the stage's `longer`), the line takes as many lines as its words need, three at a phone's 390, and
+// Acknowledge stands lower by the lines beyond the second, each a line of the line's own type, and by nothing
+// else. With the segments gone it is where it stood, and takes its press there.
+test("aLongerLineOnHealthMovesNoAcknowledge", async ({ page, fresh }, info) => {
+  test.skip(!info.project.name.endsWith("-phone"), "the phone projects: under 700, where the line wraps over the alarms, under a finger");
+  test.setTimeout(HEALTH_TEST_MS);
+  await openStream(page);
+  const line = page.getByTestId("freshness"), own = page.getByTestId("health-freshness"), acknowledge = page.getByTestId("alarm-ack");
+  await expect(line).toHaveAttribute("data-alarms", "0");
+  // A browser paired elsewhere raises the one alarm; its own page is closed.
+  const paired = await secondProfile(fresh);
+  await paired.page.close();
+  await expect(line).toHaveAttribute("data-alarms", "1", { timeout: ALARM_WAIT_MS });
+  await openHealth(page);
+  expect(await alarmIds(page)).toEqual(["device:" + paired.deviceId]);
+  await expect(acknowledge).toBeEnabled();
+  // The height of a line of Health's line, in CSS pixels; how many such lines the line is drawn on, and how many its part has the room of.
+  const drawn = (): Promise<{ height: number; lines: number; room: number }> => own.evaluate((element) => {
+    const height = Number.parseFloat(getComputedStyle(element).lineHeight), part = element.parentElement;
+    return { height, lines: Math.round(element.getBoundingClientRect().height / height), room: Math.round((part?.getBoundingClientRect().height ?? 0) / height) };
+  });
+  // Where the one Acknowledge stands in `stands`: its left, top, width and height.
+  const placeOf = (stands: Awaited<ReturnType<typeof standsAtRest>>): number[] => stands.boxes["alarm-ack"] ?? [];
+  // The page syncs anew, as the stage has it sync: put away and shown again, and not hearing its stream.
+  const syncedAnew = async (): Promise<void> => {
+    await setVisibility(page, "hidden");
+    await expect(line).toHaveAttribute("data-state", "hidden");
+    await setVisibility(page, "visible");
+    await expect(line, "the page syncs, and does not hear its stream").toHaveText(/^Offline \u00B7 last synced /, { timeout: LIVE_WAIT_MS });
+  };
+  const stage = await unheardFreshness(page);
+  try {
+    await expect(own).toHaveText(/^Offline \u00B7 last synced /);
+    const short = await standsAtRest(page, ACKNOWLEDGES);
+    expect(Object.keys(short.boxes), "the one Acknowledge, of " + JSON.stringify(short)).toEqual(["alarm-ack"]);
+    const { height, ...one } = await drawn();
+    expect(one, "the line as it stands, on one line in the room of two").toEqual({ lines: 1, room: 2 });
+
+    // One segment more: the line is drawn on two lines, in the room it had, and Acknowledge is where it stood.
+    const endDown = await alter(page, SYNCS, (answer) => {
+      const sync = objectOf(answer);
+      return { ...sync, health: { ...objectOf(sync["health"]), notifier: { state: "down", since: sync["server_time"], sent_today: 0, limit: 0, mode: "normal" } } };
+    });
+    try {
+      await syncedAnew();
+      await expect(own).toContainText(notificationsDown(null), { timeout: LIVE_WAIT_MS });
+      const two = await standsAtRest(page, ACKNOWLEDGES);
+      expect(await drawn(), "the line's words wrap: it is drawn on two lines, in the room of two").toEqual({ height, lines: 2, room: 2 });
+      expect(movedSince(short, two), "the Acknowledge that moved as the line grew to two lines, from " + JSON.stringify(short)).toEqual([]);
+    } finally {
+      await endDown();
+    }
+
+    // Two segments more: the limit. The line takes the lines its words need, and Acknowledge stands lower by those beyond the second alone.
+    await stage.longer();
+    await expect(own).toContainText(SCANNER_SILENT);
+    const long = await standsAtRest(page, ACKNOWLEDGES), longer = await drawn();
+    expect(longer.lines, "the longer line is drawn on two lines or more").toBeGreaterThanOrEqual(2);
+    const [left = 0, top = 0, width = 0, tall = 0] = placeOf(short), [leftNow = 0, topNow = 0, widthNow = 0, tallNow = 0] = placeOf(long);
+    expect([leftNow, widthNow, tallNow], "Acknowledge under the longer line: its left, width and height").toEqual([left, width, tall]);
+    expect(Math.abs(topNow - top - (longer.lines - 2) * height), "how far Acknowledge stands from where the lines beyond the second put it, of "
+      + JSON.stringify({ short: placeOf(short), long: placeOf(long), longer })).toBeLessThanOrEqual(STILL_PX);
+
+    await stage.shorter();
+    await expect(own).not.toContainText(SCANNER_SILENT);
+    expect(movedSince(short, await standsAtRest(page, ACKNOWLEDGES)), "the Acknowledge that moved as the line shrank, from " + JSON.stringify(short)).toEqual([]);
+  } finally {
+    await stage.end();
+  }
+  // Acknowledge takes its press where it stood, and the worker's profile is left with no alarm.
+  await expect(acknowledge).toBeEnabled();
+  await acknowledge.click();
+  await expect(line).toHaveAttribute("data-alarms", "0");
+  expect(await alarmIds(page)).toEqual([]);
 });
 
 test("aStrangersAnswerRaisesTheAlarmInHealth", async ({ fresh }, info) => {

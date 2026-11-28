@@ -92,12 +92,14 @@
 // it changed to, or another bar, as when a Positron item's text comes and its
 // options with it. A second tap that was meant for what stood there a moment
 // ago then never answers what took its place, as the native screen's slide
-// gave. The wait is the model's own fact: `refresh` stamps the page's clock
-// in the very change that makes the new view, so that no drawing has a live
-// control over a new thing, the view says that its controls wait (`waits`),
-// and a tap, a key, Mark read, Not a question, More and Chat about this are
-// refused here, whatever a screen drew. The model's own timer makes the view
-// anew once the wait has had its time.
+// gave. The press that opens the sheet of every option begins it anew too
+// (`moreOptions`): that sheet comes under the finger that pressed, and its
+// options are the bar's. The wait is the model's own fact: `refresh` stamps
+// the page's clock in the very change that makes the new view, so that no
+// drawing has a live control over a new thing, the view says that its
+// controls wait (`waits`), and a tap, a key, Mark read, Not a question, More
+// and Chat about this are refused here, whatever a screen drew. The model's
+// own timer makes the view anew once the wait has had its time.
 //
 // The cover. A screen pushed over the item, the pane of the session that asks
 // it or that session itself, covers it (`setCovered`): none of the item's
@@ -126,7 +128,7 @@ import type { TimingOutcome } from "../store/timing";
 import { position } from "../stream/pass";
 import { navigationTitle } from "../stream/row";
 import type { Item } from "../wire/item";
-import type { TypeSize } from "./answerBar";
+import type { OptionButton, TypeSize } from "./answerBar";
 import type { FlowResult, HeldChat, UndoOutcome } from "./answerFlow";
 import { ItemCopies } from "./copies";
 import type { Shown } from "./copies";
@@ -418,6 +420,25 @@ export class ItemScreenModel {
     if (this.#holds() || bar === undefined || bar.type !== "options" || !(bar.moreSheet ?? bar.buttons).some((button) => button.key === key && button.enabled))
       return Promise.resolve(null);
     return this.#answer(key, "screen");
+  }
+
+  // What a press on More options opens (S6.4): the sheet of every option,
+  // which lists the buttons given here, the bar's as it stands at the press.
+  // Null, and nothing opens, where the bar on screen offers no such sheet,
+  // having four options or fewer or none to tap, while the screen's controls
+  // wait, and while a screen pushed over the item covers it. The sheet comes
+  // under the finger that pressed: under 700 it stands at the window's foot,
+  // over the button. So a press that opens it begins the wait anew, as a
+  // change of what can be answered does: every option waits for the settle
+  // time from the sheet's opening, in the sheet and on the bar, and the
+  // second tap of a double tap on More options answers nothing. A tap in the
+  // sheet is `tapOption`'s to answer.
+  moreOptions(): OptionButton[] | null {
+    const bar = this.view.get().screen?.bar;
+    if (this.#closed || this.#holds() || bar === undefined || bar.type !== "options" || bar.moreSheet === null) return null;
+    this.#changedAt = this.#deps.now();
+    this.refresh();
+    return bar.moreSheet;
   }
 
   // A digit, Y or N, or Return (section 8; S6.7), on the screen as it is

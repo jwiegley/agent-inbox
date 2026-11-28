@@ -679,7 +679,10 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     reply,
     chat,
     more: () => void during(async () => current?.more()),
-    moreOptions: (event) => void over.open(view, { kind: "more-options" }, pressed(event)),
+    // The sheet of every option opens where the model says it does, which begins the wait of every option anew (U1).
+    moreOptions: (event) => {
+      if (current?.moreOptions() != null) over.open(view, { kind: "more-options" }, pressed(event));
+    },
     context: () => {
       contextFront.value = !contextFront.value;
     },

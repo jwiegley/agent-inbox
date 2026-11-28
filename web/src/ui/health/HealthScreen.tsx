@@ -1,5 +1,6 @@
 // Health's screen (S5.3, C10.1, C10.2; the design, section 8): the
-// freshness line with every segment whole, where the list's pane cuts it;
+// freshness line with every segment whole, where the list's pane cuts it,
+// and under it how many items a sync could not read, while there are any;
 // when hera's snapshot was made; Reload, while an update is ready, in a row
 // that the head keeps with the button or without; the device's own alarms,
 // first, each with its Acknowledge, or the way to a new pairing for a
@@ -67,10 +68,14 @@ export interface HealthViewProps {
   onReview: () => void;
 }
 
-// Health, drawn of core's one value, in its order: the line whole, the time
-// of the snapshot and Reload's row, which is drawn always and holds Reload
-// while one is handed, so that the sheet can keep it one height and Reload's
-// coming moves no Acknowledge under it; the alarms; directly under them the
+// Health, drawn of core's one value, in its order: the line whole, in a part
+// of its own, which the sheet gives the room of two lines under 700, so
+// that a segment's coming and going moves no Acknowledge under it, and
+// which holds, under the line, how many items a sync could not read, while
+// there are any; the time of the snapshot and Reload's row, which is drawn
+// always and holds Reload while one is handed, so that the sheet can keep
+// it one height and Reload's coming moves no Acknowledge under it; the
+// alarms; directly under them the
 // alarms acknowledged in the last 30 days; `Review router` alone, where the
 // snapshot has no router copy to stand it in; each section as a
 // card under its title, a row its label over or beside its value, with its
@@ -86,7 +91,10 @@ export function HealthView({ screen, waits, reload, device, onAct, onReview }: H
   return (
     <div class="health" data-testid="health">
       <div class="health-head">
-        <p data-testid="health-freshness">{screen.freshness}</p>
+        <div class="health-freshness">
+          <p data-testid="health-freshness">{screen.freshness}</p>
+          {screen.unreadable !== null && <p class="row-mark" data-testid="health-unreadable">{screen.unreadable}</p>}
+        </div>
         {screen.asOf !== null && <p class="row-mark" data-testid="health-as-of">{screen.asOf}</p>}
         <div class="health-reload">{reload}</div>
       </div>
@@ -144,6 +152,7 @@ export function HealthScreen({ app, session, hidden, now, timeZone, push }: Heal
   const view = healthScreen({
     state: signalOf(app.syncState).value.name, connection: signalOf(app.connection).value, health: signalOf(app.health).value, counts: signalOf(app.counts).value,
     alarms: signalOf(app.alarms).value, acknowledged: signalOf(app.acknowledgedAlarms).value, updateReady: updateIsReady(signalOf(app.update.state).value), nowMs: at.value, timeZone,
+    unreadable: signalOf(app.unreadable).value,
   });
   acks.drew(view.alarms.map((alarm) => alarm.id));
   // An acknowledgement that begins or ends draws the screen again.

@@ -1156,6 +1156,34 @@ describe("the questions pinned over a chat's composer: what a pinned panel offer
       expect(questions.moreOptions(POLL)).toBeNull();
     });
 
+    // The whole-branch review's U1 (the fix wave's Task 55). The sheet of every option comes under the finger that pressed More options: under
+    // 700 it stands at the window's foot, over the button. So the press that opens it moves the bottom, and every option of the sheet waits for
+    // the settle time from its opening: the second tap of a double tap on More options, which lands on whichever option stands there, answers
+    // nothing, a risky or protected question's neither. A press that opens nothing moves nothing.
+    it("theSheetOfEveryOptionWaitsFromItsOpening", async () => {
+      const first = poll().options![0]!;
+      const options = [1, 2, 3, 4, 5, 6, 7].map((n) => ({ ...first, key: String(n), label: "Option " + String(n), recommended: false }));
+      await synced([chatItem(), poll({ options })]);
+      f.on("GET", wholeOf(POLL), { status: 200, json: { item: { ...(JSON.parse(fixture("c17-poll")) as Record<string, unknown>), options, context: "C" } } });
+      f.on("POST", ANSWER, { status: 202, json: ANSWERED });
+      await drawn(chatItem());
+      expect([only().waits, still.waits()]).toEqual([false, false]);
+      // The press opens the sheet, and a tap in it at once posts nothing: the view says that the question's controls wait, as the sheet draws them.
+      expect(keys(questions.moreOptions(POLL))).toEqual(["1", "2", "3", "4", "5", "6", "7"]);
+      expect([await questions.tapOption(POLL, "6"), posts(), only().waits, still.waits()]).toEqual([null, [], true, true]);
+      await clock.advance(SETTLE_MS - 1);
+      expect([await questions.tapOption(POLL, "6"), posts(), only().waits]).toEqual([null, [], true]);
+      // After the settle time the view is set again by the list's own timer, and the same tap answers, once.
+      await clock.advance(1);
+      expect([only().waits, clock.pending]).toEqual([false, 0]);
+      expect((await questions.tapOption(POLL, "6"))!.type).toBe("held");
+      expect([posts().length, sentBody(-1).choice, sentBody(-1).path]).toEqual([1, "6", "screen"]);
+      // A press that opens nothing moves nothing: on a question of four options or fewer, and on one the view does not list.
+      await synced([chatItem(), poll()]);
+      await drawn(chatItem());
+      expect([questions.moreOptions(POLL), questions.moreOptions(PERMISSION), still.waits(), only().waits]).toEqual([null, null, false, false]);
+    });
+
     // A steward's Reply is its letter sheet's (S6.4, C3.3): the pinned bar keeps it, the press opens the sheet, and the sheet's Send is
     // the list's answer with the letter and the condition, on the version the sheet was handed by the list, which is the one on screen.
     it("aPinnedStewardQuestionOffersItsLetterSheet", async () => {

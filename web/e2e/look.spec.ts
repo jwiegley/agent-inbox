@@ -100,9 +100,12 @@ const STREAM = (url: URL): boolean => url.pathname === "/v1/stream";
 // takeSettingsReports). So each test below that draws Settings says how
 // often it drew it, and takes exactly those reports out of the guard: a
 // report of anything else, and one more or fewer of these, still fails it.
-// A window that goes through the five widths and back draws Settings anew
-// twice, in the phones' projects as in the desktops' (seen 2026-11-22): it
-// stands in the one column under 700 and in the detail's from there.
+// A window that goes through the five widths and back draws Settings once,
+// as it was opened: it stands in the frame's own detail pane, in the one
+// column under 700 and beside the list from there, and that pane has one
+// key in every layout (the whole-branch review's U2). Before the key it was
+// drawn anew at each crossing of 700, twice in such a sweep, in the phones'
+// projects as in the desktops' (seen 2026-11-22).
 
 // One test of this spec counts the cache that the page's own worker opens
 // (theStoresHoldExactlyWhatTheSpecLists), and Playwright takes an option of
@@ -371,8 +374,10 @@ test("noWidthScrollsThePage", async ({ page, fresh, guard, browserName }, info) 
     await fits(page);
   }
   await fits(await pairingScreen(fresh));
-  // Settings as it was opened, and anew each of the two times its window crossed 700 on its way through the five widths and back.
-  await takeSettingsReports(guard, browserName, 3);
+  // Settings as it was opened, and never anew: its pane is the frame's own detail pane, which has one key in every layout
+  // (src/ui/Frame.tsx; the whole-branch review's U2), so its screen is the one that stood through the five widths and back.
+  // Before that key it was made anew each of the two times its window crossed 700, and this count was 3.
+  await takeSettingsReports(guard, browserName, 1);
 });
 
 test("theOneNavigationIsLaidOutThreeWaysAndNeverMoved", async ({ page }) => {

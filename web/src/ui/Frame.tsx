@@ -178,13 +178,17 @@ const IN_DETAIL: readonly Route["name"][] = ["item", "health", "settings"];
 // in which each pinned part takes its own height: so the strip is handed to
 // it inside its room (`roomed`, below), whose height no step of the strip
 // changes, and never as the pane's own child; and so are, in the one pane,
-// the freshness line and the lines that pass (`overADetail`, below).
+// the freshness line and the lines that pass (`overADetail`, below). The
+// scroller has a key: what is pinned before it is a fragment in one layout
+// and the strip's room, a `div`, in another, and a `div` without a key
+// takes the place of any other such among its siblings, so that the room
+// took the scroller's and the screen in it was made anew.
 function Pane(props: { which: "side" | "list" | "detail"; testid: string; head?: ComponentChildren; pinned?: ComponentChildren; children?: ComponentChildren }): VNode {
   return (
     <section class={"col col--" + props.which} data-testid={props.testid}>
       <header class="bar">{props.head}</header>
       {props.pinned}
-      <div class="scroll scroll--last">{props.children}</div>
+      <div key="scroll" class="scroll scroll--last">{props.children}</div>
     </section>
   );
 }
@@ -224,7 +228,13 @@ export function Frame({ notices, layout, route, freshness, failed, strip, stream
   // it stood. So a window narrowed from two panes to one keeps the screen
   // that stands, and with an item's screen the sheet that is open over it
   // (the native runbooks' rows D.22 and L.10, which the parity pass's Task 37
-  // found wanting at that one step).
+  // found wanting at that one step). The list's pane and the frame's own
+  // detail pane are places of the same kind, and each has a key of its own,
+  // the same in every layout, for the same reason: without one the list's
+  // pane was made anew from two panes to one, and took the sidebar's place
+  // or lost its own to it between three panes and one, and with it went the
+  // stream's picks and its sheet, the History's search and Settings'
+  // half-typed quick reply (the whole-branch review's U2).
   const onFleet = route.name === "fleet", onHistory = route.name === "history";
   const whole = route.name === "item" && typeof item === "function" ? item
     : (onFleet || route.name === "stream") && typeof side === "function" ? side
@@ -254,10 +264,10 @@ export function Frame({ notices, layout, route, freshness, failed, strip, stream
       </>
     );
     if (whole !== null) return wholePane(whole, overADetail(false));
-    if (IN_DETAIL.includes(route.name)) return <Pane which="detail" testid="detail" head={heading} pinned={overADetail(true)}>{detail}</Pane>;
+    if (IN_DETAIL.includes(route.name)) return <Pane key="own-detail" which="detail" testid="detail" head={heading} pinned={overADetail(true)}>{detail}</Pane>;
     // The list's one pane has the three lines as its own parts, and the strip the last of what is pinned.
     return (
-      <Pane which="list" testid="list" head={heading} pinned={<>{pinned}{strip}</>}>
+      <Pane key="list" which="list" testid="list" head={heading} pinned={<>{pinned}{strip}</>}>
         {route.name === "stream" ? stream : onFleet ? fleet : onHistory ? history : null}
       </Pane>
     );
@@ -269,11 +279,11 @@ export function Frame({ notices, layout, route, freshness, failed, strip, stream
   return (
     <>
       {layout === "three" && <Pane which="side" testid="sidebar">{onFleet ? fleetNav : null}</Pane>}
-      <Pane which="list" testid="list" head={heading} pinned={pinned}>
+      <Pane key="list" which="list" testid="list" head={heading} pinned={pinned}>
         {listed}
       </Pane>
       {whole !== null ? wholePane(whole, strip ?? null) : (
-        <Pane which="detail" testid="detail" head={toggles ? <div class="bar-actions">{inspectorToggle}</div> : undefined} pinned={roomed}>
+        <Pane key="own-detail" which="detail" testid="detail" head={toggles ? <div class="bar-actions">{inspectorToggle}</div> : undefined} pinned={roomed}>
           {detail}
         </Pane>
       )}

@@ -1059,6 +1059,49 @@ describe("the item screen's model: the wait once what can be answered has change
     m.close();
   });
 
+  // The whole-branch review's U1, on the item's own screen, where the gap is older (the fix wave's Task 55). The sheet of every option comes
+  // under the finger that pressed More options: under 700 it stands at the window's foot, over the button. So the press that opens it is asked
+  // of the model, which begins the wait anew as it says what the sheet lists: every option waits for the settle time from the sheet's opening,
+  // on the bar and in the sheet, and the second tap of a double tap on More options answers nothing. Inside a wait, and under a cover, the
+  // press opens nothing; and a press that opens nothing begins no wait.
+  it("theSheetOfEveryOptionWaitsFromItsOpening", async () => {
+    const poll = item("c17-poll", { context: null });
+    const options = [1, 2, 3, 4, 5, 6].map((n) => ({ ...poll.options![0]!, key: String(n), label: "Option " + String(n), recommended: false }));
+    await synced([{ ...poll, options }, item("notice-stall", { context: null })]);
+    f.on("GET", wholeOf(POLL), { status: 200, json: { item: { ...(JSON.parse(fixture("c17-poll")) as Record<string, unknown>), options, context: "C" } } });
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh();
+    await settle();
+    // The item has just been drawn: the press opens nothing.
+    expect([m.view.get().waits, m.moreOptions()]).toEqual([true, null]);
+    await clock.advance(SETTLE_MS);
+    expect(m.view.get().waits).toBe(false);
+    // The press opens the sheet on every option, as the bar has them, and a tap in it at once posts nothing: the view says that the controls wait.
+    const bar = m.view.get().screen!.bar;
+    if (bar.type !== "options" || bar.moreSheet === null) throw new Error("no sheet of every option");
+    expect([bar.buttons.map((button) => button.key), m.moreOptions() === bar.moreSheet, bar.moreSheet.map((button) => button.key)]).toEqual([
+      ["1", "2", "3", "4"], true, ["1", "2", "3", "4", "5", "6"]]);
+    expect([m.view.get().waits, await m.tapOption("6"), m.moreOptions(), posts()]).toEqual([true, null, null, []]);
+    await clock.advance(SETTLE_MS - 1);
+    expect([m.view.get().waits, await m.tapOption("6"), posts()]).toEqual([true, null, []]);
+    // After the settle time the view is made anew by the model's own timer, and the same tap answers, once.
+    await clock.advance(1);
+    expect(m.view.get().waits).toBe(false);
+    expect((await m.tapOption("6"))!.type).toBe("held");
+    expect([posts().map((r) => r.path), sentBody().choice, sentBody().path]).toEqual([[ANSWER], "6", "screen"]);
+    m.close();
+    // Under a screen pushed over the item the press opens nothing, and begins no wait.
+    const covered = await opened(POLL);
+    covered.setCovered(true);
+    expect([covered.moreOptions(), covered.view.get().waits]).toEqual([null, false]);
+    covered.close();
+    // Nor on an item whose bar has no such sheet, a notice, nor once the model's screen has gone.
+    const notice = await opened(NOTICE);
+    expect([notice.view.get().screen!.bar.type, notice.moreOptions(), notice.view.get().waits]).toEqual(["notice", null, false]);
+    notice.close();
+    expect(notice.moreOptions()).toBeNull();
+  });
+
   // A model whose screen has gone leaves no timer.
   it("aModelThatHasGoneLeavesNoTimer", async () => {
     const before = clock.pending;

@@ -18,6 +18,10 @@
 // A text that is one line of a block, as a folded chat message's line is
 // (`inlineOnly`), is read for its spans alone and drawn as the inline
 // elements, in no block element: its caller gives the element it stands in.
+// Such a line is one line, cut where its column ends, and an anchor whose
+// host is cut off does not name what it opens: so a link in it is drawn as
+// the text of its label, as a link the rule refuses is, with no anchor and
+// no host. The message opened whole draws the anchor.
 //
 // It is a function of its props and keeps nothing.
 import type { ComponentChildren, VNode } from "preact";
@@ -32,27 +36,27 @@ export interface MarkdownProps {
   text: string;
   // The page's own origin (`location.origin`), which no link may go to.
   origin: string;
-  // Whether the text is one line of a block, read for its inline Markdown alone and drawn in no block element.
+  // Whether the text is one line of a block, read for its inline Markdown alone and drawn in no block element, a link in it as the text of its label.
   inlineOnly?: boolean;
 }
 
-// The spans of a block's text, as nodes.
-function inline(spans: readonly InlineSpan[], origin: string): ComponentChildren[] {
+// The spans of a block's text, as nodes. Where `anchors` is false no link is an anchor: each is the text of its label.
+function inline(spans: readonly InlineSpan[], origin: string, anchors: boolean = true): ComponentChildren[] {
   return spans.map((span, index) => {
     switch (span.type) {
       case "text": return span.text;
       case "code": return <code key={index}>{span.text}</code>;
-      case "strong": return <strong key={index}>{inline(span.children, origin)}</strong>;
-      case "em": return <em key={index}>{inline(span.children, origin)}</em>;
+      case "strong": return <strong key={index}>{inline(span.children, origin, anchors)}</strong>;
+      case "em": return <em key={index}>{inline(span.children, origin, anchors)}</em>;
       case "link": {
-        const target = linkTarget(span.dest, origin);
+        const target = anchors ? linkTarget(span.dest, origin) : null;
         if (target === null) return inlineText(span.children);
         // The address is the link rule's to set, on the element itself: no attribute here carries it.
         const opens = (anchor: HTMLAnchorElement | null): void => {
           if (anchor !== null) setLinkTarget(anchor, target);
         };
         return [
-          <a key={index} ref={opens}>{inline(span.children, origin)}</a>,
+          <a key={index} ref={opens}>{inline(span.children, origin, anchors)}</a>,
           <span key={"host-" + String(index)} class="md-host">{target.host}</span>,
         ];
       }
@@ -112,5 +116,5 @@ function drawn(blocks: readonly MarkdownBlock[], origin: string): VNode[] {
 }
 
 export function Markdown({ text, origin, inlineOnly }: MarkdownProps): VNode {
-  return <>{inlineOnly === true ? inline(parseInline(text), origin) : drawn(parseBlocks(text), origin)}</>;
+  return <>{inlineOnly === true ? inline(parseInline(text), origin, false) : drawn(parseBlocks(text), origin)}</>;
 }

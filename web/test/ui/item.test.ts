@@ -497,6 +497,29 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     expect(withId(barOf(screenOf(poll), actions), "context-button")).toEqual([]);
   });
 
+  // The parity pass's Task 24, mended by the fix wave's Task 55: More options is a control whose press the models refuse
+  // while the screen's controls wait (`moreOptions` of core/chat/questions.ts and of core/item/screenModel.ts), so it is
+  // drawn waiting for as long, with the options: disabled, and saying that it is busy. Drawn live it looked like a
+  // control that would open its sheet and did nothing for the settle time. The Context button starts no write and opens
+  // nothing that answers: it does not wait.
+  it("moreOptionsIsDrawnWaitingWhileTheBarsControlsWait", () => {
+    const { actions } = recorder();
+    const poll = item("c17-poll");
+    const many = [1, 2, 3, 4, 5].map((n) => ({ ...poll.options![0]!, key: String(n), label: "Option " + String(n), recommended: false }));
+    const screen = screenOf({ ...poll, options: many });
+    const state = (drawn: Node[], id: string): unknown[] => [byTestId(drawn, id).props.disabled, byTestId(drawn, id).props["aria-busy"]];
+    const still = barOf(screen, actions, { contextOffered: true });
+    expect([state(still, "more-options"), state(still, "context-button")]).toEqual([[undefined, undefined], [undefined, undefined]]);
+    const waiting = barOf(screen, actions, { contextOffered: true, busy: true });
+    expect([state(waiting, "more-options"), state(waiting, "context-button")]).toEqual([[true, "true"], [undefined, undefined]]);
+    expect(withId(waiting, "option").map((el) => [el.props.disabled, el.props["aria-busy"]])).toEqual([[true, "true"], [true, "true"], [true, "true"], [true, "true"]]);
+    // On the item's own screen the press is asked of the model, which begins the wait of every option anew as it says that the sheet opens
+    // (the review's U1; `moreOptions` of core/item/screenModel.ts, held by its own cases): the sheet is opened nowhere else.
+    const screenText = readText("src/ui/item/ItemScreen.tsx");
+    expect(screenText).toContain('if (current?.moreOptions() != null) over.open(view, { kind: "more-options" }, pressed(event));');
+    expect(screenText.match(/kind: "more-options" \}/g)).toHaveLength(1);
+  });
+
   // The screens' review, N14 (ruling Q20): the sheet of every option opens
   // with the focus on its close button, never on an option, which Return or
   // Space would then answer; as Drop's confirmation opens on Cancel. A sheet
@@ -625,6 +648,15 @@ describe("the frame's place for the item (3.2)", () => {
   // a child that has a key wherever it stood: so the pane has one key in
   // every layout, and no other child of the frame has it. An item's screen
   // made anew drops the sheet that stood over it.
+  //
+  // The whole-branch review's U2 (the fix wave's Task 55): the list's pane
+  // and the frame's own detail pane are places of the same kind, and each
+  // has a key of its own in every layout it is drawn in, which no other
+  // child of the frame has. Without one the list's pane was made anew
+  // whenever the window went from two panes to one, and took the sidebar's
+  // place, or lost its own to it, between three panes and one: the stream's
+  // picks under Select and its open sheet went, the History dropped its
+  // search with the words typed, and Settings a half-typed quick reply.
   it("theWholePaneIsOneKeyedElementInEveryLayout", () => {
     const clock = new TestClock();
     const notices = new NoticeBoard({ setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
@@ -652,6 +684,52 @@ describe("the frame's place for the item (3.2)", () => {
         return key;
       });
       expect(keys, what).toEqual(["detail", "detail", "detail"]);
+    }
+    // The frame's own children that are a pane of the test id `testid`, each with its key, at `route` in `layout`.
+    const panesOf = (layout: "three" | "two" | "one", route: Route, more: object, testid: string): { key: unknown; alone: boolean }[] => {
+      const children = childrenOf(Frame({ notices, layout, route, freshness: line, ...more }));
+      return children.filter((child) => (child.props as { testid?: unknown; "data-testid"?: unknown }).testid === testid
+        || (child.props as { "data-testid"?: unknown })["data-testid"] === testid)
+        .map((pane) => ({ key: pane.key, alone: children.filter((child) => child.key === pane.key).length === 1 }));
+    };
+    // The list's pane: one key wherever it is drawn. Beside a detail it is drawn on every route; in one pane, on the routes whose screen stands in the list.
+    const lists: readonly (readonly [string, Route, readonly ("three" | "two" | "one")[]])[] = [
+      ["the stream", { name: "stream" }, ["three", "two", "one"]], ["the Fleet", { name: "fleet" }, ["three", "two", "one"]],
+      ["the History", { name: "history" }, ["three", "two", "one"]], ["an item beside the stream", { name: "item", tag: "0123456789abcdef" }, ["three", "two"]],
+      ["Health", { name: "health" }, ["three", "two"]], ["Settings", { name: "settings" }, ["three", "two"]],
+    ];
+    for (const [what, route, layouts] of lists) {
+      for (const layout of layouts) expect(panesOf(layout, route, {}, "list"), what + ", " + layout).toEqual([{ key: "list", alone: true }]);
+    }
+    for (const route of [{ name: "item", tag: "0123456789abcdef" }, { name: "health" }, { name: "settings" }] as const) {
+      expect(panesOf("one", route, {}, "list"), route.name + ": in one pane the detail stands alone").toEqual([]);
+    }
+    // The frame's own detail pane: one key wherever it is drawn, and another than the whole pane's, which is another element.
+    const owns: readonly (readonly [string, Route, readonly ("three" | "two" | "one")[]])[] = [
+      ["Health", { name: "health" }, ["three", "two", "one"]], ["Settings", { name: "settings" }, ["three", "two", "one"]],
+      ["the stream with no side screen", { name: "stream" }, ["three", "two"]], ["the History", { name: "history" }, ["three", "two"]],
+    ];
+    for (const [what, route, layouts] of owns) {
+      for (const layout of layouts) expect(panesOf(layout, route, {}, "detail"), what + ", " + layout).toEqual([{ key: "own-detail", alone: true }]);
+    }
+    // The sidebar keeps no key: it is the first of the frame's places at three panes and is drawn nowhere else.
+    expect(panesOf("three", { name: "stream" }, {}, "sidebar").map((pane) => pane.key)).toEqual([undefined]);
+    // Inside a pane the scroller, which holds the screen, has a key too. What is pinned before it is a fragment in one layout and the
+    // strip's room, a `div`, in another: a `div` without a key takes the place of any other such `div` among its siblings, so the room
+    // took the scroller's, and the screen in the scroller was made anew, as the detail's own pane went from one pane to two.
+    const scrollerKeys = (layout: "three" | "two" | "one", route: Route, testid: string): unknown[] => childrenOf(Frame({ notices, layout, route, freshness: line }))
+      .filter((child) => typeof child.type === "function" && (child.props as { testid?: unknown }).testid === testid)
+      .map((pane) => {
+        const drawn = (pane.type as (props: unknown) => VNode)(pane.props);
+        const parts = ((drawn.props as { children?: unknown }).children as unknown[]).filter((part): part is VNode => isValidElement(part));
+        const scrollers = parts.filter((part) => part.type === "div" && String((part.props as { class?: unknown }).class).startsWith("scroll"));
+        expect(scrollers.length, testid + ", " + layout + ": one scroller").toBe(1);
+        expect(parts.filter((part) => part.key === scrollers[0]?.key).length, testid + ", " + layout + ": the key is the scroller's alone").toBe(1);
+        return scrollers[0]?.key;
+      });
+    for (const layout of ["three", "two", "one"] as const) {
+      expect(scrollerKeys(layout, { name: "settings" }, "detail"), "the detail's own pane, " + layout).toEqual(["scroll"]);
+      expect(scrollerKeys(layout, { name: "history" }, "list"), "the list's pane, " + layout).toEqual(["scroll"]);
     }
   });
 

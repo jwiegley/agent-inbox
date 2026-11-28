@@ -12,15 +12,19 @@
 // press or a focus landed on is the screen's to say, by the part of the chat
 // it stands in (ui/chat/part.ts, with its own cases).
 import { describe, expect, it } from "vitest";
-import { Writing } from "../../../src/core/chat/writing";
+import { TAP_MS, Writing } from "../../../src/core/chat/writing";
 import type { ChatPart } from "../../../src/core/chat/writing";
+import { T0 } from "../../support/keys";
 
-// A record whose composer has the focus, and how often it said to draw again since.
-function begun(): { writing: Writing; told: () => number } {
-  const writing = new Writing();
+// A record whose composer has the focus, how often it said to draw again since, and its clock, which `pass` moves on.
+function begun(): { writing: Writing; told: () => number; pass: (ms: number) => void } {
+  let at = T0;
+  const writing = new Writing(() => at);
   writing.focused("composer");
   const from = writing.changes.get();
-  return { writing, told: () => writing.changes.get() - from };
+  return { writing, told: () => writing.changes.get() - from, pass: (ms) => {
+    at += ms;
+  } };
 }
 
 // The two parts whose controls John presses while he writes.
@@ -28,7 +32,7 @@ const KEPT: readonly ChatPart[] = ["bottom", "listControl"];
 
 describe("whether John writes in a chat", () => {
   it("theComposersFocusBeginsWriting", () => {
-    const writing = new Writing();
+    const writing = new Writing(() => T0);
     expect([writing.drawn(true), writing.changes.get()]).toEqual([false, 0]);
     writing.focused("composer");
     expect([writing.drawn(true), writing.changes.get()]).toEqual([true, 1]);
@@ -39,7 +43,7 @@ describe("whether John writes in a chat", () => {
     expect([writing.drawn(true), writing.changes.get()]).toEqual([true, 1]);
     // No other part's focus or press begins it.
     for (const part of ["bottom", "listControl", "elsewhere"] as const) {
-      const other = new Writing();
+      const other = new Writing(() => T0);
       other.focused(part);
       other.pressed(part);
       other.released();
@@ -113,11 +117,13 @@ describe("whether John writes in a chat", () => {
     const tabbed = begun();
     tabbed.writing.blurred("elsewhere");
     expect([tabbed.writing.drawn(true), tabbed.told()]).toEqual([false, 1]);
-    // A pointer that was down on a control and was lifted keeps nothing afterwards, of the blur and of the focus.
+    // A pointer that was down on a control and was lifted keeps nothing once its tap's time is over, of the blur and of
+    // the focus; and one lifted after the composer lost the focus keeps nothing at all: the blur it caused has come.
     for (const part of KEPT) {
       const lifted = begun();
       lifted.writing.pressed(part);
       lifted.writing.released();
+      lifted.pass(TAP_MS);
       lifted.writing.blurred("elsewhere");
       expect([part, "blur", lifted.writing.drawn(true), lifted.told()]).toEqual([part, "blur", false, 1]);
       const focused = begun();
@@ -214,11 +220,12 @@ describe("whether John writes in a chat", () => {
     const { writing, told } = begun();
     writing.blurred(null);
     expect([writing.drawn(true), told()]).toEqual([false, 1]);
-    // A pointer that was down on the bottom and was lifted, or cancelled, keeps nothing afterwards.
+    // A pointer that was down on the bottom and was lifted, or cancelled, keeps nothing once its tap's time is over.
     for (const part of KEPT) {
       const lifted = begun();
       lifted.writing.pressed(part);
       lifted.writing.released();
+      lifted.pass(TAP_MS);
       lifted.writing.blurred(null);
       expect([part, lifted.writing.drawn(true), lifted.told()]).toEqual([part, false, 1]);
     }
@@ -227,6 +234,104 @@ describe("whether John writes in a chat", () => {
     own.writing.pressed("composer");
     own.writing.blurred(null);
     expect(own.writing.drawn(true)).toBe(false);
+  });
+
+  // The parity pass's Task 34, mended by the fix wave's Task 55: a finger's tap moves the focus only once the finger was
+  // lifted. Playwright's WebKit and its Chromium with touch both tell a tap on a control that takes no focus, as one
+  // that is drawn waiting, in the order pointerdown, pointerup, the composer's blur to nothing, where a mouse's press
+  // tells the blur while it is down. Were the lift to forget the press at once, that blur would read as one that
+  // nothing caused: writing ended, and the pinned panels opened out a frame later, under the finger. So a press on a
+  // control that is lifted while the composer still has the focus stays noted for the time of a tap, and the blur and
+  // the focus that follow inside that time are its own.
+  it("aFingersTapOnAControlKeepsWritingThroughTheBlurThatFollowsItsLift", () => {
+    for (const part of KEPT) {
+      // Nothing takes the focus: the control is drawn waiting, or the engine gives a button none.
+      const none = begun();
+      none.writing.pressed(part);
+      none.writing.released();
+      none.writing.blurred(null);
+      expect([part, "nothing", none.writing.drawn(true), none.told()]).toEqual([part, "nothing", true, 0]);
+      // The list takes it, which can: the blur names it, and a focus on it follows, both after the lift.
+      const listed = begun();
+      listed.writing.pressed(part);
+      listed.writing.released();
+      listed.pass(TAP_MS - 1);
+      listed.writing.blurred("elsewhere");
+      listed.writing.focused("elsewhere");
+      expect([part, "list", listed.writing.drawn(true), listed.told()]).toEqual([part, "list", true, 0]);
+      // The lift is told twice, by the chat's root and by the window, which hears every lift for as long as the screen
+      // stands (ui/chat/ChatScreen.tsx): the second telling finds no pointer down and changes nothing of what is noted.
+      const twice = begun();
+      twice.writing.pressed(part);
+      twice.writing.released();
+      twice.writing.released();
+      twice.writing.blurred(null);
+      expect([part, "told twice", twice.writing.drawn(true), twice.told()]).toEqual([part, "told twice", true, 0]);
+      // What comes after the tap's time decides, as after a mouse's press: a focus elsewhere ends writing, and so does a press elsewhere.
+      listed.pass(1);
+      listed.writing.focused("elsewhere");
+      expect([part, "later", listed.writing.drawn(true), listed.told()]).toEqual([part, "later", false, 1]);
+      none.writing.pressed("elsewhere");
+      expect([part, "press", none.writing.drawn(true), none.told()]).toEqual([part, "press", false, 1]);
+    }
+  });
+
+  // The lift outlasts the blur its own tap causes, and no later one.
+  it("aLiftedPressKeepsNoBlurThatItsTapDidNotCause", () => {
+    for (const part of KEPT) {
+      // One millisecond short of the tap's time the blur is the tap's; at that time it is no one's, as when John
+      // puts the keyboard away after a tap that moved no focus.
+      const inside = begun();
+      inside.writing.pressed(part);
+      inside.writing.released();
+      inside.pass(TAP_MS - 1);
+      inside.writing.blurred(null);
+      expect([part, "inside", inside.writing.drawn(true), inside.told()]).toEqual([part, "inside", true, 0]);
+      const after = begun();
+      after.writing.pressed(part);
+      after.writing.released();
+      after.pass(TAP_MS);
+      after.writing.blurred(null);
+      expect([part, "after", after.writing.drawn(true), after.told()]).toEqual([part, "after", false, 1]);
+      // A clock that was set back reads no tap's time: the blur ends writing, as it did before any lift was noted.
+      const back = begun();
+      back.writing.pressed(part);
+      back.writing.released();
+      back.pass(-1);
+      back.writing.blurred(null);
+      expect([part, "set back", back.writing.drawn(true)]).toEqual([part, "set back", false]);
+      // The next press is the one pointer noted, in the lifted one's place: a touch on the list, lifted, and then the blur.
+      const pressed = begun();
+      pressed.writing.pressed(part);
+      pressed.writing.released();
+      pressed.writing.pressed("elsewhere");
+      pressed.writing.released();
+      pressed.writing.blurred(null);
+      expect([part, "press", pressed.writing.drawn(true), pressed.told()]).toEqual([part, "press", false, 1]);
+      // The composer's focus, told again, forgets the lifted press as it forgets one that is down.
+      const focused = begun();
+      focused.writing.pressed(part);
+      focused.writing.released();
+      focused.writing.focused("composer");
+      focused.writing.blurred(null);
+      expect([part, "focus", focused.writing.drawn(true), focused.told()]).toEqual([part, "focus", false, 1]);
+      // A press lifted once the composer had lost the focus, as a mouse's is, has caused its blur already: a focus
+      // elsewhere at once after it ends writing, as it always did.
+      const mouse = begun();
+      mouse.writing.pressed(part);
+      mouse.writing.blurred(null);
+      mouse.writing.released();
+      mouse.writing.focused("elsewhere");
+      expect([part, "mouse", mouse.writing.drawn(true), mouse.told()]).toEqual([part, "mouse", false, 1]);
+    }
+    // A pointer lifted from the composer or from elsewhere was on no control: the blur after it ends writing.
+    for (const part of ["composer", "elsewhere"] as const) {
+      const other = begun();
+      other.writing.pressed(part);
+      other.writing.released();
+      other.writing.blurred(null);
+      expect([part, other.writing.drawn(true)]).toEqual([part, false]);
+    }
   });
 
   // The residual round's E3: a pointer lifted outside the page is heard by no one, and one lifted outside the chat's root

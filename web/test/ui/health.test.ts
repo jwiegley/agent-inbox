@@ -167,6 +167,34 @@ describe("Health's view (section 8; C10.1)", () => {
     expect(decl(readText("src/styles/base.css"), ".btn", "min-height")).toBe("2.75rem");
   });
 
+  // The ruling on Task 17's finding (2026-11-24), built by the fix wave's Task 55 (Review Focus 4). Health's own line
+  // is drawn whole and wraps, over the alarms, whose Acknowledge takes a press at once: a segment that came or went
+  // moved every one of them by a line. So the line stands in a part of its own, the head's first, which under 700
+  // keeps the room of two lines of the page's type whatever it holds; from 700 it is as tall as what it holds. A third
+  // line is the limit. The count of what a sync could not read is said in that part, under the line, in the
+  // History's words and its look, only while there is one: it comes and goes inside the same room.
+  it("theLinesPartKeepsTheRoomOfTwoLinesUnder700AndHoldsTheCountOfWhatCouldNotBeRead", () => {
+    const partOf = (screen: HealthScreenModel): El => {
+      const [head] = all(viewOf(screen).nodes, (el) => el.props.class === "health-head");
+      const parts = head!.children as El[];
+      expect(parts.map((part) => part.props["data-testid"] ?? part.props.class)).toEqual(["health-freshness", "health-as-of", "health-reload"]);
+      return parts[0]!;
+    };
+    const plain = partOf(model(HEALTH, TWO));
+    expect([plain.tag, plain.props, (plain.children as El[]).map((el) => [el.tag, el.props["data-testid"]])]).toEqual(["div", { class: "health-freshness" }, [["p", "health-freshness"]]]);
+    const counted = partOf({ ...model(HEALTH, TWO), unreadable: "2 items could not be read" });
+    expect((counted.children as El[]).map((el) => [el.tag, el.props.class, el.props["data-testid"], textOf(el)])).toEqual([
+      ["p", undefined, "health-freshness", "Live \u00B7 synced 0 s ago \u00B7 2 alarms \u00B7 clio unreachable 1h"], ["p", "row-mark", "health-unreadable", "2 items could not be read"]]);
+    // The room: two lines of the page's type, whose line height is the base's, under 700 alone.
+    const sheet = readText("src/styles/health.css");
+    const laid = rules(sheet).filter((rule) => /\.health-freshness(?![\w-])/.test(rule.selector));
+    expect(laid.map((rule) => [rule.selector, rule.media, rule.decls])).toEqual([[".health-freshness", null, { "min-height": "calc(2 * 1.45em)" }],
+      [".health-freshness", "(min-width: 700px)", { "min-height": "0" }]]);
+    expect(decl(readText("src/styles/base.css"), "body", "line-height")).toBe("1.45");
+    // The screen hands core the count as the app keeps it.
+    expect(readText("src/ui/health/HealthScreen.tsx")).toContain("unreadable: signalOf(app.unreadable).value,");
+  });
+
   it("theLineStandsWholeAndTheTimeOfTheSnapshotUnderIt", () => {
     const screen = model(HEALTH, TWO, true);
     const { nodes } = viewOf(screen);
@@ -484,7 +512,7 @@ describe("Health's sheet (section 8; the addendum, 12.2)", () => {
     // Every class it lays out is one the screen's own files draw, and each of those that is no class of the base has its rule here.
     const drawn = ["src/ui/health/HealthScreen.tsx", "src/ui/health/Alarms.tsx"].map((file) => readText(file)).join("\n");
     const laid = [...new Set(rules(sheet).flatMap((rule) => [...rule.selector.matchAll(/\.(health[\w-]*)/g)].map((match) => match[1]!)))].sort();
-    expect(laid).toEqual(["health", "health-acts", "health-alarm", "health-alarm-list", "health-head", "health-note", "health-reload", "health-row", "health-value"]);
+    expect(laid).toEqual(["health", "health-acts", "health-alarm", "health-alarm-list", "health-freshness", "health-head", "health-note", "health-reload", "health-row", "health-value"]);
     for (const name of laid) expect(drawn, name).toMatch(new RegExp("[\"\\s]" + name + "[\"\\s]"));
     // The commit's face is the base's class, not a face named here.
     expect(decl(sheet, ".health-value", "font-family")).toBeNull();
@@ -500,7 +528,7 @@ describe("Health's screen and its Reload: their wiring", () => {
   it("theScreenIsCoresValueOfTheAppsCellsAtANowThatASecondMoves", () => {
     expect(screen).toContain("const TICK_MS = 1_000;");
     expect(screen).toMatch(/const tick = window\.setInterval\(\(\) => \{\n\s+at\.value = now\(\);\n\s+\}, TICK_MS\);\n\s+return \(\) => window\.clearInterval\(tick\);/);
-    expect(screen).toMatch(/const view = healthScreen\(\{\n\s+state: signalOf\(app\.syncState\)\.value\.name, connection: signalOf\(app\.connection\)\.value, health: signalOf\(app\.health\)\.value, counts: signalOf\(app\.counts\)\.value,\n\s+alarms: signalOf\(app\.alarms\)\.value, acknowledged: signalOf\(app\.acknowledgedAlarms\)\.value, updateReady: updateIsReady\(signalOf\(app\.update\.state\)\.value\), nowMs: at\.value, timeZone,\n\s+\}\);/);
+    expect(screen).toMatch(/const view = healthScreen\(\{\n\s+state: signalOf\(app\.syncState\)\.value\.name, connection: signalOf\(app\.connection\)\.value, health: signalOf\(app\.health\)\.value, counts: signalOf\(app\.counts\)\.value,\n\s+alarms: signalOf\(app\.alarms\)\.value, acknowledged: signalOf\(app\.acknowledgedAlarms\)\.value, updateReady: updateIsReady\(signalOf\(app\.update\.state\)\.value\), nowMs: at\.value, timeZone,\n\s+unreadable: signalOf\(app\.unreadable\)\.value,\n\s+\}\);/);
     // It asks hera nothing, and reads no item.
     expect(screen).not.toMatch(/\.call\(|fetch\(|whole\(|flow\./);
   });

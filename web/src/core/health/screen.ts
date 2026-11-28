@@ -50,7 +50,8 @@ export interface HealthAcknowledged { id: string; text: string; at: string }
 
 // The whole of Health but this device and the controls, which are the screen's.
 export interface HealthScreen {
-  freshness: string; asOf: string | null; alarms: HealthAlarm[]; acknowledged: HealthAcknowledged[]; sections: HealthSection[]; updateReady: boolean;
+  freshness: string; unreadable: string | null; asOf: string | null; alarms: HealthAlarm[]; acknowledged: HealthAcknowledged[]; sections: HealthSection[];
+  updateReady: boolean;
 }
 
 // The page's clock and the zone its times are read in.
@@ -184,7 +185,11 @@ function sectionsOf(health: Health, clock: Clock): HealthSection[] {
 //
 // `freshness` is the freshness line with every segment, whole, as the
 // frame's line composes it (C10.2), for the engine's `state` and
-// `connection`, with `alarms` counted and `updateReady` named. `asOf` is the
+// `connection`, with `alarms` counted and `updateReady` named. `unreadable`
+// is the line for the items the device's sync could not read, the History's
+// own for its pages' count (`itemsCouldNotBeRead`), while the count handed
+// in is above 0, and null otherwise, and where none is handed in: it is
+// said beside the line, which C10.2 gives no such segment. `asOf` is the
 // time of hera's snapshot with its seconds, null with no snapshot and for one
 // that gives no time. `alarms` are those handed in, which are the device's
 // alarms that stand, in their order, each with the line it was raised with,
@@ -197,13 +202,15 @@ function sectionsOf(health: Health, clock: Clock): HealthSection[] {
 // `updateReady` is the caller's own, for the screen's Reload.
 export function healthScreen(p: {
   state: SyncState["name"]; connection: Connection; health: Health | null; counts: Counts | null; alarms: readonly DeviceAlarm[];
-  acknowledged: readonly DeviceAlarm[]; updateReady: boolean; nowMs: number; timeZone: string;
+  acknowledged: readonly DeviceAlarm[]; updateReady: boolean; nowMs: number; timeZone: string; unreadable?: number;
 }): HealthScreen {
   const clock: Clock = { nowMs: p.nowMs, timeZone: p.timeZone };
   const at = p.health === null || p.health.at === null ? null : parseWireTime(p.health.at);
+  const unreadable = p.unreadable ?? 0;
   return {
     freshness: freshnessText(freshnessSegments({ state: p.state, connection: p.connection, alarms: p.alarms.length, health: p.health, counts: p.counts,
       updateReady: p.updateReady, nowMs: p.nowMs, timeZone: p.timeZone })),
+    unreadable: unreadable > 0 ? L.itemsCouldNotBeRead(unreadable) : null,
     asOf: at === null ? null : L.asOf(L.hms(at, p.timeZone)),
     alarms: p.alarms.map((alarm) => ({ id: alarm.id, text: alarm.text, since: L.since(timeOf(alarm.raised_at, clock) ?? L.noValue),
       act: alarm.kind === "chainRewound" ? "pair" : "acknowledge" })),
