@@ -95,7 +95,7 @@
 // Undo comes back here as the key map's `undo`.
 import { useSignal } from "@preact/signals";
 import type { ComponentChildren, VNode } from "preact";
-import { useEffect, useMemo, useRef } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "preact/hooks";
 import { copyId } from "../../core/app/copyId";
 import type { InboxApp } from "../../core/app/inboxApp";
 import type { KeyAction } from "../../core/app/keyMap";
@@ -300,7 +300,15 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // takes the item its own entry names as the one the inspector follows
   // (inFrontOf of ui/keys.ts), which so waits on no effect of this screen's
   // to know which item opened.
-  useEffect(() => {
+  //
+  // It is said as the drawing that shows the item is committed, before the
+  // browser paints it, and not in an effect after the paint: a move of the
+  // pass draws this screen alone, and the page, told here, draws again in
+  // the same turn. So no drawing that John sees has the item the pass came
+  // to under what the page knew of the one before: the title that names a
+  // count beside a Positron item (P9; C11.7's title rule; the whole-branch
+  // review's C11), the list's selected row, the inspector's item.
+  useLayoutEffect(() => {
     page.current.onShows(current === null ? null : { id: shownId, tag: shownId === null ? null : session.stored(shownId)?.tag ?? null, positron });
   }, [current, shownId, positron, session]);
   useEffect(() => () => page.current.onShows(null), []);

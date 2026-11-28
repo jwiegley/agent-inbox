@@ -772,10 +772,11 @@ export interface SaidUnder { tag: string; pass: number }
 // What the item's screen has said it shows, `said`, where it was said of the
 // item's screen as it stands now, under the tag its pass began at, `tag`
 // (null on every route but an item's), and the count of passes `pass`; null
-// where it has said nothing of it. That screen says what it shows in an
-// effect, a drawing after the root has drawn: what it said under another
-// tag, or under an earlier pass at this one, is of an item that is in front
-// no more.
+// where it has said nothing of it. That screen says what it shows as its
+// own drawing is committed, and of an item just opened only once it has a
+// model of it, after the root has drawn: what it said under another tag, or
+// under an earlier pass at this one, is of an item that is in front no
+// more.
 export function saidUnder<S extends { under: SaidUnder }>(said: S | null, tag: string | null, pass: number): S | null {
   return said !== null && said.under.tag === tag && said.under.pass === pass ? said : null;
 }

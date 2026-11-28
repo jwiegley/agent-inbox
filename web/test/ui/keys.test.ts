@@ -1496,14 +1496,47 @@ describe("what the screens leave to plain code (W7, Task 16)", () => {
     // A new pass at the very path shown, as a row pressed where the pass had moved on begins: the earlier pass's word is not read there either.
     const movedOn = { id: "qna:2b3b5c56de32", tag: X.tag, positron: false, under: { tag: P.tag, pass: 2 } };
     expect(positronInFront(P, saidUnder(movedOn, P.tag, 3), rows)).toBe(true);
-    // The pass's own move, from X on to P by Next: the same pass, and the screen's word of P is the judgement in the drawing that hears it, before the entry's
-    // path has followed.
+    // The pass's own move, from X on to P by Next: the same pass, and what the screen says of P is the judgement, before the entry's path has followed. That the
+    // screen says it in the very drawing that moves the pass is the next test's.
     const saidOfP = { id: "ask:0a1b2c3d", tag: P.tag, positron: true, under: { tag: X.tag, pass: 1 } };
     expect(positronInFront(X, saidUnder(saidOfP, X.tag, 1), rows)).toBe(true);
     // The root asks it so, of the pass in front, and writes the rule out nowhere.
     const shell = readText("src/ui/App.tsx");
     expect(shell).toContain("const itemIsPositron = session !== null && positronInFront(route.value, saidUnder(inFront.value, beganTag, passCount), session.stream.rows);");
     expect(shell).not.toMatch(/inFront\.value\?\.positron/);
+  });
+
+  // The second half of C11 (the fix wave's Task 54, its first fix round; P9, C11.7's title rule). A move of the pass from a personal item X to a Positron
+  // item P, by Next, J or K or by an answer, begins no new pass: until the item's screen has said that it shows P, the word the root holds under the pass in
+  // front is X's, and the rows are not asked. That screen said what it shows in an effect, after the browser had painted P, and the root wrote the title in an
+  // effect of its own, a paint later still: the tab read `Inbox (n)` beside a Positron item for those drawings. Both are done as the drawing is committed now,
+  // before the browser paints it: the item's screen tells the root in the drawing that moves the pass, the root draws again in the same turn, and that drawing
+  // writes the title. A browser holds it (e2e/stream.spec.ts, noCountShowsInTheTitleAsThePassMovesToAPositronItem); here the judgement and the two wirings.
+  it("theTitleKnowsOfAPositronItemInTheDrawingThatMovesThePassToIt", () => {
+    const X: Route = { name: "item", tag: "fedcba9876543210" }, P: Route = { name: "item", tag: "0123456789abcdef" };
+    const rows = [{ tag: X.tag, positron: false }, { tag: P.tag, positron: true }];
+    // The pass began at X and is at X: the screen has said so. It moves on to P, and until the screen says P the judgement is the one of X's word: the rows
+    // are asked of nothing while a word stands under this pass, and the path is X's still.
+    const saidOfX = { id: "qna:2b3b5c56de32", tag: X.tag, positron: false, under: { tag: X.tag, pass: 1 } };
+    expect(saidUnder(saidOfX, X.tag, 1)).toBe(saidOfX);
+    expect(positronInFront(X, saidUnder(saidOfX, X.tag, 1), rows)).toBe(false);
+    // Once it has said P, under the same tag and the same count, the item on screen is a Positron item, whatever the rows say of the path's item.
+    const saidOfP = { id: "ask:0a1b2c3d", tag: P.tag, positron: true, under: { tag: X.tag, pass: 1 } };
+    expect(positronInFront(X, saidUnder(saidOfP, X.tag, 1), rows)).toBe(true);
+    // So the screen says what it shows as its drawing is committed, in a layout effect and in no effect after the paint: the first call of its telling stands
+    // in one (the second is the screen's going, at its unmount).
+    const itemScreen = readText("src/ui/item/ItemScreen.tsx"), calls = drawnInOrder(itemScreen, "ItemScreen");
+    expect(calls.filter((name) => name === "page.current.onShows")).toHaveLength(2);
+    expect(calls[calls.indexOf("page.current.onShows") - 1]).toBe("useLayoutEffect");
+    expect(itemScreen).toContain("  useLayoutEffect(() => {\n"
+      + "    page.current.onShows(current === null ? null : { id: shownId, tag: shownId === null ? null : session.stored(shownId)?.tag ?? null, positron });\n"
+      + "  }, [current, shownId, positron, session]);\n"
+      + "  useEffect(() => () => page.current.onShows(null), []);");
+    // And the root writes the title as its own drawing is committed, in the one place that writes it.
+    const shell = readText("src/ui/App.tsx");
+    expect(shell).toContain("  useLayoutEffect(() => {\n    document.title = title;\n  }, [title]);");
+    expect(shell.match(/document\.title = /g)).toHaveLength(1);
+    expect(shell.match(/useLayoutEffect\(/g)).toHaveLength(1);
   });
 });
 

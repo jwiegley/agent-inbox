@@ -379,18 +379,22 @@ export function replaceWithPath(history: HistoryPort, pathname: string, state?: 
 // said of the pass in front, null while it has said nothing of it; `rows`
 // are the stream's rows as the session holds them.
 //
-// The item's screen says what it shows in an effect, a drawing after the
-// root has drawn, so the drawing that opens an item has no word of it yet:
-// the caller hands in only what was said under the pass in front (saidUnder
-// of ui/keys.ts), and never what the screen of an earlier pass said, which
-// is of an item that is in front no more. Until that screen has said, the
-// rows answer for the item the path names, so that a Positron item opened
-// over a personal one is known in the drawing that opens it, and no count
-// shows in the title for that drawing. From then the screen's word is the
-// judgement, whatever the rows say of the path's item: the pass moves on
-// from it, and the entry's path follows a drawing later. An item the rows
-// do not hold, as one opened by its link before the stream has it, is known
-// for no Positron item until its screen says. On every other route no
+// The item's screen says what it shows once it has a model of the item,
+// which it makes after the root has drawn, so the drawing that opens an item
+// has no word of it yet: the caller hands in only what was said under the
+// pass in front (saidUnder of ui/keys.ts), and never what the screen of an
+// earlier pass said, which is of an item that is in front no more. Until
+// that screen has said, the rows answer for the item the path names, so that
+// a Positron item opened over a personal one is known in the drawing that
+// opens it, and no count shows in the title for that drawing. From then the
+// screen's word is the judgement, whatever the rows say of the path's item:
+// the pass moves on from it, and the entry's path follows a drawing later.
+// A move of the pass begins no new pass, so the rows are not asked there:
+// the screen says the item it came to as its own drawing is committed, and
+// the caller draws again before the browser paints (ItemScreen.tsx and
+// App.tsx), so that this judgement is of the item John sees. An item the
+// rows do not hold, as one opened by its link before the stream has it, is
+// known for no Positron item until its screen says. On every other route no
 // item's screen is shown.
 export function positronInFront(shown: Route, said: { positron: boolean } | null, rows: readonly { tag: string; positron: boolean }[]): boolean {
   if (shown.name !== "item") return false;

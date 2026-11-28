@@ -56,7 +56,7 @@
 // wrote them (the look's addendum, 2.2).
 import { useComputed, useSignal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
-import { useEffect, useMemo, useRef } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "preact/hooks";
 import { passingTone } from "../core/app/copyId";
 import { pairingInFront } from "../core/app/inboxApp";
 import type { InboxApp } from "../core/app/inboxApp";
@@ -233,10 +233,14 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
   // What the item's screen shows, as it says: the id and the tag of the item
   // in front, which its pass moves on from the one it began at, and whether
   // that item is a Positron item. Null while no such screen stands. It is
-  // said in an effect, a drawing after the root's own, so it is kept with
-  // the tag the pass began at and the count of passes it was said under
-  // (`under`): by them a drawing tells what was said of the item's screen as
-  // it stands from what was said of the one before (saidUnder of ui/keys.ts).
+  // said as that screen's own drawing is committed, and the root draws again
+  // in the same turn, before the browser paints: a move of the pass is known
+  // here in the drawing that John sees of it. An item just opened is another
+  // matter: its screen makes its model after the root has drawn, and until
+  // then what was said is of the screen before. So it is kept with the tag
+  // the pass began at and the count of passes it was said under (`under`):
+  // by them a drawing tells what was said of the item's screen as it stands
+  // from what was said of the one before (saidUnder of ui/keys.ts).
   const inFront = useSignal<{ id: string | null; tag: string | null; positron: boolean; under: SaidUnder } | null>(null);
 
   // A screen pushed over the one shown, as a row's open does: a new entry at
@@ -574,6 +578,16 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
   // whole (positronTitled); it follows the fleet's model, and the root is
   // drawn again when the judgement changes, not at each move of the fleet's
   // clock.
+  //
+  // Nor does a count show as the pass moves to a Positron item, by Next, J,
+  // K or an answer. Such a move begins no new pass and draws the item's
+  // screen alone, so the root knows of it only once that screen has said so:
+  // it says so as its drawing is committed (ItemScreen.tsx), the root draws
+  // again in the same turn, and the title is written here as the root's own
+  // drawing is committed, not in an effect after the paint. The browser then
+  // paints the Positron item under its title, and at no change of the page
+  // does that item's screen stand under a count (the whole-branch review's
+  // C11; held in a browser by e2e/stream.spec.ts).
   const counts = signalOf(app.counts).value;
   const itemIsPositron = session !== null && positronInFront(route.value, saidUnder(inFront.value, beganTag, passCount), session.stream.rows);
   const sideTitled = useComputed(() => {
@@ -584,7 +598,7 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
   void sideTitled.value;
   const positronOnScreen = positronTitled(itemIsPositron, sideScreenOf(entry.value), session === null ? null : session.fleet);
   const title = pageTitle(titleCount(counts), positronOnScreen);
-  useEffect(() => {
+  useLayoutEffect(() => {
     document.title = title;
   }, [title]);
 

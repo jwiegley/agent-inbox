@@ -36,7 +36,8 @@
 // is opened again, the row in view and selected until the next touch (case
 // 36). And the fix wave's Task 54: the row of the item under its own pane,
 // pressed where the pass has moved on beneath that pane, which shows its
-// item at the first press.
+// item at the first press; and the title, which names no count at any change
+// of the page as the pass moves to a Positron item.
 //
 // The run has one fleet, which the four projects use one after another, and
 // a question that one test answered stays answered. So each test that needs
@@ -2590,6 +2591,91 @@ test("oneClickOnTheRowOfTheItemUnderAPaneShowsItWhereThePassMovedOnBeneath", asy
   }
   expect(itemWrites(seen), "the one answer, undone inside its hold, and nothing else").toEqual([write(menuId, "answer")]);
   expect(seen.bodies("POST", "/answer")).toHaveLength(1);
+});
+
+// The name, on a page's `window`, of what the watcher of the title keeps.
+const TITLES = "e2eTitlesBesideAPositronItem";
+// The most presses of the down chevron by which a pass comes to an item of the fixture's stream.
+const MOST_SKIPS = 40;
+
+// In the page, from now on, at every change of the document, the title's among them: while the item's screen is
+// marked as a Positron item's, the title is read. `beside` counts those readings, and `others` keeps each title
+// read there that was not `Positron item`. A change is told once the script that made it has run to its end, before
+// the browser paints: what is read is the page as one turn of its drawing left it.
+async function watchTheTitleBesideAPositronItem(page: Page): Promise<() => Promise<{ beside: number; others: string[] }>> {
+  await page.evaluate((name) => {
+    const kept: { beside: number; others: string[] } = { beside: 0, others: [] };
+    Reflect.set(window, name, kept);
+    new MutationObserver(() => {
+      if (document.querySelector('[data-testid="item"]')?.getAttribute("data-positron") !== "true") return;
+      kept.beside += 1;
+      if (document.title !== "Positron item") kept.others.push(document.title);
+    }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  }, TITLES);
+  return async () => {
+    const kept: unknown = JSON.parse(await page.evaluate((name) => JSON.stringify(Reflect.get(window, name) ?? null), TITLES));
+    const beside = member(kept, "beside"), others = member(kept, "others");
+    return { beside: typeof beside === "number" ? beside : 0, others: Array.isArray(others) ? others.map(String) : [] };
+  };
+}
+
+// The fix wave's Task 54, the second half of the whole-branch review's C11 (P9; C11.7's title rule): no count shows
+// in the title as the pass moves to a Positron item. A move of the pass, by the down chevron, J, K or an answer,
+// begins no new pass and draws the item's screen alone: the root knew of the item in front only once that screen
+// had said so, in an effect after the browser had painted the Positron item, and wrote the title in an effect of its
+// own, a paint later. For those drawings the tab read `Inbox (n)` beside a Positron item. The item's screen says
+// what it shows as its drawing is committed now, the root draws again in the same turn, and that drawing writes
+// the title as it is committed: at no change of the page does a Positron item's screen stand under another title.
+//
+// dev-positron asks a question, which hera says twice; dev-menu's question, a personal one, is opened from its row,
+// and the title is the Inbox's. From there the page is watched at every change of its document, and the down
+// chevron is pressed until the pass has come to dev-positron's question: the pass begins at the top of the stream
+// at each press, so the item before the Positron one is whichever the stream holds there, and none of them is
+// written to. The watcher has then read the title beside the Positron item's screen, and every reading was
+// `Positron item`. The question is answered as it reads, so that it stands for no later test.
+test("noCountShowsInTheTitleAsThePassMovesToAPositronItem", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a window whose tab shows the title, with the item beside its list");
+  test.setTimeout(STILLNESS_TEST_MS);
+  openForm("dev-menu");
+  const seen = watch(fresh);
+  const { page } = await pairIn(fresh, uniqueName("title"));
+  const id = "ask:" + declare("dev-positron", ["--ask", "Keep the fixture lane as it is?", ...KEEP_OR_NOT, "--blocking"]);
+  scan();
+  await openStream(page);
+  const item = page.getByTestId("item"), row = rowOf(page, id);
+  // hera says a question just declared at one revision and then at the next, seconds later: the row is left until it has said both.
+  await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
+  await page.waitForTimeout(SECOND_WORD_MS);
+  await expect(row).toBeVisible();
+
+  // dev-menu's question, a personal one, beside the list: the title is the Inbox's, with its count or without.
+  await openItem(page, "dev-menu");
+  await expect(item).not.toHaveAttribute("data-positron", "true");
+  await expect(page).toHaveTitle(/^Inbox( \(\d+\))?$/);
+
+  // The pass is moved on, under the watcher, until it has come to dev-positron's question.
+  const titles = await watchTheTitleBesideAPositronItem(page);
+  for (let skips = 0; skips < MOST_SKIPS; skips += 1) {
+    const shown = await item.getAttribute("data-item");
+    if (shown === id) break;
+    expect(shown, "the pass has not ended short of the Positron item").not.toBeNull();
+    await page.getByTestId("item-next").click();
+    await expect(item).not.toHaveAttribute("data-item", shown ?? "");
+  }
+  await expect(item).toHaveAttribute("data-item", id);
+  await expect(item).toHaveAttribute("data-positron", "true");
+  await expect(page).toHaveTitle("Positron item");
+  const read = await titles();
+  expect(read.beside, "the title was read beside the Positron item's screen").toBeGreaterThan(0);
+  expect(read.others, "every title read beside a Positron item's screen").toEqual([]);
+
+  // The question is answered as it reads: hera takes the answer, and the pane is typed it once.
+  await expect(item).toHaveAttribute("data-bar", "options", { timeout: ROW_WAIT_MS });
+  const typed = typedIn("dev-positron");
+  await option(page, "A").click();
+  await expect.poll(() => seen.responses("POST", write(id, "answer")).map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+  await typedOnce("dev-positron", typed, KEPT);
+  expect(itemWrites(seen), "the one answer, and nothing written to any item the pass came by").toEqual([write(id, "answer")]);
 });
 
 // Case 33 of the reviews' list, what stands over the list (the look-and-feel addendum, 4.15; `drawn` of

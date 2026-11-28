@@ -1042,7 +1042,14 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
   // move is the one place that puts the focus on the question. Read from the screen's text.
   it("anAnswerArmedByAKeyMovesNoFocusAndReturnIsTheListenersToConfirm", () => {
     const text = readText("src/ui/item/ItemScreen.tsx");
-    expect(text).not.toContain("useLayoutEffect");
+    // No layout effect of the screen's moves the focus to an armed answer, as one did. The screen has one layout effect, which tells the page what is in front
+    // as its drawing is committed (the fix wave's Task 54, held by keys.test.ts) and holds no focus: it is the whole of what the file says of such effects.
+    // The file names the hook twice, where it is imported and in that one effect, which is held here whole.
+    expect(text.match(/useLayoutEffect/g)).toHaveLength(2);
+    expect(text).toContain('import { useEffect, useLayoutEffect, useMemo, useRef } from "preact/hooks";');
+    expect(text).toContain("  useLayoutEffect(() => {\n"
+      + "    page.current.onShows(current === null ? null : { id: shownId, tag: shownId === null ? null : session.stored(shownId)?.tag ?? null, positron });\n"
+      + "  }, [current, shownId, positron, session]);");
     expect(text).not.toContain("armedNow");
     expect(text.match(/'\[data-testid="panel-question"\]'\)\?\.focus\(\{ preventScroll: true \}\)/g)).toHaveLength(1);
     expect(readText("src/ui/keys.ts")).toContain('if (action?.type !== "confirm" && pressesControl(active, press)) return { type: "leave" };');
