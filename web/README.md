@@ -4511,7 +4511,8 @@ passed. With a threshold of one, `markUnreadPutsTheItemBackInItsRun` and
 59 s before their second showing, and
 `row9AMenuAnsweredInThePaneLeavesByThatLine` of `e2e/phase2d.spec.ts` waited
 17 s behind row 6 on the worker's device, and each passed. A second showing in
-one document within the minute waits here though it would read nothing: late
+one document within the minute waits here and then reads its five pages, the
+model's own minute since its last read having run out by the wait's end: late
 in a whole run those two cases of the history's spec are up to a minute longer
 each. One thing is not paced: the pages after a showing's five, which the
 control at the list's end asks for by itself as it comes into view, once a

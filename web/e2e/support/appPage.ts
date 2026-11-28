@@ -37,7 +37,9 @@ async function openRoot(page: Page, entry: string, screen: string): Promise<void
 // A device that has shown no History in that minute waits for nothing, which
 // is every first showing on a device of a test's own; the worker's device,
 // which one test after another shows the History on, each from a document of
-// its own, waits its turn here.
+// its own, waits its turn here. A second showing in one document within the
+// minute waits too, and then reads: by the wait's end the model's own minute
+// since its last read has run out, and the device has the pages again.
 export async function openHistory(page: Page): Promise<void> {
   await historyPaced(page);
   await openRoot(page, "nav-history", "history");

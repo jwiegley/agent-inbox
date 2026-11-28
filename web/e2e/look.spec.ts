@@ -42,6 +42,7 @@ import { expect, FORBIDDEN_LINE, historyPaced, LIVE_WAIT_MS, paced, pairCode, pa
 import type { Guard } from "./fixtures";
 import { takeSettingsReports } from "./support/appPage";
 import { readEnv } from "./support/env";
+import { unregistered } from "./support/bundle";
 import { galleryStates, openGallery } from "./support/gallery";
 import { startPair, uniqueName } from "./support/gateway";
 import {
@@ -276,10 +277,9 @@ async function holdStream(page: Page): Promise<void> {
 // in the page as it stands, which is a page of the origin; the app's own
 // start registers the worker anew at its next load.
 async function galleryWithoutWorker(page: Page, options?: Parameters<typeof openGallery>[1]): Promise<void> {
-  await page.evaluate(async () => {
-    if (!("serviceWorker" in navigator)) return;
-    for (const registration of await navigator.serviceWorker.getRegistrations()) await registration.unregister();
-  });
+  // By the helper that also keeps the document from registering after the removal (`unregistered` of support/bundle.ts):
+  // a page whose start registers its worker a moment after a bare removal would bring the registration back.
+  await page.evaluate(unregistered);
   await openGallery(page, options);
 }
 
@@ -290,10 +290,9 @@ async function galleryWithoutWorker(page: Page, options?: Parameters<typeof open
 // then is controlled by none; its own start registers the worker anew, for
 // the load after it, so this is done before each load that a route is to answer.
 async function loadedAnew(page: Page): Promise<void> {
-  await page.evaluate(async () => {
-    if (!("serviceWorker" in navigator)) return;
-    for (const registration of await navigator.serviceWorker.getRegistrations()) await registration.unregister();
-  });
+  // By the helper that also keeps the document from registering after the removal (`unregistered` of support/bundle.ts):
+  // a page whose start registers its worker a moment after a bare removal would bring the registration back.
+  await page.evaluate(unregistered);
   await paced(page);
   await page.reload();
 }

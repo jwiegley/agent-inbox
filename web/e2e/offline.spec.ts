@@ -322,6 +322,10 @@ test("theNewScreensGoUnderTheCoverAndASearchsWordsGoWithIt", async ({ fresh, gua
   // (`historyPaced`), which on a new fleet, where a showing reads one page, is no wait at all.
   await away("history");
   const asked = reads().length;
+  // The words are gone at the hide itself, and are looked for before the pacing's wait as well as after it: a purge
+  // that came only some seconds after the hide would else pass behind a wait of up to a minute.
+  await expect(field).toHaveValue("");
+  expect(await dump(page), "what the page keeps, at the hide").not.toContain(WORD);
   await historyPaced(page);
   expect(reads().length, "the History's reads while the page was hidden").toBe(asked);
   await shownAgain(page, "history");

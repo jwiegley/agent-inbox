@@ -143,7 +143,7 @@ interface Standing { bundle: string | null; coming: boolean; caches: string[] }
 // by then stands in front of the removal, which takes it too, and one that
 // it makes after is none. The load that follows leaves the document, and
 // the page that comes registers as it always does.
-async function unregistered(): Promise<number> {
+export async function unregistered(): Promise<number> {
   if (!("serviceWorker" in navigator)) return 0;
   const container = navigator.serviceWorker;
   container.register = () => new Promise<ServiceWorkerRegistration>(() => undefined);
