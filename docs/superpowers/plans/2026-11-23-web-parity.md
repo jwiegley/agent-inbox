@@ -1478,7 +1478,7 @@ The red step's place is taken by Step 1's check.
 
 ---
 
-## Part G: the fix wave (Tasks 50 to 59)
+## Part G: the fix wave (Tasks 50 to 61)
 
 Written on 2026-11-27, after every task above was built, from three sources: John's decisions J66 and J67; the whole-branch review of `b572fdeb..d769f85e` (nine seats, no Critical finding, thirteen Important; its findings are in the workspace file `final-review/review-results.md` under ids such as `G1`, `C21` (seat C2's first), `U1`, `E2a1`, `E2b3`, `D1` and `L2`, each with its scenario and the mend its reviewer proposed); and the coordinator's rulings of the build, in the workspace's `progress.md`, wherever an entry says "fix wave". **Each task below names its items by those ids and dates: read each item's own text there before you write.** A reviewer's proposed mend is the default; where this part says otherwise, this part stands. The tasks run in their order, 50 to 59, one at a time.
 
@@ -1659,6 +1659,40 @@ Rules of this part, beside the Global Constraints: every mend of product code is
   - README `:248` tells the CSS spike from the design's S5 by name; the stale comments are brought to the code; the plan's File structure no longer lists the staging request.
 
 - [ ] **Step 1: write them.** `npm test -- test/policy` (the scans of the documents). Expected: PASS. ASCII, no line of a secret, a team id, a personal address or a machine's address. **Step 2: Commit.**
+
+### Task 60: A pairing that completes shows the inbox
+
+Found on 2026-11-27 by a live look on a demo gateway, by no test: after a pairing completes, the page stays at `/pair` with an empty list column. Ten seconds later it is still empty, though the navigation reads `Inbox (3)` and the freshness line reads Live; the stream shows only once John presses Inbox. The fixture's pairing helper (`e2e/fixtures.ts`, where it presses `nav-health` at once after the terminal's `y`) hides it from every case. John would meet it in his first minute of first use.
+
+**Files:**
+- Modify: the file that holds the page's route while it pairs and at the moment it becomes paired (find it from `src/ui/App.tsx` and `src/ui/pair/`; `src/core/app/routes.ts` if the rule belongs there)
+- Test: the unit test beside it; `e2e/pair.spec.ts`
+- Modify: `README.md` (the pairing spec's rows)
+
+**Interfaces:**
+- Consumes: the design's section on pairing and C11.7's pairing lines; `wayBack`, `cleanHistoryState` and the routes' own steps; J51's `Pair this browser` from Health (`askPairAgain`), which comes to the same screen.
+- Produces: at the moment a pairing completes on the `/pair` route, the page shows the stream: the entry at `/pair` is REPLACED by the stream's (no new entry, so that Back does not return to a spent link, and the pairing code is in no entry afterwards). This holds for a first pairing, for a pairing that replaces one (`pair-replace`) and for a pairing asked from Health after a rewound audit. A page that was already paired and merely opens `/pair` with no code is not moved by this rule. No new word is drawn.
+
+- [ ] **Step 1: the failing tests.** A unit case at the level the rule lives: paired while the route is `/pair` gives the stream's route by a replace, with the history's length unchanged and no `#` fragment left in the URL. An end-to-end case in `e2e/pair.spec.ts`, on a device of its own, which pairs by the link as the fixture does but presses nothing after the terminal's `y`: the stream's rows are visible, the URL is the stream's, `history.length` is what it was on the pairing screen, and Back does not show the pairing screen with its code.
+- [ ] **Step 2: see both fail** (the end-to-end case in `chromium-desktop`; it fails today on the empty list).
+- [ ] **Step 3: implement.**
+- [ ] **Step 4:** the unit file; `e2e/pair.spec.ts` whole in `chromium-desktop` and `webkit-phone`, one project a command at background priority. Expected: PASS. The fixture's helper is left as it is: its press of Health after pairing still holds.
+- [ ] **Step 5: the README's rows. Commit.**
+
+### Task 61: An id that was accepted once is spent, whatever its first record was (Task 50's parked finding)
+
+Built by the coordinator in a worktree of its own, beside Task 60, and read by the re-review of the fix wave.
+
+**Files:**
+- Modify: `gateway/agent_inbox/store.py`, `gateway/agent_inbox/api/writes.py`
+- Test: `gateway/tests/test_item_writes.py`, `gateway/tests/test_audit.py`
+
+**Interfaces:**
+- Consumes: Task 50's `held_to_its_first_record` and `first_record_naming`; Task 50's re-review, which probed the corner: a message refused with a recorded refusal (a pause's 503), accepted on John's re-send, its row of `answers` deleted as prune deletes it, and the same body under the same id accepted and typed a second time.
+- Produces: where `answers` holds no row for an id, the write goes on only if EVERY record that names the id in the device's name is of the same op and keeps the request's own binding hash. A record of the acceptance, of its hold, of another op or of another tuple spends the id: `422 idempotency_mismatch`. C3.1's sentence that such an id "is spent as well and takes no request again" then holds as written. The read is by the two indexes Task 50 made and stops at the first record that is otherwise.
+
+- [ ] **Step 1: the failing test** `test_an_id_refused_then_accepted_and_pruned_is_spent`: refused 503, accepted 202 and applied, the row of `answers` deleted, the same request again is 422 with nothing sent a second time. See it fail (202).
+- [ ] **Step 2: implement; the query's plan asserted beside Task 50's. Step 3: the two test files, then the gateway's suite without hera.** Expected: PASS. **Commit.**
 
 ---
 
