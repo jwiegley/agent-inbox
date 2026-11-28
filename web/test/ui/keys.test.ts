@@ -1487,22 +1487,22 @@ describe("what the screens leave to plain code (W7, Task 16)", () => {
     const rows = [{ tag: X.tag, positron: false }, { tag: P.tag, positron: true }];
     // The personal item X is in front, on the first pass, and its screen has said so.
     const saidOfX = { id: "qna:2b3b5c56de32", tag: X.tag, positron: false, under: { tag: X.tag, pass: 1 } };
-    expect(positronInFront(X, saidUnder(saidOfX, X.tag, 1), rows)).toBe(false);
+    expect(positronInFront(X, saidUnder(saidOfX, X.tag, 1), rows, saidOfX)).toBe(false);
     // John clicks the Positron item's row: a new pass at P, of which no screen has said anything yet. What X's screen said is not read, and the rows answer.
     expect(saidUnder(saidOfX, P.tag, 2)).toBeNull();
-    expect(positronInFront(P, saidUnder(saidOfX, P.tag, 2), rows)).toBe(true);
+    expect(positronInFront(P, saidUnder(saidOfX, P.tag, 2), rows, saidOfX)).toBe(true);
     // Read raw, as the title read it, the earlier screen's word hid the row's: the count for one drawing.
-    expect(positronInFront(P, saidOfX, rows)).toBe(false);
+    expect(positronInFront(P, saidOfX, rows, saidOfX)).toBe(false);
     // A new pass at the very path shown, as a row pressed where the pass had moved on begins: the earlier pass's word is not read there either.
     const movedOn = { id: "qna:2b3b5c56de32", tag: X.tag, positron: false, under: { tag: P.tag, pass: 2 } };
-    expect(positronInFront(P, saidUnder(movedOn, P.tag, 3), rows)).toBe(true);
+    expect(positronInFront(P, saidUnder(movedOn, P.tag, 3), rows, movedOn)).toBe(true);
     // The pass's own move, from X on to P by Next: the same pass, and what the screen says of P is the judgement, before the entry's path has followed. That the
     // screen says it in the very drawing that moves the pass is the next test's.
     const saidOfP = { id: "ask:0a1b2c3d", tag: P.tag, positron: true, under: { tag: X.tag, pass: 1 } };
-    expect(positronInFront(X, saidUnder(saidOfP, X.tag, 1), rows)).toBe(true);
-    // The root asks it so, of the pass in front, and writes the rule out nowhere.
+    expect(positronInFront(X, saidUnder(saidOfP, X.tag, 1), rows, saidOfP)).toBe(true);
+    // The root asks it so, of the pass in front, beside what the screen stands at (the test after the next), and writes the rule out nowhere.
     const shell = readText("src/ui/App.tsx");
-    expect(shell).toContain("const itemIsPositron = session !== null && positronInFront(route.value, saidUnder(inFront.value, beganTag, passCount), session.stream.rows);");
+    expect(shell).toContain("const itemIsPositron = session !== null && positronInFront(route.value, saidUnder(inFront.value, beganTag, passCount), session.stream.rows, inFront.value);");
     expect(shell).not.toMatch(/inFront\.value\?\.positron/);
   });
 
@@ -1519,10 +1519,10 @@ describe("what the screens leave to plain code (W7, Task 16)", () => {
     // are asked of nothing while a word stands under this pass, and the path is X's still.
     const saidOfX = { id: "qna:2b3b5c56de32", tag: X.tag, positron: false, under: { tag: X.tag, pass: 1 } };
     expect(saidUnder(saidOfX, X.tag, 1)).toBe(saidOfX);
-    expect(positronInFront(X, saidUnder(saidOfX, X.tag, 1), rows)).toBe(false);
+    expect(positronInFront(X, saidUnder(saidOfX, X.tag, 1), rows, saidOfX)).toBe(false);
     // Once it has said P, under the same tag and the same count, the item on screen is a Positron item, whatever the rows say of the path's item.
     const saidOfP = { id: "ask:0a1b2c3d", tag: P.tag, positron: true, under: { tag: X.tag, pass: 1 } };
-    expect(positronInFront(X, saidUnder(saidOfP, X.tag, 1), rows)).toBe(true);
+    expect(positronInFront(X, saidUnder(saidOfP, X.tag, 1), rows, saidOfP)).toBe(true);
     // So the screen says what it shows as its drawing is committed, in a layout effect and in no effect after the paint: the first call of its telling stands
     // in one (the second is the screen's going, at its unmount).
     const itemScreen = readText("src/ui/item/ItemScreen.tsx"), calls = drawnInOrder(itemScreen, "ItemScreen");
@@ -1537,6 +1537,42 @@ describe("what the screens leave to plain code (W7, Task 16)", () => {
     expect(shell).toContain("  useLayoutEffect(() => {\n    document.title = title;\n  }, [title]);");
     expect(shell.match(/document\.title = /g)).toHaveLength(1);
     expect(shell.match(/useLayoutEffect\(/g)).toHaveLength(1);
+  });
+
+  // The other direction, which the mend above opened (the fix wave's Task 54, its second fix round; P9, C11.7's title rule). The item's screen is not made
+  // anew for a new pass: it keeps the model of the pass before until the effect that makes the next one has cleaned up, after the drawing that begins the pass
+  // has been painted. So a personal item X opened over a Positron item P, from its row, by a card or by the browser's Back, is drawn once with P's screen
+  // still in the detail. The root's judgement for that drawing was the rows' alone, that X is personal, and since the title is written as the drawing is
+  // committed the tab read `Inbox (n)` beside P for that frame. The judgement is handed what the screen stands at as well, its last word read raw, and holds
+  // `Positron item` while that is a Positron item: the screen says null, or the item it came to, in the very drawing that lets P go, and the root draws again
+  // in the same turn. A browser holds it (e2e/stream.spec.ts, noCountShowsInTheTitleAsAPersonalItemOpensOverAPositronItem); here the judgement and the wiring.
+  it("theTitleHoldsPositronItemUntilTheScreenLetsGoOfThePositronItemOfTheEarlierPass", () => {
+    const X: Route = { name: "item", tag: "fedcba9876543210" }, P: Route = { name: "item", tag: "0123456789abcdef" };
+    const rows = [{ tag: X.tag, positron: false }, { tag: P.tag, positron: true }];
+    // P is in front on the first pass, and its screen has said so.
+    const saidOfP = { id: "ask:0a1b2c3d", tag: P.tag, positron: true, under: { tag: P.tag, pass: 1 } };
+    expect(positronInFront(P, saidUnder(saidOfP, P.tag, 1), rows, saidOfP)).toBe(true);
+    // John clicks X's row: a new pass at X, of which nothing is said yet, and the rows say X is personal. The screen shows P still, and the title holds.
+    expect(saidUnder(saidOfP, X.tag, 2)).toBeNull();
+    expect(positronInFront(X, saidUnder(saidOfP, X.tag, 2), rows, saidOfP)).toBe(true);
+    // Judged without what the screen stands at, as it was, the count showed for that drawing.
+    expect(positronInFront(X, saidUnder(saidOfP, X.tag, 2), rows, null)).toBe(false);
+    // The screen lets P go, and says that it shows nothing: the rows answer for X. Then it says X, under the new pass.
+    expect(positronInFront(X, null, rows, null)).toBe(false);
+    const saidOfX = { id: "qna:2b3b5c56de32", tag: X.tag, positron: false, under: { tag: X.tag, pass: 2 } };
+    expect(positronInFront(X, saidUnder(saidOfX, X.tag, 2), rows, saidOfX)).toBe(false);
+    // A new pass at P's own path, as its row pressed where the pass had moved on to another Positron item begins: held, and then the rows say P.
+    const movedOn = { id: "ask:99aa88bb", tag: "00112233445566ff", positron: true, under: { tag: P.tag, pass: 2 } };
+    expect([positronInFront(P, saidUnder(movedOn, P.tag, 3), rows, movedOn), positronInFront(P, null, rows, null)]).toEqual([true, true]);
+    // The root hands in what the screen stands at raw, the signal's own value, beside what was said under the pass in front: the one reading of the
+    // judgement, and no reading of the word's `positron` written out in the shell.
+    const shell = readText("src/ui/App.tsx");
+    expect(shell).toContain("const itemIsPositron = session !== null && positronInFront(route.value, saidUnder(inFront.value, beganTag, passCount), session.stream.rows, inFront.value);");
+    expect(shell.match(/positronInFront\(/g)).toHaveLength(1);
+    expect(shell).not.toMatch(/inFront\.value\?\.positron/);
+    // What the screen stands at is exact for each drawing of its own: it is said in the layout effect of every drawing whose model, item or Positron mark
+    // changed, and the screen's going is said at its unmount (the test before this one holds both whole).
+    expect(readText("src/ui/item/ItemScreen.tsx")).toContain("  }, [current, shownId, positron, session]);\n  useEffect(() => () => page.current.onShows(null), []);");
   });
 });
 

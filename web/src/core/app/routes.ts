@@ -377,27 +377,44 @@ export function replaceWithPath(history: HistoryPort, pathname: string, state?: 
 // Whether the item on screen is a Positron item, for the title (P9; C11.7),
 // on a page whose route is `shown`. `said` is what the item's screen has
 // said of the pass in front, null while it has said nothing of it; `rows`
-// are the stream's rows as the session holds them.
+// are the stream's rows as the session holds them; `stands` is what that
+// screen last said it shows, under whatever pass it said so, null while it
+// has said nothing or has gone.
 //
 // The item's screen says what it shows once it has a model of the item,
 // which it makes after the root has drawn, so the drawing that opens an item
-// has no word of it yet: the caller hands in only what was said under the
-// pass in front (saidUnder of ui/keys.ts), and never what the screen of an
-// earlier pass said, which is of an item that is in front no more. Until
-// that screen has said, the rows answer for the item the path names, so that
-// a Positron item opened over a personal one is known in the drawing that
-// opens it, and no count shows in the title for that drawing. From then the
-// screen's word is the judgement, whatever the rows say of the path's item:
-// the pass moves on from it, and the entry's path follows a drawing later.
-// A move of the pass begins no new pass, so the rows are not asked there:
-// the screen says the item it came to as its own drawing is committed, and
-// the caller draws again before the browser paints (ItemScreen.tsx and
-// App.tsx), so that this judgement is of the item John sees. An item the
-// rows do not hold, as one opened by its link before the stream has it, is
-// known for no Positron item until its screen says. On every other route no
-// item's screen is shown.
-export function positronInFront(shown: Route, said: { positron: boolean } | null, rows: readonly { tag: string; positron: boolean }[]): boolean {
+// has no word of it yet: the caller hands in as `said` only what was said
+// under the pass in front (saidUnder of ui/keys.ts), and never what the
+// screen of an earlier pass said, which is of an item that is in front no
+// more. Until that screen has said, the rows answer for the item the path
+// names, so that a Positron item opened over a personal one is known in the
+// drawing that opens it, and no count shows in the title for that drawing.
+// From then the screen's word is the judgement, whatever the rows say of the
+// path's item: the pass moves on from it, and the entry's path follows a
+// drawing later. A move of the pass begins no new pass, so the rows are not
+// asked there: the screen says the item it came to as its own drawing is
+// committed, and the caller draws again before the browser paints
+// (ItemScreen.tsx and App.tsx), so that this judgement is of the item John
+// sees. An item the rows do not hold, as one opened by its link before the
+// stream has it, is known for no Positron item until its screen says.
+//
+// The item's screen is one screen through every pass, and it lets go of the
+// item of the pass before only after the drawing that begins the next has
+// been painted. So while what it stands at is a Positron item, the judgement
+// holds, whatever the rows say of the item the new pass begins at: a
+// personal item opened over a Positron one, from its row, by a card or by
+// the browser's Back, shows no count for the drawing in which the Positron
+// item's screen still stands. That screen says what it shows as each drawing
+// of its own is committed, so the hold ends in the drawing that lets the
+// Positron item go. The hold is to `Positron item` alone: a personal item
+// that still stands hides nothing of what the rows say of a Positron item
+// opened over it.
+//
+// On every other route no item's screen is shown.
+export function positronInFront(shown: Route, said: { positron: boolean } | null, rows: readonly { tag: string; positron: boolean }[],
+  stands: { positron: boolean } | null): boolean {
   if (shown.name !== "item") return false;
+  if (stands !== null && stands.positron) return true;
   return said === null ? rows.some((item) => item.tag === shown.tag && item.positron) : said.positron;
 }
 

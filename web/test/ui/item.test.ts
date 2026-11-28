@@ -751,7 +751,7 @@ describe("the frame's place for the item (3.2)", () => {
     expect(text).toContain("}, [app, session, tag, pass, now, timeZone, model]);");
     expect(shell).toContain('replaceWithPath(history, routePath({ name: "stream" }));');
     // Whether the item on screen is a Positron item, for the title, is core's judgement of the pass in front (positronInFront, held by routes.test.ts and keys.test.ts).
-    expect(shell).toContain("const itemIsPositron = session !== null && positronInFront(route.value, saidUnder(inFront.value, beganTag, passCount), session.stream.rows);");
+    expect(shell).toContain("const itemIsPositron = session !== null && positronInFront(route.value, saidUnder(inFront.value, beganTag, passCount), session.stream.rows, inFront.value);");
     expect(shell).toContain("entry.value = cleanHistoryState(history.state);");
   });
 

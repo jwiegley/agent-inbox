@@ -1373,7 +1373,7 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(shell).toContain("const unsubscribe = session.line.subscribe(show);");
     expect(shell).toContain("const title = pageTitle(titleCount(counts), positronOnScreen);");
     // The stream's rows answer for the item the path names until its screen has said, by core's judgement of the title (positronInFront of app/routes.ts, held by routes.test.ts).
-    expect(shell).toContain("positronInFront(route.value, saidUnder(inFront.value, beganTag, passCount), session.stream.rows);");
+    expect(shell).toContain("positronInFront(route.value, saidUnder(inFront.value, beganTag, passCount), session.stream.rows, inFront.value);");
   });
 
   // The row a link brought the page to (the addendum, section 6): the screen

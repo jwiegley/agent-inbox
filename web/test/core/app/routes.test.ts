@@ -602,27 +602,53 @@ describe("the title", () => {
   // and until it has said, what the stream's rows say of the item the path
   // names. What a screen said under an earlier pass is of an item that is in
   // front no more (saidUnder of ui/keys.ts gives null for it, held by
-  // keys.test.ts), and is not read: a Positron item opened over a personal
-  // one is titled `Positron item` in the drawing that opens it, and no
-  // count shows for that drawing.
+  // keys.test.ts), and is not read as a word of the item in front: a
+  // Positron item opened over a personal one is titled `Positron item` in
+  // the drawing that opens it, and no count shows for that drawing. What
+  // that screen stands at is handed in beside it, and is the next test's.
   it("thePositronJudgementOfTheTitleIsOfThePassInFrontAndElseOfTheRows", () => {
     const P: Route = { name: "item", tag: "0123456789abcdef" }, X: Route = { name: "item", tag: "fedcba9876543210" };
     const rows = [{ tag: X.tag, positron: false }, { tag: P.tag, positron: true }];
     // The drawing that opens the Positron item: its screen has said nothing of this pass, and the rows say what it is.
-    expect(positronInFront(P, null, rows)).toBe(true);
-    expect(positronInFront(X, null, rows)).toBe(false);
+    expect(positronInFront(P, null, rows, null)).toBe(true);
+    expect(positronInFront(X, null, rows, null)).toBe(false);
     // An item the rows do not hold, as one opened by its link before the stream has it: no Positron item is known.
-    expect(positronInFront(P, null, [])).toBe(false);
-    expect(positronInFront(P, null, [{ tag: X.tag, positron: true }])).toBe(false);
+    expect(positronInFront(P, null, [], null)).toBe(false);
+    expect(positronInFront(P, null, [{ tag: X.tag, positron: true }], null)).toBe(false);
     // Once the item's screen has said what its pass shows, that is the judgement, whatever the rows say of the path's item: the pass moves on from it, to a
     // Positron item and from one, and the entry's path follows a drawing later.
-    expect(positronInFront(X, { positron: true }, rows)).toBe(true);
-    expect(positronInFront(P, { positron: false }, rows)).toBe(false);
-    expect(positronInFront(P, { positron: true }, [])).toBe(true);
+    expect(positronInFront(X, { positron: true }, rows, { positron: true })).toBe(true);
+    expect(positronInFront(P, { positron: false }, rows, { positron: false })).toBe(false);
+    expect(positronInFront(P, { positron: true }, [], { positron: true })).toBe(true);
     // On every other route no item is on screen, whatever a screen that is going said last.
-    for (const name of ["stream", "history", "fleet", "health", "settings", "pair"] as const) expect(positronInFront({ name }, { positron: true }, rows), name).toBe(false);
+    for (const name of ["stream", "history", "fleet", "health", "settings", "pair"] as const) expect(positronInFront({ name }, { positron: true }, rows, { positron: true }), name).toBe(false);
     // So the title of the drawing that opens the Positron item names no count, where the count was read while the personal item was in front.
-    expect([pageTitle(5, positronInFront(X, { positron: false }, rows)), pageTitle(5, positronInFront(P, null, rows))]).toEqual(["Inbox (5)", "Positron item"]);
+    expect([pageTitle(5, positronInFront(X, { positron: false }, rows, { positron: false })), pageTitle(5, positronInFront(P, null, rows, null))]).toEqual(["Inbox (5)", "Positron item"]);
+  });
+
+  // The fix wave's Task 54, its second fix round (P9; C11.7's title rule). The item's screen is one screen through every pass, and it lets go of the item
+  // of the pass before only after the drawing that begins the next has been painted: for that drawing it shows the earlier item still. Where that item is a
+  // Positron item and the next a personal one, opened from its row, by a card or by the browser's Back, the rows said that a personal item was in front, and
+  // the title read `Inbox (n)` beside the Positron item's screen. So the judgement is handed what that screen last said it shows, whatever pass it said it
+  // under (`stands`), and holds while that is a Positron item: the screen says what it shows as each drawing of its own is committed, so the word is of the
+  // screen John sees, and it is null or another item's in the very drawing that lets the Positron item go.
+  it("theTitleHoldsWhileTheScreenOfAnEarlierPassStillShowsAPositronItem", () => {
+    const P: Route = { name: "item", tag: "0123456789abcdef" }, X: Route = { name: "item", tag: "fedcba9876543210" };
+    const rows = [{ tag: X.tag, positron: false }, { tag: P.tag, positron: true }];
+    // The drawing that begins a new pass at the personal item X while the screen shows the Positron item P: nothing is said of this pass, the rows say X
+    // is personal, and the screen stands at P.
+    expect(positronInFront(X, null, rows, { positron: true })).toBe(true);
+    expect(pageTitle(5, positronInFront(X, null, rows, { positron: true }))).toBe("Positron item");
+    // The same of an item the rows do not hold, as one opened by its link.
+    expect(positronInFront(X, null, [], { positron: true })).toBe(true);
+    // The screen has let P go, and says that it shows nothing: the rows answer for X, and the count shows.
+    expect(positronInFront(X, null, rows, null)).toBe(false);
+    expect(pageTitle(5, positronInFront(X, null, rows, null))).toBe("Inbox (5)");
+    // The other way is as it was: a personal item on the screen of the pass before holds nothing, and the rows say that P, just opened, is a Positron item.
+    expect(positronInFront(P, null, rows, { positron: false })).toBe(true);
+    expect(positronInFront(X, null, rows, { positron: false })).toBe(false);
+    // On a route that is no item's the item's screen is not drawn, whatever it said last as it went.
+    for (const name of ["stream", "history", "fleet", "health", "settings", "pair"] as const) expect(positronInFront({ name }, null, rows, { positron: true }), name).toBe(false);
   });
 
 

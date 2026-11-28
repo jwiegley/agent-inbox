@@ -2678,6 +2678,69 @@ test("noCountShowsInTheTitleAsThePassMovesToAPositronItem", async ({ fresh }, in
   expect(itemWrites(seen), "the one answer, and nothing written to any item the pass came by").toEqual([write(id, "answer")]);
 });
 
+// The fix wave's Task 54, its second fix round (P9; C11.7's title rule): no count shows in the title as a personal
+// item is opened over a Positron item. The item's screen is one screen through every pass, and lets go of the item
+// of the pass before only once the drawing that begins the next has been painted: a personal item's row pressed
+// beside an open Positron item is drawn once with the Positron item's screen still in the detail. The root judged
+// that drawing by the rows alone, that the item opened is a personal one, and wrote `Inbox (n)` as it was committed:
+// the tab read a count beside a Positron item for that frame. The title holds `Positron item` now while the item's
+// screen, as it last said, shows a Positron item, and the screen says that it shows none in the very drawing that
+// lets the item go.
+//
+// dev-positron asks a question, which hera says twice, and its item is opened from its row. From there the page is
+// watched at every change of its document. dev-menu's question, a personal one, is opened from its row, the Positron
+// item's from its own, and both once more: at each press on dev-menu's row the Positron item's screen stands in the
+// detail for a drawing, and at each press on the Positron item's row the screen comes to show it, which the watcher
+// reads. Every title it read beside the Positron item's screen was `Positron item`, and once the personal item
+// shows the title is the Inbox's. The question is answered as it reads, so that it stands for no later test.
+test("noCountShowsInTheTitleAsAPersonalItemOpensOverAPositronItem", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a window whose tab shows the title, with the item beside its list");
+  test.setTimeout(STILLNESS_TEST_MS);
+  openForm("dev-menu");
+  const seen = watch(fresh);
+  const { page } = await pairIn(fresh, uniqueName("title"));
+  const id = "ask:" + declare("dev-positron", ["--ask", "Keep the fixture berth as it is?", ...KEEP_OR_NOT, "--blocking"]);
+  scan();
+  await openStream(page);
+  const item = page.getByTestId("item"), row = rowOf(page, id), menu = question(page, "dev-menu");
+  // hera says a question just declared at one revision and then at the next, seconds later: the row is left until it has said both.
+  await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
+  await page.waitForTimeout(SECOND_WORD_MS);
+  await expect(row).toBeVisible();
+  await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+  const menuId = (await menu.getAttribute("data-item")) ?? "";
+
+  // The Positron item, opened from its row, beside the list: its screen is marked a Positron item's, under its title.
+  const openPositron = async (): Promise<void> => {
+    await row.getByTestId("row-open").click({ position: ROW_START });
+    await expect(item).toHaveAttribute("data-item", id, { timeout: ROW_WAIT_MS });
+    await expect(item).toHaveAttribute("data-positron", "true");
+    await expect(page).toHaveTitle("Positron item");
+  };
+  await openPositron();
+
+  // Under the watcher: dev-menu's row is pressed beside the Positron item, twice, with the Positron item opened again between.
+  const titles = await watchTheTitleBesideAPositronItem(page);
+  for (const round of [1, 2]) {
+    await menu.getByTestId("row-open").click({ position: ROW_START });
+    await expect(item, "the personal item shows, round " + String(round)).toHaveAttribute("data-item", menuId, { timeout: ROW_WAIT_MS });
+    await expect(item).not.toHaveAttribute("data-positron", "true");
+    await expect(page).toHaveTitle(/^Inbox( \(\d+\))?$/);
+    await openPositron();
+  }
+  const read = await titles();
+  expect(read.beside, "the title was read beside the Positron item's screen").toBeGreaterThan(0);
+  expect(read.others, "every title read beside a Positron item's screen").toEqual([]);
+
+  // The question is answered as it reads: hera takes the answer, and the pane is typed it once.
+  await expect(item).toHaveAttribute("data-bar", "options", { timeout: ROW_WAIT_MS });
+  const typed = typedIn("dev-positron");
+  await option(page, "A").click();
+  await expect.poll(() => seen.responses("POST", write(id, "answer")).map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+  await typedOnce("dev-positron", typed, KEPT);
+  expect(itemWrites(seen), "the one answer, and nothing written to the personal item").toEqual([write(id, "answer")]);
+});
+
 // Case 33 of the reviews' list, what stands over the list (the look-and-feel addendum, 4.15; `drawn` of
 // src/core/stream/over.ts, `standsAsSheet` of src/core/stream/screen.ts). A sheet is a modal dialog, which the
 // browser draws above the cover of a hidden page: the drawing that covers the root draws none, and lets go of it

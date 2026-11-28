@@ -796,7 +796,8 @@ export function saidUnder<S extends { under: SaidUnder }>(said: S | null, tag: s
 // entry that names no item, as one opened by its link, gives none until the
 // screen says. On every other route nothing is in front, whatever a screen
 // that is going said last. The title's judgement of a Positron item takes
-// the same rule (positronInFront of core/app/routes.ts).
+// the same rule, and holds beside it while the screen of an earlier pass
+// still shows a Positron item (positronInFront of core/app/routes.ts).
 export function inFrontOf(route: Route, entry: HistoryState, shown: { id: string | null } | null): { itemId: string | null } {
   if (route.name !== "item") return { itemId: null };
   return { itemId: shown === null ? entry.item_id ?? null : shown.id };
