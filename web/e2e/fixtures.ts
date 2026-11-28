@@ -256,9 +256,12 @@ function historyAsked(context: number, now: number): number[] {
 export async function historyPaced(page: Page): Promise<void> {
   const context = serials.get(page.context());
   if (context === undefined) return;
-  for (;;) {
+  // Two waits at the most: a context that still asks for five pages in each minute while this waits is at fault (a
+  // read tried again and again), and the wait would otherwise never end, with no limit of the test's to end it.
+  for (let waits = 0; ; waits += 1) {
     const now = Date.now(), pages = historyAsked(context, now);
     if (pages.length < HISTORY_PAGES_A_SHOWING) return;
+    if (waits === 2) throw new Error("historyPaced: after two waits the context still asked for " + String(pages.length) + " pages of the history in the last minute");
     // Once the fifth newest of them is a minute old, four are left.
     const wait = (pages[pages.length - HISTORY_PAGES_A_SHOWING] ?? now) + MINUTE_MS + PAST_THE_MINUTE_MS - now;
     base.info().setTimeout(base.info().timeout + wait);

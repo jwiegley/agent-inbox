@@ -1335,6 +1335,9 @@ test("aFoldedLineLongerThanItsColumnHoldsNoAnchorAndTheOpenMessageDrawsItWithIts
   const end = await alter(page, MESSAGES_OF_A_CHAT, (json) => {
     const heras = member(json, "messages");
     if (typeof json !== "object" || json === null || !Array.isArray(heras)) return json;
+    // A page that holds no message is hera's answer to the page before the test's own message, which the list asks for
+    // once that message, the chat's oldest, is scrolled into view in a chat longer than one page: it goes back as served.
+    if (heras.length === 0) return json;
     const times = heras.flatMap((one: unknown) => {
       const at = member(one, "at"), time = typeof at === "string" ? parseWireTime(at) : null;
       return time === null ? [] : [time];
@@ -1345,7 +1348,8 @@ test("aFoldedLineLongerThanItsColumnHoldsNoAnchorAndTheOpenMessageDrawsItWithIts
       chat_id: chatId, message_id: FOLDED_ID, seq: 1, rev: 1, from: "agent", via: null, device_id: null, at: formatWireTime(Math.min(...times) - FOLDED_BEFORE_MS),
       text: FOLDED_TEXT, format: "markdown", ask: null, binding: null, divider: null, after_other_input: false, delivery: null, withheld: false,
     };
-    return { ...json, messages: [...heras, folded] };
+    // The test's message is the chat's oldest, so nothing is earlier than this page (as `ownLongChat` of chat-scroll.spec.ts says of its own).
+    return { ...json, messages: [...heras, folded], more: false };
   });
   try {
     await openChat(page, PROSE);
