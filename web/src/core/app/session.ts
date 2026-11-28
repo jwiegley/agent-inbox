@@ -361,7 +361,8 @@ export class InboxSession {
   // What John chose and typed in a steward's letter sheet, by item id, while
   // that sheet is away: in memory, and a Positron item's goes at the purge.
   // A personal item's condition is in the store of drafts too, and outlives
-  // a reload; the letter never is.
+  // a reload, until its sheet is sent or its item leaves the stream; the
+  // letter never is.
   readonly letters: KeptLetters;
   // Whether a sync has ended on what the stream shows: false before the first
   // sync on a cache no sync has confirmed, and from a resynced change until
@@ -374,7 +375,10 @@ export class InboxSession {
   // only while it is true, so that a call that comes back once the page is
   // hidden opens no chat that would read Positron text after the purge; and
   // each time it turns true the Positron chats that a screen shows are read
-  // again.
+  // again. It is the sign of an idle spell's end too, by John's input
+  // anywhere on the page or the page's coming to the front: the model of
+  // an item's screen and the lists of pinned questions look again at it,
+  // and read whole what the spell kept them from (`idled`).
   readonly shows = new Cell<boolean>(false);
   // The held Chat whose chat was pushed over the screen of the item it was
   // asked on, in memory: null while none was. The screen that pushes a chat
@@ -741,8 +745,9 @@ export class InboxSession {
 
   // Whether the page stands in an idle spell: from the purge of ten idle
   // minutes until John's next input or the page's next coming to the front.
-  // The session reads nothing by itself meanwhile (`tick`), and an item's
-  // screen reads no item whole, a personal one no more than a Positron one.
+  // The session reads nothing by itself meanwhile (`tick`), and neither an
+  // item's screen nor a list of pinned questions reads an item whole, a
+  // personal one no more than a Positron one.
   get idled(): boolean {
     return this.#idled;
   }
@@ -1175,7 +1180,13 @@ export class InboxSession {
 
   // A key or a pointer went down: presence's touch, reported at most every
   // 10 s while in front; the filter's idle clock; and the idle purge's, whose
-  // spell it ends.
+  // spell it ends. The page's root says the same of two acts of John's that
+  // its document hears no input of, each before it takes the route: a click
+  // on a push card that the worker routes into this window, and the
+  // browser's Back and Forward (ui/App.tsx). They are his return as a key
+  // is, so an item he opens by either is read whole at once. The end of a
+  // spell is told by `shows`, which the item's screen's model hears as the
+  // chats' lists do.
   inputNoted(): void {
     if (this.#closed) return;
     const at = this.#now();
@@ -1507,10 +1518,14 @@ export class InboxSession {
   // from then on, by what the session holds of it (`letters`).
   // The write is the store's own, with nothing awaited here; one the store
   // refuses, as once the pairing has ended, deletes nothing.
+  //
+  // Where the snapshot takes out of the stream an item that was in it, the
+  // cache holds the item no longer, and the condition the store of drafts
+  // kept of its letter sheet, never sent, goes with it (`letters.left`).
   #place(item: Item, held: Item | null): void {
     if (item.positron && held?.positron !== true) void this.#drafts.set(item.id, null, { positron: true }).catch(() => undefined);
     if (item.stream === null) {
-      this.#inStream.delete(item.id);
+      if (this.#inStream.delete(item.id)) this.letters.left(item.id);
       this.#leave(item);
     } else {
       this.#departed.delete(item.id);
@@ -1531,7 +1546,9 @@ export class InboxSession {
   // A resync's change: the stream's items become exactly its snapshots that
   // are in the stream. An item held besides is out of the stream as far as
   // the page can tell, in a state hera has not said, so its snapshot is kept
-  // marked as superseded.
+  // marked as superseded; the cache holds it no longer, and the condition
+  // stored of its letter sheet goes, as where a snapshot takes an item out
+  // (`place`).
   #replace(snapshots: readonly Item[]): void {
     this.#reads.forget();
     const brought = new Set(snapshots.map((snapshot) => snapshot.id));
@@ -1540,6 +1557,7 @@ export class InboxSession {
       if (brought.has(item.id)) continue;
       this.#leave({ ...item, superseded: true });
       this.#outdate(item.id);
+      this.letters.left(item.id);
     }
     this.#inStream = new Map();
     for (const snapshot of snapshots) this.#place(kept(snapshot), before.get(snapshot.id) ?? this.stored(snapshot.id));

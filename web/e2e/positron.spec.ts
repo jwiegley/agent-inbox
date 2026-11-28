@@ -347,7 +347,9 @@ async function wholeReadsAsHeraServed(page: Page, seen: Watched): Promise<() => 
 // more than a Positron one (`refresh` of src/core/item/screenModel.ts, the
 // session's `idled`; the unit test
 // `anIdlePageReadsNoItemWholeUntilJohnsNextInput`): an idle page asks
-// nothing. His next input reads both, once each (`touched`).
+// nothing. His next input reads both, once each: the session hears it, and
+// the item's model hears the session (its `shows`; the fix wave's Task 53).
+// Cases 34 and 37 each pin that their pass has such an item.
 function nextInPass(seen: Watched, shown: string): string | undefined {
   return seen.paths("GET").filter((path) => WHOLE_READ.test(path) && path !== shown).at(-1);
 }
@@ -643,6 +645,10 @@ test("aPositronReplysTextIsGoneAfterAHiddenPageAndAfterTheIdlePurge", async ({ f
     // The words typed again, and ten idle minutes by the page's clock: the sheet is gone, no field holds the words, and the page asked for nothing.
     await field.fill(NEVER_SENT);
     await expect(field).toHaveValue(NEVER_SENT);
+    // The pass has an item next, read whole too, as case 37's has: so the purge takes two whole copies, and the idle page has what it could ask for.
+    await expect.poll(() => nextInPass(seen, "/v1/items/" + id), "the item next in the pass, read whole").toBeDefined();
+    const wholeReads = (): string[] => seen.paths("GET").filter((path) => WHOLE_READ.test(path));
+    await expect.poll(() => wholeReads().every((path) => seen.responses("GET", path).length > 0), "hera's answers to the reads of an item whole").toBe(true);
     await stopClock(page);
     await end();
     const before = asked(seen), endServed = await wholeReadsAsHeraServed(page, seen);
@@ -676,9 +682,10 @@ test("aPositronReplysTextIsGoneAfterAHiddenPageAndAfterTheIdlePurge", async ({ f
 // Case 37 of the reviews' list (the screens' review, N16, ruling Q23; the design, section 8: `itemKey` of
 // src/ui/keys.ts, to which every key is John's input first, and `touched` of src/core/item/screenModel.ts). After
 // ten idle minutes the Positron text goes, and the page may hold it again from John's next key or press. The
-// session hears every key by itself, and reads nothing of an item for it: it is the item's screen that tells its
-// model of the key, and the model that looks again where it shows a Positron item whose text is not there. So a
-// key alone, with no press and no tick between, brings the text back.
+// session hears every key by itself, and reads nothing of an item for it: the item's model hears the session's
+// sign that the page may show text again and looks again at once (the fix wave's Task 53), and the item's screen
+// tells its model of the key besides, which then finds nothing more to ask. So a key alone, with no press and no
+// tick between, brings the text back, by one read of the item.
 //
 // The ten minutes are the page's clock's (tenIdleMinutes), and what the page signs under that clock hera refuses
 // (the parity plan's decision 12): so each read of an item whole is answered by the test, with the body that hera

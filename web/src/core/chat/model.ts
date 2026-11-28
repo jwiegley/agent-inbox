@@ -375,6 +375,23 @@ function standingAtHead(texts: readonly string[], draft: string): number[] {
   return found;
 }
 
+// The stored draft `stored` without those of `told` that stand at its head
+// one after another, each as whole lines (`standingAtHead`), and that the
+// composer's `draft` holds on lines of its own: the words another window
+// wrote before the stored draft and told this composer of, which it took
+// from the telling. The empty text where nothing else is stored; `stored`
+// itself where none of them stands at its head, or the composer holds the
+// first that does no longer.
+function withoutTold(stored: string, told: readonly string[], draft: string): string {
+  let rest = stored;
+  for (const index of standingAtHead(told, stored)) {
+    const text = told[index];
+    if (text === undefined || !("\n" + draft + "\n").includes("\n" + text + "\n")) break;
+    rest = rest === text ? "" : rest.slice(text.length + 1);
+  }
+  return rest;
+}
+
 // Whether `whole` is exactly some of `texts`, those at the indexes `among`,
 // each once at most and each on lines of its own, one after another, before
 // `kept` (`putBefore`): their indexes in the order they stand, or null
@@ -482,6 +499,12 @@ export class ChatModel {
   // (`keepDraft`), and `#draftOwed` notes that a write was asked for.
   #firstRead: "none" | "reading" | "over" = "none";
   #draftOwed = false;
+  // The words that another window's telling of an Undo brought back to the
+  // composer while the first read was under way (`undoneElsewhere`), in the
+  // order they came: the stored draft that read ends on holds them at its
+  // head too, where that window's flow wrote them, and they are joined once
+  // (`endFirstRead`). Empty once the read is over.
+  #toldWhileReading: string[] = [];
   // The texts that are John's to send again under the id they went under, by
   // that id, until hera's list shows the message: each came back to the
   // composer out of the outbox, or stayed with him after a send that may
@@ -919,7 +942,10 @@ export class ChatModel {
   //   whatever a key of John's had written there since the other window's
   //   write. They are not put back where the composer holds them at its
   //   head already, as after a load that read the stored draft, nor where
-  //   it took this message's words before (`#undoneTaken`).
+  //   it took this message's words before (`#undoneTaken`). Words that come
+  //   back while the first read of the stored draft is under way are noted
+  //   (`#toldWhileReading`): that read ends on a stored draft which holds
+  //   them too, and joins them no second time (`endFirstRead`).
   // - A message told with its words is this model's to follow no longer:
   //   it is neither queued nor awaited from here, so no reading of the
   //   outbox judges its departure and puts the words back again, and the
@@ -933,7 +959,10 @@ export class ChatModel {
       this.#letGoOfUndone(id);
     } else if (text !== null && !this.#undoneTaken.has(id)) {
       this.#undoneTaken.add(id);
-      if (!standsAtHead(text, this.#draft)) this.#comesBack(text);
+      if (!standsAtHead(text, this.#draft)) {
+        this.#comesBack(text);
+        if (this.#firstRead === "reading") this.#toldWhileReading.push(text);
+      }
     }
     if (text !== null) {
       this.#queued.delete(id);
@@ -1641,7 +1670,16 @@ export class ChatModel {
   // already. A fetch that failed lands no page, and the message stays
   // awaited for the next; so it does while the chat is Positron's, whose
   // turn takes its queued messages back itself.
+  //
+  // Those the page judges are judged together, as the departed are
+  // (`departed`): which of them stand at the composer's head, one after
+  // another, is read once, of the composer as the page found it
+  // (`standingAtHead`), and each of those is kept where it stands. Judged
+  // one by one, the second of two that stand there is not at the head, and
+  // one put back before the composer moves the next off it: its words
+  // would come back a second time.
   #judgeAwaited(asked: number): void {
+    const judged: { id: string; text: string }[] = [];
     for (const [id, since] of [...this.#awaited]) {
       const text = this.#queued.get(id);
       if (text === undefined) {
@@ -1650,7 +1688,11 @@ export class ChatModel {
       }
       if (asked <= since || this.#isPositrons()) continue;
       this.#awaited.delete(id);
-      if (standsAtHead(text, this.#draft)) this.#keepAtHead(id, text);
+      judged.push({ id, text });
+    }
+    const atHead = new Set(standingAtHead(judged.map((one) => one.text), this.#draft));
+    for (const [index, { id, text }] of judged.entries()) {
+      if (atHead.has(index)) this.#keepAtHead(id, text);
       else this.#putBack(text, L.notSentSend, id);
     }
   }
@@ -2112,6 +2154,14 @@ export class ChatModel {
   // draft and its owed write all the same, and shows nothing of it: the
   // words John typed in that moment are his.
   //
+  // Words that another window's telling brought back during the read
+  // (`#toldWhileReading`) stand at the stored draft's head too, where that
+  // window's flow wrote them before it told of them. Those of them the
+  // stored draft holds there, one after another, and the composer still
+  // holds on lines of their own, are the same words: the stored draft is
+  // joined without them, and where nothing of it is left the composer
+  // stands as it is.
+  //
   // Send waits either way: after a join as after any (`joined`), and where
   // the stored draft filled an empty composer because it arms Send at the
   // chat's first drawing by words John did not type in it (`fromStore`).
@@ -2119,13 +2169,16 @@ export class ChatModel {
     this.#firstRead = "over";
     let owed = this.#draftOwed;
     this.#draftOwed = false;
-    if (kept !== null && !this.#chat.positron && this.#draft !== kept) {
+    const told = this.#toldWhileReading;
+    this.#toldWhileReading = [];
+    const rest = kept === null ? null : withoutTold(kept, told, this.#draft);
+    if (rest !== null && rest !== "" && !this.#chat.positron && this.#draft !== rest) {
       if (this.#draft === "") {
-        this.#fromStore(kept);
+        this.#fromStore(rest);
       } else {
         owed = true;
         this.#joined();
-        this.#draft = this.#draft + "\n" + kept;
+        this.#draft = this.#draft + "\n" + rest;
       }
     }
     if (owed) this.#keepDraft();

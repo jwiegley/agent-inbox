@@ -3191,13 +3191,14 @@ What the tests found of hera, of the engines and of the page:
   prompt, and the first bundle served, `web/dist` never touched.
 
 **Web push in development** (`e2e/push.spec.ts`; the design's 10.2 and
-section 11's push testing; the contracts' C7.10; Review Focus 4). Seven tests
+section 11's push testing; the contracts' C7.10; Review Focus 4). Nine tests
 against the fixture fleet and its fake push service, four in the four
-projects and three in the two Chromium projects, each on a device of its
+projects and five in the two Chromium projects, each on a device of its
 own whose page its service worker controls. No real push service is ever
 called. `AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/push.spec.ts
---project=<name>` runs the file for one project, in about a minute in a
-WebKit project and three and a half in a Chromium project.
+--project=<name>` runs the file for one project, in about a minute and a
+half in a WebKit project and six in a Chromium project (measured in the two
+desktop projects on 2026-11-27, at a load of 5 to 10).
 
 *What web push needs of a development gateway*, which a run's setup does by
 itself (above, "The bundle a run serves, and web push") and a build session
@@ -3254,6 +3255,7 @@ made of it and the click's path are the client's code, unchanged.
 | `aSubscriptionThePushServiceEndedIsMadeAgainAtTheNextOpen` | with the fake told to answer 410, a test push: the fake answers hera's one call 410, Health's row reads `off \u00B7 0 browsers`, and the browser still holds its subscription. The fake told 201 again and the page loaded anew: its `GET /v1/push` is served the row `expired`, under the same hash; the browser's subscription is another, at another endpoint of the fake's; that load's `PUT` carries it, and hera's row of it is `ok`; Health reads `ok \u00B7 1 browser` and Settings `127.0.0.1 \u00B7 ok` | all four |
 | `aRecordedCardIsShownAndItsTapOpensTheItem` | with push on and the page put away, a blocking poll declared for `dev-prose`: the fake holds hera's `item` payload for it, the nine keys, `POLL ! \u00B7 dev-prose \u00B7 hera` over a body that holds the ask, `level` `active`, `path` `/item/<tag>`. Handed to the page's worker, it shows one card with that title, that body and that tag, not silent, and the badge is the payload's count. Its tap: the page, in the window it had, is at `/item/<tag>` and shows that poll with its options, and the card is gone. The poll is then answered, so that none is left standing | Chromium |
 | `aCardPressedForTheItemUnderItsPaneBringsTheItemToTheFront` | John's J64 (the parity pass's Task 49), by the same staging: the card's tap opens its item, and Pane covers the item with `dev-prose`'s pane. The same card handed to the worker again and tapped: the pane is gone, the item's screen shows that item at the same address, `history.state` is `{ v: 1 }` and the history is one entry longer. The browser's Back shows the pane over the item again, and the pane's own way back the item. The poll is then answered | Chromium |
+| `aCardClickedOnAVisibleIdlePageShowsItsItemsContextWithNoKey` | the fix wave's Task 53 (the whole-branch review's C21), by the same staging, on a device whose clock is the test's: the page shown again, on the Fleet, and ten idle minutes by its clock, after which the Fleet's line reads `Hidden while this page is idle`, with the clock the machine's again too. The card handed to the worker and clicked, and nothing pressed on the page: the page is at `/item/<tag>` and shows that poll, with its options and with its context, which holds the ask, of one read of the item whole. The poll is then answered | Chromium |
 | `aReplacementTakesTheCardsPlaceSilently` | the same staging, and the poll answered, A, which hera types into the session's pane and records: the fake holds a `replacement` under the card's own tag, the card's title over `Answered A \u00B7 <n> s \u00B7 HH:MM`, `level` `passive`, `path` `/item/<tag>`. The card's payload handed to the worker, and then the line's: one card of that tag still, now with the line's body, and `silent` true | Chromium |
 | `aForgedPayloadShowsTheFixedCardAndItsTapOpensTheStream` | Review Focus 4. A payload with every key in its form but `path`, which is `https://evil.example/login`: the one card reads `Agent inbox` and `Open it in the app to read it whole.` under the tag `inbox-unread`, with nothing of the payload in it, its title, its body, its tag and its path, and its count never reaches the badge; its tap shows `/stream` in the window there was, the profile has no other page, and the guard holds no request to another origin. The text `not json`: the same card and the same tap | Chromium |
 
@@ -3939,33 +3941,67 @@ and once it may again it loads each item it draws that needs it, the one
 next in the pass with the one shown. The session says whether the page
 stands in an idle spell (`idled` of `src/core/app/session.ts`: from the
 purge of ten idle minutes until John's next input or the page's next coming
-to the front); the model's `refresh` reads nothing while it does, and
-`touched`, John's input on the item's screen, looks again where the last
-drawing read nothing for that reason. A purge that is no idle spell's, with
-the page in front and hera heard, reads again at once, as before. Held by
-`anIdlePageReadsNoItemWholeUntilJohnsNextInput`,
+to the front); the model's `refresh` reads nothing while it does. A purge
+that is no idle spell's, with the page in front and hera heard, reads again
+at once, as before. Held by `anIdlePageReadsNoItemWholeUntilJohnsNextInput`,
 `anIdlePageReadsNeitherThePositronItemShownNorTheItemNextInItsPass` and
 `aPurgeThatIsNoIdleSpellsReadsTheItemsDrawnAgainAtOnce` of
-`test/core/item/screenModel.test.ts`, and end to end by cases 34 and 37:
-with the idle spell no longer asked in `refresh` both cases fail on the one
-read, seen in `chromium-desktop`. That a purge ends every whole copy, a
-personal item's too, stands as it was
+`test/core/item/screenModel.test.ts`, and end to end by cases 34 and 37,
+each of which pins that its pass has an item next: with the idle spell no
+longer asked in `refresh` both cases fail on the one read, seen in
+`chromium-desktop`. That a purge ends every whole copy, a personal item's
+too, stands as it was
 (`leavingTheFrontDropsEveryCopyAndThePositronTextOfEachVersionShown` of
 `test/core/item/copies.test.ts`, the Swift's `ItemCopies` carried;
 `heraNoLongerHeardThePageHiddenAndAPurgeEachEndEveryCopy` of
-`test/core/app/session.test.ts`). What the rule costs: a personal item
-shown on a page that John reads for ten minutes without a key or a press
-stands from then on as its snapshot gives it, without its context, until
-his next key or press on the item's screen, as in the Swift app. Two things
-beside it are left as built, for the fix wave. The questions pinned over a
-chat (`src/core/chat/questions.ts`) still read a personal question whole at
-once after an idle purge, where the Swift's `OpenQuestionsView` loads none
-while the app has idled; no case of the parity pass stages an idle purge on
-a chat. And an input of John's that the item's screen is not told of, a
-press elsewhere on the page, ends the idle spell and tells the item's model
-nothing, so that the copies come with the model's next drawing, a minute
-off at the most, where the Swift's pager loads again as soon as it may;
-which is how a Positron item's text has come back since N16.
+`test/core/app/session.test.ts`). What the rule costs: a personal item shown
+on a page that John reads for ten minutes without a key or a press stands
+from then on as its snapshot gives it, without its context, until his
+return, as in the Swift app.
+
+**What an idle page asks, and what ends its spell** (the fix wave's Task 53:
+the whole-branch review's C21, and the two matters the paragraph above left
+for the fix wave by the ruling of 2026-11-27 04:19). An idle page asks hera
+nothing: the session's tick reads nothing, an item's screen reads no item
+whole, and neither does a list of pinned questions, over a chat or on a
+detail (`#draw` of `src/core/chat/questions.ts`, which asked for a personal
+question whole at once after the purge until this task;
+`anIdlePageReadsNoPinnedQuestionWholeUntilJohnsNextInput` of
+`test/core/chat/questions.test.ts`). The spell ends by John's return, which
+is one of four things. A key, a press or an edit anywhere in the document
+(`watchInput` of `src/ports.ts`). The page's coming to the front. A click on
+a push card that the worker routes into this window, and the browser's Back
+and Forward: the document hears no input of either, and a window that was
+visible all along hears no change of its visibility, so the root tells the
+session of each before it takes the route (`inputNoted`, called where
+`src/ui/App.tsx` takes the worker's `open` message, once core's check has
+taken the message, and in its `popstate` handler; held as text by
+`theRootHearsTheWorkerAndPushesOnlyTheRouteCoreMakesOfAMessage` of
+`test/ports.test.ts`). Before that, an item opened by a card on a window
+left visible and untouched for ten minutes was drawn from its bare snapshot,
+the question and its options with no context, for as long as John pressed
+nothing, and his first press could be the answer's own. Whatever ends the
+spell, the session says so by one sign, `shows` turning true, and the item's
+model hears that sign itself and looks again at once, as the lists of pinned
+questions are drawn again at it: so an input elsewhere on the page, in the
+list beside the item or on the navigation, brings the item's context back at
+once, where it came with the model's next drawing, a minute off at the most.
+The screen's own word to its model (`touched`) stays for a Positron item
+whose text is not there. Held by
+`johnsReturnByACardOrByBackEndsTheIdleSpellBeforeTheItemItOpensIsDrawn` and
+`anIdleSpellsEndIsToldTheItemsModelAtOnceByTheSessionsOwnSign` of
+`test/core/item/screenModel.test.ts`, and end to end by
+`aCardClickedOnAVisibleIdlePageShowsItsItemsContextWithNoKey` of
+`e2e/push.spec.ts`, in the two Chromium projects: with the root's call at
+the worker's message taken out, the item the card opened stood without its
+context (seen in `chromium-desktop`). That case stages its ten minutes on
+the Fleet, whose list says `Hidden while this page is idle` for as long as
+the spell stands, and puts the clock back to the machine's before the card
+is clicked, so that the one read the click brings is hera's to answer. A
+browser's Back that the page itself asks for, as its own way back does,
+tells the session the same: it follows a key or a press of his, at once or
+once that press's write has its answer, and the key or the press had ended
+the spell already.
 
 **A finger's tap on a control that is drawn waiting ends John's writing**,
 in Playwright's WebKit and in its Chromium with touch (found by the parity
@@ -4731,8 +4767,15 @@ Positron** (the parity pass's Task 30; C1.6, the design's 7.3).
   sheet opened on, or the session's newest snapshot, which may have turned
   while the sheet stood open. A record whose item's sheet is never sent,
   as where the question was answered by an option's button or went away,
-  stays until the pairing's end: it is a personal item's words, and is read
-  only by a sheet of that item.
+  goes when its item leaves the stream, and so the cache, by a snapshot that
+  says so or at a resync that brings the stream without it (the fix wave's
+  Task 53; `left` of `KeptLetters`, which the session calls where it takes
+  an item out of the stream;
+  `aStoredConditionWhoseSheetWasNeverSentGoesWhenItsItemLeavesTheStream` of
+  `test/core/app/session.test.ts`). What the page's memory keeps of the
+  sheet stays for the session, so that an Undo which brings the item back
+  finds the words again; a record of an item that left while the cache was
+  emptied, as after seven days away, stays until the pairing's end.
 - **What Reload asks.** `Reload and lose the reply you began?` (accepted by
   John as written, J52) is asked only while a letter is chosen on a personal
   item's kept sheet. A condition alone is in the store and asks nothing.
@@ -8315,21 +8358,42 @@ can meet:
   limit; and whether an answer's id that hera refused is to be spent, as a
   write's id is, so that a later answer under it by a copied key is refused,
   is the whole-branch review's to weigh (the review of Task 8).
-- A `sending` mark of a write whose reply was lost can outlast its minute on a
-  live stream that brings no sync page: it is to end at a tick (Task 13).
+- A `sending` mark of a write whose reply was lost could outlast its minute on
+  a live stream that brings no sync page: it ends at the session's tick since
+  the fix wave's Task 53, a minute after the write's request by the device's
+  clock, as a sync served then ends it (Task 13; `tick` and `dropUnheld` of
+  `src/core/item/answerFlow.ts`;
+  `aLostWritesSendingMarkIsEndedAtTheTickAMinuteAfterItsRequest` of
+  `test/core/item/flowText.test.ts`). An answer, a Reply and a held Chat are
+  settled by what their item says alone, as before
+  (`noTickDropsAnAnswerWhoseUndoWaitsForASync` of
+  `test/core/item/answerFlow.test.ts`).
 - The page's title is to take what is in front in the drawing that opens it,
   as the inspector does since Task 16, so that no count shows for one drawing
   as a Positron item opens over a personal one (P9).
 - `More options` on a panel is to be drawn waiting inside the settle time,
   where a press there opens nothing and says nothing today (Task 24); the
   stream's row Chat is to tell the session of no correction, as the item's
-  screen and the History do (Task 25); and a stored condition whose sheet is
-  never sent is to go when its item leaves the cache, where it stays until the
-  pairing's end today (Task 30).
-- The questions pinned over a chat still read a personal question whole at
-  once after an idle purge, and an input of John's elsewhere on the page is
-  not told to the item's screen, which then reads its items again a minute off
-  at the most (Task 34; above, "An idle page reads no item whole").
+  screen and the History do (Task 25).
+- A stored condition whose sheet was never sent stayed until the pairing's
+  end: it goes when its item leaves the stream, and so the cache, since the
+  fix wave's Task 53 (Task 30; above, "What the stores keep of a reply begun,
+  and of an item that turned Positron").
+- The questions pinned over a chat read a personal question whole at once
+  after an idle purge, and an input of John's elsewhere on the page was not
+  told to the item's screen, which then read its items again a minute off at
+  the most: neither stands since the fix wave's Task 53, which also made a
+  click on a push card and the browser's Back and Forward his return to an
+  idle page (Task 34 and the whole-branch review's C21; above, "What an idle
+  page asks, and what ends its spell").
+- With that task came three smaller mends of the core, which John could meet
+  only in a rare race between two windows, if at all: every order of records
+  that ends on a tie-break by an id takes the one comparison of two names
+  (`byCodeUnit`; Task 15); the messages a chat's model awaits hera's page for
+  are judged together when it lands, so that two whose words stand at the
+  composer's head are each kept and neither comes back twice; and words that
+  another window's Undo tells a composer of while its first read of the stored
+  draft is under way are joined once with what that draft holds (Task 21).
 - A finger's tap on a chip that is drawn waiting ended John's writing and
   opened the pinned panel under the finger, in Playwright's phone Chromium:
   the rule is to be found in `src/core/chat/writing.ts` (Task 34; his row
@@ -8389,7 +8453,10 @@ the pages behave" and "What you give up for now".
   mend: `listStep` of `core/app/routes.ts`).
 - **An idle page asks hera nothing**: a personal item shown through ten idle
   minutes stands as its snapshot gives it, answerable and without its context,
-  until his next key or press on the item's screen (Task 34's mend).
+  until his return: a key or a press anywhere on the page, a click on a push
+  card, the browser's Back or Forward, or the page's coming to the front (Task
+  34's mend; the fix wave's Task 53 for all but a key or a press on the item's
+  own screen).
 - **A window narrowed from two panes to one keeps the item's screen and its
   open sheet** (Task 37's mend); a phone turned from its side to upright met
   the loss.

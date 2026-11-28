@@ -94,7 +94,7 @@ const NOTHING: Arranged = { blocking: [], rest: [], counts: null, members: new S
 // width and in digits (C0.3), so its text sorts as its moments do.
 function bySinceThenId(a: Item, b: Item): number {
   if (a.since !== b.since) return a.since < b.since ? -1 : 1;
-  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  return L.byCodeUnit(a.id, b.id);
 }
 
 // The rows of the items whose `stream` is not null and that are not being

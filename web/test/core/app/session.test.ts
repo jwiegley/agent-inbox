@@ -437,6 +437,54 @@ describe("one session for a pairing: the plan's own cases", () => {
     expect([b.session.letters.of(STQ), b.session.reloadDrops()]).toEqual([null, null]);
   });
 
+  // W7's Task 53 (Task 30's residue, left for the fix wave). A condition
+  // typed into a letter sheet that is never sent, the question answered by
+  // an option's button, in the pane or gone, stayed in the store of drafts
+  // until the pairing's end: nothing pruned it when its item left. It goes
+  // now as its item leaves the stream, and so the cache: by a snapshot that
+  // says so, and at a resync that brings the stream without it. A snapshot
+  // that keeps the item in the stream keeps the record. What memory holds
+  // of the sheet stays for the session's life, as before: should the item
+  // come back, at an Undo of the answer that took it, its sheet opens on
+  // those words again.
+  it("aStoredConditionWhoseSheetWasNeverSentGoesWhenItsItemLeavesTheStream", async () => {
+    const CONDITION = "only on the staging lock";
+    const steward = sample(STQ);
+    const typedOn = async (): Promise<Bench> => {
+      const b = await bench();
+      await live(b);
+      await b.session.changed(page([steward]));
+      new ConditionSheet(b.session.flow, () => show(steward), b.session.letters).type(CONDITION);
+      await settle();
+      expect(await keysOf(b.db, "drafts")).toEqual(["condition:" + STQ]);
+      return b;
+    };
+    // A later snapshot that keeps the question in the stream keeps the record.
+    const b = await typedOn();
+    await b.session.changed(frame(sample(STQ, { seq: steward.seq + 1, rev: steward.rev + 1 })));
+    await settle();
+    expect(await recordsOf(b.db, "drafts")).toEqual([CONDITION]);
+    // Answered elsewhere, the question leaves the stream, and the record leaves the store.
+    await b.session.changed(frame(sample(STQ, { seq: steward.seq + 2, rev: steward.rev + 2, state: "answered", stream: null })));
+    await settle();
+    expect([await keysOf(b.db, "drafts"), b.session.stored(STQ)?.stream, b.session.letters.of(STQ)?.text]).toEqual([[], null, CONDITION]);
+
+    // At a resync that brings the stream without the question.
+    const r = await typedOn();
+    await r.session.changed(change({ items: [POLL], snapshots: [sample(POLL)], resynced: true }));
+    await settle();
+    expect([await keysOf(r.db, "drafts"), r.session.stream.orderedIds]).toEqual([[], [POLL]]);
+
+    // After a reload, the question having left while no page was open: the session opens on the cache that still holds it, and the sync's snapshot takes it out.
+    const a = await typedOn();
+    const next = await bench({ db: a.db, snapshot: { ...NO_CACHE, items: [steward], syncedAt: T0 } });
+    await live(next);
+    expect(await recordsOf(next.db, "drafts")).toEqual([CONDITION]);
+    await next.session.changed(frame(sample(STQ, { seq: steward.seq + 2, rev: steward.rev + 2, state: "answered", stream: null })));
+    await settle();
+    expect(await keysOf(next.db, "drafts")).toEqual([]);
+  });
+
   // The parity pass's Task 30 (S9's residue): the write of an item's first
   // Positron snapshot takes its draft and its condition out of the store in
   // its own transaction (cache.test.ts). A record written under its id after

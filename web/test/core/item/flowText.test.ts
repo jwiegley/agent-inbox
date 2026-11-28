@@ -1462,6 +1462,21 @@ describe("AnswerFlowTests.swift", () => {
   });
 });
 
+// `op` on `target`, undone before its 202, and its request lost, with the
+// DELETE of the hold H scripted; `reported` is reported while the call is
+// out. The world, and what the write returned.
+async function lostWriteAfterUndo(op: WriteOp, target: Item | null, path: string, reported: (w: World) => Hold[] = () => []): Promise<[World, FlowResult]> {
+  const w = await world();
+  const posted = gate(w.f, "POST", path, { fail: true });
+  w.f.on("DELETE", holdOf(H), cancelled(H, "read", POLL));
+  const writing = w.flow.write(op, target === null ? null : show(target));
+  await arrived(w.f, 1);
+  await w.flow.undo();
+  w.flow.holdsChanged(reported(w), null);
+  posted.open();
+  return [w, await writing];
+}
+
 describe("AnswerFlowContractTests.swift", () => {
   // What every write reads
 
@@ -1798,21 +1813,6 @@ describe("AnswerFlowContractTests.swift", () => {
     g.flow.itemsChanged([settled(POLL, id, "recorded", RECORDED)], null);
     expect(sending(g), "the Mark read did not take the answer's tracking").toEqual([]);
   });
-
-  // `op` on `target`, undone before its 202, and its request lost, with the
-  // DELETE of the hold H scripted; `reported` is reported while the call is
-  // out. The world, and what the write returned.
-  async function lostWriteAfterUndo(op: WriteOp, target: Item | null, path: string, reported: (w: World) => Hold[] = () => []): Promise<[World, FlowResult]> {
-    const w = await world();
-    const posted = gate(w.f, "POST", path, { fail: true });
-    w.f.on("DELETE", holdOf(H), cancelled(H, "read", POLL));
-    const writing = w.flow.write(op, target === null ? null : show(target));
-    await arrived(w.f, 1);
-    await w.flow.undo();
-    w.flow.holdsChanged(reported(w), null);
-    posted.open();
-    return [w, await writing];
-  }
 
   // Every held write that is not an answer takes the lost Undo's path. John
   // undoes a Mark read, a Drop or a batch read before its 202, and the
@@ -2455,6 +2455,40 @@ describe("Reply, the held Chat and the other writes: this client's own", () => {
     await sentOnceWhileOneIsOut("drop", "Drop \u00B7 ingest-2 \u00B7 Undo");
   });
 
+  // W7's Task 53 (the ruling of 2026-11-24 17:54 on Task 13's residue). A
+  // write that is no answer, undone before a 202 that never came, waited for
+  // the sync page served a minute after its request to let go of it
+  // (`dropUnheld`), and a live stream may bring no sync page: its item then
+  // stayed `sending`, out of the list, for as long as the stream lived. Its
+  // call has ended and nothing cleared its mark, so the tick ends it by the
+  // same minute on the device's clock: hera's longest hold is 10 s and a
+  // call gives up after 15 s, so 60 s after its request hera holds nothing
+  // of it any more. The item is `sending` through the last millisecond of
+  // the minute and not at 60 s, with no sync page between, no DELETE and
+  // nothing new on the strip; an Undo then finds nothing, and a hold a frame
+  // names after it is no hold of it.
+  it("aLostWritesSendingMarkIsEndedAtTheTickAMinuteAfterItsRequest", async () => {
+    const [w, result] = await lostWriteAfterUndo({ type: "read" }, sample(NOTICE), readOf(NOTICE));
+    expect([result, sending(w), deletes(w.f)]).toEqual([{ type: "uncertain", line: OFFLINE }, [NOTICE], []]);
+    // A tick a second, and no sync page: `sending` through the fifty-ninth second.
+    for (let second = 1; second <= 59; second += 1) {
+      await w.clock.advance(1000);
+      w.flow.tick(w.clock.now());
+      expect(sending(w), String(second) + " s").toEqual([NOTICE]);
+    }
+    await w.clock.advance(999);
+    w.flow.tick(w.clock.now());
+    expect(sending(w), "59.999 s").toEqual([NOTICE]);
+    // Let go at 60 s.
+    await w.clock.advance(1);
+    w.flow.tick(w.clock.now());
+    expect([sending(w), w.flow.strip.get(), deletes(w.f)]).toEqual([[], null, []]);
+    expect(await w.flow.undo()).toEqual({ type: "nothing" });
+    w.flow.holdsChanged([hold(w, H, "read", NOTICE, "held")], null);
+    await settle();
+    expect([sending(w), deletes(w.f)]).toEqual([[], []]);
+  });
+
   // W7's Task 13 (W4's residue: a Digest undone while its POST was out and
   // whose reply was lost). Such a Digest is kept with its hold unknown, and
   // only a sync page served a minute after its request let go of it; a live
@@ -2465,8 +2499,8 @@ describe("Reply, the held Chat and the other writes: this client's own", () => {
   // held at 59 s of ticks and free at 60 s, with no sync page between, and a
   // press then sends again.
   //
-  // The undone one, a minute old, is still tracked until a sync drops it,
-  // and takes no hold any more: the frame of the second Digest's hold, which
+  // The undone one, a minute old, is let go at that tick (W7's Task 53), and
+  // takes no hold any more: the frame of the second Digest's hold, which
   // may come before its 202, is the second's, and the first's waiting Undo
   // sends no DELETE for it.
   it("anUndoneDigestWhoseReplyWasLostFreesItsStewardAfterSixtySeconds", async () => {

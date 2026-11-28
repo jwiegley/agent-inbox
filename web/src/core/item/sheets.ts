@@ -240,7 +240,8 @@ export interface LettersDeps { drafts: Pick<DraftStore, "condition" | "setCondit
 // item's condition is in the store of drafts too, under `condition:<item
 // id>`, written at each change of it, read back by the sheet that opens
 // with nothing kept of its item (`stored`), and deleted once the sheet has
-// sent its answer. The letter is in memory alone, whatever the item. Of a
+// sent its answer, or its item has left the stream with the sheet never
+// sent (`left`). The letter is in memory alone, whatever the item. Of a
 // Positron item nothing is written, and what the store held under its id
 // goes at the next change of its words: an item is one where the sheet says
 // so, where it was kept as one before, and where the session holds it as
@@ -309,6 +310,19 @@ export class KeptLetters {
     this.#store(itemId, "", false);
   }
 
+  // The item `itemId` has left the stream, and the cache with it
+  // (store/cache.ts): answered by an option's button or in the pane, or
+  // gone. The condition the store of drafts keeps of its letter sheet, whose
+  // sheet was never sent, goes with it, so that the store holds no words for
+  // an item the page can no longer open a sheet on, for as long as the
+  // pairing lasts. What memory keeps of the sheet stays, for the session's
+  // life: should the item come back, at an Undo of the answer that took it,
+  // its sheet opens on those words again, and the store has them again at
+  // the next change of them.
+  left(itemId: string): void {
+    this.#store(itemId, "", false);
+  }
+
   // What a reload of the page would lose here (the design, 9.3):
   // - any: whether anything is kept, a letter John chose or a condition he
   //   typed, which a tab's own reload does not go over;
@@ -317,6 +331,9 @@ export class KeptLetters {
   // - letter: whether a letter is, which no store keeps of any item.
   // A personal item's condition by itself is in the store of drafts, and a
   // reload loses nothing of it: it is `any`, and neither of the other two.
+  // That is said too of an item that has left the stream, whose record the
+  // store has let go (`left`): no sheet opens on such an item, and its words
+  // matter again only should an Undo bring it back before a reload.
   held(): { any: boolean; positron: boolean; letter: boolean } {
     const kept = [...this.#kept];
     return { any: kept.length > 0, positron: kept.some(([itemId, one]) => this.#positron(itemId, one)), letter: kept.some(([, one]) => one.letter !== null) };

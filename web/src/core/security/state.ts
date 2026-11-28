@@ -79,6 +79,7 @@
 //     put. Where the lower head is the one kept, a record between the two
 //     heads lies above the floor, is verified by the other window, which
 //     held none of its page, and is never held to the journal.
+import { byCodeUnit } from "../lines";
 import { committed, requested } from "../store/db";
 import { parseWireTime } from "../wire/time";
 import type { DeviceAlarm } from "./alarms";
@@ -196,7 +197,7 @@ function acknowledgedMsOf(alarm: DeviceAlarm): number | null {
 // width, so two of them stand in the order of their moments as texts.
 function earlierFirst(a: DeviceAlarm, b: DeviceAlarm): number {
   if (a.raised_at !== b.raised_at) return a.raised_at < b.raised_at ? -1 : 1;
-  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  return byCodeUnit(a.id, b.id);
 }
 
 // Latest acknowledged first, then by id. A time of acknowledgement that
@@ -204,7 +205,7 @@ function earlierFirst(a: DeviceAlarm, b: DeviceAlarm): number {
 function laterAcknowledgedFirst(a: DeviceAlarm, b: DeviceAlarm): number {
   const first = acknowledgedMsOf(a) ?? Number.NEGATIVE_INFINITY, second = acknowledgedMsOf(b) ?? Number.NEGATIVE_INFINITY;
   if (first !== second) return first > second ? -1 : 1;
-  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  return byCodeUnit(a.id, b.id);
 }
 
 // Asks `store` for every record it keeps and hands them to `then` under

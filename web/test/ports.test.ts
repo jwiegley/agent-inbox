@@ -990,7 +990,12 @@ describe("the browser's side of updates, push and the badge: its wiring", () => 
   // worker. The root hears it, through the one function of ports.ts, and
   // pushes only what core's check of the message gives.
   it("theRootHearsTheWorkerAndPushesOnlyTheRouteCoreMakesOfAMessage", () => {
-    expect(shell).toMatch(/useEffect\(\(\) => hearWorker\(\(data\) => \{\n\s+const told = routeToldByWorker\(data\);\n\s+if \(told !== null\) take\(toldStep\(route\.value, told, inFront\.value, entry\.value\), told, \{ v: 1 \}\);\n\s+\}\), \[\]\);/);
+    // A card's press is John's return to the page, though its document hears no input of it (W7's Task 53; the whole-branch review's C21): the session is told
+    // before the route is taken, and only of a message core's check took, so that the screen the route makes finds no idle spell standing.
+    expect(shell).toMatch(/useEffect\(\(\) => hearWorker\(\(data\) => \{\n\s+const told = routeToldByWorker\(data\);\n\s+if \(told === null\) return;\n\s+app\.session\.get\(\)\?\.inputNoted\(\);\n\s+take\(toldStep\(route\.value, told, inFront\.value, entry\.value\), told, \{ v: 1 \}\);\n\s+\}\), \[app\]\);/);
+    // The browser's Back and Forward are his return too, told the same way before the route follows them; and the root tells the session of an input nowhere else.
+    expect(shell).toContain("const moved = (): void => {\n      app.session.get()?.inputNoted();\n      stand(routeOf(location.pathname), false);\n    };");
+    expect(shell.match(/inputNoted\(/g)).toHaveLength(2);
     expect(shell.match(/hearWorker\(/g)).toHaveLength(1);
     expect(shell.match(/routeToldByWorker\(/g)).toHaveLength(1);
     for (const [name, text] of [["main.tsx", main], ["App.tsx", shell]] as const) expect(text, name).not.toMatch(/navigator\.serviceWorker\.(?:addEventListener|onmessage)|"message"/);

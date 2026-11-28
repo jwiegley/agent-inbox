@@ -1822,10 +1822,15 @@ export class AnswerFlow {
     });
   }
 
-  // Ends a strip whose time has come.
+  // Ends a strip whose time has come. And lets go of each write that is no
+  // answer whose call has ended with its hold unknown, a minute after its
+  // request by the device's clock (`dropUnheld`), as a sync served then
+  // would: on a live stream that brings no sync page its item would stay
+  // `sending`, out of the list, with nothing left that hera could hold.
   tick(nowMs: number): void {
     this.#changing(() => {
       if (this.#shown !== null && this.#shown.untilMs !== null && nowMs >= this.#shown.untilMs) this.#clearStrip();
+      this.#dropUnheld(nowMs);
     });
   }
 
@@ -2166,8 +2171,8 @@ export class AnswerFlow {
   // stays tracked with its hold unknown, for the frame that names the hold,
   // and the strip says `Offline` for 2 s, the lost call's line, unless
   // another write's Undo strip is live; its steward takes no second Digest
-  // while it is in its window, a minute at most (`inWindow`), and a sync
-  // served a minute on lets go of it (`dropUnheld`).
+  // while it is in its window, a minute at most (`inWindow`), and the first
+  // tick or sync a minute on lets go of it (`dropUnheld`).
   //
   // Where a frame did report it, the Digest takes that hold with what is
   // known of its end (`takeHold`), since a call gives up long after a hold
@@ -2223,7 +2228,9 @@ export class AnswerFlow {
   // dropped: it stays, its item `sending` and its Undo pending, and the strip
   // shows `line` for 2 s, unless another write's Undo strip is live. A later
   // sync decides it, unless hera reported the hold while the call was out:
-  // the write then takes that hold at once, and its DELETE goes.
+  // the write then takes that hold at once, and its DELETE goes. A write
+  // that is no answer, which no item's answer settles, is let go a minute
+  // after its request at the latest, by a sync or by a tick (`dropUnheld`).
   #awaitSync(write: TrackedWrite, line: string, tone: StripTone): FlowResult {
     write.holdUnknown = true;
     const result = this.#showUncertain(line, tone, write.target, write);
@@ -2465,12 +2472,17 @@ export class AnswerFlow {
 
   // Drops each write other than an answer, a Reply or a held Chat whose
   // hold is unknown, one whose Undo waits for a sync or a lost Digest, once
-  // a sync is served at `serverMs`, at least 60 s after its request began:
-  // hera holds nothing of it any more, and the drop shows nothing new.
-  #dropUnheld(serverMs: number): void {
+  // it is `atMs`, at least 60 s after its request began: hera holds nothing
+  // of it any more, and the drop shows nothing new. `atMs` is the time a
+  // sync was served at (`holdsChanged`), or the device's clock at a tick
+  // (`tick`), whichever comes first: the request's start is the device's
+  // clock's either way, and the minute is the one `inWindow` counts. An
+  // answer, a Reply and a held Chat are let go by what their item says
+  // alone (`itemsChanged`), never here.
+  #dropUnheld(atMs: number): void {
     for (const write of [...this.#writes]) {
       if (!write.holdUnknown || write.byReceipt) continue;
-      if (write.requestedAtMs !== null && serverMs >= write.requestedAtMs + LOST_BOUND_MS) this.#end(write);
+      if (write.requestedAtMs !== null && atMs >= write.requestedAtMs + LOST_BOUND_MS) this.#end(write);
     }
   }
 

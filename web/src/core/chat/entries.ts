@@ -53,8 +53,7 @@ function placed(message: ChatMessage): Placed {
 function byPlace(a: Placed, b: Placed): number {
   if (a.moment !== b.moment) return a.moment < b.moment ? -1 : 1;
   if (a.message.seq !== b.message.seq) return a.message.seq - b.message.seq;
-  if (a.message.message_id === b.message.message_id) return 0;
-  return a.message.message_id < b.message.message_id ? -1 : 1;
+  return L.byCodeUnit(a.message.message_id, b.message.message_id);
 }
 
 // `messages` oldest first, in that order, in a new list.

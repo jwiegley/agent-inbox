@@ -513,6 +513,20 @@ describe("AnswerFlowTests.swift", () => {
   });
 });
 
+// The poll answered, undone before the 202, and the request lost, with the
+// DELETE of `holdId` scripted: the world, and the answer's id.
+async function lostAfterUndo(holdId: string = H, at: number = T0): Promise<{ w: World; answerId: string }> {
+  const w = await world({}, at);
+  const posted = gate(w.f, "POST", ANSWER, { fail: true });
+  w.f.on("DELETE", holdOf(holdId), cancelled(holdId));
+  const answering = w.flow.answer(show(sample(POLL)), "1", null, "screen");
+  await arrived(w.f, 1);
+  await w.flow.undo();
+  posted.open();
+  expect(await answering).toEqual({ type: "uncertain", line: OFFLINE });
+  return { w, answerId: firstAnswerId(w.f) };
+}
+
 describe("AnswerFlowContractTests.swift", () => {
   // An answer to the poll whose call got no answer, queued, under a hera that answers nothing else yet.
   async function queuedAnswer(over: Partial<FlowDeps> = {}): Promise<World> {
@@ -520,20 +534,6 @@ describe("AnswerFlowContractTests.swift", () => {
     w.f.on("POST", ANSWER, { fail: true });
     expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
     return w;
-  }
-
-  // The poll answered, undone before the 202, and the request lost, with the
-  // DELETE of `holdId` scripted: the world, and the answer's id.
-  async function lostAfterUndo(holdId: string = H, at: number = T0): Promise<{ w: World; answerId: string }> {
-    const w = await world({}, at);
-    const posted = gate(w.f, "POST", ANSWER, { fail: true });
-    w.f.on("DELETE", holdOf(holdId), cancelled(holdId));
-    const answering = w.flow.answer(show(sample(POLL)), "1", null, "screen");
-    await arrived(w.f, 1);
-    await w.flow.undo();
-    posted.open();
-    expect(await answering).toEqual({ type: "uncertain", line: OFFLINE });
-    return { w, answerId: firstAnswerId(w.f) };
   }
 
   // What every write reads
@@ -1840,6 +1840,23 @@ describe("PermissionDialogContractTests.swift", () => {
 // database's and a browser's here: what waits is read and written with a
 // wait, a call can fail before it is sent, and the cells are told once.
 describe("the answer flow: this client's own", () => {
+  // W7's Task 53: the tick that lets go of a lost write that is no answer, a
+  // minute after its request (flowText.test.ts), lets go of no answer. An
+  // answer whose Undo waits for a sync is settled by what its item says and
+  // by nothing else: hera may hold it under a receipt that is not final, and
+  // a sync alone shows that. Past the minute, with no sync page, it is
+  // `sending` still, and the sync that shows the item without it drops it.
+  it("noTickDropsAnAnswerWhoseUndoWaitsForASync", async () => {
+    const { w: f } = await lostAfterUndo();
+    for (const seconds of [59, 1, 60]) {
+      await f.clock.advance(seconds * 1000);
+      f.flow.tick(f.clock.now());
+      expect(sending(f), "after " + String(seconds) + " s more").toEqual([POLL]);
+    }
+    f.flow.itemsChanged([sample(POLL)], syncedAfter(f, 0));
+    expect([sending(f), deletes(f.f)]).toEqual([[], []]);
+  });
+
   // Only a call that got no answer may have reached hera. One that failed
   // before it was sent, as it was built or signed, or because the parser
   // would rewrite its target, is refused at once: nothing is queued, nothing

@@ -164,8 +164,15 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
   // root at the start and at each resize, which a zoom of the page is too.
   const type = useSignal<TypeSize>(typeSizeFor(parseFloat(getComputedStyle(document.documentElement).fontSize)));
   useEffect(() => {
-    // Back and Forward: the path and the state are the browser's, and the route follows them.
-    const moved = (): void => stand(routeOf(location.pathname), false);
+    // Back and Forward: the path and the state are the browser's, and the
+    // route follows them. They are John's return to the page, of which its
+    // document hears no input: the session is told first (inputNoted), so
+    // that an idle spell is over before the screen at that route is made, and
+    // an item he went back to is read whole and drawn with its context.
+    const moved = (): void => {
+      app.session.get()?.inputNoted();
+      stand(routeOf(location.pathname), false);
+    };
     const resized = (): void => {
       layout.value = layoutFor(window.innerWidth);
       fits.value = inspectorFits(window.innerWidth);
@@ -181,7 +188,7 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
       window.removeEventListener("popstate", moved);
       window.removeEventListener("resize", resized);
     };
-  }, [route, layout, fits, type]);
+  }, [app, route, layout, fits, type]);
 
   // The cover (the look's addendum, 4.15; the design, section 8): while the
   // page is hidden the root says so, and the sheet draws the cover over
@@ -262,10 +269,19 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
   // model is closed as at any close, the item is in front, at the card's
   // item where the pass had moved on, and the screen's own entry stays under
   // the new one, one Back of the browser away. No history is walked back.
+  //
+  // The click is John's return to the page, and the worker brings the window
+  // to the front where it can; but a window that was visible all along hears
+  // no change of its visibility, and its document no input. So the session
+  // is told of a message the page takes, before the route is (inputNoted):
+  // an idle spell ends there, and the item of the card is read whole and
+  // drawn with its context, with no key and no press of his.
   useEffect(() => hearWorker((data) => {
     const told = routeToldByWorker(data);
-    if (told !== null) take(toldStep(route.value, told, inFront.value, entry.value), told, { v: 1 });
-  }), []);
+    if (told === null) return;
+    app.session.get()?.inputNoted();
+    take(toldStep(route.value, told, inFront.value, entry.value), told, { v: 1 });
+  }), [app]);
 
   // A screen pushed over the item shown, the pane of the session that asks
   // it or that session itself: a new entry at the same path, since the item

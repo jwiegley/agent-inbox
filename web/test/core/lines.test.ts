@@ -358,6 +358,24 @@ describe("the lines this client composes", () => {
     expect(L.inboxTitle(7, { zeta: 1, Clio: 3, clio: 2 })).toBe("Inbox 7 \u00B7 3 on Clio \u00B7 2 on clio \u00B7 1 on zeta");
   });
 
+  // W7's Task 53 (Task 15's four, left for the fix wave): an order of
+  // records that ends on a tie-break by an id takes the same comparison for
+  // it, and writes none of its own: the stream's rows, a chat's messages,
+  // the history's items, greatest id first, and the alarms that stand, with
+  // the acknowledged alarms' order, which Task 47 wrote after the four were
+  // counted. No file of core but this one's compares two texts by hand.
+  it("everyTieBreakByAnIdTakesTheOneComparison", () => {
+    expect(readText("src/core/stream/model.ts")).toContain("  if (a.since !== b.since) return a.since < b.since ? -1 : 1;\n  return L.byCodeUnit(a.id, b.id);\n}");
+    expect(readText("src/core/chat/entries.ts")).toContain("  if (a.message.seq !== b.message.seq) return a.message.seq - b.message.seq;\n"
+      + "  return L.byCodeUnit(a.message.message_id, b.message.message_id);\n}");
+    expect(readText("src/core/history/days.ts")).toContain("    return bMs - aMs;\n  }\n  return L.byCodeUnit(b.id, a.id);\n}");
+    const alarms = readText("src/core/security/state.ts");
+    expect(alarms).toContain("  if (a.raised_at !== b.raised_at) return a.raised_at < b.raised_at ? -1 : 1;\n  return byCodeUnit(a.id, b.id);\n}");
+    expect(alarms).toContain("  if (first !== second) return first > second ? -1 : 1;\n  return byCodeUnit(a.id, b.id);\n}");
+    for (const file of ["src/core/stream/model.ts", "src/core/chat/entries.ts", "src/core/history/days.ts", "src/core/security/state.ts"])
+      expect(readText(file), file).not.toMatch(/(?:\bid|message_id) [<>] [ab]\.(?:message\.)?(?:id|message_id) \?/);
+  });
+
   // W7's Task 15 (M10): the dialog an item waits at, as the status line names
   // it in `Waiting at a {place} for {age}` (S6.2; HeaderLine.swift's words,
   // carried). Each source that waits at a dialog has its row; a `declared`

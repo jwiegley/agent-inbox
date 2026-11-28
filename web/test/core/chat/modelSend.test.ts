@@ -2401,6 +2401,74 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     await goesAgainUnderANewId(model, "Keep it greppable.");
   });
 
+  // W7's Task 53 (Task 21's two minors, left for the fix wave). First: the page that judges the awaited messages judges
+  // them together, as a departure's one read of the stored draft does (`standingAtHead`). Two of this window's left the
+  // outbox while the store said nothing of them, John's key having written the composer over the stored draft, and hera's
+  // page did not come: both are awaited. He then typed both again, one under the other, with more under them. Judged one
+  // by one, the first was kept at the head and the second, which stands under it, was put back before both: its words
+  // twice. Judged together, each is kept under its id where it stands, nothing is put back, and nothing is written.
+  it("twoAwaitedMessagesThatStandAtTheComposersHeadWhenThePageLandsAreBothKept", async () => {
+    const { model, mine, other } = await twoQueued();
+    await clock.advance(601_000);
+    await ticks(other);
+    model.typed("n");
+    await settle();
+    f.on("GET", TALK_POST, { fail: true });
+    await ticks(mine);
+    expect(await held(model)).toEqual(["n", OFFLINE, "n"]);
+    const both = "Keep it greppable.\nAnd the cache size?\nand more";
+    model.typed(both);
+    await settle();
+    expect(await held(model)).toEqual([both, OFFLINE, both]);
+    const written = vi.spyOn(drafts, "set");
+    offline = false;
+    f.on("GET", TALK_POST, page([]));
+    model.heardHera();
+    await settle();
+    expect([await held(model), written.mock.calls]).toEqual([[both, NOT_SENT, both], []]);
+    written.mockRestore();
+    // Each text goes again under the id it was queued under.
+    await settled();
+    f.on("POST", TALK_POST, inTurn(accepted(H, TALK), accepted(G, TALK)));
+    model.typed("Keep it greppable.");
+    await model.send(tap(model));
+    model.typed("And the cache size?");
+    await model.send(tap(model));
+    expect(sentBodies().map((body) => [body.message_id, body.text])).toEqual([[M, "Keep it greppable."], [A, "And the cache size?"]]);
+  });
+
+  // Second: a telling that lands while the model's first read of the stored draft is under way. The other window's flow
+  // wrote the undone words before what the store held, and tells of them; the composer, empty still, takes them from the
+  // telling, and the read then ends on a stored draft that begins with the same words. They are the same words: the
+  // stored draft's rest is joined under what the composer holds, and the words stand once, in the composer and in the
+  // store. What John typed in that moment stays between them; and a stored draft that does not begin with the told words
+  // is joined whole, as before.
+  it("aTellingDuringTheFirstReadOfTheStoredDraftLeavesItsWordsOnce", async () => {
+    const cases: [string, string | null, string][] = [
+      ["Keep it greppable.\nan earlier thought", null, "Keep it greppable.\nan earlier thought"],
+      ["Keep it greppable.\nan earlier thought", "half a thought", "Keep it greppable.\nhalf a thought\nan earlier thought"],
+      ["Keep it greppable.", null, "Keep it greppable."],
+      ["an earlier thought", null, "Keep it greppable.\nan earlier thought"],
+    ];
+    for (const [stored, typed, both] of cases) {
+      await drafts.set(TALK, stored, { positron: false });
+      const reads = heldReads();
+      f.on("GET", TALK_POST, page([]));
+      const model = new ChatModel(item("chat-discussion"), deps);
+      const loading = model.load();
+      await until(() => reads.asked() === 1);
+      if (typed !== null) model.typed(typed);
+      model.undoneElsewhere(B, "Keep it greppable.");
+      expect(view(model).draft, stored).toBe(typed === null ? "Keep it greppable." : "Keep it greppable.\n" + typed);
+      reads.open();
+      await loading;
+      await settle();
+      vi.restoreAllMocks();
+      expect(await held(model), stored + " | " + String(typed)).toEqual([both, null, both]);
+      model.close();
+    }
+  });
+
   // The channel is every tab's, for whatever the tabs tell each other: a message of any other shape, and one of another
   // chat, is no telling to this composer. And the two ids alone bring no word: a pair kept under that id goes, hera
   // having bound it, and the words under it stay.

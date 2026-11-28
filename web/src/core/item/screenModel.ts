@@ -62,12 +62,18 @@
 // form (C1.6).
 //
 // An idle page reads no item whole. From the purge of ten idle minutes until
-// John's next input (the session's `idled`) the model asks hera for none of
-// the items it draws, a personal one no more than a Positron one, as the
-// native pager loads nothing while the app has idled (`mayLoad` of
-// ItemPagerView.swift): the item shown stands on its snapshot, without its
-// context, and a Positron one without its text. His next input reads each
-// again (`touched`).
+// John's next input or the page's next coming to the front (the session's
+// `idled`) the model asks hera for none of the items it draws, a personal
+// one no more than a Positron one, as the native pager loads nothing while
+// the app has idled (`mayLoad` of ItemPagerView.swift): the item shown
+// stands on its snapshot, without its context, and a Positron one without
+// its text. The spell's end reads each again, at once: the model hears the
+// session's own sign of it (`shows` turning true), wherever on the page his
+// input fell, and waits for no drawing of its screen. A click on a push
+// card and the browser's Back and Forward are his return too, though the
+// document hears no input of them: the root tells the session of each
+// before it takes the route (ui/App.tsx), so the model made for the item he
+// asked to see finds no spell standing.
 //
 // A read hera refused for its rate. The session waits a short wait of hera's
 // out and asks once more (app/itemReads.ts); where that is refused too, or
@@ -279,7 +285,8 @@ export class ItemScreenModel {
   #changedAt = 0;
   // The timer that makes the view anew once the wait has had its time; null while none runs.
   #settling: { id: unknown } | null = null;
-  readonly #unsubscribe: () => void;
+  // What ends the model's hearing of the session: of its changed items, and of the page being allowed Positron text again.
+  readonly #unsubscribe: (() => void)[];
   #closed = false;
 
   // A model on a new pass, showing `first`, the item John opened.
@@ -288,22 +295,29 @@ export class ItemScreenModel {
     this.#deps = deps;
     this.#pager = new ItemPager(first);
     this.#purges = session.purges.get();
-    // hera's word that an item changed, or the session's that its latest word could not be read: the copy held is not what hera holds, whatever its `rev`.
-    this.#unsubscribe = session.onItemChanged((itemId) => {
-      this.#copies.markStale(itemId);
-      this.#asked.delete(itemId);
-      this.refresh();
-    });
+    this.#unsubscribe = [
+      // hera's word that an item changed, or the session's that its latest word could not be read: the copy held is not what hera holds, whatever its `rev`.
+      session.onItemChanged((itemId) => {
+        this.#copies.markStale(itemId);
+        this.#asked.delete(itemId);
+        this.refresh();
+      }),
+      // The page may show Positron text again: an idle spell ended, by John's input anywhere on the page, or the page came to the front. The model looks again at once.
+      session.shows.subscribe((shows) => {
+        if (shows) this.refresh();
+      }),
+    ];
   }
 
   // Brings the view into step with the session: after each change of the
-  // stream, of the flow's marks and of the connection, after a purge, and
-  // once a minute for the ages. A purge takes the copies first; a move the
-  // pager says is due is taken; the items drawn are read whole where they
-  // need it, none of them while the page stands in an idle spell (the
-  // session's `idled`); and the view is made anew. An arming whose screen
-  // no longer offers its option is let go for good, so that the option
-  // coming back never finds it armed.
+  // stream, of the flow's marks and of the connection, after a purge, when
+  // the page may show Positron text again (the model's own hearing of the
+  // session's `shows`), and once a minute for the ages. A purge takes the
+  // copies first; a move the pager says is due is taken; the items drawn
+  // are read whole where they need it, none of them while the page stands
+  // in an idle spell (the session's `idled`); and the view is made anew. An
+  // arming whose screen no longer offers its option is let go for good, so
+  // that the option coming back never finds it armed.
   refresh(): void {
     if (this.#closed) return;
     const purges = this.#session.purges.get();
@@ -610,10 +624,12 @@ export class ItemScreenModel {
 
   // John's input on the screen, a press or a key. After an idle purge the
   // page may hold Positron text again from his next input (section 8), which
-  // the session hears by itself; where the screen shows a Positron item
-  // whose text is not there, or the last drawing read nothing because the
-  // page stood idle, the model looks again at once, and what the items drawn
-  // need is asked for. On any other screen nothing is drawn anew.
+  // the session hears by itself, first, and the model hears the session
+  // (`shows`): an input that ended an idle spell has brought the look
+  // already. The screen's own word looks again where that sign did not:
+  // where the screen shows a Positron item whose text is not there, or the
+  // last drawing still found the page idle. What the items drawn need is
+  // then asked for. On any other screen nothing is drawn anew.
   touched(): void {
     if (this.#wasIdle || this.view.get().screen?.bar.type === "loading") this.refresh();
   }
@@ -641,7 +657,7 @@ export class ItemScreenModel {
     if (this.#closed) return;
     this.#close(this.#pager.current, "left");
     this.#closed = true;
-    this.#unsubscribe();
+    for (const end of this.#unsubscribe) end();
     if (this.#settling !== null) this.#deps.clearTimeout(this.#settling.id);
     this.#settling = null;
     this.#dropLater();

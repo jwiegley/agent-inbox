@@ -336,9 +336,10 @@ describe("the item screen's model: the plan's own cases", () => {
 describe("the item screen's model: John's input after an idle purge", () => {
   // The screens' review, N16 (ruling Q23). After ten idle minutes the
   // Positron text goes, and the page may hold it again from John's next key
-  // or press (section 8). The session hears of the input by itself; the
-  // screen tells the model, which looks again where it shows a Positron item
-  // whose text is not there, by a key as by a pointer.
+  // or press (section 8). The session hears of the input by itself, and the
+  // model hears the session (W7's Task 53); the screen tells the model too,
+  // which looks again where it shows a Positron item whose text is not
+  // there, by a key as by a pointer.
   it("johnsInputBringsAPositronItemsTextBackAfterAnIdlePurge", async () => {
     await synced([item("c17-positron")]);
     const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
@@ -358,7 +359,8 @@ describe("the item screen's model: John's input after an idle purge", () => {
     expect([session.holdsText, m.view.get().screen!.bar.type, m.view.get().shown]).toEqual([false, "loading", null]);
     await settle();
     expect(readsOf(POSITRON)).toBe(1);                                                // nothing is asked for while the page may hold no text
-    // John's next input: the session hears it, and the screen's word to the model brings the text back at once, not at the minute's tick.
+    // John's next input: the session hears it and the model hears the session (W7's Task 53), so the text is back at once, not at the minute's tick; the screen's
+    // own word, which follows the session's in the page, asks for nothing more.
     session.inputNoted();
     expect([session.holdsText, m.view.get().screen!.bar.type]).toEqual([true, "loading"]);
     m.touched();
@@ -390,7 +392,8 @@ describe("the item screen's model: John's input after an idle purge", () => {
     m.refresh(); m.touched();
     await settle();
     expect([readsOf(POLL), readsOf(PERMISSION), m.view.get().loading]).toEqual([1, 1, false]);
-    // John's next input: the session hears it, and the screen's word to the model reads both items again, at once.
+    // John's next input: the session hears it and the model hears the session (W7's Task 53), which reads both items again, at once; the screen's own word, which
+    // follows the session's in the page, asks for nothing more.
     session.inputNoted();
     expect([session.idled, readsOf(POLL)]).toEqual([false, 1]);
     m.touched();
@@ -439,6 +442,75 @@ describe("the item screen's model: John's input after an idle purge", () => {
     await settle();
     expect([session.idled, readsOf(POLL), readsOf(PERMISSION), m.view.get().screen!.content.context]).toEqual([false, 2, 2, "THE POLL'S CONTEXT"]);
     m.close();
+  });
+
+  // W7's Task 53 (the whole-branch review's C21). John's return to an idle
+  // page by an act its document hears no input of: a click on a push card
+  // that the worker routes into the visible window, or the browser's Back
+  // and Forward. The root tells the session of each before it takes the
+  // route (`inputNoted`, the hook App.tsx calls), so the spell is over when
+  // the item's screen makes its model: the item he asked to see is read
+  // whole at once and drawn with its context, with no key and no press.
+  // While the spell stands, a model made on an item reads nothing, as the
+  // one already drawn does not.
+  it("johnsReturnByACardOrByBackEndsTheIdleSpellBeforeTheItemItOpensIsDrawn", async () => {
+    session.setVisible(true);
+    const m = await opened(POLL);
+    await settle();
+    await clock.advance(10 * 60_000);
+    session.tick(clock.now()); m.refresh();
+    await settle();
+    expect([session.idled, readsOf(POLL), readsOf(PERMISSION), readsOf(NOTICE)]).toEqual([true, 1, 1, 0]);
+    // The spell standing: a new model on another item, as a route taken with the session told nothing makes one, asks hera for nothing.
+    m.close();
+    const untold = new ItemScreenModel(session, NOTICE, deps); untold.refresh();
+    await settle();
+    expect([session.idled, readsOf(NOTICE), untold.view.get().id, untold.view.get().screen!.content.context]).toEqual([true, 0, NOTICE, null]);
+    untold.close();
+    // The hook the App calls, and then the route's new model: one whole read of its item, and the context drawn.
+    session.inputNoted();
+    const told = new ItemScreenModel(session, NOTICE, deps); told.refresh();
+    await settle();
+    expect([session.idled, readsOf(NOTICE), told.view.get().id, told.view.get().screen!.content.context, told.view.get().loading]).toEqual(
+      [false, 1, NOTICE, "THE NOTICE'S CONTEXT", false]);
+    told.close();
+  });
+
+  // The same task (the ruling of 2026-11-27 04:19). The spell ends by John's
+  // input anywhere on the page, or by the page's coming to the front, and the
+  // item's model hears the session's own sign of it (`shows` turning true):
+  // it looks again at once, by itself, and not at its screen's next drawing,
+  // a minute later at the worst. No word of the screen's is needed
+  // (`touched`), and none is given here.
+  it("anIdleSpellsEndIsToldTheItemsModelAtOnceByTheSessionsOwnSign", async () => {
+    session.setVisible(true);
+    const m = await opened(POLL);
+    await settle();
+    await clock.advance(10 * 60_000);
+    session.tick(clock.now()); m.refresh();
+    await settle();
+    expect([session.idled, session.shows.get(), readsOf(POLL), readsOf(PERMISSION), m.view.get().screen!.content.context]).toEqual([true, false, 1, 1, null]);
+    // An input elsewhere on the page: the session hears it, and nothing tells the model but the session.
+    session.inputNoted();
+    await settle();
+    expect([session.idled, session.shows.get(), readsOf(POLL), readsOf(PERMISSION), m.view.get().screen!.content.context]).toEqual(
+      [false, true, 2, 2, "THE POLL'S CONTEXT"]);
+    // A second spell, ended by the page's coming to the front: hidden, which purges, and shown again.
+    await clock.advance(10 * 60_000);
+    session.tick(clock.now()); m.refresh();
+    await settle();
+    expect([session.idled, readsOf(POLL), m.view.get().screen!.content.context]).toEqual([true, 2, null]);
+    session.setVisible(false);
+    session.setVisible(true);
+    await settle();
+    expect([session.idled, readsOf(POLL), readsOf(PERMISSION), m.view.get().screen!.content.context]).toEqual([false, 3, 3, "THE POLL'S CONTEXT"]);
+    // A model whose screen has gone hears the sign no more.
+    m.close();
+    await clock.advance(10 * 60_000);
+    session.tick(clock.now());
+    session.inputNoted();
+    await settle();
+    expect([session.idled, readsOf(POLL), readsOf(PERMISSION)]).toEqual([false, 3, 3]);
   });
 });
 
