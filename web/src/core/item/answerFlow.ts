@@ -3653,7 +3653,10 @@ export class AnswerFlow {
   // with no line (`putTextBack`). A 2xx that cannot be read takes it out
   // too, and the strip reads `Uncertain: check the session`. hera's own
   // refusal of the message itself (400, 404, 409, 413, 422, with hera's
-  // code) binds nothing: the message moves back to its chat with `Not sent
+  // code) is for good, and hera holds no message under its id; since W7's
+  // Task 50 its record binds the id to what was refused, so that the same
+  // request goes again under it and another is `idempotency_mismatch`
+  // (C3.1). The message moves back to its chat with `Not sent
   // \u00B7 Send` (`moveBack`), hera's line shows, and the flush goes on. A 503
   // that names a scope keeps it, and the flush passes over that scope and
   // over the later messages of its chat, which go in their order, and goes

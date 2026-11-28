@@ -8049,13 +8049,21 @@ hera now holds an id to the first record that names it: under a refused id
 it takes only the same answer or the same text again, as the outbox sends
 it once a pause is lifted, and anything else is 422
 `idempotency_mismatch`, recorded, with nothing held and nothing sent
-(C2.4, C3.1 "The first record binds", CC-97). Presence is the limit that
-stays, and C2.4 states it with its effect: `POST /v1/presence` is signed
-and leaves no record, and while a device counts as present a blocking
-item's notification is held back, so a copied key that reports presence
-each minute holds back those cards with no alarm. The items still stand in
-the stream, nothing is answered by it, and revoking the device ends it
-(below, "What W7 leaves").
+(C2.4, C3.1 "The first record binds", CC-97). And since the fix wave's Task 61
+an id that hera accepted once is spent, whatever its first record was: any
+record under the id that is no refusal's spends it, so that a request refused,
+then accepted on its re-send, is not applied again once hera's row for it is
+gone, while a refusal's record never spends an id, so that another's refused
+tries cannot shut out John's own request sent again. Two limits stay. The
+first is presence, and C2.4 states it with its effect: `POST /v1/presence` is
+signed and leaves no record, and while a device counts as present a blocking
+item's notification is held back, so a copied key that reports presence each
+minute holds back those cards with no alarm. The items still stand in the
+stream, nothing is answered by it, and revoking the device ends it. The second
+is C3.1's own last sentences: a request that hera refused and has not accepted
+since can be sent once more under its id by whoever holds the key, the same
+answer or the same text alone, and hera takes it with no alarm (below, "What
+W7 leaves", which states both).
 
 Where each check writes, all of it in the one database `inbox`, in two stores
 that the earlier phases left empty:
@@ -8517,7 +8525,10 @@ defect and thirteen Important ones; it mended those with what the pass's own
 reviews had handed on, and built John's two decisions that came after the
 tasks they turn, J66 and J67. Part G's Task 60 came after those ten, from
 the coordinator's own look at a demonstration gateway: a pairing that
-completes shows the inbox (below, "For John's record"). What the pass built
+completes shows the inbox (below, "For John's record"). And its Task 61
+came beside that one, from the review of Task 50: an answer's or a
+message's id that hera accepted once is spent, whatever its first record
+was (above, "The security checks"). What the pass built
 is recorded where each thing stands: in the sections of the phases above, each of whose "What W2
 leaves" to "What W5 leaves" ends with a paragraph "Closed by W7"; in
 `test/PORT-LEDGER.md`, closed, and `test/PARITY.md`, the native runbooks'
@@ -8572,6 +8583,32 @@ section (above).
   by web push, with no alarm. The items still stand in the stream and in
   every page, and nothing is answered by it. Revoking the device ends it
   (C2.4, which states the limit with its effect).
+- **A request that hera refused can be sent once more with a copied key.**
+  Since the fix wave's Task 50 hera holds an answer's or a message's id to the
+  first record that names it, a refusal's among them (above, "The security
+  checks"). What that leaves is the refused request itself: under an id whose
+  only records are refusals, whoever holds a copy of the browser's key can
+  send that request again, and hera takes it once what refused it no longer
+  stands, in the device's name and with no alarm, the id being one the journal
+  holds. It can be the same answer to the same item at the same digest, or the
+  same text to the same chat, and nothing else: another answer, another text
+  or another item under the id is 422 `idempotency_mismatch`, an answer to an
+  item that has changed or been answered since is refused by the item's own
+  checks, and once hera has accepted the request it is applied no second time
+  (Task 61). What is no part of the binding tuple is the sender's to set:
+  `confirm` and `as_command`, so that a text which was refused
+  `confirm_command` and which John then left unsent can be sent as a command;
+  `outbox`; and `hold_ms`, a hold of 0 among them. The page's outbox sends a
+  waiting answer or message again by itself only within 600 s of John's tap,
+  and his discarding it afterwards changes nothing on hera. How long: hera
+  takes the request for as long as the refusal's record stands in its audit,
+  which is a year, and the journal holds the id, so that a record under it
+  raises nothing, for 30 days from the browser's last signing under it
+  (`JOURNAL_MAX_AGE_MS` of `src/core/security/journal.ts`); a record under it
+  that comes once the journal has let the id go raises the stranger's alarm.
+  So a quiet Health does not say that presence was all a copied key was used
+  for. Revoking the device ends it (C3.1, "The first record binds", its last
+  sentences; the re-review's finding R-gateway-1).
 - **A third line on Health, and the count beside the line.** Under 700
   Health's own copy of the first line keeps the room of two lines since the
   fix wave's Task 55. A third line, as when the notifications are down and
@@ -8594,9 +8631,13 @@ section (above).
   an empty list.** The route is no root's, and the frame draws no list at
   it. Since the fix wave's Task 60 a pairing that completes there shows the
   inbox (below, "For John's record"), so he meets the empty list only where
-  no pairing completes: after `Cancel` on `Replace this browser's pairing?`,
-  after a link that was no pairing link or whose attempt failed, and at the
-  address `/pair` opened by hand on a paired browser. A press on `Inbox`
+  no pairing completes in that window: after `Cancel` on
+  `Replace this browser's pairing?`, after a link that was no pairing link
+  or whose attempt failed, at the address `/pair` opened by hand on a
+  paired browser, and in a second window left at `/pair` while another
+  window of the browser pairs, which runs under the new key once it is
+  shown again and is moved by nothing (the re-review's finding R-src-1, by
+  reading and not seen in a browser; kept as a limit). A press on `Inbox`
   shows the stream.
 - **`More options` takes no focus for the settle time after its sheet
   opened.** Since Task 55 the button waits with its sheet's options, 300 ms
@@ -8794,8 +8835,9 @@ What the fix wave did, beside the lines it added to the bullets above:
   opened with no hold names an id of its own, so that one opened with a copy
   of this browser's key raises the alarm above. And a browser's key approves
   no build: hera refuses it whatever it sends, and the page never asked.
-  Nothing of this shows in ordinary use. Presence stays the limit (above,
-  "What W7 leaves").
+  Nothing of this shows in ordinary use. Two limits stay, presence and a
+  request that hera refused, sent once more under its id (above, "What W7
+  leaves").
 - **`More options` and its sheet wait from the sheet's opening** (Task 55;
   the whole-branch review's U1). The sheet that lists every option, on a
   question pinned over a chat, on a detail's panel and on the item's own

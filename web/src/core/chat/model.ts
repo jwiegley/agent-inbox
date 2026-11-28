@@ -1232,10 +1232,13 @@ export class ChatModel {
   // What the call came to, as the flow read it:
   // - hera's 202: the message is in its hold (`accepted`).
   // - hera's own refusal of the message itself, a status of the flow's
-  //   ITEM_REFUSALS, which binds nothing under its id: `confirm_command`
-  //   asks whether the text goes as a command, and `confirm_control` that
-  //   names its control and its effect asks for that control, the message
-  //   waiting for the answer under its id, with its tap; any other shows its
+  //   ITEM_REFUSALS, under which hera holds no message. Since W7's Task 50
+  //   the refusal's record binds the id to what was refused (C3.1, "The
+  //   first record binds"): the same text goes again under the id, and
+  //   another under it is `idempotency_mismatch`. `confirm_command` asks
+  //   whether the text goes as a command, and `confirm_control` that names
+  //   its control and its effect asks for that control, the message waiting
+  //   for the answer under its id, with its tap; any other shows its
   //   `error.reason`. The composer keeps its text.
   // - hera's own refusal raised before it looks the id up, its switches'
   //   503, the signature's 401 and the rate's 429: its line shows, and it
