@@ -38,7 +38,7 @@ import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserContext, Page } from "@playwright/test";
 import { ROW_FETCH_PACE_MS } from "../src/core/positron/rowFetch";
-import { expect, FORBIDDEN_LINE, LIVE_WAIT_MS, paced, pairCode, pairIn, takeLines, takeViolations, test } from "./fixtures";
+import { expect, FORBIDDEN_LINE, historyPaced, LIVE_WAIT_MS, paced, pairCode, pairIn, takeLines, takeViolations, test } from "./fixtures";
 import type { Guard } from "./fixtures";
 import { takeSettingsReports } from "./support/appPage";
 import { readEnv } from "./support/env";
@@ -60,6 +60,8 @@ const ENTRIES: readonly { testid: string; path: string; label: string }[] = [
   { testid: "nav-health", path: "/health", label: "Health" },
   { testid: "nav-settings", path: "/settings", label: "Settings" },
 ];
+// The entry of them that shows the History.
+const HISTORY_ENTRY = "nav-history";
 // The item's route as this spec asks for it: under a tag in form that names no item. The page asks hera for the
 // item of the tag, hera answers 404, and the page shows the stream in the route's place, with its line (D14).
 const NO_SUCH_ITEM = "/item/0000000000000000";
@@ -436,6 +438,8 @@ test("theCurrentRootIsNamedAndFocusGoesToTheHeadingOnlyWhenWide", async ({ page,
   await page.evaluate((name) => { Reflect.set(window, name, true); }, MARK);
   const title = page.locator("#root-title");
   for (const entry of ENTRIES) {
+    // The History reads pages of hera's history as it is shown, on the device that this file's sweeps show it on: its showing waits its turn.
+    if (entry.testid === HISTORY_ENTRY) await historyPaced(page);
     await page.getByTestId(entry.testid).click();
     // The heading's name: the stream's heading carries its counts after it.
     await expect(title.locator(".display")).toHaveText(entry.label);

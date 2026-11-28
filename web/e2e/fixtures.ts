@@ -230,7 +230,19 @@ export async function paced(page: Page): Promise<void> {
 // loaded document after another, as the worker's own does where a spec walks
 // the routes or sweeps the screens, spends its ten pages in two showings (the
 // whole run of 2026-11-27: e2e/policy.spec.ts in chromium-phone, behind the
-// sweeps of e2e/look.spec.ts).
+// sweeps of e2e/look.spec.ts). So does a device of a test's own that shows
+// the History, searches it, and shows it again after a purge: five pages, one
+// and five inside two seconds (the whole run of 2026-11-28:
+// e2e/offline.spec.ts in chromium-desktop). The History's model reads again
+// by itself only 60 s after its last read began, which hera's pace has
+// earned back by then: what spends the ten is a showing in a new document,
+// by a load or in the next test's page, and a showing after a purge.
+//
+// So every shared way to the History waits here first: `openHistory` of
+// support/appPage.ts, the row `history` of SCREENS (support/look.ts), and
+// the specs that press the entry or load the path themselves
+// (e2e/policy.spec.ts, e2e/look.spec.ts); and a test that has the History
+// shown again after a purge calls this before the page is shown.
 //
 // A device that has asked for fewer than five pages in the last minute has
 // six of its ten to spend at the least, since a minute earns ten: a showing's
@@ -247,8 +259,9 @@ function historyAsked(context: number, now: number): number[] {
   return asked.filter((one) => one.context === context && one.method === "GET" && one.path.split("?")[0] === HISTORY_PATH && now - one.at < MINUTE_MS).map((one) => one.at);
 }
 
-// Before `page` shows the History, by a load at its path or by a press of
-// its entry: waits until the page's context has asked hera for fewer than
+// Before `page` shows the History, by a load at its path, by a press of its
+// entry, or by being shown again after a purge with the History in front:
+// waits until the page's context has asked hera for fewer than
 // five pages of the history in the last minute, a minute at the most where
 // nothing asks meanwhile. The time waited is the pacing's and none of the
 // test's: the test's limit is moved on by as much. A context that these

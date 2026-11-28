@@ -1576,7 +1576,34 @@ and without it failed. `backToFirstBundle` serves the first
 bundle, removes the page's worker registration, loads the page, awaits the
 worker that the page's own start registers anew, loads once more, and holds
 the page to the first bundle with no worker on its way and no cache of
-another bundle. It does not wait a worker out, for two things seen in
+another bundle. The document in which the registration is removed is first
+kept from registering, its `register` replaced by one that asks the browser
+for nothing and never settles (`unregistered`), and the load that follows
+must come under no worker, which the helper looks at and fails by. The page
+registers its worker at the end of its start (`src/main.tsx`), and the
+helper may be called on a document that has only just come: a registration
+made behind the removal, while the removed one still has its page, brings
+the removed one back whole in Chromium, with its active worker and the one
+that waited, so that the next load is under the old worker at once, the
+other bundle's worker waits beside it and that bundle's cache stands. That
+failed `aPageIsBroughtBackToTheFirstBundle` once, in `chromium-desktop` in
+the whole run of 2026-11-28, the machine's load at 10 to 14: the helper's
+last look read `coming: true` and the second bundle's cache beside the
+first's. Seen again on 2026-11-28 in `chromium-desktop`, by a scratch spec
+of the helper's steps that was taken out again: in six runs left alone the
+page's own `register` was called 1 ms to 7 ms before the helper's
+`unregister`; with it held back until the removal had ended, the steps as
+they were ended as the whole run's did, two times of two, the registration
+back with `waiting installed, active activated` and the first of the two
+loads controlled; with the document kept from registering they ended on the
+first bundle alone, two times of two. The page that was left with the
+registration that came back settled by itself within 3 s, one worker
+active, none waiting and the first bundle's cache alone, the page asking
+the worker of its own bundle to take over by that bundle's name (Task 29):
+the client's update path has no part in the failure. With the removal
+planted out of the helper and put back, the case fails at the helper's look
+for a page under no worker. It does not wait a worker out, for two things
+seen in
 Chromium on 2026-11-22, by the DevTools' own worker events: a worker that
 was told to take over (`skipWaiting`) did so only once the active one was
 idle, some 30 s after the page's last request where the active worker had
@@ -1656,7 +1683,10 @@ fake are tested in WebKit too.
 browser in the test's own profile, `{ page, deviceId }`, left on Health; it
 raises the alarm of a pairing on the worker's profile, and is revoked with
 its profile. `openHistory`, `openHealth` and `openSettings` press the
-navigation's entry and await the screen; `alarmIds(page)` is the ids of the
+navigation's entry and await the screen, `openHistory` once the page's
+device has the pages of hera's history that a showing reads (`historyPaced`
+of `e2e/fixtures.ts`; below, "The gateway's limit by address");
+`alarmIds(page)` is the ids of the
 alarms that Health draws; `syncNow(page)` tells the page that it is hidden
 and shown again and awaits `live`, a sync from the cursor; and
 `takeSettingsReports(guard, engine, drawings)` takes WebKit's report for
@@ -2913,7 +2943,7 @@ since the harness's task changed it (row N14 of the phase's plan).
 | `nothingOfTheKeyOrTheDatabaseIsInTheCache` | every cached response is read as text: none holds the device's id, its key's public point as the store keeps it, its fingerprint as Health shows it, or the id of an item that the stream draws or the cache store keeps. The same search finds the bundle's id in `/index.html`, and nowhere else | all four |
 | `theShellLoadsOfflineAndTheStreamDrawsFromTheDatabase` (offline) | a page put away and then opened with no network at all: the page is the run's bundle, `data-phase="paired"`, the line begins `Offline \u00B7 last synced`, the rows are the rows it had, id for id and in their order, and no end-of-stream line shows. Option 1 of `dev-menu`'s menu, tapped then: the bar reads `Offline: sends within 10 min of reconnecting`, the strip `Queued: sends when hera answers`, the outbox keeps the answer, the row is marked `queued`, and nothing was sent. The network back: the page is live, hera answers the one `POST` 202, the pane takes the option, and the outbox is empty | all four |
 | `whatEachScreenShowsOffline` | with no network, after a reload: the History, no row and `Nothing to show while hera is unreachable`; Health, `Offline \u00B7 last synced` whole, `as of` the time of the snapshot that the cache store keeps, that snapshot's sections, and this device with its id, its key, its storage line and the bundle; the review, a line that begins `Offline` and no commit; Settings, each of its parts, the device's own row and its storage line, and web push with its switch disabled under a line that begins `Offline` where the browser has web push, and no block elsewhere; the Fleet, `Nothing to show while hera is unreachable`; `/item/<tag>` of an item of the cache, loaded with no network, that item; and `/item/0000000000000000`, the stream at `/stream` with `Offline: that item opens when hera answers.` | all four |
-| `theNewScreensGoUnderTheCoverAndASearchsWordsGoWithIt` | with `zebra` in the History's search and hera asked for it once: the page hidden, the cover stands over the History; shown again, the field is empty, no search stands, the History has asked for its page again and for no search, and nothing the page keeps (`dump`) holds the word. The cover stands over Health, over the review and over Settings in the same way. Under each cover the page draws no row of the History and no commit and no file of the review; and the review, drawn before with as many commits and files as `GET /v1/router` served, is read from hera once more, and no more than once, when the page is shown again | all four |
+| `theNewScreensGoUnderTheCoverAndASearchsWordsGoWithIt` | with `zebra` in the History's search and hera asked for it once: the page hidden, the cover stands over the History; shown again, the field is empty, no search stands, the History has asked for its page again and for no search, and nothing the page keeps (`dump`) holds the word. The cover stands over Health, over the review and over Settings in the same way. Under each cover the page draws no row of the History and no commit and no file of the review; and the review, drawn before with as many commits and files as `GET /v1/router` served, is read from hera once more, and no more than once, when the page is shown again. Under the History's cover the case first waits until its device has the pages of hera's history that the second showing reads (`historyPaced`; "The gateway's limit by address"), which on a new fleet is no wait, and holds that the History read nothing while the page was hidden | all four |
 
 What the tests found of the engines, of the page and of hera:
 
@@ -4447,6 +4477,49 @@ fixtures also hold what more than one spec needs of the policy's trials: the
 waits (`LIVE_WAIT_MS`, `WORKER_WAIT_MS`), the markup sink given a string
 (`assignMarkup`), and the guard's reports awaited and taken out
 (`takeViolations`, `SINK_REFUSED`).
+
+**The History's pages, on every way to it.** Since the whole run of 2026-11-28
+every shared way to the History waits by `historyPaced`: `openHistory` of
+`e2e/support/appPage.ts`, by which every other spec presses the entry, and the
+press of the entry in
+`theCurrentRootIsNamedAndFocusGoesToTheHeadingOnlyWhenWide` of
+`e2e/look.spec.ts`, on the device that file's sweeps show the History on. In
+that run `theNewScreensGoUnderTheCoverAndASearchsWordsGoWithIt` of
+`e2e/offline.spec.ts` was answered 429 in `chromium-desktop`, on a device of
+its own. It shows the History, searches it, has the page hidden, which purges
+the History, and shown again; with more than 400 items gone from the stream
+that day each showing read five pages, and the two with the search were eleven
+pages inside two seconds. hera's answer asked for a wait of 5 s, so the page
+it refused came between 1 s and 2 s after the device's first, and that page's
+cursor named the 400th item back, which had left the stream four hours before:
+the fifth page of the second showing. The case now calls `historyPaced` under
+the cover, before the page is shown again, and holds that the History read
+nothing meanwhile. What spends a device's ten pages is a showing in a new
+document, and a showing after a purge: in one document the History reads again
+by itself only 60 s after its last read began, which hera's pace has earned
+back by then. So a spec that comes to the History by a key, or again and again
+in one document on a device of its own, needs no pace (`e2e/keys.spec.ts`),
+nor does one showing with one search; and the two cases of
+`e2e/history.spec.ts` that load or purge behind a search wait out what they
+count themselves (`PAGES_AT_ONCE`, `PAGE_EARNED_MS`). Seen on 2026-11-28 in
+`chromium-desktop`, each change planted and put back. With eight more showings
+after a purge planted into the offline spec's case, and no pace, the eleventh
+read was answered 429 (`wait 4 s`) and the guard failed the case in the whole
+run's own words; with the pace the case waited 59,987 ms under the cover and
+passed. With a threshold of one, `markUnreadPutsTheItemBackInItsRun` and
+`aSearchLeftByTheNavigationIsNotKept` of `e2e/history.spec.ts` waited 45 s and
+59 s before their second showing, and
+`row9AMenuAnsweredInThePaneLeavesByThatLine` of `e2e/phase2d.spec.ts` waited
+17 s behind row 6 on the worker's device, and each passed. A second showing in
+one document within the minute waits here though it would read nothing: late
+in a whole run those two cases of the history's spec are up to a minute longer
+each. One thing is not paced: the pages after a showing's five, which the
+control at the list's end asks for by itself as it comes into view, once a
+day's history is longer than five pages, 500 items; the whole run of
+2026-11-28 had more than 400 by its last half hour. `e2e/history.spec.ts` asks
+for them one every 6 s (`untilTheDayIsWhole`), and no other spec brings that
+control into view on purpose; a sweep that did, by its round of Tab or by a
+shot of the whole list, would ask for one more page each time.
 
 ## The look
 

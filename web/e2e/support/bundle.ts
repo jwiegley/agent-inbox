@@ -122,12 +122,39 @@ export async function bundleOf(page: Page): Promise<string> {
 
 interface Standing { bundle: string | null; coming: boolean; caches: string[] }
 
-// In the page: every registration of a worker that the origin has is removed, and their number given back.
+// In the page: its document registers no worker from here on, and every
+// registration of a worker that the origin has is removed, their number
+// given back.
+//
+// The document is kept from registering first. The page registers its
+// worker at the end of its start (src/main.tsx), after its database and its
+// session, and a test may ask this of a page whose document has only just
+// come: the page's start then registers behind the removal. In Chromium a
+// registration made while the removed one still has its page brings the
+// removed one back whole, with the worker that was active and the worker
+// that waited: the page that is loaded next is under the old worker at
+// once, a worker of the other bundle waits beside it, and that bundle's
+// cache stands (the whole run of 2026-11-28, in chromium-desktop,
+// aPageIsBroughtBackToTheFirstBundle; seen again two times of two with the
+// page's own registration held back until the removal had ended, where in
+// six loads left alone it came 1 ms to 7 ms before the removal). So the
+// document's `register` is replaced by one that asks the browser for
+// nothing and never settles: a registration that the page's start has made
+// by then stands in front of the removal, which takes it too, and one that
+// it makes after is none. The load that follows leaves the document, and
+// the page that comes registers as it always does.
 async function unregistered(): Promise<number> {
   if (!("serviceWorker" in navigator)) return 0;
-  const registrations = await navigator.serviceWorker.getRegistrations();
+  const container = navigator.serviceWorker;
+  container.register = () => new Promise<ServiceWorkerRegistration>(() => undefined);
+  const registrations = await container.getRegistrations();
   for (const registration of registrations) await registration.unregister();
   return registrations.length;
+}
+
+// In the page: whether a worker controls it.
+function controlled(): boolean {
+  return "serviceWorker" in navigator && navigator.serviceWorker.controller !== null;
 }
 
 // In the page: its bundle, whether a worker of another build is on its way,
@@ -166,9 +193,14 @@ async function standing(within: number): Promise<Standing> {
 // that served another bundle ends by this, in a `finally`.
 //
 // The page's worker is not waited out, it is replaced: its registration is
-// removed, the page is loaded, which no worker then controls and whose own
-// start registers the served worker anew; that worker is awaited until it is
-// active, and the page is loaded once more, to come under it. A reload alone
+// removed, by a document that registers nothing after (`unregistered`); the
+// page is loaded, which no worker then controls and whose own start
+// registers the served worker anew; that worker is awaited until it is
+// active, and the page is loaded once more, to come under it. That no worker
+// controls the first of the two loads is looked at, and failed by: a page
+// that one does control there is under the registration that was removed,
+// come back, whose old worker is the one that `ready` names, at once, with
+// another bundle's worker waiting beside it. A reload alone
 // would not do. A worker that waits takes over only once the active one is
 // idle, which in Chromium is 30 s after the page's last request once the
 // active worker was started again; and a reload of the one controlled page
@@ -182,6 +214,7 @@ export async function backToFirstBundle(page: Page): Promise<void> {
   await paced(page);
   await page.reload();
   if (workers > 0) {
+    expect(await page.evaluate(controlled), "no worker controls the page that was loaded with every registration removed").toBe(false);
     expect(await page.evaluate(readyWithin, WORKER_WAIT_MS), "the first bundle's worker became active for the page").toBe(true);
     await paced(page);
     await page.reload();
