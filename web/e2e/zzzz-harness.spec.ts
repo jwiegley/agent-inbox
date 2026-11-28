@@ -1,7 +1,8 @@
 // The proof of what the parity pass's last specs stand on, in the last
 // project alone (support/restart.ts, support/notifier.ts): the run's one
 // gateway stopped and started again by a test, with the pairing kept and one
-// `serve` left, whose process the run's file then names; a gateway.toml that
+// `serve` left, whose process the run's file then names, and names from the
+// moment it is spawned, before it serves anything; a gateway.toml that
 // hera refuses put back, and the gateway started on it again; and the
 // fixture fleet's fake Home Assistant started on a free port, read and
 // stopped, with nothing of it written into gateway.toml.
@@ -25,7 +26,7 @@ import { readEnv } from "./support/env";
 import { startFakeHa } from "./support/notifier";
 import type { FakeHa } from "./support/notifier";
 import { openStream } from "./support/page";
-import { restartGateway, tomlNow } from "./support/restart";
+import { restartGateway, runsCommand, startServing, stopServing, tomlNow } from "./support/restart";
 
 test.describe.configure({ mode: "serial" });
 
@@ -80,6 +81,32 @@ test("aRestartKeepsThePairingAndLeavesOneGateway", async ({ page, profile }) => 
   await expect(page.getByTestId("this-device").getByTestId("device-id")).toHaveText(profile.deviceId);
   expect(shown(old), "the serve that was stopped").toBe("");
   expect(shown(now), "the serve that the run's file names").toContain("--state-dir " + readEnv().stateDir + " serve");
+});
+
+// The whole-branch review's E12. A start waits up to 60 s for the new serve to serve the bundle, and a run that is
+// cut inside that wait leaves the serve alive, a child of a worker that is gone: only the run's file can say which
+// process it is, for the teardown and for whoever ends a cut run by the ids of that file. So the file names the new
+// serve as it is spawned. startServing runs as far as its first wait before it hands its promise back, the spawn
+// behind it and nothing asked of the serve yet: read at that moment, the file names another process than the one
+// that was stopped, the one that then comes to serve, and that process is this run's `serve`.
+test("theRunsFileNamesTheNewServeFromItsSpawn", async () => {
+  test.setTimeout(RESTART_MS);
+  const old = readEnv().servePid;
+  await stopServing();
+  // Nothing is expected between the stop and the start's end: a failure there would leave the run with no gateway.
+  const starting = startServing();
+  let atTheSpawn: number;
+  try {
+    atTheSpawn = readEnv().servePid;
+  } finally {
+    await starting;
+  }
+  expect(shown(old), "the serve that was stopped").toBe("");
+  expect(atTheSpawn, "the serve that the run's file named while its start was still awaited").not.toBe(old);
+  expect(readEnv().servePid, "the serve that the run's file names once the start has ended").toBe(atTheSpawn);
+  expect(runsCommand(atTheSpawn, ["serve"]), "that process is this run's serve").toBe(true);
+  const answer = await fetch(readEnv().origin + "/build.json", { signal: AbortSignal.timeout(5_000) });
+  expect(answer.status).toBe(200);
 });
 
 test("aFileThatHeraRefusesIsPutBack", async () => {

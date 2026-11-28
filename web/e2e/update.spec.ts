@@ -60,6 +60,7 @@ import { webRoot } from "./support/gateway";
 import {
   ACT_WAIT_MS, CHANGED_SETTLE_MS, dump, HOLD_S, live, member, open, openItem, openStream, outbox, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, setVisibility, waitedOut, WRITE_WAIT_MS,
 } from "./support/page";
+import { addressPerMinute } from "./support/restart";
 import { cacheContents, untilControlled, workerState } from "./support/worker";
 
 test.use({ pageWorker: "allow" });
@@ -129,10 +130,15 @@ const RECEIPT_WAIT_MS = HOLD_S * 1_000 + RECORDED_WAIT_MS;
 const SECOND_WORD_MS = 12_000;
 // What a test of this file asks of hera beyond the loads that `paced` counts (fixtures.ts): a worker's install,
 // eleven requests, twice, the second bundle's and the first's again at the test's end, and the loads that its
-// page makes by itself with their syncs, some forty requests in all. hera gives one address 300 requests a
-// minute, with bursts of 60, and answers 429 beyond them; so each test ends by letting the address earn those
-// forty back, 8 s, before the next test pairs its browser.
-const EARNED_BACK_MS = 8_000;
+// page makes by itself with their syncs, some forty requests in all. hera gives one address so many requests a
+// minute and answers 429 beyond them; so each test ends by letting the address earn those forty back before the
+// next test pairs its browser. The wait is the limit's own: forty requests at what the run's gateway gives an
+// address a minute as its gateway.toml stands (addressPerMinute of support/restart.ts), which is 800 ms at the
+// run's 3,000 and would be 8 s at production's 300, the number the wait was first written for.
+const SPENT_REQUESTS = 40;
+function earnedBackMs(): number {
+  return Math.ceil(SPENT_REQUESTS * 60_000 / addressPerMinute());
+}
 // How often J is pressed at the most to bring the selection to a row of the stream.
 const J_MOST = 40;
 // A test pairs a browser, installs two workers and loads its page several times; the tests that wait for the
@@ -282,14 +288,14 @@ async function cachedIndexBundle(p: { name: string; key: string }): Promise<stri
 // registration from being replaced. The page is put away before, where it still answers, a page whose load
 // never ended being given ACT_WAIT_MS to: it then hears nothing of the bundle served again, and is loaded by
 // nothing but the helper's own loads, the first step of which serves the first bundle whatever has become of
-// the page. And the address is let earn back what the test spent of hera's limit (EARNED_BACK_MS).
+// the page. And the address is let earn back what the test spent of hera's limit (earnedBackMs).
 async function backToTheFirst(page: Page, others: readonly Page[] = []): Promise<void> {
   for (const other of others) await other.close();
   let late: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([setVisibility(page, "hidden").catch(() => undefined), new Promise((lapsed) => { late = setTimeout(lapsed, ACT_WAIT_MS); })]);
   clearTimeout(late);
   await backToFirstBundle(page);
-  await page.waitForTimeout(EARNED_BACK_MS);
+  await page.waitForTimeout(earnedBackMs());
 }
 
 // What a test does once the second bundle may be served, `body`, and the test's end whatever became of it

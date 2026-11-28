@@ -520,7 +520,27 @@ nothing, and a project that ran against one would pass or fail for the
 wrong reason. The loop itself says a pass that fails and goes on, and
 ends only at the fifth in a row (`gateway/README.md`, "The development
 gateway", step 3); what it said is in `e2e-fleet-run.out` of the state
-directory. `aDeadLoopFailsTheTestThatMeetsItByName` of
+directory. **What the watch does not see** is a loop whose scans fail
+every minute while its ticks are made: the count is one for both kinds of
+pass and any pass that is made begins it again, so such a loop says its
+line at each scan and never ends, and the watch reads it alive over a fleet
+that pages nothing (chunk A's parked case of the parity pass, Task 6). It
+is closed unmended by the fix wave's Task 57, for three reasons. The count
+is the fixture fleet's own (`run` of
+`gateway/agent_inbox/devfleet/fleet.py`), and a count for scans by
+themselves is a change under `gateway/`, which that task does not write.
+The harness has no honest reading of it either: the loop says nothing for
+a pass that is made, so its output cannot tell five failed scans in a row
+from five that had made scans between them, and a reading by the age of the
+fleet's state would fail a healthy run that held its loop still for a
+case's sake. And a run over such a fleet is not green: every spec that
+declares a question or opens a form pages it by a pass of its own
+(`scan()` of `e2e/support/fleet.ts`, which twenty-two specs call and
+`openForm` makes after each form it opens), which fails by the same cause
+and throws what the fleet printed, by name. The case is left to the
+gateway's next change of that loop: one count for scans beside the ticks',
+with its pytest.
+`aDeadLoopFailsTheTestThatMeetsItByName` of
 `e2e/chat-harness.spec.ts` ends the loop by its id, calls the check and
 reads that line, and starts a loop again in a `finally`; it and the
 teardown's test were each seen to fail in `chromium-desktop` on 2026-11-23
@@ -800,13 +820,26 @@ log").
 file names (`readEnv().servePid`) and waits until `ps -p` no longer shows
 it, at most 60 s, then SIGKILL to that id; `startServing()` starts `serve`
 as the setup does (`startServe`, awaited until `/build.json` answers with
-the run's bundle) and writes the new process id into the run's file;
+the run's bundle) and writes the new process id into the run's file as the
+process is spawned, before that wait, as `startLoop` writes the loop's and
+`startFakeHa` the fake's (the whole-branch review's E12: the wait is 60 s
+at the most, and a run cut inside it left a `serve` alive that no file
+named, the file still naming the one that was stopped;
+`theRunsFileNamesTheNewServeFromItsSpawn` of `e2e/zzzz-harness.spec.ts`
+reads the file while a start is still awaited, and failed in
+`chromium-desktop` on 2026-11-28 with the id written after the wait);
 `restartGateway(change?)` is the two with `gateway.toml` replaced in
-between by what `change` makes of its text, or left as it stands; and
-`tomlNow()` is that file's text. A process is found by the id in the run's
+between by what `change` makes of its text, or left as it stands;
+`tomlNow()` is that file's text; and `addressPerMinute()` is the limit by
+address that the file names, production's 300 where it names none, from
+which `e2e/update.spec.ts` counts the wait that earns its requests back.
+A process is found by the id in the run's
 file alone and signalled only while `ps -p <pid>` shows its command line to
 be this run's `serve`: nothing is looked for or ended by a name or a
-pattern.
+pattern. Every helper of the three files is called by a spec of the tree or
+by the teardown (`stopServing`, `stopFakeHa`): the fix wave's Task 57 was
+to delete each that none used, once the notifier's, the restart's and the
+log's specs were built, and found none on 2026-11-28.
 
 `notifier.ts`: `startFakeHa(port?)` starts `dev-fleet ha --port <n>` with
 `TMUX` removed, on a port found free or on the one given, waits until it
@@ -1029,7 +1062,25 @@ session's question. `setHold(page, seconds)` writes the
 hold into the page's own `settings` record, John's other settings kept, and
 loads the page again: it was written when Settings' control for the hold was
 a later plan's, and the specs still set the hold by it now that W5 has built
-that control, whose own tests are `e2e/settings.spec.ts`'s.
+that control, whose own tests are `e2e/settings.spec.ts`'s. **The record
+outlives the test with its profile**, so a test that sets a hold on the
+worker's profile puts back what it found, and one on a profile of its own
+need not: `keptHold(page)` is the hold that the record names, `null` where
+it names none and the default of 3 s stands, and `writeHold(page, seconds)`
+writes the record with a hold, or with none for `null`, and loads nothing
+(the fix wave's Task 57: `e2e/parity-harness.spec.ts` answered under no hold
+on the worker's profile and left the 0 there, for every later spec that
+opens the stream with the hold as it finds it; it puts the hold back in a
+`finally` now, and its last test holds the profile to that).
+`answeredLongAgo(page, key)` is the one set-back routine of the run, which
+`e2e/outbox.spec.ts` and `e2e/stream.spec.ts` each had a copy of: on the
+item's screen the page goes offline, its clock is set back by `SET_BACK_MS`,
+700 s, more than the 600 s within which an answer of the outbox goes by
+itself, the page is told that it is hidden and shown, so that the item's
+wait begins and ends under the clock as it now reads, the option is tapped
+and kept, and the clock is set to now again; it gives the answer as the
+outbox keeps it, whose time it holds to the clock that was set back.
+`e2e/harness.spec.ts` sets its own clock back by the same constant.
 `takeSelectReports(guard, engine, drawings)` takes WebKit's reports for the
 filter's four selects out of the guard, for each time a test drew the
 filter, and expects none in Chromium (below, "WebKit reports each `select`");
@@ -1234,6 +1285,7 @@ product is changed by either.
 | `aFaultIsRaisedWhileHeraIsHeard` | `provokeFault` refuses a page that was loaded before `armFaults`, by name; on a profile armed before its pairing, the freshness line's first part reads `This page stopped on an error. Reload it.` while the line's state is `live`, and the guard's `console` holds the page's one report of the fault, which the test takes out |
 | `aControlWithoutANameIsFound` | on the unpaired screen `unnamedControls` is empty and, in the desktop projects, `tabStops` misses nothing; a button planted with no text and no label is the one control `unnamedControls` names; named, and with a second button planted in a part that is `inert`, `tabStops` misses that second one alone and reached the first |
 | `aRoundOfTabIsAsLongAsItsListAndStillNamesTheControlItCannotReach` | the fix wave's Task 56 (the whole-branch review's E2b2), in the desktop projects: on the unpaired screen a list of 450 buttons is planted, more than the 400 presses a round once stopped at, with one button beside them in a part that is `inert`; `tabStops` reaches all 450, and the one control it names as missed is that button. Under the cap of 400, planted and put back, it failed in `webkit-desktop` with 399 of the 450 reached, and passed in `chromium-desktop`. The sweep itself, `tabReachesEveryControlOnEveryScreen` of `e2e/parity.spec.ts`, was seen to fail for a control Tab cannot reach, naming the stream's Filter and Select with their row made `inert` in `src/ui/stream/StreamScreen.tsx` and put back; and with 300 rows joined to the History's first page its round reached 608 stops and missed none, in `webkit-desktop` |
+| `theWorkersProfileKeepsTheHoldTheseTestsFound` | the fix wave's Task 57, the file's last test: the two tests above that answer under no hold (`anAnswerIsHeldBackAndThenLetGo`, `aSendIsLostAtTheProxyAndNotRefused`) each read the hold that the record of the worker's profile named, set 0, and wrote the record back in a `finally` (`keptHold`, `setHold`, `writeHold`); a page of that profile loaded now reads a record that names the hold the first of them found, or none where it found none. With the put-back taken out it failed in `chromium-desktop` on 2026-11-28, `Expected: null, Received: 0`. Skipped where no test of the file set a hold in its worker |
 
 Each survey is held there to a fault planted for it, so that a helper which
 always answers with an empty list fails in this spec and not in the case
@@ -1672,7 +1724,7 @@ four, with the cases of the parity pass's Task 33 in them; and
 | `aLinkToAnItemThePageDoesNotHoldIsReadByItsTag` | item | D14: an item read from hera by its tag, and the two lines of a link that opens none | all four |
 | `thePaneTheChatAndTheSessionOpenTheirLaterScreens` | item | the session's pane and the session's detail, which W4 built, each pushed over the item and left by its own way back, and the chat's own screen, which W3 built; and what the history's state holds of each; and the pane's heading reads `Pane dev-menu` (J63) | all four |
 | `copyIdOnAnItemSaysCopiedOnTheNoticeAndCouldNotCopyWhereTheBrowserRefuses` | item | John's J62 (the parity pass's Task 49), on `dev-menu`'s item: `Copy id` of the item's menu hands the test's own clipboard the item's id, the menu shuts, and the page's notice, recorded from before the press, said nothing, then `Copied` in the success tone, then nothing again; with a clipboard that refuses the write as a browser does, the same press goes on to `Could not copy.` as a warning and then nothing, five readings in all; nothing was written to any item | all four |
-| `anItemsMenuIsShutByAHiddenPageAndByAPaneAndADigitThenAnswers` | item | case 49 of the reviews' list, by the parity pass's Task 31, on `dev-menu`'s item and a device of the test's own: with the item's menu open the page is hidden and shown, and no menu is open; with it open again the session's pane is pushed over the item by Return on the bar's Pane and left by Escape, no pointer pressed between, since a press outside a menu shuts it, and no menu is open; each time a digit then answers, by the path `keyboard`, and is undone inside its hold, and nothing of either reaches the pane | desktop |
+| `anItemsMenuIsShutByAHiddenPageAndByAPaneAndADigitThenAnswers` | item | case 49 of the reviews' list, by the parity pass's Task 31, on `dev-menu`'s item and a device of the test's own: with the item's menu open the page is hidden and shown, and no menu is open; with it open again the session's pane is pushed over the item by Return on the bar's Pane and left by Escape, no pointer pressed between, since a press outside a menu shuts it (the menu's button is held to `aria-expanded="true"` with the focus on Pane, before the Return: the fix wave's Task 57), and no menu is open; each time a digit then answers, by the path `keyboard`, and is undone inside its hold, and nothing of either reaches the pane | desktop |
 | `anItemJustDrawnTakesNoTapUntilItsWaitIsOver` | item | S6.5, the item's wait: at an item's first drawing, and on the item the pass moves on to, the options are drawn disabled and busy, a tap where one stands sends nothing, and one tap answers once the wait is over | phone |
 | `aDoubleTapOnALowRowAnswersNothing` | item | S6.5, what case 24 of the reviews' list still owed, by the parity pass's Task 32, on a device of the test's own with a list of thirty notices and a routine poll of its own, under the stopped clock: the poll's screen is opened once, to read where its two options stand at the foot of the pane, and left; the list is scrolled until the poll's row stands where one of them stood; the row is tapped at a point inside both, and 150 ms of the page's clock later the same point is tapped again, where that option then stands, drawn waiting: nothing is written; once the wait has had its time one tap there answers, by the path `screen`, which the session takes | phone |
 | `aKeyAtOnceAfterTheScreenChangedAnswersNothing` | item | the same wait for the keys: a digit at once after Show new version, and at once after J, answers nothing, and the same digit answers once the wait is over | desktop |
@@ -2177,7 +2229,14 @@ leave:
   sent: already answered in the pane` on the strip is held by
   `test/core/item/answerFlow.test.ts`, and hera's rule 7 by the gateway's
   own tests and by row 9. A miss is still possible where a pass takes more
-  than some 9 s; none was seen.
+  than some 9 s; none was seen. The stopped gateway moves the row's race
+  with hera's clock and does not end it (the whole-branch review's E15):
+  hera applies its holds by a loop of its own, every 0.25 s, apart from
+  its ticks, so where the gateway goes on with the hold already due the
+  tap is begun before a tick has read the pass, the strip reads that
+  tap's outcome and not `Not sent`, and the row fails at the strip's line
+  with nothing saying that the pass outlasted the hold. The row's comment
+  says so, for whoever meets that failure under a heavy load.
 - **hera reads a card's session at once only after a listing showed the
   session at its menu.** The rule that finds a menu answered in its pane
   (C1.8's rule 7, `_transcript_watch` of `gateway/agent_inbox/withdrawal.py`)
@@ -3161,13 +3220,19 @@ What the tests found of hera, of the engines and of the page:
   because a message's time ran out as its composer closed, are counted by
   neither, as before.
 - **The address's limit, which a worker's install spends.** hera gives one
-  address 300 requests a minute, with bursts of 60, and `paced` counts a
-  page's loads. A test of this file asks some forty requests more: a
-  worker's install, eleven of them, twice, and the loads its page makes by
-  itself. Run one after another at the engines' pace, three tests were
-  enough for hera to answer a sync 429 in `webkit-desktop`. Each test
-  therefore ends by letting the address earn them back, 8 s
-  (`EARNED_BACK_MS`).
+  address so many requests a minute, 300 with bursts of 60 in production
+  and ten times that on the run's own gateway (below, "The gateway's limit
+  by address"), and `paced` counts a page's loads. A test of this file asks
+  some forty requests more: a worker's install, eleven of them, twice, and
+  the loads its page makes by itself. Run one after another at the engines'
+  pace, at 300 a minute, three tests were enough for hera to answer a sync
+  429 in `webkit-desktop`. Each test therefore ends by letting the address
+  earn them back, and the wait is the limit's own (`earnedBackMs`): forty
+  requests at what the run's `gateway.toml` gives an address a minute
+  (`addressPerMinute()` of `e2e/support/restart.ts`, production's 300 where
+  the file names no number), which is 800 ms at the run's 3,000. Until the
+  fix wave's Task 57 it was 8 s whatever the limit, the wait of 300 a
+  minute, ten times what each of the file's tests needed in each project.
 - **Two pages of one profile, brought back.** `backToFirstBundle` replaces
   the page's registration, which a browser lets go of only once no page
   uses it. So the test of the two tabs closes its second page first, and
@@ -4447,6 +4512,7 @@ it stands, the gallery's or the app's:
 | `WIDTHS` | The widths a screen is tried at: 320, 390, 700, 1,100 and 1,440 |
 | `SCREENS` | The table of the app's own screens, each a `Screen`: its `name`, `open(page)`, which brings a page to it by a paced load and returns once it is ready to be read, and `quiet`; and, on the rows that need them, `desktopOnly`, for a screen that only a wide window shows, and `fleet`, for a screen of a session of the fixture fleet. Fifteen rows. The five roots, `stream`, `history`, `fleet`, `health` and `settings`, each opened by its path and ready once `root-title` reads its label and its own screen stands, the History only once its first page is read; `review`, the router review, which is no root: Health's own button pushes it over Health, and it is ready once hera has answered its one read, awaited from before the press, and the screen has drawn the copy's files or hera's line, or, for a review with nothing to compare (hera's answer before any copy is approved, and so in every run without the fixture fleet), neither. And the nine of W7's Task 11, none of which has a path a page could be loaded at whole, so each is opened as John opens it, from a paced load of the stream: `item`, `dev-menu`'s question from its row (the fleet asked for the menu first, `openForm`); `chat`, `dev-prose`'s chat from its row, ready once a page of its messages has come; `session`, `dev-menu`'s detail from its row of the Fleet, ready once its own read has brought its last response; `steward`, `dev-steward`'s detail from its row, ready once its two digests are offered; `topic`, `+dev-fleet` from its row; `pane`, `dev-menu`'s pane by Pane on its detail, ready once this view reads it and its text is drawn; `inspector` (`desktopOnly`), shown by its key beside `dev-menu`'s item and ready once it has rested on the item's session and drawn that session's word and its pane; `keys`, the key map's sheet, by `?` over the stream; and `palette`, by Cmd-K over the stream, ready once hera has answered the one read of the fleet's snapshot it makes as it opens. The two sheets are opened by their keys in the phone projects too, and not from Settings: no row but `settings` draws a `select`. The nine stand before `settings`, which stays the last row: two tests of `look.spec.ts` open every row in order and then read Settings as the screen in front. Each row's comment says what its screen reads while it stands, and `quiet` follows: the four other roots, `review`, `item`, `chat`, `keys` and `palette` are quiet, each reading once at the most as it is shown; `fleet` reads its snapshot and its rows' lines, and `session`, `steward`, `topic`, `pane` and `inspector` read on over it (a detail every 30 s, a pane every 2 s). A row that pressed a control with the pointer takes the pointer off it, to the window's corner, before it returns: a screen is read at rest, and under a pointer that hovers a button's soft fill is the pointer's state and no boundary of the screen's. What the review shows is the conductor repository's own commits and diffs on the day, so no row and no assertion reads a commit, a file's name or a diff's text |
 | `screensFor(project)` | The rows of `SCREENS` that a project of this run can show, in the table's order: every row but a `desktopOnly` one in a phone project, and but the `fleet` rows in a run without the fixture fleet (`INBOX_E2E_NO_FLEET=1`). Every test of `look.spec.ts` that opens every screen opens these. The inspector is offered from 1,436 CSS pixels (`inspectorFits` of `src/core/side/inspector.ts`); the desktop projects' window is 1,440 wide, four over |
+| `atRest(page, name)` | The screen `name`, a row of `SCREENS` that a sweep has just opened, has begun no request for a tick and a half of the page, 1.5 s, within 20 s. A screen begins its first reads at the session's next tick, and a sweep that left it sooner would leave by a load that falls on one of them: WebKit refuses that read with a line of its own, which the guard takes for the load's own only where it has seen a read of that URL's form before, and so not where the sweep is its worker's first test (seen once in `webkit-desktop`, `/v1/stewards/dev-steward`, in a sweep of `e2e/parity.spec.ts`). The two sweeps of `e2e/parity.spec.ts` call it through `inFront`, and since the fix wave's Task 57 so do the four tests of `e2e/look.spec.ts` that stay on no row for a tick, before they read a row and leave it: `noWidthScrollsThePage`, `theShellMeetsTheFloors`, `theStoresHoldExactlyWhatTheSpecLists` and `theConsoleIsWhatTheTestProvoked`. `anIdlePageAsksOnlyForItsStream` leaves each row alone for 30 s and needs none |
 | `idle(page, seconds, allowed?)` | With no input for that time the page began no request whose path no expression of `allowed` matches: none at all by default, since the stream is open already and its keepalives are bytes of that one answer. **Counted in the browser alone**: the development gateway's `gateway.log` holds no line for a request it answers (its lines are the server's and the engine's own events, and aiohttp's access log is off), so there is nothing of them to count there |
 | `fits(page)` | At each of `WIDTHS`, the window's height kept: the app's root names that width's layout (`one` at 320 and 390, `two` at 700, `three` at 1,100 and 1,440); neither the document nor the body holds more than the window shows, across or down; every label of the navigation fits its entry; no visible control is under 44 by 44. The window is given back its size |
 | `stores(page)` | IndexedDB holds the one database `inbox` with exactly the nine stores; its store `settings` holds at most the one key `settings`, whose record's keys are among the eight; `localStorage` and `sessionStorage` are empty and no cookie is set; the cache storage holds exactly `inbox-<bundle>` |

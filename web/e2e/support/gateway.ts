@@ -148,10 +148,15 @@ function sleep(ms: number): Promise<void> {
 
 // `serve`, left running: its process id, once `GET <origin>/build.json` has
 // answered 200 with `bundle`. After 60 s, or once serve has ended, it throws
-// with the tail of the gateway's log.
-export async function startServe(stateDir: string, origin: string, bundle: string): Promise<number> {
+// with the tail of the gateway's log. `spawned`, where it is given, is told
+// the process id as the process is spawned, before anything is asked of it
+// and before this function first waits: a caller whose serve must be found
+// again by a file writes the id there then (startServing of restart.ts), as
+// startLoop does the loop's, since the wait that follows may be cut.
+export async function startServe(stateDir: string, origin: string, bundle: string, spawned?: (pid: number) => void): Promise<number> {
   const serve = leftRunning(stateDir, ["serve"], SERVE_OUTPUT);
   running.serve = serve;
+  if (serve.pid !== undefined) spawned?.(serve.pid);
   const until = Date.now() + SERVE_WAIT_MS;
   let last = "it never answered";
   while (Date.now() < until && !ended(serve)) {
@@ -263,7 +268,12 @@ async function stop(child: ChildProcess | null): Promise<void> {
 // line it prints, never by the letter of a state: for a process that sleeps
 // one build of `ps` prints no letter at all (loopState, below). The
 // fixtures' watch of the loop before each test and the teardown's line for
-// the acceptance run ask it too (fixtures.ts, global-teardown.ts).
+// the acceptance run ask it too (fixtures.ts, global-teardown.ts). A loop
+// whose scans fail while its ticks are made is the loop still by this
+// reading, and pages nothing: its one count of failed passes never reaches
+// five. That case is closed unmended, and web/README.md says why ("The
+// fleet's loop is watched": the count is the gateway's, and a spec's own
+// `scan()` fails by the same cause, by name).
 export function isLoop(pid: number, stateDir: string): boolean {
   if (!Number.isSafeInteger(pid) || pid <= 0) return false;
   const shown = spawnSync("ps", ["-ww", "-o", "command=", "-p", String(pid)], { encoding: "utf8", timeout: COMMAND_WAIT_MS });

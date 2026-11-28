@@ -84,25 +84,41 @@ export async function stopServing(): Promise<void> {
 }
 
 // The run's gateway started, as the setup starts it (startServe, awaited until it serves the run's bundle), and its
-// process id written into the run's file, in the place of the one that was stopped. A start that fails throws
-// startServe's own error, which holds the last 20 lines of gateway.log and of what serve printed, and leaves no
-// serve of this worker's running: the one that did not come to serve is stopped, by this worker's own handle of
-// it, which is all that the teardown's stop does in a worker that started no loop and no fake push service.
+// process id written into the run's file, in the place of the one that was stopped. The id is written as the
+// process is spawned, before the wait for it to serve, as startLoop writes the loop's and startFakeHa the fake's:
+// the wait is 60 s at the most, the serve is a child of this worker and outlives it, and a run that is cut inside
+// the wait is ended by the ids of the run's file, which must name this serve by then and not the one that was
+// stopped (the whole-branch review's E12; `theRunsFileNamesTheNewServeFromItsSpawn` of zzzz-harness.spec.ts). A
+// start that fails throws startServe's own error, which holds the last 20 lines of gateway.log and of what serve
+// printed, and leaves no serve of this worker's running: the one that did not come to serve is stopped, by this
+// worker's own handle of it, which is all that the teardown's stop does in a worker that started no loop and no
+// fake push service; the file then names a process that is gone, as it does after a stop.
 export async function startServing(): Promise<void> {
   const env = readEnv();
-  let pid: number;
   try {
-    pid = await startServe(env.stateDir, env.origin, env.bundle);
+    await startServe(env.stateDir, env.origin, env.bundle, (pid) => { writeEnv(envPath(), { ...readEnv(), servePid: pid }); });
   } catch (error) {
     await stopGateway(env.stateDir, false);
     throw error;
   }
-  writeEnv(envPath(), { ...readEnv(), servePid: pid });
 }
 
 // The text of the run's gateway.toml as it stands.
 export function tomlNow(): string {
   return readFileSync(join(readEnv().stateDir, TOML), "utf8");
+}
+
+// What production gives one address a minute, which is the gateway's where its gateway.toml names no number
+// (gateway/README.md, "Limits").
+const ADDRESS_PER_MINUTE = 300;
+
+// How many requests a minute the run's gateway gives one address before any signature, as its gateway.toml stands:
+// the `address_per_minute` that the setup wrote there (global-setup.ts), and production's number where the file
+// names none. A spec that lets the address earn back what it spent counts its wait from this, so that the wait is
+// the limit's own and follows it.
+export function addressPerMinute(): number {
+  const given = /^address_per_minute = (\d+)$/m.exec(tomlNow())?.[1];
+  return given === undefined ? ADDRESS_PER_MINUTE : Number(given);
 }
 
 // The gateway stopped, its gateway.toml replaced by what `change` makes of it, and the gateway started again;

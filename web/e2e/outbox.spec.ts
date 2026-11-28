@@ -33,8 +33,8 @@ import { readEnv } from "./support/env";
 import { declare, MENU_OPEN, openForm, paneHolds, paneText, scan, STRICT_TAKEN, times, typedIn, typedOnce } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
-  answersOf, backToTheStream, goOffline, goOnline, letPass, loseAnswerOnce, member, middleOf, open, openItem, openStream, option, outbox, question,
-  queuedMark, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, SETTLE_MS, setVisibility, stopClock, takeCutLines, takeSelectReports, watch, WRITE_WAIT_MS,
+  answeredLongAgo, answersOf, backToTheStream, goOffline, goOnline, letPass, loseAnswerOnce, member, middleOf, open, openItem, openStream, option, outbox,
+  question, queuedMark, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, SETTLE_MS, stopClock, takeCutLines, takeSelectReports, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import { holdBack } from "./support/parity";
 
@@ -56,9 +56,6 @@ const DIALOG_OPEN = "Do you want to proceed?";
 const PROTECTED_ASK = "Start the fixture deploy now?";
 const LEAVE = "Leave it";
 
-// How far a test's clock is set back before a tap: more than the 600 s within which an answer goes by itself (7.5).
-const SET_BACK_MS = 700_000;
-const WINDOW_MS = 600_000;
 // How long a page that is live again is watched for an answer that must not go: the design's case, and every other.
 const NO_SEND_MS = 10_000;
 const QUIET_MS = 5_000;
@@ -138,36 +135,6 @@ async function refusedAtTheTap(page: Page, strip: () => Promise<string[]>, id: s
   await expect(item).toHaveAttribute("data-item", id);
   await expect(item).toHaveAttribute("data-bar", "options");
   expect(await outbox(page), "the outbox after a refused tap").toEqual([]);
-}
-
-// On the item's screen, hera in reach: the page goes offline, its clock is
-// set back by more than ten minutes, the option `key` is tapped and kept,
-// beside whatever the outbox held, and the clock is set to now again, so
-// that the answer was given more than ten minutes ago by the time the page
-// signs anything. The answer as the outbox keeps it.
-//
-// The item's wait (SETTLE_MS) begins anew when the clock reads earlier than
-// its last change, and a tap inside it is refused with nothing said. So,
-// once the clock is set back, the page is told that it is hidden and shown,
-// which draws the item again under the clock as it now reads: its options
-// are drawn waiting until that wait is over, and the click, which waits for
-// an enabled option, lands after it. The page is offline throughout, so it
-// signs nothing that reaches hera under the clock that is 700 s back.
-async function answerLongAgo(page: Page, key: string = "1"): Promise<unknown> {
-  await goOffline(page);
-  const held = (await outbox(page)).map((kept) => member(kept, "id"));
-  const back = Date.now() - SET_BACK_MS;
-  await page.clock.setSystemTime(back);
-  await setVisibility(page, "hidden");
-  await setVisibility(page, "visible");
-  await option(page, key).click();
-  await expect.poll(() => outbox(page), "the outbox keeps the answer").toHaveLength(held.length + 1);
-  const entry = (await outbox(page)).find((kept) => !held.includes(member(kept, "id")));
-  await page.clock.setSystemTime(Date.now());
-  const given = millis(member(entry, "given_at"));
-  expect(given, "the tap's time, by the clock that was set back").toBeGreaterThanOrEqual(back - CLOCK_SLACK_MS);
-  expect(given, "the tap's time is more than ten minutes ago").toBeLessThan(Date.now() - WINDOW_MS);
-  return entry;
 }
 
 test.beforeEach(() => {
@@ -345,7 +312,7 @@ test("anAnswerOlderThanTenMinutesWaitsForJohn", async ({ fresh, guard }) => {
   openForm("dev-menu");
   await openStream(page);
   const first = await openItem(page, "dev-menu");
-  const old = await answerLongAgo(page);
+  const old = await answeredLongAgo(page, "1");
   await backToTheStream(page);
 
   // hera answers again, and the answer does not go by itself: it waits under the review.
@@ -373,7 +340,7 @@ test("anAnswerOlderThanTenMinutesWaitsForJohn", async ({ fresh, guard }) => {
   const next = page.locator('[data-testid="row"][data-kind="poll"]:not([data-item="' + first + '"])')
     .filter({ has: page.getByTestId("row-title").and(page.getByText("dev-menu", { exact: true })) }).last();
   const second = await open(page, next);
-  const discarded = await answerLongAgo(page);
+  const discarded = await answeredLongAgo(page, "1");
   await backToTheStream(page);
   await goOnline(page);
   await expect(review).toHaveText("Not sent (1) \u00B7 Review");
@@ -483,7 +450,7 @@ test("aDoubleTapOnDiscardAndOnSendTakesOneEach", async ({ fresh, guard }, info) 
   // The question of `row` answered `key` long ago and offline, and hera in reach again: the id its answer waits under.
   const givenLongAgo = async (row: Locator, key: string): Promise<string> => {
     await open(page, row);
-    const entry = await answerLongAgo(page, key);
+    const entry = await answeredLongAgo(page, key);
     await backToTheStream(page);
     await goOnline(page);
     return String(member(entry, "id"));
@@ -573,7 +540,7 @@ test("aLateReadingClosesNothing", async ({ fresh, guard, browserName }) => {
   openForm("dev-menu");
   await openStream(page);
   const id = await openItem(page, "dev-menu");
-  const old = await answerLongAgo(page);
+  const old = await answeredLongAgo(page, "1");
   await backToTheStream(page);
   await goOnline(page);
   await expect(review).toHaveText("Not sent (1) \u00B7 Review");

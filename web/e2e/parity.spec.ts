@@ -41,7 +41,7 @@ import { declare, openForm, paneKeys, paneText, scan } from "./support/fleet";
 import { openFleet, openSession, paneRequests, setFleet, TOO_MANY_LINE } from "./support/fleetPage";
 import { revoke, uniqueName } from "./support/gateway";
 import { logEvents } from "./support/log";
-import { SCREENS, screensFor } from "./support/look";
+import { atRest, SCREENS, screensFor } from "./support/look";
 import type { Screen } from "./support/look";
 import {
   ACT_WAIT_MS, alter, dump, HAND_MS, HOLD_S, itemWrites, live, member, open, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf,
@@ -60,12 +60,6 @@ const FLEET_TEST_MS = 240_000;
 
 // How many of the first characters of a control's markup a survey of support/parity.ts names it by.
 const NAMED_BY_CHARS = 120;
-// The page's tick, `TICK_MS` of src/main.tsx, which the entry keeps to itself; for how long a screen of a sweep
-// must have begun no request before it counts as at rest, a tick and a half; and how long it has to come to that.
-const PAGE_TICK_MS = 1_000;
-const AT_REST_MS = PAGE_TICK_MS + PAGE_TICK_MS / 2;
-const AT_REST_WITHIN_MS = 20_000;
-
 // Every read of one of the router's cards, whole: the path ends with the item's id, so no write to the item is named.
 const CARD_READS = "**/v1/items/qna:*";
 // A Markdown context of one link, and where it leads.
@@ -199,24 +193,12 @@ function servedCommand(seen: Watched, id: string): string | null {
 
 // A row of SCREENS brought in front of `page` for a sweep, and at rest: the stream with the fleet's rows drawn,
 // since its heading stands before its first sync; and every row until the page has begun no request for a tick and
-// a half. A screen begins the reads it makes as it is shown at the session's next tick, a detail's own read, the
-// Fleet's of its rows on screen and the stream's of its rows' Positron text among them, and a sweep that left it
-// sooner would leave by a load that falls on the first of them: WebKit then refuses the read and writes a line for
-// it, which the guard takes for the load's own only where it has seen a read of that URL's form before
-// (fixtures.ts, `cutByLoads`), and so not in a run that began with this file. At rest the screen has also drawn
-// what those reads bring, which is what a survey of it is to read.
+// a half (atRest of support/look.ts, which says what a sweep that left a screen sooner would meet in WebKit). At
+// rest the screen has also drawn what its first reads bring, which is what a survey of it is to read.
 async function inFront(page: Page, one: Screen): Promise<void> {
   await one.open(page);
   if (one.name === "stream") await expect(question(page, MENU)).toBeVisible({ timeout: ROW_WAIT_MS });
-  let last = Date.now();
-  const began = (): void => { last = Date.now(); };
-  page.on("request", began);
-  try {
-    await expect.poll(() => Date.now() - last, { message: "how long the screen `" + one.name + "` has begun no request, in ms", timeout: AT_REST_WITHIN_MS })
-      .toBeGreaterThanOrEqual(AT_REST_MS);
-  } finally {
-    page.off("request", began);
-  }
+  await atRest(page, one.name);
 }
 
 // The controls of the screen in front that Tab never reached (tabStops of support/parity.ts). While a modal sheet

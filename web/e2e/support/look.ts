@@ -705,6 +705,33 @@ export async function idle(page: Page, seconds: number, allowed: RegExp[] = []):
   expect(began, "the requests the page began in " + String(seconds) + " s with no input").toEqual([]);
 }
 
+// The page's tick, `TICK_MS` of src/main.tsx, which the entry keeps to itself; for how long a screen of a sweep
+// must have begun no request before it counts as at rest, a tick and a half; and how long it has to come to that.
+const PAGE_TICK_MS = 1_000;
+const AT_REST_MS = PAGE_TICK_MS + PAGE_TICK_MS / 2;
+const AT_REST_WITHIN_MS = 20_000;
+
+// The screen `name`, which a sweep of SCREENS has just opened in `page`, at rest: the page has begun no request for
+// a tick and a half. A screen begins the reads it makes as it is shown at the session's next tick, a detail's own
+// read, the Fleet's of its rows on screen and the stream's of its rows' Positron text among them, and a sweep that
+// left it sooner would leave by a load that falls on the first of them: WebKit then refuses the read and writes a
+// line for it, which the guard takes for the load's own only where it has seen a read of that URL's form before
+// (fixtures.ts, `cutByLoads`), and so not where the sweep is the first test of its worker. At rest the screen has
+// also drawn what those reads bring, which is what a survey of it is to read. Every sweep that opens one row of
+// SCREENS after another and stays on none for a tick calls it before it leaves a row: the two of parity.spec.ts and
+// the four of look.spec.ts.
+export async function atRest(page: Page, name: string): Promise<void> {
+  let last = Date.now();
+  const began = (): void => { last = Date.now(); };
+  page.on("request", began);
+  try {
+    await expect.poll(() => Date.now() - last, { message: "how long the screen `" + name + "` has begun no request, in ms", timeout: AT_REST_WITHIN_MS })
+      .toBeGreaterThanOrEqual(AT_REST_MS);
+  } finally {
+    page.off("request", began);
+  }
+}
+
 // The layout that the app's root names at each of WIDTHS (the design, section 8).
 const LAYOUTS: Readonly<Record<(typeof WIDTHS)[number], string>> = { 320: "one", 390: "one", 700: "two", 1100: "three", 1440: "three" };
 

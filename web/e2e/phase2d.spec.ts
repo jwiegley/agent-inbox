@@ -638,8 +638,9 @@ test("row9AMenuAnsweredInThePaneLeavesByThatLine", async ({ page, profile }) => 
   await expect(rowOf(page, id)).toHaveCount(0, { timeout: ROW_WAIT_MS });
 });
 
-// Row 10, as a browser's run can hold it without a race with hera's clock (W7's Task 40). The native row read `Not
-// sent: already answered in the pane`, "as timing allows": that line is hera's when its own read of the session
+// Row 10, as a browser's run can hold it without placing its tap against hera's ticks (W7's Task 40); the race it
+// still runs is said at this comment's end. The native row read `Not sent: already answered in the pane`, "as
+// timing allows": that line is hera's when its own read of the session
 // (C1.8's rule 7) finds the menu answered inside the hold, a read that hera makes at a listing's or a minute's
 // pace, which no test places inside a hold but by timing its tap against hera's ticks. What this row stages is the
 // other evidence that ends such a card, which a test lays by itself: a pass of the scanner that finds no question
@@ -653,6 +654,18 @@ test("row9AMenuAnsweredInThePaneLeavesByThatLine", async ({ page, profile }) => 
 // reads `Question gone`, as served. Without the stopped gateway a tick that fell inside the pass's seconds read the
 // session first, where a listing had just shown it out of its menu, and the card left `Answered in the pane`
 // (web/README.md, "Phase 2D's run, in the browser").
+//
+// The race that is left (the whole-branch review's E15): the stopped gateway moves the row's race with hera's clock
+// and does not end it. The hold's 10 s are the machine's and run on while hera is stopped, and everything between
+// the 202 and `resumeGateway` must end inside them with time to spare: the keys into the pane, the wait for the
+// pane's answer (20 s at the most) and the one pass (`dev-fleet scan`, some 3 to 4 s at a quiet load and 120 s at
+// the most). hera applies its holds by a loop of its own, every 0.25 s, apart from its ticks
+// (gateway/agent_inbox/holds.py, `run`, POLL_S): where the gateway goes on with the hold already due, that loop's
+// first look begins the tap before any tick has read the pass, and the strip then reads the outcome of a tap
+// that was applied, the router's refusal of it for one (`That question changed or was answered locally. No input
+// sent.`, which the row's first form read), and not `Not sent`. The row then fails at the strip's line below, and
+// nothing in the failure says that the pass outlasted the hold: under a heavy load, look at how long the scan
+// took before the row is called a defect. No such miss has been seen.
 test("row10ATapInsideItsHoldIsNotSentOnceAPassFindsItsQuestionGone", async ({ fresh, guard, browserName }) => {
   test.setTimeout(ROW_TEST_MS);
   const { page, seen } = await ownDevice(fresh, HOLD_S);

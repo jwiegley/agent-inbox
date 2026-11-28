@@ -24,7 +24,12 @@
 // a session's detail, a steward's, a topic, a pane, the inspector, the key
 // map's sheet and the palette. A test that opens every screen opens the
 // rows its project can show (screensFor): a phone project has no inspector,
-// and a run without the fixture fleet none of the rows of its sessions.
+// and a run without the fixture fleet none of the rows of its sessions. Of
+// those tests the four that stay on no row for a tick of the page bring
+// each row to rest before they read it and leave it (atRest of
+// support/look.ts, as the sweeps of parity.spec.ts do): a row left sooner
+// is left by a load that falls on the row's first read, which WebKit
+// refuses with a line of its own. The fifth leaves each row alone for 30 s.
 // Each test stands alone, on a new page of the worker's paired profile, or
 // on the unpaired screen of a profile of its own (`fresh`). What a test runs
 // in the page is a plain function given to page.evaluate, and nothing of
@@ -40,8 +45,8 @@ import { readEnv } from "./support/env";
 import { galleryStates, openGallery } from "./support/gallery";
 import { startPair, uniqueName } from "./support/gateway";
 import {
-  backgroundAlpha, BOUNDARY_FLOOR, consoleIs, contrast, cssomAdmitted, drawn, fits, focusKept, idle, ring, SCREENS, screensFor, setTheme, shoot, shooting,
-  shotFile, SHOT_REFUSAL, SHOT_THEMES, SHOT_WINDOWS, SHOTS_DIR, stores,
+  atRest, backgroundAlpha, BOUNDARY_FLOOR, consoleIs, contrast, cssomAdmitted, drawn, fits, focusKept, idle, ring, SCREENS, screensFor, setTheme, shoot,
+  shooting, shotFile, SHOT_REFUSAL, SHOT_THEMES, SHOT_WINDOWS, SHOTS_DIR, stores,
 } from "./support/look";
 import type { Screen } from "./support/look";
 import { openStream, SELECT_REPORT } from "./support/page";
@@ -371,6 +376,7 @@ test("noWidthScrollsThePage", async ({ page, fresh, guard, browserName }, info) 
   test.setTimeout(rows.length * ROW_MS + 60_000);
   for (const one of rows) {
     await one.open(page);
+    await atRest(page, one.name);
     await fits(page);
   }
   await fits(await pairingScreen(fresh));
@@ -536,6 +542,7 @@ test("theShellMeetsTheFloors", async ({ page, fresh, guard, browserName }, info)
   for (const one of rows) {
     await one.open(page);
     await live(page);
+    await atRest(page, one.name);
     await held(page, one.name);
   }
   await held(await pairingScreen(fresh), "the pairing screen");
@@ -621,7 +628,10 @@ test("theStoresHoldExactlyWhatTheSpecLists", async ({ page, guard, browserName }
     await expect.poll(() => guard.console, "the browser's line for hera's 404").toContain(NOT_FOUND_LINE);
     expect(takeLines(guard, NOT_FOUND_LINE)).toBe(1);
   }
-  for (const one of rows) await one.open(page);
+  for (const one of rows) {
+    await one.open(page);
+    await atRest(page, one.name);
+  }
   await expect(page.getByTestId("app")).toHaveAttribute("data-route", "settings");
   try {
     await choose(page, "dark");
@@ -742,6 +752,7 @@ test("theConsoleIsWhatTheTestProvoked", async ({ page, guard, browserName }, inf
   for (const one of rows) {
     await one.open(page);
     await live(page);
+    await atRest(page, one.name);
   }
   await paced(page);
   await page.reload();

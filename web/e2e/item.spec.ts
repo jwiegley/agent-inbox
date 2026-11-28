@@ -403,6 +403,8 @@ test("anItemsMenuIsShutByAHiddenPageAndByAPaneAndADigitThenAnswers", async ({ fr
   // The pane pushed over the item under the open menu, and left again, by the keyboard.
   await openMenu();
   await page.getByTestId("item-pane").focus();
+  // The menu stands open still with the focus on the bar's Pane: it is under an open menu that the pane is pushed.
+  await expect(more, "the menu is open as Return is pressed on Pane").toHaveAttribute("aria-expanded", "true");
   await page.keyboard.press("Enter");
   await expect(paneScreen).toBeVisible();
   await expect(item, "the pane stands in the item's place").toHaveCount(0);

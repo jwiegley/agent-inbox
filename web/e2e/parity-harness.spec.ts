@@ -12,7 +12,10 @@
 // of presses, with one control in it that Tab cannot reach.
 //
 // A route of this file's helpers stands on the page's whole context, and the
-// worker's profile outlives the test: each is ended in a `finally`.
+// worker's profile outlives the test: each is ended in a `finally`. So is
+// the hold of 0 under which two of the tests answer: the record of the
+// worker's profile is written back as the test found it (underNoHold), and
+// the file's last test holds the profile to that.
 import type { Page, Request, Response } from "@playwright/test";
 import { queued } from "../src/core/lines";
 import { expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test } from "./fixtures";
@@ -21,7 +24,9 @@ import { readEnv } from "./support/env";
 import { answerMenuInThePane, menuOf, openForm, paneHolds, settleMenu, STRICT_TAKEN } from "./support/fleet";
 import { openFleet } from "./support/fleetPage";
 import { uniqueName } from "./support/gateway";
-import { longStream, member, openItem, openStream, option, outbox, RECORDED_WAIT_MS, ROW_WAIT_MS, watch, WRITE_WAIT_MS } from "./support/page";
+import {
+  keptHold, live, longStream, member, openItem, openStream, option, outbox, RECORDED_WAIT_MS, ROW_WAIT_MS, setHold, watch, WRITE_WAIT_MS, writeHold,
+} from "./support/page";
 import type { Watched } from "./support/page";
 import { answerFrom, armFaults, holdBack, lose, provokeFault, refuse, tabStops, unnamedControls } from "./support/parity";
 
@@ -93,6 +98,32 @@ async function recordStrip(page: Page): Promise<() => Promise<string[]>> {
   });
 }
 
+// The hold that the record of the worker's profile named when the first test of this file that sets one found it:
+// null for a record that names none. Nothing until a test of this worker has set a hold.
+let found: { hold: number | null } | undefined;
+
+// The worker's page at the stream, live, under no hold, as `openStream(page, 0)` brings it, and the function that
+// puts the hold back: the record is written again with the hold it named before, or with none where it named none.
+// The worker's profile outlives the test, and a hold of 0 left in its record would stand under every later spec
+// that opens the stream with the hold as it finds it: no strip would offer an Undo there, and an answer would
+// reach its pane at hera's next tick. Nothing is loaded for the putting back: the test's page is closed after it,
+// and the next page of the profile reads the record as it loads. Where the page does not come live under the hold
+// of 0, the hold is put back here, before the failure is thrown.
+async function underNoHold(page: Page): Promise<() => Promise<void>> {
+  await openStream(page);
+  const hold = await keptHold(page);
+  found ??= { hold };
+  const putBack = (): Promise<void> => writeHold(page, hold);
+  try {
+    await setHold(page, 0);
+    await live(page);
+  } catch (error) {
+    await putBack();
+    throw error;
+  }
+  return putBack;
+}
+
 test.beforeEach(() => {
   test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
 });
@@ -123,22 +154,26 @@ test("aRefusalIsStagedAndThenLifted", async ({ page, profile, guard }) => {
 test("anAnswerIsHeldBackAndThenLetGo", async ({ page, profile }) => {
   openForm("dev-menu");
   const seen = watch(profile.context);
-  await openStream(page, 0);
-  const id = await openItem(page, "dev-menu");
-  const held = await holdBack(page, "POST", "/answer");
+  const putHoldBack = await underNoHold(page);
   try {
-    await option(page, "1").click();
-    await held.asked;
-    // While hera has not been asked, nothing is answered and the strip says nothing of a record.
-    await page.waitForTimeout(HELD_MS);
-    expect(answerStatuses(seen, id), "the answers to a request that is held back").toEqual([]);
-    expect(await page.getByTestId("strip-line").allTextContents()).not.toContain(RECORDED);
+    const id = await openItem(page, "dev-menu");
+    const held = await holdBack(page, "POST", "/answer");
+    try {
+      await option(page, "1").click();
+      await held.asked;
+      // While hera has not been asked, nothing is answered and the strip says nothing of a record.
+      await page.waitForTimeout(HELD_MS);
+      expect(answerStatuses(seen, id), "the answers to a request that is held back").toEqual([]);
+      expect(await page.getByTestId("strip-line").allTextContents()).not.toContain(RECORDED);
+    } finally {
+      await held.release();
+    }
+    await expect.poll(() => answerStatuses(seen, id), { message: "hera's answer once the request was let go", timeout: WRITE_WAIT_MS }).toEqual([202]);
+    await expect(page.getByTestId("strip-line")).toHaveText(RECORDED, { timeout: RECORDED_WAIT_MS });
+    await paneHolds("dev-menu", STRICT_TAKEN);
   } finally {
-    await held.release();
+    await putHoldBack();
   }
-  await expect.poll(() => answerStatuses(seen, id), { message: "hera's answer once the request was let go", timeout: WRITE_WAIT_MS }).toEqual([202]);
-  await expect(page.getByTestId("strip-line")).toHaveText(RECORDED, { timeout: RECORDED_WAIT_MS });
-  await paneHolds("dev-menu", STRICT_TAKEN);
 });
 
 test("anAnswerIsServedByTheTest", async ({ page, profile }) => {
@@ -209,31 +244,35 @@ test("thirtyRowsStandInTheList", async ({ fresh }, info) => {
 test("aSendIsLostAtTheProxyAndNotRefused", async ({ page, profile, guard }) => {
   openForm("dev-menu");
   const seen = watch(profile.context);
-  await openStream(page, 0);
-  const id = await openItem(page, "dev-menu");
-  const strip = await recordStrip(page);
-  const found = await lose(page, "POST", "/answer");
+  const putHoldBack = await underNoHold(page);
   try {
-    const answer = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === answerPath(id));
-    await option(page, "1").click();
-    // What the page received is a proxy's word, and no answer of hera's: 502, and a body that is no JSON.
-    const lost = await answer, body = await lost.text();
-    expect(lost.status()).toBe(502);
-    expect(() => { JSON.parse(body); }, "the body of the lost answer parses as JSON").toThrow();
-    // The page reads it as a call that was lost: the answer waits in the outbox under the Queued strip, and is not refused.
-    await expect.poll(strip, "the strip once the answer was lost").toContain(queued);
-    await expect.poll(() => outbox(page), "the outbox keeps the answer").toEqual([expect.objectContaining({ kind: "answer", target: id, key: "1" })]);
+    const id = await openItem(page, "dev-menu");
+    const strip = await recordStrip(page);
+    const letThrough = await lose(page, "POST", "/answer");
+    try {
+      const answer = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === answerPath(id));
+      await option(page, "1").click();
+      // What the page received is a proxy's word, and no answer of hera's: 502, and a body that is no JSON.
+      const lost = await answer, body = await lost.text();
+      expect(lost.status()).toBe(502);
+      expect(() => { JSON.parse(body); }, "the body of the lost answer parses as JSON").toThrow();
+      // The page reads it as a call that was lost: the answer waits in the outbox under the Queued strip, and is not refused.
+      await expect.poll(strip, "the strip once the answer was lost").toContain(queued);
+      await expect.poll(() => outbox(page), "the outbox keeps the answer").toEqual([expect.objectContaining({ kind: "answer", target: id, key: "1" })]);
+    } finally {
+      await letThrough();
+    }
+    // The route ended, the page's next sync has the answer go again, and hera takes it: dev-menu's pane is answered once.
+    await syncNow(page);
+    await expect.poll(() => answerStatuses(seen, id).at(-1), { message: "the answer goes again, and hera takes it", timeout: REPLAY_WAIT_MS }).toBe(202);
+    await paneHolds("dev-menu", STRICT_TAKEN);
+    await expect.poll(() => outbox(page), "the outbox once hera has taken the answer").toEqual([]);
+    const lostTimes = answerStatuses(seen, id).filter((status) => status === 502).length;
+    expect(lostTimes, "the answers that the test's route gave").toBeGreaterThanOrEqual(1);
+    expect(takeLines(guard, BAD_GATEWAY_LINE), "the browser's lines for the answers lost at the proxy").toBe(lostTimes);
   } finally {
-    await found();
+    await putHoldBack();
   }
-  // The route ended, the page's next sync has the answer go again, and hera takes it: dev-menu's pane is answered once.
-  await syncNow(page);
-  await expect.poll(() => answerStatuses(seen, id).at(-1), { message: "the answer goes again, and hera takes it", timeout: REPLAY_WAIT_MS }).toBe(202);
-  await paneHolds("dev-menu", STRICT_TAKEN);
-  await expect.poll(() => outbox(page), "the outbox once hera has taken the answer").toEqual([]);
-  const lostTimes = answerStatuses(seen, id).filter((status) => status === 502).length;
-  expect(lostTimes, "the answers that the test's route gave").toBeGreaterThanOrEqual(1);
-  expect(takeLines(guard, BAD_GATEWAY_LINE), "the browser's lines for the answers lost at the proxy").toBe(lostTimes);
 });
 
 test("aFaultIsRaisedWhileHeraIsHeard", async ({ page, fresh, guard }) => {
@@ -337,4 +376,14 @@ test("aRoundOfTabIsAsLongAsItsListAndStillNamesTheControlItCannotReach", async (
   } finally {
     await page.evaluate((list) => { document.querySelector('[data-testid="' + list + '"]')?.remove(); }, PLANTED_LIST);
   }
+});
+
+// The worker's profile keeps the hold that this file's tests found in it: each test that answered under no hold
+// wrote the record back (underNoHold), so the record names the hold it named before the first of them, or none
+// where it named none, and a page loaded now reads it so. It stands last in the file, behind every test that sets
+// a hold, and is skipped where none of them ran in this worker.
+test("theWorkersProfileKeepsTheHoldTheseTestsFound", async ({ page }) => {
+  test.skip(found === undefined, "no test of this file set a hold in this worker");
+  await openStream(page);
+  expect(await keptHold(page), "the hold that the record of the worker's profile names, in seconds").toBe(found?.hold ?? null);
 });

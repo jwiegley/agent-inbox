@@ -54,8 +54,8 @@ import { TOO_MANY_LINE } from "./support/fleetPage";
 import { OUTCOME_MS } from "../src/core/item/strip";
 import { resetBreaker, uniqueName } from "./support/gateway";
 import {
-  ACT_WAIT_MS, alter, answersOf, backToTheStream, buttonAt, CHANGED_SETTLE_MS, FRAMES_MS, goOffline, goOnline, HAND_MS, HOLD_S, holdPointer, itemWrites, join, letPass,
-  LIST_SETTLE_MS, live, longStream, member, middleOf, noticeSaid, open, openItem, openStream, option, outbox, pressAtRest, question, RECORDED_WAIT_MS, ROW_START,
+  ACT_WAIT_MS, alter, answeredLongAgo, answersOf, backToTheStream, buttonAt, CHANGED_SETTLE_MS, FRAMES_MS, goOnline, HAND_MS, HOLD_S, holdPointer, itemWrites, join,
+  letPass, LIST_SETTLE_MS, live, longStream, member, middleOf, noticeSaid, open, openItem, openStream, option, outbox, pressAtRest, question, RECORDED_WAIT_MS, ROW_START,
   ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS, setVisibility, standInClipboard, stopClock, swipe, SWIPE_FINGER, takeCutLines, takeSelectReports, waitedOut, watch,
   WRITE_WAIT_MS,
 } from "./support/page";
@@ -1997,26 +1997,8 @@ test("aDigitWritesFromTheStreamOnlyWithTheFocusInTheSelectedRowAndTheRowInView",
   await takeSelectReports(guard, browserName, 1);
 });
 
-// How far a test's clock is set back before a tap whose answer is to wait for John's review: more than the 600 s
-// within which an answer of the outbox goes by itself (the design, 7.5).
-const SET_BACK_MS = 700_000;
 // The keys that write from the stream's selected row: a digit and Y, which answer it or open it, and E, which marks it read.
 const WRITING_KEYS: readonly string[] = ["1", "y", "e"];
-
-// On the item's screen, hera in reach: the page goes offline, its clock is set back by more than ten minutes, the
-// option `key` is tapped and kept in the outbox, and the clock is set to now again, so that the answer was given
-// more than ten minutes ago by the time hera is in reach again. It is outbox.spec.ts's `answerLongAgo`, which says
-// why the page is hidden and shown between: the item's wait begins anew under a clock that reads earlier. The
-// page's context took Playwright's clock before its first page.
-async function answeredLongAgo(page: Page, key: string): Promise<void> {
-  await goOffline(page);
-  await page.clock.setSystemTime(Date.now() - SET_BACK_MS);
-  await setVisibility(page, "hidden");
-  await setVisibility(page, "visible");
-  await option(page, key).click();
-  await expect.poll(() => outbox(page), "the outbox keeps the answer").toHaveLength(1);
-  await page.clock.setSystemTime(Date.now());
-}
 
 // Case 10 of the reviews' list (the design, section 8: under an open sheet only Escape reaches the screen behind
 // it; `covers` of src/core/stream/over.ts). A declared, routine poll's row is selected by J, which a digit answers

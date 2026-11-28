@@ -4,9 +4,11 @@
 // an answer of hera's changed on its way; items that hera does not hold
 // joined to the page's syncs, and a long list made of them; the calls of a
 // context as they were made and answered; the page brought to the stream,
-// live; a row of the stream found and opened; the hold set; the engine's own
-// reports for the filter's selects taken out of the guard; everything the
-// page keeps, as one text, and the records of its outbox read from it; and
+// live; a row of the stream found and opened; the hold set, read and put
+// back; the engine's own reports for the filter's selects taken out of the
+// guard; everything the page keeps, as one text, and the records of its
+// outbox read from it; an answer given long ago and offline, which waits
+// for John's review (the one set-back routine of the run); and
 // what several specs find and do on the item's screen and a row: an option
 // by its key, a row's mark `queued` and the answers it offers, the way back
 // to the stream, a pointer held down, and a row swiped by a finger. And the
@@ -26,6 +28,7 @@
 import { expect } from "@playwright/test";
 import type { BrowserContext, Locator, Page, Request, Route } from "@playwright/test";
 import { SETTLE_MS } from "../../src/core/settle";
+import { OUTBOX_WINDOW_MS } from "../../src/core/store/outbox";
 import { CHANGED_SETTLE_MS, LIST_SETTLE_MS } from "../../src/core/stream/stillness";
 import { fixture } from "../../test/support/node";
 import { LIVE_WAIT_MS, paced, takeViolations, VISIBILITY } from "../fixtures";
@@ -606,12 +609,15 @@ export function member(value: unknown, key: string): unknown {
   return typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined;
 }
 
-// The hold of every write set to `seconds`, 0 to 5, as Settings' control
-// will set it: the record `settings` of the store `settings` is written
-// with it through the page's own IndexedDB, John's other settings kept, and
-// the page is loaded again, paced, so that it reads the record. What the
-// test awaits of the loaded page is the test's.
-export async function setHold(page: Page, seconds: number): Promise<void> {
+// The hold that the profile of `page` keeps, written and nothing loaded: the
+// record `settings` of the store `settings` is written with `seconds`
+// through the page's own IndexedDB, John's other settings kept; with null it
+// is written with no hold of its own, and taken away where it then holds
+// nothing, so that the default stands, as in a profile whose hold was never
+// set (src/core/store/settings.ts). A page that is open reads the record at
+// its next load and no sooner. It is how a test that set a hold on the
+// worker's profile, which outlives it, puts back what keptHold found there.
+export async function writeHold(page: Page, seconds: number | null): Promise<void> {
   await page.evaluate(async ({ database, settings, hold }) => {
     const asked = <T>(request: IDBRequest<T>): Promise<T> => new Promise((found, failed) => {
       request.addEventListener("success", () => { found(request.result); });
@@ -625,12 +631,25 @@ export async function setHold(page: Page, seconds: number): Promise<void> {
         tx.addEventListener("abort", () => { failed(tx.error ?? new Error("the settings could not be written")); });
       });
       const kept: unknown = await asked<unknown>(store.get(settings));
-      store.put({ ...(typeof kept === "object" && kept !== null ? kept : {}), hold_seconds: hold }, settings);
+      const others = Object.fromEntries(Object.entries(typeof kept === "object" && kept !== null ? kept : {}).filter(([key]) => key !== "hold_seconds"));
+      if (hold !== null) store.put({ ...others, hold_seconds: hold }, settings);
+      else if (Object.keys(others).length > 0) store.put(others, settings);
+      else store.delete(settings);
       await done;
     } finally {
       db.close();
     }
   }, { database: DATABASE, settings: SETTINGS, hold: seconds });
+}
+
+// The hold of every write set to `seconds`, 0 to 5, as Settings' control
+// will set it: the settings' record is written with it (writeHold), and the
+// page is loaded again, paced, so that it reads the record. What the test
+// awaits of the loaded page is the test's. The record outlives the test with
+// its profile: on the worker's profile a test puts back what it found
+// (keptHold, writeHold), and on a profile of its own it need not.
+export async function setHold(page: Page, seconds: number): Promise<void> {
+  await writeHold(page, seconds);
   await paced(page);
   await page.reload();
 }
@@ -695,12 +714,70 @@ export function dump(page: Page): Promise<string> {
   return page.evaluate(everythingKept, DATABASE);
 }
 
+// The records of the store `store` of the page's database, each with its key, as the page keeps them now.
+async function recordsOf(page: Page, store: string): Promise<unknown[]> {
+  const kept: unknown = JSON.parse(await dump(page));
+  const records: unknown = member(member(kept, "stores"), store);
+  if (!Array.isArray(records)) throw new Error("the dump names no store " + store);
+  const list: unknown[] = records;
+  return list;
+}
+
 // The records of the store `outbox` of the page's database, each as the page kept it.
 export async function outbox(page: Page): Promise<unknown[]> {
-  const kept: unknown = JSON.parse(await dump(page));
-  const records = member(member(kept, "stores"), "outbox");
-  if (!Array.isArray(records)) throw new Error("the dump names no store outbox");
-  return records.map((record: unknown) => member(record, "value"));
+  return (await recordsOf(page, "outbox")).map((record) => member(record, "value"));
+}
+
+// The hold that the settings' record of the page's profile names, in
+// seconds: null where the record names none, or the profile keeps no such
+// record, and the default then stands.
+export async function keptHold(page: Page): Promise<number | null> {
+  const record = (await recordsOf(page, SETTINGS)).find((one) => member(one, "key") === SETTINGS);
+  const hold = member(member(record, "value"), "hold_seconds");
+  return typeof hold === "number" ? hold : null;
+}
+
+// How far a test's clock is set back before a tap whose answer is to wait
+// for John's review, and how far harness.spec.ts sets a clock back to show
+// that it is the test's own: more than the 600 s within which an answer of
+// the outbox goes by itself (OUTBOX_WINDOW_MS; the design, 7.5).
+export const SET_BACK_MS = 700_000;
+// How far the page's clock and the test's may read apart: both are the machine's.
+const CLOCK_SLACK_MS = 2_000;
+
+// On the item's screen, hera in reach: the page goes offline, its clock is
+// set back by more than ten minutes, the option `key` is tapped and kept,
+// beside whatever the outbox held, and the clock is set to now again, so
+// that the answer was given more than ten minutes ago by the time the page
+// signs anything, and waits for John's review once hera is in reach again.
+// The answer as the outbox keeps it. The page's context took Playwright's
+// clock before its first page (`clock.install`). It is the one set-back
+// routine of the run: outbox.spec.ts, stream.spec.ts and whichever spec
+// next needs an answer that waits for the review call it.
+//
+// The item's wait (SETTLE_MS) begins anew when the clock reads earlier than
+// its last change, and a tap inside it is refused with nothing said. So,
+// once the clock is set back, the page is told that it is hidden and shown,
+// which draws the item again under the clock as it now reads: its options
+// are drawn waiting until that wait is over, and the click, which waits for
+// an enabled option, lands after it. The page is offline throughout, so it
+// signs nothing that reaches hera under the clock that is 700 s back.
+export async function answeredLongAgo(page: Page, key: string): Promise<unknown> {
+  await goOffline(page);
+  const held = (await outbox(page)).map((kept) => member(kept, "id"));
+  const back = Date.now() - SET_BACK_MS;
+  await page.clock.setSystemTime(back);
+  await setVisibility(page, "hidden");
+  await setVisibility(page, "visible");
+  await option(page, key).click();
+  await expect.poll(() => outbox(page), "the outbox keeps the answer").toHaveLength(held.length + 1);
+  const entry = (await outbox(page)).find((kept) => !held.includes(member(kept, "id")));
+  await page.clock.setSystemTime(Date.now());
+  // A wire time as milliseconds; NaN for what is none, which is neither at least nor less than anything.
+  const given = Date.parse(String(member(entry, "given_at")));
+  expect(given, "the tap's time, by the clock that was set back").toBeGreaterThanOrEqual(back - CLOCK_SLACK_MS);
+  expect(given, "the tap's time is more than ten minutes ago").toBeLessThan(Date.now() - OUTBOX_WINDOW_MS);
+  return entry;
 }
 
 // How many stand-ins and recorders this file has installed, so that each keeps what it keeps under a name of its own.
