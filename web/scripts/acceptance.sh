@@ -12,8 +12,16 @@
 # which is removed and made anew here. It is no folder of web/test-results:
 # Playwright empties that directory as each of its runs begins.
 #
-#   commit        the worktree's HEAD
+#   commit        the worktree's HEAD as the run began
 #   dirty         `git status --short` as the run began; empty for a clean tree
+#   dialog-commit the router copy's commit that the run was given
+#                 (AGENT_INBOX_DIALOG_COMMIT): it decides which tests marked
+#                 hera skip, and which branch a case of No, then chat takes
+#   commit-after  the worktree's HEAD, and
+#   dirty-after   `git status --short`, read again once every step was
+#                 through: the end-to-end step builds its own bundle long
+#                 after the run began, and a commit or an edit made under the
+#                 run makes it a run of another tree
 #   load          `uptime` before the steps and after them
 #   steps         a line for each step as it ended, `<name> <status>`
 #   <name>.log    what the step printed
@@ -31,7 +39,9 @@
 # with no TMUX), `ha` (the Home Assistant package's tests) and `e2e` (the
 # whole end-to-end run, four projects). Each is run whatever became of the
 # one before it, so that a run that is not green says everything that was
-# wrong with it.
+# wrong with it. The two pytest steps are run with `-rs`: pytest exits 0
+# however many of its tests skipped themselves, so each log names every test
+# that skipped, with its reason, above the count that the summary reads.
 #
 # Where the teardown left no run.json or no loop, nothing is written in its
 # place: the summary reads a file that is not there as not green. Nothing is
@@ -62,6 +72,7 @@ mkdir "$out" || exit 2
 
 git rev-parse HEAD > "$out/commit"
 git status --short > "$out/dirty"
+printf '%s\n' "$AGENT_INBOX_DIALOG_COMMIT" > "$out/dialog-commit"
 uptime > "$out/load"
 
 # A step: its name, then its command. What it prints goes to its log, and its
@@ -86,8 +97,8 @@ from() {
 
 step vitest npm test
 step build npm run build
-step pytest from "$root/gateway" .venv/bin/python -m pytest -W error -q -m 'not hera'
-step pytest-hera from "$root/gateway" env -u TMUX .venv/bin/python -m pytest -W error -q -m hera
+step pytest from "$root/gateway" .venv/bin/python -m pytest -W error -q -rs -m 'not hera'
+step pytest-hera from "$root/gateway" env -u TMUX .venv/bin/python -m pytest -W error -q -rs -m hera
 step ha from "$root" gateway/.venv/bin/python -I -m unittest discover -s homeassistant/tests -q
 step e2e env INBOX_ACCEPTANCE_OUT="$out" PLAYWRIGHT_JSON_OUTPUT_NAME="$out/report.json" npm run e2e -- --reporter=list,json
 
@@ -105,6 +116,9 @@ for directory in /tmp/aiw-*; do
   if [ -e "$directory" ]; then echo "$directory" >> "$out/left"; fi
 done
 
+# The tree again, now that every step is through.
+git rev-parse HEAD > "$out/commit-after"
+git status --short > "$out/dirty-after"
 uptime >> "$out/load"
 
 node scripts/acceptance-summary.mjs "$out"

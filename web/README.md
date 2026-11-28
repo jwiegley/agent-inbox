@@ -8856,13 +8856,16 @@ fixture fleet asks a question again at will; the replacement that production
 shows is the one hera sends under a card's tag when its question closes (the
 design's 10.2, "Withdrawal").
 
-### Looks that only a device gives (`JD.1` to `JD.14`)
+### Looks that only a device gives (`JD.1` to `JD.16`)
 
 What no headless engine and no fixture shows, each with the default that the
 parity pass took, which stands until John's result says otherwise. `JD.1` to
 `JD.9` are the plan's own; `JD.10` to `JD.14` are what the pass's builders
-handed on while they built its cases. Each uses real sessions and none is
-struck, but for the one clause of `JD.1`.
+handed on while they built its cases; `JD.15` and `JD.16` are two acts of his
+that no id named until the pass's fix wave, and that rows of
+`test/PARITY.md` had left to nothing: Voice Control itself (its `FM.10`,
+`ML.5` and `D.12`) and the installed app's badge on its icon (its `L.16`).
+Each uses real sessions and none is struck, but for the one clause of `JD.1`.
 
 | Id | Do | Must show | The default taken | Result | Date |
 |---|---|---|---|---|---|
@@ -8880,6 +8883,8 @@ struck, but for the one clause of `JD.1`.
 | JD.12 | In a browser on the Mac that draws a scroll bar, in a long chat whose session is still writing: drag the list's scroll bar up and hold it while a message joins; let go; then return to the list's end | The list stays where the bar holds it and does not jump to its end while the pointer is down; after the lift, at its end again, it follows the next message | A pointer that comes down on the list's own element is on its bar, and John scrolls for as long as it is down and for 200 ms after its lift (the parity pass's Task 23). No headless engine of the run draws a bar, so the test presses the list's own padding | | |
 | JD.13 | On the iPhone, in the Inbox's list: after an answer, tap the very edge of the undo strip where a row lies under it; and where a notice stands over a row, tap the notice's lower edge | No row opens and nothing is written. Where a row does open, that is written down | A finger's tap on the strip's own ground, and on the notice's, ends there (the parity pass's Task 18, after Playwright's WebKit gave a tap 1.5 px inside the notice's lower edge to the row beneath). Whether an iPhone does as that engine did was not known | | |
 | JD.14 | In the Mac's browser, on a page that has shown no Fleet yet: press Cmd-K, type a session's name and press Return at once | Whether the Return is dropped, the palette standing with its entry found and nothing said, is written down, and whether he meets it in ordinary use | The palette takes no entry for the settle time, 300 ms, after its entries arrived, and says nothing of a Return it did not take (the parity pass's Task 25) | | |
+| JD.15 | With Voice Control on, on the iPhone, in Safari and in the app on the Home Screen: on the stream, on an item whose question offers its options, in a chat, and, after an answer, while the strip's Undo stands, speak the words that a button shows, each button in turn | Each button answers to the label it shows, and Undo is reached inside the hold. A button that does not answer to the words it shows, or that answers only to another name, is written down, with the screen it stands on | Every control of every screen has a name, held headless (`everyControlHasANameOnEveryScreen`). Nothing is built for Voice Control itself, which no headless engine runs: whether a button whose name is longer than the words it shows answers to those words was not known | | |
+| JD.16 | With the app installed, in the Mac's Dock (`J8.9`) and on the phone's Home Screen (`JW5.1`, `JW5.2`), while the navigation's Inbox entry carries a count: look at the app's icon; answer a question that the count holds, and look again; and on the phone look once before web push is turned on there and once after (`JW6.4`) | Whether the icon carries a badge, whether its number is the count of the Inbox entry and of the page's title, and whether it follows that count down and goes at 0, is written down for the Dock and for the Home Screen each; and whether the phone's icon carries one at all before web push is on | The page sets the app's badge through the Badging API where the browser has one, to the count that the title and the Inbox entry carry, and clears it at 0 (`browserBadge` of `src/ports.ts`); the worker sets it from a push's count. No prompt is asked at pairing for it. No headless engine draws an icon: the count is held in the title and in the navigation (`theTitleTheBadgeAndTheCountsAgree`), and the worker's call by `test/sw/push.test.ts` | | |
 
 ### Acts at first real use (`JU.1` to `JU.4`)
 

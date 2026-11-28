@@ -5,7 +5,10 @@
 // project missing or one that skipped everything, a failed test, a row of
 // the parity table none of whose tests ran, the last specs out of their
 // place, a tree that was not the commit's, a process left behind, and a
-// fixture fleet whose loop was dead when the run ended.
+// fixture fleet whose loop was dead when the run ended. And, since the fix
+// wave's Task 58 (the whole-branch review's L1 and L3): a pytest suite that
+// exited 0 with every test skipped, which pytest does, and a tree that was
+// the commit's as the run began and another's, or changed, as it ended.
 //
 // The summary is read off small reports built here in the form Playwright's
 // JSON reporter writes. The two programs, scripts/acceptance.sh and the
@@ -119,15 +122,38 @@ const TABLE = [
   "| `T40.3.2` | no | - | no Secure Enclave |",
 ].join("\n") + "\n";
 
+// The router copy's commit that a run is given, and the worktree's HEAD as the stand-in for git says it.
+const COMMIT = "01a6eb017f8efa90f23ce33d40b2a11ce0ceebcc";
+const HEAD = "0123456789abcdef0123456789abcdef01234567";
+// The HEAD of a tree that was committed to under the run.
+const MOVED = "89abcdef0123456789abcdef0123456789abcdef";
+
+// What the two pytest steps printed: the last line of each is pytest's own
+// count, as `-q` writes it (read off the logs of the first whole run, of
+// 2026-11-27), behind the dots of its tests, and for the suite marked hera
+// behind the lines that `-rs` gives a skipped test.
+const PYTEST_ENDS = "8454 passed, 59 deselected in 724.52s (0:12:04)";
+const HERA_ENDS = "50 passed, 9 skipped, 8454 deselected in 253.98s (0:04:13)";
+const SKIPPED_BY = "SKIPPED [9] tests/helpers.py:826: the conductor's repository holds no approved copy";
+const LOGS: Record<string, string> = {
+  pytest: "..............................                                           [100%]\n" + PYTEST_ENDS + "\n",
+  "pytest-hera": "s.............ss............sss...........sss..............              [100%]\n"
+    + "=========================== short test summary info ============================\n" + SKIPPED_BY + "\n" + HERA_ENDS + "\n",
+};
+
 type Input = Parameters<typeof summarize>[0];
 
 function input(over: Partial<Input> = {}): Input {
-  return { steps: { ...STEPS }, report: report(whole()), parity: PARITY, dirty: "", left: "", loop: "alive 4242\n", ...over };
+  return {
+    steps: { ...STEPS }, logs: { ...LOGS }, report: report(whole()), parity: PARITY,
+    commit: HEAD + "\n", commitAfter: HEAD + "\n", dirty: "", dirtyAfter: "", left: "", loop: "alive 4242\n", ...over,
+  };
 }
 
 const SKIPPING = { passed: 4, failed: 0, skipped: 4 };
 const WHOLE: Summary = {
   steps: STEPS,
+  pytest: { pytest: { passed: 8454, failed: 0, skipped: 0 }, "pytest-hera": { passed: 50, failed: 0, skipped: 9 } },
   projects: { "webkit-phone": SKIPPING, "chromium-phone": SKIPPING, "webkit-desktop": SKIPPING, "chromium-desktop": { passed: 8, failed: 0, skipped: 0 } },
   failed: [],
   paritySkipped: [],
@@ -141,13 +167,15 @@ const WHOLE: Summary = {
 // ---------------------------------------------------------------------------
 // The two programs in a tree of their own
 
-const COMMIT = "01a6eb017f8efa90f23ce33d40b2a11ce0ceebcc";
-const HEAD = "0123456789abcdef0123456789abcdef01234567";
-
 // The stand-ins. Each writes what it was asked into `$STUB/calls`. `npm run
 // e2e` leaves what a run's teardown and Playwright's reporter would, where
 // the test put one in `$STUB`. The Python fails for the arguments that
-// STUB_FAIL holds, and says what TMUX was for the suite marked `hera`.
+// STUB_FAIL holds, says what TMUX was for the suite marked `hera`, and ends
+// what it prints for a pytest suite with pytest's count: a whole run's, or
+// for the suite marked `hera` the line the test put in `$STUB/hera-ends`.
+// git says the worktree's HEAD and its status: each as the run began, and,
+// where the test put a `head-after` or a `dirty-after` in `$STUB`, that one
+// each time it is asked again.
 const NPM = [
   "#!/bin/sh",
   'echo "npm $* [in $(basename "$(pwd)")]" >> "$STUB/calls"',
@@ -163,8 +191,13 @@ const NPM = [
 const GIT = [
   "#!/bin/sh",
   'case "$*" in',
-  '  "rev-parse HEAD") echo ' + HEAD + " ;;",
-  '  "status --short") if [ -f "$STUB/dirty" ]; then cat "$STUB/dirty"; fi ;;',
+  '  "rev-parse HEAD")',
+  '    if [ -f "$STUB/asked-head" ] && [ -f "$STUB/head-after" ]; then cat "$STUB/head-after"; else echo ' + HEAD + "; fi",
+  '    : > "$STUB/asked-head" ;;',
+  '  "status --short")',
+  '    if [ -f "$STUB/asked-status" ] && [ -f "$STUB/dirty-after" ]; then cat "$STUB/dirty-after"',
+  '    elif [ -f "$STUB/dirty" ]; then cat "$STUB/dirty"; fi',
+  '    : > "$STUB/asked-status" ;;',
   "  *) exit 64 ;;",
   "esac",
 ].join("\n") + "\n";
@@ -173,6 +206,10 @@ const PYTHON = [
   'echo "python $* [in $(basename "$(pwd)")]" >> "$STUB/calls"',
   'case "$*" in *"-m hera") echo "TMUX for hera: ${TMUX-unset}" >> "$STUB/calls" ;; esac',
   'echo "python ran: $*"',
+  'case "$*" in',
+  '  *"-m pytest"*"-m hera") if [ -f "$STUB/hera-ends" ]; then cat "$STUB/hera-ends"; else echo "' + HERA_ENDS + '"; fi ;;',
+  '  *"-m pytest"*) echo "' + PYTEST_ENDS + '" ;;',
+  "esac",
   'if [ "$*" = "${STUB_FAIL:-}" ]; then exit 1; fi',
 ].join("\n") + "\n";
 
@@ -369,6 +406,56 @@ describe("the acceptance run's summary (W7, Task 44)", () => {
     expect(summarize(input({ dirty: "\n", left: "\n" }))).toEqual(WHOLE);
   });
 
+  // The whole-branch review's L3. The script reads the worktree's HEAD and its
+  // status as a run begins and again as it ends, hours later: the end-to-end
+  // step builds its own bundle, so a commit or an edit made under the run
+  // gives a bundle of another tree than the one the record would name.
+  it("aTreeThatChangedUnderTheRunIsNotGreen", () => {
+    // A commit made under the run: the tree is clean at both ends, and is not the one tree.
+    expect(summarize(input({ commitAfter: MOVED + "\n" }))).toEqual({ ...WHOLE, dirty: true, green: false });
+    // An edit made under the run, and a file left by it.
+    expect(summarize(input({ dirtyAfter: " M web/src/main.tsx\n" }))).toEqual({ ...WHOLE, dirty: true, green: false });
+    expect(summarize(input({ dirtyAfter: "?? web/e2e/planted.txt\n" }))).toEqual({ ...WHOLE, dirty: true, green: false });
+    // A HEAD that was not read at either end, or that is no commit's id, names no tree: two of them alike are not one commit.
+    const unread: [commit: string | null, commitAfter: string | null][] = [
+      [null, HEAD + "\n"], [HEAD + "\n", null], [null, null], ["", ""], ["\n", "\n"], ["HEAD\n", "HEAD\n"], [HEAD, HEAD], [HEAD + "\n" + HEAD + "\n", HEAD + "\n" + HEAD + "\n"],
+    ];
+    for (const [commit, commitAfter] of unread)
+      expect(summarize(input({ commit, commitAfter })), JSON.stringify([commit, commitAfter])).toEqual({ ...WHOLE, dirty: true, green: false });
+  });
+
+  // The whole-branch review's L1. pytest exits 0 however many of its tests
+  // skipped themselves, and the tests marked hera skip where the conductor's
+  // repository is absent, where the store holds no approved copy, and where
+  // the router copy lacks a capability: so a step's status says nothing of
+  // what ran. The summary carries pytest's own count, the last line of each
+  // of the two logs, and holds each suite as a project is held.
+  it("aPytestSuiteThatPassedNothingIsNotGreen", () => {
+    // A whole run carries the two numbers of the suite marked hera, and the other suite's.
+    expect(summarize(input()).pytest).toEqual({ pytest: { passed: 8454, failed: 0, skipped: 0 }, "pytest-hera": { passed: 50, failed: 0, skipped: 9 } });
+    const withHera = (log: string | null): Summary => summarize(input({ logs: { ...LOGS, "pytest-hera": log } }));
+    const heras = (counts: Summary["pytest"][string]): Summary => ({ ...WHOLE, pytest: { ...WHOLE.pytest, "pytest-hera": counts }, green: false });
+    // Every test of the suite skipped itself, and the step's status was 0.
+    const allSkipped = "sssssssssssssssssssssssssssssssssssssssssssssssssssssssssss              [100%]\n59 skipped, 8454 deselected in 3.10s\n";
+    expect(input().steps["pytest-hera"]).toBe(0);
+    expect(withHera(allSkipped)).toEqual(heras({ passed: 0, failed: 0, skipped: 59 }));
+    // A test that failed and one that could not be set up are both failed, whatever the status said.
+    expect(withHera("1 failed, 48 passed, 9 skipped, 8454 deselected, 2 errors in 9.00s\n")).toEqual(heras({ passed: 48, failed: 3, skipped: 9 }));
+    expect(withHera("49 passed, 9 skipped, 8454 deselected, 1 error in 9.00s\n")).toEqual(heras({ passed: 49, failed: 1, skipped: 9 }));
+    // What pytest counts beside the three is none of them.
+    expect(withHera("50 passed, 9 skipped, 8454 deselected, 1 xfailed, 2 warnings in 254.01s (0:04:14)\n").pytest["pytest-hera"]).toEqual({ passed: 50, failed: 0, skipped: 9 });
+    // The line as pytest writes it without `-q`, and line ends behind it.
+    expect(withHera("====== 50 passed, 9 skipped, 8454 deselected in 253.98s (0:04:13) ======\n\n")).toEqual(WHOLE);
+    // No log, an empty one, and one whose last line is not pytest's count: no count is read, which is not a suite that passed.
+    const noCount = [null, "", "\n", "python ran: -m pytest\n", HERA_ENDS + "\nTraceback (most recent call last):\n", "no tests ran in 0.12s\n", "50 passed\n", "50 passed, 9 skipped in a while\n"];
+    for (const log of noCount) expect(withHera(log), JSON.stringify(log)).toEqual(heras(null));
+    // The other suite is held in the same way.
+    expect(summarize(input({ logs: { ...LOGS, pytest: "3 skipped, 59 deselected in 0.40s\n" } }))).toEqual({
+      ...WHOLE, pytest: { ...WHOLE.pytest, pytest: { passed: 0, failed: 0, skipped: 3 } }, green: false,
+    });
+    expect(summarize(input({ logs: { "pytest-hera": LOGS["pytest-hera"] ?? null } }))).toEqual({ ...WHOLE, pytest: { ...WHOLE.pytest, pytest: null }, green: false });
+  });
+
   it("aRunWhoseLoopDiedIsNotGreen", () => {
     expect(summarize(input({ loop: "alive 4242\n" }))).toEqual(WHOLE);
     // The teardown's other value, no file, and what an earlier form of the file could have held.
@@ -410,8 +497,12 @@ describe("the acceptance run's two programs (W7, Task 44)", () => {
   // The out directory of a whole green run, as the script leaves it for the summary.
   function leave(out: string): void {
     writeText(out + "/steps", SIX.map((name) => name + " 0\n").join(""));
+    for (const [name, log] of Object.entries(LOGS)) writeText(out + "/" + name + ".log", log);
     writeText(out + "/report.json", JSON.stringify(report(whole())));
+    writeText(out + "/commit", HEAD + "\n");
+    writeText(out + "/commit-after", HEAD + "\n");
     writeText(out + "/dirty", "");
+    writeText(out + "/dirty-after", "");
     writeText(out + "/left", "");
     writeText(out + "/loop", "alive 4242\n");
     writeText(out + "/run.json", "{}\n");
@@ -430,6 +521,41 @@ describe("the acceptance run's two programs (W7, Task 44)", () => {
     for (const name of SIX) expect(green.stdout).toMatch(new RegExp("^" + name + " +0$", "m"));
     expect(green.stdout).toMatch(/^chromium-desktop +8 +0 +0$/m);
     expect(green.stdout).toMatch(/^webkit-phone +4 +0 +4$/m);
+    // And each pytest suite with its own three.
+    expect(green.stdout).toMatch(/^pytest +8454 +0 +0$/m);
+    expect(green.stdout).toMatch(/^pytest-hera +50 +0 +9$/m);
+
+    // The suite marked hera with every test skipped, its step's status 0 (L1); and with no log of it.
+    writeText(out + "/pytest-hera.log", "59 skipped, 8454 deselected in 3.10s\n");
+    expect(readText(out + "/steps")).toContain("pytest-hera 0\n");
+    const skipped = command(root, [out]);
+    expect(skipped.stdout).toContain("\ngreen: false\n");
+    expect(skipped.stdout).toMatch(/^pytest-hera +0 +0 +59$/m);
+    expect(skipped.status).toBe(1);
+    expect(summary()).toEqual({ ...WHOLE, pytest: { ...WHOLE.pytest, "pytest-hera": { passed: 0, failed: 0, skipped: 59 } }, green: false });
+    removeDir(out + "/pytest-hera.log");
+    const noLog = command(root, [out]);
+    expect(noLog.stdout).toMatch(/^pytest-hera +no count$/m);
+    expect(noLog.status).toBe(1);
+    expect(summary()).toEqual({ ...WHOLE, pytest: { ...WHOLE.pytest, "pytest-hera": null }, green: false });
+
+    // A commit that differs at the run's end, and one that was not read then (L3).
+    leave(out);
+    writeText(out + "/commit-after", MOVED + "\n");
+    expect(command(root, [out]).status).toBe(1);
+    expect(summary()).toEqual({ ...WHOLE, dirty: true, green: false });
+    removeDir(out + "/commit-after");
+    expect(command(root, [out]).status).toBe(1);
+    expect(summary()).toEqual({ ...WHOLE, dirty: true, green: false });
+    // And a tree that was clean as the run began and is not as it ends, or whose status was not read then.
+    leave(out);
+    writeText(out + "/dirty-after", " M web/src/main.tsx\n");
+    expect(command(root, [out]).status).toBe(1);
+    expect(summary()).toEqual({ ...WHOLE, dirty: true, green: false });
+    removeDir(out + "/dirty-after");
+    expect(command(root, [out]).status).toBe(1);
+    expect(summary()).toEqual({ ...WHOLE, dirty: true, green: false });
+    leave(out);
 
     // No `run.json`: the teardown named no process, so none could be looked for.
     removeDir(out + "/run.json");
@@ -509,8 +635,8 @@ describe("the acceptance run's two programs (W7, Task 44)", () => {
     expect(readText(stub + "/calls").split("\n")).toEqual([
       "npm test [in web]",
       "npm run build [in web]",
-      "python -m pytest -W error -q -m not hera [in gateway]",
-      "python -m pytest -W error -q -m hera [in gateway]",
+      "python -m pytest -W error -q -rs -m not hera [in gateway]",
+      "python -m pytest -W error -q -rs -m hera [in gateway]",
       "TMUX for hera: unset",
       "python -I -m unittest discover -s homeassistant/tests -q [in " + basename(root) + "]",
       "npm run e2e -- --reporter=list,json [in web]",
@@ -518,11 +644,16 @@ describe("the acceptance run's two programs (W7, Task 44)", () => {
       "",
     ]);
     expect(exists(out + "/stale")).toBe(false);
+    // The tree as the run began and as it ended, and the router copy's commit that the run was given.
     expect(wrote(root, "commit")).toBe(HEAD + "\n");
     expect(wrote(root, "dirty")).toBe("");
+    expect(wrote(root, "commit-after")).toBe(HEAD + "\n");
+    expect(wrote(root, "dirty-after")).toBe("");
+    expect(wrote(root, "dialog-commit")).toBe(COMMIT + "\n");
     expect(wrote(root, "steps")).toBe("vitest 0\nbuild 0\npytest 0\npytest-hera 0\nha 0\ne2e 0\n");
     expect(wrote(root, "vitest.log")).toBe("npm ran: test\n");
-    expect(wrote(root, "pytest-hera.log")).toBe("python ran: -m pytest -W error -q -m hera\n");
+    expect(wrote(root, "pytest.log")).toBe("python ran: -m pytest -W error -q -rs -m not hera\n" + PYTEST_ENDS + "\n");
+    expect(wrote(root, "pytest-hera.log")).toBe("python ran: -m pytest -W error -q -rs -m hera\n" + HERA_ENDS + "\n");
     expect(wrote(root, "e2e.log")).toBe("npm ran: run e2e -- --reporter=list,json\n");
     // The load before the steps and after them.
     expect(wrote(root, "load").split("\n").map((line) => /load average/.test(line))).toEqual([true, true, false]);
@@ -542,12 +673,13 @@ describe("the acceptance run's two programs (W7, Task 44)", () => {
     // The serve and the fake Home Assistant still there, by this test's own process; the loop and the push service gone. No `loop` was left.
     writeText(stub + "/run.json", JSON.stringify({ origin: "http://127.0.0.1:1", servePid: process.pid, loopPid: gone, pushPid: gone, haPid: process.pid, haPort: 2 }) + "\n");
     writeText(stub + "/dirty", " M web/README.md\n");
-    const done = script(root, { AGENT_INBOX_DIALOG_COMMIT: COMMIT, STUB_FAIL: "-m pytest -W error -q -m hera" });
+    const done = script(root, { AGENT_INBOX_DIALOG_COMMIT: COMMIT, STUB_FAIL: "-m pytest -W error -q -rs -m hera" });
 
     expect(done.stderr).toBe("");
     expect(wrote(root, "steps")).toBe("vitest 0\nbuild 0\npytest 0\npytest-hera 1\nha 0\ne2e 0\n");
     expect(readText(stub + "/calls").split("\n").filter((line) => /^(?:npm|python) /.test(line)).length).toBe(6);
     expect(wrote(root, "dirty")).toBe(" M web/README.md\n");
+    expect(wrote(root, "dirty-after")).toBe(" M web/README.md\n");
     const left = wrote(root, "left");
     expect(left.split("\n").filter((line) => line !== "" && !strays(left).includes(line))).toEqual(["servePid " + String(process.pid), "haPid " + String(process.pid)]);
     // Nothing is written in the place of the file the teardown did not leave.
@@ -564,5 +696,60 @@ describe("the acceptance run's two programs (W7, Task 44)", () => {
     expect(script(root, { AGENT_INBOX_DIALOG_COMMIT: COMMIT }).status).toBe(1);
     expect(exists(root + "/web/acceptance-out/run.json")).toBe(false);
     expect(JSON.parse(wrote(root, "summary.json"))).toEqual({ ...WHOLE, left: true, loopAlive: false, green: false });
+  });
+
+  // L3: the tree is read as the run begins and again as it ends, and the
+  // out directory says both. The stand-in for git gives another HEAD, or
+  // another status, the second time it is asked.
+  it("theScriptReadsTheTreeAgainAtTheRunsEndAndATreeThatChangedIsNotGreen", () => {
+    const root = tree(), stub = root + "/stub";
+    const leaves = (): void => {
+      removeDir(stub);
+      writeText(stub + "/report.json", JSON.stringify(report(whole())));
+      writeText(stub + "/run.json", JSON.stringify({ servePid: ended(), loopPid: ended(), pushPid: 0, haPid: null }) + "\n");
+      writeText(stub + "/loop", "alive 4242\n");
+    };
+    // A commit made under the run.
+    leaves();
+    writeText(stub + "/head-after", MOVED + "\n");
+    const moved = script(root, { AGENT_INBOX_DIALOG_COMMIT: COMMIT });
+    expect(moved.stderr).toBe("");
+    expect([wrote(root, "commit"), wrote(root, "commit-after")]).toEqual([HEAD + "\n", MOVED + "\n"]);
+    expect([wrote(root, "dirty"), wrote(root, "dirty-after")]).toEqual(["", ""]);
+    expect(wrote(root, "dialog-commit")).toBe(COMMIT + "\n");
+    expect(wrote(root, "steps")).toBe("vitest 0\nbuild 0\npytest 0\npytest-hera 0\nha 0\ne2e 0\n");
+    expect(JSON.parse(wrote(root, "summary.json"))).toEqual({ ...WHOLE, dirty: true, left: strays(wrote(root, "left")).length > 0, green: false });
+    expect(moved.stdout).toContain("\ndirty: true\n");
+    expect(moved.stdout).toContain("\ngreen: false\n");
+    expect(moved.status).toBe(1);
+
+    // An edit made under the run: the tree was clean as it began.
+    leaves();
+    writeText(stub + "/dirty-after", " M web/src/main.tsx\n");
+    const edited = script(root, { AGENT_INBOX_DIALOG_COMMIT: COMMIT });
+    expect([wrote(root, "commit"), wrote(root, "commit-after")]).toEqual([HEAD + "\n", HEAD + "\n"]);
+    expect([wrote(root, "dirty"), wrote(root, "dirty-after")]).toEqual(["", " M web/src/main.tsx\n"]);
+    expect(JSON.parse(wrote(root, "summary.json"))).toEqual({ ...WHOLE, dirty: true, left: strays(wrote(root, "left")).length > 0, green: false });
+    expect(edited.status).toBe(1);
+  });
+
+  // L1, through the script: the suite marked hera exits 0 with every test
+  // skipped, and the run is not green; the two suites are run with `-rs`,
+  // so that the log says which tests skipped and why.
+  it("theScriptsRunWhoseHeraSuiteSkippedEveryTestIsNotGreen", () => {
+    const root = tree(), stub = root + "/stub";
+    writeText(stub + "/report.json", JSON.stringify(report(whole())));
+    writeText(stub + "/run.json", JSON.stringify({ servePid: ended(), loopPid: ended(), pushPid: 0, haPid: null }) + "\n");
+    writeText(stub + "/loop", "alive 4242\n");
+    writeText(stub + "/hera-ends", SKIPPED_BY + "\n59 skipped, 8454 deselected in 3.10s\n");
+    const done = script(root, { AGENT_INBOX_DIALOG_COMMIT: COMMIT });
+    expect(done.stderr).toBe("");
+    expect(wrote(root, "steps")).toBe("vitest 0\nbuild 0\npytest 0\npytest-hera 0\nha 0\ne2e 0\n");
+    expect(wrote(root, "pytest-hera.log")).toBe("python ran: -m pytest -W error -q -rs -m hera\n" + SKIPPED_BY + "\n59 skipped, 8454 deselected in 3.10s\n");
+    expect(JSON.parse(wrote(root, "summary.json"))).toEqual({
+      ...WHOLE, pytest: { ...WHOLE.pytest, "pytest-hera": { passed: 0, failed: 0, skipped: 59 } }, left: strays(wrote(root, "left")).length > 0, green: false,
+    });
+    expect(done.stdout).toContain("\ngreen: false\n");
+    expect(done.status).toBe(1);
   });
 });

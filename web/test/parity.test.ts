@@ -144,6 +144,59 @@ describe("the parity table (W7, Task 42)", () => {
     }
   });
 
+  // The fix wave's Task 58, from the whole-branch review's L2, L4, E11, E14
+  // and seat E2a's answer 3, and from chunk D's list: the rows that read more
+  // than a test held, and the two acts of John's that no row of his named.
+  // Each is held here to what it now names, so that the table does not go
+  // back to saying it by a later hand.
+  it("theRowsTheReviewFoundNarrowerThanTheirWordsSayOnlyWhatIsHeld", () => {
+    const rows = new Map(parse(readText(TABLE)).map((row) => [row.id, row]));
+    const row = (id: string): Row => {
+      const found = rows.get(id);
+      if (found === undefined) throw new Error("no row " + id);
+      return found;
+    };
+    // L2: arrivals held while the list is scrolled away, and the pill's press, have a case of their own, beside the pointer's.
+    const pointer = "e2e/stream.spec.ts#arrivalsWaitBehindThePillWhileAPointerIsDown";
+    const scrolled = "e2e/stream.spec.ts#arrivalsWaitWhileTheListIsScrolledAndThePillsPressShowsThemAtTheTop";
+    expect([row("FM.1").applies, row("FM.1").held], "FM.1").toEqual(["yes", [pointer, scrolled]]);
+    // The pill's form without `blocking` is read in no browser: its unit test is named for it.
+    expect([row("FM.2").applies, row("FM.2").held], "FM.2").toEqual(["yes", [pointer, scrolled, "test/core/stream/model.test.ts#arrivalsInTheRestAloneReadNew"]]);
+    expect(row("D.34").held.slice(0, 2), "D.34").toEqual([pointer, scrolled]);
+    // L4: a row narrower than the native one reads `part`, and its note names what no browser does.
+    expect([row("D.36").applies, row("D.36").held], "D.36").toEqual(["part", ["e2e/parity.spec.ts#aLinkIsUnderlined"]]);
+    expect(row("D.36").note, "D.36").toContain("no test reads the underline of a message's link");
+    expect([row("D.43").applies, row("D.43").held], "D.43").toEqual([
+      "part", ["e2e/parity.spec.ts#escapeGoesBackAtEveryWidth", "test/core/side/keys.test.ts#escapeIsBackWhereverTheEntryOnTopWasPushed"],
+    ]);
+    expect(row("D.43").note, "D.43").toContain("no browser presses Escape on a steward's detail or on a topic");
+    // E11: step 1 as it now stands, which hides its page past hera's 20 s for a card.
+    expect(row("G2C.0").held, "G2C.0").toEqual(["e2e/zzzz-notifier.spec.ts#step1TheNotifierIsOnForThePhoneAndPostsNothingForWhatStood"]);
+    expect(row("G2C.0").note, "G2C.0").toContain("hidden for 30 s");
+    // E14: row 14 reads the refused call's notice; the phone's own line alone is left to the gateway.
+    expect(row("G2C.14").applies, "G2C.14").toBe("part");
+    for (const says of ["`Notification answer refused: secret`", "`Notification answer refused: user`", "`Not sent: hera refused the answer`"])
+      expect(row("G2C.14").note, "G2C.14").toContain(says);
+    expect(row("G2C.14").note, "G2C.14").not.toContain("notice's word are read by no page test");
+    // Seat E2a's answer 3: the case's first branch is row 6's own again.
+    expect(row("2A.6").applies, "2A.6").toBe("part");
+    expect(row("2A.6").note, "2A.6").toContain("proves nothing that `e2e/dialog.spec.ts#row6NoThenChat` does not");
+  });
+
+  // Chunk D's list (the ledger's entry of 2026-11-27 07:45): two acts of
+  // John's own that no id named. Each has its row under "John's rows", and
+  // the rows of the table that left it to nothing name that row.
+  it("voiceControlAndTheIconsBadgeAreRowsOfJohns", () => {
+    const johns = johnsRows(readText("README.md"));
+    expect([johns.has("JD.15"), johns.has("JD.16")]).toEqual([true, true]);
+    const rows = parse(readText(TABLE));
+    const naming = (id: string): string[] => rows.filter((row) => row.held.includes("john:" + id)).map((row) => row.id);
+    expect(naming("JD.15"), "Voice Control itself").toEqual(["FM.10", "ML.5", "D.12"]);
+    expect(naming("JD.16"), "the installed app's badge on its icon").toEqual(["L.16"]);
+    // And no note of the table says any longer that an act of his has no row.
+    for (const row of rows) expect(row.note, row.id).not.toMatch(/no row of (?:John's|his)/);
+  });
+
   it("aRenamedTestIsFound", () => {
     const text = readText(TABLE);
     const first = parse(text)[0];
