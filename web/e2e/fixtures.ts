@@ -6,9 +6,11 @@
 // rule of the policy, asked another origin for anything, threw, or wrote an
 // error to the console. And what more than one spec needs beside them: the
 // one clock that paces the loads of a run against the gateway's limit by
-// address, the waits, and the trial of a markup sink with the report that the
-// guard keeps of it. And two things that keep one test's pairings out of the
-// next: a profile has its devices revoked when it is closed, a test's own
+// address, the pace of a device's showings of the History against the pages
+// that hera gives it, the waits, and the trial of a markup sink with the
+// report that the guard keeps of it. And two things that keep one test's
+// pairings out of the next: a profile has its devices revoked when it is
+// closed, a test's own
 // and the worker's alike, and the alarm of a new device that stands on the
 // worker's profile, and no other alarm, is acknowledged before each test's
 // page runs the client. And the watch of the fixture fleet's loop: a test of
@@ -47,6 +49,8 @@ let refused: Refused[] = [];
 const MINUTE_MS = 60_000;
 const asked: { at: number; context: number; method: string; path: string }[] = [];
 let contexts = 0;
+// The number that `asked` knows each watched context by.
+const serials = new WeakMap<BrowserContext, number>();
 
 // A request of the context `context`, kept for a minute.
 function noteAsked(context: number, method: string, url: URL): void {
@@ -215,6 +219,53 @@ export async function paced(page: Page): Promise<void> {
   lastLoadAt = Date.now();
 }
 
+// hera gives a device ten pages of its history at once and one more every
+// 6 s (HISTORY_PER_MINUTE and HISTORY_BURST of gateway/agent_inbox/limits.py),
+// and answers 429 beyond them, for which the browser writes a line that the
+// guard fails a test by. A showing of the History reads one page, and goes
+// on by the cursor for up to five while the rows of a page left the stream
+// today (HISTORY_PAGES_AT_ONCE of src/core/history/model.ts): on a new fleet
+// that is one page, and late in a whole run, whose every item left the
+// stream today, five. So a device that shows the History from one freshly
+// loaded document after another, as the worker's own does where a spec walks
+// the routes or sweeps the screens, spends its ten pages in two showings (the
+// whole run of 2026-11-27: e2e/policy.spec.ts in chromium-phone, behind the
+// sweeps of e2e/look.spec.ts).
+//
+// A device that has asked for fewer than five pages in the last minute has
+// six of its ten to spend at the least, since a minute earns ten: a showing's
+// five fit. What a context asked is in `asked`, by its number, every request
+// of it as watch() saw it sent, which is when hera counts it, a search's
+// page and a page whose request was aborted among them.
+const HISTORY_PATH = "/v1/history";
+const HISTORY_PAGES_A_SHOWING = 5;
+// How long past the minute a wait ends, so that the page it waited out is a minute old by hera's clock too.
+const PAST_THE_MINUTE_MS = 250;
+
+// When the context numbered `context` asked for each page of the history within the minute before `now`, the oldest first.
+function historyAsked(context: number, now: number): number[] {
+  return asked.filter((one) => one.context === context && one.method === "GET" && one.path.split("?")[0] === HISTORY_PATH && now - one.at < MINUTE_MS).map((one) => one.at);
+}
+
+// Before `page` shows the History, by a load at its path or by a press of
+// its entry: waits until the page's context has asked hera for fewer than
+// five pages of the history in the last minute, a minute at the most where
+// nothing asks meanwhile. The time waited is the pacing's and none of the
+// test's: the test's limit is moved on by as much. A context that these
+// fixtures do not watch has no record, and nothing is waited for.
+export async function historyPaced(page: Page): Promise<void> {
+  const context = serials.get(page.context());
+  if (context === undefined) return;
+  for (;;) {
+    const now = Date.now(), pages = historyAsked(context, now);
+    if (pages.length < HISTORY_PAGES_A_SHOWING) return;
+    // Once the fifth newest of them is a minute old, four are left.
+    const wait = (pages[pages.length - HISTORY_PAGES_A_SHOWING] ?? now) + MINUTE_MS + PAST_THE_MINUTE_MS - now;
+    base.info().setTimeout(base.info().timeout + wait);
+    await page.waitForTimeout(wait);
+  }
+}
+
 // Every page of `context`, now and later, reports to the guard, and each load of one moves the clock of `paced`:
 // the first load of a context that `installs`, one whose pages may register the worker, by the install's worth more.
 async function watch(context: BrowserContext, origin: string, installs: boolean, engine: string): Promise<void> {
@@ -233,6 +284,7 @@ async function watch(context: BrowserContext, origin: string, installs: boolean,
     if (message.type() === "error") current?.console.push(text);
   });
   const serial = ++contexts;
+  serials.set(context, serial);
   let first = installs;
   context.on("request", (request) => {
     if (request.isNavigationRequest()) {

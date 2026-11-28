@@ -7,7 +7,9 @@
 // in the stream's list; a send lost at a proxy, which the page keeps to send
 // again where a refusal would end it; a fault of the page's own raised while
 // hera is heard; and the two surveys of a screen's controls, each held to a
-// fault planted for it, so that a survey which finds nothing fails here.
+// fault planted for it, so that a survey which finds nothing fails here, and
+// the survey of the Tab stops held besides to a list longer than any number
+// of presses, with one control in it that Tab cannot reach.
 //
 // A route of this file's helpers stands on the page's whole context, and the
 // worker's profile outlives the test: each is ended in a `finally`.
@@ -54,6 +56,12 @@ const NOT_ARMED = "armFaults was not called before this page loaded";
 // The two controls that the last test plants, by their test ids.
 const UNNAMED = "planted-unnamed";
 const SKIPPED = "planted-skipped";
+// The list that the test of a long round plants: its own test id, how many buttons it holds, which is more than
+// any number a round of the survey ever stopped at (400, until the whole run of 2026-11-27 met a list as long), and
+// the test id of each.
+const PLANTED_LIST = "planted-list";
+const LIST_STOPS = 450;
+const LIST_STOP = "planted-stop";
 
 // The path of the answer call of the item `id`.
 function answerPath(id: string): string {
@@ -290,5 +298,43 @@ test("aControlWithoutANameIsFound", async ({ fresh }, info) => {
       document.querySelector('[data-testid="' + named + '"]')?.remove();
       document.querySelector('[data-testid="' + testid + '"]')?.parentElement?.remove();
     }, [UNNAMED, SKIPPED] as const);
+  }
+});
+
+// The survey of the Tab stops goes once round whatever the round's length (support/parity.ts, tabStops): a list
+// of 450 buttons is planted on the unpaired screen, more than the 400 presses that a round once stopped at, and
+// beside it one button in a part that is drawn and takes no focus. The round reaches every button of the list,
+// and the one control it names as missed is that button: a survey that stopped short would name the list's last
+// buttons with it, and one that stopped for nothing would name none.
+test("aRoundOfTabIsAsLongAsItsListAndStillNamesTheControlItCannotReach", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a survey for a project with a keyboard");
+  const page = await fresh.newPage();
+  await paced(page);
+  await page.goto("/");
+  await expect(page.getByTestId("unpaired")).toBeVisible();
+  try {
+    await page.evaluate(([list, stops, stop, skipped]) => {
+      const planted = document.createElement("div"), part = document.createElement("div"), out = document.createElement("button");
+      planted.setAttribute("data-testid", list);
+      for (let number = 1; number <= stops; number += 1) {
+        const one = document.createElement("button");
+        one.setAttribute("data-testid", stop);
+        one.textContent = "Stop " + String(number);
+        planted.append(one);
+      }
+      part.setAttribute("inert", "");
+      out.setAttribute("data-testid", skipped);
+      out.textContent = "Skipped";
+      part.append(out);
+      planted.append(part);
+      document.body.append(planted);
+    }, [PLANTED_LIST, LIST_STOPS, LIST_STOP, SKIPPED] as const);
+    await expect(page.getByTestId(LIST_STOP)).toHaveCount(LIST_STOPS);
+    await expect(page.getByTestId(SKIPPED)).toBeVisible();
+    const stops = await tabStops(page);
+    expect(stops.reached.filter((reached) => reached.includes(LIST_STOP)), "the buttons of the list among the stops that Tab reached").toHaveLength(LIST_STOPS);
+    expect(stops.missed.map((missed) => (missed.includes(SKIPPED) ? SKIPPED : missed)), "the controls that Tab never reached").toEqual([SKIPPED]);
+  } finally {
+    await page.evaluate((list) => { document.querySelector('[data-testid="' + list + '"]')?.remove(); }, PLANTED_LIST);
   }
 });

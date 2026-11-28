@@ -103,6 +103,11 @@ const FOOT_SLACK_PX = 2;
 const COPIED = "e2ePaneCopied", KEYS = "e2ePaneKeys", SAID = "e2ePaneSaid";
 // The two arrow keys the last test presses in the pane's box.
 const ARROWS: readonly string[] = ["ArrowUp", "ArrowDown"];
+// How many presses of a key the pane's box is given to be scrolled by it, and how long after each press it has to
+// have moved (scrolledByAKey).
+const SCROLL_PRESSES = 5;
+const SCROLLED_WITHIN_MS = 1_000;
+const LOOK_EVERY_MS = 50;
 // How long a test looks for a request that must not have gone.
 const NOTHING_SENT_MS = 1_500;
 // The lock that the one view which reads a pane holds (src/core/ports.ts, LOCK_PANE).
@@ -210,6 +215,32 @@ function recordKeys(name: string): void {
 async function pressed(page: Page, keys: readonly string[]): Promise<[string, boolean][]> {
   const kept: unknown = await page.evaluate((name): unknown => Reflect.get(window, name), KEYS);
   return (Array.isArray(kept) ? kept : []).map((one: unknown): [string, boolean] => [String(member(one, "0")), member(one, "1") === true]).filter(([key]) => keys.includes(key));
+}
+
+// A key that is the pane's box's, pressed with the box focused until the browser has scrolled the box by it:
+// how many presses that took. `press` is the key as Playwright names it, `key` as its event does, and `moved`
+// says whether the box stands where the key's scroll would have brought it.
+//
+// Two things are held, and only the second is given more than one press. The client's own rule is required of
+// every press: the page leaves the key to the browser, which the recorder of keys says of each press so far
+// (`defaultPrevented` false, read once every listener of the page has had the event). What the browser then does
+// with a key that the page left alone is the engine's: Chromium was seen to scroll the focused box by neither Up
+// nor Shift-Space once in a while, with the key recorded as left alone, and to scroll it by the next press of the
+// same key (three runs of five in chromium-desktop, the parity pass's Task 35; and one first Up in twelve runs of
+// the fix wave's Task 56, which recorded the box meanwhile: that press brought no scroll event, and the page
+// wrote nothing to the box's `scrollTop`, so it was no pin of the box to its foot). So that the box scrolls by
+// the key is held by the first press that scrolls it among SCROLL_PRESSES, each given SCROLLED_WITHIN_MS. A page
+// that takes the key from the browser fails at that press; a box that no press of the key scrolls, one that
+// cannot be scrolled or cannot take the focus among them, fails here after the last.
+async function scrolledByAKey(page: Page, press: string, key: string, moved: () => Promise<boolean>, what: string): Promise<number> {
+  for (let presses = 1; presses <= SCROLL_PRESSES; presses += 1) {
+    await page.keyboard.press(press);
+    await expect.poll(() => pressed(page, [key]), what + ", press " + String(presses) + ", and whether the page took any press of it from the browser")
+      .toEqual(Array.from({ length: presses }, () => [key, false]));
+    for (const until = Date.now() + SCROLLED_WITHIN_MS; Date.now() < until; await page.waitForTimeout(LOOK_EVERY_MS)) if (await moved()) return presses;
+  }
+  expect(await moved(), what + ": the pane's box was scrolled by one of " + String(SCROLL_PRESSES) + " presses that the page left to the browser").toBe(true);
+  return SCROLL_PRESSES;
 }
 
 // In the page: how the pane's text and its box stand. The text's computed
@@ -474,25 +505,27 @@ test("theArrowsScrollAFocusedPaneAndNotTheListBesideIt", async ({ page, browserN
     // which Up has no row to go to: Down is the press that would have moved the list.
     await box.focus();
     await expect(box).toBeFocused();
-    await page.keyboard.press("ArrowUp");
-    await expect.poll(() => pressed(page, ARROWS), "Up, and whether the page took it from the browser").toEqual([["ArrowUp", false]]);
-    // What the browser then does with the key is the engine's. Chromium scrolls the focused box by a line.
-    // Playwright's WebKit does not scroll it by an arrow, though the key reached the box and the page left it
-    // alone, and does by Shift-Space and by Page Up (seen in this run's engine, WebKit 27.2, headless): there the
-    // box's scroll by a key is held by Shift-Space alone, below.
-    if (browserName !== "webkit") await expect.poll(fromFoot, "how far the pane's box stands from its foot after Up").toBeGreaterThan(FOOT_SLACK_PX);
+    // What the browser does with a key that the page left to it is the engine's. Chromium scrolls the focused box
+    // by a line, by a press of Up among a handful (scrolledByAKey). Playwright's WebKit does not scroll it by an
+    // arrow, though the key reached the box and the page left it alone, and does by Shift-Space and by Page Up
+    // (seen in this run's engine, WebKit 27.2, headless): there Up is pressed once, for the client's rule alone,
+    // and the box's scroll by a key is held by Shift-Space, below.
+    let ups = 1;
+    if (browserName === "webkit") await page.keyboard.press("ArrowUp");
+    else ups = await scrolledByAKey(page, "ArrowUp", "ArrowUp", async () => (await fromFoot()) > FOOT_SLACK_PX, "Up");
+    const upsLeft: [string, boolean][] = Array.from({ length: ups }, () => ["ArrowUp", false]);
+    await expect.poll(() => pressed(page, ARROWS), "Up, and whether the page took it from the browser").toEqual(upsLeft);
     await page.keyboard.press("ArrowDown");
-    await expect.poll(() => pressed(page, ARROWS), "Up and Down, and whether the page took either from the browser").toEqual([["ArrowUp", false], ["ArrowDown", false]]);
+    await expect.poll(() => pressed(page, ARROWS), "Up and Down, and whether the page took either from the browser").toEqual([...upsLeft, ["ArrowDown", false]]);
     await page.waitForTimeout(PANE_EVERY_MS);
     await expect(chosen).toHaveAttribute("data-row", "session:" + id);
     await expect(pane(page)).toHaveAttribute("data-session", id);
     await expect(box).toBeFocused();
 
-    // Shift-Space, the box's too, scrolls it back by a page in both engines, and moves nothing else.
+    // Shift-Space, the box's too, scrolls it back by a page in both engines, by a press among a handful, and moves nothing else.
     const before = await fromFoot();
-    await page.keyboard.press("Shift+Space");
-    await expect.poll(() => pressed(page, [" "]), "Shift-Space, and whether the page took it from the browser").toEqual([[" ", false]]);
-    await expect.poll(fromFoot, "how far the pane's box stands from its foot after Shift-Space").toBeGreaterThan(Math.max(before, FOOT_SLACK_PX));
+    const spaces = await scrolledByAKey(page, "Shift+Space", " ", async () => (await fromFoot()) > Math.max(before, FOOT_SLACK_PX), "Shift-Space");
+    info.annotations.push({ type: "measured", description: "presses until the pane's box was scrolled: Up " + (browserName === "webkit" ? "not held in WebKit" : String(ups)) + ", Shift-Space " + String(spaces) });
     await expect(page.locator('[data-testid="fleet"] tr[data-row][data-selected="true"]')).toHaveCount(1);
     await expect(chosen).toHaveAttribute("data-row", "session:" + id);
     await expect(box).toBeFocused();

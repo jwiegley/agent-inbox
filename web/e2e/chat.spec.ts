@@ -199,6 +199,20 @@ async function chatFromTheMenu(page: Page): Promise<void> {
   await expect(listed(page), "the chat of the item's session, listed").toBeVisible({ timeout: WRITE_WAIT_MS });
 }
 
+// What dev-menu's menu of seven asks (`menuOf("seven")`; `_SEVEN_ASK` of gateway/agent_inbox/devfleet/fleet.py).
+const SEVEN_ASKS = "Which lane should the evaluation run first?";
+
+// The id of dev-menu's question once its row reads the seven's question. hera reads the router's store every 5 s
+// (TICK_S of gateway/agent_inbox/engine.py), so for as long after `answerMenuInThePane()` and `menuOf("seven")`
+// the stream still lists the item of dev-menu's own menu of two, which was just answered in its pane: a device
+// that comes live before that tick would take that item's id for the seven's, and find two options pinned and
+// then none (the whole run of 2026-11-27, chromium-phone). The row is the seven's once it reads the seven's words.
+async function sevenAsked(page: Page): Promise<string> {
+  const asked = question(page, MENU);
+  await expect(asked.getByTestId("row-line"), "the row of what " + MENU + " asks now: its menu of seven").toHaveText(SEVEN_ASKS, { timeout: ROW_WAIT_MS });
+  return (await asked.getAttribute("data-item")) ?? "";
+}
+
 // dev-menu's chat, opened from the menu of its question, which must be open: the question's id, once the chat shows
 // it pinned over the composer with its options.
 async function openMenusChat(page: Page): Promise<string> {
@@ -1177,9 +1191,7 @@ test("aPinnedMenuOfSevenAnswersItsSixthFromMoreOptions", async ({ fresh }) => {
   menuOf("seven");
   try {
     const { page, seen } = await ownDevice(fresh, 0);
-    const asked = question(page, MENU);
-    await expect(asked).toBeVisible({ timeout: ROW_WAIT_MS });
-    const id = (await asked.getAttribute("data-item")) ?? "";
+    const id = await sevenAsked(page);
     await openSessionChat(page, MENU);
     const panel = pinnedOf(page, id), shown = panel.getByTestId("option"), sheet = page.getByTestId("sheet"), every = sheet.getByTestId("sheet-option");
     const keysOf = (options: Locator): Promise<(string | null)[]> => options.evaluateAll((all) => all.map((one) => one.getAttribute("data-key")));
@@ -1234,9 +1246,7 @@ test("aDoubleTapOnMoreOptionsAnswersNothing", async ({ fresh }, info) => {
   menuOf("seven");
   try {
     const { page, seen } = await ownDevice(fresh, 0);
-    const asked = question(page, MENU);
-    await expect(asked).toBeVisible({ timeout: ROW_WAIT_MS });
-    const id = (await asked.getAttribute("data-item")) ?? "";
+    const id = await sevenAsked(page);
     await openSessionChat(page, MENU);
     const panel = pinnedOf(page, id), shown = panel.getByTestId("option"), more = panel.getByTestId("more-options");
     const sheet = page.getByTestId("sheet"), every = sheet.getByTestId("sheet-option");

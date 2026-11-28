@@ -10,7 +10,7 @@
 import { join, resolve } from "node:path";
 import { expect } from "@playwright/test";
 import type { Locator, Page, Request, Response } from "@playwright/test";
-import { paced, WORKER_WAIT_MS } from "../fixtures";
+import { historyPaced, paced, WORKER_WAIT_MS } from "../fixtures";
 import { openChat } from "./chat";
 import { readEnv } from "./env";
 import { openForm } from "./fleet";
@@ -393,12 +393,14 @@ export interface Screen { name: string; open(page: Page): Promise<void>; quiet: 
 // what more its screen draws, once `body` has seen that. The heading is
 // found by its id and read by its name alone: the stream's has a test id of
 // its own, and carries the stream's counts after its name. A root is quiet
-// unless its row says otherwise.
-function root(name: string, path: string, label: string, quiet = true, body?: (page: Page) => Promise<void>): Screen {
+// unless its row says otherwise. Where its row names something to wait for
+// before its load, `before`, that comes first.
+function root(name: string, path: string, label: string, quiet = true, body?: (page: Page) => Promise<void>, before?: (page: Page) => Promise<void>): Screen {
   return {
     name,
     quiet,
     open: async (page) => {
+      await before?.(page);
       await paced(page);
       await page.goto(path);
       await expect(page.locator("#root-title .display")).toHaveText(label);
@@ -652,7 +654,9 @@ const PALETTE: Screen = {
 // engine's reports for Settings' one select, which no other row draws.
 export const SCREENS: Screen[] = [
   root("stream", "/stream", "Inbox"),
-  root("history", "/history", "Read", true, historyBody),
+  // The History reads pages of hera's history as it is shown, of which hera gives a device ten a minute: a spec
+  // that sweeps the screens shows it again and again on one device, so each showing waits its turn (`historyPaced`).
+  root("history", "/history", "Read", true, historyBody, historyPaced),
   // The Fleet reads its snapshot while it is shown, and the lines of the rows on screen: its own spec names those reads.
   root("fleet", "/fleet", "Fleet", false),
   HEALTH,

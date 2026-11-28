@@ -28,6 +28,7 @@
 // 1 and 9, option 1; the link's test, option 2), dev-permission's dialog
 // twice (row 2, and row 4 from the Watch), the steward's letter once, and
 // one reply to dev-prose's chat. The page's one answer, row 14's, is refused.
+// Step 1 leaves its page hidden for 30 s, and types nothing.
 // A question that stands open when a test asks a fresh one is answered in
 // its pane, by the test. It leaves dev-menu's menu and dev-permission's
 // dialog open, as a fresh fleet has them, no question of the steward's open
@@ -46,7 +47,7 @@ import { conductorRow, openFleet } from "./support/fleetPage";
 import { inbox, resetBreaker, revoke } from "./support/gateway";
 import { haCalls, phoneProfile, report, standing, startFakeHa, tap, untilCard, withHa, withoutHa } from "./support/notifier";
 import type { Card, FakeHa, Tapped } from "./support/notifier";
-import { ACT_WAIT_MS, live, member, openItem, openStream, option, question, ROW_WAIT_MS, rowOf, setVisibility, watch } from "./support/page";
+import { ACT_WAIT_MS, HAND_MS, live, member, openItem, openStream, option, question, ROW_WAIT_MS, rowOf, setVisibility, watch } from "./support/page";
 import type { Watched } from "./support/page";
 import { restartGateway, tomlNow } from "./support/restart";
 
@@ -54,10 +55,17 @@ test.describe.configure({ mode: "serial" });
 
 test.beforeEach(() => {
   test.skip(test.info().project.name !== "chromium-desktop", "restarts the run's one gateway");
+  test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
 });
 
 // The one project the file runs in: its hooks restart the gateway, and a hook runs whatever a `beforeEach` skips.
 const LAST_PROJECT = "chromium-desktop";
+// Whether the hooks have anything to do: in the file's one project, in a run with the fixture fleet, whose panes
+// every row from the first asks through. Elsewhere every test is skipped, and the hooks start no fake, pair no
+// phone and restart nothing.
+function runsHere(project: string): boolean {
+  return project === LAST_PROJECT && readEnv().fleet;
+}
 // A stop is given 60 s and a start 60 s (support/restart.ts), and the phone's pairing 30 s more than once.
 const TURN_ON_MS = 300_000;
 const TURN_OFF_MS = 300_000;
@@ -78,6 +86,9 @@ const MENU_ASKS = "Which policy should be used for this";
 
 // How long a card has to stand after its question was asked, in seconds: the pass, hera's 20 s, and the load.
 const CARD_S = 120;
+// How long step 1 leaves its hidden page before it reads the fake's record: hera's 20 s for a card (DEBOUNCE_S of
+// gateway/agent_inbox/notify/policy.py), and half as much again for the notifier's own steps and the post.
+const STOOD_WAIT_MS = 30_000;
 // How long a pane has to take what hera typed into it, and a row of the History to read what came of it.
 const PANE_WAIT_MS = 60_000;
 const REASON_WAIT_MS = 60_000;
@@ -114,6 +125,11 @@ const ANSWERS_PAUSED = "Answers paused on hera";
 const NOTIFICATIONS_DOWN = "Notifications down";
 const DOWN_SINCE = /Notifications down since \d\d:\d\d/;
 const RESTARTED = /^Gateway restarted with \d+ unsent notifications?$/;
+// The notice of a call from Home Assistant that hera refused (C11.8's `ha-refused`), by the check that a refusal
+// failed: its first words, and its line whole for the secret and for the user (HA_REFUSED_WORDS of
+// gateway/agent_inbox/vocab.py, in the order of the intake's checks, along which the word only moves forward).
+const REFUSED_NOTICE = "Notification answer refused:";
+const REFUSED_FOR_SECRET = "Notification answer refused: secret", REFUSED_FOR_USER = "Notification answer refused: user";
 const LIMIT = /^Home Assistant's limit: \d+ of 500 today/;
 // The summary's title and its body on the fake's return (C11.11), and how long an outage's return lasts, in seconds (C7.8).
 const SUMMARY_TITLE = "Agent inbox";
@@ -155,7 +171,7 @@ function kept<T>(value: T | null, what: string): T {
 }
 
 test.beforeAll(async ({}, info) => {
-  if (info.project.name !== LAST_PROJECT) return;
+  if (!runsHere(info.project.name)) return;
   test.setTimeout(TURN_ON_MS);
   original = tomlNow();
   ha = await startFakeHa();
@@ -164,7 +180,7 @@ test.beforeAll(async ({}, info) => {
 });
 
 test.afterAll(async ({}, info) => {
-  if (info.project.name !== LAST_PROJECT) return;
+  if (!runsHere(info.project.name)) return;
   test.setTimeout(TURN_OFF_MS);
   const setup = original;
   try {
@@ -276,6 +292,12 @@ function noticeLines(page: Page): Promise<string[]> {
   return page.locator('[data-testid="row"][data-kind="notice"]').getByTestId("row-line").allTextContents();
 }
 
+// The lines of the notices of a refused call from Home Assistant that the stream of `page` draws. An episode of
+// refusals has one notice, whose line names the furthest check that a refusal of it failed.
+async function refusedNotices(page: Page): Promise<string[]> {
+  return (await noticeLines(page)).filter((line) => line.startsWith(REFUSED_NOTICE));
+}
+
 // The calls that the fake took under `tag` from its record's `from`th entry on, each as its `op` and its body.
 function callsUnder(tag: string, from: number): { op: string; body: string }[] {
   return haCalls().slice(from).map((entry) => member(entry, "call")).filter((call) => member(call, "tag") === tag)
@@ -332,8 +354,22 @@ test("step1TheNotifierIsOnForThePhoneAndPostsNothingForWhatStood", async ({ page
   await expect(page.getByTestId("ha-state")).toHaveText("ok");
   await expect(page.getByTestId("ha-device")).toHaveText(kept(phone, "the phone").name);
   await expect(page.getByTestId("ha-path").locator("button, a, input, select, textarea")).toHaveCount(0);
-  // Nothing was posted for what stood in the stream when the notifier turned on.
   expect(haCalls(), "the fake's record after a look at Settings").toEqual([]);
+
+  // Nothing is posted for what stood in the stream when the notifier turned on. A card falls due 20 s after its
+  // question was noted, and a blocking one waits besides while a device is in front (DEBOUNCE_S and `present` of
+  // gateway/agent_inbox/notify/policy.py): a look at the record within seconds of the turning on, with this page
+  // in front, would find it empty whatever hera had noted. So a blocking question is seen to stand, the fleet's
+  // own, open since before the notifier was on; the page is hidden, which tells hera at once that no device is in
+  // front; and the record is read once the 20 s and more have passed: no call, and nothing standing on the phone.
+  await toTheStream(page);
+  const stood = question(page, MENU).or(question(page, PERMISSION)).first();
+  await expect(stood, "a question of the fleet's that stood open when the notifier turned on").toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(stood).toHaveAttribute("data-run", "blocking");
+  await setVisibility(page, "hidden");
+  await page.waitForTimeout(STOOD_WAIT_MS);
+  expect(haCalls(), "the fake's record " + String(STOOD_WAIT_MS / 1_000) + " s after the page was hidden").toEqual([]);
+  expect(standing(), "what stands on the fake's phone then").toEqual([]);
 });
 
 test("row1ACardsLinkIsAPageOfThisOriginAndItsAnswerReadsFromTheIPhone", async ({ page }) => {
@@ -532,16 +568,28 @@ test("row14WrongCallsAreRefusedThreeWrongSecretsTripTheBreakerAndTheTerminalClea
   await openStream(page);
   const card = await freshCard(page, MENU);
   try {
-    // The first refusal takes the card off the fake's phone, as a tap does, so each later one taps the body that carried the button.
-    holds(tap(card.tag, "1", ["--user", "y"]), refused(403, "ha_user"), "another user's tap");
+    // A wrong secret first: hera refuses the tap, and raises its notice of a refused call, which names the secret.
+    // The stream is the screen in front throughout, shown again from here on: no card is waited for after this.
+    holds(tap(card.tag, "1", ["--secret", "x"]), refused(401, "ha_secret"), "the first tap under a wrong secret");
+    await shown(page);
+    await expect.poll(() => refusedNotices(page), { message: "the stream's one notice of a refused call, after a wrong secret", timeout: NOTICE_MS }).toEqual([REFUSED_FOR_SECRET]);
+    // That refusal took the card off the fake's phone, as a tap does, so each later one taps the body that carried
+    // the button. Another user's tap passed the secret's check and failed a later one: the same notice names the user.
+    holds(tap(card.tag, "1", ["--user", "y", "--stale"]), refused(403, "ha_user"), "another user's tap");
+    await syncNow(page);
+    await expect.poll(() => refusedNotices(page), { message: "the stream's one notice of a refused call, after another user's tap", timeout: NOTICE_MS }).toEqual([REFUSED_FOR_USER]);
     holds(tap(card.tag, "1", ["--no-user", "--stale"]), refused(403, "ha_user"), "a tap that no user's device fired");
     holds(tap(card.tag, "1", ["--action", "nonsense"]), refused(400, "ha_action"), "a forged action");
-    for (const nth of ["first", "second", "third"])
+    for (const nth of ["second", "third"])
       holds(tap(card.tag, "1", ["--secret", "x", "--stale"]), refused(401, "ha_secret"), "the " + nth + " tap under a wrong secret");
+    // The word moves only forward: after two more wrong secrets the notice names the user still, and there is one
+    // of it. It is read once, a hand's time after the sync that would have brought another word, which the page
+    // has drawn by then.
+    await syncNow(page);
+    await page.waitForTimeout(HAND_MS);
+    expect(await refusedNotices(page), "the stream's one notice of a refused call, after two more wrong secrets").toEqual([REFUSED_FOR_USER]);
 
     // Health says that the breaker is tripped and where it is reset, and offers no control for it.
-    await shown(page);
-    await syncNow(page);
     await openHealth(page);
     const breaker = breakerRow(page);
     await expect(breaker.getByTestId("health-value")).toContainText(TRIPPED, { timeout: HEALTH_WAIT_MS });

@@ -937,10 +937,21 @@ test("backFromAChatThatARowOpenedReturnsToTheSameWordsResultsRowAndPlace", async
   // The row is selected, as J or Tab selects it: the focus comes to its own control, with the list left where it stands.
   await row.getByTestId("row-open").evaluate((control) => { if (control instanceof HTMLElement) control.focus({ preventScroll: true }); });
   await expect(row).toHaveAttribute("data-selected", "true");
+  // The row's Chat takes a press once the row has stood in its place for the list's settle time, and is drawn
+  // waiting until then; a mouse has come over the row by then. It is waited for here, before the list's place is
+  // read: Playwright's own press of a control that is not enabled tries again, and at each try brings the control
+  // into view by `scrollIntoView`, to the end, the middle or the start of its scroller in turn, which moves the
+  // list by a few pixels or by half a pane (seen in the whole run of 2026-11-27: 31, 312 and 335 px); the page
+  // then keeps, and gives back, the place that the test itself moved the list to.
+  if (!touch) await row.hover();
+  await expect(chat).toBeEnabled();
   const offset = await scrolledTo(page);
 
-  // The row's Chat: hera opens the session's chat, and the page pushes it over the History, at its own tag's path.
-  await press(row, chat, touch);
+  // The row's Chat, pressed at its middle where it stands: hera opens the session's chat, and the page pushes it
+  // over the History, at its own tag's path. The control is whole in view, so the press brings nothing into view
+  // (`pressAt`), and the list stands at `offset` as the History goes under the chat.
+  await expect(chat, "the row's Chat is whole in view, and a press of it moves no list").toBeInViewport({ ratio: 1 });
+  await pressAt(page, chat, touch);
   await expect(page.locator('[data-testid="chat"][data-listed="true"]'), "dev-prose's chat, listed").toBeVisible({ timeout: WRITE_WAIT_MS });
   await expect(page.getByTestId("history")).toHaveCount(0);
   expect(new URL(page.url()).pathname).toMatch(/^\/item\/[0-9a-f]{16}$/);

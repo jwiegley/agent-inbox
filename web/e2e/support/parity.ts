@@ -155,11 +155,14 @@ export function unnamedControls(page: Page): Promise<string[]> {
 
 // The name, on a page's window, of what a survey of its Tab stops keeps while the test presses.
 const STOPS = "inboxE2eTabStops";
+// How many presses a round of the survey is given beyond one for each element of its document (tabStops).
+const SPARE_PRESSES = 50;
 // What the page keeps: the controls that were drawn when the survey began, and every element that held the focus since, in order.
 interface Surveyed { controls: Element[]; held: Element[] }
 
-// In the page: the survey begins. Whatever holds the focus lets it go, and the controls that are drawn now are kept.
-function beginStops(asked: { name: string; controls: string }): void {
+// In the page: the survey begins. Whatever holds the focus lets it go, and the controls that are drawn now are
+// kept. How many elements the document holds now: a round stops at each of them once at the most.
+function beginStops(asked: { name: string; controls: string }): number {
   const visible = (control: Element): boolean => {
     const box = control.getBoundingClientRect();
     return box.width > 0 && box.height > 0 && getComputedStyle(control).visibility === "visible";
@@ -167,6 +170,7 @@ function beginStops(asked: { name: string; controls: string }): void {
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   const kept: Surveyed = { controls: Array.from(document.querySelectorAll(asked.controls)).filter(visible), held: [] };
   Reflect.set(window, asked.name, kept);
+  return document.querySelectorAll("*").length;
 }
 
 // In the page, after a press: what holds the focus now is kept. Whether the focus is back at the first stop it came to.
@@ -190,11 +194,25 @@ function endStops(asked: { name: string; chars: number }): { reached: string[]; 
 
 // The Tab stops of the page as it stands: whatever holds the focus lets it
 // go, and Tab is pressed until the focus is back at the first stop it came
-// to, or `limit` times; so the order begins where the engine begins a page
-// that nothing is focused in, and goes once round. `reached` is each element
-// that held the focus, in order, and `missed` each visible, enabled control
-// of unnamedControls' list that never held it and has no `tabindex="-1"`,
-// both by the first 120 characters of their markup.
+// to; so the order begins where the engine begins a page that nothing is
+// focused in, and goes once round, however long the round is. `reached` is
+// each element that held the focus, in order, and `missed` each visible,
+// enabled control of unnamedControls' list that never held it and has no
+// `tabindex="-1"`, both by the first 120 characters of their markup.
+//
+// A round has no number of its own to end at: a list is as long as its day
+// (the History of the third project of the whole run of 2026-11-27 drew
+// some 280 rows, about 500 stops, and a round cut at 400 presses named its
+// last hundred controls as never reached). What ends a round whose focus
+// never comes back to its first stop, as one caught among a few controls
+// does, is the document itself: a round stops at an element once, so it is
+// given as many presses as the document held elements when it began, and
+// SPARE_PRESSES more for the stops that are no element of it, the browser's
+// own between the document's last and its first. That is far above the
+// stops of any screen, whose every control is several elements, and a list
+// that reads more of itself while the round goes through it adds its
+// elements as it adds its stops. A round that such a guard ended is still
+// read: what it never reached is missed.
 //
 // WebKit on a Mac passes a link over on Tab and reaches one with the Option
 // key held (look.spec.ts, `tabTo`): where a round by Tab missed anything, a
@@ -205,10 +223,10 @@ function endStops(asked: { name: string; chars: number }): { reached: string[]; 
 // radio button that is not its group's one stop would be named too: the
 // client draws none. It is a survey for a project with a keyboard: the
 // desktop projects.
-export async function tabStops(page: Page, limit: number = 400): Promise<{ reached: string[]; missed: string[] }> {
+export async function tabStops(page: Page): Promise<{ reached: string[]; missed: string[] }> {
   const round = async (key: string): Promise<{ reached: string[]; missed: string[] }> => {
-    await page.evaluate(beginStops, { name: STOPS, controls: CONTROLS });
-    for (let presses = 0; presses < limit; presses += 1) {
+    const guard = (await page.evaluate(beginStops, { name: STOPS, controls: CONTROLS })) + SPARE_PRESSES;
+    for (let presses = 0; presses < guard; presses += 1) {
       await page.keyboard.press(key);
       if (await page.evaluate(noteStop, STOPS)) break;
     }

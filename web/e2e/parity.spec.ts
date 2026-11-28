@@ -135,10 +135,23 @@ const JOINT = " \u00B7 ";
 const SYNCS = "**/v1/sync*";
 const STREAMS = "**/v1/stream*";
 
-// How long the Fleet is left untouched, and how far apart two reads of one session's last response stand at the
-// least in hera's log: its floor is 60 s from where a read began, and a line is written where it ended.
+// How long the Fleet is left untouched, and how far apart the reads of one session's last response stand at the
+// least in hera's log. hera's floor is 60 s (FLOOR_S of gateway/agent_inbox/readers/said.py), counted from where a
+// read began to run, and a line of the log is written where a read ended: two reads a floor apart, the first of
+// which ran for longer than the second, as a session's first whole read does before the cheaper one that asks
+// only whether its version moved, stand closer in the log than the floor by the difference. A read runs for its
+// time limit at the most, 15 s on hera and 30 s through a remote (LIST_TIMEOUT_S and REMOTE_TIMEOUT_S of
+// gateway/agent_inbox/readers/catalog.py). So of one session's lines, one and the next stand at least a floor
+// less that limit apart, one and the second after it two floors less that limit, and so on; a second less for
+// the two clocks. A reader with no floor is still found: the Fleet asks for its rows on screen every 30 s, so
+// its lines would stand 30 s apart, under the 44 s of a session of hera's own; and for a remote's, whose one
+// floor less its limit is 29 s, the third line would stand 60 s after the first, under the 89 s of two floors.
 const UNTOUCHED_MS = 130_000;
-const READ_FLOOR_MS = 59_000;
+const READ_FLOOR_MS = 60_000;
+const READ_LIMIT_MS = { hera: 15_000, remote: 30_000 } as const;
+const CLOCKS_MS = 1_000;
+// The host that the log names for a session of hera's own (HERA of gateway/agent_inbox/readers/scanstate.py).
+const HERA = "hera";
 const LOG_TEST_MS = 240_000;
 const SAID_READ = "fleet.said_read";
 // The name, on a page's `window`, of what the recorder of the rows on screen keeps.
@@ -902,8 +915,10 @@ test("theFreshnessLineSaysWhatTheNotifierSays", async ({ page }) => {
 
 // 2B.3's log, G2B.2. hera's log reads only the rows on screen, and none twice in a minute: the Fleet is left
 // untouched for 130 s, and every line `fleet.said_read` that hera wrote meanwhile names a session whose row stood
-// on screen, and no session twice within 59 s. The rows are noted from the page's first document on, and the time
-// once the Fleet is drawn with a row's last line.
+// on screen, and no session's lines closer together than hera's floor of 60 s leaves them, a line being written
+// where a read ended: each floor between two lines of a session, less one read's time limit and a second
+// (READ_FLOOR_MS). The rows are noted from the page's first document on, and the time once the Fleet is drawn
+// with a row's last line.
 test("herasLogReadsOnlyTheRowsOnScreenAndNoneTwiceInAMinute", async ({ page }, info) => {
   test.skip(phone(info.project.name), "the desktop projects: one reading of hera's log for an engine");
   test.setTimeout(LOG_TEST_MS);
@@ -915,16 +930,20 @@ test("herasLogReadsOnlyTheRowsOnScreenAndNoneTwiceInAMinute", async ({ page }, i
   const seen = await rowsEverOnScreen(page);
   expect(seen.length, "the session rows that stood on screen").toBeGreaterThan(0);
 
-  const reads = logEvents(SAID_READ, since).map((entry) => ({ session: String(entry.session), at: Date.parse(String(entry.at)) }));
+  const reads = logEvents(SAID_READ, since).map((entry) => ({ session: String(entry.session), remote: entry.host !== HERA, at: Date.parse(String(entry.at)) }));
   expect(reads.length, "hera's reads of a last response since the Fleet was drawn").toBeGreaterThan(0);
   expect([...new Set(reads.map((entry) => entry.session).filter((session) => !seen.includes(session)))], "the sessions that hera read whose row was never on screen").toEqual([]);
-  const soon: string[] = [], last = new Map<string, number>();
+  const soon: string[] = [], ended = new Map<string, number[]>();
   for (const entry of reads) {
-    const before = last.get(entry.session);
-    if (before !== undefined && entry.at - before < READ_FLOOR_MS) soon.push(entry.session + " again after " + String(entry.at - before) + " ms");
-    last.set(entry.session, entry.at);
+    const earlier = ended.get(entry.session) ?? [], limit = READ_LIMIT_MS[entry.remote ? "remote" : "hera"];
+    earlier.forEach((before, place) => {
+      // As many floors lie between the two lines as there are reads from the earlier one to this.
+      const floors = earlier.length - place, apart = floors * READ_FLOOR_MS - limit - CLOCKS_MS;
+      if (entry.at - before < apart) soon.push(entry.session + ": the line " + String(floors) + " after another stands " + String(entry.at - before) + " ms after it, under " + String(apart));
+    });
+    ended.set(entry.session, [...earlier, entry.at]);
   }
-  expect(soon, "the sessions that hera read twice within 59 s").toEqual([]);
+  expect(soon, "the sessions whose reads ended closer together in hera's log than its floor of 60 s allows").toEqual([]);
 });
 
 // The marker typed into `field`, key by key, and left there: the field holds it.

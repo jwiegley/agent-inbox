@@ -1,7 +1,8 @@
 // The runbook's rows for the stream (app/README.md: "Task 40's steps", step
 // 1, and the rows of "What fixture mode cannot run" that step 1 owed),
 // against the fixture fleet, in both engines: the fixture stream after
-// pairing; arrivals held behind the pill while a pointer is down; a row kept
+// pairing; arrivals held behind the pill while a pointer is down, and while
+// the list is scrolled, with the pill's press; a row kept
 // to read why its item left; the filter's bar; a row's own buttons and its
 // menu; the swipe and its guards; and the stream's keys. web/README.md, "The
 // W2 runbook rows", names the row each test stands for. And the list's
@@ -328,6 +329,70 @@ test("arrivalsWaitBehindThePillWhileAPointerIsDown", async ({ page }, info) => {
   await lift();
   await expect(menu).toBeVisible();
   await expect(pill).toHaveCount(0);
+});
+
+// How far the list is scrolled from its top for the case below, in CSS pixels: a few rows of it.
+const SCROLLED_PX = 240;
+
+// How far the stream's scroller stands from its top, in CSS pixels; with `to`, once it was scrolled there.
+function scrolledFromTop(page: Page, to?: number): Promise<number> {
+  return page.getByTestId("stream").evaluate((list, top) => {
+    const scroller = list.closest(".scroll");
+    if (scroller === null) throw new Error("the stream's list stands in no scroller");
+    if (top !== null) scroller.scrollTo({ top });
+    return scroller.scrollTop;
+  }, to ?? null);
+}
+
+// "What fixture mode cannot run", rows 1 and 2, the halves that the case above leaves (FM.1, FM.2, D.34; the
+// whole-branch review's L2): arrivals wait while the list is scrolled away from its top, and the pill's press
+// shows them, with the list back at its top (S5.7; `hold(scroller.scrollTop > 0, "scroll")` and `showHeld` of
+// src/ui/stream/StreamScreen.tsx). A list of thirty rows and more, on a device of the test's own, with dev-menu's
+// question answered. At its top the list holds nothing. It is scrolled from its top, by its scroller's own
+// `scrollTo`, which the page hears as it hears a wheel's or a finger's scroll: it holds its arrivals. dev-menu's
+// menu is opened, a blocking question: the pill counts it, no row of it is drawn, and the list stands where it
+// was scrolled to. The pill is pressed at its middle where it stands, a finger's tap in the phone projects and a
+// mouse's click in the desktop ones, with nothing brought into view for the press, so that what moves the list is
+// the page: the question's row is drawn, in view, the pill is gone, the list is at its top, and it holds no more.
+test("arrivalsWaitWhileTheListIsScrolledAndThePillsPressShowsThemAtTheTop", async ({ fresh }, info) => {
+  test.setTimeout(STILLNESS_TEST_MS);
+  const touch = info.project.name.endsWith("-phone");
+  // With dev-menu's question answered, the stream holds no card of it.
+  await answerMenuInThePane();
+  const { page } = await pairIn(fresh, uniqueName("scrolled"));
+  const end = await longStream(page, LONG_ROWS);
+  try {
+    await openStream(page);
+    const list = page.getByTestId("stream"), rows = page.getByTestId("row"), menu = question(page, "dev-menu"), pill = page.getByTestId("pill");
+    await expect.poll(() => rows.count(), { message: "the rows of the long list", timeout: ROW_WAIT_MS }).toBeGreaterThanOrEqual(LONG_ROWS);
+    await expect(menu).toHaveCount(0, { timeout: ROW_WAIT_MS });
+    expect(await scrolledFromTop(page), "how far the list stands from its top as it is opened").toBe(0);
+    await expect(list, "a list at its top, with no pointer down on it, holds nothing").not.toHaveAttribute("data-holding");
+
+    // Scrolled from its top, the list holds its arrivals.
+    const stood = await scrolledFromTop(page, SCROLLED_PX);
+    expect(stood, "how far the list was scrolled from its top").toBe(SCROLLED_PX);
+    await expect(list).toHaveAttribute("data-holding", "true");
+
+    // An arrival: the pill counts it, no row of it is drawn, and the list stands where it stood.
+    openForm("dev-menu");
+    await expect(pill).toHaveText("1 new blocking \u2191", { timeout: ROW_WAIT_MS });
+    await expect(menu).toHaveCount(0);
+    await expect(list).toHaveAttribute("data-holding", "true");
+    expect(await scrolledFromTop(page), "how far the list stands from its top under the pill").toBe(stood);
+
+    // The pill's press: the arrival shows, at the list's top, where the list now stands, and the list holds no more.
+    const at = await middleOf(pill);
+    if (touch) await page.touchscreen.tap(at.x, at.y);
+    else await page.mouse.click(at.x, at.y);
+    await expect(menu).toBeVisible();
+    await expect(pill).toHaveCount(0);
+    await expect.poll(() => scrolledFromTop(page), "how far the list stands from its top after the pill's press").toBe(0);
+    await expect(menu).toBeInViewport();
+    await expect(list).not.toHaveAttribute("data-holding");
+  } finally {
+    await end();
+  }
 });
 
 test("aQuestionAnsweredInThePaneLeavesWithItsReason", async ({ page, profile }, info) => {
