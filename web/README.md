@@ -4361,11 +4361,15 @@ spike S2's two keepalives in a row, not reproduced since (above, "Two
 keepalives in a row need 30 s with no frame"). The breaker's
 reading was taken at neither run's end. What this section says of how many
 lines a pane is typed in a whole run is still read from the specs, and was
-counted in no run. W3's own whole run is the coordinator's again, after
-that phase's last task (below, "A whole run with W3 in it"). So is W4's,
-after its last task (below, "A whole run with W4 in it"), and W5's, of which
-one was made between that phase's two halves (below, "A whole run with W5 in
-it").
+counted in no run: it is an estimate, as are the counts of typed operations
+under W3, W4 and W5 below. The parity pass's acceptance run counted none
+either, no file of a run holding such a count (the parity plan's decision
+18); what it shows of them is the breaker's reading at its end, `not
+tripped` (below, "Acceptance run"). W3's own whole run is the coordinator's
+again, after that phase's last task (below, "A whole run with W3 in it"). So
+is W4's, after its last task (below, "A whole run with W4 in it"), and W5's,
+of which one was made between that phase's two halves (below, "A whole run
+with W5 in it").
 
 | No. | The case | Where it went |
 |---|---|---|
@@ -5819,9 +5823,12 @@ W3 files, 40 by the pre-flight's D18, is 44 in the two desktop projects by
 the fix wave's ruling W21.
 `zzz-handover-rows` makes ten more in `chromium-desktop`. That is some 154
 to 166 in a whole run, each test on a device of its own where it makes more
-than two in ten seconds. W2's own count has not been measured, so the
+than two in ten seconds. These counts are an estimate, read from the specs
+and counted in no run. W2's own count has not been measured, so the
 margin under the hour's 300 is an estimate, and the breaker's reading at
-the end of a whole run is the coordinator's to take.
+the end of a whole run is the coordinator's to take; it was taken at the end
+of the parity pass's acceptance run, and read `not tripped` (below,
+"Acceptance run").
 
 ### What W3 leaves
 
@@ -6844,7 +6851,8 @@ some 85 s, `fleet-wide` under a minute in a desktop project and
 itself, half a minute of it the wait for the page's next snapshot.
 
 Of hera's typed operations W4's files make three in each project, twelve
-in a whole run, each undone inside its hold on a device of its own: the
+in a whole run (an estimate, read from the specs and counted in no run),
+each undone inside its hold on a device of its own: the
 answer to `dev-menu`'s menu on its session's detail, and the steward's
 Digest and letter on its detail. The last task's files make none: opening
 a chat is no typed operation, and nothing of theirs is written into one.
@@ -7794,7 +7802,8 @@ harness's one under a second.
 
 Of hera's typed operations, W5's files make 19 in `webkit-phone`, 21 in
 `chromium-phone`, 21 in `webkit-desktop` and 24 in `chromium-desktop`, 85 in a
-whole run, each on a device of the test's own but the one of `keys`, which is
+whole run (an estimate, read from the specs and counted in no run), each on a
+device of the test's own but the one of `keys`, which is
 the worker's device's and is undone inside its hold: nine of `phase2d` in each
 project; three of `history`, and one more in `chromium-desktop`, the real `D-n
 undo` at the end of `zz-steward`; four of `health`, `review` and `settings`;
@@ -8037,9 +8046,18 @@ of presence. The fix wave's Task 50 closed the first two. A chat opened
 without a hold names a `write_id` of its own, which the page writes into its
 journal before it signs (`openChat` and `startChat` of
 `src/core/net/endpoints.ts`), so that an opening this browser did not make
-raises the stranger's alarm like any other write
-(`aChatOpenedInThisDevicesNameThatItDidNotOpenRaisesItsAlarm` of
-`test/core/security/watch.test.ts`). And hera answers a web device's
+raises the stranger's alarm like any other write. What holds that alarm is
+the watch's reading of every record that names a `write_id`, whatever its
+`op`, which the watch never reads (`strangers` of
+`src/core/security/journal.ts`):
+`aWriteInThisDevicesNameThatItDidNotSignRaisesItsAlarm` of
+`test/core/security/watch.test.ts`.
+`aChatOpenedInThisDevicesNameThatItDidNotOpenRaisesItsAlarm`, beside it, is
+an instance of that rule with `op: "chat"` written into its records, and
+passes without Task 50's change (the re-review's finding). What Task 50
+changed is that an opening's record names an id at all, which hera's
+`test_a_chat_opened_with_no_hold_names_its_write` of
+`gateway/tests/test_item_writes.py` holds. And hera answers a web device's
 `POST /v1/builds/approve` 403 `roster_required`, whatever it sends, and
 approves nothing: the page never made the call. With them went the hole
 that the whole-branch review found beside them (its G1): an answer's or a
@@ -8507,7 +8525,8 @@ command that stages a router change; the row `review` of `SCREENS` and of the
 screenshot matrix; the plan's own last task, the device lines in C11.7 and
 C11.10; and `the rewound head told apart by its rewind`, withdrawn by E11.
 Watched in the acceptance run: the wheel's case of `chat-scroll.spec.ts`, and
-a WebKit read cut by a load.
+a WebKit read cut by a load; what each did in it is below ("Acceptance
+run").
 
 ### John's rows on staging
 
@@ -8541,10 +8560,10 @@ The pass's one whole run of every suite, its acceptance run
 whole run, on 2026-11-27, was stopped after three of the four projects and
 is no run of record: the four cases it failed were each the test's own or
 the harness's, by the reviewers' reading, and the fix wave's Task 56 mended
-them. The run of record follows the fix wave. It was not yet made when this
-section was last written, on 2026-11-28, by the fix wave's Task 59, and its
-record joins this section when it is made (Task 44): what the pass built by
-part, the ledger's and the parity table's counts, and the run itself. A run
+them. The run of record followed the fix wave and its re-review: it was
+made on 2026-11-28, the pass's second whole run, and it was not green. Its
+record is below ("Acceptance run"), as it ran: three items kept it from
+green, and each was mended and run again on its own. A run
 is green only where every suite ran whole, on a living fleet, from one clean
 commit. Since the fix wave's Task 58 its summary,
 `acceptance-out/summary.json`, carries under `pytest` what each of the two
@@ -8554,6 +8573,176 @@ the out directory holds the router copy's commit (`dialog-commit`) and the
 tree as it was read again once every step was through (`commit-after`,
 `dirty-after`), a tree that was not one clean commit from the run's start to
 its end being not green.
+
+What the pass built, by the plan's parts. Part A, the port ledger (Tasks 1 to
+3, closed by Task 43): `test/PORT-LEDGER.md`, whose last section, "The ledger
+closed", gives its numbers: 118 rows, one for each Swift test file that holds
+a test, 104 of them `done` and 14 `none`; of the 1,761 Swift tests in its
+snapshot, 1,245 have a web test of their own name, 95 are held by web tests
+under other names, and 421 have none, each with its reason; and 18 rows for
+the files of the UI tests, which hold 191 tests. Part B, the gateway and the
+fixture fleet (Tasks 4 to 8). Part C, the end-to-end harness (Tasks 9 to 11).
+Part D, the product mends (Tasks 12 to 30 and 46 to 49). Part E, the
+end-to-end cases (Tasks 31 to 40). Part F, the record (Tasks 41 to 45): John's
+rows, this section, and `test/PARITY.md`, which has 199 rows as this record is
+written, 128 that read `yes`, 27 `part` and 44 `no`. Part G, the fix wave
+(Tasks 50 to 61).
+
+### Acceptance run
+
+The run of record is the pass's second whole run, and it was not green. No
+single whole run of the pass has been green from end to end. Three items kept
+this one from green; each was mended and run again on its own, and no third
+whole run was made (John's word of 2026-11-28: he does not want this task to
+get heavier). The first whole run, on 2026-11-27 at d769f85e, was stopped on
+John's order after three of the four projects and is no run of record; the
+four cases it failed all passed in this one.
+
+Every number of the run below is read from the run's out directory, which is
+kept whole and read-only on hera, outside the repository
+(`~/Products/agent-inbox-design/notes/w7-acceptance-run-2/acceptance-out/`):
+`summary.json`, `steps`, `load`, `commit`, `commit-after`, `dialog-commit`,
+`dirty`, `dirty-after`, `left`, `loop`, `run.json`, `report.json`, and one log
+for each step.
+
+- **The date and the run's length.** 2026-11-28, from 05:07 PST to 10:36 PST,
+  five hours and twenty-nine minutes (`load`: 05:07:27 and 10:36:27). The
+  end-to-end step was five hours and eight minutes of it (`report.json`:
+  18,508 s; Playwright's own line reads `5.1h`).
+- **Where.** On hera's loopback, against the run's own gateway and fixture
+  fleet at `http://127.0.0.1:<port>`: a loopback run, and none against staging
+  (the plan's decision 15). John's rows stand beside it and are his (below,
+  "John's rows").
+- **The command.** `AGENT_INBOX_DIALOG_COMMIT=<the router copy's commit> sh
+  scripts/acceptance.sh`, from `web/`.
+- **The commit.** `e800a768e794d447998d5d7363817e5997d3767e` of
+  `work/web-app`: a clean tree at the run's start, and the same clean commit
+  at its end (`commit`, `commit-after`; `dirty` and `dirty-after` are empty).
+- **The router copy's commit** (`dialog-commit`).
+  `01a6eb017f8efa90f23ce33d40b2a11ce0ceebcc`.
+- **The versions.** Playwright 1.64.1 (`report.json`), with one worker and no
+  retry. WebKit 27.2 and Chromium 156.0.8078.4, as the spikes' tests name each
+  engine in the report, in the two desktop projects; the two phone projects
+  run the same two engines and name none. Vitest 4.1.12 (`vitest.log`).
+- **The load** (`load`; the averages of one, five and fifteen minutes).
+  Before: 7.07, 12.50, 12.55. After: 7.67, 8.79, 9.94.
+
+| Suite | Passed | Failed | Skipped |
+|---|---|---|---|
+| Vitest (`npm test`) | 4,729 | 0 | 0 |
+| The gateway's suite, without `hera` | 8,476 | 0 | 0 |
+| The gateway's `hera`-marked tests | 49 | 1 | 9 |
+| The Home Assistant package's tests | 21 | 0 | 0 |
+| `webkit-phone` | 318 | 0 | 151 |
+| `chromium-phone` | 323 | 0 | 146 |
+| `webkit-desktop` | 394 | 0 | 75 |
+| `chromium-desktop` | 441 | 2 | 26 |
+
+The six steps ended `vitest 0`, `build 0`, `pytest 0`, `pytest-hera 1`, `ha 0`
+and `e2e 1` (`steps`). Vitest ran 178 files. The gateway's suite without
+`hera` left out the 59 tests that carry the mark, and the `hera` step ran
+those 59. The end-to-end step ran 1,876 tests, 469 in each project: 1,476
+passed, 2 failed and 398 were skipped. The summary reads `green: false`. Its
+other marks: no parity row skipped; no file out of its order (`order` is
+null); the tree clean; no process and no directory left; and the fixture
+fleet's loop alive at the teardown (`loop` reads `alive <pid>`).
+
+**The three items that failed**, each with its cause, its mend and what was
+run after it:
+
+1. **The gateway's `hera`-marked step: 49 passed, 1 failed, 9 skipped.** The
+   failed test is
+   `test_agent_deck_refuses_the_conductor_routes_send_with_exit_2_before_it_types`
+   of `gateway/tests/test_e2e.py`, which pins the agent-deck whose `session
+   send` exits were read (`CONFIRMED_AGENT_DECK`): 1.16.39 at the run's
+   commit. hera's installed agent-deck had been upgraded to 1.16.40, from
+   outside the branch, and the test failed at its pin, as it is written to
+   (`'1.16.40' == '1.16.39'`). Mended in 8dede2fa: the exits were read again
+   for 1.16.40, between the sources of the two builds, every fact the
+   conductor route relies on held, and the pin was moved; the test's docstring
+   records the reading. Run after it: at 007cdce7 the `hera`-marked step, run
+   whole, read 50 passed and 9 skipped.
+2. **`e2e/offline.spec.ts#theNewScreensGoUnderTheCoverAndASearchsWordsGoWithIt`,
+   in `chromium-desktop`.** hera answered 429, `rate_limited`, to a page of
+   the history. The case shows the History, searches it, and has the page
+   hidden and shown again, on a device of its own. By the last project's turn
+   more than 400 items had gone from the stream that day, so that each showing
+   read five pages, and the case spent eleven pages of the history inside two
+   seconds where hera gives a device ten. The three projects before it passed
+   the case. The fault was the harness's, and no product file changed for it.
+   Mended in e4a3653b (the case waits under the cover by `historyPaced`, as
+   every shared way to the History now does) and in 3428b408 (the case looks
+   for the search's words before that wait as well as after it). What the page
+   itself does at such a pace is a limit that stays (below, "What W7 leaves").
+3. **`e2e/harness-app.spec.ts#aPageIsBroughtBackToTheFirstBundle`, in
+   `chromium-desktop`** (it passed in `webkit-desktop`, the other project it
+   runs in). After `backToFirstBundle` the second bundle's cache still stood
+   and a worker of another bundle was on its way. The cause was a race in the
+   bundle helper's removal of a page's registrations: the page registers its
+   worker at the end of its start, and where that registration landed after
+   the helper's removal, Chromium brought the removed registration back whole,
+   its waiting worker with it. The harness's again; no fault was found in the
+   update path. Mended in e4a3653b (the helper keeps the document from
+   registering before it removes the registration, and fails where the load
+   that follows is under a worker) and in 3428b408 (the two removals of
+   `e2e/look.spec.ts` use the helper's own).
+
+**What was run after the two harness mends**, each a single spec file in one
+project and none a whole run (the commits' messages and the coordinator's
+ledger hold them). Each of the two cases alone, three times, in
+`chromium-desktop`: passed. `offline.spec.ts`, `harness-app.spec.ts` and
+`update.spec.ts`, each whole, in `chromium-desktop` and in `webkit-desktop`,
+and `offline.spec.ts` in `webkit-phone`: passed. `look.spec.ts` in
+`webkit-desktop`, `chromium-desktop` and `webkit-phone`: passed. And at
+007cdce7, whose product code is the head's (since the run's commit no file
+of the product has changed but in its comments): `npm test`, 4,729 passed in
+178 files; the gateway's suite without `hera`, 8,476 passed; the `hera`-marked
+step, 50 passed and 9 skipped; and the Home Assistant package's tests, OK. So
+each of the three items has passed since, on its own, and the four projects
+have not been run whole again.
+
+**Skipped in all four projects**: one test,
+`e2e/look.spec.ts#theScreenshotMatrix`. The report gives its skip no reason;
+the spec does: the pictures are made only where `INBOX_SHOTS` is 1 (above,
+"The look"), for the eye, and nothing compares them. Each of the other 394
+skips is of a test that ran in at least one other project, and the report
+names its reason. The nine skips of the `hera` step, by `pytest-hera.log`:
+three for no production configuration to read the approved router copy from;
+three because the approved copy carries the handover, under which a turn has
+no 20 s rule (C8.4); and three because the approved router copy lacks
+`no_then_chat` (C8.9).
+
+**The breaker's reading at the run's end: `not tripped`.**
+`e2e/zzzzz-gateway-log.spec.ts#theBreakerReadsNotTrippedAtTheRunsEnd` passed
+in `chromium-desktop`, the one project it runs in, in the run's last file,
+begun at 10:36:25 PST. The count of the run's typed operations is not recorded
+(the plan's decision 18): no file that a run leaves holds it. So what this
+file says a whole run types (above, "The whole runs", and under W3, W4 and W5)
+stays an estimate, beside the one thing the run shows of it: the hour's limit
+of 300 was not passed at the run's end.
+
+**The watched cases**, those the plan's Task 44 names and those the
+coordinator's ledger marked for the run, each with what it did
+(`report.json`):
+
+| Watched | In the run of record |
+|---|---|
+| `e2e/spikes/s2-stream.spec.ts#framesArriveOneByOneWithinASecond` | passed in `webkit-desktop` and `chromium-desktop`, its two projects; two keepalives in a row came 15,009 ms apart in WebKit and 15,013 ms in Chromium |
+| `e2e/chat-scroll.spec.ts#afterAWheelScrollAClickOnSendAgainHitsSendAgain` | passed in the two desktop projects, its two |
+| A WebKit read cut by a load, of a shape never sent before (`knownForARead` of `e2e/fixtures.ts`) | none met: such a line stays in the guard's errors and fails its test, and no test failed in `webkit-phone` or in `webkit-desktop` |
+| `e2e/pane.spec.ts#theArrowsScrollAFocusedPaneAndNotTheListBesideIt` | passed in the two desktop projects, its two; in `chromium-desktop` the pane's box scrolled at the first Up and at the first Shift-Space, so the Up that once left the box at its foot did not recur |
+| `hostile.spec.ts` and `item.spec.ts` in `webkit-phone`, and `fleet-stale.spec.ts` in `chromium-phone` | passed: 4 of 4; 14, with 3 skipped; and 3 of 3 |
+| `chat-harness.spec.ts` in the two desktop projects | passed, 7 of 7 in each |
+| The whole of `webkit-desktop`, with the loop alive at its end | 394 passed, none failed, 75 skipped; the loop is read once, at the teardown, which follows `chromium-desktop`, and it was alive then |
+| `e2e/zzzz-notifier.spec.ts#rows3And4LaterPostsNothingAndTheWatchAnswers` | passed in `chromium-desktop`, its one project |
+| Case 42, `e2e/tabs.spec.ts#anAnswerWhoseSendTheOtherWindowLostIsNeverCalledUndone` | passed in all four |
+| `noStartFailedButThePlantedOne`, `theLogHoldsNoWordOfAPositronSessionOrOfASearch` and `theBreakerReadsNotTrippedAtTheRunsEnd` of `e2e/zzzzz-gateway-log.spec.ts` | passed in `chromium-desktop`, the file's one project, as its two other tests did |
+| A hold of 0 left on the worker's profile by `parity-harness.spec.ts` | the file passed in all four (9, 9, 10 and 10 tests), and neither failed case was a hold's |
+| The specs behind `history.spec.ts`, on a fleet where `dev-prose`'s chat was put down and brought back | `history.spec.ts` passed in all four (16, 16, 15 and 15 tests), and nothing failed behind it but the two cases above, neither of them a chat's |
+| The approved router copy, changed for the rest of `chromium-desktop` once `zzzz-review-approve.spec.ts` has approved | `aChangeIsReviewedAndApprovedAndAnswersGoOn` passed; in the ten files that ran after it nothing failed but the two cases above, and neither's cause is the copy |
+| `e2e/fleet.spec.ts#backInOneColumnReturnsToTheRowJohnOpened` (marked on 2026-11-25) | passed in the two phone projects, its two |
+| `e2e/health.spec.ts#aStrangersAnswerRaisesTheAlarmInHealth` (marked on 2026-11-25) | passed in all four |
+| The four cases that the first whole run failed: `e2e/history.spec.ts#backFromAChatThatARowOpenedReturnsToTheSameWordsResultsRowAndPlace`, `e2e/chat.spec.ts#aPinnedMenuOfSevenAnswersItsSixthFromMoreOptions`, `e2e/policy.spec.ts#theUrlTheTitleAndTheStateHoldNoWord` and `e2e/parity.spec.ts#tabReachesEveryControlOnEveryScreen` | passed: the first three in all four projects, and the fourth in the two desktop projects, its two |
 
 ### What W7 leaves
 
@@ -8565,11 +8754,22 @@ lines of its phase that went there. The fix wave has built what the pass's
 reviews, the review of the whole branch and John's two late decisions handed
 to it, and nothing of that is owed any more: what of it John can meet is
 under "For John's record" (below), each with its task. What follows is what
-stands after the fix wave.
+stands after the fix wave, its re-review and the acceptance run.
 
-**Still to be made**, both the coordinator's: the one re-review of the fix
-wave's own changes, and the acceptance run of record with its record in this
-section (above).
+**Made since the fix wave**, both the coordinator's. The one re-review of
+the fix wave's own changes returned on 2026-11-28: no Critical finding, and
+three Important, all mended (the folded-line case's in e800a768, before the
+run; the two of the documents in 007cdce7). And the acceptance run of record
+was made that day and is recorded above ("Acceptance run"), as it ran: not
+green by three items, each mended and run again on its own, with no single
+whole run green from end to end.
+
+**Still to be made.** The merge to `main`, which waits for John's word: it
+is his to give on what the record shows, no whole run having been green.
+John's own rows (below, "John's rows"). And first use on the real fleet,
+which is not yet prepared (his decision J71, of 2026-11-27: the fix wave and
+the merge come first; by J69 first use starts on the merged build and on no
+earlier one).
 
 **Limits that stay, which John can meet.**
 
@@ -8648,6 +8848,19 @@ section (above).
 - **Two entries of the history can name one item**, after the row of an
   item behind the pass (below, "Back during a pass"): the page cannot see
   the entry beneath, and this is not mended.
+- **The History shown from empty three times in half a minute is refused
+  for some seconds** (found on 2026-11-28 by the review of the acceptance
+  run's harness mend; low; not mended, and the first-use runbook does not
+  name it). A showing of the History with nothing held reads up to five
+  pages of 100 items by itself (`HISTORY_PAGES_AT_ONCE` and `HISTORY_PAGE`
+  of `src/core/history/model.ts`), and hera gives a device ten pages of the
+  history a minute. So on a day whose history has run past about 400 items,
+  the History shown from empty three times inside about half a minute, or
+  twice and a search, draws hera's line `Too many requests: wait {n} s.`,
+  which read 5 for `{n}` in the acceptance run's failed case. The refused
+  pages are asked again by themselves, once, when the wait is over, while
+  the screen is still shown. A refused search is not asked again: its words
+  must be typed again.
 
 **Not proved end to end.** Of case 28, the half in which No, then chat pushes
 the chat and leaves one answered record: the director's line that every run

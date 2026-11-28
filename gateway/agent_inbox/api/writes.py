@@ -500,8 +500,12 @@ def held_to_its_first_record(db: sqlite3.Connection, device_id: str, write_id: s
     sends an answer again after a pause's 503 or the rate's 429. Anything else is `idempotency_mismatch`: a record
     of another op, one whose hash is another tuple's, and one that keeps no hash, which is the record of a body
     refused before it was read in its form, and the record of a write that was accepted, its hold's or its own, whose
-    row of `answers` prune has deleted since. An id that a sync has served a device, and that its journal therefore
-    holds as its own, so carries no answer and no text but the one the device signed under it."""
+    row of `answers` prune has deleted since. One exception to the first record's word (W7's Task 61): where the first
+    record is the request's own refusal, a later record under the id that is no refusal's (`store.accepted_under`)
+    spends the id all the same, so that a request refused, then accepted, whose row of `answers` prune has deleted, is
+    `idempotency_mismatch` and is applied no second time; a refusal's record never spends an id, whatever it refused.
+    An id that a sync has served a device, and that its journal therefore holds as its own, so carries no answer and
+    no text but the one the device signed under it."""
     first = first_record_naming(db, device_id, write_id)
     if first is None:
         return

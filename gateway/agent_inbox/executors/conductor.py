@@ -46,7 +46,12 @@ the send. The text goes on stdin, and no log holds it or agent-deck's echo of it
 The text is typed now, `--no-wait`, as the director's worker sends, and only while an input prompt shows before each of
 its batches, `--require-input-prompt`: without `--no-wait`, agent-deck 1.16.38 queues a `--json` send for a worker of
 its own and answers at once, before anything is typed (the coordinator's ruling on Task 40, in 40d). What agent-deck
-1.16.38 answers then decides the send (`_outcome`), as C8.6 reads it. It is `sent` only when it exits 0 and says
+answers then decides the send (`_outcome`), as C8.6 reads it. What a send with `--no-wait` does and what agent-deck
+answers it were read first for agent-deck 1.16.38, and read again for 1.16.39 on 2026-11-17 and for 1.16.40 on
+2026-11-28, each time between the sources of the builds that hera had installed: `--no-wait` still sends in the call,
+never queued for that worker, and the exits, the deliveries and the JSON read here stand (the docstring of
+`test_agent_deck_refuses_the_conductor_routes_send_with_exit_2_before_it_types`, tests/test_e2e.py, records each
+reading and what differs). It is `sent` only when it exits 0 and says
 `success: true` and `tagged: false`, since a tagged line counts as a peer's (SEC-5), and either `submitted: true`, the
 one field that it says a caller may trust, which rests on positive evidence that the agent took the message up, or
 `delivery: queued`, a line that a working Claude session took into its composer's queue for the end of its turn, which
@@ -61,8 +66,9 @@ and no `delivery`, which it gives only for a session it cannot find (`NOT_FOUND`
 program that could not be started, each `not_sent`. The delivery of such a refusal is logged (`send.not_typed`).
 Everything else is `uncertain`, since the text may have landed: a tagged line (logged `send.tagged`), `delivered`,
 `typed_not_submitted`, `pane_gone`, `line_too_long`, any other `menu_open`, a `delivery` it does not know, a
-`success: false` that names `queued`, an exit of 2 with no JSON, which agent-deck 1.16.38 gives for a flag it
-refuses, printing its usage, and which an unrecovered panic gives too, a timeout, and a stdout out of that form. The
+`success: false` that names `queued`, an exit of 2 with no JSON, which agent-deck gives for a flag it refuses,
+printing its usage (1.16.38's exit, and 1.16.39's and 1.16.40's by that test), and which an unrecovered panic gives
+too, a timeout, and a stdout out of that form. The
 runner keeps a failed exit's JSON, and nothing of it but `success`, `submitted`, `tagged`, `delivery`, `error` and
 `code` is read.
 No send is ever made again (§7.4). Every call of `send` is a row of `conductor_sends` and a `conductor-send` record,

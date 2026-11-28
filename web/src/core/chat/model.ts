@@ -1242,8 +1242,13 @@ export class ChatModel {
   //   `error.reason`. The composer keeps its text.
   // - hera's own refusal raised before it looks the id up, its switches'
   //   503, the signature's 401 and the rate's 429: its line shows, and it
-  //   says nothing of the id, under which an earlier send may be bound: the
-  //   text is kept with its id, so that the same text goes again as a replay.
+  //   is no word on the message itself, under whose id an earlier send may
+  //   be bound: the text is kept with its id, so that the same text goes
+  //   again under it, as a replay where hera holds the earlier send. Since
+  //   W7's Task 50 one of these that hera records, a switch's 503 among
+  //   them, binds the id to what was refused, as the bullet above says: the
+  //   same text goes again under the id, and another under it is
+  //   `idempotency_mismatch`.
   // - A refusal that is not hera's own, a proxy's that did not pass the
   //   request on: its line shows, nothing is asked and nothing queued, and
   //   nothing is concluded: the text is kept with its id.

@@ -36,7 +36,12 @@ passes it:
   which takes the line and queues it for the end of its turn (C8.6): the text is typed and entered as ever, `delivery`
   `queued`, `submitted` false, untagged, exit 0, and no record is written and nothing said until `queue=off` ends
   that turn (`end_turn`), when each queued text is John's prompt with the session's reply after it, in the order
-  they came. A send that is refused before its typing is refused so whatever the queue;
+  they came. A send that is refused before its typing is refused so whatever the queue. The three answers named
+  above for agent-deck 1.16.38 are that version's, for which they were first read. Of what the gateway reads in a
+  send's answer, agent-deck's source was read again for 1.16.39 and, on 2026-11-28, for 1.16.40: the deliveries that
+  it reads as nothing typed are given where they were, and a refusal's JSON has gained fields that it does not read
+  (the docstring of `test_agent_deck_refuses_the_conductor_routes_send_with_exit_2_before_it_types`,
+  tests/test_e2e.py);
 - `conductor status --json`: the conductors, the director's, each steward's and any other, with `enabled` fleet.json's
   `conductors_enabled`;
 - `remote list --json`: `[{"name": <name>}]`, each of fleet.json's `remotes`;

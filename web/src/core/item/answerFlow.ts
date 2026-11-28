@@ -363,13 +363,19 @@ const OFFLINE_LINE = L.offline(null);
 const ITEM_REFUSALS: ReadonlySet<number> = new Set([400, 404, 409, 413, 422]);
 
 // Whether `refusal`, of `status`, is hera's own word on the entry, the
-// answer or the message itself, after which hera holds nothing under its id:
-// hera's own refusal, with its code, of a status of ITEM_REFUSALS. Any other
-// refusal says nothing of the id: a proxy's, and hera's own that it raises
-// before it looks the id up (its switches' 503, the signature's 401, the
-// rate's 429), under which an earlier send may be bound all the same. The
-// outbox's entry leaves only on the first kind, and a chat's model keeps a
-// text with its id through every refusal of the second.
+// answer or the message itself, after which hera holds no answer and no
+// message under its id: hera's own refusal, with its code, of a status of
+// ITEM_REFUSALS. The name is older than W7's Task 50, since which such a
+// refusal does bind something: its record binds the id to what was refused
+// (C3.1, "The first record binds"), so that the same request may go again
+// under the id, and another under it is `idempotency_mismatch`. Any other
+// refusal is no word on the entry itself: a proxy's, and hera's own that it
+// raises before it looks the id up (its switches' 503, the signature's 401,
+// the rate's 429), under which an earlier send may be bound all the same.
+// Of these, one that hera records binds the id in the same way, a switch's
+// 503 among them: the same request goes again under it. The outbox's entry
+// leaves only on the first kind, and a chat's model keeps a text with its
+// id through every refusal of the second.
 export function bindsNothing(refusal: Refusal, status: number): boolean {
   return isHerasOwn(refusal) && ITEM_REFUSALS.has(status);
 }
