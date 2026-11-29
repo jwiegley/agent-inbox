@@ -197,10 +197,11 @@ def test_chat_turn_through_r2_submit(tmp_path):
 # or written. The second reads hera's own listing, as the catalog reads it every 10 s, and the stewards' meta.json, and
 # writes nothing; it runs no `conductor status` (see its docstring).
 # The agent-deck whose `session send` exits were read for REFUSED_EXIT: first 1.16.38, read again for 1.16.39 on
-# 2026-11-17, when hera's installed agent-deck had moved to it, and again for 1.16.40 on 2026-11-28, when it had moved
-# to that, each time by the sources of the installed builds compared in what the conductor route calls and reads, and
-# by the test below run on each (its docstring says what was compared).
-CONFIRMED_AGENT_DECK = "1.16.40"
+# 2026-11-17, when hera's installed agent-deck had moved to it, again for 1.16.40 on 2026-11-28, when it had moved to
+# that, and again for 1.16.41 later that day, when it had moved once more, each time by the sources of the installed
+# builds compared in what the conductor route calls and reads, and by the test below run on each (its docstring says
+# what was compared).
+CONFIRMED_AGENT_DECK = "1.16.41"
 UNKNOWN_SESSION = "00000000-0000000000"  # a session id of C0.5's form that no profile holds: made at the epoch
 SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 
@@ -239,14 +240,14 @@ def isolate(monkeypatch, tmp_path: Path) -> Path:
 
 
 def test_agent_deck_refuses_the_conductor_routes_send_with_exit_2_before_it_types(tmp_path, monkeypatch):
-    """agent-deck 1.16.40 exits 2, the conductor route's REFUSED_EXIT, for the route's own send (`send_argv`) to a
+    """agent-deck 1.16.41 exits 2, the conductor route's REFUSED_EXIT, for the route's own send (`send_argv`) to a
     session it cannot find and for that send with a flag it does not take, each made through the gateway's runner as
     `_locked` makes it; it answers the first with its JSON error, `NOT_FOUND`, which the runner keeps and the route
     reads as `refused`, `not_sent`, and the second with its usage, no JSON error, which the route reads as `uncertain`,
     failing closed (the coordinator's ruling on Task 40, in 40d); and it types nothing, its profile holding no session
     and its tmux no server. For that argv its source exits 2 at those two alone, before anything is typed
-    (cmd/agent-deck/session_send_cmd.go:225-232, telemetry_features.go:185-194), but for a panic it does not recover;
-    and `--no-wait` sends in the call, never queued for agent-deck's own worker (session_send_cmd.go:266), so that its
+    (cmd/agent-deck/session_send_cmd.go:226-233, telemetry_features.go:186-195), but for a panic it does not recover;
+    and `--no-wait` sends in the call, never queued for agent-deck's own worker (session_send_cmd.go:267), so that its
     exits 0 and 1 may follow typing, which the route reads by `submitted` and `delivery` (`conductor._outcome`).
 
     So did 1.16.38, for which the exits were first read. They were read again for 1.16.39 on 2026-11-17, between the
@@ -270,8 +271,8 @@ def test_agent_deck_refuses_the_conductor_routes_send_with_exit_2_before_it_type
     (internal/session/env.go). session_send_cmd.go differs before its line 403 in five places and is 1.16.39's from
     there on, from its line 396: three wordings of the usage, two of `--json` and one of tagging; a blank positional
     message, now refused with exit 1 (200-203) as a blank message file was and is (message_input.go, the same whole);
-    and a prompt gate for Antigravity in the wait that `--no-wait` skips (398-404); so that the lines named above are
-    six below 1.16.39's. telemetry_features.go, session_send_prompt_guard.go, session_send_residue.go,
+    and a prompt gate for Antigravity in the wait that `--no-wait` skips (398-404); so that the lines named above were
+    six below 1.16.39's, 225-232 and 266. telemetry_features.go, session_send_prompt_guard.go, session_send_residue.go,
     session_send_verify.go and session_send_transport.go are the same whole. cli_utils.go finds a session by a new rule
     (`matchSessionRef`, session_ref_match.go: the exact id, the exact title, a prefix of 4 characters of one id, where
     it was 6, then the title with its case and leading decoration ignored) and answers `NOT_FOUND` as it did for a
@@ -282,7 +283,30 @@ def test_agent_deck_refuses_the_conductor_routes_send_with_exit_2_before_it_type
     two guards' errors and the JSON of a refusal and of a send are given by the same lines, unchanged. The three builds
     gave this test's two sends the same JSON error and the same exits, and this test, its pin at each build's version,
     passed on each; the usage, and `session send --help`, differ between 1.16.39 and 1.16.40 in those three wordings
-    alone."""
+    alone.
+
+    They were read again for 1.16.41 later on 2026-11-28, hera's installed agent-deck having moved once more, between
+    609a8423 and the fork's 636a534e (1.16.41), which the build's derivation names, each matched to its source in the
+    Nix store by its files' hashes as before, the Nix build's one patch the same file in both. session_send_cmd.go
+    differs in five places: a wording of the usage, `--timeout`'s (96); a budget made of that timeout once the flags are
+    parsed (165; session_send_budget.go, new), by which a send with `--wait` or `--stream` now waits for the agent and
+    for its reply within the one timeout, and any other send as it did; and the three places that draw on it, two that
+    only a wait for the agent reaches, which `--no-wait` skips (448-450, 477), and one past the return of a send that
+    neither waits nor streams (835); so that the lines named above are one below 1.16.40's, and the file is 1.16.40's
+    from its line 836, from that one's 832. telemetry_features.go differs in one line, the feature of a new command,
+    `kimi-hooks` (76), its lines named above one below 1.16.40's too, 185-194 there. cli_utils.go, session_ref_match.go,
+    message_input.go, session_send_prompt_guard.go, session_send_queue_cmd.go, session_send_envelope.go,
+    session_send_residue.go, session_send_verify.go, session_send_transport.go and session_send_codex_acceptance.go are
+    the same whole, and internal/send but for an error of the peer check of Pi's wake socket, which now names the socket
+    option that failed (peerpid_darwin.go, peerpid_linux.go). No `exitCLI(2)` or `os.Exit(2)` is new anywhere, and no
+    exit by a computed code but in two new commands, `needs-me` and `voice`, in `worktree checkpoint`, and in `remote`,
+    which now passes on a remote's own exit for what it only reads (remote_read.go: `recall timeline`, `session
+    send-status` and the like), never for `session send`, whose forwarding is the same whole (remote_exec.go), its ssh
+    now compressed (internal/session/ssh.go); the deliveries that `conductor._untyped` reads, the two guards' errors and
+    the JSON of a refusal and of a send are given by the same lines, unchanged, those of session_send_cmd.go past its
+    line 477 four below. The two builds gave this test's two sends the same JSON error, byte for byte, and the same
+    exits, and this test, its pin at 1.16.41, passed on 1.16.41; the usage, and `session send --help`, differ between
+    1.16.40 and 1.16.41 in that one wording alone."""
     agent_deck = installed_agent_deck()
     cfg = production_config(tmp_path / "state", agent_deck)
     tmux = isolate(monkeypatch, tmp_path)
