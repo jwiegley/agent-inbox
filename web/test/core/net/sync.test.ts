@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { itemsCouldNotBeRead } from "../../../src/core/lines";
 import { GatewayClient, GatewayError } from "../../../src/core/net/client";
 import type { Identity } from "../../../src/core/net/client";
-import { SyncEngine, faultReport } from "../../../src/core/net/sync";
+import { AUDIT_PAGE_GAP_MS, SyncEngine, faultReport } from "../../../src/core/net/sync";
 import type { FaultKind, SyncChange, SyncDeps } from "../../../src/core/net/sync";
 import { Cache, cachedForm } from "../../../src/core/store/cache";
 import type { Found, PageWrite, Stand } from "../../../src/core/store/cache";
@@ -31,7 +31,7 @@ import { decodeChatMessage, decodeHold } from "../../../src/core/wire/events";
 import { decodeHealth } from "../../../src/core/wire/health";
 import { decodeItem, hasUnknownValues } from "../../../src/core/wire/item";
 import type { Item } from "../../../src/core/wire/item";
-import { parseJson } from "../../../src/core/wire/json";
+import { parseJson, parseJsonByParts } from "../../../src/core/wire/json";
 import type { JsonObject, JsonValue } from "../../../src/core/wire/json";
 import { decodeCounts } from "../../../src/core/wire/sync";
 import { TestClock, settle } from "../../support/clock";
@@ -491,7 +491,7 @@ describe("a page (C2.4)", () => {
 
   it("the page's audit goes to its change, and each page is asked from the audit seq the device gives", async () => {
     const audit = {
-      records: [{ seq: 905, body_sha256: "b73f69eaf157bc399acb4b111cae77140471b00d64c716e47fc3cac75e4caff6", hash: "23e197243b359ee3b640f5427dd928177819ec4f6b49b0953c7f2d2f66b7008b", op: "answer", device_id: OWN, answer_id: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", message_id: null }],
+      records: [{ seq: 905, body_sha256: "b73f69eaf157bc399acb4b111cae77140471b00d64c716e47fc3cac75e4caff6", hash: "23e197243b359ee3b640f5427dd928177819ec4f6b49b0953c7f2d2f66b7008b", op: "answer", device_id: OWN, answer_id: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", message_id: null, write_id: null }],
       head: 905, more: false, base: { seq: 0, hash: "0".repeat(64) },
     };
     let verified = 904;
@@ -641,6 +641,9 @@ describe("an audit that has more (C2.4)", () => {
     });
     engine.setVisible(true);
     await settle();
+    // The second page waits its gap (W7's Task 28), which the Swift's engine has not: one request so far, and no state but `syncing`.
+    expect([f.requests.map((r) => r.path), states]).toEqual([["/v1/sync"], ["syncing"]]);
+    await clock.advance(AUDIT_PAGE_GAP_MS);
     expect(engine.state.get()).toEqual({ name: "live" });
     // The second page is asked from the same cursor with the new checkpoint, and the state is `syncing` throughout.
     expect(f.requests.filter((r) => r.path === "/v1/sync").map((r) => r.query.split("&").filter((part) => /^(?:audit_)?after=/.test(part))))
@@ -648,7 +651,7 @@ describe("an audit that has more (C2.4)", () => {
     expect(states).toEqual(["syncing", "connecting", "live"]);
     expect([changes.map((reported) => reported.audit?.records.map((kept) => kept.seq)), checkpoint]).toEqual([[[1], [2]], 2]);
     expect(changes.map((reported) => reported.audit?.records.map((kept) => kept.hash))).toEqual([[HASH1], [HASH2]]);
-    expect(engine.connection.get().lastSyncedMs).toBe(T0);
+    expect(engine.connection.get().lastSyncedMs).toBe(T0 + AUDIT_PAGE_GAP_MS);
     expect([changes.map((reported) => reported.counts?.badge), (await cache.read()).counts?.badge]).toEqual([[3, 4], 4]);
   });
 
@@ -737,6 +740,135 @@ describe("an audit that has more (C2.4)", () => {
     expect(engine.state.get()).toEqual({ name: "live" });
     expect(syncsAfter()).toEqual(["after=0", "after=5"]);
     expect(asked).toBe(2);                                                             // once before each page, and never for a `more` that was not read
+  });
+
+  // W7's Task 28. C3.1 gives a device 600 signed requests a minute with
+  // bursts of 120 (the gateway's DEVICE_PER_MINUTE and DEVICE_BURST), which is
+  // one request each 100 ms once a burst is spent. A browser's first
+  // verification of a long audit asks page after page, 1,000 records each:
+  // 300 pages asked as fast as hera answers would spend the burst and be
+  // refused. So after a page whose audit has more the engine waits
+  // AUDIT_PAGE_GAP_MS before the next, which keeps the verification under
+  // what the bucket takes back, whatever its length.
+  //
+  // The one test here whose pages come from a client of the test's own and
+  // not through the signing client: it answers each sync from the script,
+  // read by the endpoint's own decoder, and leaves the stream to the bench's
+  // client. 300 signatures say nothing of the pace, and cost this test more
+  // than its limit on a loaded machine.
+  it("theAuditsPagesArePacedUnderTheDevicesBudget", async () => {
+    const PAGES = 300, DEVICE_PER_MINUTE = 600;
+    const times: number[] = [];
+    const askedFrom: string[] = [];
+    let checkpoint = 0;
+    makeEngine({
+      client: {
+        call: async (endpoint) => {
+          times.push(clock.now());
+          askedFrom.push(endpoint.query.map(([name, value]) => name + "=" + value).filter((part) => /^(?:audit_)?after=/.test(part)).join("&"));
+          const served = auditPage({ next: 0, head: 0 }, { records: [auditRecord(times.length, BODY1, HASH1)], head: PAGES, more: times.length < PAGES });
+          return endpoint.decode(parseJsonByParts(JSON.stringify("json" in served ? served.json : null)));
+        },
+        open: (endpoint, signal) => client.open(endpoint, signal),
+      },
+      auditAfter: async () => ({ seq: checkpoint, verified: true }),
+      onChange: (reported) => { checkpoint = reported.audit?.records.at(-1)?.seq ?? checkpoint; },
+    });
+    engine.setVisible(true);
+    await clock.advance((PAGES - 1) * 150);
+    expect([engine.state.get(), times.length, checkpoint, faults]).toEqual([{ name: "live" }, PAGES, PAGES, []]);
+    // Each page from the same cursor, and from the checkpoint the page before it brought the device to.
+    expect(askedFrom).toEqual(times.map((_, index) => "after=0&audit_after=" + String(index)));
+    // The test's clock between any two pages: at least 150 ms, which is longer than the 100 ms a request costs the bucket.
+    const gaps = times.slice(1).map((time, index) => time - (times[index] ?? Number.NaN));
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(150);
+    expect([AUDIT_PAGE_GAP_MS, AUDIT_PAGE_GAP_MS > 60_000 / DEVICE_PER_MINUTE]).toEqual([150, true]);
+    // The sync was one sync throughout, and the stream opened after its last page.
+    expect(states).toEqual(["syncing", "connecting", "live"]);
+  });
+
+  // The gap is the loop's own wait: a page hidden inside it leaves no timer
+  // and asks no further page, and shown again it syncs at once, from the
+  // checkpoint the device kept.
+  it("aPageHiddenInsideTheGapAsksNothingMoreAndShownAgainGoesOnFromTheKeptCheckpoint", async () => {
+    f.on("GET", "/v1/sync", inTurn(
+      auditPage({ next: 0, head: 0 }, { records: [auditRecord(1, BODY1, HASH1)], head: 2, more: true }),
+      auditPage({ next: 0, head: 0 }, { records: [auditRecord(2, BODY2, HASH2)], head: 2 }),
+    ));
+    let checkpoint = 0;
+    makeEngine({
+      auditAfter: async () => ({ seq: checkpoint, verified: true }),
+      onChange: (reported) => { checkpoint = reported.audit?.records.at(-1)?.seq ?? checkpoint; },
+    });
+    engine.setVisible(true);
+    await clock.advance(AUDIT_PAGE_GAP_MS - 1);
+    expect([f.requests.map((r) => r.path), clock.pending]).toEqual([["/v1/sync"], 1]);
+    engine.setVisible(false);
+    expect(clock.pending).toBe(0);                                                     // the gap's timer went with the loop
+    await clock.advance(1_000);
+    expect([f.requests.map((r) => r.path), clock.pending, states, faults]).toEqual([["/v1/sync"], 0, ["syncing", "hidden"], []]);
+    engine.setVisible(true);
+    await settle();
+    expect([engine.state.get(), f.requests.map((r) => r.path + "?" + (r.query.split("&")[2] ?? ""))])
+      .toEqual([{ name: "live" }, ["/v1/sync?audit_after=0", "/v1/sync?audit_after=1", "/v1/stream?"]]);
+  });
+
+  // The engine's half of the Swift's
+  // lastSyncAtWaitsForTheAuditToBeVerifiedToItsHead, whose name stands on the
+  // watch's half (test/core/security/watch.test.ts), with the Swift's values:
+  // hera refuses the audit's second page for the device's rate. Where the
+  // Swift's test advances its clock and asks its engine for the next sync,
+  // this engine waits hera's `retry_after_s` itself, in the delay's state and
+  // under hera's line as for any refused sync, and then asks the same page
+  // again from the checkpoint the device kept. hera's wait is none of the
+  // engine's own delays (reconnect.ts), which a refusal of any other sync
+  // still waits (failuresGoOfflineAndOnlyASuccessClearsTheRefusal).
+  it("aRefusalMidVerificationResumesFromTheKeptCheckpoint", async () => {
+    const limited: Answer = { status: 429, json: { error: { code: "rate_limited", reason: "Too many requests: wait 5 s.", args: {}, retry_after_s: 5 } } };
+    const answers = inTurn(
+      auditPage({ next: 0, head: 0 }, { records: [auditRecord(1, BODY1, HASH1)], head: 2, more: true }),
+      limited,
+      limited,
+      auditPage({ next: 0, head: 0 }, { records: [auditRecord(2, BODY2, HASH2)], head: 2 }),
+      limited,
+      auditPage({ next: 0, head: 0 }, { head: 2 }),
+    );
+    const times: number[] = [];
+    f.on("GET", "/v1/sync", () => {
+      times.push(clock.now() - T0);
+      return answers();
+    });
+    let checkpoint = 0;
+    makeEngine({
+      auditAfter: async () => ({ seq: checkpoint, verified: true }),
+      onChange: (reported) => { checkpoint = reported.audit?.records.at(-1)?.seq ?? checkpoint; },
+    });
+    engine.setVisible(true);
+    await clock.advance(150);
+    expect([times, checkpoint]).toEqual([[0, 150], 1]);
+    expect(engine.state.get()).toEqual({ name: "backoff", untilMs: T0 + 150 + 5_000 });
+    expect(engine.connection.get()).toEqual({ lastHeardMs: T0, lastSyncedMs: T0, refusalLine: "Too many requests: wait 5 s.", clockOff: false, fault: null });
+    // The page asked after hera's wait is the verification's still: refused again, it waits hera's time again.
+    await clock.advance(4_999);
+    expect(times).toEqual([0, 150]);
+    await clock.advance(1);
+    expect([times, engine.state.get()]).toEqual([[0, 150, 5_150], { name: "backoff", untilMs: T0 + 5_150 + 5_000 }]);
+    await clock.advance(5_000);
+    expect([times, checkpoint, engine.state.get(), faults]).toEqual([[0, 150, 5_150, 10_150], 2, { name: "live" }, []]);
+    expect(engine.connection.get()).toEqual({ lastHeardMs: T0 + 10_150, lastSyncedMs: T0 + 10_150, refusalLine: null, clockOff: false, fault: null });
+    // Every page of it from the same cursor, and the refused one from the checkpoint the device kept.
+    expect(f.requests.filter((r) => r.path === "/v1/sync").map((r) => r.query.split("&").filter((part) => /^(?:audit_)?after=/.test(part))))
+      .toEqual([["after=0", "audit_after=0"], ["after=0", "audit_after=1"], ["after=0", "audit_after=1"], ["after=0", "audit_after=1"]]);
+    expect(states).toEqual(["syncing", "backoff", "syncing", "backoff", "syncing", "connecting", "live"]);
+    // hera's waits took none of the engine's own delays: the stream's end waits the first of them, and a refusal of
+    // the sync after it, which is no page of a verification, the second and not hera's 5 s.
+    s.end();
+    await settle();
+    expect(engine.state.get()).toEqual({ name: "backoff", untilMs: T0 + 10_150 + 1_000 });
+    await clock.advance(1_000);
+    expect(engine.state.get()).toEqual({ name: "backoff", untilMs: T0 + 11_150 + 2_000 });
+    await clock.advance(2_000);
+    expect([engine.state.get(), times]).toEqual([{ name: "live" }, [0, 150, 5_150, 10_150, 11_150, 13_150]]);
   });
 });
 
@@ -1414,6 +1546,78 @@ describe("two tabs on one database (7.8)", () => {
     expect([a.syncsAfter().length, made.state.get()]).toEqual([2, { name: "backoff", untilMs: T0 + 1_000 }]);
     made.stop();
   });
+
+  // A cache that moved under the engine may mean that the key it signs under
+  // is the database's no more: another window read a revocation and wiped,
+  // or paired the browser again (7.8). So the engine's owner is asked before
+  // the engine takes its place again, which writes an epoch into an emptied
+  // store, and before the sync that follows is signed. An engine its owner
+  // stopped there writes nothing and asks hera nothing (the parity pass's
+  // Task 2, W7).
+  it("anEngineWhoseCacheMovedAsksItsOwnerBeforeItTakesItsPlaceAgain", async () => {
+    const cacheKeys = (): Promise<IDBValidKey[]> => requested(db.transaction("cache").objectStore("cache").getAllKeys());
+    // What the owner found each time it was asked: the engine's state, how many changes it had reported, how many requests it had sent, and the cache's keys.
+    let found: unknown[] = [];
+    let stops = true;
+    const onMoved = async (): Promise<void> => {
+      found.push([engine.state.get().name, changes.length, f.requests.length, await cacheKeys()]);
+      if (stops) engine.stop();
+    };
+    // A sync page is on its way when another window empties the stores, as a revocation it read does.
+    let open: (answer: Answer) => void = () => {};
+    const held = new Promise<Answer>((resolve) => { open = resolve; });
+    makeEngine({ onMoved });
+    f.on("GET", "/v1/sync", () => held);
+    engine.setVisible(true);
+    await settle();
+    expect([engine.state.get().name, f.requests.length]).toEqual(["syncing", 1]);
+    await wipeAll(db);
+    open(page({ events: [itemEvent(1001, "c17-poll")], next: 1001, head: 1001 }));
+    await settle();
+    // Asked once, with nothing written. Stopped there, the engine takes no place, reports nothing and signs nothing, then or later.
+    expect(found).toEqual([["syncing", 0, 1, []]]);
+    expect([f.requests.length, await cacheKeys(), changes, faults]).toEqual([1, [], [], []]);
+    await clock.advance(120_000);
+    expect([f.requests.length, await cacheKeys(), changes, faults]).toEqual([1, [], [], []]);
+
+    // An owner that lets the engine go on, under a live stream: it is asked once, before the place is taken, and the reload is as it was.
+    await setUp();
+    found = [];
+    stops = false;
+    makeEngine({ onMoved });
+    f.on("GET", "/v1/sync", page({ events: [itemEvent(1001, "c17-poll")], next: 1001, head: 1001 }));
+    engine.setVisible(true);
+    await settle();
+    expect([engine.state.get().name, asked().length]).toEqual(["live", 2]);
+    await wipeAll(db);
+    f.on("GET", "/v1/sync", (sent) => page({ events: sent.query.startsWith("after=0&") ? [itemEvent(1001, "c17-poll"), itemEvent(1002, "prose-yesno")] : [], next: 1002, head: 1002 }));
+    s.push(sseOf(itemEvent(1002, "prose-yesno")));
+    await settle();
+    expect(found).toEqual([["live", 1, 2, []]]);
+    expect(changes.slice(1)).toEqual([
+      change({ resynced: true }),
+      pageChange({ items: [POLL, YESNO], snapshots: [shot(1001, "c17-poll"), shot(1002, "prose-yesno")], serverTime: "2026-11-07T22:20:05.311Z" }),
+    ]);
+    expect([syncsAfter(), await cache.cursor(), await cachedIds(), engine.state.get().name, faults]).toEqual([["after=0", "after=0"], 1002, [POLL, YESNO], "live", []]);
+
+    // What the owner rejects with is the `internal` fault: no place is taken and nothing is asked before the delay, after which the owner is asked again.
+    await setUp();
+    let asks = 0;
+    makeEngine({ onMoved: async () => {
+      asks += 1;
+      if (asks === 1) throw new Error("the owner could not say");
+    } });
+    f.on("GET", "/v1/sync", page({ events: [itemEvent(1001, "c17-poll")], next: 1001, head: 1001 }));
+    engine.setVisible(true);
+    await settle();
+    await wipeAll(db);
+    s.push(sseOf(itemEvent(1002, "prose-yesno")));
+    await settle();
+    expect([asks, engine.state.get(), syncsAfter(), await cacheKeys(), faults])
+      .toEqual([1, { name: "backoff", untilMs: T0 + 1_000 }, ["after=0"], [], [["internal", "sync fault (internal): Error"]]]);
+    await clock.advance(1_000);
+    expect([asks, syncsAfter(), changes[1], engine.state.get().name]).toEqual([2, ["after=0", "after=0"], change({ resynced: true }), "live"]);
+  });
 });
 
 // The closing wave's S6 (the whole-branch review, engine 7).
@@ -2059,6 +2263,33 @@ describe("an update that cannot be read (C0.2)", () => {
     expect([await cache.cursor(), engine.unreadable.get(), await keptItems()]).toEqual([1009, 7, [[POLL, false], [YESNO, true]]]);
     expect(changes.slice(-3)).toEqual([change(), change(), change()]);
     expect([engine.state.get().name, faults]).toEqual(["live", []]);
+  });
+
+  // W7's Task 15 (W2's record): the same update, its envelope not to be read,
+  // on a frame whose `id:` spells no seq: none at all, an empty one, and text
+  // that is no whole number. Nothing says where the cursor would go, so such
+  // a frame is passed over: the cursor stays, what the cache keeps of the
+  // item it names is not marked, and the change names nothing; it is counted,
+  // as every event of the log that cannot be read is. hera's gateway writes
+  // `id:` on every event of the log (reads.py), so such a frame is not
+  // hera's, and the item's next event marks or replaces what is kept: here
+  // the same data under the id that spells its seq.
+  it("aLiveFrameWhoseIdSpellsNoSeqIsPassedOver", async () => {
+    await goLive(1001, [itemEvent(1001, "c17-poll"), itemEvent(1000, "prose-yesno")]);
+    expect(await keptItems()).toEqual([[POLL, false], [YESNO, false]]);
+    const data = "data: " + JSON.stringify({ ...(itemEvent(1002, "c17-poll", { stream: null, state: "answered" }) as object), at: "2026-11-07 22:20:05" });
+    const frames = [frame("event: item", data), frame("id: ", "event: item", data), frame("id: 1002x", "event: item", data), frame("id: -1002", "event: item", data),
+      frame("id: 1e3", "event: item", data), frame("id: 9007199254740993", "event: item", data)];
+    for (const text of frames) s.push(text);
+    await settle();
+    expect([await cache.cursor(), engine.unreadable.get(), await keptItems()]).toEqual([1001, 6, [[POLL, false], [YESNO, false]]]);
+    expect(changes.slice(-6)).toEqual([change(), change(), change(), change(), change(), change()]);
+    expect([engine.state.get().name, faults]).toEqual(["live", []]);
+    // Under the id that spells its seq the same data moves the cursor, marks the kept poll and names it.
+    s.push(frame("id: 1002", "event: item", data));
+    await settle();
+    expect([await cache.cursor(), engine.unreadable.get(), await keptItems()]).toEqual([1002, 7, [[POLL, true], [YESNO, false]]]);
+    expect(changes.at(-1)).toEqual(change({ items: [POLL], unread: [POLL] }));
   });
 
   // SR2: the same in a page, where such an event was null, and named no item.

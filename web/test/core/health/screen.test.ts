@@ -19,7 +19,7 @@ import { healthScreen } from "../../../src/core/health/screen";
 import type { HealthRow, HealthScreen, HealthSection } from "../../../src/core/health/screen";
 import * as L from "../../../src/core/lines";
 import type { Connection, SyncState } from "../../../src/core/net/sync";
-import { chainBroken, chainRewound, stranger } from "../../../src/core/security/alarms";
+import { chainBroken, chainRewound, newDevice, stranger } from "../../../src/core/security/alarms";
 import type { DeviceAlarm } from "../../../src/core/security/alarms";
 import { freshnessSegments, freshnessText } from "../../../src/core/stream/freshness";
 import { decodeHealth } from "../../../src/core/wire/health";
@@ -28,20 +28,21 @@ import { parseJson } from "../../../src/core/wire/json";
 import type { Counts } from "../../../src/core/wire/sync";
 import { T0 } from "../../support/keys";
 import { fixture } from "../../support/node";
+import { dev } from "../../support/security";
 import { CONNECTION, HEALTH } from "../../support/session";
 
 const LA = "America/Los_Angeles";
 
 // What a case gives the function besides the snapshot; what it leaves out is
-// a live connection heard at T0, no counts, no alarm, no update, the clock at
-// T0 and Los Angeles.
+// a live connection heard at T0, no counts, no alarm standing or
+// acknowledged, no update, the clock at T0 and Los Angeles.
 interface Extra {
-  state?: SyncState["name"]; connection?: Connection; counts?: Counts | null; alarms?: readonly DeviceAlarm[]; updateReady?: boolean; nowMs?: number;
-  timeZone?: string;
+  state?: SyncState["name"]; connection?: Connection; counts?: Counts | null; alarms?: readonly DeviceAlarm[]; acknowledged?: readonly DeviceAlarm[];
+  updateReady?: boolean; unreadable?: number; nowMs?: number; timeZone?: string;
 }
 
 function screen(health: Health | null, extra: Extra = {}): HealthScreen {
-  return healthScreen({ state: "live", connection: CONNECTION, health, counts: null, alarms: [], updateReady: false, nowMs: T0, timeZone: LA, ...extra });
+  return healthScreen({ state: "live", connection: CONNECTION, health, counts: null, alarms: [], acknowledged: [], updateReady: false, nowMs: T0, timeZone: LA, ...extra });
 }
 
 function section(s: HealthScreen, key: string): HealthSection {
@@ -173,7 +174,7 @@ describe("what Health draws of the snapshot (C10.1, S12.10; the design, section 
 
   it("theAlarmsComeFirstAndTheLineCountsThem", () => {
     const s = screen(null, { alarms: [chainBroken(7, "2026-11-07T22:02:00.000Z")], state: "backoff" });
-    expect(s.alarms).toEqual([{ id: "chain:7", text: "The audit chain broke at record 7.", since: "since 14:02" }]);
+    expect(s.alarms).toEqual([{ id: "chain:7", text: "The audit chain broke at record 7.", since: "since 14:02", act: "acknowledge" }]);
     expect(s.freshness).toMatch(/\u00B7 1 alarm$/); expect(s.sections).toEqual([]);
     expect(s.freshness).toBe("Offline \u00B7 last synced 14:20 \u00B7 1 alarm");
     expect(s.asOf).toBeNull();
@@ -186,12 +187,61 @@ describe("what Health draws of the snapshot (C10.1, S12.10; the design, section 
       chainBroken(7, "2026-11-07T08:00:00.000Z")];
     const s = screen(HEALTH, { alarms });
     expect(s.alarms).toEqual([
-      { id: "stranger:aaaaaaaa-3c1d-4b8e-9a77-5d2c8e1f6b10", text: "An answer was recorded in your Safari on hera's name that it did not send", since: "since 14:19" },
-      { id: "rewind:906", text: "The audit ends before this device's checkpoint at record 906.", since: "since 6 Nov 14:02" },
-      { id: "chain:7", text: "The audit chain broke at record 7.", since: "since 00:00" },
+      { id: "stranger:aaaaaaaa-3c1d-4b8e-9a77-5d2c8e1f6b10", text: "An action was recorded in your Safari on hera's name that it did not take.", since: "since 14:19",
+        act: "acknowledge" },
+      { id: "rewind:906", text: "The audit ends before this device's checkpoint at record 906. Pair this browser again.", since: "since 6 Nov 14:02", act: "pair" },
+      { id: "chain:7", text: "The audit chain broke at record 7.", since: "since 00:00", act: "acknowledge" },
     ]);
     expect(s.freshness).toBe("Live \u00B7 synced 0 s ago \u00B7 3 alarms \u00B7 clio unreachable 1h");
     expect(screen(HEALTH).alarms).toEqual([]);
+  });
+
+  // What the control of an alarm does is its kind's (J51): a rewound audit's
+  // alarm takes no acknowledgement and offers the way to a new pairing, and
+  // every other alarm its Acknowledge. The line is the one the alarm was
+  // raised with and kept, the instruction with it.
+  it("aRewoundAuditsAlarmOffersPairingAndEveryOtherAcknowledge", () => {
+    const at = "2026-11-07T22:02:00.000Z";
+    const alarms = [chainBroken(7, at), chainRewound(906, at), stranger("aaaaaaaa-3c1d-4b8e-9a77-5d2c8e1f6b10", "Safari on hera", at), newDevice(dev("bbbbbbbbbbbb"), at, T0, LA)];
+    const s = screen(HEALTH, { alarms });
+    expect(s.alarms.map((alarm) => alarm.act)).toEqual(["acknowledge", "pair", "acknowledge", "acknowledge"]);
+    expect(s.alarms[1]!.text).toBe("The audit ends before this device's checkpoint at record 906. Pair this browser again.");
+    // The kept line, whatever the lines compose now: an alarm's text is written once, when it is raised.
+    expect(screen(HEALTH, { alarms: [{ ...chainRewound(906, at), text: "kept" }] }).alarms).toEqual([{ id: "rewind:906", text: "kept", since: "since 14:02", act: "pair" }]);
+  });
+
+  // Health lists the alarms John acknowledged in the last 30 days, under
+  // those that stand (J50; W7's Task 47): each is the line the alarm was
+  // raised with and kept, over the time of its acknowledgement, in the order
+  // handed in, which is the store's, the latest first.
+  it("theAcknowledgedAlarmsAreListedInTheirOrderEachWithTheTimeOfItsAcknowledgement", () => {
+    const raised = "2026-11-01T08:00:00.000Z";
+    const acknowledged: DeviceAlarm[] = [
+      { ...chainBroken(7, raised, "ab".repeat(32)), acknowledged_at: "2026-11-07T22:19:59.000Z" },
+      { ...stranger("aaaaaaaa-3c1d-4b8e-9a77-5d2c8e1f6b10", "Safari on hera", raised), acknowledged_at: "2026-11-06T22:19:59.000Z" },
+    ];
+    const s = screen(HEALTH, { acknowledged, nowMs: Date.parse("2026-11-07T22:20:05.000Z") });
+    // Today's reads as its time alone, and another day's carries its day and month, as `dated` gives them.
+    expect(s.acknowledged).toEqual([
+      { id: "chain:7", text: "The audit chain broke at record 7.", at: "14:19" },
+      { id: "stranger:aaaaaaaa-3c1d-4b8e-9a77-5d2c8e1f6b10", text: "An action was recorded in your Safari on hera's name that it did not take.", at: "6 Nov 14:19" },
+    ]);
+    expect(s.acknowledged.map((one) => one.at)).toEqual([L.dated(Date.parse("2026-11-07T22:19:59.000Z"), T0, LA, false), L.dated(Date.parse("2026-11-06T22:19:59.000Z"), T0, LA, false)]);
+    // The kept line, whatever the lines compose now; a time that cannot be read, and none, read as the dash of an absent value, and the row still shows.
+    expect(screen(null, { acknowledged: [{ ...chainBroken(8, raised), text: "kept", acknowledged_at: "then" }, chainBroken(9, raised)] }).acknowledged)
+      .toEqual([{ id: "chain:8", text: "kept", at: "\u2014" }, { id: "chain:9", text: "The audit chain broke at record 9.", at: "\u2014" }]);
+    // With none handed there is none, and the alarms that stand are not among them.
+    expect([screen(HEALTH).acknowledged, screen(HEALTH, { alarms: [chainBroken(7, raised)] }).acknowledged]).toEqual([[], []]);
+  });
+
+  it("theLineCountsTheAlarmsThatStandAndNoAcknowledgedOne", () => {
+    const at = "2026-11-07T22:02:00.000Z";
+    const acknowledged: DeviceAlarm[] = [{ ...chainBroken(7, at), acknowledged_at: at }, { ...chainBroken(8, at), acknowledged_at: at }];
+    const none = screen(HEALTH, { acknowledged });
+    expect([none.freshness, none.alarms]).toEqual(["Live \u00B7 synced 0 s ago \u00B7 clio unreachable 1h", []]);
+    const one = screen(HEALTH, { alarms: [chainBroken(9, at)], acknowledged });
+    expect([one.freshness, one.alarms.map((alarm) => alarm.id), one.acknowledged.map((alarm) => alarm.id)])
+      .toEqual(["Live \u00B7 synced 0 s ago \u00B7 1 alarm \u00B7 clio unreachable 1h", ["chain:9"], ["chain:7", "chain:8"]]);
   });
 
   it("thePushCarrierAndTheProxyShowOnlyWhereHeraSendsThem", () => {
@@ -291,6 +341,19 @@ describe("what Health draws of the snapshot (C10.1, S12.10; the design, section 
     expect(screen(null, { connection, nowMs: T0 + 6_000 }).freshness).toBe("Live \u00B7 synced 10 s ago");
   });
 
+  // Chunk A's parked concern, built by the fix wave's Task 55: the sync's count of what it could not read was kept and
+  // had its words, and no screen drew it. Health says it beside its line, in the History's own words for its pages'
+  // count (`itemsCouldNotBeRead`; Lines.swift), while the count is above 0. The line itself is C10.2's, which lists no
+  // such segment, and stays as the frame composes it.
+  it("theItemsASyncCouldNotReadAreSaidInTheHistorysWords", () => {
+    const line = screen(HEALTH).freshness;
+    expect([screen(HEALTH).unreadable, screen(HEALTH, { unreadable: 0 }).unreadable]).toEqual([null, null]);
+    expect([1, 2, 40].map((count) => screen(HEALTH, { unreadable: count }).unreadable)).toEqual(["1 item could not be read", "2 items could not be read", "40 items could not be read"]);
+    expect(screen(HEALTH, { unreadable: 3 }).freshness).toBe(line);
+    // With no snapshot, and while hera is not heard, the count is said all the same: it is the device's own.
+    expect([screen(null, { unreadable: 1 }).unreadable, screen(HEALTH, { state: "backoff", unreadable: 1 }).unreadable]).toEqual(["1 item could not be read", "1 item could not be read"]);
+  });
+
   it("asOfIsTheSnapshotsOwnTimeWithItsSeconds", () => {
     expect(screen(only('"at": "2026-11-07T22:19:58.000Z"')).asOf).toBe("as of 14:19:58");
     expect(screen(only('"at": "2026-11-07T22:19:58.000Z"'), { timeZone: "UTC" }).asOf).toBe("as of 22:19:58");
@@ -303,7 +366,7 @@ describe("what Health draws of the snapshot (C10.1, S12.10; the design, section 
   // names no moment reads as a time not given, and the alarm still shows.
   it("anAlarmWhoseTimeCannotBeReadStillShows", () => {
     const s = screen(null, { alarms: [chainBroken(7, "yesterday")] });
-    expect(s.alarms).toEqual([{ id: "chain:7", text: "The audit chain broke at record 7.", since: L.since(L.noValue) }]);
+    expect(s.alarms).toEqual([{ id: "chain:7", text: "The audit chain broke at record 7.", since: L.since(L.noValue), act: "acknowledge" }]);
   });
 
   // A function of its argument and nothing else: what it is given stays as it
@@ -314,7 +377,7 @@ describe("what Health draws of the snapshot (C10.1, S12.10; the design, section 
     const first = screen(health, { alarms }), second = screen(health, { alarms });
     expect(JSON.stringify([health, alarms, CONNECTION])).toBe(before);
     expect(second).toEqual(first);
-    expect(Object.keys(first).sort()).toEqual(["alarms", "asOf", "freshness", "sections", "updateReady"]);
+    expect(Object.keys(first).sort()).toEqual(["acknowledged", "alarms", "asOf", "freshness", "sections", "unreadable", "updateReady"]);
   });
 });
 

@@ -15,8 +15,10 @@
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7", the star "\u2605".
 import { IDBFactory } from "fake-indexeddb";
-import { h } from "preact";
+import { Fragment, h, isValidElement } from "preact";
+import type { ComponentChildren, VNode } from "preact";
 import { describe, expect, it } from "vitest";
+import type { Route } from "../../src/core/app/routes";
 import { InboxSession } from "../../src/core/app/session";
 import { shownScreen } from "../../src/core/item/itemScreen";
 import type { ShownScreen } from "../../src/core/item/itemScreen";
@@ -45,9 +47,10 @@ import { Sheet } from "../../src/ui/item/Sheet";
 import { holdBar, StripRegion } from "../../src/ui/item/Strip";
 import { itemKey, keyDown, pressOf, takerOf } from "../../src/ui/keys";
 import { SheetShell } from "../../src/ui/look/SheetShell";
+import { tapEnds, tapTaken } from "../../src/ui/look/tapEnds";
 import { Markdown } from "../../src/ui/markdown/Markdown";
 import { TestClock } from "../support/clock";
-import { rules } from "../support/css";
+import { decl, rules } from "../support/css";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../support/keys";
 import { TestChannel, TestLocks } from "../support/locks";
 import { fixture, readText } from "../support/node";
@@ -383,7 +386,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     const session = new InboxSession({ db, client, cache: new Cache(db), settings: new SettingsStore(db), locks: new TestLocks().port(), channel: new TestChannel().port(),
       deviceId: identity.deviceId, timeZone: "UTC", now: clock.now, sleep: clock.sleep, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
     await session.start({ cursor: 0, items: [poll], counts: null, health: null, roster: null, syncedAt: null });
-    const model = new ItemScreenModel(session, poll.id, { now: clock.now, timeZone: "UTC", size: () => "standard", live: () => false, lastHeardMs: () => null,
+    const model = new ItemScreenModel(session, poll.id, { now: clock.now, timeZone: "UTC", size: () => "standard", live: () => false, lastSyncedMs: () => null,
       setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
     model.refresh();
     const { actions } = recorder();
@@ -399,9 +402,11 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     expect(model.view.get().waits).toBe(false);
     expect(controls()).toEqual([["1", undefined, undefined], ["2", undefined, undefined], ["3", undefined, undefined]]);
     model.close();
-    // The screen draws the panel, the options past four and the menu from the view's wait and its own write under way, and keeps no wait of its own.
+    // The screen draws the panel, the options past four and the menu from the view's wait and its own write under way (waitDrawn of ui/keys.ts, held by keys.test.ts), and
+    // keeps no wait of its own.
     const text = readText("src/ui/item/ItemScreen.tsx");
-    expect(text).toContain("const holds = busy.value || view?.waits === true;");
+    expect(text).toContain("const holds = waitDrawn(busy.value, view?.waits === true);");
+    expect(text).not.toMatch(/busy\.value \|\|/);
     expect(text.match(/busy=\{holds\}/g)).toHaveLength(3);
     expect(text).not.toMatch(/settling|SETTLE_MS|first\.current/);
   });
@@ -423,7 +428,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     const session = new InboxSession({ db, client, cache: new Cache(db), settings: new SettingsStore(db), locks: new TestLocks().port(), channel: new TestChannel().port(),
       deviceId: identity.deviceId, timeZone: "UTC", now: clock.now, sleep: clock.sleep, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
     await session.start({ cursor: 0, items: [poll], counts: null, health: null, roster: null, syncedAt: null });
-    const model = new ItemScreenModel(session, poll.id, { now: clock.now, timeZone: "UTC", size: () => "standard", live: () => false, lastHeardMs: () => null,
+    const model = new ItemScreenModel(session, poll.id, { now: clock.now, timeZone: "UTC", size: () => "standard", live: () => false, lastSyncedMs: () => null,
       setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
     model.refresh();
     await clock.advance(SETTLE_MS);
@@ -490,6 +495,29 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     press(byTestId(drawn, "more-options")); press(context);
     expect(done).toEqual(["moreOptions", "context"]);
     expect(withId(barOf(screenOf(poll), actions), "context-button")).toEqual([]);
+  });
+
+  // The parity pass's Task 24, mended by the fix wave's Task 55: More options is a control whose press the models refuse
+  // while the screen's controls wait (`moreOptions` of core/chat/questions.ts and of core/item/screenModel.ts), so it is
+  // drawn waiting for as long, with the options: disabled, and saying that it is busy. Drawn live it looked like a
+  // control that would open its sheet and did nothing for the settle time. The Context button starts no write and opens
+  // nothing that answers: it does not wait.
+  it("moreOptionsIsDrawnWaitingWhileTheBarsControlsWait", () => {
+    const { actions } = recorder();
+    const poll = item("c17-poll");
+    const many = [1, 2, 3, 4, 5].map((n) => ({ ...poll.options![0]!, key: String(n), label: "Option " + String(n), recommended: false }));
+    const screen = screenOf({ ...poll, options: many });
+    const state = (drawn: Node[], id: string): unknown[] => [byTestId(drawn, id).props.disabled, byTestId(drawn, id).props["aria-busy"]];
+    const still = barOf(screen, actions, { contextOffered: true });
+    expect([state(still, "more-options"), state(still, "context-button")]).toEqual([[undefined, undefined], [undefined, undefined]]);
+    const waiting = barOf(screen, actions, { contextOffered: true, busy: true });
+    expect([state(waiting, "more-options"), state(waiting, "context-button")]).toEqual([[true, "true"], [undefined, undefined]]);
+    expect(withId(waiting, "option").map((el) => [el.props.disabled, el.props["aria-busy"]])).toEqual([[true, "true"], [true, "true"], [true, "true"], [true, "true"]]);
+    // On the item's own screen the press is asked of the model, which begins the wait of every option anew as it says that the sheet opens
+    // (the review's U1; `moreOptions` of core/item/screenModel.ts, held by its own cases): the sheet is opened nowhere else.
+    const screenText = readText("src/ui/item/ItemScreen.tsx");
+    expect(screenText).toContain('if (current?.moreOptions() != null) over.open(view, { kind: "more-options" }, pressed(event));');
+    expect(screenText.match(/kind: "more-options" \}/g)).toHaveLength(1);
   });
 
   // The screens' review, N14 (ruling Q20): the sheet of every option opens
@@ -593,7 +621,7 @@ describe("the frame's place for the item (3.2)", () => {
     const one = frame("one", "item");
     expect(one.map((pane) => [pane.tag, pane.props.class, pane.props["data-testid"], (pane.children as El[]).map((el) => el.props["data-testid"])])).toEqual([
       ["section", "col col--detail", "detail", ["item"]]]);
-    expect((byTestId(one, "item").children as El[]).map((el) => el.props.class ?? el.props["data-testid"])).toEqual(["freshness", "notice"]);
+    expect((byTestId(one, "item").children as El[]).map((el) => el.props.class ?? el.props["data-testid"])).toEqual(["freshness-room", "laid-over"]);
     expect(withId(one, "stream-title")).toEqual([]);
     for (const layout of ["two", "three"] as const) {
       const wide = frame(layout, "item");
@@ -611,8 +639,103 @@ describe("the frame's place for the item (3.2)", () => {
     }
   });
 
+  // A change of layout keeps the screen that has the detail whole (the native
+  // runbooks' rows D.22 and L.10, which aResizeAcrossTheLayoutsKeepsTheScreen
+  // of e2e/parity.spec.ts runs in a browser). In one pane the frame draws
+  // that pane alone, and beside a list it is the third of four places, two of
+  // which hold nothing at a width of two panes. Preact gives a child that has
+  // no key the empty place of its own index and makes it anew, and looks for
+  // a child that has a key wherever it stood: so the pane has one key in
+  // every layout, and no other child of the frame has it. An item's screen
+  // made anew drops the sheet that stood over it.
+  //
+  // The whole-branch review's U2 (the fix wave's Task 55): the list's pane
+  // and the frame's own detail pane are places of the same kind, and each
+  // has a key of its own in every layout it is drawn in, which no other
+  // child of the frame has. Without one the list's pane was made anew
+  // whenever the window went from two panes to one, and took the sidebar's
+  // place, or lost its own to it, between three panes and one: the stream's
+  // picks under Select and its open sheet went, the History dropped its
+  // search with the words typed, and Settings a half-typed quick reply.
+  it("theWholePaneIsOneKeyedElementInEveryLayout", () => {
+    const clock = new TestClock();
+    const notices = new NoticeBoard({ setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
+    const line = h("div", { "data-testid": "freshness" });
+    const screen = (): ComponentChildren => h("div", { "data-testid": "whole" });
+    // The frame's own children: a fragment without a key is its children, as Preact reads what a component returns.
+    const childrenOf = (drawn: VNode): VNode[] => {
+      const held: unknown = (drawn.props as { children?: unknown }).children;
+      const members: unknown[] = drawn.type === Fragment && (drawn.key === null || drawn.key === undefined) ? (Array.isArray(held) ? held : [held]) : [drawn];
+      return members.filter((member): member is VNode => isValidElement(member));
+    };
+    const wholes: readonly (readonly [string, Route, object])[] = [
+      ["an item's screen", { name: "item", tag: "0123456789abcdef" }, { item: screen }],
+      ["a side screen over the stream", { name: "stream" }, { side: screen }],
+      ["a side screen over the Fleet", { name: "fleet" }, { side: screen }],
+      ["the review over Health", { name: "health" }, { review: screen }],
+    ];
+    for (const [what, route, more] of wholes) {
+      const keys = (["three", "two", "one"] as const).map((layout) => {
+        const children = childrenOf(Frame({ notices, layout, route, freshness: line, ...more }));
+        const panes = children.filter((child) => child.type === "section" && (child.props as { "data-testid"?: unknown })["data-testid"] === "detail");
+        expect(panes.length, what + ", " + layout + ": one whole pane among the frame's children").toBe(1);
+        const key: unknown = panes[0]?.key;
+        expect(children.filter((child) => child.key === key).length, what + ", " + layout + ": the key is the pane's alone").toBe(1);
+        return key;
+      });
+      expect(keys, what).toEqual(["detail", "detail", "detail"]);
+    }
+    // The frame's own children that are a pane of the test id `testid`, each with its key, at `route` in `layout`.
+    const panesOf = (layout: "three" | "two" | "one", route: Route, more: object, testid: string): { key: unknown; alone: boolean }[] => {
+      const children = childrenOf(Frame({ notices, layout, route, freshness: line, ...more }));
+      return children.filter((child) => (child.props as { testid?: unknown; "data-testid"?: unknown }).testid === testid
+        || (child.props as { "data-testid"?: unknown })["data-testid"] === testid)
+        .map((pane) => ({ key: pane.key, alone: children.filter((child) => child.key === pane.key).length === 1 }));
+    };
+    // The list's pane: one key wherever it is drawn. Beside a detail it is drawn on every route; in one pane, on the routes whose screen stands in the list.
+    const lists: readonly (readonly [string, Route, readonly ("three" | "two" | "one")[]])[] = [
+      ["the stream", { name: "stream" }, ["three", "two", "one"]], ["the Fleet", { name: "fleet" }, ["three", "two", "one"]],
+      ["the History", { name: "history" }, ["three", "two", "one"]], ["an item beside the stream", { name: "item", tag: "0123456789abcdef" }, ["three", "two"]],
+      ["Health", { name: "health" }, ["three", "two"]], ["Settings", { name: "settings" }, ["three", "two"]],
+    ];
+    for (const [what, route, layouts] of lists) {
+      for (const layout of layouts) expect(panesOf(layout, route, {}, "list"), what + ", " + layout).toEqual([{ key: "list", alone: true }]);
+    }
+    for (const route of [{ name: "item", tag: "0123456789abcdef" }, { name: "health" }, { name: "settings" }] as const) {
+      expect(panesOf("one", route, {}, "list"), route.name + ": in one pane the detail stands alone").toEqual([]);
+    }
+    // The frame's own detail pane: one key wherever it is drawn, and another than the whole pane's, which is another element.
+    const owns: readonly (readonly [string, Route, readonly ("three" | "two" | "one")[]])[] = [
+      ["Health", { name: "health" }, ["three", "two", "one"]], ["Settings", { name: "settings" }, ["three", "two", "one"]],
+      ["the stream with no side screen", { name: "stream" }, ["three", "two"]], ["the History", { name: "history" }, ["three", "two"]],
+    ];
+    for (const [what, route, layouts] of owns) {
+      for (const layout of layouts) expect(panesOf(layout, route, {}, "detail"), what + ", " + layout).toEqual([{ key: "own-detail", alone: true }]);
+    }
+    // The sidebar keeps no key: it is the first of the frame's places at three panes and is drawn nowhere else.
+    expect(panesOf("three", { name: "stream" }, {}, "sidebar").map((pane) => pane.key)).toEqual([undefined]);
+    // Inside a pane the scroller, which holds the screen, has a key too. What is pinned before it is a fragment in one layout and the
+    // strip's room, a `div`, in another: a `div` without a key takes the place of any other such `div` among its siblings, so the room
+    // took the scroller's, and the screen in the scroller was made anew, as the detail's own pane went from one pane to two.
+    const scrollerKeys = (layout: "three" | "two" | "one", route: Route, testid: string): unknown[] => childrenOf(Frame({ notices, layout, route, freshness: line }))
+      .filter((child) => typeof child.type === "function" && (child.props as { testid?: unknown }).testid === testid)
+      .map((pane) => {
+        const drawn = (pane.type as (props: unknown) => VNode)(pane.props);
+        const parts = ((drawn.props as { children?: unknown }).children as unknown[]).filter((part): part is VNode => isValidElement(part));
+        const scrollers = parts.filter((part) => part.type === "div" && String((part.props as { class?: unknown }).class).startsWith("scroll"));
+        expect(scrollers.length, testid + ", " + layout + ": one scroller").toBe(1);
+        expect(parts.filter((part) => part.key === scrollers[0]?.key).length, testid + ", " + layout + ": the key is the scroller's alone").toBe(1);
+        return scrollers[0]?.key;
+      });
+    for (const layout of ["three", "two", "one"] as const) {
+      expect(scrollerKeys(layout, { name: "settings" }, "detail"), "the detail's own pane, " + layout).toEqual(["scroll"]);
+      expect(scrollerKeys(layout, { name: "history" }, "list"), "the list's pane, " + layout).toEqual(["scroll"]);
+    }
+  });
+
   // The policy the screen and the app's root keep, and their wiring, read
-  // from their text: the model is made for the item the route's tag names,
+  // from their text: the model is made for the item of the tag its pass
+  // began at, which is the route's as the pass begins (W7's Task 19),
   // one and no second, and closed with its screen; a tag that names none goes
   // back to the stream with its line; the history is written through
   // routes.ts alone; the title is the root's; and no Drop is sent from the
@@ -620,11 +743,16 @@ describe("the frame's place for the item (3.2)", () => {
   it("theScreenResolvesItsTagMakesOneModelAndWritesNoHistoryOfItsOwn", () => {
     const text = readText("src/ui/item/ItemScreen.tsx");
     expect(text).toContain("void session.resolveTag(tag).then((result) => {");
-    expect(text).toContain('session.line.set(result.type === "noItem" ? L.noItemForThatLink : L.offlineThatItemOpens);');
+    // The line of a link that opens nothing is core's (`linkLine`): hera's own where hera refused the link for its rate (W7's Task 14).
+    expect(text).toContain("session.line.set(linkLine(result));");
+    expect(text).not.toContain("L.offlineThatItemOpens");
     expect(text.match(/new ItemScreenModel\(/g)).toHaveLength(1);
     expect(text).toContain("made?.close();");
     for (const signal of ["session.stream.view.subscribe(refresh)", "session.local.subscribe(refresh)", "session.purges.subscribe(refresh)", "app.syncState.subscribe(refresh)",
-      "window.setInterval(refresh, AGE_TICK_MS)"]) expect(text, signal).toContain(signal);
+      "session.synced.subscribe(refresh)", "window.setInterval(refresh, AGE_TICK_MS)"]) expect(text, signal).toContain(signal);
+    // The line of a clear stream reads the time of a sync, and the model asks the session whether one ended on what the stream shows (W7's Task 15).
+    expect(text).toContain("lastSyncedMs: () => app.connection.get().lastSyncedMs,");
+    expect(text).not.toContain("lastHeardMs");
     // The way back is the root's, by what the entry's state holds (wayBack, held by routes.test.ts): the browser's Back, or the stream in the place of an entry that is the page's first.
     expect(text).toContain("const back = (): void => page.current.onBack();");
     expect(text).not.toMatch(/history\./);
@@ -641,34 +769,67 @@ describe("the frame's place for the item (3.2)", () => {
     expect(text).toContain("const held = await current.chatAboutThis();");
     expect(text).not.toMatch(/\.heldChat\(/);
     // Every chat the screen asks hera for is pushed by its one hand, whose push is core's to allow and to word (chatPush, held by canAct.test.ts): the state it gives,
-    // of the item this screen shows then, with the session told of the held Chat whose Undo comes back here, and of the Chat opened on the item.
+    // of the item this screen shows then, with the session told of the held Chat whose Undo comes back here.
     expect(text.match(/\.push\(\{ name: "item"/g)).toHaveLength(1);
-    expect(text).toContain("const push = chatPush({ itemId, chatId, held, shownId: showing(), covered: sideScreenOf(page.current.state) !== null, shows: session.shows.get() });\n"
+    expect(text).toContain("const pushChat = (itemId: string, chatId: string, chatTag: string, held: boolean): void => {\n"
+      + "    const push = chatPush({ itemId, chatId, held, shownId: showing(), covered: sideScreenOf(page.current.state) !== null, shows: session.shows.get() });\n"
       + "    if (push === null) return;\n    session.heldChatPushed.set(push.pushed);\n    page.current.push({ name: \"item\", tag: chatTag }, push.state);");
     expect(text).toContain("const showing = (): string | null => (page.current.session === session ? model.value?.view.get().id ?? null : null);");
-    expect(text).toContain("void session.chatOpenedOn(itemId);");
     expect(text.match(/heldChatPushed/g)).toHaveLength(1);
-    // The three ways to a chat: Chat that types nothing, a held Chat (Chat about this, and a No, then chat that hera holds), and the menu's Chat with the session.
-    expect(text).toContain("await showChat(item.id, opened.chatId, false);");
-    expect(text).toContain("if (held !== null && held.chatId !== null) await showChat(screen.item.id, held.chatId, true);");
-    expect(text).toContain("if (stillOpen && ended === \"sent\" && open.text.chatId !== null) await showChat(open.itemId, open.text.chatId, true);");
-    expect(text).toContain("const opened = await session.startChat(asking);\n    if (opened.chatId !== null) return showChat(item.id, opened.chatId, false);\n    if (opened.line !== null) session.line.set(opened.line);");
+    // The three ways to a chat. Chat that types nothing and the menu's Chat with the session ask by the one opener of a chat asked from a list (W7's Task 25;
+    // openChatFromList, held by openChat.test.ts), as the item's, with the session named for the second: it says the line where no chat comes, tells the session
+    // of the Chat opened on the item and has the tag, and the chat is pushed unheld. The screen asks hera for no chat itself.
+    expect(text).toContain("const opened = await openChatFromList(session, { item, sessionId, from: \"item\" });\n    if (opened.chatId !== null) pushChat(item.id, opened.chatId, opened.tag, false);");
+    expect(text.match(/openChatFromList\(/g)).toHaveLength(1);
+    expect(text).not.toMatch(/flow\.openChat\(|fleet\.openChat\(|startChat\(/);
+    expect(text).toContain("void during(() => openChat(screen.item, null));");
+    expect(text).toContain("const asking = paneSession(item);\n    if (asking !== null) await openChat(item, asking);");
     expect(text).toContain("case \"chat\": return void (screen === null ? undefined : during(() => chatWithSession(screen.item)));");
-    expect(text.match(/showChat\(/g)).toHaveLength(4);
+    // A held Chat (Chat about this, and a No, then chat that hera holds) is the model's and the sheet's: its chat is pushed held, with the session told of the Chat
+    // opened on the item and the tag had of the session, once, here.
+    expect(text).toContain("const showHeldChat = async (itemId: string, chatId: string): Promise<void> => {\n    void session.chatOpenedOn(itemId);\n"
+      + "    const found = await session.tagOf(chatId);\n    if (found.tag === null) return session.line.set(found.line);\n    pushChat(itemId, chatId, found.tag, true);");
+    expect([text.match(/chatOpenedOn\(/g), text.match(/tagOf\(/g), text.match(/pushChat\(/g)].map((found) => found?.length)).toEqual([1, 1, 2]);
+    expect(text).toContain("if (held !== null && held.chatId !== null) await showHeldChat(screen.item.id, held.chatId);");
+    expect(text).toContain("if (stillOpen && ended === \"sent\" && open.text.chatId !== null) await showHeldChat(open.itemId, open.text.chatId);");
+    expect(text.match(/showHeldChat\(/g)).toHaveLength(2);
+    expect(text).not.toMatch(/showChat\(/);
     // The item's own panel is never collapsed.
     expect(text).toContain("busy={holds} collapsed={null} actions={actions} />");
     expect(text).not.toMatch(/pushState|replaceState|document\.title|keydown|style=|\.style\./);
     // A Drop is never sent from the menu: it waits for its confirmation.
     expect(text).not.toMatch(/\.drop\(/);
+    // Copy id copies the id of the item in front, and says what became of the copy on the page's passing notice, by core's rule (copyId of app/copyId.ts; J62): the
+    // screen hands it the port's write and makes no copy of its own.
+    expect(text).toContain('case "copy": return void (shownId === null ? undefined : copyId(shownId, copyText, session.line));');
+    expect(text).not.toContain("copyText(");
     const shell = readText("src/ui/App.tsx");
     expect(shell.match(/<ItemScreen /g)).toHaveLength(1);
     expect(shell).toContain("pushScreen(history, route.value, state);");
-    // What a push comes to is core's to say (pushStep, held by routes.test.ts): the root writes the entry it names, and counts the new pass it names, on which the item's screen makes its model anew.
-    expect(shell).toContain("const step = pushStep(route.value, to, state, inFront.value, entry.value);\n    if (step.entry) pushScreen(history, to, state);\n    if (step.newPass) pass.value += 1;");
-    expect(shell).toContain("tag={shownTag} pass={pass.value}");
+    // What a push comes to is core's to say (pushStep, held by routes.test.ts): the root writes the entry the step names, and stands at the route with the new pass it
+    // names. A card's press is taken the same way, by the step core makes of it (toldStep; J64).
+    expect(shell).toContain("const take = (step: { entry: boolean; newPass: boolean }, to: Route, state: JsonValue): void => {\n    if (step.entry) pushScreen(history, to, state);\n    stand(to, step.newPass);");
+    expect(shell).toContain("const push = (to: Route, state: JsonValue): void => take(pushStep(route.value, to, state, inFront.value, entry.value), to, state);");
+    // Which pass the item's screen walks is core's too (passAt, held by routes.test.ts; W7's Task 19): the root keeps the tag the pass began at and the count of
+    // passes, and asks at every change of the route but the pass's own move.
+    expect(shell).toContain("const walked = useSignal<PassAt>(passAt({ tag: null, count: 0 }, route.peek(), route.peek(), false));");
+    expect(shell).toContain("walked.value = passAt(walked.value, route.value, to, newPass);\n    route.value = to;\n    entry.value = cleanHistoryState(history.state);");
+    expect(shell.match(/passAt\(/g)).toHaveLength(2);
+    expect(shell).toContain("const beganTag = walked.value.tag;\n  const passCount = walked.value.count;");
+    // The entry follows the pass: what it is owed and what it is replaced with are core's (passOwed and passStep), written by the one writer that replaces an entry,
+    // and the route's tag follows with it, while the pass, and so the item's screen's model, stays.
+    expect(shell).toContain("const owed = passOwed(route.value, entry.value, saidUnder(inFront.value, beganTag, passCount));");
+    // The effect asks again what is owed, of the page as it stands when it runs, so that a screen pushed over the item since the drawing is not replaced.
+    expect(shell).toContain("const owedNow = passOwed(route.value, entry.value, saidUnder(inFront.value, walked.value.tag, walked.value.count));\n    if (owedNow === null) return;\n"
+      + "    const step = passStep(entry.value, owedNow);\n    replaceWithPath(history, step.path, step.state);\n    route.value = { name: \"item\", tag: owedNow.tag };\n"
+      + "    entry.value = cleanHistoryState(history.state);\n  }, [owed?.tag, owed?.itemId]);");
+    // The tag the pass began at, the count of passes and what the entry in front holds are handed to the item's screen as they stand (passCounted of ui/keys.ts, held by keys.test.ts).
+    expect(shell).toContain("const handed = passCounted(passCount, entry.value);");
+    expect(shell).toContain("tag={beganTag} pass={handed.pass} state={handed.state} hidden={covered.value}");
     expect(text).toContain("}, [app, session, tag, pass, now, timeZone, model]);");
     expect(shell).toContain('replaceWithPath(history, routePath({ name: "stream" }));');
-    expect(shell).toContain("(inFront.value?.positron ?? session.stream.rows.some((item) => item.tag === shownTag && item.positron));");
+    // Whether the item on screen is a Positron item, for the title, is core's judgement of the pass in front (positronInFront, held by routes.test.ts and keys.test.ts).
+    expect(shell).toContain("const itemIsPositron = session !== null && positronInFront(route.value, saidUnder(inFront.value, beganTag, passCount), session.stream.rows, inFront.value);");
     expect(shell).toContain("entry.value = cleanHistoryState(history.state);");
   });
 
@@ -682,9 +843,9 @@ describe("the frame's place for the item (3.2)", () => {
       for (const [property, value] of Object.entries(rule.decls))
         if (/color$|^border(?:-top)?$|^background/.test(property)) expect(value, rule.selector + " { " + property + " }").toMatch(/^(?:0|(?:1px solid )?var\(--[a-z0-9-]+\))$/);
     expect(sheet.filter((rule) => rule.selector.includes("data-context")).map((rule) => rule.selector)).toEqual([
-      '.item[data-context-behind="true"]', '.item[data-context-behind="true"] > .bar', '.item[data-context-behind="true"] > .freshness',
-      '.item[data-context-behind="true"] > .notice', '.item[data-context-behind="true"] > .failed', '.item[data-context-behind="true"] > .strip',
-      '.item[data-context-behind="true"] > .item-scroll', '.item[data-context-behind="true"] > .panel',
+      '.item[data-context-behind="true"]', '.item[data-context-behind="true"] > .bar', '.item[data-context-behind="true"] > .freshness-room',
+      '.item[data-context-behind="true"] > .strip', '.item[data-context-behind="true"] > .item-scroll', '.item[data-context-behind="true"] > .panel',
+      '.item[data-context-behind="true"] > .laid-over',
       '.item[data-context-front="true"] > .panel > :not(.item-bar)', '.item[data-context-front="true"] .item-bar > :not(.item-escapes)']);
     for (const rule of sheet.filter((one) => ["auto", "scroll"].includes(one.decls["overflow-x"] ?? one.decls["overflow-y"] ?? one.decls.overflow ?? "")))
       expect(rule.decls["overscroll-behavior"], rule.selector).toBe("contain");
@@ -699,16 +860,29 @@ describe("the frame's place for the item (3.2)", () => {
   // list's scroller keeps at its foot for it under 700 (base.css): the strip
   // stands in that room and the panel's box never changes. With the context
   // in front nothing of this applies: the panel stands at the pane's foot.
+  // Under 700 the frame pins the freshness line, the notice and a failed
+  // pairing's line here too, over that panel (W7's Task 17): the line's room
+  // has a row, and the part that holds the other two stands in the panel's
+  // row, at its top, with no height, so that neither takes a row above the
+  // panel. And the strip, in its room or in flow, stands over a freshness
+  // line whose words wrap, in the layer of that line's room, which is under
+  // the bar's and so under the menu that hangs from the bar.
   it("withTheContextBehindTheStripStandsInARoomOfOneHeightOverThePanel", () => {
     const sheet = readText("src/styles/item.css"), behind = '.item[data-context-behind="true"]';
     const room = "3 * var(--s-3) + 2.75rem + 0.25rem";
     expect(rules(sheet).find((rule) => rule.selector === behind)?.decls).toEqual({
-      "display": "grid", "grid-template-columns": "minmax(0, 1fr)", "grid-template-rows": "auto auto auto auto calc(" + room + ") minmax(0, 1fr)" });
+      "display": "grid", "grid-template-columns": "minmax(0, 1fr)", "grid-template-rows": "auto auto calc(" + room + ") minmax(0, 1fr)" });
     const rowOf = (part: string): string | undefined => rules(sheet).find((rule) => rule.selector === behind + " > " + part)?.decls["grid-row"];
-    expect([".bar", ".freshness", ".notice", ".failed", ".strip", ".panel"].map(rowOf)).toEqual(["1", "2", "3", "4", "5", "6"]);
+    expect([".bar", ".freshness-room", ".strip"].map(rowOf)).toEqual(["1", "2", "3"]);
     // The strip keeps to the top of its room, and gives the row no height of its own: the row's height is the track's.
-    expect(rules(sheet).find((rule) => rule.selector === behind + " > .strip")?.decls).toEqual({ "grid-row": "5", "align-self": "start" });
-    expect(rules(sheet).find((rule) => rule.selector === behind + " > .panel")?.decls).toEqual({ "grid-row": "6", "min-height": "0", "overflow-y": "auto", "overscroll-behavior": "contain" });
+    expect(rules(sheet).find((rule) => rule.selector === behind + " > .strip")?.decls).toEqual({ "grid-row": "3", "align-self": "start" });
+    // The panel and what is laid over it share the one cell, each by its row and its column: a part that named the row alone would be
+    // placed in a column of its own beside the other.
+    expect(rules(sheet).find((rule) => rule.selector === behind + " > .panel")?.decls).toEqual({ "grid-area": "4 / 1", "min-height": "0", "overflow-y": "auto", "overscroll-behavior": "contain" });
+    expect(rules(sheet).find((rule) => rule.selector === behind + " > .laid-over")?.decls).toEqual({ "grid-area": "4 / 1", "align-self": "start" });
+    // The strip's layer is the freshness line's room's, after which it stands in the page: under the bar's, whose menu hangs over both.
+    expect(rules(sheet).filter((rule) => rule.selector === ".item > .strip").map((rule) => [rule.media, rule.decls])).toEqual([[null, { "z-index": "var(--z-sticky)" }]]);
+    expect([decl(readText("src/styles/base.css"), ".freshness-room", "z-index"), decl(readText("src/styles/base.css"), ".bar", "z-index")]).toEqual(["var(--z-sticky)", "var(--z-bar)"]);
     // The room is the list's own measure of the strip at its tallest.
     const base = rules(readText("src/styles/base.css"));
     expect(base.find((rule) => rule.selector === ".col--list > .scroll--last" && rule.media === null)?.decls["scroll-padding-bottom"]).toContain(room);
@@ -729,16 +903,20 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
   };
 
   // The region is there with no strip, and holds nothing, so that it takes no room and a reader hears each line that comes into it.
+  // It listens for a finger's lifting, with a strip and without: a tap on its own ground is ended there (look/tapEnds.ts, tapTaken),
+  // which a browser's own engine proves (e2e/stream.spec.ts, aPressAsTheHoldEndsReachesNoRow).
   it("theRegionIsInThePageWithNoStripAndHoldsNothing", () => {
     const empty = drawn(null, null);
-    expect([empty.tag, empty.props, empty.children]).toEqual(["div", { "class": "strip", "role": "status", "aria-live": "polite", "data-testid": "strip" }, []]);
+    expect([empty.tag, empty.props, empty.children]).toEqual([
+      "div", { "class": "strip", "role": "status", "aria-live": "polite", "data-testid": "strip", "onTouchEnd": tapTaken }, []]);
   });
 
   // While the write is held: the line without the Undo its template ends in, the Undo button, and under them the bar of the hold.
   it("aHeldWriteIsItsLineItsUndoAndTheBarOfTheHold", () => {
     const undone: string[] = [];
     const held = drawn(HELD, { left: 1_200, whole: 3_000 }, () => undone.push("undo"));
-    expect(held.props).toEqual({ "class": "strip", "role": "status", "aria-live": "polite", "data-testid": "strip", "data-tone": "neutral", "data-undoable": "true" });
+    expect(held.props).toEqual({
+      "class": "strip", "role": "status", "aria-live": "polite", "data-testid": "strip", "data-tone": "neutral", "data-undoable": "true", "onTouchEnd": tapTaken });
     expect((held.children as El[]).map((child) => [child.tag, child.props.class, child.props["data-testid"]])).toEqual([
       ["p", "strip-line", "strip-line"], ["button", "btn", "strip-undo"], ["progress", undefined, undefined]]);
     const [line, undo, bar] = held.children as [El, El, El];
@@ -782,6 +960,15 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(textOf(drawn({ ...OUTCOME, text: "Too late to undo: already sent." }, null))).toBe("Too late to undo: already sent.");
   });
 
+  // A finger lifted from the region, which came down on the region's own ground, its line or its bar: the touch is ended there, and no
+  // click comes of it for a row under the strip (look/tapEnds.ts, tapTaken). One that came down on the Undo is the Undo's press and is left
+  // alone; and so is one that can no longer be ended, a scroll's, whatever it came down on.
+  it("aTapOnTheStripsOwnGroundEndsAtTheStrip", () => {
+    expect(tapEnds(true, false)).toBe(true);
+    expect(tapEnds(true, true)).toBe(false);
+    expect([tapEnds(false, false), tapEnds(false, true)]).toEqual([false, false]);
+  });
+
   // What the bar shows: what is left of the hold, of the hold's whole length, and nothing where there is no hold to count.
   it("theBarIsWhatIsLeftOfTheHold", () => {
     expect(holdBar(HELD, 3_000, T0)).toEqual({ left: 3_000, whole: 3_000 });
@@ -808,12 +995,13 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     const frame = (layout: "one" | "two" | "three", name: "item" | "stream" | "settings" | "fleet"): El[] => expand(Frame({ notices, layout,
       route: name === "item" ? { name, tag: "0123456789abcdef" } : { name }, freshness: line, strip, item: screen as never })) as El[];
     const parts = (el: El): unknown[] => (el.children as El[]).map((child) => child.props.class ?? child.props["data-testid"]);
-    // Under 700: one pane, the strip the last of what is pinned, over the scroller; in an item's screen, the last of what it is handed.
+    // Under 700: one pane. In the list's, the strip is the last of what is pinned, over the scroller. In a detail's, the frame's own and an
+    // item's screen, it stands between the freshness line's room and the part that is laid over the scroller, which holds the notice.
     expect(parts(byTestId(frame("one", "stream"), "list"))).toEqual(["bar", "freshness", "notice", "strip", "scroll scroll--last"]);
     expect(parts(byTestId(frame("one", "fleet"), "list"))).toEqual(["bar", "freshness", "notice", "strip", "scroll scroll--last"]);
-    expect(parts(byTestId(frame("one", "settings"), "detail"))).toEqual(["bar", "freshness", "notice", "strip-room", "scroll scroll--last"]);
+    expect(parts(byTestId(frame("one", "settings"), "detail"))).toEqual(["bar", "freshness-room", "strip-room", "laid-over", "scroll scroll--last"]);
     expect(parts(all([byTestId(frame("one", "settings"), "detail")], (el) => el.props.class === "strip-room")[0]!)).toEqual(["strip"]);
-    expect(parts(byTestId(frame("one", "item"), "item"))).toEqual(["freshness", "notice", "strip"]);
+    expect(parts(byTestId(frame("one", "item"), "item"))).toEqual(["freshness-room", "strip", "laid-over"]);
     for (const layout of ["two", "three"] as const) {
       // From 700: the detail's, under its bar; an item's screen is handed the strip alone. The list has none.
       for (const name of ["stream", "settings", "fleet"] as const) {
@@ -852,7 +1040,9 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     // or a topic, the last two of which the state names by no word.
     expect(text).toContain("const covering = sideScreenOf(props.state);\n  const covered = covering !== null;");
     expect(text).not.toMatch(/state\.view/);
-    expect(text).toContain("const stands = (): ItemScreenState => ({ model: current !== null, covered, chat: view?.screen?.item.kind === \"chat\", busy: busy.value });");
+    // What it hands is plain code too (itemKeyState, held by keys.test.ts): the write of its own that is under way, and whether an answer is armed.
+    expect(text).toContain("const stands = (): ItemKeyState => itemKeyState({ model: current !== null, covered, chat: view?.screen?.item.kind === \"chat\", busy: busy.value,\n"
+      + "    armedKey: view?.armedKey ?? null });");
     expect(text).toContain("const onKey = (action: KeyAction): boolean => itemScreenKey(action, stands(), {");
     expect(text).not.toMatch(/itemKey\(|busy\.value \? undefined/);
     expect(text).toContain("keys.current = taker;");
@@ -869,7 +1059,8 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     // A screen pushed over the item covers it: the model is told, and takes no key and no write of its own screen's meanwhile (screenModel.test.ts, under a screen pushed
     // over the item). The screen hands it none either, by itemScreenKey above, and says of no answer that it is armed while it takes no key of its row.
     expect(text).toMatch(/useEffect\(\(\) => \{\n\s+current\?\.setCovered\(covered\);\n\s+\}, \[current, covered\]\);/);
-    expect(text).toContain("armed: takesItsKeys(stands()) && view?.armedKey !== null && view?.armedKey !== undefined };");
+    expect(text).toContain("taking.current = { onKey, armed: stands().armed };");
+    expect(text).not.toMatch(/takesItsKeys|armedKey !==/);
     // Escape lets the model's armed answer go before it goes back.
     expect(text).toContain("disarm: () => current?.disarm() === true,");
     // What stands over the item, its sheet and its menu, is core's record (item/over.ts, held by screenModel.test.ts): the screen makes one over the session's purges, asks it in
@@ -881,7 +1072,7 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(text).toContain("const open = stood.sheet;\n    if (open === null || current === null || screen === null) return null;");
     expect(text).toContain("const menuShown = stood.menu;");
     expect(text).not.toMatch(/sheetStands|useSignal<OpenSheet|menuOpen\.value|sheet\.value|purges\.subscribe\(\(\)/);
-    expect(shell).toContain("state={entry.value} hidden={covered.value}");
+    expect(shell).toContain("state={handed.state} hidden={covered.value}");
     // The taker the listener finds is made of that record (takerOf, held by keys.test.ts and by the case above): the screen spells no sheetOpen. It is the detail's one taker
     // (detailTaker, held by keys.test.ts): while a chat's screen stands in this one's place, which puts itself where this screen handed it, the keys are that screen's.
     expect(text).toContain("const taker = detailTaker(takerOf(over, { armed: () => taking.current.armed, act: (action) => taking.current.onKey(action) }), () => chatKeys.current);");
@@ -913,6 +1104,14 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(text).toContain("box?.scrollBy({ top: pages * box.clientHeight });");
     // After the pass moves on, the focus goes to the new item's question, which can take it (thePanelHoldsItsPartsInTheOneOrder).
     expect(text).toContain("root.current?.querySelector<HTMLElement>('[data-testid=\"panel-question\"]')?.focus({ preventScroll: true });");
+    // W7's Task 16. Once the menu has shut, the control that opened it takes the focus back only where core's rule gives it (stream/over.ts's focusGoesBack, on where
+    // the focus stands as the screen comes to it, focusAtShut: both held by over.test.ts), as the stream's does, and never whatever has the focus.
+    expect(text).toContain("if (focusGoesBack(focusAtShut(document.activeElement, document.body))) opener.current?.focus();\n      opener.current = null;");
+    expect(text).not.toMatch(/^\s+opener\.current\?\.focus\(\);$/m);
+    // And the context's scroller is its item's own, a new element for each item by its key, which opens at its own top: the screen moves no scroller to its top, so no
+    // item is first drawn at the offset of the one before, and none is told of a depth that was the other's (N15; its case in a browser is Task 33's).
+    expect(text).toContain('<div key={shownId ?? "none"} class={screen === null ? "scroll scroll--last item-scroll" : "scroll item-scroll"} ref={scroller} onScroll={scrolled}>');
+    expect(text).not.toMatch(/scrollTo\(|scrollTop\s*=/);
   });
 
   // An answer that a key arms moves no focus. With an answer armed, Return confirms the armed option whatever has
@@ -921,7 +1120,14 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
   // move is the one place that puts the focus on the question. Read from the screen's text.
   it("anAnswerArmedByAKeyMovesNoFocusAndReturnIsTheListenersToConfirm", () => {
     const text = readText("src/ui/item/ItemScreen.tsx");
-    expect(text).not.toContain("useLayoutEffect");
+    // No layout effect of the screen's moves the focus to an armed answer, as one did. The screen has one layout effect, which tells the page what is in front
+    // as its drawing is committed (the fix wave's Task 54, held by keys.test.ts) and holds no focus: it is the whole of what the file says of such effects.
+    // The file names the hook twice, where it is imported and in that one effect, which is held here whole.
+    expect(text.match(/useLayoutEffect/g)).toHaveLength(2);
+    expect(text).toContain('import { useEffect, useLayoutEffect, useMemo, useRef } from "preact/hooks";');
+    expect(text).toContain("  useLayoutEffect(() => {\n"
+      + "    page.current.onShows(current === null ? null : { id: shownId, tag: shownId === null ? null : session.stored(shownId)?.tag ?? null, positron });\n"
+      + "  }, [current, shownId, positron, session]);");
     expect(text).not.toContain("armedNow");
     expect(text.match(/'\[data-testid="panel-question"\]'\)\?\.focus\(\{ preventScroll: true \}\)/g)).toHaveLength(1);
     expect(readText("src/ui/keys.ts")).toContain('if (action?.type !== "confirm" && pressesControl(active, press)) return { type: "leave" };');

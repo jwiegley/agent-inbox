@@ -7,11 +7,12 @@
 //   and the first line of its description, the recommended one filled and
 //   marked, every one in the danger's outline on a risky or protected item,
 //   a disabled one with the gateway's reason under it; `More options` past
-//   four; Reply, Chat and More, each with its reason where it is disabled;
-//   and, where the panel offers it, the Context button. While a key has
-//   armed an option (S6.7) that option is drawn armed, the confirming
-//   control stands beside the options, and a reader of the page is told at
-//   once which option Return would send.
+//   four, which waits as the options do, since its press is refused for as
+//   long and its sheet's options are theirs; Reply, Chat and More, each
+//   with its reason where it is disabled; and, where the panel offers it,
+//   the Context button. While a key has armed an option (S6.7) that option
+//   is drawn armed, the confirming control stands beside the options, and a
+//   reader of the page is told at once which option Return would send.
 // - stewardNotReady: the reason, the options disabled under it, and More.
 // - needsPane: `Answer in the pane`, the reason, the Pane button, and Not a
 //   question one tap away, where the screen offers it.
@@ -174,7 +175,7 @@ export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, 
           <p class="vh" aria-live="assertive">{armed === null ? null : L.armed(armed.label)}</p>
           {armed !== null && <Button variants={["danger"]} testid="bar-confirm" name={L.confirm} busy={busy} onClick={actions.confirm}>{L.returnToConfirm}</Button>}
           <div class="item-escapes">
-            {bar.moreSheet !== null && <Button variants={["quiet"]} testid="more-options" onClick={actions.moreOptions}>{L.moreOptions}</Button>}
+            {bar.moreSheet !== null && <Button variants={["quiet"]} testid="more-options" busy={busy} onClick={actions.moreOptions}>{L.moreOptions}</Button>}
             <Escape which="more" button={bar.more} itemId={itemId} busy={busy} onPress={actions.more} />
             <Escape which="reply" button={bar.reply} itemId={itemId} busy={busy} onPress={actions.reply} />
             <Escape which="chat" button={bar.chat} itemId={itemId} busy={busy} onPress={actions.chat} />

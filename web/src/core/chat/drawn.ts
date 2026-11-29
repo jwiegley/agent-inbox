@@ -15,6 +15,12 @@
 // What a tap took is a ShownAtTap, and this file alone makes one. A send
 // takes a ShownAtTap, so an id read from the model or from a store does not
 // compile as what a message names.
+//
+// A record is one chat's, said when it is made, and the tap taken of it
+// names that chat beside the message. The chat's model sends only under a
+// tap of its own chat (model.ts): a record of one chat that a screen handed
+// to the model of another sends nothing, so that no message goes under a
+// question of another chat's, however the screen keeps the two.
 import { isAgentMessageId } from "../wire/ids";
 import type { ChatEntry } from "./entries";
 
@@ -22,14 +28,17 @@ import type { ChatEntry } from "./entries";
 // object literal and no spread of one is a ShownAtTap, and it is not exported
 // as a value, so that nothing outside this file constructs one; a cast to the
 // type anywhere else is a finding of the scan `tap-cast`, and this file needs
-// none. The member is declared only: an instance holds `shown_message_id` and
-// nothing else, under the key's wire name, with an id or null and never
-// without it (7.7 point 5).
+// none. The member is declared only: an instance holds `chat`, the id of the
+// chat whose list was drawn, which is the device's own and goes in no
+// request, and `shown_message_id`, under the key's wire name, with an id or
+// null and never without it (7.7 point 5); and nothing else.
 class TapBox {
   private declare readonly tapBrand: true;
+  readonly chat: string;
   readonly shown_message_id: string | null;
 
-  constructor(shownMessageId: string | null) {
+  constructor(chat: string, shownMessageId: string | null) {
+    this.chat = chat;
     this.shown_message_id = shownMessageId;
     Object.freeze(this);
   }
@@ -67,12 +76,19 @@ export function newestAgentFace(entries: readonly ChatEntry[]): string {
   return id === null ? "none" : "agent:" + id;
 }
 
-// The record of what the chat's list last committed to the DOM (7.7 point 2).
+// The record of what one chat's list last committed to the DOM (7.7 point 2).
 export class DrawnList {
+  // The id of the chat whose list the record is of.
+  readonly #chat: string;
   // The entries last committed, in a list of the record's own.
   #entries: readonly ChatEntry[] = [];
   // Whether the chat was listed at that commit.
   #listed = false;
+
+  // A record for the list of the chat `chat`, by its id, with nothing committed yet.
+  constructor(chat: string) {
+    this.#chat = chat;
+  }
 
   // Whether the last commit was of a chat that was listed; false before any commit.
   get listed(): boolean {
@@ -95,11 +111,12 @@ export class DrawnList {
   }
 
   // What a tap names, taken at the tap, before anything is waited for (7.7
-  // point 3): the newest agent message among the entries last committed, or
-  // none when they hold none, in a value that nothing changes afterwards.
-  // Null while the last commit was not of a listed chat, and before any
-  // commit: such a chat takes no send (7.7 point 6).
+  // point 3): the record's chat, and the newest agent message among the
+  // entries last committed, or none when they hold none, in a value that
+  // nothing changes afterwards. Null while the last commit was not of a
+  // listed chat, and before any commit: such a chat takes no send (7.7
+  // point 6).
   takeAtTap(): ShownAtTap | null {
-    return this.#listed ? new TapBox(newestAgentMessageId(this.#entries)) : null;
+    return this.#listed ? new TapBox(this.#chat, newestAgentMessageId(this.#entries)) : null;
   }
 }

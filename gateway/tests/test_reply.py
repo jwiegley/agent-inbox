@@ -207,7 +207,8 @@ def test_the_rows_mark_is_checked_after_the_text_and_before_the_rate(tmp_path):
     async def go():
         async with client_for(build_app(ctx)) as c:
             text = await answered(await reply(c, d, body_for(ctx, text="a\nb")))
-            mark = await answered(await reply(c, d, body_for(ctx)))
+            # another text is another Reply, under an id of its own (C3.1; the fix wave's Task 50)
+            mark = await answered(await reply(c, d, body_for(ctx, message_id=OTHER_MID)))
             return text[1]["error"]["code"], mark[0], mark[1]["error"]["code"]
     assert run(go()) == ("one_line", 409, "item_changed")
 
@@ -232,7 +233,8 @@ def test_the_device_rate_comes_last_and_a_refused_reply_spends_no_token(tmp_path
     async def go():
         async with client_for(build_app(ctx)) as c:
             refused = await answered(await reply(c, d, body_for(ctx, text="a\nb")))
-            rated = await answered(await reply(c, d, body_for(ctx)))
+            # another text is another Reply, under an id of its own (C3.1; the fix wave's Task 50)
+            rated = await answered(await reply(c, d, body_for(ctx, message_id=OTHER_MID)))
             return refused[1]["error"]["code"], rated[0], rated[1]["error"]["code"]
     assert run(go()) == ("one_line", 429, "device_rate")
     assert holds(ctx) == []

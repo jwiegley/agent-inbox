@@ -13,7 +13,9 @@
 // draws no pane that the detail already shows, and keeps the arrows for its
 // pane's box while that box has the focus. A phone has neither the inspector
 // nor a sort, which this file's last test holds in the phone projects, where
-// it is the only one that runs.
+// it is the only one that runs. And, since W7's Task 25, I beside a chat,
+// which turns the inspector's switch while no field has the focus and is a
+// letter in the composer.
 //
 // The native row's Cmd-3 is G then F, a later plan's: `nav-fleet` stands for
 // it here. Its "Fleet in a window of its own" is a second tab, which
@@ -21,8 +23,8 @@
 //
 // The run has one fleet, which the four projects use one after another.
 // Nothing here types into a pane or sets the fleet. What stays standing is
-// the chat of dev-prose, which row 16, the inspector's test and the test of
-// C open, or open again, and write nothing into; the chat of
+// the chat of dev-prose, which row 16, the inspector's two tests and the
+// test of C open, or open again, and write nothing into; the chat of
 // conductor-dev-ops, which the test of C opens as row 13 of fleet.spec.ts
 // does; and dev-menu's open menu.
 import type { Locator, Page, TestInfo } from "@playwright/test";
@@ -32,7 +34,9 @@ import { expect, LIVE_WAIT_MS, test } from "./fixtures";
 import { readEnv } from "./support/env";
 import { MENU_OPEN, openForm } from "./support/fleet";
 import { lastFleet, noteFleet, openFleet, openSession, paneRequests, sessionRow } from "./support/fleetPage";
-import { ACT_WAIT_MS, alter, backToTheStream, member, openItem, openStream, question, ROW_WAIT_MS, rowOf, SETTLE_MS, waitedOut, watch, WRITE_WAIT_MS } from "./support/page";
+import {
+  ACT_WAIT_MS, alter, backToTheStream, member, openItem, openStream, question, ROW_WAIT_MS, rowOf, SETTLE_MS, waitedOut, watch, WRITE_ID, WRITE_WAIT_MS,
+} from "./support/page";
 
 // The nine words of C3.8, each by the status hera serves: the test's own table, which no file of the client is read for.
 const WORDS: Readonly<Record<string, string>> = {
@@ -93,6 +97,8 @@ const TALLER_BY_PX = 2;
 const MINUTE_MS = 60_000;
 // The name, on a page's `window`, of what the recorder of the inspected session keeps.
 const INSPECTED = "e2eInspectedSteps";
+// And the name under which it keeps what the inspector showed in the drawing that opened an item.
+const OPENED = "e2eInspectedAtTheOpen";
 
 function isPhone(info: TestInfo): boolean {
   return info.project.name.endsWith("-phone");
@@ -230,6 +236,21 @@ function noteInspected(name: string): void {
   note();
 }
 
+// In the page: the session the inspector says it shows in the drawing that
+// brings the page to an item's route, noted once, in the turn the root says
+// that route (`data-route`), which is before the item's screen has told the
+// page anything: that screen says what it shows in an effect, after the
+// drawing is painted. A read of the test's own comes later than both.
+function noteTheOpen(name: string): void {
+  const app = document.querySelector('[data-testid="app"]');
+  const noted: (string | null)[] = [];
+  Reflect.set(window, name, noted);
+  if (app === null) return;
+  new MutationObserver(() => {
+    if (noted.length === 0 && app.getAttribute("data-route") === "item") noted.push(document.querySelector('[data-testid="inspector"]')?.getAttribute("data-session") ?? null);
+  }).observe(app, { attributes: true, attributeFilter: ["data-route"] });
+}
+
 // What the recorder of the inspected session has noted so far.
 async function inspectedSteps(page: Page): Promise<{ session: string | null; at: number }[]> {
   const kept: unknown = await page.evaluate((name): unknown => Reflect.get(window, name), INSPECTED);
@@ -357,7 +378,8 @@ test("row16TheWideFleetWithAKeyboard", async ({ page, profile }, info) => {
   await expect(detail).toHaveAttribute("data-session", id);
   await page.keyboard.press("c");
   await expect(page.getByTestId("chat")).toHaveAttribute("data-item", "chat:" + id, { timeout: WRITE_WAIT_MS });
-  expect(seen.bodies("POST", "/v1/chats")).toEqual([{ session: id }]);
+  // The opening names its own write (C3.1; W7's Task 50), under which hera records it.
+  expect(seen.bodies("POST", "/v1/chats")).toEqual([{ session: id, write_id: expect.stringMatching(WRITE_ID) }]);
   await expect(page.getByTestId("freshness")).toHaveText(/^Live/);
   // One opening of a pane, minutes after any other: hera served every read of it.
   expect(panes.statuses.filter((status) => status !== SERVED), "the reads of a pane that hera did not serve").toEqual([]);
@@ -408,19 +430,24 @@ test("theInspectorFollowsTheSelectedItem", async ({ page }, info) => {
   expect(asked.filter((id) => passed.some((one) => one.session === id)), "the sessions hera was asked for that the selection only passed").toEqual([]);
   expect(new Set(asked), "hera was asked for the session the selection rested on, and for no other").toEqual(new Set(rested === null ? [] : [rested]));
 
-  // dev-menu's item opened: its status line at once; then its session's word and reason as hera served them, its last response, and its pane.
+  // dev-menu's item opened: its status line and its session at once; then its session's word and reason as hera served them, its last response, and its pane.
+  await page.evaluate(noteTheOpen, OPENED);
   await openItem(page, MENU);
   expect(await inspector.getByTestId("inspector-status").textContent(), "the status line, read at once").toMatch(/\S/);
-  // The inspector follows the item a drawing after the item's screen has said what it shows (ItemScreen's
-  // `onShows`, told in an effect), and until then still names the session of the stream's selected row: so the
-  // session is not read off the inspector at once, but awaited there, and it is dev-menu's own, by its title in
-  // the snapshot hera served.
+  // The inspector names the item's session in the drawing that opens the item (inFrontOf of ui/keys.ts: the
+  // root knows the item its entry names, and waits for no effect of the item's screen), and no longer the session
+  // of the stream's selected row for a drawing: so the session is read off the inspector at once, and not awaited
+  // there, and what the page itself noted in the drawing that opened the item is that session too. It is
+  // dev-menu's own, by its title in the snapshot hera served, which is hera's to list and is awaited.
+  const shown = await inspector.getAttribute("data-session");
+  const atTheOpen: unknown = await page.evaluate((name): unknown => Reflect.get(window, name), OPENED);
   let session = "";
   await expect(async () => {
     session = (await lastFleet(page)).sessions.find((one) => one.title === MENU)?.id ?? "";
     expect(session, "the snapshot lists dev-menu").toMatch(SESSION_ID);
-    expect(await inspector.getAttribute("data-session"), "the session the inspector shows").toBe(session);
-  }, "the inspector comes to show the session of the item the detail shows").toPass({ timeout: INSPECTED_WITHIN_MS });
+  }, "the snapshot hera served lists dev-menu").toPass({ timeout: INSPECTED_WITHIN_MS });
+  expect(shown, "the session the inspector shows, read at once").toBe(session);
+  expect(atTheOpen, "the session the inspector showed in the drawing that opened the item").toEqual([session]);
   await expect(async () => {
     const served = (await lastFleet(page)).sessions.find((one) => one.id === session);
     expect(served, "the snapshot lists the session").toBeDefined();
@@ -493,6 +520,53 @@ test("theInspectorFollowsTheSelectedItem", async ({ page }, info) => {
   // took it back, each the hand-over's wait after the tab let the pane go (PANE_HANDOVER_MS of
   // src/core/side/paneLease.ts). hera served every read: none met its second for a device's captures.
   expect(panes.statuses.filter((status) => status !== SERVED), "the reads of a pane that hera did not serve").toEqual([]);
+});
+
+// W7's Task 25: beside a chat the inspector is offered as beside an item,
+// with its button in the chat's bar, and its key, I, turns the same switch
+// while no field has the focus. In the composer the letter is text. The
+// chat is dev-prose's, which the Fleet's Chat opens or opens again; nothing
+// is sent, and what was typed into the composer is taken out again.
+test("iOpensTheInspectorBesideAChat", async ({ page }, info) => {
+  test.skip(isPhone(info), DESKTOP_ONLY);
+  test.setTimeout(ROW16_MS);
+  await openFleet(page);
+  const app = page.getByTestId("app"), inspector = page.getByTestId("inspector"), toggle = page.getByTestId("chat-bar").getByTestId("inspector-toggle");
+  await expect(app).toHaveAttribute("data-layout", "three");
+  const prose = await openSession(page, PROSE);
+  await page.getByTestId("detail-chat").click();
+  const chat = page.getByTestId("chat"), composer = page.getByTestId("composer");
+  await expect(chat).toHaveAttribute("data-item", "chat:" + prose, { timeout: WRITE_WAIT_MS });
+  // The switch is off at first, and no field has the focus.
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(inspector).toHaveCount(0);
+  await expect(composer).toBeVisible();
+  await expect(composer).not.toBeFocused();
+
+  // I: the inspector, beside the chat, and the bar's button says so.
+  await page.keyboard.press("i");
+  await expect(inspector).toBeVisible();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(app).toHaveAttribute("data-inspector", "true");
+
+  // In the composer the letter is typed, and the switch stands as it was. What was typed is taken out again: no draft is left.
+  await composer.click();
+  await expect(composer).toBeFocused();
+  await page.keyboard.press("i");
+  await expect(composer).toHaveValue("i");
+  await expect(inspector).toBeVisible();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await composer.fill("");
+  await expect(composer).toHaveValue("");
+
+  // Escape leaves the composer, and I, with no field focused, hides the inspector again; the chat stands.
+  await page.keyboard.press("Escape");
+  await expect(composer).not.toBeFocused();
+  await page.keyboard.press("i");
+  await expect(inspector).toHaveCount(0);
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(app).not.toHaveAttribute("data-inspector", "true");
+  await expect(chat).toHaveAttribute("data-item", "chat:" + prose);
 });
 
 test("theArrowsStayInTheInspectorsPaneWhileItsBoxHasTheFocus", async ({ page, browserName }, info) => {
@@ -620,7 +694,7 @@ test("cActsOnlyOnASelectedRowJohnSeesAndFromTheRowThatHasTheFocus", async ({ pag
     // C again, on the row John now sees: hera is asked once for that session's chat.
     await page.keyboard.press("c");
     await expect(chat).toHaveAttribute("data-item", "chat:" + id, { timeout: WRITE_WAIT_MS });
-    expect(chats().slice(before)).toEqual([{ session: id }]);
+    expect(chats().slice(before)).toEqual([{ session: id, write_id: expect.stringMatching(WRITE_ID) }]);
 
     // Back on the Fleet, the focus put on another session's row: that row is the selected one, and C asks for its session's chat.
     await page.goBack();
@@ -636,7 +710,7 @@ test("cActsOnlyOnASelectedRowJohnSeesAndFromTheRowThatHasTheFocus", async ({ pag
     await expect(ops).toHaveAttribute("data-selected", "true");
     await page.keyboard.press("c");
     await expect(chat).toHaveAttribute("data-item", "chat:" + other, { timeout: WRITE_WAIT_MS });
-    expect(chats().slice(before)).toEqual([{ session: id }, { session: other }]);
+    expect(chats().slice(before)).toEqual([{ session: id, write_id: expect.stringMatching(WRITE_ID) }, { session: other, write_id: expect.stringMatching(WRITE_ID) }]);
   } finally {
     await page.setViewportSize(size);
   }

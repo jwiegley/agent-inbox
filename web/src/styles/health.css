@@ -27,8 +27,8 @@
 }
 
 /* The head: the freshness line whole, which wraps and is never cut, then
-   when hera's snapshot was made, then Reload, each at the start of its own
-   line. */
+   when hera's snapshot was made, then Reload's row, each at the start of its
+   own line. */
 .health-head {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -36,7 +36,29 @@
   row-gap: var(--s-3);
 }
 
-/* The alarms: one under another, under their heading. */
+/* The line's part, the head's first: the line whole, and under it how many
+   items a sync could not read, while there are any. The line stands over
+   the alarms, whose Acknowledge takes a press at once, and under 700 its
+   segments wrap as they come: so the part keeps the room of two lines of
+   the page's type (base.css, body) whatever it holds, and a second line's
+   coming and going moves none of them. A third line is the limit. From 700
+   the line has the width for its segments, and the part is as tall as what
+   it holds. */
+.health-freshness {
+  min-height: calc(2 * 1.45em);
+}
+
+/* Reload's row: drawn always, with the button or without, and a control's
+   least height, which is the button's own. Reload comes while an update is
+   ready and stands over the alarms, whose Acknowledge takes a press at
+   once: with its row kept, its coming and its going move none of them. */
+.health-reload {
+  min-height: 2.75rem;
+}
+
+/* The alarms: one under another, under their heading. The alarms John
+   acknowledged in the last 30 days, which stand under them, are a list of
+   the same kind under a heading of their own. */
 .health-alarm-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -45,7 +67,8 @@
 }
 
 /* An alarm: its line, since when, and its Acknowledge, one under another,
-   each at the start of its own line. */
+   each at the start of its own line. An acknowledged one is its line over
+   the time of its acknowledgement, laid out the same, with no control. */
 .health-alarm {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -100,10 +123,15 @@
   overscroll-behavior-y: auto;
 }
 
-/* From 700 the label stands beside its value, in a column of one width
-   through every section; a note stands under the value, and a row that is a
-   line by itself keeps the whole row. */
+/* From 700 the line's part keeps no room beyond what it holds, and the label
+   stands beside its value, in a column of one width through every section;
+   a note stands under the value, and a row that is a line by itself keeps
+   the whole row. */
 @media (min-width: 700px) {
+  .health-freshness {
+    min-height: 0;
+  }
+
   .health-row {
     grid-template-columns: minmax(8rem, 14rem) minmax(0, 1fr);
     column-gap: var(--s-5);

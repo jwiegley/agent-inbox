@@ -27,6 +27,13 @@
 // the tap was, so it never goes by itself; neither does one whose time
 // cannot be read.
 //
+// Every listing is one `getAll` in one read-only transaction (`all`), and
+// what it says of a moment is computed from its entries (`reviewOf`,
+// `notSentOf`). Whoever wants the entries, the answers under the review and
+// their number by run together takes them of one listing (`reading`), as
+// the page does at every tick of a visible tab, so that the three are of
+// one state of the store and cost one transaction.
+//
 // Every write is one `readwrite` transaction, done when it completes. Once
 // the pairing the outbox was kept for has ended (`end`), a write is refused
 // before it asks anything of the database: a pairing's commit and a
@@ -52,7 +59,13 @@
 // what it writes meanwhile lands in the store the new pairing owns. Such a
 // record, and one that names no device, is no entry here: it is never
 // listed, counted, sent, taken or moved, it stands in no answer's way, and
-// `removeOthers`, which the start of a session calls, takes it out.
+// `removeOthers`, which the start of a session calls, takes it out. Until
+// that next start it stays in the store, unlisted and unsent: accepted as
+// built (the outbox fixes' residue M25, recorded by the parity pass's Task
+// 30). It holds no Positron text: an answer or a message of a Positron item
+// is refused before anything is written, and of an item that has turned
+// Positron since, the cache's sweep takes the messages out and withholds
+// the title, whatever device the record is of (cache.ts).
 //
 // A record also carries, once a send of its entry was tried, the mark
 // `tried`. Whoever sends an entry out of the outbox writes it before the
@@ -60,26 +73,38 @@
 // of the store with no mark (`take`) was sent out of the outbox by no window
 // and will be sent by none, the store's own transactions deciding which
 // came first, the mark or the taking; one taken out with the mark may have
-// reached hera. And a message that was POSTed before it was put here, or
-// that goes under an id that went out before, is entered with the mark, in
-// the one write that enters it (`enqueueMessage`, whose caller says which):
-// a message's record without the mark was sent by no one. The mark is the
+// reached hera. And an entry that was POSTed before it was put here, an
+// answer whose call got no answer or a message likewise, or a message that
+// goes under an id that went out before, is entered with the mark, in the
+// one write that enters it (`enqueueAnswer`, `enqueueMessage`, whose caller
+// says which): a record without the mark was sent by no one. The mark is the
 // record's alone: an entry reads the same with it, and is due as before,
 // since every send of it is the same answer to hera (C3.1).
 // `moveMessageToDraft` moves no message that carries the mark: from a stored
 // draft its text would go again under a new id, and hera would type it twice
 // had the first send arrived.
+//
+// A send that was marked and then never signed, its id refused by the
+// journal (the design, 5.5), reached no one, and its mark is taken off again
+// (`untried`), but only where the mark stands on that one send. So a mark
+// that `markTried` writes on a record that had none carries `tried_once`
+// beside it, which says just that; a second `markTried` of the record, with
+// the first send's mark still on it, takes `tried_once` away, since that
+// first send's POST was made and may have reached hera; and a record entered
+// with the mark never carries it. `untried` takes off a mark that carries
+// `tried_once` and no other, so a mark whose origin cannot be told stays.
 import type { ShownAtTap } from "../chat/drawn";
 import { digestOfItem } from "../digest";
 import { deviceCanAct } from "../item/canAct";
 import type { Shown } from "../item/copies";
+import { byCodeUnit } from "../lines";
 import type { AnswerPath } from "../net/endpoints";
 import { runOf } from "../stream/local";
 import type { Run } from "../stream/local";
 import { hasUnknownValues } from "../wire/item";
 import type { Item } from "../wire/item";
 import { parseWireTime } from "../wire/time";
-import { itemKey, keptAsPositron } from "./cache";
+import { itemKey, keptAsPositron, titledFor } from "./cache";
 import { committed, requested } from "./db";
 import { draftKey } from "./drafts";
 
@@ -105,7 +130,8 @@ export interface OutboxEntry {
   // A message's text; null for an answer.
   text: string | null;
   // The asker's title as the item gave it, or the item's id when it gave
-  // none, and once the item has turned Positron (`withholdTitle`).
+  // none, and once the item has turned Positron (`withholdTitle`, and the
+  // cache's sweep).
   title: string;
   // The run the item was in when the entry was given; null for an item in none.
   run: Run | null;
@@ -195,20 +221,22 @@ function isOf(stored: unknown, deviceId: string): stored is object {
 
 // Whether a record of the store carries the mark that a send of it was
 // tried: anything under `tried` but false. `markTried` writes the key, and
-// `enqueueMessage` for a message its caller says was tried already, each as
-// `true`; what cannot be read under it is read as a send tried.
+// `enqueueAnswer` and `enqueueMessage` for an entry their caller says was
+// tried already, each as `true`; what cannot be read under it is read as a
+// send tried.
 function wasTried(stored: unknown): boolean {
   if (typeof stored !== "object" || stored === null) return false;
   const kept: { tried?: unknown } = stored;
   return kept.tried !== undefined && kept.tried !== false;
 }
 
-// Whether a record of the store names the item `itemId` as its target under
-// a title other than that id.
-function titledFor(stored: unknown, itemId: string): stored is object {
-  if (typeof stored !== "object" || stored === null || Array.isArray(stored)) return false;
-  const kept: { target?: unknown; title?: unknown } = stored;
-  return kept.target === itemId && kept.title !== itemId;
+// Whether the mark a record carries stands on one send of the outbox alone:
+// `tried_once` is `true`, as `markTried` writes it on a record that had no
+// mark. Anything else under the key, and no key, says no such thing.
+function triedOnce(stored: unknown): boolean {
+  if (typeof stored !== "object" || stored === null) return false;
+  const kept: { tried_once?: unknown } = stored;
+  return kept.tried_once === true;
 }
 
 // The entries of the device `deviceId` among the store's records, oldest
@@ -223,8 +251,7 @@ export function entriesOf(records: readonly unknown[], deviceId: string): Outbox
     const entry = isOf(record, deviceId) ? entryOf(record) : null;
     if (entry !== null) entries.push(entry);
   }
-  const order = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-  return entries.sort((a, b) => order(a.given_at, b.given_at) || order(a.id, b.id));
+  return entries.sort((a, b) => byCodeUnit(a.given_at, b.given_at) || byCodeUnit(a.id, b.id));
 }
 
 // Whether the entry goes by itself at `nowMs`: it was given less than 600 s
@@ -235,6 +262,34 @@ export function goesByItself(entry: OutboxEntry, nowMs: number): boolean {
   const given = parseWireTime(entry.given_at);
   return given !== null && given > nowMs - OUTBOX_WINDOW_MS && given <= nowMs + OUTBOX_WINDOW_MS;
 }
+
+// The entries of `kind` among `entries` that do not go by themselves at
+// `nowMs`, 600 s old or older or dated more than 600 s ahead, in the order
+// given.
+function outsideTheWindow(entries: readonly OutboxEntry[], kind: OutboxEntry["kind"], nowMs: number): OutboxEntry[] {
+  return entries.filter((entry) => entry.kind === kind && !goesByItself(entry, nowMs));
+}
+
+// The answers among `entries` that wait for John's review at `nowMs`, 600 s
+// old or older or dated more than 600 s ahead, which go only on his tap; in
+// the order given.
+export function reviewOf(entries: readonly OutboxEntry[], nowMs: number): OutboxEntry[] {
+  return outsideTheWindow(entries, "answer", nowMs);
+}
+
+// The answers of `reviewOf`, counted by run, for the row that heads each
+// run. An answer to an item that was in no run counts under the rest, so
+// that every answer waiting for review has a row to be reached from.
+export function notSentOf(entries: readonly OutboxEntry[], nowMs: number): { blocking: number; rest: number } {
+  const counts = { blocking: 0, rest: 0 };
+  for (const entry of reviewOf(entries, nowMs)) counts[entry.run ?? "rest"] += 1;
+  return counts;
+}
+
+// One reading of the outbox at a moment: every entry of this device's,
+// oldest first, then by id; those of its answers that wait for John's
+// review, which are entries of `all`; and their number by run.
+export interface OutboxReading { all: OutboxEntry[]; review: OutboxEntry[]; notSent: { blocking: number; rest: number } }
 
 export class Outbox {
   readonly #db: IDBDatabase;
@@ -268,7 +323,14 @@ export class Outbox {
   // answer to an item and the second would be lost when it went (C3.1); an
   // `answerId` already kept rejects with the database's own error and leaves
   // that entry as it was; else the entry is put, with this device's id.
-  async enqueueAnswer(shown: Shown<Item>, answer: { key: string; condition: string | null; path: AnswerPath; answerId: string; givenAt: string; holdMs: number }): Promise<void> {
+  //
+  // `tried` says whether a send of the answer may have reached hera before
+  // it was put here: it was POSTed and got no answer. Such a record carries
+  // the mark `tried` from the one write that enters it, so that no moment
+  // exists in which the store holds it unmarked (the head of this file); one
+  // given while hera could not be reached carries no such key.
+  async enqueueAnswer(shown: Shown<Item>, answer: { key: string; condition: string | null; path: AnswerPath; answerId: string; givenAt: string; holdMs: number;
+    tried: boolean }): Promise<void> {
     const item = shown.item;
     if (hasUnknownValues(item)) throw new OutboxRefused("cannotAnswer");
     if (item.positron) throw new OutboxRefused("positron");
@@ -294,8 +356,10 @@ export class Outbox {
     read.addEventListener("success", () => {
       const records: unknown[] = read.result;
       waiting = entriesOf(records, this.#deviceId).some((one) => one.kind === "answer" && one.target === entry.target);
+      if (waiting) return;
+      const record = { ...entry, device_id: this.#deviceId };
       // `add`, not `put`: under an id already kept it fails, and the transaction with it.
-      if (!waiting) store.add({ ...entry, device_id: this.#deviceId }, entry.id);
+      store.add(answer.tried ? { ...record, tried: true } : record, entry.id);
     });
     await done;
     if (waiting) throw new OutboxRefused("cannotAnswer");
@@ -429,31 +493,38 @@ export class Outbox {
   }
 
   // The answers 600 s old or older, or dated more than 600 s after `nowMs`,
-  // which wait for John's review and go only on his tap.
-  review(nowMs: number): Promise<OutboxEntry[]> {
-    return this.#outsideTheWindow("answer", nowMs);
+  // which wait for John's review and go only on his tap (`reviewOf`).
+  async review(nowMs: number): Promise<OutboxEntry[]> {
+    return reviewOf(await this.all(), nowMs);
   }
 
   // The messages 600 s old or older, or dated more than 600 s after `nowMs`,
   // which go back to their composer. Reading them removes none.
-  expiredMessages(nowMs: number): Promise<OutboxEntry[]> {
-    return this.#outsideTheWindow("message", nowMs);
+  async expiredMessages(nowMs: number): Promise<OutboxEntry[]> {
+    return outsideTheWindow(await this.all(), "message", nowMs);
   }
 
   // The answers of `review`, counted by run, for the row that heads each
-  // run. An answer to an item that was in no run counts under the rest, so
-  // that every answer waiting for review has a row to be reached from.
+  // run (`notSentOf`).
   async notSentCounts(nowMs: number): Promise<{ blocking: number; rest: number }> {
-    const counts = { blocking: 0, rest: 0 };
-    for (const entry of await this.review(nowMs)) counts[entry.run ?? "rest"] += 1;
-    return counts;
+    return notSentOf(await this.all(), nowMs);
   }
 
   // Every entry of this device's, whatever its age; oldest first, then by
-  // id. Every other read is made of this one, so none lists another device's.
+  // id: one `getAll` in one read-only transaction. Every other read is made
+  // of this one, so none lists another device's.
   async all(): Promise<OutboxEntry[]> {
     const records: unknown[] = await requested(this.#db.transaction(STORE).objectStore(STORE).getAll());
     return entriesOf(records, this.#deviceId);
+  }
+
+  // What the outbox holds at `nowMs`, of one read (`all`): every entry, the
+  // answers under the review and their number by run, each computed from the
+  // entries of that read, so that the three agree and one transaction is
+  // opened where asking each by itself opens three.
+  async reading(nowMs: number): Promise<OutboxReading> {
+    const all = await this.all();
+    return { all, review: reviewOf(all, nowMs), notSent: notSentOf(all, nowMs) };
   }
 
   // Removes the entry `id`, once it is sent or discarded. An id that is not kept is ignored.
@@ -486,6 +557,11 @@ export class Outbox {
   // calls this first and makes the POST only on true, so that an entry
   // `take` found unmarked is one no window sent (the head of this file). A
   // second send of an entry marks it again.
+  //
+  // The mark written on a record that had none carries `tried_once`, which
+  // says that it stands on this one send; on a record that carried the mark
+  // already, whoever wrote it, `tried_once` is taken away, so that no later
+  // `untried` takes off a mark an earlier send or the entering left.
   async markTried(id: string): Promise<boolean> {
     const store = this.#write();
     const done = committed(store.transaction);
@@ -495,11 +571,38 @@ export class Outbox {
     read.addEventListener("success", () => {
       const record: unknown = read.result;
       if (!isOf(record, this.#deviceId)) return;
-      store.put({ ...record, tried: true }, id);
+      const kept: { tried?: unknown; tried_once?: unknown } = { ...record, tried: true };
+      if (wasTried(record)) delete kept.tried_once;
+      else kept.tried_once = true;
+      store.put(kept, id);
       marked = true;
     });
     await done;
     return marked;
+  }
+
+  // Takes the mark off the entry `id`, in one transaction: the send that
+  // wrote it was never signed, so nothing of it reached hera, and the entry
+  // is again one no window sent, which `take` says is unsent for certain and
+  // `moveMessageToDraft` moves. Only a mark that stands on that one send is
+  // taken off, one that carries `tried_once` (`markTried`): a mark an
+  // earlier send left, whose POST may have reached hera, and one the entry
+  // was entered with, stay. An id under which the store holds no record of
+  // this device's, and a record that carries no such mark, are left as they
+  // are.
+  async untried(id: string): Promise<void> {
+    const store = this.#write();
+    const read = store.get(id);
+    // The write is asked for inside the read's own event, while the transaction is surely still active.
+    read.addEventListener("success", () => {
+      const record: unknown = read.result;
+      if (!isOf(record, this.#deviceId) || !triedOnce(record)) return;
+      const kept: { tried?: unknown; tried_once?: unknown } = { ...record };
+      delete kept.tried;
+      delete kept.tried_once;
+      store.put(kept, id);
+    });
+    await committed(store.transaction);
   }
 
   // The item `itemId` is a Positron item now: the title of every record
@@ -508,7 +611,11 @@ export class Outbox {
   // item gives no title, in one transaction. A Positron item's title is text
   // the store may not hold (C1.6; the design, 7.3), whatever device the
   // record is of. Every other key of the record stands, so the answer still
-  // waits and goes as it was given.
+  // waits and goes as it was given. Which record carries such a title is the
+  // cache's to say (`titledFor` of cache.ts), whose write of the item's
+  // Positron snapshot, and whose sweep at the start of a session, rewrite it
+  // by the same rule in their own transactions; this is for the window whose
+  // flow hears of the item's turn with the entry in its hands.
   async withholdTitle(itemId: string): Promise<void> {
     const store = this.#write();
     const keys = store.getAllKeys();
@@ -518,7 +625,7 @@ export class Outbox {
       const records: unknown[] = values.result;
       keys.result.forEach((key, index) => {
         const record = records[index];
-        if (titledFor(record, itemId)) store.put({ ...record, title: itemId }, key);
+        if (titledFor(record, [itemId])) store.put({ ...record, title: itemId }, key);
       });
     });
     await committed(store.transaction);
@@ -548,11 +655,6 @@ export class Outbox {
     const store = this.#write();
     store.clear();
     await committed(store.transaction);
-  }
-
-  // The entries of `kind` that `due` does not list at `nowMs`.
-  async #outsideTheWindow(kind: OutboxEntry["kind"], nowMs: number): Promise<OutboxEntry[]> {
-    return (await this.all()).filter((entry) => entry.kind === kind && !goesByItself(entry, nowMs));
   }
 
   // The entry of a record of the store that is a message of this device's; null for any other record, and for none.

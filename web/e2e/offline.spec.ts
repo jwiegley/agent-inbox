@@ -29,7 +29,7 @@
 // with their profiles. It leaves dev-menu at its prompt with no card, no
 // declared question standing, and the served bundle as it was.
 import type { BrowserContext, Page } from "@playwright/test";
-import { expect, LIVE_WAIT_MS, test } from "./fixtures";
+import { expect, historyPaced, LIVE_WAIT_MS, test } from "./fixtures";
 import { HEX64, openHealth, openHistory, openSettings, secondProfile, STORAGE_LINES, takeSettingsReports } from "./support/appPage";
 import { bundleOf } from "./support/bundle";
 import { recordLines } from "./support/chat";
@@ -315,9 +315,19 @@ test("theNewScreensGoUnderTheCoverAndASearchsWordsGoWithIt", async ({ fresh, gua
   await expect.poll(() => reads().filter((query) => query.includes("q=" + WORD)).length, { message: "the search asks hera", timeout: ACT_WAIT_MS }).toBe(1);
 
   // Under the cover the History reads nothing; shown again, its word went with the purge, and it reads its page
-  // again, with no search among what it asks.
+  // again, with no search among what it asks. That is a second showing on the one device, behind the first and the
+  // search: late in a whole run, where a showing reads five pages, the three are eleven pages inside two seconds, of
+  // which hera gives a device ten (the whole run of 2026-11-28, in chromium-desktop: the fifth page of the second
+  // showing was answered 429). So the page stays under its cover until the device has the pages for it
+  // (`historyPaced`), which on a new fleet, where a showing reads one page, is no wait at all.
   await away("history");
   const asked = reads().length;
+  // The words are gone at the hide itself, and are looked for before the pacing's wait as well as after it: a purge
+  // that came only some seconds after the hide would else pass behind a wait of up to a minute.
+  await expect(field).toHaveValue("");
+  expect(await dump(page), "what the page keeps, at the hide").not.toContain(WORD);
+  await historyPaced(page);
+  expect(reads().length, "the History's reads while the page was hidden").toBe(asked);
   await shownAgain(page, "history");
   await expect(field).toHaveValue("");
   await expect(page.getByTestId("history")).not.toHaveAttribute("data-searching", "true");

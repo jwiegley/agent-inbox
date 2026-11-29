@@ -26,7 +26,13 @@
 //   marked as superseded, hera's 409 `item_changed` to a write, and a write
 //   of this device to the item, as it begins and as it is answered;
 // - `forget`: a resync, hera no longer heard or heard anew, a purge, which
-//   the page's leaving the front makes, and the session's end.
+//   the page's leaving the front makes, an event that could not be read,
+//   and the session's end.
+//
+// An event that could not be read may name no item (net/sync.ts), and then
+// nothing says which item hera changed: the engine counts each, and at a
+// rise of that count every copy ends. One that names its item marks that
+// item besides (`changed`); the count does not tell the two apart.
 //
 // A read that is out when one of these comes brings the askers it had what
 // it brings, since each judges it by its own word, and is joined by no
@@ -41,7 +47,10 @@
 // What a copy is good for is what a fresh read is good for, and no more: an
 // answer is given against the version the screen shows, by that version's
 // digest, and hera judges it (C5.1; item/copies.ts), so a copy that hera has
-// since replaced costs a refused answer and never a wrong one.
+// since replaced costs a refused answer and never a wrong one. That is all
+// the one window left open costs: hera is held as heard until the stream
+// has brought no byte for 45 s (net/stream.ts), and an event lost in such a
+// silence ends no copy before the silence is seen.
 import { GatewayError } from "../net/client";
 import type { Endpoint } from "../net/endpoints";
 import type { Item } from "../wire/item";
@@ -171,8 +180,11 @@ export const RETRY_WAIT_MOST_S = 5;
 
 // hera's own wait for the refusal `error`, in seconds, where it is one that
 // is waited out: a 429 that names a wait of RETRY_WAIT_MOST_S at the most.
-// Null for every other failure, a 429 that names none among them.
-function herasWait(error: unknown): number | null {
+// Null for every other failure, a 429 that names none among them. It is the
+// one cap for a read that is waited out, by whoever waits: the read itself
+// (`onceMoreAfterHerasWait`), and the screen that reads the item John is
+// looking at once more after a refusal (item/screenModel.ts).
+export function herasWait(error: unknown): number | null {
   if (!(error instanceof GatewayError) || error.kind !== "refused" || error.status !== 429) return null;
   const waitS = error.refusal?.error.retry_after_s ?? null;
   return waitS !== null && waitS >= 0 && waitS <= RETRY_WAIT_MOST_S ? waitS : null;

@@ -50,6 +50,15 @@ export class Pass {
   }
 }
 
+// The hosts the gateway counts items on as unreachable (`counts.unreachable`):
+// each host whose count is above zero, with that count, by host name in code
+// unit order, as the list's heading has them. advanceNext passes over an item
+// on one of them and endLine counts it under its host, so both read the
+// hosts here: an item the one passes over is counted by the other.
+export function unreachableHosts(unreachable: Readonly<Record<string, number>>): [string, number][] {
+  return Object.entries(unreachable).filter(([, count]) => count > 0).sort(([a], [b]) => L.byCodeUnit(a, b));
+}
+
 // The item the pass shows next: the first id in `order` that John has not
 // skipped in this pass, that is not `excluded` (a write for it is sending or
 // queued), whose host is not in `unreachable`, and that is not a chat whose
@@ -98,8 +107,8 @@ export function position(id: string, order: readonly string[], total: number): s
 //
 // - `{n} chats waiting on agents`: the chats in `order` whose turn is the
 //   agent's, apart from those on a host that `unreachable` gives items.
-// - `{n} on {host}`: each host in `unreachable` with items, by host name in
-//   code unit order, as the list's heading has them, with the gateway's count.
+// - `{n} on {host}`: each host in `unreachable` with items, in
+//   unreachableHosts' order, with the gateway's count.
 // - `{n} skipped`: the ids in `order` that John skipped, apart from those
 //   counted above. One that has since left the stream, or that John went back
 //   to and answered, is no longer in `order`.
@@ -120,7 +129,7 @@ export function endLine(p: {
   syncedAtMs: number; timeZone: string;
 }): string {
   if (p.order.length === 0) return L.streamClear(L.hms(p.syncedAtMs, p.timeZone));
-  const down = Object.entries(p.unreachable).filter(([, count]) => count > 0).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const down = unreachableHosts(p.unreachable);
   const downHosts = new Set(down.map(([host]) => host));
   let chats = 0;
   let skipped = 0;

@@ -27,13 +27,16 @@
 //   keeps nothing; every press is handed to the screen, which wires each to
 //   core.
 //
-// What a panel offers here: the options' labelled buttons, Show new version,
-// a notice's Next, which marks it read, Reply where it is a text sheet, and
-// the Pane of the session that asks the item. No key answers a panel, so no
-// option is ever armed, and no Context button is offered. More options, a
-// steward's More and Drop, a held Chat and a steward's letter sheet are the
-// item's own screen's, which the title opens: the bar draws no control for
-// any of them.
+// What a panel offers here (John's J60, 2026-11-24: the answering controls):
+// the options' labelled buttons, More options past four, Show new version, a
+// notice's Next, which marks it read, Reply, the text sheet's or a steward's
+// letter sheet's, and the Pane of the session that asks the item. No key
+// answers a panel, so no option is ever armed, and no Context button is
+// offered. A steward's More and Drop, Not a question and every Chat, a held
+// one and No, then chat among them, are the item's own screen's, which the
+// title opens: the bar draws no control for any of them. The sheet that
+// stands over the detail is the one a chat draws over its pinned questions
+// (QuestionSheet of ui/chat/PinnedQuestions.tsx).
 import type { VNode } from "preact";
 import { useEffect, useMemo, useRef } from "preact/hooks";
 import type { InboxApp } from "../../core/app/inboxApp";
@@ -45,7 +48,7 @@ import { ChatOver } from "../../core/chat/over";
 import type { OpenChatSheet } from "../../core/chat/over";
 import type { TypeSize } from "../../core/item/answerBar";
 import { paneSession } from "../../core/item/canAct";
-import { TextSheet } from "../../core/item/sheets";
+import { ConditionSheet as Condition, TextSheet } from "../../core/item/sheets";
 import { openItemsOf } from "../../core/side/detailScreens";
 import { DetailPanels } from "../../core/side/panels";
 import type { DetailPanel } from "../../core/side/panels";
@@ -55,9 +58,9 @@ import type { FleetShown } from "../../core/side/shown";
 import { navigationTitle } from "../../core/stream/row";
 import type { JsonValue } from "../../core/wire/json";
 import { signalOf } from "../cells";
+import { QuestionSheet } from "../chat/PinnedQuestions";
 import type { BarActions } from "../item/AnswerBar";
 import { Panel } from "../item/Panel";
-import { ReplySheet } from "../item/ReplySheet";
 import { flag } from "./SessionRow";
 
 // How often the ages on the panels are read again: an age is in whole minutes at its finest.
@@ -70,6 +73,13 @@ const NOTHING = (): void => undefined;
 function pressed(event: MouseEvent): HTMLElement | null {
   return event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
 }
+
+// The sheet open over the detail as core's record holds it (chat/over.ts),
+// whose opener is an element of the page; and of those the two that have a
+// Send, a text sheet and a steward's letter sheet.
+type OpenSheet = OpenChatSheet<HTMLElement>;
+type OpenText = Extract<OpenSheet, { kind: "reply" | "no-then-chat" }>;
+type OpenLetters = Extract<OpenSheet, { kind: "condition" }>;
 
 // What the panels are made of, and what they follow.
 export interface OpenItemsSource {
@@ -113,6 +123,8 @@ export interface PanelHands {
   markRead: (id: string) => void;
   // Reply on `panel`, given its press: it may open a sheet.
   reply: (panel: DetailPanel, event: MouseEvent) => void;
+  // More options on `panel`, given its press: the sheet of every option.
+  moreOptions: (panel: DetailPanel, event: MouseEvent) => void;
   // Opens the pane of the session `sessionId`, which asks an item, over the detail.
   pane: (sessionId: string) => void;
   // A press on the title of the item `id`, which opens the item's own screen.
@@ -138,7 +150,7 @@ export interface OpenItemsHeld {
   over: { covers: () => boolean };
   // Escape: closes the sheet that is open, and says whether one was.
   shut: () => boolean;
-  // A sheet's send key: sends the sheet that is open and drawn, and says whether one stood.
+  // A sheet's send key: sends the sheet that is open and drawn, and says whether one with a Send stood.
   sendSheet: () => boolean;
 }
 
@@ -218,20 +230,39 @@ export function useOpenItems(source: OpenItemsSource): OpenItemsHeld {
     if (hidden) over.covered();
   }, [hidden, over]);
 
-  // The presses of the panels, each handed to core. An option's tap and a
-  // notice's Next are writes, begun through the detail's one record of them
-  // inside the press; what a press on Reply opens is the list's to say at
-  // the press, and its sheet takes the version the list gives at each Send
-  // (7.6), with the control pressed as its opener.
+  // The presses of the panels, each handed to core. An option's tap, on its
+  // bar or in the sheet of every option, and a notice's Next are writes,
+  // begun through the detail's one record of them inside the press; what a
+  // press on Reply or on More options opens is the list's to say at the
+  // press, and a sheet takes the version the list gives at each Send (7.6),
+  // with the control pressed as its opener. A steward's letter sheet opens
+  // on the letter and the condition the session keeps of its question, and
+  // its Send is the list's answer with a condition.
   const questions = panels.questions;
   const run = (write: () => Promise<unknown>): void => void writes.run(write);
+  const answer = (id: string, option: string): void => run(() => questions.tapOption(id, option));
   const hands: PanelHands = {
-    answer: (id, option) => run(() => questions.tapOption(id, option)),
+    answer,
     showNewVersion: (id) => questions.takeNewVersion(id),
     markRead: (id) => run(() => questions.markRead(id)),
     reply: (panel, event) => {
-      if (questions.opens(panel.id, "reply") !== "replySheet") return;
-      over.open(panel, { kind: "reply", text: new TextSheet(session.flow, "reply", () => questions.version(panel.id)) }, pressed(event));
+      const version = (): ReturnType<typeof questions.version> => questions.version(panel.id);
+      switch (questions.opens(panel.id, "reply")) {
+        case "replySheet":
+          over.open(panel, { kind: "reply", text: new TextSheet(session.flow, "reply", version) }, pressed(event));
+          return;
+        case "letterSheet": {
+          const condition = new Condition({ answer: (shown, key, letterCondition) => questions.answerLetter(panel.id, shown, key, letterCondition) }, version, session.letters);
+          over.open(panel, { kind: "condition", condition }, pressed(event));
+          return;
+        }
+        default:
+          return;
+      }
+    },
+    moreOptions: (panel, event) => {
+      const options = questions.moreOptions(panel.id);
+      if (options !== null) over.open(panel, { kind: "more-options", options }, pressed(event));
     },
     pane: (sessionId) => latest.current.over({ ...stateFor({ type: "pane", sessionId }, latest.current.state) }),
     open: (id, event) => {
@@ -245,22 +276,44 @@ export function useOpenItems(source: OpenItemsSource): OpenItemsHeld {
   // What a text sheet's Send, or its Yes to hera's question, came to: a sheet
   // that has ended, held or uncertain, closes, where it is still the one
   // open. A refused Send leaves the sheet open on its line.
-  const afterText = async (open: OpenChatSheet<HTMLElement>, sent: Promise<void>): Promise<void> => {
+  const afterText = async (open: OpenText, sent: Promise<void>): Promise<void> => {
     await sent;
     if (open.text.state.get().closed !== null && over.isOpen(open)) over.close();
   };
-  const sendText = (open: OpenChatSheet<HTMLElement>): void => void afterText(open, open.text.send());
+  // The letter sheet's Send, which is the list's answer on the version on
+  // screen: once the flow has taken it the sheet closes, where it is still
+  // the one open. A refused Send leaves the sheet open on its line, and one
+  // the list did not make leaves it as it was.
+  const sendLetter = async (open: OpenLetters): Promise<void> => {
+    await open.condition.send();
+    if (open.condition.state.get().closed && over.isOpen(open)) over.close();
+  };
+  // The Send of the sheet `open`, as its Send button's press, and it says
+  // whether the sheet has one: a text sheet's and a steward's letter
+  // sheet's; the sheet of every option has none.
+  const send = (open: OpenSheet): boolean => {
+    switch (open.kind) {
+      case "reply":
+      case "no-then-chat":
+        void afterText(open, open.text.send());
+        return true;
+      case "condition":
+        void sendLetter(open);
+        return true;
+      case "more-options":
+        return false;
+    }
+  };
   const sendSheet = (): boolean => {
     const standing = over.standing;
-    if (standing !== null) sendText(standing);
-    return standing !== null;
+    return standing !== null && send(standing);
   };
-  // The sheet that stands over the detail in this drawing, and the question it was opened on, as its panel shows it.
+  // The sheet that stands over the detail in this drawing, drawn for the question it was opened on, as its panel shows it.
   const open = stood.sheet;
-  const asked = open === null ? null : shown.find((panel) => panel.id === open.itemId)?.screen.content.question ?? null;
   const sheet = open === null ? null : (
-    <ReplySheet kind={open.kind} sheet={open.text} question={asked} opener={open.opener} onSend={() => sendText(open)}
-      onCommand={(yes) => void afterText(open, open.text.answerCommand(yes))} onCancel={() => over.close()} />
+    <QuestionSheet open={open} question={shown.find((panel) => panel.id === open.itemId) ?? null} busy={writes.busy} onSend={() => void send(open)}
+      onCommand={(yes) => void (open.kind === "reply" || open.kind === "no-then-chat" ? afterText(open, open.text.answerCommand(yes)) : undefined)}
+      onAnswer={(key) => answer(open.itemId, key)} onClose={() => over.close()} />
   );
 
   return { panels, shown, waits, busy: writes.busy, run, hands, sheet, over, shut: () => over.shut(), sendSheet };
@@ -278,9 +331,9 @@ export interface OpenItemsProps {
 
 // The hands of one panel's bar. What a panel of a detail never draws has a
 // hand that does nothing, or none: no option is armed, so nothing is
-// confirmed; the bar as core makes it for a detail has no More and no Chat;
-// no Context button is offered; and Not a question is not offered. Next is
-// handed only where core says what it does there.
+// confirmed; the bar as core makes it for a detail has no More, a
+// steward's, and no Chat; no Context button is offered; and Not a question
+// is not offered. Next is handed only where core says what it does there.
 function actionsOf(panel: DetailPanel, hands: PanelHands): BarActions {
   const asking = paneSession(panel.screen.item);
   return {
@@ -288,6 +341,7 @@ function actionsOf(panel: DetailPanel, hands: PanelHands): BarActions {
     confirm: NOTHING,
     reply: (event) => hands.reply(panel, event),
     more: NOTHING,
+    moreOptions: (event) => hands.moreOptions(panel, event),
     context: NOTHING,
     pane: asking === null ? null : () => hands.pane(asking),
     notAQuestion: null,

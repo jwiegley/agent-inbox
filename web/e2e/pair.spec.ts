@@ -4,7 +4,7 @@
 // terminal's question once the two comparison codes are the same. The
 // worker's own profile is paired once, by the fixture; a test that pairs,
 // fails to pair or loses its pairing does so in a profile of its own.
-import type { Page } from "@playwright/test";
+import type { BrowserContext, Page } from "@playwright/test";
 import { expect, FORBIDDEN_LINE, noteDevice, pairCode, pairIn, takeLines, test, UNAUTHORIZED_LINE } from "./fixtures";
 import { takeSettingsReports } from "./support/appPage";
 import { readEnv } from "./support/env";
@@ -161,6 +161,88 @@ test("aSecondLinkAsksBeforeItReplaces", async ({ fresh }) => {
   // Read until it holds: Health shows the pairing before for a moment after its frame stands again.
   await expect.poll(() => healthDeviceId(second.page)).toBe(second.deviceId);
   await expect(second.page.getByTestId("freshness")).toHaveAttribute("data-state", "live");
+});
+
+// Pairs `page` by the link of a new pairing named `name`, as pairIn does as
+// far as the terminal's yes: the link is opened, `button` is pressed, and the
+// terminal's question is answered once its six digits are the page's. Nothing
+// is pressed after that. The device is noted for `context`. Gives the device
+// the terminal printed, and how many entries the browser's history held
+// while the page showed the pairing screen with its code.
+async function pairAndPressNothing(context: BrowserContext, page: Page, name: string, button: "pair-button" | "pair-replace"): Promise<{ deviceId: string; entries: number }> {
+  const pairing = startPair(name);
+  try {
+    await page.goto(await pairing.link());
+    await page.getByTestId(button).click();
+    const code = await pairCode(page);
+    expect(await pairing.shown(), "the terminal's comparison code is the page's").toBe(code);
+    expect(new URL(page.url()).pathname, "the page's path while hera waits").toBe("/pair");
+    const entries = await page.evaluate(() => history.length);
+    const deviceId = await pairing.confirm();
+    noteDevice(context, deviceId);
+    return { deviceId, entries };
+  } catch (error) {
+    pairing.kill();
+    throw error;
+  }
+}
+
+// The page shows the stream with no press of anything: its rows under the
+// Inbox's heading, at the stream's path with no fragment, in a history of
+// `entries` entries, and no pairing screen.
+async function showsTheStreamUnpressed(page: Page, entries: number): Promise<void> {
+  await expect(page, "the page's address once its pairing completed").toHaveURL(/\/stream$/, { timeout: HERA_WAIT_MS });
+  await expect(page.getByTestId("app")).toHaveAttribute("data-route", "stream");
+  await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live", { timeout: HERA_WAIT_MS });
+  await expect(page.getByTestId("stream-title")).toHaveText(/^Inbox \d+/, { timeout: HERA_WAIT_MS });
+  await expect(page.getByTestId("row").first(), "a row of the stream").toBeVisible({ timeout: HERA_WAIT_MS });
+  for (const id of ["pair-code", "pair-button", "pair-replace", "pair-paste"]) await expect(page.getByTestId(id), id).toHaveCount(0);
+  expect(new URL(page.url()).hash).toBe("");
+  expect(await page.evaluate(() => history.length), "the entries of the history once the pairing completed").toBe(entries);
+}
+
+// A pairing that completes shows the inbox (the parity pass's Task 60; found
+// on 2026-11-27 by a look at a demonstration gateway and by no test, since
+// pairIn presses Health at once after the terminal's yes). The page stayed at
+// `/pair`, which is no root's and draws no list: the navigation counted the
+// Inbox's items and the first line read Live over an empty list, until John
+// pressed Inbox. Here a device of the test's own pairs by its link, over the
+// entry of the unpaired page before it, and presses nothing after the
+// terminal's yes: the stream's rows stand, at the stream's path, in a history
+// as long as it was on the pairing screen, so the pairing's entry was
+// replaced and none was written. Back shows the entry before the link's, the
+// paired page at `/` and no pairing screen, and Forward the entry that was
+// the pairing's, which is the stream's and holds no code. And the same of a
+// second link in that profile, which asks before it replaces: with Replace
+// pressed and nothing after the terminal's yes, the stream again, in the
+// entry that was the second pairing's, and the page is the second device.
+test("aPairingThatCompletesShowsTheStreamInThePairingsEntry", async ({ fresh, guard }) => {
+  const page = await fresh.newPage();
+  await page.goto("/");
+  await expect(page.getByTestId("unpaired")).toBeVisible();
+
+  const first = await pairAndPressNothing(fresh, page, uniqueName("shows"), "pair-button");
+  await showsTheStreamUnpressed(page, first.entries);
+
+  // Back, to the entry before the link's: the page is loaded there, paired, and shows no pairing screen.
+  await page.goBack();
+  await expect(page.getByTestId("app")).toHaveAttribute("data-phase", "paired");
+  expect([new URL(page.url()).pathname, new URL(page.url()).hash]).toEqual(["/", ""]);
+  for (const id of ["pair-code", "pair-button", "pair-paste", "unpaired"]) await expect(page.getByTestId(id), id).toHaveCount(0);
+  // Forward, to the entry that was the pairing's: it is the stream's.
+  await page.goForward();
+  await showsTheStreamUnpressed(page, first.entries);
+
+  // A second link in the same profile asks before it replaces, and its completion shows the stream too.
+  const second = await pairAndPressNothing(fresh, page, uniqueName("shows-again"), "pair-replace");
+  expect(second.deviceId).not.toBe(first.deviceId);
+  expect(second.entries, "the second link's entry is one more").toBe(first.entries + 1);
+  await showsTheStreamUnpressed(page, second.entries);
+  // Only now is anything pressed: Health, which reads the device the page runs as.
+  await expect.poll(() => healthDeviceId(page), { timeout: HERA_WAIT_MS }).toBe(second.deviceId);
+  await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live", { timeout: HERA_WAIT_MS });
+  // The refusals of the questions asked while hera waited, twice; once the page is live it is refused nothing.
+  takeLines(guard, FORBIDDEN_LINE);
 });
 
 test("revocationAtTheTerminalWipesTheBrowser", async ({ fresh, guard }) => {

@@ -98,10 +98,12 @@ test("the page's manifest and its icons are the gateway's own files, and the eng
   await paced(page);
   await page.goto("/");
   await expect(page.getByTestId("unpaired")).toBeVisible();
-  // The two links of the page as it was served, in their order; the build's own style sheet is the one other.
+  // The three links of the page as it was served, in their order, the tab's icon last (W7's Task 29); the build's
+  // own style sheet is the one other.
   const links = await page.locator("head link").evaluateAll((all) => all.map((link) => [link.getAttribute("rel"), link.getAttribute("href")]));
-  expect(links.filter(([rel]) => rel !== "stylesheet")).toEqual([["manifest", "/manifest.webmanifest"], ["apple-touch-icon", "/icons/apple-touch-icon.png"]]);
-  expect(links).toHaveLength(3);
+  expect(links.filter(([rel]) => rel !== "stylesheet")).toEqual([["manifest", "/manifest.webmanifest"], ["apple-touch-icon", "/icons/apple-touch-icon.png"],
+    ["icon", "/icons/icon-192.png"]]);
+  expect(links).toHaveLength(4);
 
   const served = await page.request.get("/manifest.webmanifest");
   expect([served.status(), served.headers()["content-type"], served.headers()["cache-control"]]).toEqual([200, "application/manifest+json", "no-cache"]);

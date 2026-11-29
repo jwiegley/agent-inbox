@@ -3,7 +3,8 @@
 // line, the search and its words, Recently Answered, the offline lines, the
 // two writes, and the stillness of the rows a screen draws. Groups of tests,
 // each named for where its cases come from: the plan's own, then this
-// client's, then the rows'.
+// client's, then the search kept while a screen pushed from the History is
+// in front (J53), then the rows'.
 //
 // The model takes its calls through a real answer flow over a real client on
 // a scripted hera, as the session wires it, so that what a failed call means
@@ -45,7 +46,7 @@ import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestLocks } from "../../support/locks";
 import { fixture } from "../../support/node";
 import { refusal } from "../../support/pages";
-import { ScriptedFetch } from "../../support/scriptedFetch";
+import { A_WRITE_ID, ScriptedFetch } from "../../support/scriptedFetch";
 import type { Answer as Scripted, SentRequest } from "../../support/scriptedFetch";
 
 const ORIGIN = "http://127.0.0.1:7444";
@@ -122,7 +123,7 @@ async function bench(): Promise<Bench> {
     offline: () => knobs.offline, now: clock.now, timeZone: LA, deviceId: DEVICE });
   await flow.start();
   const timing = new TimingLog(db, clock.now);
-  const model = new HistoryModel({ call: (endpoint) => (knobs.unsent ? Promise.resolve({ type: "unsent" }) : flow.call(endpoint)), flow, timing, corrected: async (itemId) => { await timing.corrected(itemId); },
+  const model = new HistoryModel({ call: (endpoint, signal) => (knobs.unsent ? Promise.resolve({ type: "unsent" }) : flow.call(endpoint, signal)), flow, timing, corrected: async (itemId) => { await timing.corrected(itemId); },
     health: () => knobs.health, offline: () => knobs.offline, mayRead: () => knobs.mayRead, offlineLine: () => OFFLINE_LINE, now: clock.now, sleep: clock.sleep,
     timeZone: LA,
     onFault: (error) => { faults.push(error); } });
@@ -146,6 +147,8 @@ function script(f: ScriptedFetch, answers: Record<string, Scripted>): void {
 const reads = (b: Bench): SentRequest[] => b.f.requests.filter((request) => request.method === "GET" && request.path === HISTORY);
 const queries = (b: Bench): string[] => reads(b).map((request) => request.query);
 const searches = (b: Bench): string[] => queries(b).filter((query) => query.includes("q="));
+// Of each search hera was sent, in the order sent, whether its request was aborted on the wire: the signal fetch was handed.
+const aborted = (b: Bench): boolean[] => reads(b).filter((request) => request.query.includes("q=")).map((request) => request.init.signal?.aborted === true);
 
 // The POSTs hera was sent to `path`, and the body of the last as its JSON spells it.
 const posts = (b: Bench, path: string): SentRequest[] => b.f.requests.filter((request) => request.method === "POST" && request.path === path);
@@ -388,7 +391,10 @@ describe("the history's model, the plan's cases (S5.4, 7.3, C3.2)", () => {
 
   // The fix wave's X9 (S5): the line follows the connection at the moment
   // it changes, by a path that publishes and reads nothing, neither a page
-  // nor the day's times: going live reads nothing by itself (Task 22's pin).
+  // nor the day's times. W5's Task 22 pinned that going live reads nothing
+  // at all; W7's Task 27 re-rules it: the read a showing owed is made as the
+  // engine turns live, by `wentLive()`, which the session calls then, after
+  // this path, and which reads nothing where nothing is owed.
   it("connectionChangedPublishesAndReadsNothing", async () => {
     const b = await shown();
     const times = vi.spyOn(b.timing, "todayAnswerDurationsMs");
@@ -398,21 +404,46 @@ describe("the history's model, the plan's cases (S5.4, 7.3, C3.2)", () => {
     expect([ids(b), view(b).line, reads(b).length, times.mock.calls.length]).toEqual([[ANSWERED, DECISION, READ], OFFLINE_LINE, 1, 0]);
     b.knobs.offline = false;
     b.model.connectionChanged();
+    b.model.wentLive();
     await settle();
+    // Nothing was owed: turning live reads nothing either.
     expect([ids(b), view(b).line, reads(b).length, times.mock.calls.length]).toEqual([[ANSWERED, DECISION, READ], null, 1, 0]);
-    // With nothing held it says so, and the read such a showing owes is still not made by the connection's change: `refresh()` makes it.
+    // With nothing held it says so, and the read such a showing owes is not made by the publishing path: `wentLive()` makes it.
     const empty = await bench();
     empty.f.on("GET", HISTORY, THREE());
     empty.knobs.offline = true;
     await empty.model.show();
+    // Not while hera is still unheard.
+    empty.model.wentLive();
     empty.knobs.offline = false;
     expect(view(empty).line).toBe(UNREACHABLE);
     empty.model.connectionChanged();
     await settle();
     expect([view(empty).line, view(empty).days, reads(empty)]).toEqual([null, [], []]);
-    empty.model.refresh();
+    // Nor while the page may show no text, which leaves the read owed.
+    empty.knobs.mayRead = false;
+    empty.model.wentLive();
     await settle();
-    expect([ids(empty), reads(empty).length]).toEqual([[ANSWERED, DECISION, READ], 1]);
+    expect(reads(empty)).toEqual([]);
+    empty.knobs.mayRead = true;
+    const at = empty.clock.now();
+    empty.model.wentLive();
+    await settle();
+    // Made at once, with no health and no minute waited for; and once: it is owed no longer.
+    expect([ids(empty), queries(empty), empty.clock.now() - at]).toEqual([[ANSWERED, DECISION, READ], ["limit=100"], 0]);
+    empty.model.wentLive();
+    await settle();
+    expect(reads(empty)).toHaveLength(1);
+    // A screen that has gone is owed nothing it could show.
+    const gone = await bench();
+    gone.f.on("GET", HISTORY, THREE());
+    gone.knobs.offline = true;
+    await gone.model.show();
+    gone.model.hide();
+    gone.knobs.offline = false;
+    gone.model.wentLive();
+    await settle();
+    expect(reads(gone)).toEqual([]);
   });
 
   // The fix wave's X9 (m41): while the page may show no text, hidden or
@@ -449,11 +480,11 @@ describe("the history's model, the plan's cases (S5.4, 7.3, C3.2)", () => {
     b.f.on("POST", "/v1/items/" + READ + "/read", accepted(H, "unread", READ));
     b.f.on("POST", "/v1/decisions/nix-steward/D-3/undo", accepted(H2, "undo-decision", NIX_CHAT));
     expect(await b.model.markUnread(sample("history-read"))).toEqual({ type: "held", holdId: H });
-    expect(lastBody(b, "/v1/items/" + READ + "/read")).toEqual({ read: false, reason: null, hold_ms: 3000 });
+    expect(lastBody(b, "/v1/items/" + READ + "/read")).toEqual({ read: false, reason: null, hold_ms: 3000, write_id: A_WRITE_ID });
     expect(b.flow.strip.get()!.text).toBe("Marked unread \u00B7 director \u00B7 Undo");
     expect(await b.model.undoDecision(sample("history-decision"))).toEqual({ type: "held", holdId: H2 });
     expect(posts(b, "/v1/decisions/nix-steward/D-3/undo")).toHaveLength(1);
-    expect(lastBody(b, "/v1/decisions/nix-steward/D-3/undo")).toEqual({ confirmed: true, hold_ms: 3000 });
+    expect(lastBody(b, "/v1/decisions/nix-steward/D-3/undo")).toEqual({ confirmed: true, hold_ms: 3000, write_id: A_WRITE_ID });
     expect(b.flow.strip.get()!.text).toBe("D-3 undo \u00B7 nix-steward \u00B7 Undo");
   });
 
@@ -520,6 +551,62 @@ describe("the history's model, this client's own cases", () => {
     await b.model.show();
     expect(reads(b)).toHaveLength(2);
     expect([view(b).days, view(b).today]).toEqual([[], "Today: 0 handled \u00B7 0 answered \u00B7 0 elsewhere \u00B7 0 read"]);
+  });
+
+  // W7's Task 27 (parked by W5's fix wave as `a showing's re-read keeps the
+  // furthest cursor, reach and unreadable count`). A showing reads the first
+  // page again a minute on; as built, that page set the cursor, the reach
+  // and the count anew, so that `More` asked again for pages already held,
+  // the day's line went while the re-read's pages were all of today, and
+  // elements counted on the later pages were counted no longer.
+  it("aShowingsReReadKeepsTheFurthestCursorReachAndCount", async () => {
+    const b = await bench();
+    const n1 = "qna:0000000000d0", a1 = "qna:000000000001", a2 = "qna:000000000002", y1 = "qna:0000000000c8";
+    // The first page ends yesterday, so a showing reads it alone; `More`, twice, reads two pages after it, each with one element that cannot be read.
+    script(b.f, { "limit=100": page([...answeredRun(1, 2, T0 - 1000), rawLeft(y1, "answered", T0 - DAY_MS)], "c1"),
+      "limit=100&cursor=c1": page([...answeredRun(101, 2, T0 - 2 * DAY_MS), 7], "c2"),
+      "limit=100&cursor=c2": page([...answeredRun(201, 2, T0 - 3 * DAY_MS), { id: "qna:not an item" }], "c3") });
+    await b.model.show();
+    await b.model.more();
+    await b.model.more();
+    expect(queries(b)).toEqual(["limit=100", "limit=100&cursor=c1", "limit=100&cursor=c2"]);
+    expect([ids(b).length, view(b).hasMore, view(b).unreadable, view(b).today])
+      .toEqual([7, true, 2, "Today: 2 handled \u00B7 2 answered \u00B7 0 elsewhere \u00B7 0 read"]);
+
+    // A minute on the screen is shown again. One item has left the stream since, with an element that cannot be read beside it, and
+    // every page the showing reads now ends today: it reads its five, and comes nowhere near the pages held.
+    const again: Record<string, Scripted> = { "limit=100": page([rawLeft(n1, "answered", T0 + 30_000), 7, ...answeredRun(1, 2, T0 - 1000)], "e1") };
+    for (let n = 1; n < HISTORY_PAGES_AT_ONCE; n += 1) again["limit=100&cursor=e" + n] = page(answeredRun(2, 1, T0 - 2000), "e" + (n + 1));
+    script(b.f, { ...again, "limit=100&cursor=c3": page(answeredRun(301, 1, T0 - 4 * DAY_MS), null) });
+    await b.clock.advance(HISTORY_REREAD_MS);
+    await b.model.show();
+    expect(queries(b).slice(3)).toEqual(["limit=100", "limit=100&cursor=e1", "limit=100&cursor=e2", "limit=100&cursor=e3", "limit=100&cursor=e4"]);
+    // The reach is still the furthest page's, three days back, so the day's line stands, with the new item counted; the count is
+    // still that of the pages held, of which the re-read's one is no more than they had; and there is still a page after them.
+    expect([ids(b).length, ids(b)[0], view(b).hasMore, view(b).unreadable, view(b).today])
+      .toEqual([8, n1, true, 2, "Today: 3 handled \u00B7 3 answered \u00B7 0 elsewhere \u00B7 0 read"]);
+    // `More` goes on from the furthest page held, not from where the re-read stopped.
+    await b.model.more();
+    expect(queries(b).at(-1)).toBe("limit=100&cursor=c3");
+    expect([ids(b).length, view(b).hasMore, view(b).unreadable]).toEqual([9, false, 2]);
+
+    // The last page is held: a re-read that stops at its first page, which ends yesterday, leaves no page to ask for.
+    script(b.f, { "limit=100": page([rawLeft(n1, "answered", T0 + 30_000), ...answeredRun(1, 2, T0 - 1000), rawLeft(y1, "answered", T0 - DAY_MS)], "f1") });
+    await b.clock.advance(HISTORY_REREAD_MS);
+    await b.model.show();
+    expect([reads(b).length, ids(b).length, ids(b).slice(0, 4), view(b).hasMore, view(b).unreadable]).toEqual([10, 9, [n1, a1, a2, y1], false, 2]);
+    await b.model.more();
+    expect(reads(b)).toHaveLength(10);
+    // A re-read that counts more elements than the pages held had says so: the count is never less than what the pages just read hold.
+    script(b.f, { "limit=100": page([7, 7, 7, rawLeft(n1, "answered", T0 + 30_000), rawLeft(y1, "answered", T0 - DAY_MS)], "f1") });
+    await b.clock.advance(HISTORY_REREAD_MS);
+    await b.model.show();
+    expect([view(b).hasMore, view(b).unreadable]).toEqual([false, 3]);
+    // And one that comes as far as the pages held, here to the last page, is the count anew: of the pages as last read.
+    script(b.f, { "limit=100": page([rawLeft(n1, "answered", T0 + 30_000), { id: "qna:not an item" }], null) });
+    await b.clock.advance(HISTORY_REREAD_MS);
+    await b.model.show();
+    expect([view(b).hasMore, view(b).unreadable, ids(b).length]).toEqual([false, 1, 9]);
   });
 
   it("of two snapshots of one item the greater rev stays, and an element that cannot be read is counted and not shown", async () => {
@@ -608,6 +695,81 @@ describe("the history's model, this client's own cases", () => {
   });
 
   // The search
+
+  // W7's Task 27 (parked by W5 as `a search that is cancelled on the wire
+  // once John has typed past it`). As built a call was given no signal: the
+  // ask for words typed past was let end, and hera did its work for an
+  // answer the model dropped. hera counts the read as it arrives, so the
+  // abort saves the answer's work and not the read's place in the minute.
+  it("aSearchTypedPastIsAbortedOnTheWire", async () => {
+    const b = await shown(), replies: ((answer: Scripted) => void)[] = [];
+    b.f.on("GET", HISTORY, () => new Promise<Scripted>((resolve) => {
+      replies.push(resolve);
+    }));
+    b.model.typed("ze");
+    await b.clock.advance(400);
+    expect([searches(b), aborted(b)]).toEqual([["q=ze&limit=200"], [false]]);
+    // John types on: the ask is aborted at the keystroke, before the pause of the new words has had its time.
+    b.model.typed("zeb");
+    await settle();
+    expect([searches(b), aborted(b)]).toEqual([["q=ze&limit=200"], [true]]);
+    // An aborted call ends as one that got no answer, and that is read of nothing: no line, and the words in the field are being asked for.
+    expect([view(b).search, view(b).line, view(b).loading]).toEqual([{ type: "asking" }, null, false]);
+    await b.clock.advance(400);
+    expect([searches(b), aborted(b)]).toEqual([["q=ze&limit=200", "q=zeb&limit=200"], [true, false]]);
+    // hera's answer to the first, were it on its way already, changes nothing.
+    replies[0]!(page([raw("history-noise")], null));
+    await settle();
+    expect([view(b).search, ids(b)]).toEqual([{ type: "asking" }, []]);
+    replies[1]!(page([raw("history-decision")], "s1"));
+    await settle();
+    expect([view(b).search?.type, ids(b), aborted(b)]).toEqual(["found", [DECISION], [true, false]]);
+
+    // A later page is an ask of its search too: words typed past it abort it.
+    const more = b.model.more();
+    await settle();
+    expect([searches(b).at(-1), aborted(b).at(-1), view(b).loading]).toEqual(["q=zeb&limit=200&cursor=s1", false, true]);
+    b.model.typed("zebr");
+    await more;
+    expect([aborted(b), view(b).search, view(b).loading]).toEqual([[true, false, true], { type: "asking" }, false]);
+
+    // The same words typed again, with other blanks, are not typed past: their ask may still answer while the pause runs, and is
+    // aborted only as the later ask for them goes out, whose answer is the one read from then on.
+    await b.clock.advance(400);
+    b.model.typed("zebr ");
+    await b.clock.advance(399);
+    expect([searches(b).slice(3), aborted(b).slice(3)]).toEqual([["q=zebr&limit=200"], [false]]);
+    await b.clock.advance(1);
+    expect([searches(b).slice(3), aborted(b).slice(3)]).toEqual([["q=zebr&limit=200", "q=zebr&limit=200"], [true, false]]);
+
+    // Words typed past and typed again at once: the aborted ask, which ends as one that got no answer, ends nothing of the new
+    // search of the same words, which is still being asked for.
+    b.model.typed("");
+    expect(view(b).search).toBeNull();
+    b.model.typed("zebr");
+    await settle();
+    expect([aborted(b).slice(3), view(b).search]).toEqual([[true, true], { type: "asking" }]);
+    expect(searches(b)).toEqual(["q=ze&limit=200", "q=zeb&limit=200", "q=zeb&limit=200&cursor=s1", "q=zebr&limit=200", "q=zebr&limit=200"]);
+    // The screen that goes, and a purge, abort the ask that is out as they end its search.
+    await b.clock.advance(400);
+    expect(aborted(b).slice(5)).toEqual([false]);
+    b.model.hide();
+    await settle();
+    expect([aborted(b).slice(5), view(b).search]).toEqual([[true], null]);
+    await b.model.show();
+    b.model.typed("zebra");
+    await b.clock.advance(400);
+    b.model.forget();
+    await settle();
+    expect([aborted(b).slice(5), view(b).search, view(b).days]).toEqual([[true, true], null, []]);
+    // An ask that was answered is never aborted afterwards.
+    b.f.on("GET", HISTORY, page([raw("history-decision")], null));
+    b.model.typed("zeb");
+    await b.clock.advance(400);
+    b.model.typed("zebr");
+    await settle();
+    expect([searches(b).slice(7), aborted(b).slice(7)]).toEqual([["q=zeb&limit=200"], [false]]);
+  });
 
   it("a stale answer is never shown", async () => {
     const b = await shown();
@@ -968,6 +1130,148 @@ describe("the history's model, this client's own cases", () => {
     b.f.on("POST", "/v1/items/" + id + "/read", accepted(H, "unread", id));
     expect((await b.model.markUnread(withheld)).type).toBe("held");
     expect(b.flow.strip.get()!.text).toBe("Marked unread \u00B7 Undo");
+  });
+});
+
+// John's decision J53, "Keep the search" (W7's Task 48; the plan's decision
+// 22): a screen that goes because a screen it pushed itself came in front
+// says where it stood (`hide` with a place), and the model keeps the search,
+// its results and the words typed beside that place, in memory alone, until
+// the History is shown again, a purge comes, or the screen goes with nothing
+// pushed. Nothing is asked of hera for the search at the return.
+describe("the history's model: a search kept while a screen pushed from the History is in front (J53)", () => {
+  // The two items a search of `zebra` finds, as hera's one page of it: the decision, which is the newer, and the read notice.
+  const TWO = (): Scripted => page([raw("history-read"), raw("history-decision")], null);
+  // The ids of the items a search has found, in hera's order; null while it has found none.
+  const found = (b: Bench): string[] | null => {
+    const search = view(b).search;
+    return search?.type === "found" ? search.results.items.map((item) => item.id) : null;
+  };
+
+  // A bench that is shown, with `zebra` typed and found: the two items.
+  async function searched(): Promise<Bench> {
+    const b = await shown();
+    b.f.on("GET", HISTORY, TWO());
+    b.model.typed("zebra");
+    await b.clock.advance(400);
+    expect([view(b).search?.type, view(b).typed, ids(b), searches(b)]).toEqual(["found", "zebra", [DECISION, READ], ["q=zebra&limit=200"]]);
+    return b;
+  }
+
+  it("aSearchIsKeptWhileAScreenPushedFromTheHistoryIsInFront", async () => {
+    const b = await searched(), before = view(b).search, asked = reads(b).length;
+    b.model.hide({ selected: READ, offset: 640 });
+    // While the pushed screen is in front the model holds what it held.
+    expect([view(b).typed, view(b).search]).toEqual(["zebra", before]);
+    await b.model.show();
+    expect(view(b).typed).toBe("zebra");
+    expect(view(b).search).toEqual(before);
+    expect([view(b).search?.type, found(b), ids(b)]).toEqual(["found", [READ, DECISION], [DECISION, READ]]);
+    // Nothing was asked of hera since the hide: no search, and no page, the pages being a moment old.
+    expect([searches(b), reads(b).length - asked, b.clock.pending]).toEqual([["q=zebra&limit=200"], 0, 0]);
+    // The place is given once, and then forgotten.
+    expect(b.model.takePlace()).toEqual({ selected: READ, offset: 640 });
+    expect(b.model.takePlace()).toBeNull();
+    // The search given back is the field's search as before: a blank text ends it, and the pages show.
+    b.model.typed("");
+    expect([view(b).search, ids(b)]).toEqual([null, [ANSWERED, DECISION, READ]]);
+  });
+
+  it("aKeptSearchFollowsTheStreamWhileItsScreenIsAway", async () => {
+    const b = await searched(), asked = reads(b).length;
+    b.model.hide({ selected: READ, offset: 640 });
+    // The first item is back in its run while the pushed screen is in front.
+    b.model.departed([{ ...sample("history-decision"), stream: "rest", state: "open", reason: null }]);
+    await b.model.show();
+    expect([view(b).typed, view(b).search?.type, found(b), ids(b)]).toEqual(["zebra", "found", [READ], [READ]]);
+    expect([searches(b), reads(b).length - asked]).toEqual([["q=zebra&limit=200"], 0]);
+    expect(b.model.takePlace()).toEqual({ selected: READ, offset: 640 });
+  });
+
+  it("aSearchsAnswerThatComesWhileItsScreenIsAwayIsKept", async () => {
+    // The ask is out when the screen goes: it is not aborted, and its page is the search's.
+    const out = await shown(), held = gate(out.f, TWO());
+    out.model.typed("zebra");
+    await out.clock.advance(400);
+    expect([searches(out), view(out).search]).toEqual([["q=zebra&limit=200"], { type: "asking" }]);
+    out.model.hide({ selected: null, offset: 0 });
+    await settle();
+    expect([aborted(out), view(out).search, view(out).typed]).toEqual([[false], { type: "asking" }, "zebra"]);
+    held.open();
+    await settle();
+    await out.model.show();
+    expect([view(out).typed, view(out).search?.type, found(out), searches(out)]).toEqual(["zebra", "found", [READ, DECISION], ["q=zebra&limit=200"]]);
+
+    // The pause before the ask still runs when the screen goes: it is kept running, and hera is asked once at its end.
+    const paused = await shown();
+    paused.f.on("GET", HISTORY, TWO());
+    paused.model.typed("zebra");
+    await paused.clock.advance(399);
+    paused.model.hide({ selected: null, offset: 0 });
+    expect([searches(paused), paused.clock.pending]).toEqual([[], 1]);
+    await paused.clock.advance(1);
+    await paused.model.show();
+    expect([view(paused).typed, view(paused).search?.type, found(paused), searches(paused)]).toEqual(["zebra", "found", [READ, DECISION], ["q=zebra&limit=200"]]);
+  });
+
+  it("aKeptSearchGoesAtAPurge", async () => {
+    const b = await searched();
+    b.model.hide({ selected: READ, offset: 640 });
+    b.model.forget();
+    expect([view(b).typed, view(b).search, view(b).days]).toEqual(["", null, []]);
+    b.f.on("GET", HISTORY, THREE());
+    await b.model.show();
+    expect([view(b).typed, view(b).search, ids(b)]).toEqual(["", null, [ANSWERED, DECISION, READ]]);
+    expect(b.model.takePlace()).toBeNull();
+    // Nothing of the search is asked after the purge: the one search, and the pages read anew.
+    expect([searches(b), reads(b).at(-1)!.query]).toEqual([["q=zebra&limit=200"], "limit=100"]);
+  });
+
+  // The plan's decision 22: the memory is one, and J53's "place" covers a History with no search on.
+  it("aPlaceIsKeptWithNoSearchOn", async () => {
+    const b = await shown();
+    b.model.hide({ selected: ANSWERED, offset: 640 });
+    await b.model.show();
+    expect([view(b).typed, view(b).search, ids(b)]).toEqual(["", null, [ANSWERED, DECISION, READ]]);
+    expect(b.model.takePlace()).toEqual({ selected: ANSWERED, offset: 640 });
+    expect(b.model.takePlace()).toBeNull();
+    // A purge in the show's stead takes the place at once.
+    b.model.hide({ selected: ANSWERED, offset: 640 });
+    b.model.forget();
+    expect(b.model.takePlace()).toBeNull();
+    // And a screen that goes with nothing pushed leaves no place of an earlier going behind.
+    b.model.hide({ selected: ANSWERED, offset: 640 });
+    b.model.hide();
+    expect(b.model.takePlace()).toBeNull();
+  });
+
+  // `theWordsOfASearchAreKeptNowhereButTheModelAndTheRequest`, run across a hide with a place and a show: the same expectations.
+  it("theWordsOfAKeptSearchAreStillKeptNowhereButTheModelAndTheRequest", async () => {
+    const b = await shown();
+    b.model.typed("zebra crossing");
+    await b.clock.advance(400);
+    expect(searches(b).map((query) => new URLSearchParams(query).get("q"))).toEqual(["zebra crossing"]);
+    expect([view(b).search?.type, view(b).typed]).toEqual(["found", "zebra crossing"]);
+    expect(await everythingStored(b.db)).not.toContain("zebra");
+    b.model.hide({ selected: ANSWERED, offset: 640 });
+    // Kept, the words are the model's still, and in no store.
+    expect([view(b).search?.type, view(b).typed]).toEqual(["found", "zebra crossing"]);
+    expect(await everythingStored(b.db)).not.toContain("zebra");
+    await b.clock.advance(HISTORY_REREAD_MS);
+    await b.model.show();
+    expect([view(b).search?.type, view(b).typed]).toEqual(["found", "zebra crossing"]);
+    // The showing reads the pages, a minute on, and asks for no search: the one request that carried the words is the only one.
+    expect([reads(b).length, searches(b).length, reads(b).at(-1)!.query]).toEqual([3, 1, "limit=100"]);
+    expect(await everythingStored(b.db)).not.toContain("zebra");
+    // The place holds an item's id and a number, and none of the words.
+    const place = b.model.takePlace();
+    expect(place).toEqual({ selected: ANSWERED, offset: 640 });
+    expect(JSON.stringify(place)).not.toContain("zebra");
+    // The screen that then goes with nothing pushed takes the search and its words, as built.
+    b.model.hide();
+    expect([view(b).search, view(b).typed]).toEqual([null, ""]);
+    expect(ids(b), "the pages stay").toEqual([ANSWERED, DECISION, READ]);
+    expect(await everythingStored(b.db)).not.toContain("zebra");
   });
 });
 

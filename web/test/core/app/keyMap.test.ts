@@ -125,7 +125,7 @@ const chat: KeyContext = { screen: "chat", fieldFocused: false, sheetOpen: false
 // `screen` with no field focused, no sheet open and nothing armed, but for what `o` says.
 const ctx = (screen: KeyContext["screen"], o: Partial<KeyContext> = {}): KeyContext => ({ screen, fieldFocused: false, sheetOpen: false, armed: false, ...o });
 // Every screen the key map knows.
-const SCREENS = ["stream", "item", "chat", "fleet", "history", "health", "settings"] as const;
+const SCREENS = ["stream", "item", "chat", "fleet", "pane", "history", "health", "settings"] as const;
 
 describe("the plan's own cases", () => {
   it("table", () => {
@@ -213,20 +213,69 @@ describe("the plan's own cases", () => {
 
   // The Fleet's row of the table (section 8: J, K, O, C, P), as the plan of
   // W4 gives it, and the inspector's key, I, which is an action on the stream
-  // and on an item too and none on a chat, whose row lists no I.
+  // and on an item too, and on a chat since W7 (below).
   it("theFleetsKeysAndTheInspectors", () => {
     const fleet: KeyContext = { screen: "fleet", fieldFocused: false, sheetOpen: false, armed: false };
     expect(["j", "ArrowDown", "k", "ArrowUp", "Enter", "o", "c", "p", "z", "Escape", "i"].map((k) => keyAction(press(k), fleet)?.type))
       .toEqual(["next", "next", "previous", "previous", "open", "open", "chat", "pane", "undo", "escape", "inspector"]);
     for (const k of ["1", "9", "y", "n", "r", "e", " ", "g"]) expect(keyAction(press(k), fleet), k).toBeNull();
     expect(["/", "?"].map((k) => keyAction(press(k), fleet)?.type)).toEqual(["search", "keyMap"]);    // W5's, on every screen
-    for (const screen of ["stream", "item"] as const) expect(keyAction(press("I"), { ...fleet, screen })).toEqual({ type: "inspector" });
-    expect(keyAction(press("i"), { ...fleet, screen: "chat" })).toBeNull();
+    for (const screen of ["stream", "item", "chat"] as const) expect(keyAction(press("I"), { ...fleet, screen })).toEqual({ type: "inspector" });
     expect(keyAction(press("i", { repeat: true }), fleet)).toBeNull();
     expect(keyAction(press("i", { meta: true }), fleet)).toBeNull();
     expect(keyAction(press("i"), { ...fleet, fieldFocused: true })).toBeNull();
     expect(keyAction(press("i"), { ...fleet, sheetOpen: true })).toBeNull();
     expect(keyAction(press("Escape"), { ...fleet, sheetOpen: true })).toEqual({ type: "escape" });
+  });
+
+  // W7's Task 25. The pane is a screen of the map's own (section 8's Pane
+  // row), and no longer read under the Fleet's name: the keys made while a
+  // pane is in front are its own row, which the key help draws under its own
+  // group, last. They are those of the list it stands beside from 700, J, K,
+  // the arrows, Return and O, and beside the Fleet's list C and P for the
+  // selected row; Z, Escape and the inspector's I, as on the screens it is
+  // pushed over. No key answers there, replies, marks read or pages.
+  it("thePanesKeysStandUnderTheirOwnGroup", () => {
+    const pane = ctx("pane");
+    expect(["j", "ArrowDown", "k", "ArrowUp", "Enter", "o", "c", "p", "z", "Escape", "i"].map((k) => keyAction(press(k), pane)?.type))
+      .toEqual(["next", "next", "previous", "previous", "open", "open", "chat", "pane", "undo", "escape", "inspector"]);
+    for (const k of ["1", "9", "y", "n", "r", "e", " ", "g"]) expect(keyAction(press(k), pane), k).toBeNull();
+    expect(keyAction(press("Enter"), ctx("pane", { armed: true }))).toEqual({ type: "open" });        // nothing is armed on a pane: Return confirms nothing
+    expect(["/", "?"].map((k) => keyAction(press(k), pane)?.type)).toEqual(["search", "keyMap"]);
+    // The guards of a bare key stand, and the pane's box keeps its arrows and its Space while it has the focus.
+    for (const k of ["j", "k", "Enter", "o", "c", "p", "z", "i"]) {
+      expect(keyAction(press(k, { repeat: true }), pane), k).toBeNull();
+      expect(keyAction(press(k, { shift: true }), pane), k).toBeNull();
+      expect(keyAction(press(k), ctx("pane", { fieldFocused: true })), k).toBeNull();
+      expect(keyAction(press(k), ctx("pane", { sheetOpen: true })), k).toBeNull();
+    }
+    expect(["ArrowDown", "ArrowUp", " ", "j", "k"].map((k) => keyAction(press(k), ctx("pane", { scrollFocused: true }))?.type)).toEqual([undefined, undefined, undefined, "next", "previous"]);
+    // The help: the group `pane` stands after the Fleet's, with the pane's own rows in the probes' order, and what stands anywhere stands on a pane too.
+    const help = keyHelp();
+    expect(help.map((group) => group.group)).toEqual(["anywhere", "stream", "item", "chat", "fleet", "pane"]);
+    const rows = help.find((group) => group.group === "pane")?.rows ?? [];
+    expect(rows.map((row) => [row.presses.map((one) => one.key), row.action.type])).toEqual([[["j"], "next"], [["ArrowDown"], "next"], [["k"], "previous"], [["ArrowUp"], "previous"],
+      [["Enter"], "open"], [["o"], "open"], [["c"], "chat"], [["p"], "pane"], [["i"], "inspector"]]);
+    for (const row of rows) expect(keyAction(row.presses[0]!, pane), row.presses[0]!.key).toEqual(row.action);
+    for (const row of help.find((group) => group.group === "anywhere")?.rows ?? [])
+      if (row.presses.length === 1) expect(keyAction(row.presses[0]!, pane), row.presses[0]!.key).toEqual(row.action);
+  });
+
+  // W7's Task 25. Beside a chat the inspector is offered as beside an item
+  // (a chat is an item, and opens at an item's path), and its button stands
+  // in the chat's bar: so its key, I, is made on a chat too, while no field
+  // has the focus. In the composer the letter is text.
+  it("iTogglesTheInspectorBesideAChatWhileNoFieldHasTheFocus", () => {
+    expect([keyAction(press("i"), chat), keyAction(press("I"), chat), keyAction(press("i"), { ...chat, listFocused: true })])
+      .toEqual([{ type: "inspector" }, { type: "inspector" }, { type: "inspector" }]);
+    expect(keyAction(press("i"), writing), "typed into the composer").toBeNull();
+    expect(keyAction(press("i"), { ...chat, sheetOpen: true }), "under a sheet").toBeNull();
+    for (const held of [{ repeat: true }, { shift: true }, { meta: true }, { ctrl: true }, { alt: true }, { composing: true }] as Partial<KeyPress>[])
+      expect(keyAction(press("i", held), chat), JSON.stringify(held)).toBeNull();
+    // The key help's chat group names it, last, as the probes have it.
+    const rows = keyHelp().find((group) => group.group === "chat")?.rows ?? [];
+    expect(rows.map((row) => [row.presses.map((one) => (one.meta ? "Cmd-" : "") + (one.shift ? "Shift-" : "") + one.key).join(" "), row.action.type])).toEqual([["j", "next"],
+      ["ArrowDown", "next"], ["c", "chat"], ["p", "pane"], ["e", "markReadOrDone"], ["Cmd-Enter", "send"], ["Cmd-Shift-Enter", "sendAndNext"], ["i", "inspector"]]);
   });
 
   // X4 of W4's fix wave (plan Task 22: the pane's box takes the focus so
@@ -322,7 +371,7 @@ describe("the plan's own cases", () => {
 
   it("theHelpIsWhatTheMapGivesAndNothingElse", () => {            // A7
     const help = keyHelp();
-    expect(help.map((g) => g.group)).toEqual(["anywhere", "stream", "item", "chat", "fleet"].filter((g) => help.some((h) => h.group === g)));
+    expect(help.map((g) => g.group)).toEqual(["anywhere", "stream", "item", "chat", "fleet", "pane"].filter((g) => help.some((h) => h.group === g)));
     const rowsOf = (group: string) => help.find((g) => g.group === group)!.rows;
     const has = (group: string, key: string, type: string, mods: object = {}) =>
       rowsOf(group).some((r) => r.presses.length === 1 && r.presses[0]!.key === key && r.action.type === type && Object.entries(mods).every(([k, v]) => (r.presses[0] as never)[k] === v));
@@ -1028,9 +1077,9 @@ describe("the key map, on what no Swift test holds", () => {
   });
 
   // The help whole, row by row in the probes' order: what stands anywhere,
-  // then each screen's own. No group for the pane, of which the map knows no
-  // screen, nor for the History, Health or Settings, whose every binding is a
-  // row of `anywhere` or the stream's own under the same key.
+  // then each screen's own, the pane's last (W7's Task 25). No group for the
+  // History, Health or Settings, whose every binding is a row of `anywhere`
+  // or the stream's own under the same key.
   it("theHelpsRowsGroupByGroup", () => {
     const named = (probe: KeyPress): string => (probe.meta ? "Cmd-" : "") + (probe.shift ? "Shift-" : "") + probe.key;
     const said = (row: KeyHelpRow): string => row.presses.map(named).join(" then ") + ": " + (row.action.type === "choose" ? "choose " + row.action.index : row.action.type);
@@ -1042,8 +1091,9 @@ describe("the key map, on what no Swift test holds", () => {
       ["stream", ["j: next", "ArrowDown: next", "k: previous", "ArrowUp: previous", "Enter: open", "o: open", ...digits, "y: yes", "n: no", "e: markReadOrDone", "i: inspector"]],
       ["item", ["j: next", "ArrowDown: next", "k: previous", "ArrowUp: previous", "Enter: confirm", ...digits, "y: yes", "n: no", "r: reply", "c: chat", "p: pane", "e: markReadOrDone",
         " : pageDown", "Shift- : pageUp", "i: inspector"]],
-      ["chat", ["j: next", "ArrowDown: next", "c: chat", "p: pane", "e: markReadOrDone", "Cmd-Enter: send", "Cmd-Shift-Enter: sendAndNext"]],
+      ["chat", ["j: next", "ArrowDown: next", "c: chat", "p: pane", "e: markReadOrDone", "Cmd-Enter: send", "Cmd-Shift-Enter: sendAndNext", "i: inspector"]],
       ["fleet", ["j: next", "ArrowDown: next", "k: previous", "ArrowUp: previous", "Enter: open", "o: open", "c: chat", "p: pane", "i: inspector"]],
+      ["pane", ["j: next", "ArrowDown: next", "k: previous", "ArrowUp: previous", "Enter: open", "o: open", "c: chat", "p: pane", "i: inspector"]],
     ]);
     // Each call gives rows of its own: a caller that changes one changes no other's.
     const first = help[0]?.rows[0];
@@ -1085,6 +1135,7 @@ describe("the key map, on what no Swift test holds", () => {
       expect(new Set(said).size, group.group).toBe(said.length);
       if (group.group !== "anywhere") for (const row of group.rows) expect(rowsOf("anywhere").some((one) => JSON.stringify(one) === JSON.stringify(row)), group.group).toBe(false);
     }
-    expect(help.some((group) => group.group === "pane")).toBe(false);
+    // The pane's group is filled (W7's Task 25): the map knows the pane as a screen.
+    expect(rowsOf("pane").length).toBeGreaterThan(0);
   });
 });

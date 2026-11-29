@@ -186,14 +186,6 @@ function servedNow(): string {
   return formatWireTime(clock.now());
 }
 
-// The alarms that the records `from` to `to` raise where each is an answer
-// John gave from this browser whose row the journal has let go: false, every
-// one, and in the order the store gives the standing alarms raised at one
-// moment.
-function ownStrangers(from: number, to: number): string[] {
-  return Array.from({ length: to - from + 1 }, (_, index) => "stranger:" + idOf(from + index));
-}
-
 // The first window, `watch`, with an audit of records 1 to `n` verified to
 // its head, each an answer John gave from this browser, and 40 days on: the
 // journal has let go of their rows. The first page ever was an empty audit,
@@ -277,9 +269,11 @@ describe("SyncEngineContractTests.swift", () => {
     const kept = { seq: 905, hash: A1.h2 };
     await state.commit({ checkpoint: kept, raise: [] });
     await take({ audit: auditPage([], { head: 3 }), serverTime: SERVED });
-    // The rewind's id is its own here, where the Swift's is `chain:905` (the port ledger).
-    expect(standing()).toEqual([["rewind:905", "The audit ends before this device's checkpoint at record 905."]]);
-    expect(L.auditEndsBeforeCheckpoint(905)).toBe("The audit ends before this device's checkpoint at record 905.");
+    // The rewind's id is its own here, where the Swift's is `chain:905`, and
+    // the web's line carries the instruction after the Swift's: a web
+    // device's rewound audit asks for a new pairing (J51; the port ledger).
+    expect(standing()).toEqual([["rewind:905", "The audit ends before this device's checkpoint at record 905. Pair this browser again."]]);
+    expect(L.auditRewound(905)).toBe("The audit ends before this device's checkpoint at record 905. Pair this browser again.");
     expect(watch.alarms.get()[0]!.kind).toBe("chainRewound");
     expect([await state.checkpoint(), await state.verifiedAtMs()]).toEqual([kept, null]);
   });
@@ -340,7 +334,7 @@ describe("SyncEngineTests.swift", () => {
     next[0] = { ...next[0]!, answer_id: SIGNED }; next[1] = { ...next[1]!, answer_id: STRANGE };
     await journal.record(SIGNED, "answer", T0);
     watch.took(change({ audit: auditPage(next) })); await watch.idle();
-    expect(watch.alarms.get().map((a) => [a.id, a.text])).toEqual([["stranger:" + STRANGE, "An answer was recorded in your Phone Safari's name that it did not send"]]);
+    expect(watch.alarms.get().map((a) => [a.id, a.text])).toEqual([["stranger:" + STRANGE, "An action was recorded in your Phone Safari's name that it did not take."]]);
     expect(await state.floor()).toBe(2);
   });
 });
@@ -367,7 +361,8 @@ describe("AuditPrunedVerdictTests.swift", () => {
     // Record 501 does not link to the base's hash.
     await take({ audit: auditPage(await chain(501, 501), { head: 501, base }), serverTime: SERVED });
     const at = formatWireTime(clock.now());
-    expect(watch.alarms.get()).toEqual([chainPruned(10, at), chainBroken(501, at)]);
+    // The break carries its record, as hera served it, for John's Acknowledge to adopt (J50); the prune's alarm carries none.
+    expect(watch.alarms.get()).toEqual([chainPruned(10, at), chainBroken(501, at, (await chain(501, 501))[0]!.hash)]);
     expect([await state.checkpoint(), await state.verifiedAtMs()]).toEqual([checkpoint, null]);
   });
 });
@@ -401,6 +396,71 @@ describe("the watch's own (the design's 5.5 and 7.8)", () => {
     expect([standing(), await seqOf()]).toEqual([[], 3]);
   });
 
+  // John's decision J54 (W7's Task 8; C2.4, C3.1): a signed write that is no
+  // answer and no message is held to the journal by the `write_id` its
+  // summary serves, and a stranger's raises the alarm an answer's does, under
+  // the one line the lines have for it.
+  it("aWriteInThisDevicesNameThatItDidNotSignRaisesItsAlarm", async () => {
+    watch.took(change({ audit: auditPage(await chain(1, 2)), roster: [dev(OWN, { name: "Phone Safari" })] })); await watch.idle();     // the floor is 2
+    const next = (await chain(3, 7)).map((r) => ({ ...r, device_id: OWN }));
+    // A Mark read this browser signed and its hold's record, which names the same id; a router approval it did not sign; that id again in
+    // another device's name; and what hera records by itself of a hold's end, which names no id.
+    next[0] = { ...next[0]!, op: "read", write_id: SIGNED }; next[1] = { ...next[1]!, op: "hold-place", write_id: SIGNED };
+    next[2] = { ...next[2]!, op: "router-approve", write_id: STRANGE }; next[3] = { ...next[3]!, op: "read", device_id: "0123456789ab", write_id: STRANGE };
+    next[4] = { ...next[4]!, op: "hold-apply" };
+    await journal.record(SIGNED, "write", T0);
+    watch.took(change({ audit: auditPage(next) })); await watch.idle();
+    expect(watch.alarms.get().map((a) => [a.id, a.text])).toEqual([["stranger:" + STRANGE, "An action was recorded in your Phone Safari's name that it did not take."]]);
+    expect([await state.floor(), await seqOf()]).toEqual([2, 7]);
+  });
+
+  // W7's Task 50 (the whole-branch review's seat G, answer 3; C2.4, C3.1): a
+  // chat opened with no hold names a `write_id` in its record since, so one
+  // that this browser did not open is a stranger's like any other write, and
+  // its own opening, journaled before it was signed, raises nothing. A record
+  // of an opening that names no id, as hera wrote them before, is held to
+  // nothing.
+  it("aChatOpenedInThisDevicesNameThatItDidNotOpenRaisesItsAlarm", async () => {
+    watch.took(change({ audit: auditPage(await chain(1, 2)), roster: [dev(OWN, { name: "Phone Safari" })] })); await watch.idle();     // the floor is 2
+    const next = (await chain(3, 5)).map((r) => ({ ...r, op: "chat", device_id: OWN }));
+    next[0] = { ...next[0]!, write_id: SIGNED }; next[1] = { ...next[1]!, write_id: STRANGE };
+    await journal.record(SIGNED, "write", T0);
+    watch.took(change({ audit: auditPage(next) })); await watch.idle();
+    expect(watch.alarms.get().map((a) => a.id)).toEqual(["stranger:" + STRANGE]);
+    expect([await state.floor(), await seqOf()]).toEqual([2, 5]);
+  });
+
+  it("aWriteAnotherTabSignedRaisesNone", async () => {
+    await take({ audit: auditPage(await chain(1, 2)) });
+    // Another tab of the browser signs the write: its journal is the one database's (7.8).
+    const other = await openDb(factory);
+    await new Journal(other).record(SIGNED, "write", T0);
+    await take({ audit: auditPage((await chain(3, 3)).map((r) => ({ ...r, op: "more", device_id: OWN, write_id: SIGNED }))) });
+    expect([standing(), await seqOf()]).toEqual([[], 3]);
+  });
+
+  // The first review of W7's Task 8 (C2.4): the ids of this device's own
+  // records are served to whoever holds its key, and the journal keeps every
+  // one of them. So an id vouches only for a record that names it as what
+  // this browser signed it as: an answer's id under a router approval, and a
+  // write's id under an answer, each raise the stranger's alarm.
+  it("aWriteUnderAnIdThisDeviceSignedAsAnAnswersRaisesItsAlarmAndAnAnswerUnderAWritesToo", async () => {
+    const MARKED = "cccccccc-0000-4000-8000-000000000003";
+    watch.took(change({ audit: auditPage(await chain(1, 2)), roster: [dev(OWN, { name: "Phone Safari" })] })); await watch.idle();     // the floor is 2
+    await journal.record(SIGNED, "answer", T0); await journal.record(MARKED, "write", T0);
+    const next = (await chain(3, 8)).map((r) => ({ ...r, device_id: OWN }));
+    // What this browser signed: an answer, its hold, and a Mark read. Then what it did not: a router approval under the answer's id, and an
+    // answer under the mark's id; and the answer's id as a write's in another device's name, which is no record of this device's.
+    next[0] = { ...next[0]!, op: "answer", answer_id: SIGNED }; next[1] = { ...next[1]!, op: "hold-place", answer_id: SIGNED };
+    next[2] = { ...next[2]!, op: "read", write_id: MARKED };
+    next[3] = { ...next[3]!, op: "router-approve", write_id: SIGNED }; next[4] = { ...next[4]!, op: "answer", answer_id: MARKED };
+    next[5] = { ...next[5]!, op: "read", device_id: "0123456789ab", write_id: SIGNED };
+    watch.took(change({ audit: auditPage(next) })); await watch.idle();
+    const line = "An action was recorded in your Phone Safari's name that it did not take.";
+    expect(watch.alarms.get().map((a) => [a.id, a.text])).toEqual([["stranger:" + SIGNED, line], ["stranger:" + MARKED, line]]);
+    expect([await state.floor(), await seqOf()]).toEqual([2, 8]);
+  });
+
   it("answersFromBeforeTheJournalExistedRaiseNothing", async () => {
     const records = (await chain(1, 3)).map((r) => ({ ...r, device_id: OWN, answer_id: STRANGE }));
     await take({ audit: auditPage(records, { head: 5, more: true }) });
@@ -414,7 +474,7 @@ describe("the watch's own (the design's 5.5 and 7.8)", () => {
   it("theStrangersNameIsThisBrowserBeforeAnyRosterNamesTheDevice", async () => {
     await take({ audit: auditPage([]) });
     await take({ audit: auditPage((await chain(1, 1)).map((r) => ({ ...r, device_id: OWN, answer_id: STRANGE }))), roster: [dev("aaaaaaaaaaaa")] });
-    expect(standing()).toEqual([["stranger:" + STRANGE, "An answer was recorded in your this browser's name that it did not send"]]);
+    expect(standing()).toEqual([["stranger:" + STRANGE, "An action was recorded in your this browser's name that it did not take."]]);
   });
 
   it("aDevicePairedElsewhereRaisesOneAlarmOnThisBrowser", async () => {   // Review Focus 5
@@ -461,13 +521,114 @@ describe("the watch's own (the design's 5.5 and 7.8)", () => {
     expect([standing(), await watch.auditAfter()]).toEqual([[], { seq: 0, verified: true }]);
   });
 
+  // W7's Task 28 (the plan's decision 11). hera reads an audit page's
+  // records and its head together, and says `more` where records follow the
+  // page's (C2.4): so a page that says none follow and whose records stop
+  // short of its head is not one hera serves. It is a break at the record
+  // after the last one verified, of which hera served nothing: the break's
+  // own alarm and line, the checkpoint where it stood, and nothing verified
+  // of that page, the records that did link among it.
+  it("aPageThatStopsShortOfItsHeadWithNoMoreIsABreak", async () => {
+    const records = await chain(1, 6);
+    const short = auditPage(records.slice(0, 2), { head: 4 });
+    await sync({ audit: short, serverTime: SERVED });
+    expect(watch.alarms.get()).toEqual([chainBroken(3, formatWireTime(T0))]);
+    expect(standing()).toEqual([["chain:3", "The audit chain broke at record 3."]]);
+    expect([await state.checkpoint(), await state.verifiedAtMs(), await watch.auditAfter()]).toEqual([START, null, { seq: 0, verified: false }]);
+    // As after any break: its alarm, and the floor its page wrote as this browser's first.
+    expect(await auditKeys()).toEqual(["alarm:chain:3", "floor"]);
+    // The next sync asks the same records, and the same page raises nothing new.
+    await clock.advance(1_000);
+    await sync({ audit: short, serverTime: SERVED });
+    expect(watch.alarms.get()).toEqual([chainBroken(3, formatWireTime(T0))]);
+    expect(await seqOf()).toBe(0);
+    // Where hera then serves the rest, the chain goes on from the checkpoint as it stood, under the alarm that stands.
+    await sync({ audit: auditPage(records.slice(0, 4)), serverTime: SERVED });
+    expect([await state.checkpoint(), await state.verifiedAtMs(), await watch.auditAfter()]).toEqual([{ seq: 4, hash: records[3]!.hash }, SERVED_MS, { seq: 4, verified: true }]);
+    expect(ids()).toEqual(["chain:3"]);
+    // A page with no record at all under a head past the checkpoint stops short at the record after the checkpoint.
+    await sync({ audit: auditPage([], { head: 6 }), serverTime: formatWireTime(SERVED_MS + 1_000) });
+    expect([ids(), await state.checkpoint(), await state.verifiedAtMs()]).toEqual([["chain:3", "chain:5"], { seq: 4, hash: records[3]!.hash }, SERVED_MS]);
+    expect(await watch.auditAfter()).toEqual({ seq: 4, verified: false });
+  });
+
+  // After a prune past the checkpoint the check goes on from the base, and a
+  // page that then stops short raises both alarms and keeps the old
+  // checkpoint, as a break after the prune does.
+  it("aPageThatStopsShortAfterAPruneRaisesBothAlarmsAndKeepsTheOldCheckpoint", async () => {
+    const kept = { seq: 1, hash: A1.h1 };
+    await state.commit({ checkpoint: kept, raise: [] });
+    const base = { seq: 500, hash: "b".repeat(64) };
+    await sync({ audit: auditPage(await chain(501, 502, base), { head: 504, base }), serverTime: SERVED });
+    expect(standing()).toEqual([["chain:1", L.auditPrunedPastCheckpoint(1)], ["chain:503", L.auditChainBroke(503)]]);
+    expect([await state.checkpoint(), await state.verifiedAtMs()]).toEqual([kept, null]);
+  });
+
+  // Two windows are served the same short page (7.8). Each one's check finds
+  // the break; the store keeps the alarm of the window whose check committed
+  // first, and the other's is passed over by its id (the fix wave's X1): one
+  // alarm, raised once, at the first window's time, in both windows.
+  it("twoWindowsRaiseItOnce", async () => {
+    const other = watchOver(await openDb(factory));
+    await other.start();
+    expect([await seqOf(), await seqOf(other)]).toEqual([0, 0]);
+    const short = auditPage(await chain(1, 2), { head: 4 });
+    await take({ audit: short }, other);
+    await clock.advance(1_000);
+    await take({ audit: short });
+    const raised = [chainBroken(3, formatWireTime(T0))];
+    expect([await state.standing(), watch.alarms.get(), other.alarms.get()]).toEqual([raised, raised, raised]);
+    expect([await auditKeys(), await watch.auditAfter(), await other.auditAfter(), faults]).toEqual([["alarm:chain:3", "floor"], { seq: 0, verified: false }, { seq: 0, verified: false }, []]);
+    // And where the two checks cross: a window whose check began first, read
+    // the checkpoint before the other's commit, and commits after it. The
+    // alarm kept is the other's, whose check committed, at that check's time.
+    const third = await openDb(new IDBFactory());
+    const slow = new HeldState(third);
+    const a = watchOver(third), b = watchOver(third, slow);
+    await a.start();
+    await b.start();
+    const reached = slow.hold("afterCheckpoint");
+    b.took(change({ audit: short }));
+    await reached;
+    await clock.advance(1_000);
+    await take({ audit: short }, a);
+    slow.release();
+    await b.idle();
+    const crossed = [chainBroken(3, formatWireTime(T0 + 2_000))];
+    expect([await new SecurityState(third).standing(), a.alarms.get(), b.alarms.get(), faults]).toEqual([crossed, crossed, crossed, []]);
+  });
+
+  // What the rule leaves alone: a page whose last record is its head; a page
+  // that stops short of its head and says more follow, which is how hera
+  // serves an audit past 1,000 records; a page with no record whose head is
+  // the checkpoint; and a short page under a checkpoint that another window
+  // has brought to that page's head meanwhile, the browser having verified
+  // every record the page left out.
+  it("aPageThatReachesItsHeadRaisesNothing", async () => {
+    const records = await chain(1, 8);
+    await sync({ audit: auditPage([]), serverTime: SERVED });
+    await sync({ audit: auditPage(records.slice(0, 2)), serverTime: SERVED });
+    await sync({ audit: auditPage(records.slice(2, 4), { head: 6, more: true }) });
+    expect([standing(), await watch.auditAfter(), await state.verifiedAtMs()]).toEqual([[], { seq: 4, verified: true }, SERVED_MS]);
+    await sync({ audit: auditPage(records.slice(4, 6)), serverTime: formatWireTime(SERVED_MS + 1_000) });
+    await sync({ audit: auditPage([], { head: 6 }), serverTime: formatWireTime(SERVED_MS + 2_000) });
+    expect([standing(), await watch.auditAfter(), await state.verifiedAtMs()]).toEqual([[], { seq: 6, verified: true }, SERVED_MS + 2_000]);
+    // This window is asked from 6 and served a page that stops at 7 under a head of 8; another window verifies to 8 before its check.
+    const other = watchOver(await openDb(factory));
+    await other.start();
+    expect([await seqOf(), await seqOf(other)]).toEqual([6, 6]);
+    await take({ audit: auditPage(records.slice(6, 8)), serverTime: formatWireTime(SERVED_MS + 3_000) }, other);
+    await take({ audit: auditPage(records.slice(6, 7), { head: 8 }), serverTime: formatWireTime(SERVED_MS + 4_000) });
+    expect([standing(), standing(other), await state.standing(), await watch.auditAfter(), faults]).toEqual([[], [], [], { seq: 8, verified: true }, []]);
+  });
+
   // The case the id of its own is for (the mid-stream ruling M2): a prune
   // past checkpoint 10 whose remainder breaks keeps the checkpoint at 10
   // under `chain:10`, a break by its kind. An audit that then ends below 10
-  // is a rewind at the same record: it is raised and shown beside the break,
-  // and John's acknowledgement of it, which the break's is not, resets the
-  // checkpoint, so that the next page is verified from the start.
-  it("aRewindAtARecordWhoseBreakIsKeptIsRaisedAndItsAcknowledgementResetsTheCheckpoint", async () => {
+  // is a rewind at the same record: it is raised and shown beside the break.
+  // The break's acknowledgement takes the break's alarm alone, and the
+  // rewind's does nothing (J51): the rewind stands and the checkpoint stays.
+  it("aRewindAtARecordWhoseBreakIsKeptIsRaisedBesideItAndStands", async () => {
     await state.commit({ checkpoint: { seq: 10, hash: "a".repeat(64) }, raise: [] });
     const base = { seq: 500, hash: "b".repeat(64) };
     const remainder = (await chain(501, 502, base)).map((r) => (r.seq === 502 ? { ...r, hash: "cd".repeat(32) } : r));
@@ -476,21 +637,8 @@ describe("the watch's own (the design's 5.5 and 7.8)", () => {
     await take({ audit: auditPage([], { head: 3 }) });
     expect(watch.alarms.get().map((a) => [a.id, a.kind])).toEqual([["chain:10", "chainBroken"], ["chain:502", "chainBroken"], ["rewind:10", "chainRewound"]]);
     await watch.acknowledge("chain:10");
-    expect(await seqOf()).toBe(10);
     await watch.acknowledge("rewind:10");
-    expect([standing().map(([id]) => id), await seqOf()]).toEqual([["chain:502"], 0]);
-    // And for the 30 days an acknowledged rewind is kept, a break at its
-    // record is still raised. The engine asks where the audit stands before
-    // each page: a page of head 3 asked from 0, under a checkpoint moved to 20
-    // since, would be one another tab overtook (the fix wave's X1).
-    await state.commit({ checkpoint: { seq: 20, hash: "a".repeat(64) }, raise: [] });
-    await watch.auditAfter();
-    await take({ audit: auditPage([], { head: 3 }) });
-    await watch.acknowledge("rewind:20");
-    expect([standing().map(([id]) => id), await seqOf()]).toEqual([["chain:502"], 0]);
-    await state.commit({ checkpoint: { seq: 19, hash: (await chain(19, 19))[0]!.hash }, raise: [] });
-    await take({ audit: auditPage((await chain(20, 20)).map((r) => ({ ...r, hash: "ef".repeat(32) }))) });
-    expect(standing().map(([id]) => id)).toEqual(["chain:20", "chain:502"]);     // raised at one moment: by id
+    expect([ids(), await seqOf()]).toEqual([["chain:502", "rewind:10"], 10]);
   });
 
   // The store refuses the one write of a check (the mid-stream ruling M3):
@@ -761,32 +909,45 @@ describe("the watch's own (the design's 5.5 and 7.8)", () => {
     expect(await journal.contains("signed long before")).toBe(false);
   });
 
-  // The store's part is state.test.ts's, under the Swift test's name
-  // (acknowledgingTheRewindResetsTheCheckpointAndKeepsTheAlarm): these are
-  // its lines on the sync that follows.
-  it("afterTheRewindIsAcknowledgedTheNextPageIsVerifiedFromTheStart", async () => {
+  // The store's part is state.test.ts's (aRewindTakesNoAcknowledgement):
+  // these are its lines on the sync that follows the press. Nothing was
+  // reset, so the engine asks from the checkpoint still, and a page that ends
+  // before it finds the same rewind and verifies nothing (J51).
+  it("aRewindsAlarmTakesNoAcknowledgementAndTheNextPageVerifiesNothing", async () => {
     await state.commit({ checkpoint: { seq: 905, hash: A1.h2 }, raise: [] });
     await take({ audit: auditPage([], { head: 3 }) });
-    expect([standing().map(([id]) => id), await seqOf()]).toEqual([["rewind:905"], 905]);
+    expect([ids(), await seqOf()]).toEqual([["rewind:905"], 905]);
     await watch.acknowledge("rewind:905");
-    expect([standing(), await seqOf()]).toEqual([[], 0]);
+    expect([ids(), await seqOf()]).toEqual([["rewind:905"], 905]);
     const first = await chain(1, 1);
     await take({ audit: auditPage(first), serverTime: SERVED });
-    expect([await state.checkpoint(), await state.verifiedAtMs(), standing()]).toEqual([{ seq: 1, hash: first[0]!.hash }, SERVED_MS, []]);
+    expect([await state.checkpoint(), await state.verifiedAtMs(), ids()]).toEqual([{ seq: 905, hash: A1.h2 }, null, ["rewind:905"]]);
   });
 
-  // THE RULE AS BUILT (the residual round's E11, which withdrew the fix
-  // wave's X2), and what it costs. The floor is written once and a rewind's
-  // acknowledgement does not move it: it deletes the checkpoint, the next
-  // sync verifies the audit from its base, and every record above the floor
-  // in this device's name is held to the journal again. The journal let go
-  // of the rows of the answers older than 30 days (journal.ts), so each such
-  // answer John gave from this browser now reads as a stranger's: one alarm
-  // each, FALSE and loud, one Acknowledge each. The coordinator accepts
-  // that, and not a stranger unseen (the four orders below). A later mend
-  // turns this test, so that none of the three is raised: W7's `the journal
-  // kept for the audit's year`, by which the rows are still there.
-  it("afterARewindIsAcknowledgedThisBrowsersAnswersOlderThanTheJournalReadAsStrangers", async () => {
+  // The audit regrown past the checkpoint under a standing rewind (J51; the
+  // coordinator's second rulings of 2026-11-23): its records link on from
+  // the checkpoint, and are still not written as verified. No checkpoint and
+  // no verified time is kept of the page, and the engine is told that
+  // nothing was verified, so that it asks no further page of that sync.
+  it("underAStandingRewindAPageThatLinksOnIsNotWrittenAsVerified", async () => {
+    // The first page, verified to its head.
+    await take({ audit: auditPage(await chain(1, 2)), serverTime: "2026-11-07T22:19:05.000Z" });
+    await take({ audit: auditPage([], { head: 1 }) });
+    expect(ids()).toEqual(["rewind:2"]);
+    await take({ audit: auditPage(await chain(3, 4)), serverTime: SERVED });
+    expect([ids(), (await state.checkpoint()).seq, await state.verifiedAtMs(), await watch.auditAfter(), faults])
+      .toEqual([["rewind:2"], 2, parseWireTime("2026-11-07T22:19:05.000Z"), { seq: 2, verified: false }, []]);
+  });
+
+  // THE RULE (J51, which replaces the residual round's E11). A rewound
+  // audit's alarm takes no acknowledgement: nothing deletes the checkpoint,
+  // so no sync verifies the audit from its base, and the answers John gave
+  // from this browser whose rows the journal let go after 30 days
+  // (journal.ts) are never held to it again. None reads as a stranger's: the
+  // false alarms that the reference's rule cost are gone. What stands in
+  // their place is the one alarm, which says the checks have stopped, until
+  // a new pairing empties the store.
+  it("underARewindNoneOfThisBrowsersOwnOldAnswersIsRaised", async () => {
     // The first page ever: an empty audit, so the floor is 0.
     await sync({ audit: auditPage([]), roster: [dev(OWN)], serverTime: servedNow() });
     // John answers three times from this browser: hera's records 1 to 3. Record 4 is another device's.
@@ -801,68 +962,53 @@ describe("the watch's own (the design's 5.5 and 7.8)", () => {
     await sync({ audit: auditPage([], { head: 3 }), serverTime: servedNow() });
     expect(ids()).toEqual(["rewind:4"]);
     await watch.acknowledge("rewind:4");
-    // The acknowledgement took the checkpoint and wrote no other key: the store keeps nothing of the rewind but its alarm.
-    expect([ids(), await seqOf(), await auditKeys()]).toEqual([[], 0, ["acknowledged", "alarm:rewind:4", "floor", "verified_at"]]);
-    // The next sync asks from 0 and is served the same three records again.
-    await sync({ audit: auditPage(records.slice(0, 3)), serverTime: servedNow() });
-    const raised = [1, 2, 3].map((seq) => "stranger:" + idOf(seq));
-    expect(await strangersKept()).toHaveLength(3);
-    // Exactly one alarm for each pruned answer, with the line a copied key's answer has; the floor where the first page wrote it.
-    expect([ids(), await strangersKept(), await watch.auditAfter(), await state.floor(), faults]).toEqual([raised, raised, { seq: 3, verified: true }, 0, []]);
-    expect(standing()[0]).toEqual(["stranger:" + idOf(1), "An answer was recorded in your Mac Chrome's name that it did not send"]);
-    // One alarm each however often the records are served, and one Acknowledge each: then none comes back.
-    await sync({ audit: auditPage(records.slice(0, 3)), serverTime: servedNow() });
-    expect(await strangersKept()).toEqual(raised);
-    for (const id of raised) await watch.acknowledge(id);
-    await sync({ audit: auditPage(records.slice(0, 3)), serverTime: servedNow() });
-    expect([ids(), await strangersKept(), faults]).toEqual([[], [], []]);
+    // The press took nothing and wrote nothing: the alarm stands, and the store keeps its checkpoint with the rest.
+    expect([ids(), await seqOf(), await auditKeys()]).toEqual([["rewind:4"], 4, ["acknowledged", "alarm:rewind:4", "checkpoint", "floor", "verified_at"]]);
+    // The engine asks from 4 still, and hera has nothing after it: no record is served again, and none is raised.
+    await sync({ audit: auditPage([], { head: 3 }), serverTime: servedNow() });
+    await sync({ audit: auditPage([], { head: 3 }), serverTime: servedNow() });
+    expect([ids(), await strangersKept(), await watch.auditAfter(), await state.floor(), faults]).toEqual([["rewind:4"], [], { seq: 4, verified: false }, 0, []]);
   });
 
-  // The four orders below are the adversarial ones that the raised floor of
-  // the fix wave's X2 left SILENT (the residual round's last re-review: its
-  // probes N1, N2, N3 and the earlier O16): in each, hera's audit is
-  // restored, and a record written after the restore in this device's name,
-  // which it never signed, lay at or below a floor that an acknowledgement
-  // had raised, and was never held to the journal. With the floor written
-  // once each ends with that stranger RAISED, among the false alarms for
-  // John's own old answers that the rule costs (the test above). In each,
-  // records 1 to 400 are answers John gave from this browser, verified, their
-  // rows gone from the journal, and the floor is 0.
+  // The four orders below are the adversarial ones of the residual round's
+  // last re-review (its probes N1, N2, N3 and the earlier O16): in each,
+  // hera's audit is restored, and hera then writes a record anew in this
+  // device's name, which it never signed. Under the reference's rule each
+  // ended with that stranger raised among false alarms for John's own old
+  // answers. Under J51 each ends the same way: the rewind's alarm stands,
+  // whatever is pressed, no checkpoint and no verified time is written,
+  // nothing is called verified, and no alarm is raised falsely or missed
+  // silently, since the one that stands says the checks have stopped. In
+  // each, records 1 to 400 are answers John gave from this browser, verified,
+  // their rows gone from the journal, and the floor is 0; and every page
+  // after the first restore is what hera serves a browser that asks from its
+  // checkpoint, 400: no record, and the head as it then stands.
 
   // N1, one window and no race: a second restore, from an older backup, to a
-  // head below the one the first was acknowledged at. (The raised floor
-  // stood at 302 from the first acknowledgement, above record 255.)
-  it("aRecordWrittenAfterASecondRestoreFromAnOlderBackupIsRaised", async () => {
-    const grown = await verifiedAndPruned(400);
-    // The first restore, to record 302, seen at once and acknowledged.
+  // head below the first one's.
+  it("afterASecondRestoreFromAnOlderBackupTheRewindStandsAndNothingIsVerified", async () => {
+    await verifiedAndPruned(400);
+    // The first restore, to record 302, seen at once; the press does nothing.
     await sync({ audit: auditPage([], { head: 302 }), serverTime: servedNow() });
     await watch.acknowledge("rewind:400");
-    // The audit is verified from its base and grows to record 380, the records 303 and on each an answer from this browser.
-    await sync({ audit: auditPage([...grown.slice(0, 302), ...(await ownAnswers(303, 380, 1000))]), serverTime: servedNow() });
-    expect((await state.checkpoint()).seq).toBe(380);
-    // The second restore, to record 250, seen at that head; hera then writes
-    // records 251 to 260 anew, 255 in this device's name, which never signed it.
+    // The audit regrows to record 380.
+    await sync({ audit: auditPage([], { head: 380 }), serverTime: servedNow() });
+    // The second restore, to record 250; hera then writes records 251 to 260
+    // anew, 255 in this device's name, which never signed it.
     await sync({ audit: auditPage([], { head: 250 }), serverTime: servedNow() });
-    expect(ids()).toContain("rewind:380");
     await sync({ audit: auditPage([], { head: 260 }), serverTime: servedNow() });
-    await watch.acknowledge("rewind:380");
-    const second = (await chain(251, 260)).map((r) => (r.seq === 255 ? { ...r, device_id: OWN, answer_id: STRANGE } : r));
-    await sync({ audit: auditPage([...grown.slice(0, 250), ...second]), serverTime: servedNow() });
-    expect(ids()).toContain("stranger:" + STRANGE);
-    // With it, the false ones: John's own answers 1 to 302, raised by the first verification from the base.
-    expect([await strangersKept(), (await state.checkpoint()).seq, await state.floor(), faults]).toEqual([[...ownStrangers(1, 302), "stranger:" + STRANGE], 260, 0, []]);
+    expect([ids(), await strangersKept(), (await state.checkpoint()).seq, await state.floor(), await watch.auditAfter(), faults])
+      .toEqual([["rewind:400"], [], 400, 0, { seq: 400, verified: false }, []]);
   });
 
   // N2, two windows: hera is restored twice, and the second window's check,
-  // served the lower head, has read the checkpoint when John acknowledges
-  // the rewind in the first, and commits after it. (The raised floor stood
-  // at the first window's head, 380, above record 355; the lower head was
-  // written after the acknowledgement and read by nothing.)
-  it("aRecordWrittenAfterARestoreThatASecondWindowsLateCheckSawIsRaised", async () => {
+  // served the lower head, has read the checkpoint when John presses the
+  // rewind's alarm in the first, and commits after it.
+  it("aSecondWindowsLateCheckUnderARewindRaisesNothingNewAndVerifiesNothing", async () => {
     const slow = new HeldState(await openDb(factory));
     const b = watchOver(await openDb(factory), slow);
     await b.start();
-    const grown = await verifiedAndPruned(400);
+    await verifiedAndPruned(400);
     // The first restore, to record 380, found by the first window.
     await sync({ audit: auditPage([], { head: 380 }), serverTime: servedNow() });
     expect(ids()).toEqual(["rewind:400"]);
@@ -874,80 +1020,67 @@ describe("the watch's own (the design's 5.5 and 7.8)", () => {
     await watch.acknowledge("rewind:400");
     slow.release();
     await b.idle();
-    expect([ids(), ids(b), (await state.checkpoint()).seq]).toEqual([[], [], 0]);
+    expect([ids(), ids(b), (await state.checkpoint()).seq]).toEqual([["rewind:400"], ["rewind:400"], 400]);
     // hera writes records 351 to 360 anew, 355 in this device's name.
-    const second = (await chain(351, 360)).map((r) => (r.seq === 355 ? { ...r, device_id: OWN, answer_id: STRANGE } : r));
-    await sync({ audit: auditPage([...grown.slice(0, 350), ...second]), serverTime: servedNow() });
-    expect(ids()).toContain("stranger:" + STRANGE);
-    expect([await strangersKept(), (await state.checkpoint()).seq, await state.floor(), faults]).toEqual([[...ownStrangers(1, 350), "stranger:" + STRANGE], 360, 0, []]);
+    await sync({ audit: auditPage([], { head: 360 }), serverTime: servedNow() });
+    expect([ids(), await strangersKept(), (await state.checkpoint()).seq, await state.floor(), await watch.auditAfter(), faults])
+      .toEqual([["rewind:400"], [], 400, 0, { seq: 400, verified: false }, []]);
   });
 
   // O16, two windows: the second window's page of records 401 to 410, which
-  // hera served before its restore, is committed after John acknowledged the
-  // rewind, and puts a checkpoint back (a commit keeps one where none is
-  // kept). The next sync finds the same restore again, under 410, at a head
-  // that hera has since regrown. (The raised floor went from 300 to that
-  // head, 350, over record 310.)
-  it("aRecordWrittenAfterARestoreIsRaisedThoughAPageServedBeforeItPutTheCheckpointBack", async () => {
+  // hera served before its restore, is committed after the first window
+  // raised the rewind. Its records link on from record 400, and under the
+  // standing alarm the commit puts neither its checkpoint nor its verified
+  // time (state.ts): no `rewind:410` is ever raised, and the one alarm that
+  // stands is the sign that the checks have stopped.
+  it("aPageServedBeforeTheRestoreWritesNoCheckpointUnderTheStandingRewind", async () => {
     const slow = new HeldState(await openDb(factory));
     const b = watchOver(await openDb(factory), slow);
     await b.start();
-    const grown = await verifiedAndPruned(400);
+    await verifiedAndPruned(400);
+    const verified = await state.verifiedAtMs();
     // The second window's page, served before the restore: its check has read the checkpoint 400, and waits.
     await b.auditAfter();
     const reached = slow.hold("afterCheckpoint");
-    b.took(change({ audit: auditPage(await chain(401, 410)), serverTime: servedNow() }));
+    b.took(change({ audit: auditPage(await chain(401, 410)), serverTime: formatWireTime(clock.now() + 1_000) }));
     await reached;
-    // The restore, to record 300, found by the first window and acknowledged.
+    // The restore, to record 300, found by the first window; the press does nothing.
     await sync({ audit: auditPage([], { head: 300 }), serverTime: servedNow() });
     await watch.acknowledge("rewind:400");
-    expect((await state.checkpoint()).seq).toBe(0);
+    expect((await state.checkpoint()).seq).toBe(400);
     slow.release();
     await b.idle();
-    expect([ids(), (await state.checkpoint()).seq]).toEqual([[], 410]);
+    expect([ids(), ids(b), (await state.checkpoint()).seq, await b.auditAfter()]).toEqual([["rewind:400"], ["rewind:400"], 400, { seq: 400, verified: false }]);
+    expect(await state.verifiedAtMs()).toBe(verified);
     // hera has written records 301 to 350 anew since its restore, 310 in
-    // this device's name. The same restore, under the checkpoint put back.
+    // this device's name. The same restore, under the same checkpoint.
     await sync({ audit: auditPage([], { head: 350 }), serverTime: servedNow() });
-    expect(ids()).toEqual(["rewind:410"]);
-    await watch.acknowledge("rewind:410");
-    const regrown = (await chain(301, 350)).map((r) => (r.seq === 310 ? { ...r, device_id: OWN, answer_id: STRANGE } : r));
-    await sync({ audit: auditPage([...grown.slice(0, 300), ...regrown]), serverTime: servedNow() });
-    expect(ids()).toContain("stranger:" + STRANGE);
-    expect([await strangersKept(), (await state.checkpoint()).seq, await state.floor(), faults]).toEqual([[...ownStrangers(1, 300), "stranger:" + STRANGE], 350, 0, []]);
+    expect([ids(), await strangersKept(), (await state.checkpoint()).seq, await state.floor(), await watch.auditAfter(), faults])
+      .toEqual([["rewind:400"], [], 400, 0, { seq: 400, verified: false }, []]);
   });
 
-  // N3, one window: a second, deeper restore that no check judged a rewind.
-  // It came before John's Acknowledge of the first and no sync fell between,
-  // so the verification from the base is served a healthy audit that ends at
-  // record 350. (The raised floor stood at 380, the head seen under the
-  // alarm, above that audit's head and above record 355.)
-  it("aRecordWrittenAfterADeeperRestoreThatWasNotJudgedARewindIsRaised", async () => {
-    const grown = await verifiedAndPruned(400);
+  // N3, one window: a second, deeper restore, which came before John's press
+  // on the first one's alarm with no sync between.
+  it("aDeeperRestoreUnderAStandingRewindIsNoNewAlarmAndVerifiesNothing", async () => {
+    await verifiedAndPruned(400);
     await sync({ audit: auditPage([], { head: 380 }), serverTime: servedNow() });
     await watch.acknowledge("rewind:400");
-    // hera had been restored again meanwhile, to record 350: the sync from 0 is served records 1 to 350, and they link.
-    await sync({ audit: auditPage(grown.slice(0, 350)), serverTime: servedNow() });
-    expect([(await state.checkpoint()).seq, ids().filter((id) => id.startsWith("rewind:"))]).toEqual([350, []]);
+    // hera had been restored again meanwhile, to record 350.
+    await sync({ audit: auditPage([], { head: 350 }), serverTime: servedNow() });
     // hera then writes records 351 to 360, 355 in this device's name.
-    const second = (await chain(351, 360)).map((r) => (r.seq === 355 ? { ...r, device_id: OWN, answer_id: STRANGE } : r));
-    await sync({ audit: auditPage(second), serverTime: servedNow() });
-    expect(ids()).toContain("stranger:" + STRANGE);
-    expect([await strangersKept(), (await state.checkpoint()).seq, await state.floor(), faults]).toEqual([[...ownStrangers(1, 350), "stranger:" + STRANGE], 360, 0, []]);
+    await sync({ audit: auditPage([], { head: 360 }), serverTime: servedNow() });
+    expect([ids(), await strangersKept(), (await state.checkpoint()).seq, await state.floor(), await watch.auditAfter(), faults])
+      .toEqual([["rewind:400"], [], 400, 0, { seq: 400, verified: false }, []]);
   });
 
-  // WHAT THE FLOOR WRITTEN ONCE LEAVES UNCHECKED, stated as built (the
-  // residual round's E12; the re-review's probe Q1): one window, one restore,
-  // no race. The four orders above all run at a floor of 0, which hides it.
-  // A record at or below the floor is held to nothing, whenever it was
-  // written: so where hera's audit is restored to a head BELOW this
-  // browser's floor (a backup older than the browser's first checked page),
-  // a record that hera then writes anew at or below the floor, in this
-  // device's name and never signed by it, is verified and raises NO alarm,
-  // at the verification from the base or at any sync after it. This is the
-  // cost the coordinator's ruling leaves in this phase, and nothing here
-  // serves it: the way out is a new pairing of the browser after any restore
-  // of hera's audit. W7's mend turns this test, so that record 355 is raised.
-  it("aRecordAtOrBelowTheFloorIsHeldToNothingAfterARestoreBelowTheFloor", async () => {
+  // A restore to a head BELOW this browser's floor (a backup older than the
+  // browser's first checked page): one window, one restore, no race. Under
+  // the reference's rule the verification from the base passed record 355,
+  // written anew at or below the floor in this device's name and never
+  // signed by it, as verified, with no alarm. What holds now (J51): record
+  // 355 is neither raised nor passed as verified, the browser's checks
+  // having stopped under an alarm that says so, until a new pairing.
+  it("afterARestoreBelowTheFloorTheRewindStandsAndNoRecordIsCalledVerified", async () => {
     // The first page this browser checks: hera's audit stands at record 380 already, so the floor is 380.
     const old = await chain(1, 380);
     await sync({ audit: auditPage(old), roster: [dev(OWN)], serverTime: servedNow() });
@@ -956,22 +1089,18 @@ describe("the watch's own (the design's 5.5 and 7.8)", () => {
     await sync({ audit: auditPage(await ownAnswers(381, 400, 0)), serverTime: servedNow() });
     expect([ids(), (await state.checkpoint()).seq]).toEqual([[], 400]);
     // hera's store is restored to record 350, and hera writes records 351 to
-    // 360 anew, 355 in this device's name, which never signed it.
-    const second = (await chain(351, 360)).map((r) => (r.seq === 355 ? { ...r, device_id: OWN, answer_id: STRANGE } : r));
+    // 360 anew, 355 in this device's name, which never signed it: the browser
+    // asks from 400 and is served no record, under a head of 360.
     await sync({ audit: auditPage([], { head: 360 }), serverTime: servedNow() });
     expect(ids()).toEqual(["rewind:400"]);
     await watch.acknowledge("rewind:400");
-    // The verification from the base: records 1 to 360 link, and 355, at or below the floor, is held to nothing.
-    await sync({ audit: auditPage([...old.slice(0, 350), ...second]), serverTime: servedNow() });
-    expect(ids()).not.toContain("stranger:" + STRANGE);
-    expect([ids(), await strangersKept(), await watch.auditAfter(), await state.floor(), faults]).toEqual([[], [], { seq: 360, verified: true }, 380, []]);
-    // The control, and the audit grown past the floor: hera writes records
-    // 361 to 390, 385 in this device's name under another id it never
-    // signed. Above the floor, that one is raised; 355 still is not.
-    const above = "cccccccc-0000-4000-8000-000000000003";
-    const more = (await chain(361, 390)).map((r) => (r.seq === 385 ? { ...r, device_id: OWN, answer_id: above } : r));
-    await sync({ audit: auditPage(more), serverTime: servedNow() });
-    expect([ids(), await strangersKept(), (await state.checkpoint()).seq, await state.floor(), faults]).toEqual([["stranger:" + above], ["stranger:" + above], 390, 380, []]);
+    await sync({ audit: auditPage([], { head: 360 }), serverTime: servedNow() });
+    expect([ids(), await strangersKept(), await watch.auditAfter(), await state.floor(), (await state.checkpoint()).seq, faults])
+      .toEqual([["rewind:400"], [], { seq: 400, verified: false }, 380, 400, []]);
+    // The control: the audit grown to 390, another page of no record under the same alarm.
+    await sync({ audit: auditPage([], { head: 390 }), serverTime: servedNow() });
+    expect([ids(), await strangersKept(), await watch.auditAfter(), await state.floor(), (await state.checkpoint()).seq, faults])
+      .toEqual([["rewind:400"], [], { seq: 400, verified: false }, 380, 400, []]);
   });
 
   it("aRevokedChangeStopsTheWatchAndNothingMoreIsCheckedOrWritten", async () => {
@@ -1031,5 +1160,196 @@ describe("the watch's own (the design's 5.5 and 7.8)", () => {
     await take({ roster: [dev(OWN), dev("dddddddddddd"), dev("eeeeeeeeeeee")] });
     watch.stop();
     expect([faults.length, seen, watch.alarms.get()]).toEqual([4, [1, 0, 1, 0], []]);
+  });
+});
+
+// John's J50 of 2026-11-23, "Adopt it, and list it" (W7's Task 47; C2.4).
+// Until he acknowledges a break all is as built: the alarm stands and the
+// checkpoint does not move. His Acknowledge makes the broken record, its seq
+// and its hash as hera served it, the checkpoint: the next page is verified
+// from it and held to the journal, and a record that does not link on is a
+// break of its own. A prune's alarm, which shares the break's kind and id,
+// adopts nothing. A break with nothing to adopt, a page that stopped short
+// or a record whose hash is in another spelling, is noted and raised again
+// at the next sync while the fault is found (the plan's decision 23; John's
+// J57). And the alarms acknowledged in the last 30 days are held in a cell
+// of their own, for Health.
+describe("an acknowledged break is adopted, and what was acknowledged is listed (J50)", () => {
+  const ADOPTED = { seq: 2, hash: "ab".repeat(32) };
+
+  // The ids of the alarms the watch's cell lists as acknowledged, in its order.
+  function listed(of: SecurityWatch = watch): string[] {
+    return of.acknowledged.get().map((alarm) => alarm.id);
+  }
+
+  // The staging of aBreakRaisesItsAlarmOnceAndKeepsTheCheckpoint, acknowledged: record 2 of three carries a hash that links from nothing.
+  async function aBreakAtRecordTwoAdopted(): Promise<void> {
+    const records = await chain(1, 3); records[1] = { ...records[1]!, hash: ADOPTED.hash };
+    await take({ audit: auditPage(records) });
+    expect([ids(), await seqOf()]).toEqual([["chain:2"], 0]);
+    await watch.acknowledge("chain:2");
+    expect([ids(), await seqOf(), await state.checkpoint()]).toEqual([[], 2, ADOPTED]);
+  }
+
+  it("anAcknowledgedBreakIsAdoptedAndTheNextPageIsVerifiedFromIt", async () => {
+    await aBreakAtRecordTwoAdopted();
+    // Records that link on from the adopted hash.
+    await take({ audit: auditPage(await chain(3, 4, ADOPTED)), serverTime: SERVED });
+    expect([ids(), (await state.checkpoint()).seq, await state.verifiedAtMs()]).toEqual([[], 4, SERVED_MS]);
+    expect([await watch.auditAfter(), faults]).toEqual([{ seq: 4, verified: true }, []]);
+  });
+
+  it("aSecondBreakPastAnAdoptedOneRaisesAnAlarmOfItsOwn", async () => {
+    await aBreakAtRecordTwoAdopted();
+    // The page hera would serve: record 3 links from record 2's true hash, and not from the one adopted.
+    const [third] = await chain(3, 3);
+    await take({ audit: auditPage([third!]) });
+    expect([ids(), await seqOf()]).toEqual([["chain:3"], 2]);
+    expect(watch.alarms.get()[0]!.adopt).toEqual({ seq: 3, hash: third!.hash });
+    await watch.acknowledge("chain:3");
+    expect([ids(), await state.checkpoint()]).toEqual([[], { seq: 3, hash: third!.hash }]);
+    await take({ audit: auditPage(await chain(4, 4)), serverTime: SERVED });
+    expect([ids(), (await state.checkpoint()).seq, await state.verifiedAtMs(), listed(), faults]).toEqual([[], 4, SERVED_MS, ["chain:2", "chain:3"], []]);
+  });
+
+  it("afterAnAdoptionAStrangerPastTheBreakIsRaised", async () => {
+    // A first page of no record, so that the floor is 0.
+    await take({ audit: auditPage([]) });
+    expect(await state.floor()).toBe(0);
+    await aBreakAtRecordTwoAdopted();
+    const next = (await chain(3, 5, ADOPTED)).map((r) => (r.seq === 4 ? { ...r, device_id: OWN, answer_id: STRANGE } : r));
+    await take({ audit: auditPage(next) });
+    expect([ids(), await seqOf()]).toEqual([["stranger:" + STRANGE], 5]);
+  });
+
+  it("aPrunesAcknowledgementMovesNothing", async () => {
+    // The staging of aPrunePastTheCheckpointRaisesItsAlarmAndStoresTheCheckpointOfTheBase.
+    const base = { seq: 500, hash: "b".repeat(64) };
+    await state.commit({ checkpoint: { seq: 10, hash: "a".repeat(64) }, raise: [] });
+    await take({ audit: auditPage([], { head: 500, base }), serverTime: SERVED });
+    expect([ids(), watch.alarms.get()[0]!.adopt, await state.checkpoint()]).toEqual([["chain:10"], null, { seq: 500, hash: base.hash }]);
+    await watch.acknowledge("chain:10");
+    expect([ids(), listed(), await state.checkpoint()]).toEqual([[], ["chain:10"], { seq: 500, hash: base.hash }]);
+  });
+
+  it("aPageThatStoppedShortCarriesNothingToAdopt", async () => {
+    // Task 28's page: no more follow, and its last record stops short of its head. hera served no record 3.
+    await sync({ audit: auditPage(await chain(1, 2), { head: 4 }), serverTime: SERVED });
+    expect(watch.alarms.get().map((alarm) => [alarm.id, alarm.adopt])).toEqual([["chain:3", null]]);
+    await watch.acknowledge("chain:3");
+    expect([ids(), await state.checkpoint(), await state.verifiedAtMs()]).toEqual([[], START, null]);
+  });
+
+  it("anAcknowledgedShortPageIsRaisedAgainWhileItIsFoundAndTheChecksGoOnOnceItIsGone", async () => {
+    const short = auditPage(await chain(1, 2), { head: 4 });
+    await take({ audit: short });
+    expect(ids()).toHaveLength(1);
+    const [id = ""] = ids();
+    expect([id, await seqOf()]).toEqual(["chain:3", 0]);
+    await watch.acknowledge(id);
+    expect([ids(), listed(), await seqOf()]).toEqual([[], [id], 0]);
+    // The same page again: the alarm stands again, and the checks are not said to go on.
+    await clock.advance(1_000);
+    await take({ audit: short });
+    expect([ids(), watch.acknowledged.get(), await watch.auditAfter()]).toEqual([[id], [], { seq: 0, verified: false }]);
+    // It is the alarm as raised now, over the one record kept under its id.
+    expect([watch.alarms.get()[0]!.raised_at, (await auditKeys()).filter((key) => String(key).startsWith("alarm:"))]).toEqual([formatWireTime(T0 + 1_000), ["alarm:" + id]]);
+    await watch.acknowledge(id);
+    // The audit served whole: with the fault gone nothing is raised, and the verification goes on.
+    await take({ audit: auditPage(await chain(1, 4)), serverTime: SERVED });
+    expect([ids(), (await state.checkpoint()).seq, await state.verifiedAtMs(), listed(), faults]).toEqual([[], 4, SERVED_MS, [id], []]);
+  });
+
+  it("aBreakWhoseHashIsInAnotherSpellingIsRaisedAgainAfterItsAcknowledgement", async () => {
+    const records = await chain(1, 2); records[1] = { ...records[1]!, hash: records[1]!.hash.toUpperCase() };
+    await take({ audit: auditPage(records) });
+    expect(watch.alarms.get().map((alarm) => [alarm.id, alarm.adopt])).toEqual([["chain:2", null]]);
+    await watch.acknowledge("chain:2");
+    expect([ids(), await seqOf()]).toEqual([[], 0]);
+    await take({ audit: auditPage(records) });
+    expect(ids()).toEqual(["chain:2"]);
+    await watch.acknowledge("chain:2");
+    await take({ audit: auditPage(await chain(1, 2)), serverTime: SERVED });
+    expect([ids(), (await state.checkpoint()).seq]).toEqual([[], 2]);
+  });
+
+  it("aPrunesAlarmIsNotRaisedAgainAfterItsAcknowledgement", async () => {
+    // The staging of aBreakAfterThePruneRaisesBothAlarmsAndKeepsTheOldCheckpoint: record 501 does not link to the base's hash.
+    const base = { seq: 500, hash: "b".repeat(64) };
+    await state.commit({ checkpoint: { seq: 10, hash: "a".repeat(64) }, raise: [] });
+    const page = auditPage(await chain(501, 501), { head: 501, base });
+    await take({ audit: page, serverTime: SERVED });
+    expect(ids()).toEqual(["chain:10", "chain:501"]);
+    await watch.acknowledge("chain:10");
+    // The same page again: the prune's id is passed over as built, and the break it found stands as it stood.
+    await take({ audit: page, serverTime: SERVED });
+    expect([ids(), await seqOf()]).toEqual([["chain:501"], 10]);
+  });
+
+  // The plan's decision 21, stated as built and not mended: a break and a
+  // prune share the id `chain:<seq>`, so for the 30 days an acknowledged
+  // break's record is kept, a prune past the checkpoint it adopted has that
+  // record's id and raises nothing. The check goes on from the base all the
+  // same.
+  it("aPrunePastAnAdoptedCheckpointIsPassedOverWhileTheBreaksRecordIsKept", async () => {
+    const [eleventh] = await chain(11, 11);
+    await state.commit({ checkpoint: { seq: 11, hash: eleventh!.hash }, raise: [] });
+    const twelfth = { ...(await chain(12, 12))[0]!, hash: "cd".repeat(32) };
+    await take({ audit: auditPage([twelfth]) });
+    expect(ids()).toEqual(["chain:12"]);
+    await watch.acknowledge("chain:12");
+    expect([ids(), await state.checkpoint()]).toEqual([[], { seq: 12, hash: "cd".repeat(32) }]);
+    const base = { seq: 500, hash: "b".repeat(64) };
+    await take({ audit: auditPage([], { head: 500, base }), serverTime: SERVED });
+    expect([ids(), await state.checkpoint(), listed()]).toEqual([[], base, ["chain:12"]]);
+  });
+
+  it("theAcknowledgedAlarmsAreShownAtTheStartAfterEachCheckAndAfterAnAcknowledgement", async () => {
+    expect(watch.acknowledged.get()).toEqual([]);
+    const raised = formatWireTime(T0 - DAY);
+    await state.commit({ raise: [chainBroken(7, raised), chainBroken(8, raised), chainBroken(9, raised), chainBroken(10, raised)] });
+    await state.acknowledge("chain:7", formatWireTime(T0 - 60_000));
+    // At the start: what the store keeps as acknowledged in the last 30 days, beside what stands.
+    const fresh = watchOver(await openDb(factory));
+    expect(fresh.acknowledged.get()).toEqual([]);
+    await fresh.start();
+    expect([ids(fresh), listed(fresh)]).toEqual([["chain:10", "chain:8", "chain:9"], ["chain:7"]]);
+    expect(fresh.acknowledged.get()).toEqual([{ ...chainBroken(7, raised), acknowledged_at: formatWireTime(T0 - 60_000) }]);
+    // After an acknowledgement: the alarm leaves the one cell and heads the other, the later acknowledged first.
+    await clock.advance(1_000);
+    await fresh.acknowledge("chain:9");
+    expect([ids(fresh), listed(fresh)]).toEqual([["chain:10", "chain:8"], ["chain:9", "chain:7"]]);
+    // After each check: what John acknowledged in another window shows here at this window's next change.
+    expect(listed()).toEqual([]);
+    await take({});
+    expect([ids(), listed()]).toEqual([["chain:10", "chain:8"], ["chain:9", "chain:7"]]);
+    await clock.advance(1_000);
+    await watch.acknowledge("chain:8");
+    expect(listed(fresh)).toEqual(["chain:9", "chain:7"]);
+    await take({}, fresh);
+    expect([ids(fresh), listed(fresh)]).toEqual([["chain:10"], ["chain:8", "chain:9", "chain:7"]]);
+    // A change that leaves the list as it stands tells no listener of it.
+    const held = fresh.acknowledged.get();
+    let told = 0;
+    fresh.acknowledged.subscribe(() => { told += 1; });
+    await take({}, fresh);
+    expect([fresh.acknowledged.get() === held, told, faults]).toEqual([true, 0, []]);
+  });
+
+  it("aStoppedWatchListsNone", async () => {
+    await state.commit({ raise: [chainBroken(7, formatWireTime(T0)), chainBroken(8, formatWireTime(T0))] });
+    await take({});
+    await watch.acknowledge("chain:7");
+    expect([ids(), listed()]).toEqual([["chain:8"], ["chain:7"]]);
+    watch.stop();
+    expect([watch.alarms.get(), watch.acknowledged.get()]).toEqual([[], []]);
+    // Nothing is acknowledged or listed once it has stopped; and a revoked change stops a watch the same way.
+    await watch.acknowledge("chain:8");
+    expect([watch.acknowledged.get(), (await state.standing()).map((alarm) => alarm.id)]).toEqual([[], ["chain:8"]]);
+    const other = watchOver(await openDb(factory));
+    await other.start();
+    expect(listed(other)).toEqual(["chain:7"]);
+    await take({ revoked: true }, other);
+    expect([other.alarms.get(), other.acknowledged.get(), faults]).toEqual([[], [], []]);
   });
 });

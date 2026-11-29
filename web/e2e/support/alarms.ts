@@ -9,8 +9,10 @@
 // design, 5.5): that alarm would stand in the freshness line of every later
 // test's page. An alarm of any other kind, a chain that broke or was rewound
 // or an answer the device did not sign, is no test's leftover: a spec that
-// raises one clears it itself, through the page's own Acknowledge, and one
-// that a fault raised is for the next test to see.
+// raises one raises it on a device of its own, or clears it itself through
+// the page's own Acknowledge (a rewound chain's takes none, and ends only
+// with its pairing: John's J51), and one that a fault raised is for the
+// next test to see.
 //
 // Plain code, with no import and no name of this file's own inside the
 // function, which a page runs from its text (`page.evaluate`); so that a
@@ -29,10 +31,11 @@ export const ALARM_STORE = { database: "inbox", store: "audit", alarm: "alarm:",
 // as the page's own Acknowledge writes them (`acknowledge` of
 // src/core/security/state.ts). An alarm is told by its kind, never by its
 // id. A standing alarm of any other kind is left exactly as it is, with
-// whatever its own acknowledgement would change: the checkpoint that the
-// acknowledgement of a rewound chain resets is not touched. It resolves
-// with how many alarms it acknowledged. A profile that keeps no database,
-// or whose database has no such store, is left as it is: none is made here.
+// whatever its own acknowledgement would change, and the checkpoint is not
+// touched: a rewound chain's alarm takes no acknowledgement at all, the
+// page's or this one. It resolves with how many alarms it acknowledged. A
+// profile that keeps no database, or whose database has no such store, is
+// left as it is: none is made here.
 export async function acknowledgeNewDevices(names: { database: string; store: string; alarm: string; acknowledged: string; kind: string; at: string }): Promise<number> {
   if (!(await indexedDB.databases()).some((one) => one.name === names.database)) return 0;
   const db = await new Promise<IDBDatabase>((opened, failed) => {

@@ -9,31 +9,49 @@
 // is on the root before anything is drawn, and the metas follow the choice;
 // the stores hold what the design lists; the policy admits the one write of
 // the CSSOM; the cover is opaque and over everything; the focus survives the
-// freshness line's tick; and the console holds nothing a test did not provoke.
+// freshness line's tick; a fault of the page's own, raised while hera is
+// heard, has the line say to reload where `Live` would stand (case 45 of the
+// reviews' list, by the parity pass's Task 33); and the console holds nothing
+// a test did not provoke.
 // And the screenshot matrix (10.2): the table of e2e/screenshots/README.md
 // names a shot for every screen of the app, for the two steps of the pairing,
 // for the gallery and for each of its page states; with INBOX_SHOTS=1 each is
 // opened and drawn into the four files that its row links to, for the eye.
 //
 // The screens are the table SCREENS of e2e/support/look.ts, to which a task
-// that adds a screen adds its row (the addendum, 12.2, rule 11). Each test
-// stands alone, on a new page of the worker's paired profile, or on the
-// unpaired screen of a profile of its own (`fresh`). What a test runs in the
-// page is a plain function given to page.evaluate, and nothing of src/.
+// that adds a screen adds its row (the addendum, 12.2, rule 11): the five
+// roots and the router review, and, since the parity pass, an item, a chat,
+// a session's detail, a steward's, a topic, a pane, the inspector, the key
+// map's sheet and the palette. A test that opens every screen opens the
+// rows its project can show (screensFor): a phone project has no inspector,
+// and a run without the fixture fleet none of the rows of its sessions. Of
+// those tests the four that stay on no row for a tick of the page bring
+// each row to rest before they read it and leave it (atRest of
+// support/look.ts, as the sweeps of parity.spec.ts do): a row left sooner
+// is left by a load that falls on the row's first read, which WebKit
+// refuses with a line of its own. The fifth leaves each row alone for 30 s.
+// Each test stands alone, on a new page of the worker's paired profile, or
+// on the unpaired screen of a profile of its own (`fresh`). What a test runs
+// in the page is a plain function given to page.evaluate, and nothing of
+// src/.
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserContext, Page } from "@playwright/test";
 import { ROW_FETCH_PACE_MS } from "../src/core/positron/rowFetch";
-import { expect, FORBIDDEN_LINE, LIVE_WAIT_MS, paced, pairCode, takeLines, takeViolations, test } from "./fixtures";
+import { expect, FORBIDDEN_LINE, historyPaced, LIVE_WAIT_MS, paced, pairCode, pairIn, takeLines, takeViolations, test } from "./fixtures";
 import type { Guard } from "./fixtures";
 import { takeSettingsReports } from "./support/appPage";
+import { readEnv } from "./support/env";
+import { unregistered } from "./support/bundle";
 import { galleryStates, openGallery } from "./support/gallery";
 import { startPair, uniqueName } from "./support/gateway";
 import {
-  backgroundAlpha, BOUNDARY_FLOOR, consoleIs, contrast, cssomAdmitted, drawn, fits, focusKept, idle, ring, SCREENS, setTheme, shoot, shooting, shotFile,
-  SHOT_REFUSAL, SHOT_THEMES, SHOT_WINDOWS, SHOTS_DIR, stores,
+  atRest, backgroundAlpha, BOUNDARY_FLOOR, consoleIs, contrast, cssomAdmitted, drawn, fits, focusKept, idle, ring, SCREENS, screensFor, setTheme, shoot,
+  shooting, shotFile, SHOT_REFUSAL, SHOT_THEMES, SHOT_WINDOWS, SHOTS_DIR, stores,
 } from "./support/look";
 import type { Screen } from "./support/look";
+import { openStream, SELECT_REPORT } from "./support/page";
+import { armFaults, provokeFault } from "./support/parity";
 
 // The five entries of the one navigation, in their order: each one's test id, the path it leads to and the label it shows.
 const ENTRIES: readonly { testid: string; path: string; label: string }[] = [
@@ -43,6 +61,8 @@ const ENTRIES: readonly { testid: string; path: string; label: string }[] = [
   { testid: "nav-health", path: "/health", label: "Health" },
   { testid: "nav-settings", path: "/settings", label: "Settings" },
 ];
+// The entry of them that shows the History.
+const HISTORY_ENTRY = "nav-history";
 // The item's route as this spec asks for it: under a tag in form that names no item. The page asks hera for the
 // item of the tag, hera answers 404, and the page shows the stream in the route's place, with its line (D14).
 const NO_SUCH_ITEM = "/item/0000000000000000";
@@ -63,6 +83,9 @@ const PAGE_TICK_MS = 1_000;
 // left it there, as chat-positron.spec.ts leaves dev-positron's chat. It is one read and no poll: a page that
 // asks again after it still fails, nothing being allowed while the page is left alone.
 const ROWS_TEXT_MS = ROW_FETCH_PACE_MS + 2 * PAGE_TICK_MS;
+// What a test that opens every row of its project is given for each row: a row of the later screens is opened as
+// John opens it, by a load of the stream, the navigation, a row and a control, and each of those has its own wait.
+const ROW_MS = 30_000;
 
 const THEMES = ["light", "dark"] as const;
 // The page's background in each theme, as an engine computes it, and the two values the index gives the theme-color metas.
@@ -85,9 +108,12 @@ const STREAM = (url: URL): boolean => url.pathname === "/v1/stream";
 // takeSettingsReports). So each test below that draws Settings says how
 // often it drew it, and takes exactly those reports out of the guard: a
 // report of anything else, and one more or fewer of these, still fails it.
-// A window that goes through the five widths and back draws Settings anew
-// twice, in the phones' projects as in the desktops' (seen 2026-11-22): it
-// stands in the one column under 700 and in the detail's from there.
+// A window that goes through the five widths and back draws Settings once,
+// as it was opened: it stands in the frame's own detail pane, in the one
+// column under 700 and beside the list from there, and that pane has one
+// key in every layout (the whole-branch review's U2). Before the key it was
+// drawn anew at each crossing of 700, twice in such a sweep, in the phones'
+// projects as in the desktops' (seen 2026-11-22).
 
 // One test of this spec counts the cache that the page's own worker opens
 // (theStoresHoldExactlyWhatTheSpecLists), and Playwright takes an option of
@@ -251,10 +277,9 @@ async function holdStream(page: Page): Promise<void> {
 // in the page as it stands, which is a page of the origin; the app's own
 // start registers the worker anew at its next load.
 async function galleryWithoutWorker(page: Page, options?: Parameters<typeof openGallery>[1]): Promise<void> {
-  await page.evaluate(async () => {
-    if (!("serviceWorker" in navigator)) return;
-    for (const registration of await navigator.serviceWorker.getRegistrations()) await registration.unregister();
-  });
+  // By the helper that also keeps the document from registering after the removal (`unregistered` of support/bundle.ts):
+  // a page whose start registers its worker a moment after a bare removal would bring the registration back.
+  await page.evaluate(unregistered);
   await openGallery(page, options);
 }
 
@@ -265,10 +290,9 @@ async function galleryWithoutWorker(page: Page, options?: Parameters<typeof open
 // then is controlled by none; its own start registers the worker anew, for
 // the load after it, so this is done before each load that a route is to answer.
 async function loadedAnew(page: Page): Promise<void> {
-  await page.evaluate(async () => {
-    if (!("serviceWorker" in navigator)) return;
-    for (const registration of await navigator.serviceWorker.getRegistrations()) await registration.unregister();
-  });
+  // By the helper that also keeps the document from registering after the removal (`unregistered` of support/bundle.ts):
+  // a page whose start registers its worker a moment after a bare removal would bring the registration back.
+  await page.evaluate(unregistered);
   await paced(page);
   await page.reload();
 }
@@ -321,14 +345,15 @@ async function tabTo(page: Page, testid: string): Promise<void> {
   expect(await focused(), "what the keyboard brought the focus to").toBe(testid);
 }
 
-test("anIdlePageAsksOnlyForItsStream", async ({ page, guard, browserName }) => {
+test("anIdlePageAsksOnlyForItsStream", async ({ page, guard, browserName }, info) => {
+  // A screen that polls is no quiet one: its own test names its reads to idle.
+  const quiet = screensFor(info.project.name).filter((one) => one.quiet);
   // Each screen is left alone for its 30 s, after a load that is paced and awaited until it is live, and after the
-  // one read of its rows' Positron text that such a load may make (ROWS_TEXT_MS).
-  test.setTimeout(SCREENS.length * (IDLE_S * 1_000 + LIVE_WAIT_MS + ROWS_TEXT_MS) + 60_000);
+  // one read of its rows' Positron text that such a load may make (ROWS_TEXT_MS): the test's time is counted from
+  // the rows it idles.
+  test.setTimeout(quiet.length * (IDLE_S * 1_000 + LIVE_WAIT_MS + ROWS_TEXT_MS) + 60_000);
   const left: string[] = [];
-  for (const one of SCREENS) {
-    // A screen that polls is no quiet one: its own test names its reads to idle.
-    if (!one.quiet) continue;
+  for (const one of quiet) {
     await one.open(page);
     await live(page);
     await page.waitForTimeout(ROWS_TEXT_MS);
@@ -336,20 +361,30 @@ test("anIdlePageAsksOnlyForItsStream", async ({ page, guard, browserName }) => {
     left.push(one.name);
   }
   // Four of the five roots are quiet, each of them, and the router review over Health: the History and the review
-  // each read once, as they are shown, and their rows are ready only after that read. The Fleet is not quiet: it
-  // reads its snapshot and its rows' lines while it is shown, and the dashboard's own run names those reads to `idle`.
-  expect(left).toEqual(expect.arrayContaining(["stream", "history", "health", "review", "settings"]));
+  // each read once, as they are shown, and their rows are ready only after that read. So are an item's screen and
+  // a chat's, each of which reads once as it is shown, and the two sheets over the stream, of which the palette
+  // asks for the fleet's snapshot once, as it opens. The Fleet is not quiet: it reads its snapshot and its rows'
+  // lines while it is shown, and the dashboard's own run names those reads to `idle`; and neither is a side screen
+  // over it, a pane or the inspector, each of which reads on while it stands (the rows of SCREENS say what).
+  // The rows that were left alone, in the table's order: an item and a chat only where the run has the fixture fleet.
+  const ofTheFleet = readEnv().fleet ? ["item", "chat"] : [];
+  expect(left).toEqual(["stream", "history", "health", "review", ...ofTheFleet, "keys", "palette", "settings"]);
   await takeSettingsReports(guard, browserName, 1);
 });
 
-test("noWidthScrollsThePage", async ({ page, fresh, guard, browserName }) => {
-  for (const one of SCREENS) {
+test("noWidthScrollsThePage", async ({ page, fresh, guard, browserName }, info) => {
+  const rows = screensFor(info.project.name);
+  test.setTimeout(rows.length * ROW_MS + 60_000);
+  for (const one of rows) {
     await one.open(page);
+    await atRest(page, one.name);
     await fits(page);
   }
   await fits(await pairingScreen(fresh));
-  // Settings as it was opened, and anew each of the two times its window crossed 700 on its way through the five widths and back.
-  await takeSettingsReports(guard, browserName, 3);
+  // Settings as it was opened, and never anew: its pane is the frame's own detail pane, which has one key in every layout
+  // (src/ui/Frame.tsx; the whole-branch review's U2), so its screen is the one that stood through the five widths and back.
+  // Before that key it was made anew each of the two times its window crossed 700, and this count was 3.
+  await takeSettingsReports(guard, browserName, 1);
 });
 
 test("theOneNavigationIsLaidOutThreeWaysAndNeverMoved", async ({ page }) => {
@@ -402,6 +437,8 @@ test("theCurrentRootIsNamedAndFocusGoesToTheHeadingOnlyWhenWide", async ({ page,
   await page.evaluate((name) => { Reflect.set(window, name, true); }, MARK);
   const title = page.locator("#root-title");
   for (const entry of ENTRIES) {
+    // The History reads pages of hera's history as it is shown, on the device that this file's sweeps show it on: its showing waits its turn.
+    if (entry.testid === HISTORY_ENTRY) await historyPaced(page);
     await page.getByTestId(entry.testid).click();
     // The heading's name: the stream's heading carries its counts after it.
     await expect(title.locator(".display")).toHaveText(entry.label);
@@ -494,7 +531,9 @@ test("aBadgeIsSpokenWithItsUnit", async ({ page }) => {
   }
 });
 
-test("theShellMeetsTheFloors", async ({ page, fresh, guard, browserName }) => {
+test("theShellMeetsTheFloors", async ({ page, fresh, guard, browserName }, info) => {
+  const rows = screensFor(info.project.name);
+  test.setTimeout(rows.length * ROW_MS + 60_000);
   const held = async (shown: Page, what: string): Promise<void> => {
     for (const theme of THEMES) {
       await setTheme(shown, theme);
@@ -503,9 +542,10 @@ test("theShellMeetsTheFloors", async ({ page, fresh, guard, browserName }) => {
       expect(found.measured, theme + ": " + what).toBeGreaterThan(0);
     }
   };
-  for (const one of SCREENS) {
+  for (const one of rows) {
     await one.open(page);
     await live(page);
+    await atRest(page, one.name);
     await held(page, one.name);
   }
   await held(await pairingScreen(fresh), "the pairing screen");
@@ -573,8 +613,10 @@ test("theMetasFollowTheChoiceAndComeBack", async ({ page, profile, guard, browse
   await takeSettingsReports(guard, browserName, 3);
 });
 
-test("theStoresHoldExactlyWhatTheSpecLists", async ({ page, guard, browserName }) => {
-  // Every route, the roots last, and of them Settings last, where a theme is chosen and put back.
+test("theStoresHoldExactlyWhatTheSpecLists", async ({ page, guard, browserName }, info) => {
+  const rows = screensFor(info.project.name);
+  test.setTimeout(rows.length * ROW_MS + 60_000);
+  // Every route, the screens last, and of them Settings last, where a theme is chosen and put back.
   for (const [path, route] of OTHER_ROUTES) {
     await paced(page);
     await page.goto(path);
@@ -589,7 +631,10 @@ test("theStoresHoldExactlyWhatTheSpecLists", async ({ page, guard, browserName }
     await expect.poll(() => guard.console, "the browser's line for hera's 404").toContain(NOT_FOUND_LINE);
     expect(takeLines(guard, NOT_FOUND_LINE)).toBe(1);
   }
-  for (const one of SCREENS) await one.open(page);
+  for (const one of rows) {
+    await one.open(page);
+    await atRest(page, one.name);
+  }
   await expect(page.getByTestId("app")).toHaveAttribute("data-route", "settings");
   try {
     await choose(page, "dark");
@@ -656,10 +701,61 @@ test("focusSurvivesTheFreshnessLinesTick", async ({ page }) => {
   expect(drawnRing.ratio).toBeGreaterThanOrEqual(BOUNDARY_FLOOR);
 });
 
-test("theConsoleIsWhatTheTestProvoked", async ({ page, guard, browserName }) => {
-  for (const one of SCREENS) {
+// The line of a page that stopped on an error (C11.7), the page's own report of the fault that the test raises, and how `Live` begins.
+const STOPPED = "This page stopped on an error. Reload it.";
+const FAULT_REPORT = "sync fault (internal): QuotaExceededError";
+const LIVE_LINE = /^Live \u00B7 /;
+
+// Case 45 of the reviews' list (C11.7; the design, 7.4; `connectionSegment` of src/core/stream/freshness.ts). A
+// fault of the page's own, an error thrown inside a sync's own work, stops what the page does with hera's answers
+// while its engine goes on syncing: the state stays `live`, and a line that read `Live` would say that the stream
+// can be trusted. So the first segment reads the reload line in its place, on every root, until the page is loaded
+// again. On a device of the test's own, whose pages can be made to fault (armFaults): the line reads `Live`; the
+// fault is raised while hera is heard (provokeFault: the device's check of a sync's audit page is refused its
+// write); and the line's first segment is the reload line, under the state `live` and its filled dot, still a
+// link to Health, through its tick and on Health and on the stream alike. A reload ends it: the line reads `Live`
+// again. The page reported the one fault to its console, which the test takes out.
+test("aFaultWhileLiveReadsTheReloadLine", async ({ fresh, guard }) => {
+  await armFaults(fresh);
+  const { page } = await pairIn(fresh, uniqueName("faulted"));
+  await openStream(page);
+  const line = page.getByTestId("freshness"), first = line.locator(".freshness-seg").first();
+  await expect(first).toHaveText(LIVE_LINE);
+
+  await provokeFault(page);
+  await expect(first).toHaveText(STOPPED, { timeout: LIVE_WAIT_MS });
+  await expect(line, "the engine goes on, live").toHaveAttribute("data-state", "live");
+  expect(await line.evaluate((element) => [element.tagName, element.getAttribute("href")]), "the line is the link to Health still").toEqual(["A", "/health"]);
+  // The line's tick draws it again, and it reads the same: no count of seconds stands where the reload line does.
+  await page.waitForTimeout(2 * PAGE_TICK_MS);
+  await expect(first).toHaveText(STOPPED);
+  await expect(line).toHaveAttribute("data-state", "live");
+  // On another root, and back on the stream: the fault is the page's, and its line stands wherever the page is.
+  await line.click();
+  await expect(page.getByTestId("health")).toBeVisible();
+  await expect(page.getByTestId("freshness").locator(".freshness-seg").first()).toHaveText(STOPPED);
+  await page.getByTestId("nav-stream").click();
+  await expect(page.getByTestId("stream")).toBeVisible();
+  await expect(first).toHaveText(STOPPED);
+  await expect(line).toHaveAttribute("data-state", "live");
+  await expect.poll(() => guard.console, "the page's report of its fault").toEqual([FAULT_REPORT]);
+  expect(guard.errors).toEqual([]);
+  guard.console.length = 0;
+
+  // A reload ends it.
+  await paced(page);
+  await page.reload();
+  await expect(line).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
+  await expect(first).toHaveText(LIVE_LINE);
+});
+
+test("theConsoleIsWhatTheTestProvoked", async ({ page, guard, browserName }, info) => {
+  const rows = screensFor(info.project.name);
+  test.setTimeout(rows.length * ROW_MS + 60_000);
+  for (const one of rows) {
     await one.open(page);
     await live(page);
+    await atRest(page, one.name);
   }
   await paced(page);
   await page.reload();
@@ -744,20 +840,35 @@ test("theShotsTableNamesEveryPageStateOfTheGallery", async ({ page }) => {
 // Made only where INBOX_SHOTS is 1 (web/README.md, "The look"): the pictures
 // are for the eye, and are never compared by pixel.
 (shooting() ? test : test.skip)("theScreenshotMatrix", async ({ page, fresh, guard, browserName }) => {
+  test.skip(!readEnv().fleet, "seven rows of the table are screens of the fixture fleet's sessions (INBOX_E2E_NO_FLEET=1)");
   const rows = shotsTable().rows;
   // How many pictures the table asks for: four of each row.
   const pictures = rows.length * SHOT_WINDOWS.length * SHOT_THEMES.length;
-  test.setTimeout(rows.length * 30_000);
+  test.setTimeout(rows.length * ROW_MS);
   // The pictures of an earlier run go first, so that a file found at the end is one that this run wrote.
   for (const file of readdirSync(SHOTS_DIR)) if (file.endsWith(".png")) rmSync(join(SHOTS_DIR, file));
   await galleryWithoutWorker(page);
   const pages = (await galleryStates(page)).filter((state) => state.page).map((state) => state.id);
+  // What WebKit's guard is owed, in the order it is left there: for each picture the one refusal of the tool's own
+  // style element, the pictures of one window and then those of the other; and Settings' one select, which the
+  // engine reports each time it draws it (takeSettingsReports): as its row opens it, as the second window draws it
+  // anew, and as the window that is given back draws it anew, Settings standing in the one column under 700 and in
+  // the detail's from there.
+  const ofAWindow = SHOT_THEMES.map(() => SHOT_REFUSAL.report);
+  const owed: string[] = [];
   for (const { name } of rows) {
+    owed.push(...(name === "settings" ? [SELECT_REPORT, ...ofAWindow, SELECT_REPORT, ...ofAWindow, SELECT_REPORT] : SHOT_WINDOWS.flatMap(() => ofAWindow)));
     const own = SCREENS.find((one) => one.name === name);
     if (own !== undefined) {
+      // A screen that only a wide window shows is opened in the wider of the two windows a shot is drawn in,
+      // whatever the project's own: its switch stays as it was turned, so the picture at 390 is of the page without
+      // it, and the one at 1,440 of the page with it. The page is given back its window after.
+      const had = page.viewportSize(), [, wide] = SHOT_WINDOWS;
+      if (own.desktopOnly === true) await page.setViewportSize(wide);
       await own.open(page);
       await live(page);
       await shoot(page, name);
+      if (own.desktopOnly === true && had !== null) await page.setViewportSize(had);
     } else if (name === PAIRING_SHOT || name === CODE_SHOT) {
       await shootPairing(fresh, guard, name);
     } else if (name === GALLERY_SHOT) {
@@ -776,9 +887,13 @@ test("theShotsTableNamesEveryPageStateOfTheGallery", async ({ page }) => {
   for (const link of links) expect(existsSync(join(SHOTS_DIR, link)), link).toBe(true);
   // What the pictures themselves left in the guard, in WebKit alone: for each
   // picture the one refusal of the tool's own style element and the engine's
-  // one line for it, and nothing else. In Chromium a picture leaves nothing.
+  // one line for it; with them the engine's reports for Settings' select,
+  // each with a line of its own; and nothing else. In Chromium a picture
+  // leaves nothing, and a select none.
   if (browserName === "webkit") {
-    const lines = await takeViolations(guard, Array.from({ length: pictures }, () => SHOT_REFUSAL.report));
-    expect(lines).toEqual(Array.from({ length: pictures }, () => SHOT_REFUSAL.line));
+    expect(owed.filter((report) => report === SHOT_REFUSAL.report)).toHaveLength(pictures);
+    const lines = await takeViolations(guard, owed);
+    expect(lines, "the engine's own line for each report").toHaveLength(owed.length);
+    expect(lines.filter((line) => line === SHOT_REFUSAL.line).length, "the engine's line for each picture").toBeGreaterThanOrEqual(pictures);
   }
 });

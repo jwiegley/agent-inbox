@@ -94,6 +94,10 @@ class Badge {
 class Worker implements WorkerPort {
   updates = 0;
 
+  registered(): boolean {
+    return true;
+  }
+
   update(): Promise<void> {
     this.updates += 1;
     return Promise.resolve();
@@ -415,14 +419,19 @@ describe("the app's wiring of one pairing's badge, updates and push", () => {
   });
 
   describe("John's own Reload and a personal item's kept letter sheet (9.3; the fix wave's X6)", () => {
-    // S4 and S6: a personal item's letter sheet is in memory alone, so his
-    // Reload asks before it drops one, in the reply's own line.
+    // S4 and S6: the letter chosen on a personal item's letter sheet is in
+    // memory alone, so his Reload asks before it drops one, in the reply's
+    // own line. The condition typed there is in the store of drafts since
+    // the parity pass's Task 30, and by itself asks nothing.
     it("aKeptPersonalLetterMakesJohnsReloadAskTheReplysLine", async () => {
       b.f.on("GET", "/v1/sync", ONE_ITEM());
       let reloads = 0;
       const app = await started({ reload: () => { reloads += 1; } });
       const session = app.session.get()!, steward = item("steward-ready");
-      new ConditionSheet(session.flow, () => show(steward), session.letters).type("only on the staging lock");
+      const sheet = new ConditionSheet(session.flow, () => show(steward), session.letters);
+      sheet.type("only on the staging lock");
+      expect([session.positronDraftHeld(), session.reloadDrops()]).toEqual([false, null]);
+      sheet.choose("B");
       expect([session.positronDraftHeld(), session.reloadDrops()]).toEqual([false, "replyBegun"]);
       const asked = new ReloadAsked(app.update, b.clock.now);
       asked.ask();
@@ -729,10 +738,14 @@ describe("what a reload would lose (9.3; Review Focus 2)", () => {
 
   // The mid-stream ruling M5, and the fix wave's X6. A steward's letter
   // sheet keeps the letter John chose and the condition he typed in memory
-  // alone while the sheet is away, for a personal item and a Positron one
-  // alike: a tab that holds one does not reload by itself, and John's own
-  // Reload asks first for either, the Positron draft's question for a
-  // Positron item's and the reply's for a personal item's (`reloadDrops`).
+  // while the sheet is away, for a personal item and a Positron one alike:
+  // a tab that holds one does not reload by itself. Of a personal item's,
+  // the condition is in the store of drafts too (the parity pass's Task 30)
+  // and the letter in memory alone; of a Positron item's, all of it is
+  // memory's. So John's own Reload asks first for what a reload would drop:
+  // the Positron draft's question for anything of a Positron item's, the
+  // reply's for a letter of a personal item's, and nothing for a personal
+  // item's condition alone (`reloadDrops`).
   it("aKeptLetterSheetIsSomethingToLoseAndAPositronItemsIsHeldInMemoryAlone", async () => {
     const b = await following();
     const nothing = { ...clean, holdRunning: false, composerHasText: false, outboxEmpty: true };
@@ -742,7 +755,7 @@ describe("what a reload would lose (9.3; Review Focus 2)", () => {
     const typed = new ConditionSheet(b.session.flow, () => show(steward), b.session.letters);
     typed.type("only on the staging lock");
     expect([await b.session.loses(clean), b.session.positronDraftHeld(), b.session.reloadDrops(), nothingToLose(await b.session.loses(clean))])
-      .toEqual([{ ...nothing, composerHasText: true }, false, "replyBegun", false]);
+      .toEqual([{ ...nothing, composerHasText: true }, false, null, false]);
     typed.type("");
     expect([await b.session.loses(clean), b.session.reloadDrops(), nothingToLose(await b.session.loses(clean))]).toEqual([nothing, null, true]);
     // A letter chosen and no condition is kept too.
@@ -758,8 +771,9 @@ describe("what a reload would lose (9.3; Review Focus 2)", () => {
     expect([await b.session.loses(clean), b.session.positronDraftHeld(), b.session.reloadDrops()]).toEqual([nothing, false, null]);
     // A personal item's alone stays through a purge, and ends with `forget`.
     typed.type("only on the staging lock");
+    typed.choose("B");
     b.session.purge();
-    expect([b.session.positronDraftHeld(), b.session.reloadDrops()]).toEqual([false, "replyBegun"]);
+    expect([b.session.letters.of(steward.id)?.text, b.session.positronDraftHeld(), b.session.reloadDrops()]).toEqual(["only on the staging lock", false, "replyBegun"]);
     b.session.letters.forget(steward.id);
     expect([await b.session.loses(clean), b.session.reloadDrops()]).toEqual([nothing, null]);
   });
@@ -836,22 +850,27 @@ describe("the history and the router review of a pairing (S5.4, S12.1; 7.3)", ()
 
   // The history's `offline` is every state of the engine but `live`, its
   // line the session's, and a change that carries a health makes the read a
-  // showing owed.
+  // showing owed. Since W7's Task 27 the read owed for hera's being unheard
+  // is made as the engine turns live; here that read gets no answer, so it
+  // is owed again while live, and the health's change makes it.
   it("theHistoryReadsOnlyWhileHeraIsHeardAndMakesTheOwedReadAtAHealth", async () => {
     const b = await bench({ timeZone: LA });
-    b.f.on("GET", "/v1/history", historyPage([answered()]));
+    b.f.on("GET", "/v1/history", { fail: true });
     b.session.setVisible(true);
     await b.session.history.show();
     expect([b.session.history.view.get().line, sentTo(b.f, "GET", "/v1/history")]).toEqual([L.nothingToShowWhileUnreachable, []]);
     b.session.connectionChanged("live", CONNECTION);
+    await settle();
+    expect([sentTo(b.f, "GET", "/v1/history").length, days(b), b.session.history.view.get().line]).toEqual([1, [], b.session.offlineLine()]);
+    b.f.on("GET", "/v1/history", historyPage([answered()]));
     // A change with no health composes nothing anew and reads nothing.
     await b.session.changed(change({ counts: null }));
     await settle();
-    expect(sentTo(b.f, "GET", "/v1/history")).toEqual([]);
+    expect(sentTo(b.f, "GET", "/v1/history")).toHaveLength(1);
     await b.session.changed(pageOf(STREAM));
     await settle();
     expect([sentTo(b.f, "GET", "/v1/history").map((request) => request.query), days(b), b.session.history.view.get().line])
-      .toEqual([["limit=100"], [["Today", [POLL, ANSWERED]]], null]);
+      .toEqual([["limit=100", "limit=100"], [["Today", [POLL, ANSWERED]]], null]);
     // The footer is the reconciliation of the health last heard.
     expect(b.session.history.view.get().footer).toBe(L.reconciliation(142, 142, 1));
     const later = { ...HEALTH, reconciliation: { ...HEALTH.reconciliation!, discord_pages: 143 } };
@@ -923,30 +942,47 @@ describe("the history and the router review of a pairing (S5.4, S12.1; 7.3)", ()
     expect([b.session.shows.get(), days(b), sentTo(b.f, "GET", "/v1/history").length, b.clock.now() - at]).toEqual([true, [["Today", [POLL]]], 2, 0]);
   });
 
-  // AS BUILT, and parked for W7 by name: `the History's owed read follows
-  // the engine turning live`. In the engine's real order, a sync page's
-  // change with its health comes while the state is still `syncing`, and
-  // `live` follows it: going live publishes the line and reads nothing
-  // (Task 22's pin), so the read a showing owed is made at the stream's first
-  // `health` frame, which the gateway sends as each stream opens and C2.4
-  // does not promise, or at the minute's tick.
-  it("theOwedReadWaitsForTheStreamsHealthAfterLive", async () => {
+  // W7's Task 27, in place of `theOwedReadWaitsForTheStreamsHealthAfterLive`,
+  // which stated W5 as built and parked the mend by the name `the History's
+  // owed read follows the engine turning live`. In the engine's real order a
+  // sync page's change with its health comes while the state is still
+  // `syncing`, and `live` follows it. Going live used to publish the line and
+  // read nothing (W5's Task 22), so the read a showing owed waited for the
+  // stream's first `health` frame, which the gateway sends as each stream
+  // opens and C2.4 does not promise, or for the minute's tick. It is made as
+  // the engine turns live.
+  it("theOwedReadIsMadeWhenTheEngineTurnsLive", async () => {
     const b = await bench({ timeZone: LA });
+    const sent = (): string[] => sentTo(b.f, "GET", "/v1/history").map((request) => request.query);
     b.f.on("GET", "/v1/history", historyPage([answered()]));
     b.session.setVisible(true);
     b.session.connectionChanged("syncing", CONNECTION);
     await b.session.history.show();
-    expect([b.session.history.view.get().line, sentTo(b.f, "GET", "/v1/history")]).toEqual([L.nothingToShowWhileUnreachable, []]);
+    expect([b.session.history.view.get().line, sent()]).toEqual([L.nothingToShowWhileUnreachable, []]);
+    // The sync's page, with its health, comes before the engine is live: hera is not yet heard, and nothing is read.
     await b.session.changed(pageOf(STREAM));
     await settle();
-    expect(sentTo(b.f, "GET", "/v1/history")).toEqual([]);
+    expect(sent()).toEqual([]);
+    const at = b.clock.now();
     b.session.connectionChanged("live", CONNECTION);
     await settle();
-    // Live, the unreachable line gone, and the read still owed: what left the stream in that sync is shown, hera's pages are not.
-    expect([b.session.history.view.get().line, days(b), sentTo(b.f, "GET", "/v1/history")]).toEqual([null, [["Today", [ANSWERED]]], []]);
+    // Live: the unreachable line is gone and hera's page is read, with no health frame and no minute waited for.
+    expect([b.session.history.view.get().line, sent(), days(b), b.clock.now() - at]).toEqual([null, ["limit=100"], [["Today", [POLL, ANSWERED]]], 0]);
+    // Once: the health frame that follows finds nothing owed, and neither does the engine's next turn to live.
     await b.session.changed(change({ health: HEALTH }));
+    b.session.connectionChanged("backoff", CONNECTION);
+    b.session.connectionChanged("live", CONNECTION);
     await settle();
-    expect([sentTo(b.f, "GET", "/v1/history").map((request) => request.query), days(b)]).toEqual([["limit=100"], [["Today", [POLL, ANSWERED]]]]);
+    expect(sent()).toEqual(["limit=100"]);
+    // A page that is hidden reads nothing as the engine turns live: the hide's purge left the read owed, and John's return makes it.
+    b.session.setVisible(false);
+    b.session.connectionChanged("hidden", CONNECTION);
+    b.session.connectionChanged("live", CONNECTION);
+    await settle();
+    expect([sent(), days(b)]).toEqual([["limit=100"], []]);
+    b.session.setVisible(true);
+    await settle();
+    expect([sent(), days(b)]).toEqual([["limit=100", "limit=100"], [["Today", [POLL]]]]);
   });
 
   it("theHistoryIsComposedAnewOnceForEachMinuteOfTheClock", async () => {

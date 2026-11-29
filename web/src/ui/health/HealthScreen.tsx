@@ -1,10 +1,14 @@
 // Health's screen (S5.3, C10.1, C10.2; the design, section 8): the
-// freshness line with every segment whole, where the list's pane cuts it;
-// when hera's snapshot was made; Reload, while an update is ready; the
-// device's own alarms, first, each with its Acknowledge; one section for
-// each block of the snapshot, the router copy's with `Review router`; and
-// this device at the foot. It stands in the detail's pane, under the root's
-// heading, which is the frame's. What is drawn is core's, as one value
+// freshness line with every segment whole, where the list's pane cuts it,
+// and under it how many items a sync could not read, while there are any;
+// when hera's snapshot was made; Reload, while an update is ready, in a row
+// that the head keeps with the button or without; the device's own alarms,
+// first, each with its Acknowledge, or the way to a new pairing for a
+// rewound audit's (John's J51); under them the alarms he acknowledged in
+// the last 30 days (his J50); one section for each block of the
+// snapshot, the router copy's with `Review router`; and this device at the
+// foot. It stands in the detail's pane, under the root's heading, which is
+// the frame's. What is drawn is core's, as one value
 // (core/health/screen.ts) of the app's cells at a `now` that a second
 // moves; the screen asks hera nothing. Hera's own values, an environment, a
 // source's state, a cause, a mode, are text nodes as they were served.
@@ -17,7 +21,11 @@
 //   acknowledged leaves at once, the next moves up under the pointer, and no
 //   Acknowledge takes a press until the list has stood still. The record is
 //   keyed on the session, whose pairing the alarms are of. An
-//   acknowledgement is the app's, and sends hera nothing;
+//   acknowledgement is the app's, and sends hera nothing. The control of a
+//   rewound audit's alarm, `Pair this browser`, takes its press through the
+//   same record, so that it too takes none while the list has just moved
+//   and never a double click's second click: its act asks the app for the
+//   pairing screen;
 // - one more drawing when that wait has had its time;
 // - the push of the router review over Health, a new entry at Health's own
 //   path whose state names the review by the client's word.
@@ -37,8 +45,9 @@ import * as L from "../../core/lines";
 import type { JsonValue } from "../../core/wire/json";
 import { signalOf } from "../cells";
 import { Button } from "../look/Button";
+import { useSettled } from "../look/useSettled";
 import { ThisDevice } from "../settings/ThisDevice";
-import { Alarms } from "./Alarms";
+import { Acknowledged, Alarms } from "./Alarms";
 import { ReloadButton } from "./Reload";
 
 // How often the screen's `now` moves, so that the seconds of the line count up.
@@ -47,25 +56,32 @@ const TICK_MS = 1_000;
 export interface HealthViewProps {
   // The screen, as core made it.
   screen: HealthScreenModel;
-  // Whether the Acknowledge of the alarm of an id waits, as core says.
+  // Whether the control of the alarm of an id waits, as core says.
   waits: (alarmId: string) => boolean;
   // Reload, which the screen draws and the view places under the line; nothing while none is handed.
   reload?: ComponentChildren;
   // This device, which the screen draws and the view places at the foot; nothing while none is handed.
   device?: ComponentChildren;
-  // Acknowledge was pressed on the alarm of that id, by a click of that count.
-  onAck: (alarmId: string, clicks: number) => void;
+  // The control of the alarm of that id was pressed, by a click of that count.
+  onAct: (alarmId: string, clicks: number) => void;
   // `Review router` was pressed.
   onReview: () => void;
 }
 
-// Health, drawn of core's one value, in its order: the line whole, the time
-// of the snapshot and Reload; the alarms; `Review router` alone, where the
-// snapshot has no router copy to stand it in; each section as a card under
-// its title, a row its label over or beside its value, with its note under
-// it, a commit in the mono face; and this device. A function of its props,
-// which calls no hook.
-export function HealthView({ screen, waits, reload, device, onAck, onReview }: HealthViewProps): VNode {
+// Health, drawn of core's one value, in its order: the line whole, in a part
+// of its own, which the sheet gives the room of two lines under 700, so
+// that a segment's coming and going moves no Acknowledge under it, and
+// which holds, under the line, how many items a sync could not read, while
+// there are any; the time of the snapshot and Reload's row, which is drawn
+// always and holds Reload while one is handed, so that the sheet can keep
+// it one height and Reload's coming moves no Acknowledge under it; the
+// alarms; directly under them the
+// alarms acknowledged in the last 30 days; `Review router` alone, where the
+// snapshot has no router copy to stand it in; each section as a
+// card under its title, a row its label over or beside its value, with its
+// note under it, a commit in the mono face; and this device. A function of
+// its props, which calls no hook.
+export function HealthView({ screen, waits, reload, device, onAct, onReview }: HealthViewProps): VNode {
   const place = reviewPlace(screen.sections);
   const review = (
     <div class="health-acts">
@@ -75,11 +91,15 @@ export function HealthView({ screen, waits, reload, device, onAck, onReview }: H
   return (
     <div class="health" data-testid="health">
       <div class="health-head">
-        <p data-testid="health-freshness">{screen.freshness}</p>
+        <div class="health-freshness">
+          <p data-testid="health-freshness">{screen.freshness}</p>
+          {screen.unreadable !== null && <p class="row-mark" data-testid="health-unreadable">{screen.unreadable}</p>}
+        </div>
         {screen.asOf !== null && <p class="row-mark" data-testid="health-as-of">{screen.asOf}</p>}
-        {reload}
+        <div class="health-reload">{reload}</div>
       </div>
-      <Alarms alarms={screen.alarms} waits={waits} onAck={onAck} />
+      <Alarms alarms={screen.alarms} waits={waits} onAct={onAct} />
+      <Acknowledged alarms={screen.acknowledged} />
       {place === null && review}
       {screen.sections.map((section) => (
         <section class="card" key={section.key} data-testid="health-section" data-section={section.key}>
@@ -131,26 +151,22 @@ export function HealthScreen({ app, session, hidden, now, timeZone, push }: Heal
   // come to its place is never drawn live.
   const view = healthScreen({
     state: signalOf(app.syncState).value.name, connection: signalOf(app.connection).value, health: signalOf(app.health).value, counts: signalOf(app.counts).value,
-    alarms: signalOf(app.alarms).value, updateReady: updateIsReady(signalOf(app.update.state).value), nowMs: at.value, timeZone,
+    alarms: signalOf(app.alarms).value, acknowledged: signalOf(app.acknowledgedAlarms).value, updateReady: updateIsReady(signalOf(app.update.state).value), nowMs: at.value, timeZone,
+    unreadable: signalOf(app.unreadable).value,
   });
   acks.drew(view.alarms.map((alarm) => alarm.id));
   // An acknowledgement that begins or ends draws the screen again.
   void signalOf(acks.busy).value;
 
-  // The screen is drawn again once the list's wait has had its time: each drawing sets the timer anew.
-  const settled = useSignal(0);
-  void settled.value;
-  useEffect(() => {
-    const left = acks.waitsFor();
-    if (left === null) return undefined;
-    const timer = window.setTimeout(() => {
-      settled.value += 1;
-    }, left);
-    return () => window.clearTimeout(timer);
-  });
+  // The screen is drawn again once the list's wait has had its time: each drawing sets the timer anew (the look's one hook).
+  useSettled(() => acks.waitsFor());
+
+  // What a press that the record takes starts, by the act core gave the alarm: the pairing screen over this page for a
+  // rewound audit's, which takes no acknowledgement (J51), and the acknowledgement for every other.
+  const act = (id: string): Promise<void> => (view.alarms.some((alarm) => alarm.id === id && alarm.act === "pair") ? app.askPairAgain() : app.acknowledge(id));
 
   return (
-    <HealthView screen={view} waits={(id) => acks.waits(id)} onAck={(id, clicks) => void acks.run(id, clicks, (alarm) => app.acknowledge(alarm))}
+    <HealthView screen={view} waits={(id) => acks.waits(id)} onAct={(id, clicks) => void acks.run(id, clicks, act)}
       onReview={() => push({ name: "health" }, { v: 1, view: "review" })}
       reload={<ReloadButton app={app} hidden={hidden} now={now} testid="health-reload" />}
       device={<ThisDevice app={app} />} />

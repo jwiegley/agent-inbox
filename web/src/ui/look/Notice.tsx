@@ -6,10 +6,18 @@
 // of the page, so that its first line is heard; its tone is its attribute.
 // In the list's pane the sheet lays it over the top of the list, where it
 // takes no room from the rows: its coming and its going move none.
+// And there a finger's tap on it ends at it (tapEnds.ts, `tapTaken`, the
+// undo strip's rule too): the notice holds no control, and no click comes
+// of a tap on it, for anything. WebKit gave the click of a tap within a
+// finger's reach of the notice's lower edge to the row under the notice,
+// which opened (e2e/stream.spec.ts, aPressOnTheNoticeReachesNoRow). A
+// touch that can no longer be ended, a scroll's of a notice of many lines,
+// is left alone.
 // What it shows, and for how long, is the board's (core/notice.ts); this
 // draws the board's view and keeps nothing.
 import type { VNode } from "preact";
 import type { NoticeView } from "../../core/notice";
+import { tapTaken } from "./tapEnds";
 
 export interface NoticeProps {
   // What the board shows: a text, or none, and its tone.
@@ -20,7 +28,7 @@ export interface NoticeProps {
 
 export function Notice(props: NoticeProps): VNode {
   return (
-    <div class="notice" role="status" data-tone={props.view.tone} data-testid={props.testid ?? "stream-line"}>
+    <div class="notice" role="status" data-tone={props.view.tone} data-testid={props.testid ?? "stream-line"} onTouchEnd={tapTaken}>
       {props.view.text}
     </div>
   );

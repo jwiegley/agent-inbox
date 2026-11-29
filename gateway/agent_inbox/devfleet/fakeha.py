@@ -6,7 +6,12 @@ or the keychain.
   secret that its taps and reports carry, and `ha-webhook-url`, its webhook's address with a random id, which the
   development gateway reads at its own start (C7.6). The gateway never reads `ha-secret`: `toml_lines` gives the
   hash that gateway.toml takes, as production holds one.
-- **Its webhook** (`app`, `serve`), `http://127.0.0.1:7445/api/webhook/<id>`, POST only, takes a body as the
+- **Its port** is `PORT`, or the one that `dev-fleet ha --port` gives. The port reaches the gateway by the file the
+  gateway reads: `prepare` with a port, which `dev-fleet ha` alone calls, writes that port into `ha-webhook-url`
+  with the id the file held, and every other caller prepares with none and rewrites nothing, so that no start of
+  the fake puts 7445 back into a file that names another port. A gateway that was running when the file changed
+  still posts to the address it read at its start.
+- **Its webhook** (`app`, `serve`), `http://127.0.0.1:<port>/api/webhook/<id>`, POST only, takes a body as the
   package's script takes it (`hapackage.problems`), answers 200 whatever the result, as Home Assistant's webhook
   does, and for a body with problems posts the script's own `invalid_call` report (`hapackage.refusal_payload`) and
   shows nothing. A body's link is read by the configuration's origin (`link_re`), `<origin>/item/<tag>` or
@@ -59,7 +64,7 @@ from agent_inbox.devfleet import fleet, hapackage
 from agent_inbox.devfleet.fleet import FleetError
 from agent_inbox.vocab import AUTOMATION_LINES
 
-PORT = 7445  # the fake's webhook, on hera's loopback alone (C4.6)
+PORT = 7445  # the fake's webhook where it is given no other port, on hera's loopback alone (C4.6)
 USER = "devuser"  # the user whose device fires a tap: gateway.toml's `ha_user_id`
 WATCH = "dev-watch"  # the Watch's `sourceDeviceID`: gateway.toml's `ha_watch_id`
 IPHONE = "dev-iphone"  # the iPhone's
@@ -75,27 +80,59 @@ Report = Callable[[dict], Awaitable[None] | None]
 # A call's status and its body, where that is a JSON object served as `application/json`; no response: None.
 Reply = tuple[int | None, dict | None]
 
+_PORT_MOST = 65535
 
-def prepare(cfg: Config) -> tuple[str, str]:
+
+def _a_port(port: int) -> int:
+    """`port`, where it is one that a listener can have and an address can name, 1 to 65535; a FleetError for any
+    other."""
+    if not 1 <= port <= _PORT_MOST:
+        raise FleetError(f"a port is 1 to {_PORT_MOST}, not {port}")
+    return port
+
+
+def _address(port: int, path: str) -> str:
+    """The fake's webhook's address on `port` of hera's loopback, at `path`, `/api/webhook/<id>`."""
+    return f"http://127.0.0.1:{port}{path}"
+
+
+def prepare(cfg: Config, port: int | None = None) -> tuple[str, str]:
     """The fake's secret and its webhook's address, from its two files in the state directory: `ha-secret`, 32 random
-    bytes in base64url (C7.3), and `ha-webhook-url`, `http://127.0.0.1:<PORT>/api/webhook/<a random id>`. Each is
-    made, mode 0600, only where it is absent; a file that is there is kept and read, the white space around its one
-    line left out."""
+    bytes in base64url (C7.3), and `ha-webhook-url`, `http://127.0.0.1:<port>/api/webhook/<a random id>`. Each is
+    made, mode 0600, only where it is absent, the address with `port` or, given none, with the module's `PORT` as it
+    stands at the call; a file that is there is kept and read, the white space around its one line left out.
+
+    Only a call that carries a port rewrites a file that is there, and `ha-webhook-url` alone (C4.6): where the
+    address it holds names another port than `port`, the file is written again, mode 0600, as the fake's address on
+    `port` with the id it held. Where it names `port`, and where it is out of form, which `app` refuses, it is left
+    as it is. With no port a kept file is never rewritten, whatever port it names. A FleetError, with nothing made
+    and nothing rewritten, for a port that is not 1 to 65535."""
     fleet._development(cfg)
-    made = (secrets.token_urlsafe(32), f"http://127.0.0.1:{PORT}/api/webhook/{secrets.token_urlsafe(32)}")
+    listen = _a_port(PORT if port is None else port)
+    made = (secrets.token_urlsafe(32), _address(listen, f"/api/webhook/{secrets.token_urlsafe(32)}"))
     kept = []
     for name, value in zip((SECRET_FILE, WEBHOOK_FILE), made):
         path = cfg.state_dir / name
         if not path.exists():
             replace_file(path, f"{value}\n".encode(), 0o600)
         kept.append(path.read_text(encoding="utf-8").strip())
-    return kept[0], kept[1]
+    secret, address = kept
+    if port is not None:
+        try:
+            held = parse_webhook(address)
+        except ValueError:
+            return secret, address  # out of form: left as it is
+        if held.port != port:
+            address = _address(port, held.path)
+            replace_file(cfg.state_dir / WEBHOOK_FILE, f"{address}\n".encode(), 0o600)
+    return secret, address
 
 
 def toml_lines(cfg: Config) -> list[str]:
     """The six lines that gateway.toml takes for this fake (C4.6, C7.6): the first five as they stand, the secret by
     its SHA-256 alone, and `ha_iphone` left for the id of the paired device that stands for the iPhone, which
-    `agent-inbox devices` prints. The two files are made where they are absent (`prepare`)."""
+    `agent-inbox devices` prints. None of them names a port: the port is in `ha-webhook-url`. The two files are
+    made where they are absent and neither is rewritten (`prepare`, with no port)."""
     secret, _ = prepare(cfg)
     return ['ha_host = "127.0.0.1"', f'ha_secret_sha256 = "{hashlib.sha256(secret.encode()).hexdigest()}"',
             f'ha_user_id = "{USER}"', f'ha_watch_id = "{WATCH}"', "ha_webhook_http = true",
@@ -378,8 +415,11 @@ def app(cfg: Config, report: Report) -> web.Application:
     return served
 
 
-async def serve(cfg: Config) -> None:
-    """Serve the fake's webhook on 127.0.0.1's `PORT` until cancelled, as `dev-fleet ha` does until Ctrl-C. Its
+async def serve(cfg: Config, port: int | None = None) -> None:
+    """Serve the fake's webhook on 127.0.0.1's `port` until cancelled, as `dev-fleet ha` does until Ctrl-C: the port
+    it is given, or with none the module's `PORT` as it stands at the call. It reads the secret and the webhook's
+    path as the two files give them and rewrites neither (`prepare`, with no port): whoever gives it a port has put
+    that port into `ha-webhook-url` first, as `dev-fleet ha` does, or the gateway posts elsewhere. Its
     reports go to the gateway's `/v1/ha/report` as the package's do (`_post`), and one that gets no answer, or that
     finds no certificate because no gateway in `addresses` mode has started yet, is let go, as the script lets it
     (`continue_on_error`).
@@ -392,8 +432,9 @@ async def serve(cfg: Config) -> None:
 
     At the end the webhook is closed first, and the reports still on their way are then waited for, each of them
     20 s at most (`TIMEOUT_S`): what the fake took before it was stopped is reported. A FleetError where the package
-    cannot be rendered (`ready`)."""
+    cannot be rendered (`ready`), and for a port that is not 1 to 65535."""
     ready(cfg)
+    listen = _a_port(PORT if port is None else port)
     secret, _ = prepare(cfg)
     sending: set[asyncio.Task] = set()  # the reports on their way: a task that nothing held could be collected
 
@@ -409,7 +450,7 @@ async def serve(cfg: Config) -> None:
     runner = web.AppRunner(app(cfg, to_gateway))
     await runner.setup()
     try:
-        await web.TCPSite(runner, "127.0.0.1", PORT).start()
+        await web.TCPSite(runner, "127.0.0.1", listen).start()
         await asyncio.Event().wait()
     finally:
         try:

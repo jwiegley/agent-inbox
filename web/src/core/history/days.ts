@@ -58,7 +58,7 @@ function order(a: Item, aMs: number | null, b: Item, bMs: number | null): number
     if (bMs === null) return -1;
     return bMs - aMs;
   }
-  return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
+  return L.byCodeUnit(b.id, a.id);
 }
 
 // The history's order, as hera pages it (C3.2): the newest `reason.at`

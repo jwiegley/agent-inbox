@@ -9,7 +9,14 @@
 //
 // - that the History is shown, for as long as it is: the model reads hera's
 //   pages when a showing is due, and lets the search and its words go when
-//   the screen does;
+//   the screen does, unless the screen went because it pushed the screen now
+//   in front itself, an item's or a chat's (John's decision J53): then the
+//   model is told where this screen stood, the selected row's id and the
+//   scroller's offset, and keeps the search, its results and its words
+//   beside that place, in memory alone. The screen made anew at John's
+//   return takes the place once: the row is selected again, and the
+//   scroller put where it was once the rows are drawn. The words are the
+//   model's the whole time, and the field shows them as it shows any;
 // - the words John types into the search, which go to the model and nowhere
 //   else: the field's value is the model's own text, and no path, title,
 //   state of the browser's history or attribute ever takes it;
@@ -41,9 +48,8 @@
 // (HistoryList), and the hooks are the screen's alone. Every record here is
 // keyed on the session, since another pairing's history is another's. The
 // list stands inside its pane's one scroller, which is the frame's.
-import { useSignal } from "@preact/signals";
 import type { ComponentChildren, RefObject, VNode } from "preact";
-import { useEffect, useMemo, useRef } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "preact/hooks";
 import type { KeyAction } from "../../core/app/keyMap";
 import type { Layout } from "../../core/app/layout";
 import type { Route } from "../../core/app/routes";
@@ -59,6 +65,8 @@ import { historyKey, takerOf } from "../keys";
 import type { KeyTaker } from "../keys";
 import { Button } from "../look/Button";
 import { Time } from "../look/Time";
+import { useSettled } from "../look/useSettled";
+import { flag } from "../side/SessionRow";
 import { HistoryRow } from "./HistoryRow";
 import { UndoConfirm } from "./UndoConfirm";
 
@@ -92,11 +100,6 @@ export interface HistoryListProps {
   onFocusIn: (event: FocusEvent) => void;
 }
 
-// A state's attribute: `true` while it holds, and no attribute otherwise.
-function flag(on: boolean): "true" | undefined {
-  return on ? "true" : undefined;
-}
-
 // The History's list, drawn of core's one value, in the order the rows'
 // places are counted in: the search and Recently Answered first, which never
 // move; the day's line; the status, in the page from the start, with the
@@ -110,9 +113,13 @@ function flag(on: boolean): "true" | undefined {
 // the words (W5's fix wave, X16): they are the model's and the signed
 // request's query and nowhere else, and without `autocomplete="off"` an
 // engine may save a field's value with the entry it keeps for a tab's
-// restore, which no purge of the page reaches. NOT MEASURED: this rests on
-// the engines' rule that a control whose autocomplete is off is left out of
-// the saved form state; the measurement is parked for W7.
+// restore, which no purge of the page reaches. This rests on the engines'
+// rule that a control whose autocomplete is off is left out of the saved
+// form state. It is measured for Playwright's headless Chromium alone (the
+// parity pass's Task 37, `noFieldsWordsAreKeptByTheBrowser` of
+// e2e/parity.spec.ts): a word typed into the field stood in no file of the
+// browser's own. What a desktop Chrome or a phone's browser keeps for its
+// tab restore is John's to see (his row JD.11 of README.md).
 export function HistoryList({ screen, selected, timeZone, waits, root, more, question, onTyped, onRecent, onMore, onOpen, onAct, onPointer, onFocusIn }: HistoryListProps): VNode {
   return (
     <div class="history" data-testid="history" data-searching={flag(screen.searching)} ref={root} onPointerDown={onPointer} onPointerMove={onPointer} onFocusIn={onFocusIn}>
@@ -172,17 +179,10 @@ export interface HistoryScreenProps {
   keys: { current: KeyTaker | null };
 }
 
-export function HistoryScreen({ session, layout, hidden, now, timeZone, push, keys }: HistoryScreenProps): VNode {
+export function HistoryScreen({ session, layout, hidden, now, timeZone, push: pushRoute, keys }: HistoryScreenProps): VNode {
   const history = session.history;
   const list = useRef<HTMLDivElement>(null);
   const more = useRef<HTMLDivElement>(null);
-
-  // The History is shown while this screen stands: the model reads the pages
-  // when a showing is due, and lets the search and its words go with the screen.
-  useEffect(() => {
-    void history.show();
-    return () => history.hide();
-  }, [history]);
 
   // The rows' writes with their stillness, the selected row, and the
   // question asked before `D-n undo`. A session's own, as the history is.
@@ -190,6 +190,26 @@ export function HistoryScreen({ session, layout, hidden, now, timeZone, push, ke
   const selection = useMemo(() => new HistorySelection(), [session]);
   const undo = useMemo(() => new UndoAsked<HTMLElement>(session.purges, now, (error) => session.fault(error)), [session, now]);
   useEffect(() => () => undo.gone(), [undo]);
+
+  // The one way this screen pushes a screen over itself, a row's item or the
+  // chat a row opens: it notes first that this screen is the one pushing,
+  // and then calls the router's function. The note is what tells a History
+  // that goes under a screen of its own from one John left by the
+  // navigation, a key or a link (J53). The note is never unmade: the screen
+  // that pushed goes, and the one John returns to is made anew.
+  const pushing = useRef(false);
+  const push = (route: Route, state: JsonValue): void => { pushing.current = true; pushRoute(route, state); };
+
+  // The History is shown while this screen stands: the model reads the pages
+  // when a showing is due. When the screen goes, the model lets the search
+  // and its words go with it, unless this screen pushed the one that came in
+  // front: then it is told the place, the selected row's id and the offset
+  // of the list's scroller, which is the frame's, and keeps the search
+  // beside it. The scroller is read here, while the list still stands in it.
+  useEffect(() => {
+    void history.show();
+    return () => history.hide(pushing.current ? { selected: selection.selected.get(), offset: list.current?.closest(".scroll")?.scrollTop ?? 0 } : undefined);
+  }, [history]);
 
   // Whether this screen still stands, which is whether the History is in
   // front: nothing lies over it on its own route. A chat that hera opens
@@ -210,8 +230,10 @@ export function HistoryScreen({ session, layout, hidden, now, timeZone, push, ke
   // place. And the question is asked of core's record once the rows are
   // told, under the cover too, where it is let go of.
   const view = signalOf(history.view).value;
-  // The screen is made anew of each view the model sets, and of no drawing between two of them.
-  const screen = useMemo(() => historyScreen(view, now(), timeZone), [view, now, timeZone]);
+  // The screen is made anew of each view the model sets, and of no drawing between two of them; and when the page may show text no longer, or again:
+  // emptied by the purge, the list says that the page is idle, on the model's line's place (core's historyScreen).
+  const idle = !signalOf(session.shows).value;
+  const screen = useMemo(() => historyScreen(view, now(), timeZone, idle), [view, now, timeZone, idle]);
   writes.drew(view);
   // A row's write that begins or ends draws the screen again, as an open or a close of the question does.
   void signalOf(writes.busy).value;
@@ -220,19 +242,33 @@ export function HistoryScreen({ session, layout, hidden, now, timeZone, push, ke
   const selected = signalOf(selection.selected).value;
 
   // The screen is drawn again once the first wait that runs has had its
-  // time, a row's or the question's: each drawing sets the timer anew.
-  const settled = useSignal(0);
-  void settled.value;
-  useEffect(() => {
+  // time, a row's or the question's: each drawing sets the timer anew (the look's one hook).
+  useSettled(() => {
     const lefts = [writes.waitsFor(), undo.waitsFor()].filter((left): left is number => left !== null);
-    if (lefts.length === 0) return undefined;
-    const timer = window.setTimeout(() => {
-      settled.value += 1;
-    }, Math.min(...lefts));
-    return () => window.clearTimeout(timer);
+    return lefts.length === 0 ? null : Math.min(...lefts);
   });
 
-  // The selection follows its row: let go once the list draws it no more.
+  // The place the model kept while a screen pushed from the History was in
+  // front is taken once, as this screen is made: its row is the selected one
+  // again, and its offset is owed to the scroller, which is put there after
+  // the first drawing that holds rows and never again. Both are done before
+  // the browser paints, so the list is not seen at its top first.
+  const owed = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const place = history.takePlace();
+    if (place === null) return;
+    selection.select(place.selected);
+    owed.current = place.offset;
+  }, [history, selection]);
+  useLayoutEffect(() => {
+    if (owed.current === null || screen.ids.length === 0) return;
+    const scroller = list.current?.closest(".scroll") ?? null;
+    if (scroller !== null) scroller.scrollTop = owed.current;
+    owed.current = null;
+  });
+
+  // The selection follows its row: let go once the list draws it no more, a
+  // row that came with a place among them.
   useEffect(() => {
     selection.follow(screen.ids);
   });

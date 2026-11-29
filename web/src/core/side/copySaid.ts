@@ -11,8 +11,9 @@
 // when `changes` moves and once more when `saysFor()` has passed, and holds
 // no rule. The record is in memory only and holds no text: it is handed the
 // write to run, never what is copied, and keeps one outcome and its time.
-// The stream's `Copy id` and the item's Copy id say nothing, as W2 built
-// them: J46 names a pane's Copy.
+// `Copy id` on a row, an item and a chat says the same two words on the
+// page's notice line for about 2 seconds, by the same two outcomes (John's
+// decision J62 of 2026-11-24): that rule is copyId of core/app/copyId.ts.
 import * as L from "../lines";
 import { Cell } from "../observe";
 

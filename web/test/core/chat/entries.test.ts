@@ -21,7 +21,8 @@
 //
 // Every character outside ASCII is written as its escape.
 import { describe, expect, it } from "vitest";
-import { FOLDED_LINES, UNFOLDED_LINES, chatEntries, deliveryTone, entryId, firstUnread, foldedPreview, ordered, showsAHold, splitAsk } from "../../../src/core/chat/entries";
+import { FOLDED_LINES, UNFOLDED_LINES, chatEntries, deliveryTone, entryId, firstUnread, foldedPreview, ordered, placedBefore, showsAHold, splitAsk }
+  from "../../../src/core/chat/entries";
 import type { ChatEntry } from "../../../src/core/chat/entries";
 import { KNOWN } from "../../../src/core/wire/enums";
 import type { ChatMessage, Delivery } from "../../../src/core/wire/events";
@@ -151,7 +152,7 @@ describe("ChatModelContractTests.swift", () => {
     expect(folded([older, johns, newest])).toEqual([true, false, false]);
     expect(folded([{ ...older, text: lines(12) }, newest])).toEqual([false, false]);
     expect(folded([older])).toEqual([false]);                                      // the newest agent message is always open
-    expect(foldedPreview(lines(13), "plain")).toEqual(["line 1", "line 2", "line 3"]);
+    expect(foldedPreview(lines(13), "plain").map((line) => line.text)).toEqual(["line 1", "line 2", "line 3"]);
 
     // The Swift's four lists.
     expect(folds([
@@ -256,6 +257,21 @@ describe("a chat's entries, what the cases above leave open", () => {
     expect(ordered([])).toEqual([]);
   });
 
+  // W7's Task 22: the chat's model asks whether a message it holds stands before the oldest of a page, by the one order
+  // the list is in. Whatever `ordered` puts first of two is placed before the other, and nothing is placed before itself.
+  it("a message is placed before another exactly where the list's order puts it first", () => {
+    const at = time(5);
+    const some = [message("m-9", 7, { at }), message("b", 7, { at }), message("m-3", 9, { at: time(4) }), message("m-10", 6, { at }), message("m-1", 1, { at: "yesterday" })];
+    const listed = ordered(some);
+    expect(listed.map((one) => one.message_id)).toEqual(["m-3", "m-10", "b", "m-9", "m-1"]);
+    for (const [i, a] of listed.entries()) for (const [j, b] of listed.entries()) expect(placedBefore(a, b), a.message_id + " before " + b.message_id).toBe(i < j);
+    // By `at` first, whatever the seqs say: a message that changed took a new seq and keeps its place.
+    expect([placedBefore(message("m-3", 9, { at: time(4) }), message("m-10", 6, { at })), placedBefore(message("m-10", 6, { at }), message("m-3", 9, { at: time(4) }))])
+      .toEqual([true, false]);
+    // A newer `rev` of a message stands where the message stands.
+    expect(placedBefore(message("b", 7, { at }), { ...message("b", 7, { at }), rev: 2 })).toBe(false);
+  });
+
   // decodeChatMessage refuses such a time, so that no message read from hera
   // has one: the order is still one order, and the line still says what was served.
   it("a time that cannot be read is listed last and shown as served", () => {
@@ -329,20 +345,27 @@ describe("a chat's entries, what the cases above leave open", () => {
     expect([firstUnread([message("m-0", 0)], 0), firstUnread([message("m-0", 0)], null)]).toEqual([null, "m-0"]);
   });
 
+  // W7's Task 15 (M19, decision 10): a line says whether it is drawn as it
+  // stands (`code`): a fenced block's line of a Markdown message, and every
+  // line of another format. Every other line is drawn with its inline
+  // Markdown read.
   it("a folded Markdown message shows the first three lines of its blocks run together", () => {
-    expect(foldedPreview("# Plan\n\nRun **both** steps:\n- one\n- `two`\n\n---\n> done", "markdown")).toEqual(["Plan", "Run **both** steps:", "\u2022 one"]);
-    expect(foldedPreview("| a | **b** |\n|---|---|\n| 1 | 2 |", "markdown")).toEqual(["a | **b**", "1 | 2"]);
+    const md = (text: string): { text: string; code: boolean } => ({ text, code: false });
+    expect(foldedPreview("# Plan\n\nRun **both** steps:\n- one\n- `two`\n\n---\n> done", "markdown")).toEqual([md("Plan"), md("Run **both** steps:"), md("\u2022 one")]);
+    expect(foldedPreview("| a | **b** |\n|---|---|\n| 1 | 2 |", "markdown")).toEqual([md("a | **b**"), md("1 | 2")]);
     expect(foldedPreview("", "markdown")).toEqual([]);
+    expect(foldedPreview("Run:\n```sh\nmake *all*\n```\ndone\nmore", "markdown")).toEqual([md("Run:"), { text: "make *all*", code: true }, md("done")]);
   });
 
   it("any other format shows its first three lines as sent", () => {
+    const sent = (...texts: string[]): { text: string; code: boolean }[] => texts.map((text) => ({ text, code: true }));
     const text = "# Plan\n\n- one\n- two";
     for (const format of ["plain", "pane", "a-format-this-build-does-not-know", "Markdown"])
-      expect(foldedPreview(text, format), format).toEqual(["# Plan", "", "- one"]);
-    expect(foldedPreview("one\r\ntwo\u2028three", "plain")).toEqual(["one\r", "two\u2028three"]);
-    expect(foldedPreview("one", "pane")).toEqual(["one"]);
-    expect(foldedPreview("", "plain")).toEqual([""]);
-    expect(foldedPreview("a\nb\nc\n", "plain")).toEqual(["a", "b", "c"]);
+      expect(foldedPreview(text, format), format).toEqual(sent("# Plan", "", "- one"));
+    expect(foldedPreview("one\r\ntwo\u2028three", "plain")).toEqual(sent("one\r", "two\u2028three"));
+    expect(foldedPreview("one", "pane")).toEqual(sent("one"));
+    expect(foldedPreview("", "plain")).toEqual(sent(""));
+    expect(foldedPreview("a\nb\nc\n", "plain")).toEqual(sent("a", "b", "c"));
   });
 
   it("the question is set apart only where the text ends with it, code unit for code unit", () => {

@@ -44,6 +44,19 @@ export function focusGoesBack(where: FocusAtShut): boolean {
   return where === "nowhere";
 }
 
+// Where the focus stands, of what a screen reads off the page as it comes to
+// give the focus back: `active`, the element that has the focus, null for
+// none, and `body`, the page's body, which has it once the element that had
+// it has gone from the page. It is the one reading for the stream's screen
+// and for an item's, whose menu gives its opener the focus back by the rule
+// above; the elements are the page's, and are only compared here.
+export function focusAtShut(active: object | null, body: object | null): FocusAtShut {
+  return active === null || active === body ? "nowhere" : "elsewhere";
+}
+
+// What stands over the list, by its kind: a sheet, which is a modal dialog; a row's menu; or a panel of the list's own, the filter's beside a detail.
+export type OverKind = "sheet" | "menu" | "panel";
+
 // What a drawing shows over the list: whether the filter is open, whether the review is, and the id of the item whose row's menu is open, null for none.
 export interface StreamOverDrawn { filter: boolean; review: boolean; menu: string | null }
 
@@ -105,6 +118,18 @@ export class StreamOver {
   // version, or is not drawn, covers nothing.
   covers(): boolean {
     return this.#filter || this.#review || this.#standing() !== null;
+  }
+
+  // What stands over the list now, by its kind in the layout `layout`; null
+  // for nothing. It is asked at a press, as `covers` is and of the same rows,
+  // and is null exactly where that is false: the review is a sheet in every
+  // layout, the filter a sheet in one column and a panel beside a detail
+  // (standsAsSheet), and a row's menu a menu while it stands. Escape's order
+  // on the stream is said of it (escapeOrder of ui/keys.ts).
+  kind(layout: Layout): OverKind | null {
+    const open = this.#review ? "review" : this.#filter ? "filter" : null;
+    if (open !== null) return standsAsSheet(open, layout) ? "sheet" : "panel";
+    return this.#standing() === null ? null : "menu";
   }
 
   // What stands over the list in a drawing, `hidden` while the page is

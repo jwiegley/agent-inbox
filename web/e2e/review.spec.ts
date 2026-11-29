@@ -3,29 +3,35 @@
 // pushed over Health by Health's own button; a diff as the one text node of
 // its `pre`, whatever markup or Markdown it spells (P1); the approval, which
 // names the review's head by its short form, asks first, and is sent only
-// after the answer; and a review with an altered diff, which offers no
-// approval.
+// after the answer; a hurried second press on the question that Approve
+// opens, which approves nothing (W7's Task 40); and a review with an altered
+// diff, which offers no approval.
 //
 // The first test reads hera's own review, which is the conductor
 // repository's commits and diffs as they stand on the day: it holds the
 // screen to the number of what hera served, and reads no commit, no file's
-// name and no diff. The other three draw the wire sample `router`, by
+// name and no diff. The other four draw the wire sample `router`, by
 // interception of the review's one read (`alter`): its head is a commit that
 // no repository holds, so hera refuses its approval, `unknown_commit`, and
 // the approved router copy of the run stays what the setup approved (the
 // pre-flight ruling F21: an approval that hera accepts changes the copy for
-// the rest of a run, and is proved by the unit tests).
+// the rest of a run). An approval that hera accepts is
+// zzzz-review-approve.spec.ts's, of a commit that the fixture fleet makes
+// for it (`dev-fleet review`), in the last project alone and behind every
+// other file that blocks the service worker; the unit tests hold it in core.
 //
-// What the file types and leaves, in a project: no typed operation; one
-// approval sent and refused, which hera records as refused; the approved
-// copy, the fleet and the worker's profile as it found them.
-import type { Page } from "@playwright/test";
+// What the file types and leaves, in a project: no typed operation; two
+// approvals sent and refused, one of them by a device of the double press's
+// own, each of which hera records as refused; the approved copy, the fleet
+// and the worker's profile as it found them.
+import type { Locator, Page } from "@playwright/test";
 import { fixture } from "../test/support/node";
-import { expect, takeLines, test } from "./fixtures";
+import { expect, pairIn, takeLines, test } from "./fixtures";
 import { openHealth } from "./support/appPage";
 import { objectOf } from "./support/digest";
 import { readEnv } from "./support/env";
-import { ACT_WAIT_MS, alter, member, openStream, watch, WRITE_WAIT_MS } from "./support/page";
+import { uniqueName } from "./support/gateway";
+import { ACT_WAIT_MS, alter, FRAMES_MS, letPass, member, middleOf, openStream, SETTLE_MS, stopClock, watch, WRITE_ID, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 
 // The review's one read, and its approval.
@@ -50,6 +56,11 @@ const NOTHING_SENT_MS = 2_000;
 const TITLE = /^Inbox( \(\d+\))?$/;
 // How long hera has to answer the review's read, which runs git.
 const REVIEW_WAIT_MS = 30_000;
+// How long after a press a hurried second one follows it, by the page's clock: inside the settle time of what the
+// first press opened (SETTLE_MS), and long enough for the page to have drawn it.
+const DOUBLE_PRESS_MS = 150;
+// The double press's test pairs a device of its own.
+const OWN_DEVICE_MS = 180_000;
 
 // The sample `router`, with `change` made to its file at `index`.
 function sampleWith(index: number, change: Record<string, unknown>): Record<string, unknown> {
@@ -146,13 +157,85 @@ test("approveNamesTheHeadAndSendsItOnlyAfterTheAnswer", async ({ page, profile, 
   await confirm.click();
   await expect.poll(() => seen.responses("POST", APPROVE_PATH), { timeout: WRITE_WAIT_MS })
     .toEqual([{ status: 422, json: expect.objectContaining({ error: expect.objectContaining({ code: "unknown_commit", reason: UNKNOWN_COMMIT }) }) }]);
-  expect(seen.bodies("POST", APPROVE_PATH)).toEqual([{ commit: HEAD }]);
+  expect(seen.bodies("POST", APPROVE_PATH)).toEqual([{ commit: HEAD, write_id: expect.stringMatching(WRITE_ID) }]);
   await expect(page.getByTestId("review-line")).toHaveText(UNKNOWN_COMMIT);
   await expect(asked).toHaveCount(0);
   expect(approvals(seen)).toEqual([APPROVE_PATH]);
   // After the attempt the review was read again (C3.5), and still offers its head.
   await expect.poll(() => seen.responses("GET", REVIEW_PATH).length, { timeout: REVIEW_WAIT_MS }).toBeGreaterThan(1);
   await expect(approve).toBeEnabled();
+  // hera's 422 is the test's own doing.
+  await expect.poll(() => guard.console, "the browser's line for hera's 422").toContain(UNPROCESSABLE_LINE);
+  expect(takeLines(guard, UNPROCESSABLE_LINE)).toBe(1);
+});
+
+// A double press on Approve (W7's Task 40; what W5's fix wave parked for a browser: the settle time of the question
+// before an approval, ApproveAsked of src/core/health/reviewScreen.ts over the one record of src/core/app/asked.ts,
+// proved in Vitest alone until now). The question opens in John's press, and its act, which approves, comes to
+// stand under a hand that pressed a moment before. On a device of the test's own, whose clock is the test's, with
+// the sample's head offered: under the page's stopped clock Approve is pressed, and 150 ms of that clock later,
+// inside the question's wait, the question's act is pressed where it stands: nothing is sent, the question stands,
+// and its act is drawn waiting; so too a millisecond short of the wait's end. Once the wait has had its time one
+// press there sends the approval, once, which hera, which knows no such commit, refuses once. A finger's tap in
+// the phone projects and a mouse's click in the desktop ones.
+test("aDoublePressOnApproveSendsOne", async ({ fresh, guard }, info) => {
+  test.setTimeout(OWN_DEVICE_MS);
+  const touch = info.project.name.endsWith("-phone");
+  // The clock is the test's own from before the first page of the profile.
+  await fresh.clock.install();
+  const seen = watch(fresh);
+  const { page } = await pairIn(fresh, uniqueName("review"));
+  await serveReview(page, sampleWith(0, {}));
+  await openReview(page, seen);
+  const approve = page.getByTestId("review-approve");
+  const asked = page.getByTestId("review-confirm-question"), confirm = page.getByTestId("confirm-approve");
+  await expect(page.getByTestId("review")).toHaveAttribute("data-approvable", SHORT);
+  await expect(approve).toBeEnabled();
+  // A press at the middle of `control`, brought into view first, whatever state it is drawn in: a finger's on a phone, a mouse's click elsewhere.
+  const pressAt = async (control: Locator): Promise<void> => {
+    await control.scrollIntoViewIfNeeded();
+    const at = await middleOf(control);
+    if (touch) await page.touchscreen.tap(at.x, at.y);
+    else await page.mouse.click(at.x, at.y);
+  };
+  // The question's act is drawn waiting: disabled, and saying that it is busy.
+  const drawnWaiting = async (when: string): Promise<void> => {
+    await expect(confirm, when).toBeDisabled();
+    await expect(confirm, when).toHaveAttribute("aria-busy", "true");
+  };
+
+  // The page's clock stands from here on: the question's wait begins with the press that opens it, and none of it passes unasked.
+  await stopClock(page);
+  await pressAt(approve);
+  await letPass(page, DOUBLE_PRESS_MS);
+  await expect(asked).toHaveText(QUESTION);
+  await expect(confirm).toHaveText(APPROVE);
+  await drawnWaiting("the question's act, 150 ms after the press that opened it");
+  // The second press, on the question's act: nothing is sent, and the question stands.
+  await pressAt(confirm);
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(approvals(seen), "the second press of a double press, on the question's act").toEqual([]);
+  await expect(asked).toHaveText(QUESTION);
+  // And a millisecond short of the wait's end.
+  await letPass(page, SETTLE_MS - DOUBLE_PRESS_MS - 1);
+  await drawnWaiting("the question's act, a millisecond short of its wait's end");
+  await pressAt(confirm);
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(approvals(seen), "a press a millisecond short of the wait's end").toEqual([]);
+  await expect(asked).toHaveText(QUESTION);
+
+  // Once the wait has had its time, one press there sends the one approval, for the head whole, which hera refuses once.
+  await letPass(page, 1 + FRAMES_MS);
+  await expect(confirm).toBeEnabled();
+  await page.clock.resume();
+  await pressAt(confirm);
+  await expect.poll(() => seen.responses("POST", APPROVE_PATH), { timeout: WRITE_WAIT_MS })
+    .toEqual([{ status: 422, json: expect.objectContaining({ error: expect.objectContaining({ code: "unknown_commit", reason: UNKNOWN_COMMIT }) }) }]);
+  expect(seen.bodies("POST", APPROVE_PATH)).toEqual([{ commit: HEAD, write_id: expect.stringMatching(WRITE_ID) }]);
+  await expect(page.getByTestId("review-line")).toHaveText(UNKNOWN_COMMIT);
+  await expect(asked).toHaveCount(0);
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(approvals(seen), "the one approval, and none after it").toEqual([APPROVE_PATH]);
   // hera's 422 is the test's own doing.
   await expect.poll(() => guard.console, "the browser's line for hera's 422").toContain(UNPROCESSABLE_LINE);
   expect(takeLines(guard, UNPROCESSABLE_LINE)).toBe(1);

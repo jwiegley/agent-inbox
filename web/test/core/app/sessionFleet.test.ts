@@ -51,6 +51,7 @@ import { settle } from "../../support/clock";
 import { scriptFleet } from "../../support/fleetFixture";
 import { AT, IDS, detailBody, fleetBody, paneBody, stewardBody } from "../../support/fleetSamples";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
+import { withoutWriteId } from "../../support/scriptedFetch";
 import { CONNECTION, COUNTS, DEVICE, H, ITEMS, POLL, POSITRON, STREAM, accepted, bench, cancelled, change, displayed, fetchedPositron, following, gate, holdOf, item, live,
   page, sample, sentTo, until } from "../../support/session";
 import type { Bench } from "../../support/session";
@@ -438,7 +439,7 @@ describe("the plan's own cases", () => {
     // A Digest held and undone.
     f.on("POST", NIX_DIGEST, accepted(H, "digest", NIX_CHAT));
     f.on("DELETE", holdOf(H), cancelled(H, "digest", NIX_CHAT));
-    expect(await session.flow.write({ type: "digest", steward: NIX }, null)).toEqual({ type: "held", holdId: H });
+    expect(await session.flow.write({ type: "digest", steward: NIX, sessionId: IDS.steward }, null)).toEqual({ type: "held", holdId: H });
     expect(await session.flow.undo()).toEqual({ type: "undone" });
     // A frame taken.
     f.on("GET", FLEET, { status: 200, json: revision(13) });
@@ -508,7 +509,7 @@ describe("the plan's own cases", () => {
     // A chat is opened by the session's own `startChat`.
     f.on("POST", CHATS, { status: 200, json: { chat_id: "chat:" + IDS.andoria, created: false } });
     expect(await fleet.openChat(IDS.andoria)).toEqual({ chatId: "chat:" + IDS.andoria, line: null });
-    expect(sentTo(f, "POST", CHATS).map((sent) => new TextDecoder().decode(sent.body))).toEqual(['{"session":"' + IDS.andoria + '"}']);
+    expect(sentTo(f, "POST", CHATS).map((sent) => withoutWriteId(new TextDecoder().decode(sent.body)))).toEqual(['{"session":"' + IDS.andoria + '"}']);
   });
 
   // Review Focus 2: the ticks go on asking while the stream is down, so that
@@ -785,6 +786,42 @@ describe("the panes a session opens (the pre-flight's E22)", () => {
     pane.setShown(true);
     await clock.advance(PANE_HANDOVER_MS + PANE_EVERY_MS);
     expect([pane.view.get().turn, paneReads(b, IDS.ares), locks.held(LOCK_PANE)]).toEqual(["away", 1, NO_LOCK]);
+  });
+
+  // W7's Task 26 (W4's parked two-window case of the pane): the session tells
+  // its tab's lease of each read of a pane as it is asked, and the lease
+  // tells the other windows when it was made, a time and nothing of the
+  // session. A second window of the same browser, which never held the lock,
+  // then waits what is left of hera's gap since that read before its own
+  // first one, where it read at once and met hera's 429.
+  it("aPanesReadIsToldToTheOtherWindowsWhichWaitOutHerasGapSinceIt", async () => {
+    const b = await shown(), { session, clock, locks, channel } = b, heard: JsonValue[] = [];
+    channel.port().subscribe((message) => heard.push(message));
+    const told = (): JsonValue[] => heard.filter((message) => typeof message === "object" && message !== null && !Array.isArray(message) && message["t"] === "pane-read");
+    servesPane(b, IDS.ares, "$ make check");
+    const other = await shown({ clock, locks, channel });                         // a second window, loaded now
+    servesPane(other, IDS.ares, "$ make check");
+    const pane = session.openPane(IDS.ares, null);
+    pane.setShown(true);
+    await clock.advance(PANE_HANDOVER_MS);                                        // its first read, the hand-over after its lease was made
+    const first = clock.now();
+    await clock.advance(PANE_EVERY_MS);
+    expect([paneReads(b, IDS.ares), told()]).toEqual([2, [{ t: "pane-read", at: first }, { t: "pane-read", at: first + PANE_EVERY_MS }]]);
+    expect(JSON.stringify(told())).not.toContain(IDS.ares);
+    // The first window leaves the pane 300 ms after its last read, and the second opens it 200 ms later.
+    await clock.advance(300);
+    session.closePane(IDS.ares); await settle();
+    expect(locks.held(LOCK_PANE)).toEqual(NO_LOCK);
+    await clock.advance(200);
+    const there = other.session.openPane(IDS.ares, null);
+    there.setShown(true); await settle();
+    expect([there.view.get().turn, paneReads(other, IDS.ares), locks.held(LOCK_PANE)]).toEqual(["reading", 0, ONE_HOLDER]);
+    await clock.advance(PANE_HANDOVER_MS - 500 - 1);
+    expect(paneReads(other, IDS.ares)).toBe(0);                                   // nothing within hera's gap of the first window's read
+    await clock.advance(1);
+    expect([paneReads(other, IDS.ares), there.view.get().drawn?.text, told().at(-1)]).toEqual([1, "$ make check", { t: "pane-read", at: first + PANE_EVERY_MS + PANE_HANDOVER_MS }]);
+    other.session.closePane(IDS.ares); await settle();
+    expect(locks.held(LOCK_PANE)).toEqual(NO_LOCK);
   });
 
   // X6 of the fix wave (m23): a fault of a detail's panels goes the session's

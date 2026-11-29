@@ -31,7 +31,9 @@
 //
 // The fleet is held in memory only, and every purge of Positron text
 // empties the model (C1.6, S13.13): the inspector holds nothing of a session
-// itself, and is drawn again at each purge.
+// itself, and is drawn again at each purge. While the page may show no text
+// it says that the page is idle, as the Fleet's list does: its pane's body
+// where it draws one, and else its own line.
 import { useSignal } from "@preact/signals";
 import type { VNode } from "preact";
 import { useEffect, useMemo } from "preact/hooks";
@@ -156,6 +158,8 @@ export function Inspector({ session, item, top, now, timeZone }: InspectorProps)
   void signalOf(fleet.state).value;
   void signalOf(session.purges).value;
   void minute.value;
+  // Whether the page may show no text now: emptied by the purge, the inspector says so, once.
+  const idle = !signalOf(session.shows).value;
   const rested = signalOf(rest.rested).value;
   const nowMs = now();
   const of = inspected(item, nowMs, timeZone);
@@ -184,10 +188,11 @@ export function Inspector({ session, item, top, now, timeZone }: InspectorProps)
   // What is drawn of the fleet is the rested session's alone.
   const detailed = rest.detailed(selected);
   const row = detailed === null ? null : detailRow(fleet, detailed, nowMs, timeZone);
-  const line = detailed === null ? null : shownLine(fleet, { type: "session", id: detailed });
   const response = detailed === null ? null : lastResponseView(fleet, detailed, nowMs, timeZone);
   // The pane, unless the detail shows that very session's pane already. It is the one view of it here, so it is shown for as long as it is drawn.
   const pane = detailed !== null && item !== null && inspectorShowsPane(detailed, top) ? <PaneBody session={session} sessionId={detailed} itemId={item.id} shown={true} /> : null;
+  // The detail's line. That the page is idle it says only while the inspector draws no pane: the pane's body says it in its own line otherwise, under this one's place, and the one pane says it once.
+  const line = detailed === null ? null : shownLine(fleet, { type: "session", id: detailed }, idle && pane === null);
 
   return <InspectorDrawn sessionId={selected} statusLine={of.statusLine} row={row} line={line} response={response} origin={location.origin} pane={pane} />;
 }

@@ -3,6 +3,7 @@
 // URL parser, so the path and the query it records are the ones that would go
 // on the wire; and it obeys the request's signal as fetch does. A request that
 // no rule takes is refused, so that no test reaches the network.
+import { expect } from "vitest";
 
 // A request as it was sent.
 export interface SentRequest {
@@ -163,4 +164,21 @@ export class ScriptedFetch {
         else resolve(responseOf(answer, signal));
       }, reject);
     });
+}
+
+// The id that a signed write which is no answer and no message names (C3.1's
+// `write_id`; W7's Task 8): a lowercase UUID v4 that the page makes anew for
+// each such write, so a test that reads such a body names the key by its
+// form, which is `A_WRITE_ID` in an expected object.
+const WRITE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const A_WRITE_ID: unknown = expect.stringMatching(WRITE_ID);
+
+// The text of such a write's body with its `write_id` taken out, the other
+// keys as they stood: what the body says beside its id. It throws for a body
+// that names no id of that form, so that a test which reads the rest of a
+// body still holds the body to its id.
+export function withoutWriteId(text: string): string {
+  const { write_id: writeId, ...rest } = JSON.parse(text) as Record<string, unknown>;
+  if (typeof writeId !== "string" || !WRITE_ID.test(writeId)) throw new Error("a write's body that names no write_id of its form");
+  return JSON.stringify(rest);
 }

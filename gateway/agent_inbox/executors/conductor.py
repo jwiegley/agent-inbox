@@ -46,7 +46,12 @@ the send. The text goes on stdin, and no log holds it or agent-deck's echo of it
 The text is typed now, `--no-wait`, as the director's worker sends, and only while an input prompt shows before each of
 its batches, `--require-input-prompt`: without `--no-wait`, agent-deck 1.16.38 queues a `--json` send for a worker of
 its own and answers at once, before anything is typed (the coordinator's ruling on Task 40, in 40d). What agent-deck
-1.16.38 answers then decides the send (`_outcome`), as C8.6 reads it. It is `sent` only when it exits 0 and says
+answers then decides the send (`_outcome`), as C8.6 reads it. What a send with `--no-wait` does and what agent-deck
+answers it were read first for agent-deck 1.16.38, and read again for 1.16.39 on 2026-11-17 and for 1.16.40 on
+2026-11-28, each time between the sources of the builds that hera had installed: `--no-wait` still sends in the call,
+never queued for that worker, and the exits, the deliveries and the JSON read here stand (the docstring of
+`test_agent_deck_refuses_the_conductor_routes_send_with_exit_2_before_it_types`, tests/test_e2e.py, records each
+reading and what differs). It is `sent` only when it exits 0 and says
 `success: true` and `tagged: false`, since a tagged line counts as a peer's (SEC-5), and either `submitted: true`, the
 one field that it says a caller may trust, which rests on positive evidence that the agent took the message up, or
 `delivery: queued`, a line that a working Claude session took into its composer's queue for the end of its turn, which
@@ -61,8 +66,9 @@ and no `delivery`, which it gives only for a session it cannot find (`NOT_FOUND`
 program that could not be started, each `not_sent`. The delivery of such a refusal is logged (`send.not_typed`).
 Everything else is `uncertain`, since the text may have landed: a tagged line (logged `send.tagged`), `delivered`,
 `typed_not_submitted`, `pane_gone`, `line_too_long`, any other `menu_open`, a `delivery` it does not know, a
-`success: false` that names `queued`, an exit of 2 with no JSON, which agent-deck 1.16.38 gives for a flag it
-refuses, printing its usage, and which an unrecovered panic gives too, a timeout, and a stdout out of that form. The
+`success: false` that names `queued`, an exit of 2 with no JSON, which agent-deck gives for a flag it refuses,
+printing its usage (1.16.38's exit, and 1.16.39's and 1.16.40's by that test), and which an unrecovered panic gives
+too, a timeout, and a stdout out of that form. The
 runner keeps a failed exit's JSON, and nothing of it but `success`, `submitted`, `tagged`, `delivery`, `error` and
 `code` is read.
 No send is ever made again (§7.4). Every call of `send` is a row of `conductor_sends` and a `conductor-send` record,
@@ -179,10 +185,10 @@ REFUSED_EXIT = 2  # agent-deck's exit, with its JSON error, for a session it can
 _MENU_OPEN = "menu_open"  # agent-deck's `delivery` for a send that an open menu or dialog kept from the composer
 _QUEUED = "queued"  # agent-deck's `delivery` for a line that a working Claude session took into its composer's queue
 _COMPOSER_BLOCKED = "composer_blocked"  # ... for a composer that is not the input prompt, or is not empty
-# agent-deck 1.16.38's deliveries that it gives only before its first batch of keys, whatever their error, as its queue
-# worker reads them (`notSentDeliveries`, cmd/agent-deck/session_send_queue_cmd.go; the coordinator's ruling on Task
-# 40d): `_COMPOSER_BLOCKED`, which John's line reads by its error (`_untyped`), and these two, the session's send lock
-# held and its acceptance's refusal, which it reads as the session working (C8.6).
+# agent-deck 1.16.40's deliveries (read first for 1.16.38) that it gives only before its first batch of keys, whatever
+# their error, as its queue worker reads them (`notSentDeliveries`, cmd/agent-deck/session_send_queue_cmd.go; the
+# coordinator's ruling on Task 40d): `_COMPOSER_BLOCKED`, which John's line reads by its error (`_untyped`), and these
+# two, the session's send lock held and its acceptance's refusal, which it reads as the session working (C8.6).
 _BUSY_DELIVERIES = ("target_busy", "acceptance_refused")
 # The end of agent-deck's error for a refusal before its first batch of keys (cmd/agent-deck/session_send_prompt_
 # guard.go, `refusal`): any of them, a `menu_open` refusal's among them; and its input prompt's guard's, no input prompt
@@ -500,11 +506,12 @@ async def _identity(ctx: Context, copy_dir: Path, session: Session) -> dict | No
 
 
 def _outcome(result: RunResult, send_id: str) -> tuple[str, str | None]:
-    """What agent-deck 1.16.38's answer makes of a send (C8.6; see the module's docstring), as (state, code): `sent` by
-    its exit 0 with `success`, no tag and either `submitted`, code None, or `delivery` `queued`, code `queued`, a line
-    that a working Claude session queued for the end of its turn; `refused` for a program that could not be started,
-    `not_sent`, and for a refusal before typing, its code saying why (`_untyped`); and `uncertain` otherwise. Nothing
-    of its stdout but `success`, `submitted`, `tagged`, `delivery`, `error` and `code` is read."""
+    """What agent-deck 1.16.40's answer (read first for 1.16.38) makes of a send (C8.6; see the module's docstring), as
+    (state, code): `sent` by its exit 0 with `success`, no tag and either `submitted`, code None, or `delivery`
+    `queued`, code `queued`, a line that a working Claude session queued for the end of its turn; `refused` for a
+    program that could not be started, `not_sent`, and for a refusal before typing, its code saying why (`_untyped`);
+    and `uncertain` otherwise. Nothing of its stdout but `success`, `submitted`, `tagged`, `delivery`, `error` and
+    `code` is read."""
     if result.timed_out:
         return "uncertain", None
     if result.code is None:  # the program could not be started: nothing was typed
@@ -527,17 +534,17 @@ def _outcome(result: RunResult, send_id: str) -> tuple[str, str | None]:
 
 def _untyped(code: int, reply: dict) -> str | None:
     """Whether agent-deck's `reply` to a send that failed with the exit `code` is positive evidence that it typed
-    nothing, as agent-deck 1.16.38's own queue worker reads it (the coordinator's rulings on Task 40, in 40d, and on
-    Task 40d), and if so why, as C8.6 reads it for John's line: None for no such evidence, else the refusal's code. Its
-    JSON error, `success` false, whose `delivery` is one that it gives only before its first batch of keys, whatever
-    its error: `composer_blocked`, `working` when its error is the input prompt's guard's, no input prompt showing,
-    else `menu`, a draft or a composer that it cannot read; `target_busy` and `acceptance_refused`, `working` (the
-    session's send lock held, a Codex turn's acceptance not established). Or, with its `error` text, a `menu_open`
-    refusal before the first batch, its error ending `no keys typed`: `menu`. Or, with the exit REFUSED_EXIT, an error
-    that names its `code` and no `delivery`, as it refuses a session it cannot find before the send is begun:
-    `not_sent`. Any other `delivery` it reports is a send begun, which may have typed; a flag that it refuses exits 2
-    with its usage and no JSON; and a panic that it does not recover exits 2 too, with no JSON error, or after a reply
-    it printed."""
+    nothing, as agent-deck 1.16.40's own queue worker reads it (read first for 1.16.38; the coordinator's rulings on
+    Task 40, in 40d, and on Task 40d), and if so why, as C8.6 reads it for John's line: None for no such evidence, else
+    the refusal's code. Its JSON error, `success` false, whose `delivery` is one that it gives only before its first
+    batch of keys, whatever its error: `composer_blocked`, `working` when its error is the input prompt's guard's, no
+    input prompt showing, else `menu`, a draft or a composer that it cannot read; `target_busy` and
+    `acceptance_refused`, `working` (the session's send lock held, a Codex turn's acceptance not established). Or, with
+    its `error` text, a `menu_open` refusal before the first batch, its error ending `no keys typed`: `menu`. Or, with
+    the exit REFUSED_EXIT, an error that names its `code` and no `delivery`, as it refuses a session it cannot find
+    before the send is begun: `not_sent`. Any other `delivery` it reports is a send begun, which may have typed; a flag
+    that it refuses exits 2 with its usage and no JSON; and a panic that it does not recover exits 2 too, with no JSON
+    error, or after a reply it printed."""
     if reply.get("success") is not False:
         return None
     error = reply.get("error") if isinstance(reply.get("error"), str) else None

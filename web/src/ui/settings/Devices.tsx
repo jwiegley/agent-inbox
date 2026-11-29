@@ -9,15 +9,11 @@
 import type { VNode } from "preact";
 import * as L from "../../core/lines";
 import type { DeviceRow } from "../../core/settings/rules";
+import { flag } from "../side/SessionRow";
 
 export interface DevicesProps {
   // The rows, as core made them of the roster.
   rows: readonly DeviceRow[];
-}
-
-// A state's attribute: `true` while it holds, and no attribute otherwise.
-function flag(on: boolean): "true" | undefined {
-  return on ? "true" : undefined;
 }
 
 export function Devices({ rows }: DevicesProps): VNode {

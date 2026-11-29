@@ -69,6 +69,8 @@ function drawn(next: () => number, longest: number, words: readonly string[] = W
 }
 
 const WHITE_SPACE = /\p{White_Space}/u;
+// A character to read: any that is neither white space nor a format character (Unicode's category Cf), which draws nothing.
+const TO_READ = /[^\p{White_Space}\p{Cf}]/u;
 
 // The keys each of the five kinds has, and no other.
 const KEYS: Readonly<Record<string, string[]>> = { text: ["text", "type"], code: ["text", "type"], strong: ["children", "type"], em: ["children", "type"],
@@ -98,7 +100,7 @@ function seen(spans: readonly InlineSpan[], around: number, into: Seen): Seen {
       if (around > INLINE_DEPTH || (around === INLINE_DEPTH && !address)) into.wrong.push("too deep: " + span.type);
       if (span.type === "link") {
         if (typeof span.dest !== "string" || span.dest === "" || WHITE_SPACE.test(span.dest)) into.wrong.push("a destination with white space or none: " + JSON.stringify(span.dest));
-        if (Array.isArray(span.children) && !/\P{White_Space}/u.test(inlineText(span.children))) into.wrong.push("a link with nothing to read: " + JSON.stringify(span.dest));
+        if (Array.isArray(span.children) && !TO_READ.test(inlineText(span.children))) into.wrong.push("a link with nothing to read: " + JSON.stringify(span.dest));
         if (address) into.maybe += kept(span.dest).length;
         else into.gone += kept(span.dest).length;
       }
@@ -192,7 +194,7 @@ function model(text: string, depth = 0, links = true, addressesFrom = 0): Inline
     if (end === close + 2 || text[end] !== ")") return null;
     const children = model(text.slice(open + 1, close), depth + 1, false);
     // A label with nothing to read makes no link.
-    if (!/\P{White_Space}/u.test(inlineText(children))) return { span: null, end: end + 1 };
+    if (!TO_READ.test(inlineText(children))) return { span: null, end: end + 1 };
     return { span: { type: "link", dest: text.slice(close + 2, end), children }, end: end + 1 };
   };
   let at = 0;
@@ -448,6 +450,50 @@ describe("inline Markdown's small subset (P3, E14)", () => {
     // label with words stands before it, or it is no destination at all.
     for (const text of ["x [](<https://e>) y", "![](<https://e>)", "**[ ](<https://e>)**", "[a](b) [](<https://e>)"])
       expect(JSON.stringify(parseInline(text)), text).not.toContain('"dest":"https://e"');
+  });
+
+  // W7's Task 15 (R23 extended; the markdown fixes' stated residue): a label
+  // of format characters alone has nothing to read either. A character of
+  // Unicode's category Cf draws no word: a zero-width space (U+200B), a word
+  // joiner (U+2060), a byte order mark (U+FEFF), and those the link rule
+  // refuses in a destination (links.ts), the marks that turn the direction
+  // of the text among them. An anchor of such a label is one John can
+  // neither see nor tap, and one the link rule refuses would be drawn as
+  // nothing. So, each alone, together, and mixed with white space, such a
+  // label makes no link, and the text stands as it was written, no character
+  // of it lost; an address in angle brackets written as its destination is
+  // no link either. With one character to read beside them the link stands.
+  it("aLabelOfFormatCharactersAloneIsNoLink", () => {
+    const formats = ["\u200B", "\u2060", "\uFEFF"];
+    const labels = [
+      ...formats, ...formats.map((one) => one + " "), ...formats.map((one) => " " + one), ...formats.map((one) => one + " " + one),
+      "\u200B\u2060\uFEFF", " \u200B\t\u2060\u00A0\uFEFF\n", "\u00AD", "\u200D", "\u200E", "\u202E", "\u2066\u2069", "\u{E0041}",
+    ];
+    expect(labels).toHaveLength(20);
+    for (const label of labels) {
+      for (const text of ["[" + label + "](https://example.com)", "![" + label + "](https://example.com/x.png)", "[" + label + "](javascript:alert)",
+                          "see [" + label + "](<https://a.example>) and ![" + label + "](<https://b.example>)"]) {
+        expect(parseInline(text).map(written), JSON.stringify(text)).toEqual([T(text)]);
+        expect(inlineText(parseInline(text)), JSON.stringify(text)).toBe(text);
+        expect(JSON.stringify(parseInline(text)), JSON.stringify(text)).toBe(JSON.stringify(model(text)));
+      }
+      // Whatever marks stand about the format characters, a code span's and an emphasis's among them: no link.
+      for (const text of ["[`" + label + "`](https://example.com)", "[*\u200B" + label + "\u200B*](https://example.com)", "**[" + label + "](https://example.com)**"]) {
+        expect(JSON.stringify(parseInline(text)), JSON.stringify(text)).not.toContain('"type":"link"');
+        expect(JSON.stringify(parseInline(text)), JSON.stringify(text)).toBe(JSON.stringify(model(text)));
+      }
+      // One character to read, and the link stands, its label as written.
+      for (const read of ["a", "\u00E9", "\u4E2D", "1", "-", "\u{1F600}"]) {
+        for (const whole of [label + read, read + label, label + read + label])
+          expect(parseInline("[" + whole + "](https://example.com)").map(written), JSON.stringify(whole)).toEqual([L("https://example.com", T(whole))]);
+      }
+    }
+    // A format character is no white space to the rest of the grammar: it is text like any other, and a link's label keeps it.
+    expectSpans([
+      ["a\u200Bb", [T("a\u200Bb")]],
+      ["[a\u200Bb](https://example.com)", [L("https://example.com", T("a\u200Bb"))]],
+      ["<https://example.com/\u200B>", [L("https://example.com/\u200B", T("https://example.com/\u200B"))]],
+    ]);
   });
 
   it("the text a reader sees is each text's and each code span's, a link's children's among them", () => {

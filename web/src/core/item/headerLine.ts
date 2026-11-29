@@ -23,19 +23,6 @@ export interface HeaderLine {
   contextMark: string | null;
 }
 
-// The dialog of its session's that an item of each source waits at, as the
-// status line names it: `Waiting at a {place} for {age}`. A `declared` item, a
-// poll its session asked in prose, reads as a `prose-yesno` one does (C8.12).
-// A source that is not here waits at no dialog.
-const PLACES: ReadonlyMap<string, string> = new Map([
-  ["menu", "menu"],
-  ["review", "review"],
-  ["goal-draft", "goal draft"],
-  ["prose-yesno", "prompt"],
-  ["declared", "prompt"],
-  ["permission", "permission dialog"],
-]);
-
 // `value` unless it is null or empty: an asker with no group sends null, and
 // an empty one would leave a bare middle dot.
 function nonEmpty(value: string | null): string | null {
@@ -44,9 +31,10 @@ function nonEmpty(value: string | null): string | null {
 
 // The segments of the status line, by the item's source.
 //
-// - At a dialog of the session's (PLACES): `Waiting at a {place} for {age}`,
-//   then the tool (`Claude`, `Codex` or `Pi`, and one this build does not
-//   know as it was sent) and the group, each when the asker has one.
+// - At a dialog of the session's, by the name the lines give it
+//   (L.waitingPlace): `Waiting at a {place} for {age}`, then the tool
+//   (`Claude`, `Codex` or `Pi`, and one this build does not know as it was
+//   sent) and the group, each when the asker has one.
 // - A `steward` item: `Q {q-id}`, then `blocks {n} items` when it blocks any.
 //   The q-id is in the id too (`stq:<steward>:<q-id>`), for an item whose
 //   `native` lacks it.
@@ -56,8 +44,8 @@ function nonEmpty(value: string | null): string | null {
 // - Every other source, and a `page` of any other kind: none.
 function statusOf(item: Item, sinceMs: number, nowMs: number, timeZone: string): string[] {
   const waited = ageLong(sinceMs, nowMs);
-  const place = PLACES.get(item.source);
-  if (place !== undefined) {
+  const place = L.waitingPlace(item.source);
+  if (place !== null) {
     const segments = [L.waitingAt(place, waited)];
     const tool = nonEmpty(item.asker.tool);
     if (tool !== null) segments.push(L.toolName(tool));

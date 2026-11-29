@@ -7,17 +7,20 @@
 // is a deliberate one, the sheet opens with the focus on its close button and
 // never on an option, as Drop's confirmation opens on Cancel: Return or
 // Space pressed for something else, or held a moment too long on the control
-// that opened the sheet, then closes it and answers nothing.
+// that opened the sheet, then closes it and answers nothing. A question
+// pinned over a chat and a detail's panel open the same sheet (John's J60;
+// ui/chat/PinnedQuestions.tsx).
 import type { VNode } from "preact";
 import type { OptionButton } from "../../core/item/answerBar";
-import type { ItemScreenModel } from "../../core/item/screenModel";
 import * as L from "../../core/lines";
 import { Option } from "./AnswerBar";
 import { Sheet } from "./Sheet";
 
 export interface MoreOptionsSheetProps {
-  // The model of the screen, which a tap answers through.
-  model: Pick<ItemScreenModel, "tapOption">;
+  // What a tap answers through: the model of the item's screen, or, over a
+  // chat's pinned question and a detail's panel, the screen's own hand, which
+  // answers through the list of those questions (core/chat/questions.ts).
+  model: { tapOption: (key: string) => unknown };
   // Every option, in the producer's order.
   options: readonly OptionButton[];
   // Whether the item is risky or protected: each option is then drawn in the danger's outline.

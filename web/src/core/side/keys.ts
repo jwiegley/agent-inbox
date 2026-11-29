@@ -14,7 +14,8 @@
 // This file says what a key comes to and does none of it: the screen that
 // takes the effect sets the selection, pushes the row's screen, asks for the
 // chat or opens the pane. Which keys are pressed at all is the key map's
-// (keyAction, with the screen `fleet`).
+// (keyAction, with the screen `fleet`, and with the screen `pane` while a
+// pane is on top).
 import type { KeyAction } from "../app/keyMap";
 import type { Layout } from "../app/layout";
 import type { Route } from "../app/routes";
@@ -34,21 +35,22 @@ export type ListScreen = "stream" | "fleet" | "history";
 
 // The screen on top of the detail, as the keys take it: none while nothing
 // is there; an item's screen or a chat's; a session's detail, by the
-// session's id, or a steward's, by the steward's name; a topic; or any other
-// screen, as the pane.
+// session's id, or a steward's, by the steward's name; a topic; or the pane,
+// which natively was `other`, any other screen, and is named as itself
+// since the key map knows it as a screen of its own (keyAction's `pane`).
 export type DetailTop = { type: "none" } | { type: "item" } | { type: "chat" } | { type: "session"; id: string } | { type: "steward"; name: string }
-  | { type: "topic" } | { type: "other" };
+  | { type: "topic" } | { type: "pane" };
 
 // What is on top of the detail on the route `route`: a side screen on top,
-// `side`, decides, whatever lies under it, a session's detail, a steward's
-// and a topic each as itself and the pane as `other`. With none, an item's
-// route shows an item's screen, a chat's where the item's kind, `itemKind`,
-// is a chat's, and an item's own for every other kind and while the page has
-// not read the item yet (null). Every other route has nothing there.
+// `side`, decides, whatever lies under it, a session's detail, a steward's,
+// a topic and the pane each as itself. With none, an item's route shows an
+// item's screen, a chat's where the item's kind, `itemKind`, is a chat's,
+// and an item's own for every other kind and while the page has not read the
+// item yet (null). Every other route has nothing there.
 export function detailTopOf(route: Route["name"], side: SideScreen | null, itemKind: string | null): DetailTop {
   if (side !== null) {
     switch (side.type) {
-      case "pane": return { type: "other" };
+      case "pane": return { type: "pane" };
       case "session": return { type: "session", id: side.id };
       case "steward": return { type: "steward", name: side.name };
       case "topic": return { type: "topic" };

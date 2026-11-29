@@ -13,6 +13,17 @@ takesTap({ shown_message_id: "m-2004" });
 // @ts-expect-error nor is a copy of one
 takesTap({ ...tap });
 
+// A tap names the chat whose list was drawn (W7's Task 22, the fix wave's m18
+// a): the line below reads it, and compiles. An object that names a chat
+// beside the message is no tap for that, and the chat a tap names is not to
+// be written.
+const itsChat: string = tap.chat;
+void itsChat;
+// @ts-expect-error an object with a chat and a message's id is no tap either
+takesTap({ chat: "chat:e6f7a8b9-1794060000", shown_message_id: "m-2004" });
+// @ts-expect-error and no one writes the chat of a tap that was taken
+tap.chat = "chat:48d63b54-1793914207";
+
 // The functions that send a message, or keep one that is sent later: each
 // takes the tap and nothing that only resembles it. Before each three stands
 // the same call with the tap itself, which compiles: an expectation is met by

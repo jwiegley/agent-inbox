@@ -5,7 +5,7 @@
 // A filter changes which rows show and nothing that is counted: the title,
 // the run headers and the badge come from the gateway's `counts` whatever it
 // hides, and the model's filter bar says how many rows it hides.
-import { kindTag, riskyFilterWord, topicFilterWord } from "../lines";
+import { byCodeUnit, kindTag, riskyFilterWord, topicFilterWord } from "../lines";
 import type { Item } from "../wire/item";
 
 export interface StreamFilter {
@@ -24,8 +24,9 @@ export interface StreamFilter {
   riskyOnly: boolean;
 }
 
-// The kinds the filter bar names first, in its order, each by its tag (kindTag).
-const NAMED_FIRST: readonly string[] = ["poll", "yesno", "chat", "notice"];
+// The kinds the filter bar names first, in its order, each by its tag
+// (kindTag); the filter's sheet lists its kinds in the same order (choices.ts).
+export const NAMED_FIRST: readonly string[] = ["poll", "yesno", "chat", "notice"];
 
 export function filterMatches(filter: StreamFilter, item: Item): boolean {
   if (filter.kinds.length > 0 && !filter.kinds.includes(item.kind)) return false;
@@ -44,7 +45,7 @@ export function filterMatches(filter: StreamFilter, item: Item): boolean {
 export function filterLabel(filter: StreamFilter): string {
   const parts = NAMED_FIRST.filter((kind) => filter.kinds.includes(kind)).map(kindTag);
   const others = new Set(filter.kinds.filter((kind) => !NAMED_FIRST.includes(kind)).map(kindTag));
-  parts.push(...[...others].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
+  parts.push(...[...others].sort(byCodeUnit));
   for (const part of [filter.host, filter.group, filter.steward, filter.topic === null ? null : topicFilterWord(filter.topic)])
     if (part !== null) parts.push(part);
   if (filter.riskyOnly) parts.push(riskyFilterWord);

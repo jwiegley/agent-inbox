@@ -94,7 +94,7 @@ const NOTHING: Arranged = { blocking: [], rest: [], counts: null, members: new S
 // width and in digits (C0.3), so its text sorts as its moments do.
 function bySinceThenId(a: Item, b: Item): number {
   if (a.since !== b.since) return a.since < b.since ? -1 : 1;
-  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  return L.byCodeUnit(a.id, b.id);
 }
 
 // The rows of the items whose `stream` is not null and that are not being
@@ -103,7 +103,7 @@ function bySinceThenId(a: Item, b: Item): number {
 // end, hosts by name, and a run with answers not sent is headed by their row.
 function arrange(items: readonly Item[], counts: Counts | null, health: Health | null, local: LocalState): Arranged {
   const down = (health?.hosts ?? []).filter((host) => !host.reachable);
-  const downHosts = [...new Set(down.map((host) => host.host))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const downHosts = [...new Set(down.map((host) => host.host))].sort(L.byCodeUnit);
   const inStream = items.filter((item) => item.stream !== null);
   const listed = inStream.filter((item) => !local.sending.has(item.id)).sort(bySinceThenId);
 

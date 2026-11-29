@@ -472,8 +472,8 @@ describe("AnswerFlowTests.swift", () => {
   // the answer.
   it("reopenedOutboxSendsOnce", async () => {
     const on = await browser(), earlier = new Outbox(on.db, DEVICE);
-    await earlier.enqueueAnswer(show(sample(POLL)), { key: "1", condition: null, path: "screen", answerId: A, givenAt: "2026-11-07T22:19:05.000Z", holdMs: 3000 });
-    await earlier.enqueueAnswer(show(sample(STQ)), { key: "A", condition: null, path: "screen", answerId: newUuid(), givenAt: "2026-11-07T22:08:25.000Z", holdMs: 3000 });
+    await earlier.enqueueAnswer(show(sample(POLL)), { key: "1", condition: null, path: "screen", answerId: A, givenAt: "2026-11-07T22:19:05.000Z", holdMs: 3000, tried: false });
+    await earlier.enqueueAnswer(show(sample(STQ)), { key: "A", condition: null, path: "screen", answerId: newUuid(), givenAt: "2026-11-07T22:08:25.000Z", holdMs: 3000, tried: false });
     const w = await world({}, on);
     w.f.on("POST", ANSWER, accepted(H));
     await w.flow.flush();
@@ -500,7 +500,7 @@ describe("AnswerFlowContractTests.swift", () => {
   // The message is planted as the record its entering will keep, where the Swift enters it.
   it("aReopenedOutboxMarksItsItemsQueued", async () => {
     const on = await browser(), earlier = new Outbox(on.db, DEVICE);
-    await earlier.enqueueAnswer(show(sample(POLL)), { key: "1", condition: null, path: "screen", answerId: newUuid(), givenAt: formatWireTime(on.clock.now()), holdMs: 3000 });
+    await earlier.enqueueAnswer(show(sample(POLL)), { key: "1", condition: null, path: "screen", answerId: newUuid(), givenAt: formatWireTime(on.clock.now()), holdMs: 3000, tried: false });
     await message(on.db, "hi", newUuid(), on.clock.now());
     const w = await world({}, on);
     expect(queued(w)).toEqual([POLL]);
@@ -535,7 +535,7 @@ describe("AnswerFlowContractTests.swift", () => {
 
     // Lost on its way: the same.
     const on = await browser(), other = new KeepingOutbox(on.db, DEVICE);
-    await other.enqueueAnswer(show(sample(POLL)), { key: "1", condition: null, path: "screen", answerId: A, givenAt: formatWireTime(on.clock.now()), holdMs: 3000 });
+    await other.enqueueAnswer(show(sample(POLL)), { key: "1", condition: null, path: "screen", answerId: A, givenAt: formatWireTime(on.clock.now()), holdMs: 3000, tried: false });
     const g = await world({ outbox: other }, on);
     const reviewed = gate(g.f, "POST", ANSWER, { fail: true });
     other.keep = true;
@@ -901,9 +901,9 @@ describe("AnswerFlowContractTests.swift", () => {
     for (const field of ["key", "path", "digest"]) {
       const on = await browser(), earlier = new Outbox(on.db, DEVICE);
       on.f.on("POST", answerOf(STQ), accepted(H, { target: STQ }));
-      await earlier.enqueueAnswer(show(sample(POLL)), { key: "1", condition: null, path: "screen", answerId: A, givenAt: formatWireTime(on.clock.now()), holdMs: 3000 });
+      await earlier.enqueueAnswer(show(sample(POLL)), { key: "1", condition: null, path: "screen", answerId: A, givenAt: formatWireTime(on.clock.now()), holdMs: 3000, tried: false });
       await on.clock.advance(1000);
-      await earlier.enqueueAnswer(show(sample(STQ)), { key: "A", condition: null, path: "screen", answerId: newUuid(), givenAt: formatWireTime(on.clock.now()), holdMs: 6000 });
+      await earlier.enqueueAnswer(show(sample(STQ)), { key: "A", condition: null, path: "screen", answerId: newUuid(), givenAt: formatWireTime(on.clock.now()), holdMs: 6000, tried: false });
       const broken: Record<string, unknown> = { ...(await requested(on.db.transaction("outbox").objectStore("outbox").get(A)) as Record<string, unknown>) };
       delete broken[field];
       await plant(on.db, A, broken);
@@ -1572,7 +1572,7 @@ describe("the outbox's flush: this client's own", () => {
       title: "ares-pipeline", run: "blocking", given_at: formatWireTime(on.clock.now()), hold_ms: 3000, shown_message_id: null };
     await plant(on.db, A, { ...unbuilt, device_id: DEVICE });
     await on.clock.advance(1000);
-    await earlier.enqueueAnswer(show(sample(STQ)), { key: "A", condition: null, path: "screen", answerId: B, givenAt: formatWireTime(on.clock.now()), holdMs: 3000 });
+    await earlier.enqueueAnswer(show(sample(STQ)), { key: "A", condition: null, path: "screen", answerId: B, givenAt: formatWireTime(on.clock.now()), holdMs: 3000, tried: false });
     const w = await world({}, on);
     await w.clock.advance(2000);
     w.f.on("POST", answerOf(STQ), accepted(H, { target: STQ }));
@@ -1592,7 +1592,7 @@ describe("the outbox's flush: this client's own", () => {
     const on = await browser(), earlier = new Outbox(on.db, DEVICE);
     const targets: [Item, string][] = [[sample(MENU), "1"], [askedBy(STQ, { host: "clio" }), "A"], [sample(POLL), "1"]];
     for (const [target, key] of targets) {
-      await earlier.enqueueAnswer(show(target), { key, condition: null, path: "screen", answerId: newUuid(), givenAt: formatWireTime(on.clock.now()), holdMs: 3000 });
+      await earlier.enqueueAnswer(show(target), { key, condition: null, path: "screen", answerId: newUuid(), givenAt: formatWireTime(on.clock.now()), holdMs: 3000, tried: false });
       await on.clock.advance(1000);
     }
     const w = await world({}, on);
@@ -1607,9 +1607,9 @@ describe("the outbox's flush: this client's own", () => {
   // marks count them: no answer that still goes by itself, and no message.
   it("theReviewListsTheOldAnswersOldestFirst", async () => {
     const on = await browser(), earlier = new Outbox(on.db, DEVICE), now = on.clock.now();
-    await earlier.enqueueAnswer(show(sample(STQ)), { key: "A", condition: null, path: "screen", answerId: B, givenAt: formatWireTime(now - 650_000), holdMs: 3000 });
-    await earlier.enqueueAnswer(show(sample(POLL)), { key: "1", condition: null, path: "screen", answerId: A, givenAt: formatWireTime(now - 700_000), holdMs: 3000 });
-    await earlier.enqueueAnswer(show(sample(MENU)), { key: "1", condition: null, path: "screen", answerId: H3, givenAt: formatWireTime(now - 60_000), holdMs: 3000 });
+    await earlier.enqueueAnswer(show(sample(STQ)), { key: "A", condition: null, path: "screen", answerId: B, givenAt: formatWireTime(now - 650_000), holdMs: 3000, tried: false });
+    await earlier.enqueueAnswer(show(sample(POLL)), { key: "1", condition: null, path: "screen", answerId: A, givenAt: formatWireTime(now - 700_000), holdMs: 3000, tried: false });
+    await earlier.enqueueAnswer(show(sample(MENU)), { key: "1", condition: null, path: "screen", answerId: H3, givenAt: formatWireTime(now - 60_000), holdMs: 3000, tried: false });
     await message(on.db, "an old message", H2, now - 700_000);
     const w = await world({}, on);
     expect((await w.flow.review()).map((entry) => entry.id)).toEqual([A, B]);

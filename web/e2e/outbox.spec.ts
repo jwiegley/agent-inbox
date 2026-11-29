@@ -5,9 +5,14 @@
 // whose 202 was lost on its way back goes again under the same id and is
 // replayed by hera, never applied twice; a waiting answer outlives a reload
 // of the page; one given more than ten minutes ago goes only on John's Send
-// under `Not sent (1) \u00B7 Review`, and not at all once he discards it; and
-// an Undo inside the two seconds of its strip takes a waiting answer out
-// again.
+// under `Not sent (1) \u00B7 Review`, and not at all once he discards it; an
+// Undo inside the two seconds of its strip takes a waiting answer out again;
+// and under that review nothing takes a press it was not aimed at (cases 40
+// and 41 of the reviews' list; web/README.md, "The cases the reviews' fixes
+// owe, by number"): of a double tap on Discard or on Send the second tap,
+// which finds the neighbour's button where the first one landed, starts
+// nothing, and a Send whose answer comes after the review was closed closes
+// nothing that was opened since.
 //
 // hera is the judge of every send: the 202 says that the body the page kept
 // was one it takes, and `replayed` that a second send under an answer's id
@@ -22,15 +27,16 @@
 // after another: each test asks for its question first, and ends with what it
 // asked either answered and applied or, where the test's point is that
 // nothing was sent, standing open in its pane as it stood.
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, paced, pairIn, test } from "./fixtures";
 import { readEnv } from "./support/env";
 import { declare, MENU_OPEN, openForm, paneHolds, paneText, scan, STRICT_TAKEN, times, typedIn, typedOnce } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
-  answersOf, backToTheStream, goOffline, goOnline, loseAnswerOnce, member, open, openItem, openStream, option, outbox, question, queuedMark,
-  RECORDED_WAIT_MS, ROW_WAIT_MS, setVisibility, takeCutLines, watch, WRITE_WAIT_MS,
+  answeredLongAgo, answersOf, backToTheStream, goOffline, goOnline, letPass, loseAnswerOnce, member, middleOf, open, openItem, openStream, option, outbox,
+  question, queuedMark, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, SETTLE_MS, stopClock, takeCutLines, takeSelectReports, watch, WRITE_WAIT_MS,
 } from "./support/page";
+import { holdBack } from "./support/parity";
 
 // The lines of C11.7 and C11.1 that the offline paths show.
 const OFFLINE_SENDS = "Offline: sends within 10 min of reconnecting";
@@ -50,9 +56,6 @@ const DIALOG_OPEN = "Do you want to proceed?";
 const PROTECTED_ASK = "Start the fixture deploy now?";
 const LEAVE = "Leave it";
 
-// How far a test's clock is set back before a tap: more than the 600 s within which an answer goes by itself (7.5).
-const SET_BACK_MS = 700_000;
-const WINDOW_MS = 600_000;
 // How long a page that is live again is watched for an answer that must not go: the design's case, and every other.
 const NO_SEND_MS = 10_000;
 const QUIET_MS = 5_000;
@@ -62,9 +65,24 @@ const REPLAY_WAIT_MS = 30_000;
 const CLOCK_SLACK_MS = 2_000;
 // The test of the refusals waits for two questions, one of them declared, and
 // leaves that one answered; the test of the old answers pairs a profile of
-// its own and asks dev-menu twice.
+// its own and asks dev-menu twice; and the test of the double taps pairs one
+// too, and has three answers given long ago, each with the page cut off and
+// let back.
 const TWO_QUESTIONS_MS = 180_000;
 const LONG_TEST_MS = 300_000;
+const DOUBLE_TAPS_MS = 420_000;
+
+// The routine poll that the test of the double taps declares for dev-prose, beside dev-menu's question, and what
+// dev-prose's pane shows once it has taken its option A.
+const ROUTINE_ASK = "Keep the fixture answers that wait?";
+const KEEP_OR_NOT: readonly string[] = ["--option", "A|Keep", "--option", "B|Let go"];
+const KEPT = "> Keep";
+// The least width at which a sheet is a dialog near the window's top (base.css: from 700), in CSS pixels.
+const DIALOG_FROM_PX = 700;
+// How long a test looks for what a press that must start nothing would have started.
+const NOTHING_STARTED_MS = 1_500;
+// A button of the review as it is drawn while the sheet waits.
+const WAITING = { disabled: true, busy: "true" };
 
 // The path of the answer call of the item `id`.
 function answerPath(id: string): string {
@@ -117,34 +135,6 @@ async function refusedAtTheTap(page: Page, strip: () => Promise<string[]>, id: s
   await expect(item).toHaveAttribute("data-item", id);
   await expect(item).toHaveAttribute("data-bar", "options");
   expect(await outbox(page), "the outbox after a refused tap").toEqual([]);
-}
-
-// On the item's screen, hera in reach: the page goes offline, its clock is
-// set back by more than ten minutes, option 1 is tapped and kept, and the
-// clock is set to now again, so that the answer was given more than ten
-// minutes ago by the time the page signs anything. The answer as the outbox
-// keeps it.
-//
-// The item's wait (SETTLE_MS) begins anew when the clock reads earlier than
-// its last change, and a tap inside it is refused with nothing said. So,
-// once the clock is set back, the page is told that it is hidden and shown,
-// which draws the item again under the clock as it now reads: its options
-// are drawn waiting until that wait is over, and the click, which waits for
-// an enabled option, lands after it. The page is offline throughout, so it
-// signs nothing that reaches hera under the clock that is 700 s back.
-async function answerLongAgo(page: Page): Promise<unknown> {
-  await goOffline(page);
-  const back = Date.now() - SET_BACK_MS;
-  await page.clock.setSystemTime(back);
-  await setVisibility(page, "hidden");
-  await setVisibility(page, "visible");
-  await option(page, "1").click();
-  const entry = await waiting(page);
-  await page.clock.setSystemTime(Date.now());
-  const given = millis(member(entry, "given_at"));
-  expect(given, "the tap's time, by the clock that was set back").toBeGreaterThanOrEqual(back - CLOCK_SLACK_MS);
-  expect(given, "the tap's time is more than ten minutes ago").toBeLessThan(Date.now() - WINDOW_MS);
-  return entry;
 }
 
 test.beforeEach(() => {
@@ -322,7 +312,7 @@ test("anAnswerOlderThanTenMinutesWaitsForJohn", async ({ fresh, guard }) => {
   openForm("dev-menu");
   await openStream(page);
   const first = await openItem(page, "dev-menu");
-  const old = await answerLongAgo(page);
+  const old = await answeredLongAgo(page, "1");
   await backToTheStream(page);
 
   // hera answers again, and the answer does not go by itself: it waits under the review.
@@ -350,7 +340,7 @@ test("anAnswerOlderThanTenMinutesWaitsForJohn", async ({ fresh, guard }) => {
   const next = page.locator('[data-testid="row"][data-kind="poll"]:not([data-item="' + first + '"])')
     .filter({ has: page.getByTestId("row-title").and(page.getByText("dev-menu", { exact: true })) }).last();
   const second = await open(page, next);
-  const discarded = await answerLongAgo(page);
+  const discarded = await answeredLongAgo(page, "1");
   await backToTheStream(page);
   await goOnline(page);
   await expect(review).toHaveText("Not sent (1) \u00B7 Review");
@@ -404,4 +394,186 @@ test("anUndoOfAQueuedAnswerTakesItOutOfTheOutbox", async ({ page, profile, guard
   expect(await outbox(page)).toEqual([]);
   expect(paneText("dev-menu")).toContain(MENU_OPEN);
   takeCutLines(guard);
+});
+
+// What stands at `point` of the window: the button there, by its test id, with the answer of the review's entry
+// that it is a button of, whether it is disabled and what `aria-busy` says; null where no button stands.
+function buttonUnder(page: Page, point: { x: number; y: number }): Promise<{ act: string | null; answer: string | null; disabled: boolean; busy: string | null } | null> {
+  return page.evaluate((at) => {
+    const button = document.elementFromPoint(at.x, at.y)?.closest("button") ?? null;
+    if (button === null) return null;
+    return {
+      act: button.getAttribute("data-testid"), answer: button.closest('[data-testid="review-entry"]')?.getAttribute("data-answer") ?? null,
+      disabled: button.disabled, busy: button.getAttribute("aria-busy"),
+    };
+  }, point);
+}
+
+// Case 40 of the reviews' list (the screens' review, U15; `#during` of src/core/stream/review.ts): an entry of the
+// review shows no more than its asker's title and `Answer {key}, given {HH:MM} offline`, and a Discard needs no
+// network, so the list is drawn again at once after a tap and a neighbour's button stands where the tapped one
+// stood. Two answers wait, each given more than ten minutes ago and offline: dev-menu's, and one to a routine poll
+// that the test declares for dev-prose. The double tap is two taps at one point of the window, the second made
+// once the list has been drawn anew, under the page's stopped clock, so that it falls inside the sheet's wait
+// however long the machine takes: on the entry whose place the other one takes, the last of the list on a phone,
+// where the sheet stands at the window's foot (the project's 390), and the first from 700 wide, where it is a
+// dialog near the window's top (the desktop projects, their window set 700 wide). The second tap finds the
+// neighbour's own Discard, or Send, at that point, drawn waiting, and starts nothing: after the double tap on
+// Discard one answer waits and nothing was sent, and after the one on Send one answer waits and hera was sent one
+// POST. The answer that the first double tap discarded is given again, long ago, before the second. The poll's
+// answer is the one that is sent, and its session takes it once; dev-menu's is discarded at the end, by one tap,
+// and its question stands in its pane as it stood.
+test("aDoubleTapOnDiscardAndOnSendTakesOneEach", async ({ fresh, guard }, info) => {
+  test.setTimeout(DOUBLE_TAPS_MS);
+  const finger = info.project.name.endsWith("-phone");
+  // The clock is the test's own from before the first page of the profile.
+  await fresh.clock.install();
+  const { page } = await pairIn(fresh, uniqueName("twice"));
+  const seen = watch(fresh);
+  const size = page.viewportSize();
+  if (size === null) throw new Error("the page has no viewport");
+  if (!finger) await page.setViewportSize({ width: DIALOG_FROM_PX, height: size.height });
+  const review = page.getByTestId("review-row"), sheet = page.getByTestId("review-sheet"), entries = sheet.getByTestId("review-entry");
+  const entryOf = (answer: string): Locator => sheet.locator('[data-testid="review-entry"][data-answer="' + answer + '"]');
+  const press = (point: { x: number; y: number }): Promise<void> => (finger ? page.touchscreen.tap(point.x, point.y) : page.mouse.click(point.x, point.y));
+
+  openForm("dev-menu");
+  const typed = typedIn("dev-prose");
+  const asked = "ask:" + declare("dev-prose", ["--ask", ROUTINE_ASK, ...KEEP_OR_NOT, "--blocking"]);
+  scan();
+  await openStream(page);
+  const menu = question(page, "dev-menu"), poll = rowOf(page, asked);
+  await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(poll).toBeVisible({ timeout: ROW_WAIT_MS });
+  const menuId = (await menu.getAttribute("data-item")) ?? "";
+
+  // The question of `row` answered `key` long ago and offline, and hera in reach again: the id its answer waits under.
+  const givenLongAgo = async (row: Locator, key: string): Promise<string> => {
+    await open(page, row);
+    const entry = await answeredLongAgo(page, key);
+    await backToTheStream(page);
+    await goOnline(page);
+    return String(member(entry, "id"));
+  };
+  // The review opened on two answers, and a double tap on `act` of the one whose place the other takes: the first
+  // tap is awaited until the list is drawn with one entry, within `within`; the second follows at the same point,
+  // under the stopped clock. The answer aimed at, and the other, which is the one that waits afterwards.
+  const twice = async (act: "review-send" | "review-discard", within: number): Promise<{ aimed: string; other: string }> => {
+    await expect(review).toHaveText("Not sent (2) \u00B7 Review");
+    await review.click();
+    await expect(entries).toHaveCount(2);
+    const listed = await entries.evaluateAll((all) => all.map((one) => one.getAttribute("data-answer") ?? ""));
+    const [aimed = "", other = ""] = finger ? [...listed].reverse() : listed;
+    const button = entryOf(aimed).getByTestId(act);
+    await expect(button, "the sheet waits no more after its opening").toBeEnabled();
+    const point = await middleOf(button);
+
+    // The page's clock stands from here on: what follows the first tap is inside the sheet's wait for as long as the test says.
+    await stopClock(page);
+    await press(point);
+    await expect(entries, "the first tap took its answer out of the list").toHaveCount(1, { timeout: within });
+    expect(await buttonUnder(page, point), "the neighbour's own button stands where the first tap landed, drawn waiting").toEqual({ act, answer: other, ...WAITING });
+    await press(point);
+    await page.waitForTimeout(NOTHING_STARTED_MS);
+    expect(await buttonUnder(page, point), "the sheet still waits: the page's clock stands").toEqual({ act, answer: other, ...WAITING });
+    expect((await outbox(page)).map((kept) => member(kept, "id")), "the one answer that waits after the double tap").toEqual([other]);
+    // Once the wait has had its time the neighbour's button takes a press again, and the second tap is not made up for.
+    await letPass(page, SETTLE_MS);
+    await expect(entryOf(other).getByTestId(act)).toBeEnabled();
+    await page.clock.resume();
+    await expect(entries).toHaveCount(1);
+    return { aimed, other };
+  };
+
+  // dev-menu's answer first, then the poll's: the review lists them in that order, the oldest first.
+  const menus = await givenLongAgo(menu, "1");
+  const polls = await givenLongAgo(poll, "A");
+
+  // A double tap on Discard: one answer remains, and nothing was sent.
+  const discarded = await twice("review-discard", WRITE_WAIT_MS);
+  expect([discarded.aimed, discarded.other], "the answer aimed at, and its neighbour").toEqual(finger ? [polls, menus] : [menus, polls]);
+  expect(seen.bodies("POST", "/answer"), "a Discard sends nothing").toEqual([]);
+  await sheet.getByTestId("review-done").click();
+  await expect(sheet).toHaveCount(0);
+  await expect(review).toHaveText("Not sent (1) \u00B7 Review");
+
+  // The discarded answer's question offers its answers again, and is answered again, long ago: two answers wait once more.
+  const again = finger ? await givenLongAgo(poll, "A") : await givenLongAgo(menu, "1");
+
+  // A double tap on Send: one POST, the poll's answer, which hera takes; and one answer remains, dev-menu's.
+  const sent = await twice("review-send", WRITE_WAIT_MS);
+  expect([sent.aimed, sent.other], "the answer aimed at, and its neighbour").toEqual(finger ? [again, menus] : [polls, again]);
+  await expect.poll(() => seen.responses("POST", answerPath(asked)).map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+  expect(seen.bodies("POST", "/answer"), "hera was sent one POST: the second tap sent nothing").toEqual([
+    expect.objectContaining({ answer_id: sent.aimed, choice: "A", outbox: true }),
+  ]);
+  await typedOnce("dev-prose", typed, KEPT);
+
+  // The answer that still waits, dev-menu's, is discarded by one tap, and was never sent: its question stands in its pane as it stood.
+  await entryOf(sent.other).getByTestId("review-discard").click();
+  await expect(sheet).toHaveCount(0);
+  await expect(review).toHaveCount(0);
+  await expect.poll(() => outbox(page), "the outbox once the last answer is discarded").toEqual([]);
+  await page.waitForTimeout(QUIET_MS);
+  expect(seen.bodies("POST", "/answer"), "one POST over the whole test").toHaveLength(1);
+  expect(seen.bodies("POST", answerPath(menuId)), "dev-menu's answer was never sent").toEqual([]);
+  expect(paneText("dev-menu")).toContain(MENU_OPEN);
+  takeCutLines(guard);
+});
+
+// Case 41 of the reviews' list (`gone` of src/core/stream/review.ts): the review reads the outbox once its Send is
+// over, and closes itself where nothing is left in it; its close is the screen's own, which would close whatever
+// was opened since. dev-menu's answer, given more than ten minutes ago and offline, is sent under the review with
+// its POST held back on its way to hera; the review is closed by its Done while the Send is out, and the list's
+// filter opened, a sheet on a phone and the list's own panel from 700; then the POST is let go. hera takes the
+// answer, the outbox is empty, the row of the review is gone, and the filter stands open still: the reading that
+// came after the review had gone closed nothing.
+test("aLateReadingClosesNothing", async ({ fresh, guard, browserName }) => {
+  test.setTimeout(LONG_TEST_MS);
+  // The clock is the test's own from before the first page of the profile.
+  await fresh.clock.install();
+  const { page } = await pairIn(fresh, uniqueName("late"));
+  const seen = watch(fresh);
+  const review = page.getByTestId("review-row"), sheet = page.getByTestId("review-sheet"), entries = sheet.getByTestId("review-entry");
+  const filter = page.getByTestId("filter-sheet");
+
+  openForm("dev-menu");
+  await openStream(page);
+  const id = await openItem(page, "dev-menu");
+  const old = await answeredLongAgo(page, "1");
+  await backToTheStream(page);
+  await goOnline(page);
+  await expect(review).toHaveText("Not sent (1) \u00B7 Review");
+  await review.click();
+  await expect(entries).toHaveCount(1);
+
+  // Send, its POST held back: the review is closed while it is out, and the filter opened.
+  const held = await holdBack(page, "POST", "/answer");
+  try {
+    await entries.getByTestId("review-send").click();
+    await held.asked;
+    await sheet.getByTestId("review-done").click();
+    await expect(sheet).toHaveCount(0);
+    await page.getByTestId("filter-open").click();
+    await expect(filter).toBeVisible();
+    expect(seen.responses("POST", answerPath(id)), "the Send has no answer while it is held back").toEqual([]);
+  } finally {
+    await held.release();
+  }
+
+  // hera takes the answer, and the Send's own reading finds nothing left under the review.
+  await expect.poll(() => seen.responses("POST", answerPath(id)).map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+  expect(seen.bodies("POST", "/answer")).toEqual([
+    expect.objectContaining({ answer_id: member(old, "id"), choice: "1", given_at: member(old, "given_at"), outbox: true }),
+  ]);
+  await expect.poll(() => outbox(page), "the outbox once hera has taken the answer").toEqual([]);
+  await expect(review).toHaveCount(0);
+  await page.waitForTimeout(NOTHING_STARTED_MS);
+  await expect(filter, "the filter stands open: the reading that came after the review had gone closed nothing").toBeVisible();
+  await page.getByTestId("filter-done").click();
+  await expect(filter).toHaveCount(0);
+  await paneHolds("dev-menu", STRICT_TAKEN);
+  expect(seen.bodies("POST", "/answer")).toHaveLength(1);
+  takeCutLines(guard);
+  await takeSelectReports(guard, browserName, 1);
 });

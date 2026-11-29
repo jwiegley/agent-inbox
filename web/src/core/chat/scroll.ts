@@ -22,6 +22,10 @@
 // bound of the offset after a layout that left the list beyond its new end,
 // which that layout judged; a move that keeps the list at its end is
 // answered only while he does not scroll; and no move is kept for later.
+// He scrolls for as long as a finger is down on the list, and for as long
+// as a pointer is down on the list's own scroll bar: a drag of the bar may
+// begin long after the pointer came down, and a commit may read the offset
+// it left before its scroll event has come.
 //
 // Two places go beyond the chat plan's words, which are `every scroll event
 // the screen cannot prove its own is John's` and say nothing of an act of
@@ -184,8 +188,9 @@ export const EARLIER_AT_PX = 200;
 
 // What tells of a scroll of John's before the scroll event it causes: a
 // wheel, a touch that began, moved or was lifted (one that was cancelled is
-// lifted too), a key that scrolls, a pointer on the scrollbar.
-export type ScrollInput = "wheel" | "touchstart" | "touchmove" | "touchend" | "key" | "pointer";
+// lifted too), a key that scrolls, a pointer that came down on the scroll
+// bar (`pointer`) or was lifted from it (`pointerup`).
+export type ScrollInput = "wheel" | "touchstart" | "touchmove" | "touchend" | "key" | "pointer" | "pointerup";
 
 export class ChatList {
   readonly #now: () => number;
@@ -195,6 +200,8 @@ export class ChatList {
   // The time of John's last scroll; none before his first.
   #johnAt: number | null = null;
   #touchDown = false;
+  // A pointer is down on the list's scroll bar.
+  #pointerDown = false;
   // The offset the screen's last move left, until its scroll event comes or
   // anything of John's does; none otherwise. A move that left the offset
   // where it was has no scroll event: its offset then stays until the next
@@ -216,12 +223,13 @@ export class ChatList {
     return this.#scroll.standsAtEnd;
   }
 
-  // Whether John scrolls: while a touch is down, and until
-  // USER_SCROLL_QUIET_MS have passed since his last scroll. A clock that
-  // reads before his last scroll was set back: the time begins anew from what
-  // it reads now, so that it never lasts longer than itself.
+  // Whether John scrolls: while a touch is down, while a pointer is down on
+  // the scroll bar, and until USER_SCROLL_QUIET_MS have passed since his
+  // last scroll. A clock that reads before his last scroll was set back: the
+  // time begins anew from what it reads now, so that it never lasts longer
+  // than itself.
   get johnScrolls(): boolean {
-    if (this.#touchDown) return true;
+    if (this.#touchDown || this.#pointerDown) return true;
     if (this.#johnAt === null) return false;
     const now = this.#now();
     if (now < this.#johnAt) this.#johnAt = now;
@@ -251,20 +259,24 @@ export class ChatList {
   // on the list, noted as a scroll of his a moment before the act; left to
   // run, its quiet time would hold the list still while the message his act
   // sends joins, unfollowed, and the list would stand short of its end from
-  // then on. A finger that is still down keeps him scrolling.
+  // then on. A finger that is still down keeps him scrolling, and so does a
+  // pointer still down on the scroll bar.
   act(): Move {
     this.#johnAt = null;
     return this.#scroll.johnActed();
   }
 
   // John's input that scrolls, noted before the scroll it causes. A touch
-  // that began is down until one is lifted. Every kind is a scroll of John's
-  // now, and takes away the offset the screen's last move left and the one a
-  // bound left: the scroll event that follows is his, though it reads that
-  // offset, however late it comes.
+  // that began is down until one is lifted, and a pointer that came down on
+  // the scroll bar is down until it is lifted. Every kind is a scroll of
+  // John's now, and takes away the offset the screen's last move left and
+  // the one a bound left: the scroll event that follows is his, though it
+  // reads that offset, however late it comes.
   input(kind: ScrollInput): void {
     if (kind === "touchstart") this.#touchDown = true;
     if (kind === "touchend") this.#touchDown = false;
+    if (kind === "pointer") this.#pointerDown = true;
+    if (kind === "pointerup") this.#pointerDown = false;
     this.#johnAt = this.#now();
     this.#own = null;
     this.#bound = null;

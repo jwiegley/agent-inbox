@@ -6,11 +6,27 @@
 // not the page's own makes the state `ready`, which the freshness line draws
 // as `Update ready`, and has the service worker look for its successor, once
 // for that bundle. The page's own bundle makes the state `current`, and a
-// worker that waits is told to take over, with no reload: this page already
+// worker that waits is asked to take over, with no reload: this page already
 // runs what hera serves, and the browser's other tabs learn of it by their
-// controller. A worker is told to take over there, by a tab's own reload
-// and by John's Reload, and nowhere else: one that comes to wait while the
-// state is `current` waits until hera next names a bundle.
+// controller.
+//
+// A takeover names its bundle. The page cannot tell whose bundle a waiting
+// worker is of: every page has heard its own bundle after its first sync,
+// and the worker of a bundle hera began to serve since may come to wait
+// before this page hears of it, found by another window's look or by the
+// browser's own. So the page asks by a bundle's name, and the worker takes
+// over only where that bundle is its own (onMessage of sw/handlers.ts). The
+// page asks only by the name of a bundle it has heard hera name, the one
+// heard last, and at four places: when hera names the page's own bundle;
+// when a worker comes to wait while the page's own bundle is the one heard
+// last, so that a worker of that bundle takes over at once and does not
+// wait for hera's next word (the fix wave's X7, part 4, which the residual
+// round's E1 withdrew while the page could name no bundle, and W7 restored);
+// in a tab's own test, by the bundle it would reload for; and at John's
+// Reload. A worker of a newer bundle than the page has heard of is so never
+// taken over without the tab's test of what it has to lose: asked by another
+// bundle's name it waits on, and is the tab's moment when its bundle is
+// heard. Before hera named any bundle the page asks no worker anything.
 //
 // Reloading by itself. A tab has nothing to lose when the stream's root is
 // in front with nothing over it, no sheet is open, no hold is running, no
@@ -21,22 +37,26 @@
 // and when a bundle is first heard while a worker already waits, since the
 // worker's look for an update then finds nothing newer and no other moment
 // would follow. A page without a service worker has none of them, and makes
-// the same test once, when the bundle is first heard.
+// the same test once, when the bundle is first heard. So does a page whose
+// registration failed (`registered` of the port), which has a port and no
+// worker: once for a bundle, when the bundle is heard with the registration
+// known to have failed.
 //
 // The test, in its order (the fix wave's X7). The tab asks what it has to
 // lose, and reads the browser's record: a tab that finds the bundle it
-// heard already in it does not reload. It tells a waiting worker to take
-// over and waits for that. The port's wait ends after some seconds whatever
-// the worker did, so where the worker still waits afterwards, the takeover
-// having outlasted its wait or failed, the tab makes NO load under it and
-// writes no record: the line still reads `Update ready`, and the
-// controller's change, when the worker does take over, is the tab's next
-// moment. The takeover is the one step that can take seconds, and John may
-// begin something in them, so a tab that waited for it asks again what it
-// has to lose and stays where that is anything, its record unwritten. Only
-// then is the record written, by a tab that is about to reload; and what the
-// tab has to lose is asked once more, LAST, in every branch, so that only
-// synchronous code stands between the last answer and the reload.
+// heard already in it does not reload. It asks a waiting worker to take
+// over, by the name of the bundle heard, and waits for that. The port's wait
+// ends after some seconds whatever the worker did, so where the worker still
+// waits afterwards, the takeover having outlasted its wait or failed, or the
+// worker being of another bundle than the one named, the tab makes NO load
+// under it and writes no record: the line still reads `Update ready`, and
+// the controller's change, when the worker does take over, is the tab's
+// next moment. The takeover is the one step that can take seconds, and John
+// may begin something in them, so a tab that waited for it asks again what
+// it has to lose and stays where that is anything, its record unwritten.
+// Only then is the record written, by a tab that is about to reload; and
+// what the tab has to lose is asked once more, LAST, in every branch, so
+// that only synchronous code stands between the last answer and the reload.
 //
 // The record is the browser's: one tab a browser reloads by itself for a
 // bundle, also against a gateway whose index and whose health disagree,
@@ -45,28 +65,26 @@
 // it, which is what 7.8 asks of each anyway; a second tab that reads it
 // afterwards stays and reads `Update ready`.
 //
-// A worker that comes to wait is the tab's own moment and nothing more,
-// whatever was heard last. The page cannot tell whose bundle a waiting
-// worker is of: every page has heard its own bundle after its first sync,
-// and the worker of a bundle hera began to serve since may come to wait
-// before this page hears of it, found by another window's look or by the
-// browser's own. Told to take over at its coming it would take every tab of
-// the browser with no test of what any has to lose, and leave no worker
-// waiting, so no moment, for the tab that hears of the bundle afterwards
-// (the residual round's E1, which withdrew X7's takeover at this moment).
-// While the state is `current` the moment's test reloads nothing and tells
-// the worker nothing.
+// A worker that comes to wait is the tab's own moment, whatever was heard
+// last, and while the state is `current` that moment's test reloads
+// nothing. A worker of a newer bundle taken over at its coming would take
+// every tab of the browser with no test of what any has to lose, and leave
+// no worker waiting, so no moment, for the tab that hears of the bundle
+// afterwards (the residual round's E1): the bundle's name in the takeover is
+// what keeps the page from it.
 //
 // John's own Reload goes in any state and whatever the tab has to lose,
 // with one question first for what memory alone holds and a reload would
-// therefore drop (`reloadDrop`): a Positron draft, and a personal item's
-// kept letter sheet, the letter he chose and the condition he typed, which
-// no store keeps either. While either is held the watch asks (`asking`),
+// therefore drop (`reloadDrop`): a Positron draft, and the letter he chose
+// on a personal item's kept letter sheet, which no store keeps either. The
+// condition he typed on that sheet is in the store of drafts, and asks
+// nothing by itself. While either is held the watch asks (`asking`),
 // says which of the two it asks about (`asked`: the Positron draft where
-// both are held), and goes on only at `confirm`. It tells a waiting worker
-// to take over, waits for that, and reloads; `busy` is true from his tap or
-// his confirmation until the page is told to reload, and a second tap does
-// nothing meanwhile. His Reload neither reads nor writes the record.
+// both are held), and goes on only at `confirm`. It asks a waiting worker
+// to take over, by the name of the bundle heard last, waits for that, and
+// reloads; `busy` is true from his tap or his confirmation until the page
+// is told to reload, and a second tap does nothing meanwhile. His Reload
+// neither reads nor writes the record.
 //
 // Whatever cannot be told reloads nothing by itself: a tab whose test, or
 // whose record, could not be read or written stays, and the line still
@@ -76,18 +94,23 @@ import { isBundleId } from "../wire/ids";
 import type { Route } from "./routes";
 
 // The page's side of its service worker, as much as 9.3 uses.
+// - registered: false once the page's registration is known to have failed,
+//   and true until then: such a page has no worker, none is found by a look,
+//   and neither moment comes to it.
 // - update: has the browser look for a new worker (`registration.update()`).
 // - waiting: whether a worker has installed and waits.
-// - activateWaiting: tells the waiting worker to take over; resolves once it
-//   is active, or is known never to be, or the port's own wait is over, and
-//   at once when none waits. Whether it took over is `waiting`'s to say.
+// - activateWaiting: asks the waiting worker to take over if it is of
+//   `bundle`, which a worker of another bundle does not; resolves once it is
+//   active, or is known never to be, or the port's own wait is over, and at
+//   once when none waits. Whether it took over is `waiting`'s to say.
 // - onWaiting: a new worker reached "installed" while another is active.
 // - onControllerChange: another worker took the page over.
 // Each of the last two returns what ends its subscription.
 export interface WorkerPort {
+  registered(): boolean;
   update(): Promise<void>;
   waiting(): boolean;
-  activateWaiting(): Promise<void>;
+  activateWaiting(bundle: string): Promise<void>;
   onWaiting(listener: () => void): () => void;
   onControllerChange(listener: () => void): () => void;
 }
@@ -115,13 +138,17 @@ export function nothingToLose(p: LoseInputs): boolean {
 
 // What John's own Reload would drop that only memory holds, and so asks
 // about first: a Positron draft, or the reply he began on a personal item's
-// letter sheet.
+// letter sheet by choosing its letter.
 export type ReloadDrop = "positronDraft" | "replyBegun";
 
 // Which question his Reload asks, the one place that decides it. `positron`:
-// a Positron draft is held; `letter`: a letter sheet is kept, of any item.
-// The Positron draft's where both hold; null where neither does, and nothing
-// is asked.
+// a Positron draft is held, and what a Positron item's letter sheet holds,
+// its letter or its condition, is one; `letter`: a letter is chosen on a
+// kept letter sheet, of any item, which no store keeps. The Positron draft's
+// where both hold; null where neither does, and nothing is asked: a
+// condition alone, typed on a personal item's letter sheet, is in the store
+// of drafts and is no input here, since a reload loses nothing of it (the
+// parity pass's Task 30).
 export function reloadDrop(held: { positron: boolean; letter: boolean }): ReloadDrop | null {
   if (held.positron) return "positronDraft";
   return held.letter ? "replyBegun" : null;
@@ -159,14 +186,16 @@ export class UpdateWatch {
   readonly busy: Cell<boolean> = new Cell(false);
 
   readonly #deps: UpdateDeps;
-  // The bundle heard last that is not the page's own; null while the state is `current`.
-  #heard: string | null = null;
+  // The bundle hera named last, the page's own or another; null before any, and once the watch has stopped.
+  #named: string | null = null;
   // What the question that stands asks about; null while none stands.
   #drop: ReloadDrop | null = null;
-  // The bundle the worker was last asked to look for, or the test of a page without one was last made for.
+  // The bundle the worker was last asked to look for.
   #lookedFor: string | null = null;
-  // A takeover that was asked for and has not resolved; null for none.
-  #takingOver: Promise<void> | null = null;
+  // The bundle the test of a page without a worker was last made for.
+  #testedFor: string | null = null;
+  // The takeovers that were asked for and have not resolved, each under the bundle it named.
+  readonly #takingOver = new Map<string, Promise<void>>();
   // The tab's own tests, one after another in the order of their moments.
   #tail: Promise<void> = Promise.resolve();
   // The page has been told to reload: no test of the tab's own tells it again.
@@ -179,36 +208,45 @@ export class UpdateWatch {
     this.#deps = deps;
     const { worker } = deps;
     if (worker === null) return;
-    // A worker's coming to wait and the controller's change are each the tab's own moment, and nothing else.
+    // A worker's coming to wait and the controller's change are each the tab's own moment.
     const moment = (): void => {
       void this.#atAMoment();
     };
-    this.#ends.push(worker.onWaiting(moment), worker.onControllerChange(moment));
+    // A worker that comes to wait while the page's own bundle is the one
+    // heard last is asked at once to take over if it is of that bundle.
+    const came = (): void => {
+      if (this.#named === deps.ownBundle) void this.#takeOver(deps.ownBundle);
+      moment();
+    };
+    this.#ends.push(worker.onWaiting(came), worker.onControllerChange(moment));
   }
 
   // The bundle hera serves, from each sync and each health frame; null, or
   // what is no bundle id, changes nothing. It resolves once the test of a
-  // page without a worker has been made. With a worker nothing is waited
-  // for: what the worker's look for an update finds comes by its moments,
-  // the test for a worker that already waits is begun and not awaited, and
-  // a takeover of the page's own bundle is followed by nothing.
+  // page without a worker has been made, which a page whose registration
+  // failed is too. With a worker nothing is waited for: what the worker's
+  // look for an update finds comes by its moments, the test for a worker
+  // that already waits is begun and not awaited, and a takeover of the
+  // page's own bundle is followed by nothing.
   async heard(bundle: string | null): Promise<void> {
     if (this.#stopped || bundle === null || !isBundleId(bundle)) return;
     const { ownBundle, worker } = this.#deps;
+    this.#named = bundle;
     if (bundle === ownBundle) {
-      this.#heard = null;
       this.#set(this.state, "current");
-      void this.#takeOver();
+      void this.#takeOver(ownBundle);
       return;
     }
-    this.#heard = bundle;
     this.#set(this.state, "ready");
-    if (this.#lookedFor === bundle) return;
-    this.#lookedFor = bundle;
-    if (worker === null) {
+    if (worker === null || !worker.registered()) {
+      // Once for a bundle, whatever the worker was asked while its registration was not yet known to have failed.
+      if (this.#testedFor === bundle) return;
+      this.#testedFor = bundle;
       await this.#atAMoment();
       return;
     }
+    if (this.#lookedFor === bundle) return;
+    this.#lookedFor = bundle;
     // A look that failed is dropped, whether it threw or rejected: the page
     // is offline, or hera is on its way up, and the state says what is known.
     void (async (): Promise<void> => worker.update())().catch(() => {});
@@ -256,7 +294,7 @@ export class UpdateWatch {
   // reload on its way reloads, and no control waits.
   stop(): void {
     this.#stopped = true;
-    this.#heard = null;
+    this.#named = null;
     for (const end of this.#ends.splice(0)) {
       try {
         end();
@@ -270,12 +308,13 @@ export class UpdateWatch {
   }
 
   // John's Reload from his tap or his confirmation on: a waiting worker is
-  // told to take over and awaited, then the page reloads, whatever the
-  // takeover came to: his Reload, unlike the tab's own, loads also where
-  // the worker still waits after the port's wait.
+  // asked to take over, by the name of the bundle hera named last, and
+  // awaited, then the page reloads, whatever the takeover came to: his
+  // Reload, unlike the tab's own, loads also where the worker still waits
+  // after the port's wait. Before hera named any bundle no worker is asked.
   async #go(): Promise<void> {
     this.#set(this.busy, true);
-    await this.#takeOver();
+    if (this.#named !== null) await this.#takeOver(this.#named);
     if (this.#stopped) return;
     this.#left = true;
     try {
@@ -300,17 +339,17 @@ export class UpdateWatch {
   // may still reload is asked again after each wait that is followed by a
   // write, a takeover or the reload.
   async #testAndReload(): Promise<void> {
-    const bundle = this.#heard;
+    const bundle = this.#other();
     if (bundle === null || !this.#mayReloadFor(bundle)) return;
     const { loses, reloadedFor, reload } = this.#deps;
     if (!nothingToLose(await loses())) return;
     if ((await reloadedFor.get()) === bundle || !this.#mayReloadFor(bundle)) return;
     if (this.#waits()) {
-      await this.#takeOver();
-      // The worker still waits: the takeover outlasted its wait, or failed.
-      // No load is made under it and no record is written, so that the
-      // controller's change, when the worker does take over, can still
-      // reload this tab.
+      await this.#takeOver(bundle);
+      // The worker still waits: the takeover outlasted its wait, or failed,
+      // or the worker is not of `bundle`. No load is made under it and no
+      // record is written, so that the controller's change, when the worker
+      // does take over, can still reload this tab.
       if (this.#waits() || !this.#mayReloadFor(bundle)) return;
       // The takeover took its time: what John began in it is not lost, and the browser's record is not spent on a tab that stays.
       if (!nothingToLose(await loses())) return;
@@ -326,12 +365,18 @@ export class UpdateWatch {
     reload();
   }
 
-  // Whether the tab may still reload by itself for `bundle`: the page has
-  // not been told to reload, John's own Reload is not on its way, and
-  // `bundle` is still the one heard last, which no bundle is once the state
-  // is `current` again or the watch has stopped.
+  // The bundle heard last that is not the page's own; null while the state
+  // is `current`, and once the watch has stopped.
+  #other(): string | null {
+    return this.#named === this.#deps.ownBundle ? null : this.#named;
+  }
+
+  // Whether the tab may still reload by itself for `bundle`, which is not
+  // the page's own: the page has not been told to reload, John's own Reload
+  // is not on its way, and `bundle` is still the one heard last, which it is
+  // no more once the state is `current` again or the watch has stopped.
   #mayReloadFor(bundle: string): boolean {
-    return !this.#left && !this.busy.get() && this.#heard === bundle;
+    return !this.#left && !this.busy.get() && this.#named === bundle;
   }
 
   // Whether a worker waits.
@@ -340,20 +385,24 @@ export class UpdateWatch {
     return worker !== null && worker.waiting();
   }
 
-  // Tells a waiting worker to take over, and resolves once it has, or at
-  // once where none waits. A takeover on its way is not asked for again.
-  // What it rejects with is handed to `onFault`: the promise never rejects.
-  #takeOver(): Promise<void> {
-    if (this.#takingOver !== null) return this.#takingOver;
+  // Asks a waiting worker to take over if it is of `bundle`, and resolves
+  // once the port's wait for that is over, or at once where none waits. A
+  // takeover on its way by that bundle's name is not asked for again; one
+  // by another's does not stand in for it, since the worker that waits may
+  // be of either. What it rejects with is handed to `onFault`: the promise
+  // never rejects.
+  #takeOver(bundle: string): Promise<void> {
+    const onItsWay = this.#takingOver.get(bundle);
+    if (onItsWay !== undefined) return onItsWay;
     const { worker } = this.#deps;
     if (worker === null || !this.#waits()) return Promise.resolve();
-    const asked = (async (): Promise<void> => worker.activateWaiting())();
+    const asked = (async (): Promise<void> => worker.activateWaiting(bundle))();
     const done = asked.catch((error: unknown) => {
       this.#fault(error);
     }).then(() => {
-      this.#takingOver = null;
+      this.#takingOver.delete(bundle);
     });
-    this.#takingOver = done;
+    this.#takingOver.set(bundle, done);
     return done;
   }
 

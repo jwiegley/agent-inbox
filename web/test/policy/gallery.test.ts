@@ -7,6 +7,8 @@
 import { describe, expect, it } from "vitest";
 import { COMPONENTS, STATES } from "../../e2e/gallery/states";
 import { buildGallery, galleryBuildArgs } from "../../e2e/support/gallery";
+import { keyHelpScreen } from "../../src/core/app/sheets";
+import { tapTaken } from "../../src/ui/look/tapEnds";
 import { exists, listFiles, nodePath, readText, removeDir, run, tempDir, webRoot, writeText } from "../support/node";
 import { all, expand, textOf } from "../support/vnode";
 import type { El, Node } from "../support/vnode";
@@ -41,7 +43,7 @@ describe("the gallery's states", () => {
     for (const component of ["button", "tag", "chip"]) expect(COMPONENTS, component).toContain(component);
     const ids = (component: string): string[] => STATES.filter((s) => s.component === component).map((s) => s.id);
     expect(ids("button")).toEqual(["button-rest", "button-primary", "button-danger", "button-quiet", "button-icon", "button-row", "button-with-icon",
-      "button-pressed", "button-disabled-with-reason", "button-busy", "button-armed", "button-long-label"]);
+      "button-pressed", "button-pressed-quiet", "button-disabled-with-reason", "button-busy", "button-armed", "button-long-label"]);
     expect(ids("tag")).toEqual(["tag-plain", "tag-kind", "tag-tones", "tag-dots"]);
     expect(ids("chip")).toEqual(["chip-row", "chip-disabled"]);
   });
@@ -63,6 +65,10 @@ describe("the gallery's states", () => {
     expect([icon?.props["aria-label"], icon?.children.length, textOf(icon ?? [])]).toEqual(["Close", 1, ""]);
     expect((buttons("button-with-icon")[0]?.children as El[]).map((child) => child.tag)).toEqual(["svg", "span"]);
     expect(buttons("button-pressed").map((button) => button.props["aria-pressed"])).toEqual(["true"]);
+    // A quiet icon button that is pressed, as the inspector's own button is while the inspector is shown: it has no
+    // border, so its fill and the ring inside its edge are all that say where it ends.
+    expect(buttons("button-pressed-quiet").map((button) => [button.props.class, button.props["aria-pressed"], button.props["aria-label"], textOf(button)]))
+      .toEqual([["btn btn--icon btn--quiet", "true", "Inspector", ""]]);
     expect(buttons("button-busy").map((button) => [button.props.disabled, button.props["aria-busy"]])).toEqual([[true, "true"]]);
 
     // The reason of a disabled button is under it, in the line the button names.
@@ -207,7 +213,7 @@ describe("the gallery's states", () => {
     const ids = (component: string): string[] => STATES.filter((s) => s.component === component).map((s) => s.id);
     expect(ids("sheet")).toEqual(["sheet-foot", "sheet-with-actions", "sheet-long"]);
     expect(ids("notice")).toEqual(["notice-neutral", "notice-success", "notice-warning", "notice-six-lines"]);
-    expect(ids("strip")).toEqual(["strip-undoable", "strip-success", "strip-warning", "strip-empty"]);
+    expect(ids("strip")).toEqual(["strip-undoable", "strip-success", "strip-warning", "strip-empty", "strip-holding"]);
     expect(ids("panel")).toEqual(["panel-two-options", "panel-three-options", "panel-risky", "panel-option-with-reason", "panel-offline", "panel-proposal-reserved"]);
     expect(ids("replies")).toEqual(["replies-row", "replies-empty"]);
   });
@@ -227,8 +233,9 @@ describe("the gallery's states", () => {
       expect(titles.map((title) => [title.props.id, textOf(title).length > 0]), id).toEqual([[dialog.props["aria-labelledby"], true]]);
       expect(all(tree, (el) => el.props["data-testid"] === "sheet-close").map((button) => button.props["aria-label"]), id).toEqual(["Close"]);
     }
-    // No other state draws a dialog: in a section it would be one that is not open, and so not drawn.
-    expect(STATES.filter((s) => all(expand(s.render()), (el) => el.tag === "dialog").length > 0).map((s) => s.id)).toEqual(sheets);
+    // No other state of a component draws a dialog: in a section it would be one that is not open, and so not drawn.
+    // The two sheets that stand over the app, the key map's and the palette, are dialogs too, each a page of its own.
+    expect(STATES.filter((s) => all(expand(s.render()), (el) => el.tag === "dialog").length > 0).map((s) => s.id)).toEqual([...sheets, "key-map-sheet", "palette-sheet"]);
 
     // A field in the body, under its label, which is tied to it.
     for (const id of ["sheet-foot", "sheet-with-actions"]) {
@@ -295,7 +302,9 @@ describe("the gallery's states", () => {
       const outcome = strip("strip-" + tone);
       expect([outcome.props["data-tone"], outcome.props["data-undoable"], classes(outcome), textOf(outcome).length > 0], tone).toEqual([tone, undefined, ["strip-line"], true]);
     }
-    expect(strip("strip-empty").children).toEqual([]);
+    expect([strip("strip-empty").props["data-holding"], strip("strip-empty").children]).toEqual([undefined, []]);
+    // Its place held for the settle time after its Undo went (the parity pass, Task 18): empty, and it says so, by which the sheet gives it its box.
+    expect([strip("strip-holding").props["data-holding"], strip("strip-holding").children]).toEqual(["true", []]);
 
     // The panel. Each state is one panel, whose parts stand in the one order:
     // the question, the command, the default line, the step, the proposal slot, the options.
@@ -374,17 +383,126 @@ describe("the gallery's states", () => {
     expect(drawn("replies-empty").map((el) => [(el as El).props.class, (el as El).props.role, (el as El).props["aria-label"], (el as El).children])).toEqual([
       ["replies", "group", "Quick replies", []]]);
 
-    // The gallery's page has the sheets the app has, in the app's order, and then its own.
+    // The gallery's page has the sheets of the app that its states are drawn on, in the app's order, and then its
+    // own: the tokens, the look's two, and the three of the screens whose states it holds (an item's, for the
+    // context a last response is drawn as; a side screen's and the inspector's; the key map's and the palette's).
     const sheets = [...readText("e2e/gallery/main.tsx").matchAll(/^import "([^"]+\.css)";$/gm)].map((match) => match[1]);
-    expect(sheets).toEqual(["../../src/styles/tokens.css", "../../src/styles/base.css", "../../src/styles/chat.css", "./gallery.css"]);
+    expect(sheets).toEqual(["../../src/styles/tokens.css", "../../src/styles/base.css", "../../src/styles/chat.css", "../../src/styles/item.css",
+      "../../src/styles/side.css", "../../src/styles/keys.css", "./gallery.css"]);
+    const app = [...readText("src/main.tsx").matchAll(/^import "\.\/styles\/([^"]+\.css)";$/gm)].map((match) => "../../src/styles/" + String(match[1]));
+    expect(app.filter((sheet) => sheets.includes(sheet)), "in the app's order").toEqual(sheets.slice(0, -1));
   });
 
   // The look plan's last component task: with it every component of the
   // addendum's section 4, a time (5), a key (7), and the two fixtures the
   // browser tests turn on (the kept focus and the hostile text) have a state.
   it("everyComponentOfTheAddendumHasAState", () => {
-    expect([...COMPONENTS].sort()).toEqual(["badge", "button", "card", "chip", "cover", "empty", "field", "focus", "frame", "freshness", "hostile", "icon", "kbd",
-      "menu", "msg", "nav", "notice", "pane", "panel", "pill", "quote", "replies", "root-heading", "row", "run-head", "seg", "sheet", "strip", "table", "tag", "time"]);
+    // And, since the parity pass, the four things of the later screens that the look's assertions are held on in
+    // the gallery too: a detail (a session's, a steward's and a topic), the inspector, the key map and the palette.
+    expect([...COMPONENTS].sort()).toEqual(["badge", "button", "card", "chip", "cover", "detail", "empty", "field", "focus", "frame", "freshness", "hostile", "icon",
+      "inspector", "kbd", "key-map", "menu", "msg", "nav", "notice", "palette", "pane", "panel", "pill", "quote", "replies", "root-heading", "row", "run-head", "seg",
+      "sheet", "strip", "table", "tag", "time"]);
+  });
+
+  // The states of the later screens (the parity pass, Task 11): a session's
+  // detail, a steward's and a topic, the inspector, the key map's sheet and
+  // the palette, each a page, drawn by the screen's own component that calls
+  // no hook, of fixture values in core's own shapes.
+  it("theDetailsTheInspectorTheKeyMapAndThePaletteHaveTheirStates", () => {
+    const ids = (component: string): string[] => STATES.filter((s) => s.component === component).map((s) => s.id);
+    expect(ids("detail")).toEqual(["detail-session", "detail-steward", "detail-topic"]);
+    expect(ids("inspector")).toEqual(["inspector-shown"]);
+    expect(ids("key-map")).toEqual(["key-map-sheet"]);
+    expect(ids("palette")).toEqual(["palette-sheet"]);
+    const later = ["detail-session", "detail-steward", "detail-topic", "inspector-shown", "key-map-sheet", "palette-sheet"];
+    for (const id of later) expect(STATES.find((s) => s.id === id)?.page, id).toBe(true);
+    const classed = (nodes: Node[], name: string): El[] => all(nodes, (el) => hasClass(el, name));
+    const tested = (nodes: Node[], id: string): El[] => all(nodes, (el) => el.props["data-testid"] === id);
+    const buttons = (nodes: Node[]): El[] => all(nodes, (el) => el.tag === "button");
+
+    // A detail is a side screen in the detail's pane of the app's root, beside the navigation: its bar with the way
+    // back and its heading, its one scroller, and its foot where it has one.
+    const detail = (id: string, testid: string): El => {
+      const tree = drawn(id);
+      const [root] = tree as [El];
+      expect([tree.length, root.props.class, (root.children as El[]).map((child) => child.tag)], id).toEqual([1, "app", ["nav", "section"]]);
+      const [pane] = all(tree, (el) => el.tag === "section" && hasClass(el, "col--detail"));
+      const [screen] = pane!.children as [El];
+      expect([pane!.children.length, screen.props.class, screen.props["data-testid"]], id).toEqual([1, "side", testid]);
+      expect(tested([screen], "detail-back").map((button) => button.props["aria-label"]), id).toEqual(["Back"]);
+      expect(tested([screen], "detail-title").map((title) => [title.tag, textOf(title).length > 0]), id).toEqual([["h1", true]]);
+      expect(classed([screen], "side-scroll"), id).toHaveLength(1);
+      return screen;
+    };
+    // A session's: its word in the look's tag with its dot, hera's reason, its host and its age, which is a time;
+    // what it is doing; its last response, as Markdown; and at its foot Pane and then the filled Chat.
+    const session = detail("detail-session", "session-detail");
+    expect(tested([session], "detail-word").map((tag) => [tag.props.class, typeof tag.props["data-dot"], textOf(tag).length > 0])).toEqual([["tag", "string", true]]);
+    for (const part of ["detail-reason", "detail-host", "detail-doing"]) expect(tested([session], part).map((el) => textOf(el).length > 0), part).toEqual([true]);
+    expect(tested([session], "detail-age").map((time) => time.tag)).toEqual(["time"]);
+    expect(tested([session], "last-response").map((text) => [text.props["data-format"], textOf(text).length > 0])).toEqual([["markdown", true]]);
+    expect(all(tested([session], "last-response"), (el) => el.tag === "pre").length).toBeGreaterThan(0);
+    const [foot] = all([session], (el) => el.tag === "footer");
+    expect([foot!.props.class, buttons([foot!]).map((button) => [button.props["data-testid"], button.props.class, textOf(button)])]).toEqual([
+      "panel", [["detail-pane", "btn", "Pane"], ["detail-chat", "btn btn--primary", "Chat"]]]);
+    // A steward's: under Status its topic, its word, its reason and its line; its purpose; its members; its
+    // decisions, each over its option; its two digests; and at its foot Chat alone.
+    const steward = detail("detail-steward", "steward-detail");
+    for (const part of ["steward-topic", "steward-word", "steward-reason", "steward-line", "steward-purpose"])
+      expect(tested([steward], part).map((el) => textOf(el).length > 0), part).toEqual([true]);
+    expect(tested([steward], "steward-member").length).toBeGreaterThan(1);
+    const decisions = tested([steward], "steward-decision");
+    expect(decisions.length).toBeGreaterThan(1);
+    for (const decision of decisions)
+      expect((decision.children as El[]).map((line) => [line.props["data-testid"], textOf(line).length > 0])).toEqual([["steward-decision-line", true], ["steward-decision-option", true]]);
+    expect(["steward-digest", "steward-read-digest"].map((id) => tested([steward], id).map((button) => textOf(button)))).toEqual([["Digest"], ["Read DIGEST.md"]]);
+    expect(buttons(all([steward], (el) => el.tag === "footer")).map((button) => button.props["data-testid"])).toEqual(["detail-chat"]);
+    // A topic: its purpose and its line, its subscribers by name, and the button of its steward; it has no foot.
+    const topic = detail("detail-topic", "topic-screen");
+    for (const part of ["topic-purpose", "topic-line"]) expect(tested([topic], part).map((el) => textOf(el).length > 0), part).toEqual([true]);
+    expect(tested([topic], "topic-subscriber").length).toBeGreaterThan(1);
+    expect(tested([topic], "topic-steward").map((button) => [button.tag, button.props.class, textOf(button).startsWith("Steward ")])).toEqual([["button", "btn", true]]);
+    expect(all([topic], (el) => el.tag === "footer")).toEqual([]);
+    // The heading of each is its own: a session's title, a steward's name, and a topic's channel after its plus.
+    expect(["detail-session", "detail-steward", "detail-topic"].map((id) => textOf(tested(drawn(id), "detail-title")))).toEqual(["dev-menu", "dev-steward", "+dev-fleet"]);
+
+    // The inspector: a pane of the app's root, which says by its attribute that it draws one, under its own name:
+    // the item's status line, the session's word and reason, its last response, and under the scroller its pane.
+    const inspector = drawn("inspector-shown");
+    const [rooted] = inspector as [El];
+    expect([inspector.length, hasClass(rooted, "app"), rooted.props["data-inspector"]]).toEqual([1, true, "true"]);
+    const [aside] = all(inspector, (el) => el.tag === "aside");
+    expect([aside!.props.class, aside!.props["data-testid"], aside!.props["aria-label"], rooted.children.includes(aside!)]).toEqual(["col inspector", "inspector", "Inspector", true]);
+    for (const part of ["inspector-status", "inspector-word", "inspector-reason", "inspector-last"]) expect(tested([aside!], part).map((el) => textOf(el).length > 0), part).toEqual([true]);
+    const [held] = tested([aside!], "inspector-pane");
+    expect(classed([held!], "pane").map((box) => [box.props.role, all([box], (el) => el.tag === "pre").length])).toEqual([["log", 1]]);
+    expect(aside!.children.indexOf(held!)).toBe(aside!.children.length - 1);
+
+    // The key map's sheet: the look's sheet of the kind `keys`, titled Keys, which holds the map's own help and no
+    // list of its own: every group of core's value, with as many rows, each row's keys in a kbd.
+    const keyMap = drawn("key-map-sheet");
+    const [keySheet] = keyMap as [El];
+    expect([keyMap.length, keySheet.tag, keySheet.props["data-sheet"], textOf(classed(keyMap, "sheet-title"))]).toEqual([1, "dialog", "keys", "Keys"]);
+    const help = keyHelpScreen();
+    expect(help.length).toBeGreaterThan(1);
+    expect(tested(keyMap, "key-group").map((group) => [group.props["data-group"], tested([group], "key-row").length])).toEqual(help.map((group) => [group.group, group.rows.length]));
+    expect(tested(keyMap, "key-row").map((row) => all([row], (el) => el.tag === "kbd").map((key) => textOf(key)))).toEqual(help.flatMap((group) => group.rows.map((row) => row.caps)));
+
+    // The palette: the look's sheet of the kind `palette`, titled Command palette, with its field, its four
+    // sections in their order, each entry a row's control, the one Return takes marked on its control and its row,
+    // and Cancel at its foot.
+    const palette = drawn("palette-sheet");
+    const [paletteSheet] = palette as [El];
+    expect([palette.length, paletteSheet.tag, paletteSheet.props["data-sheet"], textOf(classed(palette, "sheet-title"))]).toEqual([1, "dialog", "palette", "Command palette"]);
+    expect(tested(palette, "palette-field").map((field) => [field.tag, field.props.class, field.props["aria-label"]])).toEqual([["input", "field", "Search"]]);
+    expect(tested(palette, "palette-section").map((section) => [section.props["data-section"], textOf(tested([section], "palette-section-title")).length > 0]))
+      .toEqual([["actions", true], ["conductors", true], ["sessions", true], ["items", true]]);
+    const entries = tested(palette, "palette-entry");
+    expect(entries.length).toBeGreaterThan(4);
+    for (const entry of entries) expect([entry.tag, entry.props.class, entry.props.type, textOf(tested([entry], "palette-entry-title")).length > 0]).toEqual(["button", "btn btn--row", "button", true]);
+    expect(entries.filter((entry) => entry.props["data-highlighted"] === "true").map((entry) => entry.props["aria-current"])).toEqual(["true"]);
+    expect(classed(palette, "row").filter((row) => row.props["data-selected"] === "true")).toHaveLength(1);
+    expect(all(palette, (el) => el.tag === "footer").map((foot) => [foot.props.class, buttons([foot]).map((button) => textOf(button))])).toEqual([["sheet-actions", ["Cancel"]]]);
   });
 
   // The freshness line's states (4.10): on a paired page the whole line is
@@ -700,7 +818,12 @@ describe("the gallery's states", () => {
     const runs = (nodes: Node[]): string[] => nodes.flatMap((node) => typeof node === "string" ? [node] : runs(node.children));
     expect(runs(tree).filter((run) => run.includes("<"))).toEqual(Array.from({ length: 7 }, () => HOSTILE));
     expect(all(tree, (el) => ["img", "script", "iframe", "a", "object", "embed"].includes(el.tag))).toEqual([]);
-    expect(all(tree, (el) => Object.keys(el.props).some((name) => /^on|^href$|^src$|^srcdoc$|^style$/i.test(name)))).toEqual([]);
+    expect(all(tree, (el) => Object.keys(el.props).some((name) => /^href$|^src$|^srcdoc$|^style$/i.test(name)))).toEqual([]);
+    // And the one listener in the tree is the notice's own for a finger's lifting, a function of the look's (look/tapEnds.ts) that reads
+    // nothing of the text: it is held by what it is, so that nothing else, and no string, is a handler here.
+    const listeners = all(tree, (el) => Object.keys(el.props).some((name) => /^on/i.test(name)))
+      .map((el) => [el.props.class, Object.entries(el.props).filter(([name]) => /^on/i.test(name))]);
+    expect(listeners).toEqual([["notice", [["onTouchEnd", tapTaken]]]]);
     // It is given as a child, which Preact draws as text: the gallery's files name no way to make markup of a string.
     expect(readText("e2e/gallery/states.tsx") + readText("e2e/gallery/main.tsx")).not.toMatch(/dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML|DOMParser|document\.write/);
   });

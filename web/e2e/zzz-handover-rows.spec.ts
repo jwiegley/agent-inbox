@@ -9,6 +9,10 @@
 // - row 1: a reply at once after the discussion's opening is typed under it;
 // - rows 2 and 3: a reply that waited while the session said more is held,
 //   and Send again, tapped with the newer message on screen, goes under it;
+//   the send of the reply that hera takes is made only once the chat on
+//   screen lists what the session said meanwhile, in row 4 too, so that
+//   neither row can pass because the flush came before the page had learned
+//   of that message;
 // - row 3: a later message brings a chat that was left for now back;
 // - row 4: the message shown after a hold is the chat's newest, and a reply
 //   under it is typed under it;
@@ -34,9 +38,10 @@
 // them. So every row asserts requests, ids and hera's lines, and a message of
 // the session's by words that this file alone has it say. Each row runs under
 // no hold, on a device of its own (ownDevice).
-import type { Locator, Page, TestInfo } from "@playwright/test";
+import type { Locator, Page, Route, TestInfo } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, paced, test } from "./fixtures";
 import type { Guard } from "./fixtures";
+import { syncNow } from "./support/appPage";
 import { agentIds, agentsAfter, chatRow, message, openChat, ownDevice, recordLines, said, say, taps } from "./support/chat";
 import type { Recorded } from "./support/chat";
 import { readEnv } from "./support/env";
@@ -224,14 +229,40 @@ async function queuedOffline(page: Page, text: string): Promise<string | undefin
   return shown;
 }
 
-// The message that waited goes once hera answers again: its id, with `shown` as what its one request names.
-async function sentFromTheOutbox(page: Page, seen: Watched, text: string, shown: string | undefined): Promise<string> {
-  await goOnline(page);
-  await expect.poll(() => posted(seen).length, { message: "the message that waited goes", timeout: WRITE_WAIT_MS }).toBe(1);
-  const [body] = posted(seen);
+// What a send of a message meets while the sends alone are kept cut off: what every call meets without a network.
+function cutOff(route: Route): Promise<void> {
+  return route.abort("internetdisconnected");
+}
+
+// The message that waited goes once hera answers again: its id, with `shown` as what every send of it names.
+//
+// hera is in reach again for everything but the send: the sends of a message alone (POST of the chat's
+// `/messages`) stay cut off, by a route of the page's own, until the chat on screen lists the session's message
+// `newer`, which hera's chat took while the page was cut off. A send that got no answer keeps its entry, and ends
+// its flush. Then the sends are let through, and the message goes at the page's next flush, after a sync
+// (syncNow), by a request that is made anew: so the send that hera takes is made with the later message on
+// screen, and the row cannot pass because the flush came before the page had learned of that message, when a send
+// that named whatever the chat listed at its own moment would have named the tap's message too.
+async function sentFromTheOutbox(page: Page, seen: Watched, text: string, shown: string | undefined, newer: string): Promise<string> {
+  const sends = (url: URL): boolean => url.pathname.endsWith("/messages");
+  const cut = (route: Route): Promise<void> => (route.request().method() === "POST" ? cutOff(route) : route.fallback());
+  const answers = (): number[] => seen.responses("POST", "/messages").map((answer) => answer.status);
+  const before = posted(seen).length;
+  await page.route(sends, cut);
+  try {
+    await goOnline(page);
+    await expect(saying(page, newer), "the chat lists the later message, the send held back: " + newer).toHaveCount(1, { timeout: ROW_WAIT_MS });
+    expect(answers(), "no send of the message has an answer while the sends are cut off").toEqual([]);
+  } finally {
+    await page.unroute(sends, cut);
+  }
+  await syncNow(page);
+  await expect.poll(answers, { message: "hera takes the message that waited", timeout: WRITE_WAIT_MS }).toEqual([202]);
+  const made = posted(seen).slice(before);
   expect(shown, "the chat listed a message of the agent's at the tap").toBeDefined();
-  expect(body).toEqual(expect.objectContaining({ text, shown_message_id: shown }));
-  return String(member(body, "message_id"));
+  expect(made.length, "the sends of the message: those that were cut off, and the one that hera took").toBeGreaterThan(1);
+  expect(made, "every send names the newest agent message that the chat listed at the tap").toEqual(made.map(() => expect.objectContaining({ text, shown_message_id: shown })));
+  return String(member(made.at(-1), "message_id"));
 }
 
 // The one agent message of the chat on screen whose text is `text`, once the chat lists it, and as its newest: its id.
@@ -313,7 +344,7 @@ test("row2AStaleReplyIsHeldAndSendAgainGoesUnderTheNewerMessage", async ({ fresh
   // A message is written under the session's reply, and waits in the outbox while the session says more.
   const reply = await queuedOffline(page, STALE_TEXT);
   later(PROSE, ROW2_LATER);
-  const id = await sentFromTheOutbox(page, seen, STALE_TEXT, reply);
+  const id = await sentFromTheOutbox(page, seen, STALE_TEXT, reply, ROW2_LATER);
 
   // The director holds the reply: the session has moved past the message it names. Nothing of it is typed.
   await expect(lineOf(page, id)).toHaveText(HELD, { timeout: TURN_WAIT_MS });
@@ -376,7 +407,7 @@ test("row4AMessageShownAfterAHoldIsAnswered", async ({ fresh, guard }) => {
   const stale = await queuedOffline(page, ROW4_HELD_TEXT);
   later(PROSE, ROW4_LATER);
   later(PROSE, ROW4_SHOWN, { unposted: true });
-  const held = await sentFromTheOutbox(page, seen, ROW4_HELD_TEXT, stale);
+  const held = await sentFromTheOutbox(page, seen, ROW4_HELD_TEXT, stale, ROW4_LATER);
   await expect(lineOf(page, held)).toHaveText(HELD, { timeout: TURN_WAIT_MS });
 
   // The later message joins, and after it the session's current message, shown after the hold: the chat's newest.
@@ -388,7 +419,7 @@ test("row4AMessageShownAfterAHoldIsAnswered", async ({ fresh, guard }) => {
 
   // A reply written under it names it, and is typed with it as its context.
   const id = await said(page, seen, ROW4_TEXT);
-  expect(member(posted(seen)[1], "shown_message_id")).toBe(newest);
+  expect(member(posted(seen).at(-1), "shown_message_id")).toBe(newest);
   expect((await taps(page)).at(-1), "the tap of the reply, and the message shown after the hold").toBe(newest);
   await typedAsATurn(page, lines, id);
   await paneSays(CONTEXT + " " + ROW4_SHOWN);

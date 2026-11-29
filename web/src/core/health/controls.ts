@@ -13,6 +13,7 @@
 // takes nothing for SETTLE_MS after it came to its place (chat/still.ts's
 // clock, one for each record), is drawn waiting meanwhile, and refuses a
 // press made then whatever the drawing showed.
+import { Asked } from "../app/asked";
 import type { ReloadDrop, UpdateState, UpdateWatch } from "../app/update";
 import { BottomStill } from "../chat/still";
 import * as L from "../lines";
@@ -148,7 +149,9 @@ export function reloadQuestion(drop: ReloadDrop): string {
 // (9.3). Whether to ask, which of the two to ask about, and the reload
 // itself, are the watch's of
 // updates (app/update.ts): this record is the one way a screen reaches
-// them, and adds the question's wait. The question opens in John's tap on
+// them, and adds the question's wait, which is the one record's of a
+// question asked before an act (Asked of app/asked.ts), made over the watch
+// as the question's holder. The question opens in John's tap on
 // Reload, over that button: its act takes nothing for SETTLE_MS after the
 // tap, is drawn waiting meanwhile, and `confirm` refuses a press made then.
 // Cancel starts nothing and never waits.
@@ -164,44 +167,41 @@ export function reloadQuestion(drop: ReloadDrop): string {
 // the page could not be told to reload: nothing here catches that, so that
 // it is seen as the page's error it is.
 export class ReloadAsked {
-  readonly #update: Pick<UpdateWatch, "asking" | "asked" | "reloadAsked" | "confirm" | "cancel">;
-  readonly #now: () => number;
-  readonly #still: BottomStill;
+  readonly #update: Pick<UpdateWatch, "asked" | "reloadAsked" | "confirm" | "cancel">;
+  // The question's wait and cover; the question itself is the watch's to hold.
+  readonly #asked: Asked<ReloadDrop>;
 
   // `update` is the app's watch of updates; `now` the page's clock, in milliseconds since the epoch.
-  constructor(update: Pick<UpdateWatch, "asking" | "asked" | "reloadAsked" | "confirm" | "cancel">, now: () => number) {
+  constructor(update: Pick<UpdateWatch, "asked" | "reloadAsked" | "confirm" | "cancel">, now: () => number) {
     this.#update = update;
-    this.#now = now;
-    this.#still = new BottomStill(now);
-    if (update.asking.get()) this.#still.moved();
+    this.#asked = new Asked<ReloadDrop>(now, undefined, update);
   }
 
   // John's tap on Reload: the wait of the question it may open begins now,
   // and the watch is asked, which asks first while a Positron draft or a
   // kept letter sheet is held and else reloads.
   ask(): void {
-    this.#still.moved();
+    this.#asked.began();
     void this.#update.reloadAsked();
   }
 
   // What stands in a drawing, `hidden` while the page is hidden and the root
   // covered: the question, or null for none.
   drawn(hidden: boolean): ReloadQuestion | null {
-    const drop = hidden ? null : this.#update.asked();
-    if (drop === null) return null;
-    return { question: reloadQuestion(drop), action: L.reload, waits: this.#still.waits() };
+    const drawn = this.#asked.drawn(hidden);
+    return drawn === null ? null : { question: reloadQuestion(drawn.what), action: L.reload, waits: drawn.waits };
   }
 
   // How long from now until the act's wait has had its time, when the screen is to be drawn again; null while it does not wait.
   waitsFor(): number | null {
-    return this.#update.asking.get() && this.#still.waits() ? this.#still.until - this.#now() : null;
+    return this.#asked.waitsFor();
   }
 
   // John confirmed that what is held may go: the watch reloads. It says whether
   // the press was taken: not while the act waits, the question then left
   // standing, and not with none asked.
   confirm(): boolean {
-    if (!this.#update.asking.get() || this.#still.waits()) return false;
+    if (this.#asked.confirm() === null) return false;
     void this.#update.confirm();
     return true;
   }
@@ -213,6 +213,6 @@ export class ReloadAsked {
 
   // The root is covered, or the screen has gone: a question that stands closes, and nothing reloads.
   letGo(): void {
-    if (this.#update.asking.get()) this.#update.cancel();
+    this.#asked.cancel();
   }
 }

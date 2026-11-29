@@ -11,7 +11,8 @@
 //   that way: before the message has come, at the drawing that lists it,
 //   and once it stands in the list;
 // - a message that waited in the outbox goes with the value of its tap,
-//   though hera's chat has taken a newer message since, and across a reload;
+//   though hera's chat has taken a newer message since, which the document
+//   lists before the send that hera takes is made, and across a reload;
 // - a chat that is not listed takes no send, and keeps nothing of one;
 // - two tabs send a message that waited once;
 // - and one of John's own quick replies names what the document listed at
@@ -25,9 +26,10 @@
 // The run has one fleet, which the four projects use one after another: each
 // test asserts requests, ids and hera's lines, never the chat's whole
 // content, and runs under no hold on a device of its own (ownDevice).
-import type { Locator, Page } from "@playwright/test";
+import type { Locator, Page, Route } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, paced, test } from "./fixtures";
 import type { Guard } from "./fixtures";
+import { syncNow } from "./support/appPage";
 import { agentIds, agentsAfter, message, openChat, ownDevice, taps } from "./support/chat";
 import { readEnv } from "./support/env";
 import { later, laterSoon, scan, typedIn, typedOnce } from "./support/fleet";
@@ -106,6 +108,23 @@ async function queuedOffline(page: Page, seen: Watched): Promise<{ entry: unknow
 async function sentOnce(seen: Watched, id: string, shown: string): Promise<void> {
   await expect.poll(() => answered(seen), { message: "hera took the message that waited", timeout: WRITE_WAIT_MS }).toEqual([202]);
   expect(posted(seen)).toEqual([expect.objectContaining({ message_id: id, text: QUEUED_TEXT, shown_message_id: shown })]);
+}
+
+// What a send of a message meets while the sends alone are kept cut off: what every call meets without a network.
+function cutOff(route: Route): Promise<void> {
+  return route.abort("internetdisconnected");
+}
+
+// From now on the sends of a message alone (POST of a chat's `/messages`) stay cut off for `page`, whatever becomes
+// of goOffline's cut: a route of the page's own, which stands before its context's. So hera is in reach again for
+// everything but the send, and the page learns what hera's chat took meanwhile while its message still waits: a
+// send that got no answer keeps its entry, and ends its flush. The function that is given back ends it; the
+// message then goes at the page's next flush, as after a sync (syncNow), by a request that is made anew.
+async function keepSendsCutOff(page: Page): Promise<() => Promise<void>> {
+  const sends = (url: URL): boolean => url.pathname.endsWith("/messages");
+  const cut = (route: Route): Promise<void> => (route.request().method() === "POST" ? cutOff(route) : route.fallback());
+  await page.route(sends, cut);
+  return () => page.unroute(sends, cut);
 }
 
 // The lines that Chromium wrote for the requests a test cut are taken out of the guard: at least one there, and none in WebKit, which writes none.
@@ -243,14 +262,33 @@ test("aMessageQueuedOfflineCarriesTheValueOfItsTap", async ({ fresh, guard, brow
   // With the page still cut off, hera's chat takes a newer message: the session asks, and a pass pages it.
   later(PROSE, "Which cache do you mean, " + info.project.name + "?", { unposted: true });
   scan();
-  await goOnline(page);
-  // The message goes, once, with what the document listed at its tap, and by then the document lists a newer message.
-  await sentOnce(seen, id, shown);
-  await expect.poll(() => newestShown(page), { message: "the newest agent message that the document lists", timeout: ROW_WAIT_MS }).not.toBe(shown);
+  // hera is in reach again for everything but the send, which alone is held back, cut off, until the document
+  // lists the newer message: the send that hera takes is made only after it, so that the case cannot pass because
+  // the flush came before the page had learned of that message, when a send that named whatever the chat listed
+  // at its own moment would have named the tap's message too.
+  const letThrough = await keepSendsCutOff(page);
+  try {
+    await goOnline(page);
+    await expect.poll(() => newestShown(page), { message: "the newest agent message that the document lists, the send held back", timeout: ROW_WAIT_MS }).not.toBe(shown);
+    expect(answered(seen), "no send of the message has an answer while the sends are cut off").toEqual([]);
+  } finally {
+    await letThrough();
+  }
+  // The page's next flush, at a sync: the message goes, and hera takes it once. Every send of it, those that were
+  // cut and the one that hera took, names what the document listed at its tap, though the document listed a newer
+  // message when the last of them was made.
+  await syncNow(page);
+  await expect.poll(() => answered(seen), { message: "hera took the message that waited", timeout: WRITE_WAIT_MS }).toEqual([202]);
+  expect(await newestShown(page), "the document lists the newer message still").not.toBe(shown);
+  const sends = posted(seen);
+  expect(sends.length, "the sends of the message: those that were cut off, and the one that hera took").toBeGreaterThan(1);
+  expect(sends, "every send names the newest agent message that the document listed at the tap")
+    .toEqual(sends.map(() => expect.objectContaining({ message_id: id, text: QUEUED_TEXT, shown_message_id: shown })));
   await typedOnce(PROSE, typed, "> " + QUEUED_TEXT);
   await expect.poll(() => outbox(page), "the outbox once the message has gone").toEqual([]);
   await page.waitForTimeout(QUIET_MS);
-  expect(posted(seen), "hera was sent one request for the message").toHaveLength(1);
+  expect(answered(seen), "hera took one request for the message").toEqual([202]);
+  expect(posted(seen), "and nothing was sent after it").toHaveLength(sends.length);
   takeTheCut(guard, browserName);
 });
 

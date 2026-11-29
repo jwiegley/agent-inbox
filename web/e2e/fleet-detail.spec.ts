@@ -9,7 +9,17 @@
 // from which the title of that item's panel is the way back to it. Each test
 // is named for its row. And, in one column, a double click on a low row of
 // the Fleet's list, whose second click falls where the detail's foot stands:
-// it opens the detail and no chat. Rows 1 to 4, 9, 13, 14 and 17 are
+// it opens the detail and no chat, read under the page's stopped clock; and
+// no line that comes and goes over a detail moves its panels' options or a
+// steward's Digest (W7's Task 17). And a detail's wait itself, under the
+// stopped clock (W7's Task 34): a panel's option and a steward's Digest take
+// no tap for the settle time after the panels were drawn, nor an option
+// after a Digest's answer.
+// And, in the desktop projects, the Fleet's entry of the navigation pressed
+// on a session's detail, a steward's, a topic and a pane: each returns to
+// the Fleet's list by a new entry, from which one Back is that screen again
+// (W7's Task 19; the keys' case of the same name is keys.spec.ts's).
+// Rows 1 to 4, 9, 13, 14 and 17 are
 // fleet.spec.ts's, and the decision John gave the steward is read at the end
 // of zz-steward.spec.ts, behind the one test that gives it.
 //
@@ -17,10 +27,11 @@
 // 10 and 11 each pair a device of their own, under a hold of 5 s: hera paces
 // a device's typed operations, an undone one counted too, and its reads of a
 // detail and of a pane, and this file is the first of the dashboard's in a
-// project, straight after files that answered on the worker's device. Three
+// project, straight after files that answered on the worker's device. Four
 // typed operations a project are made here, each undone inside its hold, so
-// that nothing reaches a pane: row 10's answer to dev-menu's menu, and row
-// 11's Digest and its letter. Each is held to exactly one POST of the page's
+// that nothing reaches a pane: row 10's answer to dev-menu's menu, row 11's
+// Digest and its letter, and the one Digest of the detail's wait, on a
+// device of that case's own. Each is held to exactly one POST of the page's
 // (sentOnce): a write sent twice is this file's named failure. The steward's
 // question, dev-1, which the fleet asks once, is open whenever this file
 // runs: the one test that lets an answer to it go is the last of
@@ -29,13 +40,17 @@
 // into, and dev-permission's dialog, which row 15 opens and leaves open.
 import type { Locator, Page } from "@playwright/test";
 import { ROWS_PACE_MS } from "../src/core/side/visible";
-import { expect, LIVE_WAIT_MS, test } from "./fixtures";
+import { expect, LIVE_WAIT_MS, takeLines, test } from "./fixtures";
 import { ownDevice } from "./support/chat";
 import { readEnv } from "./support/env";
 import { MENU_OPEN, openForm, paneHolds, typedIn } from "./support/fleet";
-import { conductorRow, lastFleet, openFleet, openSession, sessionRow } from "./support/fleetPage";
-import { ACT_WAIT_MS, HOLD_S, member, openItem, openStream, question, ROW_WAIT_MS, SETTLE_MS, watch, WRITE_WAIT_MS } from "./support/page";
+import { conductorRow, lastFleet, openFleet, openSession, sessionRow, topicRow } from "./support/fleetPage";
+import {
+  ACT_WAIT_MS, FRAMES_MS, HOLD_S, itemWrites, letPass, member, middleOf, openItem, openStream, question, ROW_WAIT_MS, SETTLE_MS, stopClock, watch, WRITE_ID,
+  WRITE_WAIT_MS,
+} from "./support/page";
 import type { Watched } from "./support/page";
+import { movedSince, outsideTheWindow, refuse, standsAtRest, STILL_PX, whatStands } from "./support/parity";
 
 // The nine words of C3.8, each by the status hera serves: the test's own table, which no file of the client is read for.
 const WORDS: Readonly<Record<string, string>> = {
@@ -45,6 +60,8 @@ const WORDS: Readonly<Record<string, string>> = {
 // The fixture sessions these rows read, each by its title; the steward, by its conductor's name; and the pane of its session.
 const MENU = "dev-menu", PROSE = "dev-prose", PERMISSION = "dev-permission", WORKFLOW = "dev-workflow", DOORBELL = "dev-doorbell";
 const STEWARD = "dev-steward", QUIET_STEWARD = "dev-quiet-steward", STEWARD_PANE = "conductor-dev-steward";
+// A topic of the fleet, by its channel.
+const TOPIC = "dev-fleet";
 // The steward's question, which the fleet asks once.
 const STEWARD_QUESTION = "stq:dev-steward:dev-1";
 // A session's id, as hera names one (C0.5), and the item's route, under a tag.
@@ -54,14 +71,26 @@ const ITEM_URL = /\/item\/[0-9a-f]{16}$/;
 const AFTER_UNDO_MS = 8_000;
 // A test that pairs a device of its own, waits for the fleet's questions, and waits out a hold it undid.
 const OWN_DEVICE_MS = 240_000;
-// Within how long of a detail's opening its foot's Chat takes a press: the detail's wait (SETTLE_MS) and a drawing, a second in all.
+// Within how long of a detail's opening its foot's Chat takes a press, by the page's clock: the detail's wait (SETTLE_MS) and a drawing, a second in all.
 const FOOT_WITHIN_MS = 1_000;
+// How long a test looks for a request that must not have gone.
+const NOTHING_SENT_MS = 2_000;
 // How much of a row's control must stand where the foot's Chat will, each way, in CSS pixels, for a click there to be on both.
 const SHARED_LEAST_PX = 12;
 // How far the list is moved between two looks for a row that stands where the foot's Chat will, in CSS pixels, and how often.
 const NUDGE_PX = 24, NUDGES_MOST = 80;
 // How long past the pace of the rows' read a list that was moved is given for its rows' lines to come, and how often a row is sought.
 const LINES_ROOM_MS = 1_500, TRIES_MOST = 3;
+// hera's refusal of a chat it cannot open, by its code and its line (C11), and the browser's own line in the console for that status
+// as a test's route answers with it, whose words for 422 are Playwright's and not hera's server's.
+const CHAT_REFUSED = { status: 422, code: "chat_unavailable", line: "Chat with this session in the pane for now." };
+const UNPROCESSABLE_LINE = "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)";
+// How long the page's passing notice has to go: it stands for 2 s, and the session takes it away at its next tick, a second apart.
+const NOTICE_GONE_MS = 8_000;
+// The controls of a detail that start a write: every option of its open items' panels, and a steward's Digest.
+const WRITING = '[data-testid="detail-panel"] [data-testid="option"], [data-testid="steward-digest"]';
+// A detail's scroller, by its class: it has no test id of its own.
+const DETAIL_SCROLLER = ".side-scroll";
 
 // What the entry in front holds.
 function state(page: Page): Promise<unknown> {
@@ -151,7 +180,8 @@ test("row8ThreeTapsReachASessionsChat", async ({ page, profile }) => {
   // hera was asked once for that session's chat, and the chat's own screen shows it: an item of its own.
   await expect(page.getByTestId("chat")).toHaveAttribute("data-item", "chat:" + id, { timeout: WRITE_WAIT_MS });
   expect(id).toMatch(SESSION_ID);
-  expect(seen.bodies("POST", "/v1/chats")).toEqual([{ session: id }]);
+  // The opening names its own write (C3.1; W7's Task 50), under which hera records it.
+  expect(seen.bodies("POST", "/v1/chats")).toEqual([{ session: id, write_id: expect.stringMatching(WRITE_ID) }]);
   await expect(page).toHaveURL(ITEM_URL);
   expect(await state(page)).toEqual({ v: 1, item_id: "chat:" + id });
 });
@@ -343,9 +373,83 @@ test("row15AnItemsHeaderOpensItsSessionOrItsSteward", async ({ page }, info) => 
   await expect(item).toHaveAttribute("data-item", STEWARD_QUESTION);
 });
 
-test("aDoubleClickOnALowRowOpensItsDetailAndNoChat", async ({ page, profile }, info) => {
+// W7's Task 19 (W4's parked item): the Fleet's entry of the navigation did
+// nothing while a detail or a pane stood on `/fleet`. It goes to the Fleet's
+// own list now, as a press from another root does: a new entry at the
+// Fleet's path whose state holds nothing, so that no side screen stands, and
+// the browser's Back returns to the screen it was pressed on. The pane is
+// the last, and is left by its own way back, so that no read of it runs on.
+// It types nothing and writes nothing: four reads of a detail and the reads
+// of one pane.
+test("theFleetsEntryReturnsToTheListFromADetailAndAPane", async ({ page }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects, as the keys' case of the same name: a list beside its detail, and the navigation beside both");
+  await openFleet(page);
+  const entry = page.getByTestId("nav-fleet"), list = page.getByTestId("fleet");
+  const session = page.getByTestId("session-detail"), steward = page.getByTestId("steward-detail"), topic = page.getByTestId("topic-screen"), pane = page.getByTestId("pane");
+  const sides = [session, steward, topic, pane];
+
+  // The Fleet's entry pressed while `screen` stands, whose entry holds `held`: the list alone, in a new entry; and one Back is that screen again.
+  const returns = async (screen: Locator, held: unknown, what: string): Promise<void> => {
+    await expect(screen, what).toBeVisible();
+    expect(await state(page), what + ": the entry that names it").toEqual(held);
+    await entry.click();
+    for (const side of sides) await expect(side, "the Fleet's entry pressed on " + what).toHaveCount(0);
+    await expect(list, "the Fleet's entry pressed on " + what).toBeVisible();
+    await expect(page.getByTestId("app")).toHaveAttribute("data-route", "fleet");
+    expect([new URL(page.url()).pathname, await state(page)], "the entry the press wrote, from " + what).toEqual(["/fleet", { v: 1 }]);
+    // A second press there writes nothing: the list is in front already, and one Back is still the screen.
+    await entry.click();
+    await page.goBack();
+    await expect(screen, "one Back after the Fleet's entry, from " + what).toBeVisible();
+    expect([new URL(page.url()).pathname, await state(page)], "the entry Back returned to, " + what).toEqual(["/fleet", held]);
+  };
+
+  // A session's detail.
+  const id = await openSession(page, PROSE);
+  await returns(session, { v: 1, session_id: id, view: "session" }, "a session's detail");
+  await expect(session).toHaveAttribute("data-session", id);
+  await page.getByTestId("detail-back").click();
+  await expect(session).toHaveCount(0);
+
+  // A steward's detail.
+  await conductorRow(page, QUIET_STEWARD).getByTestId("row-open").click();
+  await returns(steward, { v: 1, steward: QUIET_STEWARD }, "a steward's detail");
+  await expect(steward).toHaveAttribute("data-steward", QUIET_STEWARD);
+  await page.getByTestId("detail-back").click();
+  await expect(steward).toHaveCount(0);
+
+  // A topic.
+  await topicRow(page, TOPIC).getByTestId("row-open").click();
+  await returns(topic, { v: 1, topic: TOPIC }, "a topic");
+  await expect(topic).toHaveAttribute("data-topic", TOPIC);
+  await page.getByTestId("detail-back").click();
+  await expect(topic).toHaveCount(0);
+
+  // A session's pane, pushed over its detail: the entry returns to the list past both, and Back is the pane again.
+  expect(await openSession(page, PROSE)).toBe(id);
+  await session.getByTestId("detail-pane").click();
+  await expect(pane).toHaveAttribute("data-session", id);
+  await returns(pane, { v: 1, session_id: id, view: "pane" }, "a session's pane");
+  await expect(pane).toHaveAttribute("data-session", id);
+  await page.getByTestId("pane-back").click();
+  await expect(pane).toHaveCount(0);
+  await expect(session).toHaveAttribute("data-session", id);
+  await page.getByTestId("detail-back").click();
+  await expect(session).toHaveCount(0);
+  await expect(list).toBeVisible();
+});
+
+// In one column a detail's foot stands where the Fleet's low rows stood a frame before, and the detail's controls
+// wait from its first drawing (`mayOpen` of src/core/side/panels.ts). The wait is the page's clock's, so the case
+// holds that clock (W7's Task 34, which took the foot's second off wall time): it stands from before the double
+// click, the foot's Chat is drawn waiting for as long as it stands, and takes a press once a second of it was let
+// pass. On a device of the test's own, whose clock is the test's.
+test("aDoubleClickOnALowRowOpensItsDetailAndNoChat", async ({ fresh }, info) => {
   test.skip(!info.project.name.endsWith("-phone"), "the phone projects: one column, where a detail's foot stands where the list's low rows stood");
-  const seen = watch(profile.context);
+  test.setTimeout(OWN_DEVICE_MS);
+  // The clock is the test's own from before the first page of the profile.
+  await fresh.clock.install();
+  const { page, seen } = await ownDevice(fresh, 0);
   await openFleet(page);
   const detail = page.getByTestId("session-detail"), chat = page.getByTestId("detail-chat");
 
@@ -372,17 +476,175 @@ test("aDoubleClickOnALowRowOpensItsDetailAndNoChat", async ({ page, profile }, i
   if (low === null) throw new Error("no session's row of the Fleet's list can stand where the detail's foot draws Chat");
   expect(low.session).toMatch(SESSION_ID);
   const chats = seen.bodies("POST", "/v1/chats").length;
+  // The page's clock stands from here on: the detail's wait begins with its drawing, and none of it passes unasked.
+  await stopClock(page);
   await page.mouse.dblclick(low.x, low.y);
+  await letPass(page, FRAMES_MS);
   await expect(detail).toHaveAttribute("data-session", low.session);
   // The point is on the foot's Chat, which is what the second click met.
   const met = await chat.boundingBox();
   expect(met !== null && low.x > met.x && low.x < met.x + met.width && low.y > met.y && low.y < met.y + met.height, "the double click's point lies on the foot's Chat").toBe(true);
 
-  // Chat takes a press within a second, and the second click opened no chat: hera was asked for none, and the page stands on the detail, at the Fleet's path.
-  await expect(chat).toBeEnabled({ timeout: FOOT_WITHIN_MS });
-  await page.waitForTimeout(SETTLE_MS + FOOT_WITHIN_MS);
+  // Chat waits, and is drawn so, while the clock stands inside the detail's wait; and takes a press once a second of the page's clock has passed.
+  await expect(chat).toBeDisabled();
+  await expect(chat).toHaveAttribute("aria-busy", "true");
+  await letPass(page, FOOT_WITHIN_MS);
+  await expect(chat).toBeEnabled();
+  // The second click opened no chat: hera was asked for none, and the page stands on the detail, at the Fleet's path.
+  await page.clock.resume();
+  await page.waitForTimeout(NOTHING_SENT_MS);
   expect(seen.bodies("POST", "/v1/chats").length - chats, "the chats hera was asked for").toBe(0);
   await expect(page.getByTestId("chat")).toHaveCount(0);
   await expect(detail).toHaveAttribute("data-session", low.session);
   expect(new URL(page.url()).pathname).toBe("/fleet");
+});
+
+// Under 700 no line that comes and goes over a detail moves its panels (W7's Task 17; the fleet plan's ruling E15,
+// which the undo strip's room already held to). The frame pins the freshness line, the notice and a failed
+// pairing's line in the one pane, over the detail, and each took a row of the detail's grid there: the notice's
+// coming took its height from the scroller, whose panels' options and a steward's Digest, each of which starts a
+// write, then stood elsewhere under the finger. The notice is laid over the top of the scroller now and takes no
+// row. On dev-menu's detail and on the steward's, the foot's Chat is refused by the test in hera's own form: its
+// line is the page's passing notice, which comes with the refusal and is gone 2 s on, and the options of the
+// detail's panel, and on the steward's its Digest, are read before, while and after it stands.
+test("noLineMovesADetailsPanels", async ({ page, profile, guard }, info) => {
+  test.skip(!info.project.name.endsWith("-phone"), "the phone projects: one pane, in which the lines stand over the detail");
+  openForm(MENU);
+  const seen = watch(profile.context);
+  await openStream(page);
+  const asked = question(page, MENU);
+  await expect(asked).toBeVisible({ timeout: ROW_WAIT_MS });
+  const item = (await asked.getAttribute("data-item")) ?? "";
+  await expect(question(page, STEWARD), "the steward's question is open: the fleet asks it once, and only zz-steward.spec.ts lets an answer go").toBeVisible({ timeout: ROW_WAIT_MS });
+  await page.getByTestId("nav-fleet").click();
+  await expect(page.getByTestId("fleet-header"), "the Fleet's own line names hera's sessions").toContainText("hera ", { timeout: LIVE_WAIT_MS });
+  const notice = page.getByTestId("stream-line"), chat = page.getByTestId("detail-chat");
+
+  // The foot's Chat of the detail in front, refused: what stands before the press, under the notice and once it has gone.
+  const refusedOver = async (names: readonly string[], about: string): Promise<void> => {
+    await expect(chat).toBeEnabled();
+    const before = await standsAtRest(page, WRITING, DETAIL_SCROLLER);
+    expect(Object.keys(before.boxes), about + ": its controls that write, of " + JSON.stringify(before)).toEqual(expect.arrayContaining([...names]));
+    expect(outsideTheWindow(before), about + ": the controls that reach outside the window").toEqual([]);
+    expect([before.notice, before.noticeHeight], about + ": no notice stands yet").toEqual(["", 0]);
+    await chat.click();
+    await expect(notice, about).toHaveText(CHAT_REFUSED.line);
+    const under = await whatStands(page, WRITING, DETAIL_SCROLLER);
+    expect([under.notice, under.noticeHeight > 0], about + ": the notice stands, with its height, in the reading of the controls").toEqual([CHAT_REFUSED.line, true]);
+    // It is laid over the top of the detail's scroller, which is where it stood.
+    expect(Math.abs(under.noticeTop - under.scrollerTop), about + ": how far the notice's top stands from the scroller's, of " + JSON.stringify(under)).toBeLessThanOrEqual(STILL_PX);
+    expect(under.scrollerTop, about + ": the scroller's top under the notice").toBe(before.scrollerTop);
+    expect(movedSince(before, under), about + ": the controls that moved as the notice came, from " + JSON.stringify(before)).toEqual([]);
+    await expect(notice, about).toHaveText("", { timeout: NOTICE_GONE_MS });
+    await expect(chat).toBeEnabled();
+    expect(movedSince(before, await whatStands(page, WRITING)), about + ": the controls that moved as the notice went, from " + JSON.stringify(before)).toEqual([]);
+  };
+
+  const lift = await refuse(page, "POST", "/v1/chats", CHAT_REFUSED.status, CHAT_REFUSED.code, CHAT_REFUSED.line);
+  try {
+    // dev-menu's detail: the panel of its menu, with the menu's options, and its last response under them.
+    await openSession(page, MENU);
+    const session = page.getByTestId("session-detail");
+    for (const key of ["1", "2"]) await expect(optionOf(panelOf(session, item), key)).toBeVisible({ timeout: ACT_WAIT_MS });
+    await expect(session.getByTestId("last-response-heading")).toBeVisible({ timeout: ACT_WAIT_MS });
+    await refusedOver(["option:1", "option:2"], "dev-menu's detail");
+    await page.getByTestId("detail-back").click();
+    await expect(session).toHaveCount(0);
+
+    // The steward's detail: its Digest, and the panel of its question, with the letters.
+    await conductorRow(page, STEWARD).getByTestId("row-open").click();
+    const steward = page.getByTestId("steward-detail");
+    await expect(steward).toHaveAttribute("data-steward", STEWARD);
+    for (const key of ["A", "B"]) await expect(optionOf(panelOf(steward, STEWARD_QUESTION), key)).toBeVisible({ timeout: ACT_WAIT_MS });
+    await expect(steward.getByTestId("steward-digest")).toBeEnabled({ timeout: ACT_WAIT_MS });
+    await refusedOver(["option:A", "option:B", "steward-digest"], "the steward's detail");
+  } finally {
+    await lift();
+  }
+  // Each Chat was refused by the test and reached hera in no form; nothing was written to any item; and the
+  // browser wrote one line for each refusal.
+  expect(seen.responses("POST", "/v1/chats").map((answer) => answer.status), "the two Chats, which the test refused").toEqual([CHAT_REFUSED.status, CHAT_REFUSED.status]);
+  expect(itemWrites(seen), "the writes to items").toEqual([]);
+  expect(takeLines(guard, UNPROCESSABLE_LINE), "the browser's lines for the staged refusals").toBe(2);
+});
+
+// A detail's wait, under the page's stopped clock (W7's Task 34; what W4 left to a browser: the stillness of
+// src/core/side/panels.ts, one clock for every control of a detail that starts a write). On the steward's detail,
+// which holds the panel of its open question and its Digest. The detail's first drawing puts its panels where
+// another screen's controls stood, and moves the clock: a tap on the panel's option A and one on Digest, each at
+// the control's own point and inside that wait, write nothing, and both are drawn waiting for as long as the clock
+// stands. Once the settle time was let pass both take a press, and one press on Digest is one POST, which hera
+// holds. A Digest's answer moves the clock again, whatever it was: the option waits anew, and a tap on it inside
+// that wait writes nothing either. The Digest is undone inside its hold, so that nothing reaches the steward's
+// pane; and were the page ever to answer the steward's question here, hera is not to receive it, since the fleet
+// asks that question once: every write to it is cut on its way, and is noted all the same, which fails the case.
+// A finger's tap in the phone projects and a mouse's click in the desktop ones, on a device of the test's own,
+// under a hold of 5 s, whose clock is the test's.
+test("aDetailsOptionAndDigestTakeNoTapForTheSettleTimeAfterThePanelsChanged", async ({ fresh }, info) => {
+  test.setTimeout(OWN_DEVICE_MS);
+  // The clock is the test's own from before the first page of the profile.
+  await fresh.clock.install();
+  const { page, seen } = await ownDevice(fresh, HOLD_S);
+  await expect(question(page, STEWARD), "the steward's question is open: the fleet asks it once, and only zz-steward.spec.ts lets an answer go").toBeVisible({ timeout: ROW_WAIT_MS });
+  await page.route((url) => url.pathname.startsWith("/v1/items/" + STEWARD_QUESTION + "/"), (route) => (route.request().method() === "POST" ? route.abort() : route.continue()));
+  await openFleet(page);
+  const row = conductorRow(page, STEWARD).getByTestId("row-open");
+  await expect(row).toBeVisible();
+  const detail = page.getByTestId("steward-detail"), undo = page.getByTestId("strip-undo");
+  const letter = optionOf(panelOf(detail, STEWARD_QUESTION), "A"), digest = detail.getByTestId("steward-digest");
+  const typed = typedIn(STEWARD_PANE);
+  // A tap at the middle of `control`, whatever state it is drawn in: a finger's on a phone, a mouse's click elsewhere.
+  const tapAt = async (control: Locator): Promise<void> => {
+    await control.scrollIntoViewIfNeeded();
+    const at = await middleOf(control);
+    if (info.project.name.endsWith("-phone")) await page.touchscreen.tap(at.x, at.y);
+    else await page.mouse.click(at.x, at.y);
+  };
+  // `control` is drawn waiting: disabled, and saying that it is busy.
+  const waits = async (control: Locator, when: string): Promise<void> => {
+    await expect(control, when).toBeDisabled();
+    await expect(control, when).toHaveAttribute("aria-busy", "true");
+  };
+  const digests = (): unknown[] => seen.bodies("POST", "/digest");
+
+  // The page's clock stands from here on: the detail's wait begins with its drawing, and none of it passes unasked.
+  await stopClock(page);
+  await row.click();
+  await letPass(page, FRAMES_MS);
+  await expect(detail).toHaveAttribute("data-steward", STEWARD);
+  await expect(letter).toBeVisible({ timeout: ACT_WAIT_MS });
+  await expect(digest).toBeVisible({ timeout: ACT_WAIT_MS });
+  // A tap on the option and one on Digest, inside the wait of the detail's first drawing: nothing is written.
+  await tapAt(letter);
+  await tapAt(digest);
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(itemWrites(seen), "a tap on a panel's option inside the wait of the detail's first drawing").toEqual([]);
+  expect(digests(), "a tap on Digest inside the wait of the detail's first drawing").toEqual([]);
+  await waits(letter, "the option, while the clock stands inside the wait");
+  await waits(digest, "Digest, while the clock stands inside the wait");
+
+  // Once the wait has had its time both take a press, and one press on Digest is one POST, which hera holds.
+  await letPass(page, SETTLE_MS);
+  await expect(letter).toBeEnabled();
+  await expect(digest).toBeEnabled();
+  await digest.click();
+  const hold = await holdOf(seen, "/digest", 1);
+  await expect(undo).toBeVisible();
+  await undo.click();
+  await cancelled(seen, hold);
+  // The Digest's answer moved the detail's clock: the option waits anew, and a tap on it inside that wait writes nothing.
+  await waits(letter, "the option, after a Digest's answer");
+  await tapAt(letter);
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(itemWrites(seen), "a tap on a panel's option inside the wait that a Digest's answer began").toEqual([]);
+  await letPass(page, SETTLE_MS);
+  await expect(letter).toBeEnabled();
+
+  // The one press was one Digest, and stays one past the hold's time; nothing of it reaches the steward's pane.
+  await page.clock.resume();
+  sentOnce(seen, "/digest");
+  await page.waitForTimeout(AFTER_UNDO_MS);
+  expect(typedIn(STEWARD_PANE), "nothing was typed into the steward's pane").toEqual(typed);
+  sentOnce(seen, "/digest");
+  expect(itemWrites(seen), "the writes to items").toEqual([]);
 });

@@ -14,9 +14,10 @@
 // All of it is made from the fleet's model, which is held in memory only
 // (C1.6): nothing here is stored, and nothing here changes what it was
 // given. What the screen keeps (FleetKept) is John's own: an order, the
-// words he seeks, the names of the hosts whose stopped groups he opened and
-// the identifier of a row. None of it is hera's text, and none of it goes to
-// a URL, an entry of the history or a store.
+// words he seeks, the names of the hosts whose stopped groups he opened, the
+// identifier of a row and where the list's scroller stood. None of it is
+// hera's text, and none of it goes to a URL, an entry of the history or a
+// store.
 import type { Layout } from "../app/layout";
 import * as L from "../lines";
 import type { Connection, SyncState } from "../net/sync";
@@ -233,65 +234,103 @@ export function detailBeside(layout: Layout, side: SideScreen | null): FleetShow
 // The name under which the Fleet's list tells the model its rows on screen (FleetModel.rowsShown): a tab has one such list.
 const LIST_VIEW = "list";
 
-// What a drawing of the Fleet's list does for the place it owes its selected
-// row (FleetPlace.step).
+// What a drawing of the Fleet's list does for John's place on it
+// (FleetPlace.step).
 //
 // - arrive: the row `target` is brought to the centre of the scroller, and
 //   its control is given the focus, without scrolling, where `focus`.
+// - restore: the scroller is put at `offset`, where it stood before a purge
+//   emptied the list.
 // - wait: nothing yet; the place is still owed.
 // - none: nothing.
-export type FleetPlaceStep = { type: "arrive"; target: FleetRowTarget; focus: boolean } | { type: "wait" } | { type: "none" };
+export type FleetPlaceStep = { type: "arrive"; target: FleetRowTarget; focus: boolean } | { type: "restore"; offset: number } | { type: "wait" } | { type: "none" };
 
 // The place John comes back to on the Fleet's list (the design, section 8;
-// the stream's twin is ReturnPlace of stream/screen.ts). In one column the
-// frame draws a side screen in the list's place, so Back from a detail or a
-// pane makes a new list in a new scroller, which stands at its top; the
-// selection is kept (FleetKept), and the selected row is then owed its place
-// once. It is owed at every mount of the list, also beside a detail, on
-// arriving at the Fleet with a row selected from before: the same return.
+// the stream's twin is ReturnPlace of stream/screen.ts). Two things can take
+// it from him, and each is given back once.
+//
+// A list made anew. In one column the frame draws a side screen in the
+// list's place, so Back from a detail or a pane makes a new list in a new
+// scroller, which stands at its top; the selection is kept (FleetKept), and
+// the selected row is then owed its place once. It is owed at every mount
+// of the list, also beside a detail, on arriving at the Fleet with a row
+// selected from before: the same return.
+//
+// A purge (W7's Task 26). Every purge of the page's text takes the snapshot
+// (C1.6), at each hiding of the page as after ten idle minutes: the list
+// then draws no row, and its scroller, emptied, falls to its top, whether
+// or not a row is selected. The scroller tells the place where it stands at
+// each scroll (`scrolled`), and the place keeps what it said last while the
+// list was drawn of a snapshot: a number of CSS pixels, John's own, and no
+// word hera served. The first drawing of a snapshot after one of none gives
+// it back. No row is brought anywhere then: this list was not made anew.
 //
 // The list is drawn again at every snapshot and at every tick of the
-// fleet's clock, so the place is spent here, in the step that says `arrive`,
-// before the row moves: no later drawing pulls the scroller back to a row
-// John has scrolled away from.
+// fleet's clock, so a place is spent here, in the step that gives it,
+// before anything moves: no later drawing pulls the scroller back from
+// where John has scrolled to since.
 export class FleetPlace {
   // Whether the list made last still owes its selected row its place.
   #owed = false;
+  // Where the list's scroller last said it stands while the list was drawn of a snapshot; null until it has, in the scroller of the list made last.
+  #offset: number | null = null;
+  // Whether a drawing of no snapshot has come since `#offset` was said: the list lost its rows, and the offset is owed back.
+  #emptied = false;
 
-  // A screen of the list was made anew: its scroller stands at its top, and the selected row is owed its place, once.
+  // A screen of the list was made anew: its scroller stands at its top, and
+  // the selected row is owed its place, once. What the scroller before it
+  // said is not this one's place.
   made(): void {
     this.#owed = true;
+    this.#offset = null;
+    this.#emptied = false;
+  }
+
+  // The list's scroller stands at `offset`, as it says at each scroll;
+  // `held` is whether the list is drawn of a snapshot, as its latest drawing
+  // was made. What a scroller says while its list is drawn of none is the
+  // emptied list's own fall to its top, and is not kept.
+  scrolled(offset: number, held: boolean): void {
+    if (held) this.#offset = offset;
   }
 
   // What this drawing does, with `selected` selected, the list drawing
   // `rows`, `held` saying whether it is drawn of a snapshot, and
   // `focusNowhere` whether nothing on the page has the focus.
   //
-  // With nothing owed: `none`. With no row selected: `none`, and the place
-  // is spent, so that a row selected later, by a key or a press, stays
-  // where John sees it. With the selected row among `rows`: `arrive`, the
-  // place spent, and the row's control takes the focus only where nothing
-  // has it, as in an engine whose tapped button took none (`focusNowhere`).
   // While no snapshot is held, before the first read after the mount or
-  // after a purge: `wait`, the place still owed. Else the row has gone, or a
-  // search hides it: `none`, spent.
+  // after a purge: `wait` where a list made anew owes a selected row its
+  // place, which stays owed, and else `none`; and an offset the scroller
+  // said before is owed back from here on.
+  //
+  // With a snapshot held, a place a list made anew owes is spent first.
+  // With the selected row among `rows`: `arrive`, and the row's control
+  // takes the focus only where nothing has it, as in an engine whose tapped
+  // button took none (`focusNowhere`); nothing else is owed after it. With
+  // no row selected, or one that has gone or that a search hides: nothing
+  // of it, so that a row selected later, by a key or a press, stays where
+  // John sees it. Then an offset owed back: `restore`, once. Else `none`.
   step(p: { selected: FleetRowTarget | null; rows: readonly FleetRowTarget[]; held: boolean; focusNowhere: boolean }): FleetPlaceStep {
-    if (!this.#owed) return { type: "none" };
     const selected = p.selected;
-    if (selected !== null && p.rows.some((row) => sameTarget(row, selected))) {
+    if (!p.held) {
+      if (this.#offset !== null) this.#emptied = true;
+      if (this.#owed && selected !== null) return { type: "wait" };
       this.#owed = false;
-      return { type: "arrive", target: selected, focus: p.focusNowhere };
+      return { type: "none" };
     }
-    if (selected !== null && !p.held) return { type: "wait" };
+    const owed = this.#owed, emptied = this.#emptied, offset = this.#offset;
     this.#owed = false;
-    return { type: "none" };
+    this.#emptied = false;
+    if (owed && selected !== null && p.rows.some((row) => sameTarget(row, selected))) return { type: "arrive", target: selected, focus: p.focusNowhere };
+    return emptied && offset !== null ? { type: "restore", offset } : { type: "none" };
   }
 }
 
 // What the Fleet's screen keeps between two drawings, a tab's own: the
 // order, `host` at first; the words sought; the hosts whose stopped groups
 // are open, none at first; the selected row; the place a list made anew owes
-// that row; and the list's name as a view of the model. The page makes one
+// that row, and the one a purge owes its scroller; and the list's name as a
+// view of the model. The page makes one
 // for each pairing and hands it to the screen, which is drawn anew at each
 // return to the Fleet: so a search, an open group and the selected row are
 // there again after Back, the row where John left it, and are gone with the

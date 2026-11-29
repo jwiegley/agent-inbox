@@ -11,9 +11,10 @@
 // handover share (chat.spec.ts, handover.spec.ts, zzz-handover-rows.spec.ts),
 // which have it from here and keep no copy: a device of a test's own, a
 // message by its id, a message sent and its id taken from the request, how
-// many of the agent's messages stand after a message, and the lines that
+// many of the agent's messages stand after a message, the lines that
 // stand for a moment, under a message of John's and on the strip, recorded
-// in the page at each change of its document.
+// in the page at each change of its document, and hera's lines for a
+// message on its way, which the dashboard's spec reads too (fleet.spec.ts).
 //
 // Nothing here writes to hera but `say`, and `said` by it, whose message is
 // typed into the session's pane: the test that calls it counts it
@@ -113,6 +114,11 @@ export function own(page: Page): Locator {
 export function agentIds(page: Page): Promise<string[]> {
   return messagesFrom(page, "agent").evaluateAll((messages) => messages.map((message) => message.getAttribute("data-message-id") ?? ""));
 }
+
+// hera's lines under a message of John's that is on its way (C11.4), each as hera composed it: taken into the
+// outbox, saved for the director, typed with no reply matched yet, and sent, with its time. The chat's specs and the
+// dashboard's read this one expression.
+export const ON_ITS_WAY = /^(?:Sending|Saved|Sent; no reply matched yet|Sent \d{2}:\d{2}:\d{2})$/;
 
 // A message of the chat's list by its id: John's by the id his device gave it, the agent's by hera's.
 export function message(page: Page, id: string): Locator {

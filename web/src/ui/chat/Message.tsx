@@ -9,8 +9,13 @@
 //   that keeps its line breaks for `plain` or a format this build does not
 //   know. The question it ends with on a line of its own, its `ask`, stands
 //   after the rest in bold, and is never read as Markdown. A folded message
-//   that John has not opened draws its first lines, each as one line of
-//   text, and Show more.
+//   that John has not opened draws its first lines, each as one line, and
+//   Show more: a line of Markdown with its inline Markdown read, as the
+//   whole message's is, but that a link in it is the words of its label and
+//   no anchor, since the line is cut where its column ends and an anchor
+//   whose host is cut off does not name what it opens (P3); and a fenced
+//   block's line, like every line of another format, as it stands. The
+//   message opened whole draws each link as its anchor, its host after it.
 // - A message from a sender this build does not know runs the same way,
 //   under its time alone.
 // - John's is the tinted block at the end, his words as he wrote them, never
@@ -31,7 +36,9 @@
 // writes the elements. The blocks that Markdown draws are styled where the
 // item's context is (item.css, `item-context`), and an agent's text carries
 // that class beside its own, so that a message's Markdown reads as an item's
-// context does.
+// context does. A folded line that is read as Markdown carries the class on
+// its own paragraph: its code then reads as the context's does, and the
+// lines keep their own spacing.
 //
 // It is a function of its props and keeps nothing.
 import type { VNode } from "preact";
@@ -44,6 +51,7 @@ import { parseWireTime } from "../../core/wire/time";
 import { Button } from "../look/Button";
 import { Time } from "../look/Time";
 import { Markdown } from "../markdown/Markdown";
+import { flag } from "../side/SessionRow";
 
 export interface MessageProps {
   entry: ChatEntry;
@@ -64,11 +72,6 @@ export interface MessageProps {
   onUndo: () => void;
   // The listener of Send again under the message, which takes what the list had drawn first (tap.ts).
   onSendAgain: () => void;
-}
-
-// A state's attribute: `true` while it holds, and no attribute otherwise.
-function flag(on: boolean): "true" | undefined {
-  return on ? "true" : undefined;
 }
 
 // The mark of a write control of the list, as the button's `data-part`.
@@ -96,12 +99,18 @@ function whole(text: string, message: ChatMessage, origin: string): VNode {
   );
 }
 
-// A folded message's first lines: pane text in the pane's element, any other one paragraph a line.
-function preview(text: string, format: string): VNode {
+// A folded message's first lines: pane text in the pane's element, any other
+// one paragraph a line. A line that core marks as code is drawn as it
+// stands; every other is a line of Markdown, drawn with its inline Markdown
+// read (core/chat/entries.ts, `foldedPreview`), a link in it as the words of
+// its label (`inlineOnly` of ui/markdown/Markdown.tsx).
+function preview(text: string, format: string, origin: string): VNode {
   const lines = foldedPreview(text, format);
   return (
     <div class="msg-text" data-testid="message-text">
-      {format === "pane" ? <pre>{lines.join("\n")}</pre> : lines.map((line, at) => <p key={at}>{line}</p>)}
+      {format === "pane" ? <pre>{lines.map((line) => line.text).join("\n")}</pre> : lines.map((line, at) => (
+        line.code ? <p key={at}>{line.text}</p> : <p key={at} class="item-context"><Markdown text={line.text} origin={origin} inlineOnly /></p>
+      ))}
     </div>
   );
 }
@@ -143,7 +152,7 @@ export function Message(props: MessageProps): VNode {
         </span>
         {message.after_other_input && <span class="msg-time" data-testid="message-mark">{L.afterOtherInput}</span>}
       </p>
-      {text !== null && (folded ? preview(text, message.format) : whole(text, message, props.origin))}
+      {text !== null && (folded ? preview(text, message.format, props.origin) : whole(text, message, props.origin))}
       {folded && <Button variants={["quiet"]} icon="disclose" expanded={false} testid="show-more" onClick={props.onShowMore}>{L.showMore}</Button>}
     </article>
   );

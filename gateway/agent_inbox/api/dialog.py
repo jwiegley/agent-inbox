@@ -63,7 +63,8 @@ from aiohttp import web
 from agent_inbox import ids
 from agent_inbox.api.app import request_sig
 from agent_inbox.api.writes import (_DIGEST, _already_answered, _check_switches, _evidence, _hold_body, _hold_ms,
-                                    _paused_line, _row_of, _sending, _taken, bind_write, binding_sha256, replay_bound)
+                                    _paused_line, _row_of, _sending, _taken, bind_write, binding_sha256,
+                                    held_to_its_first_record, replay_bound)
 from agent_inbox.appliers import HOLD_APPLIERS, NOT_SENT, Applier, NotSent
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
@@ -99,21 +100,26 @@ _NO_REPLY_LINE = DELIVERY[("held_no_reply", None)]  # "Held: no reply yet; check
 _SWEEP_FAILED: dict[tuple[str, str], str] = {}
 
 
-async def accept_reply(ctx: Context, request: web.Request, device_id: str, item_id: str, body: dict) -> dict:
+async def accept_reply(ctx: Context, request: web.Request, device_id: str, item_id: str, body: dict,
+                       noted: dict) -> dict:
     """C3.3's Reply to `item_id`: its checks in their order, then its acceptance or its replay, C3.1's 202 body with the
     `message_id` and the Reply's receipt. The owner's evidence and the card's router row are read first, off the event
-    loop; from the switches on nothing is awaited."""
+    loop; from the switches on nothing is awaited. The binding tuple's hash is `noted` as soon as the body is read in
+    its form, for the record of whatever refuses the Reply after (`api.app._refusal_recorded`), and an id that
+    `answers` holds no row for is held to the first record that names it, where a replay is held to its row
+    (`writes.held_to_its_first_record`; C3.1)."""
     message_id, text, digest, hold_ms = _reply_given(body)
+    binding = noted["binding_sha256"] = binding_sha256(item_id, text, digest)
     row, files = await _evidence(ctx, item_id)
     marked = await _marked_row(ctx, item_id, row)
     now = ctx.clock.now()
     item = get_item(ctx.db, item_id)
     _check_switches(ctx, item_id, item, now)
-    binding = binding_sha256(item_id, text, digest)
     bound = ctx.db.execute("SELECT * FROM answers WHERE device_id = ? AND answer_id = ?",
                            (device_id, message_id)).fetchone()
     if bound is not None:
         return _replay(ctx, request, bound, binding, now)
+    held_to_its_first_record(ctx.db, device_id, message_id, "reply", binding)
     if item is None:
         raise GatewayError("not_found")
     row = _row_of(item, row)
@@ -315,14 +321,17 @@ def _set_sending(ctx: Context, hold: dict, event: str) -> tuple[dict, dict] | No
 
 # The held Chat (C3.3 chat, CC-46).
 
-async def accept_held_chat(ctx: Context, request: web.Request, device_id: str, item_id: str, body: dict) -> dict:
+async def accept_held_chat(ctx: Context, request: web.Request, device_id: str, item_id: str, body: dict,
+                           noted: dict) -> dict:
     """C3.3's held Chat on `item_id`: its checks in their order, then its acceptance or its replay, C3.1's 202 body with
     the `message_id`, the receipt and the chat's id. The owner's evidence, the card's router row and the session's
     chat, made when the store holds none, are read first, off the event loop; from the switches on nothing is awaited.
 
     The checks, the first failure its refusal: the body's shape (`_held_chat_given`) and `hold_ms`; the switches, as
     the Reply's; idempotency over the item, the text as sent and the digest, before the item's checks, so that a
-    replay answers whatever the item's escapes are now; `not_found`, then `already_answered` with the winner; an
+    replay answers whatever the item's escapes are now, an id that `answers` holds no row for being held to the first
+    record that names it (`writes.held_to_its_first_record`; C3.1) and the tuple's hash `noted` for a refusal's record
+    as soon as the body is read in its form; `not_found`, then `already_answered` with the winner; an
     `escapes.chat` null or disabled `chat_unavailable`, one whose via is now `conductor` or `discussion` `item_changed`,
     and one whose session's chat cannot be opened `chat_unavailable`; the via's body, `malformed`; the digest,
     `item_changed`, which counts toward the breaker; for No, then chat the text, as a Reply's (`sanitize.one_line`),
@@ -331,17 +340,18 @@ async def accept_held_chat(ctx: Context, request: web.Request, device_id: str, i
     while the card's router row cannot be read or its snapshot marks no row for the via, uncounted; and last the
     device's rate."""
     message_id, digest, text, as_command, hold_ms = _held_chat_given(body)
+    binding = noted["binding_sha256"] = binding_sha256(item_id, text, digest)
     row, files = await _evidence(ctx, item_id)
     marked = await _marked_row(ctx, item_id, row)
     chat = await _chat_to_open(ctx, item_id)
     now = ctx.clock.now()
     item = get_item(ctx.db, item_id)
     _check_switches(ctx, item_id, item, now)
-    binding = binding_sha256(item_id, text, digest)
     bound = ctx.db.execute("SELECT * FROM answers WHERE device_id = ? AND answer_id = ?",
                            (device_id, message_id)).fetchone()
     if bound is not None:
         return _replay_held_chat(ctx, request, bound, binding, now)
+    held_to_its_first_record(ctx.db, device_id, message_id, "chat", binding)
     if item is None:
         raise GatewayError("not_found")
     row = _row_of(item, row)

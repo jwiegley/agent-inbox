@@ -4,10 +4,9 @@
 // the loop held still, stopped and started again by a test, `pair` driven
 // through its pipes, and the gateway's own check of a raw signature. Every
 // child runs with TMUX removed, so that the fixture fleet's tmux is its own,
-// under the run's state directory, and never the caller's. The gateway's port
-// is named nowhere here: it is the free one that the global setup found, and a
-// spec reads it from readEnv(). The one port that is named is the fake push
-// service's, which the gateway's own code fixes (PUSH_PORT, below).
+// under the run's state directory, and never the caller's. No port is named
+// here: the gateway's and the fake push service's are the free ones that the
+// global setup found, and a spec reads each from readEnv().
 //
 // A process is signalled by its own id alone, never by a name: serve's, the
 // loop's and the fake push service's, as the setup's own children or, the
@@ -149,10 +148,15 @@ function sleep(ms: number): Promise<void> {
 
 // `serve`, left running: its process id, once `GET <origin>/build.json` has
 // answered 200 with `bundle`. After 60 s, or once serve has ended, it throws
-// with the tail of the gateway's log.
-export async function startServe(stateDir: string, origin: string, bundle: string): Promise<number> {
+// with the tail of the gateway's log. `spawned`, where it is given, is told
+// the process id as the process is spawned, before anything is asked of it
+// and before this function first waits: a caller whose serve must be found
+// again by a file writes the id there then (startServing of restart.ts), as
+// startLoop does the loop's, since the wait that follows may be cut.
+export async function startServe(stateDir: string, origin: string, bundle: string, spawned?: (pid: number) => void): Promise<number> {
   const serve = leftRunning(stateDir, ["serve"], SERVE_OUTPUT);
   running.serve = serve;
+  if (serve.pid !== undefined) spawned?.(serve.pid);
   const until = Date.now() + SERVE_WAIT_MS;
   let last = "it never answered";
   while (Date.now() < until && !ended(serve)) {
@@ -172,10 +176,11 @@ export async function startServe(stateDir: string, origin: string, bundle: strin
     + tail(stateDir, "gateway.log", 20) + tail(stateDir, SERVE_OUTPUT, 20));
 }
 
-// The fleet's fake push service listens on one port of hera's loopback, which
-// the gateway's own code fixes (gateway/agent_inbox/devfleet/fakepush.py,
-// PORT): every subscription it issues names it, so a run cannot move it.
-export const PUSH_PORT = 7446;
+// How long the fleet's fake push service has to answer on the port it was
+// given. The port is the run's own (`dev-fleet push --port`, startPush below):
+// a free one of hera's loopback that the setup found, which every
+// subscription of the run then names (support/push.ts), so that a run holds
+// no port that another run needs.
 const PUSH_WAIT_MS = 30_000;
 // The file of the run's VAPID key, and the address that a push service is
 // told (C7.10): the development gateway reads the first from its state
@@ -207,23 +212,23 @@ export function writeVapidKey(stateDir: string): void {
   writeFileSync(join(stateDir, VAPID_FILE), made.stdout, { mode: 0o600 });
 }
 
-// The fleet's fake push service, `dev-fleet push`, left running: its process
-// id, once it answers on its port. It fails aloud, and nothing of it is left
-// running: where the port is taken already, by another run's fake or by
-// anything else, which this run then neither uses nor stops; where the
-// process ends; and where it does not answer within 30 s. What is asked of
-// it to see that it answers is a GET, which its one route refuses and its
-// record does not hold.
-export async function startPush(stateDir: string): Promise<number> {
-  if (!(await portIsFree(PUSH_PORT)))
-    throw new Error("the fake push service needs port " + String(PUSH_PORT) + " of 127.0.0.1, which is taken: another run's fake, or another process, holds it. Nothing was stopped.");
-  const push = leftRunning(stateDir, ["dev-fleet", "push"], PUSH_OUTPUT);
+// The fleet's fake push service, `dev-fleet push --port <port>`, left
+// running on `port` of 127.0.0.1: its process id, once it answers there. It
+// fails aloud, and nothing of it is left running: where the port was taken
+// since it was found free, by anything at all, which this run then neither
+// uses nor stops; where the process ends; and where it does not answer
+// within 30 s. What is asked of it to see that it answers is a GET, which
+// its one route refuses and its record does not hold.
+export async function startPush(stateDir: string, port: number): Promise<number> {
+  if (!(await portIsFree(port)))
+    throw new Error("the fake push service was to take port " + String(port) + " of 127.0.0.1, which was free a moment ago and is taken now: another process holds it. Nothing was stopped.");
+  const push = leftRunning(stateDir, ["dev-fleet", "push", "--port", String(port)], PUSH_OUTPUT);
   running.push = push;
   const until = Date.now() + PUSH_WAIT_MS;
   let last = "it never answered";
   while (Date.now() < until && !ended(push)) {
     try {
-      const answer = await fetch("http://127.0.0.1:" + String(PUSH_PORT) + "/push/none", { signal: AbortSignal.timeout(5_000) });
+      const answer = await fetch("http://127.0.0.1:" + String(port) + "/push/none", { signal: AbortSignal.timeout(5_000) });
       if (answer.status === 405 && !ended(push) && push.pid !== undefined) return push.pid;
       last = "GET /push/none answered " + String(answer.status);
     } catch (error) {
@@ -233,7 +238,7 @@ export async function startPush(stateDir: string): Promise<number> {
   }
   const why = ended(push) ? ": it ended" : " within 30 s";
   await stopPush();
-  throw new Error("the fake push service did not answer on port " + String(PUSH_PORT) + why + " (" + last + ")\n" + tail(stateDir, PUSH_OUTPUT, 20));
+  throw new Error("the fake push service did not answer on port " + String(port) + why + " (" + last + ")\n" + tail(stateDir, PUSH_OUTPUT, 20));
 }
 
 // The fake push service stopped, where this process started one.
@@ -259,8 +264,17 @@ async function stop(child: ChildProcess | null): Promise<void> {
 // or stopped by a signal: `ps` shows its command line, which names the state
 // directory and then the loop. A loop that has ended, a process that has
 // ended and waits for its parent, and another process that was since given
-// the same id are each no.
-function isLoop(pid: number, stateDir: string): boolean {
+// the same id are each no. It is read by `ps -p <pid>`'s exit status and the
+// line it prints, never by the letter of a state: for a process that sleeps
+// one build of `ps` prints no letter at all (loopState, below). The
+// fixtures' watch of the loop before each test and the teardown's line for
+// the acceptance run ask it too (fixtures.ts, global-teardown.ts). A loop
+// whose scans fail while its ticks are made is the loop still by this
+// reading, and pages nothing: its one count of failed passes never reaches
+// five. That case is closed unmended, and web/README.md says why ("The
+// fleet's loop is watched": the count is the gateway's, and a spec's own
+// `scan()` fails by the same cause, by name).
+export function isLoop(pid: number, stateDir: string): boolean {
   if (!Number.isSafeInteger(pid) || pid <= 0) return false;
   const shown = spawnSync("ps", ["-ww", "-o", "command=", "-p", String(pid)], { encoding: "utf8", timeout: COMMAND_WAIT_MS });
   if (shown.error !== undefined) throw shown.error;
@@ -285,8 +299,8 @@ function signalled(pid: number, signal: NodeJS.Signals): boolean {
 // `stateDir` still: continued first, since a test may have left it stopped,
 // then SIGTERM, and SIGKILL after 10 s. The loop need be no child of this
 // process: a test's worker starts one, and the teardown ends it. A loop ends
-// by itself on a pass that fails, so one that is gone by the time a signal
-// is sent has ended, and nothing is thrown for it.
+// by itself at its fifth failed pass in a row, so one that is gone by the
+// time a signal is sent has ended, and nothing is thrown for it.
 async function stopLoop(pid: number, stateDir: string): Promise<void> {
   if (!isLoop(pid, stateDir)) return;
   if (!signalled(pid, "SIGCONT") || !signalled(pid, "SIGTERM")) return;
@@ -332,9 +346,10 @@ export async function stopGateway(stateDir: string, fleet: boolean, loopPid: num
 }
 
 // The process id of the fleet's loop as the run's file names it, where that
-// process is the loop still. A loop ends by itself on a pass that fails
-// (gateway/README.md, "The development gateway", step 3), and then nothing
-// is signalled: the tail of what it printed is thrown.
+// process is the loop still. A loop says a pass that fails and goes on, and
+// ends by itself at the fifth in a row (gateway/README.md, "The development
+// gateway", step 3); then nothing is signalled: the tail of what it printed
+// is thrown.
 function runningLoop(): number {
   const env = readEnv();
   if (!isLoop(env.loopPid, env.stateDir))

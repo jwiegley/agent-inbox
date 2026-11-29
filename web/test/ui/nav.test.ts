@@ -3,6 +3,9 @@
 // count beside the entry it describes, read with its unit and gone at zero.
 // How it is laid out at each width is the sheet's, and test/policy/sheets.test.ts's.
 import { describe, expect, it } from "vitest";
+import { NAV, rootStep } from "../../src/core/app/nav";
+import { cleanHistoryState, pushRoute } from "../../src/core/app/routes";
+import type { HistoryPort, HistoryState } from "../../src/core/app/routes";
 import { NoticeBoard } from "../../src/core/notice";
 import { Frame } from "../../src/ui/Frame";
 import { Nav } from "../../src/ui/Nav";
@@ -59,6 +62,57 @@ describe("the navigation", () => {
     expect(gone.map((one) => (one as unknown[])[1] === event)).toEqual([true, true]);
   });
 
+  // W7's Task 19: an entry of the navigation pressed for the root that is
+  // shown already, while a side screen stands on it, a session's detail, a
+  // steward's, a topic or a pane, goes to that root's own list by a new
+  // entry at the root's path, as a press from another root does: Back then
+  // returns to the side screen. Before, such a press did nothing.
+  const SIDE_SCREENS: readonly HistoryState[] = [{ v: 1, session_id: "48d63b54-1793914207", view: "session" }, { v: 1, session_id: "48d63b54-1793914207", view: "pane" },
+    { v: 1, item_id: "qna:2b3b5c56de32", session_id: "48d63b54-1793914207", view: "pane" }, { v: 1, steward: "nix-steward" }, { v: 1, topic: "nix-config" }];
+
+  it("theRootsOwnEntryFromASideScreenIsANewEntryAtTheRoot", () => {
+    for (const state of SIDE_SCREENS) {
+      const entry = cleanHistoryState(state);
+      expect(entry, "the state is one an entry keeps").toStrictEqual(state);
+      // The Fleet's list under a row's screen, and the stream under a session's screen beside it.
+      for (const root of ["fleet", "stream"] as const) expect(rootStep(root, root, entry), root + " " + JSON.stringify(state)).toEqual({ entry: true });
+    }
+    // The entry written is the root's path with a state that holds nothing, so that the list is what stands there.
+    const calls: unknown[][] = [];
+    const history: HistoryPort = { state: SIDE_SCREENS[0], pushState: (...args) => void calls.push(["push", ...args]), replaceState: (...args) => void calls.push(["replace", ...args]) };
+    if (rootStep("fleet", "fleet", cleanHistoryState(history.state)).entry) pushRoute(history, { name: "fleet" });
+    expect(calls).toStrictEqual([["push", { v: 1 }, "", "/fleet"]]);
+    // From another root, and from an item's route or the pairing's, a press is a new entry as it always was, whatever the entry in front holds.
+    for (const entry of [cleanHistoryState(null), ...SIDE_SCREENS]) {
+      for (const shown of ["stream", "history", "fleet", "health", "settings", "item", "pair"] as const)
+        for (const { root } of NAV) if (shown !== root) expect(rootStep(shown, root, entry), shown + " to " + root).toEqual({ entry: true });
+    }
+  });
+
+  it("theRootsOwnEntryFromTheRootItselfWritesNone", () => {
+    for (const { root } of NAV) {
+      // The root itself: the entry holds nothing, or a screen's own number.
+      for (const state of [{ v: 1 }, { v: 1, scroll: 120 }] as const) expect(rootStep(root, root, state), root + " " + JSON.stringify(state)).toEqual({ entry: false });
+      // A state of no screen pushed over another (pushedOver of core/app/routes.ts): an item's id alone, and a session's with no word for its screen.
+      for (const state of [{ v: 1, item_id: "qna:2b3b5c56de32" }, { v: 1, session_id: "48d63b54-1793914207" }] as const)
+        expect(rootStep(root, root, state), root + " " + JSON.stringify(state)).toEqual({ entry: false });
+    }
+  });
+
+  // The fix wave's Task 54 (the whole-branch review's C13): the rule is the
+  // routes' own sign of a screen pushed over another (pushedOver), and no
+  // longer the side screens' alone. So the router review over Health, which
+  // is no side screen, is left by Health's own entry as a row's screen on
+  // the Fleet is by the Fleet's (held whole by test/core/app/nav.test.ts);
+  // and a state that carries the client's word for a screen with no session
+  // beside it, which the page never writes, is judged by its word too.
+  it("theRootsOwnEntryIsJudgedByTheRoutesOwnSignOfAPushedScreen", () => {
+    expect(rootStep("health", "health", { v: 1, view: "review" })).toEqual({ entry: true });
+    for (const { root } of NAV)
+      for (const state of [{ v: 1, view: "pane" }, { v: 1, view: "session" }, { v: 1, view: "review" }] as const)
+        expect(rootStep(root, root, state), root + " " + JSON.stringify(state)).toEqual({ entry: true });
+  });
+
   // The coordinator's ruling 1: the frame draws no entry any more, in any
   // layout, and the app draws the one navigation before everything else.
   it("theFrameDrawsNoEntryAndTheAppDrawsTheNavFirst", () => {
@@ -84,5 +138,33 @@ describe("the navigation", () => {
     const root = shell.indexOf('data-testid="app"');
     expect(root).toBeGreaterThan(-1);
     expect(shell.slice(root)).toMatch(/^[^\n]*>\n\s*\{framed && <Nav /);
+  });
+});
+
+// A pairing that completes shows the inbox (the parity pass's Task 60). The
+// route `/pair` is no root's and the frame draws no list at it, so a page
+// that stayed there once it was paired stood under the navigation with its
+// list empty. What the completion comes to is core's (replaceWhenPaired of
+// routes.ts, with its tests); here, that the root asks it at the moment the
+// pairing flow says `paired`, of the route as it stands then, at no other
+// step, and stands at the route it is given; and that it reads the step
+// once as it begins to listen, for a pairing that completed before the
+// root's first effect ran. A browser holds the whole of it
+// (aPairingThatCompletesShowsTheStreamInThePairingsEntry of e2e/pair.spec.ts).
+describe("the root at a pairing's completion", () => {
+  it("theRootAsksCoreAtTheStepPairedAndStandsWhereItSays", () => {
+    const shell = readText("src/ui/App.tsx");
+    expect(shell).toContain("  useEffect(() => {\n"
+      + "    const taken = (step: PairingStep): void => {\n"
+      + "      if (step.name !== \"paired\") return;\n"
+      + "      const to = replaceWhenPaired(history, route.value);\n"
+      + "      if (to !== null) stand(to, false);\n"
+      + "    };\n"
+      + "    taken(app.pairing.step.get());\n"
+      + "    return app.pairing.step.subscribe(taken);\n"
+      + "  }, [app]);");
+    // The one place that asks it, and the one listener of the step that the root keeps.
+    expect(shell.match(/replaceWhenPaired\(/g)).toHaveLength(1);
+    expect(shell.match(/app\.pairing\.step\.subscribe\(/g)).toHaveLength(1);
   });
 });

@@ -21,6 +21,7 @@ import type { VNode } from "preact";
 import type { HistoryRowAction, HistoryRowView } from "../../core/history/screen";
 import type { RowPress } from "../../core/stream/stillness";
 import { Button } from "../look/Button";
+import { flag } from "../side/SessionRow";
 
 export interface HistoryRowProps {
   // The row, as core made it.
@@ -33,11 +34,6 @@ export interface HistoryRowProps {
   onOpen: (itemId: string) => void;
   // An action of the row, how the press came, and the button pressed.
   onAct: (itemId: string, action: HistoryRowAction, press: RowPress, opener: EventTarget | null) => void;
-}
-
-// A state's attribute: `true` while it holds, and no attribute otherwise.
-function flag(on: boolean): "true" | undefined {
-  return on ? "true" : undefined;
 }
 
 export function HistoryRow({ row, selected, busy, onOpen, onAct }: HistoryRowProps): VNode {

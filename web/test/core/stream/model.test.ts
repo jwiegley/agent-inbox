@@ -878,6 +878,37 @@ describe("the stream's model: this client's own", () => {
     expect([m.displayedIds, view(m).pill]).toEqual([ORDER.filter((id) => id !== notice), "1 new \u2191"]);
   });
 
+  // W7's Task 15 (M11): a snapshot may show an item settled out of the
+  // stream while the device's mark is still on it, since the flow lifts its
+  // mark only once its own call has ended. Until the mark lifts the write is
+  // not known here to have applied, so the item is held as the device's own.
+  // Where the mark then lifts on an item still settled, the write applied:
+  // the item is awaited no longer, and its later return, while the list
+  // holds, is an arrival. Where the mark lifts as the item comes back, as
+  // when hera refused the write, it is the device's own mark lifted, and the
+  // row is back in its place at once.
+  it("aSnapshotSettledWhileTheDevicesMarkIsOnIsHeldUntilTheMarkLifts", () => {
+    const notice = "page:0123456789abcdef0123456789abcdef";
+    const marked = marks({ sending: [notice] });
+    const settled = (): Item[] => changing(notice, { stream: null, state: "marked_read" });
+    const m = modelOf();
+    m.setHolding(true);
+    update(m, basicItems(), { local: marked });
+    update(m, settled(), { local: marked });
+    expect(m.awaitingReturn, "settled under the mark: held").toEqual(new Set([notice]));
+    update(m, settled());
+    expect(m.awaitingReturn, "the mark lifted on a settled item: let go").toEqual(new Set());
+    update(m, basicItems());
+    expect([m.displayedIds, view(m).pill]).toEqual([ORDER.filter((id) => id !== notice), "1 new \u2191"]);
+    // The mark lifts as the item comes back.
+    const refused = modelOf();
+    refused.setHolding(true);
+    update(refused, basicItems(), { local: marked });
+    update(refused, settled(), { local: marked });
+    update(refused, basicItems());
+    expect([refused.displayedIds, view(refused).pill, refused.awaitingReturn.size]).toEqual([ORDER, null, 0]);
+  });
+
   // What a filter's sheet offers its choices from (S5.5): the items of the
   // newest update whatever the filter hides, in the stream's true order, the
   // held arrivals among them and the items being sent left out, as the rows are.

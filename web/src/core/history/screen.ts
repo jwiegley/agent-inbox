@@ -16,12 +16,14 @@
 // the item it asks about only until it is answered, the root is covered or
 // the session purges.
 import type { KeyAction } from "../app/keyMap";
+import { Asked } from "../app/asked";
+import { openChatFromList } from "../app/openChat";
+import type { ChatAsker } from "../app/openChat";
 import type { Route } from "../app/routes";
 import type { InboxSession } from "../app/session";
-import { BottomStill } from "../chat/still";
-import type { AnswerFlow } from "../item/answerFlow";
 import * as L from "../lines";
 import { Cell } from "../observe";
+import { idleLine } from "../side/header";
 import type { KeyHolder } from "../side/keys";
 import { NO_MARKS } from "../stream/local";
 import { presentRow } from "../stream/row";
@@ -105,7 +107,7 @@ export interface HistoryScreenModel {
   recent: boolean;
   // The day so far.
   today: string | null;
-  // Why the pages are not hera's newest.
+  // Why the pages are not hera's newest; and, in its place, that the page is idle, while it is and no day is drawn.
   line: string | null;
   // A search that is being asked for: the words of what loads, in the rows' place.
   progress: string | null;
@@ -133,12 +135,20 @@ export interface HistoryScreenModel {
 // not come, hits that could not be read, no hit at all, and a later page
 // that did not come. Items of the history's own pages that could not be
 // read are counted only while no search is on, as the places count them.
-export function historyScreen(view: HistoryView, nowMs: number, timeZone: string): HistoryScreenModel {
+//
+// `idle` says that the page may show no text now, as the screen reads it of
+// the session; a caller that leaves it out says that it may. Every purge
+// empties the history's model, and a page that may show no text reads
+// nothing until John touches it: while no day is drawn on such a page the
+// line is the idle line, in the model's line's place and whatever that line
+// is, as on the Fleet's list (`idleLine` of side/header.ts; W7's Task 26).
+// It stands only over a list with no row, so no row's place counts it.
+export function historyScreen(view: HistoryView, nowMs: number, timeZone: string, idle: boolean = false): HistoryScreenModel {
   const search = view.search, results = search?.type === "found" ? search.results : null;
   const unreadable = search === null ? view.unreadable : results?.unreadable ?? 0;
   const days = view.days.map((day) => ({ startMs: day.startMs, at: formatWireTime(day.startMs), title: day.title, rows: day.items.map((item) => historyRow(item, nowMs, timeZone)) }));
   return {
-    searching: search !== null, typed: view.typed, recent: view.recent, today: view.today, line: view.line,
+    searching: search !== null, typed: view.typed, recent: view.recent, today: view.today, line: idleLine({ held: days.length > 0, idle }) ?? view.line,
     progress: search?.type === "asking" ? L.search : null,
     searchLine: search?.type === "failed" ? search.line : null,
     unreadable: unreadable > 0 ? L.itemsCouldNotBeRead(unreadable) : null,
@@ -152,6 +162,13 @@ export function historyScreen(view: HistoryView, nowMs: number, timeZone: string
 
 // The selected row of the History's list, which the keys act on: a screen's
 // own, held in memory, and by its item's id alone.
+//
+// A screen that goes because it pushed the screen now in front hands that id
+// to the model with its scroller's offset (HistoryPlace of model.ts; John's
+// decision J53), and the screen made anew at John's return sets its
+// selection from the place it takes (`select`). Such a row is selected on
+// the same terms as any: where the list draws it no more, having gone back
+// to its run or left a kept search meanwhile, the first `follow` lets it go.
 export class HistorySelection {
   // The id of the item whose row is selected; null while none is.
   readonly selected = new Cell<string | null>(null);
@@ -373,42 +390,30 @@ export interface UndoQuestion<O> { itemId: string; question: string; action: str
 // opens the question here (`ask`), draws what `drawn` gives it as the look's
 // one sheet, and makes the undo only on the item `confirm` hands it.
 //
-// The question comes under John's pointer, where the row's own button
-// stood, and a hurried second press would confirm it: its act takes nothing
-// for SETTLE_MS after it opens (still.ts's clock, begun at the open), is
-// drawn waiting meanwhile (`waits`), and `confirm` refuses a press made
-// then, whatever the drawing showed. Cancel starts no write and never waits.
-//
-// A sheet is a modal dialog, which the browser draws above the cover of a
-// hidden page: the drawing that covers the root draws none, and lets go of
-// the question for good, so that none opens again by itself when the page
-// is shown. And the question holds an item, with hera's words in it: a
-// purge of the session takes it away, as it takes everything hera served.
-//
-// An open and a close move `changes` on, by which a screen that reads it is
-// drawn again; letting go in `drawn` changes no cell, since the drawing
-// that asked is the one that draws without it. What a listener of `changes`
-// throws is handed to `onFault`, so that none stops a purge.
+// The question's wait and its cover are the one record's of a question
+// asked before an act (Asked of app/asked.ts), which this is a record over:
+// its act takes nothing for SETTLE_MS after it opens, where the row's own
+// button stood, and is drawn waiting meanwhile; the drawing that covers the
+// root draws none, and lets go of the question for good; and an open and a
+// close move `changes` on. What is this record's own: only an item that
+// offers the undo is asked about; the question's words; and the purge. The
+// question holds an item, with hera's words in it: a purge of the session
+// takes it away, as it takes everything hera served.
 export class UndoAsked<O> {
   // Counts the opens and the closes.
-  readonly changes = new Cell(0);
+  readonly changes: Cell<number>;
 
-  readonly #still: BottomStill;
-  readonly #now: () => number;
-  readonly #onFault: ((error: unknown) => void) | undefined;
+  // What is asked: the item, its decision's `D-n`, and the control that asked.
+  readonly #asked: Asked<{ item: Item; decision: string; opener: O | null }>;
   readonly #unsubscribe: () => void;
-  // What is asked: the item, its decision's `D-n`, and the control that asked; null while nothing is.
-  #asked: { item: Item; decision: string; opener: O | null } | null = null;
-  #gone = false;
 
   // `purges` is the session's count of purges; `now` the page's clock, in
   // milliseconds since the epoch; `onFault` is handed what a listener of
   // `changes` throws.
   constructor(purges: { subscribe: (listener: (count: number) => void) => () => void }, now: () => number, onFault?: (error: unknown) => void) {
-    this.#now = now;
-    this.#still = new BottomStill(now);
-    this.#onFault = onFault;
-    this.#unsubscribe = purges.subscribe(() => this.#close());
+    this.#asked = new Asked(now, onFault);
+    this.changes = this.#asked.changes;
+    this.#unsubscribe = purges.subscribe(() => void this.#asked.cancel());
   }
 
   // Asks before the `D-n undo` that `item` offers, `opener` being the
@@ -417,82 +422,53 @@ export class UndoAsked<O> {
   // no undo, and not once the screen has gone.
   ask(item: Item, opener: O | null): boolean {
     const undo = historyActions(item).find((action) => action.type === "undoDecision");
-    if (this.#gone || undo === undefined || undo.type !== "undoDecision") return false;
-    this.#asked = { item, decision: undo.decision, opener };
-    this.#still.moved();
-    this.#moved();
-    return true;
+    if (undo === undefined || undo.type !== "undoDecision") return false;
+    return this.#asked.ask({ item, decision: undo.decision, opener });
   }
 
   // Whether the question stands over the list: under it only Escape reaches
   // the list (section 8). It is asked at each press, and says so from the
   // open itself, drawn yet or not.
   covers(): boolean {
-    return this.#asked !== null;
+    return this.#asked.covers();
   }
 
   // Whether the question's act waits now.
   waits(): boolean {
-    return this.#asked !== null && this.#still.waits();
+    return this.#asked.waits();
   }
 
   // How long from now until the act's wait has had its time, when the screen is to be drawn again; null while it does not wait.
   waitsFor(): number | null {
-    return this.waits() ? this.#still.until - this.#now() : null;
+    return this.#asked.waitsFor();
   }
 
   // What stands in a drawing, `hidden` while the page is hidden and the
   // root covered: the question, or null for none. Under the cover the
   // question is let go of here, for good.
   drawn(hidden: boolean): UndoQuestion<O> | null {
-    if (hidden) this.#asked = null;
-    const asked = this.#asked;
-    if (asked === null) return null;
-    return { itemId: asked.item.id, question: undoConfirmation(asked.decision), action: L.undoDecision(asked.decision), waits: this.#still.waits(), opener: asked.opener };
+    const drawn = this.#asked.drawn(hidden);
+    if (drawn === null) return null;
+    const { item, decision, opener } = drawn.what;
+    return { itemId: item.id, question: undoConfirmation(decision), action: L.undoDecision(decision), waits: drawn.waits, opener };
   }
 
   // John confirmed: the item whose decision is to be undone, as its row was
   // drawn when he asked, and the question closes; null, with the question
   // left standing, while its act waits, and null with none asked.
   confirm(): Item | null {
-    const asked = this.#asked;
-    if (asked === null || this.#still.waits()) return null;
-    this.#close();
-    return asked.item;
+    return this.#asked.confirm()?.item ?? null;
   }
 
   // Cancel, Escape, the scrim and the close button: the question closes and nothing is sent. It says whether one stood.
   cancel(): boolean {
-    return this.#close();
+    return this.#asked.cancel();
   }
 
   // The screen has gone: the question goes with it, no purge is heard and nothing is asked again.
   gone(): void {
-    this.#gone = true;
-    this.#asked = null;
+    this.#asked.gone();
     this.#unsubscribe();
-  }
-
-  // Closes the question, if one stands, and says whether one did. What is
-  // held goes first, and the listeners are told after.
-  #close(): boolean {
-    if (this.#asked === null) return false;
-    this.#asked = null;
-    this.#moved();
-    return true;
-  }
-
-  // Tells the listeners of an open or a close. What one throws is handed on, and whoever opened or closed goes on.
-  #moved(): void {
-    try {
-      this.changes.set(this.changes.get() + 1);
-    } catch (error) {
-      try {
-        this.#onFault?.(error);
-      } catch {
-        // Nothing is left to tell.
-      }
-    }
   }
 }
 
@@ -502,14 +478,14 @@ export class UndoAsked<O> {
 // pushes the chat's screen (S5.4, S6.9; C3.3): an answered question cannot
 // be unanswered, so the history offers Chat, to send a correction.
 //
-// hera is asked through the flow, which reads a failed call in its one
-// place. A refusal's line goes to the session's passing line, the page's
-// notice, as it stands, and nothing else is asked. Chat opened on the item
-// is a correction of John's answer to it, which the session is told (S5.6).
-// A chat whose path cannot be had puts the line the session gives for it
-// there too (`tagOf`).
+// hera is asked by the one opener of a chat asked from a list
+// (openChatFromList of app/openChat.ts), as the History's: it asks through
+// the flow, says a refusal's line and the line of a chat whose path cannot
+// be had on the session's passing line, the page's notice, and tells the
+// session that Chat opened on the item is a correction of John's answer to
+// it (S5.6).
 //
-// Each of the two waits may last seconds. Only with both behind it is it
+// Each of its two waits may last seconds. Only with both behind it is it
 // judged whether the chat is still pushed: while the History is still in
 // front (`inFront`, the screen's to say, false once it has gone), so that a
 // chat asked on the History never comes over a root or an item John has
@@ -518,15 +494,16 @@ export class UndoAsked<O> {
 // read Positron text after the purge. The chat is then pushed at its own
 // tag's path with its id and nothing else, as a chat that was not held: no
 // held Chat's return stands over it.
-export async function openHistoryChat(session: Pick<InboxSession, "line" | "shows" | "heldChatPushed" | "chatOpenedOn" | "tagOf"> & { flow: Pick<AnswerFlow, "openChat"> },
-  item: Item, inFront: () => boolean, push: (to: Route, state: JsonValue) => void): Promise<void> {
-  const opened = await session.flow.openChat(item);
-  if (opened.type === "refused") return session.line.set(opened.line);
-  void session.chatOpenedOn(item.id);
-  const found = await session.tagOf(opened.chatId);
-  if (found.tag === null) return session.line.set(found.line);
-  const tag = found.tag;
-  if (!inFront() || !session.shows.get()) return;
+//
+// `push` is called here only, with every check behind it. The History's
+// screen hands its own, which notes that the screen is the one pushing
+// before it pushes (J53): so the History keeps its search, its selected row
+// and its place under a chat it did open, and under none that was refused,
+// had no path, or came back after John had gone elsewhere.
+export async function openHistoryChat(session: ChatAsker & Pick<InboxSession, "shows" | "heldChatPushed">, item: Item, inFront: () => boolean,
+  push: (to: Route, state: JsonValue) => void): Promise<void> {
+  const opened = await openChatFromList(session, { item, sessionId: null, from: "history" });
+  if (opened.chatId === null || !inFront() || !session.shows.get()) return;
   session.heldChatPushed.set(null);
-  push({ name: "item", tag }, { v: 1, item_id: opened.chatId });
+  push({ name: "item", tag: opened.tag }, { v: 1, item_id: opened.chatId });
 }

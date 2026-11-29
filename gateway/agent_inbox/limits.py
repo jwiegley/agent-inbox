@@ -27,6 +27,7 @@ from agent_inbox.store import meta_get, meta_set, txn
 from agent_inbox.vocab import GatewayError
 
 BUCKETS_MOST = 1024  # the addresses' buckets kept before those that are full again are dropped (`AddressLimiter`)
+ADDRESS_BURST_PART = 5  # C3.1: an address's burst is this part of its requests a minute, 60 of production's 300
 DEVICE_PER_MINUTE, DEVICE_BURST = 600, 120  # C3.1: a device's signed requests in `loopback` mode (`DeviceRequests`)
 TYPED_PER_MINUTE, TYPED_BURST = 15, 5  # §13.9: a device's typed operations
 RISKY_PER_MINUTE, RISKY_BURST = 2, 2  # §13.9: a device's risky answers
@@ -98,6 +99,13 @@ class AddressLimiter:
     def __init__(self, per_minute: int = 300, burst: int = 60) -> None:
         self.per_minute, self.burst = per_minute, burst
         self._buckets: dict[str, TokenBucket] = {}
+
+    @classmethod
+    def of(cls, cfg: Config) -> "AddressLimiter":
+        """The limiter of the gateway that runs under `cfg` (C3.1's Caps): the configuration's `address_per_minute`
+        a minute, which is 300 in production and wherever gateway.toml names none, and development's own number
+        where its file gives one (C4.6), with bursts of a fifth of it, in whole requests."""
+        return cls(cfg.address_per_minute, cfg.address_per_minute // ADDRESS_BURST_PART)
 
     def take(self, address: str, now: float) -> bool:
         """Spend a request of `address` at `now` if it has one, and say whether it had; before that, the drop of the

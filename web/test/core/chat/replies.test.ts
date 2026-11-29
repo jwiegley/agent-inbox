@@ -9,14 +9,17 @@ import { describe, expect, it } from "vitest";
 import { chatEntries } from "../../../src/core/chat/entries";
 import { ChatModel } from "../../../src/core/chat/model";
 import type { ChatView } from "../../../src/core/chat/model";
-import { chipsWait, ownReplies } from "../../../src/core/chat/replies";
+import { chipsWait, ownReplies, watchOwnReplies } from "../../../src/core/chat/replies";
 import { AnswerFlow } from "../../../src/core/item/answerFlow";
 import { GatewayClient } from "../../../src/core/net/client";
+import { Cell } from "../../../src/core/observe";
 import { SETTLE_MS } from "../../../src/core/settle";
 import { openDb } from "../../../src/core/store/db";
 import { DraftStore } from "../../../src/core/store/drafts";
 import { MarksStore } from "../../../src/core/store/marks";
 import { Outbox } from "../../../src/core/store/outbox";
+import { DEFAULT_SETTINGS } from "../../../src/core/store/settings";
+import type { Settings } from "../../../src/core/store/settings";
 import type { ChatMessage } from "../../../src/core/wire/events";
 import { decodeItem } from "../../../src/core/wire/item";
 import type { Item } from "../../../src/core/wire/item";
@@ -34,7 +37,7 @@ const LIST = ["Go ahead", "Not now", "Show me the whole diff before you commit"]
 function view(over: Partial<ChatView> = {}): ChatView {
   return { id: "chat:e6f7a8b9-1794060000", title: "archive-migrate", navigationTitle: "archive-migrate", positron: false, listed: true, more: false,
     entries: chatEntries(handover, "UTC"), firstUnreadId: null, draft: "", bottom: { type: "doneForNow" }, quickReplies: [], liveLine: null, prompt: null, line: null,
-    leaveTitle: "Done for now", waits: false, sendWaits: false, ...over };
+    leaveTitle: "Done for now", queued: false, offersPane: false, waits: false, sendWaits: false, ...over };
 }
 
 // John's message of the handover chat in the state `state`.
@@ -68,6 +71,8 @@ describe("John's own quick replies", () => {
     expect(disabled({ entries: chatEntries([...handover.slice(0, 2), johns("in_hold")], "UTC") })).toBe(true);
     for (const settled of ["sending", "sent", "held_unsent", "refused", "cancelled"])
       expect(disabled({ entries: chatEntries([...handover.slice(0, 2), johns(settled)], "UTC") }), settled).toBe(false);
+    // And while a message of his waits in the outbox, which the list does not show (W7's Task 22).
+    expect(disabled({ queued: true })).toBe(true);
     // The bottom waits (D4).
     expect(disabled({ waits: true })).toBe(true);
     // The chat takes no text: it needs the pane, or it is not listed.
@@ -94,6 +99,8 @@ describe("the chat's own chips", () => {
     expect(chipsWait(view({ ...chips, entries: chatEntries([...handover.slice(0, 2), johns("in_hold")], "UTC") }), false)).toBe(true);
     for (const settled of ["sending", "sent", "held_unsent", "refused", "cancelled"])
       expect(chipsWait(view({ ...chips, entries: chatEntries([...handover.slice(0, 2), johns(settled)], "UTC") }), false), settled).toBe(false);
+    // A message of John's waits in the outbox, where the list shows none of it (W7's Task 22).
+    expect(chipsWait(view({ ...chips, queued: true }), false)).toBe(true);
   });
 });
 
@@ -136,5 +143,47 @@ describe("John's own quick replies under a chat's model", () => {
     expect(strip().disabled).toBe(true);
     await clock.advance(1);
     expect(strip()).toEqual({ words: LIST, disabled: false });
+  });
+
+  // W7's Task 22 (the fix wave's m25, second half): John's list is one for every chat, and its editor stands in
+  // Settings, in this tab under no chat and in any other tab beside one. A change of the list that reaches a chat that
+  // stands changes the words of its strip where they stood: the bottom moved, and nothing there takes a tap for a
+  // settle time. Only another list is such a change: the settings are set whole for any of them.
+  it("aChangeOfTheOwnListBeginsTheBottomsWait", async () => {
+    const { model, clock } = await modelOf(rawMessagesOf(CHAT).slice(0, 2));
+    await clock.advance(SETTLE_MS);
+    const settings = new Cell<Settings>({ ...DEFAULT_SETTINGS, quick_replies: LIST });
+    const strip = (): { words: string[]; disabled: boolean } => ownReplies(model.view.get(), false, settings.get().quick_replies, false);
+    const unwatch = watchOwnReplies(settings, () => model.ownRepliesChanged());
+    expect([model.view.get().waits, strip()]).toEqual([false, { words: LIST, disabled: false }]);
+    const until = model.still.until;
+    // Another setting, and the same words in a list of its own: nothing of the strip changed.
+    settings.set({ ...settings.get(), hold_seconds: 5 });
+    settings.set({ ...settings.get(), quick_replies: [...LIST] });
+    expect([model.view.get().waits, model.still.until]).toEqual([false, until]);
+    // The first reply is another word: the strip draws it, and takes no tap until the bottom has had its time.
+    await clock.advance(1000);
+    const edited = ["Hold on", ...LIST.slice(1)];
+    settings.set({ ...settings.get(), quick_replies: edited });
+    expect([model.view.get().waits, model.still.until, strip()]).toEqual([true, clock.now() + SETTLE_MS, { words: edited, disabled: true }]);
+    await clock.advance(SETTLE_MS - 1);
+    expect(strip().disabled).toBe(true);
+    await clock.advance(1);
+    expect([model.view.get().waits, strip()]).toEqual([false, { words: edited, disabled: false }]);
+    // A reply taken out, and the order turned, are changes; and a screen that has gone is told of none.
+    settings.set({ ...settings.get(), quick_replies: edited.slice(1) });
+    expect(model.view.get().waits).toBe(true);
+    await clock.advance(SETTLE_MS);
+    settings.set({ ...settings.get(), quick_replies: [...edited.slice(1)].reverse() });
+    expect(model.view.get().waits).toBe(true);
+    await clock.advance(SETTLE_MS);
+    unwatch();
+    settings.set({ ...settings.get(), quick_replies: [] });
+    expect(model.view.get().waits).toBe(false);
+    // A closed model's bottom moves no more.
+    model.close();
+    const closedAt = model.still.until;
+    model.ownRepliesChanged();
+    expect(model.still.until).toBe(closedAt);
   });
 });

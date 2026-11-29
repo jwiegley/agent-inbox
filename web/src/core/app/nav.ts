@@ -1,13 +1,15 @@
 // The navigation's rules (the look-and-feel addendum, 3.1 and 14): the five
 // roots in their order, which root a route belongs to, the count each entry
 // carries, when a change of root moves the focus to the screen's heading, and
-// the count the page's title carries; and which click on an anchor of the
-// page's own the page follows itself. Nothing here names the browser: Nav.tsx
-// draws the entries and App.tsx moves the focus and writes the title.
+// the count the page's title carries; which click on an anchor of the page's
+// own the page follows itself; and what going to a root comes to in the
+// browser's history. Nothing here names the browser: Nav.tsx draws the
+// entries and App.tsx moves the focus, writes the title and the entry.
 import { fleet, health, inbox, read, settings } from "../lines";
 import type { Counts } from "../wire/sync";
 import type { Layout } from "./layout";
-import type { Route } from "./routes";
+import { pushedOver } from "./routes";
+import type { HistoryState, Route } from "./routes";
 
 // A root: a screen the navigation leads to, by its route's name.
 export type Root = "stream" | "history" | "fleet" | "health" | "settings";
@@ -37,6 +39,24 @@ export function rootOf(route: Route["name"]): Root | null {
     default:
       return route;
   }
+}
+
+// What going to the root `to` comes to, by its entry of the navigation or by
+// its keys (`G` then a letter, Cmd and a digit), on a page whose route is
+// named `shown` and whose entry in front holds `entry` (as cleanHistoryState
+// gave it): whether a new entry is written, at the root's path, with a state
+// that holds nothing (pushRoute).
+//
+// - From any other route, an item's among them: a new entry.
+// - On the root itself with a screen pushed over it, by the routes' own
+//   sign of one (pushedOver): a session's detail, a steward's, a topic or a
+//   pane, and the router review over Health. A new entry too, so that the
+//   root's own screen is what is shown, and Back returns to the screen that
+//   was pushed. The Fleet's entry pressed from a row's screen is this, and
+//   so is Health's pressed under the review.
+// - On the root itself with nothing over it: none, the root is in front.
+export function rootStep(shown: Route["name"], to: Root, entry: HistoryState): { entry: boolean } {
+  return { entry: shown !== to || pushedOver(entry) };
 }
 
 // The count beside each entry; 0 draws no badge. The Inbox entry carries the

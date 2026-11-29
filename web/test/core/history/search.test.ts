@@ -10,6 +10,7 @@
 // outside ASCII is written as its escape: the middle dot is "\u00B7".
 import { describe, expect, it } from "vitest";
 import { HistorySearch, SEARCH_DEBOUNCE_MS, SEARCH_LIMIT, hasNothing, phaseFor, searchAsking, searchLine, trimmedQuery } from "../../../src/core/history/search";
+import { failedLine } from "../../../src/core/item/answerFlow";
 import type { SearchPhase, SearchResults } from "../../../src/core/history/search";
 import * as L from "../../../src/core/lines";
 import type { HistoryResponse } from "../../../src/core/wire/history";
@@ -234,9 +235,13 @@ describe("HistorySearchTests.swift", () => {
   // refusal of hera's own is its line; the Swift's `transport` is `lost`, and
   // shows the connection's line; its `decoding` is `unreadable`, which shows
   // the connection's line too where the Swift shows `Search failed.`; its
-  // `notPaired` is `dropped`, which shows nothing; and its cancelled call has
-  // no counterpart, a call here being given no signal (F4): the reading
-  // nearest to it is `unsent`, which shows nothing either.
+  // `notPaired` is `dropped`, which shows nothing; and its cancelled call,
+  // which ends nothing, is no reading of the flow's: since W7's Task 27 the
+  // model aborts the ask of a search John has typed past and reads nothing
+  // of it, before this function is asked
+  // (`aSearchTypedPastIsAbortedOnTheWire` of model.test.ts). The flow reads
+  // an aborted call as `lost`, which shown here would be the connection's
+  // line.
   it("theLineOfAFailureIsHerasOwnOrTheDevicesOwn", () => {
     const body = decodeRefusal(parseJson('{"error":{"code":"unauthorized","reason":"Not allowed.","args":{}}}'));
     let asked = 0;
@@ -311,6 +316,26 @@ describe("HistorySearchTests.swift", () => {
 });
 
 describe("a search's state, what the cases above leave open", () => {
+  // W7's Task 27: the one reader of a failed call's line (`failedLine` of
+  // item/answerFlow.ts, beside the flow's `call`, the one place a failed call
+  // is read), which the search, the history's pages, the Fleet and the
+  // router review each wrote out word for word. It gives hera's own reason
+  // as it stands, and null for every other failure, whose line is the
+  // caller's to choose: the connection's, for all four.
+  it("theOneReaderOfAFailedCallGivesHerasOwnReasonOrNone", () => {
+    const body = decodeRefusal(parseJson('{"error":{"code":"unauthorized","reason":"Not allowed.","args":{}}}'));
+    expect(failedLine({ type: "refused", status: 403, refusal: body })).toBe("Not allowed.");
+    // hera's own 500 carries her code, and is her refusal.
+    expect(failedLine({ type: "refused", status: 500, refusal: body })).toBe("Not allowed.");
+    // A refusal that something between the page and hera composed is no word of hera's; nor is any other end of a call.
+    expect(failedLine({ type: "refused", status: 403, refusal: unreadableRefusal(403) })).toBeNull();
+    expect([failedLine({ type: "lost" }), failedLine({ type: "unreadable" }), failedLine({ type: "unsent" }), failedLine({ type: "unsent", cause: "journal" }),
+      failedLine({ type: "dropped" }), failedLine({ type: "accepted", value: null })]).toEqual([null, null, null, null, null, null]);
+    // The search's line is that reader's, and the connection's where it gives none.
+    expect(searchLine({ type: "refused", status: 403, refusal: body }, () => "the connection's")).toBe(failedLine({ type: "refused", status: 403, refusal: body }));
+    expect(searchLine({ type: "refused", status: 403, refusal: unreadableRefusal(403) }, () => "the connection's")).toBe("the connection's");
+  });
+
   it("a search waits 400 ms after the last character and asks for 200 items a page", () => {
     expect([SEARCH_DEBOUNCE_MS, SEARCH_LIMIT]).toEqual([400, 200]);
   });

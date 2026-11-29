@@ -27,8 +27,10 @@
 // - the stream's own controls (S5.5, S5.6, S9.5; C3.3): the filter, with its
 //   bar while one is on; what each row offers without being opened, its own
 //   buttons and its menu; the review of the answers not sent; and Select,
-//   which marks the notices picked read together; and, on touch, the swipe
-//   on a row (SwipeRow.tsx), whose answer is the session's swipe answer.
+//   which marks the notices picked read together, and ends only once hera
+//   holds that write (pickedBatch and picksAfter of ui/keys.ts); and, on
+//   touch, the swipe on a row (SwipeRow.tsx), whose answer is the session's
+//   swipe answer.
 //   Which of them stands over the list, the filter, the review or a row's
 //   menu, is core's own record (stream/over.ts), which the screen opens and
 //   shuts and reads in each drawing. A sheet among them, the review and in
@@ -61,19 +63,20 @@
 import { useSignal } from "@preact/signals";
 import type { VNode } from "preact";
 import { useEffect, useMemo, useRef } from "preact/hooks";
+import { copyId } from "../../core/app/copyId";
 import type { InboxApp } from "../../core/app/inboxApp";
 import type { KeyAction } from "../../core/app/keyMap";
 import type { Layout } from "../../core/app/layout";
+import { openChatFromList } from "../../core/app/openChat";
 import type { Route } from "../../core/app/routes";
 import type { InboxSession } from "../../core/app/session";
-import { MOST_IN_A_BATCH, canBatch } from "../../core/history/noticeActions";
 import { paneSession } from "../../core/item/canAct";
 import * as L from "../../core/lines";
 import { filterChoices } from "../../core/stream/choices";
 import { DrawnStream, KEPT_FOR_MS } from "../../core/stream/drawn";
 import type { Run } from "../../core/stream/local";
 import type { StreamView } from "../../core/stream/model";
-import { focusGoesBack, StreamOver } from "../../core/stream/over";
+import { focusAtShut, focusGoesBack, StreamOver } from "../../core/stream/over";
 import { PointersDown } from "../../core/stream/pointers";
 import type { RowAction } from "../../core/stream/rowActions";
 import { RowWrites } from "../../core/stream/rowWrites";
@@ -81,11 +84,10 @@ import { ARRIVED_FOR_MS, headerParts, returnStep, rowOfTag, standsAsSheet, still
 import type { LinkArrival, ReturnPlace, ScreenRow } from "../../core/stream/screen";
 import { clearOfItsFoot, rowInView, selectedRow, StreamSelection } from "../../core/stream/selection";
 import type { RowPress } from "../../core/stream/stillness";
-import type { Item } from "../../core/wire/item";
 import type { JsonValue } from "../../core/wire/json";
 import { copyText } from "../../ports";
 import { signalOf } from "../cells";
-import { takerOf } from "../keys";
+import { escapeOrder, pickedBatch, picksAfter, takerOf } from "../keys";
 import type { KeyTaker } from "../keys";
 import { Button } from "../look/Button";
 import { EndLine } from "./EndLine";
@@ -184,6 +186,8 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   const over = useMemo(() => new StreamOver((id) => writes.still.movesOf(id)), [writes]);
   // The notices picked to be marked read together; null while Select is off.
   const picking = useSignal<ReadonlySet<string> | null>(null);
+  // The write of a batch of them is out: Mark read waits, drawn so, until it has its answer.
+  const reading = useSignal(false);
   // Moves on each time a wait may have had its time, which draws the screen again; and the timer that moves it, with when it is due.
   const settled = useSignal(0);
   const settling = useRef<{ timer: number; due: number } | null>(null);
@@ -459,20 +463,18 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   };
 
   // Chat, where it types nothing (S6.9): hera opens the chat, and the chat's
-  // item is pushed. A refusal's line is this screen's to show, for 2 s, and
-  // so is the line of a chat whose path cannot be had while hera is not heard.
-  // Each of the two may wait on hera for seconds: the chat's screen is pushed
-  // only where the page still stands where the press was made, and never
-  // over an item John has opened meanwhile or a root he has gone to.
+  // item is pushed. hera is asked by the one opener of a chat asked from a
+  // list (openChatFromList of core/app/openChat.ts), as the stream's: a
+  // refusal's line is the session's passing line, shown for 2 s, and so is
+  // the line of a chat whose path cannot be had while hera is not heard.
+  // Each of its two waits may last seconds: the chat's screen is pushed only
+  // where the page still stands where the press was made, and never over an
+  // item John has opened meanwhile or a root he has gone to.
   const chat = async (itemId: string): Promise<void> => {
     const item = writes.item(itemId), began = shownTag;
     if (item === null) return;
-    const opened = await session.flow.openChat(item);
-    if (opened.type === "refused") return session.line.set(opened.line);
-    const found = await session.tagOf(opened.chatId);
-    if (found.tag === null) return session.line.set(found.line);
-    const tag = found.tag;
-    if (stillWhere(began, standing.current)) push({ name: "item", tag }, { v: 1, item_id: opened.chatId });
+    const opened = await openChatFromList(session, { item, sessionId: null, from: "stream" });
+    if (opened.chatId !== null && stillWhere(began, standing.current)) push({ name: "item", tag: opened.tag }, { v: 1, item_id: opened.chatId });
   };
 
   // Open pane: the pane of the session that asks the item, pushed over it.
@@ -486,6 +488,8 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // shuts, or by a button a swipe left. One that starts a write is the rows'
   // to judge and to make, by how the press came (stream/rowWrites.ts);
   // opening the row, its pane and Copy id start none, and are never held.
+  // Copy id says what became of the copy on the page's passing notice, as
+  // core has it (copyId of core/app/copyId.ts; J62).
   const act = (itemId: string, action: RowAction, press: RowPress): void => {
     shut();
     if (writes.act(itemId, action, press)) return;
@@ -494,7 +498,7 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
       case "open": return open(itemId);
       case "chat": return writes.run(itemId, press, () => chat(itemId));
       case "openPane": return openPane(itemId);
-      case "copyId": return void copyText(itemId);
+      case "copyId": return void copyId(itemId, copyText, session.line);
       // Every other action starts a write, which the rows have made or refused already.
       default: return;
     }
@@ -508,8 +512,8 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   const swipeAnswer = (itemId: string, key: string, full: boolean, clicks: number): void => writes.swipeAnswer(itemId, key, full, clicks);
 
   // Select: notices are picked, each by its row's checkbox, and marked read
-  // together under one hold and one Undo (C3.3). The pick goes with the
-  // write, and so does Select.
+  // together under one hold and one Undo (C3.3). The picks go, and Select
+  // with them, only once hera holds the write.
   const toggleSelect = (): void => {
     picking.value = picking.value === null ? new Set<string>() : null;
   };
@@ -519,20 +523,26 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     else next.delete(itemId);
     picking.value = next;
   };
-  // The notices picked that the stream still holds, in its order: a batch's
-  // most at most. Whether they make a batch is core's to say (`canBatch`),
-  // for the button and for the write.
-  const pickedNotices = (): Item[] => {
+  // Mark read: the batch the picks make is plain code's to say, for the
+  // button and for the write (pickedBatch of ui/keys.ts: the notices picked
+  // that the stream still holds, in its order, a batch's most at the most),
+  // and so is what stays picked once the write has its answer (picksAfter):
+  // nothing, and Select ends, once hera holds it, but for the picks past a
+  // batch's most, which stay picked for the next press; and every pick as it
+  // was where hera refused the batch or was not reached, under the line the
+  // flow shows for that. The button waits from the press until the answer,
+  // so that one batch is sent once.
+  const readPicked = async (): Promise<void> => {
     const picked = picking.value;
-    if (picked === null) return [];
-    return stream.rows.filter((item) => item.kind === "notice" && picked.has(item.id)).slice(0, MOST_IN_A_BATCH);
-  };
-  const readPicked = (): void => {
-    const notices = pickedNotices();
-    if (!canBatch(notices)) return;
-    const ids = notices.map((item) => item.id);
-    picking.value = null;
-    void session.flow.write({ type: "readBatch", ids }, null);
+    const ids = picked === null ? null : pickedBatch(picked, stream.rows);
+    if (ids === null || reading.value) return;
+    reading.value = true;
+    try {
+      const result = await session.flow.write({ type: "readBatch", ids }, null);
+      picking.value = picksAfter(picking.value, stream.rows, ids, result.type === "held");
+    } finally {
+      reading.value = false;
+    }
   };
 
   // The row of the item `itemId`, as it stands in the list.
@@ -572,7 +582,9 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
 
   // An action of the key map, while this screen is in front (section 8); it
   // says whether the key was taken. Escape shuts what stands over the list,
-  // and then ends Select. Every other is the selection's to judge, on the
+  // and then ends Select: the order is plain code's (escapeOrder of
+  // ui/keys.ts), of what core's record says stands there at the press, by
+  // its kind. Every other is the selection's to judge, on the
   // rows as they were last drawn, which the rows' writes hand it
   // (stream/rowWrites.ts's key); an answer, a Mark read and a chat's Done
   // for now are made there, an answer by the keyboard's path, on the row as
@@ -584,10 +596,19 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   const onKey = (action: KeyAction): boolean => {
     stream.touched(now());
     if (action.type === "escape") {
-      if (!over.covers() && picking.value === null) return false;
-      if (over.covers()) shut();
-      else picking.value = null;
-      return true;
+      const kind = over.kind(layout);
+      switch (escapeOrder({ sheet: kind === "sheet", menu: kind === "menu", panel: kind === "panel", select: picking.value !== null })) {
+        case "sheet":
+        case "menu":
+        case "panel":
+          shut();
+          return true;
+        case "select":
+          picking.value = null;
+          return true;
+        case "back":
+          return false;
+      }
     }
     const effect = writes.key(action, selection, { model: stream, openGroups: openGroups.value, local: session.local.get(), focused: focusedRow, inView });
     if (effect === null) return false;
@@ -698,14 +719,14 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // whose own press shuts it; a sheet is a modal dialog, which keeps the
   // focus and hears its scrim itself. Once nothing stands there, the control
   // that opened it has the focus again, where the shutting left the focus
-  // nowhere (over.ts's focusGoesBack): this effect runs once the page is
+  // nowhere (over.ts's focusGoesBack, of where the focus stands as this
+  // reads it off the page, focusAtShut): this effect runs once the page is
   // painted, a frame after the shut, and a row that a key gave the focus in
   // that frame keeps it, as does a control that was pressed to shut a panel.
   const what = menuId !== null ? "menu:" + menuId : filtering ? (standsAsSheet("filter", layout) ? "sheet" : "panel") : reviewing ? "sheet" : null;
   useEffect(() => {
     if (what === null) {
-      const active = document.activeElement, where = active === null || active === document.body ? "nowhere" : "elsewhere";
-      if (focusGoesBack(where)) opener.current?.focus();
+      if (focusGoesBack(focusAtShut(document.activeElement, document.body))) opener.current?.focus();
       opener.current = null;
       return undefined;
     }
@@ -753,7 +774,11 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
       <div class="stream-tools">
         <Button variants={["quiet"]} icon="filter" testid="filter-open" expanded={filtering} onClick={toggleFilter}>{L.filter}</Button>
         <Button variants={["quiet"]} testid="stream-select" onClick={toggleSelect}>{picked === null ? L.select : L.done}</Button>
-        {picked !== null && <Button variants={["primary"]} testid="select-read" disabled={!canBatch(pickedNotices())} onClick={readPicked}>{L.markReadAction}</Button>}
+        {picked !== null && (
+          <Button variants={["primary"]} testid="select-read" disabled={pickedBatch(picked, stream.rows) === null} busy={reading.value} onClick={() => void readPicked()}>
+            {L.markReadAction}
+          </Button>
+        )}
         {filtering && <FilterSheet layout={layout} choices={filterChoices(stream.unfiltered)} filter={view.filter} onChange={(filter) => stream.setFilter(filter)} onDone={shut} />}
       </div>
       {screen.filterBar !== null && <FilterBar line={screen.filterBar} onClear={() => stream.setFilter(null)} />}

@@ -257,16 +257,21 @@ const TAKEOVER_MS = 5_000;
 // in a browser without service workers. Until the registration is known,
 // and where it is null or rejects, no worker waits and none is found.
 //
+// - registered: false once the registration is known to be null or to have
+//   rejected; true before that is known, and for a registration that was
+//   made. Only a registration that failed says that the page has no worker.
 // - update: the registration's own look for a new worker; what the browser
 //   rejects it with is the caller's.
 // - waiting: whether the registration holds a waiting worker now.
-// - activateWaiting: posts `{ t: "skipWaiting" }` to the waiting worker, the
-//   message the worker takes over at (sw/handlers.ts), and resolves once
-//   that worker's state is `activated`, or `redundant`, as it is for a
-//   worker that was replaced and will never take over, or after
-//   TAKEOVER_MS at the latest; at once where none waits. It leaves no timer
-//   and no listener behind. Whether the worker took over is not said by the
-//   promise: `waiting` says whether one still waits.
+// - activateWaiting: posts `{ t: "skipWaiting", bundle }` to the waiting
+//   worker, the message a worker of `bundle` takes over at and a worker of
+//   another bundle ignores (sw/handlers.ts), and resolves once that
+//   worker's state is `activated`, or `redundant`, as it is for a worker
+//   that was replaced and will never take over, or after TAKEOVER_MS at the
+//   latest, as it is for a worker of another bundle; at once where none
+//   waits. It leaves no timer and no listener behind. Whether the worker
+//   took over is not said by the promise: `waiting` says whether one still
+//   waits.
 // - onWaiting: `listener` is told when a worker the registration found
 //   reaches `installed` while another is active, which is when it comes to
 //   wait; and once at the start, where one already waits when the
@@ -277,12 +282,17 @@ export function browserWorker(registration: Promise<WorkerRegistration | null>, 
   if (container === undefined) return null;
   // The registration once it is known; null before, and for none.
   let known: WorkerRegistration | null = null;
+  // The registration is known to be none.
+  let failed = false;
   const told = new Set<() => void>();
   // The workers whose install is followed, each once.
   const followed = new WeakSet<RegisteredWorker>();
   const settled = registration.catch(() => null).then((made) => {
     known = made;
-    if (made === null) return null;
+    if (made === null) {
+      failed = true;
+      return null;
+    }
     const follow = (): void => {
       const found = made.installing;
       if (found === null || followed.has(found)) return;
@@ -300,11 +310,12 @@ export function browserWorker(registration: Promise<WorkerRegistration | null>, 
     return made;
   });
   return {
+    registered: () => !failed,
     update: async () => {
       await (await settled)?.update();
     },
     waiting: () => known !== null && known.waiting !== null,
-    activateWaiting: () => {
+    activateWaiting: (bundle) => {
       const waiting = known === null ? null : known.waiting;
       if (waiting === null) return Promise.resolve();
       return new Promise<void>((resolve) => {
@@ -318,7 +329,7 @@ export function browserWorker(registration: Promise<WorkerRegistration | null>, 
         };
         const timer = timers.setTimeout(over, TAKEOVER_MS);
         waiting.addEventListener("statechange", changed);
-        waiting.postMessage({ t: "skipWaiting" });
+        waiting.postMessage({ t: "skipWaiting", bundle });
       });
     },
     onWaiting: (listener) => {

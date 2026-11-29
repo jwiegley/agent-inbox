@@ -5,6 +5,8 @@
 // are one table, WRITES: an answer, a Reply, a held Chat, a message, a Send
 // again, and an answer and a message of the outbox as its flush sends them.
 // In each the id the journal holds is the id read off the body hera was sent.
+// The writes that are neither an answer nor a message are a second table,
+// OTHER_WRITES, sixteen calls, each under the `write_id` it names.
 //
 // Every test has an app of its own, paired as the device 7c1e2b9a40d3 over a
 // database of its own and the scripted hera (test/support/app.ts), visible
@@ -27,7 +29,9 @@ import { AnswerFlow, unsentLine } from "../../../src/core/item/answerFlow";
 import type { CallResult, FlowResult, HeldChat } from "../../../src/core/item/answerFlow";
 import { ItemCopies } from "../../../src/core/item/copies";
 import type { Shown } from "../../../src/core/item/copies";
-import { cancelHold, markRead } from "../../../src/core/net/endpoints";
+import { approveRouter, cancelHold, chatDone, deletePushSubscription, drop, markRead, markReadBatch, more, openChat, pushTest, putPushSubscription,
+  startChat, typeDigest, undoDecision } from "../../../src/core/net/endpoints";
+import type { Endpoint } from "../../../src/core/net/endpoints";
 import { JournalError } from "../../../src/core/security/journal";
 import { openDb, requested } from "../../../src/core/store/db";
 import { DraftStore } from "../../../src/core/store/drafts";
@@ -51,7 +55,7 @@ const POLL = "qna:2b3b5c56de32", PERMISSION = "qna:4e7a1c9b0d2f", MENU = "qna:c1
 const JOHNS_HELD = "8e9f0a1b-2c3d-4e4f-9a5b-6c7d8e9f0a1b";
 // The chat hera names for a held Chat on the dialog: its session's.
 const PERMISSION_CHAT = "chat:c3d4e5f6-1794010000";
-const H = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b";
+const H = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", H2 = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d";
 // The clock's time as a test begins: the chat's bottom has waited its settle time since the chat was listed at T0.
 const START = T0 + SETTLE_MS;
 
@@ -120,7 +124,7 @@ const listed = (of: ChatModel): string[] => view(of).entries.map(entryId);
 
 // The tap of a list that drew what `of` shows now; null for a chat that is not listed.
 function tapOn(of: ChatModel): ShownAtTap | null {
-  const drawn = new DrawnList();
+  const drawn = new DrawnList(view(of).id);
   drawn.commit(view(of).entries, view(of).listed);
   return drawn.takeAtTap();
 }
@@ -145,16 +149,20 @@ const journalled = (): Promise<IDBValidKey[]> => requested(b.db.transaction("jou
 // The outbox's records as the store keeps them, the mark of a send tried among their keys.
 const waiting = (): Promise<unknown[]> => recordsOf(b.db, "outbox");
 
-// From here on the journal keeps nothing, as a database whose storage is
-// full: every record rejects, and `tried` counts them.
-function theJournalKeepsNothing(): { tried: () => number } {
+// From here on the journal of `of`, the first window's unless another is
+// given, keeps nothing, as a database whose storage is full: every record
+// rejects, and `tried` counts them.
+function theJournalKeepsNothing(of: InboxApp = app): { tried: () => number } {
   let tried = 0;
-  app.journal.record = () => {
+  of.journal.record = () => {
     tried += 1;
     return Promise.reject(new JournalError(new Error("QuotaExceededError")));
   };
   return { tried: () => tried };
 }
+
+// Whether a record of the outbox carries the mark of a send tried, as a key of its own.
+const marked = (record: unknown): boolean => Object.hasOwn(record as object, "tried");
 
 // hera cannot be reached: the stream ends and the sync after it fails, so the engine waits to try again.
 async function hearsNothing(): Promise<void> {
@@ -278,7 +286,76 @@ const WRITES: Write[] = [
   },
 ];
 
+// The writes that are no answer and no message (John's decision J54; W7's
+// Task 8; C3.1's `write_id`): each names an id of the device's making, in its
+// body or, for a DELETE, in its query, and the one door journals it as a
+// write's before it signs. Each is made by its constructor of endpoints.ts
+// and sent through the flow's own door (`call`), which is the session's
+// client: what the flows and the models that make these calls send them by.
+const STQ = "stq:nix-steward:nix-4", NOTICE = "page:0123456789abcdef0123456789abcdef";
+const DIGEST = "3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a", COMMIT = "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d";
+const PUSH_STATE = { vapid_public_key: "k".repeat(87), subscription: null };
+interface OtherWrite {
+  name: string;
+  make: () => Endpoint<unknown>;
+  // What hera answers it with.
+  answer: { status: number; json: unknown };
+}
+const heldAs = (op: string, target: string): { status: number; json: unknown } => ({ status: 202, json: held(op, target, {}) });
+const OTHER_WRITES: OtherWrite[] = [
+  { name: "more", make: () => more(STQ, 3_000), answer: heldAs("more", STQ) },
+  { name: "drop", make: () => drop(STQ, DIGEST, 3_000), answer: heldAs("drop", STQ) },
+  { name: "notAQuestion", make: () => markRead(POLL, true, "noise", 3_000), answer: heldAs("read", POLL) },
+  { name: "markRead", make: () => markRead(POLL, true, "read", 3_000), answer: heldAs("read", POLL) },
+  { name: "markReadBatch", make: () => markReadBatch([NOTICE], 3_000), answer: heldAs("read-batch", NOTICE) },
+  { name: "markUnread", make: () => markRead(POLL, false, null, 3_000), answer: heldAs("unread", POLL) },
+  { name: "undoDecision", make: () => undoDecision("nix-steward", "D-3", 3_000), answer: heldAs("undo-decision", ARCHIVE) },
+  { name: "chatDone", make: () => chatDone(ARCHIVE, 3_000), answer: heldAs("done", ARCHIVE) },
+  { name: "typeDigest", make: () => typeDigest("nix-steward", 3_000), answer: heldAs("digest", ARCHIVE) },
+  { name: "cancelHold", make: () => cancelHold(H), answer: { status: 200, json: { hold_id: H, state: "cancelled", op: "read", target: POLL } } },
+  { name: "approveRouter", make: () => approveRouter(COMMIT), answer: { status: 200, json: { commit: COMMIT, approved_at: "2026-11-07T22:20:05.000Z", audit_seq: 7 } } },
+  { name: "putPushSubscription", make: () => putPushSubscription({ endpoint: "http://127.0.0.1:7446/push/tok", p256dh: "p".repeat(87), auth: "a".repeat(22) }),
+    answer: { status: 200, json: PUSH_STATE } },
+  { name: "deletePushSubscription", make: () => deletePushSubscription(), answer: { status: 200, json: { subscription: null } } },
+  { name: "pushTest", make: () => pushTest(), answer: { status: 202, json: { queued: true } } },
+  // W7's Task 50 (the whole-branch review's seat G): a chat opened with no hold, from an item and by its session.
+  { name: "openChat", make: () => openChat(STQ), answer: { status: 200, json: { chat_id: ARCHIVE, created: false } } },
+  { name: "startChat", make: () => startChat("e6f7a8b9-1794060000"), answer: { status: 200, json: { chat_id: ARCHIVE, created: false } } },
+];
+
+// The id a write's request carries as its own: its body's, or its query's for a DELETE, which sends no body.
+function writeIdOf(request: SentRequest): string {
+  return request.method === "DELETE" ? String(new URLSearchParams(request.query).get("write_id")) : idUnder("write_id")(request);
+}
+
 describe("the journal in the one door (5.5, 7.8; Review Focus 3)", () => {
+  it.each(OTHER_WRITES)("anIdIsInTheJournalBeforeItsRequestLeaves: $name", async (w) => {
+    const call = w.make();
+    let arrived: { id: string; held: boolean } | null = null;
+    // The scripted answer reads the database when the request arrives.
+    b.f.on(call.method, call.path, async (request) => {
+      const id = writeIdOf(request);
+      arrived = { id, held: await app.journal.contains(id) };
+      return w.answer;
+    });
+    const before = b.f.requests.length;
+    expect((await flow.call(() => call)).type).toBe("accepted");
+    expect(b.f.requests.slice(before).map((request) => request.method + " " + request.path)).toEqual([call.method + " " + call.path]);
+    // The id hera was sent is the call's own, a write's row held it as the request arrived, and it is the one row the write left.
+    expect(arrived).toEqual({ id: call.journal?.id, held: true });
+    expect([await rowOf(call.journal!.id), await journalled()]).toEqual([{ kind: "write", at: START }, [call.journal!.id]]);
+  });
+
+  it.each(OTHER_WRITES)("aWritesIdTheJournalCouldNotKeepIsNeverSent: $name", async (w) => {
+    const journal = theJournalKeepsNothing();
+    const call = w.make();
+    b.f.on(call.method, call.path, w.answer);
+    const before = b.f.requests.length;
+    expect(await flow.call(() => call)).toEqual({ type: "unsent", cause: "journal" });
+    // The journal was asked once, of this write, and nothing left the device.
+    expect([journal.tried(), b.f.requests.slice(before), await journalled()]).toEqual([1, [], []]);
+  });
+
   it.each(WRITES)("anIdIsInTheJournalBeforeItsRequestLeaves: $name", async (w) => {
     let heldWhenItArrived: boolean | null = null;
     // The scripted answer reads the database when the request arrives.
@@ -419,7 +496,73 @@ describe("what a journal that keeps nothing comes to (5.5; the pre-flight's F5)"
     expect(await flow.answer(shown(POLL), "1", null, "screen")).toEqual({ type: "held", holdId: H });
   });
 
-  it("theFlushEndsAtTheEntryTheJournalRefusedAndTheEntryKeepsItsMarkOfASendTried", async () => {
+  // An id the journal could not keep was never signed (5.5), so nothing of
+  // that send reached hera: the mark the send wrote on its entry is taken off
+  // again (W7's Task 12), and the entry is one no window sent. For an answer
+  // that is what its Undo reads: John queued it in one window, whose strip
+  // offers its Undo for 2 s, a second window's flush met the full store, and
+  // the Undo says undone, where the mark left on would have it wait for a
+  // hold hera cannot have. For a message it is what lets its words into the
+  // chat's stored draft, which takes none that hera may hold.
+  const REFUSED_ENTRIES: { name: string; run: () => Promise<void> }[] = [
+    {
+      name: "answer",
+      run: async () => {
+        // A second window of the browser: an app over a connection of its own to the one database, under the same key.
+        const second = appOn(await openDb(b.factory));
+        await second.start(true);
+        await settle();
+        expect([second.phase.get(), second.syncState.get()]).toEqual(["paired", { name: "live" }]);
+        await hearsNothing();
+        expect(second.syncState.get().name).toBe("backoff");
+        expect(await flow.answer(shown(POLL), "1", null, "swipe")).toEqual({ type: "queued" });
+        // The second window hears hera first, and its journal keeps nothing: its flush asks one row, and sends nothing.
+        const journal = theJournalKeepsNothing(second);
+        b.f.on("GET", "/v1/sync", NOTHING_NEW);
+        second.online();
+        await settle();
+        expect(second.syncState.get()).toEqual({ name: "live" });
+        expect([journal.tried(), sent("/answer")]).toEqual([1, []]);
+        expect(second.session.get()!.flow.strip.get()).toMatchObject({ text: STORE, undoable: false });
+        expect((await waiting()).map((record) => [(record as { target: string }).target, marked(record)])).toEqual([[POLL, false]]);
+        // The first window's strip still offers the Undo of the answer it queued, and the Undo says undone.
+        expect(flow.strip.get()).toMatchObject({ text: QUEUED, undoable: true });
+        expect(await flow.undo()).toEqual({ type: "undone" });
+        expect([await waiting(), [...flow.marks.get().queued], [...flow.marks.get().sending], sent("/answer")]).toEqual([[], [], [], []]);
+      },
+    },
+    {
+      name: "message",
+      run: async () => {
+        await hearsNothing();
+        chat.typed(MIGRATE);
+        await chat.send(tapOn(chat));
+        expect([view(chat).draft, view(chat).line]).toEqual(["", QUEUED]);
+        const [entry] = await new Outbox(b.db, DEVICE).all();
+        const journal = theJournalKeepsNothing();
+        await hearsAgain();
+        expect([journal.tried(), sent("/messages")]).toEqual([1, []]);
+        expect(flow.strip.get()).toMatchObject({ text: STORE });
+        const kept = await waiting();
+        expect(kept.map((record) => [(record as { id: string }).id, (record as { text: string }).text, marked(record)])).toEqual([[entry!.id, MIGRATE, false]]);
+        // The store's own word on it: a message that hera may hold moves to no stored draft, and this one moves.
+        expect(await new Outbox(b.db, DEVICE).moveMessageToDraft(entry!.id)).toBe("moved");
+        expect([await waiting(), await new DraftStore(b.db).get(ARCHIVE)]).toEqual([[], MIGRATE]);
+      },
+    },
+  ];
+  it.each(REFUSED_ENTRIES)("anEntryWhoseJournalRowWasRefusedIsNotCalledTried: $name", async (entry) => {
+    await entry.run();
+  });
+
+  // And the flush does not end at such an entry (W7's Task 12): each entry
+  // after it has its turn, its own id asked of the journal. Where the store
+  // refuses every row, every entry is asked once, nothing leaves the device,
+  // and the line is the store's; where it refuses one row and keeps the
+  // next, the next entry goes in the same flush, under the line that was
+  // said of the first; and the first goes at the next flush, once its row is
+  // kept.
+  it("theFlushGoesOnPastAnEntryTheJournalRefused", async () => {
     await hearsNothing();
     expect(await flow.answer(shown(POLL), "1", null, "swipe")).toEqual({ type: "queued" });
     // A second later, so that the poll's answer is the older and goes first.
@@ -427,22 +570,61 @@ describe("what a journal that keeps nothing comes to (5.5; the pre-flight's F5)"
     expect(await flow.answer(shown(MENU), "1", null, "swipe")).toEqual({ type: "queued" });
     // And 2 s on, so that the menu's Queued strip, with its Undo, is over: a flush's line never takes a live Undo's place.
     await b.clock.advance(2_000);
-    expect((await waiting()).map((record) => (record as { tried?: boolean }).tried ?? false)).toEqual([false, false]);
+    expect((await waiting()).map(marked)).toEqual([false, false]);
     const journal = theJournalKeepsNothing();
     await hearsAgain();
-    // The session's own flush, as hera was heard: one record was asked, of the first entry, and the flush ended there.
-    expect(journal.tried()).toBe(1);
+    // The session's own flush, as hera was heard: a row was asked for each entry in its turn, and nothing was sent.
+    expect(journal.tried()).toBe(2);
     expect(sent("/answer")).toEqual([]);
     expect(flow.strip.get()).toMatchObject({ text: STORE, undoable: false });
-    // Both entries wait still, the first with its mark: the store that refused a write was asked for no other.
-    const kept = (await waiting()) as { target: string; tried?: boolean }[];
-    expect(kept.map((record) => [record.target, record.tried ?? false]).sort()).toEqual([[MENU, false], [POLL, true]].sort());
-    expect([...flow.marks.get().queued].sort()).toEqual([MENU, POLL].sort());
-    expect([...flow.marks.get().sending]).toEqual([]);
-    // An entry so marked is never called undone: taken out, it is not said to be unsent for certain.
+    // Both entries wait still, neither with the mark of a send tried.
+    const targetsAndMarks = async (): Promise<unknown[]> => (await waiting()).map((record) => [(record as { target: string }).target, marked(record)]).sort();
+    expect(await targetsAndMarks()).toEqual([[MENU, false], [POLL, false]].sort());
+    expect([[...flow.marks.get().queued].sort(), [...flow.marks.get().sending]]).toEqual([[MENU, POLL].sort(), []]);
+
+    // The store refuses the next row it is asked, the poll's, and keeps the one after, the menu's.
+    const lines: string[] = [];
+    flow.strip.subscribe((strip) => {
+      if (strip !== null) lines.push(strip.text);
+    });
+    const record: InboxApp["journal"]["record"] = Object.getPrototypeOf(app.journal).record.bind(app.journal);
+    let asked = 0;
+    app.journal.record = (id, kind, at) => {
+      asked += 1;
+      return asked === 1 ? Promise.reject(new JournalError(new Error("QuotaExceededError"))) : record(id, kind, at);
+    };
+    b.f.on("POST", answerOf(MENU), (request) => ({ status: 202, json: held("answer", MENU, { answer_id: idUnder("answer_id")(request) }) }));
+    await flow.flush();
+    await settle();
+    expect([asked, sent("/answer").map((request) => request.path), lines.includes(STORE)]).toEqual([2, [answerOf(MENU)], true]);
+    expect(await targetsAndMarks()).toEqual([[POLL, false]]);
+    expect([[...flow.marks.get().queued], [...flow.marks.get().sending]]).toEqual([[POLL], [MENU]]);
+
+    // The poll's answer goes at the next flush, under the id it was queued with, journalled first.
+    const [entry] = await new Outbox(b.db, DEVICE).all();
+    b.f.on("POST", answerOf(POLL), (request) => ({ status: 202, json: held("answer", POLL, { hold_id: H2, answer_id: idUnder("answer_id")(request) }) }));
+    await flow.flush();
+    await settle();
+    expect([sent("/answer").map(idUnder("answer_id"))[1], await app.journal.contains(entry!.id), await waiting()]).toEqual([entry!.id, true, []]);
+  });
+
+  // The mark an answer was entered with, its first call lost on its way, is
+  // not the refused send's to take off: that first call may have reached
+  // hera, whatever became of the outbox's send after it. The entry keeps the
+  // mark, and taken out of the store it is not unsent for certain.
+  it("aLostAnswersMarkOutlivesASendTheJournalRefused", async () => {
+    b.f.on("POST", answerOf(POLL), { fail: true });
+    expect(await flow.answer(shown(POLL), "1", null, "screen")).toEqual({ type: "queued" });
+    // 2 s on, its Queued strip, with its Undo, is over.
+    await b.clock.advance(2_000);
+    const journal = theJournalKeepsNothing();
+    await flow.flush();
+    await settle();
+    expect([journal.tried(), sent("/answer").length, flow.strip.get()?.text]).toEqual([1, 1, STORE]);
+    expect((await waiting()).map((record) => (record as { tried?: unknown }).tried)).toEqual([true]);
     const outbox = new Outbox(b.db, DEVICE);
-    const first = (await outbox.all()).find((entry) => entry.target === POLL)!;
-    expect(await outbox.take(first.id)).toBe(false);
+    const [entry] = await outbox.all();
+    expect(await outbox.take(entry!.id)).toBe(false);
   });
 
   it("aWaitingMessageTheJournalCouldNotKeepStaysInTheOutboxAndGoesAtALaterFlush", async () => {
@@ -457,10 +639,12 @@ describe("what a journal that keeps nothing comes to (5.5; the pre-flight's F5)"
     await b.clock.advance(2_000);
     const journal = theJournalKeepsNothing();
     await hearsAgain();
-    // The flush asked the journal once, of the message, sent nothing, kept the entry with its mark, and ended there; the strip says why.
-    expect([journal.tried(), sent("/messages"), sent("/answer")]).toEqual([1, [], []]);
+    // The flush asked the journal of the message, sent nothing, kept the entry, with no mark of a send tried, and went on
+    // to the answer, whose row the journal did not keep either; the strip says why.
+    expect([journal.tried(), sent("/messages"), sent("/answer")]).toEqual([2, [], []]);
     expect(flow.strip.get()).toMatchObject({ text: STORE });
-    expect((await waiting()).find((record) => (record as { id: string }).id === entry!.id)).toMatchObject({ text: MIGRATE, tried: true });
+    const kept = (await waiting()).find((record) => (record as { id: string }).id === entry!.id);
+    expect([kept, marked(kept)]).toEqual([expect.objectContaining({ text: MIGRATE }), false]);
     expect((await waiting()).length).toBe(2);
     expect([view(chat).draft, view(chat).line]).toEqual(["", QUEUED]);
     // The journal keeps rows again: the next flush sends the message under its id, journalled first, and the answer after it.
@@ -474,6 +658,37 @@ describe("what a journal that keeps nothing comes to (5.5; the pre-flight's F5)"
     await flow.flush();
     await settle();
     expect([sent("/messages").map(idUnder("message_id")), heldWhenItArrived, sent("/answer").length, await waiting()]).toEqual([[entry!.id], true, 1, []]);
+  });
+
+  // A chat's messages go in their order. So the flush that goes on past a
+  // message whose row the journal refused passes over the later messages of
+  // that chat, whose own rows the journal would have kept: sent then, they
+  // would reach the session ahead of the words John wrote first. Both go at
+  // the next flush, the first first.
+  it("aLaterMessageOfTheChatWaitsBehindOneTheJournalRefused", async () => {
+    await hearsNothing();
+    chat.typed(MIGRATE);
+    await chat.send(tapOn(chat));
+    await b.clock.advance(1_000);
+    chat.typed(FAST_TESTS);
+    await chat.send(tapOn(chat));
+    const queuedIds = (await new Outbox(b.db, DEVICE).all()).map((entry) => entry.id);
+    expect((await new Outbox(b.db, DEVICE).all()).map((entry) => entry.text)).toEqual([MIGRATE, FAST_TESTS]);
+    // The store refuses the first row it is asked, and would keep any other.
+    const record: InboxApp["journal"]["record"] = app.journal.record.bind(app.journal);
+    let asked = 0;
+    app.journal.record = (id, kind, at) => {
+      asked += 1;
+      return asked === 1 ? Promise.reject(new JournalError(new Error("QuotaExceededError"))) : record(id, kind, at);
+    };
+    b.f.on("POST", chatOf(ARCHIVE), (request) => ({ status: 202, json: held("message", ARCHIVE, { hold_id: sent("/messages").length === 1 ? H : H2,
+      message_id: idUnder("message_id")(request) }) }));
+    await hearsAgain();
+    expect([asked, sent("/messages"), flow.strip.get()?.text]).toEqual([1, [], STORE]);
+    expect([(await new Outbox(b.db, DEVICE).all()).map((entry) => entry.id), (await waiting()).map(marked)]).toEqual([queuedIds, [false, false]]);
+    await flow.flush();
+    await settle();
+    expect([sent("/messages").map(idUnder("message_id")), await waiting()]).toEqual([queuedIds, []]);
   });
 
   it("aChipsWordTheJournalCouldNotKeepStandsInTheComposerUnderTheLine", async () => {
@@ -532,8 +747,8 @@ describe("a failed call is read in one place, the journal's failure too (the pre
   });
 
   it("everyOtherReaderOfACallThatWasNeverSentShowsTheStoresLineForThatCause", async () => {
-    // The calls below sign under no id of their own, so the client asks the journal nothing for them: a client that
-    // rejected so all the same is read alike, by the one function.
+    // Each of the calls below names a write's id: a Mark read and an Undo since W7's Task 8, and a chat opened without a
+    // hold since its Task 50. Whichever it is, a client that rejected so is read alike, by the one function.
     const refusing = flowOver(journalFails);
     expect(await refusing.write({ type: "read" }, shown(POLL))).toEqual({ type: "refused", line: STORE });
     expect(refusing.strip.get()).toMatchObject({ text: STORE, undoable: false });

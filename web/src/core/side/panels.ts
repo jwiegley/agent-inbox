@@ -20,10 +20,15 @@
 // and hera is asked for it whole only where that snapshot cannot be drawn
 // and answered as it stands: one marked as superseded, and one whose copy
 // hera's refusal marked stale. A Positron item's text comes only with a
-// whole read, at each mount and after each purge, since no Positron copy is
-// kept. Every such read is the session's (`whole`), which asks hera once
-// for every asker. A pass over details spends none of the device's 30 reads
-// of an item a minute on a personal item.
+// whole read, and no store keeps it (C1.6): but the session holds what a
+// read brought in memory until the next purge, and a panel draws nothing
+// that copy lacks, so a panel is served from it while the session holds one
+// that is not behind the snapshot (`heldText`), and its item is read whole
+// at a mount only where the session holds none, as after each purge. Every
+// such read is the session's (`whole`), which asks hera once for every
+// asker. A pass over details spends none of the device's 30 reads of an
+// item a minute on a personal item, and one on each Positron item, however
+// often a detail is opened again.
 //
 // Which panels. Those the fleet's model lists for the detail (`setListed`;
 // `openItemsOf` of detailScreens.ts), and while the model cannot say, those
@@ -31,37 +36,46 @@
 // the session holds no item of; less the session's own chat (`panelsDrawn`),
 // which is the Chat at the detail's foot.
 //
-// What a panel offers. Its bar is the chat's pinned bar without a Chat
-// (`detailBar`): the options' labelled buttons, a Reply that is a text sheet,
-// and Show new version. A tap on a labelled button answers the version on
+// What a panel offers (John's J60, 2026-11-24: the answering controls). Its
+// bar is the chat's pinned bar without a Chat (`detailBar`): the options'
+// labelled buttons, More options past four, a Reply, the text sheet's or a
+// steward's letter sheet's, and Show new version. A tap on a labelled
+// button, on the bar or in the sheet of every option, answers the version on
 // screen, by the path `screen`, a risky or a protected item's too, since the
 // tap is the deliberate act (S6.7); no key answers on a detail. A notice's
-// Next marks it read (`panelNext`). More options, a steward's More and Drop,
-// a held Chat and a steward's letter sheet are the item's own screen's,
-// which the panel's title opens. The calls are the list's own (`questions`):
-// `tapOption`, `markRead`, `opens`, `version`, `takeNewVersion` and, at each
-// purge, `forgetPositronText`, which the screen calls as a chat's does.
+// Next marks it read (`panelNext`). A steward's More and Drop, Not a
+// question and every Chat, a held one and No, then chat among them, are the
+// item's own screen's, which the panel's title opens. The calls are the
+// list's own (`questions`): `tapOption`, `markRead`, `opens`, `moreOptions`,
+// `answerLetter`, `version`, `takeNewVersion` and, at each purge,
+// `forgetPositronText`, which the screen calls as a chat's does.
 //
 // The stillness. A detail has one clock (`still`), which its list of
 // questions shares. It moves when the panels drawn, a panel's version or its
 // bar change, the first drawing among them, and when what stands over the
 // panels changes (`above`), since that moves every panel under it. While it
 // waits, no control of the detail that starts a write takes anything: a
-// panel's options, its Next and its Reply (the list refuses them), and a
-// steward's Digest (`digest`); and the detail's foot, which stands where the
+// panel's options, on its bar and in the sheet of them all, its Next, its
+// Reply, its More options and a letter sheet's Send (the list refuses
+// them), and a steward's Digest (`digest`); and the detail's foot, which stands where the
 // Fleet's lowest rows stood a frame before, opens neither a chat nor a pane
 // (`mayOpen`). The view is set anew once the wait has had its time, a panel
 // listed or not, so that the screen draws its controls free again.
 //
 // A steward's Digest is sent once. It marks no item and moves nothing the
-// detail draws, and hera places a hold at every POST and types `digest` for
-// each, so three things hold its button, each of which alone leaves a hole:
-// the hold's life, which the flow keeps (its `digests`: no second Digest for
-// a steward while one of this tab's is on its way or in its hold); the
-// detail's clock, which a Digest's answer moves, whatever the answer was;
-// and the click's count, by which the later clicks of a double click start
-// nothing. The settle time is shorter than a system's double click, and a
-// hold may be of no time at all.
+// detail draws, and hera types `digest` for each Digest it is asked once
+// the one before has fallen due (C3.4), so three things hold its button,
+// each of which alone leaves a hole: the hold's life, which the flow keeps
+// (its `digests`: no second Digest for a steward while one of this tab's is
+// on its way or in its hold); the detail's clock, which a Digest's answer
+// moves, whatever the answer was; and the click's count, by which the later
+// clicks of a double click start nothing. The settle time is shorter than a
+// system's double click, and a hold may be of no time at all.
+//
+// The Digest names its steward's session, as the conductor's row of the
+// fleet's snapshot holds it (`digest`): hera's hold of a Digest names that
+// session's chat (C3.4), by which the flow knows the hold of a Digest whose
+// 202 was lost.
 //
 // Nothing here is stored (C1.6, S13.13): the ids are of items the session
 // holds, and the key of what stands over the panels is a sum that holds no
@@ -70,6 +84,7 @@ import { OpenQuestions, pinnedBar } from "../chat/questions";
 import type { PinnedQuestion, QuestionsSession } from "../chat/questions";
 import { BottomStill } from "../chat/still";
 import type { AnswerBar, TypeSize } from "../item/answerBar";
+import type { InboxSession } from "../app/session";
 import type { FlowResult } from "../item/answerFlow";
 import type { ShownScreen } from "../item/itemScreen";
 import { Cell } from "../observe";
@@ -119,10 +134,11 @@ export function panelNext(bar: AnswerBar): PanelNext | null {
 }
 
 // The bar a detail's panel draws for `question`: the bar a chat's pinned
-// panel draws (`pinnedBar`), with no Chat on an options bar nor on a
-// notice's. A held Chat, which a chat's panel keeps, has no screen to stay
-// in on a detail, and the session's chat is the Chat at the detail's foot;
-// the item's own screen, which the panel's title opens, has every escape.
+// panel draws (`pinnedBar`), the sheet of every option and a steward's
+// letter Reply with it, with no Chat on an options bar nor on a notice's. A
+// held Chat, which a chat's panel keeps, has no screen to stay in on a
+// detail, and the session's chat is the Chat at the detail's foot; the
+// item's own screen, which the panel's title opens, has every escape.
 export function detailBar(question: { screen: Pick<ShownScreen, "item" | "bar"> }): AnswerBar {
   const bar = pinnedBar(question);
   if ((bar.type !== "options" && bar.type !== "notice") || bar.chat === null) return bar;
@@ -135,14 +151,16 @@ export interface DetailPanel extends PinnedQuestion {
   next: PanelNext | null;
 }
 
-// What the panels are given: the session; the page's clock; the zone the
-// panels' times are shown in; the size of type the screen lays out for, read
-// at each drawing; whether hera is heard; the browser's timers, by which the
-// view is set again once the controls have waited their time; and where a
-// throw of a listener of `view`, or of a watcher of `still`, is handed, so
-// that it stops neither a drawing nor the wait.
+// What the panels are given: the session, of which they read what the list
+// of questions reads and, for a steward's session, the fleet's model; the
+// page's clock; the zone the panels' times are shown in; the size of type
+// the screen lays out for, read at each drawing; whether hera is heard; the
+// browser's timers, by which the view is set again once the controls have
+// waited their time; and where a throw of a listener of `view`, or of a
+// watcher of `still`, is handed, so that it stops neither a drawing nor the
+// wait.
 export interface PanelsDeps {
-  session: QuestionsSession;
+  session: QuestionsSession & Pick<InboxSession, "fleet">;
   now: () => number;
   timeZone: string;
   size: () => TypeSize;
@@ -231,14 +249,20 @@ export class DetailPanels {
   // out for the steward, on its way or in its hold (the flow's `digests`),
   // so that one Undo is the whole of a Digest.
   //
+  // The write names the steward's session, the `session_id` of its
+  // conductor as the fleet's snapshot lists it at the press (C3.2), and none
+  // for a steward the snapshot does not list or lists with no session: by
+  // its chat the flow knows the hold of a Digest whose 202 was lost.
+  //
   // Whatever the write's answer was, held, refused or uncertain, the
   // detail's clock is told of a move when it comes: every write control of
   // the detail waits the settle time from a Digest's answer, a refused one's
   // too, which leaves no hold to wait by.
   async digest(steward: string, clicks: number): Promise<FlowResult | null> {
-    if (this.#closed || this.still.waits() || !(clicks <= 1) || this.#deps.session.flow.digests.get().has(steward)) return null;
+    const session = this.#deps.session;
+    if (this.#closed || this.still.waits() || !(clicks <= 1) || session.flow.digests.get().has(steward)) return null;
     try {
-      return await this.#deps.session.flow.write({ type: "digest", steward }, null);
+      return await session.flow.write({ type: "digest", steward, sessionId: session.fleet.conductor(steward)?.session_id ?? null }, null);
     } finally {
       if (!this.#closed) this.#guarded(() => this.still.moved());
     }

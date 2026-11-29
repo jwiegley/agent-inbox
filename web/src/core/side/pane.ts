@@ -8,8 +8,11 @@
 // A pane is work content, a Positron session's included, so its text lives
 // in this model, in memory, and nowhere else: the model is handed no
 // database, and `forgetText()` drops the text when the page may not show it
-// (C1.6, S13.13). The text is kept as hera sent it, never changed (C0.4);
-// only the drawing is bounded.
+// (C1.6, S13.13). The text is kept as it was read, never changed (C0.4);
+// only the drawing is bounded. It is read as hera sent it, but for a lone
+// surrogate, which hera's sanitizer serves none of: the pane's answer alone
+// is read with the mark in its place (net/endpoints.ts), where the strict
+// reader refused the whole pane at every poll.
 //
 // What a failed call means is read in one place, the answer flow's `call`,
 // which this model is handed: it takes no client and catches no error of
@@ -33,7 +36,7 @@
 //   is shown, and the run ends there.
 //
 // A run has an end of its own, which three things bring: its caller's
-// signal, `forgetText()`, and a newer run. The flow gives a call no signal,
+// signal, `forgetText()`, and a newer run. The pane hands its call no signal,
 // so a read on its way at the end is not stopped: its reply is dropped when
 // it arrives, by that run's own end, and a wait in progress ends at once
 // and leaves no timer.

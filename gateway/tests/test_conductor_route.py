@@ -813,6 +813,118 @@ def test_an_undone_steward_call_types_nothing(tmp_path):
     assert sends(ctx) == [] and rows(ctx) == []  # amended for the ruling on Task 34 (in 35c): no `_TYPED` to forget
 
 
+# One held Digest for a steward (C3.4; the parity pass's Task 7): a Digest asked while one still waits places no
+# second hold and is answered with the standing hold's body, so that one `digest` is typed.
+
+DIGEST = "/v1/stewards/nix-steward/digest"
+
+
+def digest_holds(ctx):
+    """Every hold of the op `digest`, oldest first, as `(its id, its device, its state)`."""
+    return [tuple(row) for row in ctx.db.execute(
+        "SELECT hold_id, device_id, state FROM holds WHERE op = 'digest' ORDER BY rowid")]
+
+
+def test_a_second_digest_while_one_is_held_places_no_second_hold(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            first, second = [await post(c, d, DIGEST, {"hold_ms": 3000}) for _ in range(2)]
+            assert (first.status, second.status) == (202, 202)
+            first, second = await first.json(), await second.json()
+            held = digest_holds(ctx)
+            # five more in the same minute, past the burst of 5 typed operations: none of them spends a token
+            more = [await post(c, d, DIGEST, {"hold_ms": 3000}) for _ in range(5)]
+            assert [r.status for r in more] == [202] * 5
+            assert [(await r.json())["hold_id"] for r in more] == [first["hold_id"]] * 5
+            await ctx.holds.tick(NOW + 3)
+            return first, second, held
+    first, second, held = run(go())
+    assert list(second) == HOLD_KEYS and second == first  # the standing hold's body, as it was first given
+    assert (first["op"], first["target"], first["due_at"], first["replayed"]) == (
+        "digest", STEWARD_CHAT, ts(NOW + 3), False)
+    assert held == [(first["hold_id"], d, "held")]
+    assert digest_holds(ctx) == [(first["hold_id"], d, "applied")]
+    assert [s[1] for s in sends(ctx)] == ["digest"]  # typed once
+    assert [(r["hold_id"], r["hold_op"]) for r in records(ctx, "hold-place")] == [(first["hold_id"], "digest")]
+
+
+def test_a_second_devices_digest_is_answered_with_the_standing_hold(tmp_path):
+    ctx, d = setup(tmp_path)
+    other = enrol(ctx, 3, 4)
+    def asked(c):
+        return signed(c, "POST", DIGEST, body=json.dumps({"hold_ms": 5000}).encode(), keyid=other + ".sig", scalar=3,
+                      created=NOW)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            first = await (await post(c, d, DIGEST, {"hold_ms": 3000})).json()
+            r = await asked(c)
+            assert r.status == 202
+            second = await r.json()
+            # the checks before it are unchanged, and come first: a pause of the path refuses it, the hold standing
+            ctx.switches.pause_path("conductor", "router_drift", float(NOW))
+            r = await asked(c)
+            paused = (r.status, (await r.json())["error"]["code"])
+            ctx.switches.resume_path("conductor")
+            # who may undo the hold is unchanged: the device that placed it, and to any other it is unknown (C3.1)
+            r = await signed(c, "DELETE", f"/v1/holds/{first['hold_id']}", keyid=other + ".sig", scalar=3, created=NOW)
+            unknown = (r.status, (await r.json())["error"]["code"])
+            held = digest_holds(ctx)
+            await undo(c, d, first["hold_id"])
+            await ctx.holds.tick(NOW + 5)
+            return first, second, paused, unknown, held
+    first, second, paused, unknown, held = run(go())
+    assert second == first and second["due_at"] == ts(NOW + 3)  # the first's due time, not the second's `hold_ms`
+    assert paused == (503, "router_drift") and unknown == (404, "hold_not_found")
+    assert held == [(first["hold_id"], d, "held")]
+    assert digest_holds(ctx) == [(first["hold_id"], d, "cancelled")] and sends(ctx) == []
+    # each call is recorded as `digest`, with its own device and signature; the second names the hold it was given
+    placed, given, refused = records(ctx, "digest")
+    assert [(r["verdict"], r["device_id"], r.get("hold_id"), r.get("replayed"), r["steward"])
+            for r in (placed, given)] == [("accepted", d, first["hold_id"], None, "nix-steward"),
+                                         ("accepted", other, first["hold_id"], True, "nix-steward")]
+    assert given["target"] == STEWARD_CHAT and all(given[k] for k in SIG_KEYS)
+    assert given["signature"] != placed["signature"]
+    assert (refused["verdict"], refused["code"], refused["device_id"]) == ("refused", "router_drift", other)
+
+
+def test_a_digest_after_the_first_fell_due_places_its_own(tmp_path):
+    ctx, d = setup(tmp_path)
+    ctx.run = answering(ctx.calls)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            first = await (await post(c, d, DIGEST, {"hold_ms": 3000})).json()
+            await ctx.holds.tick(NOW + 3)
+            r = await post(c, d, DIGEST, {"hold_ms": 3000})
+            assert r.status == 202
+            return first, await r.json()
+    first, second = run(go())
+    assert second["hold_id"] != first["hold_id"] and list(second) == HOLD_KEYS
+    assert (second["op"], second["target"], second["replayed"]) == ("digest", STEWARD_CHAT, False)
+    assert digest_holds(ctx) == [(first["hold_id"], d, "applied"), (second["hold_id"], d, "held")]
+    assert [s[1] for s in sends(ctx)] == ["digest"]  # the first's; the second's waits on its own hold
+    assert [r.get("replayed") for r in records(ctx, "digest")] == [None, None]
+
+
+def test_a_digest_after_an_undo_places_its_own(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            first = await (await post(c, d, DIGEST, {"hold_ms": 3000})).json()
+            await undo(c, d, first["hold_id"])
+            r = await post(c, d, DIGEST, {"hold_ms": 3000})
+            assert r.status == 202
+            second = await r.json()
+            held = digest_holds(ctx)
+            await ctx.holds.tick(NOW + 3)
+            return first, second, held
+    first, second, held = run(go())
+    assert second["hold_id"] != first["hold_id"]
+    assert held == [(first["hold_id"], d, "cancelled"), (second["hold_id"], d, "held")]
+    assert digest_holds(ctx) == [(first["hold_id"], d, "cancelled"), (second["hold_id"], d, "applied")]
+    assert [s[1] for s in sends(ctx)] == ["digest"]  # the second's alone
+
+
 def test_a_steward_call_that_falls_due_while_writes_are_disabled_types_nothing(tmp_path):
     ctx, d = setup(tmp_path)
     async def go():
@@ -853,13 +965,20 @@ def test_steward_calls_meet_the_conductor_paths_switches_and_spend_typed_tokens(
     ctx, d = setup(tmp_path)  # Drop among them (the coordinator's ruling on Task 34, in 35c)
     if "/drop" in path:
         payload = {**payload, "display_digest": get_item(ctx.db, STQ)["display_digest"]}
+    async def held(c):
+        # Amended for the parity pass's Task 7: a steward has one held Digest, and one asked while it waits spends
+        # no token, so each Digest's hold is undone before the next is asked, which then places and spends its own.
+        r = await post(c, d, path, {**payload, "hold_ms": 10_000})
+        if "/digest" in path and r.status == 202:
+            await undo(c, d, (await r.json())["hold_id"])
+        return r.status
     async def go():
         async with client_for(build_app(ctx)) as c:
             ctx.switches.pause_path("conductor", "router_drift", float(NOW))
             r = await post(c, d, path, payload)
             paused = (r.status, (await r.json())["error"]["code"])
             ctx.switches.resume_path("conductor")
-            statuses = [(await post(c, d, path, {**payload, "hold_ms": 10_000})).status for _ in range(6)]
+            statuses = [await held(c) for _ in range(6)]
             r = await post(c, d, path, payload)
             return paused, statuses, (await r.json())["error"]["code"]
     paused, statuses, last = run(go())

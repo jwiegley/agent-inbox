@@ -23,7 +23,7 @@ import { expect, LIVE_WAIT_MS, paced, test, WORKER_WAIT_MS } from "./fixtures";
 import { alarmIds, openHealth, openHistory, openSettings, secondProfile, syncNow, takeSettingsReports } from "./support/appPage";
 import { backToFirstBundle, bundleOf, secondBundle, serveBundle, serveFirstBundle } from "./support/bundle";
 import { readEnv } from "./support/env";
-import { inbox, PUSH_PORT, webRoot } from "./support/gateway";
+import { inbox, webRoot } from "./support/gateway";
 import { dump, member, WRITE_WAIT_MS } from "./support/page";
 import { answerWith, cards, deliver, newFakeSubscription, pushCalls, stubPush, tapCard, workerBadge } from "./support/push";
 import { apiFromWorker, cacheContents, takeOfflineLines, untilControlled, wholeOffline, workerState } from "./support/worker";
@@ -240,7 +240,7 @@ test("theFakePushServiceIssuesASubscriptionAndRecordsNothingYet", async () => {
   // a run's projects share the one fake, so a project after the first may find what a spec of web push left there.)
   const before = pushCalls();
   const issued = newFakeSubscription();
-  expect(issued.endpoint).toMatch(new RegExp("^http://127\\.0\\.0\\.1:" + String(PUSH_PORT) + "/push/[A-Za-z0-9_-]{22}$"));
+  expect(issued.endpoint).toMatch(new RegExp("^http://127\\.0\\.0\\.1:" + String(readEnv().pushPort) + "/push/[A-Za-z0-9_-]{22}$"));
   expect(issued.p256dh).toHaveLength(87);
   expect(issued.auth).toHaveLength(22);
   expect(newFakeSubscription().endpoint).not.toBe(issued.endpoint);

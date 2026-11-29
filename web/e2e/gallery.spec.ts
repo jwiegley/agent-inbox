@@ -2,13 +2,16 @@
 // look plan's Review Focus 1 to 3): every state of every component of the
 // look, drawn by the app's own components and sheets, measured where only a
 // browser can measure it. Text and boundaries meet their floors in both
-// themes; no state is told by colour alone; every icon is inside its box; a
-// label wraps and nothing is cut; two options side by side follow the
-// window's width; every control is 44 by 44; the phone's keyboard hides the
-// bar and keeps the field in view; a sheet rides the foot on a phone and is
-// centred from 700; only a pane scrolls; a field keeps its focus through a
-// redraw beside it; hostile text stays text; and for a reader who asked for
-// less motion nothing moves.
+// themes; a pressed button with no border is held by the ring inside its
+// edge, and fails with a ring under the floor; no state is told by colour
+// alone; every icon is inside its box; a label wraps and nothing is cut; two
+// options side by side follow the window's width; every control is 44 by 44;
+// the phone's keyboard hides the bar and keeps the field in view; a sheet
+// rides the foot on a phone and is centred from 700; only a pane scrolls; a
+// field keeps its focus through a redraw beside it; hostile text stays text;
+// for a reader who asked for less motion nothing moves; and a row under a
+// pointer that hovers takes no fill on its control, the fill being the
+// selected row's.
 //
 // The gallery is a page of the tests' own, handed to the browser under the
 // gateway's own origin and headers (e2e/support/gallery.ts). A test learns the
@@ -20,6 +23,7 @@ import { expect, takeViolations, test } from "./fixtures";
 import type { Guard } from "./fixtures";
 import { GALLERY_PATH, galleryStates, openGallery } from "./support/gallery";
 import { BOUNDARY_FLOOR, contrast, focusKept, HOSTILE, literal, ratioOf, setTheme, SHOT_REFUSAL } from "./support/look";
+import type { Contrast } from "./support/look";
 import { readPng, rgbOf } from "./support/pixels";
 
 const CLEAN: Guard = { violations: [], foreign: [], errors: [], console: [] };
@@ -165,6 +169,59 @@ test("everyStateOfEveryComponentMeetsTheFloorsInBothThemes", async ({ page }, in
       expect(alone.failures, theme + ": " + state.id).toEqual([]);
       expect(alone.measured, theme + ": " + state.id).toBeGreaterThan(0);
     }
+  }
+});
+
+// A boundary that draws no border is held by its fill; one that draws a ring
+// inside its own edge is held by that ring, laid over its fill (look.ts,
+// `measure`): of the look's controls the quiet button that is pressed, which
+// is the inspector's own while the inspector is shown. That the ring as the
+// look draws it meets the floor is held above, with every state. Here the
+// reading is shown to be the ring's, and to fail where the ring is under the
+// floor. The one button is drawn alone and read four times: as the look draws
+// it; with its ring in the faint line's colour, which no control ends at;
+// with its ring in the soft fill's own colour, the fill it is laid over;
+// and as the look draws it again. The second and the third are under a
+// boundary's floor, each by a ratio of its own, since it is the ring that is
+// read (measured on 2026-11-24, the same in both engines: 1.4 and 1.2 light,
+// where a ring of the fill's colour is the fill alone, and 2.09 and 1.72
+// dark); the first and the last meet it. The ring's colour is changed by the
+// test's own write of the ring's token on that one element, by the CSSOM,
+// which the policy admits and the guard holds to: the app makes no such write.
+test("aPressedButtonWithNoBorderIsHeldByItsRingAndARingUnderTheFloorFails", async ({ page }) => {
+  await openGallery(page, { state: "button-pressed-quiet" });
+  const button = inState("button-pressed-quiet", "button");
+  // The ring's token on the button alone: another token's value, or the sheet's own again.
+  const ringIn = (token: string | null): Promise<void> => page.locator(button).evaluate((element, value) => {
+    if (!(element instanceof HTMLElement)) throw new Error("the button has no style of its own");
+    if (value === null) element.style.removeProperty("--line-strong");
+    else element.style.setProperty("--line-strong", "var(" + value + ")");
+  }, token);
+  // The one failure of a reading that has one, which is the button's.
+  const failed = (read: Contrast, what: string): number => {
+    expect(read.measured, what).toBe(1);
+    expect(read.failures, what).toEqual([{ what: "btn btn--icon btn--quiet: ", ratio: expect.any(Number), floor: BOUNDARY_FLOOR }]);
+    const ratio = read.failures[0]?.ratio ?? Number.NaN;
+    expect(ratio, what).toBeLessThan(BOUNDARY_FLOOR);
+    return ratio;
+  };
+  for (const theme of THEMES) {
+    await setTheme(page, theme);
+    // What makes the button this case: no border is drawn, and it has a fill and a ring inside its edge.
+    expect(alpha(await computed(page, button, "border-top-color")), theme + ": no border is drawn").toBe(0);
+    expect(alpha(await computed(page, button, "background-color")), theme + ": it has a fill").toBeGreaterThan(0);
+    expect(await computed(page, button, "box-shadow"), theme + ": and a ring inside its edge").toContain("inset");
+    const drawn = await computed(page, button, "box-shadow");
+    expect(await contrast(page), theme + ": as the look draws it").toEqual({ measured: 1, failures: [] });
+    await ringIn("--line");
+    expect(await computed(page, button, "box-shadow"), theme + ": the ring is the faint line's").not.toBe(drawn);
+    const faint = failed(await contrast(page), theme + ": a ring in the faint line's colour");
+    await ringIn("--accent-soft");
+    const soft = failed(await contrast(page), theme + ": a ring in the soft fill's colour");
+    expect(faint, theme + ": the two rings are read apart").not.toBe(soft);
+    await ringIn(null);
+    expect(await computed(page, button, "box-shadow"), theme + ": the ring is the look's again").toBe(drawn);
+    expect(await contrast(page), theme + ": as the look draws it, again").toEqual({ measured: 1, failures: [] });
   }
 });
 
@@ -498,6 +555,41 @@ test("theHoldsBarShowsItsValueOnItsTrackInBothThemes", async ({ page, guard, bro
   if (browserName === "webkit") {
     const lines = await takeViolations(guard, THEMES.map(() => SHOT_REFUSAL.report));
     expect(lines).toEqual(THEMES.map(() => SHOT_REFUSAL.line));
+  }
+});
+
+// On a row the soft fill says that it is the selected one, the row the keys
+// act on (4.3), and the soft fill is also what any button takes under a
+// pointer that hovers (4.1): so a row's own control is the one button that
+// takes none there (base.css, `.row > .btn--row:hover`), and a row under the
+// pointer is told from the selected one. Case 8 of the cases the reviews'
+// fixes owe (web/README.md). Under the pointer the control of a row that is
+// not selected has the computed background of its row, which is none; the
+// selected row's is another; and a row button that stands in no row, under
+// the same pointer, takes the fill the selected row has, which is why the
+// exception is the row's.
+test("aHoveredRowThatIsNotSelectedHasNoFillOnItsControl", async ({ page }, info) => {
+  test.skip(phone(info.project.name), "a pointer that hovers is the desktop projects': a phone's finger does not");
+  await openGallery(page);
+  expect(await page.evaluate(() => matchMedia("(hover: hover)").matches), "a desktop's pointer hovers").toBe(true);
+  const row = inState("row-rest", ".row"), control = inState("row-rest", ".row > .btn--row");
+  const selected = inState("row-selected", ".row"), outside = inState("button-row", "button");
+  for (const theme of THEMES) {
+    await setTheme(page, theme);
+    // The fill of the selected row, with the pointer away from every row.
+    await page.mouse.move(0, 0);
+    const fill = await computed(page, selected, "background-color");
+    expect(alpha(fill), theme + ": the selected row has a fill").toBeGreaterThan(0);
+    // The pointer over the row that is not selected: on its control, which says so.
+    await page.locator(control).hover();
+    expect(await page.locator(control).evaluate((element) => element.matches(":hover")), theme + ": the pointer is over the row's control").toBe(true);
+    const own = await computed(page, row, "background-color"), under = await computed(page, control, "background-color");
+    expect(under, theme + ": the control's background is its row's own").toBe(own);
+    expect(alpha(under), theme + ": and that is no fill").toBe(0);
+    expect(fill, theme + ": the selected row's differs").not.toBe(under);
+    // A row button in no row takes the hover's fill, which is the selected row's.
+    await page.locator(outside).hover();
+    expect(await computed(page, outside, "background-color"), theme + ": a row button outside a row, under the pointer").toBe(fill);
   }
 });
 

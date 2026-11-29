@@ -5,36 +5,54 @@
 // the alarm of a device paired elsewhere, raised while the page is live and
 // while it is hidden, kept through a reload until Acknowledge and never
 // raised again (Review Focus 5); a double click on Acknowledge with two
-// alarms standing, which acknowledges one; the alarm of an answer that the
+// alarms standing, which acknowledges one; a second press, a click of its
+// own, on the alarm that moved up under the first, which acknowledges
+// nothing (W7's Task 40); Reload's coming, which moves no
+// Acknowledge (W7's Task 17); the alarm of an answer that the
 // audit records in this device's name and its journal lacks (Review Focus
-// 3); and the alarm of an audit record that does not link, past which
-// nothing is verified.
+// 3); the alarm of an audit record that does not link, past which
+// nothing is verified; that alarm acknowledged, at which the broken record
+// is adopted as the checkpoint, the alarm is listed under
+// `Acknowledged in the last 30 days` and the next record that does not link
+// is a break of its own (John's J50; W7's Task 47); and the alarm of an
+// audit that ends before the
+// device's checkpoint, which has no Acknowledge and offers the way to a new
+// pairing, at which the browser starts clean (John's J51; W7's Task 46).
 //
 // The alarms of a pairing are raised on the worker's profile, by a second
 // browser paired in the test's own (`secondProfile`), which the test's end
-// revokes; the alarm that the second test leaves standing, and the one that
-// the double click's test leaves, is a new device's, which the fixtures
-// acknowledge before the next test's page runs. The stranger's alarm and
-// the chain's are raised on a device of the test's own, so that neither
-// stands on the worker's profile for a later test, whatever became of this
-// one.
+// revokes; the alarm that the second test leaves standing, the one that the
+// double click's test leaves and the one that Reload's test leaves, is a new
+// device's, which the fixtures acknowledge before the next test's page runs. The stranger's alarm, the
+// two of the second press's test, the
+// chain's, both times, and the rewound audit's are raised on a device of the
+// test's own, so that none stands on the worker's profile for a later test,
+// whatever became of this one. A new device's alarm that the fixtures
+// acknowledged is listed in Health on the worker's profile from then on,
+// under `Acknowledged in the last 30 days`, as the page's own
+// acknowledgement would list it: no test here counts those rows on that
+// profile.
 //
-// What the file types and leaves, in a project. Typed operations: three,
-// each an answer to a poll declared for dev-prose, on two devices, with
-// `> Keep` typed into dev-prose's pane three times. It leaves no declared
+// What the file types and leaves, in a project. Typed operations: eight,
+// each an answer to a poll declared for dev-prose, on five devices, with
+// `> Keep` typed into dev-prose's pane eight times. It leaves no declared
 // question standing, no device of its own active, and on the worker's
 // profile no alarm but a new device's.
 import type { BrowserContext, Locator, Page } from "@playwright/test";
-import { expect, LIVE_WAIT_MS, paced, pairIn, test } from "./fixtures";
+import { notificationsDown } from "../src/core/lines";
+import { expect, FORBIDDEN_LINE, LIVE_WAIT_MS, noteDevice, paced, pairCode, pairIn, shownDeviceId, takeLines, test } from "./fixtures";
 import {
   alarmIds, answered, declaredPoll, HEX64, markWindow, openHealth, PROSE, sameWindow, secondProfile, STORAGE_LINES, syncNow, SYNCS, toTheStream,
 } from "./support/appPage";
+import { backToFirstBundle, secondBundle, serveBundle } from "./support/bundle";
 import { objectOf } from "./support/digest";
 import { readEnv } from "./support/env";
 import { typedIn } from "./support/fleet";
-import { uniqueName } from "./support/gateway";
-import { ACT_WAIT_MS, alter, live, member, openStream, setVisibility, watch } from "./support/page";
+import { startPair, uniqueName } from "./support/gateway";
+import { fits } from "./support/look";
+import { ACT_WAIT_MS, alter, FRAMES_MS, letPass, live, member, middleOf, openStream, SETTLE_MS, setVisibility, stopClock, watch } from "./support/page";
 import type { Watched } from "./support/page";
+import { movedSince, SCANNER_SILENT, standsAtRest, STILL_PX, unheardFreshness } from "./support/parity";
 
 // The router copy's capabilities as Health reads them (C11.7), for a copy that takes No, then chat and for one that does not (web/README.md, "The two router copies").
 const CAPABILITIES = "R1 R2 R6 R8 Handover";
@@ -47,6 +65,8 @@ const NEW_DEVICE = /^New device paired: pw2-.+ \(web\), \d\d:\d\d$/;
 const ONE_ALARM = "1 alarm";
 // The id that the altered audit gives each answer recorded in the device's name: one that the device never signed.
 const STRANGER = "5d1f0c9a-7b3e-4a86-9c12-0e4f6a8b2d70";
+// The two ids that the second press's altered audit gives the device's two answers, one each.
+const STRANGERS: readonly string[] = ["6e2a1d0b-8c4f-4b97-ad23-1f5a7b9c3e81", "7f3b2e1c-9d5a-4ca8-be34-2a6b8cad4f92"];
 // The hash that the altered audit gives one record: 64 hex digits that link from nothing.
 const NO_LINK = "a".repeat(64);
 
@@ -64,8 +84,13 @@ const NOTHING_SENT_MS = 2_000;
 // alarms to be drawn anew after the first click, so that the second comes down where the next alarm's
 // Acknowledge now stands, and well inside the time a second click still counts as the same double click.
 const DOUBLE_CLICK_MS = 150;
+// How long after a press a second one of its own follows it, by the page's clock: inside the settle time of the
+// list that the first press drew anew (SETTLE_MS), and no later click of a double click.
+const SECOND_PRESS_MS = 150;
 // A test that pairs a browser, waits for the fleet and ends once a pane holds its answer.
 const HEALTH_TEST_MS = 300_000;
+// Every Acknowledge that Health draws.
+const ACKNOWLEDGES = '[data-testid="alarm-ack"]';
 
 // The value of the row `row` of Health's section `section`, by the keys the screen gives them.
 function valueOf(page: Page, section: string, row: string): Locator {
@@ -130,6 +155,24 @@ function auditAsks(page: Page): () => string[] {
     asked.push(new URL(url).searchParams.get("audit_after") ?? "");
   });
   return () => [...asked];
+}
+
+// One sync that a page asked for: the device that signed it, how many events it asked for, and its `audit_after`.
+interface SyncAsked { signer: string; limit: string; auditAfter: string }
+
+// Every sync that `page` asks for from now on, in order. The signer is the device of the key id that the request's
+// `Signature-Input` names (C4.2), "" where it names none. A pairing's own question while hera waits is a sync too,
+// asked with `limit=1` under the device hera gave it.
+function syncsAsked(page: Page): () => Promise<SyncAsked[]> {
+  const asked: Promise<SyncAsked>[] = [];
+  page.on("request", (request) => {
+    const url = request.url();
+    if (request.method() !== "GET" || !URL.canParse(url) || new URL(url).pathname !== "/v1/sync") return;
+    const query = new URL(url).searchParams, limit = query.get("limit") ?? "", auditAfter = query.get("audit_after") ?? "";
+    asked.push(request.allHeaders().then((headers) => /keyid="([^"]+)\.sig"/.exec(headers["signature-input"] ?? "")?.[1] ?? "", () => "")
+      .then((signer) => ({ signer, limit, auditAfter })));
+  });
+  return () => Promise.all(asked);
 }
 
 test.beforeEach(() => {
@@ -299,6 +342,223 @@ test("aDoubleClickOnAcknowledgeLeavesTheNextAlarmStanding", async ({ page, fresh
   await expect(line).toHaveAttribute("data-alarms", "1");
 });
 
+// A second press on the alarm that moved up (W7's Task 40; what W5's fix wave parked for a browser: the settle time
+// of the list of alarms, AlarmAcks of src/core/health/controls.ts). The double click's case above stays green with
+// that wait taken out, the click's own count refusing its second click alone (web/README.md, "A double click
+// acknowledges one alarm, by two rules"): here each press is a click of its own, the first of its count, which the
+// wait alone refuses. The two alarms are a stranger's, raised on a device of the test's own, whose clock is the
+// test's: each of its two answers is served under an id that it never signed (`alter`). Under the page's stopped
+// clock the upper alarm's Acknowledge is pressed at its middle: that alarm is acknowledged, and the list is drawn
+// anew with the lower one in its place, its Acknowledge under the point, drawn waiting. 150 ms of the page's clock
+// later the same point is pressed again: nothing is acknowledged, and so too a millisecond short of the wait's
+// end. Once the wait has had its time the button takes a press again, and the lower alarm stands. A finger's tap
+// in the phone projects and a mouse's click in the desktop ones.
+test("aSecondPressOnAnAlarmThatMovedUpAcknowledgesNothing", async ({ fresh }, info) => {
+  test.setTimeout(HEALTH_TEST_MS);
+  const touch = info.project.name.endsWith("-phone");
+  // The clock is the test's own from before the first page of the profile.
+  await fresh.clock.install();
+  const one = declaredPoll(askOf("upper alarm", info.project.name));
+  const { page, deviceId } = await ownDevice(fresh, "press");
+  const line = page.getByTestId("freshness"), alarms = page.getByTestId("alarm");
+  // From now on each answer that the audit records in the device's name is served under an id of its own that the
+  // device never signed: one for each id that the device did sign, in every record that names it.
+  const given = new Map<unknown, string>();
+  await alter(page, SYNCS, (answer) => withRecords(answer, (record) => {
+    if (record["device_id"] !== deviceId || record["answer_id"] === null) return record;
+    if (!given.has(record["answer_id"])) given.set(record["answer_id"], STRANGERS[given.size] ?? STRANGER);
+    return { ...record, answer_id: given.get(record["answer_id"]) };
+  }));
+  await answered(page, one, typedIn(PROSE));
+  const other = declaredPoll(askOf("lower alarm", info.project.name));
+  await toTheStream(page);
+  await answered(page, other, typedIn(PROSE));
+  await syncNow(page);
+  await openHealth(page);
+  await expect.poll(() => alarmIds(page), { message: "the two alarms, one for each answer", timeout: ACT_WAIT_MS }).toHaveLength(2);
+  const [upper = "", lower = ""] = await alarmIds(page);
+  expect([upper, lower].sort(), "the two alarms that stand").toEqual(STRANGERS.map((id) => "stranger:" + id).sort());
+  await expect(line).toHaveAttribute("data-alarms", "2");
+
+  // The point of both presses: the middle of the upper alarm's Acknowledge, once it takes a press.
+  const acknowledge = alarms.first().getByTestId("alarm-ack");
+  await acknowledge.scrollIntoViewIfNeeded();
+  await expect(acknowledge).toBeEnabled();
+  const point = await middleOf(acknowledge);
+  const press = async (): Promise<void> => {
+    if (touch) await page.touchscreen.tap(point.x, point.y);
+    else await page.mouse.click(point.x, point.y);
+  };
+  // What stands at that point: the Acknowledge of which alarm, whether it is disabled, and what `aria-busy` says; null for none.
+  const under = (): Promise<{ alarm: string | null; disabled: boolean; busy: string | null } | null> => page.evaluate((at) => {
+    const button = document.elementFromPoint(at.x, at.y)?.closest('[data-testid="alarm-ack"]') ?? null;
+    if (button === null) return null;
+    return { alarm: button.closest('[data-testid="alarm"]')?.getAttribute("data-alarm") ?? null, disabled: button instanceof HTMLButtonElement && button.disabled, busy: button.getAttribute("aria-busy") };
+  }, point);
+  expect(await under(), "the upper alarm's Acknowledge stands under the first press").toEqual(expect.objectContaining({ alarm: upper, disabled: false }));
+
+  // The page's clock stands from here on. The first press acknowledges the upper alarm, and the list is drawn anew
+  // with the lower one in its place: its wait begins with that drawing, and none of it passes unasked.
+  await stopClock(page);
+  await press();
+  await expect(alarms).toHaveCount(1);
+  expect(await alarmIds(page), "the alarm that stands after the first press").toEqual([lower]);
+  await letPass(page, SECOND_PRESS_MS);
+  expect(await under(), "the lower alarm's Acknowledge stands under the second press, drawn waiting").toEqual({ alarm: lower, disabled: true, busy: "true" });
+  // The second press, a click of its own, at the same point: nothing is acknowledged.
+  await press();
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(await alarmIds(page), "the alarm that stands after the second press").toEqual([lower]);
+  await expect(line).toHaveAttribute("data-alarms", "1");
+  // And a millisecond short of the wait's end.
+  await letPass(page, SETTLE_MS - SECOND_PRESS_MS - 1);
+  expect(await under(), "the lower alarm's Acknowledge, a millisecond short of its wait's end").toEqual({ alarm: lower, disabled: true, busy: "true" });
+  await press();
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(await alarmIds(page), "the alarm that stands after a press a millisecond short of the wait's end").toEqual([lower]);
+
+  // Once the wait has had its time the button takes a press again; none is made, and the lower alarm stands.
+  await letPass(page, 1 + FRAMES_MS);
+  await expect(alarms.first().getByTestId("alarm-ack")).toBeEnabled();
+  await page.clock.resume();
+  expect(await alarmIds(page)).toEqual([lower]);
+  await expect(line).toHaveAttribute("data-alarms", "1");
+});
+
+// Reload's coming moves no Acknowledge (W7's Task 17; the design, section 8: no control moves under a finger but by
+// a drawing of its own list). Health draws Reload in its head, over the alarms, only while an update is ready: its
+// coming put a row into the head and moved every alarm, with its Acknowledge, down by a control's height, with no
+// change of the list of alarms and so no wait of its buttons. The head keeps Reload's row always now, a control
+// tall, with the button or without. An alarm stands, a browser's paired elsewhere; the run's second bundle is
+// served while the page is put away, so that the page's next sync and every frame of its stream name it, and
+// Health, which a page reloads for nothing by itself, offers Reload: Acknowledge is where it stood. And once
+// the first bundle is served again and the page has been loaded on it, with no Reload, it is there still.
+test("reloadsComingMovesNoAcknowledge", async ({ page, fresh }) => {
+  test.setTimeout(HEALTH_TEST_MS);
+  const second = secondBundle();
+  await openStream(page);
+  const line = page.getByTestId("freshness"), reload = page.getByTestId("health-reload"), acknowledge = page.getByTestId("alarm-ack");
+  await expect(line).toHaveAttribute("data-alarms", "0");
+  // A browser paired elsewhere raises the one alarm; its own page is closed, so that it does nothing about the bundle it would hear of.
+  const paired = await secondProfile(fresh);
+  await paired.page.close();
+  await expect(line).toHaveAttribute("data-alarms", "1", { timeout: ALARM_WAIT_MS });
+  await openHealth(page);
+  expect(await alarmIds(page)).toEqual(["device:" + paired.deviceId]);
+  await expect(acknowledge).toBeEnabled();
+  await expect(line).toHaveAttribute("data-update", "current");
+  await expect(reload).toHaveCount(0);
+  const before = await standsAtRest(page, ACKNOWLEDGES);
+  expect(Object.keys(before.boxes), "the one Acknowledge, of " + JSON.stringify(before)).toEqual(["alarm-ack"]);
+  try {
+    // The second bundle is served while the page is away, and its sync names it: Health offers Reload, and the alarm stands as it stood.
+    await setVisibility(page, "hidden");
+    await expect(line).toHaveAttribute("data-state", "hidden");
+    await serveBundle(second.dir);
+    await setVisibility(page, "visible");
+    await live(page);
+    await expect(line).toHaveAttribute("data-update", "ready", { timeout: ACT_WAIT_MS });
+    await expect(reload).toBeVisible();
+    await expect(acknowledge).toBeEnabled();
+    expect(await alarmIds(page)).toEqual(["device:" + paired.deviceId]);
+    const offered = await standsAtRest(page, ACKNOWLEDGES);
+    expect(movedSince(before, offered), "the Acknowledge that moved as Reload came, from " + JSON.stringify(before)).toEqual([]);
+  } finally {
+    await backToFirstBundle(page);
+  }
+  // The page was loaded again on the first bundle: Health stands with the alarm and no Reload, and Acknowledge is where it stood.
+  await expect(page.getByTestId("health")).toBeVisible({ timeout: LIVE_WAIT_MS });
+  await live(page);
+  await expect(line).toHaveAttribute("data-update", "current");
+  await expect(reload).toHaveCount(0);
+  await expect(acknowledge).toBeEnabled();
+  expect(movedSince(before, await standsAtRest(page, ACKNOWLEDGES)), "the Acknowledge that moved as Reload went, from " + JSON.stringify(before)).toEqual([]);
+});
+
+// A longer line on Health moves no Acknowledge (the ruling on W7's Task 17's finding, built by the fix wave's Task
+// 55; Review Focus 4). Health draws its own freshness line whole, over the alarms, and under 700 its segments wrap as
+// they come: a second line's coming moved every alarm, with its Acknowledge, down by a line, with no change of the
+// list of alarms and so no wait of its buttons. The line's part keeps the room of two lines now, whatever it holds.
+// An alarm stands, a browser's paired elsewhere; the page then syncs without hearing its stream
+// (`unheardFreshness`), and its line stands on one line. hera's health is then served with the notifications down,
+// one segment more: Health's line is drawn on two lines, and Acknowledge is where it stood. The room is two lines
+// and no more, which is the limit this case states as it measures it: with the scanner silent too, two segments
+// more (the stage's `longer`), the line takes as many lines as its words need, three at a phone's 390, and
+// Acknowledge stands lower by the lines beyond the second, each a line of the line's own type, and by nothing
+// else. With the segments gone it is where it stood, and takes its press there.
+test("aLongerLineOnHealthMovesNoAcknowledge", async ({ page, fresh }, info) => {
+  test.skip(!info.project.name.endsWith("-phone"), "the phone projects: under 700, where the line wraps over the alarms, under a finger");
+  test.setTimeout(HEALTH_TEST_MS);
+  await openStream(page);
+  const line = page.getByTestId("freshness"), own = page.getByTestId("health-freshness"), acknowledge = page.getByTestId("alarm-ack");
+  await expect(line).toHaveAttribute("data-alarms", "0");
+  // A browser paired elsewhere raises the one alarm; its own page is closed.
+  const paired = await secondProfile(fresh);
+  await paired.page.close();
+  await expect(line).toHaveAttribute("data-alarms", "1", { timeout: ALARM_WAIT_MS });
+  await openHealth(page);
+  expect(await alarmIds(page)).toEqual(["device:" + paired.deviceId]);
+  await expect(acknowledge).toBeEnabled();
+  // The height of a line of Health's line, in CSS pixels; how many such lines the line is drawn on, and how many its part has the room of.
+  const drawn = (): Promise<{ height: number; lines: number; room: number }> => own.evaluate((element) => {
+    const height = Number.parseFloat(getComputedStyle(element).lineHeight), part = element.parentElement;
+    return { height, lines: Math.round(element.getBoundingClientRect().height / height), room: Math.round((part?.getBoundingClientRect().height ?? 0) / height) };
+  });
+  // Where the one Acknowledge stands in `stands`: its left, top, width and height.
+  const placeOf = (stands: Awaited<ReturnType<typeof standsAtRest>>): number[] => stands.boxes["alarm-ack"] ?? [];
+  // The page syncs anew, as the stage has it sync: put away and shown again, and not hearing its stream.
+  const syncedAnew = async (): Promise<void> => {
+    await setVisibility(page, "hidden");
+    await expect(line).toHaveAttribute("data-state", "hidden");
+    await setVisibility(page, "visible");
+    await expect(line, "the page syncs, and does not hear its stream").toHaveText(/^Offline \u00B7 last synced /, { timeout: LIVE_WAIT_MS });
+  };
+  const stage = await unheardFreshness(page);
+  try {
+    await expect(own).toHaveText(/^Offline \u00B7 last synced /);
+    const short = await standsAtRest(page, ACKNOWLEDGES);
+    expect(Object.keys(short.boxes), "the one Acknowledge, of " + JSON.stringify(short)).toEqual(["alarm-ack"]);
+    const { height, ...one } = await drawn();
+    expect(one, "the line as it stands, on one line in the room of two").toEqual({ lines: 1, room: 2 });
+
+    // One segment more: the line is drawn on two lines, in the room it had, and Acknowledge is where it stood.
+    const endDown = await alter(page, SYNCS, (answer) => {
+      const sync = objectOf(answer);
+      return { ...sync, health: { ...objectOf(sync["health"]), notifier: { state: "down", since: sync["server_time"], sent_today: 0, limit: 0, mode: "normal" } } };
+    });
+    try {
+      await syncedAnew();
+      await expect(own).toContainText(notificationsDown(null), { timeout: LIVE_WAIT_MS });
+      const two = await standsAtRest(page, ACKNOWLEDGES);
+      expect(await drawn(), "the line's words wrap: it is drawn on two lines, in the room of two").toEqual({ height, lines: 2, room: 2 });
+      expect(movedSince(short, two), "the Acknowledge that moved as the line grew to two lines, from " + JSON.stringify(short)).toEqual([]);
+    } finally {
+      await endDown();
+    }
+
+    // Two segments more: the limit. The line takes the lines its words need, and Acknowledge stands lower by those beyond the second alone.
+    await stage.longer();
+    await expect(own).toContainText(SCANNER_SILENT);
+    const long = await standsAtRest(page, ACKNOWLEDGES), longer = await drawn();
+    expect(longer.lines, "the longer line is drawn on two lines or more").toBeGreaterThanOrEqual(2);
+    const [left = 0, top = 0, width = 0, tall = 0] = placeOf(short), [leftNow = 0, topNow = 0, widthNow = 0, tallNow = 0] = placeOf(long);
+    expect([leftNow, widthNow, tallNow], "Acknowledge under the longer line: its left, width and height").toEqual([left, width, tall]);
+    expect(Math.abs(topNow - top - (longer.lines - 2) * height), "how far Acknowledge stands from where the lines beyond the second put it, of "
+      + JSON.stringify({ short: placeOf(short), long: placeOf(long), longer })).toBeLessThanOrEqual(STILL_PX);
+
+    await stage.shorter();
+    await expect(own).not.toContainText(SCANNER_SILENT);
+    expect(movedSince(short, await standsAtRest(page, ACKNOWLEDGES)), "the Acknowledge that moved as the line shrank, from " + JSON.stringify(short)).toEqual([]);
+  } finally {
+    await stage.end();
+  }
+  // Acknowledge takes its press where it stood, and the worker's profile is left with no alarm.
+  await expect(acknowledge).toBeEnabled();
+  await acknowledge.click();
+  await expect(line).toHaveAttribute("data-alarms", "0");
+  expect(await alarmIds(page)).toEqual([]);
+});
+
 test("aStrangersAnswerRaisesTheAlarmInHealth", async ({ fresh }, info) => {
   test.setTimeout(HEALTH_TEST_MS);
   const own = declaredPoll(askOf("journal", info.project.name));
@@ -326,7 +586,7 @@ test("aStrangersAnswerRaisesTheAlarmInHealth", async ({ fresh }, info) => {
   await syncNow(page);
   await openHealth(page);
   await expect.poll(() => alarmIds(page), { timeout: ACT_WAIT_MS }).toEqual(["stranger:" + STRANGER]);
-  await expect(page.getByTestId("alarm-text")).toHaveText("An answer was recorded in your " + name + "'s name that it did not send");
+  await expect(page.getByTestId("alarm-text")).toHaveText("An action was recorded in your " + name + "'s name that it did not take.");
   await expect(page.getByTestId("freshness")).toHaveAttribute("data-alarms", "1");
   expect(answersInTheNameOf(seen, deviceId), "the altered audit named the stranger's id to the page").toContain(STRANGER);
 });
@@ -366,4 +626,180 @@ test("aLinkThatDoesNotVerifyRaisesItsAlarmAndIsNotVerifiedPast", async ({ fresh 
   expect(after.length, "the syncs asked for since").toBeGreaterThan(0);
   expect([...new Set(after)], "the audit_after of each sync after the break").toEqual([String(seq - 1)]);
   expect(await alarmIds(page)).toEqual(["chain:" + String(seq)]);
+});
+
+// An acknowledged break is adopted, and listed (John's J50; W7's Task 47; C2.4). The staging is that of the test
+// above, to its alarm `chain:<seq>`: the record carries a hash that links from nothing. A second answer of the
+// device's own gives hera's audit a record after it. Acknowledge: the alarm leaves those that stand for the list
+// under them, and the broken record, its seq and the hash that was served, is the device's checkpoint, so the next
+// sync asks the audit from it. The record after it links from the true hash and not from the one served, so it is
+// a second break, an alarm of its own, counted in the line. Its Acknowledge adopts that record, whose hash is
+// hera's own: the next sync asks from it, the chain holds, and no alarm stands, with both acknowledgements listed,
+// the later first.
+test("anAcknowledgedBreakIsAdoptedAndListedAndTheNextIsItsOwn", async ({ fresh }, info) => {
+  test.setTimeout(HEALTH_TEST_MS);
+  const poll = declaredPoll(askOf("adopted chain", info.project.name));
+  const { page } = await ownDevice(fresh, "adopt");
+  const asks = auditAsks(page);
+  const line = page.getByTestId("freshness"), acknowledge = page.getByTestId("alarm-ack");
+  const list = page.getByTestId("acknowledged-alarms"), rows = page.getByTestId("acknowledged-alarm");
+
+  // From now on the first audit record that a sync brings the page, and that record whenever it is served again,
+  // carries a hash that links from nothing.
+  const broken: { seq: number | null } = { seq: null };
+  await alter(page, SYNCS, (answer) => {
+    const [first] = recordsOf(answer);
+    const served = member(first, "seq");
+    if (broken.seq === null && typeof served === "number") broken.seq = served;
+    return withRecords(answer, (record) => (record["seq"] === broken.seq ? { ...record, hash: NO_LINK } : record));
+  });
+  await answered(page, poll, typedIn(PROSE));
+  await syncNow(page);
+  await openHealth(page);
+  await expect.poll(() => broken.seq, { message: "a sync brought the page an audit record", timeout: ACT_WAIT_MS }).not.toBeNull();
+  const seq = broken.seq ?? 0, first = "chain:" + String(seq), second = "chain:" + String(seq + 1);
+  await expect.poll(() => alarmIds(page), { timeout: ACT_WAIT_MS }).toEqual([first]);
+  await expect(list).toHaveCount(0);
+
+  // A second answer of the device's own: hera's audit holds a record after the broken one. Under the break that
+  // stands nothing past it is verified, and the one alarm stands as it stood.
+  const other = declaredPoll(askOf("adopted chain's next", info.project.name));
+  await toTheStream(page);
+  await answered(page, other, typedIn(PROSE));
+  await syncNow(page);
+  await openHealth(page);
+  expect(await alarmIds(page)).toEqual([first]);
+  expect(asks().at(-1), "the audit_after of the last sync under the break").toBe(String(seq - 1));
+
+  // Acknowledge, once it takes a press: the alarm stands no more, and is listed under those that would.
+  await expect(acknowledge).toBeEnabled();
+  await acknowledge.click();
+  await expect.poll(() => alarmIds(page), { timeout: ACT_WAIT_MS }).not.toContain(first);
+  await expect(list.getByRole("heading")).toHaveText("Acknowledged in the last 30 days");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.getByTestId("acknowledged-text")).toHaveText("The audit chain broke at record " + String(seq) + ".");
+  await expect(list.getByRole("button")).toHaveCount(0);
+
+  // The next sync asks from the adopted record. The record after it links from the true hash, not from the one
+  // that was served: a second break, an alarm of its own.
+  await syncNow(page);
+  expect(asks().at(-1), "the audit_after of the sync after the acknowledgement").toBe(String(seq));
+  await expect.poll(() => alarmIds(page), { timeout: ACT_WAIT_MS }).toEqual([second]);
+  await expect(page.getByTestId("alarm-text")).toHaveText("The audit chain broke at record " + String(seq + 1) + ".");
+  await expect(line).toHaveAttribute("data-alarms", "1");
+  await expect(rows).toHaveCount(1);
+
+  // Its Acknowledge, once it takes a press, adopts that record, whose hash is hera's own: the next sync asks from
+  // it and the chain holds.
+  await expect(acknowledge).toBeEnabled();
+  await acknowledge.click();
+  await expect.poll(() => alarmIds(page), { timeout: ACT_WAIT_MS }).toEqual([]);
+  await syncNow(page);
+  expect(await alarmIds(page)).toEqual([]);
+  await expect(line).toHaveAttribute("data-alarms", "0");
+  expect(asks().at(-1), "the audit_after of the sync after the second acknowledgement").toBe(String(seq + 1));
+  // Both are listed, the later acknowledged first, and Health fits its window with the list drawn.
+  await expect(rows).toHaveCount(2);
+  expect(await rows.evaluateAll((drawn) => drawn.map((row) => row.getAttribute("data-alarm")))).toEqual([second, first]);
+  await expect(rows.getByTestId("acknowledged-text")).toHaveText(["The audit chain broke at record " + String(seq + 1) + ".", "The audit chain broke at record " + String(seq) + "."]);
+  await fits(page);
+
+  // And one sync more: the audit is verified on from there, and no alarm stands.
+  await syncNow(page);
+  expect(await alarmIds(page)).toEqual([]);
+  await expect(line).toHaveAttribute("data-alarms", "0");
+  expect(Number(asks().at(-1)), "the audit_after of the last sync").toBeGreaterThan(seq);
+});
+
+// A rewound audit asks for a new pairing (John's J51; W7's Task 46). The device has verified hera's audit past its
+// start; from then on every sync is served an audit of no record whose head is 0, as after a restore of hera's
+// store from a backup older than the device's checkpoint. The alarm's line carries the instruction, and it has no
+// Acknowledge: in its place `Pair this browser` opens the pairing screen over the paired page, with the paste field
+// under its hint, no line that the browser is not paired, and a Cancel that returns to Health with the alarm
+// standing. A link pasted there asks before it replaces the pairing, as any link does; and the new pairing's
+// commit empties the browser's stores, so the page is the new device with no alarm, and its first sync asks hera's
+// audit, served as it stands again, from record 0.
+test("aRewoundAuditOffersANewPairingAndNoAcknowledge", async ({ fresh, guard }, info) => {
+  test.setTimeout(HEALTH_TEST_MS);
+  const poll = declaredPoll(askOf("rewind", info.project.name));
+  const { page, deviceId } = await ownDevice(fresh, "rewind");
+  const asks = auditAsks(page), syncs = syncsAsked(page);
+  const line = page.getByTestId("freshness"), alarm = page.getByTestId("alarm"), pair = page.getByTestId("alarm-pair");
+
+  // An answer of the device's own is a record for the audit, and the sync after it asks from the device's
+  // checkpoint, which is past the audit's start.
+  await answered(page, poll, typedIn(PROSE));
+  await syncNow(page);
+  await expect.poll(() => Number(asks().at(-1) ?? "0"), { message: "the audit_after of the device's last sync", timeout: ACT_WAIT_MS }).toBeGreaterThan(0);
+  await openHealth(page);
+  expect(await alarmIds(page)).toEqual([]);
+
+  // hera's audit, as every sync serves it from now on: no record, no more, and a head of 0.
+  const serveHerasOwn = await alter(page, SYNCS, (answer) => {
+    const heras = objectOf(answer);
+    return { ...heras, audit: { ...objectOf(heras["audit"]), records: [], more: false, head: 0 } };
+  });
+  const before = asks().length;
+  await syncNow(page);
+  await expect.poll(() => alarmIds(page), { timeout: ACT_WAIT_MS }).toHaveLength(1);
+  const [id = ""] = await alarmIds(page);
+  expect(id).toMatch(/^rewind:\d+$/);
+  const n = id.slice("rewind:".length);
+  // Its number is the checkpoint's: what the sync that was served the rewound audit asked from, and every sync since.
+  expect([...new Set(asks().slice(before))], "the audit_after of each sync under the rewound audit").toEqual([n]);
+  await expect(page.getByTestId("alarm-text")).toHaveText("The audit ends before this device's checkpoint at record " + n + ". Pair this browser again.");
+  await expect(alarm.getByTestId("alarm-ack")).toHaveCount(0);
+  await expect(pair).toHaveCount(1);
+  await expect(pair).toHaveText("Pair this browser");
+  await expect(line).toHaveAttribute("data-alarms", "1");
+  await expect(line).toHaveAttribute("data-state", "live");
+
+  // Its one control, once it takes a press: the pairing screen, over the paired page.
+  await expect(pair).toBeEnabled();
+  await pair.click();
+  const field = page.getByTestId("pair-paste"), cancel = page.getByTestId("pair-again-cancel");
+  await expect(field).toBeVisible();
+  await expect(page.locator('label[for="pair-paste"]')).toHaveText("Paste the pairing link from agent-inbox pair on hera.");
+  await expect(page.getByTestId("unpaired")).toHaveCount(0);
+  await expect(cancel).toHaveText("Cancel");
+  await expect(page.getByTestId("health")).toHaveCount(0);
+  await fits(page);
+
+  // Cancel: Health again, the alarm standing.
+  await cancel.click();
+  await expect(page.getByTestId("health")).toBeVisible();
+  expect(await alarmIds(page)).toEqual([id]);
+  await expect(line).toHaveAttribute("data-alarms", "1");
+
+  // The control again, and a link pasted there: the question, Replace, the code, and hera's audit served as it stands.
+  await expect(pair).toBeEnabled();
+  await pair.click();
+  await expect(field).toBeVisible();
+  await serveHerasOwn();
+  const pairing = startPair(uniqueName("again"));
+  try {
+    await field.fill(await pairing.link());
+    await field.press("Enter");
+    await expect(page.getByTestId("pair-question")).toHaveText("Replace this browser's pairing?");
+    await page.getByTestId("pair-replace").click();
+    const code = await pairCode(page);
+    expect(await pairing.shown(), "the terminal's comparison code is the page's").toBe(code);
+    const paired = await pairing.confirm();
+    noteDevice(fresh, paired);
+    expect(paired).not.toBe(deviceId);
+
+    // The page is the new device, live, with no alarm: the browser's stores were emptied at the pairing's commit.
+    await page.getByTestId("nav-health").click({ timeout: LIVE_WAIT_MS });
+    await expect.poll(() => shownDeviceId(page), { message: "the page runs as the device that the terminal printed", timeout: LIVE_WAIT_MS }).toBe(paired);
+    await expect(line).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
+    expect(await alarmIds(page)).toEqual([]);
+    await expect(line).toHaveAttribute("data-alarms", "0");
+    // And it starts clean: the first sync that the new device's engine made asked hera's audit from record 0.
+    const [first] = (await syncs()).filter((sync) => sync.signer === paired && sync.limit !== "1");
+    expect(first?.auditAfter, "the audit_after of the new device's first sync").toBe("0");
+  } finally {
+    pairing.kill();
+  }
+  // The refusals of the questions asked while hera waited; once the page is live it is refused nothing.
+  takeLines(guard, FORBIDDEN_LINE);
 });

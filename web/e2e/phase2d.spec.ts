@@ -8,7 +8,8 @@
 // text by a message of John's; the poll that leaves when its session moves
 // on; a declared chat, blocking until John replies; a declaration beside a
 // menu, which is one card; a menu answered in its pane, and a tap inside its
-// hold that the pane's answer overtakes; a hold, which is a notice, and its
+// hold that is not sent once a pass has found its question gone from the
+// pane; a hold, which is a notice, and its
 // end in the History; the steward's question; and a Positron poll, whose
 // text is fetched each time it is shown and kept by no store, and of whose
 // answer the journal keeps the id and the time alone (J43). Row 14, the
@@ -41,24 +42,20 @@
 // message in rows 5 and 7. Into dev-prose's pane four lines are typed (rows
 // 2, 4, 5 and 7), and into dev-positron's two (rows 13 and 15); dev-menu's
 // menu is answered once by hera (row 8) and twice in its pane by the test
-// (rows 9 and 10). Where row 10's first staging misses hera's read, it
-// stages once more, on the same device: one tap more, which the router
-// refused, and one menu more answered in its pane; where the second misses
-// it too the row fails, and its failure says what each staging measured and
-// the machine's load, by which timing is told from a fault. It leaves
+// (rows 9 and 10). Row 10 stops the run's gateway for the seconds in which
+// its pane is answered and its one pass is made, and lets it go on. It leaves
 // dev-menu at its prompt with no card, no hold on dev-limited, the steward's
 // question open and unanswered, and no declared question standing.
-import { loadavg } from "node:os";
 import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, pairIn, test } from "./fixtures";
-import { openHistory, syncNow } from "./support/appPage";
+import { openHistory, openSettings, syncNow, takeSettingsReports, toTheStream } from "./support/appPage";
 import { agentIds, chatRow, openChat, ownDevice, say } from "./support/chat";
 import { readEnv } from "./support/env";
 import {
   answerMenuInThePane, declare, later, openForm, paneHolds, paneKeys, pauseLoop, resumeLoop, scan, STRICT_TAKEN, typedIn, typedOnce,
 } from "./support/fleet";
-import { openFleet, restoreFleet, setFleet } from "./support/fleetPage";
-import { uniqueName } from "./support/gateway";
+import { restoreFleet, setFleet } from "./support/fleetPage";
+import { pauseGateway, resumeGateway, uniqueName } from "./support/gateway";
 import {
   ACT_WAIT_MS, backToTheStream, dump, HOLD_S, itemWrites, member, open, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf,
   setVisibility, watch, WRITE_WAIT_MS,
@@ -113,12 +110,10 @@ const RECORDED = "\u2713 Recorded";
 const ANSWERED_TEXT = "Answered (text)";
 const RESOLVED_IN_SESSION = "Resolved in the session";
 const ANSWERED_IN_PANE = /^Answered in the pane(?:: \S+)?$/;
-const OVERTAKEN = /^Not sent: already answered in the pane(?: \(\S+\))?$/;
-// The router's refusal of a tap for a question that its pane has answered (C8.2): what the strip reads where a hold
-// ran out before hera had read the session again. Row 10 takes it for a staging that missed, never for its line.
-const CHANGED = /^That question changed or was answered locally\. No input sent\.$/;
-// A held tap that was not sent, by either of the two.
-const NOT_SENT = new RegExp(OVERTAKEN.source + "|" + CHANGED.source);
+// A card whose question a pass of the scanner found gone from its pane (C1.5 `question_gone`), and the strip's line
+// for a held tap that hera dropped because its card left so, with no winner to name: C11.2's `resolved` row, alone.
+const QUESTION_GONE = "Question gone";
+const NOT_SENT = "Not sent";
 const ANSWERED_B = /^Answered B \u00B7 \d+ s$/;
 const HOLD_ENDED = /^Hold ended \d\d:\d\d$/;
 // A clock time, as a row's deadline mark and a default line read one (C11.0).
@@ -130,7 +125,7 @@ const ROW_TEST_MS = 300_000;
 const RECEIPT_WAIT_MS = HOLD_S * 1_000 + RECORDED_WAIT_MS;
 // How long the session has to reply to what was typed into it.
 const REPLY_WAIT_MS = 60_000;
-// How long after an Undo, and after a hold that was dropped, a pane is read again: longer than the hold.
+// How long after an Undo a pane is read again: longer than the hold.
 const AFTER_HOLD_MS = 8_000;
 // How long row 9's card stands before its menu is answered in the pane. hera lists its own sessions every 10 s and
 // judges its cards every 5 s (LOCAL_PERIOD_S of gateway/agent_inbox/readers/catalog.py, TICK_S of engine.py), and
@@ -138,25 +133,16 @@ const AFTER_HOLD_MS = 8_000;
 // that showed it there (C1.8's rule 7, `_transcript_watch` of withdrawal.py); a menu answered before any listing
 // showed it is read at the rule's own pace, once a minute.
 const LISTED_WAIT_MS = 15_000;
-// That pace, by which row 10 places its tap: hera reads the session of a card that waits at its menu again at the
-// first of its ticks that begins a minute or more after its last read of that session, a tick begins every 5 s,
-// and a card's first read is made in the tick that brings the card (WATCH_S of withdrawal.py and TICK_S of
-// engine.py, each as the gateway has it).
-const WATCH_MS = 60_000;
-const TICK_MS = 5_000;
-// How long before the tick of that read row 10 taps, so that the read falls inside the tap's hold of HOLD_S with
-// room on both sides: in the runs that were timed, at loads of 15 to 37, the pane was answered 0.1 s after the
-// tap, once hera held it, and hera had read the session and dropped the hold 0.6 s after its tick began.
-const TAP_BEFORE_READ_MS = 2_000;
-// How long before the tap hera's clock is read once more: a tick that ran long moves every tick after it.
-const CLOCK_BEFORE_TAP_MS = 8_000;
-// How long before the tap the fleet's loop is stopped, which gives a pass that it had just begun time to end
-// before the pane is answered.
-const LOOP_STILL_MS = 3_000;
-// How often row 10 stages its tap at the most. The staging is a race with hera's own clock, "as timing allows" in
-// the native row's words: where hera's read missed the hold, the strip reads the router's refusal, and the row
-// stages once more before it says that the line did not come.
-const STAGINGS = 2;
+// Row 10's hold: the device's 5 s doubled, as Settings doubles it, 10 s, the most hera takes (`holdMs` of
+// src/core/item/hold.ts). hera learns of a pass at its next tick, and a tick begins every 5 s (TICK_S of
+// gateway/agent_inbox/engine.py): a tick that has the row's pass before it begins inside a hold of 10 s wherever the
+// tap falls against hera's clock, and inside one of 5 s only where the tap happens to fall well.
+const DOUBLED_HOLD_MS = 2 * HOLD_S * 1_000;
+// How long after that hold has run out the pane is read again.
+const AFTER_DOUBLED_HOLD_MS = DOUBLED_HOLD_MS + 3_000;
+// How long before row 10's tap the fleet's loop is stopped, which gives a pass that it had just begun time to end
+// before the pane is answered: a pass took some 3.5 s in the runs that were timed.
+const LOOP_STILL_MS = 5_000;
 // How long a row or a screen has to read its text once the read that brings it is let go.
 const TEXT_WAIT_MS = 10_000;
 // How long hera has to say a question just declared a second time: its item comes at one revision and goes to the
@@ -349,91 +335,6 @@ function namedBy(value: unknown, id: string): unknown[] {
   if (typeof value !== "object" || value === null) return [];
   const below = Object.values(value).flatMap((one: unknown) => namedBy(one, id));
   return member(value, "id") === id ? [value, ...below] : below;
-}
-
-// When hera's newest tick began, in milliseconds, by hera's own clock, which is this machine's: the Fleet's
-// snapshot serves it as the time of its stewards' files, which hera reads at each tick as of the tick's beginning
-// (C3.7's `sources.stewards.as_of`; `FleetCollector.feed` of gateway/agent_inbox/fleet.py). `fleetPage` shows the
-// Fleet and `served` notes what its context is answered: the page is told that it is hidden and shown again, at
-// which it reads the snapshot anew.
-async function newestTick(fleetPage: Page, served: Watched): Promise<number> {
-  const snapshots = (): unknown[] => served.responses("GET", "/v1/fleet").filter((answer) => answer.status === 200).map((answer) => answer.json);
-  const before = snapshots().length;
-  await setVisibility(fleetPage, "hidden");
-  await setVisibility(fleetPage, "visible");
-  await expect.poll(() => snapshots().length, { message: "hera served the Fleet's snapshot again", timeout: LIVE_WAIT_MS }).toBeGreaterThan(before);
-  const began = member(member(member(snapshots().at(-1), "sources"), "stewards"), "as_of");
-  if (typeof began !== "string") throw new Error("the Fleet's snapshot names no time for hera's newest tick");
-  return Date.parse(began);
-}
-
-// Waits until this machine's clock reads `at`, in milliseconds; not at all where it reads later already.
-async function until(page: Page, at: number): Promise<void> {
-  await page.waitForTimeout(Math.max(0, at - Date.now()));
-}
-
-// What one staging of row 10 came to: the card's id and the strip's line once the tap was not sent; and what it
-// measured, each a time of this machine's clock in milliseconds: when the tap was made, the tick of hera's read
-// that it aimed at, and when the strip was seen to have changed to that line.
-interface Staged { id: string; line: string; tappedAt: number; readAt: number; changedAt: number }
-
-// A time of this machine's clock as its hour, minute, second and millisecond, in UTC.
-function clockOf(at: number): string {
-  return new Date(at).toISOString().slice(11, 23);
-}
-
-// What the stagings measured and the machine's load now, for the row's failure: a strip that changed long after
-// the tick it aimed at, or a tap that came late for it, under a high load, is the race with hera's clock lost; a
-// line that never was the row's own with the times as they were placed is a fault.
-function measured(stagings: readonly Staged[]): string {
-  const each = stagings.map((staged, turn) => "staging " + String(turn + 1) + " read `" + staged.line + "`: tapped at " + clockOf(staged.tappedAt) + ", "
-    + String(staged.readAt - staged.tappedAt) + " ms before the tick it aimed at (" + clockOf(staged.readAt) + "), and the strip had changed "
-    + String(staged.changedAt - staged.tappedAt) + " ms after the tap, " + String(staged.changedAt - staged.readAt) + " ms after that tick");
-  return [...each, "the machine's load, over 1, 5 and 15 minutes: " + loadavg().map((load) => load.toFixed(1)).join(" ")].join("; ");
-}
-
-// One staging of row 10, on `page`, which stands at the stream under a hold of HOLD_S: a fresh menu of dev-menu's,
-// its card opened; option 2 tapped TAP_BEFORE_READ_MS before the tick in which hera reads the card's session again
-// (WATCH_MS); and, once hera holds the tap, the menu answered in its pane. The card's id, and the strip's line once
-// the tap was not sent: OVERTAKEN where hera's read fell inside the hold, as it is placed to, and CHANGED where
-// the hold ran out first; with what the staging measured. The fleet's loop is held still from before the tap until
-// the strip has its line, so that no pass of the scanner finds the question gone between the pane's answer and
-// hera's read (as in row 9).
-async function tapBeforeHerasRead(page: Page, fleetPage: Page, served: Watched): Promise<Staged> {
-  const strip = page.getByTestId("strip-line");
-  await freshMenu(page);
-  const card = question(page, MENU);
-  await card.waitFor({ state: "visible", timeout: ROW_WAIT_MS });
-  const cameAt = Date.now();
-  const id = await open(page, card);
-  // The tick that brought the card is the last one that began before the card came: hera tells of a tick's writes
-  // at its end. Its read of the session falls due a minute after that tick began.
-  const tick = await newestTick(fleetPage, served);
-  const brought = tick + TICK_MS * Math.floor((cameAt - tick) / TICK_MS);
-  await until(page, brought + WATCH_MS - TAP_BEFORE_READ_MS - CLOCK_BEFORE_TAP_MS);
-  // The tick of the read, counted on from the newest tick: the first to begin a minute or more after the tick
-  // that brought the card.
-  const newest = await newestTick(fleetPage, served);
-  const readAt = newest + TICK_MS * Math.ceil((brought + WATCH_MS - newest) / TICK_MS);
-  await until(page, readAt - TAP_BEFORE_READ_MS - LOOP_STILL_MS);
-  pauseLoop();
-  try {
-    await until(page, readAt - TAP_BEFORE_READ_MS);
-    const taken = page.waitForResponse((answer) => answer.request().method() === "POST" && new URL(answer.url()).pathname === "/v1/items/" + id + "/answer", { timeout: WRITE_WAIT_MS });
-    // An answer that never comes is reported where it is awaited, below.
-    taken.catch(() => undefined);
-    // The tap, held for 5 s; then, inside that hold, the menu is answered in its pane.
-    await option(page, "2").click();
-    const tappedAt = Date.now();
-    await expect(strip).toHaveText("Answered 2 \u00B7 " + MENU);
-    expect((await taken).status(), "hera took the tap, and holds it").toBe(202);
-    paneKeys(MENU, ["1", "Enter"]);
-    await expect(strip).toHaveText(NOT_SENT, { timeout: RECEIPT_WAIT_MS });
-    const changedAt = Date.now();
-    return { id, line: (await strip.textContent()) ?? "", tappedAt, readAt, changedAt };
-  } finally {
-    resumeLoop();
-  }
 }
 
 test.beforeEach(() => {
@@ -737,41 +638,83 @@ test("row9AMenuAnsweredInThePaneLeavesByThatLine", async ({ page, profile }) => 
   await expect(rowOf(page, id)).toHaveCount(0, { timeout: ROW_WAIT_MS });
 });
 
-test("row10ATapInsideItsHoldAfterThePaneAnswered", async ({ fresh, page: fleetPage, profile }) => {
+// Row 10, as a browser's run can hold it without placing its tap against hera's ticks (W7's Task 40); the race it
+// still runs is said at this comment's end. The native row read `Not sent: already answered in the pane`, "as
+// timing allows": that line is hera's when its own read of the session
+// (C1.8's rule 7) finds the menu answered inside the hold, a read that hera makes at a listing's or a minute's
+// pace, which no test places inside a hold but by timing its tap against hera's ticks. What this row stages is the
+// other evidence that ends such a card, which a test lays by itself: a pass of the scanner that finds no question
+// in the pane (rule 3). The device's hold is doubled, to 10 s. Option 2 is tapped, `Answered 2 . dev-menu`, and
+// hera holds it. Then, with the fleet's loop held still, so that the one pass is the row's own, and with the run's
+// gateway stopped where it stands, so that no tick of hera's falls between the pane's answer and that pass, `1`
+// and Enter go into the pane and one pass is made; hera goes on, and its next tick, which begins inside the hold,
+// reads the pass, closes the card `Question gone` and drops the held tap: the strip reads `Not sent`, alone, the
+// drop of a hold whose card left with no winner. Nothing of the tap reaches the pane, which shows its own answer
+// and is typed nothing more once the hold's time is over; the one answer sent is the tap; and the History's row
+// reads `Question gone`, as served. Without the stopped gateway a tick that fell inside the pass's seconds read the
+// session first, where a listing had just shown it out of its menu, and the card left `Answered in the pane`
+// (web/README.md, "Phase 2D's run, in the browser").
+//
+// The race that is left (the whole-branch review's E15): the stopped gateway moves the row's race with hera's clock
+// and does not end it. The hold's 10 s are the machine's and run on while hera is stopped, and everything between
+// the 202 and `resumeGateway` must end inside them with time to spare: the keys into the pane, the wait for the
+// pane's answer (20 s at the most) and the one pass (`dev-fleet scan`, some 3 to 4 s at a quiet load and 120 s at
+// the most). hera applies its holds by a loop of its own, every 0.25 s, apart from its ticks
+// (gateway/agent_inbox/holds.py, `run`, POLL_S): where the gateway goes on with the hold already due, that loop's
+// first look begins the tap before any tick has read the pass, and the strip then reads the outcome of a tap
+// that was applied, the router's refusal of it for one (`That question changed or was answered locally. No input
+// sent.`, which the row's first form read), and not `Not sent`. The row then fails at the strip's line below, and
+// nothing in the failure says that the pass outlasted the hold: under a heavy load, look at how long the scan
+// took before the row is called a defect. No such miss has been seen.
+test("row10ATapInsideItsHoldIsNotSentOnceAPassFindsItsQuestionGone", async ({ fresh, guard, browserName }) => {
   test.setTimeout(ROW_TEST_MS);
-  // hera's clock is read from the Fleet, on the worker's own page: the row's own device stays on its card.
-  const served = watch(profile.context);
-  await openFleet(fleetPage);
   const { page, seen } = await ownDevice(fresh, HOLD_S);
+  // The hold doubled, by Settings' own control.
+  await openSettings(page);
+  await page.getByTestId("double-hold").check();
+  await expect(page.getByTestId("double-hold")).toBeChecked();
+  await toTheStream(page);
+  await freshMenu(page);
+  const strip = page.getByTestId("strip-line");
+  const id = await openItem(page, MENU);
 
-  // The tap inside its hold, and the pane's answer inside that hold, placed where hera reads the session again
-  // before the hold has run out: hera then drops the hold, and the strip says why. Where a staging read the
-  // router's refusal instead, the row stages once more, from the stream; which line each staging read is noted
-  // with the test, and the row's own line is the only one it passes on. Where the last staging missed it too, the
-  // failure carries what each staging measured and the machine's load.
-  const stagings: Staged[] = [];
-  let id = "";
-  while (stagings.length < STAGINGS && !OVERTAKEN.test(stagings.at(-1)?.line ?? "")) {
-    if (stagings.length > 0) {
-      await page.getByTestId("nav-stream").click();
-      await expect(page.getByTestId("stream")).toBeVisible();
+  pauseLoop();
+  try {
+    await page.waitForTimeout(LOOP_STILL_MS);
+    const taken = page.waitForResponse((answer) => answer.request().method() === "POST" && new URL(answer.url()).pathname === "/v1/items/" + id + "/answer", { timeout: WRITE_WAIT_MS });
+    // An answer that never comes is reported where it is awaited, below.
+    taken.catch(() => undefined);
+    // The tap, held for 10 s.
+    await option(page, "2").click();
+    await expect(strip).toHaveText("Answered 2 \u00B7 " + MENU);
+    expect((await taken).status(), "hera took the tap, and holds it").toBe(202);
+    expect(seen.bodies("POST", "/answer"), "the tap, under the doubled hold").toEqual([expect.objectContaining({ choice: "2", path: "screen", hold_ms: DOUBLED_HOLD_MS })]);
+    // Inside that hold, with hera stopped where it stands: the menu answered in its pane, and the one pass, which finds no question there.
+    pauseGateway();
+    try {
+      paneKeys(MENU, ["1", "Enter"]);
+      await paneHolds(MENU, STRICT_TAKEN);
+      scan();
+    } finally {
+      resumeGateway();
     }
-    const staged = await tapBeforeHerasRead(page, fleetPage, served);
-    id = staged.id;
-    stagings.push(staged);
+    // hera's next tick reads the pass and drops the hold: the strip's line changes, to that drop's.
+    await expect(strip, "the strip's line changes once hera has dropped the hold").not.toHaveText("Answered 2 \u00B7 " + MENU, { timeout: DOUBLED_HOLD_MS + RECORDED_WAIT_MS });
+    expect(await strip.textContent(), "the strip's line, by hera's dropped hold").toBe(NOT_SENT);
+  } finally {
+    resumeLoop();
   }
-  const lines = stagings.map((staged) => staged.line);
-  test.info().annotations.push({ type: "the strip's line, at each staging", description: lines.join(" | ") });
-  expect(lines.at(-1), "the strip's line, by hera's dropped hold; " + measured(stagings)).toMatch(OVERTAKEN);
-  // Nothing of a tap reaches the pane: it shows the pane's own answer, and what it was typed stays as it is.
+  // Nothing of the tap reaches the pane: it shows the pane's own answer, and what it was typed stays as it is once the hold's time is over.
   await paneHolds(MENU, STRICT_TAKEN);
   const typed = typedIn(MENU);
-  await page.waitForTimeout(AFTER_HOLD_MS);
+  await page.waitForTimeout(AFTER_DOUBLED_HOLD_MS);
   await paneHolds(MENU, STRICT_TAKEN);
   expect(typedIn(MENU), "the lines typed into dev-menu's pane").toEqual(typed);
-  expect(answers(seen), "one tap at each staging").toEqual(lines.map(() => ["2", "screen"]));
-  // The card left as the pane's own answer, and its History row says so.
-  expect(await historyReason(page, seen, id)).toMatch(ANSWERED_IN_PANE);
+  expect(answers(seen), "the one answer, the tap").toEqual([["2", "screen"]]);
+  // The card left by the pass, and its History row says so.
+  expect(await historyReason(page, seen, id)).toBe(QUESTION_GONE);
+  // Settings was drawn once.
+  await takeSettingsReports(guard, browserName, 1);
 });
 
 test("row11AHoldIsANoticeAndItsEndReadsInTheHistory", async ({ page, profile }) => {

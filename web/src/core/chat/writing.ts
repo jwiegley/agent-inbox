@@ -44,10 +44,22 @@
 //   press decides. A pointer that was lifted, or cancelled, is down no
 //   longer, and a blur nothing caused, as when the window loses the focus
 //   and at Escape's, ends writing.
+// - A finger's tap moves the focus only once the finger was lifted: an
+//   engine tells a tap on a control that takes no focus, as one that is
+//   drawn waiting, as the press, the lift, and then the composer's blur to
+//   nothing, or to the list with a focus on it. So a pointer that is lifted
+//   from the bottom or from a write control of the list while the composer
+//   still has the focus stays noted, as lifted, for TAP_MS by the page's
+//   clock: a blur to elsewhere or to nothing and a focus elsewhere inside
+//   that time are its tap's own, and end nothing. After that time a blur is
+//   no tap's, as when John puts the keyboard away after a tap that moved no
+//   focus. A pointer lifted once the composer had lost the focus, as a
+//   mouse's is, has caused its blur already and is not noted.
 // - One pointer is noted, the last that came down. A lift may be told by no
 //   one, as one outside the page: the pointer noted is forgotten at the next
 //   press, which is noted in its place, and when the composer takes the
-//   focus, through which no held press on a control passes.
+//   focus, through which no held press on a control passes. A pointer noted
+//   as lifted is forgotten at the same two.
 // - A chat that takes no text has no composer, and is not written in: asked
 //   in each drawing, that ends writing.
 //
@@ -59,9 +71,17 @@
 // `drawn` itself makes moves nothing: the drawing that asked is the one
 // that draws it.
 import { Cell } from "../observe";
+import { SETTLE_MS } from "../settle";
 
 // A part of a chat's screen, as a press or the focus lands on it.
 export type ChatPart = "composer" | "bottom" | "listControl" | "elsewhere";
+
+// For how long after a pointer's lift a blur of the composer, and the focus
+// that follows it, are read as that tap's own: the settle time, which is
+// what this client gives the second event of one hurried act everywhere
+// (settle.ts). An engine moves the focus for a finger's tap at the click it
+// makes of the tap, which follows the lift at once.
+export const TAP_MS = SETTLE_MS;
 
 // Whether a press on `part` is one on a control John uses while he writes: it keeps him writing through the blur it causes.
 function keeps(part: ChatPart | null): boolean {
@@ -72,11 +92,19 @@ export class Writing {
   // Counts the times writing began or ended by a press or the focus.
   readonly changes = new Cell<number>(0);
 
+  readonly #now: () => number;
   #writing = false;
   // Whether the composer has the focus, as its focus and its blur said.
   #composerFocused = false;
   // The part a pointer is down on; null while none is.
   #down: ChatPart | null = null;
+  // The page's clock when a pointer was last lifted from a control while the composer had the focus; null where none is noted so.
+  #liftedAt: number | null = null;
+
+  // `now` is the page's clock, in milliseconds since the epoch.
+  constructor(now: () => number) {
+    this.#now = now;
+  }
 
   // Whether John writes, in a drawing of a chat that takes text from the
   // device or not (`takesText`). A chat that takes none is not written in:
@@ -88,15 +116,17 @@ export class Writing {
   }
 
   // The focus went to `part`: into the composer, John writes, and no
-  // pointer is noted as down any longer; elsewhere, he writes no longer,
-  // unless a pointer is down on the bottom or on a write control of the
-  // list; to the bottom or a write control of the list, nothing changes.
+  // pointer is noted any longer, as down or as lifted; elsewhere, he writes
+  // no longer, unless a press on the bottom or on a write control of the
+  // list caused it; to the bottom or a write control of the list, nothing
+  // changes.
   focused(part: ChatPart): void {
     if (part === "composer") {
       this.#composerFocused = true;
       this.#down = null;
+      this.#liftedAt = null;
       this.#set(true);
-    } else if (part === "elsewhere" && !keeps(this.#down)) {
+    } else if (part === "elsewhere" && !this.#caused()) {
       this.#set(false);
     }
   }
@@ -105,20 +135,39 @@ export class Writing {
   // the rules above say which of these ends writing.
   blurred(to: ChatPart | null): void {
     this.#composerFocused = false;
-    if ((to === "elsewhere" || to === null) && !keeps(this.#down)) this.#set(false);
+    if ((to === "elsewhere" || to === null) && !this.#caused()) this.#set(false);
   }
 
   // A pointer came down on `part`: it is noted, in place of any noted
-  // before it, until the pointer is lifted, and a press elsewhere ends
-  // writing where the composer has not the focus.
+  // before it, as down or as lifted, until the pointer is lifted, and a
+  // press elsewhere ends writing where the composer has not the focus.
   pressed(part: ChatPart): void {
     this.#down = part;
+    this.#liftedAt = null;
     if (part === "elsewhere" && !this.#composerFocused) this.#set(false);
   }
 
-  // The pointer was lifted, or cancelled: it is down on nothing.
+  // The pointer was lifted, or cancelled: it is down on nothing. Lifted from
+  // the bottom or from a write control of the list while the composer still
+  // has the focus, it is noted as lifted now: the blur its tap causes may
+  // yet come. A lift is told by the chat's root and by the window both: one
+  // told while no pointer is noted as down changes nothing.
   released(): void {
+    if (this.#down === null) return;
+    this.#liftedAt = keeps(this.#down) && this.#composerFocused ? this.#now() : null;
     this.#down = null;
+  }
+
+  // Whether a press on the bottom or on a write control of the list caused
+  // the blur or the focus that is told now: a pointer is down there, or one
+  // was lifted from there, the composer having the focus still, less than
+  // TAP_MS ago. A clock that reads before the lift was set back, and reads
+  // no tap's time.
+  #caused(): boolean {
+    if (keeps(this.#down)) return true;
+    if (this.#liftedAt === null) return false;
+    const since = this.#now() - this.#liftedAt;
+    return since >= 0 && since < TAP_MS;
   }
 
   #set(writing: boolean): void {

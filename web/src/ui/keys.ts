@@ -16,9 +16,10 @@
 // going to the hand of what the list already does (fleetKey), and a side
 // screen pushed over another, a session's detail, a steward's, a topic or
 // the pane, holds its own in one column and shares them with the list beside
-// it from 700 (frontOf's fourth argument, sideKey). The inspector's key is
-// no screen's: the listener takes it itself (inspectorKey). The History's
-// list takes the keys of the History's route (frontOf's fifth argument),
+// it from 700 (frontOf's fourth argument, sideKey); the pane among them is
+// in front under the key map's own name for it. The inspector's key is no
+// screen's: the listener takes it itself (inspectorKey). The History's list
+// takes the keys of the History's route (frontOf's fifth argument),
 // each effect of a key going to the hand of what the list already does
 // (historyKey). Health and Settings have no key of their own but Z
 // (rootTaker), and the router review, pushed over Health, takes Escape as
@@ -28,16 +29,30 @@
 // the three lists itself (appKey), hands the key map's sheet and the palette
 // their own keys while one of them stands over the app, and leaves every key
 // to a modal dialog that no taker speaks for. An action takes effect in one
-// place, for a key and for the palette alike (actOn).
+// place, for a key and for the palette alike (actOn), and the palette lists
+// Back only where it goes somewhere from where the page stands (backGoes).
+//
+// And what a screen decided in a line of its own, which no test could run
+// (W7's Task 16), each as the screen had it: what an item's screen hands its
+// keys (itemKeyState) and when its controls are drawn waiting (waitDrawn);
+// what the root hands the item's screen of the pass and the entry
+// (passCounted) and which item is in front in a drawing (saidUnder,
+// inFrontOf); and on the stream, what Escape closes first (escapeOrder),
+// which picks Select sends (pickedIds, pickedBatch) and what becomes of them
+// once their write has its answer (picksAfter).
 import { SCROLL_REGION, keyAction } from "../core/app/keyMap";
 import type { KeyAction, KeyContext, KeyPress } from "../core/app/keyMap";
 import type { AppSheet } from "../core/app/over";
 import type { Layout } from "../core/app/layout";
+import { pushedOver } from "../core/app/routes";
+import type { HistoryState, Route } from "../core/app/routes";
+import { MOST_IN_A_BATCH, canBatch } from "../core/history/noticeActions";
 import type { HistoryKeyEffect } from "../core/history/screen";
 import type { FleetKeyEffect } from "../core/side/keys";
 import type { SideScreen } from "../core/side/screens";
 import type { FleetRowTarget } from "../core/side/sections";
 import type { FleetShown } from "../core/side/shown";
+import type { Item } from "../core/wire/item";
 
 // The press a `keydown` event is, under the key map's names: its key, the
 // four modifiers, the keyboard's automatic repeat, and whether the key is a
@@ -282,8 +297,9 @@ function besideASideScreen(list: KeyTaker | null, top: KeyTaker): KeyTaker {
 //    Fleet's list on the Fleet's route, which says itself where C, P and
 //    Escape go, and on any other route the list beside the side screen with
 //    that screen (besideASideScreen). Each is in front under the key map's
-//    name for the Fleet, so that no key that answers an item is made while a
-//    side screen covers it.
+//    name for the Fleet, and the pane under the map's name for a pane,
+//    wherever it was opened from (W7's Task 25), so that no key that answers
+//    an item is made while a side screen covers it.
 // 3. Else, on the Fleet's route, the Fleet's list: also under a side screen
 //    whose taker does not stand, as in the moment before it is drawn, so
 //    that Escape still goes back from it.
@@ -304,15 +320,17 @@ export function frontOf(route: string, list: KeyTaker | null, detail: KeyTaker |
   const historyList = route === "history" ? roots?.history ?? null : null;
   if (side !== undefined) {
     const ofTheFleet = (taker: KeyTaker | null): KeyFronted | null => (taker === null ? null : { screen: "fleet", taker });
-    if (side.top !== null && side.top.sheetOpen()) return ofTheFleet(side.top);
+    // What the side screen on top is read as: a pane under its own name, and a session's detail, a steward's and a topic under the Fleet's.
+    const ofTheSide = (taker: KeyTaker | null): KeyFronted | null => (taker === null ? null : { screen: side.screen?.type === "pane" ? "pane" : "fleet", taker });
+    if (side.top !== null && side.top.sheetOpen()) return ofTheSide(side.top);
     // An item's or a chat's own open sheet is in front as it was: the rule below answers for it.
     const itemsOwn = route === "item" && detail !== null && detail.sheetOpen();
     if (!itemsOwn) {
       const beside = route === "fleet" ? side.fleet : route === "stream" || route === "item" ? list : historyList;
       if (beside !== null && beside.sheetOpen()) return { screen: route === "fleet" ? "fleet" : route === "history" ? "history" : "stream", taker: beside };
       if (side.screen !== null && side.top !== null) {
-        if (side.layout === "one") return ofTheFleet(side.top);
-        return ofTheFleet(route === "fleet" ? side.fleet : besideASideScreen(beside, side.top));
+        if (side.layout === "one") return ofTheSide(side.top);
+        return ofTheSide(route === "fleet" ? side.fleet : besideASideScreen(beside, side.top));
       }
       if (route === "fleet") return ofTheFleet(side.fleet);
     }
@@ -333,14 +351,30 @@ export function frontOf(route: string, list: KeyTaker | null, detail: KeyTaker |
 // press, and what turns the switch.
 export interface InspectorSwitch { offered: () => boolean; toggle: () => void }
 
-// The inspector's key, I, made where the key map makes it. It is the page's
-// and no screen's: where the inspector is offered its switch is turned and
-// the key is kept from the browser; elsewhere nothing is turned, and the key
-// is the browser's.
+// The inspector's key, I, made where the key map makes it: on the stream,
+// on an item, beside a chat while no field has the focus, on the Fleet and
+// beside a pane. It is the page's and no screen's: where the inspector is
+// offered its switch is turned and the key is kept from the browser;
+// elsewhere nothing is turned, and the key is the browser's.
 export function inspectorKey(inspector: InspectorSwitch): boolean {
   if (!inspector.offered()) return false;
   inspector.toggle();
   return true;
+}
+
+// Whether Back goes somewhere from where the page stands, on the route named
+// `route` with the entry in front holding `entry` (as cleanHistoryState gave
+// it): from an item's route always, whose every screen, an item's, a chat's
+// and one pushed over either, has a way back (itemKey, chatKey, sideKey);
+// and from a screen pushed over another on any other route (pushedOver of
+// core/app/routes.ts), a session's detail, a steward's, a topic or a pane
+// over the Fleet's list, and the router review over Health. From a root it
+// goes nowhere: Escape is not the stream's, the Fleet's list's, the
+// History's, Health's or Settings' to take (W5's fix wave, X15). The palette
+// lists Back by this (offeredOn of core/app/palette.ts), so that it offers
+// no entry that would do nothing.
+export function backGoes(route: string, entry: HistoryState): boolean {
+  return route === "item" || pushedOver(entry);
 }
 
 // The names of the two search fields, as their screens draw them: the Fleet's and the History's.
@@ -352,7 +386,9 @@ export const HISTORY_SEARCH = "history-search";
 export interface AppHands {
   // Opens the key map's sheet, or the command palette, over whatever screen is in front.
   open: (sheet: AppSheet) => void;
-  // Shows one of the three lists, as a screen pushed over the one shown; and where `focus` names a field, puts the focus in it once that list is drawn.
+  // Shows one of the three lists, as its entry of the navigation does (rootStep of core/app/nav.ts): a new entry of the history from another route, and from a side
+  // screen that stands on that list's own root, a session's detail, a steward's, a topic or a pane, so that the list is shown and Back returns to that screen; none
+  // where the list is in front already. And where `focus` names a field, puts the focus in it once that list is drawn.
   show: (root: "stream" | "history" | "fleet", focus: string | null) => void;
   // Puts the focus in the field named, where the page draws it now.
   focus: (field: string) => void;
@@ -366,7 +402,9 @@ export interface AppHands {
 // - search: on the Fleet's route the focus goes to the Fleet's own search;
 //   on the History's to the History's; and from anywhere else the History
 //   is shown, and its search takes the focus once it is drawn.
-// - showInbox, showRead, showFleet: the stream, the History and the Fleet.
+// - showInbox, showRead, showFleet: the stream, the History and the Fleet,
+//   each as its entry of the navigation shows it: `G` then `F` and Cmd-3
+//   return to the Fleet's list from a screen pushed over it.
 export function appKey(action: KeyAction, route: string, hands: AppHands): boolean {
   switch (action.type) {
     case "palette":
@@ -689,6 +727,82 @@ export function itemScreenKey(action: KeyAction, state: ItemScreenState, hands: 
   return itemKey(action, state.busy ? { ...hands, answer: () => undefined, markRead: () => undefined } : hands);
 }
 
+// What an item's screen hands its keys in a drawing: the state itemScreenKey
+// judges by, and `armed`, whether the screen says that an answer is armed.
+export interface ItemKeyState extends ItemScreenState { armed: boolean }
+
+// What an item's screen hands its keys, of what its drawing knows: whether
+// it has its model, whether a screen is pushed over the item, whether the
+// item is a chat, whether a write of its own is under way (`busy`), each
+// carried as it stands, and the key of the option the view says is armed,
+// `armedKey`, null for none. An answer is armed while the view names one and
+// the screen takes the keys of its row (takesItsKeys): under a pushed
+// screen, on a chat and before its model it says of no answer that it is
+// armed, so that Return there confirms nothing.
+export function itemKeyState(p: ItemScreenState & { armedKey: string | null }): ItemKeyState {
+  const state: ItemScreenState = { model: p.model, covered: p.covered, chat: p.chat, busy: p.busy };
+  return { ...state, armed: takesItsKeys(state) && p.armedKey !== null };
+}
+
+// Whether the controls of an item's screen that start a write are drawn
+// waiting: while a write of the screen's own that leaves its item on screen
+// is under way (`busy`), and while the view says its controls wait
+// (`viewWaits`: the model's own fact, for a moment after what can be answered
+// changed).
+export function waitDrawn(busy: boolean, viewWaits: boolean): boolean {
+  return busy || viewWaits;
+}
+
+// What the root hands the item's screen of the pass and of the entry in
+// front, each as it stands: `pass`, the count of the passes the root has
+// begun (passAt of core/app/routes.ts), on which that screen makes its model
+// again, and `entry`, what the entry's state holds (cleanHistoryState), of
+// which that screen reads the screen pushed over the item. Nothing is added
+// and nothing judged here.
+export function passCounted(pass: number, entry: HistoryState): { pass: number; state: HistoryState } {
+  return { pass, state: entry };
+}
+
+// The tag an item's screen began its pass at and the count of passes, as it
+// stood under them when it said what it shows. The route's own tag follows
+// the pass, and is the item's in front; the tag here is the one that screen
+// was handed, which its pass keeps.
+export interface SaidUnder { tag: string; pass: number }
+
+// What the item's screen has said it shows, `said`, where it was said of the
+// item's screen as it stands now, under the tag its pass began at, `tag`
+// (null on every route but an item's), and the count of passes `pass`; null
+// where it has said nothing of it. That screen says what it shows as its
+// own drawing is committed, and of an item just opened only once it has a
+// model of it, after the root has drawn: what it said under another tag, or
+// under an earlier pass at this one, is of an item that is in front no
+// more.
+export function saidUnder<S extends { under: SaidUnder }>(said: S | null, tag: string | null, pass: number): S | null {
+  return said !== null && said.under.tag === tag && said.under.pass === pass ? said : null;
+}
+
+// What is in front on the route `route`, whose entry in front holds `entry`
+// (cleanHistoryState), in a drawing of the root: `itemId`, the item the
+// detail shows. `shown` is what the item's screen has said it shows under
+// this route and pass (saidUnder), its id null once its pass has ended; null
+// while it has said nothing.
+//
+// Until the item's screen has said, the item is the one the entry names,
+// which the drawing that opens an item already holds: a row's open, a
+// panel's and a chat's each push the item's id with its path. From then it
+// is what that screen says, since its pass moves on from the entry's item
+// and ends, which no drawing of the root can know: the entry follows the
+// pass only once that screen has said (passOwed of core/app/routes.ts). An
+// entry that names no item, as one opened by its link, gives none until the
+// screen says. On every other route nothing is in front, whatever a screen
+// that is going said last. The title's judgement of a Positron item takes
+// the same rule, and holds beside it while the screen of an earlier pass
+// still shows a Positron item (positronInFront of core/app/routes.ts).
+export function inFrontOf(route: Route, entry: HistoryState, shown: { id: string | null } | null): { itemId: string | null } {
+  if (route.name !== "item") return { itemId: null };
+  return { itemId: shown === null ? entry.item_id ?? null : shown.id };
+}
+
 // What a chat's screen does for its keys, each hand one thing the screen
 // already does for a press on a control of its own.
 export interface ChatHands {
@@ -705,7 +819,7 @@ export interface ChatHands {
   leave: () => void;
   // The strip's Undo.
   undo: () => void;
-  // Closes what stands over the chat, a pinned question's sheet or else the confirmation, and says whether anything stood.
+  // Closes what stands over the chat, a pinned question's sheet, else the confirmation, else the bar's menu, and says whether anything stood.
   shut: () => boolean;
   // Sends the sheet that is open, as its Send button does, and says whether a sheet with a Send was open.
   sendSheet: () => boolean;
@@ -719,8 +833,8 @@ export interface ChatHands {
 export interface ChatScreenState {
   // Which control stands under the composer, by its type; null before the chat has its model.
   bottom: "send" | "doneForNow" | "next" | "needsPane" | null;
-  // What stands over the chat, as core's record says (ChatOver's `kind`): nothing, the confirmation hera asks for, or a pinned question's sheet.
-  over: "none" | "confirm" | "sheet";
+  // What stands over the chat, as core's record says (ChatOver's `kind`): nothing, the confirmation hera asks for, a pinned question's sheet, or the bar's menu.
+  over: "none" | "confirm" | "sheet" | "menu";
 }
 
 // What a chat's screen does with the action `action` of the key map (section
@@ -730,10 +844,11 @@ export interface ChatScreenState {
 // Before the chat has its model only Escape is taken, and goes back.
 //
 // Under what stands over the chat only Escape is the chat's, and closes it:
-// the sheet first, else the confirmation is cancelled. The send key is then
-// never the composer's: under a pinned question's sheet it is that sheet's
-// Send, taken where the sheet has one, and under the confirmation it is
-// nothing, so that Return with Cmd confirms no command.
+// the sheet first, else the confirmation is cancelled, else the bar's menu
+// is shut. The send key is then never the composer's: under a pinned
+// question's sheet it is that sheet's Send, taken where the sheet has one,
+// and under the confirmation and under the menu it is nothing, so that
+// Return with Cmd confirms no command.
 //
 // Otherwise:
 //
@@ -960,4 +1075,59 @@ export function historyKey(effect: HistoryKeyEffect, hands: HistoryHands): boole
     default:
       return false;
   }
+}
+
+// What Escape closes first on the stream (section 8), of what stands there
+// at the press: a sheet over the list, the review's or in one column the
+// filter's; a row's menu; the filter's panel beside a detail; and Select,
+// while notices are being picked. The first of the four that stands is
+// closed, in that order; one of the first three stands at a time
+// (stream/over.ts). With none of them the key is not the stream's: `back`,
+// and it is left to what lies behind.
+export function escapeOrder(p: { sheet: boolean; menu: boolean; panel: boolean; select: boolean }): "sheet" | "menu" | "panel" | "select" | "back" {
+  if (p.sheet) return "sheet";
+  if (p.menu) return "menu";
+  if (p.panel) return "panel";
+  return p.select ? "select" : "back";
+}
+
+// The ids Select's write names (C3.3): the picks, `picked`, in the list's
+// order, `rows` being the ids of the rows a pick is of as the list holds
+// them now. A pick whose row is no longer drawn is left out.
+export function pickedIds(picked: ReadonlySet<string>, rows: readonly string[]): string[] {
+  return rows.filter((id) => picked.has(id));
+}
+
+// The notices among the stream's items, by id: the rows a pick is of.
+function noticeIds(rows: readonly Item[]): string[] {
+  return rows.flatMap((item) => (item.kind === "notice" ? [item.id] : []));
+}
+
+// The batch the picks make, of the stream's items `rows` in the list's
+// order: the ids one write names, the picked notices' (pickedIds), a batch's
+// most at the most (C3.3); null where they make none, which core says of the
+// items themselves (canBatch). Of more picks than a batch takes, the first
+// in the list's order are the batch and the rest wait for the next (the
+// parity plan's decision 11): picksAfter keeps them picked.
+export function pickedBatch(picked: ReadonlySet<string>, rows: readonly Item[]): string[] | null {
+  const ids = new Set(pickedIds(picked, noticeIds(rows)).slice(0, MOST_IN_A_BATCH));
+  return canBatch(rows.filter((item) => ids.has(item.id))) ? [...ids] : null;
+}
+
+// What is picked once the write of the batch `sent` has its answer: `picked`
+// is the picks as they stand then, null where John has ended Select
+// meanwhile, and `rows` the stream's items then. Null ends Select.
+//
+// Select ends only once hera holds the write, `held`. A batch that hera
+// refused, that did not reach it, or whose answer could not be read leaves
+// every pick as it was, under the line the flow shows for it, so that
+// nothing John picked is dropped unsent. Once the write is held, the notices
+// it named are picked no more; what is still picked and still drawn, the
+// picks past a batch's most and any made while the write was out, stays
+// picked with Select open, and with nothing left Select ends.
+export function picksAfter(picked: ReadonlySet<string> | null, rows: readonly Item[], sent: readonly string[], held: boolean): ReadonlySet<string> | null {
+  if (picked === null || !held) return picked;
+  const gone = new Set(sent);
+  const rest = pickedIds(picked, noticeIds(rows)).filter((id) => !gone.has(id));
+  return rest.length === 0 ? null : new Set(rest);
 }

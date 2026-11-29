@@ -8,10 +8,11 @@
 // opens, and `forget()`.
 //
 // The snapshot is read only while a fleet view is shown: when one opens, on a
-// return to the front, on reconnection, on a `fleet` frame whose revision is
-// not the held snapshot's, and every 30 s counted from the last read's
-// start, so that the ages and the grey stay true on a quiet fleet. While
-// none is shown nothing of a frame is kept or acted on.
+// return to the front, on reconnection and once more 5 s after it, on a
+// `fleet` frame whose revision is not the held snapshot's, and every 30 s
+// counted from the last read's start, so that the ages and the grey stay
+// true on a quiet fleet. While none is shown nothing of a frame is kept or
+// acted on.
 //
 // The rows' lines are asked for only while the Fleet itself is shown and a
 // snapshot is held: when the set of rows on screen changes, or a read of the
@@ -96,6 +97,7 @@
 // show when no chat came of it: nothing of it is held here once it has its
 // answer, and no line of it is the Fleet's.
 import type { SessionChatOpened } from "../chat/sessionChat";
+import { failedLine } from "../item/answerFlow";
 import type { AnswerFlow, CallResult } from "../item/answerFlow";
 import * as L from "../lines";
 import { fleet, sessionDetail, sessionsRead, stewardDetail } from "../net/endpoints";
@@ -117,6 +119,11 @@ import { FleetVisible } from "./visible";
 
 // How long after the last read's start a tick reads the snapshot again (C2.4).
 const SNAPSHOT_EVERY_MS = 30_000;
+// How long after a reconnection the snapshot is read once more (W7's Task
+// 26). The read made at the reconnection may be answered before hera has
+// listed its own sessions again, and its rows are then as of the stop, grey
+// by their age, until the next read: 30 s on, without this one.
+export const RECONNECT_AGAIN_MS = 5_000;
 // The status of the refusal that may name a wait, its `retry_after_s`.
 const TOO_MANY_REQUESTS = 429;
 // The least status of a refusal that says hera could not serve the call.
@@ -226,6 +233,8 @@ export class FleetModel {
   #again = false;
   // The device's clock when the last read began; null before the first one and after a purge.
   #lastReadBeganMs: number | null = null;
+  // The device's clock at the last reconnection, while the read that follows it RECONNECT_AGAIN_MS on is still owed; null once that read is made, and while none is owed.
+  #reconnectedAtMs: number | null = null;
   // The session rows each Fleet view has on screen, in screen order, the
   // views in the order they first told theirs. A view that shows none is not
   // listed.
@@ -405,9 +414,14 @@ export class FleetModel {
     if (this.showing) await this.refresh();
   }
 
-  // The connection came back: the snapshot is read while a fleet view is shown.
+  // The connection came back: the snapshot is read while a fleet view is
+  // shown, at once, and once more by the tick that finds RECONNECT_AGAIN_MS
+  // passed since (`readDue`), whatever was read between. A reconnection
+  // while no view is shown reads nothing, then or later.
   async reconnected(): Promise<void> {
-    if (this.showing) await this.refresh();
+    if (!this.showing) return;
+    this.#reconnectedAtMs = this.#deps.now();
+    await this.refresh();
   }
 
   // The clock moved: the views that read `ticks` are drawn again, with the
@@ -422,16 +436,40 @@ export class FleetModel {
 
   // What is due at `nowMs` is read: while a fleet view is shown, the
   // snapshot once 30 s have passed since the last read began, whatever the
-  // frames, so that a quiet fleet neither freezes nor greys (C3.7); then a
+  // frames, so that a quiet fleet neither freezes nor greys (C3.7), and
+  // once RECONNECT_AGAIN_MS after a reconnection (`reconnected`); then a
   // DIGEST.md whose refused ask's wait has ended, and each shown detail
   // that is due (`#loadDueDetails`); and then the rows on screen are asked
   // for their lines when that is due (`#askForRows`). It returns once those
   // reads have ended.
+  //
+  // `nowMs` is the clock as the tick began. A read may take seconds, so the
+  // clock is read again after each wait: what follows the snapshot's read
+  // is judged, and paced, by the time it is made at, and not by a time that
+  // read has left behind.
+  //
+  // A read owed after a reconnection is owed to the views that stood then:
+  // a tick that finds none shown lets it go, since the next view's own
+  // opening reads.
   async readDue(nowMs: number): Promise<void> {
-    if (!this.showing) return;
-    if (this.#snapshotIsDue(nowMs)) await this.refresh();
-    await this.#loadDueDetails(nowMs);
-    await this.#askForRows(nowMs);
+    if (!this.showing) {
+      this.#reconnectedAtMs = null;
+      return;
+    }
+    const again = this.#isOwedAfterReconnection(nowMs);
+    if (again) this.#reconnectedAtMs = null;
+    if (again || this.#snapshotIsDue(nowMs)) await this.refresh();
+    await this.#loadDueDetails(this.#deps.now());
+    await this.#askForRows(this.#deps.now());
+  }
+
+  // Whether a tick at `nowMs` makes the read a reconnection owes: one is
+  // owed, and RECONNECT_AGAIN_MS have passed since that reconnection, or
+  // the clock was set back behind it.
+  #isOwedAfterReconnection(nowMs: number): boolean {
+    if (this.#reconnectedAtMs === null) return false;
+    const since = nowMs - this.#reconnectedAtMs;
+    return since < 0 || since >= RECONNECT_AGAIN_MS;
   }
 
   // Whether a tick at `nowMs` reads the snapshot: no read has begun since
@@ -563,11 +601,11 @@ export class FleetModel {
   }
 
   // The line for a read that failed with `reply`: hera's own refusal is its
-  // `error.reason` as it stands; a refusal that is not hera's own, a call
+  // `error.reason` as it stands (`failedLine`, the one reader of it); a refusal that is not hera's own, a call
   // that got no answer and an answer this build cannot read are the
   // connection's line.
   #lineOf(reply: Failed): string {
-    return reply.type === "refused" && isHerasOwn(reply.refusal) ? reply.refusal.error.reason : this.#deps.offlineLine();
+    return failedLine(reply) ?? this.#deps.offlineLine();
   }
 
   // The on-screen read.

@@ -10,7 +10,10 @@
 //   the snapshot only while one is shown;
 // - which sessions' rows are on screen, in the scroller's box, in the
 //   table's order, and none while the list is not in front or the page may
-//   not show text: the model asks hera for those rows' lines alone;
+//   not show text: the model asks hera for those rows' lines alone. Which
+//   rows the observer watches, and which of them count, is core's record
+//   (FleetRowsWatched), which this screen hands its rows and the observer's
+//   word;
 // - the selected row, which the keys act on (section 8): the page's one key
 //   listener hands this screen the key map's actions while it is in front,
 //   and what each comes to is core's to say (core/side/keys.ts). A row
@@ -29,8 +32,10 @@
 // return to the Fleet, and they are there again. So is John's place: a list
 // made anew, as at Back in one column, where a detail or a pane stood in the
 // list's place, brings its selected row to the centre of the scroller, once,
-// as core says (FleetPlace). Every model and record here is keyed on the
-// session's fleet, since another pairing's is another's.
+// and a list that a purge emptied is put back where its scroller stood once
+// the snapshot is read again, each as core says (FleetPlace). Every model
+// and record here is keyed on the session's fleet, since another pairing's
+// is another's.
 //
 // The list holds no control that starts a write, so its rows may move at
 // every snapshot, sort and search: a row opens its screen by a push, the
@@ -56,7 +61,7 @@ import { rowNamed, sameTarget } from "../../core/side/sections";
 import type { FleetRowTarget, FleetSort } from "../../core/side/sections";
 import { shownKey } from "../../core/side/shown";
 import type { FleetShown } from "../../core/side/shown";
-import { FleetRowsOnScreen } from "../../core/side/visible";
+import { FleetRowsOnScreen, FleetRowsWatched } from "../../core/side/visible";
 import { clearOfItsFoot, rowInView } from "../../core/stream/selection";
 import type { JsonValue } from "../../core/wire/json";
 import { signalOf } from "../cells";
@@ -227,23 +232,17 @@ export function FleetScreen({ app, session, kept, state, front, layout, now, tim
   // The observer's callback tells with the latest drawing's values.
   const telling = useRef(tell);
   telling.current = tell;
-  // The observer, and each watched row's session with whether it is counted on screen.
-  const watching = useRef<{ observer: IntersectionObserver; seen: Map<Element, { id: string; on: boolean }> } | null>(null);
+  // The observer, and core's record of the rows it watches and of which it counts as on screen (FleetRowsWatched).
+  const watching = useRef<{ observer: IntersectionObserver; rows: FleetRowsWatched<Element> } | null>(null);
   // A browser without the observer tells the model of no row.
   useEffect(() => {
     if (typeof IntersectionObserver === "undefined") return undefined;
-    const seen = new Map<Element, { id: string; on: boolean }>();
+    const watched = new FleetRowsWatched<Element>(rows);
     const observer = new IntersectionObserver((entries) => {
-      for (const entry of entries) {
-        const row = seen.get(entry.target);
-        if (row === undefined || row.on === entry.isIntersecting) continue;
-        row.on = entry.isIntersecting;
-        if (row.on) rows.appeared(row.id);
-        else rows.disappeared(row.id);
-      }
+      for (const entry of entries) watched.crossed(entry.target, entry.isIntersecting);
       telling.current();
     }, { root: list.current?.closest(".scroll") ?? null });
-    watching.current = { observer, seen };
+    watching.current = { observer, rows: watched };
     return () => {
       observer.disconnect();
       watching.current = null;
@@ -253,25 +252,21 @@ export function FleetScreen({ app, session, kept, state, front, layout, now, tim
   useEffect(() => () => {
     fleet.rowsShown([], kept.view);
   }, [fleet, kept]);
-  // After each drawing the session rows now in the list are watched, and a
-  // row that went is not, and is on screen no longer; then the model is told
-  // what stands, in this drawing's order.
+  // After each drawing core is handed the session rows now in the list, and
+  // says which the observer is to watch from now and which no longer; a row
+  // that went is on screen no longer. Then the model is told what stands, in
+  // this drawing's order.
   useEffect(() => {
     const watch = watching.current;
     if (watch !== null && list.current !== null) {
-      const drawn = new Set<Element>(list.current.querySelectorAll("tr[data-session]"));
-      for (const row of drawn) {
+      const drawn = new Map<Element, string>();
+      for (const row of list.current.querySelectorAll("tr[data-session]")) {
         const id = row.getAttribute("data-session");
-        if (id === null || watch.seen.has(row)) continue;
-        watch.seen.set(row, { id, on: false });
-        watch.observer.observe(row);
+        if (id !== null) drawn.set(row, id);
       }
-      for (const [row, was] of [...watch.seen]) {
-        if (drawn.has(row)) continue;
-        watch.observer.unobserve(row);
-        watch.seen.delete(row);
-        if (was.on) rows.disappeared(was.id);
-      }
+      const { watch: began, unwatch: ended } = watch.rows.drew(drawn);
+      for (const row of began) watch.observer.observe(row);
+      for (const row of ended) watch.observer.unobserve(row);
     }
     tell();
   });
@@ -329,10 +324,32 @@ export function FleetScreen({ app, session, kept, state, front, layout, now, tim
   // stream's is, and its control takes the focus, without scrolling, only
   // where nothing on the page has it: the place is spent in core before the
   // row moves, so no later drawing pulls the scroller back.
+  //
+  // And the place a purge takes (W7's Task 26): the list, emptied of its
+  // snapshot, falls to its scroller's top. The scroller tells core where it
+  // stands at each scroll, with whether the latest drawing was of a
+  // snapshot, which is noted in the drawing itself, before the emptied list
+  // reaches the page: the scroll that the emptying causes is then told as
+  // one of a list drawn of none, and core keeps the place from before it.
+  // The drawing in which the snapshot is back puts the scroller there, once.
   useEffect(() => kept.place.made(), [kept]);
+  const heldNow = useRef(screen.held);
+  heldNow.current = screen.held;
+  useEffect(() => {
+    const scroller = list.current?.closest(".scroll") ?? null;
+    if (scroller === null) return undefined;
+    const scrolled = (): void => kept.place.scrolled(scroller.scrollTop, heldNow.current);
+    scroller.addEventListener("scroll", scrolled, { passive: true });
+    return () => scroller.removeEventListener("scroll", scrolled);
+  }, [kept]);
   useEffect(() => {
     const active = document.activeElement;
     const step = kept.place.step({ selected: kept.selection.selected.get(), rows: screen.keyRows, held: screen.held, focusNowhere: active === null || active === document.body });
+    if (step.type === "restore") {
+      const scroller = list.current?.closest(".scroll") ?? null;
+      if (scroller !== null) scroller.scrollTop = step.offset;
+      return;
+    }
     if (step.type !== "arrive") return;
     const [row] = rowsOf(step.target);
     if (step.focus) row?.querySelector("button")?.focus({ preventScroll: true });

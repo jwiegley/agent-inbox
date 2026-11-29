@@ -11,15 +11,21 @@
 // that says why, under the field, and nothing is cut. Cmd-Return and
 // Ctrl-Return send, from anywhere in the sheet, on a letter as in the field,
 // by the page's one key listener (ui/keys.ts); Escape and Cancel close the
-// sheet.
+// sheet. A question pinned over a chat and a detail's panel open the same
+// sheet (John's J60; ui/chat/PinnedQuestions.tsx), whose Send waits with
+// their controls (`waits`).
 //
 // The field can hold a Positron item's typed words, which are never
 // written to a store (J40): it says `autocomplete="off"`, so that the
 // browser keeps nothing of it either with the entry it saves for a tab's
 // restore (W5's fix wave, X16). Its spell checking and its capitals stay the
-// browser's, since John writes sentences here. NOT MEASURED: this rests on
-// the engines' rule that a control whose autocomplete is off is left out of
-// the saved form state; the measurement is parked for W7.
+// browser's, since John writes sentences here. This rests on the engines'
+// rule that a control whose autocomplete is off is left out of the saved
+// form state. It is measured for Playwright's headless Chromium alone (the
+// parity pass's Task 37, `noFieldsWordsAreKeptByTheBrowser` of
+// e2e/parity.spec.ts): a word typed into the field stood in no file of the
+// browser's own. What a desktop Chrome or a phone's browser keeps for its
+// tab restore is John's to see (his row JD.11 of README.md).
 import type { VNode } from "preact";
 import type { ConditionSheet as Condition } from "../../core/item/sheets";
 import * as L from "../../core/lines";
@@ -37,13 +43,16 @@ export interface ConditionSheetProps {
   options: readonly ItemOption[];
   // The control that opened the sheet.
   opener: HTMLElement | null;
+  // The controls under the sheet wait, and Send with them: over a pinned question and over a detail's panel, for the settle time after what
+  // they stand in moved, and while a write of that screen's is under way. An item's own screen says nothing here.
+  waits?: boolean;
   // Send. Cmd-Return and Ctrl-Return are the page's key listener's, which asks the screen for the same.
   onSend: () => void;
   // Cancel, Escape, the scrim and the close button.
   onCancel: () => void;
 }
 
-export function ConditionSheet({ sheet, question, options, opener, onSend, onCancel }: ConditionSheetProps): VNode {
+export function ConditionSheet({ sheet, question, options, opener, waits, onSend, onCancel }: ConditionSheetProps): VNode {
   const state = signalOf(sheet.state).value;
   const letters = options.filter((option) => option.enabled);
   const typed = (event: Event): void => {
@@ -56,7 +65,7 @@ export function ConditionSheet({ sheet, question, options, opener, onSend, onCan
   return (
     <Sheet kind="condition" title={L.replyWithCondition} opener={opener} focus="sheet-letter" onClose={onCancel} actions={[
       <Button key="cancel" testid="sheet-cancel" onClick={onCancel}>{L.cancel}</Button>,
-      <Button key="send" variants={["primary"]} testid="sheet-send" disabled={state.letter === null} busy={state.sending} onClick={onSend}>{L.send}</Button>,
+      <Button key="send" variants={["primary"]} testid="sheet-send" disabled={state.letter === null} busy={state.sending || waits === true} onClick={onSend}>{L.send}</Button>,
     ]}>
       <div class="item-sheet">
         {question !== null && <p class="quote" data-testid="sheet-question">{question}</p>}

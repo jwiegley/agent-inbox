@@ -437,8 +437,10 @@ def test_config_takes_every_key_it_lists(tmp_path):
     # every key the configuration lists, `agent_mail` among them, and no other, but the notifier's, which are whole or
     # absent together and have their own tests below (C7.6), and the web mode's three and web push's `push_contact`,
     # which stand only with `listen = "loopback"` and have theirs in tests/test_web_config.py (C0.7) and
-    # tests/test_push_config.py (C7.10)
-    assert keys == KEYS - set(HA_KEYS) - set(HA_OPTIONS) - set(WEB_KEYS) - {"push_contact"}
+    # tests/test_push_config.py (C7.10); and `address_per_minute`, which this file, production's, is refused for and
+    # the development gateway's alone takes, with its tests in tests/test_web_config.py too (C3.1, C4.6; amended
+    # for Task 6 of the parity plan)
+    assert keys == KEYS - set(HA_KEYS) - set(HA_OPTIONS) - set(WEB_KEYS) - {"push_contact", "address_per_minute"}
 
 def test_the_command_line_refuses_a_gateway_toml_with_a_key_not_listed_on_one_line(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cli, "COMMANDS", {})

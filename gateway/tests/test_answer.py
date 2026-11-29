@@ -76,10 +76,12 @@ def test_risky_paths_and_switches(tmp_path):
     ctx, d, _ = setup(tmp_path, risk={"level": "protected", "rule": "vocab:push", "context_word": None})
     async def go():
         async with client_for(build_app(ctx)) as c:
+            # each under an id of its own: an id is bound to the answer its first record refused (C3.1; the fix wave's
+            # Task 50), and these are three answers
             assert (await (await post(c, d, path="swipe")).json())["error"]["code"] == "risky_path"
-            assert (await (await post(c, d, outbox=True)).json())["error"]["code"] == "risky_outbox"
+            assert (await (await post(c, d, answer_id=OTHER_ID, outbox=True)).json())["error"]["code"] == "risky_outbox"
             ctx.cfg.kill_switch_path.write_text("")
-            r = await post(c, d)
+            r = await post(c, d, answer_id=THIRD_ID)
             assert (r.status, (await r.json())["error"]["code"]) == (503, "writes_disabled")
     run(go())
 
@@ -113,7 +115,8 @@ def test_an_item_protected_by_a_word_in_one_option_alone_refuses_the_swipe(tmp_p
             r = await post_to(c, d, item_id, choice=choice, display_digest=digest, path="swipe")
             assert await refusal(r) == (422, "risky_path")
             assert ctx.db.execute("SELECT count(*) FROM holds").fetchone()[0] == 0
-            r = await post_to(c, d, item_id, choice=choice, display_digest=digest)
+            # from the screen it is another answer, its path being of its tuple, and goes under an id of its own (C3.1)
+            r = await post_to(c, d, item_id, answer_id=OTHER_ID, choice=choice, display_digest=digest)
             assert r.status == 202, await r.text()
     run(go())
 
@@ -220,6 +223,7 @@ from agent_inbox.readers.run import RunResult
 ITEM = "qna:2b3b5c56de32"
 ANSWER_ID = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"
 OTHER_ID = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+THIRD_ID = "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e"
 TZ = "America/Los_Angeles"
 DISCORD = "1435990000000000000"
 
@@ -315,7 +319,8 @@ def test_each_answer_and_each_refusal_is_recorded_with_the_requests_signature(tm
     ctx, d, _ = setup(tmp_path)
     async def go():
         async with client_for(build_app(ctx)) as c:
-            assert (await post(c, d, display_digest="0" * 64)).status == 409
+            # under an id of its own: the answer that follows is another, its digest being of its tuple (C3.1)
+            assert (await post(c, d, answer_id=THIRD_ID, display_digest="0" * 64)).status == 409
             assert (await post(c, d)).status == 202
             assert (await post(c, d)).status == 202  # the replay
             assert (await post(c, d, path="keyboard")).status == 422  # another tuple
@@ -331,7 +336,7 @@ def test_each_answer_and_each_refusal_is_recorded_with_the_requests_signature(tm
     run(go())
     got = records(ctx)
     assert [(r["verdict"], r.get("code"), r.get("replayed"), r["answer_id"], r["target"], r["path"]) for r in got] == [
-        ("refused", "item_changed", None, ANSWER_ID, ITEM, "screen"),
+        ("refused", "item_changed", None, THIRD_ID, ITEM, "screen"),
         # the first accepted says it is no replay (amended for the coordinator's ruling on Tasks 30c and 31, in 35c)
         ("accepted", None, False, ANSWER_ID, ITEM, "screen"),
         ("accepted", None, True, ANSWER_ID, ITEM, "screen"),
@@ -352,12 +357,19 @@ def test_each_answer_and_each_refusal_is_recorded_with_the_requests_signature(tm
                                           "given_at": "2026-11-07T22:20:05.123Z", "hold_ms": 3000, "outbox": False,
                                           "path": "screen"}
 
-def test_a_refused_answer_binds_nothing_and_its_id_is_taken_once_corrected(tmp_path):
+def test_a_refused_answer_binds_its_id_to_what_was_refused_and_the_answer_corrected_takes_a_new_id(tmp_path):
+    # Turned by the fix wave's Task 50 (the whole-branch review's G1; C3.1, "The first record binds"): this test held
+    # that a refusal binds nothing and that its id is taken once the answer is corrected. A sync serves the refused
+    # id to whoever holds the device's key, so the id is bound to what was refused: the same answer is judged again
+    # under it, another answer is `idempotency_mismatch`, and the answer corrected goes under an id of its own.
     ctx, d, _ = setup(tmp_path)
     async def go():
         async with client_for(build_app(ctx)) as c:
             assert await refusal(await post(c, d, choice="9")) == (422, "invalid_choice")
-            got = await (await post(c, d)).json()
+            assert await refusal(await post(c, d)) == (422, "idempotency_mismatch")
+            assert await refusal(await post(c, d, choice="9")) == (422, "invalid_choice")
+            assert ctx.db.execute("SELECT count(*) FROM holds").fetchone()[0] == 0 and answers(ctx) == []
+            got = await (await post(c, d, answer_id=OTHER_ID)).json()
             assert (got["replayed"], got["receipt"]["state"]) == (False, "held")
     run(go())
 
@@ -585,9 +597,10 @@ def test_an_option_is_refused_by_its_own_reason_where_the_item_has_no_mark(tmp_p
     ctx, d, _ = setup(tmp_path, options=options)  # a Pi card's: the keys and labels are D1's, so is its digest
     async def go():
         async with client_for(build_app(ctx)) as c:
+            # three choices are three answers, each under an id of its own (C3.1; the fix wave's Task 50)
             assert await refusal(await post(c, d, choice="2")) == (409, "labels_differ")
-            assert await refusal(await post(c, d, choice="3")) == (422, "choice_needs_pane")
-            assert (await post(c, d, choice="1")).status == 202
+            assert await refusal(await post(c, d, answer_id=OTHER_ID, choice="3")) == (422, "choice_needs_pane")
+            assert (await post(c, d, answer_id=THIRD_ID, choice="1")).status == 202
     run(go())
 
 def test_the_labels_mark_is_labels_differ_and_a_notice_is_not_answerable(tmp_path):
@@ -598,7 +611,7 @@ def test_the_labels_mark_is_labels_differ_and_a_notice_is_not_answerable(tmp_pat
     async def go():
         async with client_for(build_app(ctx)) as c:
             assert await refusal(await post(c, d)) == (409, "labels_differ")
-            assert await refusal(await post_to(c, d, "qna:000000000001")) == (422, "not_answerable")
+            assert await refusal(await post_to(c, d, "qna:000000000001", answer_id=OTHER_ID)) == (422, "not_answerable")
     run(go())
 
 def test_a_forms_later_tab_is_answerable_though_it_carries_step_1s_recorded_receipt(tmp_path):
@@ -921,7 +934,7 @@ def test_an_always_allow_key_is_invalid_choice(tmp_path):
         async with client_for(build_app(ctx)) as c:
             r = await post_to(c, d, "qna:4e7a1c9b0d2f", choice="2", display_digest=digest)
             assert await refusal(r) == (422, "invalid_choice")
-            r = await post_to(c, d, "qna:4e7a1c9b0d2f", choice="1", display_digest=digest)
+            r = await post_to(c, d, "qna:4e7a1c9b0d2f", answer_id=OTHER_ID, choice="1", display_digest=digest)
             assert await refusal(r) == (422, "needs_pane")
     run(go())
     assert ctx.db.execute("SELECT count(*) FROM holds").fetchone()[0] == 0 and routed(ctx) == []

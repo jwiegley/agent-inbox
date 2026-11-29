@@ -389,15 +389,20 @@ describe("the plan's own cases", () => {
     stop.abort(); await run;
   });
 
-  // The pre-flight's ruling E24: a pane whose text holds a lone surrogate is
-  // a body the strict reader refuses, so no answer that could be read: the
-  // connection's line, and the text stays.
-  it("aPaneWhoseTextHoldsALoneSurrogateIsNoAnswerThatCouldBeRead", async () => {
+  // W4's pre-flight ruling E24 had a pane whose text holds a lone surrogate
+  // as a body the strict reader refuses: the connection's line at every
+  // poll, under a hera that is live. W7's Task 26 turns it: the pane's
+  // answer alone is read with each lone surrogate as U+FFFD (the `parse` of
+  // `pane` in net/endpoints.ts), so the read is kept, the mark in the
+  // surrogate's place, with no line.
+  it("aPaneWhoseTextHoldsALoneSurrogateIsReadWithAMarkInItsPlace", async () => {
     const { f, clock, pane, reads } = await paneFixture();
-    inOrder(f, PATH, [served("A"), served("a\ud800b")]);
+    inOrder(f, PATH, [served("A"), served("a\ud800b"), served("ok \ud83d\ude00 \udfff")]);
     const stop = new AbortController(), run = pane.run(stop.signal); await settle();
     await nextReadAfter(clock, reads, PANE_EVERY_MS);
-    expect(pane.state.get()).toEqual({ text: "A", capturedAt: AT, line: OFFLINE_LINE });
+    expect(pane.state.get()).toEqual({ text: "a\uFFFDb", capturedAt: AT, line: null });
+    await nextReadAfter(clock, reads, PANE_EVERY_MS);
+    expect(pane.state.get()).toEqual({ text: "ok \u{1F600} \uFFFD", capturedAt: AT, line: null });   // a pair stays, and a lone one beside it is marked
     stop.abort(); await run;
   });
 

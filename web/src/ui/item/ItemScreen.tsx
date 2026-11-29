@@ -6,11 +6,16 @@
 // does to the item, is core's (item/screenModel.ts); this file keeps what
 // only a screen has, and tells the model what the screen sees:
 //
-// - the item the route's tag names (D14): the session resolves it, and a tag
-//   that names no item, or none hera can be asked for, goes back to the
-//   stream with its line. Each item is then one model on a new pass, which
-//   ends when the route names another item, when the page begins a new pass
-//   at the same item (`pass`), or when the screen goes;
+// - the item the tag names that the page hands in (D14), which is the
+//   route's when the pass begins: the session resolves it, and a tag that
+//   names no item, one hera refuses for its rate, or none hera can be asked
+//   for, goes back to the stream with its line (core's `linkLine`). Each
+//   item is then one model on a new pass, which ends when the page hands in
+//   another tag or another count of passes (`pass`), as it does when the
+//   route comes to name another item by anything but this pass's own move,
+//   or when the screen goes. The pass's own move changes neither: the page
+//   has the history's entry follow it, and the route's tag with it (passOwed
+//   and passAt of core/app/routes.ts);
 // - the model's signals: each change of the stream, of the device's marks,
 //   of the purges and of the connection, and once a minute for the ages;
 // - which item is on screen, for the page's title and the list's selected
@@ -19,16 +24,26 @@
 //   session's detail, a steward's or a topic. The entry's own state names it
 //   (sideScreenOf of core/side/screens.ts), and the item stays as it is
 //   beneath it with its clock stopped. Each is the page's to draw, and
-//   stands in this screen's place. The asker's title in the header leads
-//   where core says the item's header leads (detailAskedBy): to its
-//   steward's detail, or to its session's;
+//   stands in this screen's place. Where the item is a chat, the session is
+//   told that the chat is covered for as long as this screen has it in
+//   front at all, under the chat's own screen as under a side screen
+//   (useChatKept of ui/chat/ChatScreen.tsx; the session's coverChat): so the
+//   chat's screen, which goes as a side screen comes and gives its model
+//   back, is given that model again when the side screen has gone, with the
+//   words John had half typed, and no word is said to the session at either
+//   moment. The asker's title in the header leads where core says the
+//   item's header leads (detailAskedBy): to its steward's detail, or to its
+//   session's;
 // - a chat, which is an item and opens at this route too: the chat's own
 //   screen is drawn in this one's place (ui/chat/ChatScreen.tsx), under this
 //   screen's model and in its pass;
-// - how far the context was scrolled, for the time log, and the context's
-//   own top at each new item;
+// - how far the context was scrolled, for the time log. The context's
+//   scroller is its item's own, a new element for each item by its key, so
+//   that each opens at its own top and is told of no depth but its own;
 // - the focus's way into the menu and back, and the control that opened
-//   the menu or a sheet. Which sheet is open over the item, and whether the
+//   the menu or a sheet, which takes the focus back only where the shutting
+//   left it nowhere (focusGoesBack of core/stream/over.ts, as on the
+//   stream). Which sheet is open over the item, and whether the
 //   menu is, is core's own record (item/over.ts), which the screen opens and
 //   closes and reads in each drawing: a Reply's or a No, then chat's text, a
 //   steward's letter and condition, every option of an item with more than
@@ -39,9 +54,11 @@
 //   memory. What a sheet holds and what its Send does is core's too
 //   (item/sheets.ts); the screen opens the one that Reply and Chat name
 //   (item/escapeAction.ts), closes it once its write is taken, and opens the
-//   chat hera names for a No, then chat it holds. Every chat this screen
-//   asks hera for, by Chat, held or not, and by the menu's Chat with the
-//   session, is pushed over the item by one hand (showChat), whose push is
+//   chat hera names for a No, then chat it holds. A chat asked for with
+//   nothing typed, by Chat and by the menu's Chat with the session, is asked
+//   by the one opener of every list (openChatFromList of
+//   core/app/openChat.ts). Every chat this screen asks hera for, held or
+//   not, is pushed over the item by one hand (pushChat), whose push is
 //   core's to allow and to word (chatPush of item/escapeAction.ts): only
 //   while this screen still shows the item the press was made on, with the
 //   word that an item's screen lies beneath, and with the session told of
@@ -78,10 +95,13 @@
 // Undo comes back here as the key map's `undo`.
 import { useSignal } from "@preact/signals";
 import type { ComponentChildren, VNode } from "preact";
-import { useEffect, useMemo, useRef } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "preact/hooks";
+import { copyId } from "../../core/app/copyId";
 import type { InboxApp } from "../../core/app/inboxApp";
 import type { KeyAction } from "../../core/app/keyMap";
+import { openChatFromList } from "../../core/app/openChat";
 import type { HistoryState, Route } from "../../core/app/routes";
+import { linkLine } from "../../core/app/session";
 import type { InboxSession } from "../../core/app/session";
 import { offersContext } from "../../core/item/answerBar";
 import type { TypeSize } from "../../core/item/answerBar";
@@ -96,14 +116,16 @@ import * as L from "../../core/lines";
 import { detailAskedBy } from "../../core/side/detailScreens";
 import { screenOf, sideScreenOf, stateFor } from "../../core/side/screens";
 import type { SideScreen } from "../../core/side/screens";
+import { focusAtShut, focusGoesBack } from "../../core/stream/over";
 import type { Item } from "../../core/wire/item";
 import type { JsonValue } from "../../core/wire/json";
 import { copyText } from "../../ports";
 import { signalOf } from "../cells";
-import { ChatScreen } from "../chat/ChatScreen";
-import { detailTaker, itemScreenKey, takerOf, takesItsKeys } from "../keys";
-import type { ChatTaker, ItemScreenState, KeyTaker } from "../keys";
+import { ChatScreen, useChatKept } from "../chat/ChatScreen";
+import { detailTaker, itemKeyState, itemScreenKey, takerOf, waitDrawn } from "../keys";
+import type { ChatTaker, ItemKeyState, KeyTaker } from "../keys";
 import { Button } from "../look/Button";
+import { flag } from "../side/SessionRow";
 import type { BarActions } from "./AnswerBar";
 import { ConditionSheet } from "./ConditionSheet";
 import { Context } from "./Context";
@@ -125,9 +147,10 @@ export interface ItemScreenProps {
   app: InboxApp;
   // The session of the pairing in force.
   session: InboxSession;
-  // The tag the route names.
+  // The tag of the item the pass begins at: the route's when the page began the pass. The route's own tag then follows the pass, and this one stays while the pass is the
+  // same one.
   tag: string;
-  // Counts the passes the page began anew at the item the tag names, as when its row is opened while the pass shows another item: the screen makes a new model each time it moves.
+  // Counts the passes the page has begun, at this tag or another: the screen makes a new model each time it moves.
   pass: number;
   // What the entry's state holds: the screen pushed over the item, if any, by its word.
   state: HistoryState;
@@ -149,7 +172,7 @@ export interface ItemScreenProps {
   // The route's tag names no item this page can show: the stream is shown in its place.
   onGone: () => void;
   // Tells the page what the screen shows: the id and the tag of the item in front, each null once the pass has ended, and whether it is a Positron item; null once the
-  // screen has gone.
+  // screen has gone. The page has the history's entry follow what is said here.
   onShows: (shown: { id: string | null; tag: string | null; positron: boolean } | null) => void;
   // What the frame pins under the bar: the freshness line, the notice and the strip in the one pane under 700, and the strip alone beside a list.
   pinned?: ComponentChildren;
@@ -176,11 +199,6 @@ type OpenLetters = Extract<OpenSheet, { kind: "condition" }>;
 // The control a press was made on.
 function pressed(event: MouseEvent): HTMLElement | null {
   return event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
-}
-
-// A state's attribute: `true` while it holds, and no attribute otherwise.
-function flag(on: boolean): "true" | undefined {
-  return on ? "true" : undefined;
 }
 
 export function ItemScreen(props: ItemScreenProps): VNode {
@@ -211,7 +229,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     void session.resolveTag(tag).then((result) => {
       if (gone) return;
       if (result.type !== "item") {
-        session.line.set(result.type === "noItem" ? L.noItemForThatLink : L.offlineThatItemOpens);
+        session.line.set(linkLine(result));
         page.current.onGone();
         return;
       }
@@ -219,7 +237,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         now, timeZone,
         size: () => page.current.size,
         live: () => app.syncState.get().name === "live",
-        lastHeardMs: () => app.connection.get().lastHeardMs,
+        lastSyncedMs: () => app.connection.get().lastSyncedMs,
         setTimeout: (fn, ms) => window.setTimeout(fn, ms),
         clearTimeout: (id) => {
           if (typeof id === "number") window.clearTimeout(id);
@@ -235,12 +253,14 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     };
   }, [app, session, tag, pass, now, timeZone, model]);
 
-  // The model's signals.
+  // The model's signals. Whether a sync has ended on what the stream shows is
+  // one of them: the line of a clear stream stands and goes with it.
   const current = model.value;
   useEffect(() => {
     if (current === null) return undefined;
     const refresh = (): void => current.refresh();
-    const ends = [session.stream.view.subscribe(refresh), session.local.subscribe(refresh), session.purges.subscribe(refresh), app.syncState.subscribe(refresh)];
+    const ends = [session.stream.view.subscribe(refresh), session.local.subscribe(refresh), session.purges.subscribe(refresh), app.syncState.subscribe(refresh),
+      session.synced.subscribe(refresh)];
     const minute = window.setInterval(refresh, AGE_TICK_MS);
     return () => {
       for (const end of ends) end();
@@ -273,8 +293,22 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   const covering = sideScreenOf(props.state);
   const covered = covering !== null;
 
-  // The page is told what is in front, and that it is none once the screen has gone.
-  useEffect(() => {
+  // The page is told what is in front, and that it is none once the screen
+  // has gone: what no drawing of the page can know, the item this screen's
+  // pass has come to, by its id and its tag, each null once the pass has
+  // ended, and whether it is a Positron item. Until this has said, the page
+  // takes the item its own entry names as the one the inspector follows
+  // (inFrontOf of ui/keys.ts), which so waits on no effect of this screen's
+  // to know which item opened.
+  //
+  // It is said as the drawing that shows the item is committed, before the
+  // browser paints it, and not in an effect after the paint: a move of the
+  // pass draws this screen alone, and the page, told here, draws again in
+  // the same turn. So no drawing that John sees has the item the pass came
+  // to under what the page knew of the one before: the title that names a
+  // count beside a Positron item (P9; C11.7's title rule; the whole-branch
+  // review's C11), the list's selected row, the inspector's item.
+  useLayoutEffect(() => {
     page.current.onShows(current === null ? null : { id: shownId, tag: shownId === null ? null : session.stored(shownId)?.tag ?? null, positron });
   }, [current, shownId, positron, session]);
   useEffect(() => () => page.current.onShows(null), []);
@@ -294,25 +328,31 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   void signalOf(over.changes).value;
   const stood = over.drawn(view, covered || props.hidden);
 
-  // Each item that shows: it is opened, on this device alone; its context
-  // opens at its top; and the context's button is as at first. That its
+  // Each item that shows: it is opened, on this device alone, and the
+  // context's button is as at first. Its context opens at its own top by
+  // being a new element (the scroller's key, below), and no scroller is
+  // moved here: moved in an effect, a new item was first drawn at the offset
+  // of the one before, and was told of that depth as its own. That its
   // controls wait a moment is the model's, in the view itself, and that the
   // menu is shut is the record's.
   useEffect(() => {
     if (shownId === null) return;
     void session.markOpened(shownId);
-    scroller.current?.scrollTo({ top: 0 });
     contextFront.value = false;
   }, [shownId, session, contextFront]);
 
   // The menu takes the focus as it opens, on the entry its bar marks for it,
   // one that starts no write (ItemBar's menuFocus), and is shut by a press
   // anywhere but in it and on the control that opened it; once it has shut,
-  // that control has the focus again.
+  // that control has the focus again, where the shutting left the focus
+  // nowhere (over.ts's focusGoesBack, as the stream's menus): this effect
+  // runs once the page is painted, a frame after the shut, and a control
+  // that was pressed to shut the menu keeps the focus, as does the
+  // confirmation that the menu's Drop opened in the drawing that shut it.
   const menuShown = stood.menu;
   useEffect(() => {
     if (!menuShown) {
-      opener.current?.focus();
+      if (focusGoesBack(focusAtShut(document.activeElement, document.body))) opener.current?.focus();
       opener.current = null;
       return undefined;
     }
@@ -328,14 +368,16 @@ export function ItemScreen(props: ItemScreenProps): VNode {
 
   // The way back is the page's to say: the browser's own Back where the page
   // pushed this entry, and the stream in its place where the item was opened
-  // by its link, with no entry of the page before it.
+  // by its link, with no entry of the page before it. A move of the pass
+  // wrote no entry, so the way back leaves the pass in one step from
+  // wherever it stands.
   const back = (): void => page.current.onBack();
 
   // After the pass has moved on, to the next item or back to one, the focus
   // goes to the new item's question, without scrolling: the control that had
   // it went with the item before. It is left alone where John has put it
   // outside this screen, as on a row of the list beside it, and where the
-  // route named another item, whose screen is a new pass.
+  // page began a new pass, whose screen is a new model.
   const passed = useRef<{ model: ItemScreenModel | null; id: string | null }>({ model: null, id: null });
   useEffect(() => {
     const before = passed.current;
@@ -351,21 +393,31 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // session has taken its place.
   const showing = (): string | null => (page.current.session === session ? model.value?.view.get().id ?? null : null);
   // The chat `chatId`, which hera opened or holds for the item `itemId`, by
-  // a held Chat (`held`) or not, is pushed at its own tag's path, over the
-  // item. Chat was opened on the item, which the session is told (S5.6). A
-  // chat whose path cannot be had while hera is not heard says so, on the
-  // session's line, as a refusal does. hera has been waited for by then:
-  // whether the chat is still pushed, with what state, and what the session
-  // keeps of a held Chat, is core's to say (chatPush).
-  const showChat = async (itemId: string, chatId: string, held: boolean): Promise<void> => {
-    void session.chatOpenedOn(itemId);
-    const found = await session.tagOf(chatId);
-    if (found.tag === null) return session.line.set(found.line);
-    const chatTag = found.tag;
+  // a held Chat (`held`) or not, is pushed at its own tag's path, `chatTag`,
+  // over the item. The entry beneath it is this item's own, which follows
+  // the pass: so the chat's Back, its Next, its Done for now and a held
+  // Chat's Undo come back to the item the chat was opened from, and not to
+  // the one the pass began at. hera has been waited for by then: whether
+  // the chat is still pushed, with what state, and what the session keeps of
+  // a held Chat, is core's to say (chatPush).
+  const pushChat = (itemId: string, chatId: string, chatTag: string, held: boolean): void => {
     const push = chatPush({ itemId, chatId, held, shownId: showing(), covered: sideScreenOf(page.current.state) !== null, shows: session.shows.get() });
     if (push === null) return;
     session.heldChatPushed.set(push.pushed);
     page.current.push({ name: "item", tag: chatTag }, push.state);
+  };
+  // The chat `chatId` that a held Chat on the item `itemId` named, Chat
+  // about this or a No, then chat that hera holds: Chat was opened on the
+  // item, which the session is told (S5.6), and the chat is pushed at its
+  // tag. A chat whose path cannot be had while hera is not heard says so, on
+  // the session's line, as a refusal does. A chat asked for with nothing
+  // typed does not come here: the one opener of every list has told the
+  // session and has the tag (openChat below).
+  const showHeldChat = async (itemId: string, chatId: string): Promise<void> => {
+    void session.chatOpenedOn(itemId);
+    const found = await session.tagOf(chatId);
+    if (found.tag === null) return session.line.set(found.line);
+    pushChat(itemId, chatId, found.tag, true);
   };
   // What a text sheet's Send, or its Yes to hera's question, came to: a
   // sheet that has ended closes, where it is still the one open; the model is
@@ -380,7 +432,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     const stillOpen = over.isOpen(open);
     if (stillOpen) over.close();
     current?.sheetEnded(open.itemId, ended, open.text.chatId);
-    if (stillOpen && ended === "sent" && open.text.chatId !== null) await showChat(open.itemId, open.text.chatId, true);
+    if (stillOpen && ended === "sent" && open.text.chatId !== null) await showHeldChat(open.itemId, open.text.chatId);
   };
   // The letter sheet's Send, which is the model's answer on the version on
   // screen: once the flow has taken it the sheet closes, and the model goes
@@ -424,15 +476,18 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // with a Send is.
   //
   // The controls that start a write are drawn waiting while such a write is
-  // under way, and while the model says they wait.
-  const holds = busy.value || view?.waits === true;
+  // under way, and while the model says they wait (waitDrawn of keys.ts).
+  // And what the screen hands its keys of this drawing is plain code's too
+  // (itemKeyState): the write under way, and whether an answer is armed.
+  const holds = waitDrawn(busy.value, view?.waits === true);
   const press = (which: "reply" | "chat" | "pane"): boolean => {
     const control = root.current?.querySelector<HTMLButtonElement>('button[data-testid="' + PRESSED[which] + '"]') ?? null;
     if (control === null || control.disabled) return false;
     control.click();
     return true;
   };
-  const stands = (): ItemScreenState => ({ model: current !== null, covered, chat: view?.screen?.item.kind === "chat", busy: busy.value });
+  const stands = (): ItemKeyState => itemKeyState({ model: current !== null, covered, chat: view?.screen?.item.kind === "chat", busy: busy.value,
+    armedKey: view?.armedKey ?? null });
   const onKey = (action: KeyAction): boolean => itemScreenKey(action, stands(), {
     input: () => current?.touched(),
     answer: (key) => void current?.key(key),
@@ -462,7 +517,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // one's place the taker is that screen's (detailTaker): the keys are a
   // chat's, and what lies over the screen is what stands over the chat.
   const taking = useRef({ onKey, armed: false });
-  taking.current = { onKey, armed: takesItsKeys(stands()) && view?.armedKey !== null && view?.armedKey !== undefined };
+  taking.current = { onKey, armed: stands().armed };
   const keys = props.keys;
   useEffect(() => {
     const taker = detailTaker(takerOf(over, { armed: () => taking.current.armed, act: (action) => taking.current.onKey(action) }), () => chatKeys.current);
@@ -472,10 +527,25 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     };
   }, [keys, over]);
 
+  // The chat this screen has in front in this drawing, under the chat's own
+  // screen or under a side screen that stands in its place; null where the
+  // item in front is no chat, and before the item is known. The session
+  // keeps that chat's model for as long as this says the chat, whether a
+  // screen holds the model or not (useChatKept): from the drawing that
+  // first has the chat, which is before a side screen can come over it,
+  // until the pass has left the chat or this screen has gone. Nothing is
+  // said as a side screen comes or goes, so the chat's screen that is drawn
+  // again when one has gone takes the model it gave back at whatever moment
+  // its own effect runs, before or after any of this screen's.
+  const chatInFront = view?.screen?.item.kind === "chat" ? view.screen.item.id : null;
+  useChatKept(session, chatInFront);
+
   // A screen pushed over the item stands in the item's place, over a chat
   // as over any other item: the pane of a session, a session's detail, a
   // steward's or a topic, each the page's to draw, around what is pinned
-  // here. Nothing of the item is drawn under it.
+  // here. Nothing of the item is drawn under it. Its entry is its own and
+  // follows no pass: the item's entry beneath it takes the item the pass
+  // came to once that screen has gone.
   if (covering !== null) return <>{typeof props.side === "function" && props.side(props.pinned)}</>;
   const screen = view?.screen ?? null;
 
@@ -514,21 +584,23 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     }
   };
 
-  // Chat where it types nothing (S6.9): hera opens the chat, and it is pushed.
-  const openChat = async (item: Item): Promise<void> => {
-    const opened = await session.flow.openChat(item);
-    if (opened.type === "refused") return session.line.set(opened.line);
-    await showChat(item.id, opened.chatId, false);
+  // Chat where it types nothing (S6.9): hera opens the chat, and it is
+  // pushed. hera is asked by the one opener of a chat asked from a list
+  // (openChatFromList of core/app/openChat.ts), as the item's: the item's
+  // own chat with no session named (C3.3), and the chat of the session
+  // `sessionId` where one is (C3.4). No chat comes with the line said on the
+  // session's line; the chat that comes was opened on the item, which that
+  // opener has told the session, and is pushed unheld.
+  const openChat = async (item: Item, sessionId: string | null): Promise<void> => {
+    const opened = await openChatFromList(session, { item, sessionId, from: "item" });
+    if (opened.chatId !== null) pushChat(item.id, opened.chatId, opened.tag, false);
   };
   // The menu's Chat with the session (S7.8; C3.4): hera opens the chat of
   // the session that asks the item, or makes it, with nothing typed and
-  // nothing held, and it is pushed. No chat comes with the line to show.
+  // nothing held, and it is pushed.
   const chatWithSession = async (item: Item): Promise<void> => {
     const asking = paneSession(item);
-    if (asking === null) return;
-    const opened = await session.startChat(asking);
-    if (opened.chatId !== null) return showChat(item.id, opened.chatId, false);
-    if (opened.line !== null) session.line.set(opened.line);
+    if (asking !== null) await openChat(item, asking);
   };
   // The bar's Chat, as escapeAction decides it: the session's chat, opened
   // with nothing typed; or Chat about this, the model's held Chat on the
@@ -543,12 +615,12 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         return;
       case "openChat":
       case "ownChat":
-        void during(() => openChat(screen.item));
+        void during(() => openChat(screen.item, null));
         return;
       case "heldChat":
         void during(async () => {
           const held = await current.chatAboutThis();
-          if (held !== null && held.chatId !== null) await showChat(screen.item.id, held.chatId, true);
+          if (held !== null && held.chatId !== null) await showHeldChat(screen.item.id, held.chatId);
         });
         return;
       default:
@@ -587,14 +659,15 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   };
   // An entry of the menu, which then shuts. Drop is sent only once John has
   // confirmed it: the entry opens its confirmation, whose way back is the
-  // control that opened the menu.
+  // control that opened the menu. Copy id says what became of the copy on the
+  // page's passing notice, as core has it (copyId of core/app/copyId.ts; J62).
   const act = (which: MenuAct): void => {
     const from = opener.current;
     over.shutMenu();
     switch (which) {
       case "read": return void current?.markRead(false);
       case "noise": return void current?.markRead(true);
-      case "copy": return void (shownId === null ? undefined : copyText(shownId));
+      case "copy": return void (shownId === null ? undefined : copyId(shownId, copyText, session.line));
       case "chat": return void (screen === null ? undefined : during(() => chatWithSession(screen.item)));
       case "drop": return void over.open(view, { kind: "drop" }, from);
     }
@@ -606,7 +679,10 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     reply,
     chat,
     more: () => void during(async () => current?.more()),
-    moreOptions: (event) => void over.open(view, { kind: "more-options" }, pressed(event)),
+    // The sheet of every option opens where the model says it does, which begins the wait of every option anew (U1).
+    moreOptions: (event) => {
+      if (current?.moreOptions() != null) over.open(view, { kind: "more-options" }, pressed(event));
+    },
     context: () => {
       contextFront.value = !contextFront.value;
     },
@@ -662,7 +738,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
       <ItemBar position={view?.position ?? null} onBack={back} onPane={pane} onPrevious={() => current?.previous()} onNext={shownId === null ? null : () => current?.skip()}
         menu={screen === null ? [] : itemMenu(screen.item)} menuOpen={menuShown} onMenu={toggleMenu} busy={holds} onAct={act} inspector={props.inspector} />
       {props.pinned}
-      <div class={screen === null ? "scroll scroll--last item-scroll" : "scroll item-scroll"} ref={scroller} onScroll={scrolled}>
+      <div key={shownId ?? "none"} class={screen === null ? "scroll scroll--last item-scroll" : "scroll item-scroll"} ref={scroller} onScroll={scrolled}>
         {screen !== null && <Context screen={screen} timeZone={timeZone} origin={location.origin} onSession={asker} />}
         {screen === null && endLine !== null && (
           <div class="item-end">

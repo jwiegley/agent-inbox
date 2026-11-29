@@ -69,7 +69,7 @@ import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestLocks } from "../../support/locks";
 import { fixture } from "../../support/node";
 import { itemEvent, refusal } from "../../support/pages";
-import { ScriptedFetch } from "../../support/scriptedFetch";
+import { ScriptedFetch, withoutWriteId } from "../../support/scriptedFetch";
 import type { Answer as Scripted, SentRequest } from "../../support/scriptedFetch";
 
 const ORIGIN = "http://127.0.0.1:7444";
@@ -466,7 +466,7 @@ describe("The flow's part in a chat: the plan's own cases", () => {
     flow.waitingMessages.subscribe((ids) => told.push([...ids]));
     expect(waiting(w)).toEqual([]);
     await queue(tapOf(handover));
-    await outbox.enqueueAnswer(show(sample(STQ)), { key: "A", condition: null, path: "screen", answerId: B, givenAt: formatWireTime(clock.now()), holdMs: 3000 });
+    await outbox.enqueueAnswer(show(sample(STQ)), { key: "A", condition: null, path: "screen", answerId: B, givenAt: formatWireTime(clock.now()), holdMs: 3000, tried: false });
     await flow.refreshQueued();
     await flow.refreshQueued();
     expect([waiting(w), queued(w), told], "an answer is no message, and a reading that finds the same tells nobody").toEqual([[M], [STQ], [[M]]]);
@@ -478,6 +478,31 @@ describe("The flow's part in a chat: the plan's own cases", () => {
     await flow.refreshQueued();
     flow.close();
     expect(waiting(w)).toEqual([]);
+  });
+
+  // W7's Task 22, its first review: a chat's chips wait while a message to that chat waits in the outbox, whichever model
+  // or window put it there, so the flow says of a chat what its last reading of the outbox held for it. An answer is no
+  // message, and a listener of `waitingMessages` is told once the flow answers by the reading it is told of.
+  it("theFlowSaysOfAChatWhetherAMessageToItWaitsInTheOutbox", async () => {
+    const of = (): boolean[] => [CHAT, TALK, STQ].map((id) => flow.messageWaitsFor(id));
+    const told: boolean[][] = [];
+    flow.waitingMessages.subscribe(() => told.push(of()));
+    expect(of()).toEqual([false, false, false]);
+    await queue(tapOf(handover));
+    await outbox.enqueueAnswer(show(sample(STQ)), { key: "A", condition: null, path: "screen", answerId: B, givenAt: formatWireTime(clock.now()), holdMs: 3000, tried: false });
+    expect(of(), "the outbox was not read since").toEqual([false, false, false]);
+    await flow.refreshQueued();
+    expect(of()).toEqual([true, false, false]);
+    await queueMessage(w);
+    await flow.refreshQueued();
+    expect([of(), waiting(w).sort()]).toEqual([[true, true, false], [A, M]]);
+    // The plan's chat's message leaves the outbox, as by another window's send: the next reading says so.
+    await outbox.remove(M);
+    expect(of()).toEqual([true, true, false]);
+    await flow.refreshQueued();
+    expect([of(), told]).toEqual([[false, true, false], [[true, false, false], [true, true, false], [false, true, false]]]);
+    flow.close();
+    expect(of()).toEqual([false, false, false]);
   });
 
   // The pre-flight's D11: what a failed call means is read in the flow's
@@ -514,9 +539,13 @@ describe("The flow's part in a chat: the plan's own cases", () => {
 
   // An open chat's composer takes the text, with the line and no id; else its
   // stored draft, before what the draft keeps, on a line of its own, when the
-  // text is storable and the chat is not held as Positron; else nothing keeps
-  // it (C1.6).
-  it("textPutBackGoesToTheOpenComposerElseToTheStoredDraftElseNowhere", async () => {
+  // text is storable and the chat is not held as Positron. A text that is not
+  // storable, a Positron chat's, reaches no store (C1.6): the flow keeps it
+  // in memory for the composer the chat opens next, with no id, and hands it
+  // out once (J47; W7, Task 20). So it keeps one that is storable by its
+  // caller, whose chat the session holds as Positron by now (the
+  // whole-branch review's C22; W7's fix wave, Task 52; the next test).
+  it("textPutBackGoesToTheOpenComposerElseToTheStoredDraftElseIsKeptInMemory", async () => {
     await drafts.set(CHAT, "And the 2025 archive.", { positron: false });
     await flow.putTextBack("Keep it greppable.", CHAT, null, true);
     const kept = "Keep it greppable.\nAnd the 2025 archive.";
@@ -524,7 +553,8 @@ describe("The flow's part in a chat: the plan's own cases", () => {
     await flow.putTextBack("Never stored.", CHAT, null, false);
     w.positron.add(CHAT);
     await flow.putTextBack("Nor this.", CHAT, NOT_SENT, true);
-    expect([await drafts.get(CHAT), flow.takeTextsBack(CHAT)]).toEqual([kept, []]);
+    expect([await drafts.get(CHAT), flow.takeTextsBack(CHAT), flow.takeTextsBack(CHAT)]).toEqual([kept,
+      [{ text: "Never stored.", id: null }, { text: "Nor this.", id: null }], []]);
 
     const chat = opened(w, CHAT);
     await flow.putTextBack("In memory.", CHAT, null, false);
@@ -539,6 +569,72 @@ describe("The flow's part in a chat: the plan's own cases", () => {
     // A chat with no draft takes the text alone.
     await flow.putTextBack("First.", OTHER, null, true);
     expect(await drafts.get(OTHER)).toBe("First.");
+  });
+
+  // The whole-branch review's C22 (W7's fix wave, Task 52; John's J47). A
+  // message that waited in the outbox for a personal chat is sent by the
+  // flush, and hera holds it; its Undo puts the text back as one a draft may
+  // keep. The chat's first Positron snapshot comes inside the hold, and John
+  // presses Undo with the chat not open: no draft may keep the words now,
+  // and the flow keeps them, in memory, as a Positron chat's, for the
+  // composer the chat opens next. They are handed out once, no store holds
+  // them, and a purge of Positron text takes them, as it takes every text
+  // kept so. A composer of the chat that opened while the store was read
+  // takes them itself, and a flow closed meanwhile keeps nothing.
+  it("anUndoneMessageWhoseChatTurnedPositronInItsHoldIsKeptInMemoryForItsNextComposer", async () => {
+    // The message goes from `of`'s outbox, hera holds it under H, the chat turns Positron, and John undoes it.
+    const sentTurnedAndUndone = async (of: World, meanwhile: () => void = () => undefined): Promise<void> => {
+      await queue(tapOf(handover), of.outbox);
+      of.f.on("POST", POST, { status: 202, json: { ...ACCEPTED, due_at: "2026-11-07T22:20:08.000Z" } });
+      of.f.on("DELETE", holdOf(H), cancelled(H, "message", CHAT));
+      await of.flow.flush();
+      expect([await of.outbox.all(), of.flow.strip.get()?.text, of.flow.strip.get()?.undoable]).toEqual([[], TO_ARCHIVE, true]);
+      of.positron.add(CHAT);
+      meanwhile();
+      expect(await of.flow.undo()).toEqual({ type: "undone" });
+      await settle();
+    };
+    await sentTurnedAndUndone(w);
+    expect([flow.takeTextsBack(CHAT), flow.takeTextsBack(CHAT), await drafts.get(CHAT), await outbox.all(), w.faults]).toEqual([[{ text: WORDS, id: null }], [],
+      null, [], []]);
+    expect(await requested(w.db.transaction("drafts").objectStore("drafts").getAll())).toEqual([]);
+
+    // A purge of Positron text takes them, as it does the words of a message undone in a chat that was Positron's from the first.
+    const purged = await world();
+    await sentTurnedAndUndone(purged);
+    purged.flow.forgetPositronDrafts();
+    expect([purged.flow.takeTextsBack(CHAT), await purged.drafts.get(CHAT)]).toEqual([[], null]);
+
+    // The chat's composer, open at the Undo, takes them, with no line and no id, and nothing is kept beside it.
+    const open = await world(), there = opened(open, CHAT);
+    await sentTurnedAndUndone(open);
+    expect([there.back, open.flow.takeTextsBack(CHAT), await open.drafts.get(CHAT)]).toEqual([[[WORDS, null, null]], [], null]);
+
+    // A composer that opens while the store of drafts is read, and the chat is asked for, takes them itself: nothing is kept twice.
+    let slow: GatedDrafts | null = null;
+    const late = await world({}, { drafts: (db) => (slow = new GatedDrafts(db)) }), read = latch();
+    slow!.reading = read.shut;
+    const undoing = sentTurnedAndUndone(late);
+    await until(() => late.f.requests.some((request) => request.method === "DELETE"));
+    await settle();
+    const came = opened(late, CHAT);
+    read.open();
+    await undoing;
+    await settle();
+    expect([came.back, late.flow.takeTextsBack(CHAT), await late.drafts.get(CHAT)]).toEqual([[[WORDS, null, null]], [], null]);
+
+    // A flow closed while the store was read keeps nothing.
+    let held: GatedDrafts | null = null;
+    const closed = await world({}, { drafts: (db) => (held = new GatedDrafts(db)) }), reading = latch();
+    held!.reading = reading.shut;
+    const ending = sentTurnedAndUndone(closed);
+    await until(() => closed.f.requests.some((request) => request.method === "DELETE"));
+    await settle();
+    closed.flow.close();
+    reading.open();
+    await ending;
+    await settle();
+    expect(closed.flow.takeTextsBack(CHAT)).toEqual([]);
   });
 
   it("aMessageWithNoTextLeavesTheOutboxAndTheFlushGoesOn", async () => {
@@ -654,11 +750,12 @@ describe("The flow's part in a chat: the plan's own cases", () => {
     await turnsWhileOut(took, { status: 202, json: { ...ACCEPTED, due_at: "2026-11-07T22:20:08.000Z" } });
     expect([took.flow.takeTextsBack(CHAT), took.flow.strip.get()]).toEqual([[], { text: TO_ARCHIVE, undoable: true, tone: "neutral", target: CHAT,
       untilMs: T0 + 3000, holdId: H }]);
-    // Its Undo puts the text back into no stored draft: the chat is Positron's now.
+    // Its Undo puts the text back into no stored draft: the chat is Positron's now, and the words are kept in memory for its next composer,
+    // with no id, once (C22; J47).
     took.f.on("DELETE", holdOf(H), cancelled(H, "message", CHAT));
     await took.flow.undo();
     await settle();
-    expect([await took.drafts.get(CHAT), took.flow.takeTextsBack(CHAT)]).toEqual([null, []]);
+    expect([await took.drafts.get(CHAT), took.flow.takeTextsBack(CHAT), took.flow.takeTextsBack(CHAT)]).toEqual([null, [{ text: WORDS, id: null }], []]);
 
     const refusedIt = await world();
     await turnsWhileOut(refusedIt, refuses(422, "empty_text", NOTHING_TO_SEND));
@@ -701,17 +798,66 @@ describe("The flow's part in a chat: the plan's own cases", () => {
     expect([late.flow.takeTextsBack(CHAT), late.flow.strip.get()?.text]).toEqual([[], TO_ARCHIVE]);
   });
 
-  // The pre-flight's D2, as John reversed it (J40): John's own words for a
-  // Positron chat stay in memory through a purge. The flow keeps what it
-  // holds for the composer of a Positron chat, and a tracked message hold of
-  // such a chat puts its text back after a purge as before one; only its
-  // line reads as the chat withheld, the title being hera's text. No store
-  // holds any of it. A personal chat's hold is left as it is.
-  it("thePurgeLeavesWhatTheFlowKeepsOfAPositronChatsMessages", async () => {
+  // The plan's decision 8 and J47 (W7, Task 20), which is the Swift flow's
+  // rule: what the flow keeps for the next composer of a Positron chat is
+  // memory of the page alone, and goes at a purge of Positron text. J40 is of
+  // the words in an open composer, which the purge leaves there. A tracked
+  // message hold of a Positron chat is left to its own end: its Undo puts its
+  // text back after a purge as before one, and only its line reads as the
+  // chat withheld, the title being hera's text. No store holds any of it. A
+  // personal chat's hold is left as it is, and so is what the flow keeps of a
+  // personal chat because the store refused its write.
+  it("thePurgeTakesWhatTheFlowKeepsForAPositronChatsNextComposer", async () => {
     const entry = record(M, CHAT, WORDS, clock.now()) as unknown as OutboxEntry;
     flow.messagesTurnedPositron([entry]);
     flow.forgetPositronDrafts();
-    expect([flow.takeTextsBack(CHAT), flow.takeTextsBack(CHAT), await drafts.get(CHAT)]).toEqual([[{ text: WORDS, id: M }], [], null]);
+    expect([flow.takeTextsBack(CHAT), await drafts.get(CHAT)]).toEqual([[], null]);
+    // An undone message's words, which no draft may keep (J47), go the same way; and the next ones kept are there until the next purge.
+    await flow.putTextBack("Never stored.", CHAT, null, false);
+    flow.forgetPositronDrafts();
+    expect(flow.takeTextsBack(CHAT)).toEqual([]);
+    await flow.putTextBack("Kept until a purge.", CHAT, null, false);
+    expect([flow.takeTextsBack(CHAT), flow.takeTextsBack(CHAT)]).toEqual([[{ text: "Kept until a purge.", id: null }], []]);
+    // An open composer takes what comes back, and a purge takes nothing from it.
+    const there = opened(w, CHAT);
+    await flow.putTextBack("To the composer.", CHAT, null, false);
+    flow.forgetPositronDrafts();
+    expect([there.back, flow.takeTextsBack(CHAT)]).toEqual([[["To the composer.", null, null]], []]);
+    there.end();
+
+    // A personal chat's text that the flow keeps only because the store refused its write is no Positron text: a purge leaves it,
+    // beside a Positron chat's, which goes.
+    class Full extends DraftStore {
+      override set(): Promise<void> {
+        return Promise.reject(new Error("the quota is reached"));
+      }
+    }
+    const cramped = await world({}, { drafts: (db) => new Full(db) });
+    await cramped.flow.putTextBack("A personal chat's words.", TALK, null, true);
+    await cramped.flow.putTextBack("A Positron chat's words.", CHAT, null, false);
+    cramped.flow.forgetPositronDrafts();
+    expect([cramped.flow.takeTextsBack(TALK), cramped.flow.takeTextsBack(CHAT), cramped.faults]).toEqual([[{ text: "A personal chat's words.", id: null }], [], []]);
+
+    // What the cache's write took out of the outbox for a chat that turned Positron, which the flow was not handed before the purge, goes
+    // with the purge (the Swift flow takes it there itself): nothing is kept for the chat and the strip says nothing. One whose POST is
+    // out is set aside as at any hand-over, and left to its call's return.
+    const unheard = await world();
+    unheard.flow.forgetPositronDrafts([entry]);
+    expect([unheard.flow.takeTextsBack(CHAT), unheard.flow.strip.get(), await unheard.drafts.get(CHAT)]).toEqual([[], null, null]);
+    const out = await world();
+    await queue(tapOf(handover), out.outbox);
+    const posted = gate(out.f, "POST", POST, refuses(422, "empty_text", NOTHING_TO_SEND));
+    const sending = out.flow.flush();
+    await arrived(out.f, 1);
+    const removed = await out.outbox.all();
+    await out.outbox.remove(M);
+    out.positron.add(CHAT);
+    out.flow.forgetPositronDrafts(removed);
+    expect([out.flow.takeTextsBack(CHAT), out.flow.strip.get()], "nothing is given back while its call is out").toEqual([[], null]);
+    posted.open();
+    await sending;
+    expect([out.flow.takeTextsBack(CHAT), out.flow.takeTextsBack(CHAT), await out.drafts.get(CHAT), await out.outbox.all()]).toEqual([[{ text: WORDS, id: M }], [],
+      null, []]);
 
     const calls = { count: 0 };
     f.on("DELETE", holdOf(H), cancelled(H, "message", CHAT));
@@ -722,7 +868,8 @@ describe("The flow's part in a chat: the plan's own cases", () => {
     expect(flow.strip.get()).toEqual({ text: "Message to Positron item \u00B7 Undo", undoable: true, tone: "neutral", target: CHAT, untilMs: T0 + 3000, holdId: H });
     expect([await flow.undo(), calls.count, flow.strip.get()]).toEqual([{ type: "undone" }, 1, null]);
 
-    // A message taken out of the outbox for a chat held as Positron while a purge comes: it is kept for the chat's next composer all the same.
+    // A message taken out of the outbox for a chat held as Positron while a purge comes: it comes back once the purge is over, and is kept
+    // for the chat's next composer until the next one.
     let made: GatedOutbox | null = null;
     const t = await world({}, { outbox: (db) => (made = new GatedOutbox(db, DEVICE)) }), gated = made!;
     await queue(tapOf(handover), gated);
@@ -1081,7 +1228,8 @@ describe("AnswerFlowContractTests.swift", () => {
     f.on("POST", doneOf(TALK), accepted(H, "done", TALK));
     expect(await flow.write({ type: "done", chat: sample(TALK) }, null)).toEqual({ type: "held", holdId: H });
     const request = f.requests[0]!;
-    expect([request.method, request.path, textOf(request)]).toEqual(["POST", doneOf(TALK), "{\"hold_ms\":3000}"]);
+    // The body is the Swift's and, since W7's Task 8, the write's own id beside it (C3.1's `write_id`).
+    expect([request.method, request.path, withoutWriteId(textOf(request))]).toEqual(["POST", doneOf(TALK), "{\"hold_ms\":3000}"]);
     // The held strip names its hold.
     expect(flow.strip.get()).toEqual({ text: "Done for now \u00B7 ingest-worker-3 \u00B7 Undo", undoable: true, tone: "neutral", target: TALK, untilMs: clock.now() + 3000,
       holdId: H });
@@ -1221,7 +1369,7 @@ describe("AnswerFlowContractTests.swift", () => {
   // nothing back, and ends the flush.
   it("aMessageRefusedForItselfGoesBackToItsChatAndAnyOtherFailureKeepsIt", async () => {
     const answers = (g: World): Promise<void> => g.outbox.enqueueAnswer(show(sample(STQ)), { key: "A", condition: null, path: "screen", answerId: B,
-      givenAt: formatWireTime(g.clock.now()), holdMs: 3000 });
+      givenAt: formatWireTime(g.clock.now()), holdMs: 3000, tried: false });
     for (const status of [400, 404, 409, 413, 422]) {
       const g = await world(), chat = opened(g, TALK);
       g.f.on("POST", messagesOf(TALK), refuses(status, "text_too_long", "Too long: at most 4000 characters."));

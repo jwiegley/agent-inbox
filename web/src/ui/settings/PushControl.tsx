@@ -24,6 +24,7 @@ import { pushDrawn, pushTurnsOff } from "../../core/settings/screen";
 import type { PushDrawn } from "../../core/settings/screen";
 import { signalOf } from "../cells";
 import { Button } from "../look/Button";
+import { flag } from "../side/SessionRow";
 
 export interface PushBlockProps {
   // The block, as core drew it of the model.
@@ -32,11 +33,6 @@ export interface PushBlockProps {
   onToggle: () => void;
   // `Send a test` was pressed.
   onTest: () => void;
-}
-
-// A state's attribute: `true` while it holds, and no attribute otherwise.
-function flag(on: boolean): "true" | undefined {
-  return on ? "true" : undefined;
 }
 
 export function PushBlock({ drawn, onToggle, onTest }: PushBlockProps): VNode {

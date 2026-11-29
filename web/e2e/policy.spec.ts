@@ -10,7 +10,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page, Request } from "@playwright/test";
-import { assignMarkup, expect, LIVE_WAIT_MS, paced, SINK_REFUSED, takeLines, takeViolations, test, WORKER_WAIT_MS } from "./fixtures";
+import { assignMarkup, expect, historyPaced, LIVE_WAIT_MS, paced, SINK_REFUSED, takeLines, takeViolations, test, WORKER_WAIT_MS } from "./fixtures";
 import type { Guard } from "./fixtures";
 import { takeSettingsReports } from "./support/appPage";
 import { readEnv } from "./support/env";
@@ -47,11 +47,22 @@ const CLEAN: Guard = { violations: [], foreign: [], errors: [], console: [] };
 // cache. So these tests run on a profile whose pages may register it.
 test.use({ pageWorker: "allow" });
 
-// The paired page at `path`, once it shows that route and its line reads live.
-// These tests load the page route after route, so every load of theirs is
-// paced against the gateway's limit by address (`paced`, fixtures.ts).
-async function openLive(page: Page, path: string, route: string): Promise<void> {
+// The route whose screen reads pages of hera's history as it is shown, and the entry of the frame that leads to it.
+const HISTORY_ROUTE = "history", HISTORY_ENTRY = "nav-history";
+
+// Before a load of the page at the route `route`, one of many in a row: the
+// load is paced against the gateway's limit by address (`paced`,
+// fixtures.ts), and one that shows the History against the pages of the
+// history that hera gives a device (`historyPaced`): these tests show it
+// from one freshly loaded document after another, on the worker's one device.
+async function beforeLoad(page: Page, route: string): Promise<void> {
+  if (route === HISTORY_ROUTE) await historyPaced(page);
   await paced(page);
+}
+
+// The paired page at `path`, once it shows that route and its line reads live.
+async function openLive(page: Page, path: string, route: string): Promise<void> {
+  await beforeLoad(page, route);
   await page.goto(path);
   await settled(page, route);
 }
@@ -132,7 +143,7 @@ test("thePageAsksNothingOfAnotherOrigin", async ({ page, profile, guard, browser
 
 test("everyRouteOfTheShellRunsUnderThePolicyWithNoViolation", async ({ page, guard, browserName }) => {
   for (const [path, route] of ROUTES) {
-    await paced(page);
+    await beforeLoad(page, route);
     const response = await page.goto(path);
     expect(response?.status(), path).toBe(200);
     const directives = (response?.headers()["content-security-policy"] ?? "").split(";").map((directive) => directive.trim());
@@ -200,6 +211,8 @@ test("theUrlTheTitleAndTheStateHoldNoWord", async ({ page, guard, browserName })
   }
   // Each root as its entry leads to it: a new entry of the history, whose state holds nothing yet.
   for (const [entry, path] of ENTRIES) {
+    // The History's entry shows it anew, from a document that has read none of its pages.
+    if (entry === HISTORY_ENTRY) await historyPaced(page);
     await page.getByTestId(entry).click();
     await expect(page).toHaveURL(new RegExp(path + "$"));
     expect(await page.evaluate(whatTheBrowserKeeps), entry).toEqual({ path, search: "", hash: "", title: expect.stringMatching(TITLE), state: { v: 1 } });

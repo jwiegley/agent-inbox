@@ -84,8 +84,9 @@ export interface ClientDeps {
   nonce?: () => string;
   setTimeout: (fn: () => void, ms: number) => unknown;
   clearTimeout: (id: unknown) => void;
-  // Records the ids the device signs under; null, or left out, keeps no journal.
-  journal?: { record(id: string, kind: "answer" | "message", at: number): Promise<void> } | null;
+  // Records the ids the device signs under, an answer's, a message's and
+  // that of a write which is neither; null, or left out, keeps no journal.
+  journal?: { record(id: string, kind: "answer" | "message" | "write", at: number): Promise<void> } | null;
 }
 
 // The functions of ClientDeps, each to be called with no receiver.
@@ -162,13 +163,14 @@ function refusalOf(status: number, text: string): Refusal {
 
 // The answer of `endpoint` that `text` spells; an empty body is given to the
 // decoder as null. The document is checked whole before the decoder sees it,
-// unless the endpoint's answer is one that is read part by part. A body that
+// read as the endpoint says where it names a way of its own (`parse`), unless
+// the endpoint's answer is one that is read part by part. A body that
 // is not JSON, and one the decoder refuses, are a decoding failure, named by
 // the call's method and path, never its query, and by the DecodeError's own
 // message, which holds the place and no value.
 function answerOf<R>(endpoint: Endpoint<R>, text: string): R {
   try {
-    return endpoint.decode(text === "" ? null : endpoint.byParts === true ? parseJsonByParts(text) : parseJson(text));
+    return endpoint.decode(text === "" ? null : endpoint.byParts === true ? parseJsonByParts(text) : parseJson(text, endpoint.parse));
   } catch (error) {
     const call = endpoint.method + " " + endpoint.path;
     throw new GatewayError("decoding", null, null, error instanceof DecodeError ? call + ": " + error.message : call);
@@ -198,7 +200,11 @@ export class GatewayClient {
 
   // Makes the call and reads its answer with the endpoint's decoder. It gives
   // up CALL_TIMEOUT_MS after the request went, by aborting it, as a transport
-  // failure; `signal` aborts it as `aborted`.
+  // failure; `signal` aborts it as `aborted`. The page's one caller that
+  // hands a signal is the read history's search, through the answer flow's
+  // `call`, for the words John has typed past: the abort saves the answer's
+  // work, and not hera's count of the read, which she takes as the request
+  // arrives.
   //
   // Throws a GatewayError of the kind that says why. An error of the
   // identity, the journal or the key is thrown as it stands, and nothing was

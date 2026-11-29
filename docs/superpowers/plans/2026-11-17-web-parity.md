@@ -1,5 +1,7 @@
 # Agent Inbox Web Client, Phase W7 (the parity pass: the port ledger closed and held by a test, the native runbooks' rows in Playwright, the production requests and the packaging brief, the acceptance run) Implementation Plan
 
+> **Superseded on 2026-11-23** by `docs/superpowers/plans/2026-11-23-web-parity.md`, written after W2 to W5 were built. This file is kept as that plan's source for its conventions and for the runbook rows' test bodies; it is not executed.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Phase W7 of the web app: every Swift Core test is accounted for by name in a ledger that a test holds; every row of the native runbooks that still applies is a Playwright test in the four projects, named in one table that a test holds; the two requests for the production name and the packaging brief for the web mode are written; and one scripted run of every suite is recorded green in `web/README.md`, beside John's own rows of the design's section 15, act 8.

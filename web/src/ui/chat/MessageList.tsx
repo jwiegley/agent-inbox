@@ -31,6 +31,15 @@
 // it: which controls stand under a message and whether they wait is core's
 // (chat/listControls.ts), and whether the list stands at its end is the
 // screen's to say, as the adapter told it.
+//
+// What is drawn again. The screen is drawn at each key John types in the
+// composer, and the list with it. The list's element is made anew only when
+// one of the values it draws from is another, and an element that is the
+// one drawn before is not drawn again, nor any message under it: so typing
+// redraws the composer alone, while the entries are the model's one array
+// and the controls core's one map. The presses that element hands on are
+// read at the press, of the latest drawing's props. What the list records
+// and tells its scroll after a render, it does after every render still.
 import { signal } from "@preact/signals";
 import type { Ref, RefObject, VNode } from "preact";
 import { useLayoutEffect, useMemo, useRef } from "preact/hooks";
@@ -39,6 +48,7 @@ import { entryId } from "../../core/chat/entries";
 import type { ChatEntry } from "../../core/chat/entries";
 import type { RowControls } from "../../core/chat/listControls";
 import type { ChatList } from "../../core/chat/scroll";
+import { flag } from "../side/SessionRow";
 import { FirstListed, attachListScroll, rowBoxes } from "./listScroll";
 import type { ListScroll } from "./listScroll";
 import { Message } from "./Message";
@@ -55,8 +65,6 @@ export interface ListRegionProps {
   entries: readonly ChatEntry[];
   // The line about the agent's work, hera's own words; null while there is none.
   liveLine: string | null;
-  // The one line of a chat that could not be opened, hera's reason or the offline line; null for a chat that is listed, and while nothing says why it is not.
-  unloaded: string | null;
   // The session's title, over each message of the agent's.
   name: string;
   // The zone of the messages' times.
@@ -80,16 +88,10 @@ export interface ListRegionProps {
   listRef?: Ref<HTMLDivElement>;
 }
 
-// A state's attribute: `true` while it holds, and no attribute otherwise.
-function flag(on: boolean): "true" | undefined {
-  return on ? "true" : undefined;
-}
-
 // The list as it stands. It is a function of its props and keeps nothing.
 export function ListRegion(props: ListRegionProps): VNode {
   return (
     <div class="scroll chat-list" data-testid="chat-list" role="log" tabIndex={0} data-at-end={flag(props.atEnd)} ref={props.listRef}>
-      {props.unloaded !== null && <p class="empty" data-testid="chat-unloaded">{props.unloaded}</p>}
       {props.entries.map((entry) => {
         const id = entryId(entry);
         return (
@@ -133,10 +135,11 @@ export interface MessageListProps extends Omit<ListRegionProps, "opened" | "onSh
 }
 
 export function MessageList(props: MessageListProps): VNode {
-  const { drawn, entries, listed, list, firstUnread, listRef, scroll: held } = props;
+  const { drawn, entries, listed, list, firstUnread, listRef, scroll: held, liveLine, name, timeZone, origin, atEnd, rows, waits } = props;
   // The folded messages John opened whole, kept for the record they were drawn into: another chat, or another session's, begins with none.
   const opened = useMemo(() => signal<ReadonlySet<string>>(NONE_OPENED), [drawn]);
-  // The latest of what the screen gave, for what the list's scroll tells between drawings.
+  const shown = opened.value;
+  // The latest of what the screen gave, for what the list's scroll tells between drawings, and for the presses of an element drawn before.
   const latest = useRef(props);
   latest.current = props;
   // The record of what the DOM holds: after every render, the values this render drew from.
@@ -165,12 +168,14 @@ export function MessageList(props: MessageListProps): VNode {
     if (first.drawn(listed)) scroll.opened(firstUnread);
     scroll.committed();
   });
-  return (
-    <ListRegion entries={entries} liveLine={props.liveLine} unloaded={props.unloaded} name={props.name} timeZone={props.timeZone} origin={props.origin} atEnd={props.atEnd}
-      opened={opened.value} rows={props.rows} waits={props.waits} onUndo={props.onUndo} listRef={listRef}
+  // The list's element: the one drawn before, until a value it draws from is another.
+  const region = useMemo(() => (
+    <ListRegion entries={entries} liveLine={liveLine} name={name} timeZone={timeZone} origin={origin} atEnd={atEnd}
+      opened={shown} rows={rows} waits={waits} onUndo={() => latest.current.onUndo()} listRef={listRef}
       onShowMore={(messageId) => {
         opened.value = new Set([...opened.value, messageId]);
       }}
-      sendAgain={(messageId) => atTap(drawn, (tap) => props.onSendAgain(messageId, tap))} />
-  );
+      sendAgain={(messageId) => atTap(drawn, (tap) => latest.current.onSendAgain(messageId, tap))} />
+  ), [entries, liveLine, name, timeZone, origin, atEnd, shown, rows, waits, listRef, drawn, opened]);
+  return region;
 }

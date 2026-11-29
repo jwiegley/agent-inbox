@@ -99,33 +99,44 @@ export function parseBlocks(text: string): MarkdownBlock[] {
   return parser.finish();
 }
 
+// One line of a folded text: its `text`, which holds no line feed, and
+// whether it is a fenced block's (`code`). A line of code is drawn as it
+// stands and never read as Markdown; every other line is drawn with its
+// inline Markdown read (inline.ts), as MarkdownBlocks.folded renders it.
+export interface FoldedLine { text: string; code: boolean }
+
 // A text's blocks run together as the lines of one text, for a folded chat
 // message (the system design's S7.2), whose first lines alone are drawn: the
 // blocks of `text` in order, each beginning a line of its own; a paragraph's,
 // a heading's and a quote's lines as written; a bullet's after its dot and a
-// space; a fenced block's as written, which whoever draws a line never reads
-// as Markdown; a rule left out; a table's header and rows each on a line of
-// their own, a line's cells joined by ` | `. No line holds a line feed, and
-// joined with LF the lines are the text MarkdownBlocks.folded runs together,
-// before its inline Markdown is rendered. A block's lines are added one at a
-// time: a block may hold more lines than a function takes arguments.
-export function foldedLines(text: string): string[] {
-  const lines: string[] = [];
+// space; a fenced block's as written, each marked as code; a rule left out; a
+// table's header and rows each on a line of their own, a line's cells joined
+// by ` | `. No line holds a line feed, and joined with LF the lines' texts are
+// the text MarkdownBlocks.folded runs together, before its inline Markdown is
+// rendered. The Swift renders a block's inline Markdown whole, and a table's
+// cell by cell; here a line is what is drawn, so a mark that opens in one
+// line of a block and closes in the next, or in one cell and the next, reads
+// by the line. A block's lines are added one at a time: a block may hold
+// more lines than a function takes arguments.
+export function foldedLines(text: string): FoldedLine[] {
+  const lines: FoldedLine[] = [];
   for (const block of parseBlocks(text)) {
     switch (block.type) {
       case "paragraph":
       case "heading":
       case "quote":
+        for (const line of block.text.split("\n")) lines.push({ text: line, code: false });
+        break;
       case "code":
-        for (const line of block.text.split("\n")) lines.push(line);
+        for (const line of block.text.split("\n")) lines.push({ text: line, code: true });
         break;
       case "bullet":
-        for (const line of (FOLDED_BULLET + block.text).split("\n")) lines.push(line);
+        for (const line of (FOLDED_BULLET + block.text).split("\n")) lines.push({ text: line, code: false });
         break;
       case "rule":
         break;
       case "table":
-        for (const cells of [block.header, ...block.rows]) lines.push(cells.join(FOLDED_CELLS));
+        for (const cells of [block.header, ...block.rows]) lines.push({ text: cells.join(FOLDED_CELLS), code: false });
         break;
     }
   }

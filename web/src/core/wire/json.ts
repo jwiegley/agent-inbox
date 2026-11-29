@@ -36,6 +36,41 @@ export function isWire(value: unknown): boolean {
   return true;
 }
 
+// What a document is drawn as where a string of it holds half of a surrogate pair by itself: U+FFFD.
+const MARK = "\uFFFD";
+
+// How one answer is read where it is not read as every other (parseJson).
+// - loneSurrogates "replace": each lone surrogate in a string VALUE of the
+//   document is read as U+FFFD, and the document is then checked whole as
+//   any other. A key with a lone surrogate is refused as ever.
+export interface ParseOptions { loneSurrogates: "replace" }
+
+// `value`, as JSON.parse gave it, with each lone surrogate of each of its
+// string values written as U+FFFD: the strings of an array or an object are
+// replaced in it where they stand, which is the reader's own value and
+// nobody else's yet. One walk by a list, as isWire's; a string that is well
+// formed is left as it is, and no key is touched.
+function withoutLoneSurrogates(value: JsonValue): JsonValue {
+  const whole = (text: string): string => (isWellFormed(text) ? text : text.replace(/[\uD800-\uDFFF]/gu, MARK));
+  if (typeof value === "string") return whole(value);
+  const pending: JsonValue[] = [value];
+  while (pending.length > 0) {
+    const next = pending.pop();
+    if (Array.isArray(next)) {
+      for (const [at, member] of next.entries()) {
+        if (typeof member === "string") next[at] = whole(member);
+        else pending.push(member);
+      }
+    } else if (typeof next === "object" && next !== null) {
+      for (const [key, member] of Object.entries(next)) {
+        if (typeof member === "string") next[key] = whole(member);
+        else pending.push(member);
+      }
+    }
+  }
+  return value;
+}
+
 // The document that `text` spells, checked whole. Whatever the wire does not
 // carry is a DecodeError of kind dataCorrupted: text that is not JSON, a
 // number that is not a safe integer, a string or a key with a lone surrogate.
@@ -43,10 +78,20 @@ export function isWire(value: unknown): boolean {
 // trims it (C0.4). This is how a body that is one object of the client's own
 // reading is read: a refusal, the pairing's answer.
 //
+// One answer is read with `options` (W7's Task 26): a pane's, whose text is
+// whatever a terminal held. hera's sanitizer serves no lone surrogate
+// (C0.4); a pane that held one all the same was refused whole at every
+// poll, and read as a hera that is not heard while hera was live. With
+// `loneSurrogates: "replace"` each lone surrogate of a string value is read
+// as U+FFFD, the mark a pane's drawing gives it anyway (paneDrawn of
+// side/pane.ts), and nothing else of any string is changed. Every other
+// call is read without options, and stays strict.
+//
 // The error names no place. A key of the document is the gateway's text as a
 // value is, and no error may hold either (C1.6).
-export function parseJson(text: string): JsonValue {
-  const parsed = parseJsonByParts(text);
+export function parseJson(text: string, options?: ParseOptions): JsonValue {
+  const spelled = parseJsonByParts(text);
+  const parsed = options?.loneSurrogates === "replace" ? withoutLoneSurrogates(spelled) : spelled;
   if (!isWire(parsed)) throw new DecodeError("dataCorrupted", "");
   return parsed;
 }

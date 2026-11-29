@@ -10,10 +10,19 @@
 // its wait is over; and, after an ask that was not served and named no wait,
 // 10 s after it failed.
 //
-// Both classes hold ids and times alone, never a session's words. A time is
-// a number of milliseconds on the device's clock, handed in: nothing here
-// reads a clock or starts a timer.
+// And what the page's own hooks used to keep (W7's Task 26; m13 of W4's
+// record), which the components now feed: which rows of the list the
+// observer watches and which of them it counts as on screen
+// (FleetRowsWatched), and where the focus goes back to when a side screen
+// has gone (FocusReturn). Each is the rule as it was built, moved here with
+// its cases; nothing either does has changed.
+//
+// The classes hold ids, times and what the screen hands them to tell its
+// own elements apart, never a session's words. A time is a number of
+// milliseconds on the device's clock, handed in: nothing here reads a clock
+// or starts a timer, and nothing here names an element of the page.
 import { SESSIONS_LIMIT } from "../net/endpoints";
+import type { OpenerMark } from "./screens";
 
 // The most sessions one ask names: the most the call itself takes (CC-53).
 export const ROWS_MOST = SESSIONS_LIMIT;
@@ -172,5 +181,102 @@ export class FleetRowsOnScreen {
   get told(): string[] {
     if (!this.shown || !this.windowShowsText) return [];
     return this.order.filter((id) => this.#appearances.has(id));
+  }
+}
+
+// The session rows of a Fleet's list that its observer watches, and which
+// of them it has said are in the scroller's box: what the screen's observer
+// and its drawings tell, counted into the rows on screen (`rows`). A row is
+// whatever the screen hands in to tell one of its rows from another, an
+// element of the page there, and is kept only while the list draws it.
+//
+// A row is watched from the drawing that first holds it, as off screen
+// until the observer says otherwise, under the session it was first drawn
+// for. The observer's word counts a row once: said twice, it changes
+// nothing the second time. A row that the list draws no more is watched no
+// more, and where it counted as on screen it counts no longer, with no
+// word of the observer's, which says nothing of a row that has left the
+// page.
+export class FleetRowsWatched<R> {
+  readonly #rows: FleetRowsOnScreen;
+  // Each watched row's session, and whether the row is counted as on screen.
+  readonly #seen = new Map<R, { id: string; on: boolean }>();
+
+  constructor(rows: FleetRowsOnScreen) {
+    this.#rows = rows;
+  }
+
+  // The list was drawn: `drawn` holds each session row now in it, with its
+  // session's id. It answers which rows the observer is to watch from now,
+  // those not watched before, and which it is to watch no longer, those the
+  // list draws no more, each in the order met.
+  drew(drawn: ReadonlyMap<R, string>): { watch: R[]; unwatch: R[] } {
+    const watch: R[] = [], unwatch: R[] = [];
+    for (const [row, id] of drawn) {
+      if (this.#seen.has(row)) continue;
+      this.#seen.set(row, { id, on: false });
+      watch.push(row);
+    }
+    for (const [row, was] of [...this.#seen]) {
+      if (drawn.has(row)) continue;
+      this.#seen.delete(row);
+      unwatch.push(row);
+      if (was.on) this.#rows.disappeared(was.id);
+    }
+    return { watch, unwatch };
+  }
+
+  // The observer says of `row` that it stands in the scroller's box (`on`)
+  // or out of it. A row that is not watched, and one told what it was told
+  // last, change nothing.
+  crossed(row: R, on: boolean): void {
+    const watched = this.#seen.get(row);
+    if (watched === undefined || watched.on === on) return;
+    watched.on = on;
+    if (on) this.#rows.appeared(watched.id);
+    else this.#rows.disappeared(watched.id);
+  }
+}
+
+// Where the focus is put once a side screen has gone: on the control
+// itself, on the control found again by `mark`, or nowhere (null).
+export type FocusBack<C> = { type: "control"; control: C } | { type: "mark"; mark: OpenerMark } | null;
+
+// The focus's way back from a side screen (the design, section 8): Back
+// returns it to the row or the control that opened the screen. That control
+// is the one that had the focus as the screen opened, handed in then with
+// what it says of itself (openerMark of screens.ts); null where no control
+// had it. A control is whatever the screen hands in, an element of the page
+// there.
+//
+// The screen under this one is often drawn anew meanwhile, in one column
+// always, so the control is found again by its mark where its own element
+// has gone (openerAmong of screens.ts, the screen's to call); one that said
+// no mark is found by its own element or not at all. The focus is left
+// alone where something else has taken it by then, and where another side
+// screen stands in this one's place, a row opened beside it or a screen
+// pushed over it: that screen's own heading takes the focus.
+export class FocusReturn<C> {
+  readonly #opener: { control: C; mark: OpenerMark | null } | null;
+
+  constructor(opener: { control: C; mark: OpenerMark | null } | null) {
+    this.#opener = opener;
+  }
+
+  // Whether a control had the focus as the screen opened: the focus is owed nowhere otherwise, and the screen asks nothing when it goes.
+  get owed(): boolean {
+    return this.#opener !== null;
+  }
+
+  // Where the focus goes, once the drawing that took the screen away is
+  // done: `taken` says that something on the page has the focus by then,
+  // `sideStands` that another side screen stands, and `drawn` whether the
+  // opener's own element is still in the page, asked only where the focus
+  // is still owed.
+  to(p: { taken: boolean; sideStands: boolean; drawn: (control: C) => boolean }): FocusBack<C> {
+    const opener = this.#opener;
+    if (opener === null || p.taken || p.sideStands) return null;
+    if (p.drawn(opener.control)) return { type: "control", control: opener.control };
+    return opener.mark === null ? null : { type: "mark", mark: opener.mark };
   }
 }

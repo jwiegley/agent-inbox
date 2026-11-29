@@ -10,6 +10,9 @@
 // hidden has read the fleet anew. The pane's text stands in a box that
 // scrolls by itself and opens at its foot, with no field anywhere; and that
 // box, while it has the focus, keeps the arrow keys from the list beside it.
+// And a pane pushed over an item takes no key that answers that item, marks
+// it read or moves its pass (case 12 of the reviews' list; web/README.md,
+// "The cases the reviews' fixes owe, by number").
 //
 // The two-window test opens two pages in the worker's profile, a persistent
 // context: `page`, and `second` beside it, which are two tabs of one device.
@@ -23,26 +26,35 @@
 // let the pane go; and a lease counts its own making as a letting go, so a
 // page just loaded, as after a reload on a pane or at a test's start, asks
 // for its first pane no sooner than a hand-over after it was loaded, the
-// page before it having read no later than that. So every test here holds
-// that hera served every read of a pane its page made, the reload's own
-// among them, and none lets time pass before its first pane. The one thing
-// a tab cannot know is when ANOTHER window last read: the two-window test,
-// alone, takes the line of one such read out of the guard and holds that
-// there was at most one, and that it was a read of the pane.
+// page before it having read no later than that. And each read is told to
+// the device's other windows (`{"t":"pane-read","at":...}` on the channel,
+// since the parity pass's Task 26), so that a view which finds the lock free
+// waits out the hand-over since the latest read it knows of, another
+// window's among them. So every test here holds that hera served every read
+// of a pane its page made, the reload's own among them, and none lets time
+// pass before its first pane: the two-window test too, of both its windows,
+// which until the parity pass's Task 35 allowed itself one read that met a
+// hand-over's second. It ends with the case that the telling is for: one
+// window leaves the pane just as it asks for a read, and the other opens the
+// pane at once.
 //
 // The run has one fleet, which the four projects use one after another.
 // Nothing here types into a pane, sets the fleet or opens a chat, and every
-// pane is left by its own way back, so that no read of it runs on. The panes
-// read are dev-menu's, one of the fleet's five, and dev-remote-shell's, a
-// session with no pane of its own, which is opened for Copy's text alone.
+// pane is left by its own way back, so that no read of it runs on. The one
+// thing asked of the fleet is dev-menu's menu, for the case of the keys
+// under a pane, which leaves that menu open as it found it. The panes
+// read are dev-menu's, one of the fleet's five, dev-positron's, for its
+// heading alone, and dev-remote-shell's, a session with no pane of its own,
+// which is opened for Copy's text alone.
 import type { Locator, Page } from "@playwright/test";
 import { COPY_SAID_MS } from "../src/core/side/copySaid";
 import { PANE_EVERY_MS } from "../src/core/side/pane";
 import { PANE_HANDOVER_MS } from "../src/core/side/paneLease";
-import { expect, LIVE_WAIT_MS, paced, takeLines, test as paired } from "./fixtures";
+import { expect, LIVE_WAIT_MS, paced, test as paired } from "./fixtures";
 import { readEnv } from "./support/env";
-import { openFleet, openSession, paneRequests, sessionRow, TOO_MANY_LINE } from "./support/fleetPage";
-import { ACT_WAIT_MS, member, setVisibility } from "./support/page";
+import { MENU_OPEN, openForm, paneText } from "./support/fleet";
+import { openFleet, openSession, paneRequests, sessionRow } from "./support/fleetPage";
+import { ACT_WAIT_MS, HAND_MS, itemWrites, member, openItem, openStream, setVisibility, watch } from "./support/page";
 
 // The browser's second tab: a new page of the worker's profile, beside
 // `page`. The guard is named so that it is torn down after the page.
@@ -59,13 +71,15 @@ const test = paired.extend<{ second: Page }>({
 
 // A fixture session with a pane of its own, and one of the remote host's, which has none.
 const MENU = "dev-menu", REMOTE_SHELL = "dev-remote-shell", REMOTE = "dev-remote";
+// The fleet's one session of the Positron group, which has a pane of its own too.
+const POSITRON = "dev-positron";
 // The two lines of 7.8, as the design writes them.
 const OPEN_ELSEWHERE = "The pane is open in another window.";
 const SHOW_IT_HERE = "Show it here";
 // Copy's own word, and the word it says in its place once the browser took a copy (C11.7; John's decision J46).
 const COPY = "Copy", COPIED_SAID = "Copied";
-// What hera answers a read it serves, and one beyond a device's pace.
-const SERVED = 200, TOO_MANY = 429;
+// What hera answers a read it serves.
+const SERVED = 200;
 
 // How long each window is watched for its reads of the pane, and how many
 // the one view that reads makes meanwhile: one each 2 s and the time hera
@@ -89,6 +103,17 @@ const FOOT_SLACK_PX = 2;
 const COPIED = "e2ePaneCopied", KEYS = "e2ePaneKeys", SAID = "e2ePaneSaid";
 // The two arrow keys the last test presses in the pane's box.
 const ARROWS: readonly string[] = ["ArrowUp", "ArrowDown"];
+// How many presses of a key the pane's box is given to be scrolled by it, and how long after each press it has to
+// have moved (scrolledByAKey).
+const SCROLL_PRESSES = 5;
+const SCROLLED_WITHIN_MS = 1_000;
+const LOOK_EVERY_MS = 50;
+// How long a test looks for a request that must not have gone.
+const NOTHING_SENT_MS = 1_500;
+// The lock that the one view which reads a pane holds (src/core/ports.ts, LOCK_PANE).
+const PANE_LOCK = "pane";
+// How often a test looks for a window's next read of the pane, where it acts at that read.
+const READ_SEEN_MS = 25;
 
 // The pane's screen, and its text.
 function pane(page: Page): Locator {
@@ -115,6 +140,11 @@ async function reads(page: Page, within?: number): Promise<void> {
   await expect(pane(page)).toHaveAttribute("data-turn", "reading", within === undefined ? {} : { timeout: within });
   await expect(text(page)).not.toBeEmpty();
   await expect(page.getByTestId("pane-elsewhere")).toHaveCount(0);
+}
+
+// How many hold the lock `pane` now among the pages of the origin, as the browser of `page` says.
+function paneHolders(page: Page): Promise<number> {
+  return page.evaluate(async (name) => ((await navigator.locks.query()).held ?? []).filter((lock) => lock.name === name).length, PANE_LOCK);
 }
 
 // hera served every read of a pane among `seen` (paneRequests): none met its second for a device's captures.
@@ -187,6 +217,32 @@ async function pressed(page: Page, keys: readonly string[]): Promise<[string, bo
   return (Array.isArray(kept) ? kept : []).map((one: unknown): [string, boolean] => [String(member(one, "0")), member(one, "1") === true]).filter(([key]) => keys.includes(key));
 }
 
+// A key that is the pane's box's, pressed with the box focused until the browser has scrolled the box by it:
+// how many presses that took. `press` is the key as Playwright names it, `key` as its event does, and `moved`
+// says whether the box stands where the key's scroll would have brought it.
+//
+// Two things are held, and only the second is given more than one press. The client's own rule is required of
+// every press: the page leaves the key to the browser, which the recorder of keys says of each press so far
+// (`defaultPrevented` false, read once every listener of the page has had the event). What the browser then does
+// with a key that the page left alone is the engine's: Chromium was seen to scroll the focused box by neither Up
+// nor Shift-Space once in a while, with the key recorded as left alone, and to scroll it by the next press of the
+// same key (three runs of five in chromium-desktop, the parity pass's Task 35; and one first Up in twelve runs of
+// the fix wave's Task 56, which recorded the box meanwhile: that press brought no scroll event, and the page
+// wrote nothing to the box's `scrollTop`, so it was no pin of the box to its foot). So that the box scrolls by
+// the key is held by the first press that scrolls it among SCROLL_PRESSES, each given SCROLLED_WITHIN_MS. A page
+// that takes the key from the browser fails at that press; a box that no press of the key scrolls, one that
+// cannot be scrolled or cannot take the focus among them, fails here after the last.
+async function scrolledByAKey(page: Page, press: string, key: string, moved: () => Promise<boolean>, what: string): Promise<number> {
+  for (let presses = 1; presses <= SCROLL_PRESSES; presses += 1) {
+    await page.keyboard.press(press);
+    await expect.poll(() => pressed(page, [key]), what + ", press " + String(presses) + ", and whether the page took any press of it from the browser")
+      .toEqual(Array.from({ length: presses }, () => [key, false]));
+    for (const until = Date.now() + SCROLLED_WITHIN_MS; Date.now() < until; await page.waitForTimeout(LOOK_EVERY_MS)) if (await moved()) return presses;
+  }
+  expect(await moved(), what + ": the pane's box was scrolled by one of " + String(SCROLL_PRESSES) + " presses that the page left to the browser").toBe(true);
+  return SCROLL_PRESSES;
+}
+
 // In the page: how the pane's text and its box stand. The text's computed
 // `white-space` and `user-select`, by whichever name the engine has the
 // second under; the box's offset, its own height and its text's; whether
@@ -210,7 +266,7 @@ test.beforeEach(() => {
   test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
 });
 
-test("thePaneIsOpenInOneWindowAtATime", async ({ page: a, second: b, guard }) => {
+test("thePaneIsOpenInOneWindowAtATime", async ({ page: a, second: b }) => {
   test.setTimeout(TWO_WINDOWS_MS);
   const readsOfA = paneRequests(a), readsOfB = paneRequests(b);
   // How many reads of the pane each window begins while both are watched for WATCH_MS.
@@ -229,7 +285,8 @@ test("thePaneIsOpenInOneWindowAtATime", async ({ page: a, second: b, guard }) =>
   expect(first.b, "the reads of the pane by the window that draws the line").toBe(0);
   expect(first.a, "the reads of the pane by the window that reads").toBeGreaterThanOrEqual(READS_LEAST);
   expect(first.a).toBeLessThanOrEqual(READS_MOST);
-  expect([...readsOfA.statuses, ...readsOfB.statuses].filter((status) => status !== SERVED), "the reads hera did not serve, before any hand-over").toEqual([]);
+  allServed(readsOfA);
+  allServed(readsOfB);
 
   // Show it here moves the reading: the second reads, and the first draws the line and no text.
   await b.getByTestId("pane-show-here").click();
@@ -249,18 +306,29 @@ test("thePaneIsOpenInOneWindowAtATime", async ({ page: a, second: b, guard }) =>
   expect(readsOfA.times.length - before, "the reads of the pane by a window that was not asked to show it").toBe(0);
   await a.getByTestId("pane-show-here").click();
   await reads(a, TURN_WAIT_MS);
-  await expect(a.getByTestId("pane-line"), "a read that met the hand-over's second is waited out with nothing shown").toHaveCount(0);
+  await expect(a.getByTestId("pane-line"), "the view shows no line of a read that hera refused").toHaveCount(0);
+
+  // A window that opens the pane within hera's second of another window's read (the parity pass's Task 26). The
+  // first window leaves the pane just as it asks for a read; and the second, on the session's detail since it left
+  // its own pane, opens the pane at once, the lock free. Its own tab let the pane go long ago, so only the read
+  // that the first window told on the channel keeps its first read a hand-over away: hera serves it.
+  const askedByA = readsOfA.times.length;
+  await expect.poll(() => readsOfA.times.length, { message: "the first window's next read of the pane", timeout: TURN_WAIT_MS, intervals: [READ_SEEN_MS] })
+    .toBeGreaterThan(askedByA);
   await a.getByTestId("pane-back").click();
   await expect(pane(a)).toHaveCount(0);
+  await expect.poll(() => paneHolders(b), { message: "the lock is free once the first window has left the pane", intervals: [READ_SEEN_MS] }).toBe(0);
+  await b.getByTestId("detail-pane").click();
+  await reads(b, TURN_WAIT_MS);
+  await expect(b.getByTestId("pane-line"), "the view shows no line of a read that hera refused").toHaveCount(0);
+  await b.getByTestId("pane-back").click();
+  await expect(pane(b)).toHaveCount(0);
 
-  // Over the whole test hera served every read of either window, but for at most one that met a hand-over's
-  // second: the browser's line for an answer of 429 stands in the guard once for each such read of the pane, and
-  // for nothing else.
-  const paced = (): number => [...readsOfA.statuses, ...readsOfB.statuses].filter((status) => status === TOO_MANY).length;
-  expect([...readsOfA.statuses, ...readsOfB.statuses].filter((status) => status !== SERVED && status !== TOO_MANY), "the reads hera neither served nor paced").toEqual([]);
-  await expect.poll(() => guard.console.filter((line) => line === TOO_MANY_LINE).length - paced(), "the browser's line for each read of the pane that hera paced, and for no other 429")
-    .toBe(0);
-  expect(takeLines(guard, TOO_MANY_LINE), "the reads of the pane that met a hand-over's second").toBeLessThanOrEqual(1);
+  // Over the whole test hera served every read of either window, the first one after each hand-over among them and
+  // the second window's at the end: none met hera's second for a device's captures, so the browser wrote no line
+  // for a 429, and the guard's lists hold nothing, which the guard itself holds the test to.
+  allServed(readsOfA);
+  allServed(readsOfB);
 });
 
 test("aHiddenTabPollsNoPane", async ({ page }) => {
@@ -335,6 +403,27 @@ test("copyGivesTheAttachCommand", async ({ page }, info) => {
   await expect(pane(page)).toHaveCount(0);
   // Two openings of a pane, the second straight after the first was left: hera served every read of both.
   allServed(seen);
+});
+
+// John's J63 (2026-11-24; the parity pass's Task 49): a pane's heading names its session beside `Pane`, by the
+// session's title as the fleet's row has it; and for a Positron session it reads `Positron item` in the name's
+// place, as the page's title does, so that the bar holds nothing of that session's name.
+test("aPanesHeadingNamesItsSessionAndAPositronSessionsReadsPositronItem", async ({ page }) => {
+  const title = page.getByTestId("pane-title"), named = page.getByTestId("pane-session");
+  await openPane(page, MENU);
+  await expect(title).toHaveText("Pane dev-menu");
+  await expect(named).toHaveText("dev-menu");
+  await page.getByTestId("pane-back").click();
+  await page.getByTestId("detail-back").click();
+  await expect(page.getByTestId("session-detail")).toHaveCount(0);
+
+  await openPane(page, POSITRON);
+  await expect(title).toHaveText("Pane Positron item");
+  await expect(named).toHaveText("Positron item");
+  await expect(pane(page).locator("header.bar"), "the pane's bar names nothing of the session").not.toContainText(POSITRON);
+  await expect(page).toHaveTitle("Positron item");
+  await page.getByTestId("pane-back").click();
+  await expect(pane(page)).toHaveCount(0);
 });
 
 test("thePaneScrollsInItsOwnBoxAndOpensAtItsFoot", async ({ page }) => {
@@ -416,25 +505,27 @@ test("theArrowsScrollAFocusedPaneAndNotTheListBesideIt", async ({ page, browserN
     // which Up has no row to go to: Down is the press that would have moved the list.
     await box.focus();
     await expect(box).toBeFocused();
-    await page.keyboard.press("ArrowUp");
-    await expect.poll(() => pressed(page, ARROWS), "Up, and whether the page took it from the browser").toEqual([["ArrowUp", false]]);
-    // What the browser then does with the key is the engine's. Chromium scrolls the focused box by a line.
-    // Playwright's WebKit does not scroll it by an arrow, though the key reached the box and the page left it
-    // alone, and does by Shift-Space and by Page Up (seen in this run's engine, WebKit 27.2, headless): there the
-    // box's scroll by a key is held by Shift-Space alone, below.
-    if (browserName !== "webkit") await expect.poll(fromFoot, "how far the pane's box stands from its foot after Up").toBeGreaterThan(FOOT_SLACK_PX);
+    // What the browser does with a key that the page left to it is the engine's. Chromium scrolls the focused box
+    // by a line, by a press of Up among a handful (scrolledByAKey). Playwright's WebKit does not scroll it by an
+    // arrow, though the key reached the box and the page left it alone, and does by Shift-Space and by Page Up
+    // (seen in this run's engine, WebKit 27.2, headless): there Up is pressed once, for the client's rule alone,
+    // and the box's scroll by a key is held by Shift-Space, below.
+    let ups = 1;
+    if (browserName === "webkit") await page.keyboard.press("ArrowUp");
+    else ups = await scrolledByAKey(page, "ArrowUp", "ArrowUp", async () => (await fromFoot()) > FOOT_SLACK_PX, "Up");
+    const upsLeft: [string, boolean][] = Array.from({ length: ups }, () => ["ArrowUp", false]);
+    await expect.poll(() => pressed(page, ARROWS), "Up, and whether the page took it from the browser").toEqual(upsLeft);
     await page.keyboard.press("ArrowDown");
-    await expect.poll(() => pressed(page, ARROWS), "Up and Down, and whether the page took either from the browser").toEqual([["ArrowUp", false], ["ArrowDown", false]]);
+    await expect.poll(() => pressed(page, ARROWS), "Up and Down, and whether the page took either from the browser").toEqual([...upsLeft, ["ArrowDown", false]]);
     await page.waitForTimeout(PANE_EVERY_MS);
     await expect(chosen).toHaveAttribute("data-row", "session:" + id);
     await expect(pane(page)).toHaveAttribute("data-session", id);
     await expect(box).toBeFocused();
 
-    // Shift-Space, the box's too, scrolls it back by a page in both engines, and moves nothing else.
+    // Shift-Space, the box's too, scrolls it back by a page in both engines, by a press among a handful, and moves nothing else.
     const before = await fromFoot();
-    await page.keyboard.press("Shift+Space");
-    await expect.poll(() => pressed(page, [" "]), "Shift-Space, and whether the page took it from the browser").toEqual([[" ", false]]);
-    await expect.poll(fromFoot, "how far the pane's box stands from its foot after Shift-Space").toBeGreaterThan(Math.max(before, FOOT_SLACK_PX));
+    const spaces = await scrolledByAKey(page, "Shift+Space", " ", async () => (await fromFoot()) > Math.max(before, FOOT_SLACK_PX), "Shift-Space");
+    info.annotations.push({ type: "measured", description: "presses until the pane's box was scrolled: Up " + (browserName === "webkit" ? "not held in WebKit" : String(ups)) + ", Shift-Space " + String(spaces) });
     await expect(page.locator('[data-testid="fleet"] tr[data-row][data-selected="true"]')).toHaveCount(1);
     await expect(chosen).toHaveAttribute("data-row", "session:" + id);
     await expect(box).toBeFocused();
@@ -444,4 +535,43 @@ test("theArrowsScrollAFocusedPaneAndNotTheListBesideIt", async ({ page, browserN
     await page.setViewportSize(size);
   }
   allServed(seen);
+});
+
+// Case 12 of the reviews' list (the design, section 8; `paneKey` of src/core/app/keyMap.ts and `frontOf` of
+// src/ui/keys.ts): the pane of dev-menu's session pushed over dev-menu's question, a routine one that a digit
+// answers and E marks read on its own screen. Under the pane a digit, Y and E write nothing to any item. J is the
+// list's beside the pane from 700, as the README's "Keys, since the parity pass's Task 25" has it: it moves the
+// keys' own row of that list and nothing of the item, so the pass does not move, the row that reads as selected
+// is still the item's, and the pane stands. Escape then goes back from the pane, and the same item shows, with
+// its options. dev-menu's menu stands in its pane as it stood.
+test("underAPaneADigitYAndESendNothingAndJMovesNothing", async ({ page, profile }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a keyboard, and the list beside the pane");
+  openForm(MENU);
+  const reads = paneRequests(page), seen = watch(profile.context);
+  await openStream(page);
+  const id = await openItem(page, MENU);
+  const item = page.getByTestId("item"), selected = page.locator('[data-testid="row"][data-selected="true"]');
+  await expect(selected).toHaveAttribute("data-item", id);
+  await page.waitForTimeout(HAND_MS);
+  await page.getByTestId("item-pane").click();
+  await expect(pane(page)).toHaveAttribute("data-turn", "reading");
+  const session = await pane(page).getAttribute("data-session");
+  await expect(item, "the pane stands in the item's place").toHaveCount(0);
+
+  // The keys under the pane: nothing is written, the pane stands, and the item's row is the one that reads as selected.
+  for (const key of ["1", "y", "e", "j"]) await page.keyboard.press(key);
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(itemWrites(seen), "a digit, Y, E and J under the pane wrote nothing").toEqual([]);
+  await expect(pane(page)).toHaveAttribute("data-session", session ?? "");
+  await expect(selected).toHaveCount(1);
+  await expect(selected).toHaveAttribute("data-item", id);
+
+  // Escape closes the pane: the same item, unanswered.
+  await page.keyboard.press("Escape");
+  await expect(pane(page)).toHaveCount(0);
+  await expect(item).toHaveAttribute("data-item", id);
+  await expect(item).toHaveAttribute("data-bar", "options");
+  expect(itemWrites(seen), "and Escape wrote nothing").toEqual([]);
+  expect(paneText(MENU)).toContain(MENU_OPEN);
+  allServed(reads);
 });

@@ -61,18 +61,45 @@
 // purge the copies go, and each Positron version kept becomes its withheld
 // form (C1.6).
 //
+// An idle page reads no item whole. From the purge of ten idle minutes until
+// John's next input or the page's next coming to the front (the session's
+// `idled`) the model asks hera for none of the items it draws, a personal
+// one no more than a Positron one, as the native pager loads nothing while
+// the app has idled (`mayLoad` of ItemPagerView.swift): the item shown
+// stands on its snapshot, without its context, and a Positron one without
+// its text. The spell's end reads each again, at once: the model hears the
+// session's own sign of it (`shows` turning true), wherever on the page his
+// input fell, and waits for no drawing of its screen. A click on a push
+// card and the browser's Back and Forward are his return too, though the
+// document hears no input of them: the root tells the session of each
+// before it takes the route (ui/App.tsx), so the model made for the item he
+// asked to see finds no spell standing.
+//
+// A read hera refused for its rate. The session waits a short wait of hera's
+// out and asks once more (app/itemReads.ts); where that is refused too, or
+// the wait is a longer one, the read brought nothing and is owed (`#owes`):
+// it is asked again when the pass comes to its item. And the item John is
+// looking at is not left without its context for as long as he stays on it:
+// it is asked once more by the model's own timer, after the wait hera named
+// with that refusal, where it is one a read waits out, 5 s at the most
+// (`#readLater`). Never a third time by itself, not for a longer wait or for
+// none, when the item keeps hera's line and John's next move reads it, and
+// not once the pass has left the item.
+//
 // The wait. A control that starts a write takes nothing for SETTLE_MS after
 // what can be answered on the screen changed: another item, the screen's
 // first among them, another version of the item, as when John takes the one
 // it changed to, or another bar, as when a Positron item's text comes and its
 // options with it. A second tap that was meant for what stood there a moment
 // ago then never answers what took its place, as the native screen's slide
-// gave. The wait is the model's own fact: `refresh` stamps the page's clock
-// in the very change that makes the new view, so that no drawing has a live
-// control over a new thing, the view says that its controls wait (`waits`),
-// and a tap, a key, Mark read, Not a question, More and Chat about this are
-// refused here, whatever a screen drew. The model's own timer makes the view
-// anew once the wait has had its time.
+// gave. The press that opens the sheet of every option begins it anew too
+// (`moreOptions`): that sheet comes under the finger that pressed, and its
+// options are the bar's. The wait is the model's own fact: `refresh` stamps
+// the page's clock in the very change that makes the new view, so that no
+// drawing has a live control over a new thing, the view says that its
+// controls wait (`waits`), and a tap, a key, Mark read, Not a question, More
+// and Chat about this are refused here, whatever a screen drew. The model's
+// own timer makes the view anew once the wait has had its time.
 //
 // The cover. A screen pushed over the item, the pane of the session that asks
 // it or that session itself, covers it (`setCovered`): none of the item's
@@ -101,7 +128,7 @@ import type { TimingOutcome } from "../store/timing";
 import { position } from "../stream/pass";
 import { navigationTitle } from "../stream/row";
 import type { Item } from "../wire/item";
-import type { TypeSize } from "./answerBar";
+import type { OptionButton, TypeSize } from "./answerBar";
 import type { FlowResult, HeldChat, UndoOutcome } from "./answerFlow";
 import { ItemCopies } from "./copies";
 import type { Shown } from "./copies";
@@ -139,15 +166,16 @@ export interface ItemView {
 
 // What the model is given beside its session: the page's clock; the zone its
 // times are shown in; the size of type the screen lays out for, read at each
-// drawing; whether hera is heard; and when it was last heard, which the line
-// of a clear stream reads; and the browser's timers, by which the model looks
-// again once its controls have waited their time.
+// drawing; whether hera is heard; when a sync last ended, which the line of a
+// clear stream reads while the session says that one ended on what the
+// stream shows; and the browser's timers, by which the model looks again
+// once its controls have waited their time.
 export interface ScreenDeps {
   now: () => number;
   timeZone: string;
   size: () => TypeSize;
   live: () => boolean;
-  lastHeardMs: () => number | null;
+  lastSyncedMs: () => number | null;
   setTimeout: (fn: () => void, ms: number) => unknown;
   clearTimeout: (id: unknown) => void;
 }
@@ -237,6 +265,9 @@ export class ItemScreenModel {
   readonly #owed = new Set<string>();
   // The item the pass stood on when the reads were last looked at; null before the first look and at the pass's end.
   #cameTo: string | null = null;
+  // The timer by which the item shown is asked once more (`#readLater`), null while none waits; and whether one was set at this showing of the item, after which no other is.
+  #later: { id: unknown } | null = null;
+  #laterSet = false;
   // The items John left with a write the flow is still making: their copies and versions are kept meanwhile.
   readonly #writing = new Set<string>();
   // The item John last left with a write of this screen's, which an Undo with no strip to name its item goes back to.
@@ -245,6 +276,8 @@ export class ItemScreenModel {
   #heardAnew = 0;
   #wasLive = false;
   #wasHolding = false;
+  // Whether the last drawing found the page in an idle spell, and so read nothing: John's next input then looks again (`touched`).
+  #wasIdle = false;
   // Whether a screen pushed over this one covers it: the item shown keeps its clock stopped.
   #covered = false;
   // The item on screen whose record is closed as answered while it stays there, a chat held on it: it is not opened again while it shows.
@@ -254,7 +287,8 @@ export class ItemScreenModel {
   #changedAt = 0;
   // The timer that makes the view anew once the wait has had its time; null while none runs.
   #settling: { id: unknown } | null = null;
-  readonly #unsubscribe: () => void;
+  // What ends the model's hearing of the session: of its changed items, and of the page being allowed Positron text again.
+  readonly #unsubscribe: (() => void)[];
   #closed = false;
 
   // A model on a new pass, showing `first`, the item John opened.
@@ -263,21 +297,29 @@ export class ItemScreenModel {
     this.#deps = deps;
     this.#pager = new ItemPager(first);
     this.#purges = session.purges.get();
-    // hera's word that an item changed, or the session's that its latest word could not be read: the copy held is not what hera holds, whatever its `rev`.
-    this.#unsubscribe = session.onItemChanged((itemId) => {
-      this.#copies.markStale(itemId);
-      this.#asked.delete(itemId);
-      this.refresh();
-    });
+    this.#unsubscribe = [
+      // hera's word that an item changed, or the session's that its latest word could not be read: the copy held is not what hera holds, whatever its `rev`.
+      session.onItemChanged((itemId) => {
+        this.#copies.markStale(itemId);
+        this.#asked.delete(itemId);
+        this.refresh();
+      }),
+      // The page may show Positron text again: an idle spell ended, by John's input anywhere on the page, or the page came to the front. The model looks again at once.
+      session.shows.subscribe((shows) => {
+        if (shows) this.refresh();
+      }),
+    ];
   }
 
   // Brings the view into step with the session: after each change of the
-  // stream, of the flow's marks and of the connection, after a purge, and
-  // once a minute for the ages. A purge takes the copies first; a move the
-  // pager says is due is taken; the items drawn are read whole where they
-  // need it; and the view is made anew. An arming whose screen no longer
-  // offers its option is let go for good, so that the option coming back
-  // never finds it armed.
+  // stream, of the flow's marks and of the connection, after a purge, when
+  // the page may show Positron text again (the model's own hearing of the
+  // session's `shows`), and once a minute for the ages. A purge takes the
+  // copies first; a move the pager says is due is taken; the items drawn
+  // are read whole where they need it, none of them while the page stands
+  // in an idle spell (the session's `idled`); and the view is made anew. An
+  // arming whose screen no longer offers its option is let go for good, so
+  // that the option coming back never finds it armed.
   refresh(): void {
     if (this.#closed) return;
     const purges = this.#session.purges.get();
@@ -285,10 +327,11 @@ export class ItemScreenModel {
       this.#purges = purges;
       this.#copies.leftFront();
     }
-    const live = this.#deps.live(), holding = this.#session.holdsText;
+    const live = this.#deps.live(), holding = this.#session.holdsText, idle = this.#session.idled;
     if ((live && !this.#wasLive) || (holding && !this.#wasHolding)) this.#heardAnew += 1;
     this.#wasLive = live;
     this.#wasHolding = holding;
+    this.#wasIdle = idle;
 
     const walk = this.#walk();
     const move = this.#pager.due(walk);
@@ -301,7 +344,7 @@ export class ItemScreenModel {
     this.#copies.keepOnly([...slots, ...this.#writing]);
     for (const id of [...this.#asked.keys()]) if (!slots.includes(id)) this.#asked.delete(id);
     this.#owes(slots);
-    if (live) for (const id of slots) this.#read(id, holding);
+    if (live && !idle) for (const id of slots) this.#read(id, holding);
 
     const id = this.#pager.current;
     const item = id === null ? null : this.#itemOf(id);
@@ -327,7 +370,7 @@ export class ItemScreenModel {
       id, title: item === null ? "" : navigationTitle(item),
       position: id === null || counts === null ? null : position(id, walk.order, counts.unread),
       loading: id !== null && this.#reading.has(id), screen, shown, armedKey: armed, ahead: this.#pager.ahead(walk),
-      endLine: this.#pager.endLine(walk, (of) => this.#session.stored(of), this.#deps.lastHeardMs(), this.#deps.timeZone),
+      endLine: this.#pager.endLine(walk, (of) => this.#session.stored(of), this.#syncedMs(), this.#deps.timeZone),
       positron: item?.positron === true, waits,
     });
     // The view is made anew once the wait has had its time: by one timer, which is set again while the wait still runs.
@@ -345,6 +388,16 @@ export class ItemScreenModel {
   // item covers it, and while its controls wait.
   #holds(): boolean {
     return this.#covered || this.#waiting();
+  }
+
+  // The time of the sync that ended on what the stream shows, which the line
+  // of a clear stream reads (ItemPager.endLine); null while none has: while
+  // the session's `synced` is false, as from a resync that replaced or
+  // emptied the cache until the next sync reaches hera's head, and while no
+  // sync's time is known. The stream's own screen takes the two for the same
+  // line (streamScreen of stream/screen.ts).
+  #syncedMs(): number | null {
+    return this.#session.synced.get() ? this.#deps.lastSyncedMs() : null;
   }
 
   // Whether the controls that start a write wait now: what can be answered
@@ -367,6 +420,25 @@ export class ItemScreenModel {
     if (this.#holds() || bar === undefined || bar.type !== "options" || !(bar.moreSheet ?? bar.buttons).some((button) => button.key === key && button.enabled))
       return Promise.resolve(null);
     return this.#answer(key, "screen");
+  }
+
+  // What a press on More options opens (S6.4): the sheet of every option,
+  // which lists the buttons given here, the bar's as it stands at the press.
+  // Null, and nothing opens, where the bar on screen offers no such sheet,
+  // having four options or fewer or none to tap, while the screen's controls
+  // wait, and while a screen pushed over the item covers it. The sheet comes
+  // under the finger that pressed: under 700 it stands at the window's foot,
+  // over the button. So a press that opens it begins the wait anew, as a
+  // change of what can be answered does: every option waits for the settle
+  // time from the sheet's opening, in the sheet and on the bar, and the
+  // second tap of a double tap on More options answers nothing. A tap in the
+  // sheet is `tapOption`'s to answer.
+  moreOptions(): OptionButton[] | null {
+    const bar = this.view.get().screen?.bar;
+    if (this.#closed || this.#holds() || bar === undefined || bar.type !== "options" || bar.moreSheet === null) return null;
+    this.#changedAt = this.#deps.now();
+    this.refresh();
+    return bar.moreSheet;
   }
 
   // A digit, Y or N, or Return (section 8; S6.7), on the screen as it is
@@ -461,7 +533,10 @@ export class ItemScreenModel {
 
   // A steward question's More (S6.4), where the bar on screen enables it,
   // the screen's controls do not wait and nothing covers the item. It answers
-  // nothing, and leaves the item where it is.
+  // nothing, and leaves the item where it is, its control live: so a second
+  // press while the first More of the item is on its way or in its hold is
+  // the flow's to refuse, with the first one's line and nothing sent
+  // (`AnswerFlow.write`), and one Undo is the whole of a More.
   more(): Promise<FlowResult | null> {
     const view = this.view.get(), bar = view.screen?.bar;
     const version = view.id === null ? null : this.#copies.versionOf(view.id);
@@ -472,7 +547,9 @@ export class ItemScreenModel {
 
   // A steward question's Drop, once John has confirmed it (S6.9): bound to
   // the version on screen, as an answer is, and leaving the item where it
-  // is. Null when the item on screen offers none.
+  // is. Null when the item on screen offers none. A second Drop confirmed
+  // while the first is on its way or in its hold is the flow's to refuse, as
+  // a second More is.
   drop(): Promise<FlowResult | null> {
     const shown = this.view.get().shown;
     if (shown === null || shown.item.source !== "steward" || shown.item.escapes.drop?.enabled !== true) return Promise.resolve(null);
@@ -568,11 +645,14 @@ export class ItemScreenModel {
 
   // John's input on the screen, a press or a key. After an idle purge the
   // page may hold Positron text again from his next input (section 8), which
-  // the session hears by itself; where the screen shows a Positron item
-  // whose text is not there, the model looks again at once, and the text is
-  // asked for. On any other screen nothing is drawn anew.
+  // the session hears by itself, first, and the model hears the session
+  // (`shows`): an input that ended an idle spell has brought the look
+  // already. The screen's own word looks again where that sign did not:
+  // where the screen shows a Positron item whose text is not there, or the
+  // last drawing still found the page idle. What the items drawn need is
+  // then asked for. On any other screen nothing is drawn anew.
   touched(): void {
-    if (this.view.get().screen?.bar.type === "loading") this.refresh();
+    if (this.#wasIdle || this.view.get().screen?.bar.type === "loading") this.refresh();
   }
 
   // John scrolled the context of the item shown to `percent` of its length (S6.12).
@@ -598,9 +678,10 @@ export class ItemScreenModel {
     if (this.#closed) return;
     this.#close(this.#pager.current, "left");
     this.#closed = true;
-    this.#unsubscribe();
+    for (const end of this.#unsubscribe) end();
     if (this.#settling !== null) this.#deps.clearTimeout(this.#settling.id);
     this.#settling = null;
+    this.#dropLater();
   }
 
   // The stream as the pass walks it now: its true order without what the
@@ -707,26 +788,66 @@ export class ItemScreenModel {
       this.#copies.took(read.item, id, read.live);
       if (read.refused === undefined) this.#owed.delete(id);
       else {
-        // hera refused the read for its rate: it is owed, and hera's line is said only for the item John is looking at.
+        // hera refused the read for its rate: it is owed, and hera's line is said only for the item John is looking at, which is asked once more after hera's wait.
         this.#owed.add(id);
-        if (id === this.#pager.current) this.#session.line.set(read.refused);
+        if (id === this.#pager.current) {
+          this.#session.line.set(read.refused);
+          this.#readLater(id, read.waitS ?? null);
+        }
       }
       this.refresh();
     });
+  }
+
+  // The item `id`, the one shown, whose whole read hera refused for its
+  // rate, is asked once more once `waitS` seconds have passed, the wait hera
+  // named with that refusal where it is one a read waits out (the session's
+  // `whole`); for null, a longer wait or none, nothing is set, and the item
+  // is John's next move's to read (`#owes`). By one timer of the model's,
+  // and once for a showing of the item: the read it asks for may be refused
+  // in its turn, and no timer follows that. When it runs, the item is asked
+  // under whatever it would be asked under then, where it still needs a
+  // whole read; the pass leaving the item, and the screen's going, drop it
+  // (`#owes`, `close`).
+  #readLater(id: string, waitS: number | null): void {
+    if (waitS === null || this.#laterSet) return;
+    this.#laterSet = true;
+    const later: { id: unknown } = { id: null };
+    later.id = this.#deps.setTimeout(() => {
+      // A timer that was dropped asks nothing, whether or not the page's own could be cleared.
+      if (this.#later !== later) return;
+      this.#later = null;
+      if (this.#pager.current !== id) return;
+      this.#asked.delete(id);
+      this.refresh();
+    }, waitS * 1_000);
+    this.#later = later;
+  }
+
+  // The item shown is asked once more by no timer set before now: the pass
+  // has left it, or the screen has gone. The item the pass comes to has a
+  // later read of its own to be owed.
+  #dropLater(): void {
+    if (this.#later !== null) this.#deps.clearTimeout(this.#later.id);
+    this.#later = null;
+    this.#laterSet = false;
   }
 
   // A whole read that hera refused for its rate does not spend the asking
   // of its item for good (the review of the item-read mend, F1): when the
   // pass comes to an item whose read is owed, among `slots`, the items
   // drawn, that item is asked once more, under whatever it would be asked
-  // under now. Only the coming asks: an item that stays the one shown is
-  // not asked again by itself, nor is the one read ahead, and no timer asks
-  // either, so that a device past its rate is not asked the more for it.
+  // under now. The coming asks, and for the item that stays the one shown
+  // one read more after hera's wait (`#readLater`), which the pass's leaving
+  // the item drops: the item read ahead is asked by no timer, and no item a
+  // third time by itself, so that a device past its rate is not asked the
+  // more for it.
   #owes(slots: readonly string[]): void {
     for (const id of [...this.#owed]) if (!slots.includes(id)) this.#owed.delete(id);
     const current = this.#pager.current;
     if (current === this.#cameTo) return;
     this.#cameTo = current;
+    this.#dropLater();
     if (current !== null && this.#owed.delete(current)) this.#asked.delete(current);
   }
 

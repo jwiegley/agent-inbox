@@ -20,8 +20,8 @@ import { ItemCopies } from "../../../src/core/item/copies";
 import type { Shown } from "../../../src/core/item/copies";
 import { ConditionSheet, KeptLetters, TextSheet, withoutLoneSurrogates } from "../../../src/core/item/sheets";
 import { GatewayClient } from "../../../src/core/net/client";
-import { openDb } from "../../../src/core/store/db";
-import { DraftStore } from "../../../src/core/store/drafts";
+import { STORES, openDb, requested } from "../../../src/core/store/db";
+import { DraftStore, conditionKey } from "../../../src/core/store/drafts";
 import { Outbox } from "../../../src/core/store/outbox";
 import { decodeItem } from "../../../src/core/wire/item";
 import type { Item } from "../../../src/core/wire/item";
@@ -564,29 +564,186 @@ describe("a letter sheet's words are kept while the sheet is away", () => {
     expect(alone.state.get().letter).toBe("A");
   });
 
-  // What a reload would lose of the letter sheets (the mid-stream ruling M5):
-  // whether anything is kept, a chosen letter or a typed condition, and
-  // whether anything of a Positron item is.
+  // What a reload would lose of the letter sheets (the mid-stream ruling M5;
+  // the parity pass's Task 30): whether anything is kept, a chosen letter or
+  // a typed condition; whether anything of a Positron item is; and whether a
+  // letter is, which no store keeps of any item.
   it("theStoreSaysWhetherAnythingIsKeptAndWhetherAnythingOfAPositronItemIs", async () => {
     const { f, flow } = await world();
     const kept = new KeptLetters();
-    expect(kept.held()).toEqual({ any: false, positron: false });
+    expect(kept.held()).toEqual({ any: false, positron: false, letter: false });
     const work = show(item("steward-nix-ready", { positron: true }));
     const mine = new ConditionSheet(flow, () => steward, kept), works = new ConditionSheet(flow, () => work, kept);
-    // A letter alone is kept, and so is a condition alone.
+    // A condition alone is kept, and is no letter; a letter alone is kept too.
+    mine.type("only on the staging lock");
+    expect(kept.held()).toEqual({ any: true, positron: false, letter: false });
+    mine.type("");
+    expect(kept.held()).toEqual({ any: false, positron: false, letter: false });
     mine.choose("A");
-    expect(kept.held()).toEqual({ any: true, positron: false });
+    expect(kept.held()).toEqual({ any: true, positron: false, letter: true });
     works.type("after the cache is warm");
-    expect(kept.held()).toEqual({ any: true, positron: true });
+    expect(kept.held()).toEqual({ any: true, positron: true, letter: true });
     // The purge takes the Positron item's, and the personal item's stays.
     kept.forgetPositron();
-    expect(kept.held()).toEqual({ any: true, positron: false });
+    expect(kept.held()).toEqual({ any: true, positron: false, letter: true });
     works.type("after the cache is warm");
     works.type("");
-    expect(kept.held()).toEqual({ any: true, positron: false });
+    expect(kept.held()).toEqual({ any: true, positron: false, letter: true });
     // Sent, nothing of the sheet is kept.
     f.on("POST", ANSWER, { status: 202, json: { ...ACCEPTED, target: STEWARD } });
     await mine.send();
-    expect([mine.state.get().closed, kept.held()]).toEqual([true, { any: false, positron: false }]);
+    expect([mine.state.get().closed, kept.held()]).toEqual([true, { any: false, positron: false, letter: false }]);
+  });
+});
+
+// The parity pass's Task 30 (the design, 7.3; C1.6; the fix wave's parked `a
+// personal letter sheet's condition kept in the store drafts`): the kept
+// letters of a session stand over the store of drafts. A personal item's
+// condition is written there as it is typed, under `condition:<item id>`, so
+// that the browser's own reload loses none of it; the letter is in memory
+// alone, since it stands for the words it was chosen on; and of a Positron
+// item nothing is written, whoever says that the item is one: the version
+// the sheet opened on, or the session, which may have heard of the item's
+// turn while the sheet stood open.
+describe("a personal item's condition is kept in the store of drafts, and no letter is", () => {
+  const STEWARD = "stq:ingest-steward:ingest-2", WORK = "stq:nix-steward:nix-4";
+  const steward = show(item("steward-ready"));
+  const CONDITION = "only on the staging lock";
+  // Every key of the store of drafts, in the keys' order, and every record of it.
+  const keysOf = (db: IDBDatabase): Promise<IDBValidKey[]> => requested(db.transaction("drafts").objectStore("drafts").getAllKeys());
+  const recordsOf = (db: IDBDatabase): Promise<unknown[]> => requested(db.transaction("drafts").objectStore("drafts").getAll());
+  // The kept letters of a session over `drafts`, which holds the items `positron` as Positron items.
+  const lettersOver = (drafts: DraftStore, positron: string[] = []): KeptLetters => new KeptLetters({ drafts, heldAsPositron: (itemId) => positron.includes(itemId) });
+
+  it("aPersonalConditionIsStoredAndAPositronOneNever", async () => {
+    const { flow, db, drafts } = await world();
+    const turned: string[] = [];
+    const kept = lettersOver(drafts, turned);
+    const mine = new ConditionSheet(flow, () => steward, kept);
+    // As it is typed: each change of the field is the store's record at once.
+    mine.type("only on the");
+    await settle();
+    expect([await keysOf(db), await recordsOf(db)]).toEqual([[conditionKey(STEWARD)], ["only on the"]]);
+    mine.type(CONDITION);
+    await settle();
+    expect(await recordsOf(db)).toEqual([CONDITION]);
+    // A Positron item's is kept in memory, and the store is written nothing of it.
+    const works = new ConditionSheet(flow, () => show(item("steward-nix-ready", { positron: true })), kept);
+    works.choose("A"); works.type("after the cache is warm");
+    await settle();
+    expect([kept.of(WORK)?.text, await keysOf(db), await recordsOf(db)]).toEqual(["after the cache is warm", [conditionKey(STEWARD)], [CONDITION]]);
+    // The field emptied, the record goes.
+    mine.type("");
+    await settle();
+    expect(await keysOf(db)).toEqual([]);
+
+    // The session holds the item as a Positron item now, though the sheet opened on its personal version and stands
+    // open: the next word typed is stored nowhere, the record the store held goes, and the words are a Positron
+    // item's from then on, which the purge takes.
+    kept.forgetPositron();
+    mine.type(CONDITION);
+    await settle();
+    expect([await recordsOf(db), kept.of(WORK), kept.held()]).toEqual([[CONDITION], null, { any: true, positron: false, letter: false }]);
+    turned.push(STEWARD);
+    expect(kept.held()).toEqual({ any: true, positron: true, letter: false });
+    mine.type(CONDITION + " at night");
+    await settle();
+    expect([kept.of(STEWARD)?.text, kept.of(STEWARD)?.positron, await keysOf(db)]).toEqual([CONDITION + " at night", true, []]);
+    kept.forgetPositron();
+    expect([kept.of(STEWARD), kept.held()]).toEqual([null, { any: false, positron: false, letter: false }]);
+    for (const name of STORES) expect(JSON.stringify(await requested(db.transaction(name).objectStore(name).getAll())), name).not.toContain("cache is warm");
+  });
+
+  it("theLetterIsNeverStored", async () => {
+    const { f, flow, db, drafts } = await world();
+    const kept = lettersOver(drafts);
+    const sheet = new ConditionSheet(flow, () => steward, kept);
+    // A letter alone writes nothing.
+    sheet.choose("B");
+    await settle();
+    expect([kept.of(STEWARD)?.letter, await keysOf(db)]).toEqual(["B", []]);
+    // With a condition, the record is the condition's text and nothing else, whatever the letter becomes.
+    sheet.type(CONDITION);
+    sheet.choose("A");
+    await settle();
+    expect([kept.of(STEWARD)?.letter, await keysOf(db), await recordsOf(db)]).toEqual(["A", [conditionKey(STEWARD)], [CONDITION]]);
+    // The line a refused Send left is the sheet's, in memory: the record is the text still.
+    sheet.type("y".repeat(301));
+    await sheet.send();
+    await settle();
+    expect([kept.of(STEWARD)?.line, await recordsOf(db)]).toEqual([TOO_LONG, ["y".repeat(301)]]);
+    // Sent, the record is deleted with what memory kept.
+    sheet.type(CONDITION);
+    f.on("POST", ANSWER, { status: 202, json: { ...ACCEPTED, target: STEWARD } });
+    await sheet.send();
+    await settle();
+    expect([sheet.state.get().closed, kept.of(STEWARD), await keysOf(db)]).toEqual([true, null, []]);
+    expect(bodyOfRequest(f.requests[0]!)).toMatchObject({ choice: "A", condition: CONDITION, path: "screen" });
+  });
+
+  // After a reload the session's memory is new and the store is as it was:
+  // the sheet opens with nothing, looks in the store, and takes the
+  // condition once it is found, with no letter.
+  it("aSheetOpensOnTheConditionTheStoreKeepsAndOnNoLetter", async () => {
+    const { flow, db, drafts } = await world();
+    const before = new ConditionSheet(flow, () => steward, lettersOver(drafts));
+    before.choose("B"); before.type(CONDITION);
+    await settle();
+
+    // The reload: new kept letters over the same store.
+    let kept = lettersOver(drafts);
+    const again = new ConditionSheet(flow, () => steward, kept);
+    expect(again.state.get()).toEqual({ letter: null, text: "", line: null, sending: false, closed: false });
+    await settle();
+    expect(again.state.get()).toEqual({ letter: null, text: CONDITION, line: null, sending: false, closed: false });
+    expect([kept.of(STEWARD), kept.held()]).toEqual([{ letter: null, chosenOn: null, text: CONDITION, line: null, positron: false }, { any: true, positron: false, letter: false }]);
+    // A sheet made once memory holds the words opens on them at once, as before.
+    expect(new ConditionSheet(flow, () => steward, kept).state.get().text).toBe(CONDITION);
+
+    // A letter chosen while the store is read stays beside the condition found.
+    kept = lettersOver(drafts);
+    const choosing = new ConditionSheet(flow, () => steward, kept);
+    choosing.choose("A");
+    await settle();
+    expect([choosing.state.get().letter, choosing.state.get().text, kept.of(STEWARD)?.letter, await recordsOf(db)]).toEqual(["A", CONDITION, "A", [CONDITION]]);
+
+    // What John typed while the store was read is his latest: the stored text does not replace it, nor come back once he emptied the field.
+    kept = lettersOver(drafts);
+    const typing = new ConditionSheet(flow, () => steward, kept);
+    typing.type("only at night");
+    await settle();
+    expect([typing.state.get().text, await recordsOf(db)]).toEqual(["only at night", ["only at night"]]);
+    kept = lettersOver(drafts);
+    const emptied = new ConditionSheet(flow, () => steward, kept);
+    emptied.type("x"); emptied.type("");
+    await settle();
+    expect([emptied.state.get().text, kept.of(STEWARD), await keysOf(db)]).toEqual(["", null, []]);
+
+    // Of two sheets that look for the same item, only the later takes what is found: the earlier one has gone from
+    // the screen, and writes nothing over what the later one holds.
+    await drafts.setCondition(STEWARD, CONDITION, { positron: false });
+    kept = lettersOver(drafts);
+    const gone = new ConditionSheet(flow, () => steward, kept), shown = new ConditionSheet(flow, () => steward, kept);
+    await settle();
+    expect([gone.state.get().text, shown.state.get().text]).toEqual(["", CONDITION]);
+
+    // No look is made for a Positron item, by the version the sheet opened on or by what the session holds; and a
+    // record left under its id is never shown.
+    await drafts.setCondition(STEWARD, CONDITION, { positron: false });
+    const asked: string[] = [];
+    const watched = { condition: (id: string): Promise<string | null> => { asked.push(id); return drafts.condition(id); },
+      setCondition: (id: string, text: string | null, of: { positron: boolean }): Promise<void> => drafts.setCondition(id, text, of) };
+    kept = new KeptLetters({ drafts: watched, heldAsPositron: (itemId) => itemId === STEWARD });
+    const positron = new ConditionSheet(flow, () => show({ ...steward.item, positron: true }), kept), held = new ConditionSheet(flow, () => steward, kept);
+    await settle();
+    expect([positron.state.get().text, held.state.get().text, asked]).toEqual(["", "", []]);
+    // A store that cannot be read holds nothing the sheet can show, and the sheet works as before.
+    kept = new KeptLetters({ drafts: { condition: () => Promise.reject(new Error("the store cannot be read")), setCondition: () => Promise.reject(new Error("nor written")) },
+      heldAsPositron: () => false });
+    const unread = new ConditionSheet(flow, () => steward, kept);
+    await settle();
+    unread.choose("B"); unread.type("only at night");
+    await settle();
+    expect([unread.state.get().text, kept.of(STEWARD)?.letter]).toEqual(["only at night", "B"]);
   });
 });

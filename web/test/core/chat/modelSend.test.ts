@@ -48,6 +48,20 @@
 //   the composer held, a text that came back before what John had typed (the
 //   fix wave's W7): where a test sends straight after such a join, it moves
 //   the clock on first.
+// - Send also waits a settle time where a screen's first drawing of the chat
+//   arms it by text John did not type in that drawing: a stored draft or a
+//   text the flow kept that a load put into an empty composer, a text handed
+//   into an empty composer within the settle time of the first drawing, and
+//   what a kept model's composer holds as another screen takes it (W7's Task
+//   22). A test's clock stands still unless the test moves it, so where a
+//   test hands a text back straight after it opens a chat, it first lets the
+//   first drawing have its time; and where a chat opens or is read again
+//   onto a stored draft and the test then sends, it moves the clock on first.
+// - A page asked as the chat anew keeps the earlier pages it does not
+//   contradict (W7's Task 22): the fix wave's cases that told such a page
+//   from one that only joins by the earlier page's going tell it now by what
+//   the page contradicts, a message from its oldest on that hera lists no
+//   longer.
 // - The connection's line is the session's to compose (D13), and is stubbed.
 // - John's own edit of the composer is `typed`, where the Swift sets `draft`.
 // - A text that stays with John after a send that may have reached hera, and
@@ -60,15 +74,17 @@ import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DrawnList } from "../../../src/core/chat/drawn";
 import type { ShownAtTap } from "../../../src/core/chat/drawn";
-import { entryId } from "../../../src/core/chat/entries";
+import { entryId, showsAHold } from "../../../src/core/chat/entries";
 import type { ChatEntry } from "../../../src/core/chat/entries";
 import { ChatModel, LONGEST_TEXT } from "../../../src/core/chat/model";
 import type { ChatDeps, ChatView } from "../../../src/core/chat/model";
+import { chipsWait, ownReplies } from "../../../src/core/chat/replies";
 import { AnswerFlow } from "../../../src/core/item/answerFlow";
 import type { FlowDeps } from "../../../src/core/item/answerFlow";
 import { GatewayClient } from "../../../src/core/net/client";
 import { SETTLE_MS } from "../../../src/core/settle";
 import { openDb, requested, wipeRevoked } from "../../../src/core/store/db";
+import type { ChannelPort } from "../../../src/core/ports";
 import { DraftStore } from "../../../src/core/store/drafts";
 import { MarksStore } from "../../../src/core/store/marks";
 import { Outbox } from "../../../src/core/store/outbox";
@@ -77,13 +93,15 @@ import { isUuid, newUuid } from "../../../src/core/wire/ids";
 import { decodeItem, withheldForm } from "../../../src/core/wire/item";
 import type { ChatInfo, Item, Marks } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
+import type { JsonValue } from "../../../src/core/wire/json";
+import { formatWireTime } from "../../../src/core/wire/time";
 import { handover, messagesOf, rawMessagesOf } from "../../support/chat";
 import { TestClock, settle } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
-import { TestLocks } from "../../support/locks";
+import { TestChannel, TestLocks } from "../../support/locks";
 import { fixture } from "../../support/node";
 import { refusal } from "../../support/pages";
-import { ScriptedFetch } from "../../support/scriptedFetch";
+import { A_WRITE_ID, ScriptedFetch } from "../../support/scriptedFetch";
 import type { Answer as Scripted, SentRequest } from "../../support/scriptedFetch";
 
 const ORIGIN = "http://127.0.0.1:7444";
@@ -191,15 +209,17 @@ let nextIds: string[];
 let deps: ChatDeps;
 
 // A flow over the test's hera and stores: the session's answer on a Positron chat is its snapshot's. It asks a lock manager of
-// its own, as one tab alone does, unless `over` hands it one that another flow asks too, as two tabs of a browser do.
+// its own, as one tab alone does, unless `over` hands it one that another flow asks too, as two tabs of a browser do; and it
+// is on no channel, unless `over` hands it a tab's port on one.
 async function flowOver(over: { outbox?: Outbox; drafts?: DraftStore; client?: (inner: FlowDeps["client"]) => FlowDeps["client"];
-  locks?: TestLocks } = {}): Promise<AnswerFlow> {
+  locks?: TestLocks; channel?: ChannelPort } = {}): Promise<AnswerFlow> {
   const identity = { deviceId: DEVICE, privateKey: await scalarOneKey(), point: GENERATOR_B64URL };
   const inner = new GatewayClient({ fetch: f.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout });
   const client = over.client?.(inner) ?? inner;
   const made = new AnswerFlow({ client, outbox: over.outbox ?? outbox, drafts: over.drafts ?? drafts, locks: (over.locks ?? new TestLocks()).port(), holdMs: () => hold,
-    offline: () => offline, now: clock.now, timeZone: "UTC", deviceId: DEVICE, heldAsPositron: async (chatId) => snapshots.get(chatId)?.positron === true });
+    offline: () => offline, now: clock.now, timeZone: "UTC", deviceId: DEVICE, heldAsPositron: async (chatId) => snapshots.get(chatId)?.positron === true,
+    channel: over.channel });
   await made.start();
   return made;
 }
@@ -252,14 +272,14 @@ function listedMessage(of: ChatModel, id: string): ChatMessage | null {
 // the view's entries, and whether the chat was listed, and the value a tap
 // takes of it; null for a chat that is not listed.
 function tap(of: ChatModel): ShownAtTap | null {
-  const drawn = new DrawnList();
+  const drawn = new DrawnList(view(of).id);
   drawn.commit(view(of).entries, view(of).listed);
   return drawn.takeAtTap();
 }
 
 // A record that drew what `of` shows now.
 function drawnOf(of: ChatModel): DrawnList {
-  const drawn = new DrawnList();
+  const drawn = new DrawnList(view(of).id);
   drawn.commit(view(of).entries, view(of).listed);
   return drawn;
 }
@@ -545,6 +565,7 @@ describe("the plan's own cases", () => {
   // The pre-flight's D3 (1): a text that came back out of the outbox goes again under its id, with the new tap's value; an edited one under a new id.
   it("aTextThatCameBackUnderItsIdGoesAgainUnderItWithTheNewTapsValue", async () => {
     const model = await open(item("chat-handover"), rawMessagesOf(CHAT).slice(0, 2));
+    await settled();                                                  // the first drawing has had its time (W7's Task 22)
     model.takeBack("Migrate tonight.", NOT_SENT, A);
     incoming(model, handover[3]!);
     f.on("POST", POST, refuses(422, "use_answer_bar", "Use the answer bar."));
@@ -702,6 +723,7 @@ describe("the plan's own cases", () => {
   it("aChatThatTurnsPositronTakesBackNoMessageThatHadLeftTheOutbox", async () => {
     offline = true;
     const model = await open(item("chat-handover"), rawMessagesOf(CHAT));
+    await settled();                                                  // the first drawing has had its time (W7's Task 22)
     model.typed("came back");
     await model.send(tap(model));
     expect((await outbox.all()).map((entry) => entry.id)).toEqual([M]);
@@ -959,6 +981,7 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
   // W1: an id that went out before may be bound at hera: its text sent again while offline is entered marked too.
   it("aKeptTextSentAgainOfflineIsEnteredAsTried", async () => {
     const talk = await open(item("chat-discussion"), [message("m-999", 999)]);
+    await settled();                                                  // the first drawing has had its time (W7's Task 22)
     talk.takeBack("Keep it greppable.", NOT_SENT, A);
     offline = true;
     await talk.send(tap(talk));
@@ -1121,13 +1144,177 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     expect([posts().length, sentBody(-1).message_id, sentBody(-1).text]).toEqual([2, A, "Yes"]);
   });
 
+  // W7's Task 22 (the parity plan's Review Focus 1): a word that waits in the outbox shows no hold, and the line reads
+  // Queued. From the outbox's keeping of it until hera lists the message, no chip sends another, hera's or John's own:
+  // hera would take the second as readily as the first once it answers.
+  it("aChipTappedWhileItsFirstWordWaitsInTheOutboxSendsNoSecond", async () => {
+    nextIds = [M, A];
+    const chat = item("chat-discussion");
+    const model = await open(chat, [asks()]);
+    await settled();
+    expect([view(model).queued, chipsWait(view(model), false)]).toEqual([false, false]);
+    offline = true;
+    await model.sendQuickReply("Yes", tap(model));
+    const waiting = async (): Promise<unknown[]> => (await outbox.all()).map((entry) => [entry.id, entry.text]);
+    expect([view(model).line, view(model).queued, await waiting()]).toEqual([QUEUED, true, [[M, "Yes"]]]);
+    // The bottom's wait is over, the chips stand, and the list shows no hold: the word waits in the outbox still.
+    await settled();
+    expect([view(model).waits, view(model).quickReplies, showsAHold(view(model).entries)]).toEqual([false, chat.chat!.quick_replies, false]);
+    expect([chipsWait(view(model), false), ownReplies({ ...view(model), quickReplies: [] }, false, ["Go ahead"], false)])
+      .toEqual([true, { words: ["Go ahead"], disabled: true }]);
+    await model.sendQuickReply("Yes", tap(model));
+    await model.sendQuickReply("No", tap(model));
+    expect([await waiting(), posts().length]).toEqual([[[M, "Yes"]], 0]);
+    // A reading of the outbox that shows the word there changes nothing of it.
+    await ticks(flow);
+    await model.sendQuickReply("Yes", tap(model));
+    expect([await waiting(), view(model).queued, view(model).line]).toEqual([[[M, "Yes"]], true, QUEUED]);
+    // hera answers, and this window's flush sends the word: hera lists it, sent on. It is queued no longer, and a chip sends again.
+    offline = false;
+    f.on("POST", TALK_POST, inTurn(accepted(H, TALK, { message_id: M }), accepted(G, TALK)));
+    f.on("GET", TALK_POST, page([asks(), sentOn(M, 5, "Yes")]));
+    await flow.flush();
+    await ticks(flow);
+    expect([posts().length, await waiting(), view(model).queued, ids(model)]).toEqual([1, [], false, ["m-2004", M]]);
+    await settled();
+    expect(chipsWait(view(model), false)).toBe(false);
+    await model.sendQuickReply("No", tap(model));
+    expect([posts().length, sentBody(-1).message_id, sentBody(-1).text]).toEqual([2, A, "No"]);
+  });
+
+  // W7's Task 22, its first review: the word waits in the outbox, and not in the model that put it there. Whoever keeps a
+  // chat's model lets it go as its screen closes unless a hold is pending, and a queued word has none: the chat opened
+  // again has another model, which never sent the word. Its chips wait all the same, by the flow's reading of the outbox,
+  // until the word has left it; hera's list then shows what became of it.
+  it("aChipOfAChatOpenedAgainSendsNoSecondWhileItsFirstWordWaitsInTheOutbox", async () => {
+    nextIds = [M, A];
+    const chat = item("chat-discussion");
+    const first = await open(chat, [asks()]);
+    await settled();
+    offline = true;
+    await first.sendQuickReply("Yes", tap(first));
+    const waiting = async (): Promise<unknown[]> => (await outbox.all()).map((entry) => [entry.id, entry.text]);
+    expect([view(first).queued, first.pendingHolds, await waiting()]).toEqual([true, 0, [[M, "Yes"]]]);
+    first.close();
+    // hera is heard again, and the chat is opened again before a flush has sent the word.
+    offline = false;
+    const again = await open(chat, [asks()]);
+    await settled();
+    expect([view(again).listed, view(again).waits, view(again).quickReplies, showsAHold(view(again).entries)]).toEqual([true, false, chat.chat!.quick_replies, false]);
+    expect([view(again).queued, chipsWait(view(again), false), ownReplies({ ...view(again), quickReplies: [] }, false, ["Go ahead"], false)])
+      .toEqual([true, true, { words: ["Go ahead"], disabled: true }]);
+    await again.sendQuickReply("Yes", tap(again));
+    await again.sendQuickReply("No", tap(again));
+    expect([await waiting(), posts().length]).toEqual([[[M, "Yes"]], 0]);
+    // The flush sends the word, and the next reading shows it gone: the view says so by itself. The stream brings hera's
+    // copy, sent on, and a chip sends again.
+    f.on("POST", TALK_POST, inTurn(accepted(H, TALK, { message_id: M }), accepted(G, TALK)));
+    await flow.flush();
+    await ticks(flow);
+    expect([posts().length, await waiting(), view(again).queued]).toEqual([1, [], false]);
+    incoming(again, sentOn(M, 5, "Yes"));
+    await settled();
+    expect([ids(again), chipsWait(view(again), false)]).toEqual([["m-2004", M], false]);
+    await again.sendQuickReply("No", tap(again));
+    expect([posts().length, sentBody(-1).message_id, sentBody(-1).text]).toEqual([2, A, "No"]);
+  });
+
+  // The same of a second window (the design, 7.8; the parity plan's Review Focus 1): two flows over the one database, the
+  // chat open in both. The word one window queued holds the other's chips from that window's next reading of the outbox,
+  // which a visible tab makes each second, until a reading shows the word gone.
+  it("aChipInAnotherWindowSendsNoSecondWhileTheFirstWindowsWordWaitsInTheOutbox", async () => {
+    nextIds = [M, A];
+    const locks = new TestLocks(), theirs = new Outbox(db, DEVICE);
+    const mine = await flowOver({ locks });
+    const other = await flowOver({ locks, outbox: theirs, drafts: new DraftStore(db) });
+    const chat = item("chat-discussion");
+    const here = await open(chat, [asks()], depsOver(mine, outbox));
+    const there = await open(chat, [asks()], depsOver(other, theirs));
+    await settled();
+    offline = true;
+    await here.sendQuickReply("Yes", tap(here));
+    const waiting = async (): Promise<unknown[]> => (await outbox.all()).map((entry) => [entry.id, entry.text]);
+    expect([view(here).queued, await waiting()]).toEqual([true, [[M, "Yes"]]]);
+    await ticks(other);
+    await settled();
+    expect([view(there).waits, view(there).quickReplies, view(there).queued, chipsWait(view(there), false)]).toEqual([false, chat.chat!.quick_replies, true, true]);
+    await there.sendQuickReply("Yes", tap(there));
+    await there.sendQuickReply("No", tap(there));
+    expect([await waiting(), posts().length]).toEqual([[[M, "Yes"]], 0]);
+    // hera answers, and the first window's flush sends the word: the other window's next reading shows it gone.
+    offline = false;
+    f.on("POST", TALK_POST, accepted(H, TALK, { message_id: M }));
+    f.on("GET", TALK_POST, page([asks(), sentOn(M, 5, "Yes")]));
+    await mine.flush();
+    await ticks(other);
+    expect([posts().length, await waiting(), view(there).queued]).toEqual([1, [], false]);
+  });
+
+  // And of a page loaded again: its flow reads the outbox as it starts, before any chat has a model, so the word an
+  // earlier page left there holds the chips from the chat's first drawing.
+  it("aChipOfAPageLoadedAgainSendsNoSecondWhileTheEarlierPagesWordWaitsInTheOutbox", async () => {
+    nextIds = [M, A];
+    const chat = item("chat-discussion");
+    const before = await open(chat, [asks()]);
+    await settled();
+    offline = true;
+    await before.sendQuickReply("Yes", tap(before));
+    const waiting = async (): Promise<unknown[]> => (await outbox.all()).map((entry) => [entry.id, entry.text]);
+    expect(await waiting()).toEqual([[M, "Yes"]]);
+    // The page that queued it is gone, with its flow and its model: another flow starts over the same stores.
+    offline = false;
+    const kept = new Outbox(db, DEVICE);
+    const model = await open(chat, [asks()], depsOver(await flowOver({ outbox: kept, drafts: new DraftStore(db) }), kept));
+    expect(view(model).queued).toBe(true);
+    await settled();
+    expect([view(model).waits, view(model).quickReplies, chipsWait(view(model), false)]).toEqual([false, chat.chat!.quick_replies, true]);
+    await model.sendQuickReply("Yes", tap(model));
+    expect([await waiting(), posts().length]).toEqual([[[M, "Yes"]], 0]);
+  });
+
+  // The tap of a list of the chat `chatId` that drew it listed, with no message.
+  function tapOfNone(chatId: string): ShownAtTap {
+    const drawn = new DrawnList(chatId);
+    drawn.commit([], true);
+    return drawn.takeAtTap()!;
+  }
+
+  // A word that waits for another chat holds nothing here: the reading is asked of this chat's messages alone.
+  it("aWordThatWaitsInTheOutboxForAnotherChatHoldsNoChipOfThisOne", async () => {
+    await outbox.enqueueMessage(item("prose-chat"), { messageId: A, text: "Yes", givenAt: formatWireTime(clock.now()), holdMs: 3000,
+      tap: tapOfNone(PROSE), tried: false });
+    await ticks(flow);
+    expect([[...flow.waitingMessages.get()], flow.messageWaitsFor(PROSE), flow.messageWaitsFor(TALK)]).toEqual([[A], true, false]);
+    const model = await open(item("chat-discussion"), [asks()]);
+    await settled();
+    expect([view(model).queued, chipsWait(view(model), false)]).toEqual([false, false]);
+    f.on("POST", TALK_POST, accepted(H, TALK));
+    await model.sendQuickReply("Yes", tap(model));
+    expect([posts().length, sentBody(-1).message_id, sentBody(-1).text]).toEqual([1, M, "Yes"]);
+  });
+
+  // A Positron chat's messages wait in no outbox (C1.6, C3.4): what a reading older than the chat's turn still shows of
+  // it holds nothing of a Positron chat's view, which is then the composer's again by the turn itself.
+  it("aReadingOfTheOutboxHoldsNothingOfAPositronChat", async () => {
+    await outbox.enqueueMessage(item("chat-discussion"), { messageId: A, text: "Yes", givenAt: formatWireTime(clock.now()), holdMs: 3000,
+      tap: tapOfNone(TALK), tried: false });
+    await ticks(flow);
+    expect(flow.messageWaitsFor(TALK)).toBe(true);
+    const turned = item("chat-discussion", { positron: true });
+    snapshots.set(TALK, turned);
+    const model = await open(turned, [asks()]);
+    expect([view(model).positron, view(model).queued]).toEqual([true, false]);
+  });
+
   // W4: a second window is a supported daily mode (the design, 7.8), and both tick and flush: which of them gets the lock
   // `outbox` is chance. Two flows over the one database under one lock manager, as two tabs' are, the Swift tests' chat open
   // on the first alone; and `text`, typed there and sent while hera is not heard, so that it waits in the outbox under M.
+  // Neither window is on a channel, unless `ports` gives each its port on one.
   interface Windows { model: ChatModel; mine: AnswerFlow; other: AnswerFlow }
-  async function twoWindows(text: string): Promise<Windows> {
+  async function twoWindows(text: string, ports: { mine?: ChannelPort; other?: ChannelPort } = {}): Promise<Windows> {
     const locks = new TestLocks();
-    const mine = await flowOver({ locks }), other = await flowOver({ locks, outbox: new Outbox(db, DEVICE), drafts: new DraftStore(db) });
+    const mine = await flowOver({ locks, channel: ports.mine });
+    const other = await flowOver({ locks, channel: ports.other, outbox: new Outbox(db, DEVICE), drafts: new DraftStore(db) });
     const model = await open(item("chat-discussion"), [], depsOver(mine, outbox));
     offline = true;
     model.typed(text);
@@ -1326,6 +1513,7 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     await settle();
     expect(await held(model)).toEqual(["Keep it greppable.", null, "Keep it greppable."]);
     f.on("POST", TALK_POST, accepted(G, TALK));
+    await settled();                                                  // Send has waited out the first drawing (W7's Task 22)
     await model.send(tap(model));
     expect([sentBodies().map((body) => body.message_id), view(model).draft]).toEqual([[M, A], ""]);
   });
@@ -1358,6 +1546,7 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
   // hera lists its message as undone, as before: the pair goes, and the words stay.
   it("aTextHandedBackKeepsItsLineThoughHeraListsItsMessageAsUndone", async () => {
     const model = await open(item("chat-discussion"), []);
+    await settled();                                                  // the first drawing has had its time (W7's Task 22)
     model.takeBack("Keep it greppable.", NOT_SENT, M);
     incoming(model, undone("Keep it greppable."));
     expect([view(model).draft, view(model).line, ids(model)]).toEqual(["Keep it greppable.", NOT_SENT, []]);
@@ -1470,6 +1659,7 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     await settle();
     expect([await held(model), written.mock.calls]).toEqual([["Keep it greppable.", NOT_SENT, "Keep it greppable."], []]);
     f.on("POST", TALK_POST, accepted(H, TALK));
+    await settled();                                                  // Send has waited out the first drawing (W7's Task 22)
     await model.send(tap(model));
     expect([posts().length, sentBody(-1).message_id, view(model).draft]).toEqual([1, M, ""]);
   });
@@ -1595,6 +1785,7 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
   // them again while hera is not heard. The page that comes after that judges no departure of a message that waits.
   it("aMessageQueuedAgainUnderItsIdIsJudgedByNoEarlierDeparture", async () => {
     const model = await queuedAndRead();
+    await settled();                                                  // the first drawing has had its time (W7's Task 22)
     f.on("GET", TALK_POST, { fail: true });
     await outbox.remove(M);
     await ticks(flow);
@@ -1617,6 +1808,7 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     const slow = new Slow(db, DEVICE), slowFlow = await flowOver({ outbox: slow });
     offline = true;
     const model = await open(item("chat-discussion"), [], depsOver(slowFlow, slow));
+    await settled();                                                  // the first drawing has had its time (W7's Task 22)
     model.typed("Keep it greppable.");
     await model.send(tap(model));
     expect([...slowFlow.waitingMessages.get()]).toEqual([M]);
@@ -1650,6 +1842,10 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
   // hera takes at the next flush, this window's own, and lists from then on: the flush reads the outbox again, and that
   // reading shows the departure.
   const LISTED_AFTER = [message("m-2", 2), message("m-3", 3), taken("Keep it greppable.")];
+  // The same once hera lists m-3 no longer: a page asked as the chat anew is the chat from its oldest message on, and m-3
+  // goes under it; a page that only joins leaves m-3 where it stood. Either way the earlier page, m-1, stays, and `more`
+  // with it (W7's Task 22, which turned what these cases told the two pages apart by).
+  const LISTED_ANEW = [message("m-2", 2), taken("Keep it greppable.")];
   async function readBackAndQueued(): Promise<ChatModel> {
     f.on("GET", TALK_POST, (request) => (request.query.includes("before=") ? page([message("m-1", 1)], false) : page(LISTED_AFTER.slice(0, 2), true)));
     const model = await open(item("chat-discussion"), null);
@@ -1672,17 +1868,18 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     await ticks(flow);
     // One page was asked, and it joined: the earlier page's message stands, `more` is as it was, and the message is listed once.
     expect([posts().length, gets() - before, ids(model), view(model).more]).toEqual([1, 1, ["m-1", "m-2", "m-3", M], false]);
-    // A page asked for any other reason is the chat anew, as before.
+    // A page asked for any other reason is the chat anew: from its oldest message on the chat is the page, and the earlier page stays under it.
+    f.on("GET", TALK_POST, page(LISTED_ANEW, true));
     model.changed({ messages: [], resynced: true, unread: false });
     await settle();
-    expect([gets() - before, ids(model), view(model).more]).toEqual([2, ["m-2", "m-3", M], true]);
+    expect([gets() - before, ids(model), view(model).more]).toEqual([2, ["m-1", "m-2", M], false]);
   });
 
   // E6: a page asked for another reason while the judging page is on its way is asked anew, and is the chat: the judging
-  // page joins, and the page after it replaces.
+  // page joins, which leaves m-3, and the page after it is the chat from its oldest message on, under which m-3 goes.
   it("aPageAskedAnewWhileAJudgingPageIsOnItsWayReplacesTheList", async () => {
     const model = await readBackAndQueued();
-    const pages = gate("GET", TALK_POST, page(LISTED_AFTER, true));
+    const pages = gate("GET", TALK_POST, page(LISTED_ANEW, true));
     const before = gets();
     await flow.flush();
     await ticks(flow);
@@ -1690,12 +1887,12 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     model.changed({ messages: [], resynced: true, unread: false });
     pages.open();
     await settle();
-    expect([gets() - before, ids(model), view(model).more]).toEqual([2, ["m-2", "m-3", M], true]);
+    expect([gets() - before, ids(model), view(model).more]).toEqual([2, ["m-1", "m-2", M], false]);
   });
 
   // E6: a fetch that failed runs again once hera is heard, as what it was asked for: the judging page that did not come
-  // joins when it comes, and a page asked anew that did not come replaces. hera is heard by a change of the stream that
-  // names another chat, and by one that names this chat and brings nothing.
+  // joins when it comes, and a page asked anew that did not come is the chat from its oldest message on. hera is heard by
+  // a change of the stream that names another chat, and by one that names this chat and brings nothing.
   for (const [how, heard] of [["heardHera", (model: ChatModel) => model.heardHera()], ["changed", (model: ChatModel) => model.changed(NOTHING)]] as const) {
     it("aJudgingPageThatDidNotComeJoinsWhenItIsReadAgain (" + how + ")", async () => {
       const model = await readBackAndQueued();
@@ -1704,7 +1901,7 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
       await flow.flush();
       await ticks(flow);
       expect([gets() - before, ids(model), view(model).line]).toEqual([1, ["m-1", "m-2", "m-3"], OFFLINE]);
-      f.on("GET", TALK_POST, page(LISTED_AFTER, true));
+      f.on("GET", TALK_POST, page(LISTED_ANEW, true));
       heard(model);
       await settle();
       expect([gets() - before, ids(model), view(model).more, view(model).line]).toEqual([2, ["m-1", "m-2", "m-3", M], false, null]);
@@ -1717,10 +1914,10 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
       model.changed({ messages: [], resynced: true, unread: false });
       await settle();
       expect([gets() - before, ids(model), view(model).line]).toEqual([1, ["m-1", "m-2", "m-3"], OFFLINE]);
-      f.on("GET", TALK_POST, page(LISTED_AFTER.slice(0, 2), true));
+      f.on("GET", TALK_POST, page(LISTED_ANEW.slice(0, 1), true));
       heard(model);
       await settle();
-      expect([gets() - before, ids(model), view(model).more, view(model).line]).toEqual([2, ["m-2", "m-3"], true, QUEUED]);
+      expect([gets() - before, ids(model), view(model).more, view(model).line]).toEqual([2, ["m-1", "m-2"], false, QUEUED]);
     });
   }
 
@@ -1828,6 +2025,480 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     await settle();
     expect(f.requests.slice(asked).map((request) => request.method)).toEqual(["GET"]);
     expect(await held(model)).toEqual(["Keep it greppable.\nnext thought", NOT_SENT, "Keep it greppable.\nnext thought"]);
+  });
+
+  // W7's Task 21 (the plan's decision 9, built by default, pending John's Q31): the browser's channel between the two
+  // windows. The window in which John undoes a message tells the others, by the chat's id and the message's, and for a
+  // personal chat whose stored draft took the words, by the words too: the one message of the channel that holds text.
+  // The window whose composer of the chat is open puts them before what it holds, and its own write is the stored draft.
+
+  // A tab's port whose listeners hear what was posted only once `arrive` is called, where `late`: a message that reaches
+  // a busy page after a key of John's. Where not `late` it is the port as it is.
+  function heldBack(port: ChannelPort, late: boolean): { port: ChannelPort; arrive: () => void } {
+    const waiting: (() => void)[] = [];
+    let arrived = !late;
+    return {
+      port: {
+        post: (message) => port.post(message),
+        subscribe: (listener) => port.subscribe((message) => {
+          if (arrived) listener(message);
+          else waiting.push(() => listener(message));
+        }),
+      },
+      arrive: () => {
+        arrived = true;
+        for (const deliver of waiting.splice(0)) deliver();
+      },
+    };
+  }
+
+  // `twoWindows`, each flow with a port of its own on the one channel, this window's a `late` one where the case says so;
+  // `told` is every message a third tab hears on it, and `tab` that third tab's port.
+  interface Told extends Windows { told: JsonValue[]; tab: ChannelPort; arrive: () => void }
+  async function onOneChannel(text: string, late: boolean = false): Promise<Told> {
+    const channel = new TestChannel(), told: JsonValue[] = [], tab = channel.port();
+    tab.subscribe((message) => told.push(message));
+    const own = heldBack(channel.port(), late);
+    return { ...(await twoWindows(text, { mine: own.port, other: channel.port() })), told, tab, arrive: own.arrive };
+  }
+
+  // hera takes the queued message at the other window's flush, under the hold H, and drops that hold at John's Undo there.
+  function heraTakesAndDrops(): void {
+    offline = false;
+    f.on("POST", TALK_POST, accepted(H, TALK, { message_id: M }));
+    f.on("DELETE", holdOf(H), cancelled(H, TALK));
+  }
+
+  // The words go again from this composer under a new id, A, and never under M, which hera has bound: Send has waited
+  // its time where the words were joined to what the composer held (the fix wave's W7).
+  async function goesAgainUnderANewId(model: ChatModel, text: string): Promise<void> {
+    model.typed(text);
+    await settled();
+    f.on("POST", TALK_POST, accepted(G, TALK));
+    await model.send(tap(model));
+    expect([sentBodies().map((body) => body.message_id), sentBody(-1).text]).toEqual([[M, A], text]);
+  }
+
+  it("anUndoInTheOtherWindowReachesTheOpenComposer", async () => {
+    nextIds = [M, A];
+    const { model, mine, other, told, tab } = await onOneChannel("Keep it greppable.");
+    heraTakesAndDrops();
+    f.on("GET", TALK_POST, page([taken("Keep it greppable.")]));
+    await other.flush();
+    await settle();
+    // This window reads the departure, and hera's page lists the message in its hold: nothing comes back, and nothing was told.
+    await ticks(mine);
+    expect([await held(model), ids(model), told]).toEqual([["", null, null], [M], []]);
+    model.typed("next thought");
+    await settle();
+    // John undoes it in the other window, which has no composer of the chat: its flow writes the words to the stored
+    // draft and tells the channel, and the composer John left open here has them at once, before what it held.
+    expect(await other.undo()).toEqual({ type: "undone" });
+    await settle();
+    expect(told).toEqual([{ t: "undone", chat: TALK, message: M, text: "Keep it greppable." }]);
+    expect(await held(model)).toEqual(["Keep it greppable.\nnext thought", null, "Keep it greppable.\nnext thought"]);
+    // His next keys here, in the words that came back, keep them in both.
+    const edited = "Keep it greppable, please.\nnext thought";
+    model.typed(edited);
+    await settle();
+    expect(await held(model)).toEqual([edited, null, edited]);
+    // The same Undo told a second time brings its words no second time, though he has changed them since.
+    tab.post({ t: "undone", chat: TALK, message: M, text: "Keep it greppable." });
+    await settle();
+    expect(await held(model)).toEqual([edited, null, edited]);
+    // The stream brings hera's copy as undone: it leaves the list, and nothing of the composer changes.
+    incoming(model, { ...undone("Keep it greppable."), rev: 2 });
+    expect([await held(model), ids(model)]).toEqual([[edited, null, edited], []]);
+    await goesAgainUnderANewId(model, "Keep it greppable.");
+  });
+
+  // The plan's Review Focus 2, and the race that only the channel closes: the other window's flow wrote the undone words
+  // to the stored draft, and John's key here, typed before this window read the departure, wrote the composer over them.
+  // No store holds the words by then, and hera lists the id as undone: without the telling nothing would come back.
+  it("aKeyTypedBeforeTheDepartureWasReadLosesNothing", async () => {
+    nextIds = [M, A];
+    const { model, mine, other, arrive } = await onOneChannel("Keep it greppable.", true);
+    heraTakesAndDrops();
+    await other.flush();
+    await settle();
+    expect(await other.undo()).toEqual({ type: "undone" });
+    await settle();
+    expect([await drafts.get(TALK), view(model).draft, view(model).line]).toEqual(["Keep it greppable.", "", QUEUED]);
+    // The key first: the composer's own write falls on the stored draft.
+    model.typed("n");
+    await settle();
+    expect(await held(model)).toEqual(["n", QUEUED, "n"]);
+    // Then the message: the composer holds the undone words before the key's, and so does the store. The message waits
+    // no longer, and its line goes.
+    arrive();
+    await settle();
+    expect(await held(model)).toEqual(["Keep it greppable.\nn", null, "Keep it greppable.\nn"]);
+    // This window reads the departure only now. The message is this model's to follow no longer: no store is read for
+    // it, hera is asked nothing, and nothing comes back a second time.
+    const read = vi.spyOn(drafts, "get"), asked = gets();
+    await ticks(mine);
+    expect([read.mock.calls.length, gets() - asked]).toEqual([0, 0]);
+    read.mockRestore();
+    expect([await held(model), ids(model)]).toEqual([["Keep it greppable.\nn", null, "Keep it greppable.\nn"], []]);
+    await goesAgainUnderANewId(model, "Keep it greppable.");
+  });
+
+  // C1.6: the one message of the channel that holds text is a personal chat's. A Positron chat's Undo is told by the two
+  // ids alone, and its words go into the flow's own memory, for the chat's next composer, either way: where no screen
+  // draws the chat (J47, Task 20), and where the chat turned Positron after its message was queued, so that whoever puts
+  // the text back still takes it for one a draft may keep (the whole-branch review's C22; W7's fix wave, Task 52).
+  it("noWordOfAPositronChatIsPostedOnTheChannel", async () => {
+    const locks = new TestLocks(), channel = new TestChannel(), told: JsonValue[] = [];
+    channel.port().subscribe((message) => told.push(message));
+    const mine = await flowOver({ locks, channel: channel.port() });
+    const other = await flowOver({ locks, channel: channel.port(), outbox: new Outbox(db, DEVICE), drafts: new DraftStore(db) });
+    // The chat is open in both windows. John sends in this one, leaves the chat, and undoes the message.
+    const chat = item("chat-discussion", { positron: true });
+    const sent = await open(chat, [], depsOver(mine, outbox)), watching = await open(chat, [], depsOver(other, outbox));
+    f.on("POST", TALK_POST, accepted(H, TALK));
+    f.on("DELETE", holdOf(H), cancelled(H, TALK));
+    sent.typed("Retry the shard on gpu-7.");
+    await sent.send(tap(sent));
+    sent.undrawn();
+    expect(await mine.undo()).toEqual({ type: "undone" });
+    await settle();
+    expect(told).toEqual([{ t: "undone", chat: TALK, message: M }]);
+    // The words stay in the memory of the window that undid, and the other window's open composer is handed none.
+    expect([view(watching).draft, view(watching).line, await recordsOf("drafts")]).toEqual(["", null, []]);
+    expect(mine.takeTextsBack(TALK)).toEqual([{ text: "Retry the shard on gpu-7.", id: null }]);
+    // A chat the session holds as Positron by the time its message's Undo puts the text back, though the caller could
+    // store it: the same two ids, and no word. The words are kept as the first were, in the memory of the window that
+    // put them back, handed out once, and no store holds them.
+    snapshots.set(CHAT, withheldForm(item("chat-handover", { positron: true })));
+    await other.putTextBack("Skip lane seven.", CHAT, null, true, A);
+    await settle();
+    expect(told).toEqual([{ t: "undone", chat: TALK, message: M }, { t: "undone", chat: CHAT, message: A }]);
+    expect(JSON.stringify(told)).not.toMatch(/Retry|shard|gpu|Skip|lane|seven/);
+    expect([other.takeTextsBack(CHAT), other.takeTextsBack(CHAT), mine.takeTextsBack(CHAT)]).toEqual([[{ text: "Skip lane seven.", id: null }], [], []]);
+    expect(await recordsOf("drafts")).toEqual([]);
+    // A personal chat's model that no screen draws tells its own Undo with the words (C23, the next test). One whose chat
+    // turned Positron inside the hold, before anyone told the model so, tells the two ids alone: it is no composer for
+    // that Undo, and the words are the flow's to keep, in memory.
+    nextIds = [B];
+    f.on("GET", PROSE_POST, page([]));
+    f.on("POST", PROSE_POST, accepted(G, PROSE));
+    f.on("DELETE", holdOf(G), cancelled(G, PROSE));
+    const turning = await open(item("prose-chat"), null, depsOver(mine, outbox));
+    turning.typed("Keep the gpu-7 shard.");
+    await turning.send(tap(turning));
+    turning.undrawn();
+    await settle();
+    snapshots.set(PROSE, withheldForm(item("prose-chat", { positron: true, rev: 2 })));
+    expect(await mine.undo()).toEqual({ type: "undone" });
+    await settle();
+    expect(told.at(-1)).toEqual({ t: "undone", chat: PROSE, message: B });
+    expect(JSON.stringify(told)).not.toMatch(/Retry|shard|gpu|Skip|lane|seven|Keep/);
+    expect([view(turning).draft, mine.takeTextsBack(PROSE), await recordsOf("drafts")]).toEqual(["", [{ text: "Keep the gpu-7 shard.", id: null }], []]);
+  });
+
+  // The whole-branch review's C23 (W7's fix wave, Task 52): the plan's decision 9 for the ordinary Undo, the one pressed
+  // on the stream's strip. John sends a message in a personal chat, leaves the chat inside the hold, and undoes it: the
+  // model that sent it, kept for that hold with no screen drawing it, takes the words into its own composer and so into
+  // the stored draft, and through no `putTextBack`. The other window has the chat open, and its composer's next write
+  // would replace that stored draft: so this Undo is told on the channel too, with the words, and the composer John left
+  // open there has them at once, before what it holds, once.
+  it("anUndoIntoAPersonalChatsUndrawnModelIsToldToTheOtherWindows", async () => {
+    nextIds = [M, A];
+    const locks = new TestLocks(), channel = new TestChannel(), told: JsonValue[] = [];
+    channel.port().subscribe((message) => told.push(message));
+    const mine = await flowOver({ locks, channel: channel.port() });
+    const other = await flowOver({ locks, channel: channel.port(), outbox: new Outbox(db, DEVICE), drafts: new DraftStore(db) });
+    // The chat is open in both windows. John sends in this one, and has half a thought typed in the other.
+    const chat = item("chat-discussion");
+    const sent = await open(chat, [], depsOver(mine, outbox)), watching = await open(chat, [], depsOver(other, outbox));
+    f.on("POST", TALK_POST, inTurn(accepted(H, TALK), accepted(G, TALK)));
+    f.on("DELETE", holdOf(H), cancelled(H, TALK));
+    f.on("DELETE", holdOf(G), cancelled(G, TALK));
+    sent.typed("Keep it greppable.");
+    await sent.send(tap(sent));
+    await settle();
+    watching.typed("next thought");
+    await settle();
+    expect([view(sent).draft, await held(watching), told]).toEqual(["", ["next thought", null, "next thought"], []]);
+    // He leaves the chat in this window, and undoes the message on the stream's strip: the model no screen draws has
+    // the words, the channel carries them, and the other window's composer and the stored draft hold them once.
+    sent.undrawn();
+    expect(await mine.undo()).toEqual({ type: "undone" });
+    await settle();
+    expect(told).toEqual([{ t: "undone", chat: TALK, message: M, text: "Keep it greppable." }]);
+    expect(view(sent).draft).toBe("Keep it greppable.");
+    expect(await held(watching)).toEqual(["Keep it greppable.\nnext thought", null, "Keep it greppable.\nnext thought"]);
+    // His next key there keeps them, and the same Undo told a second time brings them no second time.
+    const edited = "Keep it greppable, please.\nnext thought";
+    watching.typed(edited);
+    await settle();
+    channel.port().post({ t: "undone", chat: TALK, message: M, text: "Keep it greppable." });
+    await settle();
+    expect(await held(watching)).toEqual([edited, null, edited]);
+
+    // A model that a screen draws tells nothing of its Undo: the words are in the composer John looks at.
+    const toldSoFar = [...told];
+    sent.drawnAnew();
+    sent.typed("Size least.");
+    await settled();
+    await sent.send(tap(sent));
+    expect(sentBodies().map((body) => body.message_id)).toEqual([M, A]);
+    expect(await mine.undo()).toEqual({ type: "undone" });
+    await settle();
+    expect([view(sent).draft, told]).toEqual(["Size least.", toldSoFar]);
+  });
+
+  // W3's A3. Two messages of this window's wait in the outbox, and the other window moves both to the stored draft at
+  // their expiry, between two of this window's readings. Judged one by one, neither is the stored draft's text before
+  // what the composer holds, and both would wait for hera's page, which at an expiry usually does not come. Judged
+  // together against one read of the stored draft, both come back, as the stored draft has them, each under its id.
+  async function twoQueued(ports: { mine?: ChannelPort; other?: ChannelPort } = {}): Promise<Windows> {
+    nextIds = [M, A];
+    const windows = await twoWindows("Keep it greppable.", ports);
+    // A second later, so that the outbox lists the two in the order John wrote them.
+    await clock.advance(1000);
+    windows.model.typed("And the cache size?");
+    await windows.model.send(tap(windows.model));
+    expect([view(windows.model).draft, view(windows.model).line, (await outbox.all()).map((entry) => entry.id)]).toEqual(["", QUEUED, [M, A]]);
+    return windows;
+  }
+
+  it("twoMessagesMovedBetweenTwoReadingsBothComeBack", async () => {
+    const channel = new TestChannel();
+    const { model, mine, other } = await twoQueued({ mine: channel.port(), other: channel.port() });
+    model.typed("next thought");
+    await settle();
+    f.on("GET", TALK_POST, { fail: true });
+    await clock.advance(601_000);
+    await ticks(other);
+    const moved = "And the cache size?\nKeep it greppable.\nnext thought";
+    expect([await outbox.all(), await drafts.get(TALK), view(model).draft]).toEqual([[], moved, "next thought"]);
+    const read = vi.spyOn(drafts, "get");
+    await ticks(mine);
+    expect(read.mock.calls).toHaveLength(1);
+    read.mockRestore();
+    // hera's page did not come, and both stand in the composer all the same, as the other window put them.
+    expect(await held(model)).toEqual([moved, OFFLINE, moved]);
+    // John's next key keeps both in both.
+    model.typed(moved + ".");
+    await settle();
+    expect(await held(model)).toEqual([moved + ".", OFFLINE, moved + "."]);
+    // hera answers again and lists neither: each pair stays, and each text goes again under the id it was queued under.
+    offline = false;
+    f.on("GET", TALK_POST, page([]));
+    model.heardHera();
+    await settle();
+    expect(await held(model)).toEqual([moved + ".", NOT_SENT, moved + "."]);
+    // The words were joined to what the composer held, so Send has waited its time (the fix wave's W7).
+    await settled();
+    f.on("POST", TALK_POST, inTurn(accepted(H, TALK), accepted(G, TALK)));
+    model.typed("And the cache size?");
+    await model.send(tap(model));
+    model.typed("Keep it greppable.");
+    await model.send(tap(model));
+    expect(sentBodies().map((body) => [body.message_id, body.text])).toEqual([[A, "And the cache size?"], [M, "Keep it greppable."]]);
+  });
+
+  // The same two, where the composer had read the stored draft before the departure was read, as its screen does when the
+  // page may show text again: both stand at its head, one after the other, and neither is put back a second time.
+  it("twoMovedMessagesTheComposerAlreadyHoldsArePutBackNoSecondTime", async () => {
+    const { model, mine, other } = await twoQueued();
+    f.on("GET", TALK_POST, { fail: true });
+    await clock.advance(601_000);
+    await ticks(other);
+    const moved = "And the cache size?\nKeep it greppable.";
+    await model.load();
+    expect(await held(model)).toEqual([moved, OFFLINE, moved]);
+    const written = vi.spyOn(drafts, "set");
+    await ticks(mine);
+    offline = false;
+    f.on("GET", TALK_POST, page([]));
+    model.heardHera();
+    await settle();
+    expect([await held(model), written.mock.calls]).toEqual([[moved, NOT_SENT, moved], []]);
+    written.mockRestore();
+    f.on("POST", TALK_POST, accepted(H, TALK));
+    model.typed("Keep it greppable.");
+    await model.send(tap(model));
+    expect([posts().length, sentBody(-1).message_id]).toEqual([1, M]);
+  });
+
+  // The line `Not sent` goes with an undone message's pair only where no other text is kept under an id (the fix wave's
+  // re-review): another text's line is still true of words John sees. Here the other window's message never reaches this
+  // one in time, so the words come back by the stored draft, kept at their departure, and hera's page lets the pair go.
+  it("lettingAnUndonePairGoKeepsTheLineOfAnotherKeptText", async () => {
+    nextIds = [M, A];
+    const { model, mine, other, arrive } = await onOneChannel("Keep it greppable.", true);
+    heraTakesAndDrops();
+    await other.flush();
+    await settle();
+    expect(await other.undo()).toEqual({ type: "undone" });
+    await settle();
+    const late = gate("GET", TALK_POST, page([undone("Keep it greppable.")]));
+    await ticks(mine);
+    expect(await held(model)).toEqual(["Keep it greppable.", NOT_SENT, "Keep it greppable."]);
+    // Another text comes back to the composer under an id of its own, as this window's flow hands one back.
+    model.takeBack("And the cache size?", NOT_SENT, B);
+    const both = "And the cache size?\nKeep it greppable.";
+    expect([view(model).draft, view(model).line]).toEqual([both, NOT_SENT]);
+    // hera lists the first as undone: its pair goes, and the line stays, the other text being kept still.
+    late.open();
+    await settle();
+    expect([await held(model), ids(model)]).toEqual([[both, NOT_SENT, both], []]);
+    // The other window's telling arrives at last, of words this composer has already: nothing comes back twice.
+    arrive();
+    await settle();
+    expect(await held(model)).toEqual([both, NOT_SENT, both]);
+    // The other text goes under the id it is kept by, and the undone words under a new one.
+    await settled();
+    f.on("POST", TALK_POST, inTurn(accepted(G, TALK), accepted(H2, TALK)));
+    model.typed("And the cache size?");
+    await model.send(tap(model));
+    model.typed("Keep it greppable.");
+    await model.send(tap(model));
+    expect(sentBodies().map((body) => body.message_id)).toEqual([M, B, A]);
+  });
+
+  // Where the words came back by the stored draft first and the telling arrives while their pair is still kept, the
+  // telling lets the pair go, as hera's list would: the words stand once, with no id and no line.
+  it("anUndoToldOfWordsTheComposerTookFromTheStoredDraftLetsTheirPairGo", async () => {
+    nextIds = [M, A];
+    const { model, mine, other, arrive } = await onOneChannel("Keep it greppable.", true);
+    heraTakesAndDrops();
+    await other.flush();
+    await settle();
+    expect(await other.undo()).toEqual({ type: "undone" });
+    await settle();
+    const late = gate("GET", TALK_POST, page([undone("Keep it greppable.")]));
+    await ticks(mine);
+    expect(await held(model)).toEqual(["Keep it greppable.", NOT_SENT, "Keep it greppable."]);
+    arrive();
+    await settle();
+    expect(await held(model)).toEqual(["Keep it greppable.", null, "Keep it greppable."]);
+    late.open();
+    await settle();
+    expect([await held(model), ids(model)]).toEqual([["Keep it greppable.", null, "Keep it greppable."], []]);
+    await goesAgainUnderANewId(model, "Keep it greppable.");
+  });
+
+  // And where the composer read the stored draft itself before the telling arrived, as its screen does when the page may
+  // show text again: the words stand at its head with no id, and the telling puts them there no second time.
+  it("anUndoToldOfWordsTheComposerReadFromTheStoredDraftPutsNothingBackTwice", async () => {
+    nextIds = [M, A];
+    const { model, mine, other, arrive } = await onOneChannel("Keep it greppable.", true);
+    heraTakesAndDrops();
+    await other.flush();
+    await settle();
+    expect(await other.undo()).toEqual({ type: "undone" });
+    await settle();
+    await model.load();
+    expect(await held(model)).toEqual(["Keep it greppable.", QUEUED, "Keep it greppable."]);
+    arrive();
+    await settle();
+    expect(await held(model)).toEqual(["Keep it greppable.", null, "Keep it greppable."]);
+    await ticks(mine);
+    expect(await held(model)).toEqual(["Keep it greppable.", null, "Keep it greppable."]);
+    await goesAgainUnderANewId(model, "Keep it greppable.");
+  });
+
+  // W7's Task 53 (Task 21's two minors, left for the fix wave). First: the page that judges the awaited messages judges
+  // them together, as a departure's one read of the stored draft does (`standingAtHead`). Two of this window's left the
+  // outbox while the store said nothing of them, John's key having written the composer over the stored draft, and hera's
+  // page did not come: both are awaited. He then typed both again, one under the other, with more under them. Judged one
+  // by one, the first was kept at the head and the second, which stands under it, was put back before both: its words
+  // twice. Judged together, each is kept under its id where it stands, nothing is put back, and nothing is written.
+  it("twoAwaitedMessagesThatStandAtTheComposersHeadWhenThePageLandsAreBothKept", async () => {
+    const { model, mine, other } = await twoQueued();
+    await clock.advance(601_000);
+    await ticks(other);
+    model.typed("n");
+    await settle();
+    f.on("GET", TALK_POST, { fail: true });
+    await ticks(mine);
+    expect(await held(model)).toEqual(["n", OFFLINE, "n"]);
+    const both = "Keep it greppable.\nAnd the cache size?\nand more";
+    model.typed(both);
+    await settle();
+    expect(await held(model)).toEqual([both, OFFLINE, both]);
+    const written = vi.spyOn(drafts, "set");
+    offline = false;
+    f.on("GET", TALK_POST, page([]));
+    model.heardHera();
+    await settle();
+    expect([await held(model), written.mock.calls]).toEqual([[both, NOT_SENT, both], []]);
+    written.mockRestore();
+    // Each text goes again under the id it was queued under.
+    await settled();
+    f.on("POST", TALK_POST, inTurn(accepted(H, TALK), accepted(G, TALK)));
+    model.typed("Keep it greppable.");
+    await model.send(tap(model));
+    model.typed("And the cache size?");
+    await model.send(tap(model));
+    expect(sentBodies().map((body) => [body.message_id, body.text])).toEqual([[M, "Keep it greppable."], [A, "And the cache size?"]]);
+  });
+
+  // Second: a telling that lands while the model's first read of the stored draft is under way. The other window's flow
+  // wrote the undone words before what the store held, and tells of them; the composer, empty still, takes them from the
+  // telling, and the read then ends on a stored draft that begins with the same words. They are the same words: the
+  // stored draft's rest is joined under what the composer holds, and the words stand once, in the composer and in the
+  // store. What John typed in that moment stays between them; and a stored draft that does not begin with the told words
+  // is joined whole, as before.
+  it("aTellingDuringTheFirstReadOfTheStoredDraftLeavesItsWordsOnce", async () => {
+    const cases: [string, string | null, string][] = [
+      ["Keep it greppable.\nan earlier thought", null, "Keep it greppable.\nan earlier thought"],
+      ["Keep it greppable.\nan earlier thought", "half a thought", "Keep it greppable.\nhalf a thought\nan earlier thought"],
+      ["Keep it greppable.", null, "Keep it greppable."],
+      ["an earlier thought", null, "Keep it greppable.\nan earlier thought"],
+    ];
+    for (const [stored, typed, both] of cases) {
+      await drafts.set(TALK, stored, { positron: false });
+      const reads = heldReads();
+      f.on("GET", TALK_POST, page([]));
+      const model = new ChatModel(item("chat-discussion"), deps);
+      const loading = model.load();
+      await until(() => reads.asked() === 1);
+      if (typed !== null) model.typed(typed);
+      model.undoneElsewhere(B, "Keep it greppable.");
+      expect(view(model).draft, stored).toBe(typed === null ? "Keep it greppable." : "Keep it greppable.\n" + typed);
+      reads.open();
+      await loading;
+      await settle();
+      vi.restoreAllMocks();
+      expect(await held(model), stored + " | " + String(typed)).toEqual([both, null, both]);
+      model.close();
+    }
+  });
+
+  // The channel is every tab's, for whatever the tabs tell each other: a message of any other shape, and one of another
+  // chat, is no telling to this composer. And the two ids alone bring no word: a pair kept under that id goes, hera
+  // having bound it, and the words under it stay.
+  it("aMessageOfAnotherShapeOrAnotherChatTellsTheComposerNothing", async () => {
+    nextIds = [A];
+    const channel = new TestChannel(), tab = channel.port();
+    const model = await open(item("chat-discussion"), [], depsOver(await flowOver({ channel: channel.port() }), outbox));
+    await settled();                                                  // the first drawing has had its time (W7's Task 22)
+    model.takeBack("Keep it greppable.", NOT_SENT, M);
+    await settle();
+    const others: JsonValue[] = [null, "undone", ["undone", TALK, M], { t: "settings" }, { t: "undone" }, { t: "undone", chat: TALK },
+      { t: "undone", message: M, text: "No chat." }, { t: "undone", chat: TALK, message: 7, text: "No id." }, { t: "undone", chat: TALK, message: B, text: 7 },
+      { t: "undone", chat: TALK, message: B, text: null }, { t: "undo", chat: TALK, message: B, text: "Another word." },
+      { t: "undone", chat: CHAT, message: B, text: "Another chat's." }];
+    for (const message of others) tab.post(message);
+    await settle();
+    expect(await held(model)).toEqual(["Keep it greppable.", NOT_SENT, "Keep it greppable."]);
+    tab.post({ t: "undone", chat: TALK, message: M });
+    await settle();
+    expect(await held(model)).toEqual(["Keep it greppable.", NOT_SENT, "Keep it greppable."]);
+    f.on("POST", TALK_POST, accepted(H, TALK));
+    await model.send(tap(model));
+    expect([posts().length, sentBody(-1).message_id]).toEqual([1, A]);
+    // A closed flow hears nothing more, and a closed model is told nothing.
+    const closing = await flowOver({ channel: channel.port() });
+    const closed = await open(item("chat-discussion"), [], depsOver(closing, outbox));
+    closing.close();
+    tab.post({ t: "undone", chat: TALK, message: B, text: "After the close." });
+    await settle();
+    expect(view(closed).draft).toBe("");
   });
 });
 
@@ -2028,6 +2699,132 @@ describe("the fix wave's cases: what moves the chat's bottom", () => {
     await model.send(tap(model));
     expect(posts()).toHaveLength(1);
   });
+
+  // W7's Task 22: Send armed at a chat's first drawing by text John did not type in that drawing. A chat that opens on
+  // a stored draft shows Send where a moment ago another screen stood, over words he has not read there: the second tap
+  // of a double tap on the chat's row would send them. Send takes no press for a settle time from the moment the text
+  // stands in the composer, and the view says so.
+  it("sendTakesNoPressForItsSettleTimeInAChatThatOpensOnAStoredDraft", async () => {
+    f.on("POST", POST, { status: 202, json: ACCEPTED });
+    await drafts.set(CHAT, "Skip them and migrate.", { positron: false });
+    const model = await open(item("chat-handover"), rawMessagesOf(CHAT));
+    expect(view(model)).toMatchObject({ draft: "Skip them and migrate.", bottom: { type: "send" }, sendWaits: true });
+    await model.send(tap(model));
+    expect(await model.sendThenNext(tap(model))).toBe(false);
+    expect(posts(), "neither Send nor its chord takes a press inside the wait").toHaveLength(0);
+    await clock.advance(SETTLE_MS - 1);
+    await model.send(tap(model));
+    expect([posts().length, view(model).sendWaits]).toEqual([0, true]);
+    // The time is over by itself: the view says so, and Send sends the draft, once.
+    await clock.advance(1);
+    expect(view(model).sendWaits).toBe(false);
+    await model.send(tap(model));
+    expect([posts().length, sentBody(-1).text, view(model).draft]).toEqual([1, "Skip them and migrate.", ""]);
+  });
+
+  // His own key makes the words his in this drawing: his hands are on the keys, and Send takes a press at once. A
+  // text the model joins to his own is another matter, and that wait his typing does not end (W7 of the fix wave).
+  it("andTakesOneAtOnceAfterJohnTypes", async () => {
+    nextIds = [M, B];
+    f.on("POST", POST, inTurn({ status: 202, json: ACCEPTED }, accepted(G, CHAT)));
+    await drafts.set(CHAT, "Skip them and migrate.", { positron: false });
+    const model = await open(item("chat-handover"), rawMessagesOf(CHAT));
+    expect(view(model)).toMatchObject({ draft: "Skip them and migrate.", sendWaits: true });
+    model.typed("Skip them and migrate. Now.");
+    expect(view(model)).toMatchObject({ draft: "Skip them and migrate. Now.", bottom: { type: "send" }, sendWaits: false });
+    await model.send(tap(model));
+    expect([posts().length, sentBody(-1).text]).toEqual([1, "Skip them and migrate. Now."]);
+    // A text that comes back before what he typed is joined to it by the model: Send waits, and a key of his ends nothing of that.
+    await settled();
+    model.typed("And then");
+    model.takeBack("came back", NOT_SENT, A);
+    expect(view(model)).toMatchObject({ draft: "came back\nAnd then", sendWaits: true });
+    model.typed("came back\nAnd then stop");
+    expect(view(model).sendWaits).toBe(true);
+    await model.send(tap(model));
+    expect(posts()).toHaveLength(1);
+    await settled();
+    await model.send(tap(model));
+    expect([posts().length, sentBody(-1).text]).toEqual([2, "came back\nAnd then stop"]);
+  });
+
+  // The same at a first drawing that a text handed back arms: a message whose send was lost waited in the outbox for
+  // its chat's composer, and the chat's next opening takes it, under `Not sent \u00B7 Send`.
+  it("sendTakesNoPressForItsSettleTimeInAChatThatOpensOnATextHandedBack", async () => {
+    f.on("POST", TALK_POST, { fail: true });
+    const talk = await open(item("chat-discussion"), [message("m-999", 999)]);
+    talk.typed("Keep it greppable.");
+    await talk.send(tap(talk));
+    talk.close();
+    await clock.advance(601_000);
+    await flow.moveExpiredMessages(clock.now());
+    await settle();
+    f.on("POST", TALK_POST, accepted(H, TALK));
+    const again = await open(item("chat-discussion"), [message("m-999", 999)]);
+    await settle();
+    expect(view(again)).toMatchObject({ draft: "Keep it greppable.", line: NOT_SENT, bottom: { type: "send" }, sendWaits: true });
+    await again.send(tap(again));
+    expect(posts(), "the lost send and nothing after it").toHaveLength(1);
+    await settled();
+    expect(view(again).sendWaits).toBe(false);
+    await again.send(tap(again));
+    expect([posts().length, sentBody(-1).message_id]).toEqual([2, M]);
+  });
+
+  // And at the first drawing of a screen that takes a model the session kept, with the words its composer holds: they
+  // were typed in an earlier drawing, or came back while no screen drew the model. A kept model whose composer is empty
+  // arms nothing, and holds nothing of Send.
+  it("sendTakesNoPressForItsSettleTimeWhenAnotherScreenTakesAModelThatHoldsText", async () => {
+    f.on("POST", POST, { status: 202, json: ACCEPTED });
+    const model = await open(item("chat-handover"), rawMessagesOf(CHAT));
+    await settled();
+    model.undrawn();
+    model.drawnAnew();
+    expect(view(model)).toMatchObject({ draft: "", waits: true, sendWaits: false });
+    await settled();
+    model.typed("half a thought");
+    expect(view(model)).toMatchObject({ bottom: { type: "send" }, sendWaits: false });
+    model.undrawn();
+    await clock.advance(5000);
+    model.drawnAnew();
+    expect(view(model)).toMatchObject({ draft: "half a thought", bottom: { type: "send" }, waits: true, sendWaits: true });
+    await model.send(tap(model));
+    expect(posts()).toHaveLength(0);
+    await settled();
+    expect(view(model)).toMatchObject({ waits: false, sendWaits: false });
+    await model.send(tap(model));
+    expect([posts().length, sentBody(-1).text]).toEqual([1, "half a thought"]);
+  });
+
+  // W7's Task 22 (the fix wave's m25, first half): under a chat that takes no text the bottom offers Pane where a
+  // session asks the chat, before Not a question and the leaving, which stand further along for it. Its coming and its
+  // going follow the item's asker, and each is a move of the bottom: the writes there wait their time.
+  it("thePaneButtonsComingIsAMoveOfTheBottom", async () => {
+    f.on("POST", "/v1/chats/" + CHAT + "/done", accepted(G, CHAT, { op: "done" }));
+    const asked = withMarks(item("chat-handover"), { needs_pane: "Chat with this session in the pane for now." });
+    expect(asked.asker.session_id).not.toBeNull();
+    const unasked: Item = { ...asked, asker: { ...asked.asker, session_id: null } };
+    const model = await open(unasked, rawMessagesOf(CHAT));
+    await settled();
+    expect(view(model)).toMatchObject({ bottom: { type: "needsPane" }, offersPane: false, waits: false });
+    await clock.advance(1000);
+    snapshots.set(CHAT, { ...asked, rev: asked.rev + 1 });
+    model.changed(NOTHING);
+    expect(view(model)).toMatchObject({ bottom: { type: "needsPane" }, offersPane: true, waits: true });
+    expect(model.still.until).toBe(clock.now() + SETTLE_MS);
+    await model.leave();
+    expect(posts(), "the leaving inside the wait writes nothing").toHaveLength(0);
+    await settled();
+    expect(view(model).waits).toBe(false);
+    // Its going is such a move too.
+    snapshots.set(CHAT, { ...unasked, rev: asked.rev + 2 });
+    model.changed(NOTHING);
+    expect(view(model)).toMatchObject({ offersPane: false, waits: true });
+    expect(model.still.until).toBe(clock.now() + SETTLE_MS);
+    // A chat that takes text has its composer there, and offers no Pane in its bottom, whoever asks it.
+    const talking = await open(item("chat-discussion"), rawMessagesOf(TALK));
+    expect([item("chat-discussion").asker.session_id === null, view(talking).bottom.type, view(talking).offersPane]).toEqual([false, "doneForNow", false]);
+  });
 });
 
 // The residual round's E10: three clauses of the fix wave's W13 and W14 that could be taken out with every test green. Each
@@ -2097,6 +2894,255 @@ describe("the fix wave's cases: a Positron chat's model at its close and at a pu
     expect([gets(), f.requests.at(-1)?.path]).toEqual([1, POST]);
     expect(view(model)).toMatchObject({ positron: false, listed: true, title: "archive-migrate" });
     expect(ids(model)).toHaveLength(4);
+  });
+
+  // W7's Task 20 (John's J47). A model whose screen has gone, kept for the
+  // hold of a message it sent, is told that no screen draws it. A Positron
+  // chat's is then no composer to the flow: its composer goes with it once
+  // the hold has settled, so the words an Undo brings back, and every other
+  // text that comes back for the chat, are the flow's to keep, in memory,
+  // for the composer the chat opens next. A screen that takes the model
+  // again makes it the composer again, and its load takes what the flow
+  // kept. A personal chat's model stays the composer throughout.
+  it("aPositronChatsModelNoScreenDrawsIsNoComposerUntilAScreenTakesItAgain", async () => {
+    f.on("POST", TALK_POST, accepted(H, TALK));
+    f.on("DELETE", holdOf(H), cancelled(H, TALK));
+    const chat = await open(item("chat-discussion", { positron: true }));
+    chat.typed("Retry the shard on gpu-7.");
+    await chat.send(tap(chat));
+    chat.typed("a half thought");
+    expect([chat.pendingHolds, ids(chat)]).toEqual([1, [M]]);
+    chat.undrawn();
+    chat.undrawn();
+    // A text that comes back for the chat is kept by the flow, and the message John undoes leaves the list with its words kept there too.
+    await flow.putTextBack("Came back.", TALK, null, false);
+    expect(view(chat).draft).toBe("a half thought");
+    expect(await flow.undo()).toEqual({ type: "undone" });
+    await settle();
+    expect([view(chat).draft, ids(chat), chat.pendingHolds]).toEqual(["a half thought", [], 0]);
+    // A screen takes the model again, and reads it: the words come back as every text the flow kept does, oldest first, once.
+    chat.drawnAnew();
+    await chat.load();
+    expect([view(chat).draft, view(chat).line, flow.takeTextsBack(TALK)]).toEqual(["Came back.\nRetry the shard on gpu-7.\na half thought", NOT_SENT, []]);
+    // From then on the model is the composer again.
+    await flow.putTextBack("And again.", TALK, null, false);
+    expect([view(chat).draft, flow.takeTextsBack(TALK)]).toEqual(["And again.\nCame back.\nRetry the shard on gpu-7.\na half thought", []]);
+    await settle();
+    expect(await recordsOf("drafts")).toEqual([]);
+
+    // A personal chat's model that no screen draws is the composer still: the text goes into it, and so into the store of drafts.
+    const personal = await open(item("chat-handover"));
+    personal.undrawn();
+    await flow.putTextBack("Keep it greppable.", CHAT, null, true);
+    await settle();
+    expect([view(personal).draft, await drafts.get(CHAT), flow.takeTextsBack(CHAT)]).toEqual(["Keep it greppable.", "Keep it greppable.", []]);
+    // A closed model is told nothing more.
+    personal.close();
+    personal.undrawn();
+    personal.drawnAnew();
+    await flow.putTextBack("After the close.", CHAT, null, true);
+    await settle();
+    expect([view(personal).draft, await drafts.get(CHAT)]).toEqual(["Keep it greppable.", "After the close.\nKeep it greppable."]);
+  });
+});
+
+// W7's Task 22, the parity pass: what a tap names, and what a page asked anew keeps.
+describe("the parity pass's cases: a tap names its chat, and a refetch keeps the earlier pages", () => {
+  const gets = (): number => f.requests.filter((request) => request.method === "GET").length;
+
+  // The fix wave's m18 (a): the record of what a chat's list drew names its chat, and so does the tap taken of it. A send,
+  // a chip's word and a Send again that are handed the tap of another chat's record send nothing, keep nothing and say
+  // nothing: the tap is no press on this chat. That the screen hands a model its own chat's record is then no longer
+  // all that stands between a message and a question John did not read.
+  it("aTapOfAnotherChatSendsNothing", async () => {
+    f.on("POST", POST, { status: 202, json: ACCEPTED });
+    f.on("POST", POST + "/" + JOHNS + "/resend", accepted(G, CHAT));
+    const model = await open(item("chat-handover"), rawMessagesOf(CHAT));
+    const other = await open(item("chat-discussion"), rawMessagesOf(TALK));
+    await settled();
+    const foreign = tap(other)!, own = tap(model)!;
+    expect([foreign.chat, own.chat, own.shown_message_id]).toEqual([TALK, CHAT, "m-2004"]);
+    model.typed("Skip them and migrate.");
+    await model.send(foreign);
+    expect(await model.sendThenNext(foreign)).toBe(false);
+    await model.resend(JOHNS, foreign);
+    model.typed("");
+    await model.sendQuickReply("Yes", foreign);
+    model.typed("Skip them and migrate.");
+    expect([posts().length, await outbox.all(), view(model).draft, view(model).line, view(model).bottom, flow.strip.get()])
+      .toEqual([0, [], "Skip them and migrate.", null, { type: "send" }, null]);
+    // Offline nothing of it is kept for later either.
+    offline = true;
+    await model.send(foreign);
+    expect([await outbox.all(), view(model).line]).toEqual([[], null]);
+    offline = false;
+    // The chat's own tap sends, and names what its own list drew.
+    await model.send(own);
+    expect([posts().length, sentBody(-1).text, sentBody(-1).shown_message_id]).toEqual([1, "Skip them and migrate.", "m-2004"]);
+    await model.resend(JOHNS, own);
+    expect(posts().map((request) => request.path)).toEqual([POST, POST + "/" + JOHNS + "/resend"]);
+  });
+
+  // The Swift tests' chat grown long: `count` messages of the agent's, m-1 to m-count, a second apart, oldest first.
+  const long = (count: number): ChatMessage[] =>
+    Array.from({ length: count }, (_, at) => message("m-" + (at + 1), at + 1, { at: formatWireTime(T0 - 3_600_000 + at * 1000) }));
+  // The ids m-from to m-to, in the list's order.
+  const names = (from: number, to: number): string[] => Array.from({ length: to - from + 1 }, (_, at) => "m-" + (from + at));
+  // hera lists `listed()`, a page at a time as C3.2 has it: the newest 200, or the newest 200 of those placed before the
+  // message whose seq is asked, newest first, and whether older ones remain.
+  function serves(listed: () => readonly ChatMessage[]): void {
+    f.on("GET", TALK_POST, (request) => {
+      const before = new URLSearchParams(request.query).get("before");
+      const placed = before === null ? listed() : listed().filter((one) => one.seq < Number(before));
+      return page(placed.slice(-200).reverse(), placed.length > 200);
+    });
+  }
+  const resynced = (model: ChatModel, ...messages: ChatMessage[]): void => model.changed({ messages, resynced: true, unread: false });
+
+  // A page asked as the chat anew is the chat from its oldest message on. The pages John read back to, older than that
+  // message, stay, and `more` stays as it was: before, each resync and each withheld message cost him every page but
+  // the newest (the fix wave's parked `a refetch replaces the chat's list, earlier pages included`).
+  it("aRefetchKeepsTheEarlierPagesOfAPersonalChat", async () => {
+    let listed = long(450);
+    serves(() => listed);
+    const model = await open(item("chat-discussion"), null);
+    await model.loadEarlier();
+    expect([ids(model), view(model).more]).toEqual([names(51, 450), true]);
+    // A resync, after which hera lists one message more: one page is asked, m-252 to m-451, and the earlier page stays.
+    listed = long(451);
+    const before = gets();
+    resynced(model);
+    await settle();
+    expect([gets() - before, ids(model), view(model).more]).toEqual([1, names(51, 451), true]);
+    // Read back to the chat's first message, `more` is false, and stays so under a page that says older ones remain.
+    await model.loadEarlier();
+    expect([ids(model), view(model).more]).toEqual([names(1, 451), false]);
+    listed = long(452);
+    resynced(model);
+    await settle();
+    expect([ids(model), view(model).more]).toEqual([names(1, 452), false]);
+    // A withheld message, which a personal chat never keeps, asks for the page anew too.
+    listed = long(453);
+    incoming(model, withheld(listed.at(-1)!));
+    await settle();
+    expect([ids(model), view(model).more]).toEqual([names(1, 453), false]);
+    // What the page contradicts goes: from its oldest message on the chat is the page, and hera lists m-400 no longer.
+    listed = long(454).filter((one) => one.message_id !== "m-400");
+    resynced(model);
+    await settle();
+    expect([ids(model), view(model).more]).toEqual([names(1, 454).filter((id) => id !== "m-400"), false]);
+    // A page that does not reach what the chat held is the chat by itself: 300 messages came while the stream was away,
+    // and those between are in no page the chat has. The newest of them, which the resync itself brings, joins the
+    // list before the page comes, and is no proof that the page reaches.
+    listed = long(754);
+    resynced(model, listed.at(-1)!);
+    await settle();
+    expect([ids(model), view(model).more]).toEqual([names(555, 754), true]);
+    // And a page that says no older message remains is the whole chat: what was held before its oldest is hera's no longer.
+    await model.loadEarlier();
+    expect([ids(model), view(model).more]).toEqual([names(355, 754), true]);
+    listed = long(754).slice(-150);
+    resynced(model);
+    await settle();
+    expect([ids(model), view(model).more]).toEqual([names(605, 754), false]);
+  });
+
+  // A resync told while a page is on its way: that page was asked before the resync, and says nothing of what was
+  // missed. It is the chat anew as it was asked, and the resync's note stands for the page asked after it: the newest
+  // message the chat held at the resync, and not the message the resync brought, which joined the list meanwhile.
+  it("aResyncToldWhileAPageIsOnItsWayIsJudgedWithThePageAskedAfterIt", async () => {
+    let listed = long(450);
+    serves(() => listed);
+    const model = await open(item("chat-discussion"), null);
+    await model.loadEarlier();
+    expect([ids(model), view(model).more]).toEqual([names(51, 450), true]);
+    // A page is asked anew, for a withheld message, and held on its way: hera answers it with the 451 it lists by then.
+    let release: () => void = () => {};
+    const waited = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const first = page(long(451).slice(-200).reverse(), true);
+    let asked = 0;
+    f.on("GET", TALK_POST, (request) => {
+      asked += 1;
+      if (asked === 1) return waited.then(() => first);
+      const placed = request.query.includes("before=") ? [] : listed;
+      return page(placed.slice(-200).reverse(), placed.length > 200);
+    });
+    incoming(model, withheld(long(451).at(-1)!));
+    await settle();
+    expect(asked).toBe(1);
+    // The stream was away meanwhile: a resync, which brings the newest of 303 messages more.
+    listed = long(754);
+    resynced(model, listed.at(-1)!);
+    release();
+    await settle();
+    expect([asked, ids(model), view(model).more]).toEqual([2, names(555, 754), true]);
+  });
+
+  // A Positron chat's messages are held in memory alone, and only while the page may show Positron text (C1.6). The
+  // earlier pages stay under a page asked anew while the model holds their text, and no longer: a copy the stream has
+  // told a newer `rev` of, which the page does not bring, is hera's no longer, and a purge takes them all.
+  it("aRefetchOfAPositronChatKeepsOnlyWhatItStillHolds", async () => {
+    let listed = long(450);
+    serves(() => listed);
+    const model = await open(item("chat-discussion", { positron: true }), null);
+    await model.loadEarlier();
+    expect([view(model).positron, ids(model), view(model).more]).toEqual([true, names(51, 450), true]);
+    // The session's next message comes withheld, as the stream brings a Positron chat's: the chat is fetched anew, and the earlier page stays.
+    listed = long(451);
+    incoming(model, withheld(listed.at(-1)!));
+    await settle();
+    expect([ids(model), view(model).more, listedMessage(model, "m-451")?.text]).toEqual([names(51, 451), true, "text"]);
+    // A newer `rev` of a message of the earlier page, which the newest page does not list: the copy held is not what
+    // hera holds, and nothing earlier is kept under it. The page is the chat, and `more` the page's.
+    listed = listed.map((one) => (one.message_id === "m-60" ? { ...one, rev: 2, text: "said again" } : one));
+    incoming(model, withheld(listed[59]!));
+    await settle();
+    expect([ids(model), view(model).more]).toEqual([names(252, 451), true]);
+    // Read back again, the earlier page is hera's newest copy of it; and a purge takes every page.
+    await model.loadEarlier();
+    expect([ids(model), listedMessage(model, "m-60")?.text]).toEqual([names(52, 451), "said again"]);
+    model.forgetPositronText();
+    expect([view(model).listed, ids(model), view(model).more]).toEqual([false, [], false]);
+    listed = long(452);
+    await model.load();
+    expect([view(model).listed, ids(model), view(model).more]).toEqual([true, names(253, 452), true]);
+  });
+});
+
+// W7's Task 23, the parity pass (the fix wave's minor m6; by default, pending John's Q29): typing redraws the composer
+// alone. The list's element is made anew only when what it draws from is another value (ui/chat/MessageList.tsx), and of
+// those the entries are the model's: one list until the messages change, the very array in every view between.
+describe("the parity pass's cases: a keystroke leaves the list as it is", () => {
+  it("aKeystrokeKeepsTheEntriesArrayItself", async () => {
+    const model = await open(item("chat-discussion"), rawMessagesOf(TALK));
+    await settled();
+    const first = view(model), listed = first.entries;
+    expect(listed.length).toBeGreaterThan(0);
+    // Each key is another view, the composer's, and the list in it is the one array: a key that grows the composer by a
+    // row, one that empties it, and one typed while the bottom waits, among them.
+    const views = new Set<ChatView>([first]);
+    for (const text of ["S", "Sk", "Skip", "Skip\nthem", "", "a"]) {
+      model.typed(text);
+      views.add(view(model));
+      expect([view(model).draft, view(model).entries === listed], JSON.stringify(text)).toEqual([text, true]);
+    }
+    expect(views.size).toBe(7);
+    // The messages changed: another array, which every key after it keeps in turn.
+    incoming(model, message("m-2099", 99, { text: "Shall I go on?" }));
+    const joined = view(model).entries;
+    expect([joined === listed, joined.length]).toEqual([false, listed.length + 1]);
+    for (const text of ["ab", "abc"]) {
+      model.typed(text);
+      expect([view(model).draft, view(model).entries === joined], text).toEqual([text, true]);
+    }
+    // A chat that is not listed draws no entry, and the one empty list at every key.
+    const unlisted = new ChatModel(item("chat-handover"), deps);
+    const none = view(unlisted).entries;
+    unlisted.typed("x");
+    unlisted.typed("xy");
+    expect([view(unlisted).listed, view(unlisted).draft, none.length, view(unlisted).entries === none]).toEqual([false, "xy", 0, true]);
   });
 });
 
@@ -2405,6 +3451,7 @@ describe("ChatModelContractTests.swift", () => {
     // draft, the text that comes back goes before them.
     const again = await open(item("chat-discussion"));
     expect([view(again).draft, view(again).bottom]).toEqual(["Append speed most.", { type: "send" }]);
+    await settled();                                                  // Send has waited out the first drawing (W7's Task 22)
     await again.send(tap(again));
     again.typed("And keep it greppable.");
     await settle();
@@ -2415,7 +3462,11 @@ describe("ChatModelContractTests.swift", () => {
     expect(await drafts.get(TALK)).toBe("Append speed most.\nAnd keep it greppable.");
   });
 
-  it("aClosedPositronChatsUndoneTextIsNeverStored", async () => {
+  // The Swift's `aClosedPositronChatsUndoneTextIsNeverStored`, with what John
+  // decided of the words since (J47): no store takes them, as in the Swift,
+  // and where the Swift's flow lets them go, this one keeps them in memory
+  // for the composer the chat opens next, and hands them out once.
+  it("aClosedPositronChatsUndoneTextIsNeverStoredAndIsHandedBackOnce", async () => {
     f.on("POST", TALK_POST, accepted(H, TALK));
     f.on("DELETE", holdOf(H), cancelled(H, TALK));
     const chat = await open(item("chat-discussion", { positron: true }));
@@ -2424,9 +3475,11 @@ describe("ChatModelContractTests.swift", () => {
     chat.close();
     await flow.undo();
     await settle();
-    // hera drops it, and the text does not reach the store: a Positron chat's draft lives in its model alone (C1.6).
+    // hera drops it, and the text does not reach the store: a Positron chat's words live in memory alone (C1.6).
     expect([f.requests.at(-1)!.method, flow.strip.get()]).toEqual(["DELETE", null]);
-    expect([await drafts.get(TALK), await recordsOf("drafts"), flow.takeTextsBack(TALK)]).toEqual([null, [], []]);
+    expect([await drafts.get(TALK), await recordsOf("drafts")]).toEqual([null, []]);
+    expect([flow.takeTextsBack(TALK), flow.takeTextsBack(TALK)]).toEqual([[{ text: "Retry the shard on gpu-7.", id: null }], []]);
+    expect(await recordsOf("drafts")).toEqual([]);
   });
 
   it("takeBackPutsTheTextBeforeWhatWasTypedAndShowsItsLine", async () => {
@@ -2474,6 +3527,7 @@ describe("ChatModelContractTests.swift", () => {
   it("aMessageRefusedAtTheFlushComesBackToItsOpenChat", async () => {
     offline = true;
     const model = await open(item("chat-discussion"));
+    await settled();                                                  // the first drawing has had its time (W7's Task 22)
     model.typed("Keep it greppable.");
     await model.send(tap(model));
     expect([view(model).line, view(model).draft, posts().length]).toEqual([QUEUED, "", 0]);
@@ -2818,7 +3872,7 @@ describe("ChatModelContractTests.swift", () => {
     const chat = await open(item("chat-discussion"));
     await settled();
     await chat.leave();
-    expect([posts().at(-1)!.path, sentBody(-1)]).toEqual(["/v1/chats/" + TALK + "/done", { hold_ms: 3000 }]);
+    expect([posts().at(-1)!.path, sentBody(-1)]).toEqual(["/v1/chats/" + TALK + "/done", { hold_ms: 3000, write_id: A_WRITE_ID }]);
     expect(flow.strip.get()?.text).toBe("Done for now \u00B7 ingest-worker-3 \u00B7 Undo");
     const pageModel = await open(item("prose-page"));
     await settled();

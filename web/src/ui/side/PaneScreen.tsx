@@ -2,12 +2,13 @@
 // look-and-feel addendum, 4.14): a session's pane as hera captured it, read
 // again every 2 s by one view of the device, and never written. PaneView.swift,
 // carried, with what only the page has: one view for the device, the
-// other-window line and Show it here. Its bar has the way back and Copy, the
-// command that attaches a terminal to the session, which reads what became
-// of the copy for a moment after it (below); under what the frame pins
-// stand the time of the capture, the line of a read that failed, and the
-// pane's box. Nothing is typed into the session from here: the screen has no
-// field.
+// other-window line and Show it here. Its bar has the way back, the heading,
+// which names the session beside `Pane` (below), and Copy, the command that
+// attaches a terminal to the session, which reads what became of the copy
+// for a moment after it (below); under what the frame pins
+// stand the time of the capture, the view's one line, why the last read
+// failed or that the page is idle, and the pane's box. Nothing is typed into
+// the session from here: the screen has no field.
 //
 // Pane text is text (P1): it reaches the page as the one text of the one
 // `pre`, as core drew it (paneDrawn of core/side/pane.ts), and through
@@ -33,6 +34,15 @@
 //   not copy.` for about 2 seconds and `Copy` otherwise, and the screen is
 //   drawn again at each outcome and once the word has had its time. The
 //   button is the same one meanwhile and takes a press;
+// - what the heading names (John's decision J63): `Pane`, a space and the
+//   name core gives of the session (paneSessionName of
+//   core/side/detailScreens.ts), which is the session's own name as the
+//   fleet's row has it, and `Positron item` for a Positron session and until
+//   the fleet has said that the session is none, by the judgement the page's
+//   own title follows. It is read of the fleet's model in each drawing, and
+//   nothing is asked of hera for it. The name is drawn in the heading alone,
+//   in the heading's own weight and colour, and the look cuts the one line
+//   at its end, so that `Pane` always shows;
 // - the keys (section 8; S11): Escape goes back, and Z is the strip's Undo.
 //   The screen has no chat and no pane to open, starts no write, and has no
 //   sheet.
@@ -46,6 +56,7 @@ import type { InboxSession } from "../../core/app/session";
 import * as L from "../../core/lines";
 import { Cell } from "../../core/observe";
 import { CopySaid } from "../../core/side/copySaid";
+import { paneSessionName } from "../../core/side/detailScreens";
 import { staysAtFoot } from "../../core/side/pane";
 import type { PaneScreenModel, PaneScreenView, PaneTurn } from "../../core/side/paneScreen";
 import { copyText } from "../../ports";
@@ -53,6 +64,7 @@ import { Icon } from "../Icon";
 import { signalOf } from "../cells";
 import type { KeyTaker } from "../keys";
 import { Button } from "../look/Button";
+import { useSettled } from "../look/useSettled";
 import { useHeadingFocus, useSideKeys } from "./DetailParts";
 import { flag } from "./SessionRow";
 
@@ -115,8 +127,9 @@ export interface PaneBodyDrawnProps {
 
 // The pane's body as it stands, of what core gave: a function of its props,
 // which calls no hook. In the look's wrap, one under another: `as of` and
-// the time hera captured the text; why the last read failed, hera's reason
-// or the connection's line as it stands; and the box, a log that takes the
+// the time hera captured the text; the view's line, why the last read
+// failed, hera's reason or the connection's line as it stands, or, on a page
+// that may show no text, that the page is idle; and the box, a log that takes the
 // focus and says that it is a region which scrolls by the keys (core's
 // SCROLL_REGION), so that the arrows and Space scroll it and are no screen's
 // while it has the focus, and scrolls both ways in itself, with the one
@@ -233,6 +246,8 @@ export function PaneBody({ session, sessionId, itemId, shown }: PaneBodyProps): 
 export interface PaneScreenDrawnProps {
   // The session whose pane it is.
   sessionId: string;
+  // What the heading names of the session beside `Pane`, as core says (paneSessionName).
+  name: string;
   // Whose turn it is to read the pane, as core says; undefined until the session has handed the screen its model.
   turn?: PaneTurn;
   // Copies the command that attaches a terminal to the session; null while the session's host is not known.
@@ -250,15 +265,18 @@ export interface PaneScreenDrawnProps {
 
 // The screen as it stands, the detail's whole: a function of its props,
 // which calls no hook. Its bar, with the way back, the heading, which a
-// script can give the focus, and Copy, which does nothing, and is drawn so,
+// script can give the focus and which reads `Pane`, a space and the name it
+// is handed, and Copy, which does nothing, and is drawn so,
 // until the session's host is known, and reads the word it is handed; what
 // the frame pins; and the body.
 export function PaneScreenDrawn(props: PaneScreenDrawnProps): VNode {
+  // The heading's own word and the space after it, as the root's heading puts a space before its rest (RootHeading.tsx): the name follows in a span of its own.
+  const word = L.pane + " ";
   return (
     <div class="side" data-testid="pane" data-session={props.sessionId} data-turn={props.turn}>
       <header class="bar">
         <Button variants={["icon", "quiet"]} icon="back" name={L.back} testid="pane-back" onClick={props.onBack} />
-        <h1 class="bar-title" tabindex={-1} ref={props.heading}>{L.pane}</h1>
+        <h1 class="bar-title" data-testid="pane-title" tabindex={-1} ref={props.heading}>{word}<span data-testid="pane-session">{props.name}</span></h1>
         <div class="bar-actions">
           <Button icon="copy" testid="pane-copy" disabled={props.copy === null} onClick={props.copy ?? undefined}>{props.copyLabel}</Button>
         </div>
@@ -294,25 +312,17 @@ export function PaneScreen(props: PaneScreenProps): VNode {
 
   // The session's host may be learned of the fleet after the view was last
   // set: each change of the fleet's model draws the bar again, and Copy is
-  // offered from the drawing in which the model has a command.
+  // offered from the drawing in which the model has a command. The heading's
+  // name is read of that same model in each drawing (J63).
   void signalOf(session.fleet.state).value;
   // What Copy says of the copy it made is core's record, this pane's on this
   // screen, which is told when the screen goes. Its word is read in the
   // drawing, and the screen is drawn again at each outcome and once the word
-  // has had its time: each drawing sets the timer anew.
+  // has had its time: each drawing sets the timer anew (the look's one hook).
   const said = useMemo(() => new CopySaid(now, (error) => session.fault(error)), [session, sessionId, now]);
   useEffect(() => () => said.gone(), [said]);
   void signalOf(said.changes).value;
-  const settled = useSignal(0);
-  void settled.value;
-  useEffect(() => {
-    const left = said.saysFor();
-    if (left === null) return undefined;
-    const timer = window.setTimeout(() => {
-      settled.value += 1;
-    }, left);
-    return () => window.clearTimeout(timer);
-  });
+  useSettled(() => said.saysFor());
   const copy = model === null || model.attach() === null ? null : (): void => {
     const command = model.attach();
     if (command !== null) void said.copy(() => copyText(command));
@@ -330,7 +340,7 @@ export function PaneScreen(props: PaneScreenProps): VNode {
   });
 
   return (
-    <PaneScreenDrawn sessionId={sessionId} turn={view === null ? undefined : view.turn} copy={copy} copyLabel={said.label()} onBack={props.onBack} heading={heading} pinned={props.pinned}>
+    <PaneScreenDrawn sessionId={sessionId} name={paneSessionName(sessionId, session.fleet)} turn={view === null ? undefined : view.turn} copy={copy} copyLabel={said.label()} onBack={props.onBack} heading={heading} pinned={props.pinned}>
       <PaneBodyOf model={model} />
     </PaneScreenDrawn>
   );

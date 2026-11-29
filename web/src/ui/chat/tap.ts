@@ -14,8 +14,11 @@ import type { DrawnList, ShownAtTap } from "../../core/chat/drawn";
 
 // The listener of a control that sends: at the tap it takes what `drawn`
 // says the list had drawn, and hands it to `act`, which sends with it. The
-// value is null for a chat that was not listed, which takes no send (7.7
-// point 6): the act is handed that too, and says so on the screen.
+// value names the chat whose list the record is of, beside the message, and
+// the act hands it on as it is: the chat's model sends under no tap of
+// another chat's record (core/chat/model.ts). It is null for a chat that was
+// not listed, which takes no send (7.7 point 6): the act is handed that too,
+// and says so on the screen.
 export function atTap(drawn: DrawnList, act: (tap: ShownAtTap | null) => void): () => void {
   return () => {
     const tap = drawn.takeAtTap();
