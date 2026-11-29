@@ -482,7 +482,7 @@ describe("FreshnessAndBuildContractTests.swift", () => {
     const line = freshnessText(segmentsOf({ health, counts }));
     expect(line).toBe("Live \u00B7 synced 4 s ago \u00B7 clio unreachable 1h");
     const [state, connection] = liveSince(T0 - 4_000);
-    const shown = healthScreen({ state, connection, health, counts, alarms: [], updateReady: false, nowMs: T0, timeZone: LA });
+    const shown = healthScreen({ state, connection, health, counts, alarms: [], acknowledged: [], updateReady: false, nowMs: T0, timeZone: LA });
     expect(shown.freshness).toBe(line);
     expect(shown.sections.find((section) => section.key === "reconciliation")?.rows[0]?.value)
       .toBe("Discord pages today: 142 \u00B7 in the app: 142 \u00B7 menus not read by the scanner: 1");

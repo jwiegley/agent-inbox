@@ -37,6 +37,7 @@ import { TestClock } from "../support/clock";
 import { expectDecls, rules } from "../support/css";
 import { T0 } from "../support/keys";
 import { fixture, readText } from "../support/node";
+import { drawnInOrder } from "../support/parsed";
 import { all, byTestId, expand, textOf } from "../support/vnode";
 import type { El, Node } from "../support/vnode";
 
@@ -292,11 +293,11 @@ describe("where the frame places the review (section 8; the pre-flight's F9)", (
       expect([textOf(byTestId([list], "root-title")), withId(list, "freshness").length, scrolled(list)], layout).toEqual(["Health", 1, []]);
       expect(withId(drawn, "health"), layout).toEqual([]);
     }
-    // In one column it has the one pane, with all that is pinned: the freshness line, the notice line, and the strip the last of it.
+    // In one column it has the one pane, with all that is pinned: the freshness line, in its room, the strip, and the notice line, in the part laid over the scroller.
     handed.length = 0;
     const one = frame("one", { name: "health" });
     expect(one.map((pane) => [pane.props["data-testid"], pane.props.class, (pane.children as El[]).map((el) => el.props["data-testid"])])).toEqual([["detail", "col col--detail", ["the-review"]]]);
-    expect(handed).toEqual([["freshness", "stream-line", "strip"]]);
+    expect(handed).toEqual([["freshness", "strip", "stream-line"]]);
     expect([withId(one, "health"), withId(one, "root-title")]).toEqual([[], []]);
   });
 
@@ -376,11 +377,15 @@ describe("the review's screen: its wiring", () => {
     expect(screen).toContain("useEffect(() => () => asked.gone(), [asked]);");
     expect(screen).toContain("void signalOf(asked.changes).value;");
     expect(screen).toContain("const question = asked.drawn(hidden);");
-    expect(screen).toContain("const left = asked.waitsFor();");
+    // One more drawing when the wait of the question's act has had its time, by the look's one hook (look/useSettled.ts; look.test.ts holds the hook).
+    expect(screen).toContain("useSettled(() => asked.waitsFor());");
     expect(screen).toContain("onApprove={(opener) => void asked.ask(opener instanceof HTMLElement ? opener : null)}");
     expect(screen).toContain("<ApproveConfirm asked={question} onApprove={() => void asked.confirm()} onCancel={() => void asked.cancel()} />");
     // The record is told of the drawing before anything is drawn of it, and no approval is named in the screen's file.
-    expect(screen.indexOf("asked.drawn(hidden)")).toBeLessThan(screen.indexOf("<ReviewDrawn "));
+    // The order is read from the parsed source (drawnInOrder), of the screen's own function, where the asking is a call and the review an element.
+    const drawn = drawnInOrder(screen, "ReviewScreen");
+    expect([drawn.filter((name) => name === "asked.drawn").length, drawn.filter((name) => name === "<ReviewDrawn>").length]).toEqual([1, 1]);
+    expect(drawn.indexOf("asked.drawn")).toBeLessThan(drawn.indexOf("<ReviewDrawn>"));
     expect(screen).not.toMatch(/\.approve\(/);
     expect(screen.match(/asked\.confirm\(/g)).toHaveLength(1);
   });

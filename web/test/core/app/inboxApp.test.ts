@@ -30,15 +30,18 @@ import { POLL_MS } from "../../../src/core/app/pairingFlow";
 import { generateKey } from "../../../src/core/crypto/key";
 import type { KeyStore, NewKey } from "../../../src/core/crypto/key";
 import { contentDigest, signatureBase, verify } from "../../../src/core/crypto/sign";
+import { updateIsReady } from "../../../src/core/health/controls";
 import { ItemCopies } from "../../../src/core/item/copies";
+import { itemsCouldNotBeRead } from "../../../src/core/lines";
+import { AUDIT_PAGE_GAP_MS } from "../../../src/core/net/sync";
 import type { SyncChange } from "../../../src/core/net/sync";
 import type { PushPort } from "../../../src/core/push";
-import { chainBroken, newDevice } from "../../../src/core/security/alarms";
+import { chainBroken, chainRewound, newDevice, stranger } from "../../../src/core/security/alarms";
 import { START } from "../../../src/core/security/audit";
 import { SecurityState } from "../../../src/core/security/state";
 import type { Cache } from "../../../src/core/store/cache";
 import { STORES, commitPairing, committed, openDb, requested } from "../../../src/core/store/db";
-import { connectionSegment } from "../../../src/core/stream/freshness";
+import { connectionSegment, freshnessSegments, freshnessText } from "../../../src/core/stream/freshness";
 import { DecodeError } from "../../../src/core/wire/decode";
 import { decodeDevice } from "../../../src/core/wire/device";
 import { decodeHealth } from "../../../src/core/wire/health";
@@ -528,6 +531,37 @@ describe("the engine's changes (7.4, 7.6 item 5)", () => {
     expect([app.connection.get().lastHeardMs, app.unreadable.get()]).toEqual([T0 + 5_000, 1]);
   });
 
+  // W7's Task 14 (the read-limit review's minor). An event the engine could
+  // not read may name no item, and then no change says which item hera
+  // changed: the session is told the engine's count at each change of it,
+  // and lets every copy it read before go (app/itemReads.ts, `forget`), so
+  // that the next opening of an item asks hera.
+  it("anEventTheEngineCouldNotReadEndsTheCopiesTheSessionHolds", async () => {
+    await pairedAs(DEVICE, await testKey());
+    f.on("GET", "/v1/sync", ONE_ITEM());
+    f.on("GET", "/v1/items/" + POLL, { status: 200, json: { item: decodeItem(parseJson(fixture("c17-poll"))) } });
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    const session = app.session.get()!;
+    const reads = (): number => f.requests.filter((sent) => sent.method === "GET" && sent.path === "/v1/items/" + POLL).length;
+    expect([app.syncState.get().name, (await session.whole(POLL)).item?.id, (await session.whole(POLL)).item?.id, reads()], "a copy that landed is given again")
+      .toEqual(["live", POLL, POLL, 1]);
+    // A frame the engine can read ends nothing.
+    streams[0]!.push('event: counts\ndata: {"unread": 0, "blocking": 0, "rest": 0, "badge": 0, "check": 0, "unreachable": {}}\n\n');
+    await settle();
+    await session.whole(POLL);
+    expect(reads()).toBe(1);
+    // An `item` event whose data cannot be read, and which names no item.
+    streams[0]!.push("id: 1002\nevent: item\ndata: {\n\n");
+    await settle();
+    expect(app.unreadable.get()).toBe(1);
+    expect([(await session.whole(POLL)).item?.id, reads()], "the copy read before the event was let go").toEqual([POLL, 2]);
+    await session.whole(POLL);
+    expect(reads()).toBe(2);
+    expect(faults).toEqual([]);
+  });
+
   it("theDigestCheckRunsOnlyAgainstADevelopmentGateway", async () => {
     const wrong = "0".repeat(64);
     const cases: [string | null, string | null, string[]][] = [
@@ -787,6 +821,18 @@ describe("the key another window changed (7.8)", () => {
     expect([one.device.get()?.deviceId, one.syncState.get(), two.syncState.get()]).toEqual([DEVICE, { name: "live" }, { name: "live" }]);
   });
 
+  // A window that asked to be paired again (J51) asked it of the pairing it
+  // then ran under: once it runs under the key another window paired, the
+  // pairing screen it asked for stands no more.
+  it("aWindowThatAskedToPairAgainLetsItGoOnceItRunsUnderAnotherWindowsPairing", async () => {
+    const { two } = await oneRepairsBesideTwo();
+    await two.askPairAgain();
+    expect([two.device.get()?.deviceId, two.pairAgain.get()]).toEqual([EARLIER, true]);
+    closeStream(openStreams(EARLIER)[0]!);
+    await clock.advance(1_000);
+    expect([two.phase.get(), two.device.get()?.deviceId, two.pairAgain.get()]).toEqual(["paired", DEVICE, false]);
+  });
+
   it("aWindowRestartsUnderTheDatabasesKeyWhenItIsShownAgain", async () => {
     const { two } = await oneRepairsBesideTwo();
     two.setVisible(false);
@@ -851,6 +897,33 @@ describe("the key another window changed (7.8)", () => {
     // one stream for each spell and each sync, each opened after the cursor the one before it left.
     expect([app.phase.get(), app.device.get()?.deviceId, app.syncState.get(), streams.length - engineStreams]).toEqual(["paired", EARLIER, { name: "live" }, 2]);
     expect(asked().filter((path) => path.startsWith("/v1/sync")).map((path) => /after=(\d+)/.exec(path)?.[1])).toEqual(["0", "1001", "1001"]);
+  });
+
+  // A window looks at the key at each sync it begins; a sync that was on its
+  // way when another window paired the browser again begins none. Its page
+  // is the replaced device's, and the stores are its successor's: the cache
+  // was emptied under the engine, so the app looks before the engine takes
+  // its place there (sync.ts, `onMoved`). Nothing of the page is written,
+  // nothing more is signed as the replaced device, and the window goes on as
+  // the device the database names. The same look at a revocation another
+  // window read is `aSyncOnItsWayWhenHeraRevokesNeitherSignsNorWritesAfterIt`.
+  it("aSyncOnItsWayWhenAnotherWindowPairsAgainIsNeitherKeptNorAskedAgain", async () => {
+    await pairedAs(EARLIER, await generateKey());
+    const held = gate<Answer>();
+    f.on("GET", "/v1/sync", syncBy({ [EARLIER]: held.promise, [DEVICE]: page({ events: [itemEvent(2001, "prose-yesno")], next: 2001, head: 2001 }) }));
+    const one = makeApp();
+    await one.start(true);
+    await settle();
+    expect([one.device.get()?.deviceId, one.syncState.get(), f.requests.length]).toEqual([EARLIER, { name: "syncing" }, 1]);
+    // Another window's pairing is committed: every other store is emptied, and the later device's key is the active one.
+    await pairedAs(DEVICE, await testKey());
+    // The replaced device's page arrives.
+    held.open(ONE_ITEM());
+    await settle();
+    expect([one.device.get()?.deviceId, one.syncState.get(), await cache.item(POLL), await cache.cursor()]).toEqual([DEVICE, { name: "live" }, null, 2001]);
+    expect(f.requests.slice(1).map((sent) => [keyId(sent), sent.path + "?" + sent.query]))
+      .toEqual([[DEVICE + ".sig", FIRST_SYNC], [DEVICE + ".sig", "/v1/stream?after=2001"]]);
+    expect(faults).toEqual([]);
   });
 });
 
@@ -1475,6 +1548,9 @@ describe("the watch of the pairing in force (5.5)", () => {
     const app = makeApp();
     await app.start(true);
     await settle();
+    // Each further page waits its gap (W7's Task 28): one request so far, and the sync still on its way.
+    expect([app.syncState.get().name, syncs()]).toEqual(["syncing", [FIRST_SYNC]]);
+    await clock.advance(2 * AUDIT_PAGE_GAP_MS);
     expect([app.syncState.get().name, syncs()]).toEqual(["live",
       [FIRST_SYNC, "/v1/sync?after=1001&limit=500&audit_after=3&build=" + BUNDLE, "/v1/sync?after=1001&limit=500&audit_after=6&build=" + BUNDLE]]);
     expect([app.alarms.get(), faults, streams.length]).toEqual([[], [], 1]);
@@ -1483,21 +1559,22 @@ describe("the watch of the pairing in force (5.5)", () => {
     expect([await state.checkpoint(), await state.verifiedAtMs(), await state.floor()]).toEqual([{ seq: 7, hash: records[6]!.hash }, parseWireTime(times[2]!), 7]);
   });
 
-  // AS BUILT, NOT AS WANTED (the fix wave's X3; S3 and S8 are John's to
-  // decide): whichever option he takes turns this test's last expectation.
+  // What John ruled of the fix wave's X3 (J50 of 2026-11-23, "Adopt it, and
+  // list it"; W7's Task 47; C2.4).
   //
-  // A break keeps the checkpoint, so every sync asks the audit again from it,
-  // hera serves the same first 1,000 records after it, and the sync ends
-  // there (M1): no link past the break is verified, and only those 1,000
-  // records are held to the journal. An answer recorded in this device's
-  // name more than 1,000 records past the checkpoint, the use of a copied
-  // key, raises nothing, while the break stands and after John acknowledged
-  // it; and once acknowledged the page is live with no alarm standing and
-  // nothing on screen that says the checks have stopped. The Swift reference
-  // has the same rule (SyncEngine.swift). The three options are the README's
-  // (`What W5 leaves`): a second cursor for the journal's check, a line or a
-  // list in Health, or an acknowledgement that adopts the broken record as
-  // the new checkpoint.
+  // Until he acknowledges a break everything is as it was built: the break
+  // keeps the checkpoint, so every sync asks the audit again from it, hera
+  // serves the same first 1,000 records after it, and the sync ends there
+  // (M1): no link past the break is verified, only those 1,000 records are
+  // held to the journal, and an answer recorded in this device's name more
+  // than 1,000 records past the checkpoint, the use of a copied key, raises
+  // nothing while the break stands. The alarm that stands says so.
+  //
+  // His Acknowledge adopts the broken record, its seq and its hash as hera
+  // served it, as the checkpoint. The next sync asks from it; a record that
+  // does not link on from it is a second break, an alarm of its own; and
+  // once the chain holds to its head the stranger past the first page is
+  // raised. The alarms he acknowledged are listed, the later first.
   describe("an audit longer than a page, with a stranger past it (X3)", () => {
     const STRANGE = "bbbbbbbb-0000-4000-8000-000000000002";
 
@@ -1535,22 +1612,46 @@ describe("the watch of the pairing in force (5.5)", () => {
       const app = await overTheLongAudit(true);
       await nextSync(app);
       await nextSync(app);
-      // Each sync asked the one page after the checkpoint, and no other.
-      expect([auditAsks(), alarmsOf(app), app.syncState.get()]).toEqual([[0, 2, 2], [["chain:3", "The audit chain broke at record 3."]], { name: "live" }]);
-      await app.acknowledge("chain:3");
+      // Each sync asked the one page after the checkpoint, and no other; the break's alarm stands and is the one alarm kept.
+      expect([auditAsks(), alarmsOf(app), app.syncState.get(), await alarmsKept()])
+        .toEqual([[0, 2, 2], [["chain:3", "The audit chain broke at record 3."]], { name: "live" }, ["alarm:chain:3"]]);
+    });
+
+    // Record 3 carries the hash `ab...` where hera's own record 4 links on
+    // from record 3's true hash: so the record adopted at the first
+    // acknowledgement does not link to the next, which is a break of its own.
+    it("afterItsAcknowledgementTheChecksGoOnPastTheBreakAndTheStrangerIsRaised", async () => {
+      const app = await overTheLongAudit(true);
       await nextSync(app);
-      expect([auditAsks(), await auditKept("checkpoint"), faults]).toEqual([[0, 2, 2, 2], { seq: 2, hash: (await chain(2, 2))[0]!.hash }, []]);
-      // Live, no alarm standing, and no stranger's alarm ever kept: the last
-      // expectation, which John's decision on S3 and S8 turns.
-      expect([app.syncState.get(), alarmsOf(app), await alarmsKept()]).toEqual([{ name: "live" }, [], ["alarm:chain:3"]]);
+      await nextSync(app);
+      await app.acknowledge("chain:3");
+      expect([alarmsOf(app), await auditKept("checkpoint")]).toEqual([[], { seq: 3, hash: "ab".repeat(32) }]);
+      expect(app.acknowledgedAlarms.get().map((alarm) => alarm.id)).toEqual(["chain:3"]);
+      // The sync asked from the adopted record, and met the second break: an alarm of its own.
+      await nextSync(app);
+      expect([auditAsks(), alarmsOf(app), app.syncState.get()]).toEqual([[0, 2, 2, 3], [["chain:4", "The audit chain broke at record 4."]], { name: "live" }]);
+      await app.acknowledge("chain:4");
+      await nextSync(app);
+      // The second page of that sync waits its gap (W7's Task 28).
+      await clock.advance(AUDIT_PAGE_GAP_MS);
+      // The chain is verified to its head, and the stranger past the first page is raised.
+      expect(auditAsks()).toEqual([0, 2, 2, 3, 4, 1004]);
+      expect(alarmsOf(app)).toEqual([["stranger:" + STRANGE, "An action was recorded in your Mac Chrome's name that it did not take."]]);
+      expect((await new SecurityState(db).checkpoint()).seq).toBe(1010);
+      expect(await alarmsKept()).toEqual(["alarm:chain:3", "alarm:chain:4", "alarm:stranger:" + STRANGE]);
+      // The later acknowledged first: the test's clock moved between the two, by the sync's delay.
+      expect(app.acknowledgedAlarms.get().map((alarm) => alarm.id)).toEqual(["chain:4", "chain:3"]);
+      expect(faults).toEqual([]);
     });
 
     // The control: with record 3 intact the same stranger is raised, by the second page of the same sync.
     it("withNoBreakThatStrangerIsRaised", async () => {
       const app = await overTheLongAudit(false);
       await nextSync(app);
+      // The second page waits its gap (W7's Task 28).
+      await clock.advance(AUDIT_PAGE_GAP_MS);
       expect([auditAsks(), app.syncState.get(), faults]).toEqual([[0, 2, 1002], { name: "live" }, []]);
-      expect(alarmsOf(app)).toEqual([["stranger:" + STRANGE, "An answer was recorded in your Mac Chrome's name that it did not send"]]);
+      expect(alarmsOf(app)).toEqual([["stranger:" + STRANGE, "An action was recorded in your Mac Chrome's name that it did not take."]]);
       expect([(await new SecurityState(db).checkpoint()).seq, await alarmsKept()]).toEqual([1010, ["alarm:stranger:" + STRANGE]]);
     });
   });
@@ -1684,6 +1785,86 @@ describe("the watch of the pairing in force (5.5)", () => {
     expect([await auditKept("checkpoint"), await auditKept("alarm:device:eeeeeeeeeeee"), app.alarms.get()]).toEqual([{ seq: 0, hash: "0".repeat(64) }, undefined, []]);
   });
 
+  // J51: a rewound audit's alarm takes no acknowledgement and stands, the
+  // page live under it (J44), until the browser is paired anew. The new
+  // pairing's commit empties the store `audit` with the rest (commitPairing),
+  // so the new device's watch begins from nothing, as in the test above: its
+  // first page is asked from record 0, the restored audit is verified to its
+  // head, and no alarm of the old pairing is kept, standing or acknowledged.
+  it("aRewindsAlarmStandsUntilANewPairingWhichVerifiesTheRestoredAuditToItsHead", async () => {
+    await pairedAs(EARLIER, await generateKey());
+    const records = await chain(1, 4);
+    // hera's audit as it stands, and whether hera has taken the new device.
+    let heras = records, taken = false;
+    f.on("GET", "/v1/sync", (sent) => {
+      const device = (keyId(sent) ?? "").replace(/\.sig$/, "");
+      if (device === DEVICE && !taken) return PENDING;
+      const after = Number(/&audit_after=(\d+)&/.exec(sent.query)?.[1]);
+      const seq = device === DEVICE ? 2001 : 1001;
+      return auditedPage({ events: /^after=0&/.test(sent.query) ? [itemEvent(seq, device === DEVICE ? "prose-yesno" : "c17-poll")] : [], next: seq, head: seq,
+        roster: device === DEVICE ? [dev(DEVICE), dev(EARLIER)] : [dev(EARLIER)] }, auditPage(heras.filter((record) => record.seq > after), { head: heras.length }));
+    });
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    expect([app.syncState.get(), app.alarms.get(), await auditKept("checkpoint")]).toEqual([{ name: "live" }, [], { seq: 4, hash: records[3]!.hash }]);
+    // hera's audit is restored to its first three records: the sync that follows the stream's end finds it.
+    heras = records.slice(0, 3);
+    closeStream(streams[0]!);
+    await clock.advance(1_000);
+    const rewound: [string, string][] = [["rewind:4", "The audit ends before this device's checkpoint at record 4. Pair this browser again."]];
+    expect([alarmsOf(app), app.syncState.get(), faults]).toEqual([rewound, { name: "live" }, []]);
+    // The press that an Acknowledge would be does nothing: the alarm stands, and the checkpoint is where it was.
+    await app.acknowledge("rewind:4");
+    expect([alarmsOf(app), await auditKept("checkpoint")]).toEqual([rewound, { seq: 4, hash: records[3]!.hash }]);
+    expect(await auditKept("alarm:rewind:4")).toMatchObject({ id: "rewind:4", kind: "chainRewound", acknowledged_at: null });
+    // The alarm's own control asks for the pairing screen, and a link pasted there is a code offered.
+    expect(app.pairAgain.get()).toBe(false);
+    await app.askPairAgain();
+    expect(app.pairAgain.get()).toBe(true);
+    await app.offerCode(CODE);
+    expect([app.pairing.step.get(), app.pairAgain.get(), alarmsOf(app)]).toEqual([{ name: "ready", replacing: true }, true, rewound]);
+    await toConfirm(app);
+    taken = true;
+    await clock.advance(POLL_MS);
+    expect([app.phase.get(), app.device.get()?.deviceId, app.syncState.get()]).toEqual(["paired", DEVICE, { name: "live" }]);
+    expect([app.pairAgain.get(), app.alarms.get(), faults]).toEqual([false, [], []]);
+    // The browser starts clean at the restored audit's head: nothing of the old pairing's checks is kept.
+    expect([await auditKept("checkpoint"), await auditKept("floor"), await auditKept("alarm:rewind:4")]).toEqual([{ seq: 3, hash: records[2]!.hash }, 3, undefined]);
+    expect(signedBy(DEVICE).map((sent) => sent.path + "?" + sent.query).filter((path) => !path.includes("limit=1&"))[0]).toBe(FIRST_SYNC);
+    expect(await alarmsKept()).toEqual([]);
+  });
+
+  it("askingToPairAgainDoesNothingWithoutAPairingAndIsLetGoAtARevocation", async () => {
+    // Without a pairing there is nothing to pair again, and the pairing screen stands already.
+    const unpaired = makeApp();
+    expect(unpaired.pairAgain.get()).toBe(false);
+    await unpaired.askPairAgain();
+    expect(unpaired.pairAgain.get()).toBe(false);
+    await unpaired.start(true);
+    await settle();
+    await unpaired.askPairAgain();
+    expect([unpaired.phase.get(), unpaired.pairAgain.get()]).toEqual(["unpaired", false]);
+    // With one, it is asked and let go by John's own two presses.
+    await setUp();
+    await pairedAs(DEVICE, await testKey());
+    f.on("GET", "/v1/sync", ONE_ITEM());
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    await app.askPairAgain();
+    expect([app.phase.get(), app.pairAgain.get()]).toEqual(["paired", true]);
+    app.leavePairAgain();
+    expect(app.pairAgain.get()).toBe(false);
+    // And asked again, it goes with the pairing it was asked of: hera revokes the device.
+    await app.askPairAgain();
+    expect(app.pairAgain.get()).toBe(true);
+    f.on("GET", "/v1/sync", REVOKED);
+    closeStream(streams[0]!);
+    await clock.advance(1_000);
+    expect([app.phase.get(), app.pairAgain.get()]).toEqual(["unpaired", false]);
+  });
+
   it("aListenerOfTheAlarmsThatThrowsIsToldAndShownAsTheInternalFaultAndTheChecksGoOn", async () => {
     await pairedAs(DEVICE, await testKey());
     f.on("GET", "/v1/sync", page({ events: [itemEvent(1001, "c17-poll")], next: 1001, head: 1001, roster: [dev(DEVICE)] }));
@@ -1762,6 +1943,171 @@ describe("InboxAppContractTests.swift", () => {
     await app.acknowledge("chain:7");
     await app.acknowledge("chain:8");
     expect([app.alarms.get(), f.requests.length]).toEqual([[], sent]);
+  });
+
+  // The freshness line on the app as a whole. The app has no line of its
+  // own: the page composes it where it draws it (src/ui/FreshnessLine.tsx),
+  // from core's segments over the app's cells and its own clock, and
+  // `freshness` composes it here from the same cells in the same way
+  // (test/ui/health.test.ts pins that hand-over in the component's source).
+  const STALE: Answer = { status: 401, json: refusal("signature_stale", "Request refused: this device's clock is off by more than a minute.") };
+  const CLOCK = "This device's clock differs from hera's by more than a minute.";
+  const SERVED = "c".repeat(64);
+  // The health of the sample stream-basic, the Swift fake's: clio unreachable since 21:02. `more` stands beside its own keys.
+  const basicHealth = (more: object = {}): unknown => ({ ...(JSON.parse(fixture("stream-basic")) as { health: object }).health, ...more });
+
+  function freshness(app: InboxApp): string {
+    return freshnessText(freshnessSegments({
+      state: app.syncState.get().name, connection: app.connection.get(), alarms: app.alarms.get().length, health: app.health.get(), counts: app.counts.get(),
+      updateReady: updateIsReady(app.update.state.get()), nowMs: clock.now(), timeZone: LA,
+    }));
+  }
+
+  // Answers each request with the next of `answers`, in their order, and every later one with the last.
+  function inTurn(...answers: Answer[]): () => Answer {
+    let next = 0;
+    return () => {
+      const answer = answers[Math.min(next, answers.length - 1)]!;
+      next += 1;
+      return answer;
+    };
+  }
+
+  // Three things differ from the Swift's line, each by the design. The
+  // build's segment is `Update ready` (9.3): a browser has no profile to
+  // expire, and learns of another bundle from hera's health alone, so it
+  // reads nothing of the build before a sync brings one. A request refused
+  // for its clock shows the device's own line (7.4), where the Swift shows
+  // hera's reason. And the line has no segment for what could not be read
+  // (C10.2 lists none): the count is the app's cell `unreadable`, whose
+  // words are `itemsCouldNotBeRead`.
+  it("freshnessReadsTheConnectionTheRefusalTheBuildAndWhatCouldNotBeRead", async () => {
+    await pairedAs(DEVICE, await testKey());
+    // No answer at first; then hera refuses for the clock; then it serves, with clio unreachable and another bundle than the page's own.
+    f.on("GET", "/v1/sync", inTurn({ fail: true }, STALE,
+      page({ events: [itemEvent(1001, "c17-poll")], next: 1001, head: 1001, health: basicHealth({ web: { bundle: SERVED, origin: ORIGIN } }) })));
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    expect(freshness(app)).toBe("Offline");
+    await clock.advance(1_000);
+    expect(freshness(app)).toBe(CLOCK);
+    await clock.advance(2_000);
+    expect(freshness(app)).toBe("Live \u00B7 synced 0 s ago \u00B7 clio unreachable 1h \u00B7 Update ready");
+    // An event of the stream that cannot be read, the Swift's: counted, and said in the count's own words.
+    streams[0]!.push(sseOf({ seq: 1013, at: "2026-11-07T22:20:05.000Z", type: "item", data: { id: 7 } }));
+    await settle();
+    expect([freshness(app), itemsCouldNotBeRead(app.unreadable.get())])
+      .toEqual(["Live \u00B7 synced 0 s ago \u00B7 clio unreachable 1h \u00B7 Update ready", "1 item could not be read"]);
+    expect(faults).toEqual([]);
+  });
+
+  // The sync and the stream are one loop here (7.4): a sync is the engine's
+  // own, made when its stream ends, where the Swift asks for one by a network
+  // change under a stream that stays open. So the refusal stands until the
+  // next sync reaches head and the stream is open again, and a frame of that
+  // stream is then heard as the Swift's is.
+  it("aRefusalGivesWayOnceTheStreamIsHeardAgain", async () => {
+    await pairedAs(DEVICE, await testKey());
+    const served = page({ events: [itemEvent(1001, "c17-poll")], next: 1001, head: 1001, health: basicHealth() });
+    f.on("GET", "/v1/sync", inTurn(served, STALE, served));
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    expect(freshness(app)).toBe("Live \u00B7 synced 0 s ago \u00B7 clio unreachable 1h");
+    // The stream ends, and the sync that follows is refused for the clock.
+    closeStream(streams[0]!);
+    await clock.advance(1_000);
+    expect(freshness(app)).toBe(CLOCK + " \u00B7 clio unreachable 1h");
+    // It stands while hera is not heard, and gives way once the next sync has reached head and the stream is open.
+    await clock.advance(1_999);
+    expect(freshness(app)).toBe(CLOCK + " \u00B7 clio unreachable 1h");
+    await clock.advance(1);
+    expect([freshness(app), streams.length]).toEqual(["Live \u00B7 synced 0 s ago \u00B7 clio unreachable 1h", 2]);
+    await clock.advance(5_000);
+    expect(freshness(app)).toBe("Live \u00B7 synced 5 s ago \u00B7 clio unreachable 1h");
+    streams[1]!.push(sseOf({ seq: 1013, at: "2026-11-07T22:20:06.000Z", type: "fleet2", data: {} }));
+    await settle();
+    expect(freshness(app)).toBe("Live \u00B7 synced 0 s ago \u00B7 clio unreachable 1h");
+  });
+
+  // Five alarms raised in the store before the page opens, of the four kinds
+  // a browser has: a second break stands where the Swift has the alarm of a
+  // Face ID change (5.1). hera answers no sync, as the Swift's rig answers
+  // none, so the line's first segment is the never-synced `Offline`.
+  //
+  // The Swift's two rounds of acknowledgement are pressed as it presses
+  // them, and the counts are the web's (J51; the port ledger): a rewound
+  // audit's alarm takes no acknowledgement and stands until a new pairing,
+  // so the line never comes down to the Swift's bare `Offline`. The first
+  // round leaves two, the rewind's and the last, the stranger's; the second,
+  // on the first that stands, is on the rewind's own and leaves both; and
+  // with the stranger's acknowledged the one that stands is the rewind's.
+  it("theFreshnessLineCountsTheAlarmsThatStand", async () => {
+    await pairedAs(DEVICE, await testKey());
+    await new SecurityState(db).commit({ raise: [chainBroken(7, AT), chainRewound(9, AT), stranger("6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", "iPhone", AT),
+      newDevice(dev("9f2a3b4c5d6e", { name: "iPad" }), AT, T0, LA), chainBroken(11, AT)] });
+    f.on("GET", "/v1/sync", { hang: true });
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    expect(app.alarms.get().length).toBe(5);
+    expect(freshness(app)).toBe("Offline \u00B7 5 alarms");
+    for (const alarm of app.alarms.get().slice(0, -1)) await app.acknowledge(alarm.id);
+    expect(freshness(app)).toBe("Offline \u00B7 2 alarms");
+    expect(app.alarms.get().map((alarm) => alarm.id)).toEqual(["rewind:9", "stranger:6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b"]);
+    await app.acknowledge(app.alarms.get()[0]!.id);
+    expect(freshness(app)).toBe("Offline \u00B7 2 alarms");
+    await app.acknowledge("stranger:6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b");
+    expect([freshness(app), app.alarms.get().map((alarm) => alarm.id)]).toEqual(["Offline \u00B7 1 alarm", ["rewind:9"]]);
+  });
+
+  // An engine is one loop, so no two syncs of one page are ever out (7.4):
+  // the sync that is on its way when hera revokes is another window's of the
+  // browser, over the same database (7.8). The second window meets the
+  // revocation and wipes; the first window's page of the sync then arrives,
+  // with an item and a cursor to keep. What the Swift test holds, holds: the
+  // key is gone, no item is kept and the cursor reads 0, and the first
+  // window ends unpaired.
+  //
+  // And it signs nothing and writes nothing after the revocation: its page
+  // finds the cache emptied under it, and before its engine takes its place
+  // in the cache again the app looks at the database's key (the engine's
+  // `onMoved`), finds none, and ends what worked for the pairing. The
+  // parity pass's Task 2 (W7) found this test's gap and mended it: until
+  // then the engine took its place at once, which gave the emptied store a
+  // new `epoch`, and asked for its sync again under the key it held in
+  // memory, the revoked device's, the look at the key being made only where
+  // the engine's state turns to `syncing`, which it already was.
+  it("aSyncOnItsWayWhenHeraRevokesNeitherSignsNorWritesAfterIt", async () => {
+    await pairedAs(DEVICE, await testKey());
+    const held = gate<Answer>();
+    // The first window's sync is held on its way; hera refuses every sync after it.
+    f.on("GET", "/v1/sync", ((answers) => () => answers.shift() ?? REVOKED)([held.promise] as (Answer | Promise<Answer>)[]));
+    const one = makeApp();
+    await one.start(true);
+    await settle();
+    expect([one.phase.get(), one.syncState.get(), f.requests.length]).toEqual(["paired", { name: "syncing" }, 1]);
+    // hera revokes the device: the second window's sync is refused, and it wipes the browser's stores.
+    const two = await secondWindow();
+    await two.start(true);
+    await settle();
+    expect([two.phase.get(), await recordCounts(), f.requests.length]).toEqual(["unpaired", [0, 0, 0, 0, 0, 0, 0, 0, 0], 2]);
+    // The first window's page arrives.
+    held.open(ONE_ITEM());
+    await settle();
+    // The Swift's three: no key, no item and no cursor; and the window is unpaired, with no session.
+    expect([await keys.active(), await keys.pending(), await cache.cursor(), await cache.item(POLL)]).toEqual([null, null, 0, null]);
+    expect([one.phase.get(), one.device.get(), one.session.get(), one.syncState.get(), one.counts.get()]).toEqual(["unpaired", null, null, NO_STATE, null]);
+    // No request after the revocation, and the stores are empty: the store `cache` holds no key, an engine's `epoch` least of all.
+    expect(f.requests.slice(2).map((sent) => [keyId(sent), sent.path + "?" + sent.query])).toEqual([]);
+    expect([await requested(db.transaction("cache").objectStore("cache").getAllKeys()), await recordCounts()]).toEqual([[], [0, 0, 0, 0, 0, 0, 0, 0, 0]]);
+    // Nothing of the old pairing asks again, whatever the page does, and nothing is written.
+    one.setVisible(false);
+    one.setVisible(true);
+    one.online();
+    await clock.advance(120_000);
+    expect([f.requests.length, await recordCounts(), faults]).toEqual([2, [0, 0, 0, 0, 0, 0, 0, 0, 0], []]);
   });
 });
 

@@ -94,6 +94,38 @@ def test_the_web_keys_and_push_contact_are_listed():
     assert {"listen", *WEB_KEYS, "push_contact"} <= KEYS
 
 
+# Task 6 of the parity plan (C3.1's Caps, C4.6): `address_per_minute`, the limit by address, is the development
+# gateway's key alone, a whole number from 60 to 6,000; production's configuration refuses the key itself, whatever it
+# holds, and its limit is the 300 a minute that no file changes.
+
+ALONE = "gateway.toml: address_per_minute is the development gateway's alone"
+OUT_OF_RANGE = "gateway.toml: address_per_minute must be a whole number from 60 to 6000"
+
+
+def test_production_refuses_address_per_minute(tmp_path):
+    assert cfg_of(tmp_path, PROD).address_per_minute == 300 and cfg_of(tmp_path, NATIVE).address_per_minute == 300
+    for text in (PROD, NATIVE):
+        for value in ("3000", "300", "59", '"many"'):       # the key is refused, in its form or out of it
+            with pytest.raises(ValueError) as refused:
+                cfg_of(tmp_path, text + f"address_per_minute = {value}\n")
+            assert str(refused.value) == ALONE
+
+
+def test_development_reads_address_per_minute(tmp_path):
+    assert "address_per_minute" in KEYS
+    for text in ('listen = "loopback"\n', NATIVE):          # in either listener mode
+        assert cfg_of(tmp_path, text, "dev").address_per_minute == 300
+        for number in (60, 300, 3000, 6000):
+            assert cfg_of(tmp_path, text + f"address_per_minute = {number}\n", "dev").address_per_minute == number
+
+
+@pytest.mark.parametrize("value", ["59", "6001", "0", "-3000", "3000.0", '"3000"', "true", "[3000]"])
+def test_address_per_minute_out_of_range_is_refused(tmp_path, value):
+    with pytest.raises(ValueError) as refused:
+        cfg_of(tmp_path, f'listen = "loopback"\naddress_per_minute = {value}\n', "dev")
+    assert str(refused.value) == OUT_OF_RANGE
+
+
 def test_each_refusal_of_a_value_out_of_its_form_says_its_rule_whole(tmp_path):
     # the sentences of C0.7's table, word for word; a `web_root` under the home of a user the machine does not know
     # cannot be expanded, and is refused as no absolute path rather than left to raise as it stands

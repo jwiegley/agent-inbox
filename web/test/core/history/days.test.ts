@@ -14,6 +14,7 @@ import { digestOfItem } from "../../../src/core/digest";
 import { dayStartMs, historyActions, historyDays, historyOrder, medianSeconds, recentlyAnswered, todayLine, undoConfirmation } from "../../../src/core/history/days";
 import type { HistoryAction, HistoryDay } from "../../../src/core/history/days";
 import { MOST_IN_A_BATCH, canBatch } from "../../../src/core/history/noticeActions";
+import { historyRow } from "../../../src/core/history/screen";
 import * as L from "../../../src/core/lines";
 import { decodeItem, withheldForm } from "../../../src/core/wire/item";
 import type { Answer, Escape, Item } from "../../../src/core/wire/item";
@@ -575,5 +576,37 @@ describe("the history's order and a day's start", () => {
       one.escapes.chat = { enabled: true, via: null, reason: null };
     });
     expect(historyActions(chat)).toEqual([CHAT]);
+  });
+
+  // W7's Task 27 (left open by W3's list, and placed by the parity plan): the
+  // History's rows of a chat. A chat put down with Done for now, and a
+  // question answered with No, then chat, each leave the stream with a
+  // reason whose text hera composes, the time and the key in it
+  // (gateway/agent_inbox/vocab.py: `Done for now {time}`, `Answered {key},
+  // then chat`). The row reads that text as it was sent: the client composes
+  // no word of it, and reads no time and no key out of it. Its browser case
+  // is the parity plan's Task 40.
+  it("aChatsRowsReadHerasReasonAsSent", () => {
+    const done = left("done_for_now", "2026-11-07T22:05:00.000Z", 1, (one) => {
+      one.kind = "chat";
+      one.state = "read";
+      one.reason = { code: "done_for_now", text: "Done for now 14:05", at: "2026-11-07T22:05:00.000Z" };
+    });
+    const thenChat = left("answered_chat", LEFT_AT, 2, (one) => {
+      one.reason = { code: "answered_chat", text: "Answered 3, then chat", at: LEFT_AT };
+    });
+    const days = historyDays([thenChat, done], T0, LA);
+    // Both are of today, the chat put down at 14:05 before the question answered at 13:40; each row's reason is hera's text, whole.
+    expect([titles(days), ids(days)]).toEqual([["Today"], [[id(1), id(2)]]]);
+    const rows = days.flatMap((day) => day.items.map((one) => historyRow(one, T0, LA)));
+    expect(rows.map((row) => [row.kindLabel, row.reason])).toEqual([["CHAT", "Done for now 14:05"], ["POLL", "Answered 3, then chat"]]);
+    // The text is shown as sent whatever the clock and the zone of the page: hera's time in it is not read again.
+    expect(historyRow(done, T0 + 86_400_000, TOKYO).reason).toBe("Done for now 14:05");
+    // Whatever it reads, it is the reason's code that places it: a chat put down is read, and No, then chat is John's own answer.
+    expect(line([done, thenChat])).toBe("Today: 2 handled \u00B7 1 answered \u00B7 0 elsewhere \u00B7 1 read");
+    expect(recentlyAnswered([done, thenChat]).map((one) => one.id)).toEqual([id(2)]);
+    // A Positron chat's row keeps hera's reason too, which is no text of the session's (C1.6), under the withheld title.
+    const withheld = historyRow(withheldForm({ ...done, positron: true }), T0, LA);
+    expect([withheld.title, withheld.reason]).toEqual([L.positronItem, "Done for now 14:05"]);
   });
 });

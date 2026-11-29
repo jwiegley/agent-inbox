@@ -33,6 +33,7 @@ import { settle } from "../../support/clock";
 import { OFFLINE_LINE, fleetFixture } from "../../support/fleetFixture";
 import { fixture } from "../../support/node";
 import { refusal } from "../../support/pages";
+import { withoutWriteId } from "../../support/scriptedFetch";
 import type { Answer, ScriptedFetch, SentRequest } from "../../support/scriptedFetch";
 
 const ROUTER = "/v1/router", APPROVE = "/v1/router/approve";
@@ -287,7 +288,9 @@ describe("SideModelsContractTests.swift", () => {
   });
 
   // An approval is a POST with the head alone, signed with `sig` (C3.5); the
-  // review is read again after it.
+  // review is read again after it. Since W7's Task 8 (John's decision J54)
+  // the approval's body names one key more than the Swift's, its own
+  // `write_id` (C3.1), which this case holds it to and reads the rest beside.
   it("approvingSendsTheHeadSignedWithSigAndReadsTheReviewAgain", async () => {
     const { f, hera, model } = await reviewFixture();
     hera.gets.push(routerReply({ head: OUTSIDE }), routerReply({ head: OUTSIDE, approved: OUTSIDE, commits: false }));
@@ -295,7 +298,8 @@ describe("SideModelsContractTests.swift", () => {
     await model.load();
     expect(await model.approve(OUTSIDE)).toBe(true);
     expect(f.requests.map((request) => request.method)).toEqual(["GET", "POST", "GET"]);
-    expect(f.requests.map(bodyOf)).toEqual(["", '{"commit":"9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d"}', ""]);
+    expect([bodyOf(f.requests[0]!), withoutWriteId(bodyOf(f.requests[1]!)), bodyOf(f.requests[2]!)])
+      .toEqual(["", '{"commit":"9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d"}', ""]);
     expect(f.requests.map(keyId)).toEqual([DEVICE_KEY, DEVICE_KEY, DEVICE_KEY]);
     const view = model.view.get();
     expect([view.commits, view.approved, view.approvable, view.line]).toEqual([[], OUTSIDE, null, null]);
@@ -388,7 +392,7 @@ describe("the plan's own cases", () => {
     expect(view.files.map((file) => file.path)).toEqual(["director/command_judge.py", "director/turn_reader.py"]);
     expect([view.head, view.approved, view.approvable, view.commits[0]?.commit]).toEqual([OUTSIDE, OLDER, OUTSIDE, NEWEST]);
     expect(await model.approve(OUTSIDE)).toBe(true);
-    expect(bodyOf(f.requests[1]!)).toBe('{"commit":"' + OUTSIDE + '"}');
+    expect(withoutWriteId(bodyOf(f.requests[1]!))).toBe('{"commit":"' + OUTSIDE + '"}');
     expect(model.view.get()).toEqual({ loaded: true, commits: [], files: [], head: OUTSIDE, approved: OUTSIDE, altered: false, approvable: null, line: null,
       approving: false });
   });

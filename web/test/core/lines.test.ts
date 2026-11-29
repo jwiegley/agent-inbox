@@ -9,6 +9,7 @@ import { ageLong, ageShort, ageShortSeconds, ageSpoken, ageSpokenSeconds, ageWit
 import { STATUS_PRECEDENCE } from "../../src/core/wire/fleet";
 import { parseWireTime } from "../../src/core/wire/time";
 import { T0 } from "../support/keys";
+import { readText } from "../support/node";
 
 // The zone of every case that reads a clock time: T0 is 14:20:05 there, on Saturday 7 November 2026.
 const LA = "America/Los_Angeles";
@@ -183,7 +184,7 @@ const constants: [string, string][] = [
   ["hiddenWhileIdle", "Hidden while this page is idle"],
   ["chatUnavailable", "Chat with this session in the pane for now."],
   ["copy", "Copy"],
-  // John's decision J46 (2026-11-22), in C11.7: what a pane's Copy reads for about 2 seconds after a copy.
+  // John's decisions J46 (2026-11-22) and J62 (2026-11-24), in C11.7: what a pane's Copy reads for about 2 seconds after a copy, and what the page's notice line reads for about 2 seconds after `Copy id` on a row, an item or a chat, by the same two outcomes.
   ["copied", "Copied"],
   ["couldNotCopy", "Could not copy."],
   ["inspector", "Inspector"],
@@ -270,8 +271,12 @@ const constants: [string, string][] = [
   ["homeAssistant", "Home Assistant"],
   ["proxy", "Proxy"],
   ["thisBrowser", "this browser"],
-  // Own, pending John's word (W5's fix wave, X6): not in C11 until he rules.
+  // C11.7, by John's J52 (2026-11-23), who accepted the words of W5's fix wave (X6) as written.
   ["reloadDropsReply", "Reload and lose the reply you began?"],
+  // John's own word (J58, for his J51): the instruction after a rewound audit's line. Entered in C11.7 at W7's close.
+  ["pairAgain", "Pair this browser again."],
+  // John's own word (J58, for his J50): the heading of Health's list of the alarms he acknowledged. Entered in C11.7 at W7's close.
+  ["acknowledgedAlarms", "Acknowledged in the last 30 days"],
 ];
 
 describe("the lines this client composes", () => {
@@ -340,6 +345,60 @@ describe("the lines this client composes", () => {
     expect([L.kindSpoken("yesno"), L.kindSpoken("survey")]).toEqual(["Yes or no", "survey"]);
     expect(L.rowSpoken("Poll", true, null, "ares-pipeline", "hera", "11 minutes ago", ["Write the migration?", "queued"]))
       .toBe("Poll, blocking, ares-pipeline, on hera, 11 minutes ago. Write the migration?. queued");
+  });
+
+  // W7's Task 15 (M9): the one comparison of two names, by UTF-16 code unit
+  // whatever the browser's locale: capitals before small letters, a digit by
+  // its character, an accented letter after every letter of ASCII, and a
+  // character written as a pair of units by its first unit.
+  it("aListOfNamesIsOrderedByCodeUnitWhateverTheLocale", () => {
+    expect([L.byCodeUnit("a", "a"), L.byCodeUnit("a", "b"), L.byCodeUnit("b", "a"), L.byCodeUnit("", "a")]).toEqual([0, -1, 1, -1]);
+    expect(["b", "a", "B", "\u00E9", "z", "10", "9", "", "a"].sort(L.byCodeUnit)).toEqual(["", "10", "9", "B", "a", "a", "b", "z", "\u00E9"]);
+    expect(["\uFFFD", "\u{1F600}", "\uD7FF"].sort(L.byCodeUnit)).toEqual(["\uD7FF", "\u{1F600}", "\uFFFD"]);
+    expect(L.inboxTitle(7, { zeta: 1, Clio: 3, clio: 2 })).toBe("Inbox 7 \u00B7 3 on Clio \u00B7 2 on clio \u00B7 1 on zeta");
+  });
+
+  // W7's Task 53 (Task 15's four, left for the fix wave): an order of
+  // records that ends on a tie-break by an id takes the same comparison for
+  // it, and writes none of its own: the stream's rows, a chat's messages,
+  // the history's items, greatest id first, and the alarms that stand, with
+  // the acknowledged alarms' order, which Task 47 wrote after the four were
+  // counted. No file of core but this one's compares two texts by hand.
+  it("everyTieBreakByAnIdTakesTheOneComparison", () => {
+    expect(readText("src/core/stream/model.ts")).toContain("  if (a.since !== b.since) return a.since < b.since ? -1 : 1;\n  return L.byCodeUnit(a.id, b.id);\n}");
+    expect(readText("src/core/chat/entries.ts")).toContain("  if (a.message.seq !== b.message.seq) return a.message.seq - b.message.seq;\n"
+      + "  return L.byCodeUnit(a.message.message_id, b.message.message_id);\n}");
+    expect(readText("src/core/history/days.ts")).toContain("    return bMs - aMs;\n  }\n  return L.byCodeUnit(b.id, a.id);\n}");
+    const alarms = readText("src/core/security/state.ts");
+    expect(alarms).toContain("  if (a.raised_at !== b.raised_at) return a.raised_at < b.raised_at ? -1 : 1;\n  return byCodeUnit(a.id, b.id);\n}");
+    expect(alarms).toContain("  if (first !== second) return first > second ? -1 : 1;\n  return byCodeUnit(a.id, b.id);\n}");
+    for (const file of ["src/core/stream/model.ts", "src/core/chat/entries.ts", "src/core/history/days.ts", "src/core/security/state.ts"])
+      expect(readText(file), file).not.toMatch(/(?:\bid|message_id) [<>] [ab]\.(?:message\.)?(?:id|message_id) \?/);
+  });
+
+  // W7's Task 15 (M10): the dialog an item waits at, as the status line names
+  // it in `Waiting at a {place} for {age}` (S6.2; HeaderLine.swift's words,
+  // carried). Each source that waits at a dialog has its row; a `declared`
+  // item reads as a `prose-yesno` one does (C8.12); and a source that waits
+  // at none has no word. headerLine.ts takes the word from here and holds
+  // none of the five itself.
+  it("thePlaceWordsOfTheStatusLineAreLinesMembers", () => {
+    const places: [string, string][] = [
+      ["menu", "menu"],
+      ["review", "review"],
+      ["goal-draft", "goal draft"],
+      ["prose-yesno", "prompt"],
+      ["declared", "prompt"],
+      ["permission", "permission dialog"],
+    ];
+    for (const [source, place] of places) expect(L.waitingPlace(source), source).toBe(place);
+    expect(new Set(places.map(([, place]) => place)).size).toBe(5);
+    for (const source of ["steward", "discussion", "conductor", "page", "pipeline", "gateway", "", "Menu", "goal draft", "toString", "constructor", "__proto__"])
+      expect(L.waitingPlace(source), source).toBeNull();
+    expect(L.waitingAt(L.waitingPlace("goal-draft") ?? "", "11 min")).toBe("Waiting at a goal draft for 11 min");
+    const header = readText("src/core/item/headerLine.ts");
+    for (const [, place] of places) expect(header, place).not.toContain('"' + place + '"');
+    expect(header).toContain("L.waitingPlace(item.source)");
   });
 
   it("the strip's lines", () => {
@@ -455,7 +514,10 @@ describe("the lines this client composes", () => {
     expect(L.auditChainBroke(412)).toBe("The audit chain broke at record 412.");
     expect(L.auditPrunedPastCheckpoint(1000000)).toBe("The audit was pruned past this device's checkpoint at record 1000000.");
     expect(L.auditEndsBeforeCheckpoint(905)).toBe("The audit ends before this device's checkpoint at record 905.");
-    expect(L.strangerAnswer("Cafe\u0301 ")).toBe("An answer was recorded in your Cafe\u0301 's name that it did not send");
+    // The web's alarm of it: that line and the instruction (J51).
+    expect(L.auditRewound(905)).toBe("The audit ends before this device's checkpoint at record 905. Pair this browser again.");
+    // John's own words (J67), full stop and all, where Lines.swift and hera's notice read `An answer ... that it did not send`.
+    expect(L.strangerAnswer("Cafe\u0301 ")).toBe("An action was recorded in your Cafe\u0301 's name that it did not take.");
     expect(L.newDevicePaired("Phone Safari", "web", "14:02")).toBe("New device paired: Phone Safari (web), 14:02");
   });
 
@@ -850,5 +912,19 @@ describe("FreshnessAndBuildContractTests.swift", () => {
     expect(justAfterMidnight).not.toBeNull();
     expect(L.dated(justAfterMidnight!, justAfterMidnight! + 60_000, LA, false)).toBe("00:05");
     expect(L.dated(T0, justAfterMidnight!, LA, false)).toBe("7 Nov 14:20");
+  });
+});
+
+describe("MacPairingTests.swift", () => {
+  // The hint over the field that takes a pasted link, and the line for text
+  // that is no pairing link. The Swift test's third line, the word `Paste`,
+  // has no counterpart: it labels the Mac's button that reads the clipboard,
+  // and the pairing page has no such control. Its field takes the paste
+  // itself, under the hint (`src/ui/pair/Unpaired.tsx`), so no control draws
+  // the word and `lines.ts` has no member for it.
+  it("theMacsLinesAreTheContractsRows", () => {
+    expect(L.pasteHint).toBe("Paste the pairing link from agent-inbox pair on hera.");
+    expect(L.notAPairingLink).toBe("Not a pairing link.");
+    expect(Object.keys(L)).not.toContain("paste");
   });
 });

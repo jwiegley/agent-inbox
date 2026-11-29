@@ -16,6 +16,26 @@
 // only sign of the hold, and the sheet does not draw it for a reader who
 // asked for less motion.
 //
+// And the place stays the strip's for a settle time after its Undo went,
+// whether the strip emptied or a line without one took its place
+// (core/item/strip.ts, stripHolds): the region then says `data-holding`, by
+// which the sheet gives it the strip's box at its tallest and the pointer,
+// with a line in it or with nothing. So a press aimed at the Undo as the
+// hold ends is the strip's still, and reaches no row of a list the strip is
+// laid over.
+//
+// And a finger's tap on the region that is not on its Undo ends at the
+// region (look/tapEnds.ts, `tapTaken`, the notice's rule too): no click
+// comes of it, for anything. WebKit gives a tap's click to a control near
+// the finger where what the finger is on takes no click, and a control
+// under that among them: a tap on the strip within a finger's reach of its
+// edge, on its top edge over the line while the Undo stood, or on the top
+// edge of the box the Undo had a moment before, while the place was held,
+// opened the row under the strip (e2e/stream.spec.ts,
+// aPressAsTheHoldEndsReachesNoRow). So a tap on the strip is the Undo's
+// where it came down on the Undo, the region's one button, and nothing's
+// otherwise; it is never a row's.
+//
 // The frame places it (Frame.tsx): under what is pinned in the one pane
 // under 700 CSS pixels, which on an item is the top of the item, and at the
 // top of the detail column from there. In the list's own pane the sheet lays
@@ -23,14 +43,16 @@
 // steps moves a row.
 import { useSignal } from "@preact/signals";
 import type { VNode } from "preact";
-import { useEffect } from "preact/hooks";
+import { useEffect, useRef } from "preact/hooks";
 import type { InboxSession } from "../../core/app/session";
 import { holdMs } from "../../core/item/hold";
-import { stripLine } from "../../core/item/strip";
+import { FREE_PLACE, stripHeldMs, stripHolds, stripLine, stripPlace } from "../../core/item/strip";
 import type { Strip as StripValue } from "../../core/item/strip";
 import * as L from "../../core/lines";
 import { signalOf } from "../cells";
 import { Button } from "../look/Button";
+import { tapTaken } from "../look/tapEnds";
+import { useSettled } from "../look/useSettled";
 
 // How often the bar of a hold is drawn again while the hold runs.
 const BAR_TICK_MS = 100;
@@ -56,14 +78,18 @@ export interface StripRegionProps {
   bar: HoldBar | null;
   // The Undo button's press.
   onUndo: () => void;
+  // Whether the place is held: the strip's Undo went less than a settle time ago, with the strip or without it.
+  holding?: boolean;
 }
 
 // The region, and in it the strip as it stands. It is a function of its
 // props and keeps nothing. With no strip it has no child at all, which is
-// what the sheet's `:empty` asks, by which it has no height.
-export function StripRegion({ strip, bar, onUndo }: StripRegionProps): VNode {
+// what the sheet's `:empty` asks, by which it has no height, but while the
+// place is held, when it has the strip's box all the same.
+export function StripRegion({ strip, bar, onUndo, holding }: StripRegionProps): VNode {
   return (
-    <div class="strip" role="status" aria-live="polite" data-testid="strip" data-tone={strip?.tone} data-undoable={strip?.undoable === true ? "true" : undefined}>
+    <div class="strip" role="status" aria-live="polite" data-testid="strip" data-tone={strip?.tone} data-undoable={strip?.undoable === true ? "true" : undefined}
+      data-holding={holding === true ? "true" : undefined} onTouchEnd={tapTaken}>
       {strip !== null && <p class="strip-line" data-testid="strip-line">{stripLine(strip)}</p>}
       {strip !== null && strip.undoable && <Button icon="undo" testid="strip-undo" onClick={onUndo}>{L.undo}</Button>}
       {bar !== null && <progress value={bar.left} max={bar.whole} />}
@@ -83,7 +109,11 @@ export interface StripProps {
 // The strip of the session's flow, with the one thing the region does not
 // have, a clock: while a hold runs, the bar is drawn again ten times a
 // second, each time at what is then left of the hold. The hold's whole
-// length is the setting's, as a write carries it (hold.ts).
+// length is the setting's, as a write carries it (hold.ts). And the place
+// is kept across drawings, with what it was last drawn with and when its
+// Undo went: it is held from the very drawing at which the Undo goes, so
+// that no frame shows the place free in between, and is drawn again once
+// the settle time has passed.
 export function Strip({ session, now, onUndo }: StripProps): VNode {
   const strip = session === null ? null : signalOf(session.flow.strip).value;
   const settings = session === null ? null : signalOf(session.settings).value;
@@ -98,5 +128,11 @@ export function Strip({ session, now, onUndo }: StripProps): VNode {
     }, BAR_TICK_MS);
     return () => window.clearInterval(timer);
   }, [until, now, at]);
-  return <StripRegion strip={strip} bar={holdBar(strip, whole, at.value)} onUndo={onUndo} />;
+  const place = useRef(FREE_PLACE);
+  const read = now();
+  place.current = stripPlace(place.current, strip, read);
+  const heldMs = stripHeldMs(place.current, read);
+  // It is drawn again once the place's settle time has passed: each drawing sets the timer anew (the look's one hook).
+  useSettled(() => (heldMs > 0 ? heldMs : null));
+  return <StripRegion strip={strip} bar={holdBar(strip, whole, at.value)} onUndo={onUndo} holding={stripHolds(place.current, read)} />;
 }

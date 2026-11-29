@@ -49,12 +49,13 @@ describe("the key map's sheet (section 8; the addendum, section 7)", () => {
     const [root] = drawn;
     expect([drawn.length, root!.tag, root!.props["data-testid"]]).toEqual([1, "div", "key-map"]);
     const groups = withId(drawn, "key-group");
-    expect(groups.map((group) => [group.tag, group.props["data-group"]])).toEqual([["section", "anywhere"], ["section", "stream"], ["section", "item"], ["section", "chat"], ["section", "fleet"]]);
+    expect(groups.map((group) => [group.tag, group.props["data-group"]])).toEqual([["section", "anywhere"], ["section", "stream"], ["section", "item"], ["section", "chat"], ["section", "fleet"],
+      ["section", "pane"]]);
     expect(root!.children).toEqual(groups);
     expect(groups.map((group) => {
       const [title] = withId(group, "key-group-title");
       return [title!.tag, title!.props.class, textOf(title!)];
-    })).toEqual([["h3", "label", "Anywhere"], ["h3", "label", "Stream"], ["h3", "label", "Item"], ["h3", "label", "Chat"], ["h3", "label", "Fleet"]]);
+    })).toEqual([["h3", "label", "Anywhere"], ["h3", "label", "Stream"], ["h3", "label", "Item"], ["h3", "label", "Chat"], ["h3", "label", "Fleet"], ["h3", "label", "Pane"]]);
   });
 
   // It holds no list of its own (the addendum, section 7): every row is one of core's screen, in its order.
@@ -67,7 +68,7 @@ describe("the key map's sheet (section 8; the addendum, section 7)", () => {
       // A row's keys stand in `key-keys`, before what they do, and the row holds nothing else.
       for (const row of rows) expect(ids(row.children)).toEqual(["key-keys", "key-action"]);
     }
-    expect(withId(drawn, "key-row")).toHaveLength(69);
+    expect(withId(drawn, "key-row")).toHaveLength(79);
   });
 
   it("twoPressesAreJoinedByThenAndOnePressStandsAlone", () => {
@@ -96,8 +97,8 @@ describe("the key map's sheet (section 8; the addendum, section 7)", () => {
   });
 });
 
-// The palette over the fleet's sample and the stream's, on Health, where the key map has seven actions.
-const found = (query: string = "") => paletteFound({ query, screen: "health", snapshot: fleetFull(), rows: STREAM, local: NO_MARKS, nowMs: T0, timeZone: LA });
+// The palette over the fleet's sample and the stream's, on Health under the router review, where the key map has seven actions, Back among them.
+const found = (query: string = "") => paletteFound({ query, screen: "health", backGoes: true, snapshot: fleetFull(), rows: STREAM, local: NO_MARKS, nowMs: T0, timeZone: LA });
 const model = (highlighted: string | null = null, line: string | null = null, query: string = ""): PaletteScreenModel => paletteScreen(found(query), highlighted, line);
 
 // What the view's hands were handed, in order.
@@ -273,7 +274,7 @@ describe("the two sheets and the page's keys: their wiring", () => {
     expect(palette).toMatch(/useEffect\(\(\) => \{\n\s+void session\.fleet\.refresh\(\);\n\s+\}, \[session\]\);/);
     expect(palette.match(/fleet\.refresh\(\)/g)).toHaveLength(1);
     expect(palette).toContain("const fleet = signalOf(session.fleet.state).value;");
-    expect(palette).toContain("const found = paletteFound({ query: text.value, screen, snapshot: fleet.snapshot, rows: session.stream.rows, local: signalOf(session.local).value, nowMs: now(), timeZone });");
+    expect(palette).toContain("const found = paletteFound({ query: text.value, screen, backGoes, snapshot: fleet.snapshot, rows: session.stream.rows, local: signalOf(session.local).value, nowMs: drawnAt, timeZone });");
     expect(palette).toContain("const drawn = paletteScreen(found, highlight.entry(ids), fleet.line);");
     // It asks hera nothing else itself, and keeps nothing it found: no memo, no ref and no signal holds an entry.
     expect(palette).not.toMatch(/\.call\(|fetch\(|whole\(|tagOf\(|openChat\(|startChat\(|flow\./);
@@ -283,9 +284,10 @@ describe("the two sheets and the page's keys: their wiring", () => {
   it("theTextLivesInThePaletteAloneAndTheHighlightIsToldOfEachDrawing", () => {
     expect(palette).toContain('const text = useSignal("");');
     expect(palette).toContain("const highlight = useMemo(() => new PaletteHighlight(), [session]);");
-    // The highlight is told what was found, for the text, in the drawing itself, before the screen is made of it.
-    expect(palette).toContain("highlight.found(ids, text.value);");
-    expect(palette.indexOf("highlight.found(ids, text.value);")).toBeLessThan(palette.indexOf("const drawn = paletteScreen("));
+    // The highlight is told what was found, for the text, in the drawing itself, with the clock the drawing read, before the screen is made of it.
+    expect(palette).toContain("const drawnAt = now();");
+    expect(palette).toContain("highlight.found(ids, text.value, drawnAt);");
+    expect(palette.indexOf("highlight.found(ids, text.value, drawnAt);")).toBeLessThan(palette.indexOf("const drawn = paletteScreen("));
     // The text goes to core's finding and to the field, and nowhere else.
     expect(palette.match(/text\.value/g)).toHaveLength(4);
     expect(palette).toContain("text.value = typed;");
@@ -295,7 +297,9 @@ describe("the two sheets and the page's keys: their wiring", () => {
   it("thePaletteTellsTheListenerOfItsHighlightAndTakesAnEntryByItsId", () => {
     expect(palette).toMatch(/const taker: PaletteTaker = \{ move: \(down\) => \{\n\s+highlight\.move\(down, taking\.current\.ids\);\n\s+moved\.value \+= 1;\n\s+\} \};\n\s+keys\.current = taker;/);
     expect(palette).toContain("if (keys.current === taker) keys.current = null;");
-    expect(palette).toContain("const entry = found.find((one) => one.id === id);\n    if (entry !== undefined) onChoose(entry.target);");
+    // Return and a click take by the one hand, which takes nothing inside the settle time of an arrival, the clock read at the press (W7's Task 25).
+    expect(palette).toContain("if (!highlight.takes(now())) return;\n    const entry = found.find((one) => one.id === id);\n    if (entry !== undefined) onChoose(entry.target);");
+    expect(palette.match(/onChoose\(entry\.target\)/g)).toHaveLength(1);
     expect(palette).toContain("onEntered={() => take(highlight.entry(ids))} onChoose={take}");
   });
 
@@ -305,7 +309,7 @@ describe("the two sheets and the page's keys: their wiring", () => {
     // What stands is asked of core in the drawing, under the cover too, where it is let go of, and while a pairing screen stands in the frame's place.
     expect(shell).toContain("const standing = over === null ? null : over.drawn(covered.value || !framed);");
     expect(shell).toContain('{standing?.sheet === "keys" && <KeyMapSheet opener={standing.opener} onClose={() => void over?.shut()} />}');
-    expect(shell).toMatch(/\{standing\?\.sheet === "palette" && session !== null && \(\n\s+<Palette session=\{session\} screen=\{inFrontNow\(\)\?\.screen \?\? null\} opener=\{standing\.opener\} now=\{now\} timeZone=\{timeZone\} keys=\{paletteKeys\}\n\s+onChoose=\{\(target\) => void over\?\.choose\(target\)\} onClose=\{\(\) => void over\?\.shut\(\)\} \/>\n\s+\)\}/);
+    expect(shell).toMatch(/\{standing\?\.sheet === "palette" && session !== null && \(\n\s+<Palette session=\{session\} screen=\{inFrontNow\(\)\?\.screen \?\? null\} backGoes=\{backGoes\(route\.value\.name, entry\.value\)\} opener=\{standing\.opener\} now=\{now\} timeZone=\{timeZone\}\n\s+keys=\{paletteKeys\} onChoose=\{\(target\) => void over\?\.choose\(target\)\} onClose=\{\(\) => void over\?\.shut\(\)\} \/>\n\s+\)\}/);
     expect([shell.match(/<KeyMapSheet /g), shell.match(/<Palette /g), shell.match(/new AppOver</g)].map((matched) => matched?.length)).toEqual([1, 1, 1]);
   });
 
@@ -315,9 +319,11 @@ describe("the two sheets and the page's keys: their wiring", () => {
     expect(shell).toContain("if (keyEvent(event, document.activeElement, inFrontNow(), inspectorSwitch, pageNow(null))) event.preventDefault();");
     expect(shell).toMatch(/const pageNow = \(opener: HTMLElement \| null\): PageKeys => \(\{\n\s+reader, over, palette: paletteKeys\.current, modal: modalNow\(\), route: route\.value\.name,/);
     expect(shell).toContain('const modalNow = (): boolean => document.querySelector("dialog[open]") !== null;');
-    // The page's hands: a sheet opens through core's record; a list is pushed with a state that holds nothing; and a search field takes the focus by its name.
+    // The page's hands: a sheet opens through core's record; a list is shown as its entry of the navigation shows it (W7's Task 19: rootStep of core/app/nav.ts,
+    // held by nav.test.ts), with a state that holds nothing; and a search field takes the focus by its name.
     expect(shell).toContain("open: (sheet) => void over?.open(sheet, opener),");
-    expect(shell).toMatch(/show: \(root, focus\) => \{\n\s+searchOwed\.current = focus;\n\s+push\(\{ name: root \}, \{ v: 1 \}\);\n\s+\},/);
+    expect(shell).toMatch(/show: \(root, focus\) => \{\n\s+searchOwed\.current = focus;\n\s+navigate\(root\);\n\s+\},/);
+    expect(shell).toContain("if (rootStep(route.value.name, root, entry.value).entry) pushRoute(history, { name: root });\n    stand({ name: root }, false);");
     expect(shell).toContain("focus: focusField,");
     expect(shell).toMatch(/useEffect\(\(\) => \{\n\s+const field = searchOwed\.current;\n\s+searchOwed\.current = null;\n\s+if \(field !== null\) focusField\(field\);\n\s+\}, \[shown\]\);/);
     // Health and Settings are handed to the listener with the one taker of a root that has no keys of its own, which stands there only while the frame does.

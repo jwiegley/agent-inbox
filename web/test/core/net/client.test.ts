@@ -16,7 +16,7 @@ import { EMPTY_DIGEST, contentDigest, signatureBase, verify } from "../../../src
 import { notSentHeraRefused } from "../../../src/core/lines";
 import { CALL_TIMEOUT_MS, GatewayClient, GatewayError } from "../../../src/core/net/client";
 import type { ClientDeps, Identity } from "../../../src/core/net/client";
-import { PAGE_LIMIT, openItems, pair, stream, sync } from "../../../src/core/net/endpoints";
+import { PAGE_LIMIT, openItems, pair, resendMessage, stream, sync } from "../../../src/core/net/endpoints";
 import type { Endpoint } from "../../../src/core/net/endpoints";
 import { fromHex, utf8 } from "../../../src/core/wire/hex";
 import { parseJson } from "../../../src/core/wire/json";
@@ -39,6 +39,7 @@ const S1 = {
 };
 const ANSWER_ID = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10";
 const MESSAGE_ID = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d";
+const RESEND_ID = "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a";
 const CHAT = "chat:48d63b54-1793914207";
 
 // C2.4's example of a sync page, and C6.2's 202.
@@ -61,6 +62,11 @@ const message: Endpoint<null> = { method: "POST", path: "/v1/chats/" + CHAT + "/
 const more: Endpoint<null> = { method: "POST", path: "/v1/items/stq:ingest-steward:ingest-2/more", query: [], body: { hold_ms: 3000 },
   signWith: "sig", journal: null, decode: () => null };
 const router: Endpoint<null> = { method: "GET", path: "/v1/router", query: [], body: null, signWith: "sig", journal: null, decode: () => null };
+// Send again of that message, as the endpoints build it (W3): journaled under its resend id, the id the new message takes (C3.4).
+const resend = resendMessage(CHAT, MESSAGE_ID, { resend_id: RESEND_ID, hold_ms: 3000, shown_message_id: null }, RESEND_ID);
+// hera's 202 for it (C3.1).
+const RESEND_ACCEPTED = { hold_id: "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", due_at: "2026-11-07T22:20:08.000Z", op: "message", target: CHAT, answer_id: null,
+  message_id: RESEND_ID, replayed: false, receipt: null };
 const pairing = pair({ code: "day6-mTEWr8OgGabwfPAjg", sigKey: GENERATOR_B64URL, origin: ORIGIN, bundle: BUNDLE });
 const firstSync = sync({ after: 0, auditAfter: 0, build: BUNDLE });
 
@@ -594,21 +600,26 @@ describe("GatewayClientContractTests.swift", () => {
     const log: string[] = [];
     const calling = clientOver(logged(log));
     for (const path of [answer.path, message.path, more.path]) f.on("POST", path, { status: 202, json: {} });
+    f.on("POST", resend.path, { status: 202, json: RESEND_ACCEPTED });
     f.on("GET", "/v1/router", { status: 200, json: {} });
     await calling.call(answer);
     expect(log).toEqual(["identity", "record answer " + ANSWER_ID + " at 0", "sign"]);
     await clock.advance(1500);
     await calling.call(message);
+    expect((await calling.call(resend)).message_id).toBe(RESEND_ID);
     await calling.call(more);
     await calling.call(router);
-    // The record's time is the clock's, in milliseconds.
-    expect(log.slice(3)).toEqual(["identity", "record message " + MESSAGE_ID + " at 1500", "sign", "identity", "sign", "identity", "sign"]);
+    // The record's time is the clock's, in milliseconds. A resend's record is a message's, under its resend id: the
+    // journal has the two kinds (C3.4; the design, 7.3), where the Swift's has a third, `resend`.
+    expect(log.slice(3)).toEqual(["identity", "record message " + MESSAGE_ID + " at 1500", "sign",
+      "identity", "record message " + RESEND_ID + " at 1500", "sign", "identity", "sign", "identity", "sign"]);
+    expect(f.requests[2]?.path).toBe("/v1/chats/" + CHAT + "/messages/" + MESSAGE_ID + "/resend");
     // Without a journal the same answer goes as well.
     for (const journal of [null, undefined]) {
       await clientOver({ journal }).call(answer);
       expect(await verifies(f.requests.at(-1)!)).toBe(true);
     }
-    expect(f.requests.length).toBe(6);
+    expect(f.requests.length).toBe(7);
   });
 
   it("aJournalOrIdentityThatFailsSendsNothing", async () => {

@@ -21,17 +21,35 @@ import { TestClock } from "../support/clock";
 // An element of the list: an entry's when it has an id, and else another part of the list, as its end is.
 interface Child { id: string | null; offsetTop: number; offsetHeight: number; getAttribute(name: string): string | null }
 
+// What hears events: the list's element, and the document it stands in.
+class Hearing {
+  listening: { type: string; listener: (event: unknown) => void; options: unknown }[] = [];
+
+  readonly addEventListener = (type: string, listener: (event: unknown) => void, options?: unknown): void => {
+    this.listening.push({ type, listener, options });
+  };
+
+  readonly removeEventListener = (type: string, listener: (event: unknown) => void): void => {
+    this.listening = this.listening.filter((one) => one.type !== type || one.listener !== listener);
+  };
+
+  // The event `type` comes to it.
+  fire(type: string, event: unknown = {}): void {
+    for (const one of [...this.listening]) if (one.type === type) one.listener(event);
+  }
+}
+
 // The list's element as the adapter uses it. The test lays its children out
 // (`lay`), sets how much of it shows, and scrolls it as John does (`johnTo`),
 // which is no assignment of the adapter's; every offset assigned to
 // `scrollTop` is kept in `writes`, and is bounded to the list's range as a
-// browser bounds it.
-class ListStandIn {
+// browser bounds it. Its document hears what the adapter listens for there.
+class ListStandIn extends Hearing {
   children: Child[] = [];
   scrollHeight = 0;
   clientHeight = 0;
   readonly writes: number[] = [];
-  listening: { type: string; listener: (event: unknown) => void; options: unknown }[] = [];
+  readonly ownerDocument = new Hearing();
   #top = 0;
 
   get scrollTop(): number {
@@ -62,19 +80,6 @@ class ListStandIn {
   // A scroll of John's, as the browser leaves the element before it tells of it.
   johnTo(top: number): void {
     this.#top = this.#bounded(top);
-  }
-
-  readonly addEventListener = (type: string, listener: (event: unknown) => void, options?: unknown): void => {
-    this.listening.push({ type, listener, options });
-  };
-
-  readonly removeEventListener = (type: string, listener: (event: unknown) => void): void => {
-    this.listening = this.listening.filter((one) => one.type !== type || one.listener !== listener);
-  };
-
-  // The event `type` comes to the list.
-  fire(type: string, event: unknown = {}): void {
-    for (const one of [...this.listening]) if (one.type === type) one.listener(event);
   }
 }
 
@@ -197,8 +202,11 @@ describe("what the adapter hears", () => {
     expect(s.el.listening.map((one) => one.type).sort()).toEqual(["keydown", "pointerdown", "scroll", "touchcancel", "touchend", "touchmove", "touchstart", "wheel"]);
     for (const one of s.el.listening) expect(one.options, one.type).toEqual({ passive: true });
     expect([ObserverStandIn.made.length, s.observer.observed.has(s.el), s.observer.disconnected]).toEqual([1, true, false]);
+    // The document hears nothing for the list while no pointer is held on it.
+    expect(s.el.ownerDocument.listening).toEqual([]);
     s.scroll.dispose();
-    expect([s.el.listening.length, s.observer.disconnected, s.observer.observed.size]).toEqual([0, true, 0]);
+    expect([s.el.listening.length, s.el.ownerDocument.listening.length, s.observer.disconnected, s.observer.observed.size]).toEqual([0, 0, true, 0]);
+    expect(s.list.noted).toEqual([]);
     // What was attached decided nothing by itself: nothing was assigned, and nothing told.
     expect([s.el.writes, s.list.moves, s.standing, s.nearTop, s.moved]).toEqual([[], [], [], [], []]);
   });
@@ -214,14 +222,15 @@ describe("what the adapter hears", () => {
     s.el.fire("touchstart", { touches: { length: 1 } });
     s.el.fire("touchcancel", { touches: { length: 0 } });
     expect(s.list.noted.slice(4)).toEqual(["touchstart", "touchend"]);
-    // A pointer that comes down on the list itself is on its scrollbar; one on a message is no scroll.
-    s.el.fire("pointerdown", { target: s.el });
-    s.el.fire("pointerdown", { target: s.el.children[0] });
-    expect(s.list.noted.slice(6)).toEqual(["pointer"]);
+    // A pointer that comes down on the list itself is on its scrollbar, and is told again when it lifts; one on a message is no scroll.
+    s.el.fire("pointerdown", { target: s.el, pointerId: 1 });
+    s.el.fire("pointerdown", { target: s.el.children[0], pointerId: 1 });
+    s.el.ownerDocument.fire("pointerup", { pointerId: 1 });
+    expect(s.list.noted.slice(6)).toEqual(["pointer", "pointerup"]);
     // The keys that scroll a list, and no other.
     for (const key of ["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", " "]) s.el.fire("keydown", { key });
     for (const key of ["j", "Enter", "Tab", "Escape", "ArrowLeft", "ArrowRight", "Spacebar"]) s.el.fire("keydown", { key });
-    expect(s.list.noted.slice(7)).toEqual(["key", "key", "key", "key", "key", "key", "key"]);
+    expect(s.list.noted.slice(8)).toEqual(["key", "key", "key", "key", "key", "key", "key"]);
     // No input is a scroll by itself: nothing was measured, assigned or told.
     expect([s.el.writes, s.standing, s.nearTop]).toEqual([[], [], []]);
   });
@@ -244,6 +253,52 @@ describe("what the adapter hears", () => {
     expect(s.list.johnScrolls).toBe(false);
   });
 
+  // W7's Task 23. A pointer that comes down on the list's element itself is
+  // on its scroll bar, and is held there until it lifts. The lift comes
+  // wherever the pointer then is, so the document hears it, and only while
+  // a pointer is held: the lift itself; a cancelled pointer, as a touch is
+  // once it begins to scroll; and a move of that pointer with no button
+  // down, which is a lift that no event told of. Another pointer's lifts
+  // none.
+  it("aPointerHeldOnTheListItselfIsToldAtItsLiftWhichTheDocumentHears", () => {
+    const s = stage(), doc = s.el.ownerDocument;
+    s.el.fire("pointerdown", { target: s.el.children[0], pointerId: 1 });   // on a message: nothing is held
+    expect([s.list.noted, doc.listening]).toEqual([[], []]);
+    s.el.fire("pointerdown", { target: s.el, pointerId: 1 });
+    expect(s.list.noted).toEqual(["pointer"]);
+    expect(doc.listening.map((one) => one.type).sort()).toEqual(["pointercancel", "pointermove", "pointerup"]);
+    for (const one of doc.listening) expect(one.options, one.type).toEqual({ passive: true });
+    doc.fire("pointerup", { pointerId: 2 });
+    doc.fire("pointercancel", { pointerId: 2 });
+    doc.fire("pointermove", { pointerId: 2, buttons: 0 });
+    doc.fire("pointermove", { pointerId: 1, buttons: 1 });                  // the drag itself
+    expect(s.list.noted).toEqual(["pointer"]);
+    doc.fire("pointerup", { pointerId: 1 });
+    expect([s.list.noted, doc.listening]).toEqual([["pointer", "pointerup"], []]);
+    doc.fire("pointerup", { pointerId: 1 });                                // heard no longer
+    s.el.fire("pointerdown", { target: s.el, pointerId: 3 });
+    doc.fire("pointercancel", { pointerId: 3 });
+    expect([s.list.noted.slice(2), doc.listening]).toEqual([["pointer", "pointerup"], []]);
+    s.el.fire("pointerdown", { target: s.el, pointerId: 1 });
+    doc.fire("pointermove", { pointerId: 1, buttons: 0 });
+    expect([s.list.noted.slice(4), doc.listening]).toEqual([["pointer", "pointerup"], []]);
+    // A second pointer that comes down while one is held takes its place: one lift, the later pointer's, ends the hold.
+    s.el.fire("pointerdown", { target: s.el, pointerId: 1 });
+    s.el.fire("pointerdown", { target: s.el, pointerId: 4 });
+    expect(doc.listening).toHaveLength(3);
+    doc.fire("pointerup", { pointerId: 1 });
+    expect(s.list.noted.slice(6)).toEqual(["pointer", "pointer"]);
+    doc.fire("pointerup", { pointerId: 4 });
+    expect([s.list.noted.slice(6), doc.listening]).toEqual([["pointer", "pointer", "pointerup"], []]);
+    // The list's element goes while a pointer is held: the rule is told that it holds the list no longer, once, and the
+    // document hears nothing for it any more.
+    s.el.fire("pointerdown", { target: s.el, pointerId: 1 });
+    s.scroll.dispose();
+    expect([s.list.noted.slice(9), doc.listening]).toEqual([["pointer", "pointerup"], []]);
+    doc.fire("pointerup", { pointerId: 1 });
+    expect(s.list.noted).toHaveLength(11);
+  });
+
   // An input takes the move's offset away: the scroll event that follows it
   // is John's, though it reads the very offset the screen's move left and
   // comes long after. Without the input that same event is the screen's own.
@@ -262,7 +317,8 @@ describe("what the adapter hears", () => {
     }
     const s = stage();
     s.scroll.opened("m-2");
-    s.el.fire("pointerdown", { target: s.el });
+    s.el.fire("pointerdown", { target: s.el, pointerId: 1 });
+    s.el.ownerDocument.fire("pointerup", { pointerId: 1 });
     await s.clock.advance(60_000);
     s.el.fire("scroll");
     expect(s.nearTop).toEqual([100]);
@@ -424,6 +480,51 @@ describe("the measure and the moves", () => {
     // The commit that read his offset before its event came could not know the scroll for his: the rows stood elsewhere,
     // and the screen was told of it once, which only makes the list's controls wait. Nothing was assigned.
     expect([s.el.writes, s.el.scrollTop, s.list.standsAtEnd, s.standing.at(-1), s.moved]).toEqual([[1420], 900, false, false, [900]]);
+  });
+
+  // W7's Task 23, John's report: the list jumped to its end while he dragged
+  // the scroll bar. The pointer came down on the bar long before, the drag
+  // moved the offset, and a commit that draws a message which joined reads
+  // that offset before the drag's scroll event comes: nothing is assigned,
+  // then or once he has let go.
+  it("aMessageThatJoinsUnderADraggedScrollBarLeavesTheListWhereJohnPutIt", async () => {
+    const s = stage();
+    s.scroll.opened(null);
+    s.el.fire("scroll");
+    s.el.fire("pointerdown", { target: s.el, pointerId: 1 });
+    await s.clock.advance(60_000);
+    s.el.johnTo(900);
+    s.el.lay(messages(21));
+    s.scroll.committed();
+    expect([s.el.writes, s.el.scrollTop, s.list.standsAtEnd, s.standing.at(-1)]).toEqual([[1420], 900, false, false]);
+    s.el.fire("scroll");
+    s.el.ownerDocument.fire("pointerup", { pointerId: 1 });
+    await s.clock.advance(60_000);
+    s.el.lay(messages(22));
+    s.scroll.committed();
+    expect([s.el.writes, s.el.scrollTop, s.standing.at(-1)]).toEqual([[1420], 900, false]);
+  });
+
+  // A bar that is held and not dragged holds the list as a finger does: a
+  // message that joins is not followed. Once the pointer has lifted and the
+  // quiet time has passed the list is the screen's again: it goes to its
+  // end at John's act, and the next message is followed.
+  it("aHeldScrollBarHoldsTheListAndALiftedOneLetsItFollowAgain", async () => {
+    const s = stage();
+    s.scroll.opened(null);
+    s.el.fire("scroll");
+    s.el.fire("pointerdown", { target: s.el, pointerId: 1 });
+    await s.clock.advance(60_000);
+    s.el.lay(messages(21));
+    s.scroll.committed();
+    expect([s.el.writes, s.el.scrollTop, s.list.standsAtEnd]).toEqual([[1420], 1420, false]);
+    s.el.ownerDocument.fire("pointerup", { pointerId: 1 });
+    await s.clock.advance(USER_SCROLL_QUIET_MS);
+    s.scroll.acted();
+    s.el.fire("scroll");
+    s.el.lay(messages(22));
+    s.scroll.committed();
+    expect([s.el.writes, s.el.scrollTop, s.list.standsAtEnd]).toEqual([[1420, 1520, 1620], 1620, true]);
   });
 
   it("aScrollOfJohnsNearTheTopAsksForEarlierMessagesAndSaysWhereTheListStands", () => {
@@ -666,6 +767,27 @@ describe("what the adapter tells of the rows' places", () => {
     expect([s.el.writes, s.moved.length]).toEqual([[1420], 1]);
     s.el.fire("scroll");
     expect(s.moved).toHaveLength(1);
+    await waitsThenWrites(s, controls);
+  });
+
+  // W7's Task 23 (the fix wave's parked B2). The content shrinks at the end with no commit and no observation to read it first, as
+  // when a late font draws a message shorter: the browser bounds the offset, and the bound's scroll event is the first to read it.
+  // No layout proved that bound, so the event is John's by the rule, and the list is left as it stands (scroll.test.ts,
+  // theBoundIsProvedByALayoutAndAnEventBeforeAnyLayoutIsJohns). But the rows above stand lower under it, where no scroll of his put
+  // them: the list draws another height than at the step before, and the controls are told, once.
+  it("aJohnsEventUnderWhichTheContentShrankTellsTheControls", async () => {
+    const s = atEnd();
+    const controls = await wired(s);
+    const shorter = messages(20);
+    shorter[19] = ["m-20", 60];
+    const was = rowBoxes(s.el.children).find((row) => row.id === "m-19")!.top - s.el.scrollTop;
+    s.el.lay(shorter);
+    s.el.fire("scroll");                                             // the bound's event, before any layout has read the offset
+    expect(rowBoxes(s.el.children).find((row) => row.id === "m-19")!.top - s.el.scrollTop - was).toBe(40);
+    expect([s.el.writes, s.list.johnScrolls, s.moved.length]).toEqual([[1420], true, 1]);
+    // The observation that follows finds the rows where that event left them, and tells nothing more.
+    s.observer.observation();
+    expect([s.el.writes, s.moved.length]).toEqual([[1420], 1]);
     await waitsThenWrites(s, controls);
   });
 

@@ -27,15 +27,16 @@
 //
 // Nothing here is kept, and nothing asks: the history is memory only (the
 // design, 7.3), the words John typed live in the state and in the signed
-// request's query alone, and the call is the model's to make. A call is
-// given no signal, so a search John has typed past is let end, and its
-// answer changes nothing, being another query's.
+// request's query alone, and the call is the model's to make. The model
+// aborts, on the wire, the call of a search John has typed past (model.ts),
+// and reads nothing of it; an answer that comes all the same changes
+// nothing here, being another query's.
+import { failedLine } from "../item/answerFlow";
 import type { CallResult } from "../item/answerFlow";
 import * as L from "../lines";
 import type { HistoryResponse } from "../wire/history";
 import { keptForm } from "../wire/item";
 import type { Item } from "../wire/item";
-import { isHerasOwn } from "../wire/refusal";
 
 // How long the text in the field must stand before its search is asked for.
 export const SEARCH_DEBOUNCE_MS = 400;
@@ -196,7 +197,7 @@ export function hasNothing(results: SearchResults): boolean {
 // The line that ends a search whose page did not come, `reply` being what
 // the flow's `call` read of the request (answerFlow.ts), the one place a
 // failed call is read:
-// - hera's own refusal: its `error.reason`, as it stands (C0.6);
+// - hera's own refusal: its `error.reason`, as it stands (C0.6; `failedLine`);
 // - a refusal that is not hera's own, no answer at all, and an answer this
 //   build cannot read: the connection's line, which `offlineLine` gives;
 // - a call that was never sent, because it could not be built or sent, as
@@ -209,5 +210,5 @@ export function hasNothing(results: SearchResults): boolean {
 export function searchLine(reply: Exclude<CallResult<unknown>, { type: "accepted" }>, offlineLine: () => string): string | null {
   if (reply.type === "dropped") return null;
   if (reply.type === "unsent") return L.searchFailed;
-  return reply.type === "refused" && isHerasOwn(reply.refusal) ? reply.refusal.error.reason : offlineLine();
+  return failedLine(reply) ?? offlineLine();
 }

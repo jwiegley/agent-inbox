@@ -16,7 +16,15 @@
 //   was lifted, a cancelled one as a lifted one, and one lifted while another
 //   finger stays as a touch that moved, since the touch is not over; a
 //   pointer that comes down on the list's element itself, which is its
-//   scrollbar; and a key that scrolls a list.
+//   scrollbar, and that pointer's lift; and a key that scrolls a list.
+// - On the list's document, and only while such a pointer is down: its lift,
+//   which comes wherever the pointer then is. A pointer that was cancelled
+//   is lifted too, as a touch is once it begins to scroll; and so is one
+//   that moves with no button down, whose lift no event told of, as after a
+//   press that opened the browser's own menu. The rule takes John to scroll
+//   for as long as that pointer is down, so a lift that was never heard
+//   would hold the list for good; and a pointer still down when the list's
+//   element goes is told as lifted then.
 //
 // The measure is the list's own numbers: how many entries it draws, the
 // height of all it draws, the height that shows, and its offset. A row is an
@@ -50,9 +58,11 @@
 // uncovered under the bottom's old edge while the list keeps its offset.
 // The place kept, which leaves every row John sees where it stood, is told
 // only where a row above him stands elsewhere for it. A scroll of John's is
-// never told: he put the rows where they are; only a box that changed under
-// it is (`boxChanged`).
-import { SAME_PLACE_PX, boxChanged, placesMoved } from "../../core/chat/listControls";
+// never told: he put the rows where they are; only a size that changed under
+// it is, the list's box or the height of what it draws (`changed`). So a
+// bound of the offset that its own scroll event is the first to read, which
+// the rule takes for a scroll of John's, is told all the same.
+import { SAME_PLACE_PX, changed, placesMoved } from "../../core/chat/listControls";
 import type { Places } from "../../core/chat/listControls";
 import { EARLIER_AT_PX, anchorOf, keepPlace } from "../../core/chat/scroll";
 import type { Anchor, ChatList, Measure, Move, RowBox } from "../../core/chat/scroll";
@@ -65,7 +75,7 @@ export interface ListScroll {
   acted(): void;
   // The list was drawn anew, or the browser found a size changed: the place is kept, and a list at its end is kept there.
   committed(): void;
-  // The list's element goes: every listener and the observer with it.
+  // The list's element goes: every listener and the observer with it, and a pointer held on it is held no longer.
   dispose(): void;
 }
 
@@ -152,20 +162,20 @@ export function attachListScroll(el: HTMLElement, list: ChatList, p: ListScrollH
     }
   };
 
-  // Where the rows stand now: the height of the list that shows, and each row's top under the top of what shows.
+  // Where the rows stand now: the height of the list that shows, the height of all it draws, and each row's top under the top of what shows.
   const places = (rows: readonly RowBox[]): Places => {
     const offset = el.scrollTop;
-    return { height: el.clientHeight, rows: new Map(rows.map((row) => [row.id, row.top - offset])) };
+    return { height: el.clientHeight, contentHeight: el.scrollHeight, rows: new Map(rows.map((row) => [row.id, row.top - offset])) };
   };
 
   // The end of every step: the place is taken again; the screen is told,
   // once, where core says that the step left the rows elsewhere, or, of a
-  // scroll of John's (`johns`), that the list's box changed under it; and
-  // the screen is told where the list stands.
+  // scroll of John's (`johns`), that a size of the list changed under it;
+  // and the screen is told where the list stands.
   const settled = (rows: readonly RowBox[], johns: boolean): void => {
     anchor = anchorOf(rows, el.scrollTop);
     const now = places(rows);
-    const moved = johns ? boxChanged(kept, now) : placesMoved(kept, now);
+    const moved = johns ? changed(kept, now) : placesMoved(kept, now);
     kept = now;
     if (moved) p.onMoved();
     p.onStanding(list.standsAtEnd);
@@ -209,8 +219,34 @@ export function attachListScroll(el: HTMLElement, list: ChatList, p: ListScrollH
   const onTouchMove = (): void => list.input("touchmove");
   // A finger was lifted, or its touch cancelled: the touch is over once no finger remains.
   const onTouchEnd = (event: TouchEvent): void => list.input(event.touches.length > 0 ? "touchmove" : "touchend");
+  // The pointer that is down on the list's element itself, by its id; null while none is. The document hears of it for as long as it is down.
+  let held: number | null = null;
+  const doc = el.ownerDocument;
+  const lifted = (): void => {
+    if (held === null) return;
+    held = null;
+    doc.removeEventListener("pointerup", onPointerUp);
+    doc.removeEventListener("pointercancel", onPointerUp);
+    doc.removeEventListener("pointermove", onPointerMove);
+    list.input("pointerup");
+  };
+  // The held pointer was lifted, or cancelled.
+  function onPointerUp(event: PointerEvent): void {
+    if (event.pointerId === held) lifted();
+  }
+  // The held pointer moves with no button down: it was lifted, and nothing told of it.
+  function onPointerMove(event: PointerEvent): void {
+    if (event.pointerId === held && event.buttons === 0) lifted();
+  }
   const onPointerDown = (event: PointerEvent): void => {
-    if (event.target === el) list.input("pointer");
+    if (event.target !== el) return;
+    if (held === null) {
+      doc.addEventListener("pointerup", onPointerUp, PASSIVE);
+      doc.addEventListener("pointercancel", onPointerUp, PASSIVE);
+      doc.addEventListener("pointermove", onPointerMove, PASSIVE);
+    }
+    held = event.pointerId;
+    list.input("pointer");
   };
   const onKeyDown = (event: KeyboardEvent): void => {
     if (SCROLL_KEYS.has(event.key)) list.input("key");
@@ -246,6 +282,7 @@ export function attachListScroll(el: HTMLElement, list: ChatList, p: ListScrollH
       el.removeEventListener("touchcancel", onTouchEnd);
       el.removeEventListener("pointerdown", onPointerDown);
       el.removeEventListener("keydown", onKeyDown);
+      lifted();
       observer.disconnect();
       watched.clear();
     },

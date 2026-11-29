@@ -32,6 +32,7 @@
 // up to five minutes more. Nothing here types into a pane or opens a chat.
 import type { Locator, Page } from "@playwright/test";
 import { OLD_AFTER_MS } from "../src/core/side/clock";
+import { RECONNECT_AGAIN_MS } from "../src/core/side/fleetModel";
 import { expect, LIVE_WAIT_MS, test } from "./fixtures";
 import { readEnv } from "./support/env";
 import { openFleet, restoreFleet, sessionRow, setFleet } from "./support/fleetPage";
@@ -63,12 +64,16 @@ const REMOTE_WAIT_MS = 90_000;
 const ROW5_MS = 2 * REMOTE_WAIT_MS + 3 * LIVE_WAIT_MS + 60_000;
 // How long a snapshot that a test changed on its way has to show, and one that it changes no longer to show as hera
 // serves it: the Fleet reads its snapshot every 30 s while it is shown.
-const SNAPSHOT_WAIT_MS = 35_000;
+const NEXT_SNAPSHOT_MS = 35_000;
+// How long a page that hears hera again has to show a snapshot hera made since: the Fleet reads its snapshot at the
+// reconnection and once more RECONNECT_AGAIN_MS after it (W7's Task 26), and the tick that makes that read comes
+// within a second of its time. Until that task this was the next read at the 30 s, and the wait 35,000.
+const SNAPSHOT_WAIT_MS = 10_000;
 // How long hera has to read its mail's pause after a set of it: its doctor is read every five minutes.
 const DOCTOR_WAIT_MS = 330_000;
 // Row 6's whole time in the project that waits for hera's own reading, and in the others.
 const ROW6_REAL_MS = 420_000;
-const ROW6_MS = 2 * SNAPSHOT_WAIT_MS + 2 * LIVE_WAIT_MS + 30_000;
+const ROW6_MS = 2 * NEXT_SNAPSHOT_MS + 2 * LIVE_WAIT_MS + 30_000;
 // Row 7 leaves the Fleet untouched for this long while hera answers: more than a minute, so that an age counted in minutes moves.
 const UNTOUCHED_MS = 70_000;
 // How long a page has to say that it does not hear hera once the gateway stops: the stream is silent for 45 s before
@@ -201,13 +206,13 @@ test("row6MailPausedShowsInTheHeader", async ({ page }, info) => {
     return { ...snapshot, hosts: [{ ...first, mail_paused: true }, ...others] };
   });
   await openFleet(page);
-  await expect(header).toContainText(MAIL_PAUSED, { timeout: SNAPSHOT_WAIT_MS });
+  await expect(header).toContainText(MAIL_PAUSED, { timeout: NEXT_SNAPSHOT_MS });
   await expect(header).toHaveText(HEADER_FRESH);
   await end();
   if (!real) return;
 
   // In one project the pause is hera's own: the snapshot reaches the page as hera serves it, and first says nothing of a pause.
-  await expect(header).not.toContainText(MAIL_PAUSED, { timeout: SNAPSHOT_WAIT_MS });
+  await expect(header).not.toContainText(MAIL_PAUSED, { timeout: NEXT_SNAPSHOT_MS });
   try {
     setFleet(["--mail", "paused=true"]);
     await expect(header).toContainText(MAIL_PAUSED, { timeout: DOCTOR_WAIT_MS });
@@ -272,9 +277,11 @@ test("row7AQuietFleetAgesAndAStoppedGatewayGreysEverythingAtNinetySeconds", asyn
   await expect(freshness(page)).toHaveText(/^Live/, { timeout: LIVE_AGAIN_MS });
   await expect(list(page)).not.toHaveAttribute("data-old", "true", { timeout: LIVE_AGAIN_MS });
   await expect(header).toHaveText(HEADER_FRESH);
-  // The row is given the time of the page's next read of the snapshot. The gateway that goes on lists hera's
+  // The row is given the time of the page's second read of the snapshot. The gateway that goes on lists hera's
   // sessions again within a second or so, and the page's first read after the stop may be answered before that
-  // listing: its rows are then as of the stop, grey by their age, until the page reads again, at the latest 30 s on.
+  // listing: its rows are then as of the stop, grey by their age, until the page reads again, which it does once
+  // more RECONNECT_AGAIN_MS after it heard hera again (W7's Task 26), and no longer only at its 30 s.
+  expect(RECONNECT_AGAIN_MS, "the read after a reconnection falls inside the row's wait").toBeLessThan(SNAPSHOT_WAIT_MS);
   await expect(sessionRow(page, IDLE)).not.toHaveAttribute("data-grey", "true", { timeout: SNAPSHOT_WAIT_MS });
   // A stopped gateway cuts no call at the network: the page gives up each call that hera did not answer, at its own
   // time, and an engine writes nothing of a request that its page ended. So the console holds no line of a cut call.

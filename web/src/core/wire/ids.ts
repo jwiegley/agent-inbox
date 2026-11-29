@@ -27,8 +27,8 @@ function whole(pattern: string): (text: string) => boolean {
   return (text) => expression.test(text);
 }
 
-// A new answer_id, message_id or resend_id: a lowercase version 4 UUID, the
-// one spelling the gateway takes.
+// A new answer_id, message_id, resend_id or write_id: a lowercase version 4
+// UUID, the one spelling the gateway takes.
 export function newUuid(): string {
   return crypto.randomUUID();
 }

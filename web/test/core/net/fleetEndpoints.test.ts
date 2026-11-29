@@ -27,6 +27,8 @@ const text = (e: Endpoint<unknown>): string => new TextDecoder().decode(canonica
 
 const ORIGIN = "http://127.0.0.1:7444";
 const HOLD = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b";
+// The id the Digest is built under here (C3.1's `write_id`; W7's Task 8).
+const W = "9b2d6f4e-1a3c-4e5f-8a7b-6c5d4e3f2a1b";
 
 // `count` session ids of C0.5's form, each its own.
 const sessionIds = (count: number): string[] => Array.from({ length: count }, (_, i) => "a".repeat(8) + "-" + String(1794000000 + i));
@@ -51,10 +53,10 @@ describe("the plan's own cases", () => {
     expect([stewardDetail("nix-steward", false).path, stewardDetail("nix-steward", false).query]).toEqual(["/v1/stewards/nix-steward", []]);
     expect(encodeQuery(stewardDetail("nix-steward", true).query)).toBe("digest=1");
     expect([pane(IDS.ares).method, pane(IDS.ares).path]).toEqual(["GET", "/v1/sessions/" + IDS.ares + "/pane"]);
-    expect([typeDigest("nix-steward", 3000).method, typeDigest("nix-steward", 3000).path, text(typeDigest("nix-steward", 3000))])
-      .toEqual(["POST", "/v1/stewards/nix-steward/digest", '{"hold_ms":3000}']);
-    expect([startChat(IDS.ares).method, startChat(IDS.ares).path, text(startChat(IDS.ares))])
-      .toEqual(["POST", "/v1/chats", '{"session":"' + IDS.ares + '"}']);
+    expect([typeDigest("nix-steward", 3000, W).method, typeDigest("nix-steward", 3000, W).path, text(typeDigest("nix-steward", 3000, W))])
+      .toEqual(["POST", "/v1/stewards/nix-steward/digest", '{"hold_ms":3000,"write_id":"' + W + '"}']);
+    expect([startChat(IDS.ares, W).method, startChat(IDS.ares, W).path, text(startChat(IDS.ares, W))])
+      .toEqual(["POST", "/v1/chats", '{"session":"' + IDS.ares + '","write_id":"' + W + '"}']);
   });
 
   it("noCallOfTheFleetTakesAnIdentifierOutOfItsForm", () => {
@@ -91,17 +93,19 @@ describe("the plan's own cases", () => {
         replayed: false, receipt: null, chat_id: null });
   });
 
-  // Each of the six is signed under the device's one key and journals no id
-  // of its own, the Digest among them: its body names no answer and no
-  // message (C3.4). The five reads send no body, and only the steward's
-  // detail with its digest asked for and the on-screen read send a query.
-  it("eachCallOfTheFleetIsSignedSigAndJournalsNothing", () => {
+  // Each of the six is signed under the device's one key. The five reads
+  // journal no id of their own, send no body, and only the steward's detail
+  // with its digest asked for and the on-screen read send a query. The
+  // Digest names no answer and no message (C3.4), and since W7's Task 8 it
+  // names its own `write_id` (C3.1), which is what it journals.
+  it("eachCallOfTheFleetIsSignedSigAndOnlyTheDigestJournalsAnId", () => {
     const reads = [fleet(), sessionsRead([IDS.ares]), sessionDetail(IDS.ares), stewardDetail("nix-steward", false), stewardDetail("nix-steward", true),
       pane(IDS.ares)];
     for (const read of reads) expect([read.method, read.body, read.signWith, read.journal], read.path).toEqual(["GET", null, "sig", null]);
     expect(reads.map((read) => read.query.length)).toEqual([0, 1, 0, 0, 1, 0]);
-    const digest = typeDigest("nix-steward", 0);
-    expect([digest.method, digest.query, digest.body, digest.signWith, digest.journal]).toEqual(["POST", [], { hold_ms: 0 }, "sig", null]);
+    const digest = typeDigest("nix-steward", 0, W);
+    expect([digest.method, digest.query, digest.body, digest.signWith, digest.journal])
+      .toEqual(["POST", [], { hold_ms: 0, write_id: W }, "sig", { id: W, kind: "write" }]);
   });
 
   // The coordinator's ruling E5: the snapshot, the rows on screen and a
@@ -137,8 +141,10 @@ describe("the plan's own cases", () => {
 
   // What byParts means on the wire: the query goes with its commas kept, a
   // row with a value the wire does not carry costs the on-screen read and the
-  // snapshot that row alone, and the same value in a pane's text or in a
-  // session's detail refuses that answer, as any 2xx that cannot be read.
+  // snapshot that row alone, and the same value in a session's detail
+  // refuses that answer, as any 2xx that cannot be read. A pane's text is
+  // read with the mark in a lone surrogate's place (W7's Task 26), and a
+  // pane's answer that the wire does not carry otherwise is refused whole.
   it("aTornRowOfTheFleetCostsTheCallNothingElse", async () => {
     const f = new ScriptedFetch(), clock = new TestClock();
     const identity = { deviceId: "7c1e2b9a40d3", privateKey: await scalarOneKey(), point: GENERATOR_B64URL };
@@ -157,11 +163,13 @@ describe("the plan's own cases", () => {
     expect(snapshot.sessions.map((session) => session.id)).toEqual(whole.sessions.map((session) => session["id"]).filter((id) => id !== IDS.positron));
     expect([snapshot.sessions.length, snapshot.fleet_rev]).toEqual([5, 12]);
     f.on("GET", "/v1/sessions/" + IDS.ares + "/pane", { status: 200, text: JSON.stringify(paneBody(IDS.ares, "cut \ud83d")) });
+    expect((await client.call(pane(IDS.ares))).text).toBe("cut \uFFFD");
+    f.on("GET", "/v1/sessions/" + IDS.ares + "/pane", { status: 200, text: JSON.stringify(paneBody(IDS.ares, "cut \ud83d")).replace('"lines":', '"lines":0.5,"was":') });
     const noPane: unknown = await client.call(pane(IDS.ares)).then(() => null, (error: unknown) => error);
     expect(noPane instanceof GatewayError && noPane.kind).toBe("decoding");
     f.on("GET", "/v1/sessions/" + IDS.ares, { status: 200, text: JSON.stringify({ ...(detailBody(IDS.ares) as JsonObject), said: "cut \ud83d" }) });
     const noDetail: unknown = await client.call(sessionDetail(IDS.ares)).then(() => null, (error: unknown) => error);
     expect(noDetail instanceof GatewayError && noDetail.kind).toBe("decoding");
-    expect(f.requests.map((request) => request.query)).toEqual(["ids=" + IDS.andoria + "," + IDS.ares, "", "", ""]);
+    expect(f.requests.map((request) => request.query)).toEqual(["ids=" + IDS.andoria + "," + IDS.ares, "", "", "", ""]);
   });
 });

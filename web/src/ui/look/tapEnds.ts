@@ -1,0 +1,30 @@
+// A finger's tap that ends at the line it came down on (the parity pass,
+// Task 18): the one rule of the lines that are laid over a list and take
+// the pointer there, the undo strip (ui/item/Strip.tsx) and the notice
+// (Notice.tsx).
+//
+// WebKit gives a tap's click to a control near the finger where what the
+// finger is on takes no click, and a control under that among them. Such a
+// line is laid over the rows of a list and takes no click on its own
+// ground: so a tap on it within a finger's reach of its edge opened the row
+// under it (e2e/stream.spec.ts, aPressAsTheHoldEndsReachesNoRow and
+// aPressOnTheNoticeReachesNoRow). The line ends the touch as the finger
+// lifts, and no click comes of it, for anything: a tap on such a line is
+// its own button's where it came down on one, and nothing's otherwise; it
+// is never a row's.
+
+// Whether a finger lifted from such a line ends there, so that the browser
+// makes no click of it: where it came down on the line's own ground and
+// not on a button of it (`onButton`), and the touch can still be ended
+// (`cancelable`). A touch on a button is left alone, and is the button's
+// press; so is one that can no longer be ended, a scroll's.
+export function tapEnds(cancelable: boolean, onButton: boolean): boolean {
+  return cancelable && !onButton;
+}
+
+// A finger lifted from such a line, its `touchend`: the touch is ended here
+// where the rule above says so.
+export function tapTaken(event: TouchEvent): void {
+  const on = event.target;
+  if (tapEnds(event.cancelable, on instanceof Element && on.closest("button") !== null)) event.preventDefault();
+}

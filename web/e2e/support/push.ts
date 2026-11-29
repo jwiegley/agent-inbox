@@ -1,8 +1,8 @@
 // Web push in a test, with no real push service anywhere: the fixture
 // fleet's fake push service (gateway/agent_inbox/devfleet/fakepush.py),
-// which the global setup started on hera's loopback, issues subscriptions of
-// its own, takes what hera sends to them, opens it as the browser would and
-// records it; a browser's `PushManager` is stubbed to subscribe there, since
+// which the global setup started on a free port of hera's loopback
+// (readEnv().pushPort), issues subscriptions of its own on that port, takes
+// what hera sends to them, opens it as the browser would and records it; a browser's `PushManager` is stubbed to subscribe there, since
 // no headless engine reaches a push service; and, in Chromium, a push is
 // handed to the page's worker as the browser would hand it one, the cards
 // that the worker showed for it are read, and a card's tap is given to the
@@ -46,10 +46,10 @@ function record(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : null;
 }
 
-// A new subscription of the fake's (`dev-fleet push --new`, one line of JSON): the fake keeps its private half, so
-// that it opens what hera sends to it.
+// A new subscription of the fake's (`dev-fleet push --new --port <the run's>`, one line of JSON), its endpoint on the
+// port that the run's fake listens on: the fake keeps its private half, so that it opens what hera sends to it.
 export function newFakeSubscription(): FakeSubscription {
-  const made: unknown = JSON.parse(fake(["--new"]));
+  const made: unknown = JSON.parse(fake(["--new", "--port", String(readEnv().pushPort)]));
   return { endpoint: text(made, "endpoint"), p256dh: text(made, "p256dh"), auth: text(made, "auth") };
 }
 

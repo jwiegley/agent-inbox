@@ -122,11 +122,20 @@ describe("the browser's channel as a port (7.8)", () => {
     expect(heard).toHaveLength(2);
   });
 
+  // What the port gives where the browser has no BroadcastChannel (W7's Task
+  // 15, M32): a post that goes to no one, says nothing and throws nothing,
+  // and a subscription whose listener is never called, by a post of the same
+  // port among others, and whose end may be called more than once.
   it("aBrowserWithoutBroadcastChannelPostsToNoOneAndHearsNothing", () => {
     const port = browserChannel(null);
-    port.post({ t: "touch", at: 1794090005000 });
-    const end = port.subscribe(() => { throw new Error("nothing is heard"); });
-    end();
+    const heard: unknown[] = [];
+    const end = port.subscribe((message) => { heard.push(message); });
+    expect(typeof end).toBe("function");
+    expect(port.post({ t: "touch", at: 1794090005000 })).toBeUndefined();
+    expect(port.post([null, true, 1, "one", { nested: [] }])).toBeUndefined();
+    expect([end(), end()]).toEqual([undefined, undefined]);
+    expect(port.post({ t: "touch", at: 1794090015000 })).toBeUndefined();
+    expect(heard).toEqual([]);
   });
 });
 
@@ -241,6 +250,10 @@ describe("an installed app's window (9.1)", () => {
   });
 });
 
+// The bundle a page names to the worker it asks to take over, and another.
+const BUNDLE = "a".repeat(64);
+const OTHER_BUNDLE = "b".repeat(64);
+
 // A worker of a registration: its state, what it was posted, and its
 // listeners for a change of state, which `become` tells.
 function swWorker(state: string): { state: string; posted: unknown[]; listening: () => number; become: (next: string) => void;
@@ -335,8 +348,8 @@ describe("the page's service worker as a port (9.3)", () => {
     const waiting = swWorker("installed");
     const { port, clock } = await ported(swRegistration({ waiting, active: swWorker("activated") }));
     let over = false;
-    const taken = port.activateWaiting().then(() => { over = true; });
-    expect(waiting.posted).toEqual([{ t: "skipWaiting" }]);
+    const taken = port.activateWaiting(BUNDLE).then(() => { over = true; });
+    expect(waiting.posted).toEqual([{ t: "skipWaiting", bundle: BUNDLE }]);
     expect([clock.pending, waiting.listening()]).toEqual([1, 1]);
     waiting.become("activating");
     await settle();
@@ -354,16 +367,16 @@ describe("the page's service worker as a port (9.3)", () => {
     const waiting = swWorker("installed");
     const { port, clock } = await ported(swRegistration({ waiting, active: swWorker("activated") }));
     let over = false;
-    const taken = port.activateWaiting().then(() => { over = true; });
+    const taken = port.activateWaiting(BUNDLE).then(() => { over = true; });
     expect([over, clock.pending, waiting.listening()]).toEqual([false, 1, 1]);
     waiting.become("redundant");
     await taken;
     expect([over, clock.pending, waiting.listening(), clock.now()]).toEqual([true, 0, 0, new TestClock().now()]);
-    expect(waiting.posted).toEqual([{ t: "skipWaiting" }]);
+    expect(waiting.posted).toEqual([{ t: "skipWaiting", bundle: BUNDLE }]);
     // And so does one that turns redundant on its way to active.
     const second = swWorker("installed");
     const again = await ported(swRegistration({ waiting: second, active: swWorker("activated") }));
-    const takenToo = again.port.activateWaiting();
+    const takenToo = again.port.activateWaiting(BUNDLE);
     second.become("activating");
     await settle();
     expect(again.clock.pending).toBe(1);
@@ -376,7 +389,7 @@ describe("the page's service worker as a port (9.3)", () => {
     const waiting = swWorker("installed");
     const { port, clock } = await ported(swRegistration({ waiting, active: swWorker("activated") }));
     let over = false;
-    const taken = port.activateWaiting().then(() => { over = true; });
+    const taken = port.activateWaiting(BUNDLE).then(() => { over = true; });
     // A worker that is on its way and does not arrive: the wait is the timer's.
     waiting.become("activating");
     await clock.advance(4_999);
@@ -384,20 +397,55 @@ describe("the page's service worker as a port (9.3)", () => {
     await clock.advance(1);
     await taken;
     expect([over, clock.pending, waiting.listening()]).toEqual([true, 0, 0]);
-    expect(waiting.posted).toEqual([{ t: "skipWaiting" }]);
+    expect(waiting.posted).toEqual([{ t: "skipWaiting", bundle: BUNDLE }]);
+  });
+
+  // W7's Task 29: the message names the bundle the page means, as the page
+  // gave it, and the worker that waits is posted it whatever bundle it is
+  // of: which worker takes over for it is the worker's own to say
+  // (onMessage of sw/handlers.ts). One message for one asking.
+  it("theTakeoversMessageNamesTheBundleThePageAskedFor", async () => {
+    const waiting = swWorker("installed"), active = swWorker("activated");
+    const { port, clock } = await ported(swRegistration({ waiting, active }));
+    const first = port.activateWaiting(BUNDLE), second = port.activateWaiting(OTHER_BUNDLE);
+    expect(waiting.posted).toEqual([{ t: "skipWaiting", bundle: BUNDLE }, { t: "skipWaiting", bundle: OTHER_BUNDLE }]);
+    expect(active.posted).toEqual([]);
+    // A worker that is not of the bundle named does not take over: each wait is the timer's, and leaves nothing behind.
+    expect([clock.pending, waiting.listening()]).toEqual([2, 2]);
+    await clock.advance(5_000);
+    await Promise.all([first, second]);
+    expect([clock.pending, waiting.listening(), waiting.state]).toEqual([0, 0, "installed"]);
+  });
+
+  // W7's Task 29: a page whose registration failed has a port, and no
+  // worker. Until the registration is known nothing says it failed.
+  it("thePageIsRegisteredUntilItsRegistrationIsKnownToHaveFailed", async () => {
+    const made = browserWorker(Promise.resolve(swRegistration({ active: swWorker("activated") })), new TestClock(), swContainer().events);
+    const none = browserWorker(Promise.resolve(null), new TestClock(), swContainer().events);
+    const refused = browserWorker(Promise.reject(new DOMException("refused", "SecurityError")), new TestClock(), swContainer().events);
+    let keep: (registration: null) => void = () => undefined;
+    const pending = browserWorker(new Promise<null>((resolve) => { keep = resolve; }), new TestClock(), swContainer().events);
+    expect([made?.registered(), none?.registered(), refused?.registered(), pending?.registered()]).toEqual([true, true, true, true]);
+    await settle();
+    expect([made?.registered(), none?.registered(), refused?.registered(), pending?.registered()]).toEqual([true, false, false, true]);
+    keep(null);
+    await settle();
+    expect(pending?.registered()).toBe(false);
+    // The first worker of a page installs with none active and none waiting: the page is registered all the same.
+    expect((await ported(swRegistration({ installing: swWorker("installing") }))).port.registered()).toBe(true);
   });
 
   it("withNoWorkerWaitingATakeoverIsOverAtOnceAndNothingIsPosted", async () => {
     const active = swWorker("activated"), installing = swWorker("installing");
     const { port, clock } = await ported(swRegistration({ active, installing }));
-    await port.activateWaiting();
+    await port.activateWaiting(BUNDLE);
     expect([active.posted, installing.posted, clock.pending]).toEqual([[], [], 0]);
     const none = await ported(null);
-    await none.port.activateWaiting();
+    await none.port.activateWaiting(BUNDLE);
     expect(none.clock.pending).toBe(0);
     // Nor before the registration is known.
     const waiting = swWorker("installed"), clockToo = new TestClock();
-    await browserWorker(Promise.resolve(swRegistration({ waiting })), clockToo, swContainer().events)?.activateWaiting();
+    await browserWorker(Promise.resolve(swRegistration({ waiting })), clockToo, swContainer().events)?.activateWaiting(BUNDLE);
     expect([waiting.posted, clockToo.pending]).toEqual([[], 0]);
   });
 
@@ -522,7 +570,7 @@ describe("the page's service worker as a port (9.3)", () => {
     await settle();
     expect([port.waiting(), told]).toEqual([false, 0]);
     await port.update();
-    await port.activateWaiting();
+    await port.activateWaiting(BUNDLE);
   });
 });
 
@@ -577,7 +625,7 @@ describe("the worker's registration, kept (9.3)", () => {
       await settle();
       expect([port.waiting(), told]).toEqual([false, 0]);
       await port.update();
-      await port.activateWaiting();
+      await port.activateWaiting(BUNDLE);
     }
   });
 });
@@ -942,7 +990,12 @@ describe("the browser's side of updates, push and the badge: its wiring", () => 
   // worker. The root hears it, through the one function of ports.ts, and
   // pushes only what core's check of the message gives.
   it("theRootHearsTheWorkerAndPushesOnlyTheRouteCoreMakesOfAMessage", () => {
-    expect(shell).toMatch(/useEffect\(\(\) => hearWorker\(\(data\) => \{\n\s+const told = routeToldByWorker\(data\);\n\s+if \(told !== null\) push\(told, \{ v: 1 \}\);\n\s+\}\), \[\]\);/);
+    // A card's press is John's return to the page, though its document hears no input of it (W7's Task 53; the whole-branch review's C21): the session is told
+    // before the route is taken, and only of a message core's check took, so that the screen the route makes finds no idle spell standing.
+    expect(shell).toMatch(/useEffect\(\(\) => hearWorker\(\(data\) => \{\n\s+const told = routeToldByWorker\(data\);\n\s+if \(told === null\) return;\n\s+app\.session\.get\(\)\?\.inputNoted\(\);\n\s+take\(toldStep\(route\.value, told, inFront\.value, entry\.value\), told, \{ v: 1 \}\);\n\s+\}\), \[app\]\);/);
+    // The browser's Back and Forward are his return too, told the same way before the route follows them; and the root tells the session of an input nowhere else.
+    expect(shell).toContain("const moved = (): void => {\n      app.session.get()?.inputNoted();\n      stand(routeOf(location.pathname), false);\n    };");
+    expect(shell.match(/inputNoted\(/g)).toHaveLength(2);
     expect(shell.match(/hearWorker\(/g)).toHaveLength(1);
     expect(shell.match(/routeToldByWorker\(/g)).toHaveLength(1);
     for (const [name, text] of [["main.tsx", main], ["App.tsx", shell]] as const) expect(text, name).not.toMatch(/navigator\.serviceWorker\.(?:addEventListener|onmessage)|"message"/);

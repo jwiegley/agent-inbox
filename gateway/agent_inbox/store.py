@@ -22,10 +22,10 @@ from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.logrule import log_event
 from agent_inbox.model import CLOSED_STATES, display_digest, snapshot, tag_of, withhold_message
 
-SCHEMA_VERSION = "11"
+SCHEMA_VERSION = "12"
 BUSY_TIMEOUT_S = 5.0  # how long a connection to the store waits out another's lock before it is `database is locked`
 
-# Version 11. Later tasks use these names; none adds a table. A used pair code keeps the comparison code its POST was
+# Version 12. Later tasks use these names; none adds a table. A used pair code keeps the comparison code its POST was
 # shown, and a rekey's code also the new roster key, which waits there for the terminal (C6.4; the coordinator's
 # ruling on Task 10): the two columns of `pair_codes` that version 2 adds to version 1. The holds still pending are
 # indexed by their due time, which the hold manager polls four times a second, and every hold by its item, which the
@@ -65,7 +65,14 @@ BUSY_TIMEOUT_S = 5.0  # how long a connection to the store waits out another's l
 # `push_queue`, the messages still owed to each device, `ha_queue`'s columns from `tag` to `first_failed_at` with the
 # device before them and, after them, the number of the decision that made the row and whether its acceptance is to
 # count toward the day; and `push_cards`, what stands under each tag on each device, by the device and the tag. No
-# row of the three holds a word of an item.
+# row of the three holds a word of an item. Version 12 adds the audit's `write_id`, last in its table: the id of the
+# device's making that a signed write names which is no answer and no message (C3.1), copied from the record's body as
+# its `answer_id` and `message_id` are, null in a record that names none and in every record of a version 11 store,
+# so that a sync's summary serves it beside the two (C2.4) and a device holds each such write to its journal; and an
+# index on it, of the records that name one, by which a write's id is found spent (`audit.write_named`; C3.1). And it
+# adds two more indexes of the audit, of the records that name an `answer_id` and of those that name a `message_id`,
+# each led by the record's device, by which the first record that names an answer's or a message's id in a device's
+# name is found, the record that binds the id (`first_record_naming`; C3.1; the fix wave's Task 50).
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE items (id TEXT PRIMARY KEY, seq INTEGER NOT NULL, rev INTEGER NOT NULL, kind TEXT NOT NULL,
@@ -105,8 +112,12 @@ CREATE TABLE conductor_sends (send_id TEXT PRIMARY KEY, session_id TEXT NOT NULL
 CREATE TABLE refresh_requests (request_id TEXT PRIMARY KEY, device_id TEXT NOT NULL,
   requested_at REAL NOT NULL, state TEXT NOT NULL);
 CREATE TABLE audit (seq INTEGER PRIMARY KEY, at TEXT NOT NULL, op TEXT NOT NULL, device_id TEXT,
-  answer_id TEXT, message_id TEXT, body TEXT NOT NULL, body_sha256 TEXT NOT NULL, hash TEXT NOT NULL);
+  answer_id TEXT, message_id TEXT, body TEXT NOT NULL, body_sha256 TEXT NOT NULL, hash TEXT NOT NULL,
+  write_id TEXT);
 CREATE INDEX audit_op ON audit (op);
+CREATE INDEX audit_write ON audit (write_id) WHERE write_id IS NOT NULL;
+CREATE INDEX audit_answer ON audit (device_id, answer_id) WHERE answer_id IS NOT NULL;
+CREATE INDEX audit_message ON audit (device_id, message_id) WHERE message_id IS NOT NULL;
 CREATE TABLE ha_nonces (hash TEXT PRIMARY KEY, item_id TEXT NOT NULL, tag TEXT NOT NULL, choice TEXT NOT NULL,
   kind TEXT NOT NULL, auth INTEGER NOT NULL, destructive INTEGER NOT NULL, display_digest TEXT NOT NULL,
   issued_at REAL NOT NULL, expires_at REAL NOT NULL, state TEXT NOT NULL);
@@ -172,6 +183,13 @@ _ADDED_IN_10 = (("pair_codes", "name", "TEXT"),)
 _ADDED_IN_11 = tuple(statement.strip() for statement in SCHEMA.split(";")
                      if any(f"CREATE TABLE {table} (" in statement
                             for table in ("push_subscriptions", "push_queue", "push_cards")))
+# What version 12 adds to a version 11 store: the audit's `write_id`, as SCHEMA declares it, last in its table, and
+# three indexes of the audit, that column's and the two of the ids that the first record binds, each statement as
+# SCHEMA declares it and in SCHEMA's order (`_migrate_from_11`).
+_ADDED_IN_12 = (("audit", "write_id", "TEXT"),)
+_INDEXED_IN_12 = tuple(statement.strip() for statement in SCHEMA.split(";")
+                       if any(f"CREATE INDEX {index} ON" in statement
+                              for index in ("audit_write", "audit_answer", "audit_message")))
 # How version 2 told a stale steward STATUS page and a stall page from an error page: by the scanner's `where` for the
 # one and its own line for the other, which a page's notice holds as its ask. They are version 2's, so they are kept
 # here as it wrote them and never imported: a later scanner that words a stall otherwise changes no item stored then.
@@ -192,7 +210,9 @@ DECLARATIONS_KEPT_S = 30 * DAY  # C8.12: a declaration's row is pruned 30 days a
 NONCES_KEPT_S = 600.0  # C4.3: the nonce cache keeps entries 10 minutes
 HA_NONCES_KEPT_S = 30 * DAY  # C7.5: a notification's nonce keeps its row 30 days after it expires
 
-AUDIT_ID_COLUMNS = ("device_id", "answer_id", "message_id")  # the ids a body may name, its record's columns too
+# The ids a body may name, its record's columns too: the device, and the id of its own under which the device signed
+# what the record tells of, an answer's, a message's, or that of a write which is neither (C3.1's `write_id`).
+AUDIT_ID_COLUMNS = ("device_id", "answer_id", "message_id", "write_id")
 
 # The audit records that prune keeps whatever their age (the coordinator's ruling on Task 10, carried to Tasks 36 and
 # 38): each active device's newest `pair-confirm`, the terminal's confirmation that its pairing passed, which the
@@ -270,9 +290,9 @@ def open_store(path: Path, env: str | None = None) -> sqlite3.Connection:
     version 2 store to version 3 (`_migrate_from_2`), a version 3 store to version 4 (`_migrate_from_3`), a version
     4 store to version 5 (`_migrate_from_4`), a version 5 store to version 6 (`_migrate_from_5`), a version 6 store
     to version 7 (`_migrate_from_6`), a version 7 store to version 8 (`_migrate_from_7`), a version 8 store to
-    version 9 (`_migrate_from_8`), a version 9 store to version 10 (`_migrate_from_9`) and a version 10 store to
-    version 11 (`_migrate_from_10`), one step after another, in the transaction that reads its version; a store of any
-    other version is refused with a RuntimeError.
+    version 9 (`_migrate_from_8`), a version 9 store to version 10 (`_migrate_from_9`), a version 10 store to
+    version 11 (`_migrate_from_10`) and a version 11 store to version 12 (`_migrate_from_11`), one step after another,
+    in the transaction that reads its version; a store of any other version is refused with a RuntimeError.
 
     `env` is the opener's environment, `prod` or `dev`, which the store keeps as `meta.env` from its making, or from
     the first opener that names one, for a store made by one that named none, as a test's is (M29 of the whole-branch
@@ -325,6 +345,8 @@ def open_store(path: Path, env: str | None = None) -> sqlite3.Connection:
                 _migrate_from_9(db)
             if meta_get(db, "schema_version") == "10":
                 _migrate_from_10(db)
+            if meta_get(db, "schema_version") == "11":
+                _migrate_from_11(db)
         if env is not None and kept is None:
             meta_set(db, "env", env)
     if env is not None and kept not in (None, env):
@@ -452,6 +474,21 @@ def _migrate_from_10(db: sqlite3.Connection) -> None:
     meta_set(db, "schema_version", "11")
 
 
+def _migrate_from_11(db: sqlite3.Connection) -> None:
+    """Bring a version 11 store to version 12, inside the caller's transaction: add each column of `_ADDED_IN_12` that
+    its table lacks (`_add_columns`) and make each index of `_INDEXED_IN_12`, as SCHEMA declares it, where the store
+    lacks it as well, then record version 12. An audit record of version 11 keeps its row, its body, its digest and
+    its hash, so that the chain links as it did and a device's checkpoint stands; its `write_id` is null, as its body
+    names none, which is what the verify holds the column to (`audit_record_whole`), so that column's index holds
+    none of them, and the two of `answer_id` and `message_id` take each record that names one, as it stands."""
+    _add_columns(db, _ADDED_IN_12)
+    made = {row["name"] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
+    for statement in _INDEXED_IN_12:
+        if statement.split()[2] not in made:  # CREATE INDEX <name>: as a column is added only where it is lacking
+            db.execute(statement)
+    meta_set(db, "schema_version", "12")
+
+
 def _kind_in_version_2(item: dict) -> str | None:
     """The `native.kind` of an item that a version 2 store holds: for a `page:` item the kind that version 2's
     withdrawal read back from what the page was shaped as, `question` for one shaped as a question or as a notice that
@@ -544,6 +581,36 @@ def left_by_prune(row: sqlite3.Row, named: dict[int, str]) -> bool:
     no other (`audit.verify_chain`); prune deals with such a record as its own, and leaves any other as it found it."""
     return (named.get(row["seq"]) == row["body_sha256"] and row["op"] in KEPT_AUDIT_OPS
             and audit_record_whole(row))
+
+
+def first_record_naming(db: sqlite3.Connection, device_id: str, named: str) -> sqlite3.Row | None:
+    """The first record of the audit, by its seq, that names `named` in `device_id`'s name as an answer's id or as a
+    message's, with its `seq`, its `op` and its `body`; None where no record of that device names it. It is the
+    record that binds the id (C3.1, "The first record binds"; `api.writes.held_to_its_first_record`). The two columns
+    are one id space: a reply's and a held chat's record name the id as `message_id` and their hold's as `answer_id`
+    (C2.4), so both are asked. An id is its device's: another device's record of it is not looked at. Each column is
+    read by its own index, which the device leads (`audit_answer`, `audit_message`), and one row of each, the lowest
+    seq, so that the read costs the same however many records name the id; it goes back as far as the audit does,
+    which prune cuts after a year. A record that names the id as a write's (`write_id`) is none of these
+    (`audit.write_named`)."""
+    found = [db.execute(f"SELECT seq, op, body FROM audit WHERE device_id = ? AND {column} = ? ORDER BY seq LIMIT 1",
+                        (device_id, named)).fetchone() for column in ("answer_id", "message_id")]
+    return min((row for row in found if row is not None), key=lambda row: row["seq"], default=None)
+
+
+def accepted_under(db: sqlite3.Connection, device_id: str, named: str) -> bool:
+    """Whether any record of the audit that names `named` in `device_id`'s name, as an answer's id or as a message's,
+    is other than a refusal's: the record of a write that was accepted under the id, its own or its hold's. Such a
+    record spends the id (C3.1, "The first record binds"; `api.writes.held_to_its_first_record`; W7's Task 61): after
+    a refusal, an acceptance and the pruning of its row of `answers`, the first record alone, the refusal's, would let
+    the same request be applied again. A refusal's record never spends an id, whatever it refused, so that a
+    stranger's tries under John's id cannot shut out John's own request sent again. Each column is read by its own
+    index, as `first_record_naming` reads it, and the read stops at the first such record. A body that is no JSON,
+    which the gateway never writes, counts as one."""
+    return any(db.execute(
+        f"SELECT 1 FROM audit WHERE device_id = ? AND {column} = ? AND NOT (json_valid(body) "
+        "AND COALESCE(json_extract(body, '$.verdict'), '') = 'refused') LIMIT 1",
+        (device_id, named)).fetchone() is not None for column in ("answer_id", "message_id"))
 
 
 def append_event(db: sqlite3.Connection, type: str, target: str | None, data: dict, now: float) -> int:
@@ -894,7 +961,7 @@ def _prune_audit(db: sqlite3.Connection, now: float) -> None:
     value = meta_get(db, "audit_base_seq")
     old = 0 if value is None else int(value)
     named = audit_kept(db)
-    left = [row["seq"] for row in db.execute("SELECT seq, op, device_id, answer_id, message_id, CAST(body AS BLOB) "
+    left = [row["seq"] for row in db.execute(f"SELECT seq, op, {', '.join(AUDIT_ID_COLUMNS)}, CAST(body AS BLOB) "
                                              "AS body, body_sha256 FROM audit WHERE seq <= ?", (old,))
             if left_by_prune(row, named)]
     lost = {seq: digest for seq, digest in named.items() if seq <= old and seq not in left}

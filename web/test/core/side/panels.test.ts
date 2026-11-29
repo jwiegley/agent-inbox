@@ -3,7 +3,9 @@
 // the bar of each, what its Next does, and the one clock that holds every
 // control of the detail that starts a write. Three groups of tests: the four
 // cases of FleetDetailScreenTests.swift on `DetailPanels`, each under its
-// Swift name; the plan's own; and the cases of the pre-flight's rulings.
+// Swift name; the plan's own; and the cases of the pre-flight's rulings. And
+// after them the fix wave of W4's, and the answering controls of John's J60
+// (the parity pass's Task 24).
 //
 // Where a web test differs from the Swift's, each for a rule of the web's:
 // - The Swift's `DetailPanels.ids`, `drawn` and `next` are `panelIds`,
@@ -35,6 +37,8 @@ import { offersNext, pinnedBar } from "../../../src/core/chat/questions";
 import type { PinnedQuestion } from "../../../src/core/chat/questions";
 import { digestOfItem } from "../../../src/core/digest";
 import type { AnswerBar, EscapeButton, TypeSize } from "../../../src/core/item/answerBar";
+import type { WriteOp } from "../../../src/core/item/answerFlow";
+import { ConditionSheet } from "../../../src/core/item/sheets";
 import { SETTLE_MS } from "../../../src/core/settle";
 import { openItemsOf } from "../../../src/core/side/detailScreens";
 import { DetailPanels, detailBar, panelIds, panelNext, panelsDrawn } from "../../../src/core/side/panels";
@@ -48,6 +52,7 @@ import { settle } from "../../support/clock";
 import { fleetFixture, scriptFleet } from "../../support/fleetFixture";
 import { fixture } from "../../support/node";
 import { itemEvent } from "../../support/pages";
+import { A_WRITE_ID } from "../../support/scriptedFetch";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
 import { H, H2, STREAM, accepted, answerOf, answerOfDevice, bench, bodiesTo, cancelled, change, deletes, hold, holdOf, item, live, page, readOf, recordsOf,
   sentTo, wholeOf } from "../../support/session";
@@ -430,7 +435,7 @@ describe("a detail's open items as panels: the pre-flight's rulings", () => {
     expect([only(panels).next, only(panels).waits, await panels.questions.markRead(NOTICE)]).toEqual(["markRead", true, null]);
     await b.clock.advance(SETTLE_MS);
     expect(await panels.questions.markRead(NOTICE)).toEqual({ type: "held", holdId: H });
-    expect(bodiesTo(b.f, readOf(NOTICE))).toEqual([{ hold_ms: 3000, read: true, reason: "read" }]);
+    expect(bodiesTo(b.f, readOf(NOTICE))).toEqual([{ hold_ms: 3000, read: true, reason: "read", write_id: A_WRITE_ID }]);
     expect(b.session.flow.strip.get()).toMatchObject({ text: "Marked read \u00B7 director \u00B7 Undo", undoable: true });
     panels.close();
   });
@@ -551,7 +556,7 @@ describe("a detail's open items as panels: the pre-flight's rulings", () => {
     expect([await panels.digest("nix-steward", 1), posts(b)]).toEqual([null, []]);
     await b.clock.advance(1);
     expect(await panels.digest("nix-steward", 1)).toEqual({ type: "held", holdId: H });
-    expect(bodiesTo(b.f, DIGEST)).toEqual([{ hold_ms: 3000 }]);
+    expect(bodiesTo(b.f, DIGEST)).toEqual([{ hold_ms: 3000, write_id: A_WRITE_ID }]);
     expect(b.session.flow.strip.get()).toMatchObject({ text: "Digest \u00B7 nix-steward \u00B7 Undo", undoable: true, holdId: H });
     await b.session.flow.undo();
     expect(deletes(b.f)).toEqual([holdOf(H)]);
@@ -560,6 +565,48 @@ describe("a detail's open items as panels: the pre-flight's rulings", () => {
     await b.clock.advance(SETTLE_MS);
     expect(await panels.digest("nix-steward", 1)).toEqual({ type: "refused", line: "No such steward." });
     expect(b.session.flow.strip.get()).toMatchObject({ text: "No such steward.", undoable: false });
+    panels.close();
+  });
+
+  // W7's Task 13 (W4's residue: a hold's frame adopting a Digest whose 202
+  // was lost). The Digest a detail asks names its steward's session, the one
+  // the conductor's row of the fleet's snapshot holds, so that the flow knows
+  // the Digest by the chat hera's hold of it names (C3.4): one whose call got
+  // no answer is then taken from its hold's frame, with its Undo. A steward
+  // the snapshot does not list names no session, and its Digest is known by
+  // its 202 alone, as every Digest was before.
+  it("digestNamesItsStewardsSession", async () => {
+    const DIGEST = "/v1/stewards/nix-steward/digest", NIX_SESSION = "5e6f7a8b-1794003600", NIX_CHAT = "chat:" + NIX_SESSION;
+    const b = await synced([]);
+    scriptFleet(b.f);
+    await b.session.fleet.refresh();
+    expect([b.session.fleet.conductor("nix-steward")?.session_id, b.session.fleet.conductor("mail-steward")]).toEqual([NIX_SESSION, null]);
+    // Each write the panels ask of the flow, as they hand it over.
+    const asked: WriteOp[] = [], flow = b.session.flow, write = flow.write.bind(flow);
+    flow.write = (op, shown) => {
+      asked.push(op);
+      return write(op, shown);
+    };
+    b.f.on("POST", DIGEST, { fail: true });
+    b.f.on("DELETE", holdOf(H), cancelled(H, "digest", NIX_CHAT));
+    const panels = panelsOver(b);
+    panels.setListed([]);
+    await b.clock.advance(SETTLE_MS);
+    expect(await panels.digest("nix-steward", 1)).toEqual({ type: "uncertain", line: "Offline" });
+    expect(asked).toEqual([{ type: "digest", steward: "nix-steward", sessionId: NIX_SESSION }]);
+    expect([flow.strip.get()?.undoable, [...flow.digests.get()]]).toEqual([false, ["nix-steward"]]);
+    // hera holds it all the same, as a frame of the stream says: this device's hold on the chat of that session is the Digest's, with its Undo.
+    await b.session.changed(change({ holds: [hold(H, "digest", NIX_CHAT, "held")] }));
+    expect(flow.strip.get()).toMatchObject({ text: "Digest \u00B7 nix-steward \u00B7 Undo", undoable: true, target: NIX_CHAT, holdId: H });
+    expect(await flow.undo()).toEqual({ type: "undone" });
+    expect([deletes(b.f), [...flow.digests.get()]]).toEqual([[holdOf(H)], []]);
+    // A steward the snapshot does not list: its Digest names no session, a lost one is over, and no hold a frame names is taken for it.
+    b.f.on("POST", "/v1/stewards/mail-steward/digest", { fail: true });
+    await b.clock.advance(SETTLE_MS);
+    expect(await panels.digest("mail-steward", 1)).toEqual({ type: "refused", line: "Offline" });
+    expect(asked.slice(1)).toEqual([{ type: "digest", steward: "mail-steward", sessionId: null }]);
+    await b.session.changed(change({ holds: [hold(H2, "digest", "chat:6f7a8b9c-1794003700", "held")] }));
+    expect([flow.strip.get()?.undoable, [...flow.digests.get()], deletes(b.f)]).toEqual([false, [], [holdOf(H)]]);
     panels.close();
   });
 
@@ -591,6 +638,120 @@ describe("a detail's open items as panels: the pre-flight's rulings", () => {
     expect(panels.still.waits()).toBe(false);
     expect([await panels.digest("nix-steward", 1), panels.mayOpen(1), await panels.questions.tapOption(POLL, "1"), await panels.questions.markRead(POLL), posts(b),
       b.faults]).toEqual([null, false, null, null, [], []]);
+    panels.close();
+  });
+});
+
+// John's J60 (2026-11-24; the parity pass's Task 24): a detail's panel
+// carries the answering controls, More options and a steward's letter sheet,
+// as a question pinned over a chat does, by the same list (chat/questions.ts).
+// Drop, Not a question, a steward's More and every Chat stay on the item's
+// own screen, which the panel's title opens.
+describe("a detail's open items as panels: the answering controls (J60)", () => {
+  const CONDITION = "only on the fixture lock";
+  const keys = (buttons: readonly { key: string }[] | null): string[] | null => (buttons === null ? null : buttons.map((button) => button.key));
+
+  // A question of more than four options shows four and More options: the
+  // sheet lists them all, and a tap in it answers the version shown, by the
+  // path `screen`. The press that opens it, and a tap in it, wait with the
+  // detail's one clock.
+  it("aDetailsPanelPastFourOptionsOffersMoreOptions", async () => {
+    const first = served("c17-poll").options![0]!;
+    const options: ItemOption[] = [1, 2, 3, 4, 5, 6, 7].map((n) => ({ ...first, key: String(n), label: "Option " + String(n), recommended: false }));
+    const seven = served("c17-poll", { options });
+    const b = await synced([seven]);
+    b.f.on("POST", answerOf(POLL), accepted(H, "answer", POLL));
+    const panels = panelsOver(b);
+    panels.setListed([POLL]);
+    await settle();
+    const panel = only(panels), bar = panel.screen.bar, own = question(panels).screen.bar;
+    if (bar.type !== "options" || own.type !== "options") throw new Error("no options bar");
+    expect([keys(bar.buttons), keys(bar.moreSheet), bar.moreSheet === own.moreSheet]).toEqual([["1", "2", "3", "4"], ["1", "2", "3", "4", "5", "6", "7"], true]);
+    // The panel has just been drawn: the press on More options opens nothing, and a tap on the sixth sends nothing.
+    expect([panel.waits, panels.questions.moreOptions(POLL), await panels.questions.tapOption(POLL, "6"), posts(b)]).toEqual([true, null, null, []]);
+    await b.clock.advance(SETTLE_MS);
+    expect([panels.questions.moreOptions(POLL), panels.questions.moreOptions(NOBODYS)]).toEqual([bar.moreSheet, null]);
+    // What stands over the panels moved while the sheet stands: a tap in it waits anew, and so does the press that opens it.
+    panels.above("a1");
+    expect([only(panels).waits, await panels.questions.tapOption(POLL, "6"), panels.questions.moreOptions(POLL), posts(b)]).toEqual([true, null, null, []]);
+    await b.clock.advance(SETTLE_MS);
+    // The sixth, which only the sheet lists: one answer, with its key, on the digest of the version shown; and no read of the item was spent on it.
+    expect(await panels.questions.tapOption(POLL, "6")).toEqual({ type: "held", holdId: H });
+    expect(bodiesTo(b.f, answerOf(POLL))).toMatchObject([{ path: "screen", choice: "6", display_digest: await digestOfItem(seven) }]);
+    expect([posts(b), readsOf(b, POLL)]).toEqual([[answerOf(POLL)], 0]);
+    panels.close();
+  });
+
+  // A steward's Reply is its letter sheet's (S6.4, C3.3): the panel's bar
+  // keeps it, the press opens the sheet, and the sheet's Send is the list's
+  // answer with the letter and the condition, on the version shown.
+  it("aDetailsStewardQuestionOffersItsLetterSheet", async () => {
+    const asked = served("steward-nix-ready");
+    const b = await synced([asked]);
+    b.f.on("POST", answerOf(QUESTION), accepted(H, "answer", QUESTION));
+    const panels = panelsOver(b), list = panels.questions;
+    panels.setListed([QUESTION]);
+    await settle();
+    const bar = only(panels).screen.bar;
+    if (bar.type !== "options") throw new Error("the question's panel offers no options");
+    expect(bar.reply).toEqual({ title: "Reply (letter, condition)", enabled: true, reason: null });
+    // Inside the wait the press opens nothing, and nothing is sent for a letter.
+    const version = list.version(QUESTION)!;
+    expect([only(panels).waits, list.opens(QUESTION, "reply"), await list.answerLetter(QUESTION, version, "A", CONDITION)]).toEqual([true, null, null]);
+    await b.clock.advance(SETTLE_MS);
+    expect(list.opens(QUESTION, "reply")).toBe("letterSheet");
+
+    // The sheet as the detail's screen makes it: on the version the list gives at each press, its answer the list's, its words in the session's store of them.
+    const sheet = new ConditionSheet({ answer: (shown, key, condition) => list.answerLetter(QUESTION, shown, key, condition) }, () => list.version(QUESTION), b.session.letters);
+    sheet.choose("A");
+    sheet.type(CONDITION);
+    expect(b.session.letters.of(QUESTION)).toMatchObject({ letter: "A", text: CONDITION });
+    // What stands over the panels moved under the sheet: its Send waits, and the sheet stays as it was.
+    panels.above("a1");
+    await sheet.send();
+    expect([sheet.state.get(), posts(b)]).toEqual([{ letter: "A", text: CONDITION, line: null, sending: false, closed: false }, []]);
+    await b.clock.advance(SETTLE_MS);
+    // Send: one answer, with both, by the path `screen`, on the digest of the version shown; the sheet has ended and keeps nothing.
+    await sheet.send();
+    expect([sheet.state.get().closed, b.session.letters.of(QUESTION), posts(b)]).toEqual([true, null, [answerOf(QUESTION)]]);
+    expect(bodiesTo(b.f, answerOf(QUESTION))).toMatchObject([{ choice: "A", condition: CONDITION, path: "screen", display_digest: await digestOfItem(asked) }]);
+    expect(b.session.flow.strip.get()).toMatchObject({ undoable: true });
+    panels.refresh();
+    expect([only(panels).screen.bar, only(panels).next]).toEqual([{ type: "settled", line: "Sending A" }, null]);
+    panels.close();
+  });
+
+  // What J60 leaves on the item's own screen, one tap away: Drop, Not a
+  // question, a steward's More, and on a detail every Chat, a held one and
+  // No, then chat among them. The panel's bar holds no control for any of
+  // them, and the list has no press that writes one. (That the panel's
+  // screen hands the bar no Not a question is the drawing's own case:
+  // test/ui/side.test.ts.)
+  it("aDetailsPanelStillOffersNoDropAndNoNotAQuestion", async () => {
+    const b = await synced([served("steward-nix-ready"), served("c17-poll-r6"), served("permission-r8")]);
+    const PERMISSION_R8 = served("permission-r8").id;
+    const panels = panelsOver(b), list = panels.questions;
+    await drawn(b, panels, [QUESTION, POLL, PERMISSION_R8]);
+    const [steward, card, dialog] = panels.view.get();
+    const own = list.view.get()[0]?.screen.bar;
+    if (steward === undefined || card === undefined || dialog === undefined || own === undefined) throw new Error("the view lists " + String(panels.view.get().length) + " panels");
+    if (steward.screen.bar.type !== "options" || card.screen.bar.type !== "options" || dialog.screen.bar.type !== "options" || own.type !== "options") throw new Error("no options bar");
+    // hera enables the steward question's Drop, its More and its Chat, and the item's own screen offers all three.
+    expect([steward.screen.item.escapes.drop?.enabled, own.more?.enabled, own.chat?.enabled]).toEqual([true, true, true]);
+    // The panel's bar is the options, their sheet, the letter Reply and no other escape: no More, no Chat, and nothing that drops.
+    expect([steward.screen.bar.more, steward.screen.bar.chat, steward.screen.bar.reply?.title, Object.keys(steward.screen.bar).sort()]).toEqual([null, null, "Reply (letter, condition)",
+      ["armed", "buttons", "chat", "more", "moreSheet", "reply", "style", "type"]]);
+    // A held Chat, Chat about this, and No, then chat, which a chat's pinned panel keeps, are not on a detail.
+    expect([card.screen.bar.chat, card.screen.bar.reply?.title, dialog.screen.bar.chat]).toEqual([null, "Reply", null]);
+    // No press on a panel sends anything by itself.
+    expect([list.opens(QUESTION, "reply"), list.opens(POLL, "reply"), list.moreOptions(QUESTION), posts(b)]).toEqual(["letterSheet", "replySheet", null, []]);
+    // A panel that needs the pane draws the bar of its own screen, which is its reason alone: Not a question is a hand of that screen's.
+    const needs = served("d3-permission");
+    await b.session.changed(change({ items: [needs.id], snapshots: [needs] }));
+    panels.setListed([needs.id]);
+    await settle();
+    expect([only(panels).screen.bar, only(panels).next]).toEqual([{ type: "needsPane", reason: "Needs the pane until the router can answer this dialog" }, null]);
+    expect([list.opens(needs.id, "reply"), list.moreOptions(needs.id), await list.tapOption(needs.id, "1"), posts(b)]).toEqual([null, null, null, []]);
     panels.close();
   });
 });
@@ -922,5 +1083,109 @@ describe("a detail's open items as panels: the reads of an item (the fix wave of
     await settle();
     expect([wholeReads(b), panels.view.get().map((panel) => panel.screen.content.question)]).toEqual([[...ids, ...ids].map(wholeOf).sort(), ids.map(() => text.ask)]);
     panels.close();
+  });
+
+  // W7's Task 14 (Q9: what a detail's Positron panels cost of the device's
+  // 30 reads of an item a minute). The text a whole read brought is held by
+  // the session, in memory only and until the next purge (C1.6;
+  // positron/textCache.ts), and a panel draws nothing that text lacks: so a
+  // detail opened while the session holds its item's text is served from
+  // there, and hera is asked once for each Positron item of a pass over
+  // details, however often a detail is opened again.
+  it("detailsOpenedInTurnSpendOneReadForEachPositronItem", async () => {
+    const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
+    const sample = JSON.parse(fixture("c17-positron")) as { asker: Record<string, unknown> };
+    const ids = [1, 2, 3].map((n) => "qna:7d0e4b1c9a" + String(n) + "0");
+    const b = await synced(ids.map((id) => served("c17-positron", { id })));
+    for (const id of ids)
+      b.f.on("GET", wholeOf(id), whole("c17-positron", "SHARD CONTEXT WORDS", { id, withheld: false, ask: text.ask, options: text.options, asker: { ...sample.asker, title: text.title } }));
+    // Three details, each of one Positron item, opened and closed in turn, and the first opened again.
+    for (const id of [...ids, ids[0]!]) {
+      const panels = panelsOver(b);
+      panels.setListed([id]);
+      await settle();
+      expect([only(panels).id, only(panels).screen.content.question, only(panels).screen.bar.type, only(panels).shown?.item.withheld]).toEqual([id, text.ask, "options", false]);
+      await b.clock.advance(5_000);
+      panels.close();
+    }
+    expect(wholeReads(b), "three whole reads, and no fourth for the detail opened again").toEqual(ids.map(wholeOf));
+    // The panel served from memory answers the version it shows: the digest sent is of the words John read, the item's text among them.
+    b.f.on("POST", answerOf(ids[0]!), accepted(H, "answer", ids[0]!));
+    const again = panelsOver(b);
+    await drawn(b, again, [ids[0]!]);
+    const read = only(again).shown!.item;
+    expect([read.ask, read.withheld]).toEqual([text.ask, false]);
+    expect(await again.questions.tapOption(ids[0]!, "1")).toEqual({ type: "held", holdId: H });
+    expect(bodiesTo(b.f, answerOf(ids[0]!))).toMatchObject([{ path: "screen", choice: "1", display_digest: await digestOfItem(read) }]);
+    again.close();
+    await settle();
+    // Nothing of it was stored: the text is memory's alone.
+    for (const name of STORES) expect(JSON.stringify(await recordsOf(b.db, name)), name).not.toContain("gpu-7");
+
+    // What memory holds serves only while it is the item as hera holds it: a later version the stream brings is read whole.
+    const later = served("c17-positron", { id: ids[1]!, rev: b.session.stored(ids[1]!)!.rev + 1, seq: 4001 });
+    await b.session.changed(change({ items: [later.id], snapshots: [later] }));
+    const newer = panelsOver(b);
+    newer.setListed([ids[1]!]);
+    await settle();
+    expect(readsOf(b, ids[1]!), "the text held is of the version before").toBe(2);
+    newer.close();
+    // And so is an item whose latest word could not be read: the session let its text go at the mark.
+    await b.session.changed(change({ items: [ids[2]!], unread: [ids[2]!] }));
+    const marked = panelsOver(b);
+    marked.setListed([ids[2]!]);
+    await settle();
+    expect(readsOf(b, ids[2]!)).toBe(2);
+    marked.close();
+  });
+
+  // The purge empties the session's text (C1.6), and with it what a panel
+  // was served from: a detail opened after it is read whole again, once the
+  // page may show Positron text, and nothing is served meanwhile.
+  it("aPurgeEmptiesWhatAPanelWasServedFrom", async () => {
+    const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
+    const sample = JSON.parse(fixture("c17-positron")) as { asker: Record<string, unknown> };
+    const b = await synced([served("c17-positron")]);
+    b.f.on("GET", wholeOf(POSITRON), whole("c17-positron", "SHARD CONTEXT WORDS", { withheld: false, ask: text.ask, options: text.options,
+      asker: { ...sample.asker, title: text.title } }));
+    const first = panelsOver(b);
+    first.setListed([POSITRON]);
+    await settle();
+    first.close();
+    const second = panelsOver(b);
+    second.setListed([POSITRON]);
+    await settle();
+    expect([readsOf(b, POSITRON), only(second).screen.content.question], "the second detail is served from memory").toEqual([1, text.ask]);
+    second.close();
+
+    // The page is hidden: the session purges. A detail drawn meanwhile has no text, and asks for none.
+    b.session.setVisible(false);
+    const hidden = panelsOver(b);
+    hidden.setListed([POSITRON]);
+    await settle();
+    expect([readsOf(b, POSITRON), only(hidden).shown, only(hidden).screen.bar.type, only(hidden).screen.content.question]).toEqual([1, null, "loading", null]);
+    expect(JSON.stringify(hidden.view.get())).not.toContain("gpu-7");
+    hidden.close();
+
+    // The return: memory holds nothing of the item, so hera is asked again, once, and that read serves the detail after it.
+    b.session.setVisible(true);
+    const back = panelsOver(b);
+    back.setListed([POSITRON]);
+    await settle();
+    expect([readsOf(b, POSITRON), only(back).screen.content.question]).toEqual([2, text.ask]);
+    back.close();
+    const after = panelsOver(b);
+    after.setListed([POSITRON]);
+    await settle();
+    expect([readsOf(b, POSITRON), only(after).screen.content.question]).toEqual([2, text.ask]);
+    after.close();
+
+    // A purge by itself, the page in front (the ten idle minutes): the same.
+    b.session.purge();
+    const purged = panelsOver(b);
+    purged.setListed([POSITRON]);
+    await settle();
+    expect(readsOf(b, POSITRON)).toBe(3);
+    purged.close();
   });
 });

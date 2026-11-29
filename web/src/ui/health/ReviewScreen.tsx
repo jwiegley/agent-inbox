@@ -41,7 +41,6 @@
 // (ReviewDrawn), and so is the question (ApproveConfirm); the hooks are
 // ReviewScreen's alone. The record is keyed on the session, whose review it
 // asks about.
-import { useSignal } from "@preact/signals";
 import type { ComponentChildren, RefObject, VNode } from "preact";
 import { useEffect, useMemo, useRef } from "preact/hooks";
 import type { InboxSession } from "../../core/app/session";
@@ -53,6 +52,7 @@ import { Confirmation } from "../chat/ConfirmDialog";
 import type { ConfirmationIds } from "../chat/ConfirmDialog";
 import { Button } from "../look/Button";
 import { Time } from "../look/Time";
+import { useSettled } from "../look/useSettled";
 import { useHeadingFocus } from "../side/DetailParts";
 
 export interface ReviewDrawnProps {
@@ -193,17 +193,8 @@ export function ReviewScreen({ session, hidden, now, timeZone, onBack, pinned }:
   void signalOf(asked.changes).value;
   const question = asked.drawn(hidden);
 
-  // The screen is drawn again once the wait of the question's act has had its time: each drawing sets the timer anew.
-  const settled = useSignal(0);
-  void settled.value;
-  useEffect(() => {
-    const left = asked.waitsFor();
-    if (left === null) return undefined;
-    const timer = window.setTimeout(() => {
-      settled.value += 1;
-    }, left);
-    return () => window.clearTimeout(timer);
-  });
+  // The screen is drawn again once the wait of the question's act has had its time: each drawing sets the timer anew (the look's one hook).
+  useSettled(() => asked.waitsFor());
 
   const heading = useRef<HTMLHeadingElement>(null);
   useHeadingFocus(heading);

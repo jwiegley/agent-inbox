@@ -266,7 +266,7 @@ describe("what the screen asks of core beside its rows (9.3; section 8)", () => 
   });
 
   it("reviewRouterStandsInTheRouterCopysSectionAndAloneWithoutOne", () => {
-    const whole = healthScreen({ state: "live", connection: CONNECTION, health: HEALTH, counts: null, alarms: [], updateReady: false, nowMs: T0, timeZone: LA });
+    const whole = healthScreen({ state: "live", connection: CONNECTION, health: HEALTH, counts: null, alarms: [], acknowledged: [], updateReady: false, nowMs: T0, timeZone: LA });
     expect(whole.sections.map((section) => section.key)).toContain("router");
     expect(reviewPlace(whole.sections)).toBe("router");
     // A snapshot with no router copy, and no snapshot at all: the button stands alone, under the line.
@@ -275,7 +275,7 @@ describe("what the screen asks of core beside its rows (9.3; section 8)", () => 
   });
 
   it("aCommitsRowIsTheOneDrawnInTheMonoFace", () => {
-    const whole = healthScreen({ state: "live", connection: CONNECTION, health: HEALTH, counts: null, alarms: [], updateReady: false, nowMs: T0, timeZone: LA });
+    const whole = healthScreen({ state: "live", connection: CONNECTION, health: HEALTH, counts: null, alarms: [], acknowledged: [], updateReady: false, nowMs: T0, timeZone: LA });
     const commits = whole.sections.flatMap((section) => section.rows.filter((row) => isCommit(row)).map((row) => section.key + "/" + row.key + "=" + row.value));
     expect(commits).toEqual(["gateway/commit=9d1f3a5", "router/commit=5c7dd70"]);
     // Every other row is the look's own text.

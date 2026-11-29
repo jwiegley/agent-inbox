@@ -120,7 +120,7 @@ async function synced(items: Item[]): Promise<void> {
   session.connectionChanged("live", CONNECTION);
   await session.changed(page(items));
   await settle();
-  deps = { now: clock.now, timeZone: "UTC", size: () => "standard", live: () => live, lastHeardMs: () => T0, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout };
+  deps = { now: clock.now, timeZone: "UTC", size: () => "standard", live: () => live, lastSyncedMs: () => T0, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout };
 }
 
 // A model on a new pass at `id`, read whole, whose first item has stood for the settle time: its controls wait no more.
@@ -287,6 +287,30 @@ describe("the item screen's model: the plan's own cases", () => {
     expect([m.view.get().id, m.view.get().endLine]).toEqual([NOTICE, null]);
   });
 
+  // W7's Task 15 (M7; Review Focus 3): `Stream clear` is never read off a
+  // cache that was just emptied. The item screen stands at the end of a pass
+  // when a resync replaces the cache under the engine with nothing: hera is
+  // heard, the order is empty, and no sync has ended on what the stream shows
+  // (the session's `synced`), so the screen reads no line. Once the catch-up
+  // reaches hera's head on a stream that is empty still, the line, with the
+  // time of that sync.
+  it("theItemScreensStreamClearWaitsForASyncToHaveEnded", async () => {
+    await synced([item("c17-poll", { context: null })]);
+    let lastSynced = T0;
+    const m = new ItemScreenModel(session, POLL, { ...deps, lastSyncedMs: () => lastSynced }); m.refresh(); await settle();
+    m.skip();
+    expect([m.view.get().id, m.view.get().endLine]).toEqual([null, "End of stream \u00B7 1 skipped"]);
+    await session.changed(change({ resynced: true }));
+    m.refresh();
+    expect([session.stream.orderedIds, session.synced.get(), live, m.view.get().endLine]).toEqual([[], false, true, null]);
+    lastSynced = T0 + 4_000;
+    await session.changed(change({ counts: decodeCounts(parseJson(JSON.stringify({ unread: 0, blocking: 0, rest: 0, badge: 0, check: 0, unreachable: {} }))),
+      serverTime: formatWireTime(T0 + 4_000) }));
+    m.refresh();
+    expect([session.synced.get(), m.view.get().endLine]).toEqual([true, "Stream clear \u00B7 synced 22:20:09"]);
+    m.close();
+  });
+
   // Review Focus 4.
   it("aPurgeTakesThePositronTextOffTheScreen", async () => {
     await synced([item("c17-positron")]);
@@ -312,9 +336,10 @@ describe("the item screen's model: the plan's own cases", () => {
 describe("the item screen's model: John's input after an idle purge", () => {
   // The screens' review, N16 (ruling Q23). After ten idle minutes the
   // Positron text goes, and the page may hold it again from John's next key
-  // or press (section 8). The session hears of the input by itself; the
-  // screen tells the model, which looks again where it shows a Positron item
-  // whose text is not there, by a key as by a pointer.
+  // or press (section 8). The session hears of the input by itself, and the
+  // model hears the session (W7's Task 53); the screen tells the model too,
+  // which looks again where it shows a Positron item whose text is not
+  // there, by a key as by a pointer.
   it("johnsInputBringsAPositronItemsTextBackAfterAnIdlePurge", async () => {
     await synced([item("c17-positron")]);
     const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
@@ -334,13 +359,158 @@ describe("the item screen's model: John's input after an idle purge", () => {
     expect([session.holdsText, m.view.get().screen!.bar.type, m.view.get().shown]).toEqual([false, "loading", null]);
     await settle();
     expect(readsOf(POSITRON)).toBe(1);                                                // nothing is asked for while the page may hold no text
-    // John's next input: the session hears it, and the screen's word to the model brings the text back at once, not at the minute's tick.
+    // John's next input: the session hears it and the model hears the session (W7's Task 53), so the text is back at once, not at the minute's tick; the screen's
+    // own word, which follows the session's in the page, asks for nothing more.
     session.inputNoted();
     expect([session.holdsText, m.view.get().screen!.bar.type]).toEqual([true, "loading"]);
     m.touched();
     await settle();
     expect([readsOf(POSITRON), m.view.get().screen!.bar.type, m.view.get().screen!.content.question]).toEqual([2, "options", "Retry the shard on gpu-7?"]);
     m.close();
+  });
+
+  // W7's Task 34, which case 37 of the reviews' list found (the Swift
+  // pager's `mayLoad`, ItemPagerView.swift: no item is loaded while the app
+  // has idled, a personal one no more than a Positron one). The purge of ten
+  // idle minutes takes the whole copy of every item drawn, and the idle page
+  // asks hera for none of them again: not at the purge's own drawing, not at
+  // a later one. John's next input brings each back, the item shown and the
+  // one its pass comes to next.
+  it("anIdlePageReadsNoItemWholeUntilJohnsNextInput", async () => {
+    session.setVisible(true);
+    const m = await opened(POLL);
+    await settle();
+    expect([m.view.get().ahead, readsOf(POLL), readsOf(PERMISSION), readsOf(NOTICE), m.view.get().screen!.content.context, session.idled]).toEqual(
+      [PERMISSION, 1, 1, 0, "THE POLL'S CONTEXT", false]);
+    // Ten idle minutes: the purge, as the session's tick finds it due. The copies go, and nothing is asked for.
+    await clock.advance(10 * 60_000);
+    session.tick(clock.now()); m.refresh();
+    await settle();
+    expect([session.idled, session.holdsText, m.view.get().screen!.bar.type, m.view.get().screen!.content.context]).toEqual([true, false, "options", null]);
+    expect([readsOf(POLL), readsOf(PERMISSION)]).toEqual([1, 1]);
+    // Nor at a later drawing of the idle page, the minute's or a change's; and an input the session has not heard of ends nothing.
+    m.refresh(); m.touched();
+    await settle();
+    expect([readsOf(POLL), readsOf(PERMISSION), m.view.get().loading]).toEqual([1, 1, false]);
+    // John's next input: the session hears it and the model hears the session (W7's Task 53), which reads both items again, at once; the screen's own word, which
+    // follows the session's in the page, asks for nothing more.
+    session.inputNoted();
+    expect([session.idled, readsOf(POLL)]).toEqual([false, 1]);
+    m.touched();
+    await settle();
+    expect([readsOf(POLL), readsOf(PERMISSION), readsOf(NOTICE), m.view.get().screen!.content.context]).toEqual([2, 2, 0, "THE POLL'S CONTEXT"]);
+    // An input on a screen that waits for nothing asks for nothing more.
+    m.touched();
+    await settle();
+    expect([readsOf(POLL), readsOf(PERMISSION)]).toEqual([2, 2]);
+    m.close();
+  });
+
+  // The same with a Positron item shown and a personal one next in its pass,
+  // as case 37 stands end to end: the idle page asks for neither, and one
+  // input of John's is one read of each.
+  it("anIdlePageReadsNeitherThePositronItemShownNorTheItemNextInItsPass", async () => {
+    await synced([item("c17-positron"), item("c17-poll", { context: null })]);
+    const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
+    const sample = JSON.parse(fixture("c17-positron")) as { asker: Record<string, unknown> };
+    f.on("GET", wholeOf(POSITRON), whole("c17-positron", "SHARD CONTEXT WORDS", { withheld: false, ask: text.ask, options: text.options,
+      asker: { ...sample.asker, title: text.title } }));
+    session.setVisible(true);
+    const m = await opened(POSITRON);
+    await settle();
+    expect([m.view.get().ahead, m.view.get().screen!.bar.type, readsOf(POSITRON), readsOf(POLL)]).toEqual([POLL, "options", 1, 1]);
+    await clock.advance(10 * 60_000);
+    session.tick(clock.now()); m.refresh();
+    await settle();
+    expect([session.idled, m.view.get().screen!.bar.type, m.view.get().shown, readsOf(POSITRON), readsOf(POLL)]).toEqual([true, "loading", null, 1, 1]);
+    session.inputNoted();
+    m.touched();
+    await settle();
+    expect([readsOf(POSITRON), readsOf(POLL), m.view.get().screen!.bar.type, m.view.get().screen!.content.question]).toEqual([2, 2, "options", "Retry the shard on gpu-7?"]);
+    m.close();
+  });
+
+  // A purge that is no idle spell's leaves the rule as it was: with the page
+  // in front and hera heard, a personal item whose copy a purge took is read
+  // again at once, and a Positron one too, since the page may hold its text.
+  it("aPurgeThatIsNoIdleSpellsReadsTheItemsDrawnAgainAtOnce", async () => {
+    session.setVisible(true);
+    const m = await opened(POLL);
+    await settle();
+    expect([readsOf(POLL), readsOf(PERMISSION)]).toEqual([1, 1]);
+    session.purge(); m.refresh();
+    await settle();
+    expect([session.idled, readsOf(POLL), readsOf(PERMISSION), m.view.get().screen!.content.context]).toEqual([false, 2, 2, "THE POLL'S CONTEXT"]);
+    m.close();
+  });
+
+  // W7's Task 53 (the whole-branch review's C21). John's return to an idle
+  // page by an act its document hears no input of: a click on a push card
+  // that the worker routes into the visible window, or the browser's Back
+  // and Forward. The root tells the session of each before it takes the
+  // route (`inputNoted`, the hook App.tsx calls), so the spell is over when
+  // the item's screen makes its model: the item he asked to see is read
+  // whole at once and drawn with its context, with no key and no press.
+  // While the spell stands, a model made on an item reads nothing, as the
+  // one already drawn does not.
+  it("johnsReturnByACardOrByBackEndsTheIdleSpellBeforeTheItemItOpensIsDrawn", async () => {
+    session.setVisible(true);
+    const m = await opened(POLL);
+    await settle();
+    await clock.advance(10 * 60_000);
+    session.tick(clock.now()); m.refresh();
+    await settle();
+    expect([session.idled, readsOf(POLL), readsOf(PERMISSION), readsOf(NOTICE)]).toEqual([true, 1, 1, 0]);
+    // The spell standing: a new model on another item, as a route taken with the session told nothing makes one, asks hera for nothing.
+    m.close();
+    const untold = new ItemScreenModel(session, NOTICE, deps); untold.refresh();
+    await settle();
+    expect([session.idled, readsOf(NOTICE), untold.view.get().id, untold.view.get().screen!.content.context]).toEqual([true, 0, NOTICE, null]);
+    untold.close();
+    // The hook the App calls, and then the route's new model: one whole read of its item, and the context drawn.
+    session.inputNoted();
+    const told = new ItemScreenModel(session, NOTICE, deps); told.refresh();
+    await settle();
+    expect([session.idled, readsOf(NOTICE), told.view.get().id, told.view.get().screen!.content.context, told.view.get().loading]).toEqual(
+      [false, 1, NOTICE, "THE NOTICE'S CONTEXT", false]);
+    told.close();
+  });
+
+  // The same task (the ruling of 2026-11-27 04:19). The spell ends by John's
+  // input anywhere on the page, or by the page's coming to the front, and the
+  // item's model hears the session's own sign of it (`shows` turning true):
+  // it looks again at once, by itself, and not at its screen's next drawing,
+  // a minute later at the worst. No word of the screen's is needed
+  // (`touched`), and none is given here.
+  it("anIdleSpellsEndIsToldTheItemsModelAtOnceByTheSessionsOwnSign", async () => {
+    session.setVisible(true);
+    const m = await opened(POLL);
+    await settle();
+    await clock.advance(10 * 60_000);
+    session.tick(clock.now()); m.refresh();
+    await settle();
+    expect([session.idled, session.shows.get(), readsOf(POLL), readsOf(PERMISSION), m.view.get().screen!.content.context]).toEqual([true, false, 1, 1, null]);
+    // An input elsewhere on the page: the session hears it, and nothing tells the model but the session.
+    session.inputNoted();
+    await settle();
+    expect([session.idled, session.shows.get(), readsOf(POLL), readsOf(PERMISSION), m.view.get().screen!.content.context]).toEqual(
+      [false, true, 2, 2, "THE POLL'S CONTEXT"]);
+    // A second spell, ended by the page's coming to the front: hidden, which purges, and shown again.
+    await clock.advance(10 * 60_000);
+    session.tick(clock.now()); m.refresh();
+    await settle();
+    expect([session.idled, readsOf(POLL), m.view.get().screen!.content.context]).toEqual([true, 2, null]);
+    session.setVisible(false);
+    session.setVisible(true);
+    await settle();
+    expect([session.idled, readsOf(POLL), readsOf(PERMISSION), m.view.get().screen!.content.context]).toEqual([false, 3, 3, "THE POLL'S CONTEXT"]);
+    // A model whose screen has gone hears the sign no more.
+    m.close();
+    await clock.advance(10 * 60_000);
+    session.tick(clock.now());
+    session.inputNoted();
+    await settle();
+    expect([session.idled, readsOf(POLL), readsOf(PERMISSION)]).toEqual([false, 3, 3]);
   });
 });
 
@@ -887,6 +1057,49 @@ describe("the item screen's model: the wait once what can be answered has change
     expect(m.view.get().waits).toBe(false);
     expect((await m.tapOption("1"))!.type).toBe("held");
     m.close();
+  });
+
+  // The whole-branch review's U1, on the item's own screen, where the gap is older (the fix wave's Task 55). The sheet of every option comes
+  // under the finger that pressed More options: under 700 it stands at the window's foot, over the button. So the press that opens it is asked
+  // of the model, which begins the wait anew as it says what the sheet lists: every option waits for the settle time from the sheet's opening,
+  // on the bar and in the sheet, and the second tap of a double tap on More options answers nothing. Inside a wait, and under a cover, the
+  // press opens nothing; and a press that opens nothing begins no wait.
+  it("theSheetOfEveryOptionWaitsFromItsOpening", async () => {
+    const poll = item("c17-poll", { context: null });
+    const options = [1, 2, 3, 4, 5, 6].map((n) => ({ ...poll.options![0]!, key: String(n), label: "Option " + String(n), recommended: false }));
+    await synced([{ ...poll, options }, item("notice-stall", { context: null })]);
+    f.on("GET", wholeOf(POLL), { status: 200, json: { item: { ...(JSON.parse(fixture("c17-poll")) as Record<string, unknown>), options, context: "C" } } });
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh();
+    await settle();
+    // The item has just been drawn: the press opens nothing.
+    expect([m.view.get().waits, m.moreOptions()]).toEqual([true, null]);
+    await clock.advance(SETTLE_MS);
+    expect(m.view.get().waits).toBe(false);
+    // The press opens the sheet on every option, as the bar has them, and a tap in it at once posts nothing: the view says that the controls wait.
+    const bar = m.view.get().screen!.bar;
+    if (bar.type !== "options" || bar.moreSheet === null) throw new Error("no sheet of every option");
+    expect([bar.buttons.map((button) => button.key), m.moreOptions() === bar.moreSheet, bar.moreSheet.map((button) => button.key)]).toEqual([
+      ["1", "2", "3", "4"], true, ["1", "2", "3", "4", "5", "6"]]);
+    expect([m.view.get().waits, await m.tapOption("6"), m.moreOptions(), posts()]).toEqual([true, null, null, []]);
+    await clock.advance(SETTLE_MS - 1);
+    expect([m.view.get().waits, await m.tapOption("6"), posts()]).toEqual([true, null, []]);
+    // After the settle time the view is made anew by the model's own timer, and the same tap answers, once.
+    await clock.advance(1);
+    expect(m.view.get().waits).toBe(false);
+    expect((await m.tapOption("6"))!.type).toBe("held");
+    expect([posts().map((r) => r.path), sentBody().choice, sentBody().path]).toEqual([[ANSWER], "6", "screen"]);
+    m.close();
+    // Under a screen pushed over the item the press opens nothing, and begins no wait.
+    const covered = await opened(POLL);
+    covered.setCovered(true);
+    expect([covered.moreOptions(), covered.view.get().waits]).toEqual([null, false]);
+    covered.close();
+    // Nor on an item whose bar has no such sheet, a notice, nor once the model's screen has gone.
+    const notice = await opened(NOTICE);
+    expect([notice.view.get().screen!.bar.type, notice.moreOptions(), notice.view.get().waits]).toEqual(["notice", null, false]);
+    notice.close();
+    expect(notice.moreOptions()).toBeNull();
   });
 
   // A model whose screen has gone leaves no timer.
@@ -1446,11 +1659,27 @@ describe("the item screen's model: the reads of a brisk minute", () => {
 // The review of the item-read mend, F1 (the coordinator's ruling of
 // 2026-11-20): a whole read that hera refused for its rate, twice, does not
 // spend the screen's asking of the item. The item is asked again when the
-// pass comes to it, once, and by no timer; and hera's line is said for the
-// item John is looking at, never for the one read ahead.
+// pass comes to it, once; and hera's line is said for the item John is
+// looking at, never for the one read ahead.
+//
+// W7's Task 14 (the plan's Review Focus 3): the item John is looking at is
+// not left without its context for as long as he stays on it. It is read
+// once more by the model's own timer, after the wait hera named with its
+// refusal, where that is one a read waits out (`RETRY_WAIT_MOST_S`, 5 s, at
+// the most); not by itself for a longer wait or for none; never a third time
+// by itself; and not at all once the pass has left the item. The item read
+// ahead is asked by no timer.
 describe("the item screen's model: a read hera refused for its rate", () => {
   const limited = (waitS: number): Scripted => ({ status: 429, json: { error: { code: "rate_limited", reason: "Too many requests: wait " + String(waitS) + " s.",
     args: { n: waitS }, retry_after_s: waitS } } });
+  // The same refusal with no wait named.
+  const UNTIMED: Scripted = { status: 429, json: { error: { code: "rate_limited", reason: "Too many requests.", args: {}, retry_after_s: null } } };
+  // The page's clock moved on by `ms`, and the session's tick of that moment: the model is not asked to draw.
+  const ticked = async (ms: number): Promise<void> => {
+    await clock.advance(ms);
+    session.tick(clock.now());
+    await settle();
+  };
   // The page's clock moved on by `ms`, the session's tick of that moment, and the screen brought into step.
   const later = async (m: ItemScreenModel, ms: number): Promise<void> => {
     await clock.advance(ms);
@@ -1485,38 +1714,140 @@ describe("the item screen's model: a read hera refused for its rate", () => {
     m.close();
   });
 
-  it("theItemShownAndRefusedTwiceSaysHerasLineAndIsNotAskedAgainByItself", async () => {
-    answers(POLL, "c17-poll", "THE POLL'S CONTEXT", [limited(2), limited(1)]);
+  it("anItemShownWithoutItsContextIsReadOnceMoreAfterHerasWait", async () => {
+    // hera refuses the read, and again after its own two seconds, each time asking for two seconds more; then it serves the item.
+    answers(POLL, "c17-poll", "THE POLL'S CONTEXT", [limited(2), limited(2)]);
     const m = new ItemScreenModel(session, POLL, deps);
     m.refresh();
     await settle();
     expect(session.line.get()).toBeNull();
-    await clock.advance(2_000);
-    session.tick(clock.now());
+    await ticked(2_000);
+    expect([readsOf(POLL), session.line.get(), m.view.get().screen?.item.context], "the item John is looking at: hera's own line, and no context")
+      .toEqual([2, "Too many requests: wait 2 s.", null]);
+    // Not before hera's two seconds are over, whatever ticks and draws meanwhile.
+    await ticked(1_000);
+    m.refresh();
+    await ticked(999);
+    m.refresh();
     await settle();
-    expect([readsOf(POLL), session.line.get()], "the item John is looking at: hera's own line").toEqual([2, "Too many requests: wait 1 s."]);
+    expect([readsOf(POLL), m.view.get().screen?.item.context]).toEqual([2, null]);
+    // Two seconds on by the page's clock: one more read, by the model's own timer, and the item has its context.
+    await clock.advance(1);
+    expect([m.view.get().id, readsOf(POLL), m.view.get().screen?.item.context, m.view.get().loading]).toEqual([POLL, 3, "THE POLL'S CONTEXT", false]);
+    // And nothing after it.
     for (let second = 0; second < 30; second += 1) await later(m, 1_000);
-    expect([readsOf(POLL), m.view.get().screen?.item.context], "it stays the one shown, and is not asked again").toEqual([2, null]);
+    expect(readsOf(POLL)).toBe(3);
     m.close();
+  });
+
+  it("aWaitPastTheCapIsNotWaitedOutByItself", async () => {
+    // A wait a second past the cap, and a refusal that names none: the session waits neither out, and no timer of the model's does.
+    const cases: [Scripted, string][] = [[limited(6), "Too many requests: wait 6 s."], [UNTIMED, "Too many requests."]];
+    for (const [refused, line] of cases) {
+      await synced([item("c17-poll", { context: null }), item("permission-r8", { context: null }), item("notice-stall", { context: null })]);
+      answers(POLL, "c17-poll", "THE POLL'S CONTEXT", [refused]);
+      const timers = clock.pending;
+      const m = new ItemScreenModel(session, POLL, deps);
+      m.refresh();
+      await settle();
+      expect([readsOf(POLL), session.line.get()], line).toEqual([1, line]);
+      // The one timer the model keeps is its wait's (SETTLE_MS): none is set for a later read.
+      expect(clock.pending, line).toBe(timers + 1);
+      for (let second = 0; second < 30; second += 1) await later(m, 1_000);
+      expect([readsOf(POLL), m.view.get().screen?.item.context], line).toEqual([1, null]);
+      // John's next move reads it: the pass leaves the item and comes to it again.
+      m.next();
+      await settle();
+      m.previous();
+      await settle();
+      expect([m.view.get().id, readsOf(POLL), m.view.get().screen?.item.context], line).toEqual([POLL, 2, "THE POLL'S CONTEXT"]);
+      m.close();
+    }
+  });
+
+  it("andNotAThirdTimeByItself", async () => {
+    // hera refuses every read of the minute: the first asking and its second try, and the one more with its own.
+    answers(POLL, "c17-poll", "THE POLL'S CONTEXT", [limited(2), limited(2), limited(2), limited(2)]);
+    const m = new ItemScreenModel(session, POLL, deps);
+    m.refresh();
+    await settle();
+    await ticked(2_000);
+    expect([readsOf(POLL), session.line.get()]).toEqual([2, "Too many requests: wait 2 s."]);
+    // The line passes (2 s), and the one more read begins: it is refused, waited out by the session as any read is, and refused again.
+    await ticked(2_000);
+    expect([readsOf(POLL), session.line.get()]).toEqual([3, null]);
+    await ticked(2_000);
+    expect([readsOf(POLL), session.line.get(), m.view.get().screen?.item.context], "the item keeps hera's line, and stays without its context")
+      .toEqual([4, "Too many requests: wait 2 s.", null]);
+    // Half a minute of ticks and drawings: no third asking by itself, though hera would serve it now.
+    for (let second = 0; second < 30; second += 1) await later(m, 1_000);
+    expect([readsOf(POLL), m.view.get().screen?.item.context]).toEqual([4, null]);
+    // John's own move asks, as it always did.
+    m.next();
+    await settle();
+    m.previous();
+    await settle();
+    expect([m.view.get().id, readsOf(POLL), m.view.get().screen?.item.context]).toEqual([POLL, 5, "THE POLL'S CONTEXT"]);
+    m.close();
+  });
+
+  it("theLaterReadIsDroppedWhenThePassLeavesTheItem", async () => {
+    answers(POLL, "c17-poll", "THE POLL'S CONTEXT", [limited(2), limited(2)]);
+    const m = new ItemScreenModel(session, POLL, deps);
+    m.refresh();
+    await settle();
+    // The wait of the first drawing has had its time, so that the one timer left is the later read's.
+    await clock.advance(SETTLE_MS);
+    const timers = clock.pending;
+    await ticked(2_000 - SETTLE_MS);
+    expect([readsOf(POLL), session.line.get(), clock.pending]).toEqual([2, "Too many requests: wait 2 s.", timers + 1]);
+    // John goes on a second later: the pass has left the item, and its later read with it.
+    await ticked(1_000);
+    m.next();
+    await settle();
+    // The one timer the model keeps now is the wait of the item that came: the later read's was cleared, and not left to find the pass elsewhere.
+    expect([m.view.get().id, clock.pending]).toEqual([PERMISSION, timers + 1]);
+    for (let second = 0; second < 30; second += 1) await later(m, 1_000);
+    expect(readsOf(POLL), "nothing is read for an item the pass has left").toBe(2);
+    m.close();
+
+    // And a screen that goes takes its later read with it.
+    await synced([item("c17-poll", { context: null }), item("permission-r8", { context: null }), item("notice-stall", { context: null })]);
+    answers(POLL, "c17-poll", "THE POLL'S CONTEXT", [limited(2), limited(2)]);
+    const gone = new ItemScreenModel(session, POLL, deps);
+    gone.refresh();
+    await settle();
+    await clock.advance(SETTLE_MS);
+    const before = clock.pending;
+    await ticked(2_000 - SETTLE_MS);
+    expect([readsOf(POLL), clock.pending]).toEqual([2, before + 1]);
+    gone.close();
+    expect(clock.pending).toBe(before);
+    await ticked(5_000);
+    expect(readsOf(POLL)).toBe(2);
   });
 
   it("anItemReadAheadThatIsRefusedAgainOnceItIsShownSaysHerasLineThenAndNoMore", async () => {
     answers(POLL, "c17-poll", "THE POLL'S CONTEXT", []);
-    answers(PERMISSION, "permission-r8", "THE DIALOG'S CONTEXT", [limited(2), limited(1), limited(2), limited(2)]);
+    answers(PERMISSION, "permission-r8", "THE DIALOG'S CONTEXT", [limited(2), limited(1), limited(2), limited(2), limited(2), limited(2)]);
     const m = new ItemScreenModel(session, POLL, deps);
     m.refresh();
     await settle();
     await later(m, 2_000);
     expect([readsOf(PERMISSION), session.line.get()]).toEqual([2, null]);
+    // Read ahead, it is asked by no timer, though hera named a wait of a second with its refusal.
+    for (let second = 0; second < 10; second += 1) await later(m, 1_000);
+    expect(readsOf(PERMISSION)).toBe(2);
     m.next();
     await settle();
-    await clock.advance(2_000);
-    session.tick(clock.now());
-    await settle();
+    await ticked(2_000);
     expect([m.view.get().id, readsOf(PERMISSION), session.line.get()]).toEqual([PERMISSION, 4, "Too many requests: wait 2 s."]);
-    // One new asking for its becoming the one shown, and none after it.
+    // One new asking for its becoming the one shown; one more after hera's wait, now that John is looking at it, refused as the rest; and none after that.
+    await ticked(2_000);
+    await ticked(2_000);
+    expect([readsOf(PERMISSION), session.line.get()]).toEqual([6, "Too many requests: wait 2 s."]);
     for (let second = 0; second < 30; second += 1) await later(m, 1_000);
-    expect(readsOf(PERMISSION)).toBe(4);
+    expect([readsOf(PERMISSION), m.view.get().screen?.item.context]).toEqual([6, null]);
     m.close();
   });
 });

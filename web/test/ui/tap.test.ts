@@ -9,14 +9,21 @@ import { chatEntries } from "../../src/core/chat/entries";
 import { atTap } from "../../src/ui/chat/tap";
 import { handover } from "../support/chat";
 
+// The handover chat, whose list the record draws.
+const CHAT = "chat:e6f7a8b9-1794060000";
+
 describe("the tap of a control that sends", () => {
   it("theTapIsTakenBeforeAnythingTheActDoes", () => {
-    const drawn = new DrawnList(), order: string[] = [];
+    const drawn = new DrawnList(CHAT), order: string[] = [];
     drawn.commit(chatEntries(handover.slice(0, 2), "UTC"), true);
     const listener = atTap(drawn, (tap) => { order.push("act:" + tap!.shown_message_id); drawn.commit(chatEntries(handover, "UTC"), true); });
     expect(listener()).toBeUndefined();                              // no promise: nothing is awaited
     expect(order).toEqual(["act:m-2002"]);                           // taken before anything the act does
-    const unlisted = new DrawnList(); let got: unknown = "unset";
+    // The value handed on is the record's own, with the chat it names (W7's Task 22).
+    let handed: unknown = "unset";
+    atTap(drawn, (tap) => { handed = tap; })();
+    expect(handed).toEqual({ chat: CHAT, shown_message_id: "m-2004" });
+    const unlisted = new DrawnList(CHAT); let got: unknown = "unset";
     atTap(unlisted, (tap) => { got = tap; })();
     expect(got).toBeNull();
   });

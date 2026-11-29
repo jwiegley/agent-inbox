@@ -44,8 +44,11 @@ declares a question for a fixture session (`dev-fleet declare`; C8.12), a
 record made by `tools/inbox-declare`'s own functions, written into the development gateway's spool, and the response
 that asks it; `set_session`, `set_remote` and `set_mail` change the fleet while the app watches
 (`dev-fleet set`, whose words `set_words` reads): a session's row and the key withheld from it, fleet.json's `holds`,
-an object of title to reason that is absent while nothing is held; the remote's reach; or the mail pause, fleet.json
-written whole each time; and `down` kills the fleet's tmux server, and nothing else. One act of the fleet's is in a
+an object of title to reason that is absent while nothing is held, and whether a pane fixture queues what it is sent,
+as a working Claude session does (`queue=`, the stand-in's own switch, `fake_cli.QUEUED`); the remote's reach; or the
+mail pause, fleet.json written whole each time; `ask` has the fixture steward ask its question again under the next id
+(`dev-fleet ask`; `fixture_steward.ask`), and `drop_question` closes its open one as a drop does (`dev-fleet ask
+--drop`); and `down` kills the fleet's tmux server, and nothing else. One act of the fleet's is in a
 module of its own: `review.change` adds a commit to development's stand-in for the conductor's repository, on what is
 approved, for the router review to show (`dev-fleet review`; `devfleet.review`).
 
@@ -74,7 +77,7 @@ from zoneinfo import ZoneInfo
 
 from agent_inbox.clock import ts
 from agent_inbox.config import Config, ensure_state_dir, replace_file
-from agent_inbox.devfleet import fake_cli, panes, talkback
+from agent_inbox.devfleet import fake_cli, fixture_steward, panes, talkback
 from agent_inbox.ids import ITEM_ID
 from agent_inbox.launch import call_launcher, data_dir, development_env
 from agent_inbox.readers.declarations import spool_dir
@@ -110,6 +113,7 @@ DRAWN_WITHIN_S = 10.0  # each pane's program draws its screen within this of `up
 DRAWN_POLL_S = 0.1
 SCAN_S = 60.0  # the fleet's loop: a scan every minute, as the scanner's pass (C8.7)
 TICK_S = 5.0  # and a tick every 5 s, as the discussion worker's
+FAILED_PASSES_MOST = 5  # the loop's passes, scans and ticks alike, that may fail in a row: the last of them ends it
 # What tmux says when no server runs on the fleet's socket: none listens on it, or the socket is not there.
 _NO_SERVER = ("no server running on", "(No such file or directory)")
 # `tools/inbox-declare`, by its path in the checkout (C8.12): `declare` loads it, and no production module does.
@@ -244,16 +248,20 @@ MAIL = {"channels": [
 SESSION_KEYS = ("status", "substate", "detail", "background", "archived")
 HOLD = "hold="  # `dev-fleet set`'s last assignment, the key withheld from a session (`set_words`; C8.10)
 NO_HOLD = "none"  # its value that ends the hold
+QUEUE = "queue"  # `dev-fleet set`'s key for a pane fixture that queues what it is sent (`set_words`; C4.6)
+QUEUES = {"on": True, "off": False}  # its two values
 
 
 def write_fleet(cfg: Config) -> None:
     """The fleet's files, each written whole, and no tmux: first `<state>/tmux`, the directory of the fleet's tmux
     server, so that fleet.json is never there without it, and the director directory the stores go in; then
     `<state>/fleet/live` (`talkback.LIVE`), emptied of a past fleet's live state, so that each session reads its row's
-    own again, and a past fleet's `panes.MANGLE_DRAFTS` removed; then each pane fixture's transcript, the two
-    stewards' files, each directory that holds one made as the steward's own is (dev-steward's `questions/`), and
-    fleet.json (C4.6), its `mail` MAIL with the stamp of this writing as each channel's last post that has one. Of a
-    listed session nothing is written but its row and its output: no transcript and no live state."""
+    own again, and a past fleet's `panes.MANGLE_DRAFTS`, its armed switches and its queues removed; then each pane
+    fixture's transcript, the two stewards' files, each directory that holds one made as the steward's own is
+    (dev-steward's `questions/`, from which the record of any question that a past fleet's steward asked again is
+    removed, so that the files ask dev-1 alone), and fleet.json (C4.6), its `mail` MAIL with the stamp of this writing
+    as each channel's last post that has one. Of a listed session nothing is written but its row and its output: no
+    transcript and no live state."""
     _development(cfg)
     ensure_state_dir(cfg)
     now = time.time()
@@ -271,10 +279,15 @@ def write_fleet(cfg: Config) -> None:
         live.unlink()
     for armed in (cfg.state_dir / fake_cli.SEND_FAILS).glob("*"):  # a fleet written again fails no send
         armed.unlink()
+    for queue in (cfg.state_dir / fake_cli.QUEUED).glob("*"):  # and queues none
+        queue.unlink()
     (cfg.state_dir / "fleet" / panes.MANGLE_DRAFTS).unlink(missing_ok=True)
     for fixture in FLEET:
         _write(_transcript(cfg, fixture), "".join(json.dumps(record) + "\n" for record in _records(fixture, now)))
     for steward, files in stewards.items():
+        for record in (stewards_dir(cfg) / steward / "questions").glob("*.json"):
+            if f"questions/{record.name}" not in files:  # a question that a past fleet's steward asked again (`ask`)
+                record.unlink()
         for name, text in files.items():
             _write(stewards_dir(cfg) / steward / name, text)
     at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
@@ -502,28 +515,56 @@ def tick(cfg: Config) -> None:
     _launch(cfg, _approved(cfg), "dev-tick", None)
 
 
+def _on_stderr(line: str) -> None:
+    """A line of the loop's, for the terminal that runs it or the file its stderr was given, written at once."""
+    print(line, file=sys.stderr, flush=True)
+
+
 def run(cfg: Config, *, scan_s: float = SCAN_S, tick_s: float = TICK_S, passes: int | None = None,
-        clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep) -> None:
+        clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
+        said: Callable[[str], None] = _on_stderr) -> None:
     """The fleet's loop, in the foreground: a `scan` at once and then every `scan_s`, and a `tick` every `tick_s`,
-    each counted from when the last began, a scan first when both are due. It ends after its `passes`th scan when
-    `passes` is given, else only when interrupted, as by Ctrl-C, or on a scan or a tick that fails, by its FleetError.
+    each counted from when the last began, a scan first when both are due. It ends after its `passes`th scan that
+    was made when `passes` is given, else only when interrupted, as by Ctrl-C, or by its failed passes.
+
+    A pass is a scan or a tick. One that fails, by its FleetError, is told to `said` in one line, `dev-fleet run: a
+    pass failed and the loop goes on: <error>`, and the loop goes on by its schedule: a scan that failed is none of
+    `passes`, and the tick of its turn is still made. The failures are counted while they follow one another, a
+    pass that is made beginning the count again, and the FAILED_PASSES_MOST'th in a row is not told: it ends the
+    loop, raised as it stands. A configuration that is not development's is refused before any pass.
+
     `clock` and `sleep` are the monotonic clock it reads and the wait it makes between passes, a test's own where it
-    checks the schedule."""
+    checks the schedule; `said` writes a line on stderr at once unless a caller takes the lines itself."""
     _development(cfg)
     due_scan = due_tick = clock()
-    scans = 0
+    scans = failed = 0
+
+    def made(one: Callable[[Config], object]) -> bool:
+        """Whether the pass `one` was made; where it failed, told and counted, or raised as the last in a row."""
+        nonlocal failed
+        try:
+            one(cfg)
+        except FleetError as error:
+            failed += 1
+            if failed >= FAILED_PASSES_MOST:
+                raise
+            said(f"dev-fleet run: a pass failed and the loop goes on: {error}")
+            return False
+        failed = 0
+        return True
+
     while True:
         now = clock()
         if now >= due_scan:
             due_scan = now + scan_s
-            scan(cfg)
-            scans += 1
-            if passes is not None and scans >= passes:
-                return
+            if made(scan):
+                scans += 1
+                if passes is not None and scans >= passes:
+                    return
         now = clock()
         if now >= due_tick:
             due_tick = now + tick_s
-            tick(cfg)
+            made(tick)
         sleep(max(0.0, min(due_scan, due_tick) - clock()))
 
 
@@ -728,7 +769,47 @@ def _inbox_declare() -> ModuleType:
     return module
 
 
-def set_session(cfg: Config, title: str, changes: dict[str, str], *, hold: str | None = None) -> dict:
+def ask(cfg: Config) -> str:
+    """The fixture steward asks its question again (`dev-fleet ask`; C4.6), under the next id, `dev-<n>`, n one more
+    than the highest it has asked, which is returned: its files first, as those of a steward that asks it
+    (`fixture_steward.ask`), the question's record `questions/dev-<n>.json` among them, of dev-1's form and with the
+    same two options; then its session says the response that asks, the steward's own first response with that
+    question's line for dev-1's, as a completed response with no prompt before it (`_say`). Nothing is typed into a
+    pane, and the gateway reads the question at its next reading of the steward's files.
+
+    A FleetError, with nothing written and nothing said, while a question of the steward's is open, which is never
+    replaced and whose id is never given as a new one; and for a production configuration and a fleet that is not
+    written."""
+    _development(cfg)
+    fixture = _fixture(f"conductor-{STEWARD}")
+    row = _listed(cfg, fixture.title)
+    now = time.time()
+    try:
+        q = fixture_steward.ask(stewards_dir(cfg) / STEWARD, now)
+    except fixture_steward.StillOpen:
+        raise FleetError("the steward has a question still open: answer it first") from None
+    _say(cfg, fixture, row, fixture.response.removesuffix(panes.STEWARD_LINE) + fixture_steward.line(q), now)
+    return q
+
+
+def drop_question(cfg: Config) -> str | None:
+    """The fixture steward's open question closed as a drop closes it (`dev-fleet ask --drop`; C4.6), by the steward's
+    own drop branch (`fixture_steward.respond` with `<id> drop`): the drop's line appended to DECISIONS.md, the
+    record rewritten closed by it and the question's row gone from the ledger. The id it closed, or None, with
+    nothing written, when none was open. It is the fleet's own act: nothing is typed into a pane, the session says
+    nothing, and the gateway reads it at its next reading of the steward's files. A FleetError for a production
+    configuration and a fleet that is not written."""
+    _development(cfg)
+    _listed(cfg, f"conductor-{STEWARD}")
+    steward = stewards_dir(cfg) / STEWARD
+    q = fixture_steward.open_question(steward)
+    if q is not None:
+        fixture_steward.respond(steward, f"{q} drop", time.time())
+    return q
+
+
+def set_session(cfg: Config, title: str, changes: dict[str, str], *, hold: str | None = None,
+                queue: bool | None = None) -> dict:
     """The row of the session `title`, one of hera's or the remote's, changed as `changes` say, each a key of
     SESSION_KEYS with its value as `dev-fleet set` takes it (C4.6), and fleet.json written whole; the row as written.
 
@@ -745,12 +826,20 @@ def set_session(cfg: Config, title: str, changes: dict[str, str], *, hold: str |
     empty. It is one of hera's sessions' alone, since the stand-in's pass pages no remote's, and it may be given
     with no change of the row.
 
+    `queue`, where it is given, is `queue=`'s value, whether the session queues what it is sent (C4.6), the stand-in's
+    own switch and no key of fleet.json: true, and agent-deck's stand-in answers each send to the session that
+    reaches its typing as agent-deck answers for a Claude session whose turn is running, `delivery` `queued`, the text
+    typed and no reply said (`fake_cli.queue_on`); false, and that turn ends, each text it queued John's prompt with
+    the session's reply after it, and a send is submitted again (`fake_cli.end_turn`). It is a pane fixture's alone,
+    since the stand-in types into no other session, and it may be given with no change of the row.
+
     The session's live `status` and `substate` are then cleared (`talkback.clear_live`), whatever the keys changed, so
-    that the row's own are the ones the stand-in lists; a hold given alone changes nothing of the row, and clears
-    nothing. A FleetError, with nothing written or cleared, for no change at all, a key that is none of these, a
-    value out of its form, a hold with no reason or for a remote's session, and a title the fleet lacks."""
+    that the row's own are the ones the stand-in lists; a hold or a queue given alone changes nothing of the row, and
+    clears nothing. A FleetError, with nothing written or cleared, for no change at all, a key that is none of these,
+    a value out of its form, a hold with no reason or for a remote's session, a queue for a session with no pane, and
+    a title the fleet lacks."""
     _development(cfg)
-    if not changes and hold is None:
+    if not changes and hold is None and queue is None:
         raise FleetError(f"nothing to set on {title}: dev-fleet set takes one <key>=<value> or more, of "
                          f"{', '.join(SESSION_KEYS)}")
     unknown = [key for key in changes if key not in SESSION_KEYS]
@@ -762,6 +851,8 @@ def set_session(cfg: Config, title: str, changes: dict[str, str], *, hold: str |
     row, remote = _find(doc, title)
     if hold is not None and remote:
         raise FleetError("hold is hera's rows' alone: the scanner's stand-in pages no remote's session")
+    if queue is not None and (remote or not row.get("tmux_session")):
+        raise FleetError(f"queue is a pane's alone: {title} has none for the stand-in to type into")
     written = dict(_row_value(key, value, remote) for key, value in changes.items())
     for key, value in written.items():
         if value is None:
@@ -778,6 +869,10 @@ def set_session(cfg: Config, title: str, changes: dict[str, str], *, hold: str |
     _write_doc(cfg, doc)
     if changes:
         talkback.clear_live(cfg.state_dir, row["id"], ("status", "substate"))
+    if queue is True:
+        fake_cli.queue_on(cfg.state_dir, row["id"])
+    elif queue is False:
+        fake_cli.end_turn(cfg.state_dir, row)
     return row
 
 
@@ -816,9 +911,13 @@ def set_words(cfg: Config, words: list[str], *, remote: str | None = None, mail:
     `<key>=<value>` among them, and the reason is the text after the `=` and those words, joined by one space. What
     was written is then `{"session", "hold"}`, the row as it stands and the reason, null for `hold=none`.
 
+    `queue=on` and `queue=off` are a pane fixture's alone, whether the session queues what it is sent (`set_session`),
+    one assignment among the session's others, before any `hold=`. What was written then holds `queue` too, `on` or
+    `off` as given: `{"session", "queue"}`, with `hold` beside them on a line that gives both.
+
     A production configuration is refused before a word is read; then a FleetError, with nothing written, for both
-    `remote` and `mail`, a `hold=` with either, no title, a word that is no `<key>=<value>`, a key given twice, and
-    whatever the setter refuses."""
+    `remote` and `mail`, a `hold=` with either, no title, a word that is no `<key>=<value>`, a key given twice, a
+    `queue=` that is neither `on` nor `off`, and whatever the setter refuses."""
     _development(cfg)
     if remote is not None and mail:
         raise FleetError("dev-fleet set takes --remote or --mail, not both")
@@ -836,11 +935,16 @@ def set_words(cfg: Config, words: list[str], *, remote: str | None = None, mail:
         raise FleetError("dev-fleet set takes a session's title and its changes, each <key>=<value>")
     title, rest = words[0], words[1:]
     at = next((n for n, word in enumerate(rest) if word.startswith(HOLD)), None)
-    if at is None:
-        return set_session(cfg, title, _assignments(rest))
-    hold = " ".join([rest[at].removeprefix(HOLD), *rest[at + 1:]])
-    row = set_session(cfg, title, _assignments(rest[:at]), hold=hold)
-    return {"session": row, "hold": None if hold == NO_HOLD else hold}
+    hold = None if at is None else " ".join([rest[at].removeprefix(HOLD), *rest[at + 1:]])
+    changes = _assignments(rest if at is None else rest[:at])
+    queue = changes.pop(QUEUE, None)
+    if queue is not None and queue not in QUEUES:
+        raise FleetError(f"queue takes on or off, not {queue}")
+    row = set_session(cfg, title, changes, hold=hold, queue=None if queue is None else QUEUES[queue])
+    if hold is None and queue is None:
+        return row
+    return {"session": row, **({} if hold is None else {"hold": None if hold == NO_HOLD else hold}),
+            **({} if queue is None else {"queue": queue})}
 
 
 def _assignments(words: list[str]) -> dict[str, str]:
@@ -1225,19 +1329,14 @@ def _steward_files(now: float) -> dict[str, str]:
     with, is John's to answer, with the Workers table after the Questions table that the gateway's reader requires;
     that question's record, `questions/dev-1.json` (C8.11; C4.6's "A record."), opened now, so that it is its topic's,
     its line the pane's own, with a consequence for each option, A recommended, dev-pin the item it blocks and no
-    default; two decisions, a worker's and the steward's own default, neither of them dev-1's, both stamped now, the
-    topic's first second, so that they stay the topic's own (a line stamped before `topic_since` is another topic's,
-    C8.5) and the steward's detail still serves them; and its digest, a heading and three lines of Markdown."""
+    default, as the fixture steward makes the record of each question it asks (`fixture_steward.record`); two
+    decisions, a worker's and the steward's own default, neither of them dev-1's, both stamped now, the topic's first
+    second, so that they stay the topic's own (a line stamped before `topic_since` is another topic's, C8.5) and the
+    steward's detail still serves them; and its digest, a heading and three lines of Markdown."""
     stamp = _stamp(now)
     hhmm = time.strftime("%H:%MZ", time.gmtime(now))
     purpose = "Keep the fixture fleet's pins agreed"
-    record = {
-        "v": 1, "q": "dev-1", "steward": f"conductor-{STEWARD}", "channel": "dev-fleet", "opened": stamp,
-        "line": panes.STEWARD_LINE, "ask": "pin the fixture fleet's nixpkgs",
-        "options": [{"letter": "A", "text": "pin 24.11", "consequence": "the fixture lock stays on 24.11"},
-                    {"letter": "B", "text": "follow unstable", "consequence": "the fixture lock moves every week"}],
-        "recommended": "A", "default": None, "blocks": ["dev-pin"], "protected": False, "time_sensitive": False,
-        "asked_by": "dev-worker", "refs": [], "state": "open", "closed": None}
+    record = fixture_steward.record(fixture_steward.Q_ID, stamp, f"conductor-{STEWARD}")
     return {
         "CLAUDE.md": "# The development fleet's steward\n\nText version: 2\n",
         "TOPIC.md": (f"# +dev-fleet\nSteward: conductor-{STEWARD} on hera. Question prefix: dev. Discord prefix: "

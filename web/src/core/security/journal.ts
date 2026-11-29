@@ -1,9 +1,25 @@
 // The answer journal (S12.9; the design's 5.5): the ids this device signed
-// under, an answer's `answer_id` and a message's `message_id` (C0.5), and the
-// check each sync's audit records are held to. The gateway attributes every
-// answer and message it records to a device; one attributed to this device
-// whose id the journal lacks is a stranger, an answer in the device's name
-// that it did not send, which is how the use of a copied key shows (5.1).
+// under, an answer's `answer_id`, a message's `message_id` and, since John's
+// decision J54, the `write_id` of every other write it signs (C0.5, C3.1),
+// and the check each sync's audit records are held to. The gateway
+// attributes every answer, message and other signed write it records to a
+// device; one attributed to this device whose id the journal lacks is a
+// stranger, a write in the device's name that it did not send, which is how
+// the use of a copied key shows (5.1).
+//
+// An id vouches for a record only as what it was signed as (C2.4). A sync
+// serves a device the ids of its own records, so whoever holds its key reads
+// them there, and every one of them is an id this journal keeps. hera
+// refuses a write under a `write_id` that a record names already (C3.1),
+// and takes a request under an answer's or a message's id only as what the
+// first record of that id names, a refused one's among them (C3.1, "The
+// first record binds"; W7's Task 50): a try under such an id is refused and
+// recorded, under an id this journal holds, and raises nothing here. What
+// is left to this check is an id of the other kind: an answer's or a
+// message's sent as a write's, and a write's sent as an answer's or a
+// message's. So a record's `write_id` is held to a row signed as a write's
+// alone, and its `answer_id` and `message_id` to a row signed as anything
+// else (`strangers`).
 //
 // A row is the record `{ kind, at }` under its id in the store `journal`
 // (7.3): what the id was signed as, and the time of its latest signing, in
@@ -17,8 +33,11 @@
 import { committed, requested } from "../store/db";
 import type { AuditSummary } from "../wire/sync";
 
-// What an id was signed as. Send again's id becomes the new message's id, and is a message's (C3.4).
-export type JournalKind = "answer" | "message";
+// What an id was signed as. Send again's id becomes the new message's id, and
+// is a message's (C3.4). A write's is the id of a signed write that is no
+// answer and no message: a mark, an undo, a steward's call, an approval, a
+// change of the push subscription, a chat opened without a hold (C3.1).
+export type JournalKind = "answer" | "message" | "write";
 
 // The journal could not be read or written: `cause` is what the database
 // threw or rejected with. The message holds no id and nothing hera sent.
@@ -42,11 +61,11 @@ const STORE = "journal";
 interface Row { kind: JournalKind; at: number }
 
 // The row a record of the store is, or null for no record and for one that
-// no call here wrote: a kind of the two, and a time that is a finite number.
+// no call here wrote: a kind of the three, and a time that is a finite number.
 function rowOf(kept: unknown): Row | null {
   if (typeof kept !== "object" || kept === null || !("kind" in kept) || !("at" in kept)) return null;
   const { kind, at } = kept;
-  if ((kind !== "answer" && kind !== "message") || typeof at !== "number" || !Number.isFinite(at)) return null;
+  if ((kind !== "answer" && kind !== "message" && kind !== "write") || typeof at !== "number" || !Number.isFinite(at)) return null;
   return { kind, at };
 }
 
@@ -112,6 +131,20 @@ export class Journal {
     });
   }
 
+  // Those of `ids` whose row says the id was signed as a write's (C3.1's
+  // `write_id`), in the order asked, from one read of the store: what a
+  // record is held to beside `holding`, since an id vouches only as what it
+  // was signed as (`strangers`). A row that no call here wrote says nothing
+  // of what was signed, and is no write's. Ids are compared as written.
+  writes(ids: readonly string[]): Promise<Set<string>> {
+    return journalled(async () => {
+      const store = this.#db.transaction(STORE).objectStore(STORE);
+      // Every read is asked for at once, in the one transaction, and then waited for.
+      const rows = await Promise.all(ids.map((id) => requested(store.get(id))));
+      return new Set(ids.filter((_, index) => rowOf(rows[index])?.kind === "write"));
+    });
+  }
+
   // Deletes every row that is more than JOURNAL_MAX_AGE_MS old at `nowMs`
   // and was signed more than JOURNAL_SLACK_MS before `verifiedAuditAtMs`,
   // hera's time on the last sync page whose audit the device verified to its
@@ -148,29 +181,51 @@ export class Journal {
   }
 }
 
-// The answers and messages recorded in this device's name that it did not
-// sign (S12.9): the records of `records`, one sync's `audit.records`, in
-// their order, whose `device_id` is `ownDeviceId`, whose `seq` is above
-// `floorSeq`, and of whose `answer_id` and `message_id` one is an id that
-// `held` lacks. `held` is the journal's answer for the ids the records name
-// (`holding`). `id` is the first id the journal lacks, the answer's before
-// the message's.
+// The answers, the messages and the other signed writes recorded in this
+// device's name that it did not sign (S12.9; C2.4): the records of `records`,
+// one sync's `audit.records`, in their order, whose `device_id` is
+// `ownDeviceId`, whose `seq` is above `floorSeq`, and of whose `answer_id`,
+// `message_id` and `write_id` one is an id that the journal does not vouch
+// for. `held` is the journal's answer for the ids the records name
+// (`holding`), and `writes` those of them it keeps as a write's (`writes`);
+// left out, it keeps none as a write's. `id` is the first id not vouched
+// for, the answer's before the message's and the message's before the
+// write's.
 //
-// A record that names neither id, a pairing for one, has nothing to check.
+// An id vouches only as what it was signed as (the head of this file): a
+// record's `write_id` wants a row signed as a write's, and its `answer_id`
+// and `message_id` a row that is no write's. An answer's and a message's are
+// not told apart: they share one id space (C3.1), and hera records a reply's
+// and a held chat's hold with its message's id as the hold's `answer_id`.
+//
+// A record that names none of the three, a pairing for one, and what hera
+// records by itself of a hold's end, has nothing to check.
 // One attributed to any other device is never a stranger here, an answer
 // from a notification among them, which the gateway records under the pseudo
 // device `ha` and never under an enrolled device (C7.7).
+// The ids of a device's own making that an audit record names, in the order
+// they are judged: its answer's, its message's, and its write's. What the
+// journal is asked for (security/watch.ts), and what `strangers` holds to it.
+export function auditIds(record: AuditSummary): string[] {
+  return [record.answer_id, record.message_id, record.write_id].filter((one) => one !== null);
+}
+
 export function strangers(
   records: readonly AuditSummary[],
   ownDeviceId: string,
   held: ReadonlySet<string>,
   floorSeq: number,
+  writes: ReadonlySet<string> = new Set<string>(),
 ): { record: AuditSummary; id: string }[] {
   const found: { record: AuditSummary; id: string }[] = [];
   for (const record of records) {
     if (record.device_id !== ownDeviceId || record.seq <= floorSeq) continue;
-    const id = [record.answer_id, record.message_id].find((one): one is string => one !== null && !held.has(one));
-    if (id !== undefined) found.push({ record, id });
+    // Each id with whether the record names it as a write's, in the order they are judged (`auditIds`).
+    for (const [id, asWrite] of [[record.answer_id, false], [record.message_id, false], [record.write_id, true]] as const) {
+      if (id === null || (asWrite ? writes.has(id) : held.has(id) && !writes.has(id))) continue;
+      found.push({ record, id });
+      break;
+    }
   }
   return found;
 }

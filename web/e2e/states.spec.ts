@@ -5,14 +5,18 @@
 // app's labels, an item that needs the pane, and the items of a host that
 // cannot be reached. Each is drawn from a wire sample (test/fixtures/wire),
 // joined to hera's own answer to the page's syncs on its way to the page
-// (`alter`): the request is the page's own, signed, and hera's to judge, and
+// (`join` of support/page.ts, by `alter`): the request is the page's own, signed, and hera's to judge, and
 // the page reads the item as it reads any that a sync brings. hera holds no
-// such item, so no test here sends a write for one: what hera would say to an
-// answer to a form's step or to a fifth option is judged by no test of this
-// run (web/README.md, "The digest, judged by the gateway"). And two states
+// such item, so no test here sends a write for one: what hera says to an
+// answer to a form's step and to an option past the bar's four is judged in
+// form.spec.ts, on the form and the menu of seven that the fleet opens
+// (web/README.md, "The digest, judged by the gateway"). And two states
 // that the fleet does reach and no other spec holds: an item that is resolved
 // while it is read, and the count of the questions marked read at the end of
-// a pass.
+// a pass. And, by the parity pass's Task 33, case 44 of the reviews' list: an
+// item of the fleet whose update cannot be read, twice, with a whole copy
+// read between, which needs the pane until a copy read after the second
+// update is held.
 //
 // A sample is kept by the page that was given it, in its cache, so each test
 // of a sample pairs a profile of its own, which is removed with the test. An
@@ -25,20 +29,17 @@
 import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { fixture } from "../test/support/node";
 import { expect, LIVE_WAIT_MS, paced, pairIn, test } from "./fixtures";
-import { digestOf, objectOf } from "./support/digest";
+import { digestOf, objectOf, withItem } from "./support/digest";
 import { readEnv } from "./support/env";
-import { openForm, paneKeys, paneText, scan } from "./support/fleet";
+import { MENU_OPEN, openForm, paneKeys, paneText, scan } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
-  ACT_WAIT_MS, alter, answersOf, backToTheStream, HAND_MS, itemWrites, open, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowButton,
-  rowOf, takeSelectReports, watch,
+  ACT_WAIT_MS, alter, answersOf, backToTheStream, HAND_MS, itemWrites, join, member, middleOf, open, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_START,
+  ROW_WAIT_MS, rowButton, rowOf, takeSelectReports, watch,
 } from "./support/page";
 
-// Every sync of the page, and every opening of its stream.
-const SYNCS = "**/v1/sync*";
+// Every opening of the page's stream.
 const STREAMS = "**/v1/stream*";
-// Where an item is read whole: its id follows.
-const ITEM_PATH = "/v1/items/";
 
 // The sample `c17-poll`, a menu's routine poll of three options, by its id; and a second item made of it, under an id and a tag of its own.
 const POLL = "qna:2b3b5c56de32";
@@ -85,54 +86,6 @@ function plainOptions(count: number): Record<string, unknown>[] {
 const SAME_PX = 0.5;
 // How long a test looks for a request that must not have gone.
 const NOTHING_SENT_MS = 1_500;
-
-// A member of hera's answer that must be a list, or a number.
-function listOf(value: unknown): unknown[] {
-  if (!Array.isArray(value)) throw new Error("hera's answer holds no list where a test reads one");
-  const list: unknown[] = value;
-  return list;
-}
-function numberOf(value: unknown): number {
-  if (typeof value !== "number") throw new Error("hera's answer holds no number where a test reads one");
-  return value;
-}
-
-// A host that cannot be reached, and since when, as a wire time.
-interface Down { host: string; since: string }
-
-// From now on `items` are joined to every sync of the page: each as an `item`
-// event after hera's own, under a seq above the page's `next`, which is above
-// the request's `after`, so that the page keeps it as it keeps any; in its
-// snapshot form, without its context (C2.1); and counted in the page's
-// `counts` in its run. With `down`, the items are those of a host that cannot
-// be reached: the health names the host so, and the counts give it the items.
-// And hera, which holds none of them, is not asked for one whole: the read of
-// each is answered here, with the item and its context, as hera answers a
-// read (C3.2).
-async function join(page: Page, items: readonly Record<string, unknown>[], down?: Down): Promise<void> {
-  const inRun = (run: string): number => items.filter((item) => item["stream"] === run).length;
-  await alter(page, SYNCS, (answer) => {
-    const sync = objectOf(answer), next = numberOf(sync["next"]), had = objectOf(sync["counts"]);
-    const events = [
-      ...listOf(sync["events"]),
-      ...items.map((item, place) => ({ seq: next + 1 + place, at: sync["server_time"], type: "item", data: { ...item, seq: next + 1 + place, context: null } })),
-    ];
-    const counts = { ...had, unread: numberOf(had["unread"]) + items.length, blocking: numberOf(had["blocking"]) + inRun("blocking"), rest: numberOf(had["rest"]) + inRun("rest") };
-    // The badge counts the blocking items of the hosts in reach alone (C2.6).
-    if (down === undefined) return { ...sync, events, counts: { ...counts, badge: numberOf(had["badge"]) + inRun("blocking") } };
-    const health = objectOf(sync["health"]);
-    const host = { host: down.host, reachable: false, since: down.since, open_items: items.length, blocking_items: inRun("blocking") };
-    return {
-      ...sync, events, counts: { ...counts, unreachable: { ...objectOf(had["unreachable"]), [down.host]: items.length } },
-      health: { ...health, hosts: [...listOf(health["hosts"]), host] },
-    };
-  });
-  const byId = new Map(items.map((item) => [String(item["id"]), item]));
-  const named = (url: URL): Record<string, unknown> | undefined => (url.pathname.startsWith(ITEM_PATH) ? byId.get(url.pathname.slice(ITEM_PATH.length)) : undefined);
-  await page.route((url) => named(url) !== undefined, (route) => route.fulfill({
-    status: 200, contentType: "application/json", body: JSON.stringify({ item: named(new URL(route.request().url())) }),
-  }));
-}
 
 // A page of a profile of the test's own, paired; it stands on Health.
 async function paired(fresh: BrowserContext, name: string): Promise<Page> {
@@ -241,6 +194,42 @@ test("moreOptionsOpensOnItsCloseControlAndReturnThereSendsNothing", async ({ fre
   expect(itemWrites(seen), "Return on the sheet as it opened answered nothing").toEqual([]);
   await expect(page.getByTestId("item")).toHaveAttribute("data-item", POLL);
   await expect(page.getByTestId("item")).toHaveAttribute("data-bar", "options");
+});
+
+// Case 11 of the reviews' list, its More options half, and the rest of case 14 (S6.4; the design, section 8: under
+// an open sheet only Escape reaches the screen behind it). The poll is a routine one, on which a digit answers at
+// once and E marks read: with More options open over it neither writes anything, and the sheet stands with its
+// six options. Escape closes the sheet and leaves the item; and the focus is then on More options, the control
+// that opened the sheet. Drop's confirmation is held in the same way by the test of this name in zz-steward.spec.ts.
+test("underMoreOptionsAndUnderDropsConfirmationADigitAndESendNothing", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a keyboard");
+  const seen = watch(fresh);
+  const page = await paired(fresh, "under");
+  await join(page, [await digested(sample("c17-poll", { options: sixOptions() }))]);
+  await openStream(page);
+  const sheet = page.getByTestId("sheet"), item = page.getByTestId("item"), opener = page.getByTestId("more-options");
+  await open(page, rowOf(page, POLL));
+  await page.waitForTimeout(HAND_MS);
+  await opener.click();
+  await expect(sheet).toHaveAttribute("data-sheet", "more-options");
+  await expect(sheet.getByTestId("sheet-option")).toHaveCount(6);
+  for (const one of await sheet.getByTestId("sheet-option").all()) await expect(one).toBeEnabled();
+
+  // A digit and E under the sheet: nothing is written, the sheet stands, and the item under it is as it was.
+  await page.keyboard.press("1");
+  await page.keyboard.press("e");
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(itemWrites(seen), "a digit and E under More options wrote nothing").toEqual([]);
+  await expect(sheet).toHaveAttribute("data-sheet", "more-options");
+  await expect(sheet.getByTestId("sheet-option")).toHaveCount(6);
+
+  // Escape closes the sheet and leaves the item, and the control that opened the sheet has the focus again.
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+  await expect(item).toHaveAttribute("data-item", POLL);
+  await expect(item).toHaveAttribute("data-bar", "options");
+  await expect(opener).toBeFocused();
+  expect(itemWrites(seen), "and Escape wrote nothing").toEqual([]);
 });
 
 // The coordinator's ruling Q27. A row of more than three options drew its buttons across its whole first line,
@@ -433,4 +422,184 @@ test("aQuestionMarkedReadIsCountedAtTheEndOfThePass", async ({ page, guard, brow
     // A question marked read is out of the stream for every test after this one: its dialog is answered in its pane.
     await answerDialogInThePane();
   }
+});
+
+// Every sync of a page, whatever its query.
+const SYNCS = "**/v1/sync*";
+// The line of an item that this build cannot be sure it reads as hera holds it (C11), under the bar's heading.
+const IN_THE_PANE = "Answer in the pane.";
+// What an update that cannot be read holds in the place of its item's options: a text, where a list is.
+const NO_LIST = "a form of the options that this build does not read";
+// The name, on a page's window, of what ends the page's open streams (streamsCanBeEnded).
+const END_STREAMS = "inboxE2eEndStreams";
+
+// Every page of `context` that is loaded from now on has streams that the test can end (endTheStream): at each
+// load, before any script of the page, the page's `fetch` is wrapped, so that the body of each answer to an opening
+// of the stream (`/v1/stream`) is handed on as hera sends it until the page's own function of the name END_STREAMS
+// is called, which ends it there, as a connection that hera or a proxy closed ends it. The request is the page's
+// own, signed, and hera's to answer; every other call goes on as it was. A page whose stream ends syncs again
+// after its delay with no word that it was hidden, so that nothing is purged: the one way a test has to bring a
+// page a sync while what it holds in memory stands. No file of the product is changed.
+async function streamsCanBeEnded(context: BrowserContext): Promise<void> {
+  await context.addInitScript((name) => {
+    const real = window.fetch, enders: (() => void)[] = [];
+    Reflect.set(window, name, (): number => {
+      const open = enders.splice(0);
+      for (const end of open) end();
+      return open.length;
+    });
+    window.fetch = async function (input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+      const response = await real.call(window, input, init);
+      const address = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const upstream = response.body;
+      if (new URL(address, location.href).pathname !== "/v1/stream" || !response.ok || upstream === null) return response;
+      const reader = upstream.getReader();
+      let over = false;
+      const body = new ReadableStream<Uint8Array>({
+        start: (controller) => {
+          enders.push(() => {
+            if (over) return;
+            over = true;
+            controller.close();
+            void reader.cancel();
+          });
+        },
+        pull: async (controller) => {
+          try {
+            const { done, value } = await reader.read();
+            if (over) return;
+            if (done) {
+              over = true;
+              controller.close();
+            } else controller.enqueue(value);
+          } catch (fault) {
+            if (over) return;
+            over = true;
+            controller.error(fault);
+          }
+        },
+        cancel: (reason) => {
+          over = true;
+          return reader.cancel(reason);
+        },
+      });
+      return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
+    };
+  }, END_STREAMS);
+}
+
+// The one open stream of `page`, whose context took streamsCanBeEnded before the page was loaded, ends now.
+async function endTheStream(page: Page): Promise<void> {
+  const ended = await page.evaluate((name): unknown => {
+    const end: unknown = Reflect.get(window, name);
+    return typeof end === "function" ? end() : null;
+  }, END_STREAMS);
+  expect(ended, "the open streams of the page, which the test ended").toBe(1);
+}
+
+// Case 44 of the reviews' list (C0.2, C2.4; the session's `marksOf`, and `#heedMarks` of
+// src/core/item/screenModel.ts). An update of an item that this build cannot read leaves what the page holds of the
+// item marked: it needs the pane, takes no answer, and is read whole once more, and a copy read then, which hera
+// served after the update, shows the item as hera holds it again. A second such update finds the snapshot marked
+// already and that whole copy above it: unless the marks are counted, the copy, read before hera's latest word,
+// goes on being shown and answered.
+//
+// dev-menu's question is on screen, with its options. Twice the page's stream is ended by the test, as a
+// connection that was closed ends it, so that the page syncs anew with nothing purged, which a hidden page's sync
+// would not show: a hidden page lets its whole copies go by itself. And to each of those two syncs the test joins
+// one event, as `join` joins an item's: an `item` event that names dev-menu's question and holds hera's own item
+// with a text in the place of its options, so that its data cannot be read and still names its item. Every whole
+// read of the item is hera's own answer under a `rev` one above the snapshot's, as a copy read after an update is,
+// and is held back by the test while it looks at the screen.
+//
+// After the first update the bar needs the pane; the read is let go, and the options are back: a whole copy,
+// above the marked snapshot. After the second the bar needs the pane again, though that copy was held and nothing
+// purged it: no option is drawn, a tap where the first option stood writes nothing, and on a keyboard a digit
+// writes nothing either. The read that followed the second update is let go, and the item takes an answer again,
+// as hera holds it. Nothing was written to any item.
+test("anItemWhoseUpdateCannotBeReadTwiceNeedsThePane", async ({ fresh }, info) => {
+  test.setTimeout(PANE_TEST_MS);
+  openForm("dev-menu");
+  const seen = watch(fresh);
+  await streamsCanBeEnded(fresh);
+  const page = await paired(fresh, "twice");
+  await openStream(page);
+  const item = page.getByTestId("item"), options = page.getByTestId("option"), reason = page.getByTestId("bar-reason"), line = page.getByTestId("freshness");
+  const id = await openItem(page, "dev-menu");
+  await expect(option(page, "1")).toBeEnabled();
+  const whole = "/v1/items/" + id;
+  await expect.poll(() => seen.responses("GET", whole).length, "the item's whole read, as hera served it").toBeGreaterThan(0);
+  const heras = objectOf(member(seen.responses("GET", whole).at(-1)?.json, "item"));
+  const rev = heras["rev"];
+  if (typeof rev !== "number") throw new Error("hera's item has no rev");
+  const at = await middleOf(option(page, "1"));
+
+  // The next sync brings one update of the item that cannot be read, where `owed` says so; and a whole read waits with the test where `gate` is set.
+  let owed = false;
+  let gate: Promise<void> | null = null, reads = 0;
+  const endSyncs = await alter(page, SYNCS, (answer) => {
+    if (!owed) return answer;
+    owed = false;
+    const sync = objectOf(answer), next = sync["next"], events: unknown = sync["events"];
+    if (typeof next !== "number" || !Array.isArray(events)) throw new Error("hera's sync has no events where a test joins one");
+    const joined: unknown[] = events;
+    return { ...sync, events: [...joined, { seq: next + 1, at: sync["server_time"], type: "item", data: { ...heras, seq: next + 1, rev: rev + 1, options: NO_LIST } }] };
+  });
+  const endReads = await alter(page, "**" + whole, async (answer) => {
+    reads += 1;
+    if (gate !== null) await gate;
+    return withItem(answer, { rev: rev + 1 });
+  });
+  // An update that cannot be read, brought by the sync that follows the stream's end, with the item's next whole
+  // read held back: once the page is live again the bar needs the pane, and offers no answer. The page was never
+  // told that it is hidden. The function given back lets the read go.
+  const unreadUpdate = async (count: string): Promise<() => void> => {
+    let letGo: () => void = () => undefined;
+    gate = new Promise<void>((resolve) => { letGo = resolve; });
+    const before = reads;
+    owed = true;
+    await endTheStream(page);
+    await expect.poll(() => owed, { message: "the sync that follows the stream's end takes the " + count + " update", timeout: LIVE_WAIT_MS }).toBe(false);
+    await expect(line).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
+    await expect(item, "after the " + count + " update that cannot be read").toHaveAttribute("data-bar", "needsPane", { timeout: ROW_WAIT_MS });
+    await expect(item).toHaveAttribute("data-item", id);
+    await expect(reason).toHaveText(IN_THE_PANE);
+    await expect(options).toHaveCount(0);
+    await expect.poll(() => reads, "the item is read whole once more after the " + count + " update").toBeGreaterThan(before);
+    await expect(page.getByTestId("cover"), "the page was not hidden").toBeHidden();
+    return () => {
+      gate = null;
+      letGo();
+    };
+  };
+  try {
+    // The first update: the pane, until the whole copy that was read after it is held.
+    const first = await unreadUpdate("first");
+    first();
+    await expect(item, "a whole copy above the marked snapshot shows the item as hera holds it").toHaveAttribute("data-bar", "options", { timeout: ROW_WAIT_MS });
+    await expect(option(page, "1")).toBeEnabled();
+
+    // The second: the copy read between the two is not the item as hera holds it, and the bar needs the pane again.
+    const second = await unreadUpdate("second");
+    if (info.project.name.endsWith("-phone")) await page.touchscreen.tap(at.x, at.y);
+    else {
+      await page.mouse.click(at.x, at.y);
+      await page.keyboard.press("1");
+    }
+    await page.waitForTimeout(NOTHING_SENT_MS);
+    expect(itemWrites(seen), "a tap where the first option stood, and a digit, under the bar that needs the pane").toEqual([]);
+    await expect(item).toHaveAttribute("data-bar", "needsPane");
+    await expect(item).toHaveAttribute("data-item", id);
+
+    // The read that followed the second update is let go: the item takes an answer again.
+    second();
+    await expect(item).toHaveAttribute("data-bar", "options", { timeout: ROW_WAIT_MS });
+    await expect(option(page, "1")).toBeEnabled();
+  } finally {
+    gate = null;
+    await endReads();
+    await endSyncs();
+  }
+  expect(itemWrites(seen), "nothing was written to any item").toEqual([]);
+  expect(paneText("dev-menu"), "dev-menu's menu stands in its pane as it stood").toContain(MENU_OPEN);
 });

@@ -18,11 +18,17 @@ import type { DetailTop, FleetKeyEffect } from "../../src/core/side/keys";
 import { historyKeyEffect } from "../../src/core/history/screen";
 import type { HistoryKeyEffect } from "../../src/core/history/screen";
 import type { SideScreen } from "../../src/core/side/screens";
-import { FLEET_SEARCH, HISTORY_SEARCH, actOn, appKey, chatKey, detailTaker, fieldHasFocus, fleetKey, frontOf, historyKey, inspectorKey, itemKey, itemScreenKey, keyDown, keyEvent, keyStep,
-  paletteArrow, pressOf, pressesControl, reviewTaker, rootTaker, scrollHasFocus, sheetStands, sideKey, takerOf, takesItsKeys, undoTaker } from "../../src/ui/keys";
+import { positronInFront } from "../../src/core/app/routes";
+import type { HistoryState, Route } from "../../src/core/app/routes";
+import { FLEET_SEARCH, HISTORY_SEARCH, actOn, appKey, backGoes, chatKey, detailTaker, escapeOrder, fieldHasFocus, fleetKey, frontOf, historyKey, inFrontOf, inspectorKey, itemKey, itemKeyState,
+  itemScreenKey, keyDown, keyEvent, keyStep, paletteArrow, passCounted, pickedIds, pressOf, pressesControl, reviewTaker, rootTaker, saidUnder, scrollHasFocus, sheetStands, sideKey,
+  takerOf, takesItsKeys, undoTaker, waitDrawn } from "../../src/ui/keys";
 import type { AppHands, ChatHands, ChatScreenState, ChatTaker, FleetHands, HistoryHands, InspectorSwitch, ItemHands, ItemScreenState, KeyFront, KeyFronted, KeyTaker, PageKeys, SideHands,
   SideTakers } from "../../src/ui/keys";
+import { rootStep } from "../../src/core/app/nav";
+import { sideScreenOf } from "../../src/core/side/screens";
 import { fixture, readText } from "../support/node";
+import { drawnInOrder } from "../support/parsed";
 
 // A decoded sample, with the keys of `overrides` in place of its own.
 function item(name: string, overrides: Partial<Item> = {}): Item {
@@ -529,10 +535,14 @@ describe("what a chat's screen takes of its keys (section 8)", () => {
     for (const action of EVERY.filter((one) => one.type !== "escape" && one.type !== "send")) expect(sheet[action.type], action.type).toEqual(NOT_TAKEN);
     // A sheet with no Send takes no send key.
     expect(taken({ bottom: "send", over: "sheet" }, { sheet: false }).send).toEqual([false, ["sendSheet"]]);
+    // The parity pass's Task 24: under the bar's menu, as under the confirmation, Escape shuts it and no other key is the chat's; the send key is nothing, and asks no sheet.
+    const menu = taken({ bottom: "send", over: "menu" });
+    expect(menu.escape).toEqual([true, ["shut"]]);
+    for (const action of EVERY.filter((one) => one.type !== "escape")) expect(menu[action.type], action.type).toEqual(NOT_TAKEN);
   });
 
   it("beforeTheChatHasItsModelOnlyEscapeIsTakenAndGoesBack", () => {
-    for (const over of ["none", "confirm", "sheet"] as const) {
+    for (const over of ["none", "confirm", "sheet", "menu"] as const) {
       const each = taken({ bottom: null, over });
       expect(each.escape, over).toEqual([true, ["back"]]);
       for (const action of EVERY.filter((one) => one.type !== "escape")) expect(each[action.type], over + " " + action.type).toEqual(NOT_TAKEN);
@@ -726,6 +736,48 @@ describe("who takes a key, and whether the browser keeps it (section 8)", () => 
     expect([alone?.screen, alone?.taker.act({ type: "next" }), alone?.taker.act({ type: "pane" }), done.splice(0)]).toEqual(["fleet", false, true, ["side:pane"]]);
   });
 
+  // W7's Task 25: the pane is a screen of the key map's own (core's
+  // keyAction, `pane`). A pane on top whose taker stands is in front under
+  // that name wherever it was opened from, over an item beside the stream,
+  // over the Fleet's list, and in one column on every route, so that the key
+  // help's group for it is the map's own row and the palette lists the
+  // pane's actions; who takes its keys is as it was (S11). A session's
+  // detail, a steward's and a topic stay under the Fleet's name.
+  it("aPaneOnTopIsInFrontUnderItsOwnNameWhereverItWasOpenedFrom", () => {
+    const PANE: SideScreen = { type: "pane", sessionId: "0a1b2c3d-1794000000" };
+    const done: string[] = [];
+    const list = noting("list", done), detail = noting("item", done), top = noting("side", done);
+    for (const route of ["fleet", "item", "stream"])
+      expect(frontOf(route, list, detail, takers(done, { top, screen: PANE, layout: "one" })), route).toEqual({ screen: "pane", taker: top });
+    for (const layout of ["two", "three"] as const) {
+      const side = takers(done, { top, screen: PANE, layout });
+      expect(frontOf("fleet", list, detail, side), layout).toEqual({ screen: "pane", taker: side.fleet });
+      for (const route of ["item", "stream"]) {
+        const front = frontOf(route, list, detail, takers(done, { top, screen: PANE, layout }));
+        const every: KeyAction[] = [{ type: "next" }, { type: "previous" }, { type: "open" }, { type: "chat" }, { type: "pane" }, { type: "escape" }, { type: "undo" }];
+        expect([front?.screen, every.map((action) => front?.taker.act(action)), done.splice(0)], route + " " + layout)
+          .toEqual(["pane", every.map(() => true), ["list:next", "list:previous", "list:open", "side:chat", "side:pane", "side:escape", "side:undo"]]);
+      }
+    }
+    // Every other side screen is read under the Fleet's name, as before.
+    const others: SideScreen[] = [SIDE, { type: "steward", name: "nix-steward" }, { type: "topic", channel: "nix-config" }];
+    for (const screen of others)
+      for (const [route, layout] of [["fleet", "one"], ["fleet", "three"], ["item", "one"], ["item", "three"]] as const)
+        expect(frontOf(route, list, detail, takers(done, { top, screen, layout }))?.screen, screen.type + " " + route + " " + layout).toBe("fleet");
+    // A pane whose own taker does not stand yet leaves the keys to the screen under it, under that screen's name.
+    expect(frontOf("fleet", list, detail, takers(done, { screen: PANE }))?.screen).toBe("fleet");
+    expect(frontOf("item", list, detail, takers(done, { screen: PANE }))).toEqual({ screen: "item", taker: detail });
+    // The listener reads the pane's row of the map there: no key answers the item a pane covers, Return opens the list's selected row beside it, and C goes to the pane.
+    const armed = noting("item", done, { armed: true });
+    const front = (): ReturnType<typeof frontOf> => frontOf("item", list, armed, takers(done, { top, screen: PANE, layout: "three" }));
+    for (const key of ["1", "9", "y", "n", "e", "r", " "]) expect(keyDown(BODY, pressOf(event(key)), front()), key).toBe(false);
+    expect([keyDown(BODY, pressOf(event("Enter")), front()), keyDown(BODY, pressOf(event("c")), front()), keyDown(BODY, pressOf(event("Escape")), front()), done.splice(0)])
+      .toEqual([true, true, true, ["list:open", "side:chat", "side:escape"]]);
+    // The inspector's key beside a pane over an item is the switch's, as it was under the Fleet's name.
+    let turned = 0;
+    expect([keyDown(BODY, pressOf(event("i")), front(), { offered: () => true, toggle: () => void (turned += 1) }), turned, done.splice(0)]).toEqual([true, 1, ["side:inspector"]]);
+  });
+
   // An entry may name a side screen whose own taker does not stand, as in
   // the moment before that screen is drawn: the screen under it is then in
   // front as it would be with none named, so that Escape still goes back. On
@@ -846,14 +898,14 @@ describe("who takes a key, and whether the browser keeps it (section 8)", () => 
         // The pane's screen over an item beside the stream's list, and on the stream's own route.
         for (const route of ["item", "stream"]) {
           const beside = (): ReturnType<typeof frontOf> => frontOf(route, stream, route === "item" ? detail : null, { fleet: null, top, screen: PANE, layout });
-          expect([beside()?.screen, scrolled(BOX, beside), done.splice(0)], layout + " " + route).toEqual(["fleet", [false, false, false, false], []]);
+          expect([beside()?.screen, scrolled(BOX, beside), done.splice(0)], layout + " " + route).toEqual(["pane", [false, false, false, false], []]);
           expect([scrolled(ELSEWHERE, beside), done.splice(0)], layout + " " + route).toEqual([[true, true, false, false], ["stream:next", "stream:previous"]]);
           expect([keyDown(BOX, pressOf(event("j")), beside()), keyDown(BOX, pressOf(event("k")), beside()), done.splice(0)], layout + " " + route)
             .toEqual([true, true, ["stream:next", "stream:previous"]]);
         }
         // The pane's screen beside the Fleet's list, which holds the keys there.
         const onFleet = (): ReturnType<typeof frontOf> => frontOf("fleet", null, null, { fleet, top, screen: PANE, layout });
-        expect([onFleet()?.screen, scrolled(BOX, onFleet), done.splice(0)], layout).toEqual(["fleet", [false, false, false, false], []]);
+        expect([onFleet()?.screen, scrolled(BOX, onFleet), done.splice(0)], layout).toEqual(["pane", [false, false, false, false], []]);
         expect([scrolled(ELSEWHERE, onFleet), done.splice(0)], layout).toEqual([[true, true, false, false], ["fleet:next", "fleet:previous"]]);
         expect([keyDown(BOX, pressOf(event("j")), onFleet()), keyDown(BOX, pressOf(event("k")), onFleet()), done.splice(0)], layout).toEqual([true, true, ["fleet:next", "fleet:previous"]]);
         // Escape from the box still goes to the pane's screen.
@@ -960,8 +1012,10 @@ describe("who takes a key, and whether the browser keeps it (section 8)", () => 
   // and the key is the browser's. The screen in front is then still handed
   // the key, as John's input (itemKey's `input`), and whatever it says of it
   // changes nothing. It is a key of the map's like any other, so a focused
-  // field, an open sheet, a repeat, a modifier and a chat make none of it;
-  // and no other key is changed by the switch being handed in.
+  // field, an open sheet, a repeat and a modifier make none of it; and no
+  // other key is changed by the switch being handed in. Beside a chat it
+  // turns the switch while no field has the focus (W7's Task 25), and in the
+  // composer it is the letter.
   it("theInspectorsKeyTurnsTheSwitchWhereItIsOfferedAndIsTheBrowsersElsewhere", () => {
     const done: string[] = [];
     let turned = 0;
@@ -994,10 +1048,19 @@ describe("who takes a key, and whether the browser keeps it (section 8)", () => 
       keyDown(BODY, pressOf(event("i", { metaKey: true })), stream, offered), keyDown(BODY, pressOf(event("i", { altKey: true })), stream, offered),
       keyDown(BODY, pressOf(event("I", { shiftKey: true })), stream, offered), keyDown(BODY, pressOf(event("i", { isComposing: true })), stream, offered),
       keyDown(BODY, pressOf(event("i")), sheet, offered)]).toEqual([false, false, false, false, false, false, false]);
-    // On a chat the key is no action (the key map's chat column), and with no screen in front no key is.
-    const chat: ChatTaker = { covers: () => false, listFocused: () => false, act: (action) => { done.push("chat:" + action.type); return true; } };
-    expect([keyDown(BODY, pressOf(event("i")), frontOf("item", list, detailTaker(detail, () => chat)), offered), keyDown(BODY, pressOf(event("i")), null, offered)]).toEqual([false, false]);
-    expect([turned, done]).toEqual([0, []]);
+    // With no screen in front no key is an action.
+    expect([keyDown(BODY, pressOf(event("i")), null, offered), turned, done]).toEqual([false, 0, []]);
+    // Beside a chat the key turns the switch where the inspector is offered, and the chat's screen is handed it as every screen in front is; it is the browser's where
+    // the inspector is not offered. In the composer it is the letter, and under what stands over the chat it is nothing: the switch is not turned and no one is handed it.
+    const covered = { on: false };
+    const chat: ChatTaker = { covers: () => covered.on, listFocused: () => false, act: (action) => { done.push("chat:" + action.type); return false; } };
+    const onChat = (): ReturnType<typeof frontOf> => frontOf("item", list, detailTaker(detail, () => chat));
+    expect([keyDown(BODY, pressOf(event("i")), onChat(), offered), keyDown(BUTTON, pressOf(event("I")), onChat(), offered), turned, done.splice(0)]).toEqual([true, true, 2, ["chat:inspector", "chat:inspector"]]);
+    expect([keyDown(BODY, pressOf(event("i")), onChat(), elsewhere), turned, done.splice(0)]).toEqual([false, 2, ["chat:inspector"]]);
+    expect([keyDown({ tagName: "TEXTAREA" }, pressOf(event("i")), onChat(), offered), turned, done]).toEqual([false, 2, []]);
+    covered.on = true;
+    expect([keyDown(BODY, pressOf(event("i")), onChat(), offered), turned, done]).toEqual([false, 2, []]);
+    turned = 0;
     // Every other key is as it was with the switch handed in: handed to the screen in front, and kept where that screen took it.
     expect([keyDown(BODY, pressOf(event("j")), stream, offered), keyDown(BODY, pressOf(event("Escape")), frontOf("item", list, detail), offered), turned, done.splice(0)])
       .toEqual([true, true, 0, ["list:next", "item:escape"]]);
@@ -1309,6 +1372,210 @@ describe("the screen the strip's Undo goes to (S6.6)", () => {
   });
 });
 
+// What a screen decided in a line of its own, which only a reading of its
+// text held (W7's Task 16): each is plain code now, which these cases run and
+// the screen calls. Each holds the rule as its screen had it, and adds none.
+describe("what the screens leave to plain code (W7, Task 16)", () => {
+  // An item's screen hands its keys what its drawing knows: the state itemScreenKey judges by, the write of its own that is under way with it, and whether an
+  // answer is armed, which it says only while it takes the keys of its row and the view names the armed option.
+  it("theKeyHandedToTheItemScreenCarriesBusyAndArmed", () => {
+    const STANDS = { model: true, covered: false, chat: false, busy: false, armedKey: null };
+    expect(itemKeyState(STANDS)).toEqual({ model: true, covered: false, chat: false, busy: false, armed: false });
+    // The write under way is carried as it stands, and so is each of the three that stand between the screen and its keys.
+    expect(itemKeyState({ ...STANDS, busy: true })).toEqual({ model: true, covered: false, chat: false, busy: true, armed: false });
+    expect(itemKeyState({ model: false, covered: true, chat: true, busy: true, armedKey: null })).toEqual({ model: false, covered: true, chat: true, busy: true, armed: false });
+    // An answer is armed while the view names its option, a write under way or not.
+    expect([itemKeyState({ ...STANDS, armedKey: "2" }).armed, itemKeyState({ ...STANDS, busy: true, armedKey: "2" }).armed]).toEqual([true, true]);
+    // And none is, whatever the view names, while the screen takes no key of its row: before its model, under a pushed screen, and on a chat.
+    for (const beneath of [{ model: false }, { covered: true }, { chat: true }]) {
+      const state = itemKeyState({ ...STANDS, ...beneath, armedKey: "2" });
+      expect([state.armed, takesItsKeys(state)], JSON.stringify(beneath)).toEqual([false, false]);
+    }
+    // What is handed is what itemScreenKey judges by: with a write under way a digit is taken and answers nothing, and without one it answers.
+    const answered: string[] = [];
+    const hands: ItemHands = { input: () => undefined, answer: (action) => void answered.push(action.type), skip: () => undefined, previous: () => undefined, press: () => false,
+      markRead: () => void answered.push("markRead"), page: () => undefined, undo: () => undefined, shut: () => false, disarm: () => false, back: () => undefined, send: () => false };
+    expect([itemScreenKey({ type: "choose", index: 0 }, itemKeyState({ ...STANDS, busy: true }), hands), answered]).toEqual([true, []]);
+    expect([itemScreenKey({ type: "choose", index: 0 }, itemKeyState(STANDS), hands), answered]).toEqual([true, ["choose"]]);
+  });
+
+  // The controls of an item's screen that start a write are drawn waiting while a write of the screen's own is under way, and while the view says they wait.
+  it("theWaitDrawnIsBusyOrTheViews", () => {
+    expect([waitDrawn(false, false), waitDrawn(true, false), waitDrawn(false, true), waitDrawn(true, true)]).toEqual([false, true, true, true]);
+  });
+
+  // The root counts the passes begun anew at the item the route names, and hands the item's screen that count and what the entry in front holds: each as
+  // it stands, the entry the very value the root read, with nothing added and nothing left out.
+  it("thePassCountedAndItsEntryAreHandedOnAsTheyStand", () => {
+    const entry: HistoryState = { v: 1, item_id: "qna:2b3b5c56de32", session_id: "0a1b2c3d-1794000000", view: "pane" };
+    const handed = passCounted(3, entry);
+    expect(handed).toEqual({ pass: 3, state: { v: 1, item_id: "qna:2b3b5c56de32", session_id: "0a1b2c3d-1794000000", view: "pane" } });
+    expect(handed.state).toBe(entry);
+    const first = passCounted(0, { v: 1 });
+    expect([first.pass, first.state]).toEqual([0, { v: 1 }]);
+  });
+
+  // Escape on the stream closes what is in front first: a sheet, then a row's menu, then the filter's panel, then Select; with none of them it is not the
+  // stream's, and goes back to what lies behind. One of the first three stands at a time (stream/over.ts); the order holds whatever is said to stand.
+  it("escapeClosesWhatIsInFrontFirstOnTheStream", () => {
+    expect(escapeOrder({ sheet: true, menu: true, panel: true, select: true })).toBe("sheet");
+    expect(escapeOrder({ sheet: false, menu: true, panel: true, select: true })).toBe("menu");
+    expect(escapeOrder({ sheet: false, menu: false, panel: true, select: true })).toBe("panel");
+    expect(escapeOrder({ sheet: false, menu: false, panel: false, select: true })).toBe("select");
+    expect(escapeOrder({ sheet: false, menu: false, panel: false, select: false })).toBe("back");
+    // Each alone is closed, Select standing or not.
+    for (const select of [true, false]) {
+      expect(escapeOrder({ sheet: true, menu: false, panel: false, select })).toBe("sheet");
+      expect(escapeOrder({ sheet: false, menu: true, panel: false, select })).toBe("menu");
+      expect(escapeOrder({ sheet: false, menu: false, panel: true, select })).toBe("panel");
+    }
+  });
+
+  // Select's write names the picks in the list's order, whatever order they were picked in, and none whose row is no longer drawn.
+  it("thePicksAreSentInTheListsOrderAndOnlyForRowsDrawn", () => {
+    const rows = ["page:a", "page:b", "page:c", "page:d"];
+    expect(pickedIds(new Set(["page:d", "page:a", "page:c"]), rows)).toEqual(["page:a", "page:c", "page:d"]);
+    expect(pickedIds(new Set(["page:c", "page:gone", "page:b"]), rows)).toEqual(["page:b", "page:c"]);
+    expect([pickedIds(new Set(), rows), pickedIds(new Set(["page:a"]), []), pickedIds(new Set(["page:gone"]), rows)]).toEqual([[], [], []]);
+    // The rows are not changed, and a row is named once.
+    expect(rows).toEqual(["page:a", "page:b", "page:c", "page:d"]);
+  });
+
+  // The fleet review's parked item (W4): the inspector named the stream's selected row's session for a drawing after an item opened, since the item's screen
+  // says what it shows in an effect. What is in front is known in the drawing that opens the item: the item the entry in front names, until the item's
+  // screen has said what it shows; from then what that screen says, since its pass moves on from the entry's item and ends, which no drawing of the root
+  // can know. It names the item alone: the session a screen pushed over the item is of had no reader, and is read off the entry where it is wanted (the fix
+  // wave's Task 54, on the coordinator's ruling of 2026-11-24).
+  it("whatIsInFrontIsKnownInTheDrawingThatOpensIt", () => {
+    const POLL = "qna:2b3b5c56de32", NEXT = "qna:9f3c0d1e2a4b", ARES = "0a1b2c3d-1794000000";
+    const item: Route = { name: "item", tag: "0123456789abcdef" };
+    // The drawing that opens the item, by its row: the screen has said nothing yet, and the entry names the item.
+    expect(inFrontOf(item, { v: 1, item_id: POLL }, null)).toStrictEqual({ itemId: POLL });
+    // Once the screen says what it shows, that is in front: the same item, the one its pass moved on to, or none once the pass has ended.
+    expect(inFrontOf(item, { v: 1, item_id: POLL }, { id: POLL })).toStrictEqual({ itemId: POLL });
+    expect(inFrontOf(item, { v: 1, item_id: POLL }, { id: NEXT })).toStrictEqual({ itemId: NEXT });
+    expect(inFrontOf(item, { v: 1, item_id: POLL }, { id: null })).toStrictEqual({ itemId: null });
+    // An item opened by its link has an entry that names none: nothing is known until its screen says.
+    expect(inFrontOf(item, { v: 1 }, null)).toStrictEqual({ itemId: null });
+    expect(inFrontOf(item, { v: 1 }, { id: POLL })).toStrictEqual({ itemId: POLL });
+    // A pane or a session's detail pushed over the item: the item is the one under it, and the session the entry names is none of this.
+    expect(inFrontOf(item, { v: 1, item_id: POLL, session_id: ARES, view: "pane" }, null)).toStrictEqual({ itemId: POLL });
+    expect(inFrontOf(item, { v: 1, item_id: POLL, session_id: ARES, view: "session" }, { id: NEXT })).toStrictEqual({ itemId: NEXT });
+    // On every other route no item is in front, whatever an entry holds and whatever a screen that is going said last.
+    for (const name of ["stream", "history", "fleet", "health", "settings"] as const)
+      expect(inFrontOf({ name }, { v: 1, item_id: POLL, session_id: ARES, view: "pane" }, { id: NEXT }), name).toStrictEqual({ itemId: null });
+    // That screen says what it shows a drawing late, so the root keeps it with the route's tag and the count of passes it was said under, and takes it only for
+    // the item's screen as it stands: what was said under another tag, under another pass at this tag, or on a route that is no item's is passed over.
+    const said = { id: NEXT, under: { tag: item.tag, pass: 2 } };
+    expect(saidUnder(said, item.tag, 2)).toBe(said);
+    expect([saidUnder(said, "fedcba9876543210", 2), saidUnder(said, item.tag, 3), saidUnder(said, item.tag, 1), saidUnder(said, null, 2), saidUnder(null, item.tag, 2)])
+      .toEqual([null, null, null, null, null]);
+    // So the drawing that opens another item while one stood names the item its entry names, and not for a drawing the one the screen before it showed;
+    const other: Route = { name: "item", tag: "fedcba9876543210" };
+    expect(inFrontOf(other, { v: 1, item_id: POLL }, saidUnder(said, other.tag, 2))).toStrictEqual({ itemId: POLL });
+    // and so does the drawing that begins a new pass at the route's item, whose screen had moved on to another.
+    expect(inFrontOf(item, { v: 1, item_id: POLL }, saidUnder(said, item.tag, 3))).toStrictEqual({ itemId: POLL });
+    expect(inFrontOf(item, { v: 1, item_id: POLL }, saidUnder(said, item.tag, 2))).toStrictEqual({ itemId: NEXT });
+  });
+
+  // The whole-branch review's C11 (the fix wave's Task 54; P9, C11.7's title rule). The title read the raw word of the item's screen, which for the one
+  // drawing that opens another item is still what the screen before said: a Positron item opened from its row beside a personal one, from 700, was titled
+  // with the count for that drawing. The title's judgement takes the inspector's rule: what was said under the pass in front (saidUnder), and until that
+  // screen has said, what the stream's rows say of the item the path names (positronInFront of core/app/routes.ts, held by routes.test.ts).
+  it("theTitleReadsNothingThatTheScreenOfAnEarlierPassSaid", () => {
+    const X: Route = { name: "item", tag: "fedcba9876543210" }, P: Route = { name: "item", tag: "0123456789abcdef" };
+    const rows = [{ tag: X.tag, positron: false }, { tag: P.tag, positron: true }];
+    // The personal item X is in front, on the first pass, and its screen has said so.
+    const saidOfX = { id: "qna:2b3b5c56de32", tag: X.tag, positron: false, under: { tag: X.tag, pass: 1 } };
+    expect(positronInFront(X, saidUnder(saidOfX, X.tag, 1), rows, saidOfX)).toBe(false);
+    // John clicks the Positron item's row: a new pass at P, of which no screen has said anything yet. What X's screen said is not read, and the rows answer.
+    expect(saidUnder(saidOfX, P.tag, 2)).toBeNull();
+    expect(positronInFront(P, saidUnder(saidOfX, P.tag, 2), rows, saidOfX)).toBe(true);
+    // Read raw, as the title read it, the earlier screen's word hid the row's: the count for one drawing.
+    expect(positronInFront(P, saidOfX, rows, saidOfX)).toBe(false);
+    // A new pass at the very path shown, as a row pressed where the pass had moved on begins: the earlier pass's word is not read there either.
+    const movedOn = { id: "qna:2b3b5c56de32", tag: X.tag, positron: false, under: { tag: P.tag, pass: 2 } };
+    expect(positronInFront(P, saidUnder(movedOn, P.tag, 3), rows, movedOn)).toBe(true);
+    // The pass's own move, from X on to P by Next: the same pass, and what the screen says of P is the judgement, before the entry's path has followed. That the
+    // screen says it in the very drawing that moves the pass is the next test's.
+    const saidOfP = { id: "ask:0a1b2c3d", tag: P.tag, positron: true, under: { tag: X.tag, pass: 1 } };
+    expect(positronInFront(X, saidUnder(saidOfP, X.tag, 1), rows, saidOfP)).toBe(true);
+    // The root asks it so, of the pass in front, beside what the screen stands at (the test after the next), and writes the rule out nowhere.
+    const shell = readText("src/ui/App.tsx");
+    expect(shell).toContain("const itemIsPositron = session !== null && positronInFront(route.value, saidUnder(inFront.value, beganTag, passCount), session.stream.rows, inFront.value);");
+    expect(shell).not.toMatch(/inFront\.value\?\.positron/);
+  });
+
+  // The second half of C11 (the fix wave's Task 54, its first fix round; P9, C11.7's title rule). A move of the pass from a personal item X to a Positron
+  // item P, by Next, J or K or by an answer, begins no new pass: until the item's screen has said that it shows P, the word the root holds under the pass in
+  // front is X's, and the rows are not asked. That screen said what it shows in an effect, after the browser had painted P, and the root wrote the title in an
+  // effect of its own, a paint later still: the tab read `Inbox (n)` beside a Positron item for those drawings. Both are done as the drawing is committed now,
+  // before the browser paints it: the item's screen tells the root in the drawing that moves the pass, the root draws again in the same turn, and that drawing
+  // writes the title. A browser holds it (e2e/stream.spec.ts, noCountShowsInTheTitleAsThePassMovesToAPositronItem); here the judgement and the two wirings.
+  it("theTitleKnowsOfAPositronItemInTheDrawingThatMovesThePassToIt", () => {
+    const X: Route = { name: "item", tag: "fedcba9876543210" }, P: Route = { name: "item", tag: "0123456789abcdef" };
+    const rows = [{ tag: X.tag, positron: false }, { tag: P.tag, positron: true }];
+    // The pass began at X and is at X: the screen has said so. It moves on to P, and until the screen says P the judgement is the one of X's word: the rows
+    // are asked of nothing while a word stands under this pass, and the path is X's still.
+    const saidOfX = { id: "qna:2b3b5c56de32", tag: X.tag, positron: false, under: { tag: X.tag, pass: 1 } };
+    expect(saidUnder(saidOfX, X.tag, 1)).toBe(saidOfX);
+    expect(positronInFront(X, saidUnder(saidOfX, X.tag, 1), rows, saidOfX)).toBe(false);
+    // Once it has said P, under the same tag and the same count, the item on screen is a Positron item, whatever the rows say of the path's item.
+    const saidOfP = { id: "ask:0a1b2c3d", tag: P.tag, positron: true, under: { tag: X.tag, pass: 1 } };
+    expect(positronInFront(X, saidUnder(saidOfP, X.tag, 1), rows, saidOfP)).toBe(true);
+    // So the screen says what it shows as its drawing is committed, in a layout effect and in no effect after the paint: the first call of its telling stands
+    // in one (the second is the screen's going, at its unmount).
+    const itemScreen = readText("src/ui/item/ItemScreen.tsx"), calls = drawnInOrder(itemScreen, "ItemScreen");
+    expect(calls.filter((name) => name === "page.current.onShows")).toHaveLength(2);
+    expect(calls[calls.indexOf("page.current.onShows") - 1]).toBe("useLayoutEffect");
+    expect(itemScreen).toContain("  useLayoutEffect(() => {\n"
+      + "    page.current.onShows(current === null ? null : { id: shownId, tag: shownId === null ? null : session.stored(shownId)?.tag ?? null, positron });\n"
+      + "  }, [current, shownId, positron, session]);\n"
+      + "  useEffect(() => () => page.current.onShows(null), []);");
+    // And the root writes the title as its own drawing is committed, in the one place that writes it.
+    const shell = readText("src/ui/App.tsx");
+    expect(shell).toContain("  useLayoutEffect(() => {\n    document.title = title;\n  }, [title]);");
+    expect(shell.match(/document\.title = /g)).toHaveLength(1);
+    expect(shell.match(/useLayoutEffect\(/g)).toHaveLength(1);
+  });
+
+  // The other direction, which the mend above opened (the fix wave's Task 54, its second fix round; P9, C11.7's title rule). The item's screen is not made
+  // anew for a new pass: it keeps the model of the pass before until the effect that makes the next one has cleaned up, after the drawing that begins the pass
+  // has been painted. So a personal item X opened over a Positron item P, from its row, by a card or by the browser's Back, is drawn once with P's screen
+  // still in the detail. The root's judgement for that drawing was the rows' alone, that X is personal, and since the title is written as the drawing is
+  // committed the tab read `Inbox (n)` beside P for that frame. The judgement is handed what the screen stands at as well, its last word read raw, and holds
+  // `Positron item` while that is a Positron item: the screen says null, or the item it came to, in the very drawing that lets P go, and the root draws again
+  // in the same turn. A browser holds it (e2e/stream.spec.ts, noCountShowsInTheTitleAsAPersonalItemOpensOverAPositronItem); here the judgement and the wiring.
+  it("theTitleHoldsPositronItemUntilTheScreenLetsGoOfThePositronItemOfTheEarlierPass", () => {
+    const X: Route = { name: "item", tag: "fedcba9876543210" }, P: Route = { name: "item", tag: "0123456789abcdef" };
+    const rows = [{ tag: X.tag, positron: false }, { tag: P.tag, positron: true }];
+    // P is in front on the first pass, and its screen has said so.
+    const saidOfP = { id: "ask:0a1b2c3d", tag: P.tag, positron: true, under: { tag: P.tag, pass: 1 } };
+    expect(positronInFront(P, saidUnder(saidOfP, P.tag, 1), rows, saidOfP)).toBe(true);
+    // John clicks X's row: a new pass at X, of which nothing is said yet, and the rows say X is personal. The screen shows P still, and the title holds.
+    expect(saidUnder(saidOfP, X.tag, 2)).toBeNull();
+    expect(positronInFront(X, saidUnder(saidOfP, X.tag, 2), rows, saidOfP)).toBe(true);
+    // Judged without what the screen stands at, as it was, the count showed for that drawing.
+    expect(positronInFront(X, saidUnder(saidOfP, X.tag, 2), rows, null)).toBe(false);
+    // The screen lets P go, and says that it shows nothing: the rows answer for X. Then it says X, under the new pass.
+    expect(positronInFront(X, null, rows, null)).toBe(false);
+    const saidOfX = { id: "qna:2b3b5c56de32", tag: X.tag, positron: false, under: { tag: X.tag, pass: 2 } };
+    expect(positronInFront(X, saidUnder(saidOfX, X.tag, 2), rows, saidOfX)).toBe(false);
+    // A new pass at P's own path, as its row pressed where the pass had moved on to another Positron item begins: held, and then the rows say P.
+    const movedOn = { id: "ask:99aa88bb", tag: "00112233445566ff", positron: true, under: { tag: P.tag, pass: 2 } };
+    expect([positronInFront(P, saidUnder(movedOn, P.tag, 3), rows, movedOn), positronInFront(P, null, rows, null)]).toEqual([true, true]);
+    // The root hands in what the screen stands at raw, the signal's own value, beside what was said under the pass in front: the one reading of the
+    // judgement, and no reading of the word's `positron` written out in the shell.
+    const shell = readText("src/ui/App.tsx");
+    expect(shell).toContain("const itemIsPositron = session !== null && positronInFront(route.value, saidUnder(inFront.value, beganTag, passCount), session.stream.rows, inFront.value);");
+    expect(shell.match(/positronInFront\(/g)).toHaveLength(1);
+    expect(shell).not.toMatch(/inFront\.value\?\.positron/);
+    // What the screen stands at is exact for each drawing of its own: it is said in the layout effect of every drawing whose model, item or Positron mark
+    // changed, and the screen's going is said at its unmount (the test before this one holds both whole).
+    expect(readText("src/ui/item/ItemScreen.tsx")).toContain("  }, [current, shownId, positron, session]);\n  useEffect(() => () => page.current.onShows(null), []);");
+  });
+});
+
 describe("what the stream's items offer a filter (S5.5)", () => {
   const SAMPLES = [item("c17-poll"), item("d3-permission"), item("clio-menu"), item("notice-stall"), item("clio-notice")];
 
@@ -1371,6 +1638,35 @@ describe("the keys that work on every screen (section 8; ruling F8)", () => {
     const front = (screen: KeyFronted["screen"], state: { open?: boolean } = {}): KeyFronted => ({ screen, taker: noting(screen, done, state) });
     return { done, clock, over, page, front };
   }
+
+  // W7's Task 25 (X15: Escape does nothing on the History's, Health's and
+  // Settings' roots). Whether Back goes somewhere from where the page
+  // stands, which the palette lists Back by: from an item's route always,
+  // and from a screen pushed over another; from a root, nowhere. It is held
+  // to the takers themselves, each asked what it does with Escape.
+  it("backGoesSomewhereFromAnItemsRouteAndFromAScreenPushedOverAnother", () => {
+    const pushed: HistoryState[] = [{ v: 1, session_id: "0a1b2c3d-1794000000", view: "pane" }, { v: 1, session_id: "0a1b2c3d-1794000000", view: "session" }, { v: 1, steward: "nix-steward" },
+      { v: 1, topic: "nix-config" }, { v: 1, view: "review" }];
+    const roots: HistoryState[] = [{ v: 1 }, { v: 1, scroll: 120 }, { v: 1, session_id: "0a1b2c3d-1794000000" }];
+    for (const route of ["stream", "history", "fleet", "health", "settings"]) {
+      for (const state of roots) expect(backGoes(route, state), route + JSON.stringify(state)).toBe(false);
+      for (const state of pushed) expect(backGoes(route, state), route + JSON.stringify(state)).toBe(true);
+    }
+    for (const state of [...roots, ...pushed, { v: 1, item_id: "qna:2b3b5c56de32" } as HistoryState]) expect(backGoes("item", state), JSON.stringify(state)).toBe(true);
+    // The takers: a root's does nothing with Escape, and each screen that stands on an item's route or was pushed goes back.
+    const went: string[] = [];
+    const back = (name: string) => (): void => void went.push(name);
+    expect(rootTaker(() => undefined).act({ type: "escape" })).toBe(false);
+    expect(escapeOrder({ sheet: false, menu: false, panel: false, select: false })).toBe("back");
+    expect(historyKeyEffect({ type: "escape" }, { holder: keyHolder("history", { type: "none" }, "three"), rows: [], selected: null, asked: false, searchFocused: false }))
+      .toBeNull();
+    const fleet = (isPushed: boolean): FleetKeyEffect => fleetKeyEffect({ type: "escape" }, { holder: keyHolder("fleet", { type: "none" }, "three"), top: { type: "none" }, rows: [],
+      selected: null, pushed: isPushed, seen: () => true, search: null });
+    expect([fleet(false), fleet(true)]).toEqual([null, { type: "back" }]);
+    expect(reviewTaker(() => undefined, back("review")).act({ type: "escape" })).toBe(true);
+    expect(sideKey({ type: "escape" }, { chat: () => false, pane: () => false, back: back("side"), undo: () => undefined, shut: () => false })).toBe(true);
+    expect(went).toEqual(["review", "side"]);
+  });
 
   it("healthAndSettingsAreInFrontOnTheirRoutesEachUnderItsOwnName", () => {
     const done: string[] = [];
@@ -1542,6 +1838,42 @@ describe("the keys that work on every screen (section 8; ruling F8)", () => {
       expect(kept, screen).toEqual([[false, true], [false, true], [false, true]]);
       expect(done, screen).toEqual(["show:stream", "show:history", "show:fleet"]);
     }
+  });
+
+  // W7's Task 19: on the Fleet's route under a session's detail, a
+  // steward's, a topic or a pane, `G` then `F` and Cmd-3 are the page's
+  // still, whichever of the Fleet's screens is in front for the keys, and go
+  // to the hand that shows a list. That hand is the navigation's own
+  // (`navigate` of App.tsx), whose step there is a new entry at the Fleet's
+  // root (rootStep of core/app/nav.ts): the list is shown, and Back returns
+  // to the screen the keys were pressed on. Before, the hand pushed a screen
+  // (pushStep), which under a side screen at the same path wrote nothing.
+  it("gThenFReturnsToTheFleetsListFromADetail", () => {
+    const tops: readonly HistoryState[] = [{ v: 1, session_id: "48d63b54-1793914207", view: "session" }, { v: 1, steward: "nix-steward" }, { v: 1, topic: "nix-config" },
+      { v: 1, session_id: "48d63b54-1793914207", view: "pane" }];
+    for (const entry of tops) {
+      for (const layout of ["one", "two", "three"] as const) {
+        const { done, page } = pageOf("fleet");
+        const steps: string[] = [];
+        // The hand as the root makes it: the navigation's step for that root, on the route and under the entry the page stands at.
+        const hands: AppHands = { ...page.hands, show: (root) => void steps.push(root + ":" + (rootStep("fleet", root, entry).entry ? "entry" : "none")) };
+        const front = frontOf("fleet", null, null, { fleet: noting("fleet", done), top: noting("side", done), screen: sideScreenOf(entry), layout }, { history: null });
+        // Each of the Fleet's screens under the Fleet's name, and the pane under its own (W7's Task 25).
+        expect(front?.screen, layout).toBe(entry.view === "pane" ? "pane" : "fleet");
+        const at = { ...page, hands };
+        expect([keyDown(BODY, pressOf(event("g")), front, undefined, at), keyDown(BODY, pressOf(event("f")), front, undefined, at),
+          keyDown(BODY, pressOf(event("3", { metaKey: true })), front, undefined, at)], layout).toEqual([false, true, true]);
+        // Each is a new entry at the Fleet's root, and neither the list nor the screen on top was handed a key.
+        expect([steps, done], layout + " " + JSON.stringify(entry)).toEqual([["fleet:entry", "fleet:entry"], []]);
+      }
+    }
+    // On the Fleet's list itself the same keys write no entry: the list is in front already.
+    expect(rootStep("fleet", "fleet", { v: 1 })).toEqual({ entry: false });
+    // The root's hand that shows a list, and its click on an entry of the navigation, both go by `navigate`, and push no screen.
+    const shell = readText("src/ui/App.tsx");
+    expect(drawnInOrder(shell, "pageNow").filter((name) => name === "navigate" || name === "push")).toEqual(["navigate"]);
+    expect(drawnInOrder(shell, "go").filter((name) => name === "navigate" || name === "push")).toEqual(["navigate"]);
+    expect(drawnInOrder(shell, "navigate")).toEqual(["rootStep", "pushRoute", "stand"]);
   });
 
   it("gThenAnyOtherKeyIsThatKeyAndTheLetterAloneIsTheScreens", () => {

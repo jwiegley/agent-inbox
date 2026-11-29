@@ -304,7 +304,8 @@ def test_the_device_rate_comes_last_and_a_refused_chat_spends_no_token(tmp_path)
     ctx, d = setup(tmp_path)
     for _ in range(5):  # the device's burst of typed operations, spent (§13.9)
         ctx.switches.take_typed(d, False, CTX_NOW)
-    refused, rated = calls(ctx, d, chat_of(ctx, PERMISSION_ID, text="a\nb"), chat_of(ctx, MENU_ID))
+    # two Chats, of two items, each under an id of its own (C3.1; the fix wave's Task 50)
+    refused, rated = calls(ctx, d, chat_of(ctx, PERMISSION_ID, text="a\nb"), chat_of(ctx, MENU_ID, message_id=OTHER_MID))
     assert (refused[1]["error"]["code"], rated[0], rated[1]["error"]["code"]) == ("one_line", 429, "device_rate")
 
 
@@ -376,8 +377,9 @@ def test_a_no_then_chat_to_a_stewards_session_takes_the_stewards_grammar(tmp_pat
         stored_stewards_chat(ctx, **stored)
     for _ in range(4):  # one token left: a refused call spends none
         ctx.switches.take_typed(d, False, CTX_NOW)
+    # another text is another Chat, under an id of its own (C3.1; the fix wave's Task 50)
     refused, accepted = calls(ctx, d, chat_of(ctx, STEWARDS_DIALOG, text=text),
-                              chat_of(ctx, STEWARDS_DIALOG, text="Run only the fast tests."))
+                              chat_of(ctx, STEWARDS_DIALOG, text="Run only the fast tests.", message_id=OTHER_MID))
     assert (refused[0], refused[1]["error"]["code"]) == (422, code)
     if code == "confirm_control":
         assert refused[1]["error"]["reason"].startswith("Confirm: ") and refused[1]["error"]["args"]["control"]
@@ -390,7 +392,7 @@ def test_the_stewards_grammar_comes_after_the_texts_checks_and_before_the_rows_m
     stewards_cards(ctx)
     ctx.read_row = unread
     command, control = calls(ctx, d, chat_of(ctx, STEWARDS_DIALOG, text="/pause"),
-                             chat_of(ctx, STEWARDS_DIALOG, text="pause"))
+                             chat_of(ctx, STEWARDS_DIALOG, text="pause", message_id=OTHER_MID))
     assert [got[1]["error"]["code"] for got in (command, control)] == ["confirm_command", "confirm_control"]
 
 
@@ -399,9 +401,10 @@ def test_a_reply_to_a_stewards_menu_takes_the_stewards_grammar(tmp_path, text, c
     ctx, d = setup(tmp_path)
     stewards_cards(ctx)
     digest = get_item(ctx.db, STEWARDS_MENU)["display_digest"]
-    reply = lambda line: (f"/v1/items/{STEWARDS_MENU}/reply",
-                          {"message_id": MID, "text": line, "display_digest": digest, "hold_ms": 3000})
-    refused, accepted = calls(ctx, d, reply(text), reply("Rename the columns only."))
+    reply = lambda line, mid: (f"/v1/items/{STEWARDS_MENU}/reply",
+                               {"message_id": mid, "text": line, "display_digest": digest, "hold_ms": 3000})
+    # another text is another Reply, under an id of its own (C3.1; the fix wave's Task 50)
+    refused, accepted = calls(ctx, d, reply(text, MID), reply("Rename the columns only.", OTHER_MID))
     assert (refused[0], refused[1]["error"]["code"]) == (422, code)
     assert accepted[0] == 202 and [hold["op"] for hold in holds(ctx)] == ["reply"]
 
@@ -416,8 +419,12 @@ def test_the_rows_mark_is_checked_after_the_body_and_the_text_and_before_the_rat
     ctx.read_row = unread
     for _ in range(5):  # the device's burst of typed operations, spent (§13.9)
         ctx.switches.take_typed(d, False, CTX_NOW)
-    body, text, command, mark = calls(ctx, d, chat_of(ctx, MENU_ID, text="x"), chat_of(ctx, PERMISSION_ID, text="a\nb"),
-                                      chat_of(ctx, PERMISSION_ID, text="/compact"), chat_of(ctx, PERMISSION_ID, text=TEXT))
+    # four Chats, each under an id of its own (C3.1; the fix wave's Task 50)
+    fourth = "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
+    body, text, command, mark = calls(ctx, d, chat_of(ctx, MENU_ID, text="x"),
+                                      chat_of(ctx, PERMISSION_ID, text="a\nb", message_id=OTHER_MID),
+                                      chat_of(ctx, PERMISSION_ID, text="/compact", message_id=EARLIER_MID),
+                                      chat_of(ctx, PERMISSION_ID, text=TEXT, message_id=fourth))
     assert [got[1]["error"]["code"] for got in (body, text, command, mark)] == [
         "malformed", "one_line", "confirm_command", "item_changed"]
 

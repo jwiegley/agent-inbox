@@ -12,7 +12,24 @@
 // which goes back from the router review; Z on another screen than the one
 // the write was made on; Cmd-1 to Cmd-3 where the page receives them; and a
 // key held down, which acts once. In the phone projects, with no keyboard,
-// the two sheets open from Settings' foot.
+// the two sheets open from Settings' foot. And W7's Task 19, in the desktop
+// projects: J moves the pass and the history's entry follows it, so that a
+// reload shows the item the pass came to; and `G` then `F` and Cmd-3 return
+// to the Fleet's list from a session's detail and from its pane, with one
+// Back the way to that screen again. And its Task 39, the dashboard run's
+// row 16: the chord that the key map gives the Fleet, pressed on another
+// root, the stream and Settings, shows the Fleet, with one Back the way to
+// that root again. And W7's Task 25, in the desktop
+// projects: the key map's sheet names the pane's keys under `Pane`, opened
+// over a pane wherever that pane was opened from, and the palette lists Back
+// beside a pane and none on the stream's root; and the palette takes nothing
+// that just arrived, by Return or by a click, until its settle time has
+// passed.
+//
+// The palette takes nothing for SETTLE_MS after what it lists moved by an
+// arrival, the fleet's first read after it opened among them: a test that
+// takes an entry of a palette whose fleet may still be on its way waits for
+// the sessions to be listed and lets that time pass first (`settledPalette`).
 //
 // A test that shows the History pairs a device of its own. hera gives a
 // device ten pages of the history at once and one more every six seconds
@@ -28,7 +45,9 @@
 // One notice of dev-limited's is raised, marked read, undone and ended, and
 // dev-menu's chat is opened, which types nothing. It leaves dev-menu's menu
 // and dev-permission's dialog open, as it asked for them, no hold on
-// dev-limited, no declared question standing, no device of its own active,
+// dev-limited, no declared question standing, no device of its own active
+// (the palette's settle test pairs one more, and reads the Fleet once on the
+// worker's page for the sessions' ids),
 // and the worker's profile under the hold of 5 s that its one test which
 // undoes there sets.
 import type { Locator, Page, TestInfo } from "@playwright/test";
@@ -38,8 +57,10 @@ import { LIMITED, noNotice, noticeRow, openHealth, openHistory, openSettings, PR
 import { openSessionChat, ownDevice } from "./support/chat";
 import { readEnv } from "./support/env";
 import { openForm } from "./support/fleet";
-import { lastFleet, noteFleet } from "./support/fleetPage";
-import { HAND_MS, HOLD_S, itemWrites, member, open, openItem, openStream, question, ROW_WAIT_MS, rowButton, rowOf, watch, WRITE_WAIT_MS } from "./support/page";
+import { lastFleet, noteFleet, openFleet, openSession } from "./support/fleetPage";
+import { ACT_WAIT_MS, HAND_MS, HOLD_S, itemWrites, letPass, member, open, openItem, openStream, question, ROW_START, ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS, stopClock,
+  waitedOut, watch, WRITE_WAIT_MS } from "./support/page";
+import { holdBack } from "./support/parity";
 
 // The sessions of the fleet whose questions the tests select, open and reply to, by their titles.
 const MENU = "dev-menu";
@@ -49,6 +70,12 @@ const PERMISSION = "dev-permission";
 const KEYS = "Keys";
 const ANYWHERE = "Anywhere";
 const OF_THE_STREAM = "Stream";
+const OF_THE_FLEET = "Fleet";
+const OF_THE_PANE = "Pane";
+// The pane's group as the sheet draws it (W7's Task 25): each key's cap and what it does, in the map's order. The
+// arrows are U+2193 and U+2191.
+const PANE_ROWS: readonly (readonly [readonly string[], string])[] = [[["J"], "Next item"], [["\u2193"], "Next item"], [["K"], "Previous item"], [["\u2191"], "Previous item"],
+  [["Return"], "Open"], [["O"], "Open"], [["C"], "Chat"], [["P"], "Pane"], [["I"], "Inspector"]];
 const KEY_MAP = "Key map";
 const INBOX = "Inbox";
 const NEXT_ITEM = "Next item";
@@ -64,12 +91,17 @@ const AFTER_G: readonly (readonly [string, List])[] = [["r", "history"], ["f", "
 // Cmd and a digit, and the list it shows.
 const COMMAND_DIGITS: readonly (readonly [string, List])[] = [["2", "history"], ["1", "stream"], ["3", "fleet"]];
 
+// An item's path: `/item/` and its opaque tag (E16).
+const ITEM_PATH = /^\/item\/[0-9a-f]{16}$/;
 // The two sheets that stand over the app, each by the word its dialog carries.
 const KEYS_SHEET = '[data-testid="sheet"][data-sheet="keys"]';
 const PALETTE_SHEET = '[data-testid="sheet"][data-sheet="palette"]';
-// The palette's entries for the Fleet and for the Inbox, by their ids: an action's is `action-` and its name.
+// The palette's entries for the Fleet, for the Inbox and for Back, by their ids: an action's is `action-` and its name.
 const FLEET_ENTRY = "action-Fleet";
 const INBOX_ENTRY = "action-Inbox";
+const BACK_ENTRY = "action-Back";
+// The palette's section of sessions, which the fleet's snapshot fills.
+const SESSIONS_SECTION = '[data-testid="palette-section"][data-section="sessions"]';
 // The word that finds the Fleet's action, and how much of a session's id finds the session.
 const FLEET_WORD = "fleet";
 const ID_PREFIX = 8;
@@ -199,6 +231,19 @@ async function keepsNoWord(page: Page, word: string): Promise<void> {
 // The entry of the palette that Return takes.
 function highlighted(page: Page): Locator {
   return page.locator('[data-testid="palette-entry"][data-highlighted="true"]');
+}
+
+// The ids of the entries the palette lists, in the order drawn.
+function entriesListed(page: Page): Promise<string[]> {
+  return page.getByTestId("palette-entry").evaluateAll((all) => all.map((one) => one.getAttribute("data-entry") ?? ""));
+}
+
+// The open palette of `page`, with the fleet's sessions listed and the settle
+// time of their arrival behind it (W7's Task 25): what is taken from here on
+// is taken.
+async function settledPalette(page: Page): Promise<void> {
+  await expect(page.locator(SESSIONS_SECTION), "the fleet's sessions, listed").toBeVisible({ timeout: LIVE_WAIT_MS });
+  await waitedOut(page, SETTLE_MS);
 }
 
 test.beforeEach(() => {
@@ -372,6 +417,10 @@ test("thePaletteFindsAnActionASessionAndAnItemById", async ({ page }, info) => {
   await expect(highlighted(page)).toHaveAttribute("data-entry", first);
   await page.keyboard.press("ArrowDown");
   await expect(highlighted(page)).toHaveAttribute("data-entry", second);
+  // On the stream's root Back goes nowhere, and the palette lists none (W7's Task 25).
+  expect(await entriesListed(page), "the entries listed on the stream's root").not.toContain(BACK_ENTRY);
+  // The palette asked the fleet for its snapshot as it opened, the page's first: nothing is taken until what it brought has stood for its settle time.
+  await settledPalette(page);
 
   // An action by its name: the Fleet. The word is in the field alone; the page then stands at the Fleet's own path,
   // under an entry that holds nothing.
@@ -558,6 +607,259 @@ test("commandOneToThreeActWhereThePageReceivesThem", async ({ fresh }, info) => 
   }
 });
 
+// W7's Task 19 (the plan's decision 7; John's J56): the history's entry
+// follows the pass. J moves the pass on from the item a row opened: the
+// entry in front takes the path and the id of the item now shown, and no
+// entry is written. The row of the item the pass left behind is then
+// another path's, a new entry, from which Back is the item the pass had come
+// to; and a reload shows that item, with the list one Back away as before.
+// It writes nothing: J leaves its item unread.
+test("theEntryFollowsThePassAndAReloadShowsTheItemItCameTo", async ({ page }, info) => {
+  test.skip(onAPhone(info), "the desktop projects: a keyboard");
+  await twoQuestions(page);
+  const item = page.getByTestId("item");
+  const first = await open(page, question(page, MENU));
+  const opened = await entryOf(page);
+  expect(opened.path).toMatch(ITEM_PATH);
+  expect(JSON.parse(opened.state), "the entry a row's open wrote").toEqual({ v: 1, item_id: first });
+
+  // J: the pass shows another item, and the entry in front is that item's, in the same place of the history.
+  await atHand(page);
+  await page.keyboard.press("j");
+  await expect(item, "J moves the pass on").not.toHaveAttribute("data-item", first);
+  const second = (await item.getAttribute("data-item")) ?? "";
+  expect(second, "the pass has another item to show").not.toBe("");
+  await expect(async () => {
+    const followed = await entryOf(page);
+    expect(followed.path, "the path after J").toMatch(ITEM_PATH);
+    expect([followed.path === opened.path, JSON.parse(followed.state), followed.entries]).toEqual([false, { v: 1, item_id: second }, opened.entries]);
+  }, "the entry follows the pass, and J writes no entry").toPass({ timeout: WRITE_WAIT_MS });
+  const followed = await entryOf(page);
+  await expect(item, "the pass is the same one: the item stays as the entry follows").toHaveAttribute("data-item", second);
+
+  // The row of the item the pass left behind: a new entry, and Back from it is the item the pass had come to.
+  await rowOf(page, first).getByTestId("row-open").click({ position: ROW_START });
+  await expect(item).toHaveAttribute("data-item", first);
+  expect(await entryOf(page), "the row of the item behind the pass").toEqual({ path: opened.path, entries: opened.entries + 1, state: opened.state });
+  await page.goBack();
+  await expect(item, "Back from the row's entry").toHaveAttribute("data-item", second);
+  expect([(await entryOf(page)).path, (await entryOf(page)).state]).toEqual([followed.path, followed.state]);
+
+  // A reload shows the item the pass had come to, and the way back from it is the list still.
+  await page.reload();
+  await expect(item, "the item a reload shows").toHaveAttribute("data-item", second, { timeout: LIVE_WAIT_MS });
+  expect([(await entryOf(page)).path, (await entryOf(page)).state]).toEqual([followed.path, followed.state]);
+  await atHand(page);
+  await page.keyboard.press("Escape");
+  await shows(page, "stream", "Escape on the item a reload showed");
+});
+
+// W7's Task 19 (W4's and W5's parked item): `G` then `F` and Cmd-3 did
+// nothing while a detail or a pane stood on `/fleet`. Each goes to the
+// Fleet's own list now, as the Fleet's entry of the navigation does
+// (fleet-detail.spec.ts's case of this name): a new entry at the Fleet's
+// path whose state holds nothing, from which one Back is the screen the
+// keys were pressed on. The pane is left by its own way back, so that no
+// read of it runs on. It types nothing and writes nothing.
+test("theFleetsEntryReturnsToTheListFromADetailAndAPane", async ({ page }, info) => {
+  test.skip(onAPhone(info), "the desktop projects: a keyboard");
+  await openFleet(page);
+  const detail = page.getByTestId("session-detail"), pane = page.getByTestId("pane");
+  const id = await openSession(page, MENU);
+
+  // The keys pressed while `screen` stands: the list alone, in a new entry; and one Back is that screen again.
+  const returns = async (screen: Locator, what: string, press: () => Promise<unknown>, keys: string): Promise<void> => {
+    await expect(screen, what).toHaveAttribute("data-session", id);
+    const held = await entryOf(page);
+    await atHand(page);
+    await press();
+    await expect(detail, keys + " on " + what).toHaveCount(0);
+    await expect(pane, keys + " on " + what).toHaveCount(0);
+    await shows(page, "fleet", keys + " on " + what);
+    expect(JSON.parse((await entryOf(page)).state), "the entry " + keys + " wrote, from " + what).toEqual({ v: 1 });
+    await page.goBack();
+    await expect(screen, "one Back after " + keys + ", from " + what).toHaveAttribute("data-session", id);
+    expect([(await entryOf(page)).path, (await entryOf(page)).state], "the entry Back returned to, " + what).toEqual([held.path, held.state]);
+  };
+  // A tab's browser keeps the real press of Cmd-3 for its own tabs: the event is made in the page, as an installed window hands it one.
+  const typed = (): Promise<unknown> => page.keyboard.type("gf");
+  const chord = async (): Promise<void> => {
+    expect(await keydown(page, { key: "3", metaKey: true }), "Cmd-3 is kept from the browser").toEqual({ prevented: true, composing: false });
+  };
+
+  await returns(detail, "a session's detail", typed, "G then F");
+  await returns(detail, "a session's detail", chord, "Cmd-3");
+  await detail.getByTestId("detail-pane").click();
+  await returns(pane, "a session's pane", typed, "G then F");
+  await returns(pane, "a session's pane", chord, "Cmd-3");
+  await page.getByTestId("pane-back").click();
+  await expect(pane).toHaveCount(0);
+  await expect(detail).toHaveAttribute("data-session", id);
+  await page.getByTestId("detail-back").click();
+  await expect(detail).toHaveCount(0);
+});
+
+// The dashboard run's row 16, its Cmd-3 (app/README.md, "Phase 2B's dashboard
+// run"; W7's Task 39). The chord is read from the key map itself, by its own
+// help: the one press, with Command held, that shows the Fleet on every
+// screen. Pressed on another root, the stream and then Settings, it shows
+// the Fleet's list in a new entry at the Fleet's path, and one Back is the
+// root it was pressed on. The case above holds the same chord from a
+// session's detail and from its pane. It types nothing and writes nothing;
+// Settings is drawn twice, at its opening and at the way back to it.
+test("theFleetsChordOpensTheFleetFromAnotherRoot", async ({ page, guard, browserName }, info) => {
+  test.skip(onAPhone(info), "the desktop projects: a keyboard");
+  const chords = keyHelp().flatMap((group) => (group.group === "anywhere" ? group.rows : []))
+    .filter((row) => row.action.type === "showFleet" && row.presses.length === 1 && row.presses.every((press) => press.meta));
+  expect(chords.map((row) => row.presses.map((press) => [press.key, press.meta, press.ctrl, press.alt, press.shift])), "the one chord that the key map gives the Fleet")
+    .toEqual([[["3", true, false, false, false]]]);
+  const key = chords[0]?.presses[0]?.key ?? "";
+
+  await openStream(page);
+  const app = page.getByTestId("app");
+  const roots: readonly (readonly [string, () => Promise<void>])[] = [["stream", () => toTheStream(page)], ["settings", () => openSettings(page)]];
+  for (const [root, reach] of roots) {
+    await reach();
+    await expect(app, "the root " + root).toHaveAttribute("data-route", root);
+    const held = await entryOf(page);
+    expect(held.path, "the path of the root " + root).toBe("/" + root);
+    await atHand(page);
+    // A tab's browser keeps the real press of Cmd and a digit for its own tabs: the event is made in the page, as an installed window hands it one.
+    expect(await keydown(page, { key, metaKey: true }), "Cmd-" + key + " on " + root + " is kept from the browser").toEqual({ prevented: true, composing: false });
+    await shows(page, "fleet", "Cmd-" + key + " on " + root);
+    expect((await entryOf(page)).entries, "the chord wrote one entry, from " + root).toBe(held.entries + 1);
+    await page.goBack();
+    await expect(app, "one Back after Cmd-" + key + ", from " + root).toHaveAttribute("data-route", root);
+    await expect(page.getByTestId(root), "the screen of the root " + root).toBeVisible();
+    expect([(await entryOf(page)).path, (await entryOf(page)).state], "the entry Back returned to, " + root).toEqual([held.path, held.state]);
+  }
+  await takeSettingsReports(guard, browserName, 2);
+});
+
+// W7's Task 25: the key map knows the pane as a screen of its own, so the
+// sheet of `?` draws the pane's keys under `Pane`, last, whatever screen it
+// is opened over; here it is opened over a pane pushed over an item, and
+// over a pane pushed over the Fleet's list. The palette, opened beside a
+// pane, lists Back, which goes somewhere from there. Each pane is read for a
+// moment, by one view; nothing is typed and nothing is written.
+test("theKeySheetNamesThePanesKeysUnderPane", async ({ page }, info) => {
+  test.skip(onAPhone(info), "the desktop projects: a keyboard");
+  test.setTimeout(KEYS_TEST_MS);
+  openForm(MENU);
+  noteFleet(page);
+  await openStream(page);
+  const pane = page.getByTestId("pane"), sheet = page.locator(KEYS_SHEET), palette = page.locator(PALETTE_SHEET);
+
+  // The sheet over the pane in front: every group of the map's help, the pane's among them under its own heading, with the map's own rows.
+  const namesThePane = async (where: string): Promise<void> => {
+    await atHand(page);
+    await page.keyboard.press("?");
+    await expect(sheet, where).toBeVisible();
+    expect(await groupsDrawn(page), "each group of the map's help, " + where).toEqual(keyHelp().map((group) => [group.group, group.rows.length]));
+    expect((await groupsDrawn(page)).map(([group]) => group), "the groups, " + where).toEqual(["anywhere", "stream", "item", "chat", "fleet", "pane"]);
+    expect(await rowsUnder(page, OF_THE_PANE), "the pane's keys, " + where).toEqual(PANE_ROWS);
+    expect(await rowsUnder(page, OF_THE_FLEET), "the Fleet's keys stand under their own group still, " + where).toContainEqual([["C"], "Chat"]);
+    // Escape closes the sheet and nothing else: the pane stands.
+    await page.keyboard.press("Escape");
+    await expect(sheet, where).toHaveCount(0);
+    await expect(pane, where).toBeVisible();
+  };
+
+  // A pane pushed over an item, by the item's key P.
+  await openItem(page, MENU);
+  await atHand(page);
+  await page.keyboard.press("p");
+  await expect(pane).toHaveAttribute("data-turn", "reading");
+  await namesThePane("over a pane pushed over an item");
+  // The palette beside that pane lists Back, and taking it goes back to the item.
+  await page.keyboard.press("Meta+k");
+  await expect(palette).toBeVisible();
+  expect(await entriesListed(page), "the entries listed beside a pane").toContain(BACK_ENTRY);
+  await settledPalette(page);
+  await page.locator('[data-testid="palette-entry"][data-entry="' + BACK_ENTRY + '"]').click();
+  await expect(palette).toHaveCount(0);
+  await expect(pane).toHaveCount(0);
+  await expect(page.getByTestId("item")).toBeVisible();
+
+  // A pane pushed over the Fleet's list, from a session's detail.
+  await toTheFleet(page);
+  const id = await openSession(page, PROSE);
+  await atHand(page);
+  await page.keyboard.press("p");
+  await expect(pane).toHaveAttribute("data-session", id);
+  await expect(pane).toHaveAttribute("data-turn", "reading");
+  await namesThePane("over a pane pushed over the Fleet's list");
+  // Escape, the sheet closed, is the pane's way back.
+  await page.keyboard.press("Escape");
+  await expect(pane).toHaveCount(0);
+  await expect(page.getByTestId("session-detail")).toHaveAttribute("data-session", id);
+});
+
+// W7's Task 25, the review's first failure mode: an entry that arrives under
+// the highlight is taken by a Return or a click meant for what stood there.
+// The palette asks the fleet for its snapshot as it opens; that read, the
+// page's first, is held on its way to hera while John types what finds
+// nothing yet. Released under a stopped clock, it brings the session, which
+// is highlighted: Return at once takes nothing, and a click on the entry
+// takes nothing; once the settle time has passed, Return takes it. The
+// device is the test's own, its clock the test's from before its first page;
+// the sessions' ids are read on the worker's page, which reads the Fleet
+// once. Nothing is typed into a pane and nothing is written.
+test("thePaletteTakesNothingThatJustArrived", async ({ page, fresh }, info) => {
+  test.skip(onAPhone(info), "the desktop projects: a keyboard");
+  test.setTimeout(KEYS_TEST_MS);
+  await openFleet(page);
+  const sessions = (await lastFleet(page)).sessions.map((one) => one.id);
+  // The clock is the test's own from before the first page of the profile.
+  await fresh.clock.install();
+  const { page: own } = await ownDevice(fresh, NO_HOLD);
+  const sheet = own.locator(PALETTE_SHEET), field = own.getByTestId("palette-field"), entries = own.getByTestId("palette-entry");
+
+  // The palette's read of the fleet is held: it lists the actions and the items, and no session.
+  const stood = await entryOf(own);
+  const held = await holdBack(own, "GET", "/v1/fleet");
+  await atHand(own);
+  await own.keyboard.press("Meta+k");
+  await expect(field).toBeFocused();
+  await held.asked;
+  await expect(own.locator(SESSIONS_SECTION)).toHaveCount(0);
+  const listed = await entriesListed(own);
+  expect(listed, "the palette lists the Inbox's action before the fleet has come").toContain(INBOX_ENTRY);
+  // A session whose id's first characters are no other session's, and are in no entry listed: a chat's item carries its session's id.
+  const session = sessions.find((id) => sessions.filter((other) => other.includes(id.slice(0, ID_PREFIX))).length === 1 && !listed.some((entry) => entry.includes(id.slice(0, ID_PREFIX)))) ?? "";
+  expect(session, "a session that only the fleet's read lists, of " + JSON.stringify(sessions)).not.toBe("");
+  await own.keyboard.type(session.slice(0, ID_PREFIX));
+  await expect(entries, "nothing is found before the fleet has come").toHaveCount(0);
+
+  // The page's clock stands from here on. The read is let go and lands: the session is listed under the text that found nothing, and is the entry Return takes.
+  await stopClock(own);
+  await held.release();
+  const arrived = own.locator('[data-testid="palette-entry"][data-entry="session-' + session + '"]');
+  await expect(arrived).toBeVisible({ timeout: ACT_WAIT_MS });
+  await expect(highlighted(own)).toHaveAttribute("data-entry", "session-" + session);
+  // Return at once, and a click on the entry: nothing is taken, for as long as the page's clock stands inside the settle time.
+  await own.keyboard.press("Enter");
+  await arrived.click();
+  await field.focus();
+  await own.waitForTimeout(NOTHING_SENT_MS);
+  await expect(sheet, "the palette stands: nothing was taken").toBeVisible();
+  await expect(own.getByTestId("session-detail")).toHaveCount(0);
+  await shows(own, "stream", "Return and a click inside the settle time");
+  expect(await entryOf(own), "the entry in front, nothing taken").toEqual(stood);
+  await letPass(own, SETTLE_MS - 1);
+  await own.keyboard.press("Enter");
+  await expect(sheet, "the palette stands a millisecond before the settle time has passed").toBeVisible();
+
+  // The settle time has passed: Return takes the highlighted entry, the session's detail.
+  await letPass(own, 1);
+  await own.clock.resume();
+  await expect(highlighted(own)).toHaveAttribute("data-entry", "session-" + session);
+  await own.keyboard.press("Enter");
+  await expect(sheet).toHaveCount(0);
+  await expect(own.getByTestId("session-detail")).toHaveAttribute("data-session", session);
+  expect(JSON.parse((await entryOf(own)).state)).toEqual({ v: 1, session_id: session, view: "session" });
+});
+
 test("aKeyHeldDownActsOnce", async ({ page, profile }, info) => {
   test.skip(onAPhone(info), "the desktop projects: a keyboard");
   const seen = watch(profile.context);
@@ -615,6 +917,8 @@ test("theTwoSheetsOpenFromSettings", async ({ page, guard, browserName }, info) 
   await page.getByTestId("open-palette").tap();
   await expect(palette).toBeVisible();
   await expect(page.getByTestId("palette")).toBeVisible();
+  // The fleet's read, which the palette asked for as it opened, moves the entries under the finger: a tap is taken once they have stood for their settle time.
+  await settledPalette(page);
   await page.locator('[data-testid="palette-entry"][data-entry="' + INBOX_ENTRY + '"]').tap();
   await expect(palette).toHaveCount(0);
   await shows(page, "stream", "the Inbox's entry tapped");

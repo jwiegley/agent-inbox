@@ -1,13 +1,13 @@
 # gateway/tests/test_audit.py
 from agent_inbox.store import open_store
 from agent_inbox.audit import (chain_link, append_audit, audit_body, verify_chain, audit_summaries, approvals,
-                               Call, last_call)
+                               Call, last_call, write_named)
 from agent_inbox.cli import main
 import sqlite3
 import pytest
 from agent_inbox import cli
 from agent_inbox.canonical import canonical_json, sha256_hex
-from agent_inbox.store import AUDIT_ID_COLUMNS, audit_kept, meta_get, meta_set, prune, txn
+from agent_inbox.store import AUDIT_ID_COLUMNS, audit_kept, first_record_naming, meta_get, meta_set, prune, txn
 import json
 
 
@@ -78,7 +78,8 @@ def test_a_record_keeps_its_body_and_seq_hashed_and_linked(tmp_path):
     assert dict(db.execute("SELECT * FROM audit").fetchone()) == {
         "seq": 1, "at": "2026-11-07T22:20:01.000Z", "op": "answer", "device_id": DEVICE, "answer_id": ANSWER,
         "message_id": None, "body": text.decode("utf-8"), "body_sha256": sha256_hex(text),
-        "hash": chain_link(ZERO, sha256_hex(text))}
+        "hash": chain_link(ZERO, sha256_hex(text)),
+        "write_id": None}  # amended for the parity pass's Task 8: the column version 12 adds, last in its table
     assert "seq" not in body  # the caller's dict is left as it was
     append_audit(db, audit_body("send", T0 + 2, device_id=DEVICE, message_id=MESSAGE), T0 + 2)
     assert db.execute("SELECT message_id FROM audit WHERE seq = 2").fetchone()[0] == MESSAGE
@@ -243,7 +244,8 @@ def test_summaries_page_from_the_device_checkpoint(tmp_path):
     second = canonical_json({"op": "pair-begin", "at": "2026-11-07T22:20:01.000Z", "device_id": DEVICE, "seq": 2})
     assert list(s["records"][0].items()) == [
         ("seq", 2), ("body_sha256", sha256_hex(second)), ("hash", hashes[1]), ("op", "pair-begin"),
-        ("device_id", DEVICE), ("answer_id", None), ("message_id", None)]
+        ("device_id", DEVICE), ("answer_id", None), ("message_id", None),
+        ("write_id", None)]  # amended for the parity pass's Task 8: a summary serves the write's id, last
     s = audit_summaries(db, after=3, limit=2)
     assert ([r["seq"] for r in s["records"]], s["more"]) == ([4, 5], False)
     assert audit_summaries(db, after=5) == {"records": [], "head": 5, "more": False, "base": {"seq": 0, "hash": ZERO}}
@@ -370,8 +372,9 @@ def written_whole(db, seq: int, op: str, **fields) -> str:
     hashing to its digest and its columns saying what its body says, and linked from nothing. Its digest."""
     text = canonical_json({**audit_body(op, T0, **fields), "seq": seq})
     digest, ids = sha256_hex(text), [fields.get(name) for name in AUDIT_ID_COLUMNS]
-    db.execute("INSERT INTO audit (seq, at, op, device_id, answer_id, message_id, body, body_sha256, hash) "
-               "VALUES (?, '', ?, ?, ?, ?, ?, ?, ?)",
+    # amended for the parity pass's Task 8: `write_id` is the fourth of AUDIT_ID_COLUMNS, and a column like the others
+    db.execute("INSERT INTO audit (seq, at, op, device_id, answer_id, message_id, write_id, body, body_sha256, hash) "
+               "VALUES (?, '', ?, ?, ?, ?, ?, ?, ?, ?)",
                (seq, op, *ids, text.decode("utf-8"), digest, chain_link(ZERO, digest)))
     return digest
 
@@ -549,3 +552,111 @@ def test_the_newest_call_is_found_by_its_op_its_device_and_its_answer_or_message
     assert last_call(db, "router-call", other, answer_id=ANSWER) is None
     assert last_call(db, "conductor-send", DEVICE, answer_id=ANSWER) is None
     assert last_call(db, "router-call", DEVICE) is None  # no answer and no message: none named
+
+
+# The parity pass's Task 8 (John's J54; C2.4, C3.1, C4.5): a signed write that is no answer and no message names an
+# id of the device's making, `write_id`, which its record keeps in a column of its own, as an answer's and a message's
+# are kept, and which a summary serves beside them, for the device to hold to its journal.
+
+WRITE = "9b2d6f4e-1a3c-4e5f-8a7b-6c5d4e3f2a1b"
+
+
+def test_a_summary_serves_the_write_id(tmp_path):
+    db = open_store(tmp_path / "inbox.sqlite3")
+    append_audit(db, audit_body("read", T0, device_id=DEVICE, write_id=WRITE, verdict="accepted"), T0)
+    append_audit(db, audit_body("answer", T0 + 1, device_id=DEVICE, answer_id=ANSWER, verdict="accepted"), T0 + 1)
+    assert AUDIT_ID_COLUMNS == ("device_id", "answer_id", "message_id", "write_id")
+    read, answer = audit_summaries(db, after=0)["records"]
+    assert list(read) == ["seq", "body_sha256", "hash", "op", "device_id", "answer_id", "message_id", "write_id"]
+    assert (read["op"], read["device_id"], read["answer_id"], read["message_id"], read["write_id"]) == (
+        "read", DEVICE, None, None, WRITE)
+    assert (answer["answer_id"], answer["write_id"]) == (ANSWER, None)  # a record that names none serves null
+    assert [row["write_id"] for row in db.execute("SELECT write_id FROM audit ORDER BY seq")] == [WRITE, None]
+    assert verify_chain(db) == (True, None, 2)
+    db.execute("UPDATE audit SET write_id = replace(write_id, '9b2d', '9b2e') WHERE seq = 1")
+    assert verify_chain(db) == (False, 1, 2)  # the column must say what the body says, as each id's does
+
+
+def test_a_write_id_that_is_not_text_is_refused(tmp_path):
+    db = open_store(tmp_path / "inbox.sqlite3")
+    with pytest.raises(TypeError):
+        append_audit(db, {"op": "read", "write_id": 7}, T0)
+    assert verify_chain(db) == (True, None, 0)
+
+
+def test_a_body_keeps_the_device_and_the_write_id_that_the_requests_signature_carries():
+    # What `api.writes.signed_write` hands a call that records a signed write: the request's signature with the
+    # device that signed it and the id the write names, so that the record names both whichever module writes it.
+    sig = {"keyid": DEVICE + ".sig", "signature": "inbox=:" + "A" * 86 + "==:",
+           "signature_input": 'inbox=("@method" "@path" "@query" "content-digest");created=1794090000;'
+                              f'keyid="{DEVICE}.sig";nonce="NmkxjQ3gLBio8-S9irAVuQ"',
+           "content_digest": "sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:"}
+    plain = {"op": "router-approve", "at": "2026-11-07T22:20:00.000Z", "commit": COMMIT_A, "by": "device:" + DEVICE}
+    carried = {**sig, "device_id": DEVICE, "write_id": WRITE}
+    assert audit_body("router-approve", T0, request_sig=carried, commit=COMMIT_A,
+                      by="device:" + DEVICE) == {**plain, **carried}
+    assert audit_body("router-approve", T0, request_sig=sig, commit=COMMIT_A,
+                      by="device:" + DEVICE) == {**plain, **sig}  # a signature that carries neither adds neither
+
+
+# The first review of Task 8 (C3.1, "The write's id"): an id is new for each write, so one that a record already
+# names in its device's name is spent, whatever that record's op and verdict, and `api.writes.signed_write` refuses a
+# write under it. What says so is the audit itself, read by the index of its `write_id` column.
+def test_a_write_id_is_spent_by_any_record_of_its_device_and_by_no_other_devices(tmp_path):
+    db = open_store(tmp_path / "inbox.sqlite3")
+    other, unnamed = "0123456789ab", "5d3c1b2a-4f6e-4a8b-9c0d-1e2f3a4b5c6d"
+    assert not write_named(db, DEVICE, WRITE)  # an empty audit names none
+    append_audit(db, audit_body("read", T0, device_id=DEVICE, write_id=WRITE, verdict="refused", code="not_found"), T0)
+    append_audit(db, audit_body("answer", T0 + 1, device_id=DEVICE, answer_id=ANSWER, verdict="accepted"), T0 + 1)
+    append_audit(db, audit_body("send", T0 + 2, device_id=DEVICE, message_id=MESSAGE), T0 + 2)
+    assert write_named(db, DEVICE, WRITE)  # a refusal's record spends it as an accepted write's does
+    assert not write_named(db, other, WRITE)  # an id is its device's: another's record of it spends nothing here
+    assert not write_named(db, DEVICE, unnamed)
+    # an answer's and a message's id are no write's: the page holds a record to the kind its journal signed (C2.4)
+    assert not write_named(db, DEVICE, ANSWER) and not write_named(db, DEVICE, MESSAGE)
+    append_audit(db, audit_body("hold-place", T0 + 3, device_id=DEVICE, write_id=WRITE), T0 + 3)  # one request, two records
+    assert write_named(db, DEVICE, WRITE)
+    plan = " ".join(row[3] for row in db.execute(
+        "EXPLAIN QUERY PLAN SELECT 1 FROM audit WHERE write_id = ? AND device_id = ? LIMIT 1", (WRITE, DEVICE)))
+    assert "USING INDEX audit_write" in plan and "SCAN" not in plan
+
+
+# The fix wave's Task 50 (the whole-branch review's G1; C3.1, "The first record binds"): an answer's or a message's
+# id is bound by the first record that names it in its device's name, whichever of the two columns names it, since
+# the two share one id space and a reply's hold names its message's id as its `answer_id`. What finds that record is
+# the store's lookup, one row by each of two indexes of the audit, however many records name the id.
+def test_the_first_record_that_names_an_id_is_its_devices_in_either_column(tmp_path):
+    db = open_store(tmp_path / "inbox.sqlite3")
+    other, unnamed, binding = "0123456789ab", "5d3c1b2a-4f6e-4a8b-9c0d-1e2f3a4b5c6d", "ab" * 32
+    assert first_record_naming(db, DEVICE, ANSWER) is None  # an empty audit names none
+    append_audit(db, audit_body("answer", T0, device_id=other, answer_id=ANSWER, verdict="accepted"), T0)
+    assert first_record_naming(db, DEVICE, ANSWER) is None  # an id is its device's: another's record binds nothing
+    append_audit(db, audit_body("answer", T0 + 1, device_id=DEVICE, answer_id=ANSWER, verdict="refused",
+                                code="target_paused", binding_sha256=binding), T0 + 1)
+    append_audit(db, audit_body("hold-place", T0 + 2, device_id=DEVICE, answer_id=ANSWER), T0 + 2)
+    append_audit(db, audit_body("answer", T0 + 3, device_id=DEVICE, answer_id=ANSWER, verdict="accepted"), T0 + 3)
+    first = first_record_naming(db, DEVICE, ANSWER)
+    assert (first["seq"], first["op"], json.loads(first["body"])["binding_sha256"]) == (2, "answer", binding)
+    # a message's id in a refusal's `message_id`, and then in its hold's `answer_id`, as a reply's hold names it
+    append_audit(db, audit_body("hold-place", T0 + 4, device_id=DEVICE, answer_id=MESSAGE), T0 + 4)
+    append_audit(db, audit_body("reply", T0 + 5, device_id=DEVICE, message_id=MESSAGE, verdict="accepted"), T0 + 5)
+    assert (first_record_naming(db, DEVICE, MESSAGE)["seq"], first_record_naming(db, DEVICE, MESSAGE)["op"]) == (
+        5, "hold-place")
+    append_audit(db, audit_body("message", T0 + 6, device_id=DEVICE, message_id=unnamed, verdict="refused",
+                                code="not_found", binding_sha256=binding), T0 + 6)
+    append_audit(db, audit_body("hold-place", T0 + 7, device_id=DEVICE, answer_id=unnamed), T0 + 7)
+    assert (first_record_naming(db, DEVICE, unnamed)["seq"], first_record_naming(db, DEVICE, unnamed)["op"]) == (
+        7, "message")
+    # a write's id is none of these: it is spent, not bound (`write_named`)
+    append_audit(db, audit_body("read", T0 + 8, device_id=DEVICE, write_id=WRITE, verdict="accepted"), T0 + 8)
+    assert first_record_naming(db, DEVICE, WRITE) is None
+    for column, index in (("answer_id", "audit_answer"), ("message_id", "audit_message")):
+        plan = " ".join(row[3] for row in db.execute(
+            f"EXPLAIN QUERY PLAN SELECT seq, op, body FROM audit WHERE device_id = ? AND {column} = ? "
+            "ORDER BY seq LIMIT 1", (DEVICE, ANSWER)))
+        assert f"USING INDEX {index}" in plan and "SCAN" not in plan and "TEMP B-TREE" not in plan
+        # and the read that looks for a record of an acceptance under the id (W7's Task 61) goes by the same index
+        plan = " ".join(row[3] for row in db.execute(
+            f"EXPLAIN QUERY PLAN SELECT 1 FROM audit WHERE device_id = ? AND {column} = ? AND NOT (json_valid(body) "
+            "AND COALESCE(json_extract(body, '$.verdict'), '') = 'refused') LIMIT 1", (DEVICE, ANSWER)))
+        assert f"USING INDEX {index}" in plan and "SCAN" not in plan

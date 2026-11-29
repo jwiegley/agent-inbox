@@ -30,7 +30,18 @@ passes it:
   nothing on stdout, nothing typed and no record written, while the fleet's one-use switch is armed for its session
   (`<state>/fleet/send-fails/<id>`, which `fleet.fail_next_send` writes): that send takes the switch off again,
   and a send refused before that point leaves it armed. It is how the fleet shows a send whose outcome its caller
-  cannot know, which the director's worker, having claimed its turn first, holds as `uncertain` (C8.4);
+  cannot know, which the director's worker, having claimed its turn first, holds as `uncertain` (C8.4). And while
+  the session is set to queue (`dev-fleet set <title> queue=on`; `queue_on`), a send that reaches its typing is
+  answered as agent-deck 1.16.38 answers for a Claude session whose turn is running and whose composer is empty,
+  which takes the line and queues it for the end of its turn (C8.6): the text is typed and entered as ever, `delivery`
+  `queued`, `submitted` false, untagged, exit 0, and no record is written and nothing said until `queue=off` ends
+  that turn (`end_turn`), when each queued text is John's prompt with the session's reply after it, in the order
+  they came. A send that is refused before its typing is refused so whatever the queue. The three answers named
+  above for agent-deck 1.16.38 are that version's, for which they were first read. Of what the gateway reads in a
+  send's answer, agent-deck's source was read again for 1.16.39 and, on 2026-11-28, for 1.16.40: the deliveries that
+  it reads as nothing typed are given where they were, and a refusal's JSON has gained fields that it does not read
+  (the docstring of `test_agent_deck_refuses_the_conductor_routes_send_with_exit_2_before_it_types`,
+  tests/test_e2e.py);
 - `conductor status --json`: the conductors, the director's, each steward's and any other, with `enabled` fleet.json's
   `conductors_enabled`;
 - `remote list --json`: `[{"name": <name>}]`, each of fleet.json's `remotes`;
@@ -55,6 +66,7 @@ while `<state>/tmux` is not a directory: tmux takes a `TMUX_TMPDIR` that resolve
 server, hera's live one, and the copy's own tmux calls that follow a listing, `Live.validate`'s among them, would go
 there too. The gateway's own code types into no pane; this stand-in is the one exception the Global Constraints make,
 on the fixture socket alone."""
+import fcntl
 import hashlib
 import json
 import os
@@ -71,6 +83,10 @@ STEWARDS = Path("fleet") / "conductor"  # under the state directory: each stewar
 # Under the state directory: the one-use switch that fails a send, a file named by the session's id while it is armed
 # (`fleet.fail_next_send`). Nothing but `_send` reads it, and a fleet as written has none (`fleet.write_fleet`).
 SEND_FAILS = Path("fleet") / "send-fails"
+# Under the state directory: the queue of each session that is set to queue, a file named by the session's id while
+# the session is working (`queue_on`), which holds the texts it queued since, a line of JSON each, until its turn ends
+# (`end_turn`). Nothing but this module reads or writes one, and a fleet as written has none (`fleet.write_fleet`).
+QUEUED = Path("fleet") / "queued"
 TMUX_DIR = "tmux"  # under the state directory: the fleet's TMUX_TMPDIR, `cfg.tmux_tmpdir`
 TMUX_TIMEOUT_S = 10
 REFUSED = 2  # agent-deck's exit for a call it refuses before it types
@@ -259,9 +275,11 @@ def _send(state: Path, fleet: dict, args: list[str]) -> dict:
     if (_tmux(state, "send-keys", "-t", target, "-l", "--", text).returncode
             or _tmux(state, "send-keys", "-t", target, "Enter").returncode):
         raise Failed(f"typing into the pane of {session_id} failed")
+    sent = {"success": True, "session_id": session_id, "session_title": row["title"], "message": text, "tagged": False}
+    if _queued(state, session_id, text):
+        return {**sent, "delivery": "queued", "submitted": False}
     _talk_back(state, row, text)
-    return {"success": True, "session_id": session_id, "session_title": row["title"], "message": text,
-            "tagged": False, "delivery": "submitted", "submitted": True, "confirmation": "confirmed"}
+    return {**sent, "delivery": "submitted", "submitted": True, "confirmation": "confirmed"}
 
 
 def _fails_once(state: Path, session_id: str) -> bool:
@@ -272,6 +290,53 @@ def _fails_once(state: Path, session_id: str) -> bool:
     except OSError:
         return False
     return True
+
+
+def queue_on(state: Path, session_id: str) -> None:
+    """The session `session_id` set to queue, as a Claude session whose turn is running: its queue made, empty, mode
+    0600 in a directory of mode 0700, where it has none. One that is queueing already keeps what it queued."""
+    directory = state / QUEUED
+    directory.mkdir(mode=0o700, exist_ok=True)
+    directory.chmod(0o700)
+    os.close(os.open(directory / session_id, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600))
+
+
+def _queued(state: Path, session_id: str, text: str) -> bool:
+    """Whether the session's queue took `text`, which was typed into its pane: true while the session is set to queue,
+    the text then the queue's last line; false for a session that is not, and nothing is written. The line is written
+    under the file's lock, and only into a queue that still stands, so that of a send and an `end_turn` at once the
+    text is either a prompt of the turn that ended or a send that was not queued, and never lost between them."""
+    try:
+        fd = os.open(state / QUEUED / session_id, os.O_WRONLY | os.O_APPEND)
+    except OSError:
+        return False
+    with os.fdopen(fd, "a", encoding="utf-8") as queue:
+        fcntl.flock(queue, fcntl.LOCK_EX)
+        if os.fstat(queue.fileno()).st_nlink == 0:  # the turn ended while this send waited for the lock
+            return False
+        queue.write(json.dumps(text) + "\n")
+    return True
+
+
+def end_turn(state: Path, row: dict) -> int:
+    """The turn of the session of `row` ended, and the session set to queue no longer (`dev-fleet set <title>
+    queue=off`): its queue removed, and each text it held taken up as Claude takes a queued line at the end of its
+    turn, John's prompt with the session's reply after it in its transcript and the reply its live response
+    (`_talk_back`), in the order the texts came. How many it took up: 0 for a session that was not queueing, and
+    nothing is written."""
+    try:
+        queue = (state / QUEUED / row["id"]).open(encoding="utf-8")
+    except OSError:
+        return 0
+    with queue:
+        fcntl.flock(queue, fcntl.LOCK_EX)
+        if os.fstat(queue.fileno()).st_nlink == 0:  # another `end_turn` took it while this one waited for the lock
+            return 0
+        texts = [json.loads(line) for line in queue.read().splitlines()]
+        (state / QUEUED / row["id"]).unlink()
+    for text in texts:
+        _talk_back(state, row, text)
+    return len(texts)
 
 
 def _talk_back(state: Path, row: dict, text: str) -> None:

@@ -25,7 +25,7 @@ import type { AnswerBody, Endpoint, MessageBody, ResendBody } from "../../../src
 import { DecodeError } from "../../../src/core/wire/decode";
 import { utf8 } from "../../../src/core/wire/hex";
 import { decodeHistory } from "../../../src/core/wire/history";
-import { isAgentMessageId } from "../../../src/core/wire/ids";
+import { isAgentMessageId, isUuid } from "../../../src/core/wire/ids";
 import { decodeItem } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import type { JsonObject, JsonValue } from "../../../src/core/wire/json";
@@ -45,6 +45,8 @@ const HOLD = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b";
 const ANSWER_ID = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10";
 const REPLY_ID = "8d3e1f2a-5b6c-4d7e-9f80-1a2b3c4d5e6f";
 const CHAT_ID = "5a9c2e7b-3d1f-4a6e-8b0c-9d2e4f6a8b1c";
+// The id a write that is no answer and no message is built under here (C3.1's `write_id`), where a test pins it.
+const W = "9b2d6f4e-1a3c-4e5f-8a7b-6c5d4e3f2a1b";
 
 // Vector S1's body (C12; C3.3 prints the same), 250 bytes.
 const S1_BODY = '{"answer_id":"0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10","choice":"1","condition":null,"display_digest":"' + D + '","given_at":"2026-11-07T22:20:05.123Z","hold_ms":3000,"outbox":false,"path":"screen"}';
@@ -97,14 +99,18 @@ describe("the item reads and an item's writes (C3.2, C3.3)", () => {
     expect(text(heldChat("qna:2b3b5c56de32", { message_id: M, display_digest: D, text: null, as_command: false, hold_ms: 0 }, M)))
       .toBe('{"as_command":false,"display_digest":"' + D + '","hold_ms":0,"message_id":"' + M + '","text":null}');
     expect(reply("qna:2b3b5c56de32", { message_id: M, text: "x", display_digest: D, hold_ms: 0 }, M).journal).toEqual({ id: M, kind: "message" });
-    expect(text(openChat("stq:nix-steward:nix-4"))).toBe("{}");
-    expect(text(more("stq:nix-steward:nix-4", 3000))).toBe('{"hold_ms":3000}');
-    expect(text(drop("stq:nix-steward:nix-4", D, 3000))).toBe('{"confirmed":true,"display_digest":"' + D + '","hold_ms":3000}');
-    expect(text(markRead("qna:2b3b5c56de32", true, "noise", 3000))).toBe('{"hold_ms":3000,"read":true,"reason":"noise"}');
-    expect(text(markRead("qna:2b3b5c56de32", false, null, 3000))).toBe('{"hold_ms":3000,"read":false,"reason":null}');
-    expect(text(markReadBatch(["page:" + "a".repeat(32)], 3000))).toBe('{"hold_ms":3000,"ids":["page:' + "a".repeat(32) + '"]}');
-    const undo = cancelHold("6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b");
-    expect([undo.method, undo.path, undo.body]).toEqual(["DELETE", "/v1/holds/6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", null]);
+    // Each of the writes below names its own `write_id` (C3.1; W7's Task 8), the last key of its body: a chat opened
+    // without a hold among them since W7's Task 50, whose body holds that key alone.
+    expect(text(openChat("stq:nix-steward:nix-4", W))).toBe('{"write_id":"' + W + '"}');
+    expect(text(more("stq:nix-steward:nix-4", 3000, W))).toBe('{"hold_ms":3000,"write_id":"' + W + '"}');
+    expect(text(drop("stq:nix-steward:nix-4", D, 3000, W))).toBe('{"confirmed":true,"display_digest":"' + D + '","hold_ms":3000,"write_id":"' + W + '"}');
+    expect(text(markRead("qna:2b3b5c56de32", true, "noise", 3000, W))).toBe('{"hold_ms":3000,"read":true,"reason":"noise","write_id":"' + W + '"}');
+    expect(text(markRead("qna:2b3b5c56de32", false, null, 3000, W))).toBe('{"hold_ms":3000,"read":false,"reason":null,"write_id":"' + W + '"}');
+    expect(text(markReadBatch(["page:" + "a".repeat(32)], 3000, W))).toBe('{"hold_ms":3000,"ids":["page:' + "a".repeat(32) + '"],"write_id":"' + W + '"}');
+    // An Undo sends no body: its id is its query's.
+    const undo = cancelHold("6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", W);
+    expect([undo.method, undo.path, undo.body, encodeQuery(undo.query)])
+      .toEqual(["DELETE", "/v1/holds/6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", null, "write_id=" + W]);
     expect(text(presence({ foreground: false, touched_at: null }))).toBe('{"foreground":false,"touched_at":null}');
     expect(presence({ foreground: true, touched_at: "2026-11-07T22:20:05.000Z" }).decode(null)).toBeNull();
   });
@@ -157,9 +163,9 @@ describe("the item reads and an item's writes (C3.2, C3.3)", () => {
     expect(readItems(ids(50)).query).toEqual([["ids", ids(50).join(",")]]);
     expect(outOfForm(() => readItems(ids(51))).message).toBe("1 to 50 ids are read at once");
     expect(outOfForm(() => readItems([])).message).toBe("1 to 50 ids are read at once");
-    const batch = markReadBatch(ids(200), 3000);
-    expect([batch.method, batch.path, batch.query, batch.journal]).toEqual(["POST", "/v1/items/read", [], null]);
-    expect(batch.body).toEqual({ hold_ms: 3000, ids: ids(200) });
+    const batch = markReadBatch(ids(200), 3000, W);
+    expect([batch.method, batch.path, batch.query, batch.journal]).toEqual(["POST", "/v1/items/read", [], { id: W, kind: "write" }]);
+    expect(batch.body).toEqual({ hold_ms: 3000, ids: ids(200), write_id: W });
     expect(outOfForm(() => markReadBatch(ids(201), 3000)).message).toBe("at most 200 ids are marked read at once");
   });
 
@@ -184,10 +190,12 @@ describe("the item reads and an item's writes (C3.2, C3.3)", () => {
     expect(readItems([POLL]).decode({ items: [parseJson(fixture("c17-poll")), { id: 7 }] })).toEqual({ items: [poll, null] });
     // The rows on screen are read part by part, so that one row costs no other; an item read alone is checked whole.
     expect([readItems([POLL]).byParts, readItem(POLL).byParts, readItemByTag("4eb450bb3e22b520").byParts]).toEqual([true, undefined, undefined]);
-    // Only an answer, a Reply and a held Chat sign under an id of their own.
-    expect([more(STQ, 0).journal, drop(STQ, D, 0).journal, markRead(POLL, true, "read", 0).journal, openChat(STQ).journal, cancelHold(HOLD).journal,
-      presence({ foreground: false, touched_at: null }).journal, readItem(POLL).journal, readItems([POLL]).journal,
-      readItemByTag("4eb450bb3e22b520").journal]).toEqual([null, null, null, null, null, null, null, null, null]);
+    // An answer, a Reply and a held Chat sign under an answer's or a message's id; More, Drop, a mark, an Undo and, since W7's
+    // Task 50, a chat opened without a hold each under a write's (C3.1; W7's Task 8); presence and the reads under none.
+    const WRITE = { id: W, kind: "write" };
+    expect([more(STQ, 0, W).journal, drop(STQ, D, 0, W).journal, markRead(POLL, true, "read", 0, W).journal, openChat(STQ, W).journal,
+      cancelHold(HOLD, W).journal, presence({ foreground: false, touched_at: null }).journal, readItem(POLL).journal, readItems([POLL]).journal,
+      readItemByTag("4eb450bb3e22b520").journal]).toEqual([WRITE, WRITE, WRITE, WRITE, WRITE, null, null, null, null]);
   });
 
   it("aTornRowOfTheRowsOnScreenCostsTheCallNothingElse", async () => {
@@ -232,8 +240,9 @@ describe("the five chat calls (C3.2, C3.4)", () => {
     expect([post.method, post.path, post.signWith, post.journal]).toEqual(["POST", "/v1/chats/" + CHAT + "/messages", "sig", { id: M, kind: "message" }]);
     const again = resendMessage(CHAT, M, { resend_id: R, hold_ms: 3000, shown_message_id: "m-2004" }, R);
     expect([again.path, again.journal]).toEqual(["/v1/chats/" + CHAT + "/messages/" + M + "/resend", { id: R, kind: "message" }]);
-    expect([chatDone(CHAT, 3000).path, text(chatDone(CHAT, 3000))]).toEqual(["/v1/chats/" + CHAT + "/done", '{"hold_ms":3000}']);
-    expect([startChat("7e8f9a0b-1794020000").path, text(startChat("7e8f9a0b-1794020000"))]).toEqual(["/v1/chats", '{"session":"7e8f9a0b-1794020000"}']);
+    expect([chatDone(CHAT, 3000, W).path, text(chatDone(CHAT, 3000, W))]).toEqual(["/v1/chats/" + CHAT + "/done", '{"hold_ms":3000,"write_id":"' + W + '"}']);
+    expect([startChat("7e8f9a0b-1794020000", W).path, text(startChat("7e8f9a0b-1794020000", W)), startChat("7e8f9a0b-1794020000", W).journal])
+      .toEqual(["/v1/chats", '{"session":"7e8f9a0b-1794020000","write_id":"' + W + '"}', { id: W, kind: "write" }]);
     expect(encodeQuery(chatMessages(CHAT, null).query)).toBe("limit=200");
     expect(encodeQuery(chatMessages(CHAT, 995, 50).query)).toBe("before=995&limit=50");
     expect(chatMessages(CHAT, null).body).toBeNull();
@@ -305,7 +314,7 @@ describe("the five chat calls (C3.2, C3.4)", () => {
       expect(write.decode(accepted), write.path).toEqual(held);
       expect([write.method, write.signWith, write.query, write.byParts], write.path).toEqual(["POST", "sig", [], undefined]);
     }
-    const opened = startChat("7e8f9a0b-1794020000");
+    const opened = startChat("7e8f9a0b-1794020000", W);
     expect([opened.method, opened.signWith, opened.query, opened.byParts]).toEqual(["POST", "sig", [], undefined]);
     expect(opened.decode({ chat_id: "chat:7e8f9a0b-1794020000", created: true })).toEqual({ chat_id: "chat:7e8f9a0b-1794020000", created: true });
     // A page is read part by part, so that a message which cannot be read costs no other.
@@ -317,8 +326,8 @@ describe("the five chat calls (C3.2, C3.4)", () => {
     // The limit is the most a page holds (C3.2) unless the caller gives one.
     expect(MESSAGES_LIMIT).toBe(200);
     expect(chatMessages(CHAT, 2001).query).toEqual([["before", "2001"], ["limit", "200"]]);
-    // Only a message and a Send again sign under an id of their own, each as a message of the device's.
-    expect([chatDone(CHAT, 0).journal, opened.journal, page.journal]).toEqual([null, null, null]);
+    // A message and a Send again sign under an id of their own, each as a message of the device's, and Done for now under a write's (C3.1).
+    expect([chatDone(CHAT, 0, W).journal, opened.journal, page.journal]).toEqual([{ id: W, kind: "write" }, { id: W, kind: "write" }, null]);
   });
 
   it("aTornMessageOfAPageCostsTheCallNothingElse", async () => {
@@ -344,8 +353,9 @@ describe("the history's read and the decision's undo (C3.2, C3.4)", () => {
   });
 
   it("aDecisionsUndoIsConfirmedAndHeld", () => {
-    const e = undoDecision("nix-steward", "D-3", 3000);
-    expect([e.method, e.path, e.body, e.signWith, e.journal]).toEqual(["POST", "/v1/decisions/nix-steward/D-3/undo", { confirmed: true, hold_ms: 3000 }, "sig", null]);
+    const e = undoDecision("nix-steward", "D-3", 3000, W);
+    expect([e.method, e.path, e.body, e.signWith, e.journal])
+      .toEqual(["POST", "/v1/decisions/nix-steward/D-3/undo", { confirmed: true, hold_ms: 3000, write_id: W }, "sig", { id: W, kind: "write" }]);
     for (const bad of ["D-0", "D-03", "d-3", "D-3/../x", "D-1234567"]) expect(() => undoDecision("nix-steward", bad, 0), bad).toThrow(RangeError);
     expect(() => undoDecision("nix", "D-3", 0)).toThrow(RangeError);
   });
@@ -379,7 +389,7 @@ describe("the history's read and the decision's undo (C3.2, C3.4)", () => {
     // Each decision of C0.5's form, and each steward's name, goes into the path as it is.
     expect([undoDecision("conductor-nix-steward", "D-1", 0).path, undoDecision("a-steward", "D-999999", 10000).path])
       .toEqual(["/v1/decisions/conductor-nix-steward/D-1/undo", "/v1/decisions/a-steward/D-999999/undo"]);
-    expect(text(undoDecision("nix-steward", "D-3", 0))).toBe('{"confirmed":true,"hold_ms":0}');
+    expect(text(undoDecision("nix-steward", "D-3", 0, W))).toBe('{"confirmed":true,"hold_ms":0,"write_id":"' + W + '"}');
   });
 
   it("eachOfTheTwoReadsItsOwnAnswer", () => {
@@ -447,10 +457,11 @@ describe("the router review's read and its approval (C3.2, C3.5)", () => {
     expect(() => e.decode(null)).toThrow(DecodeError);
   });
 
-  it("anApprovalNamesTheCommitAndNothingElse", () => {
-    const e = approveRouter(HEAD);
-    expect([e.method, e.path, e.query, e.body, e.signWith, e.journal]).toEqual(["POST", "/v1/router/approve", [], { commit: HEAD }, "sig", null]);
-    expect(text(e)).toBe('{"commit":"9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d"}');
+  it("anApprovalNamesTheCommitItsOwnWriteIdAndNothingElse", () => {
+    const e = approveRouter(HEAD, W);
+    expect([e.method, e.path, e.query, e.body, e.signWith, e.journal])
+      .toEqual(["POST", "/v1/router/approve", [], { commit: HEAD, write_id: W }, "sig", { id: W, kind: "write" }]);
+    expect(text(e)).toBe('{"commit":"9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d","write_id":"' + W + '"}');
     expect(e.byParts).toBeUndefined();
     expect(e.decode(parseJson('{"commit": "' + HEAD + '", "approved_at": "2026-11-07T22:20:05.000Z", "audit_seq": 906}')))
       .toEqual({ commit: HEAD, approved_at: "2026-11-07T22:20:05.000Z", audit_seq: 906 });
@@ -465,7 +476,7 @@ describe("the router review's read and its approval (C3.2, C3.5)", () => {
     }
   });
 
-  it("anApprovalIsSignedWithSigAndJournalsNothing", async () => {
+  it("anApprovalIsSignedWithSigAndJournalsItsWriteId", async () => {
     const f = new ScriptedFetch(), clock = new TestClock();
     const identity = { deviceId: "7c1e2b9a40d3", privateKey: await scalarOneKey(), point: GENERATOR_B64URL };
     const journalled: string[] = [];
@@ -473,14 +484,14 @@ describe("the router review's read and its approval (C3.2, C3.5)", () => {
       clearTimeout: clock.clearTimeout, journal: { record: async (id, kind) => { journalled.push(kind + " " + id); } } });
     f.on("POST", "/v1/router/approve", { status: 200, text: '{"commit": "' + HEAD + '", "approved_at": "2026-11-07T22:20:05.000Z", "audit_seq": 906}' });
     f.on("GET", "/v1/router", { status: 200, text: fixture("router") });
-    const approved = await client.call(approveRouter(HEAD));
+    const approved = await client.call(approveRouter(HEAD, W));
     const review = await client.call(routerReview());
     expect([approved.commit, approved.audit_seq, review.head]).toEqual([HEAD, 906, HEAD]);
     expect(f.requests.map((request) => request.method + " " + request.path + " " + new TextDecoder().decode(request.body)))
-      .toEqual(['POST /v1/router/approve {"commit":"' + HEAD + '"}', "GET /v1/router "]);
+      .toEqual(['POST /v1/router/approve {"commit":"' + HEAD + '","write_id":"' + W + '"}', "GET /v1/router "]);
     expect(f.requests.every((request) => (request.headers["signature-input"] ?? "").includes('keyid="7c1e2b9a40d3.sig"'))).toBe(true);
-    // An approval names no answer and no message: it signs under no id of its own.
-    expect(journalled).toEqual([]);
+    // An approval names no answer and no message: it signs under a write's id of its own (C3.1; W7's Task 8), and the read under none.
+    expect(journalled).toEqual(["write " + W]);
   });
 });
 
@@ -493,23 +504,26 @@ describe("web push's four calls (C7.10)", () => {
   const served = (subscription: unknown, key: unknown = KEY): JsonValue => parseJson(JSON.stringify({ vapid_public_key: key, subscription }));
 
   it("theFourCallsAreC710s", () => {
-    const read = pushState(), put = putPushSubscription(SUB), remove = deletePushSubscription(), test = pushTest();
+    const read = pushState(), put = putPushSubscription(SUB, W), remove = deletePushSubscription(W), test = pushTest(W);
+    // The read names no id; each of the three writes names its own `write_id` (C3.1; W7's Task 8), the removal in its query.
+    const WRITE = { id: W, kind: "write" };
     expect([read.method, read.path, read.query, read.body, read.signWith, read.journal]).toEqual(["GET", "/v1/push", [], null, "sig", null]);
-    expect([put.method, put.path, put.query, put.body, put.signWith, put.journal]).toEqual(["PUT", "/v1/push/subscription", [], SUB, "sig", null]);
+    expect([put.method, put.path, put.query, put.body, put.signWith, put.journal])
+      .toEqual(["PUT", "/v1/push/subscription", [], { ...SUB, write_id: W }, "sig", WRITE]);
     expect([remove.method, remove.path, remove.query, remove.body, remove.signWith, remove.journal])
-      .toEqual(["DELETE", "/v1/push/subscription", [], null, "sig", null]);
-    expect([test.method, test.path, test.query, test.body, test.signWith, test.journal]).toEqual(["POST", "/v1/push/test", [], {}, "sig", null]);
-    // As sent: the subscription's body flat, the test's an empty object.
-    expect(text(put)).toBe('{"auth":"' + SUB.auth + '","endpoint":"http://127.0.0.1:7446/push/tok","p256dh":"' + SUB.p256dh + '"}');
-    expect(text(test)).toBe("{}");
+      .toEqual(["DELETE", "/v1/push/subscription", [["write_id", W]], null, "sig", WRITE]);
+    expect([test.method, test.path, test.query, test.body, test.signWith, test.journal]).toEqual(["POST", "/v1/push/test", [], { write_id: W }, "sig", WRITE]);
+    // As sent: the subscription's body flat, the test's its id alone.
+    expect(text(put)).toBe('{"auth":"' + SUB.auth + '","endpoint":"http://127.0.0.1:7446/push/tok","p256dh":"' + SUB.p256dh + '","write_id":"' + W + '"}');
+    expect(text(test)).toBe('{"write_id":"' + W + '"}');
     // Each answer is one object, checked whole.
     expect([read.byParts, put.byParts, remove.byParts, test.byParts]).toEqual([undefined, undefined, undefined, undefined]);
   });
 
-  it("theSubscriptionsBodyHoldsTheThreeKeysAndNoOther", () => {
+  it("theSubscriptionsBodyHoldsTheThreeKeysItsWriteIdAndNoOther", () => {
     // What the browser's side hands on also names the key it was made under: that stays in the page.
     const wider = { ...SUB, serverKey: KEY, expirationTime: null };
-    expect(putPushSubscription(wider).body).toEqual(SUB);
+    expect(putPushSubscription(wider, W).body).toEqual({ ...SUB, write_id: W });
   });
 
   it("eachOfTheFourReadsItsOwnAnswer", () => {
@@ -556,7 +570,7 @@ describe("web push's four calls (C7.10)", () => {
         expect(e.decode(body), e.path).toBeNull();
   });
 
-  it("theFourAreSignedWithSigAndJournalNothing", async () => {
+  it("theFourAreSignedWithSigAndTheThreeWritesJournalTheirIds", async () => {
     const f = new ScriptedFetch(), clock = new TestClock();
     const identity = { deviceId: "7c1e2b9a40d3", privateKey: await scalarOneKey(), point: GENERATOR_B64URL };
     const journalled: string[] = [];
@@ -566,19 +580,21 @@ describe("web push's four calls (C7.10)", () => {
     f.on("PUT", "/v1/push/subscription", { status: 200, json: { vapid_public_key: KEY, subscription: ROW } });
     f.on("DELETE", "/v1/push/subscription", { status: 200, json: { subscription: null } });
     f.on("POST", "/v1/push/test", { status: 202, json: { queued: true } });
+    const PUT_ID = "aaaaaaaa-0000-4000-8000-000000000001", TEST_ID = "aaaaaaaa-0000-4000-8000-000000000002", REMOVE_ID = "aaaaaaaa-0000-4000-8000-000000000003";
     const read = await client.call(pushState());
-    const put = await client.call(putPushSubscription(SUB));
-    expect([read.subscription, put.subscription?.state, await client.call(pushTest()), await client.call(deletePushSubscription())])
+    const put = await client.call(putPushSubscription(SUB, PUT_ID));
+    expect([read.subscription, put.subscription?.state, await client.call(pushTest(TEST_ID)), await client.call(deletePushSubscription(REMOVE_ID))])
       .toEqual([null, "ok", null, null]);
-    expect(f.requests.map((request) => request.method + " " + request.path + " " + new TextDecoder().decode(request.body))).toEqual([
+    expect(f.requests.map((request) => request.method + " " + request.path + (request.query === "" ? "" : "?" + request.query) + " "
+      + new TextDecoder().decode(request.body))).toEqual([
       "GET /v1/push ",
-      'PUT /v1/push/subscription {"auth":"' + SUB.auth + '","endpoint":"http://127.0.0.1:7446/push/tok","p256dh":"' + SUB.p256dh + '"}',
-      "POST /v1/push/test {}",
-      "DELETE /v1/push/subscription ",
+      'PUT /v1/push/subscription {"auth":"' + SUB.auth + '","endpoint":"http://127.0.0.1:7446/push/tok","p256dh":"' + SUB.p256dh + '","write_id":"' + PUT_ID + '"}',
+      'POST /v1/push/test {"write_id":"' + TEST_ID + '"}',
+      "DELETE /v1/push/subscription?write_id=" + REMOVE_ID + " ",
     ]);
     expect(f.requests.every((request) => (request.headers["signature-input"] ?? "").includes('keyid="7c1e2b9a40d3.sig"'))).toBe(true);
-    // None names an answer or a message: each signs under no id of its own.
-    expect(journalled).toEqual([]);
+    // None names an answer or a message: the read signs under no id of its own, and each write under its own, journalled as a write's before it left.
+    expect(journalled).toEqual(["write " + PUT_ID, "write " + TEST_ID, "write " + REMOVE_ID]);
   });
 });
 
@@ -632,7 +648,10 @@ describe("WireModelsContractTests.swift", () => {
   // the body of a decision's undo, with the Swift's hold. The Swift test's
   // other bodies (the build's approval, the refresh and the revocation) have
   // no counterpart: the web makes none of those calls (the design, 5.5 and
-  // section 8, "Not carried over").
+  // section 8, "Not carried over"). Since W7's Task 8 (John's decision J54)
+  // the bodies of the writes that are no answer and no message hold one key
+  // more than the Swift's, `write_id`, the last of each (C3.1), and since
+  // its Task 50 the two bodies of a chat opened without a hold do as well.
   it("everyBodyWritesEveryKeyItsCallNames", () => {
     const digest = "d".repeat(64);
     const uuid = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10";
@@ -645,13 +664,13 @@ describe("WireModelsContractTests.swift", () => {
       path: "swipe" }, digest), uuid)))
       .toBe('{"answer_id":"' + uuid + '","choice":"2","condition":null,"display_digest":"' + digest + '",'
         + '"given_at":"2026-11-07T22:20:05.123Z","hold_ms":6000,"outbox":false,"path":"swipe"}');
-    expect(text(more(STQ, 3000))).toBe('{"hold_ms":3000}');
-    expect(text(drop(STQ, digest, 6000))).toBe('{"confirmed":true,"display_digest":"' + digest + '","hold_ms":6000}');
-    expect(text(markRead(POLL, true, "noise", 3000))).toBe('{"hold_ms":3000,"read":true,"reason":"noise"}');
-    expect(text(markRead(POLL, false, null, 0))).toBe('{"hold_ms":0,"read":false,"reason":null}');
-    expect(text(markReadBatch(["page:0123456789abcdef0123456789abcdef", "pipe:scanner-silent:1"], 3000)))
-      .toBe('{"hold_ms":3000,"ids":["page:0123456789abcdef0123456789abcdef","pipe:scanner-silent:1"]}');
-    expect(text(markReadBatch([], 0))).toBe('{"hold_ms":0,"ids":[]}');
+    expect(text(more(STQ, 3000, W))).toBe('{"hold_ms":3000,"write_id":"' + W + '"}');
+    expect(text(drop(STQ, digest, 6000, W))).toBe('{"confirmed":true,"display_digest":"' + digest + '","hold_ms":6000,"write_id":"' + W + '"}');
+    expect(text(markRead(POLL, true, "noise", 3000, W))).toBe('{"hold_ms":3000,"read":true,"reason":"noise","write_id":"' + W + '"}');
+    expect(text(markRead(POLL, false, null, 0, W))).toBe('{"hold_ms":0,"read":false,"reason":null,"write_id":"' + W + '"}');
+    expect(text(markReadBatch(["page:0123456789abcdef0123456789abcdef", "pipe:scanner-silent:1"], 3000, W)))
+      .toBe('{"hold_ms":3000,"ids":["page:0123456789abcdef0123456789abcdef","pipe:scanner-silent:1"],"write_id":"' + W + '"}');
+    expect(text(markReadBatch([], 0, W))).toBe('{"hold_ms":0,"ids":[],"write_id":"' + W + '"}');
     // Text is sent as the person wrote it: leading and trailing white space and combining marks stay (C0.4).
     expect(canonicalBytes(answer(POLL, answerBody({ answer_id: uuid, choice: "A", condition: " e\u0301 ", given_at: given, hold_ms: 0, outbox: false,
       path: "screen" }, digest), uuid).body))
@@ -666,12 +685,12 @@ describe("WireModelsContractTests.swift", () => {
       .toEqual(utf8('{"as_command":false,"confirm":null,"hold_ms":0,"message_id":"' + uuid + '","shown_message_id":null,"text":"  e\u0301\\n\\n"}'));
     expect(text(resendMessage(CHAT, uuid, { resend_id: uuid, hold_ms: 3000, shown_message_id: null }, uuid)))
       .toBe('{"hold_ms":3000,"resend_id":"' + uuid + '","shown_message_id":null}');
-    expect(text(startChat("5e6f7a8b-1794003600"))).toBe('{"session":"5e6f7a8b-1794003600"}');
-    expect(text(openChat(STQ))).toBe("{}");
+    expect(text(startChat("5e6f7a8b-1794003600", W))).toBe('{"session":"5e6f7a8b-1794003600","write_id":"' + W + '"}');
+    expect(text(openChat(STQ, W))).toBe('{"write_id":"' + W + '"}');
     expect(text(presence({ foreground: true, touched_at: "2026-11-07T22:20:05.123Z" }))).toBe('{"foreground":true,"touched_at":"2026-11-07T22:20:05.123Z"}');
     expect(text(presence({ foreground: false, touched_at: null }))).toBe('{"foreground":false,"touched_at":null}');
-    expect(text(approveRouter("a".repeat(40)))).toBe('{"commit":"' + "a".repeat(40) + '"}');
-    expect(text(undoDecision("nix-steward", "D-3", 10000))).toBe('{"confirmed":true,"hold_ms":10000}');
+    expect(text(approveRouter("a".repeat(40), W))).toBe('{"commit":"' + "a".repeat(40) + '","write_id":"' + W + '"}');
+    expect(text(undoDecision("nix-steward", "D-3", 10000, W))).toBe('{"confirmed":true,"hold_ms":10000,"write_id":"' + W + '"}');
   });
 });
 
@@ -725,7 +744,12 @@ describe("GatewayClientContractTests.swift", () => {
   // on-screen read, a session's detail and a steward's are this client's own.
   // Since W5's Task 9 the Swift's two rows of the history and its row of the
   // decision's undo are here as well, and since its Task 12 the rows of the
-  // router's review and of its approval, with the Swift's commit.
+  // router's review and of its approval, with the Swift's commit. Since W7's
+  // Task 8 (John's decision J54) the rows of the writes that are no answer and
+  // no message differ from the Swift's by their `write_id` (C3.1): in the
+  // body, or for the Undo of a hold in the query, and as the journal's id.
+  // Since its Task 50 the two rows of a chat opened without a hold are of
+  // them.
   it("everyCallOfC31", () => {
     const digest = "a".repeat(64);
     const MESSAGE_ID = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", RESEND_ID = "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a";
@@ -738,22 +762,24 @@ describe("GatewayClientContractTests.swift", () => {
       [shape(readItem(STQ)), "GET /v1/items/stq:ingest-steward:ingest-2 sig"],
       [shape(readItemByTag("4eb450bb3e22b520")), "GET /v1/items?tag=4eb450bb3e22b520 sig"],
       [shape(answer(POLL, s1, ANSWER_ID)), "POST /v1/items/qna:2b3b5c56de32/answer " + S1_BODY + " sig journal answer " + ANSWER_ID],
-      [shape(cancelHold(HOLD)), "DELETE /v1/holds/6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b sig"],
+      [shape(cancelHold(HOLD, W)), "DELETE /v1/holds/6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b?write_id=" + W + " sig journal write " + W],
       [shape(reply(POLL, { message_id: REPLY_ID, text: "x", display_digest: digest, hold_ms: 3000 }, REPLY_ID)),
         'POST /v1/items/qna:2b3b5c56de32/reply {"display_digest":"' + digest + '","hold_ms":3000,"message_id":"' + REPLY_ID + '","text":"x"} sig journal message '
         + REPLY_ID],
-      [shape(more(STQ, 3000)), 'POST /v1/items/stq:ingest-steward:ingest-2/more {"hold_ms":3000} sig'],
-      [shape(drop(STQ, digest, 3000)),
-        'POST /v1/items/stq:ingest-steward:ingest-2/drop {"confirmed":true,"display_digest":"' + digest + '","hold_ms":3000} sig'],
-      [shape(markRead(POLL, true, "noise", 3000)), 'POST /v1/items/qna:2b3b5c56de32/read {"hold_ms":3000,"read":true,"reason":"noise"} sig'],
-      [shape(markReadBatch(["page:0123456789abcdef0123456789abcdef"], 0)),
-        'POST /v1/items/read {"hold_ms":0,"ids":["page:0123456789abcdef0123456789abcdef"]} sig'],
+      [shape(more(STQ, 3000, W)), 'POST /v1/items/stq:ingest-steward:ingest-2/more {"hold_ms":3000,"write_id":"' + W + '"} sig journal write ' + W],
+      [shape(drop(STQ, digest, 3000, W)),
+        'POST /v1/items/stq:ingest-steward:ingest-2/drop {"confirmed":true,"display_digest":"' + digest + '","hold_ms":3000,"write_id":"' + W
+        + '"} sig journal write ' + W],
+      [shape(markRead(POLL, true, "noise", 3000, W)),
+        'POST /v1/items/qna:2b3b5c56de32/read {"hold_ms":3000,"read":true,"reason":"noise","write_id":"' + W + '"} sig journal write ' + W],
+      [shape(markReadBatch(["page:0123456789abcdef0123456789abcdef"], 0, W)),
+        'POST /v1/items/read {"hold_ms":0,"ids":["page:0123456789abcdef0123456789abcdef"],"write_id":"' + W + '"} sig journal write ' + W],
       [shape(heldChat(POLL, { message_id: CHAT_ID, display_digest: digest, text: null, as_command: false, hold_ms: 3000 }, CHAT_ID)),
         'POST /v1/items/qna:2b3b5c56de32/chat {"as_command":false,"display_digest":"' + digest + '","hold_ms":3000,"message_id":"' + CHAT_ID
         + '","text":null} sig journal message ' + CHAT_ID],
-      [shape(openChat(STQ)), "POST /v1/items/stq:ingest-steward:ingest-2/chat {} sig"],
-      [shape(chatDone(CHAT, 3000)), 'POST /v1/chats/chat:48d63b54-1793914207/done {"hold_ms":3000} sig'],
-      [shape(startChat("6f7a8b9c-1794003700")), 'POST /v1/chats {"session":"6f7a8b9c-1794003700"} sig'],
+      [shape(openChat(STQ, W)), 'POST /v1/items/stq:ingest-steward:ingest-2/chat {"write_id":"' + W + '"} sig journal write ' + W],
+      [shape(chatDone(CHAT, 3000, W)), 'POST /v1/chats/chat:48d63b54-1793914207/done {"hold_ms":3000,"write_id":"' + W + '"} sig journal write ' + W],
+      [shape(startChat("6f7a8b9c-1794003700", W)), 'POST /v1/chats {"session":"6f7a8b9c-1794003700","write_id":"' + W + '"} sig journal write ' + W],
       [shape(chatMessages(CHAT, 1043, 200)), "GET /v1/chats/chat:48d63b54-1793914207/messages?before=1043&limit=200 sig"],
       [shape(chatMessages(CHAT, null)), "GET /v1/chats/chat:48d63b54-1793914207/messages?limit=200 sig"],
       [shape(postMessage(CHAT, { message_id: MESSAGE_ID, text: "Append speed most, size least. Keep it greppable.", as_command: false, confirm: null,
@@ -763,7 +789,7 @@ describe("GatewayClientContractTests.swift", () => {
       [shape(resendMessage(CHAT, MESSAGE_ID, { resend_id: RESEND_ID, hold_ms: 3000, shown_message_id: null }, RESEND_ID)),
         "POST /v1/chats/chat:48d63b54-1793914207/messages/" + MESSAGE_ID + '/resend {"hold_ms":3000,"resend_id":"' + RESEND_ID
         + '","shown_message_id":null} sig journal message ' + RESEND_ID],
-      [shape(typeDigest("nix-steward", 3000)), 'POST /v1/stewards/nix-steward/digest {"hold_ms":3000} sig'],
+      [shape(typeDigest("nix-steward", 3000, W)), 'POST /v1/stewards/nix-steward/digest {"hold_ms":3000,"write_id":"' + W + '"} sig journal write ' + W],
       [shape(fleet()), "GET /v1/fleet sig"],
       [shape(pane("48d63b54-1793914207")), "GET /v1/sessions/48d63b54-1793914207/pane sig"],
       [shape(sessionsRead(["7f6e5d4c-1794002400", "48d63b54-1793914207"])), "GET /v1/sessions?ids=7f6e5d4c-1794002400,48d63b54-1793914207 sig"],
@@ -772,9 +798,10 @@ describe("GatewayClientContractTests.swift", () => {
       [shape(history({ since: "2026-10-08T22:20:05.123Z", q: "retry gpu-7", limit: 200, cursor: "c/1" })),
         "GET /v1/history?since=2026-10-08T22:20:05.123Z&q=retry%20gpu-7&limit=200&cursor=c%2F1 sig"],
       [shape(history({ since: "2026-10-08T22:20:05.123Z" })), "GET /v1/history?since=2026-10-08T22:20:05.123Z sig"],
-      [shape(undoDecision("nix-steward", "D-3", 3000)), 'POST /v1/decisions/nix-steward/D-3/undo {"confirmed":true,"hold_ms":3000} sig'],
+      [shape(undoDecision("nix-steward", "D-3", 3000, W)),
+        'POST /v1/decisions/nix-steward/D-3/undo {"confirmed":true,"hold_ms":3000,"write_id":"' + W + '"} sig journal write ' + W],
       [shape(routerReview()), "GET /v1/router sig"],
-      [shape(approveRouter(COMMIT)), 'POST /v1/router/approve {"commit":"' + COMMIT + '"} sig'],
+      [shape(approveRouter(COMMIT, W)), 'POST /v1/router/approve {"commit":"' + COMMIT + '","write_id":"' + W + '"} sig journal write ' + W],
     ];
     for (const [made, expected] of calls) expect(made).toBe(expected);
   });
@@ -826,16 +853,21 @@ describe("the journal's id of every call (the design, 5.5; Review Focus 3)", () 
     pushTest: () => pushTest(),
   };
 
-  // The id of its own a body names, and what it is journalled as (C0.5): an
-  // answer's `answer_id`; a message's `message_id`; and a Send again's
-  // `resend_id`, which becomes the new message's id (C3.4). A key that holds
-  // no string names none.
-  function idOf(body: JsonValue | null): { id: string; kind: "answer" | "message" } | null {
+  // The id of its own a call names, and what it is journalled as (C0.5): an
+  // answer's `answer_id`; a message's `message_id`; a Send again's
+  // `resend_id`, which becomes the new message's id (C3.4); and the
+  // `write_id` of a write that is neither (C3.1), in its body or, for a call
+  // that sends none, in its query. A key that holds no string names none.
+  function idOf(call: Endpoint<unknown>): { id: string; kind: "answer" | "message" | "write" } | null {
+    const inQuery = call.query.find(([name]) => name === "write_id")?.[1];
+    if (inQuery !== undefined) return { id: inQuery, kind: "write" };
+    const body = call.body;
     if (body === null || typeof body !== "object" || Array.isArray(body)) return null;
-    const { answer_id: answerId, message_id: messageId, resend_id: resendId } = body;
+    const { answer_id: answerId, message_id: messageId, resend_id: resendId, write_id: writeId } = body;
     if (typeof answerId === "string") return { id: answerId, kind: "answer" };
     if (typeof messageId === "string") return { id: messageId, kind: "message" };
-    return typeof resendId === "string" ? { id: resendId, kind: "message" } : null;
+    if (typeof resendId === "string") return { id: resendId, kind: "message" };
+    return typeof writeId === "string" ? { id: writeId, kind: "write" } : null;
   }
 
   it("everyWriteThatCarriesAnIdNamesItForTheJournal", () => {
@@ -846,12 +878,72 @@ describe("the journal's id of every call (the design, 5.5; Review Focus 3)", () 
     const journalled: string[] = [];
     for (const [name, build] of Object.entries(SAMPLES)) {
       const call = build();
-      expect(call.journal, name).toEqual(idOf(call.body));
-      if (call.journal !== null) journalled.push(name + " " + call.journal.kind + " " + call.journal.id);
+      expect(call.journal, name).toEqual(idOf(call));
+      if (call.journal !== null && call.journal.kind !== "write") journalled.push(name + " " + call.journal.kind + " " + call.journal.id);
     }
-    // The five that sign under an id of their own, each under the id its body carries.
+    // The five that sign under an answer's or a message's id, each under the id its body carries; those that sign under a
+    // write's, each under an id the call made, are everyWriteNamesItsJournalId's.
     expect(journalled).toEqual(["answer answer " + ANSWER_ID, "reply message " + REPLY_ID, "heldChat message " + CHAT_ID, "postMessage message " + REPLY_ID,
       "resendMessage message " + CHAT_ID]);
+  });
+
+  // John's decision J54 (W7's Task 8; C3.1's `write_id`): every signed write
+  // that is no answer and no message names an id of the device's making, in
+  // its body or, for a DELETE, in its query, and that id is what the journal
+  // records before the request is signed, as a write's. The table is every
+  // such call, each built with the id it is handed, or with a new one.
+  const WRITES: Record<string, (writeId?: string) => Endpoint<unknown>> = {
+    more: (id) => more(STQ, 3000, id),
+    drop: (id) => drop(STQ, D, 3000, id),
+    notAQuestion: (id) => markRead(POLL, true, "noise", 3000, id),
+    markRead: (id) => markRead(POLL, true, "read", 3000, id),
+    markReadBatch: (id) => markReadBatch(["page:0123456789abcdef0123456789abcdef"], 3000, id),
+    markUnread: (id) => markRead(POLL, false, null, 3000, id),
+    undoDecision: (id) => undoDecision("nix-steward", "D-3", 3000, id),
+    chatDone: (id) => chatDone(CHAT, 3000, id),
+    typeDigest: (id) => typeDigest("nix-steward", 3000, id),
+    cancelHold: (id) => cancelHold(HOLD, id),
+    approveRouter: (id) => approveRouter("9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d", id),
+    putPushSubscription: (id) => putPushSubscription({ endpoint: "http://127.0.0.1:7446/push/tok", p256dh: "p".repeat(87), auth: "a".repeat(22) }, id),
+    deletePushSubscription: (id) => deletePushSubscription(id),
+    pushTest: (id) => pushTest(id),
+    // W7's Task 50: a chat opened without a hold, from an item and by its session.
+    openChat: (id) => openChat(STQ, id),
+    startChat: (id) => startChat("6f7a8b9c-1794003700", id),
+  };
+
+  // The ids a call carries as its write's: its body's `write_id`, or for a DELETE, which sends no body, each `write_id` of its query.
+  function carried(call: Endpoint<unknown>): unknown[] {
+    if (call.method === "DELETE") return call.query.filter(([name]) => name === "write_id").map(([, value]) => value);
+    return call.body !== null && typeof call.body === "object" && !Array.isArray(call.body) && "write_id" in call.body ? [call.body["write_id"]] : [];
+  }
+
+  it("everyWriteNamesItsJournalId", () => {
+    for (const [name, build] of Object.entries(WRITES)) {
+      const call = build(W);
+      expect([name, call.journal, carried(call)]).toEqual([name, { id: W, kind: "write" }, [W]]);
+      // A DELETE names it in its query and sends no body; any other in its body, with no query.
+      if (call.method === "DELETE") expect([name, call.body, call.query]).toEqual([name, null, [["write_id", W]]]);
+      else expect([name, call.query]).toEqual([name, []]);
+      // Built with no id handed in, each call makes its own: a lowercase UUID v4, new every time, and the journal's is the one it carries.
+      const first = build(), second = build();
+      expect([name, isUuid(first.journal?.id ?? ""), first.journal?.kind, carried(first)]).toEqual([name, true, "write", [first.journal?.id]]);
+      expect(second.journal?.id, name).not.toBe(first.journal?.id);
+      // An id out of form builds no call, so nothing is journalled and nothing sent.
+      for (const other of [W.toUpperCase(), W + " ", W.replace("-4e5f-", "-1e5f-"), ""]) expect(outOfForm(() => build(other)).message, name + " " + other).toBe("a write id out of form");
+    }
+    // The table is whole: of every call that is no read, each names an id for
+    // the journal but two, the pairing, which is signed before the device has
+    // an id, and presence, of which hera makes no record (C2.4). Until W7's
+    // Task 50 a chat opened without a hold, from an item and by its session,
+    // named none either.
+    const built = Object.entries(SAMPLES).map(([name, build]) => ({ name, call: build() })).filter(({ call }) => call.method !== "GET");
+    expect(built.filter(({ call }) => call.journal === null).map(({ name }) => name)).toEqual(["pair", "presence"]);
+    // And those journalled as a write are the constructors of the table above, and no other.
+    expect(built.filter(({ call }) => call.journal?.kind === "write").map(({ name }) => name).sort())
+      .toEqual([...new Set(Object.keys(WRITES).map((name) => (name === "notAQuestion" || name === "markUnread" ? "markRead" : name)))].sort());
+    // No read names one: `GET /v1/push` is the fourth of web push's calls, and writes nothing.
+    expect(Object.entries(SAMPLES).map(([, build]) => build()).filter((call) => call.method === "GET" && (call.journal !== null || carried(call).length > 0))).toEqual([]);
   });
 
   // One door for a signed request, and the journal stands in it (the plan's

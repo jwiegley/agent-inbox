@@ -4,7 +4,7 @@
 // screen opens and shuts them there and draws what it says. The tests are
 // this plan's own.
 import { describe, expect, it } from "vitest";
-import { focusGoesBack, StreamOver } from "../../../src/core/stream/over";
+import { focusAtShut, focusGoesBack, StreamOver } from "../../../src/core/stream/over";
 
 // A record over rows whose versions have moved as `moves` says, by item id; a row that is not drawn is not in it.
 function overOf(moves: Map<string, number>): { over: StreamOver; changes: () => number } {
@@ -108,5 +108,45 @@ describe("what stands over the list", () => {
   it("theOpenerTakesTheFocusBackOnlyWhereTheShuttingLeftItNowhere", () => {
     expect(focusGoesBack("nowhere")).toBe(true);
     expect(focusGoesBack("elsewhere")).toBe(false);
+  });
+
+  // W7's Task 16: the menu of an item's screen gives its opener, the bar's More, the focus back by the same rule, and not whatever has the focus. Where the
+  // focus stands is read off the page as the screen comes to it (focusAtShut): `nowhere` while no element has it or the page's body does, which is where it
+  // falls once the entry that had it has gone with the menu; `elsewhere` on any other element. The elements are the page's, and stand here as objects.
+  it("anItemsMenuGivesTheFocusBackOnlyWhereTheShuttingLeftItNowhere", () => {
+    const body = { tag: "body" }, more = { tag: "button" }, option = { tag: "button" }, cancel = { tag: "button" };
+    // An entry of the menu was chosen, or Escape shut it, or a press on nothing did: the entry that had the focus is gone, and the body has it, or nothing does.
+    expect([focusAtShut(body, body), focusAtShut(null, body)]).toEqual(["nowhere", "nowhere"]);
+    expect([focusGoesBack(focusAtShut(body, body)), focusGoesBack(focusAtShut(null, body))]).toEqual([true, true]);
+    // A press on another control shut it, an option of the answer bar: that control has the focus, and keeps it.
+    expect([focusAtShut(option, body), focusGoesBack(focusAtShut(option, body))]).toEqual(["elsewhere", false]);
+    // The menu's Drop opened its confirmation in the drawing that shut the menu: the focus is in that sheet, on its Cancel, and stays there.
+    expect(focusGoesBack(focusAtShut(cancel, body))).toBe(false);
+    // More itself was pressed to shut it, in a browser that gives a pressed button the focus: it has the focus already, and is given nothing.
+    expect(focusGoesBack(focusAtShut(more, body))).toBe(false);
+    // A page with no body yet holds the focus nowhere while no element has it, and elsewhere on any element.
+    expect([focusAtShut(null, null), focusAtShut(more, null)]).toEqual(["nowhere", "elsewhere"]);
+  });
+
+  // W7's Task 16: what stands over the list at a press, by its kind, for Escape's order on the stream (escapeOrder of ui/keys.ts): the review in every
+  // layout and the filter in one column a sheet, the filter beside a detail a panel, a row's menu a menu while its row is drawn for the version it was
+  // opened on, and nothing otherwise. It is read at the press, as `covers` is, and agrees with it.
+  it("whatStandsOverTheListIsNamedByItsKindAtAPress", () => {
+    const moves = new Map([[A, 0]]);
+    const { over } = overOf(moves);
+    const kinds = (): unknown[] => (["one", "two", "three"] as const).map((layout) => over.kind(layout));
+    expect([kinds(), over.covers()]).toEqual([[null, null, null], false]);
+    over.toggleFilter();
+    expect([kinds(), over.covers()]).toEqual([["sheet", "panel", "panel"], true]);
+    over.review();
+    expect([kinds(), over.covers()]).toEqual([["sheet", "sheet", "sheet"], true]);
+    over.toggleMenu(A, 0);
+    expect([kinds(), over.covers()]).toEqual([["menu", "menu", "menu"], true]);
+    // A menu whose row was drawn anew for another version stands no more, before the next drawing lets go of it.
+    moves.set(A, 1);
+    expect([kinds(), over.covers()]).toEqual([[null, null, null], false]);
+    moves.set(A, 0);
+    over.shut();
+    expect([kinds(), over.covers()]).toEqual([[null, null, null], false]);
   });
 });

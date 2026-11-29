@@ -9,8 +9,9 @@
 // while the page keeps an active key and `unpaired` while it keeps none.
 //
 // The pairing in force has one client, which signs as its key and writes
-// each answer's and each message's id to the app's journal before it signs
-// it (the design, 5.5), and one engine over that client, which syncs while
+// each answer's and each message's id, and the id of every other write it
+// signs (C3.1's `write_id`), to the app's journal before it signs it (the
+// design, 5.5), and one engine over that client, which syncs while
 // the page is visible and fills the cells. They are made when an active key
 // is read, at the start or once hera has taken a pairing, and they end
 // together:
@@ -29,8 +30,13 @@
 // device the database names, or unpaired where it names none. It learns of
 // it from hera, at the old device's revocation, and by looking: at each sync
 // and each time it is shown, it reads which key is the database's active
-// one. Each of these changes of what is in force is made one at a time, in
-// the order asked.
+// one, and again where its engine finds the cache replaced or emptied under
+// it, before the engine takes its place there and signs its next sync
+// (sync.ts, `onMoved`): a sync that was on its way when another window
+// wiped or paired begins no new one, so only that look keeps it from
+// signing once more as the old device and from writing into stores that are
+// its no more. Each of these changes of what is in force is made one at a
+// time, in the order asked.
 //
 // The pairing in force has one watch too (security/watch.ts), which makes
 // the device's three checks (5.5): it is made where the engine is and
@@ -72,7 +78,7 @@
 // the engine that carries counts, a page's and a `counts` frame's alike, and
 // to 0 once a revocation's wipe was made.
 //
-// The screens read the cells and call the four methods. Nothing here draws.
+// The screens read the cells and call the methods. Nothing here draws.
 import { KeyStore, fingerprint } from "../crypto/key";
 import type { ActiveKey } from "../crypto/key";
 import { GatewayClient } from "../net/client";
@@ -98,6 +104,7 @@ import type { Health } from "../wire/health";
 import type { Item } from "../wire/item";
 import type { Counts } from "../wire/sync";
 import { PairingFlow } from "./pairingFlow";
+import type { PairingStep } from "./pairingFlow";
 import { InboxSession } from "./session";
 import type { ScreenNow } from "./session";
 import { UpdateWatch } from "./update";
@@ -152,6 +159,17 @@ export interface AppEnv {
 // - paired: it keeps one, and an engine works for it.
 export type Phase = "starting" | "unpaired" | "paired";
 
+// Whether a pairing screen stands in the frame's place, for a page in
+// `phase` whose pairing flow is at `step`: while the page is unpaired; from
+// a code's offer to the end of its attempt, whatever the page; and over a
+// paired page while `again`, John having asked to pair the browser again
+// from a rewound audit's alarm (J51; `InboxApp.pairAgain`), through its
+// paste field and a failed attempt's line. A page that has not started
+// draws none for the asking.
+export function pairingInFront(phase: Phase, step: PairingStep["name"], again: boolean): boolean {
+  return phase === "unpaired" || step === "ready" || step === "posting" || step === "confirm" || (phase === "paired" && again);
+}
+
 // This device, as Settings shows it.
 export interface DeviceSummary {
   deviceId: string;
@@ -169,7 +187,7 @@ const TAKEN: Connection = { ...NO_CONNECTION, fault: "internal" };
 // What a session is opened on where the cache could not be read, and was emptied: nothing, and no sync yet.
 const NO_CACHE: CacheSnapshot = { cursor: 0, items: [], counts: null, health: null, roster: null, syncedAt: null };
 
-// What the cell of the alarms reads while no pairing is in force: none, and always this one list.
+// What each cell of the alarms reads while no pairing is in force: none, and always this one list.
 const NO_ALARMS: DeviceAlarm[] = [];
 
 // The functions of AppEnv, each to be called with no receiver.
@@ -273,8 +291,9 @@ export class InboxApp {
   readonly session: Cell<InboxSession | null> = new Cell<InboxSession | null>(null);
   // The answer journal (the design, 5.5; security/journal.ts), over the
   // page's database: the one object every client of a pairing in force
-  // records under before it signs an answer's or a message's id. The store
-  // is the browser's, so a row another tab wrote is held here too (7.8).
+  // records under before it signs an answer's, a message's or another
+  // write's id. The store is the browser's, so a row another tab wrote is
+  // held here too (7.8).
   readonly journal: Journal;
   // The watch of the pairing in force, which makes the device's three checks
   // at each change of the engine (5.5; security/watch.ts); null without a
@@ -284,6 +303,10 @@ export class InboxApp {
   // first: Health shows them first, and the freshness line counts them. []
   // without a pairing.
   readonly alarms: Cell<DeviceAlarm[]> = new Cell<DeviceAlarm[]>(NO_ALARMS);
+  // The device alarms John acknowledged in the last 30 days, as that watch
+  // holds them, latest acknowledged first: Health lists them under those
+  // that stand (J50). [] without a pairing.
+  readonly acknowledgedAlarms: Cell<DeviceAlarm[]> = new Cell<DeviceAlarm[]>(NO_ALARMS);
   // The page's watch of updates (the design, 9.3; app/update.ts): whether
   // hera serves another bundle than the page's own, and John's Reload. One
   // for the page, made here, whatever pairing is in force.
@@ -292,6 +315,12 @@ export class InboxApp {
   // push.ts); null without a pairing, from a pairing's end until the next is
   // opened, and in a page that was handed no push port.
   readonly push: Cell<PushModel | null> = new Cell<PushModel | null>(null);
+  // Whether John asked to pair this browser again, from the control of a
+  // rewound audit's alarm (J51): the pairing screen then stands over the
+  // paired page with its paste field (`pairingInFront`). False at the start,
+  // and again once he lets it go or the pairing it was asked of is the
+  // page's no more.
+  readonly pairAgain: Cell<boolean> = new Cell<boolean>(false);
 
   readonly #db: IDBDatabase;
   readonly #origin: string;
@@ -321,6 +350,8 @@ export class InboxApp {
   // for, settled or on its way: a pairing's push is read only after it. It
   // never rejects.
   #pushEnded: Promise<void> = Promise.resolve();
+  // The point of the key of the pairing that `pairAgain` was asked of; null while it is not asked.
+  #pairAgainOf: string | null = null;
 
   constructor(env: AppEnv) {
     this.#db = env.db;
@@ -431,10 +462,41 @@ export class InboxApp {
   }
 
   // John acknowledged the device alarm `id` (5.5): the store of the pairing
-  // in force notes when, and the alarm leaves `alarms` at once. Nothing is
-  // sent to hera. It never rejects, and does nothing without a pairing.
+  // in force notes when, and the alarm leaves `alarms` at once for
+  // `acknowledgedAlarms`. For a break of the audit chain the store adopts the
+  // broken record as the checkpoint with it, so that the next sync's checks
+  // go on past the break (J50; security/state.ts). Nothing is sent to hera.
+  // It never rejects, and does nothing without a pairing.
   acknowledge(id: string): Promise<void> {
     return this.#inForce?.watch.acknowledge(id) ?? Promise.resolve();
+  }
+
+  // John pressed the control of a rewound audit's alarm (J51), which takes
+  // no acknowledgement: the pairing screen is asked to stand over the paired
+  // page, where a pairing link is pasted. `pairAgain` turns true while a
+  // pairing is in force, and nothing happens otherwise: an unpaired page
+  // shows that screen already. Nothing is sent to hera, and nothing of the
+  // pairing in force changes until hera has taken a new one. It never
+  // rejects.
+  //
+  // It is asked of the pairing in force, and is let go where that pairing
+  // is the page's no more (`#open`): at a new pairing's commit, at a
+  // revocation, and once the page runs under a key another window paired.
+  // An attempt that failed, and a commit that found nothing to make, leave
+  // the page under the same key, and the screen that was asked for stands.
+  askPairAgain(): Promise<void> {
+    const inForce = this.#inForce;
+    if (this.phase.get() === "paired" && inForce !== null) {
+      this.#pairAgainOf = inForce.point;
+      this.pairAgain.set(true);
+    }
+    return Promise.resolve();
+  }
+
+  // John let the pairing screen go that he asked for (`askPairAgain`): the paired page stands as it did, its alarm with it.
+  leavePairAgain(): void {
+    this.#pairAgainOf = null;
+    this.pairAgain.set(false);
   }
 
   // Takes the code of a pairing link the page was opened with. Nothing is sent before the tap (5.2).
@@ -494,6 +556,8 @@ export class InboxApp {
     if (this.#inForce !== null) this.#end(this.#inForce);
     if (this.#closed) return;
     const paired = await this.#activeDevice();
+    // A pairing that was to be made again (`askPairAgain`) is the page's no more: the screen that was asked for goes with it.
+    if (this.#pairAgainOf !== null && paired?.key.point !== this.#pairAgainOf) this.leavePairAgain();
     if (paired === null) {
       this.#unpaired();
       return;
@@ -604,6 +668,8 @@ export class InboxApp {
       },
       auditAfter: () => watch.auditAfter(),
       onRevoked: () => this.#revoked(inForce),
+      // The cache moved under the engine: is the key it runs under still the database's? Where it is not, the engine is stopped here.
+      onMoved: () => this.#follow(),
       checkDigests,
       onDigestMismatch: this.#fn.onDigestMismatch,
       onFault: this.#fn.onFault,
@@ -619,15 +685,21 @@ export class InboxApp {
         this.connection.set(told(connection));
         session.connectionChanged(engine.state.get().name, connection);
       }),
-      engine.unreadable.subscribe((count) => this.unreadable.set(count)),
-      // What a listener of the app's alarms throws goes back through the watch's own set, to `sessionFault`.
+      engine.unreadable.subscribe((count) => {
+        // The session first, which lets go of every copy it read before an event that could not be read (app/session.ts, `couldNotRead`).
+        session.couldNotRead(count);
+        this.unreadable.set(count);
+      }),
+      // What a listener of the app's alarms, standing or acknowledged, throws goes back through the watch's own set, to `sessionFault`.
       watch.alarms.subscribe((alarms) => this.alarms.set(alarms)),
+      watch.acknowledged.subscribe((alarms) => this.acknowledgedAlarms.set(alarms)),
     ];
     const inForce: InForce = { deviceId: key.deviceId, point: key.point, client, cache, engine, session, watch, unmirror: () => mirrors.forEach((end) => end()) };
     this.#inForce = inForce;
     this.session.set(session);
     this.#guarded(() => this.watch.set(watch), sessionFault);
     this.#guarded(() => this.alarms.set(watch.alarms.get()), sessionFault);
+    this.#guarded(() => this.acknowledgedAlarms.set(watch.acknowledged.get()), sessionFault);
     this.#guarded(() => this.push.set(push), sessionFault);
     // What the cache held: shown, and neither set as the badge nor heard as
     // the bundle hera serves, which only a change of the engine says (`#changed`).
@@ -860,6 +932,7 @@ export class InboxApp {
     const told = (error: unknown): void => this.#sessionFault(error, () => undefined);
     this.#guarded(() => this.watch.set(null), told);
     this.#guarded(() => this.alarms.set(NO_ALARMS), told);
+    this.#guarded(() => this.acknowledgedAlarms.set(NO_ALARMS), told);
     this.#guarded(() => this.push.set(null), told);
     this.session.set(null);
     this.syncState.set(NO_STATE);

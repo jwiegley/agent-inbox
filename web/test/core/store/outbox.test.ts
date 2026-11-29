@@ -26,7 +26,7 @@ import type { Shown } from "../../../src/core/item/copies";
 import { Cache } from "../../../src/core/store/cache";
 import { committed, openDb, requested } from "../../../src/core/store/db";
 import { DraftStore } from "../../../src/core/store/drafts";
-import { OUTBOX_WINDOW_MS, Outbox, OutboxRefused } from "../../../src/core/store/outbox";
+import { OUTBOX_WINDOW_MS, Outbox, OutboxRefused, notSentOf, reviewOf } from "../../../src/core/store/outbox";
 import type { OutboxEntry } from "../../../src/core/store/outbox";
 import { decodeEvent } from "../../../src/core/wire/events";
 import { newUuid } from "../../../src/core/wire/ids";
@@ -75,7 +75,8 @@ const shown = (it: Item): Shown<Item> => new ItemCopies().show(it);
 // The device the outbox of these tests is kept for, and another.
 const DEVICE = "7c1e2b9a40d3", OTHER = "aaaaaaaaaaaa";
 
-const given = { key: "1", condition: null, path: "screen" as const, answerId: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", givenAt: "2026-11-07T22:20:05.123Z", holdMs: 3000 };
+const given = { key: "1", condition: null, path: "screen" as const, answerId: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", givenAt: "2026-11-07T22:20:05.123Z", holdMs: 3000,
+  tried: false };
 
 // The Swift tests' `now`, 2026-11-07T22:20:05.000Z, and the moment `millis` before it, in the wire's form.
 const NOW = T0;
@@ -107,10 +108,12 @@ beforeEach(async () => {
   drafts = new DraftStore(db);
 });
 
-// Answers `it` with `key` at `at`, under `id`, on the screen, and gives the id back.
-async function answer(it: Item, p: { key?: string; id?: string; at: string }, into: Outbox = outbox): Promise<string> {
+// Answers `it` with `key` at `at`, under `id`, on the screen, and gives the id
+// back: an answer no send of which was tried, unless `tried` says one was.
+async function answer(it: Item, p: { key?: string; id?: string; at: string; tried?: boolean }, into: Outbox = outbox): Promise<string> {
   const id = p.id ?? newUuid();
-  await into.enqueueAnswer(shown(it), { key: p.key ?? "1", condition: null, path: "screen", answerId: id, givenAt: p.at, holdMs: 3000 });
+  await into.enqueueAnswer(shown(it), { key: p.key ?? "1", condition: null, path: "screen", answerId: id, givenAt: p.at, holdMs: 3000,
+    tried: p.tried ?? false });
   return id;
 }
 
@@ -326,7 +329,7 @@ describe("OutboxContractTests.swift", () => {
     expect(digest).not.toBeNull();
     expect(digest).toBe(sample(STEWARD).display_digest);
     await outbox.enqueueAnswer(shown(steward), { key: "A", condition: "only on andoria-08", path: "keyboard",
-      answerId: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", givenAt: ago(5_000), holdMs: 6000 });
+      answerId: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", givenAt: ago(5_000), holdMs: 6000, tried: false });
     await message("Keep it greppable.", { id: "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", at: ago(4_000), holdMs: 0 });
     expect(await outbox.all()).toEqual([
       { id: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", kind: "answer", target: "stq:ingest-steward:ingest-2", key: "A",
@@ -360,7 +363,7 @@ describe("OutboxContractTests.swift", () => {
   it("textIsKeptByteForByte", async () => {
     const text = " Cafe\u0301 caf\u00E9\r\n\tline two \u{1D11E} \"quoted\" \\ end  ";
     const condition = "only if \u212B or \u00C5 ";
-    await outbox.enqueueAnswer(shown(sample(STEWARD)), { key: "A", condition, path: "screen", answerId: newUuid(), givenAt: ago(0), holdMs: 3000 });
+    await outbox.enqueueAnswer(shown(sample(STEWARD)), { key: "A", condition, path: "screen", answerId: newUuid(), givenAt: ago(0), holdMs: 3000, tried: false });
     await message(text, { at: ago(0) });
     const entries = await outbox.all();
     expect(entries.flatMap((entry) => (entry.text === null ? [] : [units(entry.text)]))).toEqual([units(text)]);
@@ -473,7 +476,7 @@ describe("OutboxContractTests.swift", () => {
     db = await openDb(factory);
     const first = new Outbox(db, DEVICE);
     await first.enqueueAnswer(shown(sample(STEWARD)), { key: "B", condition: "only on andoria-08", path: "keyboard",
-      answerId: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", givenAt: ago(700_000), holdMs: 6000 });
+      answerId: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", givenAt: ago(700_000), holdMs: 6000, tried: false });
     await message("Keep it greppable.", { id: "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", at: ago(60_000), holdMs: 0 }, first);
     const written = await first.all();
     db.close();
@@ -809,6 +812,122 @@ describe("the outbox, beside what the Swift holds", () => {
     const mine = await answer(sample(POLL), { at: ago(0) });
     outbox.end();
     await expect(outbox.markTried(mine)).rejects.toThrow("ended");
+  });
+
+  // An answer whose call got no answer before it was put here may be with
+  // hera, which answers a second POST of its id with the first's result
+  // (C3.1): it is entered with the mark, in the one write that enters it, as
+  // a message that was POSTed is (`enqueueMessage`), so that `take` never
+  // says of it that it is unsent for certain. One given while hera could not
+  // be reached carries no such key. The entry reads the same either way.
+  it("anAnswerEnteredAsTriedCarriesTheMarkAndTakeSaysFalseOfIt", async () => {
+    const lost = await answer(sample(POLL), { at: ago(2000), tried: true });
+    const offline = await answer(sample(STEWARD), { key: "A", at: ago(1000) });
+    const markOf = (value: unknown): unknown => (Object.hasOwn(value as object, "tried") ? (value as { tried: unknown }).tried : "no key");
+    expect(new Map((await records()).map(([key, value]) => [key, markOf(value)]))).toEqual(new Map<IDBValidKey, unknown>([[lost, true], [offline, "no key"]]));
+    expect((await outbox.all()).map((entry) => [entry.id, "tried" in entry])).toEqual([[lost, false], [offline, false]]);
+    expect(ids(await outbox.due(NOW))).toEqual([lost, offline]);
+    expect([await outbox.take(lost), await outbox.take(offline)]).toEqual([false, true]);
+  });
+
+  // The mark of a send that was never signed is taken off again (`untried`):
+  // the record is then as it was entered, and `take` says of it that it is
+  // unsent for certain. Only a mark that stands on that one send is taken
+  // off. One that an earlier send left, whose POST may have reached hera,
+  // one the entry was entered with, and one this build cannot tell the
+  // origin of, each stay, whatever send of the entry is taken back after.
+  it("onlyTheMarkOfTheOneSendThatWroteItIsTakenOff", async () => {
+    const recordOf = async (id: string): Promise<unknown> => (await records()).find(([key]) => key === id)?.[1];
+    const once = await answer(sample(POLL), { at: ago(4000) });
+    const entered = await recordOf(once);
+    expect(await outbox.markTried(once)).toBe(true);
+    await outbox.untried(once);
+    expect(await recordOf(once)).toEqual(entered);
+    // A second refusal of the store's, at the next flush, comes to the same.
+    expect(await outbox.markTried(once)).toBe(true);
+    await outbox.untried(once);
+    expect(await recordOf(once)).toEqual(entered);
+
+    // An earlier send's mark: that send's POST was made, and nothing takes its mark off.
+    const twice = await answer(sample(STEWARD), { key: "A", at: ago(3000) });
+    expect([await outbox.markTried(twice), await outbox.markTried(twice)]).toEqual([true, true]);
+    await outbox.untried(twice);
+    // An answer entered with the mark, its call lost before it was put here.
+    const lost = await answer(sample(MENU), { at: ago(2000), tried: true });
+    expect(await outbox.markTried(lost)).toBe(true);
+    await outbox.untried(lost);
+    // A message entered with the mark: no stored draft takes it, as before.
+    await outbox.enqueueMessage(HANDOVER, { ...said, givenAt: ago(1000), tried: true });
+    expect(await outbox.markTried(M)).toBe(true);
+    await outbox.untried(M);
+    expect(await outbox.moveMessageToDraft(M)).toBe("tried");
+    // A record marked and nothing more, as an earlier build's send left it, with no send marked since.
+    const older = newUuid();
+    await plant(older, { ...(entered as object), id: older, target: NOTICE, tried: true });
+    await outbox.untried(older);
+    expect((await records()).map(([key, value]) => [key, (value as { tried?: unknown }).tried]).sort())
+      .toEqual([[once, undefined], [twice, true], [lost, true], [M, true], [older, true]].sort());
+    expect([await outbox.take(once), await outbox.take(twice), await outbox.take(lost), await outbox.take(older)]).toEqual([true, false, false, false]);
+  });
+
+  // The mark is taken off this device's own entries alone, and an id the
+  // store holds nothing under changes nothing; once the pairing has ended
+  // nothing is written.
+  it("onlyAnEntryOfThisDeviceIsUnmarked", async () => {
+    const others = new Outbox(db, OTHER);
+    const theirs = await answer(sample(POLL), { at: ago(0) }, others);
+    expect(await others.markTried(theirs)).toBe(true);
+    await plant("stray", "a text");
+    const before = await records();
+    await outbox.untried(theirs);
+    await outbox.untried("stray");
+    await outbox.untried(newUuid());
+    expect(await records()).toEqual(before);
+    const mine = await answer(sample(POLL), { at: ago(0) });
+    expect(await outbox.markTried(mine)).toBe(true);
+    outbox.end();
+    await expect(outbox.untried(mine)).rejects.toThrow("ended");
+  });
+
+  // What the flow reads at every tick of a visible tab (ruling A5) is one
+  // reading: every entry, the answers that wait for John's review and their
+  // number by run, of one `getAll` in one read-only transaction on the store
+  // `outbox`, where there were three.
+  it("oneReadingIsOneTransaction", async () => {
+    await answer(sample(POLL), { at: ago(900_000) });
+    await answer(sample(MENU), { at: ago(30_000) });
+    await message("hi", { at: ago(0) });
+    // The database's `transaction`, counted: each one opened from here on, as it was asked for.
+    const opened: IDBTransaction[] = [];
+    const open = db.transaction.bind(db);
+    db.transaction = (...asked: Parameters<IDBDatabase["transaction"]>): IDBTransaction => {
+      const tx = open(...asked);
+      opened.push(tx);
+      return tx;
+    };
+    const reading = await outbox.reading(NOW);
+    expect(opened.length).toBe(1);
+    expect(opened.map((tx) => [tx.mode, Array.from(tx.objectStoreNames)])).toEqual([["readonly", ["outbox"]]]);
+    expect([reading.all.length, targets(reading.review), reading.notSent]).toEqual([3, [POLL], { blocking: 1, rest: 0 }]);
+  });
+
+  // The review and the counts are made of the reading's own entries, at the
+  // reading's one moment: an answer that crosses its 600 s between two
+  // readings is in neither at the first, and in both at the second, with
+  // every entry listed at each. `review` and `notSentCounts` say the same of
+  // that moment, by the same two functions.
+  it("theReviewAndTheCountsAreOfTheSameReading", async () => {
+    const crossing = await answer(sample(POLL), { at: ago(599_999) });
+    const young = await answer(sample(MENU), { at: ago(30_000) });
+    const old = await message("hi", { at: ago(900_000) });
+    const before = await outbox.reading(NOW);
+    expect([ids(before.all), ids(before.review), before.notSent]).toEqual([[old, crossing, young], [], { blocking: 0, rest: 0 }]);
+    const after = await outbox.reading(NOW + 1);
+    expect([ids(after.all), ids(after.review), after.notSent]).toEqual([[old, crossing, young], [crossing], { blocking: 1, rest: 0 }]);
+    // The entry under the review is the reading's own, and no second read's copy of it.
+    expect(after.review[0]).toBe(after.all[1]);
+    expect([await outbox.review(NOW + 1), await outbox.notSentCounts(NOW + 1)]).toEqual([reviewOf(after.all, NOW + 1), notSentOf(after.all, NOW + 1)]);
+    expect([reviewOf(after.all, NOW), notSentOf(after.all, NOW)]).toEqual([[], { blocking: 0, rest: 0 }]);
   });
 
   // Only an answer waiting for an item stands in an answer's way: a message

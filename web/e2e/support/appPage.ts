@@ -8,7 +8,7 @@
 // page would show, and the lines and patterns that more than one of them
 // reads.
 import type { BrowserContext, Locator, Page } from "@playwright/test";
-import { expect, LIVE_WAIT_MS, pairIn } from "../fixtures";
+import { expect, historyPaced, LIVE_WAIT_MS, pairIn } from "../fixtures";
 import type { Guard } from "../fixtures";
 import { declare, scan, typedOnce } from "./fleet";
 import { setFleet } from "./fleetPage";
@@ -30,8 +30,19 @@ async function openRoot(page: Page, entry: string, screen: string): Promise<void
   await expect(page.getByTestId(screen)).toBeVisible({ timeout: ACT_WAIT_MS });
 }
 
-export function openHistory(page: Page): Promise<void> {
-  return openRoot(page, "nav-history", "history");
+// The History, once the page's device has pages of hera's history to spend
+// on the showing (`historyPaced` of fixtures.ts): a showing reads up to five
+// of the ten that hera gives a device at once, so the entry is pressed only
+// where the page's context has asked for fewer than five in the last minute.
+// A device that has shown no History in that minute waits for nothing, which
+// is every first showing on a device of a test's own; the worker's device,
+// which one test after another shows the History on, each from a document of
+// its own, waits its turn here. A second showing in one document within the
+// minute waits too, and then reads: by the wait's end the model's own minute
+// since its last read has run out, and the device has the pages again.
+export async function openHistory(page: Page): Promise<void> {
+  await historyPaced(page);
+  await openRoot(page, "nav-history", "history");
 }
 
 export function openHealth(page: Page): Promise<void> {

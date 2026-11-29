@@ -4,13 +4,15 @@ To the session that owns nix-config, the Macs' configuration. From the coordinat
 
 It takes the place of `docs/requests/2026-11-17-production-route-hera.md`, the request for a route of `johnw.omlxProxy` on port 8447 that admitted Vulcan's address alone. John decided on 2026-11-18 that the agent inbox is served from hera under a name of hera's own, `https://inbox.hera.lan`, and not through a vhost on Vulcan. hera's nginx is therefore no longer the second of two proxies. It is the only one, and it is the edge that John's browsers and Home Assistant reach.
 
+Answered on 2026-11-19 by the nix-config session, from a candidate branch of its own that was not published and not switched then. The five answers are recorded in `docs/first-use-runbook.md`, section C, step C1, with what each leaves to John; the table below was brought to them on 2026-11-27, at the close of the web client's parity pass, and the rest of this file is left as it was sent.
+
 Placeholders, each written once here and used below as it stands. The settled values are written out: the name is `inbox.hera.lan`, and the gateway's loopback port is 7443, which this session chose on 2026-11-17 and which stays.
 
 | Placeholder | Stands for | Who fills it | Value |
 |---|---|---|---|
-| `<cert_file>`, `<key_file>` | the two files from which hera's nginx reads the name's certificate and its key | this session names them (section 6, question 2); John puts the files there | not named yet |
-| `<sources>` | the sources the vhost admits | this session states them (question 3); John confirms them | not stated yet |
-| `<HA_addr>` | the address from which Home Assistant's calls reach hera's nginx, as `$remote_addr` reads it there | this session reports what it knows (question 5); John confirms it | not reported yet |
+| `<cert_file>`, `<key_file>` | the two files from which hera's nginx reads the name's certificate and its key | this session names them (section 6, question 2); John puts the files there | named on 2026-11-19: `~/hera/inbox.hera.lan.crt` and `~/hera/inbox.hera.lan.key`, beside the key of `hera.lan`; nix-config has no renewal list for hera's certificates, so John renews this one by hand |
+| `<sources>` | the sources the vhost admits | this session states them (question 3); John confirms them | stated on 2026-11-19, and John's to confirm: six single addresses and no other, hera's two listen addresses and Clio's four (LAN, WiFi, WireGuard and overlay, as that session's registry names them). The phone is not among them: the registry holds no address of the phone, and the module takes single addresses, so John gives that session the phone's WireGuard address before he pairs the phone |
+| `<HA_addr>` | the address from which Home Assistant's calls reach hera's nginx, as `$remote_addr` reads it there | this session reports what it knows (question 5); John confirms it | proposed on 2026-11-19 and still unconfirmed: Vulcan's LAN address as that session's host registry holds it (`hosts.vulcan.ipv4.lan`), inferred from Home Assistant running as a service of that host. John measures it at hera or on Vulcan (the runbook's step C1 says how) and confirms it |
 
 No address is written in this file.
 
@@ -154,6 +156,8 @@ Checks 1, 2 and 4 need the packaged gateway running on hera; until then each pri
 That Home Assistant's own calls pass is not probed by hand: a call without the right secret counts toward the breaker. It is seen at John's first real use, by a tap on a real notification's button.
 
 ## 9. The staging name
+
+**No longer asked.** John decided on 2026-11-23 (J55) that his own device rows are run on production alone, `https://inbox.hera.lan`, as part of first real use: the staging name `inbox-dev.hera.lan` is not stood up, no certificate, DNS record or vhost is asked of him or of this session for it, and no request for a staging vhost is drafted or sent. Nothing of this section is to be answered. The rows themselves are in `web/README.md`, "John's rows". What follows is kept as it was written on 2026-11-18, as the record of what a staging vhost would be should John ask for one later.
 
 Not needed for John's first use. It may be answered with this request or after it.
 

@@ -995,7 +995,9 @@ def dev_fleet_worker(args: argparse.Namespace, cfg: Config) -> int:
          "pass every 5 s")
 def dev_fleet_run(args: argparse.Namespace, cfg: Config) -> int:
     """The fixture fleet's loop (`devfleet.fleet.run`), in the foreground: a scan at once and every 60 s, a worker
-    pass every 5 s. Return 0 at Ctrl-C, or say on stderr why a pass failed, which ends the loop, and return 1."""
+    pass every 5 s. A pass that fails is said on stderr by the loop itself, `dev-fleet run: a pass failed and the
+    loop goes on: <error>`, and the loop goes on. Return 0 at Ctrl-C; where five passes in a row have failed, or the
+    configuration is not development's, say the last error on stderr, which ends the loop, and return 1."""
     def loop() -> int:
         try:
             fleet.run(cfg)
@@ -1088,12 +1090,38 @@ def dev_fleet_declare(args: argparse.Namespace, cfg: Config) -> int:
     return _dev_fleet(declare)
 
 
+@command("dev-fleet ask", "have the fixture steward ask its question again under the next id, or with --drop close "
+         "its open question as a drop does",
+         (("--drop",), {"action": "store_true",
+                        "help": "close the steward's open question as a drop closes it, typed into no pane, and ask "
+                                "nothing"}),
+         (("words",), {"nargs": "*", "metavar": "WORD", "help": "none: any word is refused"}))
+def dev_fleet_ask(args: argparse.Namespace, cfg: Config) -> int:
+    """Have the fixture steward ask its question again (`devfleet.fleet.ask`; C4.6), under the next id, `dev-<n>`, n
+    one more than the highest it has asked, with the same two options. Print the id and return 0; while a question
+    of the steward's is open, say `the steward has a question still open: answer it first` on stderr and return 1,
+    with nothing written. With `--drop`, close the steward's open question as a drop closes it
+    (`devfleet.fleet.drop_question`), print the id it closed and return 0, or with none open print nothing and return
+    0. Any other word, with `--drop` or without, is refused before anything is read, `dev-fleet ask takes --drop or
+    nothing`, exit 1, as whatever else the fleet refuses is."""
+    def ask() -> int:
+        if args.words:
+            raise fleet.FleetError("dev-fleet ask takes --drop or nothing")
+        q = fleet.drop_question(cfg) if args.drop else fleet.ask(cfg)
+        if q is not None:
+            print(q)
+        return 0
+    return _dev_fleet(ask)
+
+
 @command("dev-fleet set", "change the fixture fleet while the app watches: a session's row, the remote's reach, or "
          "hera's mail pause",
          (("words",), {"nargs": "*", "metavar": "WORD",
                        "help": "a session's title, then its changes: status=<s>, substate=<s> (none for no substate), "
                                "detail=<text> (empty for none), background=<kind>[:<task>] or background=none, "
-                               "archived=<true or false>; then, last, hold=<reason> or hold=none, the key "
+                               "archived=<true or false>, and for a session that has a pane queue=<on or off>, "
+                               "whether it queues what it is sent as a working Claude session does; then, last, "
+                               "hold=<reason> or hold=none, the key "
                                "withheld from a session of hera's, every word after it the reason's; with "
                                "--remote, reachable=<true or false> alone; with --mail, paused=<true or false> "
                                "alone"}),
@@ -1101,25 +1129,39 @@ def dev_fleet_declare(args: argparse.Namespace, cfg: Config) -> int:
          (("--mail",), {"action": "store_true", "help": "hera's mail, in place of a session"}))
 def dev_fleet_set(args: argparse.Namespace, cfg: Config) -> int:
     """Change the fixture fleet as the words say (`devfleet.fleet.set_words`; C4.6), fleet.json written whole: a
-    session's row, of hera's or the remote's, and with `hold=`, the key withheld from a session of hera's (C8.10);
-    with `--remote`, whether that remote can be reached; with `--mail`, whether hera's mail is paused. Print what was
-    written as one line of JSON, the row, `{"session", "hold"}` for a line with `hold=`, `{"name", "reachable"}` or
-    `{"paused"}`, and return 0, or say why not on stderr and return 1."""
+    session's row, of hera's or the remote's, with `queue=`, whether a session that has a pane queues what it is sent,
+    and with `hold=`, the key withheld from a session of hera's (C8.10); with `--remote`, whether that remote can be
+    reached; with `--mail`, whether hera's mail is paused. Print what was written as one line of JSON, the row,
+    `{"session", "hold"}` for a line with `hold=`, `{"session", "queue"}` for one with `queue=`, `{"name",
+    "reachable"}` or `{"paused"}`, and return 0, or say why not on stderr and return 1."""
     return _dev_fleet(lambda: _print_json(fleet.set_words(cfg, args.words, remote=args.remote, mail=args.mail)))
 
 
 @command("dev-fleet ha", "serve the fixture fleet's fake Home Assistant in the foreground until Ctrl-C, after printing "
-         "the lines gateway.toml takes for it")
+         "the lines gateway.toml takes for it",
+         (("--port",), {"type": _whole, "metavar": "N",
+                        "help": "the port of hera's loopback it serves on, written into ha-webhook-url, where 7445 "
+                                "is the default"}))
 def dev_fleet_ha(args: argparse.Namespace, cfg: Config) -> int:
     """The fleet's fake Home Assistant (`devfleet.fakeha`; C4.6), in a terminal of its own: its two files made in the
     state directory where they are absent, the six lines that gateway.toml takes printed, and its webhook served on
-    127.0.0.1:7445 until Ctrl-C. Return 0 then. Without jinja2, PyYAML or the package file, say so on stderr, with
-    nothing made, printed or served, and return 1; where the port is taken, say so after the lines and return 1."""
+    127.0.0.1's `--port`, or else on 7445, until Ctrl-C. Return 0 then.
+
+    The port reaches the gateway by the file the gateway reads at its start: before the lines, an `ha-webhook-url`
+    that names another port than the one served is written again with that port and the id it held
+    (`fakeha.prepare` with the port, which this command alone calls so), so that a start's port wins over a kept
+    file. A gateway that was running then still posts to the address it read, until it is started again.
+
+    Without jinja2, PyYAML or the package file, and for a port that is not 1 to 65535, say so on stderr, with
+    nothing made, rewritten, printed or served, and return 1; where the port is taken, say so after the lines and
+    return 1."""
     def ha() -> int:
         fakeha.ready(cfg)
+        port = fakeha.PORT if args.port is None else args.port
+        fakeha.prepare(cfg, port)
         print("\n".join(fakeha.toml_lines(cfg)), flush=True)
         with suppress(KeyboardInterrupt):
-            asyncio.run(fakeha.serve(cfg))
+            asyncio.run(fakeha.serve(cfg, port))
         return 0
     return _dev_fleet(ha)
 
@@ -1201,7 +1243,8 @@ def dev_fleet_tap(args: argparse.Namespace, cfg: Config) -> int:
                        "help": "print a new subscription of the fake's as one line of JSON, to stub a browser's "
                                "PushManager.subscribe with, and serve nothing"}),
          (("--port",), {"type": _whole, "metavar": "N",
-                        "help": "with --new, the port its endpoint names, where 7446 is the default"}),
+                        "help": "with --new, the port its endpoint names, and with none of the three flags the port "
+                                "the fake serves on, where 7446 is the default"}),
          (("--answer",), {"type": _whole, "metavar": "STATUS", "choices": fakepush.ANSWERS,
                           "help": "what the fake answers from now on, until it is told otherwise: 201, 404, 410 or "
                                   "429"}),
@@ -1211,22 +1254,24 @@ def dev_fleet_tap(args: argparse.Namespace, cfg: Config) -> int:
                          "help": "print what the fake took, one line of JSON for each call, oldest first"}))
 def dev_fleet_push(args: argparse.Namespace, cfg: Config) -> int:
     """The fleet's fake push service (`devfleet.fakepush`; C4.6, CC-92). With none of its three flags it serves the
-    fake on 127.0.0.1:7446, in a terminal of its own until Ctrl-C, and returns 0 then; where the port is taken it
-    says so on stderr and returns 1. With one of them it serves nothing, needs no running fake, and returns 0:
+    fake on 127.0.0.1's `--port`, or else on 7446, in a terminal of its own until Ctrl-C, and returns 0 then; where
+    the port is taken, or is not 1 to 65535, it says so on stderr and returns 1. With one of them it serves nothing,
+    needs no running fake, and returns 0:
     - `--new` prints a new subscription of the fake's (`fakepush.new_subscription`) as one line of JSON,
       `{"endpoint", "p256dh", "auth"}`, its endpoint on `--port` or else on 7446;
     - `--answer STATUS` sets what the fake answers from now on (`fakepush.answer_with`), with `--retry-after S` the
       seconds that a 429 carries, and prints nothing;
     - `--calls` prints the fake's record (`fakepush.calls`), one line of JSON for each call, nothing where none.
-    Two of the three together, `--retry-after` without `--answer` and `--port` without `--new` are each said on
-    stderr, and the return is 1; production's configuration is refused before the flags are looked at."""
+    Two of the three together, `--retry-after` without `--answer` and `--port` with `--answer` or with `--calls`
+    are each said on stderr, and the return is 1; production's configuration is refused before the flags are looked
+    at."""
     def push() -> int:
         fleet._development(cfg)
         if sum((args.new, args.answer is not None, args.calls)) > 1:
             raise fleet.FleetError("dev-fleet push takes one of --new, --answer and --calls")
         if args.retry_after is not None and args.answer is None:
             raise fleet.FleetError("dev-fleet push: --retry-after goes with --answer")
-        if args.port is not None and not args.new:
+        if args.port is not None and (args.answer is not None or args.calls):
             raise fleet.FleetError("dev-fleet push: --port goes with --new")
         if args.new:
             return _print_json(fakepush.new_subscription(cfg, port=fakepush.PORT if args.port is None else args.port))
@@ -1237,7 +1282,7 @@ def dev_fleet_push(args: argparse.Namespace, cfg: Config) -> int:
                 print(json.dumps(call))
         else:
             with suppress(KeyboardInterrupt):
-                asyncio.run(fakepush.serve(cfg))
+                asyncio.run(fakepush.serve(cfg, args.port))
         return 0
     return _dev_fleet(push)
 

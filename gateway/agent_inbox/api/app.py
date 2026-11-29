@@ -357,23 +357,30 @@ def request_sig(request: web.Request) -> dict:
 
 
 @contextmanager
-def _refusal_recorded(ctx: Context, request: web.Request, op: str, **named: object) -> Iterator[None]:
+def _refusal_recorded(ctx: Context, request: web.Request, op: str, **named: object) -> Iterator[dict]:
     """Record a refusal that the block raises, then raise it on: `op` with `verdict` `refused`, the refusal's `code`,
     the ids `named` and the request's signature (design §12.9; the coordinator's ruling on Task 12). A request that no
     enrolled device signed, a new device's pairing under its `pair:` key, is left unrecorded: that key vouches for no
     one, so its refusal is one before authentication, as the middleware's are, and recording it would let any host that
     reaches the listeners grow the audit, and every device's sync, at will. It is logged once instead, as
     `pair.refused` with its code and nothing else, no address, key or PIN (the coordinator's ruling on Task 15c). The
-    roster's calls and the writes share it, here, beside `request_sig` (the coordinator's ruling on Task 29)."""
+    roster's calls and the writes share it, here, beside `request_sig` (the coordinator's ruling on Task 29).
+
+    The block is handed a dict, empty, for what it comes to know of the request only once it has read it: whatever
+    it has put there when it is refused, the record names too, over a field of `named` of the same name. That is how
+    the refusal of an answer or a message keeps the hash of the binding tuple it refused, `binding_sha256`, a hash
+    and never text, by which the first record that names an id binds it (C3.1; `api.writes.held_to_its_first_record`;
+    the fix wave's Task 50)."""
+    noted: dict = {}
     try:
-        yield
+        yield noted
     except GatewayError as err:
         if request[DEVICE] is None:
             log_event("pair.refused", code=err.code)
         else:
             now = ctx.clock.now()
             append_audit(ctx.db, audit_body(op, now, request_sig=request_sig(request), verdict="refused",
-                                            code=err.code, **named), now)
+                                            code=err.code, **{**named, **noted}), now)
         raise
 
 

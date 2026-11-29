@@ -9,9 +9,10 @@
 // dialog; from 700 it is the look's panel beside the button that opened it.
 // The form in it is one function of its props, the same in both. Escape,
 // and a press outside it, close it: a sheet's by the dialog's own events,
-// here, and the panel's by its screen, which also returns the focus.
-import type { Ref, VNode } from "preact";
-import { useEffect, useRef } from "preact/hooks";
+// which the one hook of every sheet hears (ui/look/useModal.ts), and the
+// panel's by its screen, which also returns the focus.
+import type { VNode } from "preact";
+import { useRef } from "preact/hooks";
 import type { Layout } from "../../core/app/layout";
 import * as L from "../../core/lines";
 import type { FilterChoices } from "../../core/stream/choices";
@@ -20,6 +21,7 @@ import { Icon } from "../Icon";
 import type { IconName } from "../icons";
 import { Button } from "../look/Button";
 import { SheetShell } from "../look/SheetShell";
+import { useModal } from "../look/useModal";
 
 // The filter that narrows nothing.
 const NONE: StreamFilter = { kinds: [], host: null, group: null, steward: null, topic: null, riskyOnly: false };
@@ -117,49 +119,16 @@ export function FilterForm({ choices, filter, onChange, onDone }: FilterFormProp
   );
 }
 
-// A sheet's dialog, opened as a modal one for as long as its component
-// stands: the browser then keeps the focus in it, draws the scrim behind it,
-// and gives the focus back to what had it when the dialog closes. Escape,
-// which the dialog hears as `cancel`, and a press on the scrim, which is a
-// click outside the dialog's own box, both ask `onClose`; the dialog is
-// closed when its component goes, and never by itself.
-export function useModal(onClose: () => void): Ref<HTMLDialogElement> {
-  const dialog = useRef<HTMLDialogElement>(null);
-  // The newest `onClose`, so that the listeners made once call the one of the latest drawing.
-  const close = useRef(onClose);
-  close.current = onClose;
-  useEffect(() => {
-    const el = dialog.current;
-    if (el === null) return undefined;
-    const cancelled = (event: Event): void => {
-      event.preventDefault();
-      close.current();
-    };
-    const clicked = (event: MouseEvent): void => {
-      const box = el.getBoundingClientRect();
-      const inside = event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
-      if (event.target === el && !inside) close.current();
-    };
-    el.addEventListener("cancel", cancelled);
-    el.addEventListener("click", clicked);
-    if (!el.open) el.showModal();
-    return () => {
-      el.removeEventListener("cancel", cancelled);
-      el.removeEventListener("click", clicked);
-      if (el.open) el.close();
-    };
-  }, []);
-  return dialog;
-}
-
 export interface FilterSheetProps extends FilterFormProps {
   // The layout: one column draws the sheet, and two or three the panel.
   layout: Layout;
 }
 
 // The filter under 700 CSS pixels: the look's sheet, modal, titled `Filter`.
+// Escape and a press on its scrim ask Done, as its button does.
 function FilterDialog(props: FilterFormProps): VNode {
-  const dialog = useModal(props.onDone);
+  const dialog = useRef<HTMLDialogElement>(null);
+  useModal(dialog, props.onDone);
   return (
     <SheetShell kind="filter" title={L.filter} onClose={props.onDone} dialogRef={dialog}>
       <FilterForm choices={props.choices} filter={props.filter} onChange={props.onChange} onDone={props.onDone} />

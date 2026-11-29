@@ -161,9 +161,13 @@ export function respond(request: RequestLike, deps: SwDeps): Promise<Response> |
   }
 }
 
-// A message of the page (9.3): an object whose `t` is `skipWaiting` makes
-// the waiting worker take over, which is what Reload asks; anything else is
-// ignored.
-export function onMessage(data: unknown, skipWaiting: () => void): void {
-  if (typeof data === "object" && data !== null && "t" in data && data.t === "skipWaiting") skipWaiting();
+// A message of the page (9.3): an object whose `t` is `skipWaiting` and
+// whose `bundle` is `own`, the bundle this worker was built with, makes the
+// waiting worker take over, which is what Reload asks; anything else is
+// ignored. The page cannot tell whose bundle the worker that waits is of,
+// so it names the bundle it means, and a worker of another bundle waits on.
+// A message that names no bundle, which a page built before the message
+// named one posts, takes nothing over.
+export function onMessage(data: unknown, own: string, skipWaiting: () => void): void {
+  if (typeof data === "object" && data !== null && "t" in data && data.t === "skipWaiting" && "bundle" in data && data.bundle === own) skipWaiting();
 }

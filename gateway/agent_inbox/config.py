@@ -1,6 +1,6 @@
 """Configuration and paths: `gateway.toml`, the state directory (C0.1, C4.6), the listener mode and the web mode's
-keys (C0.7), the tag key, the notifier's configuration with its webhook's address (C7.6), and web push's, `push_contact`
-with the VAPID key (C7.10)."""
+keys (C0.7), the tag key, the notifier's configuration with its webhook's address (C7.6), web push's, `push_contact`
+with the VAPID key (C7.10), and the limit by address, which development's file alone may set (C3.1, C4.6)."""
 import base64
 import ipaddress
 import os
@@ -80,12 +80,18 @@ VAPID_KEYCHAIN_ARGV = ("/usr/bin/security", "find-generic-password", "-s", "agen
 VAPID_FILE = "vapid-key"  # the development gateway's, one line in its state directory, mode 0600
 # The key's text (C7.10): 43 characters of base64url, the 32 bytes of a P-256 private key's scalar.
 _VAPID_KEY = re.compile(r"[A-Za-z0-9_-]{43}")
+# The limit by address (C3.1's Caps): the requests a minute that one source address has before authentication, 300 in
+# production and wherever gateway.toml names none. `address_per_minute` is the development gateway's key alone (C4.6),
+# a whole number in ADDRESS_PER_MINUTE_RANGE, for a run of tests whose every request comes from one address; the burst
+# is a fifth of the rate (`limits.AddressLimiter.of`).
+ADDRESS_PER_MINUTE = 300
+ADDRESS_PER_MINUTE_RANGE = (60, 6000)
 # The keys that gateway.toml may hold, each a row of the README's table. Any other is refused by its name, so that a
 # misspelt key, `positron_host` for `positron_hosts`, fails closed rather than leaving its setting at the default (the
 # coordinator's ruling on the whole-branch review's triage).
 KEYS = frozenset({"name", "lan", "wg", "port", "tz", "positron_hosts", "factor", HELPER_SHA256_KEY, "conductor_dir",
                   "app_repo", "agent_deck", "agent_mail", "remote_delivery_proven", *HA_KEYS, *HA_OPTIONS,
-                  "listen", *WEB_KEYS, "push_contact"})
+                  "listen", *WEB_KEYS, "push_contact", "address_per_minute"})
 
 
 @dataclass(frozen=True)
@@ -218,6 +224,7 @@ class Config(StatePaths):
     web_root: Path | None  # the directory that holds the web client's bundle; None in `addresses` mode
     forwarders: tuple[str, ...]  # the proxies before hera's nginx whose word on a client is taken; () with none
     push_contact: str | None  # the VAPID `sub` (C7.10); None while web push is off
+    address_per_minute: int  # an address's requests a minute (C3.1): 300, or development's own `address_per_minute`
 
 
 def _setting(raw: dict, key: str, kind: type, default):
@@ -411,6 +418,22 @@ def _push_contact(raw: dict, loopback: bool) -> str | None:
     return contact
 
 
+def _address_per_minute(raw: dict, env: str) -> int:
+    """The limit by address (C3.1's Caps): ADDRESS_PER_MINUTE where gateway.toml holds no `address_per_minute`. The
+    key is the development gateway's alone (C4.6): production's configuration refuses it, whatever it holds, so that
+    no file loosens production's limit; development takes a whole number in ADDRESS_PER_MINUTE_RANGE, and a value of
+    another type or out of the range is a ValueError that says the range."""
+    if "address_per_minute" not in raw:
+        return ADDRESS_PER_MINUTE
+    if env != "dev":
+        raise ValueError("gateway.toml: address_per_minute is the development gateway's alone")
+    value, (least, most) = raw["address_per_minute"], ADDRESS_PER_MINUTE_RANGE
+    # True is an int in Python, and a TOML `true` must not pass for a number
+    if not isinstance(value, int) or isinstance(value, bool) or not least <= value <= most:
+        raise ValueError(f"gateway.toml: address_per_minute must be a whole number from {least} to {most}")
+    return value
+
+
 def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
     """Read `gateway.toml` from the state directory (the environment's own unless one is given).
     A key that is not listed (`KEYS`), named in the refusal, and a value that is missing where required, of the wrong
@@ -421,7 +444,8 @@ def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
     `listen` chooses the mode (C0.1): under `addresses`, the default, `lan` and `wg` are required and each of
     WEB_KEYS is refused by its name; under `loopback` `lan` and `wg` are both LOOPBACK, whatever the file holds for
     them, and the web mode's keys are read (`_web_mode`). `push_contact` is read after them, and stands under
-    `loopback` alone (`_push_contact`)."""
+    `loopback` alone (`_push_contact`); `address_per_minute` after it, which development alone takes
+    (`_address_per_minute`)."""
     paths = StatePaths.of(env, state_dir)
     state_dir = paths.state_dir
     with open(paths.config_path, "rb") as f:
@@ -442,6 +466,7 @@ def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
                 raise ValueError(f'gateway.toml: {key} stands only with listen = "loopback"')
         origin, origins, web_root, forwarders = None, (), None, ()
     push_contact = _push_contact(raw, loopback)
+    address_per_minute = _address_per_minute(raw, env)
     hosts = raw.get("positron_hosts", [])
     if not isinstance(hosts, list) or not all(isinstance(host, str) for host in hosts):
         raise ValueError("gateway.toml: positron_hosts must be a list of strings")
@@ -483,6 +508,7 @@ def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
         web_root=web_root,
         forwarders=forwarders,
         push_contact=push_contact,
+        address_per_minute=address_per_minute,
     )
 
 

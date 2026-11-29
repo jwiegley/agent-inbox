@@ -9,7 +9,7 @@
 // stillness), and no Swift test names them.
 import { describe, expect, it } from "vitest";
 import { chatEntries } from "../../../src/core/chat/entries";
-import { ListControls, SAME_PLACE_PX, boxChanged, placesMoved, rowControls } from "../../../src/core/chat/listControls";
+import { ListControls, SAME_PLACE_PX, boxChanged, changed, placesMoved, rowControls } from "../../../src/core/chat/listControls";
 import type { Places } from "../../../src/core/chat/listControls";
 import { BottomStill } from "../../../src/core/chat/still";
 import type { Strip } from "../../../src/core/item/strip";
@@ -107,6 +107,28 @@ describe("the stillness of the list's write controls", () => {
     expect(list.drawn(entriesOf(handover.slice(0, 3)), null, CHAT).waits).toBe(false);
     await list.run(() => { wrote += 1; return Promise.resolve(); });
     expect(wrote).toBe(1);
+  });
+
+  // W7's Task 23 (by default, pending John's Q29): the list's element is made anew only when what it draws from is another
+  // value (ui/chat/MessageList.tsx), and a drawing of the screen at each key asks here. So the controls are one map for as
+  // long as the list offers the same ones, a list that offers none included, and another once it offers others.
+  it("aDrawingThatOffersTheSameControlsGivesTheSameMapItself", async () => {
+    const clock = new TestClock(), list = controls(clock);
+    const none = list.drawn(entriesOf(handover.slice(0, 2)), null, CHAT).rows;
+    expect([none.size, list.drawn(entriesOf(handover.slice(0, 2)), null, CHAT).rows === none, list.drawn([], null, CHAT).rows === none]).toEqual([0, true, true]);
+    const first = list.drawn(entriesOf(handover), null, CHAT).rows;
+    expect([first === none, [...first]]).toEqual([false, [[held.message_id, { undo: false, sendAgain: true }]]]);
+    // The same controls of other entries, as after a message of the agent's joined, while they wait and once they do not.
+    const more = [...handover, { ...agents, message_id: "m-9001", seq: held.seq + 20 }];
+    expect([list.drawn(entriesOf(handover), null, CHAT).rows === first, list.drawn(entriesOf(more), strip(), CHAT).rows === first]).toEqual([true, true]);
+    await clock.advance(SETTLE_MS);
+    list.moved();
+    expect(list.drawn(entriesOf(handover), null, CHAT).rows === first).toBe(true);
+    // Other controls: Undo where Send again stood, and then none.
+    const undo = list.drawn(entriesOf([handover[0]!, handover[1]!, inHold()]), strip(), CHAT).rows;
+    expect([undo === first, [...undo]]).toEqual([false, [[held.message_id, { undo: true, sendAgain: false }]]]);
+    const gone = list.drawn(entriesOf(handover.slice(0, 2)), null, CHAT).rows;
+    expect([gone === undo, gone.size, list.drawn(entriesOf(handover.slice(0, 2)), null, CHAT).rows === gone]).toEqual([false, 0, true]);
   });
 
   it("aChangeInsideTheWaitBeginsItAnew", async () => {
@@ -219,7 +241,8 @@ describe("the stillness of the list's write controls", () => {
 // two measures of where the rows stand. The list's adapter takes the
 // measures and tells the controls (ui/chat/listScroll.ts).
 describe("where the list's rows stand", () => {
-  const places = (height: number, rows: [string, number][]): Places => ({ height, rows: new Map(rows) });
+  // What shows is `height` tall, of a list that draws 2,000 pixels unless said otherwise.
+  const places = (height: number, rows: [string, number][], contentHeight: number = 2000): Places => ({ height, contentHeight, rows: new Map(rows) });
   const before = places(600, [["m-1", -120], ["m-2", 80], ["m-3", 380]]);
 
   it("theRowsMovedWhenTheBoxChangedOrARowDrawnInBothStandsElsewhere", () => {
@@ -247,11 +270,28 @@ describe("where the list's rows stand", () => {
     expect([placesMoved(before, places(600.3, [])), placesMoved(before, places(600.5, []))]).toEqual([false, true]);
   });
 
-  // A scroll of John's puts the rows where he wants them, and cannot change what shows of the list: only the box is asked of then.
+  // A scroll of John's puts the rows where he wants them, and cannot change what shows of the list: the box is asked of then.
   it("theBoxChangedWhenWhatShowsOfTheListIsAnotherHeight", () => {
     expect(boxChanged(null, before)).toBe(false);
     expect(boxChanged(before, places(600, [["m-1", 500]]))).toBe(false);
     expect([boxChanged(before, places(900, [["m-1", -120]])), boxChanged(before, places(599, []))]).toEqual([true, true]);
+    // What the list draws is no part of its box.
+    expect(boxChanged(before, places(600, [["m-1", -120]], 1900))).toBe(false);
+  });
+
+  // W7's Task 23 (the fix wave's parked B2). Nor can his scroll change the height of what the list draws: where that is
+  // another under a scroll event taken for his, the browser may have bounded the offset for it, and the rows stand where no
+  // scroll of his put them. So of a scroll of John's both sizes are asked, and never where a row stands.
+  it("theSizesChangedWhenTheListShowsOrDrawsAnotherHeight", () => {
+    expect(changed(null, before)).toBe(false);
+    // His scroll alone: every row stands elsewhere, and neither size is another.
+    expect(changed(before, places(600, [["m-1", 180], ["m-2", 380], ["m-3", 680]]))).toBe(false);
+    // The content shrank, as when a message's line went; and grew, the safe side, though a list that grows at its end moves no row.
+    expect([changed(before, places(600, [["m-1", -80], ["m-2", 120], ["m-3", 420]], 1960)), changed(before, places(600, [["m-1", -120]], 2100))]).toEqual([true, true]);
+    // The box, as ever.
+    expect([changed(before, places(900, [["m-1", -120]])), changed(before, places(599, []))]).toEqual([true, true]);
+    // A hair is the same height, and half a pixel another.
+    expect([changed(before, places(600, [], 2000.3)), changed(before, places(600, [], 2000.5)), changed(before, places(600, [], 1999.5))]).toEqual([false, true, true]);
   });
 });
 

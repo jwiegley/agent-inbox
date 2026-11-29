@@ -2,6 +2,7 @@
 // (S6.5, S6.6, C11.2), `Answered 1 \u00B7 ares-pipeline \u00B7 Undo` while the write is
 // held, then its outcome, or why it was refused. Strip.swift, carried.
 import { undo } from "../lines";
+import { SETTLE_MS } from "../settle";
 
 // How the strip reads: `success` beside a confirmed receipt's check mark,
 // `warning` for an answer whose effect John must check, `neutral` for
@@ -57,4 +58,54 @@ export function stripLine(strip: Strip): string {
 // hera has said which hold its write is.
 export function offersUndoOfHold(strip: Strip | null, holdId: string | null): boolean {
   return strip !== null && strip.undoable && holdId !== null && strip.holdId === holdId;
+}
+
+// The strip's place, where it is drawn, as far as the pointer goes. While
+// the strip offers its Undo, a press there is the Undo's. The Undo goes by
+// the page's clock or by hera's word, never by John's hand: a press aimed at
+// it as it goes would land on what the strip stood over, which is a row of
+// the list wherever the strip is laid over the list's foot. So for
+// SETTLE_MS after the strip lost its Undo, whether it emptied or a line
+// without one took its place, the place is still the strip's: the screen
+// draws it with the box it had, and it takes the press (Strip.tsx,
+// `data-holding`). A line with no Undo that goes leaves nothing a press was
+// aimed at, and holds nothing. This is what the place was last drawn with,
+// and when its Undo last went.
+export interface StripPlace {
+  // Whether the strip offered Undo at the place's last drawing; false where no strip stood there.
+  undoable: boolean;
+  // The page's clock, in milliseconds since the epoch, at the drawing at which the place last lost its Undo; null while it has lost none.
+  leftAtMs: number | null;
+}
+
+// A place that has held no strip yet.
+export const FREE_PLACE: StripPlace = { undoable: false, leftAtMs: null };
+
+// The place after a drawing of `strip` at `nowMs`, null for no strip. The
+// time begins at the drawing at which an Undo went, with the strip or
+// without it; what comes into the place meanwhile ends nothing of it. A
+// clock that reads before the going was set back: the time begins anew from
+// what it reads now, so that it never lasts longer than its length. A
+// drawing that changes nothing hands back `before` itself.
+export function stripPlace(before: StripPlace, strip: Strip | null, nowMs: number): StripPlace {
+  const undoable = strip !== null && strip.undoable;
+  const went = before.undoable && !undoable;
+  const leftAtMs = went || (before.leftAtMs !== null && nowMs < before.leftAtMs) ? nowMs : before.leftAtMs;
+  return undoable === before.undoable && leftAtMs === before.leftAtMs ? before : { undoable, leftAtMs };
+}
+
+// How much of the settle time is left to the place `state` at `nowMs`, in
+// milliseconds: SETTLE_MS at the drawing at which the Undo went, and nothing
+// from SETTLE_MS after it, before any going, and by a clock that reads
+// before the going, which the next drawing puts right.
+export function stripHeldMs(state: StripPlace, nowMs: number): number {
+  if (state.leftAtMs === null || nowMs < state.leftAtMs) return 0;
+  return Math.max(0, state.leftAtMs + SETTLE_MS - nowMs);
+}
+
+// Whether the place `state` is still the strip's at `nowMs`, and takes the
+// pointer with the strip's box: for SETTLE_MS after the strip's Undo went,
+// the strip having emptied or not.
+export function stripHolds(state: StripPlace, nowMs: number): boolean {
+  return stripHeldMs(state, nowMs) > 0;
 }

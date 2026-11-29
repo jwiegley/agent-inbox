@@ -10,8 +10,12 @@
 import { join, resolve } from "node:path";
 import { expect } from "@playwright/test";
 import type { Locator, Page, Request, Response } from "@playwright/test";
-import { paced, WORKER_WAIT_MS } from "../fixtures";
+import { historyPaced, paced, WORKER_WAIT_MS } from "../fixtures";
+import { openChat } from "./chat";
 import { readEnv } from "./env";
+import { openForm } from "./fleet";
+import { conductorRow, openFleet, openSession, topicRow } from "./fleetPage";
+import { ACT_WAIT_MS, HAND_MS, openItem, openStream } from "./page";
 
 // The widths a screen is tried at: under the phone's, the phone's, and the first width of each wider layout, and the desktop's.
 export const WIDTHS = [320, 390, 700, 1100, 1440] as const;
@@ -85,7 +89,11 @@ interface Measured { contrast: Contrast; ring: Ring | null; alpha: number | null
 // backgrounds, and the lowest side counts. Where no side is drawn, its own
 // background is held against them instead; unless it stands directly in a
 // boundary whose border is drawn, a button joined into a segmented control,
-// whose edge is its group's and is measured there. An element that draws
+// whose edge is its group's and is measured there; and unless it draws a
+// ring inside its own edge, as a pressed button does (the addendum, 4.1: the
+// soft fill and the inset ring), which is then its edge: a quiet button that
+// is pressed has no border, and the ring, laid over its fill, is held
+// against what lies outside it, as a border is. An element that draws
 // neither a border nor a background (a quiet button, a row's control) has no
 // boundary: the look gives it none, and nothing of it is measured.
 //
@@ -163,6 +171,24 @@ function measure(p: Asked): Measured {
     return drawn;
   };
 
+  // The colour of the ring that the element draws inside its own edge: of a
+  // shadow of its own that is inset, neither moved nor blurred, and spread by
+  // a pixel or more, the first such. Null where it draws none. A computed
+  // shadow is its colour, then its two offsets, its blur and its spread, and
+  // `inset`; several are parted by commas outside any bracket.
+  const ringInside = (element: Element): Rgba | null => {
+    const shadows = getComputedStyle(element).boxShadow;
+    if (shadows === "none" || shadows === "") return null;
+    for (const shadow of shadows.split(/,(?![^(]*\))/)) {
+      const colour = shadow.match(COLOUR)?.[0];
+      const rest = shadow.replace(COLOUR, " ").trim().split(/\s+/);
+      if (colour === undefined || !rest.includes("inset")) continue;
+      const [x, y, blur, spread] = rest.filter((part) => part !== "inset").map((part) => parseFloat(part));
+      if (x === 0 && y === 0 && blur === 0 && spread !== undefined && spread >= 1 && parse(colour)[3] > 0) return parse(colour);
+    }
+    return null;
+  };
+
   // Drawn with a size, and not the look's hidden text or inside it.
   const seen = (element: Element): boolean => {
     const rect = element.getBoundingClientRect();
@@ -211,7 +237,8 @@ function measure(p: Asked): Measured {
     if (laid(element, [0, 0, 0, 0])[3] === 0) continue;
     const group = element.parentElement;
     if (group !== null && bounded.has(group) && edges(group).length > 0) continue;
-    note(element, ratio(laid(element, outside), outside), p.boundaryFloor);
+    const filled = laid(element, outside), inside = ringInside(element);
+    note(element, ratio(inside === null ? filled : over(inside, filled), outside), p.boundaryFloor);
   }
 
   const ringOf = (element: Element): Ring => {
@@ -355,20 +382,25 @@ export async function literal(page: Page, holders: string): Promise<void> {
 // A screen of the app, as a spec reaches it: its name, how a page is brought
 // to it, ready to be read, and whether it is quiet. A quiet screen, left
 // alone, asks hera for nothing but its stream; a screen that polls says
-// `quiet: false`, and its own test names its reads to `idle`.
-export interface Screen { name: string; open(page: Page): Promise<void>; quiet: boolean }
+// `quiet: false`, and its own test names its reads to `idle`. A screen that
+// only a wide window shows says `desktopOnly`: a phone project has no row of
+// it. And a screen of a session of the fixture fleet says `fleet`: a run
+// without the fleet (INBOX_E2E_NO_FLEET=1) has no row of it (screensFor).
+export interface Screen { name: string; open(page: Page): Promise<void>; quiet: boolean; desktopOnly?: true; fleet?: true }
 
 // A root of the app: opened by its path, one load of the many a spec makes in
 // a row, and ready once the root's heading names it and, where its row says
 // what more its screen draws, once `body` has seen that. The heading is
 // found by its id and read by its name alone: the stream's has a test id of
 // its own, and carries the stream's counts after its name. A root is quiet
-// unless its row says otherwise.
-function root(name: string, path: string, label: string, quiet = true, body?: (page: Page) => Promise<void>): Screen {
+// unless its row says otherwise. Where its row names something to wait for
+// before its load, `before`, that comes first.
+function root(name: string, path: string, label: string, quiet = true, body?: (page: Page) => Promise<void>, before?: (page: Page) => Promise<void>): Screen {
   return {
     name,
     quiet,
     open: async (page) => {
+      await before?.(page);
       await paced(page);
       await page.goto(path);
       await expect(page.locator("#root-title .display")).toHaveText(label);
@@ -431,18 +463,224 @@ const REVIEW: Screen = {
   },
 };
 
+// The fixture fleet's own names (gateway/README.md, "The web mode in
+// development"): the session that asks by its menu, the session whose chat
+// the stream always holds, the steward, and the steward's topic.
+const MENU = "dev-menu", PROSE = "dev-prose", STEWARD = "dev-steward", TOPIC = "dev-fleet";
+
+// The screens that are no root's and have no path a page could be loaded at
+// whole: an item's and a chat's are reached from their rows of the stream,
+// a side screen is a state of the Fleet's entry of the history, the
+// inspector a switch of the tab's, and the two sheets a record of the root's
+// (the design, section 8). So each is opened as John opens it, from a paced
+// load of the stream. Each row says what its screen reads while it stands.
+
+// The pointer taken off the control that a row's opening pressed, to the
+// window's corner, where none stands. A screen is read at rest: under a
+// pointer that hovers a button takes the soft fill (the addendum, 4.1),
+// which is a state of the pointer's, measured where it is meant (the
+// gallery's spec), and no boundary of the screen's. Left where it pressed,
+// the pointer would stand on the row that opened the screen, which beside a
+// list is drawn on as the selected one.
+async function pointerAway(page: Page): Promise<void> {
+  await page.mouse.move(0, 0);
+}
+
+// An item's screen: dev-menu's question, opened from its row. The fleet is
+// asked for the menu first, as every spec that opens it asks, and where the
+// menu stands the fleet's refusal says so (openForm). It reads its item
+// whole once, as it is shown, and nothing after.
+const ITEM: Screen = {
+  name: "item", quiet: true, fleet: true,
+  open: async (page) => {
+    openForm(MENU);
+    await openStream(page);
+    await openItem(page, MENU);
+    await pointerAway(page);
+  },
+};
+
+// A chat's screen: dev-prose's chat, which the fleet's stream always holds,
+// opened from its row and ready once a page of its messages has come. It
+// reads that page, and the questions pinned over it whole, once, as it is
+// shown, and nothing after: what a session says later comes by the stream.
+const CHAT: Screen = {
+  name: "chat", quiet: true, fleet: true,
+  open: async (page) => {
+    await openStream(page);
+    await openChat(page, PROSE);
+    await pointerAway(page);
+  },
+};
+
+// A session's detail: dev-menu's, opened from its row of the Fleet, ready
+// once its head stands and its own read has brought its last response, or
+// the line for a session with none. While it stands it reads its detail
+// every 30 s (GET /v1/sessions/{id}), and under it the Fleet reads its
+// snapshot and, beside a list, the lines of the rows on screen, as the
+// Fleet's own row does.
+const SESSION: Screen = {
+  name: "session", quiet: false, fleet: true,
+  open: async (page) => {
+    await openFleet(page);
+    await openSession(page, MENU);
+    await pointerAway(page);
+    const detail = page.getByTestId("session-detail");
+    await expect(detail.getByTestId("detail-head")).toBeVisible({ timeout: ACT_WAIT_MS });
+    await expect(detail.getByTestId("last-response-heading").or(detail.getByTestId("last-response-none"))).toBeVisible({ timeout: ACT_WAIT_MS });
+  },
+};
+
+// A steward's detail: the fixture steward's, opened from its row under
+// Stewards and conductors, ready once its status stands and its two digests
+// are offered, which they are once the fleet has listed it. It reads as a
+// session's detail does: its own detail every 30 s
+// (GET /v1/stewards/{name}), over the Fleet's reads. Its DIGEST.md is read
+// only when John asks for it, and no row asks.
+const STEWARD_DETAIL: Screen = {
+  name: "steward", quiet: false, fleet: true,
+  open: async (page) => {
+    await openFleet(page);
+    await conductorRow(page, STEWARD).getByTestId("row-open").click();
+    await pointerAway(page);
+    const detail = page.locator('[data-testid="steward-detail"][data-steward="' + STEWARD + '"]');
+    await expect(detail.getByTestId("steward-status")).toBeVisible({ timeout: ACT_WAIT_MS });
+    await expect(detail.getByTestId("steward-digest")).toBeVisible({ timeout: ACT_WAIT_MS });
+  },
+};
+
+// A topic: the steward's own, opened from its row under Topics, ready once
+// its purpose stands. It is drawn of the Fleet's snapshot and has no read of
+// its own: while it stands the Fleet's reads go on under it.
+const TOPIC_SCREEN: Screen = {
+  name: "topic", quiet: false, fleet: true,
+  open: async (page) => {
+    await openFleet(page);
+    await topicRow(page, TOPIC).getByTestId("row-open").click();
+    await pointerAway(page);
+    await expect(page.locator('[data-testid="topic-screen"][data-topic="' + TOPIC + '"]').getByTestId("topic-purpose")).toBeVisible({ timeout: ACT_WAIT_MS });
+  },
+};
+
+// A session's pane: dev-menu's, opened by Pane on its detail, ready once
+// this view reads it and its text is drawn. While it stands it reads the
+// pane every 2 s (GET /v1/sessions/{id}/pane), its poll, and the fleet's
+// snapshot, by which the page knows whether its session is a Positron one;
+// a spec that leaves it by a load cuts a read that is on its way, which the
+// guard knows for a read (cutByLoads of the fixtures).
+const PANE: Screen = {
+  name: "pane", quiet: false, fleet: true,
+  open: async (page) => {
+    await openFleet(page);
+    const id = await openSession(page, MENU);
+    await page.getByTestId("detail-pane").click();
+    await pointerAway(page);
+    const pane = page.getByTestId("pane");
+    await expect(pane).toHaveAttribute("data-session", id);
+    await expect(pane).toHaveAttribute("data-turn", "reading", { timeout: ACT_WAIT_MS });
+    await expect(pane.getByTestId("pane-text")).not.toBeEmpty({ timeout: ACT_WAIT_MS });
+  },
+};
+
+// The inspector: the fourth pane, beside dev-menu's item, shown by its key
+// and ready once it has rested on the item's session and drawn that
+// session's word and its pane. It is offered only where the window has room
+// for it beside the detail, from 1,436 CSS pixels (inspectorFits of
+// src/core/side/inspector.ts): the desktop projects' window is 1,440 wide,
+// four over, and a phone's never shows it. While it stands it reads the
+// fleet's snapshot, its session's detail every 30 s and that session's pane
+// every 2 s, over the one whole read of the item's own screen.
+const INSPECTOR: Screen = {
+  name: "inspector", quiet: false, fleet: true, desktopOnly: true,
+  open: async (page) => {
+    openForm(MENU);
+    await openStream(page);
+    await page.waitForTimeout(HAND_MS);
+    await page.keyboard.press("i");
+    const inspector = page.getByTestId("inspector");
+    await expect(inspector).toBeVisible();
+    await openItem(page, MENU);
+    await pointerAway(page);
+    await expect(inspector.getByTestId("inspector-word")).toBeVisible({ timeout: ACT_WAIT_MS });
+    await expect(inspector.getByTestId("inspector-pane").getByTestId("pane-text")).not.toBeEmpty({ timeout: ACT_WAIT_MS });
+  },
+};
+
+// The key map's sheet, which `?` opens over whatever is in front: here over
+// the stream, a hand's time after its load, since a screen takes a key once
+// the frame that drew it is painted (HAND_MS). It is drawn of the key map
+// alone and reads nothing.
+const KEYS: Screen = {
+  name: "keys", quiet: true,
+  open: async (page) => {
+    await openStream(page);
+    await page.waitForTimeout(HAND_MS);
+    await page.keyboard.press("?");
+    await expect(page.locator('[data-testid="sheet"][data-sheet="keys"]').getByTestId("key-map")).toBeVisible();
+  },
+};
+
+// Whether `response` is hera's answer to a read of the fleet's snapshot, `GET /v1/fleet`.
+function isFleetRead(response: Response): boolean {
+  return response.request().method() === "GET" && URL.canParse(response.url()) && new URL(response.url()).pathname === "/v1/fleet";
+}
+
+// The command palette, which its key opens over whatever is in front: here
+// over the stream. As it opens it asks the fleet for its snapshot once
+// (GET /v1/fleet), shown or not, and it is ready once hera has answered that
+// read, awaited from before the press, with the focus in its field. It reads
+// nothing after: the palette lists what the snapshot and the stream hold.
+const PALETTE: Screen = {
+  name: "palette", quiet: true,
+  open: async (page) => {
+    await openStream(page);
+    await page.waitForTimeout(HAND_MS);
+    await Promise.all([
+      page.waitForResponse(isFleetRead, { timeout: SCREEN_READ_MS }),
+      (async () => {
+        await page.keyboard.press("Meta+k");
+        await expect(page.locator('[data-testid="sheet"][data-sheet="palette"]').getByTestId("palette")).toBeVisible();
+      })(),
+    ]);
+    await expect(page.getByTestId("palette-field")).toBeFocused();
+  },
+};
+
 // The screens of the app, which the spec of the look (e2e/look.spec.ts) holds
 // to the helpers of this file. A task that adds a screen to the app adds its
-// row here, in the same task (the addendum, 12.2, rule 11).
+// row here, in the same task (the addendum, 12.2, rule 11), before the row
+// `settings`, which stays the last: two tests of that spec open every row in
+// order and then read Settings as the screen in front, and count the
+// engine's reports for Settings' one select, which no other row draws.
 export const SCREENS: Screen[] = [
   root("stream", "/stream", "Inbox"),
-  root("history", "/history", "Read", true, historyBody),
+  // The History reads pages of hera's history as it is shown, of which hera gives a device ten a minute: a spec
+  // that sweeps the screens shows it again and again on one device, so each showing waits its turn (`historyPaced`).
+  root("history", "/history", "Read", true, historyBody, historyPaced),
   // The Fleet reads its snapshot while it is shown, and the lines of the rows on screen: its own spec names those reads.
   root("fleet", "/fleet", "Fleet", false),
   HEALTH,
   REVIEW,
+  ITEM,
+  CHAT,
+  SESSION,
+  STEWARD_DETAIL,
+  TOPIC_SCREEN,
+  PANE,
+  INSPECTOR,
+  KEYS,
+  PALETTE,
   root("settings", "/settings", "Settings", true, (page) => expect(page.getByTestId("settings")).toBeVisible()),
 ];
+
+// The rows that a project of this run can show, in the table's order: every
+// row but one that only a wide window shows, in a phone project, whose name
+// ends `phone`; and but the rows of the fixture fleet's sessions, in a run
+// without the fleet.
+export function screensFor(project: string): Screen[] {
+  const phone = project.endsWith("phone"), fleet = readEnv().fleet;
+  return SCREENS.filter((one) => !(phone && one.desktopOnly === true) && !(one.fleet === true && !fleet));
+}
 
 // With no input for `seconds` the page began no request whose path no
 // expression of `allowed` matches: none at all as it stands, since the stream
@@ -465,6 +703,33 @@ export async function idle(page: Page, seconds: number, allowed: RegExp[] = []):
     page.off("request", note);
   }
   expect(began, "the requests the page began in " + String(seconds) + " s with no input").toEqual([]);
+}
+
+// The page's tick, `TICK_MS` of src/main.tsx, which the entry keeps to itself; for how long a screen of a sweep
+// must have begun no request before it counts as at rest, a tick and a half; and how long it has to come to that.
+const PAGE_TICK_MS = 1_000;
+const AT_REST_MS = PAGE_TICK_MS + PAGE_TICK_MS / 2;
+const AT_REST_WITHIN_MS = 20_000;
+
+// The screen `name`, which a sweep of SCREENS has just opened in `page`, at rest: the page has begun no request for
+// a tick and a half. A screen begins the reads it makes as it is shown at the session's next tick, a detail's own
+// read, the Fleet's of its rows on screen and the stream's of its rows' Positron text among them, and a sweep that
+// left it sooner would leave by a load that falls on the first of them: WebKit then refuses the read and writes a
+// line for it, which the guard takes for the load's own only where it has seen a read of that URL's form before
+// (fixtures.ts, `cutByLoads`), and so not where the sweep is the first test of its worker. At rest the screen has
+// also drawn what those reads bring, which is what a survey of it is to read. Every sweep that opens one row of
+// SCREENS after another and stays on none for a tick calls it before it leaves a row: the two of parity.spec.ts and
+// the four of look.spec.ts.
+export async function atRest(page: Page, name: string): Promise<void> {
+  let last = Date.now();
+  const began = (): void => { last = Date.now(); };
+  page.on("request", began);
+  try {
+    await expect.poll(() => Date.now() - last, { message: "how long the screen `" + name + "` has begun no request, in ms", timeout: AT_REST_WITHIN_MS })
+      .toBeGreaterThanOrEqual(AT_REST_MS);
+  } finally {
+    page.off("request", began);
+  }
 }
 
 // The layout that the app's root names at each of WIDTHS (the design, section 8).
@@ -652,7 +917,12 @@ export function shotFile(name: string, width: number, theme: string): string {
 // SHOT_WINDOWS and under each theme of SHOT_THEMES, the window as it is drawn
 // is written to `<name>-<width>-<theme>.png` in SHOTS_DIR: four files, over
 // whatever stood under those names. A motion of the page is drawn at its end,
-// so that a picture never holds the middle of one.
+// so that a picture never holds the middle of one. The window the page
+// stands in is drawn first, where it is one of the two: a screen may hold
+// what another window takes from it and gives back only after a wait of its
+// own, as the inspector is gone from a narrow window and rests a second
+// before it reads again, so its own window's pictures are made before the
+// window is changed.
 //
 // A page of the app does not scroll, and a shot is the window. `whole` names
 // the one box whose content the shot must hold entire, where a page has one,
@@ -669,8 +939,9 @@ export async function shoot(page: Page, name: string, whole?: Locator): Promise<
   const had = page.viewportSize();
   if (had === null) throw new Error("the page has no viewport of its own to change");
   const theme = await page.evaluate(() => document.documentElement.getAttribute("data-theme"));
+  const own = (size: { width: number; height: number }): number => (size.width === had.width && size.height === had.height ? 0 : 1);
   try {
-    for (const size of SHOT_WINDOWS) {
+    for (const size of [...SHOT_WINDOWS].sort((one, other) => own(one) - own(other))) {
       await page.setViewportSize(size);
       await page.evaluate(drawn);
       const more = whole === undefined ? 0 : await whole.evaluate((box) => box.scrollHeight - box.clientHeight);

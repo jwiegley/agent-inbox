@@ -22,6 +22,7 @@ import type { TypeSize } from "../../core/item/answerBar";
 import * as L from "../../core/lines";
 import type { LastResponseView } from "../../core/side/detailScreens";
 import { openerAmong, openerMark, sideScreenOf, topKey } from "../../core/side/screens";
+import { FocusReturn } from "../../core/side/visible";
 import type { JsonValue } from "../../core/wire/json";
 import { sideKey, takerOf } from "../keys";
 import type { KeyTaker, SideHands } from "../keys";
@@ -147,8 +148,12 @@ export function DetailFoot({ pane, chat, waits }: { pane?: ((event: MouseEvent) 
 // has said nothing reads that one line, under no heading. Its parts are
 // named after `testid`: a detail's own are `last-response`, and the
 // inspector, which may stand beside a detail of the same session, gives its
-// own.
-export function LastResponse({ view, origin, testid = "last-response" }: { view: LastResponseView; origin: string; testid?: string }): VNode {
+// own. `markdown` is what the screen made of a Markdown text before, where
+// it keeps that (core's LastResponseDrawn): it is drawn in the Markdown's
+// place, the very element, so that a drawing which changes nothing of the
+// text draws nothing of it again; a screen that hands none has the text
+// read here.
+export function LastResponse({ view, origin, testid = "last-response", markdown }: { view: LastResponseView; origin: string; testid?: string; markdown?: ComponentChildren }): VNode {
   if (view.text === null) return <p class="row-host" data-testid={testid + "-none"}>{view.heading}</p>;
   return (
     <section class="side-section">
@@ -156,7 +161,7 @@ export function LastResponse({ view, origin, testid = "last-response" }: { view:
       {view.asOf !== null && <p class="row-mark" data-testid={testid + "-as-of"}>{view.asOf}</p>}
       <div class={view.grey ? "item-context row-host" : "item-context"} data-testid={testid} data-format={view.markdown ? "markdown" : "plain"}
         data-grey={flag(view.grey)}>
-        {view.markdown ? <Markdown text={view.text} origin={origin} /> : <pre class="mono">{view.text}</pre>}
+        {view.markdown ? markdown ?? <Markdown text={view.text} origin={origin} /> : <pre class="mono">{view.text}</pre>}
       </div>
       {view.cut && <p class="row-mark" data-testid={testid + "-cut"}>{L.lastResponseCut}</p>}
     </section>
@@ -174,18 +179,23 @@ export function LastResponse({ view, origin, testid = "last-response" }: { view:
 // taken it by then, and where another side screen stands in this one's
 // place, a row opened beside it or a screen pushed over it: that screen's
 // own heading takes the focus.
+//
+// Where the focus goes is core's to say (FocusReturn of
+// core/side/visible.ts): this hook hands it the control that had the focus
+// as the screen opened, with what that says of itself, and, when the screen
+// has gone, what the page shows by then; and puts the focus where it says.
 export function useHeadingFocus(heading: RefObject<HTMLElement>): void {
   useEffect(() => {
     const active = document.activeElement;
-    const opener = active instanceof HTMLElement ? { element: active, mark: openerMark(active) } : null;
+    const opener = new FocusReturn(active instanceof HTMLElement ? { control: active, mark: openerMark(active) } : null);
     heading.current?.focus({ preventScroll: true });
     return () => {
-      if (opener === null) return;
+      if (!opener.owed) return;
       queueMicrotask(() => {
         const held = document.activeElement;
-        if ((held !== null && held !== document.body) || document.querySelector(".side") !== null) return;
-        const again = opener.element.isConnected ? opener.element
-          : opener.mark === null ? null : openerAmong(document.querySelectorAll<HTMLElement>("[data-testid]"), opener.mark);
+        const back = opener.to({ taken: held !== null && held !== document.body, sideStands: document.querySelector(".side") !== null, drawn: (control) => control.isConnected });
+        if (back === null) return;
+        const again = back.type === "control" ? back.control : openerAmong(document.querySelectorAll<HTMLElement>("[data-testid]"), back.mark);
         again?.focus({ preventScroll: true });
       });
     };

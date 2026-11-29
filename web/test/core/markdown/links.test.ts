@@ -17,7 +17,6 @@ import { describe, expect, it } from "vitest";
 import { inlineText, parseInline } from "../../../src/core/markdown/inline";
 import type { InlineSpan } from "../../../src/core/markdown/inline";
 import { linkTarget, setLinkTarget } from "../../../src/core/markdown/links";
-import type { LinkTarget } from "../../../src/core/markdown/links";
 import { readText } from "../../support/node";
 
 // The page's own origin in these tests.
@@ -43,7 +42,7 @@ function plain(text: string): string {
 
 describe("the link rule and the one place an address is set (P3)", () => {
   it("everyHostileLinkIsRefusedAndDrawnAsItsText", () => {
-    const rows = JSON.parse(readText("test/fixtures/links.json")) as { dest: string; target: LinkTarget | null }[];
+    const rows = JSON.parse(readText("test/fixtures/links.json")) as { dest: string; target: { href: string; host: string } | null }[];
     expect([rows.length, rows.filter((r) => r.target === null).length]).toEqual([37, 32]);
     for (const row of rows) expect(linkTarget(row.dest, OWN), JSON.stringify(row.dest)).toEqual(row.target);
     expect(linkTarget("https://inbox-dev.hera.lan/stream", "https://inbox-dev.hera.lan")).toBeNull();   // the own origin is whatever the page's is
@@ -70,7 +69,12 @@ describe("the link rule and the one place an address is set (P3)", () => {
     expect(anchor).toEqual({ href: "https://example.com/a", target: "_blank", rel: "noopener noreferrer" });
   });
 
-  it("every clause of the rule refuses something the others let through", () => {
+  // Each clause of the rule that refuses something the others let through,
+  // in turn. Two clauses are in none of them: the comparisons of the
+  // result's protocol and of its hostname are a second check, which nothing
+  // can reach past the eight characters and the parser (links.ts says so; the
+  // fix wave's M21), so no line here shows either refusing.
+  it("each clause but the second check of the protocol and the hostname refuses something the others let through", () => {
     // The eight characters as written: the URL parser would mend each of these to an https address.
     for (const dest of ["HTTPS://example.com/", "Https://example.com/", "https:/example.com", "https:example.com", "https:\\\\example.com", " https://example.com",
                         "\nhttps://example.com", "https\n://example.com", "ht\ttps://example.com"]) {

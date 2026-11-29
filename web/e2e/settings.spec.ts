@@ -5,8 +5,10 @@
 // choice, kept; the storage line; the quick replies' editor, whose list is
 // the store's; a theme chosen in one tab and taken by the other at once; the
 // Home Assistant path, shown as hera serves it and offered nowhere; the
-// install hint; the time log's file, made in the page; and the undo strip,
-// no step of which moves a control of Settings under the finger.
+// install hint; the time log's file, made in the page; the undo strip, no
+// step of which moves a control of Settings under the finger; and, on a
+// phone, the freshness line as its words grow past one line and a failed
+// pairing's line, neither of which moves one (W7's Task 17).
 //
 // A test that changes a setting pairs a device of its own: the settings
 // are a profile's, and the worker's one profile is every later spec's, whose
@@ -38,6 +40,7 @@ import { typedIn } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import { ACT_WAIT_MS, alter, backToTheStream, dump, live, member, open, openStream, option, ROW_WAIT_MS, rowOf, watch, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
+import { movedSince, outsideTheWindow, SCANNER_SILENT, standsAtRest, unheardFreshness } from "./support/parity";
 
 // The lines of the client that the screen reads (C11; the design, 5.4 and 9.1); the storage's two are support/appPage.ts's.
 const INSTALL_HINT = "Install: Add to Home Screen, Add to Dock, or the browser's Install";
@@ -82,6 +85,12 @@ const STRIP_PROJECTS: readonly string[] = ["chromium-desktop", "webkit-phone"];
 const STOOD: readonly string[] = ["open-key-map", "reply-remove"];
 // How far a control may stand from where it stood and still count as not moved, in CSS pixels.
 const STILL_PX = 0.5;
+// Every control that Settings draws.
+const CONTROLS = '[data-testid="settings"] button, [data-testid="settings"] input, [data-testid="settings"] select, [data-testid="settings"] textarea';
+// The scroller of the frame's own detail pane, in which Settings stands.
+const DETAIL_SCROLLER = '[data-testid="detail"] > .scroll';
+// The line of a link that is no pairing link, opened in a paired page (C11.7).
+const NOT_A_PAIRING_LINK = "Not a pairing link.";
 
 // The record of John's settings as the page's store keeps it now; undefined where it keeps none.
 async function keptSettings(page: Page): Promise<unknown> {
@@ -344,6 +353,10 @@ test("aThemeChosenInOneTabIsTheOthersAtOnce", async ({ fresh, guard, browserName
   await takeSettingsReports(guard, browserName, 1);
 });
 
+// The Home Assistant path as hera serves it to a run whose notifier is off, and its other states staged: a device
+// is named by a sync altered on its way (`alter`). The name that hera itself serves once the notifier is on for a
+// phone is held where a gateway runs so, by `step1TheNotifierIsOnForThePhoneAndPostsNothingForWhatStood` of
+// zzzz-notifier.spec.ts, and the path's `off` once that phone is revoked by its `row16RevokingThePhoneEndsThePath`.
 test("theHomeAssistantPathIsShownAndNotOffered", async ({ page, profile, guard, browserName }) => {
   const seen = watch(profile.context);
   await openStream(page);
@@ -489,4 +502,65 @@ test("theStripsStepsMoveNoControlOfSettings", async ({ fresh, guard, browserName
   }
   // Settings was drawn twice, once to set the hold and once under the strip.
   await takeSettingsReports(guard, browserName, 2);
+});
+
+// Under 700 no line that comes and goes over Settings moves a control of it (W7's Task 17; W5's fix wave, X13,
+// which gave the undo strip its room there and parked the rest by name, `the stillness of the frame's own detail
+// pane beyond the strip`). Settings stands in the frame's own detail pane, the one pane on a phone, where the
+// frame pins the freshness line, the notice and a failed pairing's line over it: each took its own height above
+// the scroller, so that a freshness line whose words wrapped, and a failed pairing's line, moved every control of
+// Settings, a quick reply's Remove among them, which writes at once and cannot be undone. The freshness line
+// keeps a row of one height now, over which a line that wraps lies, and the notice and a failed pairing's line
+// are laid over the top of the scroller, in one part of no height. The page's syncs are given a health that says
+// the scanner silent and the notifications down, by which the freshness line gains two segments and wraps; and a
+// link that is no pairing link is opened in the paired page, whose line then stands over Settings until the next
+// load. Every control of Settings is read before, while and after each line stands.
+test("noLineMovesSettingsControls", async ({ page, guard, browserName }, info) => {
+  test.skip(!info.project.name.endsWith("-phone"), "the phone projects: one pane, in which the lines stand over Settings");
+  test.setTimeout(SETTINGS_TEST_MS);
+  await openStream(page);
+  await openSettings(page);
+  await live(page);
+  const plain = await standsAtRest(page, CONTROLS, DETAIL_SCROLLER);
+  expect(Object.keys(plain.boxes).length, "the controls of Settings, of " + JSON.stringify(plain)).toBeGreaterThan(3);
+  expect(outsideTheWindow(plain), "the controls that reach outside the window").toEqual([]);
+  expect([plain.failed, plain.failedHeight], "no failed pairing's line stands yet").toEqual(["", 0]);
+
+  // The freshness line: two segments more, and its words wrap. The page does not hear its stream in any of the three readings.
+  const line = await unheardFreshness(page);
+  try {
+    const short = await standsAtRest(page, CONTROLS);
+    await line.longer();
+    await expect(page.getByTestId("freshness")).toContainText(SCANNER_SILENT);
+    const long = await standsAtRest(page, CONTROLS);
+    expect(long.freshnessHeight, "the line's words wrap: it is drawn taller than its one line, of " + JSON.stringify([short.freshnessHeight, long.freshnessHeight]))
+      .toBeGreaterThan(short.freshnessHeight);
+    expect(movedSince(short, long), "the controls that moved as the freshness line grew, from " + JSON.stringify(short)).toEqual([]);
+    await line.shorter();
+    const again = await standsAtRest(page, CONTROLS);
+    expect(again.freshnessHeight, "the line is one line again").toBe(short.freshnessHeight);
+    expect(movedSince(short, again), "the controls that moved as the freshness line shrank, from " + JSON.stringify(short)).toEqual([]);
+  } finally {
+    await line.end();
+  }
+
+  // A failed pairing's line: a link that is no pairing link, opened in this paired page, and then Settings, over which the line stands.
+  await paced(page);
+  await page.goto("/pair#nonsense");
+  await expect(page.getByTestId("pair-failed")).toHaveText(NOT_A_PAIRING_LINK, { timeout: LIVE_WAIT_MS });
+  await openSettings(page);
+  await live(page);
+  const under = await standsAtRest(page, CONTROLS, DETAIL_SCROLLER);
+  expect([under.failed, under.failedHeight > 0], "the line stands, with its height, in the reading of the controls").toEqual([NOT_A_PAIRING_LINK, true]);
+  // It is laid over the top of the pane's scroller, which is where it stood.
+  expect(Math.abs(under.failedTop - under.scrollerTop), "how far the line's top stands from the scroller's, of " + JSON.stringify([under.failedTop, under.scrollerTop])).toBeLessThanOrEqual(STILL_PX);
+  expect(under.scrollerTop, "the scroller's top under the line").toBe(plain.scrollerTop);
+  expect(movedSince(plain, under), "the controls that stand elsewhere under a failed pairing's line, from " + JSON.stringify(plain)).toEqual([]);
+  // The line goes with the next load, and the controls are where they stood.
+  await loadedAnew(page);
+  const after = await standsAtRest(page, CONTROLS);
+  expect([after.failed, after.failedHeight], "the line went with the load").toEqual(["", 0]);
+  expect(movedSince(plain, after), "the controls that moved as a failed pairing's line went, from " + JSON.stringify(plain)).toEqual([]);
+  // Settings was drawn three times: at first, under the failed pairing's line, and after the load.
+  await takeSettingsReports(guard, browserName, 3);
 });

@@ -251,10 +251,34 @@ describe("the service worker's handlers (9.2, 9.3)", () => {
   });
 
   it("onlyTheOneMessageMakesTheWorkerTakeOver", () => {
-    let n = 0; for (const data of [{ t: "skipWaiting" }, { t: "skip" }, "skipWaiting", null, { t: "skipWaiting", x: 1 }]) onMessage(data, () => n++);
+    let n = 0;
+    for (const data of [{ t: "skipWaiting", bundle: B }, { t: "skip", bundle: B }, "skipWaiting", null, { t: "skipWaiting", bundle: B, x: 1 }]) onMessage(data, B, () => n++);
     expect(n).toBe(2);
-    for (const data of [undefined, 0, [], ["skipWaiting"], { t: ["skipWaiting"] }, { T: "skipWaiting" }, { t: "SkipWaiting" }, { type: "skipWaiting" }]) onMessage(data, () => n++);
+    for (const data of [undefined, 0, [], ["skipWaiting"], B, { t: ["skipWaiting"], bundle: B }, { T: "skipWaiting", bundle: B }, { t: "SkipWaiting", bundle: B },
+      { type: "skipWaiting", bundle: B }, { bundle: B }]) onMessage(data, B, () => n++);
     expect(n).toBe(2);
+  });
+
+  // W7's Task 29: the message names the bundle the page means, and a worker
+  // takes over only where that is the bundle it was built with. The page
+  // cannot tell whose bundle the worker that waits is of; the worker can.
+  it("aMessageThatNamesAnotherBundleTakesNothingOver", () => {
+    let n = 0;
+    for (const bundle of [OTHER, B.toUpperCase(), B + " ", " " + B, B.slice(1), B + "a", "", [B], { bundle: B }, 0, true, null])
+      onMessage({ t: "skipWaiting", bundle }, B, () => n++);
+    expect(n).toBe(0);
+    // The same message is the one for a worker of the bundle it names.
+    onMessage({ t: "skipWaiting", bundle: OTHER }, OTHER, () => n++);
+    expect(n).toBe(1);
+  });
+
+  // What a page of a bundle built before the message named one posts: a
+  // worker of this build is not taken over by it.
+  it("aMessageWithNoBundleTakesNothingOver", () => {
+    let n = 0;
+    for (const data of [{ t: "skipWaiting" }, { t: "skipWaiting", bundle: undefined }, { t: "skipWaiting", Bundle: B }, { t: "skipWaiting", b: B }, { t: "skipWaiting", x: 1 }])
+      onMessage(data, B, () => n++);
+    expect(n).toBe(0);
   });
 });
 

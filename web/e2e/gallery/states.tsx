@@ -10,13 +10,19 @@
 import { createRef } from "preact";
 import type { ComponentChildren, RefObject, VNode } from "preact";
 import type { Root } from "../../src/core/app/nav";
+import type { PaletteEntry } from "../../src/core/app/palette";
+import { keyHelpScreen, paletteScreen } from "../../src/core/app/sheets";
 import * as L from "../../src/core/lines";
 import type { Tone } from "../../src/core/notice";
+import type { DetailDoing, LastResponseView, StewardShown, TopicShown } from "../../src/core/side/detailScreens";
+import type { ConductorRow, FleetRow } from "../../src/core/side/rows";
 import { freshnessParts } from "../../src/core/stream/freshness";
 import { Freshness } from "../../src/ui/FreshnessLine";
 import { Icon } from "../../src/ui/Icon";
 import { Nav } from "../../src/ui/Nav";
 import { ICON_NAMES } from "../../src/ui/icons";
+import { KeyHelp } from "../../src/ui/keys/KeyMapSheet";
+import { PaletteView } from "../../src/ui/keys/Palette";
 import { Badge } from "../../src/ui/look/Badge";
 import { Button } from "../../src/ui/look/Button";
 import { Notice } from "../../src/ui/look/Notice";
@@ -24,6 +30,11 @@ import { RootHeading } from "../../src/ui/look/RootHeading";
 import { SheetShell } from "../../src/ui/look/SheetShell";
 import { Time } from "../../src/ui/look/Time";
 import { ThemeSetting } from "../../src/ui/settings/ThemeSetting";
+import { InspectorDrawn } from "../../src/ui/side/Inspector";
+import type { PanelHands } from "../../src/ui/side/OpenItems";
+import { SessionDetailDrawn } from "../../src/ui/side/SessionDetail";
+import { StewardDetailDrawn } from "../../src/ui/side/StewardDetail";
+import { TopicScreenDrawn } from "../../src/ui/side/TopicScreen";
 
 // The mark of the gallery's page, on its main element. The production bundle is searched for it.
 export const GALLERY_MARK = "inbox-look-gallery";
@@ -38,7 +49,7 @@ export interface GalleryState { id: string; component: string; page?: true; redr
 // Every component that must have a state; each component's task adds its names.
 export const COMPONENTS: readonly string[] = ["icon", "nav", "badge", "root-heading", "frame", "freshness", "cover", "button", "tag", "chip",
   "field", "seg", "menu", "card", "quote", "sheet", "notice", "strip", "panel", "replies",
-  "row", "run-head", "table", "msg", "pane", "pill", "kbd", "empty", "time", "focus", "hostile"];
+  "row", "run-head", "table", "msg", "pane", "pill", "detail", "inspector", "kbd", "key-map", "palette", "empty", "time", "focus", "hostile"];
 
 // The dialog of the sheet that is drawn. A sheet's state is a page, drawn
 // alone, so the ref holds one dialog or none; main.tsx opens what it holds,
@@ -301,10 +312,11 @@ const STRIP_OUTCOMES = { success: "\u2713 Recorded", warning: "Item changed: loo
 // The undo strip: in the page from the start, a status that is read out when
 // it changes, and empty while there is nothing. `line` is what it says;
 // while its write is held it has the Undo button at its end and, under them,
-// the bar of the hold, at `held` of its length.
-function strip(tone: Tone, line: string | null, held?: number): VNode {
+// the bar of the hold, at `held` of its length. With `holding`, its place is
+// held for the settle time after its Undo went: it keeps its box.
+function strip(tone: Tone, line: string | null, held?: number, holding: boolean = false): VNode {
   return (
-    <div class="strip" role="status" aria-live="polite" data-tone={tone} data-undoable={held === undefined ? undefined : "true"}>
+    <div class="strip" role="status" aria-live="polite" data-tone={tone} data-undoable={held === undefined ? undefined : "true"} data-holding={holding ? "true" : undefined}>
       {line !== null && <p class="strip-line">{line}</p>}
       {held !== undefined && <Button icon="undo">Undo</Button>}
       {held !== undefined && <progress value={held} max={1} />}
@@ -558,24 +570,162 @@ function paneScreen(pill: boolean): VNode {
         <header class="bar">
           <h1 class="bar-title">dev-menu</h1>
         </header>
-        <div class="pane-wrap">
-          <p class="pane-as-of">
-            {"As of "}
-            {time("14:20:05")}
-          </p>
-          <div class="pane" tabindex={0} role="log" aria-live="off" data-testid="pane-scroll">
-            <pre>{PANE_TEXT}</pre>
-          </div>
-          {pill && (
-            <button type="button" class="btn pill">
-              <Icon name="down" />
-              <span class="btn-label">{L.latest}</span>
-            </button>
-          )}
-        </div>
+        {paneWrap(pill)}
       </section>
     </div>
   );
+}
+
+// The look's wrap of a pane, as the pane's screen has it and the inspector
+// under its scroller: the as-of line, the box with its one pre, and the pill
+// after the box where it is asked for.
+function paneWrap(pill: boolean): VNode {
+  return (
+    <div class="pane-wrap">
+      <p class="pane-as-of">
+        {"As of "}
+        {time("14:20:05")}
+      </p>
+      <div class="pane" tabindex={0} role="log" aria-live="off" data-testid="pane-scroll">
+        <pre>{PANE_TEXT}</pre>
+      </div>
+      {pill && (
+        <button type="button" class="btn pill">
+          <Icon name="down" />
+          <span class="btn-label">{L.latest}</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
+// The later screens (the parity pass, Task 11): a session's detail, a
+// steward's and a topic, the inspector, the key map's sheet and the palette,
+// each drawn by the screen's own component that calls no hook, of fixture
+// values in core's own shapes. A word that core composes is composed by the
+// lines here too; every other is fixture text.
+
+// The fixture fleet's own names, which name no real session: a session, its steward and the steward's topic.
+const FIXTURE_SESSION = "dev-menu";
+const FIXTURE_SESSION_ID = "de0e0001-1794090005";
+const FIXTURE_STEWARD = "dev-steward";
+const FIXTURE_TOPIC = "dev-fleet";
+
+// The session's row as the fleet's model gives it: its word with its dot, hera's reason, its host and its age.
+const SESSION_ROW: FleetRow = {
+  id: FIXTURE_SESSION_ID, status: "needs_you", word: "Needs you", dot: "waiting", title: FIXTURE_SESSION, host: "hera", reason: "Waiting at a menu",
+  roleMark: null, last: null, lastGrey: false, lastAsOf: null, age: "4m", lastActivityAt: FIXTURE_AT, asOf: null, grey: false, positron: false,
+  accessibilityLabel: "Needs you, dev-menu, hera, Waiting at a menu, 4m",
+};
+
+// What the session does, and its last response: Markdown of a paragraph, pane text of three lines and the question it ends with.
+const SESSION_DOING: DetailDoing = { text: "background shell", grey: false, asOf: null };
+const LAST_RESPONSE: LastResponseView = {
+  heading: L.lastResponse("14:20"), markdown: true, cut: false, none: false, grey: false, asOf: null,
+  text: "The export wrote 1,204 rows. Two of the columns of the quarterly summary still carry last year's names.\n\n"
+    + "```\n$ make export\nwrote build/quarterly_summary.csv (1,204 rows)\nwarning: 2 columns keep their old names\n```\n\n"
+    + "Should the columns of the quarterly summary be renamed before the export runs?",
+};
+
+// A press of a panel's control does nothing here, and the fixture detail holds no panel: the panel's own states are the panel's.
+const NO_HANDS: PanelHands = { answer: keep, showNewVersion: keep, markRead: keep, reply: keep, moreOptions: keep, pane: keep, open: keep };
+
+// A link of a last response would go nowhere of the gallery's own: its origin is the fixture's.
+const FIXTURE_ORIGIN = "https://inbox.example";
+
+// A side screen as the app's frame places it: the navigation with Fleet current, and the detail's pane with the screen whole.
+function sideScreen(screen: VNode): VNode {
+  return (
+    <div class="app">
+      <Nav current="fleet" badges={NO_BADGES} onGo={stay} />
+      <section class="col col--detail" data-testid="detail">{screen}</section>
+    </div>
+  );
+}
+
+// A session's detail: its head, what it is doing, its last response, and Pane and Chat at its foot.
+function sessionDetail(): VNode {
+  return sideScreen(
+    <SessionDetailDrawn id={FIXTURE_SESSION_ID} title={FIXTURE_SESSION} row={SESSION_ROW} line={null} doing={SESSION_DOING} response={LAST_RESPONSE} panels={[]}
+      waits={false} busy={false} hands={NO_HANDS} pane={keep} chat={keep} timeZone={FIXTURE_ZONE} origin={FIXTURE_ORIGIN} onBack={keep} />,
+  );
+}
+
+// The steward's row, and its detail as core gives it: listed, with its purpose, three members, two decisions and no DIGEST.md asked for.
+const STEWARD_ROW: ConductorRow = {
+  id: FIXTURE_STEWARD, name: FIXTURE_STEWARD, topic: L.plus(FIXTURE_TOPIC), word: "Idle", dot: "idle", reason: "Idle at an empty prompt",
+  line: L.stewardLine(15, 1, 0, "4m"), still: "15 1 0 post", asOf: null, grey: false, sourceGrey: false, sessionId: "de0e0003-1794090005", isSteward: true,
+  accessibilityLabel: "dev-steward, +dev-fleet, Idle",
+};
+const STEWARD_SHOWN: StewardShown = {
+  listed: true, row: STEWARD_ROW,
+  purpose: { text: "Keeps the fixture fleet's decisions on the quarterly summary and its export.", grey: false },
+  members: [L.member("dev-menu", "hera", "claude"), L.member("dev-prose", "hera", "claude"), L.member("dev-remote", "clio", "codex")],
+  decisions: [
+    { line: L.decision("accepted", "22:20Z", "dev-1", "A", "john", ""), option: "Rename the columns only." },
+    { line: L.decision("default", "21:05Z", "dev-0", "B", "default", ""), option: "Leave the sheet's name as it is." },
+  ],
+  digest: { reading: false, text: null, cut: null, none: null, failed: null },
+};
+
+function stewardDetail(): VNode {
+  return sideScreen(
+    <StewardDetailDrawn name={FIXTURE_STEWARD} title={FIXTURE_STEWARD} shown={STEWARD_SHOWN} line={null} panels={[]} waits={false} digestWaits={false} busy={false}
+      hands={NO_HANDS} onDigest={keep} onReadDigest={keep} chat={keep} origin={FIXTURE_ORIGIN} onBack={keep} />,
+  );
+}
+
+// A topic as core gives it: its purpose, its row's line as the lines compose it, three subscribers and its steward.
+const TOPIC_SHOWN: TopicShown = {
+  purpose: "The fixture fleet's own topic: what its sessions ask and what was decided.",
+  row: {
+    id: FIXTURE_TOPIC, name: L.plus(FIXTURE_TOPIC), line: [L.posts(12), L.lastPost("22:20Z"), L.members(3)].join(" \u00B7 "), asOf: null, grey: false,
+    steward: FIXTURE_STEWARD, accessibilityLabel: "+dev-fleet",
+  },
+  subscribers: ["dev-menu", "dev-prose", "dev-remote"],
+  steward: { name: FIXTURE_STEWARD, title: L.stewardNamed(FIXTURE_STEWARD) },
+};
+
+function topicScreen(): VNode {
+  return sideScreen(<TopicScreenDrawn channel={FIXTURE_TOPIC} title={L.plus(FIXTURE_TOPIC)} shown={TOPIC_SHOWN} line={null} onSteward={keep} onBack={keep} />);
+}
+
+// The inspector as the app's root places it, the root saying that it draws
+// one: the navigation, and after the panes it stands beside, which hold
+// nothing here, the inspector with an item's status line, its session's
+// word and reason, the session's last response and, under its scroller, the
+// session's pane. The app draws an inspector from 1,100 alone; under that
+// the gallery's own sheet gives this one the place of the pane it would
+// stand beside, so that it is measured at a phone's width too.
+function inspectorShown(): VNode {
+  return (
+    <div class="app gallery-inspector" data-inspector="true">
+      <Nav current="stream" badges={NO_BADGES} onGo={stay} />
+      <InspectorDrawn sessionId={FIXTURE_SESSION_ID} statusLine={L.waitingAt("menu", "4 min") + " \u00B7 " + L.toolName("claude")} row={SESSION_ROW} line={null}
+        response={LAST_RESPONSE} origin={FIXTURE_ORIGIN} pane={paneWrap(false)} />
+    </div>
+  );
+}
+
+// What the palette has found, of its four kinds: three actions under the
+// lines' own names, the steward as a conductor, two sessions, each over its
+// host, and an item over its id. The second is the one Return takes.
+const PALETTE_FOUND: readonly PaletteEntry[] = [
+  { id: "action-Inbox", section: "actions", title: L.inbox, detail: null, target: { type: "action", action: { type: "showInbox" } } },
+  { id: "action-Read", section: "actions", title: L.read, detail: null, target: { type: "action", action: { type: "showRead" } } },
+  { id: "action-Fleet", section: "actions", title: L.fleet, detail: null, target: { type: "action", action: { type: "showFleet" } } },
+  { id: "conductor-dev-steward", section: "conductors", title: FIXTURE_STEWARD, detail: null, target: { type: "conductor", sessionId: "de0e0003-1794090005" } },
+  { id: "session-de0e0001", section: "sessions", title: FIXTURE_SESSION, detail: "hera", target: { type: "session", sessionId: FIXTURE_SESSION_ID } },
+  { id: "session-de0e0002", section: "sessions", title: "dev-prose", detail: "hera", target: { type: "session", sessionId: "de0e0002-1794090005" } },
+  { id: "item-qna-2b3b5c56de32", section: "items", title: FIXTURE_SESSION, detail: "qna:2b3b5c56de32", target: { type: "item", itemId: "qna:2b3b5c56de32" } },
+];
+const PALETTE_TAKEN = "action-Read";
+
+// The palette's view of what was found, in its sheet, with Cancel at its foot: the field holds nothing, and nothing typed there is kept.
+function paletteSheet(): VNode {
+  return sheet("palette", L.commandPalette,
+    <PaletteView screen={paletteScreen(PALETTE_FOUND, PALETTE_TAKEN, null)} text="" onTyped={keep} onEntered={keep} onChoose={keep} />,
+    <Button>{L.cancel}</Button>);
 }
 
 // The id of the field whose focus is kept.
@@ -653,6 +803,8 @@ export const STATES: readonly GalleryState[] = [
   { id: "button-row", component: "button", render: () => <Button variants={["row"]}>Rename the columns</Button> },
   { id: "button-with-icon", component: "button", render: () => <Button icon="reply">Reply</Button> },
   { id: "button-pressed", component: "button", render: () => <Button pressed={true}>{L.themeDark}</Button> },
+  // The inspector's own button while the inspector is shown: quiet, so with no border, and pressed.
+  { id: "button-pressed-quiet", component: "button", render: () => <Button variants={["icon", "quiet"]} icon="inspector" name={L.inspector} pressed={true} /> },
   { id: "button-disabled-with-reason", component: "button", render: disabledWithReason },
   { id: "button-busy", component: "button", render: () => <Button variants={["primary"]} busy>Send</Button> },
   { id: "button-armed", component: "button", render: riskyOptions },
@@ -763,6 +915,7 @@ export const STATES: readonly GalleryState[] = [
   { id: "strip-success", component: "strip", render: () => strip("success", STRIP_OUTCOMES.success) },
   { id: "strip-warning", component: "strip", render: () => strip("warning", STRIP_OUTCOMES.warning) },
   { id: "strip-empty", component: "strip", render: () => strip("neutral", null) },
+  { id: "strip-holding", component: "strip", render: () => strip("neutral", null, undefined, true) },
 
   {
     id: "panel-two-options", component: "panel", render: () => (
@@ -900,6 +1053,12 @@ export const STATES: readonly GalleryState[] = [
   { id: "pane-at-foot", component: "pane", page: true, render: () => paneScreen(false) },
   { id: "pill-shown", component: "pill", page: true, render: () => paneScreen(true) },
 
+  { id: "detail-session", component: "detail", page: true, render: sessionDetail },
+  { id: "detail-steward", component: "detail", page: true, render: stewardDetail },
+  { id: "detail-topic", component: "detail", page: true, render: topicScreen },
+
+  { id: "inspector-shown", component: "inspector", page: true, render: inspectorShown },
+
   {
     id: "kbd-row", component: "kbd", render: () => (
       <p>
@@ -908,6 +1067,11 @@ export const STATES: readonly GalleryState[] = [
       </p>
     ),
   },
+
+  // The key help is core's own value, asked of the key map at each drawing: the gallery holds no list of keys.
+  { id: "key-map-sheet", component: "key-map", page: true, render: () => sheet("keys", L.keys, <KeyHelp groups={keyHelpScreen()} />) },
+
+  { id: "palette-sheet", component: "palette", page: true, render: paletteSheet },
 
   { id: "empty-line", component: "empty", render: () => <p class="empty">No session matches the filter.</p> },
   { id: "empty-loading", component: "empty", render: () => <p class="empty" role="status">Reading the pane of dev-menu.</p> },

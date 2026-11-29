@@ -8,8 +8,10 @@
 // the network whatever the old worker's cache holds; of two tabs, the one
 // that holds a draft in a sheet stays where it is through the other's
 // Reload, keeps its draft, and takes the update at its own; an answer in
-// its hold keeps a tab from reloading; and Reload asks before it drops a
-// Positron draft.
+// its hold keeps a tab from reloading; Reload asks before it drops a
+// Positron draft; and a Reload whose takeover outlasts the wait it is given,
+// the first bundle's worker being kept busy, still loads the page, on the
+// new bundle (W7's Task 40, in Chromium).
 //
 // How a page hears of the other bundle. A page that is live hears it by
 // itself, in the `health` frame that hera sends when its stream next wakes,
@@ -58,6 +60,7 @@ import { webRoot } from "./support/gateway";
 import {
   ACT_WAIT_MS, CHANGED_SETTLE_MS, dump, HOLD_S, live, member, open, openItem, openStream, outbox, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, setVisibility, waitedOut, WRITE_WAIT_MS,
 } from "./support/page";
+import { addressPerMinute } from "./support/restart";
 import { cacheContents, untilControlled, workerState } from "./support/worker";
 
 test.use({ pageWorker: "allow" });
@@ -110,6 +113,11 @@ const LOADED = "loaded";
 // How long a page has to stand on the next bundle once it was told to reload: the takeover that a Reload waits
 // for first, 5 s at the most (`TAKEOVER_MS` of src/ports.ts), and the load.
 const RELOAD_WAIT_MS = 30_000;
+// That wait, as src/ports.ts has it, which exports none of its constants: how long a takeover is waited for at the most.
+const TAKEOVER_MS = 5_000;
+// A file of a build that no bundle holds, by a name that a build's file may have: a worker answers a request for
+// it from the network, its cache lacking it (`cached` of src/sw/rules.ts).
+const KEPT_BUSY = "/assets/kept-busy.js";
 // How long a live page has to hear of another bundle by its stream alone: hera says it when the stream next
 // wakes, by its keepalive at the latest, 15 s (C2.4; `keepalive_s` of gateway/agent_inbox/context.py).
 const HERAS_WAKE_MS = 15_000;
@@ -122,10 +130,15 @@ const RECEIPT_WAIT_MS = HOLD_S * 1_000 + RECORDED_WAIT_MS;
 const SECOND_WORD_MS = 12_000;
 // What a test of this file asks of hera beyond the loads that `paced` counts (fixtures.ts): a worker's install,
 // eleven requests, twice, the second bundle's and the first's again at the test's end, and the loads that its
-// page makes by itself with their syncs, some forty requests in all. hera gives one address 300 requests a
-// minute, with bursts of 60, and answers 429 beyond them; so each test ends by letting the address earn those
-// forty back, 8 s, before the next test pairs its browser.
-const EARNED_BACK_MS = 8_000;
+// page makes by itself with their syncs, some forty requests in all. hera gives one address so many requests a
+// minute and answers 429 beyond them; so each test ends by letting the address earn those forty back before the
+// next test pairs its browser. The wait is the limit's own: forty requests at what the run's gateway gives an
+// address a minute as its gateway.toml stands (addressPerMinute of support/restart.ts), which is 800 ms at the
+// run's 3,000 and would be 8 s at production's 300, the number the wait was first written for.
+const SPENT_REQUESTS = 40;
+function earnedBackMs(): number {
+  return Math.ceil(SPENT_REQUESTS * 60_000 / addressPerMinute());
+}
 // How often J is pressed at the most to bring the selection to a row of the stream.
 const J_MOST = 40;
 // A test pairs a browser, installs two workers and loads its page several times; the tests that wait for the
@@ -217,6 +230,17 @@ async function tellings(page: Page): Promise<string[]> {
   return told;
 }
 
+// As `tellings`, each word with when it came to the test, in milliseconds of the test's own clock. Once for a
+// page, and in the place of `tellings`.
+async function timedTellings(page: Page): Promise<{ word: string; at: number }[]> {
+  const told: { word: string; at: number }[] = [];
+  await page.exposeFunction(TOLD, (word: string) => { told.push({ word, at: Date.now() }); });
+  page.on("request", (request) => {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) told.push({ word: LOADED, at: Date.now() });
+  });
+  return told;
+}
+
 // In the page: from now on each word that `aria-busy` of the control `testid` takes is told to the test, after
 // `said`, with `none` for no word.
 function tellBusy(p: { testid: string; said: string; binding: string }): void {
@@ -264,14 +288,14 @@ async function cachedIndexBundle(p: { name: string; key: string }): Promise<stri
 // registration from being replaced. The page is put away before, where it still answers, a page whose load
 // never ended being given ACT_WAIT_MS to: it then hears nothing of the bundle served again, and is loaded by
 // nothing but the helper's own loads, the first step of which serves the first bundle whatever has become of
-// the page. And the address is let earn back what the test spent of hera's limit (EARNED_BACK_MS).
+// the page. And the address is let earn back what the test spent of hera's limit (earnedBackMs).
 async function backToTheFirst(page: Page, others: readonly Page[] = []): Promise<void> {
   for (const other of others) await other.close();
   let late: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([setVisibility(page, "hidden").catch(() => undefined), new Promise((lapsed) => { late = setTimeout(lapsed, ACT_WAIT_MS); })]);
   clearTimeout(late);
   await backToFirstBundle(page);
-  await page.waitForTimeout(EARNED_BACK_MS);
+  await page.waitForTimeout(earnedBackMs());
 }
 
 // What a test does once the second bundle may be served, `body`, and the test's end whatever became of it
@@ -408,35 +432,28 @@ test("aNewBundleIsWhatTheNextNavigationLoads", async ({ fresh }) => {
     await serveBundle(second.dir);
     expect(await bundleOf(page)).toBe(env.bundle);
     expect(await workerState(page)).toMatchObject({ controlled: true, waiting: false });
+    // The first bundle's worker is the active one, and its own cache stands as it stood, whole, the index it keeps
+    // the first bundle's (Review Focus 1): read before the navigation, since the worker of the page that the
+    // navigation brings is asked to take over as soon as it comes to wait, and deletes this cache then (9.2), in
+    // WebKit before the test has read anything of the page that was loaded.
+    expect(await cacheContents(page), "the first bundle's cache, while its worker is the active one").toEqual([first]);
+    expect(await page.evaluate(cachedIndexBundle, { name: first.name, key: INDEX_KEY }), "the bundle of the index that the first worker's cache keeps").toBe(env.bundle);
 
     // The next navigation: the first bundle's worker answers it, with the network's index, which is the second
-    // bundle's, at once; though the worker's own cache stands as it stood, whole, and the index it keeps is the
-    // first bundle's. Both are read after the navigation (Review Focus 1): the second bundle's worker, when it
-    // comes to wait, is told nothing until the page next hears hera name its bundle, so the first one's cache
-    // stands for as long as the test reads it.
+    // bundle's, at once, whatever index its own cache keeps.
     await paced(page);
     const answer = await page.goto("/history");
     expect(await bundleOf(page)).toBe(second.bundle);
-    const caches = await cacheContents(page);
     expect(answer?.fromServiceWorker(), "the navigation was the worker's to answer").toBe(true);
-    expect(caches, "the first bundle's cache, while its worker is the active one").toContainEqual(first);
-    expect(await page.evaluate(cachedIndexBundle, { name: first.name, key: INDEX_KEY }), "the bundle of the index that the first worker's cache keeps").toBe(env.bundle);
     await expect(page.getByTestId("history")).toBeVisible();
     await live(page);
 
     // The second bundle's worker installs for the page that is its own, and takes over at the page's word, with
-    // no load: a page that hears hera name its own bundle tells a worker that waits to take over. On Health,
-    // which asks hera nothing of its own when it is shown.
+    // no load and with nothing more heard of hera: the page has heard hera name its own bundle, and asks a
+    // worker that comes to wait to take over by that bundle's name, which this worker is of (W7's Task 29). The
+    // test makes no sync for it. On Health, which asks hera nothing of its own when it is shown.
     await openHealth(page);
     await markWindow(page);
-    const installed = async (): Promise<boolean> => {
-      const state = await workerState(page), now = await cacheContents(page);
-      return state.waiting || (now.length === 1 && now[0]?.name === cacheOf(second.dir).name);
-    };
-    await expect.poll(installed, { message: "the second bundle's worker waits, or has taken over already", timeout: WORKER_WAIT_MS }).toBe(true);
-    await setVisibility(page, "hidden");
-    await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "hidden");
-    await setVisibility(page, "visible");
     await onTheSecondAlone(page, second);
     expect(await sameWindow(page), "the page was not loaded again").toBe(true);
   });
@@ -551,6 +568,85 @@ test("anAnswerWithinItsHoldKeepsTheTabFromReloading", async ({ fresh }, info) =>
     await keepRecorded(page, typed, RECEIPT_WAIT_MS);
     expect(await sameWindow(page), "the page was not loaded again").toBe(true);
     await readsUpdateReady(page);
+  });
+});
+
+// A Reload past the takeover's cap (W7's Task 40; what W5 parked as `the takeover past its wait, staged in
+// Chromium`). John's Reload asks the waiting worker to take over and waits for that, TAKEOVER_MS at the most, and
+// then loads the page whatever the takeover came to (`#go` of src/core/app/update.ts). A worker that was told to
+// take over does so only once the active one has no event left to answer: here the first bundle's worker is kept
+// at one. The page asks for a file of a build that no cache holds, which that worker answers from the network, and
+// the worker's own request for it is held open by a route of the test's, for as long as the test says. With the
+// second bundle served, the page reading `Update ready` and the second bundle's worker waiting, Reload is pressed:
+// the button is drawn waiting from the tap; the worker that waits does not take over; TAKEOVER_MS later, and no
+// sooner, the page is loaded all the same; and that load ends, on the second bundle, within RELOAD_WAIT_MS of the
+// tap, the page live on it and reading no update, with the second bundle's worker waiting still behind the
+// first's, which answered the load. Chromium alone: WebKit hands no request of a controlled page, and none of its
+// worker's, to a route of a test.
+test("reloadAfterTheTakeoversCapStillLoads", async ({ fresh }, info) => {
+  test.skip(info.project.name !== "chromium-desktop", "chromium-desktop alone: a request of the worker's own held open by a route, which WebKit hands to none");
+  test.setTimeout(UPDATE_TEST_MS);
+  const second = secondBundle();
+  const page = await ownPage(fresh);
+  // Every request for KEPT_BUSY waits, unanswered, until the test lets go, and is then answered with nothing, where
+  // whoever asked is still there: who asked, the page or a worker, in the order they asked.
+  let letGo: () => void = () => undefined;
+  const released = new Promise<void>((resolve) => { letGo = resolve; });
+  const askedBy: string[] = [];
+  await fresh.route((url) => url.pathname === KEPT_BUSY, async (route) => {
+    askedBy.push(route.request().serviceWorker() === null ? "page" : "worker");
+    await released;
+    await route.fulfill({ status: 204 }).catch(() => undefined);
+  });
+  await endingOnTheFirst(page, [], async () => {
+    try {
+      // Health in front, as `ownPage` leaves it: the tab reloads for nothing by itself, and Health asks hera nothing of its own.
+      await expect(page.getByTestId("health")).toBeVisible();
+      await markWindow(page);
+      await servedWhileAway(page, second.dir);
+      await live(page);
+      await readsUpdateReady(page);
+      await expect(page.getByTestId("health-reload")).toHaveText(RELOAD);
+      await aWorkerWaits(page);
+
+      // The first bundle's worker is given a request to answer that it cannot end: its own request for the file stands at the route.
+      await page.evaluate((path) => { void fetch(path).then(() => undefined, () => undefined); }, KEPT_BUSY);
+      await expect.poll(() => askedBy, { message: "the worker's own request for the file stands at the route", timeout: ACT_WAIT_MS }).toEqual(["worker"]);
+
+      // Reload: each word of the button's `aria-busy`, each state of the worker that waits, and the load, each with when it came.
+      const told = await timedTellings(page);
+      await busyTold(page, "health-reload");
+      await page.evaluate(tellTakeover, { said: WORKER, binding: TOLD });
+      const pressedAt = Date.now();
+      await page.getByTestId("health-reload").click();
+      await loadedInto(page, second.bundle);
+      const stoodAt = Date.now(), words = told.map((one) => one.word), loaded = told.find((one) => one.word === LOADED);
+      test.info().annotations.push({ type: "what the page told after the tap, each in ms after it, and when it stood on the second bundle",
+        description: [...told.map((one) => one.word + " +" + String(one.at - pressedAt)), "stood +" + String(stoodAt - pressedAt)].join(" | ") });
+      expect(await sameWindow(page), "the page was loaded again").toBe(false);
+      // The button was drawn waiting from the tap, and the worker that waited had not taken over when the page was
+      // loaded: the load came at the end of the wait that a takeover is given, and no sooner.
+      expect(words[0], "what the page told first after the tap").toBe(BUSY + "true");
+      expect(words, "the load of the page").toContain(LOADED);
+      expect(words.slice(0, words.indexOf(LOADED)), "what the worker that waited came to before the load").not.toContain(WORKER + "activated");
+      expect((loaded?.at ?? Number.NaN) - pressedAt, "how long after the tap the page was loaded, in ms: no sooner than the takeover's wait").toBeGreaterThanOrEqual(TAKEOVER_MS);
+      expect(stoodAt - pressedAt, "how long after the tap the page stood on the second bundle, in ms").toBeLessThan(RELOAD_WAIT_MS);
+
+      // The page that was loaded is the second bundle's, live, and reads no update; Health offers no Reload.
+      await expect(page.getByTestId("health")).toBeVisible();
+      await live(page);
+      expect(await bundleOf(page)).toBe(second.bundle);
+      await expect(page.getByTestId("freshness")).toHaveAttribute("data-update", "current");
+      await expect(page.getByTestId("health-reload")).toHaveCount(0);
+      expect(askedBy, "the one request for the file, the worker's own, held to the end").toEqual(["worker"]);
+      // And the takeover has still not come: the second bundle's worker waits behind the first's, which answered
+      // the load with the network's index, and each of the two caches stands, whole.
+      expect(await workerState(page), "the page's worker, the request still held").toEqual({ controlled: true, active: readEnv().origin + WORKER_SCRIPT, waiting: true });
+      expect(await cacheContents(page)).toEqual([cacheOf(DIST), cacheOf(second.dir)].sort((one, other) => (one.name < other.name ? -1 : 1)));
+    } finally {
+      // The request is let go before the page is brought back to the first bundle, whatever became of the test.
+      letGo();
+    }
   });
 });
 

@@ -1,0 +1,1320 @@
+{
+  "GatewayClientContractTests.swift": {
+    "aDeviceNotPairedSignsOnlyItsPairing": {
+      "as": [
+        "test/core/net/client.test.ts#aPairingSignsUnderItsOwnPointAndNeedsNoDeviceId"
+      ]
+    },
+    "aReadWaits3sOnTheLANOnlyWhenItGoesThereFirst": {
+      "none": "The web client has one origin, reached by the browser's own TLS (the design, 5.5): no two listeners and no order of them. So there is no LAN listener for a read to wait 3 s on before another is tried."
+    },
+    "aSessionReadHeraHoldsFiveSecondsIsAnsweredOnTheLAN": {
+      "none": "The web client has one origin, reached by the browser's own TLS (the design, 5.5): no two listeners and no order of them. So no read that one listener holds is answered on another."
+    },
+    "failoverByC01": {
+      "none": "The web client has one origin, reached by the browser's own TLS (the design, 5.5): no two listeners and no order of them. So C0.1's failover has nothing to move a call between."
+    },
+    "whenBothFailTheMoreTellingFailureIsReported": {
+      "none": "The web client has one origin, reached by the browser's own TLS (the design, 5.5): no two listeners and no order of them. So a call that got no answer is one failure, with no second to choose the more telling of."
+    },
+    "onlyATransportErrorMovesOn": {
+      "none": "The web client has one origin, reached by the browser's own TLS (the design, 5.5): no two listeners and no order of them. So no error moves a call on to another listener."
+    },
+    "anyAnswerTeachesThePolicy": {
+      "none": "The web client has one origin, reached by the browser's own TLS (the design, 5.5): no two listeners and no order of them. So no answer has an order to teach."
+    },
+    "aWriteMadeWhileAReadRelearnsTheOrderGoesWhereTheReadFoundHera": {
+      "none": "The web client has one origin, reached by the browser's own TLS (the design, 5.5): no two listeners and no order of them. So no read relearns an order, and a write goes to the one origin there is."
+    },
+    "aWriteWaitsNoLongerThanTheReadItWaitsFor": {
+      "none": "The web client has one origin, reached by the browser's own TLS (the design, 5.5): no two listeners and no order of them. So no write waits for a read that relearns an order."
+    },
+    "aWriteWaitsWhileAnyReadOnItsWayMayStillLearnTheOrder": {
+      "none": "The web client has one origin, reached by the browser's own TLS (the design, 5.5): no two listeners and no order of them. So no read on its way can learn an order for a write to wait on."
+    },
+    "aReadThatBeganBeforeTheNetworkChangedHoldsBackNoWrite": {
+      "none": "The web client has one origin, reached by the browser's own TLS (the design, 5.5): no two listeners and no order of them. So the client hears of no network change, and no read holds a write back."
+    },
+    "theStreamOpeningHoldsBackNoWrite": {
+      "none": "The web client has one origin, reached by the browser's own TLS (the design, 5.5): no two listeners and no order of them. So nothing relearns an order while the stream opens, and no write is held back for it."
+    },
+    "aWriteWaitsForTheRelearningReadsThreeSecondsAtMost": {
+      "none": "The web client has one origin, reached by the browser's own TLS (the design, 5.5): no two listeners and no order of them. So there is no relearning read, and so no 3 s of waiting for one."
+    },
+    "aCancelledWriteStopsWaitingForTheRelearningReads": {
+      "none": "The web client has one origin, reached by the browser's own TLS (the design, 5.5): no two listeners and no order of them. So a write never waits for a relearning read, so a cancelled one has no such wait to end."
+    },
+    "aReadThatBeganBeforeTheNetworkChangedRecordsNoListener": {
+      "none": "The web client has one origin, reached by the browser's own TLS (the design, 5.5): no two listeners and no order of them. So no listener is recorded for a read, before a network change or after it."
+    },
+    "theListenerThatAnsweredLastIsKnownUntilTheNetworkChanges": {
+      "none": "The web client has one origin, reached by the browser's own TLS (the design, 5.5): no two listeners and no order of them. So there is no listener that answered last to remember."
+    },
+    "aPairingsTokenRunsKeyWorkOnlyWhileItIsOpen": {
+      "none": "No key is made by the web client: the pairing flow makes it, at the tap (the design, 5.2; `theTapAsksForPersistenceMakesAPendingKeyAndPosts` of test/core/app/pairing.test.ts), and the client holds no token under which key work runs. That a client whose pairing has ended sends nothing is `aCallOfAPairingThatHasEndedIsRefusedAndItsReplyDropped`."
+    },
+    "theListenerPolicy": {
+      "none": "The web client has one origin, reached by the browser's own TLS (the design, 5.5): no two listeners and no order of them. So there is no policy of which listener to try first."
+    },
+    "everyURLErrorMapsByC01": {
+      "none": "A browser's fetch gives no `URLError` to map: it rejects without saying why, and a call that got no answer is the one failure `no answer` (the design, 5.5: one name, the browser's TLS)."
+    },
+    "theStreamIsSignedAndKeepsItsEmptyLines": {
+      "as": [
+        "test/core/net/client.test.ts#theStreamIsSignedAndItsBodyIsHandedOver"
+      ]
+    },
+    "theScriptedTransportFollowsItsScript": {
+      "as": [
+        "test/support/support.test.ts#theScriptedFetchFollowsItsScript"
+      ]
+    }
+  },
+  "InboxAppContractTests.swift": {
+    "brokenStoresGoAtLaunchOnceAWeekOldAndAllAtARevocation": {
+      "none": "The native store is a SQLite file under the app's file protection; the web's is one IndexedDB database of nine stores (the design, 7.3), with no file of its own to protect, to exclude from a backup, to move aside or to read from disk. No broken store is moved aside at a launch, so none goes a week later or at a revocation."
+    },
+    "aRevocationForgetsTheKeysAndShowsPairing": {
+      "as": [
+        "test/core/app/inboxApp.test.ts#revocationWipesEveryStoreEndsTheClientAndShowsUnpaired"
+      ]
+    },
+    "theOldFlowGoesWithItsPairing": {
+      "as": [
+        "test/core/app/inboxApp.test.ts#theSessionOpensOnTheCacheHearsEachChangeAndClosesWithItsPairing",
+        "test/core/app/inboxApp.test.ts#aPairingsSessionIsItsOwn"
+      ]
+    },
+    "keysARevocationCouldNotDiscardGoAtTheNextLaunchOrForeground": {
+      "none": "The keychain is the native app's (the design, 5.1 and 5.5): every web pairing makes its key at the tap, and a revocation deletes the revoked device's key in the wipe's own transaction, so no key outlasts a revocation to be discarded later; a wipe that fails is tried again at the next sync (`aWipeThatFailsIsPassedToTheEngineAndTheNextSyncWipesAgain` of test/core/app/inboxApp.test.ts)."
+    },
+    "aStoreThatCannotOpenIsMovedAsideAndTheAppOpens": {
+      "as": [
+        "test/core/app/inboxApp.test.ts#aStoreOrAKeyThatCannotBeReadOpensUnpaired"
+      ]
+    },
+    "aDamagedStoresLogMovesAsideBeforeItsDatabase": {
+      "none": "The native store is a SQLite file under the app's file protection; the web's is one IndexedDB database of nine stores (the design, 7.3), with no file of its own to protect, to exclude from a backup, to move aside or to read from disk. There is no write-ahead log beside the database to move aside before it."
+    },
+    "aRevocationTheLiveLoopMeetsShowsPairing": {
+      "as": [
+        "test/core/app/inboxApp.test.ts#revocationWipesEveryStoreEndsTheClientAndShowsUnpaired",
+        "test/core/net/sync.test.ts#revocationCallsTheWipeAndEndsUnpaired"
+      ]
+    },
+    "eachForegroundAndNetworkChangeTriesTheLANFirstAgain": {
+      "none": "The web client has one origin (the design, 5.5), with no two listeners and no order of them to relearn, so nothing is tried first again when the page is shown or the network changes."
+    },
+    "aWriteWhileTheSyncRelearnsTheOrderGoesWhereItFoundHera": {
+      "none": "The web client has one origin (the design, 5.5), with no two listeners and no order of them to relearn, so no sync relearns one for a write to follow."
+    },
+    "aForegroundOvertakenByTheBackgroundSyncsNothing": {
+      "as": [
+        "test/core/app/inboxApp.test.ts#aHiddenPageOpensWithoutAStream"
+      ]
+    },
+    "aSyncJohnAsksForCatchesUpAndSendsTheOutbox": {
+      "none": "W2 built no pull to refresh, and the look-and-feel addendum's 3.2 has none: the page syncs at its showing and by its stream (the design, 7.4), and no sync is John's to ask for. That a sync catches up and the outbox's due answers go is `aForegroundSendsTheOutboxsDueAnswersBeforeItEnds` of test/core/app/session.test.ts."
+    },
+    "aRefreshHeraRefusedWaitsSixHoursAndOneWithNoAnswerGoesAgain": {
+      "none": "The refresh request is of a native build's profile, which is not carried over (the design, 9.3, and section 8, `Not carried over`): a page is served its bundle and learns of another from hera's health, so no refresh is asked, refused or asked again."
+    },
+    "aRefreshRefused401KeepsNoTimeAndGoesAgain": {
+      "none": "The refresh request is of a native build's profile, which is not carried over (the design, 9.3, and section 8, `Not carried over`): a page is served its bundle and learns of another from hera's health, so no refresh is asked, and none is refused with a 401."
+    },
+    "aFaceIDChangeIsNotedAtTheForegroundAndTheRosterSaysWhyItCouldNotSign": {
+      "none": "Face ID's state is the native app's guard of its roster key; a browser has neither (the design, 5.1 and 5.5), so no change of it is noted when the page is shown, and no roster act says why it could not sign."
+    },
+    "aRosterActThatFindsFaceIDChangedRaisesTheAlarm": {
+      "none": "Face ID's state is the native app's guard of its roster key; a browser has neither (the design, 5.1 and 5.5), so no roster act finds it changed and raises its alarm; a browser's alarms are the audit's and the roster's of the design's 5.5."
+    },
+    "linksWaitForAPairing": {
+      "as": [
+        "test/core/app/inboxApp.test.ts#aBrowserWithoutAKeyIsUnpairedAndSendsNothing"
+      ]
+    },
+    "theLiveLoopStopsWhenTheAppLeavesTheFront": {
+      "as": [
+        "test/core/app/inboxApp.test.ts#aHiddenPageOpensWithoutAStream"
+      ]
+    },
+    "eachChangeTheStoreTakesIsAnUpdateTheHistoryReadsAgainOn": {
+      "as": [
+        "test/core/history/model.test.ts#anItemThatLeavesTheStreamJoinsWithoutARead",
+        "test/core/app/sessionApp.test.ts#theHistoryHearsWhatLeftTheStreamAndForgetsAtAPurge"
+      ]
+    },
+    "eachForegroundPrunesTheStore": {
+      "as": [
+        "test/core/app/inboxApp.test.ts#aStaleCacheIsEmptiedBeforeAnythingIsShown"
+      ]
+    },
+    "thisDeviceSummarisesItsKeys": {
+      "as": [
+        "test/core/app/inboxApp.test.ts#aPairedBrowserOpensOnItsCacheThenSyncs",
+        "test/core/app/inboxApp.test.ts#aPairingEndsWithTheStreamOpen"
+      ]
+    },
+    "aChatsRefillStartsOnlyInFrontAndStopsWithTheBackground": {
+      "none": "No store holds a chat's messages (the design, 7.3), so there is no refill that pages them back into one: a chat's one read is dropped when its model closes or forgets (`chat/model.ts`, held in test/core/chat/modelRead.test.ts), and none starts in front or stops with the background; a Positron chat reads nothing while the page may show no Positron text (`aPositronChatReadsNothingWhileThePageMayShowNoPositronText`)."
+    },
+    "aChatClosedWhileItsRefillRunsStopsTheRefill": {
+      "none": "No store holds a chat's messages (the design, 7.3), so there is no refill that pages them back into one: a chat's one read is dropped when its model closes or forgets (`chat/model.ts`, held in test/core/chat/modelRead.test.ts), and no refill runs for a closed chat to stop."
+    },
+    "aResyncTheFakeAsksForIsFollowedByTheChatsRefill": {
+      "none": "No store holds a chat's messages (the design, 7.3), so there is no refill that pages them back into one: a chat's one read is dropped when its model closes or forgets (`chat/model.ts`, held in test/core/chat/modelRead.test.ts), and no refill follows a resync: an open chat's messages are read from hera again (`anOpenChatIsRefilledAfterAResync` of test/core/app/session.test.ts)."
+    }
+  },
+  "InboxStoreContractTests.swift": {
+    "theSchemaIsV1": {
+      "none": "The SQLite schema of the native store, its tables, columns and indexes. The native store is a SQLite file under the app's file protection; the web's is one IndexedDB database of nine stores (the design, 7.3), with no file of its own to protect, to exclude from a backup, to move aside or to read from disk. The database's own form is `the database is 7.3's: one name, version 1, nine stores` of test/core/store/db.test.ts."
+    },
+    "rowsKeepMillisecondsAndWireCodingJSON": {
+      "none": "A SQLite row's columns and the JSON written into them. The native store is a SQLite file under the app's file protection; the web's is one IndexedDB database of nine stores (the design, 7.3), with no file of its own to protect, to exclude from a backup, to move aside or to read from disk. A record here is the decoded object under the wire's own keys, with no second encoding."
+    },
+    "theDatabaseFilesAreCompletelyProtected": {
+      "none": "The native store is a SQLite file under the app's file protection; the web's is one IndexedDB database of nine stores (the design, 7.3), with no file of its own to protect, to exclude from a backup, to move aside or to read from disk. File protection is the native app's (5.1, 5.5)."
+    },
+    "theStoreIsExcludedFromBackups": {
+      "none": "The native store is a SQLite file under the app's file protection; the web's is one IndexedDB database of nine stores (the design, 7.3), with no file of its own to protect, to exclude from a backup, to move aside or to read from disk. Whether a browser's profile is backed up is not a page's to say (5.1, 5.5)."
+    },
+    "aPrunedPersonalItemKeepsItsTitleAndAPrunedPositronItemDoesNot": {
+      "none": "The web cache holds the unread stream's snapshots alone (the design, 7.3): an item that has left the stream is not kept at all, so none is pruned to its title. In the place of the native 7 and 30 days stands `seven days without a sync empty the cache and its cursor` of test/core/store/cache.test.ts."
+    },
+    "aRowThatCannotBeReadIsSkippedAndCounted": {
+      "none": "The cache passes no record over and counts none: a record that no call of it wrote fails the whole read with a DecodeError that names the place, and the cache is then given up whole and built again by the next sync (`a record no call of the cache wrote fails the read, and is never passed over` of test/core/store/cache.test.ts), since an item dropped under a cursor that stands is brought by no later sync (7.3, 7.4). The count of what could not be read is the sync's, of the events and the items hera served that the page could not read: the engine's `unreadable`, which the app holds in its cell of that name and whose words are `itemsCouldNotBeRead` (`whatCannotBeReadIsCountedAndShown` of test/core/net/sync.test.ts). The test's lines on the holds have no counterpart, a hold not being kept, and those on the time log are `a record that cannot be read is skipped` of test/core/store/timing.test.ts."
+    },
+    "aWipeLeavesNoneOfItsRowsOnDisk": {
+      "none": "The native store is a SQLite file under the app's file protection; the web's is one IndexedDB database of nine stores (the design, 7.3), with no file of its own to protect, to exclude from a backup, to move aside or to read from disk. A wipe here clears the stores in one transaction (`wipeAll leaves nothing, the key included` of test/core/store/db.test.ts); what the browser's own storage leaves on disk is not a page's to read."
+    },
+    "brokenStoresGoAfterSevenDaysOrAtOnce": {
+      "none": "The native store is a SQLite file under the app's file protection; the web's is one IndexedDB database of nine stores (the design, 7.3), with no file of its own to protect, to exclude from a backup, to move aside or to read from disk. No broken store is moved aside, so none waits seven days to go."
+    },
+    "aRefusedProtectionOpensNothing": {
+      "none": "The native store is a SQLite file under the app's file protection; the web's is one IndexedDB database of nine stores (the design, 7.3), with no file of its own to protect, to exclude from a backup, to move aside or to read from disk. File protection, and its refusal, are the native app's (5.1, 5.5)."
+    },
+    "everythingOutlivesTheStoreThatWroteIt": {
+      "as": [
+        "test/core/store/cache.test.ts#the cache outlives the connection that wrote it"
+      ]
+    },
+    "aNewerSnapshotReplacesAndKeepsTheContext": {
+      "as": [
+        "test/core/store/cache.test.ts#a page takes its items in the order served: the later snapshot of an item stands, and one that left is gone",
+        "test/core/store/cache.test.ts#itemByTagFindsACachedItemAndNoOther"
+      ]
+    },
+    "aPositronChatsMessageIsKeptWithheld": {
+      "none": "The web cache holds the unread stream's snapshots alone (the design, 7.3): a chat's messages are never cached, a Positron chat's or any other's, so none is kept withheld."
+    },
+    "noFileHoldsPositronText": {
+      "as": [
+        "test/core/store/cache.test.ts#noStoreHoldsPositronTextOrAContext"
+      ]
+    },
+    "aContextKeepsItsFormatRevAndBytes": {
+      "none": "The web cache holds the unread stream's snapshots alone (the design, 7.3): no context is kept, with its format or without, and `whole` reads hera each time."
+    },
+    "textComesBackAsItWent": {
+      "as": [
+        "test/core/store/cache.test.ts#whatTheCacheGivesBackIsWhatWasServed",
+        "test/core/store/marks.test.ts#a draft comes back code unit for code unit"
+      ]
+    },
+    "messagesAndHoldsInTheirOrder": {
+      "none": "The web cache holds the unread stream's snapshots alone (the design, 7.3): neither a chat's messages nor the holds are stored, so there is no order of stored ones to read."
+    },
+    "itemsAtTheirBoundaries": {
+      "none": "The web cache holds the unread stream's snapshots alone (the design, 7.3): an item out of the stream is not kept, so the native 7 and 30 days of a kept item have no boundary here. The cache's one age is `seven days without a sync empty the cache and its cursor` of test/core/store/cache.test.ts."
+    },
+    "aPrunedItemStaysPrunedUntilANewSnapshot": {
+      "none": "The web cache holds the unread stream's snapshots alone (the design, 7.3): no item is pruned to a shorter form, so none stays pruned until a new snapshot."
+    },
+    "messagesFollowTheirItem": {
+      "none": "The web cache holds the unread stream's snapshots alone (the design, 7.3): no message is stored, so none follows its item out of the store."
+    },
+    "marksGoWithTheirItem": {
+      "as": [
+        "test/core/store/marks.test.ts#anOpenedMarkIsAnIdAndATime",
+        "test/core/store/marks.test.ts#each mark goes by its own age, and the younger ones stay"
+      ]
+    },
+    "aWipeEmptiesEveryTable": {
+      "as": [
+        "test/core/store/db.test.ts#wipeAll leaves nothing, the key included"
+      ]
+    },
+    "aChatThatTurnsPositronLosesItsStoredMessagesText": {
+      "none": "The web cache holds the unread stream's snapshots alone (the design, 7.3): no message of a chat is stored, so a chat that turns Positron has no stored text to lose."
+    },
+    "messagesKeptBeforeAChatsFirstPositronSnapshotLoseTheirText": {
+      "none": "The web cache holds the unread stream's snapshots alone (the design, 7.3): no message is stored before a chat's first snapshot or after it, so none loses its text."
+    },
+    "aChatsFirstPositronSnapshotTakesItsQueuedMessagesOutOfTheOutbox": {
+      "as": [
+        "test/core/store/cache.test.ts#everyWriteOfAPositronSnapshotSweepsAndAPersonalOneSweepsNothing"
+      ]
+    },
+    "resettingTheAuditTakesTheCheckpointAndTheJournalOnly": {
+      "none": "The Swift's `resetAuditCheckpointAndJournal` is the reset of a pairing with another gateway, which empties the journal with the checkpoint and leaves the rest. The web has no such reset: every pairing starts clean, its commit emptying every store in one transaction (E4; `commitPairing is one transaction: the pending key in, every other store emptied` of test/core/store/db.test.ts), and nothing else resets the audit: an acknowledgement empties no journal and raises no floor (the fix wave's X1)."
+    }
+  },
+  "MacFrontTests.swift": {
+    "aPositronReplySheetClosesAtEachOfTheMacsPurges": {
+      "as": [
+        "test/core/item/screenModel.test.ts#aPurgeLetsGoOfAPositronItemsSheetAndOfNoOther",
+        "test/core/item/flowText.test.ts#aPositronDraftStaysInMemoryAndGoesAtThePurge"
+      ]
+    },
+    "idlePurgeComesAtTenMinutesAndNotBefore": {
+      "as": [
+        "test/core/positron/positron.test.ts#tenIdleMinutesPurgeOnce",
+        "test/core/app/session.test.ts#tenIdleMinutesPurgeAndTheTextWaitsForTheNextInput"
+      ]
+    },
+    "aKeyAfterTheIdlePurgeLetsTheTextBack": {
+      "as": [
+        "test/core/app/session.test.ts#showsTextFollowsVisibilityTheIdlePurgeAndInput",
+        "test/core/positron/positron.test.ts#tenIdleMinutesPurgeOnce"
+      ]
+    },
+    "aClickAfterTheIdlePurgeLetsTheTextBack": {
+      "as": [
+        "test/core/app/session.test.ts#showsTextFollowsVisibilityTheIdlePurgeAndInput",
+        "test/core/positron/positron.test.ts#tenIdleMinutesPurgeOnce"
+      ]
+    },
+    "aWholeFetchedWhileIdledKeepsNoPositronText": {
+      "as": [
+        "test/core/app/session.test.ts#tenIdleMinutesPurgeAndTheTextWaitsForTheNextInput",
+        "test/core/app/session.test.ts#aPositronItemReadAcrossAPurgeIsNotKept"
+      ]
+    },
+    "aPositronChatOpenedWhileIdledHoldsNoText": {
+      "as": [
+        "test/core/app/session.test.ts#anIdlePurgeDropsAPositronChatsTextUntilJohnsNextInput",
+        "test/core/chat/modelRead.test.ts#aPositronChatReadsNothingWhileThePageMayShowNoPositronText"
+      ]
+    },
+    "anIPhoneNeverIdles": {
+      "none": "The purge of Positron text after ten idle minutes is every device's here, a phone's as a desktop's (the web design, section 8; `src/core/positron/purge.ts`, which reads no platform): no page is exempt from it, so the iPhone's exemption has no counterpart."
+    },
+    "*": {
+      "none": "The Mac's idle rule as a Mac's, and a desktop app's front: a key press counted as a touch through the native platform, another app in front, the screen's lock and what a launch replays of it, a network change met out of the front, each with the iPhone's rule beside it. A page has no such platform (the web design, section 8's table of what the browser cannot do; 7.8): its front is the document's visibility alone, whatever hid it, and its input is its own key and pointer events."
+    }
+  },
+  "MacPairingTests.swift": {
+    "aPastedLinkIsTrimmedAndOtherTextIsNoPairingLink": {
+      "as": [
+        "test/core/app/pairing.test.ts#aPastedLinkOrBareCodeGivesItsCode",
+        "test/core/app/pairing.test.ts#anotherOriginsLinkIsNoPairingLink"
+      ]
+    },
+    "aMacDebugBuildRefusesAProductionCode": {
+      "none": "A native build is of one environment and refuses the other's code; a page pairs with the origin that served it and no other (the design, 5.5), a link of another origin being no pairing link (`anotherOriginsLinkIsNoPairingLink` of test/core/app/pairing.test.ts). So no debug build refuses a production code."
+    },
+    "aMacReleaseBuildRefusesADevelopmentCode": {
+      "none": "A native build is of one environment and refuses the other's code; a page pairs with the origin that served it and no other (the design, 5.5), a link of another origin being no pairing link (`anotherOriginsLinkIsNoPairingLink` of test/core/app/pairing.test.ts). So no release build refuses a development code."
+    },
+    "aReleaseBuildAnsweredByTheDevelopmentGatewayStops": {
+      "none": "A native build is of one environment and refuses the other's code; a page pairs with the origin that served it and no other (the design, 5.5), a link of another origin being no pairing link (`anotherOriginsLinkIsNoPairingLink` of test/core/app/pairing.test.ts). So no release build is answered by the gateway of the other environment."
+    },
+    "aMacDeclaresItsGuardAndSavesItsState": {
+      "none": "The guard of the roster key (Touch ID, the Watch or the login password), its saved state and its rekey are the native app's: a web device has no roster key (the design, 5.1 and 5.5), so a pairing declares the guard `none` and saves no state of one."
+    },
+    "aChangedWatchRaisesItsOwnLine": {
+      "none": "The guard of the roster key (Touch ID, the Watch or the login password), its saved state and its rekey are the native app's: a web device has no roster key (the design, 5.1 and 5.5), so no change of a Watch is noted and no line is raised for one."
+    },
+    "aMacsRosterNamesTheGuardThatChanged": {
+      "none": "The guard of the roster key (Touch ID, the Watch or the login password), its saved state and its rekey are the native app's: a web device has no roster key (the design, 5.1 and 5.5), so there is no roster act to name a changed guard."
+    },
+    "aMacsRekeyDeclaresAndSavesTheGuardItsNewKeyIsMadeUnder": {
+      "none": "The guard of the roster key (Touch ID, the Watch or the login password), its saved state and its rekey are the native app's: a web device has no roster key (the design, 5.1 and 5.5), so there is no rekey to declare a guard."
+    },
+    "aChangedWatchStopsTheRosterBeforeItSigns": {
+      "none": "The guard of the roster key (Touch ID, the Watch or the login password), its saved state and its rekey are the native app's: a web device has no roster key (the design, 5.1 and 5.5), so no roster act is signed here for a changed Watch to stop."
+    },
+    "aRekeyLinkAfterTheAlarmIsPrunedIsStillARekey": {
+      "none": "The guard of the roster key (Touch ID, the Watch or the login password), its saved state and its rekey are the native app's: a web device has no roster key (the design, 5.1 and 5.5), so no link is a rekey, with its alarm kept or pruned."
+    },
+    "aLinkWithNoChangeKeptIsAPlainPairing": {
+      "none": "The guard of the roster key (Touch ID, the Watch or the login password), its saved state and its rekey are the native app's: a web device has no roster key (the design, 5.1 and 5.5), so no change of a guard is kept, and every link is a plain pairing (`aPastedLinkPairsAsAnOpenedOneDoes`)."
+    },
+    "aMacsRosterUnderTouchIDStillSigns": {
+      "none": "The guard of the roster key (Touch ID, the Watch or the login password), its saved state and its rekey are the native app's: a web device has no roster key (the design, 5.1 and 5.5), so nothing is signed under Touch ID."
+    },
+    "touchIDOutOfReachStopsThePairing": {
+      "none": "The guard of the roster key (Touch ID, the Watch or the login password), its saved state and its rekey are the native app's: a web device has no roster key (the design, 5.1 and 5.5), so no pairing waits on Touch ID."
+    },
+    "aRekeyUnderAWeakerGuardSaysSo": {
+      "none": "The guard of the roster key (Touch ID, the Watch or the login password), its saved state and its rekey are the native app's: a web device has no roster key (the design, 5.1 and 5.5), so there is no rekey, under a weaker guard or any."
+    },
+    "aPairingWithAnotherGatewayKeepsItsGuardThroughTheWipe": {
+      "none": "The guard of the roster key (Touch ID, the Watch or the login password), its saved state and its rekey are the native app's: a web device has no roster key (the design, 5.1 and 5.5), so a pairing's wipe has no guard's state to keep."
+    },
+    "aFailedAttemptPutsBackTheGuardKeptBefore": {
+      "none": "The guard of the roster key (Touch ID, the Watch or the login password), its saved state and its rekey are the native app's: a web device has no roster key (the design, 5.1 and 5.5), so a failed attempt has no guard's state to put back."
+    },
+    "aLinkWhileAMacPairsWaitsForJohn": {
+      "none": "The Mac asks John before a second link replaces an attempt, a link there naming its gateway. Here one origin is one gateway (the design, 5.5), and a link offered while hera has not taken the wait replaces it and waits for its own tap (5.2; `aNewLinkReplacesAWaitThatHeraHasNotTaken` of test/core/app/pairing.test.ts)."
+    },
+    "aRefusedLinkWhileAMacPairsAsksNothing": {
+      "as": [
+        "test/core/app/pairing.test.ts#aLinkThatDoesNotParseLeavesTheAttemptInFlight"
+      ]
+    },
+    "aLinkWhileAnIPhonePairsReplacesTheAttempt": {
+      "as": [
+        "test/core/app/pairing.test.ts#aNewLinkReplacesAWaitThatHeraHasNotTaken"
+      ]
+    }
+  },
+  "PairingFlowContractTests.swift": {
+    "theProbeReachesForTheLANListenerBeforeAnythingGoes": {
+      "none": "The probe of the LAN listener, which brings up the Local Network question, is the native app's: a page has one name and the browser's TLS (the design, 5.5), and nothing is sent before the tap (`nothingIsSentBeforeTheTap`)."
+    },
+    "aFirstPairingPairsWithTheKeysTheRingHoldsForIt": {
+      "as": [
+        "test/core/app/pairing.test.ts#theTapAsksForPersistenceMakesAPendingKeyAndPosts"
+      ]
+    },
+    "aReinstallPairsWithFreshKeysNeverTheKeychainsOwn": {
+      "none": "The keychain is the native app's (the design, 5.1 and 5.5): every web pairing makes its key at the tap, and a revocation deletes the revoked device's key in the wipe's own transaction, so no key of an earlier install waits for a pairing to pass over."
+    },
+    "theWaitShowsHerasLineBesideTheCode": {
+      "as": [
+        "test/core/app/pairing.test.ts#theKeyStaysPendingUntilHeraTakesTheDevice"
+      ]
+    },
+    "pairedTakesTheDeviceAsTheAppsPairingAndShowsTheStream": {
+      "as": [
+        "test/core/app/inboxApp.test.ts#aPairingEndsWithTheStreamOpen"
+      ]
+    },
+    "aPairingThatEndsInFrontCatchesUpAtOnce": {
+      "as": [
+        "test/core/app/inboxApp.test.ts#aPairingEndsWithTheStreamOpen"
+      ]
+    },
+    "aLaterPairingStagesFreshKeysAndKeepsThePairingInForceUntilHeraTakesThem": {
+      "as": [
+        "test/core/app/pairing.test.ts#aReplacingPairingKeepsTheOldKeyUntilTheNewOneIsTaken"
+      ]
+    },
+    "aLaterPairingThatFailsLeavesThePairingInForce": {
+      "as": [
+        "test/core/app/pairing.test.ts#aReplacingPairingKeepsTheOldKeyUntilTheNewOneIsTaken"
+      ]
+    },
+    "aLaterPairingEndsTheConnectionOfThePairingItReplaces": {
+      "as": [
+        "test/core/app/inboxApp.test.ts#aReplacingPairingStopsTheOldStreamBeforeTheStoresAreWiped"
+      ]
+    },
+    "anAttemptThatFailsAfterARevocationPutsNoFaceIDStateIntoTheWipedStore": {
+      "none": "Face ID's state is the native app's guard of its roster key; a browser has neither (the design, 5.1 and 5.5), so no attempt has such a state to put into a wiped store."
+    },
+    "aRevocationTheReplacedConnectionReportedLateRevokesNoLaterPairing": {
+      "none": "The Swift holds two syncs of one app that meet a revocation, the replaced connection's reported late. A web engine is one loop, so no two of its syncs meet one, and an engine that was stopped reports nothing (the design, 7.4; `net/sync.ts`); the app wipes only for the engine in force, and only where the active key is the revoked device's (`aRevocationOfThePairingInForceLeavesALaterPairingToComplete` of test/core/app/inboxApp.test.ts)."
+    },
+    "aLinkWhileTheKeysHeraTookAreKeptIsLeftAlone": {
+      "as": [
+        "test/core/app/pairing.test.ts#theCommitIsRetriedNeverDropped"
+      ]
+    },
+    "aCommitThatThrowsIsRetriedNeverDropped": {
+      "as": [
+        "test/core/app/pairing.test.ts#theCommitIsRetriedNeverDropped"
+      ]
+    },
+    "aRekeyKeepsTheSigAndEndsOnceTheRosterHoldsTheNewRosterKey": {
+      "none": "A web device has one key and no roster key, and no browser makes a roster act (the design, 5.1 and 5.5): there is no rekey, which replaces a roster key and keeps the sig."
+    },
+    "aRekeyHeraNeverConfirmsEndsTenMinutesAfterItsPost": {
+      "none": "A web device has one key and no roster key, and no browser makes a roster act (the design, 5.1 and 5.5): there is no rekey for hera to leave unconfirmed."
+    },
+    "aFaceIDAlarmJohnAcknowledgedStillMakesTheLinkARekey": {
+      "none": "A web device has one key and no roster key, and no browser makes a roster act (the design, 5.1 and 5.5): no link is a rekey, with a Face ID alarm acknowledged or without."
+    },
+    "aLinkForAnotherGatewayIsNoRekey": {
+      "none": "A web device has one key and no roster key, and no browser makes a roster act (the design, 5.1 and 5.5): no link is a rekey, and one origin is one gateway, so no link is another gateway's."
+    },
+    "linksTheBuildRefusesSendNothing": {
+      "none": "A native build is of one environment and refuses the other's code; a page pairs with the origin that served it and no other (the design, 5.5), a link of another origin being no pairing link (`anotherOriginsLinkIsNoPairingLink` of test/core/app/pairing.test.ts). So no link is the build's to refuse for its environment."
+    },
+    "herasRefusalIsShownAsItStandsAndTheStagedKeysGo": {
+      "as": [
+        "test/core/app/pairing.test.ts#herasRefusalIsShownAsItStandsAndThePendingKeyGoes"
+      ]
+    },
+    "noListenerAnsweringSaysWhy": {
+      "as": [
+        "test/core/app/pairing.test.ts#noAnswerToThePostSaysHeraDidNotAnswer"
+      ]
+    },
+    "aPollNoListenerAnswersIsAskedAgainUntilTenMinutesAfterThePost": {
+      "as": [
+        "test/core/app/pairing.test.ts#aPollNoOneAnswersIsAskedAgain",
+        "test/core/app/pairing.test.ts#tenMinutesAfterThePostThePairingLapses"
+      ]
+    },
+    "aPairingLinkShowsPairingAndRunsTheFlow": {
+      "as": [
+        "test/core/app/inboxApp.test.ts#aPairingEndsWithTheStreamOpen",
+        "test/core/app/inboxApp.test.ts#aReplacingPairingStopsTheOldStreamBeforeTheStoresAreWiped"
+      ]
+    },
+    "anAttemptThatReplacedAnotherGivesBackFaceIDsStateWhenItFails": {
+      "none": "Face ID's state is the native app's guard of its roster key; a browser has neither (the design, 5.1 and 5.5), so a failed attempt has no such state to give back."
+    },
+    "keysARevocationCouldNotDiscardGoBeforeAPairingTakesAny": {
+      "none": "The keychain is the native app's (the design, 5.1 and 5.5): every web pairing makes its key at the tap, and a revocation deletes the revoked device's key in the wipe's own transaction, so no key is left over for a pairing to discard first."
+    },
+    "noLeftoverKeyIsDiscardedWhileACommitIsRetried": {
+      "none": "The keychain is the native app's (the design, 5.1 and 5.5): every web pairing makes its key at the tap, and a revocation deletes the revoked device's key in the wipe's own transaction, so there is no leftover key to spare while a commit is retried; the retried commit itself is `theCommitIsRetriedNeverDropped`."
+    },
+    "aRekeyKeepsTheFlowAndTheUndoOfAWriteItTracks": {
+      "none": "A web device has one key and no roster key, and no browser makes a roster act (the design, 5.1 and 5.5): there is no rekey for the answer flow and its Undo to outlast."
+    },
+    "aRevocationMetAsTheConnectionInForceEndsStillRunsItsCourse": {
+      "none": "What the Swift holds back and then runs is the badge's clearing and the purge of Positron text, around a revocation that the ending connection meets. Here a commit stops the engine in force before its own transaction opens, after which that engine calls no wipe (`aReplacingPairingStopsTheOldStreamBeforeTheStoresAreWiped` of test/core/app/inboxApp.test.ts), and that the later pairing's key stays whichever of the two ends first is `aRevocationOnItsWayWhenHeraTakesALaterPairingEndsBeforeTheKeysAreKept` there (the design, 5.3 and 7.4)."
+    },
+    "aLinkForAnotherGatewaySaysSoUnderTheQuestion": {
+      "none": "Another gateway's link is known natively by its pin; a page has one origin, which is one gateway, and the browser's TLS in place of a pin (the design, 5.5), so no link names another gateway to say so under the question."
+    },
+    "theFirstLinkWaitingForAnAnswerIsKept": {
+      "none": "The Swift keeps the first link while its question about another gateway waits for John. Here one origin is one gateway (the design, 5.5), nothing is asked of a link but the tap, and the flow keeps one code until the tap, the last offered (5.2; `theTapPairsWithTheCodeOfferedLast` of test/core/app/pairing.test.ts)."
+    },
+    "aPairingWithAnotherGatewayWipesTheStoreAtItsCommit": {
+      "as": [
+        "test/core/app/pairing.test.ts#aReplacingPairingKeepsTheOldKeyUntilTheNewOneIsTaken",
+        "test/core/app/pairing.test.ts#theCommitIsRetriedNeverDropped"
+      ]
+    },
+    "aWipeForAnotherGatewayThatFailsEndsTheAttemptUnpaired": {
+      "as": [
+        "test/core/app/pairing.test.ts#theCommitIsRetriedNeverDropped"
+      ]
+    },
+    "aPairingWithTheSameGatewayKeepsTheStore": {
+      "as": [
+        "test/core/app/pairing.test.ts#aReplacingPairingKeepsTheOldKeyUntilTheNewOneIsTaken"
+      ]
+    },
+    "theDevelopmentGatewaysLoopbackLinkPairsAndNoOtherAddressDoes": {
+      "none": "A native build is of one environment and refuses the other's code; a page pairs with the origin that served it and no other (the design, 5.5), a link of another origin being no pairing link (`anotherOriginsLinkIsNoPairingLink` of test/core/app/pairing.test.ts). So there is no development build whose link must be loopback's."
+    },
+    "aPairingLinkWhileAPairingIsKeptAsksBeforeAnythingChanges": {
+      "as": [
+        "test/core/app/pairing.test.ts#aReplacingPairingKeepsTheOldKeyUntilTheNewOneIsTaken"
+      ]
+    }
+  },
+  "WireModelsContractTests.swift": {
+    "theListResponsesAreStoredLikeTheOthers": {
+      "none": "Swift's own form, a second encoding of a decoded value: the web keeps a model as the object it decoded, under the wire's own keys, so there is no store's encoding to write it with and read it back from. A list's answer is the list of those objects; what the cache gives back of an item is `whatTheCacheGivesBackIsWhatWasServed` of test/core/store/cache.test.ts."
+    },
+    "aStoredSnapshotComesBackAsItWas": {
+      "none": "Swift's own form, a second encoding of a decoded value: the web keeps a model as the object it decoded, under the wire's own keys, so there is no store's encoding to write it with and read it back from. The health the cache keeps is the decoded object, read back through the wire's own decoder (`aPageKeepsWhatItDoesNotCarry` and `metaValues` of test/core/store/cache.test.ts)."
+    },
+    "bodiesCompareByEveryField": {
+      "none": "Swift's own form, a type's equality: a request's body is a plain object here, with no equality of its own to test; `everyBodyWritesEveryKeyItsCallNames` of test/core/net/endpoints.test.ts compares each body by its canonical bytes."
+    }
+  },
+  "ChatModelContractTests.swift": {
+    "aClosedPositronChatsUndoneTextIsNeverStored": {
+      "as": [
+        "test/core/chat/modelSend.test.ts#aClosedPositronChatsUndoneTextIsNeverStoredAndIsHandedBackOnce"
+      ]
+    },
+    "aChatOpenedAfterAResyncIsRefilledPageByPage": {
+      "as": [
+        "test/core/chat/modelRead.test.ts#aResyncReadsTheChatAgain",
+        "test/core/chat/modelRead.test.ts#earlierMessagesAreReadPageByPageFromTheOldestPlaced"
+      ]
+    },
+    "aChatPastItsContentDaysIsRefilledWithheld": {
+      "none": "The device's own store of chat messages: the web stores no message (the design, 7.3), so there is nothing to refill after a resync and nothing listed before hera answers; every load reads the page from hera. So no chat past its content days is refilled withheld."
+    },
+    "aChatListsItsStoredMessagesWhileItsRefillIsOnItsWay": {
+      "none": "The device's own store of chat messages: the web stores no message (the design, 7.3), so there is nothing to refill after a resync and nothing listed before hera answers; every load reads the page from hera. So no stored message is listed while a read is on its way."
+    },
+    "aRefillStartsOnlyInFrontAndStopsWhenTheAppLeaves": {
+      "none": "The device's own store of chat messages: the web stores no message (the design, 7.3), so there is nothing to refill after a resync and nothing listed before hera answers; every load reads the page from hera. So no refill starts or stops with the app's front."
+    }
+  },
+  "SyncEngineContractTests.swift": {
+    "acknowledgingTheRewindResetsTheCheckpointAndKeepsTheAlarm": {
+      "none": "a web device's rewound audit takes no acknowledgement and asks for a new pairing (J51; the design's 5.5)"
+    },
+    "theBadgeIsSetOnceTheSyncIsCaughtUp": {
+      "as": [
+        "test/core/app/sessionApp.test.ts#eachPageOfACatchUpSetsTheBadgeAndTheLastIsTheHeads"
+      ]
+    },
+    "aPendingDeviceIsOfflineWithHerasLine": {
+      "as": [
+        "test/core/app/pairing.test.ts#theKeyStaysPendingUntilHeraTakesTheDevice"
+      ]
+    },
+    "withoutAPairingNothingIsAttributedToTheDevice": {
+      "none": "None of the families: the Swift engine syncs without a pairing and then attributes no audit record to itself; a web engine is made for a paired key alone, with its watch beside it (the app makes one where it makes its engine), and one with no device id sends nothing (`aDeviceWithoutAnIdSendsNothing` of test/core/net/sync.test.ts), so no audit is read without a pairing."
+    },
+    "theFirstSyncSeedsTheKnownDevicesAndLaterOnesAlarm": {
+      "as": [
+        "test/core/security/watch.test.ts#theFirstRosterSeedsAndRaisesNothing",
+        "test/core/security/watch.test.ts#aDevicePairedElsewhereRaisesOneAlarmOnThisBrowser"
+      ]
+    },
+    "aDeviceThisDeviceApprovedRaisesNoAlarm": {
+      "none": "An approving device, and what it saw approved: no browser approves another (the design, 5.3 and 5.5), so the watch keeps no set of devices this one approved; what it keeps is the set this browser acknowledged, seeded from the first roster it reads (`theFirstRosterSeedsAndRaisesNothing` of test/core/security/watch.test.ts). So no approval of this device's exempts another from its alarm."
+    },
+    "aRefusedApprovalLeavesTheDeviceUnknownAndALostOneKnown": {
+      "none": "An approving device, and what it saw approved: no browser approves another (the design, 5.3 and 5.5), so the watch keeps no set of devices this one approved; what it keeps is the set this browser acknowledged, seeded from the first roster it reads (`theFirstRosterSeedsAndRaisesNothing` of test/core/security/watch.test.ts). So no approval is refused or lost."
+    },
+    "anAbsentKnownSetStaysAbsentAndAKnownDeviceStays": {
+      "none": "An approving device, and what it saw approved: no browser approves another (the design, 5.3 and 5.5), so the watch keeps no set of devices this one approved; what it keeps is the set this browser acknowledged, seeded from the first roster it reads (`theFirstRosterSeedsAndRaisesNothing` of test/core/security/watch.test.ts). So no approval is made before a set exists, to leave it absent."
+    },
+    "aResyncReadsEveryHistoryPageAndSaysSo": {
+      "as": [
+        "test/core/net/sync.test.ts#a410FromTheSyncOrTheStreamResyncsWithoutReadingAnyHistory"
+      ]
+    },
+    "aCancelledSyncIsNoNews": {
+      "as": [
+        "test/core/net/sync.test.ts#goingHiddenAbortsTheStreamAndVisibleSyncsFirst",
+        "test/core/net/sync.test.ts#a sync on its way when the page is hidden is given up, and the next begins as if it had never gone"
+      ]
+    },
+    "aFailedSyncWhileTheStreamIsOpenLeavesTheConnectionLive": {
+      "none": "A sync John asks for beside an open stream, the pull to refresh's: W2 built no pull to refresh, and the web engine is one loop that syncs only before it opens its stream and never beside an open one (the design, 7.4's machine), so no sync can fail while the stream is open."
+    },
+    "revocationWipesClearsTheBadgeAndSaysSo": {
+      "as": [
+        "test/core/net/sync.test.ts#revocationCallsTheWipeAndEndsUnpaired",
+        "test/core/app/sessionApp.test.ts#revocationClearsTheBadge"
+      ]
+    },
+    "theDeviceWasLastSyncedWhenItLastHeardTheStream": {
+      "as": [
+        "test/core/net/sync.test.ts#everyFrameAndCommentIsHeard"
+      ]
+    },
+    "aPageOvertakenOnItsWayIsReadAgainFromTheNewCursor": {
+      "as": [
+        "test/core/net/sync.test.ts#aPageOvertakenOnItsWayIsReportedFromTheEnginesOwnPlace"
+      ]
+    },
+    "aRefusedStreamIsLeftToTheNextSync": {
+      "as": [
+        "test/core/net/sync.test.ts#a410FromTheSyncOrTheStreamResyncsWithoutReadingAnyHistory",
+        "test/core/net/sync.test.ts#revocationCallsTheWipeAndEndsUnpaired",
+        "test/core/net/sync.test.ts#aClockRefusalShowsTheClockMarkAndBacksOff",
+        "test/core/app/sessionApp.test.ts#theBadgeIsHerasCountAtEachSyncAndEachFrame"
+      ]
+    },
+    "aDigestThatDiffersStopsADebugBuild": {
+      "as": [
+        "test/core/net/sync.test.ts#aDigestThatDiffersIsReportedWhileTheCheckIsOn"
+      ]
+    }
+  },
+  "CanonicalJSONContractTests.swift": {
+    "subscriptAndStringValue": {
+      "none": "Swift's own form, with no rule of the product: the subscript and `stringValue` are accessors of the Swift wrapper type `JSONValue`; a `JsonValue` here is the plain value `JSON.parse` gave, read with the language's own indexing, so there is no accessor to test."
+    },
+    "codableRoundTrips": {
+      "none": "Swift's own form, with no rule of the product: a second encoding of a decoded value through the wrapper type's own `Codable` coder; a `JsonValue` here is the plain value `JSON.parse` gave and has no coder of its own."
+    }
+  },
+  "DisplayDigestTests.swift": {
+    "commandOnlyForPermissionDialogs": {
+      "as": [
+        "test/core/digest.test.ts#theCommandIsCoveredWhateverTheItemsSource"
+      ]
+    },
+    "routerCardWithoutFingerprintCannotBeAnswered": {
+      "as": [
+        "test/core/digest.test.ts#aRouterCardWithoutFingerprintHasANullOneInItsRouter"
+      ]
+    }
+  },
+  "DisplayDigestContractTests.swift": {
+    "aRouterCardWithoutItsRowCannotBeAnswered": {
+      "as": [
+        "test/core/digest.test.ts#aRouterCardWithoutItsRowHasNoRouter"
+      ]
+    },
+    "onlyARouterCardHasARouter": {
+      "as": [
+        "test/core/digest.test.ts#theRouterIsThereByTheRouterIdAlone"
+      ]
+    },
+    "theQuestionIndexIsTheCurrentStepsAndZeroWhenUnset": {
+      "as": [
+        "test/core/digest.test.ts#theQuestionIndexIsTheCurrentStepsAsItStands"
+      ]
+    }
+  },
+  "RequestSigningContractTests.swift": {
+    "aSoftwareKeySignsTheSHA256OfTheMessageAsRawRAndS": {
+      "none": "A software key type (the design, 5.1 and 5.5): the web has no key type of its own, a key being WebCrypto's, made unextractable; what such a key signs is `a generated key cannot be exported, and signs what verify accepts` of test/core/crypto/key.test.ts. So no software key's signature is taken apart here."
+    },
+    "aSoftwareKeyGivesBackItsScalarAndRefusesOneOutOfRange": {
+      "none": "A software key type (the design, 5.1 and 5.5): the web has no key type of its own, a key being WebCrypto's, made unextractable; what such a key signs is `a generated key cannot be exported, and signs what verify accepts` of test/core/crypto/key.test.ts. So no key gives back its scalar or is made from one."
+    }
+  },
+  "ItemTests.swift": {
+    "roundTripsThroughTheStoreEncoding": {
+      "none": "Swift's own form, a second encoding of a decoded value: the web keeps an item as the object it decoded, under the wire's own keys, so there is no store's encoding to write it with and read it back from, and no coder; what the cache gives back of an item is `whatTheCacheGivesBackIsWhatWasServed` of test/core/store/cache.test.ts."
+    }
+  },
+  "ItemContractTests.swift": {
+    "everyFieldEncodesUnderItsWireKey": {
+      "none": "Swift's own form, a second encoding of a decoded value: the web keeps an item as the object it decoded, under the wire's own keys, so there is no store's encoding to write it with and read it back from, and no coder; what the cache gives back of an item is `whatTheCacheGivesBackIsWhatWasServed` of test/core/store/cache.test.ts."
+    },
+    "fixturesRoundTripKeyForKey": {
+      "none": "Swift's own form, a second encoding of a decoded value: the web keeps an item as the object it decoded, under the wire's own keys, so there is no store's encoding to write it with and read it back from, and no coder; what the cache gives back of an item is `whatTheCacheGivesBackIsWhatWasServed` of test/core/store/cache.test.ts."
+    },
+    "anUnknownValueSurvivesTheStoreEncoding": {
+      "none": "Swift's own form, a second encoding of a decoded value: the web keeps an item as the object it decoded, under the wire's own keys, so there is no store's encoding to write it with and read it back from, and no coder; what the cache gives back of an item is `whatTheCacheGivesBackIsWhatWasServed` of test/core/store/cache.test.ts."
+    },
+    "textKeepsItsBytesThroughTheStoreEncoding": {
+      "as": [
+        "test/core/wire/item.test.ts#text is kept as JSON.parse gave it: never normalized, trimmed or escaped again"
+      ]
+    },
+    "eachAccessMakesANewCoder": {
+      "none": "Swift's own form, a second encoding of a decoded value: the web keeps an item as the object it decoded, under the wire's own keys, so there is no store's encoding to write it with and read it back from, and no coder; what the cache gives back of an item is `whatTheCacheGivesBackIsWhatWasServed` of test/core/store/cache.test.ts."
+    }
+  },
+  "WireModelsPublicAPITests.swift": {
+    "*": {
+      "none": "Swift's own form, its access levels: the file imports the package without `@testable`, so that it compiles only while every type the app builds or reads is `public`. A module here exports what it exports, and the compiler holds every importer to that, so there is no rule of the product to test."
+    }
+  },
+  "PairingTests.swift": {
+    "parsesTheInvite": {
+      "none": "There is no `agentinbox` invite here: the pairing link is `https://<origin>/pair#<code>`, one code in its fragment, with no environment, gateway, listener, pin or expiry beside it (the design, 5.2 and 5.5); the reading of that link is `aPastedLinkOrBareCodeGivesItsCode` of test/core/app/pairing.test.ts. So no invite is parsed."
+    },
+    "refusesWhatItMust": {
+      "none": "There is no `agentinbox` invite here: the pairing link is `https://<origin>/pair#<code>`, one code in its fragment, with no environment, gateway, listener, pin or expiry beside it (the design, 5.2 and 5.5); the reading of that link is `aPastedLinkOrBareCodeGivesItsCode` of test/core/app/pairing.test.ts. So there is no invite's field to refuse."
+    },
+    "pinFromPointAndKey": {
+      "none": "The pin of hera's certificate: there is none here, the browser verifying the one name against John's root by its own TLS (the design, 5.5)."
+    },
+    "comparisonCode": {
+      "as": [
+        "test/core/crypto/comparison.test.ts#vectorP2"
+      ]
+    },
+    "deepLinks": {
+      "none": "There is no `agentinbox` scheme and so no deep link of it: a place in the web client is a path of the page's origin (the design, section 8), read by the routes of test/core/app/routes.test.ts."
+    }
+  },
+  "PairingContractTests.swift": {
+    "refusesEachFieldByName": {
+      "none": "There is no `agentinbox` invite here: the pairing link is `https://<origin>/pair#<code>`, one code in its fragment, with no environment, gateway, listener, pin or expiry beside it (the design, 5.2 and 5.5); the reading of that link is `aPastedLinkOrBareCodeGivesItsCode` of test/core/app/pairing.test.ts. So there are no eight fields to refuse by name."
+    },
+    "namesTheFirstBadFieldInC61sOrder": {
+      "none": "There is no `agentinbox` invite here: the pairing link is `https://<origin>/pair#<code>`, one code in its fragment, with no environment, gateway, listener, pin or expiry beside it (the design, 5.2 and 5.5); the reading of that link is `aPastedLinkOrBareCodeGivesItsCode` of test/core/app/pairing.test.ts. So no order of fields names the first bad one."
+    },
+    "refusesARepeatedFieldAndAnyOtherLink": {
+      "none": "There is no `agentinbox` invite here: the pairing link is `https://<origin>/pair#<code>`, one code in its fragment, with no environment, gateway, listener, pin or expiry beside it (the design, 5.2 and 5.5); the reading of that link is `aPastedLinkOrBareCodeGivesItsCode` of test/core/app/pairing.test.ts. So no field can be repeated."
+    },
+    "readsTheDevelopmentGatewaysCode": {
+      "none": "The two environments of a native build: a page names none and calls only its own origin (the design, 5.5), a link of another origin being no pairing link (`anotherOriginsLinkIsNoPairingLink` of test/core/app/pairing.test.ts). So no code is read as the development gateway's."
+    },
+    "takesTheFieldsInAnyOrderPercentDecodedAndIgnoresOthers": {
+      "none": "There is no `agentinbox` invite here: the pairing link is `https://<origin>/pair#<code>`, one code in its fragment, with no environment, gateway, listener, pin or expiry beside it (the design, 5.2 and 5.5); the reading of that link is `aPastedLinkOrBareCodeGivesItsCode` of test/core/app/pairing.test.ts. So there are no fields to take in any order."
+    },
+    "theGatewaysNameIsOneShortLine": {
+      "none": "There is no `agentinbox` invite here: the pairing link is `https://<origin>/pair#<code>`, one code in its fragment, with no environment, gateway, listener, pin or expiry beside it (the design, 5.2 and 5.5); the reading of that link is `aPastedLinkOrBareCodeGivesItsCode` of test/core/app/pairing.test.ts. So the link carries no gateway's name to hold to one line."
+    },
+    "listenersAtTheEdgesOfTheirRanges": {
+      "none": "The two listeners: a page has one origin, reached by the browser's own TLS (the design, 5.5). So a link names no listener's address or port."
+    },
+    "listenersAreOnlyAtAddressesHeraCanHave": {
+      "none": "The two listeners: a page has one origin, reached by the browser's own TLS (the design, 5.5). So a link names no listener's address to judge."
+    },
+    "theEnvironmentComesAfterTheFieldsAndBeforeTheExpiry": {
+      "none": "The two environments of a native build: a page names none and calls only its own origin (the design, 5.5), a link of another origin being no pairing link (`anotherOriginsLinkIsNoPairingLink` of test/core/app/pairing.test.ts). So no environment is checked in any order."
+    },
+    "theCodeExpiresAtExp": {
+      "none": "There is no `agentinbox` invite here: the pairing link is `https://<origin>/pair#<code>`, one code in its fragment, with no environment, gateway, listener, pin or expiry beside it (the design, 5.2 and 5.5); the reading of that link is `aPastedLinkOrBareCodeGivesItsCode` of test/core/app/pairing.test.ts. The link carries no expiry: the gateway refuses a code that lapsed (5.2), and the page shows its line."
+    },
+    "thePinIsTheSPKIHashOfAP256Key": {
+      "none": "The pin of hera's certificate: there is none here, the browser verifying the one name against John's root by its own TLS (the design, 5.5). So no SPKI hash is computed."
+    },
+    "onlyAP256PublicKeyHasAPin": {
+      "none": "The pin of hera's certificate: there is none here, the browser verifying the one name against John's root by its own TLS (the design, 5.5). So no key is judged for one."
+    },
+    "deepLinksTakeNoOtherSpelling": {
+      "none": "There is no `agentinbox` scheme and so no deep link of it: a place in the web client is a path of the page's origin (the design, section 8), read by the routes of test/core/app/routes.test.ts."
+    },
+    "aRekeysBodyNamesTheDeviceAndTheProfile": {
+      "none": "The `roster` key and its rekey are the native app's: a web device has no roster key (the design, 5.1 and E3), and every roster act is the terminal's (5.5). So there is no rekey's body, and a web device has no profile to name (9.3)."
+    },
+    "thePairingAndTheInviteReadBackAsKept": {
+      "none": "Swift's own form, a second encoding of a decoded value, over two types the web does not have: there is no invite, and no `Pairing` of two listeners and a pin (the design, 5.2 and 5.5); what the page keeps of a pairing is the key store's record, held by test/core/crypto/key.test.ts."
+    }
+  },
+  "KeyRingTests.swift": {
+    "firstLaunchKeysAreStable": {
+      "none": "The Secure Enclave's and the keychain's (the design, 5.1 and 5.5): the native ring makes its keys at the first launch and keeps them in the keychain; a web device has one key, made at the pairing's tap (5.2) and kept by IndexedDB. So no key stands before a pairing to be stable."
+    },
+    "firstPairingUsesFirstLaunchKeys": {
+      "none": "The Secure Enclave's and the keychain's (the design, 5.1 and 5.5): the native ring makes its keys at the first launch and keeps them in the keychain; a web device has one key, made at the pairing's tap (5.2) and kept by IndexedDB. So a first pairing has no earlier key to use."
+    },
+    "laterPairingReplacesBoth": {
+      "as": [
+        "test/core/crypto/key.test.ts#thePendingSlotNeverReadsAsActive",
+        "test/core/store/db.test.ts#commitPairing is one transaction: the pending key in, every other store emptied",
+        "test/core/store/db.test.ts#commitPairingPromotesOnlyThePendingKeyOfTheDeviceHeraAnswered"
+      ]
+    },
+    "rekeyReplacesOnlyRoster": {
+      "none": "The `roster` key and its rekey are the native app's: a web device has no roster key (the design, 5.1 and E3), and every roster act is the terminal's (5.5). So nothing replaces a roster key alone."
+    },
+    "discardForgets": {
+      "as": [
+        "test/core/store/db.test.ts#wipeAll leaves nothing, the key included"
+      ]
+    },
+    "biometryWatch": {
+      "none": "Face ID's state is the guard of the roster key: a web device has no roster key and so no guard (the design, 5.1 and 5.5). So no change of the enrolled faces is watched."
+    },
+    "secureEnclaveSigns": {
+      "none": "The Secure Enclave (the design, 5.1 and 5.5): a web device's key is WebCrypto's, and what it signs is `a generated key cannot be exported, and signs what verify accepts` of test/core/crypto/key.test.ts."
+    }
+  },
+  "KeyRingContractTests.swift": {
+    "keysOutliveTheirRing": {
+      "as": [
+        "test/core/crypto/key.test.ts#the key outlives the connection that wrote it"
+      ]
+    },
+    "aFirstPairingTakesBothFirstLaunchKeys": {
+      "none": "The Secure Enclave's and the keychain's (the design, 5.1 and 5.5): the native ring makes its keys at the first launch and keeps them in the keychain; a web device has one key, made at the pairing's tap (5.2) and kept by IndexedDB. So a first pairing has no earlier keys to take."
+    },
+    "replacementsOutliveTheirRing": {
+      "as": [
+        "test/core/crypto/key.test.ts#the key outlives the connection that wrote it"
+      ]
+    },
+    "eachSlotIsOneJSONRecord": {
+      "none": "The keychain's (the design, 5.1 and 5.5): the native ring keeps each key as a JSON record in a keychain slot, `sig` or `roster`, with its `storage` and its `roster_guard`; a web device keeps one unextractable WebCrypto key in IndexedDB, with no such record. So no slot's JSON is read."
+    },
+    "anEmptySlotIsFilledAlone": {
+      "none": "The keychain's (the design, 5.1 and 5.5): the native ring keeps each key as a JSON record in a keychain slot, `sig` or `roster`, with its `storage` and its `roster_guard`; a web device keeps one unextractable WebCrypto key in IndexedDB, with no such record. With one key there is no second slot to leave alone, and an empty slot makes nothing here."
+    },
+    "discardEmptiesBothSlots": {
+      "as": [
+        "test/core/store/db.test.ts#wipeAll leaves nothing, the key included"
+      ]
+    },
+    "aStoreThatFailsIsNotAnEmptyOne": {
+      "none": "The keychain's (the design, 5.1 and 5.5): the test is of a locked keychain, whose failure the ring must not read as an empty slot and fill; here an empty slot makes nothing, and a store that cannot be read opens the page unpaired (`aStoreOrAKeyThatCannotBeReadOpensUnpaired` of test/core/app/inboxApp.test.ts)."
+    },
+    "aDamagedRecordIsRefusedNotReplaced": {
+      "none": "The keychain's, and the rule differs by the design: the ring refuses a record it cannot read because it fills an empty slot with a new key and would so replace an enrolled one; here an empty slot makes nothing, a record that is not a key's reads as no key (`a record that is not a key's reads as no key, in either slot` of test/core/crypto/key.test.ts), and only a pairing replaces it (5.3)."
+    },
+    "storageIsTheFactorysAndAKeyOfAnotherKindIsRefused": {
+      "none": "The keychain's (the design, 5.1 and 5.5): the native ring keeps each key as a JSON record in a keychain slot, `sig` or `roster`, with its `storage` and its `roster_guard`; a web device keeps one unextractable WebCrypto key in IndexedDB, with no such record. So no record's `storage` is held to a factory's."
+    },
+    "concurrentFirstCallsMakeOneSetOfKeys": {
+      "none": "The Secure Enclave's and the keychain's (the design, 5.1 and 5.5): the native ring makes its keys at the first launch and keeps them in the keychain; a web device has one key, made at the pairing's tap (5.2) and kept by IndexedDB. So no first calls race to make one."
+    },
+    "rawValuesAreTheContractsSpelling": {
+      "none": "The keychain's (the design, 5.1 and 5.5): the native ring keeps each key as a JSON record in a keychain slot, `sig` or `roster`, with its `storage` and its `roster_guard`; a web device keeps one unextractable WebCrypto key in IndexedDB, with no such record. A web pairing declares the one spelling of each, `webcrypto` and `none`, in `pairBody` of test/core/net/client.test.ts."
+    },
+    "theAppCanBuildEveryPart": {
+      "none": "Swift's own form, its access levels: the test compiles only while the ring's parts are `public`; a module here exports what it exports, and the compiler holds every importer to that."
+    }
+  },
+  "KeyRingStagingTests.swift": {
+    "aLaterPairingKeepsTheEnrolledKeysUntilItIsCommitted": {
+      "as": [
+        "test/core/store/db.test.ts#commitPairing is one transaction: the pending key in, every other store emptied",
+        "test/core/crypto/key.test.ts#a new pending key leaves the active one as it was, and so does dropping it",
+        "test/core/crypto/key.test.ts#the key outlives the connection that wrote it"
+      ]
+    },
+    "aDiscardedPairingLeavesTheEnrolledKeys": {
+      "as": [
+        "test/core/crypto/key.test.ts#a new pending key leaves the active one as it was, and so does dropping it"
+      ]
+    },
+    "eachPairingStartsAfreshSoNoCommitAdoptsAStalePair": {
+      "as": [
+        "test/core/crypto/key.test.ts#thePendingSlotNeverReadsAsActive"
+      ]
+    },
+    "aPairThatCannotBeMadeWritesAndStagesNothing": {
+      "none": "The Secure Enclave's (the design, 5.1 and 5.5): the test is of a Secure Enclave that makes the `sig` key and no `roster` key; a web device has one key and no roster key (E3), so there is no pair to half make."
+    },
+    "aCommitThatFailsIsFinishedByTheNext": {
+      "none": "The keychain's two records (the design, 5.1 and 5.5): the native commit writes `sig` and then `roster`, and these tests are of the second write failing; here there is one key and the commit is one transaction, which takes effect whole or not at all (`commitPairing is one transaction: the pending key in, every other store emptied` of test/core/store/db.test.ts). So there is no half of a commit for the next to finish."
+    }
+  },
+  "KeyAccessTests.swift": {
+    "*": {
+      "none": "The Secure Enclave's and the keychain's (the design, 5.1 and 5.5): all four tests are of the access a native key and a keychain item get, the Secure Enclave's flags for the roster key and the keychain's item on each platform, which a web device does not have. What stands in their place is 5.1's one rule, that no script can read the private key, held by `a generated key cannot be exported, and signs what verify accepts` of test/core/crypto/key.test.ts."
+    }
+  },
+  "SigningKeyAloneTests.swift": {
+    "theSigningKeyComesAloneWhenTheRosterKeyCannotBeRestored": {
+      "none": "The `roster` key and its rekey are the native app's: a web device has no roster key (the design, 5.1 and E3), and every roster act is the terminal's (5.5). So there is no roster key to fail to restore beside the signing key."
+    },
+    "theSigningKeyIsTheOneCurrentGivesUntilAPairingIsCommitted": {
+      "as": [
+        "test/core/crypto/key.test.ts#thePendingSlotNeverReadsAsActive",
+        "test/core/crypto/key.test.ts#a new pending key leaves the active one as it was, and so does dropping it",
+        "test/core/store/db.test.ts#commitPairing is one transaction: the pending key in, every other store emptied"
+      ]
+    },
+    "aCommitWhoseRosterWriteFailsLeavesTheEnrolledPair": {
+      "none": "The keychain's two records (the design, 5.1 and 5.5): the native commit writes `sig` and then `roster`, and these tests are of the second write failing; here there is one key and the commit is one transaction, which takes effect whole or not at all (`commitPairing is one transaction: the pending key in, every other store emptied` of test/core/store/db.test.ts). So no roster write fails after the signing key's."
+    },
+    "aDiscardAfterAFailedCommitLeavesTheEnrolledPair": {
+      "none": "The keychain's two records (the design, 5.1 and 5.5): the native commit writes `sig` and then `roster`, and these tests are of the second write failing; here there is one key and the commit is one transaction, which takes effect whole or not at all (`commitPairing is one transaction: the pending key in, every other store emptied` of test/core/store/db.test.ts). So no commit fails half way for a discard to follow."
+    },
+    "aFailedCommitAfterTheKeysWereDiscardedLeavesNoKey": {
+      "none": "The keychain's two records (the design, 5.1 and 5.5): the native commit writes `sig` and then `roster`, and these tests are of the second write failing; here there is one key and the commit is one transaction, which takes effect whole or not at all (`commitPairing is one transaction: the pending key in, every other store emptied` of test/core/store/db.test.ts). So no commit fails half way over discarded keys."
+    },
+    "aRosterKeyThatCannotBeRestoredStopsOnlyTheRosterCalls": {
+      "none": "The `roster` key and its rekey are the native app's: a web device has no roster key (the design, 5.1 and E3), and every roster act is the terminal's (5.5). So a web device makes no roster call to stop."
+    }
+  },
+  "RosterGuardTests.swift": {
+    "*": {
+      "none": "The guard of the `roster` key: Face ID, Touch ID, the Watch or the login password, which one is chosen, how it is kept and what the device says of it. A web device has no roster key (the design, 5.1 and E3), and every roster act is the terminal's, under hera's factor (5.5), so there is no guard here to choose, keep or report."
+    }
+  },
+  "InboxStoreTests.swift": {
+    "positronTextIsNeverStored": {
+      "as": [
+        "test/core/store/cache.test.ts#the cache keeps a snapshot, never a context, and never a Positron item's words",
+        "test/core/store/cache.test.ts#noStoreHoldsPositronTextOrAContext"
+      ]
+    },
+    "retention": {
+      "none": "The device's own store of the history, of chat messages and of contexts, and their 7 and 30 days: the web cache keeps none of the three (the design, 7.3); in their place stands 7.3's one rule of the whole cache, `seven days without a sync empty the cache and its cursor` of test/core/store/cache.test.ts."
+    },
+    "reopensFromDiskAndProtectsFirst": {
+      "as": [
+        "test/core/store/cache.test.ts#the cache outlives the connection that wrote it"
+      ]
+    }
+  },
+  "MeasureContractTests.swift": {
+    "theSettingsAreTheHoldAndTheFullSwipeAndNothingElse": {
+      "as": [
+        "test/core/store/settings.test.ts#the record holds the eight settings and nothing else",
+        "test/core/store/settings.test.ts#a trip, its counts and the doubled hold read back as written"
+      ]
+    }
+  },
+  "GatewayClientTests.swift": {
+    "listenerOrder": {
+      "none": "The web client has one origin, reached by the browser's own TLS (the design, 5.5): no two listeners, no failover and no `URLError`. So there is no order of listeners."
+    },
+    "nonIdempotentWritesAreNeverResentAfterLoss": {
+      "none": "The web client has one origin, reached by the browser's own TLS (the design, 5.5): no two listeners, no failover and no `URLError`. The client sends each call once and tries nowhere else, so no write is resent after a loss; a caller that repeats a call makes a new one."
+    },
+    "writesFailOverWhenNeverDelivered": {
+      "none": "The web client has one origin, reached by the browser's own TLS (the design, 5.5): no two listeners, no failover and no `URLError`. So a write that was never delivered has no second listener to go to."
+    },
+    "answersResignOnFailoverAndJournalFirst": {
+      "as": [
+        "test/core/net/client.test.ts#everyTransmissionHasANewNonceAndCreated",
+        "test/core/net/client.test.ts#theJournalComesBeforeTheFirstSignature"
+      ]
+    },
+    "urlErrorMapping": {
+      "none": "The web client has one origin, reached by the browser's own TLS (the design, 5.5): no two listeners, no failover and no `URLError`. So no `URLError` is mapped: a call that got no answer is the one failure `transport` of `GatewayError`."
+    }
+  },
+  "PinnedTransportTests.swift": {
+    "*": {
+      "none": "The pin, and the native transport that carries it: the file tests the `URLSession` that pins hera's leaf certificate, its delegate, its URL builder and its own splitter of a stream's lines. The web client has no pin: the browser verifies the one name against John's root (the design, 5.5), and the browser's own fetch is the transport, so there is no session, delegate or URL builder to test; the web's lines are the event-stream parser's (test/core/net/sse.test.ts), and what a request carries is held by test/core/net/client.test.ts."
+    }
+  },
+  "LiveContractTests.swift": {
+    "theFakeGatewaysStreamReadsAsItsFrames": {
+      "none": "The Swift stand-in for the gateway (`FakeGateway` and its scripts): this client has none, the development gateway standing where it stood (the design, 7.2), and what the test holds of hera is the gateway's own tests under gateway/tests. So no stand-in's stream is read as frames."
+    }
+  },
+  "FleetAppContractTests.swift": {
+    "theMacsLockAndItsIdlePurgeEmptyTheFleet": {
+      "as": [
+        "test/core/app/sessionFleet.test.ts#aPurgeEmptiesTheFleetBeforeItWaitsForAnything"
+      ]
+    }
+  },
+  "SyncEngineTests.swift": {
+    "strangerAnswersRaiseTheirAlarm": {
+      "as": [
+        "test/core/security/watch.test.ts#anAnswerInThisDevicesNameThatItDidNotSignRaisesItsAlarm"
+      ]
+    },
+    "resyncOn410": {
+      "as": [
+        "test/core/net/sync.test.ts#a410FromTheSyncOrTheStreamResyncsWithoutReadingAnyHistory"
+      ]
+    },
+    "pendingThenRevoked": {
+      "as": [
+        "test/core/app/pairing.test.ts#theKeyStaysPendingUntilHeraTakesTheDevice",
+        "test/core/net/sync.test.ts#revocationCallsTheWipeAndEndsUnpaired"
+      ]
+    },
+    "staleClockShowsLineAndKeepsOutbox": {
+      "as": [
+        "test/core/net/sync.test.ts#aClockRefusalShowsTheClockMarkAndBacksOff",
+        "test/core/net/sync.test.ts#theDelaysClimbAndOnlineSkipsTheRest",
+        "test/core/item/flowOutbox.test.ts#flushKeepsTheEntryOnAStaleClock"
+      ]
+    }
+  },
+  "PairingFlowTests.swift": {
+    "pairsThenWaitsForHera": {
+      "as": [
+        "test/core/app/pairing.test.ts#theKeyStaysPendingUntilHeraTakesTheDevice",
+        "test/core/app/pairing.test.ts#theTapAsksForPersistenceMakesAPendingKeyAndPosts"
+      ]
+    },
+    "refusesTheOtherEnvironment": {
+      "none": "The two environments of a native build: a page names none and calls only its own origin (the design, 5.5), a link of another origin being no pairing link (`anotherOriginsLinkIsNoPairingLink` of test/core/app/pairing.test.ts). So no pairing refuses the other environment's code."
+    },
+    "codesThatDifferStop": {
+      "as": [
+        "test/core/app/pairing.test.ts#theCodeIsComputedHereAndCheckedAgainstHeras"
+      ]
+    },
+    "savesTheBiometryStateWithThePairing": {
+      "none": "Face ID's state is the guard of the roster key: a web device has no roster key and so no guard (the design, 5.1 and 5.5). So a pairing saves no state of one."
+    }
+  },
+  "FreshnessAndBuildTests.swift": {
+    "profileExpiry": {
+      "none": "A web client has no provisioning profile, no build expiry and no refresh request, and reports the bundle id as its build (the design, 9.3, and section 8's list of what is not carried over). So no profile's expiry is read."
+    },
+    "buildCommit": {
+      "none": "A web client has no provisioning profile, no build expiry and no refresh request, and reports the bundle id as its build (the design, 9.3, and section 8's list of what is not carried over). So no commit is read out of a native bundle."
+    },
+    "expiryAndRefresh": {
+      "none": "A web client has no provisioning profile, no build expiry and no refresh request, and reports the bundle id as its build (the design, 9.3, and section 8's list of what is not carried over). So no expiry is counted down and no refresh is asked for."
+    }
+  },
+  "FreshnessAndBuildContractTests.swift": {
+    "theBuildSegmentFromThreeDaysDownWithASingularForOne": {
+      "none": "A web client has no provisioning profile, no build expiry and no refresh request, and reports the bundle id as its build (the design, 9.3, and section 8's list of what is not carried over). So the freshness line has no segment for a build's last days; a new bundle reads `Update ready`."
+    },
+    "theBuildsTwoLinesHaveASingularForTheLastDay": {
+      "none": "A web client has no provisioning profile, no build expiry and no refresh request, and reports the bundle id as its build (the design, 9.3, and section 8's list of what is not carried over). So no line counts a build's days."
+    },
+    "theExpiryComesOutOfAnEnvelopeShapedLikeARealProfile": {
+      "none": "A web client has no provisioning profile, no build expiry and no refresh request, and reports the bundle id as its build (the design, 9.3, and section 8's list of what is not carried over). So no profile's envelope is read."
+    },
+    "theExpiryIsTheTopLevelKeyAndNeverANestedOne": {
+      "none": "A web client has no provisioning profile, no build expiry and no refresh request, and reports the bundle id as its build (the design, 9.3, and section 8's list of what is not carried over). So no profile's plist is read for its expiry."
+    },
+    "aClosingMarkerBeforeThePlistIsPassedOver": {
+      "none": "A web client has no provisioning profile, no build expiry and no refresh request, and reports the bundle id as its build (the design, 9.3, and section 8's list of what is not carried over). So no profile's plist is looked for among other bytes."
+    },
+    "aSliceOfDataIsReadAtItsOwnIndexes": {
+      "none": "A web client has no provisioning profile, no build expiry and no refresh request, and reports the bundle id as its build (the design, 9.3, and section 8's list of what is not carried over). So no slice of a profile's data is read."
+    },
+    "whatIsNotAProfileHasNoExpiry": {
+      "none": "A web client has no provisioning profile, no build expiry and no refresh request, and reports the bundle id as its build (the design, 9.3, and section 8's list of what is not carried over). So nothing is judged to be a profile or not."
+    },
+    "theCommitIsFortyLowercaseHexOrDev": {
+      "none": "A web client has no provisioning profile, no build expiry and no refresh request, and reports the bundle id as its build (the design, 9.3, and section 8's list of what is not carried over). So no commit is read out of a native bundle's keys."
+    },
+    "aCommitThatIsNoStringOrHasNoKeyIsDev": {
+      "none": "A web client has no provisioning profile, no build expiry and no refresh request, and reports the bundle id as its build (the design, 9.3, and section 8's list of what is not carried over). So no bundle's key is read for a commit."
+    },
+    "aMacBundleReportsTheExpiryOfItsContentsProfile": {
+      "none": "A web client has no provisioning profile, no build expiry and no refresh request, and reports the bundle id as its build (the design, 9.3, and section 8's list of what is not carried over). So no Mac bundle reports a profile's expiry."
+    },
+    "aBundleReportsItsCommitAndItsProfilesExpiry": {
+      "none": "A web client has no provisioning profile, no build expiry and no refresh request, and reports the bundle id as its build (the design, 9.3, and section 8's list of what is not carried over). So no bundle reports a commit and an expiry."
+    },
+    "aBundleWithoutAProfileLeavesTheExpiryOut": {
+      "none": "A web client has no provisioning profile, no build expiry and no refresh request, and reports the bundle id as its build (the design, 9.3, and section 8's list of what is not carried over). So there is no expiry to leave out."
+    },
+    "aProfileThatCannotBeReadLeavesTheExpiryOutAndKeepsTheCommit": {
+      "none": "A web client has no provisioning profile, no build expiry and no refresh request, and reports the bundle id as its build (the design, 9.3, and section 8's list of what is not carried over). So no profile can fail to be read."
+    },
+    "daysLeftRoundUpSoAValidBuildNeverReadsZero": {
+      "none": "A web client has no provisioning profile, no build expiry and no refresh request, and reports the bundle id as its build (the design, 9.3, and section 8's list of what is not carried over). So no days are left to round."
+    },
+    "daysLeftOfAnEndedProfileIsZeroAndNeverNegative": {
+      "none": "A web client has no provisioning profile, no build expiry and no refresh request, and reports the bundle id as its build (the design, 9.3, and section 8's list of what is not carried over). So no profile ends."
+    },
+    "theAppAsksWithinThreeDaysOfTheEndAndAfterIt": {
+      "none": "A web client has no provisioning profile, no build expiry and no refresh request, and reports the bundle id as its build (the design, 9.3, and section 8's list of what is not carried over). So the page asks for no refresh, near an end or after it."
+    },
+    "theAppWaitsSixHoursBetweenRequests": {
+      "none": "A web client has no provisioning profile, no build expiry and no refresh request, and reports the bundle id as its build (the design, 9.3, and section 8's list of what is not carried over). So no refresh requests are spaced."
+    },
+    "theAppAsksOnlyAtHomeAndOnlyWithAProfile": {
+      "none": "A web client has no provisioning profile, no build expiry and no refresh request, and reports the bundle id as its build (the design, 9.3, and section 8's list of what is not carried over). So nothing is asked at home or elsewhere."
+    },
+    "theWindowAndTheLinesThreeDaysAreTheSameThreeDays": {
+      "none": "A web client has no provisioning profile, no build expiry and no refresh request, and reports the bundle id as its build (the design, 9.3, and section 8's list of what is not carried over). So there is no window and no line to share three days."
+    }
+  },
+  "DetailColumnTests.swift": {
+    "theStackIsBoundToTheFirstPushedDestinationAlone": {
+      "none": "SwiftUI's navigation stack, a native window's own: the test is of the path of pushed screens that the detail column's stack is bound to; here the browser's history is the stack (the design, section 8), a pushed screen being an entry of it whose state names the screen, held by test/core/side/screens.test.ts and test/core/app/routes.test.ts. So no stack is bound to a first pushed destination."
+    },
+    "theStacksSetKeepsTheColumnsScreenAndWhatLiesFurtherUp": {
+      "none": "SwiftUI's navigation stack, a native window's own: the test is of the path of pushed screens that the detail column's stack is bound to; here the browser's history is the stack (the design, section 8), a pushed screen being an entry of it whose state names the screen, held by test/core/side/screens.test.ts and test/core/app/routes.test.ts. So no stack's setter writes a path."
+    },
+    "aPushedScreenPresentsTheDestinationAfterItsOwn": {
+      "none": "SwiftUI's navigation stack, a native window's own: the test is of the path of pushed screens that the detail column's stack is bound to; here the browser's history is the stack (the design, section 8), a pushed screen being an entry of it whose state names the screen, held by test/core/side/screens.test.ts and test/core/app/routes.test.ts. So no pushed screen presents the next of a path."
+    },
+    "backFromThePresentedScreenCutsThePathAfterItsPresenter": {
+      "none": "SwiftUI's navigation stack, a native window's own: the test is of the path of pushed screens that the detail column's stack is bound to; here the browser's history is the stack (the design, section 8), a pushed screen being an entry of it whose state names the screen, held by test/core/side/screens.test.ts and test/core/app/routes.test.ts. So Back cuts no path: it is the browser's own, one entry back."
+    }
+  },
+  "InboxAppTests.swift": {
+    "unpairedGoesToPairing": {
+      "as": [
+        "test/core/app/inboxApp.test.ts#aBrowserWithoutAKeyIsUnpairedAndSendsNothing"
+      ]
+    },
+    "refreshAskedForAtHomeOnce": {
+      "none": "A web client has no provisioning profile, no build expiry and no refresh request, and reports the bundle id as its build (the design, 9.3, and section 8's list of what is not carried over). So no refresh is asked for at home."
+    },
+    "faceIDChangeRaisesTheAlarm": {
+      "none": "Face ID's state is the guard of the roster key: a web device has no roster key and so no guard (the design, 5.1 and 5.5). So no change of it raises an alarm."
+    }
+  },
+  "ItemTextContractTests.swift": {
+    "aBlockIsEquatableAndSendable": {
+      "none": "Swift's own form, with no rule of the product: that the Swift type is `Equatable` and `Sendable` is its compiler's; a block here is a plain object, compared by value in every other test of the file."
+    }
+  },
+  "PassContractTests.swift": {
+    "aPassCrossesConcurrencyDomainsAsAValue": {
+      "as": [
+        "test/core/stream/pass.test.ts#aCopyHoldsTheSameAndChangesApart"
+      ]
+    }
+  },
+  "RowContractTests.swift": {
+    "theValueTypesCanBeBuiltOutsideTheModule": {
+      "none": "Swift's own form, its access levels: the test pins the public initializers of Swift's value types; a value here is an object written out, and the compiler holds it to its type."
+    }
+  },
+  "SettledAnswerContractTests.swift": {
+    "theFakeSendsAStewardsAnswerAndAppliesItAtTheNextTick": {
+      "none": "The Swift stand-in for the gateway (`FakeGateway` and its scripts): this client has none, the development gateway standing where it stood (the design, 7.2), and what the test holds of hera is the gateway's own tests under gateway/tests. So no stand-in sends and applies a steward's answer at its tick."
+    }
+  },
+  "ReplyFlowContractTests.swift": {
+    "aStoredPositronSnapshotMakesTheItemPositronNow": {
+      "none": "None of the families: the test is of `isPositronNow`, the Swift flow's reading of its store's snapshot for a view that closes a sheet when the app leaves the front. The flow here holds no snapshot, the cache being read by the session; a draft's own `positron` says it (`aDraftWhoseItemTurnsPositronLeavesTheStore` of test/core/item/flowText.test.ts), and what a sheet does at the purge is `aPurgeLetsGoOfAPositronItemsSheetAndOfNoOther` of test/core/item/screenModel.test.ts."
+    }
+  },
+  "TransientLineTests.swift": {
+    "aLineStaysForTwoSecondsAndThenGoes": {
+      "as": [
+        "test/core/app/session.test.ts#thePassingLineEndsAfterTwoSeconds"
+      ]
+    },
+    "anEarlierLinesTimerDoesNotCutALaterLineShort": {
+      "as": [
+        "test/core/app/session.test.ts#thePassingLineEndsAfterTwoSeconds"
+      ]
+    }
+  },
+  "HandoverFakeGatewayTests.swift": {
+    "*": {
+      "none": "The Swift stand-in for the gateway, tested by itself (`FakeGateway` and its scripts): this client has no stand-in, the development gateway standing where it stood (the design, 7.2), and what these tests hold of hera is the gateway's own tests under gateway/tests."
+    }
+  },
+  "DialogFakeGatewayTests.swift": {
+    "*": {
+      "none": "The Swift stand-in for the gateway, tested by itself (`FakeGateway` and its scripts): this client has no stand-in, the development gateway standing where it stood (the design, 7.2), and what these tests hold of hera is the gateway's own tests under gateway/tests."
+    }
+  },
+  "DeclaredFakeGatewayTests.swift": {
+    "*": {
+      "none": "The Swift stand-in for the gateway, tested by itself (`FakeGateway` and its scripts): this client has no stand-in, the development gateway standing where it stood (the design, 7.2), and what these tests hold of hera is the gateway's own tests under gateway/tests."
+    }
+  },
+  "FakeFollowsHeraTests.swift": {
+    "*": {
+      "none": "The Swift stand-in for the gateway, tested by itself (`FakeGateway` and its scripts): this client has no stand-in, the development gateway standing where it stood (the design, 7.2), and what these tests hold of hera is the gateway's own tests under gateway/tests."
+    }
+  },
+  "FakeGatewayContractTests.swift": {
+    "*": {
+      "none": "The Swift stand-in for the gateway, tested by itself (`FakeGateway` and its scripts): this client has no stand-in, the development gateway standing where it stood (the design, 7.2), and what these tests hold of hera is the gateway's own tests under gateway/tests."
+    }
+  },
+  "FleetWireContractTests.swift": {
+    "anOlderGatewaysFleetReadsNilNotEmpty": {
+      "as": [
+        "test/core/wire/fleet.test.ts#anOlderGatewaysFleetDoesNotDecode"
+      ]
+    },
+    "everyTypeIsBuiltFromEveryFieldOutsideTheModule": {
+      "none": "Swift's own form, its access levels: a wire type is a plain object here, with no initializer to be public; the values the test builds are compared whole in `theSnapshotOfC37DecodesWhole` of test/core/wire/fleet.test.ts."
+    },
+    "noTypeOfTheFleetCanBeStored": {
+      "as": [
+        "test/policy/sources.test.ts#noModuleOfTheFleetReachesAStore",
+        "test/core/app/sessionFleet.test.ts#noStoreHoldsAnythingOfTheFleetAfterEveryFlowOfThisPlan"
+      ]
+    }
+  },
+  "SideModelsTests.swift": {
+    "rosterSignsWithRosterAndNeverRevokesItself": {
+      "none": "The roster's acts, Approve and Revoke, signed with the `roster` key: they are the terminal's and not carried over (the web design, 5.5 and section 8, \"Not carried over\"), so this client signs no such act, shows no line for one and revokes no device."
+    }
+  },
+  "FleetFakeGatewayTests.swift": {
+    "*": {
+      "none": "The Swift stand-in for the gateway, tested by itself (`FakeGateway` and its scripts): this client has no stand-in, the development gateway standing where it stood (the design, 7.2), and what these tests hold of hera is the gateway's own tests under gateway/tests. What `theManifestsItemsKeepTheirDigests` holds of the samples is held all the same by `everyWireSampleHasTheDigestItCarries` of test/core/digest.test.ts, and `anOlderGatewayAnswersTheThreeReadsNotFound` is an older gateway's besides, which this client never meets."
+    }
+  },
+  "SideScreenLinesTests.swift": {
+    "theKeysStorage": {
+      "none": "The Secure Enclave or a software key, as a line names where a native key lives (the design, 5.1 and 5.5): a web device's key storage is the one word `webcrypto`, shown as hera serves it, so there is no line to choose."
+    },
+    "aConductorsLine": {
+      "none": "An older gateway's snapshot or answer: every gateway this client meets serves C3.7 whole, the gateway that serves its bundle being the one it asks (W4). The line is of an older gateway's list of conductors, and `conductor(role, host, running)` is not carried."
+    }
+  },
+  "FleetTableTests.swift": {
+    "escapeIsBackFromADetailWhileSomethingLiesUnderItInAStack": {
+      "as": [
+        "test/core/side/keys.test.ts#escapeIsBackWhereverTheEntryOnTopWasPushed"
+      ]
+    },
+    "theSortMenuIsOfferedOnlyWhereItSorts": {
+      "as": [
+        "test/core/side/sections.test.ts#theSortIsOfferedOnlyBesideADetail"
+      ]
+    }
+  },
+  "FleetModelContractTests.swift": {
+    "anOlderGatewayShowsTheConductorsAlone": {
+      "none": "An older gateway's snapshot or answer: every gateway this client meets serves C3.7 whole, the gateway that serves its bundle being the one it asks (W4). So no snapshot without its sessions shows the conductors alone."
+    },
+    "aPacedOrOlderGatewayChangesNothingShown": {
+      "as": [
+        "test/core/side/fleetRows.test.ts#aPacedAskChangesNothingShown"
+      ]
+    }
+  },
+  "SideModelsContractTests.swift": {
+    "theModelsBelongToTheMainActorAndTheKindIsSendable": {
+      "none": "Swift's own form, with no rule of the product: Swift's actors and `Sendable`, which its compiler holds; a model here is a class on the page's one thread."
+    },
+    "theModelsAreObservable": {
+      "none": "Swift's own form, with no rule of the product: Swift's observation macro; a model here is a class whose one cell a view subscribes to, held for the fleet's by `theStateIsSetWholeOnceForEachChangeAndOneOnceReadStaysWhatItWas` of test/core/side/fleetModel.test.ts."
+    },
+    "theFakeGatewayServesItsPane": {
+      "none": "The Swift stand-in for the gateway (`FakeGateway` and its scripts): this client has none, the development gateway standing where it stood (the design, 7.2), and what the test holds of hera is the gateway's own tests under gateway/tests. The sample `pane` is served by the script, in `thePaneIsReadAtOnceAndThenEveryTwoSeconds` of test/core/side/pane.test.ts."
+    },
+    "theBuildsReviewListsCommitsAndOneDiff": {
+      "none": "The builds review is not carried over (the design, section 8, \"Not carried over\"; 9.3): a web client has no builds to review, and its one review is the router's (test/core/side/review.test.ts)."
+    },
+    "theFakeGatewayServesBothReviews": {
+      "none": "The Swift stand-in for the gateway (`FakeGateway` and its scripts): this client has none, the development gateway standing where it stood (the design, 7.2), and what the test holds of hera is the gateway's own tests under gateway/tests. And the builds review, one of the two, is not carried over (section 8); the router review is the sample `router`, read in `theSamplesReviewOffersItsHeadAndTheApprovalIsTaken` of test/core/side/review.test.ts."
+    },
+    "eachActIsSignedWithTheRosterKeyOnceEach": {
+      "none": "The roster's acts, Approve and Revoke, signed with the `roster` key: they are the terminal's and not carried over (the web design, 5.5 and section 8, \"Not carried over\"), so this client signs no such act, shows no line for one and revokes no device. So no act is signed with a roster key."
+    },
+    "aDeviceNeverRevokesItself": {
+      "none": "The roster's acts, Approve and Revoke, signed with the `roster` key: they are the terminal's and not carried over (the web design, 5.5 and section 8, \"Not carried over\"), so this client signs no such act, shows no line for one and revokes no device. So there is no Revoke to keep from a device's own row."
+    },
+    "aRefusalShowsHerasReason": {
+      "none": "The roster's acts, Approve and Revoke, signed with the `roster` key: they are the terminal's and not carried over (the web design, 5.5 and section 8, \"Not carried over\"), so this client signs no such act, shows no line for one and revokes no device. So no roster act is refused."
+    },
+    "aLineLastsUntilTheNextAct": {
+      "none": "The roster's acts, Approve and Revoke, signed with the `roster` key: they are the terminal's and not carried over (the web design, 5.5 and section 8, \"Not carried over\"), so this client signs no such act, shows no line for one and revokes no device. So no act's line stands to be replaced by the next."
+    },
+    "anActNoListenerAnswersShowsTheOfflineLine": {
+      "none": "The roster's acts, Approve and Revoke, signed with the `roster` key: they are the terminal's and not carried over (the web design, 5.5 and section 8, \"Not carried over\"), so this client signs no such act, shows no line for one and revokes no device. So no act goes unanswered."
+    },
+    "anActHeraTookWithABodyThatCannotBeReadSaysYes": {
+      "none": "The roster's acts, Approve and Revoke, signed with the `roster` key: they are the terminal's and not carried over (the web design, 5.5 and section 8, \"Not carried over\"), so this client signs no such act, shows no line for one and revokes no device. So no act's answer is read."
+    },
+    "faceIDStoppingAnActSendsNothingAndShowsNoLine": {
+      "none": "The roster's acts, Approve and Revoke, signed with the `roster` key: they are the terminal's and not carried over (the web design, 5.5 and section 8, \"Not carried over\"), so this client signs no such act, shows no line for one and revokes no device. And a web device has no Face ID to stop one."
+    },
+    "approveIsOfferedOnlyForAPendingDeviceThatAwaitsADevicesApprovalAlone": {
+      "none": "The roster's acts, Approve and Revoke, signed with the `roster` key: they are the terminal's and not carried over (the web design, 5.5 and section 8, \"Not carried over\"), so this client signs no such act, shows no line for one and revokes no device. So Approve is offered for no device."
+    },
+    "aKeyThatCannotSignSaysSoAndAChangedFaceIDSaysWhy": {
+      "none": "The roster's acts, Approve and Revoke, signed with the `roster` key: they are the terminal's and not carried over (the web design, 5.5 and section 8, \"Not carried over\"), so this client signs no such act, shows no line for one and revokes no device. So no roster key fails to sign, and no Face ID changes."
+    },
+    "theFakeGatewayTakesTheThreeActs": {
+      "none": "The roster's acts, Approve and Revoke, signed with the `roster` key: they are the terminal's and not carried over (the web design, 5.5 and section 8, \"Not carried over\"), so this client signs no such act, shows no line for one and revokes no device. The test is besides of the Swift stand-in for the gateway, which this client has none of (7.2)."
+    }
+  },
+  "FleetDetailContractTests.swift": {
+    "anOlderGatewaysNotFoundReadsTheSnapshotAgainAndSaysNothing": {
+      "none": "An older gateway's snapshot or answer: every gateway this client meets serves C3.7 whole, the gateway that serves its bundle being the one it asks (W4). So a 404 `not_found` is a refusal like any other, whose reason stands on the detail's own line."
+    },
+    "aNotFoundForAChangedRowReadsTheSnapshotOnceAndLoadsNoMore": {
+      "none": "An older gateway's snapshot or answer: every gateway this client meets serves C3.7 whole, the gateway that serves its bundle being the one it asks (W4). So a 404 `not_found` is a refusal like any other, and reads no snapshot again."
+    },
+    "noTickAsksAnOlderGatewayForADetail": {
+      "none": "An older gateway's snapshot or answer: every gateway this client meets serves C3.7 whole, the gateway that serves its bundle being the one it asks (W4). So no tick is held back for one."
+    },
+    "aReadItsOwnTaskCancelsSaysNothing": {
+      "none": "Swift's own form, with no rule of the product: a Swift task's cancellation. A web read has no task to cancel: a view that goes calls `hide`, and what its read brings is kept or dropped by the epoch and by `isShown`, as the tests of test/core/side/fleetDetails.test.ts hold. So no read is cancelled by its own task."
+    },
+    "aCancelledTaskBeginsNoLoadAndACancelledLoadCountsAsNotBegun": {
+      "none": "Swift's own form, with no rule of the product: a Swift task's cancellation. A web read has no task to cancel: a view that goes calls `hide`, and what its read brings is kept or dropped by the epoch and by `isShown`, as the tests of test/core/side/fleetDetails.test.ts hold. So no load is begun or counted under a cancelled task."
+    }
+  },
+  "AuditContractTests.swift": {
+    "aJournalThatCannotBeReadThrows": {
+      "as": [
+        "test/core/security/journal.test.ts#aWriteTheDatabaseRefusesRejectsAsAJournalError"
+      ]
+    },
+    "theMemoryJournalKeepsEachIdOnceAndOnlyItsOwn": {
+      "as": [
+        "test/core/security/journal.test.ts#anIdIsHeldOnceItsRecordResolves"
+      ]
+    }
+  },
+  "HistoryContractTests.swift": {
+    "theTypesAreValuesTheAppCanBuild": {
+      "none": "Swift's own form, with no rule of the product: the test holds by compiling that two Swift types are `Equatable` and `Sendable`; a day and an action here are plain objects."
+    },
+    "theStoresHistoryReadsAsTheDaysInItsOwnOrder": {
+      "none": "The device's own store of the history: the page keeps none (the design, 7.3), each page of the History being read from hera; the days of a page are held by test/core/history/days.test.ts."
+    }
+  },
+  "FakeGatewayTests.swift": {
+    "*": {
+      "none": "The Swift stand-in for the gateway, tested by itself (`FakeGateway` and its scripts): this client has no stand-in, the development gateway standing where it stood (the design, 7.2), and what these tests hold of hera is the gateway's own tests under gateway/tests."
+    }
+  },
+  "MacPlatformTests.swift": {
+    "*": {
+      "none": "The names a native build gives itself, a Mac's among them (C4.6, C6.2): its platform and its gateway by the kind of build, a Mac's keychain service, store and settings by its environment, the name it enrols under, the OS version, and when a Mac's window is too narrow for its columns. A page is one build for every device, calls only its own origin (the design, 5.5), keeps one database and has no keychain (5.1), and its platform is the one word `web`; in the place of the window's columns stands section 8's rule of the three layouts, held by `three layouts by width (section 8)` of test/core/app/routes.test.ts."
+    }
+  },
+  "WindowClosingTests.swift": {
+    "*": {
+      "none": "Windows of its own and scenes (the design, section 8's table of what the browser cannot do): the file tests whether a window of the native app's own draws once it has been closed. A page has no scene and no window of its own making: a tab that is closed is gone with everything it drew."
+    }
+  },
+  "PackageTests.swift": {
+    "*": {
+      "none": "The Swift package itself, with no rule of the product: that it names the API's version, and that its fixtures' bundle loads. There is no package here: the samples are files under test/fixtures/, which test/fixtures.test.ts holds to their sources byte for byte, and every path of the API is spelt in src/core/net/endpoints.ts."
+    }
+  }
+}

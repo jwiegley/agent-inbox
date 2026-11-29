@@ -28,6 +28,7 @@ import { settle } from "../support/clock";
 import { sha256Hex } from "../support/node";
 import { refusal } from "../support/pages";
 import type { Answer } from "../support/scriptedFetch";
+import { A_WRITE_ID } from "../support/scriptedFetch";
 import { CONNECTION, bench, bodyOf, gate, sentTo } from "../support/session";
 import type { Bench } from "../support/session";
 
@@ -216,7 +217,8 @@ describe("web push in the page: the plan's cases (the design, 10.2; C7.10)", () 
     await model.open();
     await model.turnOn();
     expect(port.calls).toEqual(["current", "requestPermission", "subscribe:" + KEY]);
-    expect(lastBody("PUT", SUBSCRIPTION)).toEqual({ endpoint: SUB.endpoint, p256dh: SUB.p256dh, auth: SUB.auth });
+    // Flat: the subscription's three values, and the put's own id (C3.1's `write_id`; W7's Task 8).
+    expect(lastBody("PUT", SUBSCRIPTION)).toEqual({ endpoint: SUB.endpoint, p256dh: SUB.p256dh, auth: SUB.auth, write_id: A_WRITE_ID });
     expect(model.view.get()).toEqual({ name: "on", host: "127.0.0.1", state: "ok" });
     // The key was the open's: one read, one registration.
     expect(asked()).toEqual(["GET " + PUSH, "PUT " + SUBSCRIPTION]);
@@ -233,7 +235,7 @@ describe("web push in the page: the plan's cases (the design, 10.2; C7.10)", () 
     expect(port.calls).toEqual(["current", "unsubscribe", "subscribe:" + KEY]);
     expect(sent("PUT", SUBSCRIPTION)).toHaveLength(1);
     // What is registered is the subscription made anew, and hera, who held no row, is asked to end none.
-    expect(lastBody("PUT", SUBSCRIPTION)).toEqual({ endpoint: AGAIN, p256dh: SUB.p256dh, auth: SUB.auth });
+    expect(lastBody("PUT", SUBSCRIPTION)).toEqual({ endpoint: AGAIN, p256dh: SUB.p256dh, auth: SUB.auth, write_id: A_WRITE_ID });
     expect([sent("DELETE", SUBSCRIPTION), model.view.get()]).toEqual([[], { name: "on", host: "127.0.0.1", state: "ok" }]);
   });
 
@@ -246,7 +248,7 @@ describe("web push in the page: the plan's cases (the design, 10.2; C7.10)", () 
     await model.open();
     expect(port.calls).toEqual(["current", "unsubscribe", "subscribe:" + KEY]);
     expect(asked()).toEqual(["GET " + PUSH, "PUT " + SUBSCRIPTION]);
-    expect(lastBody("PUT", SUBSCRIPTION)).toEqual({ endpoint: AGAIN, p256dh: SUB.p256dh, auth: SUB.auth });
+    expect(lastBody("PUT", SUBSCRIPTION)).toEqual({ endpoint: AGAIN, p256dh: SUB.p256dh, auth: SUB.auth, write_id: A_WRITE_ID });
     expect(model.view.get()).toEqual({ name: "on", host: "127.0.0.1", state: "ok" });
 
     // The permission is `default`: the browser's is ended, hera's row with it, and none is made.
@@ -311,7 +313,9 @@ describe("web push in the page: the plan's cases (the design, 10.2; C7.10)", () 
     b.f.on("POST", TEST, { status: 202, json: { queued: true } });
     await model.sendTest();
     expect(shown()).toEqual({ view: { name: "on", host: "127.0.0.1", state: "ok" }, line: null, busy: false });
-    expect(sent("POST", TEST).map(bodyOf)).toEqual([{}, {}]);
+    // Each test names an id of its own, and nothing else (C3.1's `write_id`).
+    expect(sent("POST", TEST).map(bodyOf)).toEqual([{ write_id: A_WRITE_ID }, { write_id: A_WRITE_ID }]);
+    expect(new Set(sent("POST", TEST).map((request) => bodyOf(request)["write_id"])).size).toBe(2);
     expect(port.calls).toEqual(["current"]);
   });
 
@@ -382,7 +386,8 @@ describe("what an open does (rule 2, and C7.10's put at each open)", () => {
       await model.open();
       await model.open();
       expect(asked()).toEqual(["GET " + PUSH, "PUT " + SUBSCRIPTION, "GET " + PUSH, "PUT " + SUBSCRIPTION]);
-      expect(sent("PUT", SUBSCRIPTION).map(bodyOf)).toEqual(Array.from({ length: 2 }, () => ({ endpoint: SUB.endpoint, p256dh: SUB.p256dh, auth: SUB.auth })));
+      expect(sent("PUT", SUBSCRIPTION).map(bodyOf))
+        .toEqual(Array.from({ length: 2 }, () => ({ endpoint: SUB.endpoint, p256dh: SUB.p256dh, auth: SUB.auth, write_id: A_WRITE_ID })));
       // The browser's subscription is asked for and never touched; the view is hera's host and state as served.
       expect([port.calls, port.mine, shown()]).toEqual([["current", "current"], SUB, { view: { name: "on", host: "127.0.0.1", state }, line: null, busy: false }]);
     }
@@ -396,7 +401,7 @@ describe("what an open does (rule 2, and C7.10's put at each open)", () => {
     b.f.on("PUT", SUBSCRIPTION, { status: 200, json: hers("ok") });
     await model.open();
     expect([port.calls, asked(), model.view.get()]).toEqual([["current"], ["GET " + PUSH, "PUT " + SUBSCRIPTION], { name: "on", host: "127.0.0.1", state: "ok" }]);
-    expect(lastBody("PUT", SUBSCRIPTION)).toEqual({ endpoint: SUB.endpoint, p256dh: SUB.p256dh, auth: SUB.auth });
+    expect(lastBody("PUT", SUBSCRIPTION)).toEqual({ endpoint: SUB.endpoint, p256dh: SUB.p256dh, auth: SUB.auth, write_id: A_WRITE_ID });
   });
 
   it("aSubscriptionWhoseKeyIsNotKnownIsMadeAgainToo", async () => {

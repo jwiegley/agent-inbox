@@ -1,16 +1,22 @@
 // What a test does to a page of the client, and reads of it, beyond what the
 // fixtures give: the page told that it is hidden or shown; the page cut off
 // from hera and let back; one answer of hera's lost on its way to the page;
-// an answer of hera's changed on its way; the calls of a context as they were
-// made and answered; the page brought to the stream, live; a row of the
-// stream found and opened; the hold set; the engine's own reports for the
-// filter's selects taken out of the guard; everything the page keeps, as
-// one text, and the records of its outbox read from it; and what several
-// specs find and do on the item's screen and a row: an option by its key, a
-// row's mark `queued` and the answers it offers, the way back to the stream,
-// and a pointer held down. And the waits of the page that a test respects,
-// by the client's own constants, with the page's clock stopped and let pass
-// for the tests that act inside one.
+// an answer of hera's changed on its way; items that hera does not hold
+// joined to the page's syncs, and a long list made of them; the calls of a
+// context as they were made and answered; the page brought to the stream,
+// live; a row of the stream found and opened; the hold set, read and put
+// back; the engine's own reports for the filter's selects taken out of the
+// guard; everything the page keeps, as one text, and the records of its
+// outbox read from it; an answer given long ago and offline, which waits
+// for John's review (the one set-back routine of the run); and
+// what several specs find and do on the item's screen and a row: an option
+// by its key, a row's mark `queued` and the answers it offers, the way back
+// to the stream, a pointer held down, and a row swiped by a finger. And the
+// waits of the page that a test respects, by the client's own constants,
+// with the page's clock stopped and let pass for the tests that act inside
+// one. And, for the cases of `Copy id` (J62): a clipboard that stands in for
+// the browser's, which takes a copy or refuses it, and what the page's
+// notice has said.
 //
 // Every interception here rests on the fixtures' rule that a page of an
 // ordinary spec is controlled by no service worker (fixtures.ts,
@@ -22,9 +28,12 @@
 import { expect } from "@playwright/test";
 import type { BrowserContext, Locator, Page, Request, Route } from "@playwright/test";
 import { SETTLE_MS } from "../../src/core/settle";
+import { OUTBOX_WINDOW_MS } from "../../src/core/store/outbox";
 import { CHANGED_SETTLE_MS, LIST_SETTLE_MS } from "../../src/core/stream/stillness";
+import { fixture } from "../../test/support/node";
 import { LIVE_WAIT_MS, paced, takeViolations, VISIBILITY } from "../fixtures";
 import type { Guard } from "../fixtures";
+import { digestOf, objectOf } from "./digest";
 
 // Every call of the client to hera, the sync and the stream among them.
 const CALLS = "**/v1/**";
@@ -174,6 +183,101 @@ export async function alter(page: Page, urlGlob: string, change: (json: unknown)
   return () => page.unroute(urlGlob, answer);
 }
 
+// Every sync of a page, whatever its query; and where an item is read whole: its id follows.
+const SYNCS = "**/v1/sync*";
+const ITEM_PATH = "/v1/items/";
+
+// A member of hera's answer that must be a list, or a number.
+function listOf(value: unknown): unknown[] {
+  if (!Array.isArray(value)) throw new Error("hera's answer holds no list where a test reads one");
+  const list: unknown[] = value;
+  return list;
+}
+function numberOf(value: unknown): number {
+  if (typeof value !== "number") throw new Error("hera's answer holds no number where a test reads one");
+  return value;
+}
+
+// A host that cannot be reached, and since when, as a wire time.
+export interface Down { host: string; since: string }
+
+// From now on `items` are joined to every sync of the page: each as an `item`
+// event after hera's own, under a seq above the page's `next`, which is above
+// the request's `after`, so that the page keeps it as it keeps any; in its
+// snapshot form, without its context (C2.1); and counted in the page's
+// `counts` in its run, a blocking one in the badge too. With `down`, the
+// items are those of a host that cannot be reached: the health names the
+// host so, the counts give it the items, and the badge, which counts the
+// blocking items of the hosts in reach alone (C2.6), stands as hera gave it.
+// And hera, which holds none of them, is not asked for one whole: the read of
+// each is answered here, with the item as it was given, its context with it,
+// as hera answers a read (C3.2). The page keeps what it was given in its
+// cache, so a test that joins items pairs a profile of its own. The function
+// that is given back ends both routes. It is the one join of the run: the
+// specs of the states that the fleet cannot reach (states.spec.ts) join
+// their wire samples by it, and longStream its notices.
+export async function join(page: Page, items: readonly Record<string, unknown>[], down?: Down): Promise<() => Promise<void>> {
+  const inRun = (run: string): number => items.filter((item) => item["stream"] === run).length;
+  const endSyncs = await alter(page, SYNCS, (answer) => {
+    const sync = objectOf(answer), next = numberOf(sync["next"]), had = objectOf(sync["counts"]);
+    const events = [
+      ...listOf(sync["events"]),
+      ...items.map((item, place) => ({ seq: next + 1 + place, at: sync["server_time"], type: "item", data: { ...item, seq: next + 1 + place, context: null } })),
+    ];
+    const counts = { ...had, unread: numberOf(had["unread"]) + items.length, blocking: numberOf(had["blocking"]) + inRun("blocking"), rest: numberOf(had["rest"]) + inRun("rest") };
+    // The badge counts the blocking items of the hosts in reach alone (C2.6).
+    if (down === undefined) return { ...sync, events, counts: { ...counts, badge: numberOf(had["badge"]) + inRun("blocking") } };
+    const health = objectOf(sync["health"]);
+    const host = { host: down.host, reachable: false, since: down.since, open_items: items.length, blocking_items: inRun("blocking") };
+    return {
+      ...sync, events, counts: { ...counts, unreachable: { ...objectOf(had["unreachable"]), [down.host]: items.length } },
+      health: { ...health, hosts: [...listOf(health["hosts"]), host] },
+    };
+  });
+  const byId = new Map(items.map((item) => [String(item["id"]), item]));
+  const named = (url: URL): Record<string, unknown> | undefined => (url.pathname.startsWith(ITEM_PATH) ? byId.get(url.pathname.slice(ITEM_PATH.length)) : undefined);
+  const joined = (url: URL): boolean => named(url) !== undefined;
+  const whole = (route: Route): Promise<void> => route.fulfill({
+    status: 200, contentType: "application/json", body: JSON.stringify({ item: named(new URL(route.request().url())) }),
+  });
+  await page.route(joined, whole);
+  return async () => {
+    await page.unroute(joined, whole);
+    await endSyncs();
+  };
+}
+
+// The wire sample that a long list's rows are made of: a notice, which offers no answer.
+const NOTICE = "history-read";
+// How far apart the rows' `since` stand, so that the list keeps them in the order they were made.
+const BETWEEN_ROWS_MS = 1_000;
+
+// From now on the page's syncs bring `rows` notices beside hera's own items
+// (`join`), so that the stream's list is as long: each the wire sample
+// `history-read` as an open notice in the run `rest`, where the sample
+// itself is one that was marked read and stands in no run, with an id, a
+// tag and a dedupe key of its own, numbered from 1, a `since` a second after
+// the one before it, and the digest that is its own by the client's own
+// function (C5.1). They are items of the host `hera`, which a gateway
+// without the fixture fleet reports as out of reach, their rows then
+// gathered under its group and not drawn: a test of them needs the fleet.
+// hera holds none of them, so a test sends no write for one. The function
+// that is given back ends it; the page keeps the rows it was given, in its
+// cache, so the test pairs a profile of its own.
+export async function longStream(page: Page, rows: number): Promise<() => Promise<void>> {
+  const read: unknown = JSON.parse(fixture(NOTICE));
+  const sample = objectOf(read), since = Date.parse(String(sample["since"]));
+  const notices = await Promise.all(Array.from({ length: rows }, async (_, place) => {
+    const number = (place + 1).toString(16);
+    const item = {
+      ...sample, id: "page:" + number.padStart(32, "0"), tag: number.padStart(16, "0"), since: new Date(since + place * BETWEEN_ROWS_MS).toISOString(),
+      native: { ...objectOf(sample["native"]), dedupe_key: number.padStart(64, "0") }, state: "open", stream: "rest", reason: null,
+    };
+    return { ...item, display_digest: await digestOf({ item }) };
+  }));
+  return join(page, notices);
+}
+
 export interface Watched {
   // The bodies of the requests made so far by `method` to a path that ends with `pathEnds`, in order; null for one without a body.
   bodies(method: string, pathEnds: string): unknown[];
@@ -218,6 +322,14 @@ export function watch(context: BrowserContext): Watched {
 export function itemWrites(seen: Watched): string[] {
   return seen.paths("POST").filter((path) => path.startsWith("/v1/items/"));
 }
+
+// The form of the id that a signed write which is no answer and no message
+// names (C3.1's `write_id`): a lowercase UUID v4 that the page makes anew
+// for each such write, a mark, an undo, a steward's call, an approval, a
+// change of the push subscription and a chat opened without a hold among
+// them. A spec that reads such a body names the key by
+// `expect.stringMatching(WRITE_ID)`.
+export const WRITE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 // The waits and the times that the specs of the stream and the item share.
 // How long one action of a test's page may take: a control that never comes
@@ -441,6 +553,26 @@ export async function holdPointer(page: Page, on: Locator, touch: boolean): Prom
   };
 }
 
+// The pointer id of the finger that swipes.
+export const SWIPE_FINGER = 32;
+
+// A swipe on `row`, a row of the stream, by one finger, as dispatched
+// pointer events of the type `touch`: down at `fromX`, across by `by` CSS
+// pixels in two moves, the first of which takes the direction, and held
+// there; to the right for a number above 0, from the row's leading edge, and
+// to the left for one below, from its trailing edge. The function given back
+// lifts the finger where it is.
+export async function swipe(row: Locator, fromX: number, by: number): Promise<() => Promise<void>> {
+  const box = await row.boundingBox();
+  if (box === null) throw new Error("the row to swipe is not drawn");
+  const finger = { pointerId: SWIPE_FINGER, pointerType: "touch", isPrimary: true, clientY: box.y + box.height / 2 };
+  const control = row.getByTestId("row-open");
+  await control.dispatchEvent("pointerdown", { ...finger, clientX: fromX });
+  await control.dispatchEvent("pointermove", { ...finger, clientX: fromX + 30 * Math.sign(by) });
+  await control.dispatchEvent("pointermove", { ...finger, clientX: fromX + by });
+  return () => row.dispatchEvent("pointerup", { ...finger, clientX: fromX + by });
+}
+
 // The Chat of a permission dialog's item on screen where the router copy
 // takes no No, then chat (C1.2: an escape that the form offers and no route
 // carries): the button is there, titled `Chat` and no more, disabled, and
@@ -459,7 +591,7 @@ export async function chatNeedsThePane(page: Page): Promise<void> {
 // (`style-src-attr`), though no source of the client writes a style: the
 // engine's doing, as Playwright's build of it has it, and a finding against
 // the filter's form, which draws four selects. Chromium reports none.
-const SELECT_REPORT = "style-src-attr inline";
+export const SELECT_REPORT = "style-src-attr inline";
 const FILTER_SELECTS = 4;
 
 // The engine's reports for the filter's selects, the filter drawn `drawings`
@@ -477,12 +609,15 @@ export function member(value: unknown, key: string): unknown {
   return typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined;
 }
 
-// The hold of every write set to `seconds`, 0 to 5, as Settings' control
-// will set it: the record `settings` of the store `settings` is written
-// with it through the page's own IndexedDB, John's other settings kept, and
-// the page is loaded again, paced, so that it reads the record. What the
-// test awaits of the loaded page is the test's.
-export async function setHold(page: Page, seconds: number): Promise<void> {
+// The hold that the profile of `page` keeps, written and nothing loaded: the
+// record `settings` of the store `settings` is written with `seconds`
+// through the page's own IndexedDB, John's other settings kept; with null it
+// is written with no hold of its own, and taken away where it then holds
+// nothing, so that the default stands, as in a profile whose hold was never
+// set (src/core/store/settings.ts). A page that is open reads the record at
+// its next load and no sooner. It is how a test that set a hold on the
+// worker's profile, which outlives it, puts back what keptHold found there.
+export async function writeHold(page: Page, seconds: number | null): Promise<void> {
   await page.evaluate(async ({ database, settings, hold }) => {
     const asked = <T>(request: IDBRequest<T>): Promise<T> => new Promise((found, failed) => {
       request.addEventListener("success", () => { found(request.result); });
@@ -496,12 +631,25 @@ export async function setHold(page: Page, seconds: number): Promise<void> {
         tx.addEventListener("abort", () => { failed(tx.error ?? new Error("the settings could not be written")); });
       });
       const kept: unknown = await asked<unknown>(store.get(settings));
-      store.put({ ...(typeof kept === "object" && kept !== null ? kept : {}), hold_seconds: hold }, settings);
+      const others = Object.fromEntries(Object.entries(typeof kept === "object" && kept !== null ? kept : {}).filter(([key]) => key !== "hold_seconds"));
+      if (hold !== null) store.put({ ...others, hold_seconds: hold }, settings);
+      else if (Object.keys(others).length > 0) store.put(others, settings);
+      else store.delete(settings);
       await done;
     } finally {
       db.close();
     }
   }, { database: DATABASE, settings: SETTINGS, hold: seconds });
+}
+
+// The hold of every write set to `seconds`, 0 to 5, as Settings' control
+// will set it: the settings' record is written with it (writeHold), and the
+// page is loaded again, paced, so that it reads the record. What the test
+// awaits of the loaded page is the test's. The record outlives the test with
+// its profile: on the worker's profile a test puts back what it found
+// (keptHold, writeHold), and on a profile of its own it need not.
+export async function setHold(page: Page, seconds: number): Promise<void> {
+  await writeHold(page, seconds);
   await paced(page);
   await page.reload();
 }
@@ -566,10 +714,137 @@ export function dump(page: Page): Promise<string> {
   return page.evaluate(everythingKept, DATABASE);
 }
 
+// The records of the store `store` of the page's database, each with its key, as the page keeps them now.
+async function recordsOf(page: Page, store: string): Promise<unknown[]> {
+  const kept: unknown = JSON.parse(await dump(page));
+  const records: unknown = member(member(kept, "stores"), store);
+  if (!Array.isArray(records)) throw new Error("the dump names no store " + store);
+  const list: unknown[] = records;
+  return list;
+}
+
 // The records of the store `outbox` of the page's database, each as the page kept it.
 export async function outbox(page: Page): Promise<unknown[]> {
-  const kept: unknown = JSON.parse(await dump(page));
-  const records = member(member(kept, "stores"), "outbox");
-  if (!Array.isArray(records)) throw new Error("the dump names no store outbox");
-  return records.map((record: unknown) => member(record, "value"));
+  return (await recordsOf(page, "outbox")).map((record) => member(record, "value"));
+}
+
+// The hold that the settings' record of the page's profile names, in
+// seconds: null where the record names none, or the profile keeps no such
+// record, and the default then stands.
+export async function keptHold(page: Page): Promise<number | null> {
+  const record = (await recordsOf(page, SETTINGS)).find((one) => member(one, "key") === SETTINGS);
+  const hold = member(member(record, "value"), "hold_seconds");
+  return typeof hold === "number" ? hold : null;
+}
+
+// How far a test's clock is set back before a tap whose answer is to wait
+// for John's review, and how far harness.spec.ts sets a clock back to show
+// that it is the test's own: more than the 600 s within which an answer of
+// the outbox goes by itself (OUTBOX_WINDOW_MS; the design, 7.5).
+export const SET_BACK_MS = 700_000;
+// How far the page's clock and the test's may read apart: both are the machine's.
+const CLOCK_SLACK_MS = 2_000;
+
+// On the item's screen, hera in reach: the page goes offline, its clock is
+// set back by more than ten minutes, the option `key` is tapped and kept,
+// beside whatever the outbox held, and the clock is set to now again, so
+// that the answer was given more than ten minutes ago by the time the page
+// signs anything, and waits for John's review once hera is in reach again.
+// The answer as the outbox keeps it. The page's context took Playwright's
+// clock before its first page (`clock.install`). It is the one set-back
+// routine of the run: outbox.spec.ts, stream.spec.ts and whichever spec
+// next needs an answer that waits for the review call it.
+//
+// The item's wait (SETTLE_MS) begins anew when the clock reads earlier than
+// its last change, and a tap inside it is refused with nothing said. So,
+// once the clock is set back, the page is told that it is hidden and shown,
+// which draws the item again under the clock as it now reads: its options
+// are drawn waiting until that wait is over, and the click, which waits for
+// an enabled option, lands after it. The page is offline throughout, so it
+// signs nothing that reaches hera under the clock that is 700 s back.
+export async function answeredLongAgo(page: Page, key: string): Promise<unknown> {
+  await goOffline(page);
+  const held = (await outbox(page)).map((kept) => member(kept, "id"));
+  const back = Date.now() - SET_BACK_MS;
+  await page.clock.setSystemTime(back);
+  await setVisibility(page, "hidden");
+  await setVisibility(page, "visible");
+  await option(page, key).click();
+  await expect.poll(() => outbox(page), "the outbox keeps the answer").toHaveLength(held.length + 1);
+  const entry = (await outbox(page)).find((kept) => !held.includes(member(kept, "id")));
+  await page.clock.setSystemTime(Date.now());
+  // A wire time as milliseconds; NaN for what is none, which is neither at least nor less than anything.
+  const given = Date.parse(String(member(entry, "given_at")));
+  expect(given, "the tap's time, by the clock that was set back").toBeGreaterThanOrEqual(back - CLOCK_SLACK_MS);
+  expect(given, "the tap's time is more than ten minutes ago").toBeLessThan(Date.now() - OUTBOX_WINDOW_MS);
+  return entry;
+}
+
+// How many stand-ins and recorders this file has installed, so that each keeps what it keeps under a name of its own.
+let installed = 0;
+
+// In the page: from now on what the page writes to the clipboard is kept
+// under `window[p.name]`, in order, and goes nowhere else: the clipboard's
+// own `writeText` is replaced, and where the browser gives the page no
+// clipboard one is given, as recordCopies of pane.spec.ts does. Where
+// `p.takes`, the write resolves; where not, it is rejected as a browser
+// refuses a write.
+function standIn(p: { name: string; takes: boolean }): void {
+  const written: string[] = [];
+  Reflect.set(window, p.name, written);
+  const writeText = (text: string): Promise<void> => {
+    written.push(text);
+    return p.takes ? Promise.resolve() : Promise.reject(new DOMException("Write permission denied.", "NotAllowedError"));
+  };
+  const clipboard: Clipboard | undefined = navigator.clipboard;
+  if (clipboard === undefined) Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  else Object.defineProperty(clipboard, "writeText", { configurable: true, value: writeText });
+}
+
+// A clipboard of the test's own on the page as it stands, in the browser's
+// place, which takes every copy where `takes` and refuses every one where
+// not; what the function returned reads is what the page has handed it
+// since, in order. A later stand-in takes the place of an earlier one, and
+// keeps its own.
+export async function standInClipboard(page: Page, takes: boolean): Promise<() => Promise<string[]>> {
+  installed += 1;
+  const name = "__e2eClipboard" + String(installed);
+  await page.evaluate(standIn, { name, takes });
+  return async () => {
+    const kept: unknown = await page.evaluate((key): unknown => Reflect.get(window, key), name);
+    return Array.isArray(kept) ? kept.map(String) : [];
+  };
+}
+
+// In the page: from now on each [text, tone] that the page's notice shows
+// is kept under `window[name]`, in order, the one it shows now first: by a
+// MutationObserver on the element's text and on its attribute `data-tone`,
+// so that a word that stands for 2 s is read whatever the machine's load,
+// and not looked for inside its time.
+function recordNotice(name: string): void {
+  const notice = document.querySelector('[data-testid="stream-line"]');
+  if (notice === null) throw new Error("the page draws no notice");
+  const now = (): [string, string] => [(notice.textContent ?? "").trim(), notice.getAttribute("data-tone") ?? ""];
+  const said: [string, string][] = [now()];
+  Reflect.set(window, name, said);
+  new MutationObserver(() => {
+    const next = now(), last = said.at(-1);
+    if (last === undefined || next[0] !== last[0] || next[1] !== last[1]) said.push(next);
+  }).observe(notice, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["data-tone"] });
+}
+
+// What the page's notice (`stream-line`) says from now on, on the page as
+// it stands: what the function returned reads is each [text, data-tone] the
+// one element has shown since, in order, the one it showed at the call
+// first. The frame draws the notice once, in the pane that has what is
+// pinned, so the record is of the screen that stood at the call.
+export async function noticeSaid(page: Page): Promise<() => Promise<[string, string][]>> {
+  installed += 1;
+  const name = "__e2eNotice" + String(installed);
+  await page.evaluate(recordNotice, name);
+  return async () => {
+    const kept: unknown = await page.evaluate((key): unknown => Reflect.get(window, key), name);
+    if (!Array.isArray(kept)) return [];
+    return kept.map((one: unknown): [string, string] => (Array.isArray(one) ? [String(one[0]), String(one[1])] : ["", ""]));
+  };
 }

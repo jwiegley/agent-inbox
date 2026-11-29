@@ -29,6 +29,7 @@ import type { FleetSnapshot } from "../wire/fleet";
 import type { Item } from "../wire/item";
 import type { JsonValue } from "../wire/json";
 import { keyHelp } from "./keyMap";
+import type { ChatAsker } from "./openChat";
 import type { KeyAction, KeyContext, KeyHelpGroupName } from "./keyMap";
 import { actionTitle, offeredOn, paletteEntries, sectionTitle } from "./palette";
 import type { PaletteEntry, PaletteSection, PaletteTarget } from "./palette";
@@ -75,25 +76,27 @@ export function keyHelpScreen(): KeyHelpGroupView[] {
 // The palette
 
 // What the palette finds among: the text in its field; the screen in front
-// under the key map's name for it, null where none takes keys; the fleet's
-// snapshot as its model holds it, null before its first read and after a
-// purge; the stream's rows, with the device's own marks on them; and the
-// clock and the zone a row is read at.
+// under the key map's name for it, null where none takes keys; whether Back
+// goes somewhere from where the page stands (`backGoes`, the root's to say:
+// backGoes of ui/keys.ts); the fleet's snapshot as its model holds it, null
+// before its first read and after a purge; the stream's rows, with the
+// device's own marks on them; and the clock and the zone a row is read at.
 export interface PaletteShown {
-  query: string; screen: KeyContext["screen"] | null; snapshot: FleetSnapshot | null; rows: readonly Item[]; local: LocalState; nowMs: number; timeZone: string;
+  query: string; screen: KeyContext["screen"] | null; backGoes: boolean; snapshot: FleetSnapshot | null; rows: readonly Item[]; local: LocalState; nowMs: number;
+  timeZone: string;
 }
 
 // What the palette lists (paletteEntries of palette.ts) for what is shown:
 // the actions the key map has a key for on the screen in front (offeredOn),
-// and none with no screen in front; the snapshot's conductors and its
-// sessions, and neither while no snapshot is held; and the stream's rows,
-// each under the title its row draws (presentRow), so `Positron item` for
-// a withheld one.
+// Back among them only where it goes somewhere, and none with no screen in
+// front; the snapshot's conductors and its sessions, and neither while no
+// snapshot is held; and the stream's rows, each under the title its row
+// draws (presentRow), so `Positron item` for a withheld one.
 export function paletteFound(p: PaletteShown): PaletteEntry[] {
   const screen = p.screen;
   return paletteEntries({
     query: p.query,
-    offered: (action) => screen !== null && offeredOn(screen, action),
+    offered: (action) => screen !== null && offeredOn(action, screen, p.backGoes),
     conductors: (p.snapshot?.conductors ?? []).map((conductor) => ({ name: conductor.name, sessionId: conductor.session_id })),
     sessions: (p.snapshot?.sessions ?? []).map((session) => ({ id: session.id, title: session.title, host: session.host })),
     items: p.rows.map((item) => ({ id: item.id, title: presentRow(item, p.local, p.nowMs, p.timeZone).title })),
@@ -145,7 +148,7 @@ export function paletteScreen(found: readonly PaletteEntry[], highlighted: strin
 // neither comes over a root or a screen John went to meanwhile; a chat,
 // besides, only while the page may show text.
 export async function takeEntry(target: PaletteTarget, p: {
-  session: Pick<InboxSession, "fleet" | "tagOf" | "line" | "shows" | "heldChatPushed">; act: (action: KeyAction) => void; shownNow: () => string | null;
+  session: ChatAsker & Pick<InboxSession, "fleet" | "shows" | "heldChatPushed">; act: (action: KeyAction) => void; shownNow: () => string | null;
   push: (to: Route, state: JsonValue) => void;
 }): Promise<void> {
   switch (target.type) {

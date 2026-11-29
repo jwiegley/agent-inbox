@@ -11,7 +11,9 @@
 // the label style; and for each binding its presses, each a `kbd` whose
 // text is the key's cap, two presses joined by `then`, and beside them the
 // name of what they do. So there is no second list to drift from what the
-// one key listener reads.
+// one key listener reads. The groups are the map's own too, one for each
+// screen it reads keys under and has a heading for, the pane's last, under
+// `Pane`: the sheet shows every group whatever screen it was opened from.
 //
 // Whether it stands is core's record's (AppOver of core/app/over.ts): the
 // root draws it while that record says so, and never under the root's cover.

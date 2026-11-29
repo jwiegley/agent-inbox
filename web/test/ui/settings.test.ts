@@ -547,7 +547,7 @@ describe("Settings' screen and its push control: their wiring", () => {
     expect(screen).toContain("const replies = editor === null || settings === null ? null : editor.drawn(settings.quick_replies);");
     // The editor is told in the drawing, before anything is drawn of it, and the screen draws again when its wait is over.
     expect(screen.indexOf("editor.drawn(")).toBeLessThan(screen.indexOf("<SettingsView "));
-    expect(screen).toContain("const left = editor === null ? null : editor.waitsFor();");
+    expect(screen).toContain("useSettled(() => (editor === null ? null : editor.waitsFor()));");
     expect(screen).toContain("onExport={() => void log?.run()}");
     expect(screen).toContain("exporting={log === null ? null : signalOf(log.busy).value}");
   });

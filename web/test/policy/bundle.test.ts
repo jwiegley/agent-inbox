@@ -164,8 +164,10 @@ describe("the built bundle (P1, 6.1)", () => {
   // 9.1: the manifest and the four icons are files of public/, which the
   // build copies as they stand: nothing draws an icon at build time and
   // nothing rewrites the manifest. Each is a file the worker would cache, so
-  // the bundle id covers it; and the two links of the index keep their
-  // addresses, which are the gateway's own routes and carry no hash.
+  // the bundle id covers it; and the three links of the index (the
+  // manifest's, the touch icon's and the tab's icon, which is the
+  // manifest's 192-pixel one) keep their addresses, which are the gateway's
+  // own routes and carry no hash.
   it("theManifestAndTheIconsAreBuiltAsTheyStandUnderPublic", () => {
     const build = JSON.parse(readText(out + "/build.json"));
     const five = ["manifest.webmanifest", "icons/apple-touch-icon.png", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png"];
@@ -177,9 +179,9 @@ describe("the built bundle (P1, 6.1)", () => {
     }
     const links = readText(out + "/index.html").match(/<link\b[^>]*>/gi) ?? [];
     expect(links.filter((link) => !/rel="stylesheet"/.test(link))).toEqual(
-      ['<link rel="manifest" href="/manifest.webmanifest">', '<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">']);
+      ['<link rel="manifest" href="/manifest.webmanifest">', '<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">', '<link rel="icon" href="/icons/icon-192.png">']);
     // And the one more is the build's own style sheet, a file of the bundle.
-    expect(links).toHaveLength(3);
+    expect(links).toHaveLength(4);
     expect(links.filter((link) => /^<link rel="stylesheet" crossorigin href="\/assets\/[A-Za-z0-9_.-]+\.css">$/.test(link))).toHaveLength(1);
   });
 

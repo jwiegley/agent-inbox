@@ -24,6 +24,7 @@ import { OFFLINE_LINE, fleetFixture } from "../../support/fleetFixture";
 import { T0 } from "../../support/keys";
 import { fixture } from "../../support/node";
 import { refusal } from "../../support/pages";
+import { withoutWriteId } from "../../support/scriptedFetch";
 import type { Answer, ScriptedFetch } from "../../support/scriptedFetch";
 
 const ROUTER = "/v1/router", APPROVE = "/v1/router/approve";
@@ -86,9 +87,9 @@ function sent(f: ScriptedFetch): string[] {
   return f.requests.map((request) => request.method + " " + request.path);
 }
 
-// The bodies of the approvals sent, as text.
+// The bodies of the approvals sent, as text: what each says beside its own `write_id` (C3.1), which it must name.
 function approvals(f: ScriptedFetch): string[] {
-  return f.requests.filter((request) => request.path === APPROVE).map((request) => new TextDecoder().decode(request.body));
+  return f.requests.filter((request) => request.path === APPROVE).map((request) => withoutWriteId(new TextDecoder().decode(request.body)));
 }
 
 describe("where the review stands (the design, section 8; the pre-flight's F2 and F9)", () => {

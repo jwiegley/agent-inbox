@@ -32,8 +32,8 @@
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".
 import { describe, expect, it } from "vitest";
-import { aboveOpenItems, aboveStewardsControls, detailAskedBy, detailDoing, detailHeading, detailRow, keyTargetOf, lastResponseView, openItemsOf,
-  paneSessionOf, paneTitleIsPositron, positronTitled, shownConductor, shownLine, shownSession, stewardShown, titleIsPositron, topicShown }
+import { LastResponseDrawn, aboveOpenItems, aboveStewardsControls, detailAskedBy, detailDoing, detailHeading, detailRow, keyTargetOf, lastResponseView, openItemsOf,
+  paneSessionName, paneSessionOf, paneTitleIsPositron, positronTitled, shownConductor, shownLine, shownSession, stewardShown, titleIsPositron, topicShown }
   from "../../../src/core/side/detailScreens";
 import type { DetailDoing } from "../../../src/core/side/detailScreens";
 import type { FleetModel } from "../../../src/core/side/fleetModel";
@@ -549,6 +549,51 @@ describe("the plan's own cases", () => {
     expect(lastResponseView(model, WORDS.cut, T0, LA)).toMatchObject({ heading: "Last response 14:17", markdown: true, cut: true, none: false });
   });
 
+  // W7's Task 26 (m11 of W4's record, measured first: web/README.md, "A
+  // detail's Markdown at a tick"). A detail is drawn again at every tick of
+  // the fleet's clock, and its last response's Markdown was read and drawn
+  // anew each time. What a screen makes of that text is kept while the text
+  // is the same, by the text alone: a tick, an age and the grey make nothing
+  // anew. And it holds hera's text, so it is empty once the model is: after
+  // every purge the detail has no last response, and the next drawing lets
+  // go of what was kept.
+  it("whatAScreenMakesOfALastResponseIsMadeOnceForItsTextAndIsEmptyAfterAPurge", async () => {
+    const { f, clock, model } = await fleetFixture(); scriptFleet(f, "fleet-every-word");
+    for (const id of Object.values(WORDS)) await model.show(session(id));
+    const kept = new LastResponseDrawn<{ of: string }>(), made: string[] = [];
+    const draw = (id: string, nowMs: number): { of: string } | null => kept.of(lastResponseView(model, id, nowMs, LA), (text) => {
+      made.push(text);
+      return { of: text };
+    });
+    const text = model.state.get().sessionDetails.get(WORDS.cut)?.last_response?.text ?? "";
+    const first = draw(WORDS.cut, T0);
+    expect([first, made, kept.holds]).toEqual([{ of: text }, [text], true]);
+    // Each tick's drawing gives what was made, the very object, while the text stands: as the clock moves, and as the response greys.
+    for (const ms of [1_000, 2_000, 30_000, 90_001]) {
+      model.clockMoved();
+      expect(draw(WORDS.cut, T0 + ms) === first, String(ms)).toBe(true);
+    }
+    expect([lastResponseView(model, WORDS.cut, T0 + 90_001, LA)?.grey, made.length]).toEqual([true, 1]);
+    // A read that serves the same text makes nothing anew; one that serves another text does, once.
+    await clock.advance(30_000); await tick(model, clock);
+    expect([draw(WORDS.cut, clock.now()) === first, made.length]).toEqual([true, 1]);
+    const other = "Done: the index is rewritten, see `make check`.";
+    f.on("GET", SESSIONS + "/" + WORDS.cut, () => ({ status: 200, json: { ...(detailBody(WORDS.cut) as Raw), last_response: { text: other, format: "markdown", at: null, truncated: false } } }));
+    await clock.advance(30_000); await tick(model, clock);
+    const second = draw(WORDS.cut, clock.now());
+    expect([second, second === draw(WORDS.cut, clock.now()), made]).toEqual([{ of: other }, true, [text, other]]);
+    // A response that is no Markdown, one hera has not read and a session that said nothing have nothing made of them, and what was kept goes.
+    for (const id of [WORDS.plain, WORDS.unread, WORDS.silent]) {
+      draw(WORDS.cut, clock.now());
+      expect([draw(id, clock.now()), kept.holds], id).toEqual([null, false]);
+    }
+    expect(made).toEqual([text, other, other, other]);                                              // made again after each letting go, and never while kept
+    // The purge: the model holds nothing, the detail has no last response, and nothing of the text is kept.
+    expect([draw(WORDS.cut, clock.now()), kept.holds]).toEqual([{ of: other }, true]);
+    model.forget();
+    expect([lastResponseView(model, WORDS.cut, clock.now(), LA), draw(WORDS.cut, clock.now()), kept.holds, made.length]).toEqual([null, null, false, 5]);
+  });
+
   // A detail's head is the session's row with no line of the on-screen
   // read's: what the session does stands under a heading of its own.
   it("aDetailsRowHasNoLastLineWhateverTheRowsOnScreenWereServed", async () => {
@@ -596,6 +641,32 @@ describe("the plan's own cases", () => {
     expect([paneTitleIsPositron(IDS.ares, model), paneTitleIsPositron(IDS.positron, model), paneTitleIsPositron(NOBODY, model)]).toEqual([false, true, true]);
     model.forget();
     expect(paneTitleIsPositron(IDS.ares, model)).toBe(true);
+  });
+
+  // J63: a pane's heading names its session beside `Pane`, by the session's
+  // title as its row has it, and reads `Positron item` in the name's place
+  // exactly where the page's title does: for a Positron session, and until
+  // the fleet has said the session is none.
+  it("aPanesHeadingNamesItsSessionAndNoPositronOne", async () => {
+    // The one judgement: the name is `Positron item` where, and only where, the pane's page is titled so.
+    const named = (id: string, fleet: FleetModel | null): string => {
+      const name = paneSessionName(id, fleet);
+      expect(name === "Positron item", id).toBe(paneTitleIsPositron(id, fleet));
+      return name;
+    };
+    const { f, model } = await fleetFixture(); scriptFleet(f);
+    expect([named(IDS.ares, null), named(IDS.ares, model)]).toEqual(["Positron item", "Positron item"]);   // no model, and nothing read yet
+    await model.show({ type: "fleet" });
+    expect([named(IDS.ares, model), named(IDS.positron, model), named(NOBODY, model)]).toEqual(["ares-pipeline", "Positron item", "Positron item"]);
+    model.forget();
+    expect(named(IDS.ares, model)).toBe("Positron item");                                                  // after every purge, until the fleet is read again
+
+    // A session with no title is named by its id, as its row has it.
+    const s = await fleetFixture(), h = hera(s.f, s.clock);
+    h.setFleet(fleetBody("fleet-full", (raw) => { rowOf(raw, IDS.ares).title = null; }));
+    await s.model.refresh();
+    expect(s.model.session(IDS.ares)?.title).toBeNull();
+    expect([named(IDS.ares, s.model), named(IDS.positron, s.model)]).toEqual([IDS.ares, "Positron item"]);
   });
 
   // What stands over a detail's open items is keyed by the texts whose

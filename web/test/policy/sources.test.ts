@@ -655,8 +655,14 @@ describe("the project's own sources", () => {
   // until they were left out; and by a planted public/icons/planted.png,
   // public/icons/more/icon-192.png and public/planted.txt, each holding
   // U+00B7 and each still found.)
+  //
+  // The acceptance run's out directory, acceptance-out/ (W7's Task 44), is a
+  // tool's output as well: Playwright's list reporter and Vite's build print
+  // their own marks into its logs, and the directory stands after the run for
+  // the record to be read from. (Proved by a planted acceptance-out/planted.log
+  // holding U+00B7, which failed this test until the directory was left out.)
   it("every file this project writes is ASCII", () => {
-    const notOurs = ["node_modules/", "dist/", "test-results/", "playwright-report/", "test/fixtures/"];
+    const notOurs = ["node_modules/", "dist/", "test-results/", "playwright-report/", "acceptance-out/", "test/fixtures/"];
     const shot = /^e2e\/screenshots\/[^/]+\.png$/;
     const icons = ["public/icons/icon-192.png", "public/icons/icon-512.png", "public/icons/icon-maskable-512.png", "public/icons/apple-touch-icon.png"];
     const ours = listFiles(webRoot).filter((f) => !notOurs.some((directory) => f.startsWith(directory)) && f !== "package-lock.json" && !shot.test(f)

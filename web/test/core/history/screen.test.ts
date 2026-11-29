@@ -17,9 +17,10 @@ import { describe, expect, it } from "vitest";
 import type { KeyAction } from "../../../src/core/app/keyMap";
 import type { Route } from "../../../src/core/app/routes";
 import type { TagFound } from "../../../src/core/app/session";
+import type { SessionChatOpened } from "../../../src/core/chat/sessionChat";
 import { historyDays } from "../../../src/core/history/days";
 import { historyPlaces } from "../../../src/core/history/model";
-import type { HistoryView } from "../../../src/core/history/model";
+import type { HistoryPlace, HistoryView } from "../../../src/core/history/model";
 import { HistorySelection, HistoryWrites, UndoAsked, historyKeyEffect, historyRow, historyScreen, openHistoryChat } from "../../../src/core/history/screen";
 import type { OpenedChat } from "../../../src/core/item/answerFlow";
 import type { HeldChatReturn } from "../../../src/core/item/escapeAction";
@@ -120,6 +121,27 @@ describe("the History's screen as one value: the plan's own cases", () => {
     expect([screen.today, screen.footer, screen.line, screen.more, screen.loading, screen.recent]).toEqual([today, footer, "Offline \u00B7 last synced 14:20", true, true, true]);
   });
 
+  // W7's Task 26 (W5's parked `the History stands empty after ten idle
+  // minutes`; by default, pending John's Q20): every purge empties the
+  // history's model, and a page that may show no text reads nothing until
+  // John touches it. The screen then says the Fleet's own line where the
+  // model's line stands: first, whatever that line is, while no day is
+  // drawn.
+  it("aPaneADetailTheInspectorAndTheHistorySayTheyAreHiddenWhileIdle", () => {
+    const hidden = "Hidden while this page is idle", offline = "Offline \u00B7 last synced 14:20";
+    expect(historyScreen(viewOf([]), T0, LA, true).line).toBe(hidden);
+    expect(historyScreen(viewOf([], { line: "Nothing to show while hera is unreachable" }), T0, LA, true).line).toBe(hidden);
+    // A history that still draws its days hides nothing, and says the model's line as ever.
+    expect([historyScreen(viewOf(FOUR()), T0, LA, true).line, historyScreen(viewOf(FOUR(), { line: offline }), T0, LA, true).line]).toEqual([null, offline]);
+    // A page that may show text says the model's line alone, with no day too.
+    expect([historyScreen(viewOf([]), T0, LA, false).line, historyScreen(viewOf([]), T0, LA).line, historyScreen(viewOf([], { line: offline }), T0, LA, false).line])
+      .toEqual([null, null, offline]);
+    // Nothing else of the screen turns on it.
+    const { line: _idle, ...idle } = historyScreen(viewOf([], { footer: "Discord pages today: 14 \u00B7 app items: 14 \u00B7 missed menus: 0" }), T0, LA, true);
+    const { line: _shown, ...shown } = historyScreen(viewOf([], { footer: "Discord pages today: 14 \u00B7 app items: 14 \u00B7 missed menus: 0" }), T0, LA, false);
+    expect([idle, _idle, _shown]).toEqual([shown, hidden, null]);
+  });
+
   it("itemsOfThePagesThatCouldNotBeReadAreCounted", () => {
     expect(historyScreen(viewOf(FOUR(), { unreadable: 1 }), T0, LA).unreadable).toBe("1 item could not be read");
     expect(historyScreen(viewOf(FOUR(), { unreadable: 3 }), T0, LA).unreadable).toBe("3 items could not be read");
@@ -189,6 +211,33 @@ describe("the selected row and the History's keys: the plan's own cases", () => 
     expect([selection.selected.get(), told]).toEqual([null, [DECISION, null]]);
     selection.follow([]);
     expect(told).toHaveLength(2);
+  });
+
+  // J53 (W7's Task 48): the place the model kept while a screen pushed from the History was in front is given back to the
+  // screen that is made anew, which sets its selection from it. The place's row is selected only while the list draws it.
+  it("aPlaceGivenBackSelectsItsRowOnlyWhileTheListDrawsIt", () => {
+    const place: HistoryPlace = { selected: DECISION, offset: 640 };
+    // The list still draws the row: it is the selected one, and stays so drawing after drawing.
+    const kept = new HistorySelection();
+    kept.select(place.selected);
+    kept.follow(ROWS);
+    kept.follow(ROWS);
+    expect(kept.selected.get()).toBe(DECISION);
+    expect(historyKeyEffect(act("open"), { holder: HOLDS, rows: ROWS, selected: kept.selected.get(), asked: false, searchFocused: false })).toEqual({ type: "open", id: DECISION });
+    // The row left while the pushed screen was in front, as when its item went back to its run: the first drawing lets the selection go.
+    const gone = new HistorySelection(), told: (string | null)[] = [];
+    gone.selected.subscribe((id) => told.push(id));
+    gone.select(place.selected);
+    expect(gone.selected.get()).toBe(DECISION);
+    gone.follow([ANSWERED, READ]);
+    expect([gone.selected.get(), told]).toEqual([null, [DECISION, null]]);
+    // And no key then acts on the row that is not drawn: Return selects the first row John sees.
+    expect(historyKeyEffect(act("open"), { holder: HOLDS, rows: [ANSWERED, READ], selected: gone.selected.get(), asked: false, searchFocused: false })).toEqual({ type: "select", id: ANSWERED });
+    // A place with no row selected selects none.
+    const none = new HistorySelection(), nowhere: HistoryPlace = { selected: null, offset: 0 };
+    none.select(nowhere.selected);
+    none.follow(ROWS);
+    expect(none.selected.get()).toBeNull();
   });
 
   it("nextAndPreviousMoveTheSelectionOverTheRowsDrawn", () => {
@@ -531,22 +580,27 @@ describe("the question before `D-n undo`: the plan's own cases (the pre-flight's
   });
 });
 
-// The pre-flight's F14: the History's Chat is one function. hera opens the
-// chat through the flow; a refusal's line goes to the session's passing
-// line; Chat opened on the item is a correction, which the session is told;
-// the path is had of the session; and the chat is pushed only while the
-// History is still in front and the page may show text.
+// The pre-flight's F14: the History's Chat is one function. hera is asked by
+// the one opener of a chat asked from a list (W7's Task 25), whose own test
+// holds what it asks and the lines it says, a refusal's and that of a path
+// that cannot be had among them (test/core/app/openChat.test.ts,
+// everyListOpensAChatByTheOneOpener). What is the History's own stands here:
+// Chat opened on the item is a correction, which the session is told, and
+// the chat is pushed only while the History is still in front and the page
+// may show text.
 describe("the chat a row of the history opens: the plan's own cases (the pre-flight's F14)", () => {
   const CHAT = "chat:3c4d5e6f-1793950500", TAG = "0123456789abcdef";
 
   // A session as the function reads it, with what was asked of it noted.
-  function fixtureOf(given: { opened?: OpenedChat; tag?: () => Promise<TagFound>; shows?: boolean } = {}) {
+  function fixtureOf(given: { tag?: () => Promise<TagFound>; shows?: boolean } = {}) {
     const pushed: [Route, JsonValue][] = [], asked: string[] = [];
     const session = {
       flow: { openChat: (item: Item): Promise<OpenedChat> => {
         asked.push("open:" + item.id);
-        return Promise.resolve(given.opened ?? { type: "opened", chatId: CHAT });
+        return Promise.resolve({ type: "opened", chatId: CHAT });
       } },
+      // A row of the History asks for its item's chat, and for no session's.
+      fleet: { openChat: (): Promise<SessionChatOpened> => Promise.reject(new Error("the History's chat names no session")) },
       line: new Cell<string | null>(null), shows: new Cell<boolean>(given.shows ?? true),
       heldChatPushed: new Cell<HeldChatReturn | null>({ itemId: "qna:2b3b5c56de32", chatId: "chat:1" }),
       chatOpenedOn: (itemId: string): Promise<void> => {
@@ -569,21 +623,6 @@ describe("the chat a row of the history opens: the plan's own cases (the pre-fli
     expect(s.asked).toEqual(["open:" + DECISION, "corrected:" + DECISION, "tag:" + CHAT]);
     // The chat was opened unheld: no held Chat's return stands over it.
     expect([s.session.heldChatPushed.get(), s.session.line.get()]).toEqual([null, null]);
-  });
-
-  it("aRefusalsLineGoesToTheSessionsLineAndNothingElseIsAsked", async () => {
-    const s = fixtureOf({ opened: { type: "refused", line: "hera is restarting." } });
-    await openHistoryChat(s.session, sample("history-decision"), () => true, s.push);
-    expect([s.session.line.get(), s.pushed, s.asked]).toEqual(["hera is restarting.", [], ["open:" + DECISION]]);
-    expect(s.session.heldChatPushed.get()).not.toBeNull();
-  });
-
-  it("aChatWhosePathCannotBeHadSaysTheLineItIsGivenAndPushesNothing", async () => {
-    for (const line of ["Offline: that item opens when hera answers.", "Too many requests: wait 1 s."]) {
-      const s = fixtureOf({ tag: () => Promise.resolve({ tag: null, line }) });
-      await openHistoryChat(s.session, sample("history-decision"), () => true, s.push);
-      expect([s.session.line.get(), s.pushed]).toEqual([line, []]);
-    }
   });
 
   it("theChatIsPushedOnlyWhileTheHistoryIsStillInFront", async () => {

@@ -325,3 +325,79 @@ describe("the fix wave of W4: a list made anew returns to its selected row, once
     expect([screen().held, screen({ idle: true }).held, screen().keyRows]).toEqual([false, false, []]);
   });
 });
+
+// W7's Task 26 (W4's parked `the Fleet's list keeps its scroll offset across
+// a purge, and with no row selected`): a purge takes the snapshot, the list
+// then draws no row, and its scroller, emptied, falls to its top. The place
+// keeps where the scroller stood, a number and nothing hera served, and
+// gives it back once, at the first drawing of a snapshot again, whether or
+// not a row is selected: the list was not made anew, so no row is owed the
+// centre. The screen tells the place of each scroll, with whether the list
+// is then drawn of a snapshot: what the emptied scroller says is not John's
+// place.
+describe("the parity pass: the list's place is kept across a purge (Task 26)", () => {
+  const ARES: FleetRowTarget = { type: "session", id: IDS.ares }, NIX: FleetRowTarget = { type: "steward", name: "nix-steward" };
+  const ROWS: readonly FleetRowTarget[] = [ARES, NIX];
+  const held = { rows: ROWS, held: true, focusNowhere: true }, purged = { rows: [], held: false, focusNowhere: true };
+
+  it("theListsPlaceIsKeptAcrossAPurgeWithNoRowSelected", () => {
+    for (const selected of [null, ARES]) {
+      const of = selected === null ? "no row selected" : "a row selected";
+      const place = new FleetPlace();
+      // A list long shown, its mount's own place spent at its first drawing.
+      place.made();
+      place.step({ ...held, selected: null });
+      place.scrolled(120, true);
+      place.scrolled(640, true);
+      // The purge: the list is drawn of no snapshot, and its emptied scroller says that it stands at its top.
+      expect(place.step({ ...purged, selected }), of).toEqual({ type: "none" });
+      place.scrolled(0, false);
+      expect(place.step({ ...purged, selected }), of).toEqual({ type: "none" });
+      // The snapshot returns: the scroller is put where John left it, and the selected row is brought nowhere.
+      expect(place.step({ ...held, selected }), of).toEqual({ type: "restore", offset: 640 });
+    }
+    // A list that was never scrolled has no place to give back, and one that stood at its top is put there.
+    const still = new FleetPlace();
+    still.made();
+    expect([still.step({ ...held, selected: null }), still.step({ ...purged, selected: null }), still.step({ ...held, selected: null })])
+      .toEqual([{ type: "none" }, { type: "none" }, { type: "none" }]);
+    still.scrolled(300, true);
+    still.scrolled(0, true);
+    expect([still.step({ ...purged, selected: null }), still.step({ ...held, selected: null })]).toEqual([{ type: "none" }, { type: "restore", offset: 0 }]);
+    // What the page keeps for the list holds it: a number, and no word of a session.
+    const kept = new FleetKept();
+    kept.place.made();
+    kept.place.step({ ...held, selected: null });
+    kept.place.scrolled(77, true);
+    kept.place.step({ ...purged, selected: null });
+    expect(kept.place.step({ ...held, selected: null })).toEqual({ type: "restore", offset: 77 });
+  });
+
+  it("andIsGivenBackOnce", () => {
+    const place = new FleetPlace();
+    place.made();
+    place.step({ ...held, selected: NIX });
+    place.scrolled(640, true);
+    place.step({ ...purged, selected: NIX });
+    expect(place.step({ ...held, selected: NIX })).toEqual({ type: "restore", offset: 640 });
+    // The drawings that follow, one at each tick, move nothing: John scrolls on from there.
+    expect([place.step({ ...held, selected: NIX }), place.step({ ...held, selected: null })]).toEqual([{ type: "none" }, { type: "none" }]);
+    place.scrolled(900, true);
+    expect(place.step({ ...held, selected: NIX })).toEqual({ type: "none" });
+    // The next purge keeps the newer place, once again.
+    place.step({ ...purged, selected: NIX });
+    expect([place.step({ ...held, selected: NIX }), place.step({ ...held, selected: NIX })]).toEqual([{ type: "restore", offset: 900 }, { type: "none" }]);
+    // A list made anew stands in a new scroller: the old one's place is not its own. Its selected row is owed the centre, as ever, and with none selected nothing moves.
+    for (const selected of [NIX, null]) {
+      const anew = new FleetPlace();
+      anew.made();
+      anew.step({ ...held, selected: null });
+      anew.scrolled(640, true);
+      anew.step({ ...purged, selected });
+      anew.made();
+      expect(anew.step({ ...purged, selected }), String(selected?.type)).toEqual(selected === null ? { type: "none" } : { type: "wait" });
+      expect(anew.step({ ...held, selected }), String(selected?.type)).toEqual(selected === null ? { type: "none" } : { type: "arrive", target: NIX, focus: true });
+      expect(anew.step({ ...held, selected }), String(selected?.type)).toEqual({ type: "none" });
+    }
+  });
+});

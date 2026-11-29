@@ -35,7 +35,8 @@
 // 4. A tab that hears `{"t":"pane","op":"take"}` while it holds the lock
 //    aborts its holder's signal, tells every viewer it has
 //    `refused("elsewhere")`, and lets the lock go. A tab that does not hold
-//    ignores it, and so does every tab for a message of any other shape.
+//    ignores it, and so does every tab for a message of any other shape but
+//    a read told (below, "Another window's read").
 // 5. `stop()`: the pairing ended. As `leave` for every viewer, whoever holds
 //    or waits; the subscription to the channel ends, and a viewer that asks
 //    afterwards is told nothing.
@@ -66,30 +67,44 @@
 //   another viewer of the tab had, one whose tab took the pane over, and
 //   one whose asking stood behind the tab's own hold on its way out: the
 //   view before it read until the moment it went, which is the grant's.
-// - What is left of the hand-over since the tab last let the lock go, for a
-//   viewer granted a lock that was free when the tab asked: one pane left
-//   and the next opened, or the detail taking the pane the inspector showed
-//   a drawing before. Nothing once the hand-over has passed since then; the
-//   whole of it where the clock was set back meanwhile, or reads no number,
-//   since such a clock says nothing of how long ago the tab let go.
+// - What is left of the hand-over since the tab last let the lock go, or
+//   since the latest read it knows of where that was later, for a viewer
+//   granted a lock that was free when the tab asked: one pane left and the
+//   next opened, the detail taking the pane the inspector showed a drawing
+//   before, or a pane opened here a moment after another window left its
+//   own. Nothing once the hand-over has passed since then; the whole of it
+//   where the clock was set back meanwhile, or reads no number, or a read
+//   was told at a time ahead of it, since such a clock says nothing of how
+//   long ago that was.
 // - A lease counts its own making as a letting go. The document before
 //   this one, the page before a reload on an open pane or the pairing this
 //   one replaced, can have read no later than the moment this lease was
 //   made, so a page just loaded asks its first pane no sooner than the
 //   hand-over after that.
 //
-// The tab remembers the moment by its clock, and asks nobody who read
+// The tab remembers its letting go by its clock, and asks nobody who read
 // under the hold: one that came for nobody counts as any other.
 //
-// What a tab cannot know stays as it was. A tab that did not hold the lock
-// knows nothing of the view that did: a window that opens a pane within
-// hera's gap of ANOTHER window's last read reads at once, and may meet
-// hera's 429 once, which the pane's model waits out with nothing shown
-// (core/side/pane.ts). Nothing is kept for a tab but in its memory (the
-// design, 7.3), and the tabs tell each other nothing but the take. Nor can
-// a clock see hera's own refusal of a read while the device's capture of
-// the pane left is still in flight at hera: that is no gap between two
-// requests of this tab's.
+// Another window's read (W7's Task 26). A tab that did not hold the lock
+// knew nothing of the view that did: a window that opened a pane within
+// hera's gap of ANOTHER window's last read read at once, and met hera's 429
+// once. So each read of a pane is told: the session tells its tab's lease as
+// the read is asked (`reading`), and the lease notes the moment and posts
+// `{"t":"pane-read","at":<milliseconds>}` on the channel, the device's
+// clock as every window of the browser reads it. A lease that hears one
+// keeps the latest. A viewer granted a lock that was free then waits what
+// is left of the hand-over since the latest moment a view may have read:
+// its own tab's last letting go, or the latest read known, this window's or
+// another's (`#restOfGap`). The message holds a time and nothing of a
+// session; nothing is kept for a tab but in its memory (the design, 7.3).
+//
+// What a tab cannot know stays as it was. A read told on the channel that
+// this tab did not hear, as one posted before its page was loaded, is not
+// known here: the lease's own making stands for it. Nor can a clock see
+// hera's own refusal of a read while the device's capture of the pane left
+// is still in flight at hera: that is no gap between two requests of this
+// device's. The pane's model waits such a 429 out with nothing shown
+// (core/side/pane.ts).
 //
 // What a viewer throws when it is told is handed to `onFault` and stops
 // nothing: the next viewer is told, and the lock is let go, all the same. A
@@ -105,8 +120,9 @@ import type { ChannelPort, LockPort } from "../ports";
 import type { JsonValue } from "../wire/json";
 
 // How long a viewer that takes the pane from another view waits before its
-// first read, and how long after a read of this tab's the next view's first
-// may follow: hera's gap for a device's captures, 1,000 ms (the gateway's
+// first read, and how long after a read of the device's, this window's or
+// another's, the next view's first may follow: hera's gap for a device's
+// captures, 1,000 ms (the gateway's
 // limits.py: PANE_GAP_PER_MINUTE = 60 with a bucket of one, so one capture
 // a second), and 250 ms over, since two requests sent a second apart can
 // reach hera less than a second apart.
@@ -124,8 +140,9 @@ export interface PaneViewer { granted(signal: AbortSignal, firstWaitMs: number):
 // What a lease is handed.
 // - locks, channel: the browser's locks and the channel `inbox`, shared by
 //   its tabs and windows.
-// - now: the clock, in milliseconds, by which the tab remembers when it last
-//   let the lock go. It is read once as the lease is made.
+// - now: the device's clock, in milliseconds, by which the tab remembers
+//   when it last let the lock go, and tells and hears when a pane was read.
+//   It is read once as the lease is made.
 // - onFault: handed what a viewer throws when it is told, and what a
 //   browser that refuses a request rejects with.
 export interface PaneLeaseDeps { locks: LockPort; channel: ChannelPort; now: () => number; onFault?: (error: unknown) => void }
@@ -137,6 +154,16 @@ interface Wanter { readonly viewer: PaneViewer; told: "granted" | "here" | "else
 function isTake(message: JsonValue): boolean {
   if (typeof message !== "object" || message === null || Array.isArray(message)) return false;
   return message["t"] === "pane" && message["op"] === "take";
+}
+
+// When the read of a pane was made that `message`, as another tab posted
+// it, tells of: the `at` of `{"t":"pane-read","at":<milliseconds>}`, on the
+// device's clock. Null for a message of any other shape, one whose `at` is
+// no number among them.
+function readTold(message: JsonValue): number | null {
+  if (typeof message !== "object" || message === null || Array.isArray(message) || message["t"] !== "pane-read") return null;
+  const at = message["at"];
+  return typeof at === "number" && Number.isFinite(at) ? at : null;
 }
 
 export class PaneLease {
@@ -152,6 +179,8 @@ export class PaneLease {
   #freeing: Promise<void> | null = null;
   // When the tab last let the lock go, by the clock it was handed: the moment the lease was made, until it has.
   #letGoAt: number;
+  // When the latest read of a pane that this tab knows of was made, its own or one another window told; null while it knows of none.
+  #readAt: number | null = null;
   // The request on its way, at most one: whether it waits for the lock (a take-over's) or not (an entering's), and its answer's coming.
   #request: { readonly waits: boolean; readonly answered: Promise<void> } | null = null;
   #stopped = false;
@@ -162,7 +191,25 @@ export class PaneLease {
     this.#letGoAt = deps.now();
     this.#unsubscribe = deps.channel.subscribe((message) => {
       if (isTake(message)) this.#taken();
+      else this.#known(readTold(message));
     });
+  }
+
+  // A view of this tab reads a pane now: the session's word, at each read
+  // as it is asked. The moment is noted, and told to the other windows, a
+  // time and nothing else. A clock that reads no number tells nothing, and
+  // neither does a lease that was stopped.
+  reading(): void {
+    if (this.#stopped) return;
+    const at = this.#deps.now();
+    if (!Number.isFinite(at)) return;
+    this.#known(at);
+    this.#deps.channel.post({ t: "pane-read", at });
+  }
+
+  // A read made at `at` is known, where `at` is a moment: the latest known is kept.
+  #known(at: number | null): void {
+    if (at !== null && (this.#readAt === null || at > this.#readAt)) this.#readAt = at;
   }
 
   // `viewer` wants to poll (rule 1). Resolves once it has been told, or has
@@ -309,13 +356,17 @@ export class PaneLease {
     });
   }
 
-  // What is left of the hand-over since the tab last let the lock go, its
-  // own making among them: the view that held it may have read until then.
-  // Nothing once the hand-over has passed. The whole of it where the clock
-  // reads a time before that moment, or no number at all: a clock that was
-  // set back says nothing of how long ago it was.
+  // What is left of the hand-over since the latest moment a view may have
+  // read: the tab's last letting go of the lock, its own making among them,
+  // since the view that held it may have read until then; or the latest
+  // read the tab knows of, its own or another window's, where that is the
+  // later. Nothing once the hand-over has passed. The whole of it where the
+  // clock reads a time before that moment, or no number at all: a clock
+  // that was set back says nothing of how long ago it was, and neither does
+  // a read told at a time ahead of this clock.
   #restOfGap(): number {
-    const rest = this.#letGoAt + PANE_HANDOVER_MS - this.#deps.now();
+    const last = this.#readAt === null ? this.#letGoAt : Math.max(this.#letGoAt, this.#readAt);
+    const rest = last + PANE_HANDOVER_MS - this.#deps.now();
     return rest <= PANE_HANDOVER_MS ? Math.max(0, rest) : PANE_HANDOVER_MS;
   }
 

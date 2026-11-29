@@ -53,6 +53,7 @@ import { Icon } from "../Icon";
 import type { IconName } from "../icons";
 import { Button } from "../look/Button";
 import { Time } from "../look/Time";
+import { flag } from "../side/SessionRow";
 import { actionCode, actionIcon, RowMenu, startsWrite } from "./RowMenu";
 
 // More options, as the last of a row's own buttons.
@@ -149,11 +150,6 @@ export interface RowProps {
   controls?: RowControls;
   // The swipe on the row, where a holder hands one in; a row with no controls takes none.
   swipe?: RowSwipe;
-}
-
-// A state's attribute: `true` while it holds, and no attribute otherwise.
-function flag(on: boolean): "true" | undefined {
-  return on ? "true" : undefined;
 }
 
 // One mark. A deadline is in the attention's colour with the clock before

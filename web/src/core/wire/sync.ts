@@ -37,6 +37,9 @@ export interface AuditSummary {
   device_id: string | null;
   answer_id: string | null;
   message_id: string | null;
+  // The id of a signed write that is no answer and no message (C3.1); null
+  // for a record that names none, and for one whose summary lacks the key.
+  write_id: string | null;
 }
 
 // The last pruned audit record: seq 0 and 64 zeros before any prune (C2.4).
@@ -98,6 +101,7 @@ const decodeAuditSummary: Read<AuditSummary> = (raw, at) => ({
   device_id: strOrNull(raw, "device_id", at),
   answer_id: strOrNull(raw, "answer_id", at),
   message_id: strOrNull(raw, "message_id", at),
+  write_id: strOrNull(raw, "write_id", at),
 });
 
 const decodeAuditBase: Read<AuditBase> = (raw, at) => ({

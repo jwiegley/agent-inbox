@@ -7,12 +7,26 @@
 // "the design" is the web app's own. Nine members have none of the three: the
 // design asks for each and gives no text, so their words are this client's
 // own, each marked "Own" in its comment (the plan of History, Health and the
-// app, Appendix A).
+// app, Appendix A). Two more have none of the three and are not this
+// client's own either: `pairAgain` and `acknowledgedAlarms`, John's own
+// words by his decision, each marked so in its comment, which enter C11.7 at
+// the parity pass's close.
 //
 // The middle dot of C10.2's lines is written as its escape, "\u00B7", and so
 // are the pill's arrow, the full swipe's star, the deadline's clock and the
 // Stopped group's mark: this file is ASCII like every other.
 import type { RouterCapabilities } from "./wire/health";
+
+// The order of names
+
+// The order of every list of names the client draws, and of the records it
+// lists by a text: by UTF-16 code unit, whatever the browser's locale, so
+// that a list reads the same in every browser. Negative when `a` comes
+// first, positive when `b` does, zero for the same text. A list sorted by
+// name takes this comparison, and writes none of its own.
+export function byCodeUnit(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
 
 // The freshness line (C10.2)
 
@@ -192,7 +206,7 @@ export function itemsCouldNotBeRead(n: number): string {
 // S5.3, C2.6; Lines.swift. The list's heading from the gateway's counts: each unreachable host by its name, in code unit order, and the word alone before the first sync.
 export function inboxTitle(unread: number | null, unreachable: Readonly<Record<string, number>>): string {
   if (unread === null) return inbox;
-  const hosts = Object.entries(unreachable).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const hosts = Object.entries(unreachable).sort(([a], [b]) => byCodeUnit(a, b));
   return hosts.reduce((title, [name, n]) => title + " \u00B7 " + n + " on " + name, inbox + " " + unread);
 }
 
@@ -508,9 +522,27 @@ export function headerFirstLine(kindTag: string, bang: boolean, title: string, h
   return [bang ? kindTag + " !" : kindTag, title, host, age, shortId].join(" \u00B7 ");
 }
 
-// S6.2; Lines.swift. The status segment of an item waiting at a dialog of its session's; `place` is the dialog's name.
+// S6.2; Lines.swift. The status segment of an item waiting at a dialog of its session's; `place` is the dialog's name (waitingPlace).
 export function waitingAt(place: string, age: string): string {
   return "Waiting at a " + place + " for " + age;
+}
+
+// S6.2; HeaderLine.swift's words, carried. The dialog of its session's that
+// an item of the source `source` waits at, as waitingAt names it: a `menu`,
+// a `review`, a `goal draft`, a `prompt` or a `permission dialog`. A
+// `declared` item, a poll its session asked in prose, reads as a
+// `prose-yesno` one does (C8.12). Null for a source that waits at no dialog,
+// one this build does not know among them.
+export function waitingPlace(source: string): string | null {
+  switch (source) {
+    case "menu": return "menu";
+    case "review": return "review";
+    case "goal-draft": return "goal draft";
+    case "prose-yesno":
+    case "declared": return "prompt";
+    case "permission": return "permission dialog";
+    default: return null;
+  }
 }
 
 // S6.2; Lines.swift. The status segment of a chat or a page's question, whose asker waits on John.
@@ -1155,10 +1187,10 @@ export function topicRowSpoken(name: string, line: string, asOf: string | null):
 // Lines.swift. The pane's one control, which copies the command that attaches a terminal to the session.
 export const copy = "Copy";
 
-// C11.7; John's decision J46 (2026-11-22). What a pane's Copy reads, in the button's place, for about 2 seconds after a copy the browser took.
+// C11.7; John's decisions J46 (2026-11-22) and J62 (2026-11-24). What a pane's Copy reads, in the button's place, for about 2 seconds after a copy the browser took, and what the page's notice line reads for about 2 seconds after `Copy id` on a row, an item or a chat, by the same outcome.
 export const copied = "Copied";
 
-// C11.7; John's decision J46 (2026-11-22). What a pane's Copy reads, in the button's place, for about 2 seconds after a copy the browser refused or could not make.
+// C11.7; John's decisions J46 (2026-11-22) and J62 (2026-11-24). What a pane's Copy reads, in the button's place, for about 2 seconds after a copy the browser refused or could not make, and what the page's notice line reads for about 2 seconds after `Copy id` on a row, an item or a chat, by the same outcome.
 export const couldNotCopy = "Could not copy.";
 
 // Lines.swift. The control that shows and hides the inspector.
@@ -1250,6 +1282,10 @@ export const roster = "Roster";
 
 // Lines.swift. The section of the device's own alarms.
 export const alarms = "Alarms";
+
+// John's own word (W7; his J50, and his J58 on the plan's Q33, which accepted the words as proposed). The heading of Health's list of the alarms John
+// acknowledged, under those that stand: 30 days is how long an acknowledged alarm's record is kept (ALARM_KEPT_MS of security/state.ts).
+export const acknowledgedAlarms = "Acknowledged in the last 30 days";
 
 // Lines.swift. The gateway's `env`.
 export const environment = "Environment";
@@ -1412,7 +1448,7 @@ export const reload = "Reload";
 // Own, 2 (the design, 9.3). The question Reload asks before it drops a Positron draft.
 export const reloadDropsDraft = "Reload and lose the Positron draft?";
 
-// Own, pending John's word (W5's fix wave, X6): the question Reload asks before it drops a personal item's kept letter sheet. NOT in C11 until he rules.
+// C11.7, by John's J52 (2026-11-23), who accepted the words of W5's fix wave (X6) as written. The question Reload asks before it drops a letter chosen on a personal item's reply.
 export const reloadDropsReply = "Reload and lose the reply you began?";
 
 // The device's alarms (S12.9; the design, 5.5)
@@ -1432,9 +1468,20 @@ export function auditEndsBeforeCheckpoint(seq: number): string {
   return "The audit ends before this device's checkpoint at record " + seq + ".";
 }
 
-// S12.9, C11.8 (`answer-unsigned`); Lines.swift. An answer recorded in this device's name that its journal lacks. `deviceName` is shown as it stands.
+// John's own word (W7; his J51, and his J58 on the plan's Q33, which accepted the words as proposed). The instruction after a rewound audit's line.
+export const pairAgain = "Pair this browser again.";
+
+// The line of a web device's alarm for an audit that ends before its checkpoint (J51): C11.7's line, then the instruction, since the alarm takes no
+// acknowledgement and stands until the browser is paired anew.
+export function auditRewound(seq: number): string {
+  return auditEndsBeforeCheckpoint(seq) + " " + pairAgain;
+}
+
+// S12.9, C11.7; John's own words (J67, 2026-11-25). An answer or a message recorded in this device's name that its journal lacks, and since
+// John's decision J54 any other signed write so recorded (C2.4): the line says `An action` of each. `deviceName` is shown as it stands.
+// hera's own notice `answer-unsigned` (C11.8) and Lines.swift keep the earlier words, `An answer ... that it did not send`.
 export function strangerAnswer(deviceName: string): string {
-  return "An answer was recorded in your " + deviceName + "'s name that it did not send";
+  return "An action was recorded in your " + deviceName + "'s name that it did not take.";
 }
 
 // Own, 9. The name in `strangerAnswer` before any roster names this device.

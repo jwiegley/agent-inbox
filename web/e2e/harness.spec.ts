@@ -15,13 +15,11 @@ import { cutByALoad, cutByLoads, expect, LIVE_WAIT_MS, paced, pairIn, takeLines,
 import { readEnv } from "./support/env";
 import { fleet, openForm, paneText, scan } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
-import { dump, goOffline, goOnline, setVisibility, takeCutLines } from "./support/page";
+import { dump, goOffline, goOnline, SET_BACK_MS, setVisibility, takeCutLines } from "./support/page";
 
 // The fleet's five panes, in the order `dev-fleet status` names them.
 const PANES: readonly string[] = ["dev-menu", "dev-prose", "conductor-dev-steward", "dev-permission", "dev-positron"];
 
-// How far the test's clock is set back: more than the 600 s of the outbox's rule (the design, 7.5).
-const SET_BACK_MS = 700_000;
 // How near the page's clock must read to what the test set.
 const CLOCK_WITHIN_MS = 5_000;
 

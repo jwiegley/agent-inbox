@@ -16,11 +16,15 @@
 //
 // Whenever the turn is not `reading` the model's text is forgotten, so that
 // a pane's text, a Positron session's included, is held by the one view that
-// shows it and by no other (C1.6, S13.13).
+// shows it and by no other (C1.6, S13.13). The line of a read that failed
+// is handed on only by a view that reads (W7's Task 26): under `elsewhere`
+// the view says where the pane is and nothing of its own last read, and
+// under `away` it says nothing, but that its page is idle while it is.
 import * as L from "../lines";
 import { Cell } from "../observe";
 import { parseWireTime } from "../wire/time";
 import { attachCommand } from "./attach";
+import { idleLine } from "./header";
 import { paneDrawn } from "./pane";
 import type { PaneDrawn, PaneModel } from "./pane";
 import type { PaneLease, PaneViewer } from "./paneLease";
@@ -34,7 +38,13 @@ export type PaneTurn = "away" | "reading" | "elsewhere";
 // - asOf: `as of {time_s}`, the time hera captured that text, in the
 //   screen's time zone; null without a text, and for a time that cannot be
 //   read.
-// - line: the model's line: why the pane could not be read.
+// - line: the one line over the pane's box. While the view holds no text
+//   and its page may show none (`mayRead`), that the page is idle (idleLine
+//   of header.ts), first and whatever else would stand. Else the model's
+//   line, why the pane could not be read, and only while the turn is
+//   `reading`: the model keeps that line until a read works, through the
+//   forgetting of its text too, and a view that reads nothing says nothing
+//   of a read. Null otherwise.
 // - elsewhere: the other-window line while the turn is `elsewhere`, else null.
 //
 // Whether Copy has a command is no part of it: the host may be learned, or
@@ -86,7 +96,9 @@ export class PaneScreenModel implements PaneViewer {
   // leaves it, its text is forgotten and its turn is `away`. Telling it that
   // it is shown while it is changes nothing. A view told that it is shown
   // while the page may show no text (`mayRead`) is told that it is not: the
-  // rule is this model's, whatever the screen that tells it reads.
+  // rule is this model's, whatever the screen that tells it reads. A view
+  // told that it is shown is drawn at once, before the lease's answer: the
+  // page may show text again, and the idle line goes with that.
   setShown(shows: boolean): void {
     if (this.#closed) return;
     if (!shows || !this.#deps.mayRead()) {
@@ -95,7 +107,11 @@ export class PaneScreenModel implements PaneViewer {
     }
     if (this.#shown) return;
     this.#shown = true;
-    void this.#deps.lease.enter(this);
+    try {
+      this.#draw();
+    } finally {
+      void this.#deps.lease.enter(this);
+    }
   }
 
   // Show it here: asks for the pane, from this tab's other view or from
@@ -188,7 +204,7 @@ export class PaneScreenModel implements PaneViewer {
       turn: this.#turn,
       drawn: text === null ? null : paneDrawn(text),
       asOf: captured === null ? null : L.asOf(L.hms(captured, this.#deps.timeZone)),
-      line,
+      line: idleLine({ held: text !== null, idle: !this.#deps.mayRead() }) ?? (this.#turn === "reading" ? line : null),
       elsewhere: this.#turn === "elsewhere" ? L.paneOpenElsewhere : null,
     };
   }

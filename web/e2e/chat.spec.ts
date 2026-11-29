@@ -13,8 +13,18 @@
 // from a chat's row by E. And, in the desktop projects, the four held
 // presses of the fix wave (W11, W21): while John writes, a press that a hand
 // holds on a pinned option, a chip, Send again and a message's Undo is taken
-// by that control. web/README.md, "The W3 runbook rows", names the row each
-// test stands for.
+// by that control. And last, the parity pass's Task 24: the menu of the
+// chat's bar, More, whose Copy id copies the chat's id; and, by John's J60,
+// a menu of seven options pinned over the composer, answered from More
+// options. And its Task 31, case 46 of the reviews' list: neither menu of a
+// chat, its row's in the stream nor its bar's, offers Not a question. And
+// its Task 32: case 38, Chat from a row while hera is slow to answer, which
+// pushes no chat once John has opened another row or gone to Settings; and
+// what the ruling D16 still owed a browser, Done for now by the trailing
+// swipe on a chat's row and by the full swipe. And its Task 34, what W3 left
+// to a browser: under the page's stopped clock, a chip and a pinned option
+// take no tap for the settle time after the bottom changed.
+// web/README.md, "The W3 runbook rows", names the row each test stands for.
 //
 // The run has one fleet, which the four projects use one after another, and
 // what one test sent stays sent. So each test asks for what it needs first,
@@ -24,30 +34,46 @@
 // unless it undoes, and on a device of its own (ownDevice).
 //
 // What the file types and leaves, in a project (web/README.md, "A whole run
-// with W3 in it"). Typed operations: ten to thirteen in a phone project and
-// sixteen to nineteen in a desktop one, as its three sends that hera
+// with W3 in it"). Typed operations: eleven to fourteen in a phone project
+// and seventeen to twenty in a desktop one, as its three sends that hera
 // refuses with a 422 are counted or not; the four more of a desktop project
 // are the held presses, an answer of dev-menu's menu, a chip's word, a Send
-// again and a message that is undone. Into dev-prose's pane two lines are
-// typed, row 7's message and the chip's word, and in a desktop project the
-// held chip's word besides; into dev-menu's pane one, row 10's Send again.
+// again and a message that is undone. Into dev-prose's pane three lines are
+// typed, row 7's message, row 8's and the chip's word, and in a desktop
+// project the held chip's word besides; into dev-menu's pane one, row 10's
+// Send again. Row 8 sets dev-prose to queue and ends the queue itself, so
+// that its message has the session's reply as row 7's has.
+// The last test, the menu of seven, types one more: the sixth option, into
+// dev-menu's pane, and then brings dev-menu back to its own menu.
+// The parity pass's two cases of Task 32 type nothing: two Done for nows,
+// each undone inside its hold, and three Chats that open dev-prose's chat
+// and are no holds. A run of the swipe's case alone first writes one message
+// in dev-menu's chat, which hera holds unsent at the session's menu.
+// Its case of Task 34, the bottom's wait, types one line in every project:
+// a chip's word, into dev-prose's pane.
 // It leaves dev-menu at an open menu, with messages of John's held in its
 // chat under their Send again; dev-prose's chat in the stream; dev-limited's
 // chat out of it and no hold on that session; the steward's question open;
 // and no declared question of its own, the held chip's poll having ended
 // with the session's reply.
 import type { Locator, Page, Request } from "@playwright/test";
+import { SWIPE_BUTTON_PX } from "../src/core/stream/swipe";
 import { isUuid } from "../src/core/wire/ids";
 import { formatWireTime, parseWireTime } from "../src/core/wire/time";
-import { fixture } from "../test/support/node";
 import { expect, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
-import { agentIds, agentsAfter, box, chatRow, message, openChat, openSessionChat, own, ownDevice, recordLines, said, say, taps } from "./support/chat";
+import { openSettings, takeSettingsReports, toTheStream } from "./support/appPage";
+import { agentIds, agentsAfter, box, chatRow, message, ON_ITS_WAY, openChat, openSessionChat, own, ownDevice, recordLines, said, say, taps } from "./support/chat";
 import { readEnv } from "./support/env";
-import { declare, fleet, later, laterSoon, MENU_OPEN, openForm, paneHolds, paneText, scan, STRICT_TAKEN, times, typedIn, typedOnce } from "./support/fleet";
 import {
-  alter, dump, HAND_MS, HOLD_S, itemWrites, member, open, openItem, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, SETTLE_MS, waitedOut, WRITE_WAIT_MS,
+  answerMenuInThePane, declare, fleet, later, laterSoon, MENU_OPEN, menuOf, openForm, paneHolds, paneText, queueOff, queueOn, scan, settleMenu, STRICT_TAKEN, times, typedIn,
+  typedOnce,
+} from "./support/fleet";
+import {
+  ACT_WAIT_MS, alter, backToTheStream, dump, FRAMES_MS, HAND_MS, HOLD_S, itemWrites, letPass, LIST_SETTLE_MS, member, middleOf, noticeSaid, open, openItem, question,
+  RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS, standInClipboard, stopClock, swipe, waitedOut, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
+import { holdBack } from "./support/parity";
 
 // The sessions of the fleet that these tests chat with, by their titles, and the pane of the steward's.
 const PROSE = "dev-prose";
@@ -57,8 +83,9 @@ const STEWARD_PANE = "conductor-dev-steward";
 // The steward's question, which the fleet asks once.
 const STEWARD_QUESTION = "stq:dev-steward:dev-1";
 
-// What John writes: row 7's message, row 9's, the first message of an empty chat, a command, a steward's control, and a draft.
+// What John writes: row 7's message, row 8's, row 9's, the first message of an empty chat, a command, a steward's control, and a draft.
 const ROW7_TEXT = "Append speed matters more here.";
+const ROW8_TEXT = "Keep the buffered path while you work.";
 const ROW9_TEXT = "Which policy did the last run use?";
 const EMPTY_TEXT = "Are you there?";
 const COMMAND = "/status";
@@ -68,9 +95,9 @@ const DRAFT = "half a thought, kept";
 const ROW11_REASON = "the composer holds a draft";
 const EMPTY_REASON = "the composer holds a second draft";
 
-// hera's lines under a message (C11.4), each as hera composed it: for one on its way; for one that a working session
-// queued; for one that agent-deck refused at a menu; and for one sent by the direct route.
-const ON_ITS_WAY = /^(?:Sending|Saved|Sent; no reply matched yet|Sent \d{2}:\d{2}:\d{2})$/;
+// hera's lines under a message (C11.4), each as hera composed it: for one on its way, which is support/chat.ts's
+// ON_ITS_WAY; for one that a working session queued; for one that agent-deck refused at a menu; and for one sent by
+// the direct route.
 const QUEUED_LINE = "Queued; the session is working";
 const NOT_SENT_AT_A_MENU = "Not sent: a menu or a draft is open in the session";
 const SENT_NO_REPLY = "Sent; no reply matched yet";
@@ -92,15 +119,30 @@ const AFTER_UNDO_MS = 8_000;
 const LEFT_IN_HOLD_MS = 2_000;
 // A test that waits for the fleet more than once: a pass, a hold's end, a pane and a reply.
 const LONG_TEST_MS = 240_000;
-// Every read of a page of a chat's messages.
-const MESSAGES = "**/v1/chats/*/messages*";
 // How long a held press stays down between its down and its up: a hand's press, and several of the frames in which
 // the page draws what a blur or a press began. A press that Playwright's `click()` makes is down and up at once,
 // before any such drawing, and shows nothing of what a drawing between the two does to the control under it.
 const HELD_PRESS_MS = 150;
+// How far past one button's width a swipe goes that is to leave its edge's buttons standing, in CSS pixels.
+const PAST_A_BUTTON_PX = 28;
+// Two entries of a menu, by the words John reads: the mark no chat takes, and the entry every menu holds.
+const NOT_A_QUESTION = "Not a question", COPY_ID = "Copy id";
 
 // The agent's messages of the chat's list.
 const AGENTS = '[data-testid="message"][data-from="agent"]';
+// How long after the first tap of a double tap the second lands, of the page's clock, and how far inside a box a tap is aimed, in CSS pixels.
+const DOUBLE_TAP_MS = 150;
+const INSIDE_PX = 4;
+// Every read of a chat's messages.
+const MESSAGES_OF_A_CHAT = "**/v1/chats/*/messages*";
+// The folded message of the test's own: an id that no run's log comes to (hera's are `m-` and a seq of its log), an
+// hour before hera's oldest, thirteen lines of Markdown, the first longer than any column and ending in a link.
+const FOLDED_ID = "m-500000001";
+const FOLDED_BEFORE_MS = 3_600_000;
+const FOLDED_LABEL = "the archive layouts", FOLDED_HOST = "example.com", FOLDED_ADDRESS = "https://example.com/archive-layouts";
+const FOLDED_LEAD = "A line of the test's own that is longer than any column of the page, so that its end is cut where the column ends. ".repeat(4) + "See ";
+const FOLDED_FIRST = FOLDED_LEAD + FOLDED_LABEL + ".";
+const FOLDED_TEXT = [FOLDED_LEAD + "[" + FOLDED_LABEL + "](" + FOLDED_ADDRESS + ").", ...Array.from({ length: 12 }, (_, at) => "Line " + String(at + 2) + " of thirteen.")].join("\n\n");
 
 // The chat's screen once a page of its messages has come.
 function listed(page: Page): Locator {
@@ -155,6 +197,20 @@ async function chatFromTheMenu(page: Page): Promise<void> {
   await page.getByTestId("item-menu").click();
   await page.getByTestId("menu-chat").click();
   await expect(listed(page), "the chat of the item's session, listed").toBeVisible({ timeout: WRITE_WAIT_MS });
+}
+
+// What dev-menu's menu of seven asks (`menuOf("seven")`; `_SEVEN_ASK` of gateway/agent_inbox/devfleet/fleet.py).
+const SEVEN_ASKS = "Which lane should the evaluation run first?";
+
+// The id of dev-menu's question once its row reads the seven's question. hera reads the router's store every 5 s
+// (TICK_S of gateway/agent_inbox/engine.py), so for as long after `answerMenuInThePane()` and `menuOf("seven")`
+// the stream still lists the item of dev-menu's own menu of two, which was just answered in its pane: a device
+// that comes live before that tick would take that item's id for the seven's, and find two options pinned and
+// then none (the whole run of 2026-11-27, chromium-phone). The row is the seven's once it reads the seven's words.
+async function sevenAsked(page: Page): Promise<string> {
+  const asked = question(page, MENU);
+  await expect(asked.getByTestId("row-line"), "the row of what " + MENU + " asks now: its menu of seven").toHaveText(SEVEN_ASKS, { timeout: ROW_WAIT_MS });
+  return (await asked.getAttribute("data-item")) ?? "";
 }
 
 // dev-menu's chat, opened from the menu of its question, which must be open: the question's id, once the chat shows
@@ -240,32 +296,6 @@ function madeAChat(seen: Watched): boolean {
   return seen.responses("POST", "/v1/chats").some((answer) => member(answer.json, "created") === true);
 }
 
-// The sample of a message that a working session queued (test/fixtures/wire/chat-messages.json): John's, `sent`,
-// with hera's line for it and no Send again.
-function queuedSample(): Record<string, unknown> {
-  const messages: unknown = member(JSON.parse(fixture("chat-messages")), "messages");
-  const found: unknown = (Array.isArray(messages) ? messages : []).find((one: unknown) => member(member(one, "delivery"), "line") === QUEUED_LINE);
-  if (typeof found !== "object" || found === null) throw new Error("the sample chat-messages holds no message that reads: " + QUEUED_LINE);
-  return { ...found };
-}
-
-// `sample` as the last message of the chat whose page of messages `heras` is, which must hold one: of that chat, a
-// second after hera's newest, and under a seq below hera's lowest, so that the chat's mark of the last message
-// seen stays what it would be without it.
-function asTheLast(sample: Record<string, unknown>, heras: readonly unknown[]): Record<string, unknown> {
-  const chatId = member(heras[0], "chat_id");
-  let newest = -Infinity, lowest = Infinity;
-  for (const one of heras) {
-    const at = member(one, "at"), seq = member(one, "seq");
-    const time = typeof at === "string" ? parseWireTime(at) : null;
-    if (time === null || typeof seq !== "number") continue;
-    newest = Math.max(newest, time);
-    lowest = Math.min(lowest, seq);
-  }
-  if (typeof chatId !== "string" || lowest === Infinity) throw new Error("hera's page of messages holds none whose chat, time and seq can be read");
-  return { ...sample, chat_id: chatId, at: formatWireTime(newest + 1_000), seq: Math.max(0, lowest - 1) };
-}
-
 test.beforeEach(() => {
   test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
 });
@@ -293,28 +323,29 @@ test("row7AProseQuestionsChat", async ({ fresh }) => {
 });
 
 test("row8AQueuedMessageReadsHerasLine", async ({ fresh }) => {
-  // The fleet's stand-in for agent-deck queues nothing: the row is drawn from a sample, put on hera's own page of
-  // the chat's messages as John's last. It is made once, so that a page read again brings the same message.
-  const sample = queuedSample();
-  expect(member(sample, "from")).toBe("john");
-  expect(member(sample, "delivery")).toEqual(expect.objectContaining({ state: "sent", line: QUEUED_LINE, resend: false }));
-  const id = String(member(sample, "message_id"));
-  let put: Record<string, unknown> | null = null;
-  const { page } = await ownDevice(fresh, 0);
-  const restore = await alter(page, MESSAGES, (json) => {
-    const heras = member(json, "messages");
-    if (typeof json !== "object" || json === null || !Array.isArray(heras)) return json;
-    put ??= asTheLast(sample, heras);
-    return { ...json, messages: [put, ...heras] };
-  });
+  test.setTimeout(LONG_TEST_MS);
+  const { page, seen } = await ownDevice(fresh, 0);
+  await openChat(page, PROSE);
+  const typed = typedIn(PROSE);
+  // dev-prose is set to queue, as a Claude session whose turn is running: agent-deck's stand-in takes the message
+  // into the pane, answers that the session queued it, and the session says nothing while the queue stands.
+  queueOn(PROSE);
+  let id: string;
   try {
-    await openChat(page, PROSE);
-    await expect(own(page)).toHaveAttribute("data-message-id", id);
-    await expect(message(page, id).getByTestId("delivery-line")).toHaveText(QUEUED_LINE);
+    id = await said(page, seen, ROW8_TEXT);
+    await expect.poll(() => answered(seen), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+    // hera's own line for it, which stands while the session works, with no Send again; and the line was typed.
+    await expect(message(page, id).getByTestId("delivery-line")).toHaveText(QUEUED_LINE, { timeout: RECORDED_WAIT_MS });
     await expect(message(page, id).getByTestId("send-again")).toHaveCount(0);
+    await typedOnce(PROSE, typed, "> " + ROW8_TEXT);
+    expect(await agentsAfter(page, id), "the session has said nothing after the message while it queues").toBe(0);
+    await expect(own(page)).toHaveAttribute("data-message-id", id);
   } finally {
-    await restore();
+    queueOff(PROSE);
   }
+  // The queue ended, the session's turn ends with it: its reply joins after the message, as after any sent message.
+  await expect.poll(() => agentsAfter(page, id), { message: "an agent message joins after John's", timeout: REPLY_WAIT_MS }).toBeGreaterThan(0);
+  expect(posted(seen)).toHaveLength(1);
 });
 
 test("row9AMessageIntoASessionAtItsMenuIsNotSent", async ({ fresh }) => {
@@ -701,6 +732,165 @@ test("eOnAChatsRowIsDoneForNowOnlyWithTheFocusInsideIt", async ({ fresh }, info)
   expect(dones(seen), "one press sent one Done for now").toHaveLength(1);
 });
 
+// A swipe on `row` from its trailing edge, a little past one button's width and short of a full one: lifted, it
+// commits nothing and leaves that edge's buttons standing, each a tap's.
+async function trailingButtons(row: Locator): Promise<void> {
+  const at = await box(row);
+  const lift = await swipe(row, at.x + at.width - 40, -(SWIPE_BUTTON_PX + PAST_A_BUTTON_PX));
+  await expect(row).toHaveAttribute("data-swiping", "true");
+  await expect(row.getByTestId("swipe-label"), "a swipe short of a full one names nothing").toHaveCount(0);
+  await lift();
+  await expect(row.getByTestId("swipe-action").first()).toBeVisible();
+}
+
+// What the pre-flight ruling D16 still owed a browser (S5.6, C3.4; `rowActions` of src/core/stream/rowActions.ts):
+// Done for now from a chat's row by a finger. A swipe from the trailing edge of dev-prose's chat's row, short of a
+// full one, sends nothing and leaves that edge's buttons, Done for now and Chat; a tap on Done for now is one POST
+// of `done`, held, under which the strip reads its line with Undo and the row leaves, and Undo brings the row
+// back. And a chat that asks nothing closes by a full swipe: dev-menu's own chat, which the session's question is
+// no item of, and which stands in the stream once John has written in it. The full swipe from its trailing edge
+// names Done for now before the finger lifts, and the lift is one POST of `done` for that chat, under the same
+// strip, which Undo takes back too. The device is the test's own.
+test("aSwipeOnAChatsRowIsDoneForNow", async ({ fresh }, info) => {
+  test.skip(!info.project.name.endsWith("-phone"), "the phone projects: a finger");
+  test.setTimeout(LONG_TEST_MS);
+  openForm(MENU);
+  const { page, seen } = await ownDevice(fresh, HOLD_S);
+  const prose = chatRow(page, PROSE), menus = chatRow(page, MENU), line = page.getByTestId("strip-line"), undo = page.getByTestId("strip-undo");
+  await expect(prose).toBeVisible({ timeout: ROW_WAIT_MS });
+  // dev-menu's chat stands in the stream where a test before wrote in it; a run of this test alone writes its own
+  // message there, which hera holds unsent while the session's menu is open.
+  if ((await menus.count()) === 0) {
+    await openMenusChat(page);
+    await saidAtTheMenu(page, seen);
+    await page.getByTestId("chat-back").click();
+    await expect(page.getByTestId("chat")).toHaveCount(0);
+    await backToTheStream(page);
+  }
+  await expect(menus).toBeVisible({ timeout: ROW_WAIT_MS });
+  const proseId = (await prose.getAttribute("data-item")) ?? "", menuId = (await menus.getAttribute("data-item")) ?? "";
+  expect([proseId, menuId], "the two rows are chats'").toEqual([expect.stringMatching(/^chat:/), expect.stringMatching(/^chat:/)]);
+  const done = (id: string): string => "/v1/chats/" + id + "/done";
+  // The chat of `id` was left by the test's `count`th Done for now, under `title`: one request more, held, the
+  // strip's line with Undo, and the row gone; and Undo, by a finger's tap, brings the row back.
+  const leftAndBack = async (id: string, title: string, count: number, sent: readonly string[]): Promise<void> => {
+    await expect(line).toHaveText("Done for now \u00B7 " + title);
+    await expect(undo).toBeVisible();
+    const hold = await holdOf(seen, "/done", count);
+    expect(seen.responses("POST", "/done").map((answer) => answer.status)).toEqual(sent.map(() => 202));
+    expect(dones(seen), "one POST of done for each chat that was left").toEqual(sent);
+    await expect(rowOf(page, id), "the chat's row has left the list").toHaveCount(0, { timeout: WRITE_WAIT_MS });
+    await undo.tap();
+    await cancelled(seen, hold);
+    await expect(rowOf(page, id)).toBeVisible({ timeout: WRITE_WAIT_MS });
+  };
+
+  // The trailing swipe, short of a full one, and a tap on the button it leaves.
+  await waitedOut(page, LIST_SETTLE_MS);
+  await trailingButtons(prose);
+  expect(await prose.getByTestId("swipe-action").evaluateAll((all) => all.map((one) => one.getAttribute("data-action"))), "the buttons at the trailing edge").toEqual(["done", "chat"]);
+  expect(dones(seen), "the swipe itself sent nothing").toEqual([]);
+  await prose.locator('[data-testid="swipe-action"][data-action="done"]').tap();
+  await leftAndBack(proseId, PROSE, 1, [done(proseId)]);
+
+  // The full swipe, on the chat that asks nothing: it names what lifting the finger does, and the lift does it.
+  await waitedOut(page, LIST_SETTLE_MS);
+  const at = await box(menus);
+  const lift = await swipe(menus, at.x + at.width - 40, -(Math.ceil(at.width * 0.6) + 8));
+  await expect(menus.getByTestId("swipe-label")).toHaveText("Done for now");
+  expect(dones(seen), "nothing is sent before the finger lifts").toEqual([done(proseId)]);
+  await lift();
+  await leftAndBack(menuId, MENU, 2, [done(proseId), done(menuId)]);
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(dones(seen), "two chats left, two requests").toHaveLength(2);
+});
+
+// Case 38 of the reviews' list (S6.9; `stillWhere` of src/core/stream/screen.ts). Chat from a row types nothing:
+// hera is asked for the chat, and its screen is pushed when hera has answered, which may take seconds. It is
+// pushed only where the page still stands where the press was made. Chat is pressed on the row of dev-prose's
+// chat, by the row's own button under a pointer and, on a phone, by the button that a swipe from the trailing edge
+// leaves, with the call held back on its way to hera each time. Once with dev-menu's question opened meanwhile,
+// and once with Settings: hera's answer then lands, and no chat is pushed over what John is looking at, the item
+// or Settings, nor a second entry made for it. And once with nothing opened meanwhile, where the same answer
+// pushes the chat. Nothing is written but the three calls. The device is the test's own.
+test("chatFromARowWithHeraDelayedPushesNoChatOnceHeLeft", async ({ fresh, guard, browserName }, info) => {
+  test.setTimeout(LONG_TEST_MS);
+  const phone = info.project.name.endsWith("-phone");
+  openForm(MENU);
+  const { page, seen } = await ownDevice(fresh, 0);
+  const row = chatRow(page, PROSE), other = question(page, MENU), chat = page.getByTestId("chat"), item = page.getByTestId("item");
+  await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(other).toBeVisible({ timeout: ROW_WAIT_MS });
+  const id = (await row.getAttribute("data-item")) ?? "", path = "/v1/items/" + id + "/chat";
+  const opened = (): number[] => seen.responses("POST", path).map((answer) => answer.status);
+  const entries = (): Promise<number> => page.evaluate(() => history.length);
+  // Chat, pressed on the row, which has stood at its place for the list's settle time.
+  const pressChat = async (): Promise<void> => {
+    await waitedOut(page, LIST_SETTLE_MS);
+    if (phone) {
+      await trailingButtons(row);
+      await row.locator('[data-testid="swipe-action"][data-action="chat"]').tap();
+    } else {
+      await row.hover();
+      await rowButton(row, "chat").click();
+    }
+  };
+  // hera's answer to the test's `count`th Chat has landed, and the page has had the time in which it would push the chat.
+  const landed = async (count: number): Promise<void> => {
+    await expect.poll(opened, { message: "hera's answers to the Chats that were let go", timeout: WRITE_WAIT_MS }).toEqual(Array.from({ length: count }, () => 200));
+    await page.waitForTimeout(NOTHING_SENT_MS);
+  };
+
+  // Another row opened meanwhile: dev-menu's question stays on screen, in the one entry that opening it made.
+  let held = await holdBack(page, "POST", path);
+  let stood = { url: "", entries: 0 }, otherId = "";
+  try {
+    await pressChat();
+    await held.asked;
+    otherId = await open(page, other);
+    stood = { url: page.url(), entries: await entries() };
+  } finally {
+    await held.release();
+  }
+  await landed(1);
+  await expect(chat, "no chat is pushed over the item that John opened meanwhile").toHaveCount(0);
+  await expect(item).toHaveAttribute("data-item", otherId);
+  expect({ url: page.url(), entries: await entries() }, "where the page stands once hera has answered").toEqual(stood);
+
+  // Settings opened meanwhile: it stays on screen.
+  await backToTheStream(page);
+  held = await holdBack(page, "POST", path);
+  try {
+    await pressChat();
+    await held.asked;
+    await openSettings(page);
+    stood = { url: page.url(), entries: await entries() };
+  } finally {
+    await held.release();
+  }
+  await landed(2);
+  await expect(chat, "no chat is pushed over Settings").toHaveCount(0);
+  await expect(page.getByTestId("settings")).toBeVisible();
+  expect({ url: page.url(), entries: await entries() }, "where the page stands once hera has answered").toEqual(stood);
+
+  // And with nothing opened meanwhile, the same answer pushes the chat.
+  await toTheStream(page);
+  held = await holdBack(page, "POST", path);
+  try {
+    await pressChat();
+    await held.asked;
+    await page.waitForTimeout(NOTHING_SENT_MS);
+    await expect(chat, "no chat stands while hera has not answered").toHaveCount(0);
+  } finally {
+    await held.release();
+  }
+  await landed(3);
+  await expect(chat).toHaveAttribute("data-item", id);
+  expect(itemWrites(seen), "the three Chats, and no other write to an item").toEqual([path, path, path]);
+  // Settings was drawn once, with its one select.
+  await takeSettingsReports(guard, browserName, 1);
+});
+
 // The pre-flight ruling's F3, as the fix wave widened it (W11, W21): while John writes, a press on a control of the
 // chat's bottom, or on a write control of its list, is taken by that control. The composer has the focus, so the
 // question pinned over it is collapsed; a mouse press on a button takes the focus from the composer, and were
@@ -867,4 +1057,422 @@ test("aHeldPressOnAMessagesUndoUndoesItWhileJohnWrites", async ({ fresh }, info)
   expect(paneText(MENU), "nothing was typed into dev-menu's pane: its menu stands as it stood").toBe(pane);
   expect(seen.paths("DELETE").filter((path) => path.startsWith("/v1/holds/")), "one press, one Undo").toEqual(["/v1/holds/" + hold]);
   expect(posted(seen), "one message, undone").toHaveLength(1);
+});
+
+// The chat's bar's More (the parity pass's Task 24): it opens the chat's menu, which holds Copy id and no Not a
+// question, with the focus on its entry; a press elsewhere shuts it, and so does Escape, which hands the focus back
+// to More; Copy id shuts it and hands the clipboard the chat's own id. Nothing of it writes to hera. What the page
+// writes to the clipboard is kept by the test, and goes nowhere else.
+test("theChatsBarsMoreOpensItsMenuAndCopyIdCopiesTheChatsId", async ({ fresh }, info) => {
+  const { page, seen } = await ownDevice(fresh, 0);
+  await page.evaluate(() => {
+    const copied: string[] = [];
+    Reflect.set(window, "e2eCopied", copied);
+    const writeText = (written: string): Promise<void> => {
+      copied.push(written);
+      return Promise.resolve();
+    };
+    const clipboard: Clipboard | undefined = navigator.clipboard;
+    if (clipboard === undefined) Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    else Object.defineProperty(clipboard, "writeText", { configurable: true, value: writeText });
+  });
+  const copies = (): Promise<unknown> => page.evaluate((): unknown => Reflect.get(window, "e2eCopied"));
+  await openChat(page, PROSE);
+  const chat = page.getByTestId("chat"), more = page.getByTestId("chat-more"), menu = page.getByTestId("chat-bar").locator(".menu"), copy = page.getByTestId("chat-menu-copy");
+  const id = (await chat.getAttribute("data-item")) ?? "";
+  expect(id, "the chat's own id").toMatch(/^chat:/);
+  const written = (): string[] => seen.paths("POST").filter((path) => path !== "/v1/presence");
+  const before = written();
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+  await expect(menu).toHaveCount(0);
+
+  // More opens the menu: its one entry, in view and with the focus, and nothing that marks the chat as no question.
+  await more.click();
+  await expect(more).toHaveAttribute("aria-expanded", "true");
+  await expect(menu.getByRole("button")).toHaveText(["Copy id"]);
+  await expect(copy).toBeInViewport({ ratio: 1 });
+  await expect(copy).toBeFocused();
+  await expect(menu).not.toContainText("Not a question");
+  // A press anywhere else shuts it.
+  await page.getByTestId("chat-title").click();
+  await expect(menu).toHaveCount(0);
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+  if (!info.project.name.endsWith("-phone")) {
+    // A keyboard: Escape shuts the menu and leaves the chat, and More has the focus again.
+    await more.click();
+    await expect(copy).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(chat).toHaveAttribute("data-item", id);
+    await expect(more).toBeFocused();
+  }
+
+  // Copy id: the menu shuts, and the clipboard was handed the chat's id, once.
+  await more.click();
+  await copy.click();
+  await expect(menu).toHaveCount(0);
+  await expect.poll(copies, "what Copy id put on the clipboard").toEqual([id]);
+  await expect(chat).toHaveAttribute("data-item", id);
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(written(), "nothing of the menu wrote to hera").toEqual(before);
+});
+
+// Case 46 of the reviews' list (C3.3: hera takes no read of a chat, which leaves with Done for now). A chat has had
+// no item-screen menu since W3, whose own screen stands in the item's place, so the case reads the two menus a
+// chat has: its row's menu in the stream, opened by the row's More under a pointer that hovers, and the menu of the
+// chat's bar's More. Neither holds an entry `Not a question`, by its words or, on the row, by its action; each holds
+// `Copy id`, so that neither is read empty. Nothing of it writes to hera.
+test("noMenuOfAChatOffersNotAQuestion", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a pointer that hovers");
+  const { page, seen } = await ownDevice(fresh, 0);
+  const row = chatRow(page, PROSE), entries = row.getByTestId("row-menu").getByTestId("menu-item");
+  await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
+  expect((await row.getAttribute("data-item")) ?? "", "the row is a chat's").toMatch(/^chat:/);
+  const written = (): string[] => seen.paths("POST").filter((path) => path !== "/v1/presence");
+  const before = written();
+
+  // The chat's row's menu, in the stream.
+  await row.hover();
+  await row.getByTestId("row-more").click();
+  await expect(row.getByTestId("row-menu")).toBeVisible();
+  const ofTheRow = await entries.allTextContents(), actions = await entries.evaluateAll((all) => all.map((one) => one.getAttribute("data-action")));
+  await page.keyboard.press("Escape");
+  await expect(row.getByTestId("row-menu")).toHaveCount(0);
+
+  // The chat's own screen has no menu of an item's screen, and its bar's More opens the chat's menu.
+  await openChat(page, PROSE);
+  await expect(page.getByTestId("item-menu"), "a chat's screen draws no item-screen menu").toHaveCount(0);
+  const more = page.getByTestId("chat-more"), menu = page.getByTestId("chat-bar").locator(".menu");
+  await more.click();
+  await expect(more).toHaveAttribute("aria-expanded", "true");
+  const ofTheBar = await menu.getByRole("button").allTextContents();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+
+  expect({ row: ofTheRow.includes(COPY_ID), bar: ofTheBar.includes(COPY_ID) }, "each menu was read with its entries: " + JSON.stringify({ ofTheRow, ofTheBar }))
+    .toEqual({ row: true, bar: true });
+  expect({ row: ofTheRow.includes(NOT_A_QUESTION), bar: ofTheBar.includes(NOT_A_QUESTION) }, "which menu of a chat offers Not a question: " + JSON.stringify({ ofTheRow, ofTheBar }))
+    .toEqual({ row: false, bar: false });
+  expect(actions, "the row's menu holds no action of that mark").not.toContain("noise");
+  expect(written(), "nothing of either menu wrote to hera").toEqual(before);
+});
+
+// John's J62 (2026-11-24; the parity pass's Task 49): Copy id of the chat's menu says what became of the copy on the
+// page's notice, as a row's and an item's do: `Copied`, in the success tone, for the passing line's 2 s. dev-prose's
+// chat is opened from its row, which writes nothing; the clipboard is the test's own stand-in, and what the notice
+// said is recorded from before the press.
+test("copyIdOnAChatsMenuSaysCopiedOnTheNotice", async ({ fresh }) => {
+  const { page, seen } = await ownDevice(fresh, 0);
+  await openChat(page, PROSE);
+  const chat = page.getByTestId("chat"), copy = page.getByTestId("chat-menu-copy");
+  const id = (await chat.getAttribute("data-item")) ?? "";
+  expect(id, "the chat's own id").toMatch(/^chat:/);
+  const written = (): string[] => seen.paths("POST").filter((path) => path !== "/v1/presence");
+  const before = written();
+  const taken = await standInClipboard(page, true), told = await noticeSaid(page);
+  await page.getByTestId("chat-more").click();
+  await copy.click();
+  await expect(copy, "the menu is shut").toHaveCount(0);
+  await expect.poll(taken, "what Copy id put on the clipboard").toEqual([id]);
+  await expect.poll(told, { message: "what the notice said, from before the press", timeout: ACT_WAIT_MS }).toEqual([["", "neutral"], ["Copied", "success"], ["", "neutral"]]);
+  await expect(chat).toHaveAttribute("data-item", id);
+  expect(written(), "nothing of it wrote to hera").toEqual(before);
+});
+
+// John's J60 (2026-11-24; the parity pass's Task 24): a question of more than four options shows four on its pinned
+// panel and More options, as on its own screen. dev-menu's menu of seven is pinned over its session's chat; the
+// sheet lists all seven, and a tap on the sixth, which only the sheet lists, answers with the key hera served for
+// it, by the path `screen`, once. The seven is one call of the session's, opened in place of its menu: whatever
+// stands in the pane afterwards, dev-menu is brought back to its own menu.
+test("aPinnedMenuOfSevenAnswersItsSixthFromMoreOptions", async ({ fresh }) => {
+  test.setTimeout(LONG_TEST_MS);
+  // dev-menu's menu, where a test before left one open, is answered in its pane: the seven opens only then.
+  await answerMenuInThePane();
+  menuOf("seven");
+  try {
+    const { page, seen } = await ownDevice(fresh, 0);
+    const id = await sevenAsked(page);
+    await openSessionChat(page, MENU);
+    const panel = pinnedOf(page, id), shown = panel.getByTestId("option"), sheet = page.getByTestId("sheet"), every = sheet.getByTestId("sheet-option");
+    const keysOf = (options: Locator): Promise<(string | null)[]> => options.evaluateAll((all) => all.map((one) => one.getAttribute("data-key")));
+    await expect(panel).toHaveAttribute("data-bar", "options");
+    await expect(shown).toHaveCount(4);
+    const lines = await recordLines(page);
+
+    // More options takes its press once the panel's controls wait no more, which its options say: they share the bottom's one clock.
+    await expect(shown.first()).toBeEnabled();
+    await panel.getByTestId("more-options").click();
+    await expect(sheet).toHaveAttribute("data-sheet", "more-options");
+    await expect(every).toHaveCount(7);
+    const sixth = every.nth(5), key = (await sixth.getAttribute("data-key")) ?? "";
+    expect(key, "the key hera served for the sixth option").not.toBe("");
+    expect(await keysOf(shown), "the sixth option stands in the sheet alone").not.toContain(key);
+    expect(seen.bodies("POST", "/answer"), "opening the sheet answered nothing").toEqual([]);
+
+    // The sixth, tapped: the sheet closes, and the question is answered once, with that key.
+    await sixth.click();
+    await expect(sheet).toHaveCount(0);
+    await expect.poll(() => seen.responses("POST", "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+    expect(seen.paths("POST").filter((path) => path.endsWith("/answer"))).toEqual(["/v1/items/" + id + "/answer"]);
+    expect(seen.bodies("POST", "/answer").map((body) => [member(body, "choice"), member(body, "path")])).toEqual([[key, "screen"]]);
+    await expect.poll(async () => (await lines.strip()).map(([line]) => line), "the strip's lines").toContain("Answered " + key + " \u00B7 " + MENU);
+    await expect.poll(() => pinnedOf(page, id).evaluateAll((panels) => (panels.length === 0 ? "gone" : panels[0]?.getAttribute("data-bar") ?? "none")),
+      { message: "the pinned question is resolved, or has left", timeout: RECORDED_WAIT_MS }).toMatch(/^(?:resolved|gone)$/);
+    await page.waitForTimeout(NOTHING_SENT_MS);
+    expect(itemWrites(seen), "one tap, one write").toHaveLength(1);
+  } finally {
+    settleMenu();
+  }
+});
+
+// The whole-branch review's U1 (the fix wave's Task 55; Review Focus 1). Under 700 the sheet of every option
+// stands at the window's foot, over the button that opened it, so the second tap of a double tap on More options
+// lands on whichever option stands there. dev-menu's menu of seven is pinned over its session's chat, on a device
+// of the test's own under a hold of 0 s, with which an answer is sent at once. The sheet is opened once by hand, to
+// read where its options stand, and closed; the point of the taps is inside both the button and one of those
+// options. Under the page's stopped clock More options is tapped there, and 150 ms of that clock later, inside the
+// wait that the sheet's opening began (`moreOptions` of src/core/chat/questions.ts), the same point is tapped
+// again: the sheet stands by then with that option under the tap, drawn waiting, and no answer is posted. Once the
+// settle time was let pass one tap there answers, with that option's key, once. With the sheet's opening no longer
+// told the bottom's clock it fails at the second tap, which answers. The seven is one call of the session's:
+// whatever stands in the pane afterwards, dev-menu is brought back to its own menu.
+test("aDoubleTapOnMoreOptionsAnswersNothing", async ({ fresh }, info) => {
+  test.skip(!info.project.name.endsWith("-phone"), "the phone projects: a finger, and the sheet at the window's foot, over its button");
+  test.setTimeout(LONG_TEST_MS);
+  // The clock is the test's own from before the first page of the profile.
+  await fresh.clock.install();
+  // dev-menu's menu, where a test before left one open, is answered in its pane: the seven opens only then.
+  await answerMenuInThePane();
+  menuOf("seven");
+  try {
+    const { page, seen } = await ownDevice(fresh, 0);
+    const id = await sevenAsked(page);
+    await openSessionChat(page, MENU);
+    const panel = pinnedOf(page, id), shown = panel.getByTestId("option"), more = panel.getByTestId("more-options");
+    const sheet = page.getByTestId("sheet"), every = sheet.getByTestId("sheet-option");
+    const answers = (): unknown[] => seen.bodies("POST", "/answer");
+    await expect(panel).toHaveAttribute("data-bar", "options");
+    await expect(shown).toHaveCount(4);
+    await expect(shown.first()).toBeEnabled();
+    await expect(more).toBeEnabled();
+
+    // Where the sheet's options stand: the sheet opened once, by hand, and closed. The button waits with the options meanwhile.
+    const button = await box(more);
+    await more.click();
+    await expect(sheet).toHaveAttribute("data-sheet", "more-options");
+    await expect(every).toHaveCount(7);
+    await expect(every.first()).toBeEnabled();
+    const stand = await every.evaluateAll((all) => all.map((one) => {
+      const at = one.getBoundingClientRect();
+      return { key: one.getAttribute("data-key") ?? "", left: at.left, right: at.right, top: at.top, bottom: at.bottom };
+    }));
+    await sheet.getByTestId("sheet-close").click();
+    await expect(sheet).toHaveCount(0);
+    await expect(more).toBeEnabled();
+    expect(answers(), "opening the sheet and closing it answered nothing").toEqual([]);
+    // The point of the taps: the middle of what the button and an option of the sheet share.
+    const said = "of " + JSON.stringify({ button, stand });
+    const shared = stand.flatMap((one) => {
+      const left = Math.max(one.left, button.x), right = Math.min(one.right, button.x + button.width);
+      const top = Math.max(one.top, button.y), bottom = Math.min(one.bottom, button.y + button.height);
+      return right - left >= 2 * INSIDE_PX && bottom - top >= 2 * INSIDE_PX ? [{ key: one.key, x: (left + right) / 2, y: (top + bottom) / 2 }] : [];
+    })[0];
+    if (shared === undefined) throw new Error("no option of the sheet stands over More options, " + said);
+    const point = { x: shared.x, y: shared.y }, key = shared.key;
+    // What stands at the point of the taps: More options, or an option of the sheet, by its key with whether it is disabled and what `aria-busy` says.
+    const under = (): Promise<{ more: true } | { option: string | null; disabled: boolean; busy: string | null } | null> => page.evaluate((at) => {
+      const hit = document.elementFromPoint(at.x, at.y);
+      const answer = hit?.closest('[data-testid="sheet-option"]') ?? null;
+      if (answer !== null) return { option: answer.getAttribute("data-key"), disabled: answer instanceof HTMLButtonElement && answer.disabled, busy: answer.getAttribute("aria-busy") };
+      return hit?.closest('[data-testid="more-options"]') === null || hit === null ? null : { more: true as const };
+    }, point);
+    expect(await under(), "More options stands under the first tap, " + said).toEqual({ more: true });
+
+    // The page's clock stands from here on. The first tap opens the sheet; 150 ms of the page's clock later it
+    // stands, inside the wait its opening began, with an option where the button stood.
+    await stopClock(page);
+    await page.touchscreen.tap(point.x, point.y);
+    await letPass(page, DOUBLE_TAP_MS);
+    await expect(sheet).toHaveAttribute("data-sheet", "more-options");
+    await expect(every).toHaveCount(7);
+    expect(await under(), "an option of the sheet stands under the second tap, " + said).toEqual(expect.objectContaining({ option: key }));
+    // The second tap, at the same point: no answer is posted, and the option is drawn waiting still.
+    await page.touchscreen.tap(point.x, point.y);
+    await page.waitForTimeout(NOTHING_SENT_MS);
+    expect(answers(), "the second tap of a double tap on More options, where an option of its sheet stands").toEqual([]);
+    expect(itemWrites(seen), "nothing was written to any item").toEqual([]);
+    await expect(sheet, "the sheet stands: its option took no tap").toHaveAttribute("data-sheet", "more-options");
+    expect(await under(), "the option under the taps, inside the wait").toEqual({ option: key, disabled: true, busy: "true" });
+
+    // Once the wait has had its time, one tap at that point answers, with that option's key, by the screen's path.
+    await letPass(page, SETTLE_MS);
+    await expect(sheet.locator('[data-testid="sheet-option"][data-key="' + key + '"]')).toBeEnabled();
+    await page.touchscreen.tap(point.x, point.y);
+    await expect.poll(() => seen.responses("POST", "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+    expect(seen.paths("POST").filter((path) => path.endsWith("/answer"))).toEqual(["/v1/items/" + id + "/answer"]);
+    expect(answers().map((body) => [member(body, "choice"), member(body, "path")])).toEqual([[key, "screen"]]);
+    await expect(sheet).toHaveCount(0);
+    await page.clock.resume();
+    await expect.poll(() => pinnedOf(page, id).evaluateAll((panels) => (panels.length === 0 ? "gone" : panels[0]?.getAttribute("data-bar") ?? "none")),
+      { message: "the pinned question is resolved, or has left", timeout: RECORDED_WAIT_MS }).toMatch(/^(?:resolved|gone)$/);
+    expect(itemWrites(seen), "one tap, one write").toHaveLength(1);
+  } finally {
+    settleMenu();
+  }
+});
+
+// The ruling on the parity pass's Task 15's finding (2026-11-24), built by the fix wave's Task 55 (P3: what is
+// drawn names what is opened). A folded message's line is one line, cut where its column ends; an anchor there
+// could have its host cut off, and would then not name what it opens. So in a folded line a link is the words of
+// its label and no anchor, and the message opened whole draws the live anchor, its host after it. dev-prose's
+// chat is given one message of the test's own, older than hera's (each read is the page's own, signed, and
+// reaches hera: `alter`): Markdown of thirteen lines, which the list folds, whose first line is longer than any
+// column of the page and holds a link at its end. Folded, that line's box is narrower than its words, it holds
+// the label's words and no anchor, and no host is drawn; opened by Show more, the one anchor stands with the
+// label for its text, the address the message wrote, and its host after it.
+test("aFoldedLineLongerThanItsColumnHoldsNoAnchorAndTheOpenMessageDrawsItWithItsHost", async ({ fresh }) => {
+  const { page } = await ownDevice(fresh, 0);
+  const end = await alter(page, MESSAGES_OF_A_CHAT, (json) => {
+    const heras = member(json, "messages");
+    if (typeof json !== "object" || json === null || !Array.isArray(heras)) return json;
+    // A page that holds no message is hera's answer to the page before the test's own message, which the list asks for
+    // once that message, the chat's oldest, is scrolled into view in a chat longer than one page: it goes back as served.
+    if (heras.length === 0) return json;
+    const times = heras.flatMap((one: unknown) => {
+      const at = member(one, "at"), time = typeof at === "string" ? parseWireTime(at) : null;
+      return time === null ? [] : [time];
+    });
+    const chatId = member(heras[0], "chat_id");
+    if (times.length === 0 || typeof chatId !== "string") throw new Error("hera's page of messages holds none to put the test's before");
+    const folded = {
+      chat_id: chatId, message_id: FOLDED_ID, seq: 1, rev: 1, from: "agent", via: null, device_id: null, at: formatWireTime(Math.min(...times) - FOLDED_BEFORE_MS),
+      text: FOLDED_TEXT, format: "markdown", ask: null, binding: null, divider: null, after_other_input: false, delivery: null, withheld: false,
+    };
+    // The test's message is the chat's oldest, so nothing is earlier than this page (as `ownLongChat` of chat-scroll.spec.ts says of its own).
+    return { ...json, messages: [...heras, folded], more: false };
+  });
+  try {
+    await openChat(page, PROSE);
+    const folded = message(page, FOLDED_ID), first = folded.locator('[data-testid="message-text"] > p').first();
+    const anchors = folded.locator("a"), hosts = folded.locator(".md-host");
+    await expect(folded).toHaveAttribute("data-folded", "true");
+    await first.scrollIntoViewIfNeeded();
+    // Folded: the first line is cut, it holds the label's words, and nothing of the message is an anchor or names a host.
+    expect(await first.evaluate((line) => line.scrollWidth > line.clientWidth), "the folded line is longer than its column").toBe(true);
+    expect(await first.textContent(), "the folded line's words").toBe(FOLDED_FIRST);
+    await expect(anchors, "a folded line holds no anchor").toHaveCount(0);
+    await expect(hosts, "and names no host").toHaveCount(0);
+    // Opened: the live anchor, with its label, its address and its host after it.
+    await folded.getByTestId("show-more").click();
+    await expect(folded).not.toHaveAttribute("data-folded");
+    await expect(anchors).toHaveCount(1);
+    await expect(anchors).toHaveText(FOLDED_LABEL);
+    await expect(anchors).toHaveAttribute("href", FOLDED_ADDRESS);
+    await expect(hosts).toHaveText([FOLDED_HOST]);
+    expect(await anchors.evaluate((anchor) => anchor.nextElementSibling?.className ?? null), "the host stands directly after its anchor").toBe("md-host");
+  } finally {
+    await end();
+  }
+});
+
+// The bottom's wait, under the page's stopped clock (the parity pass's Task 34; what W3 left to a browser: the
+// pre-flight ruling D4, `BottomStill` of src/core/chat/still.ts, one clock for everything under the chat's list).
+// dev-prose's chat with hera's chips under its newest message, a yes/no question, and a poll that the session
+// declared pinned over the composer, as the held chip's case stages the two. The bottom then changes by John's own
+// hand: the composer takes the focus, and the pinned panel is collapsed, which moves everything that stands there.
+// A tap on the chip Yes and one on the pinned option A, each at the control's own point and inside that wait, send
+// nothing and answer nothing, and both are drawn waiting for as long as the clock stands. The taps end John's
+// writing in no project, a mouse's click and a finger's tap alike (the finding of the task that built this case,
+// mended by the fix wave's Task 55). Once the settle time was let pass both take a press, and one press on the
+// chip is one message, its word, which the session's pane takes. Nothing is written to the pinned question, whose
+// declaration ends by hera's own rule once the session has said more. A finger's tap in the phone projects and a
+// mouse's click in the desktop ones, on a device of the test's own, whose clock is the test's.
+test("aChipAndAPinnedOptionTakeNoTapForTheSettleTimeAfterTheBottomChanged", async ({ fresh }, info) => {
+  test.setTimeout(LONG_TEST_MS);
+  // The clock is the test's own from before the first page of the profile.
+  await fresh.clock.install();
+  const asked = "Shall I wait out the settle time, " + info.project.name + "?";
+  later(PROSE, asked, { unposted: true });
+  scan();
+  const { page, seen } = await ownDevice(fresh, 0);
+  await expect(chatRow(page, PROSE)).toBeVisible({ timeout: ROW_WAIT_MS });
+  const poll = "ask:" + declare(PROSE, ["--ask", "Which lane waits while the bottom settles, " + info.project.name + ".", "--option", "A|The first", "--option", "B|The second"]);
+  scan();
+  await openChat(page, PROSE);
+  const chat = page.getByTestId("chat"), composer = page.getByTestId("composer"), panel = pinnedOf(page, poll);
+  const yes = page.locator('[data-testid="chip"][data-word="Yes"]'), first = pinnedOption(page, poll, "A");
+  await expect(page.locator(AGENTS).filter({ hasText: asked }).last()).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(panel).toBeVisible({ timeout: ROW_WAIT_MS });
+  // hera takes the chat out of the stream once the pass after the declaration finds the yes/no question gone from
+  // the pane, and the bottom then offers Next: a move of the bottom at a time of hera's own, awaited before the
+  // clock is stopped, as the held chip's case awaits it.
+  await expect(chat, "the chat has left the stream").toHaveAttribute("data-bottom", "next", { timeout: ROW_WAIT_MS });
+  await expect(page.getByTestId("chip")).toHaveText(["Yes", "No"]);
+  await expect(yes).toBeEnabled();
+  await expect(first).toBeEnabled();
+  const typed = typedIn(PROSE);
+  const newest = (await agentIds(page)).at(-1);
+  // A tap at the middle of `control`, whatever state it is drawn in: a finger's on a phone, a mouse's click elsewhere.
+  const finger = info.project.name.endsWith("-phone");
+  const tapAt = async (control: Locator): Promise<void> => {
+    const at = await middleOf(control);
+    if (finger) await page.touchscreen.tap(at.x, at.y);
+    else await page.mouse.click(at.x, at.y);
+  };
+  // `control` is drawn waiting: disabled, and saying that it is busy.
+  const waits = async (control: Locator, what: string): Promise<void> => {
+    await expect(control, what).toBeDisabled();
+    await expect(control, what).toHaveAttribute("aria-busy", "true");
+  };
+
+  // The page's clock stands from here on. The composer takes the focus, and the pinned panel is collapsed: the bottom changed.
+  await stopClock(page);
+  await composer.click();
+  await letPass(page, FRAMES_MS);
+  await expect(composer).toBeFocused();
+  await expect(chat).toHaveAttribute("data-writing", "true");
+  await expect(panel).toHaveAttribute("data-collapsed", "true");
+  // A tap on the chip and one on the pinned option, inside the wait: no message is sent, and nothing is answered.
+  await tapAt(yes);
+  await tapAt(first);
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(posted(seen), "a tap on a chip inside the bottom's wait").toEqual([]);
+  expect(itemWrites(seen), "a tap on a pinned option inside the bottom's wait").toEqual([]);
+  await waits(yes, "the chip, while the clock stands inside the wait");
+  await waits(first, "the pinned option, while the clock stands inside the wait");
+
+  // What the taps did to John's writing, by the order in which an engine tells of each. A control that waits is
+  // drawn disabled and takes no focus, so the tap on the chip took the focus from the composer to nothing. A
+  // mouse's press does that while it is down (pointerdown, the composer's blur, pointerup), and core's record
+  // keeps John writing through a blur under a press on the bottom (`blurred` of src/core/chat/writing.ts). A
+  // finger's tap does it once the finger was lifted (pointerdown, pointerup, the blur), in WebKit and in Chromium
+  // alike: the record keeps the lifted press noted for a tap's time (`released`, `TAP_MS`), so that this blur is
+  // its tap's own too. In every project John still writes and the panel stays collapsed: no control of the bottom
+  // moved under the pointer or the finger. With the lift forgetting the press at once, as it did, the phone
+  // projects fail here: writing ended, and the panel opened out a frame later, under the finger.
+  await letPass(page, FRAMES_MS);
+  await expect(composer, "the tap on the chip took the focus from the composer").not.toBeFocused();
+  const how = finger ? "a finger's tap" : "a mouse's click";
+  await expect(chat, how + " on a chip that is drawn waiting left John writing").toHaveAttribute("data-writing", "true");
+  await expect(panel, "the pinned panel stayed collapsed under it").toHaveAttribute("data-collapsed", "true");
+
+  // Once the wait has had its time both take a press, and one press on the chip sends its word.
+  await letPass(page, SETTLE_MS);
+  await expect(yes).toBeEnabled();
+  await expect(first).toBeEnabled();
+  await yes.click();
+  await expect.poll(() => answered(seen), { message: "the chip sent its word", timeout: WRITE_WAIT_MS }).toEqual([202]);
+  expect(posted(seen)).toEqual([expect.objectContaining({ text: "Yes", shown_message_id: newest })]);
+  // The word is typed into the session, once, and nothing was written to the pinned question.
+  await page.clock.resume();
+  await typedOnce(PROSE, typed, "> Yes");
+  expect(posted(seen), "one press, one message").toHaveLength(1);
+  expect(itemWrites(seen), "nothing was written to the pinned question").toEqual([]);
+  // The session has said more since it declared its question, so the declaration ends by hera's own rule, and the
+  // question leaves the chat's bottom or stands there resolved: the test leaves no question of its own open.
+  await expect.poll(() => pinnedOf(page, poll).evaluateAll((panels) => (panels.length === 0 ? "gone" : panels[0]?.getAttribute("data-bar") ?? "none")),
+    { message: "the declared question has left, or is resolved", timeout: ROW_WAIT_MS }).toMatch(/^(?:resolved|gone)$/);
+  // And the session's reply to the word has brought the chat back into the stream, for the tests that open it from its row.
+  await page.getByTestId("chat-back").click();
+  await expect(chatRow(page, PROSE), "the chat is a row of the stream again").toBeVisible({ timeout: ROW_WAIT_MS });
 });

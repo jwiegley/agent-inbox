@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { SESSIONS_LIMIT } from "../../../src/core/net/endpoints";
 import { makeSections, sessionsDrawn } from "../../../src/core/side/sections";
-import { FleetRowsOnScreen, FleetVisible, ROWS_AGAIN_MS, ROWS_MOST, ROWS_NOT_SERVED_MS, ROWS_PACE_MS } from "../../../src/core/side/visible";
+import { FleetRowsOnScreen, FleetRowsWatched, FleetVisible, FocusReturn, ROWS_AGAIN_MS, ROWS_MOST, ROWS_NOT_SERVED_MS, ROWS_PACE_MS } from "../../../src/core/side/visible";
 import { IDS, fleetFull } from "../../support/fleetSamples";
 import { T0 } from "../../support/keys";
 
@@ -364,5 +364,90 @@ describe("the plan's own cases", () => {
     expect(told).not.toBe(rows.order);
     rows.order = ["a", "b"];
     expect(rows.told).toEqual(["a", "b"]);
+  });
+});
+
+// W7's Task 26 (m13 of W4's record): the bookkeeping that lived in two hooks
+// is core's, and the components feed it. Which rows of the list the observer
+// watches, and which of them count as on screen, was a map in the Fleet's
+// screen; where the focus goes when a side screen has gone was a closure of
+// the details' hook. Nothing either did has changed: each case states it as
+// it was built. A row and a control are whatever the screen hands in, an
+// element of the page there and a plain object here.
+describe("the parity pass: what the hooks kept is core's (Task 26)", () => {
+  it("theRowsOnScreenAreCoresToCount", () => {
+    const rows = rowsInFront(), watched = new FleetRowsWatched<{ row: string }>(rows);
+    rows.order = [A, B, C];
+    // Three rows of the list: A's under its host and under Needs you, and B's.
+    const a1 = { row: "a under hera" }, a2 = { row: "a under Needs you" }, b = { row: "b" };
+    // A drawing: each row not watched yet is to be watched, and none counts as on screen before the observer says so.
+    expect(watched.drew(new Map([[a1, A], [b, B]]))).toEqual({ watch: [a1, b], unwatch: [] });
+    expect(rows.told).toEqual([]);
+    // The same rows drawn again are watched already.
+    expect(watched.drew(new Map([[a1, A], [b, B]]))).toEqual({ watch: [], unwatch: [] });
+    // The observer's word: a row in the scroller's box counts once, whatever is said twice.
+    watched.crossed(a1, true); watched.crossed(a1, true); watched.crossed(b, true);
+    expect(rows.told).toEqual([A, B]);
+    watched.crossed(a1, false);
+    expect(rows.told).toEqual([B]);
+    watched.crossed(a1, false);                                                  // said twice: B's count is not taken for it
+    expect(rows.told).toEqual([B]);
+    // A session's second row comes on screen before its first goes: the session is on screen until the last has gone.
+    watched.crossed(a1, true);
+    expect(watched.drew(new Map([[a1, A], [a2, A], [b, B]]))).toEqual({ watch: [a2], unwatch: [] });
+    watched.crossed(a2, true);
+    watched.crossed(a1, false);
+    expect(rows.told).toEqual([A, B]);
+    // A row that the list draws no more is watched no more, and is on screen no longer, with no word of the observer's.
+    expect(watched.drew(new Map([[a1, A], [b, B]]))).toEqual({ watch: [], unwatch: [a2] });
+    expect(rows.told).toEqual([B]);
+    expect(watched.drew(new Map([[a1, A]]))).toEqual({ watch: [], unwatch: [b] });
+    expect(rows.told).toEqual([]);
+    // What the observer says of a row that is not watched, one that went among them, changes nothing.
+    watched.crossed(b, true); watched.crossed({ row: "never drawn" }, true); watched.crossed(a2, false);
+    expect(rows.told).toEqual([]);
+    // A row keeps the session it was first watched for, and a list that draws nothing watches nothing.
+    watched.crossed(a1, true);
+    expect([watched.drew(new Map([[a1, B]])), rows.told]).toEqual([{ watch: [], unwatch: [] }, [A]]);
+    expect([watched.drew(new Map()), rows.told]).toEqual([{ watch: [], unwatch: [a1] }, []]);
+    // The rows are told only while the screen is in front of a page that shows text, as before: the counting goes on meanwhile.
+    watched.drew(new Map([[b, B]])); watched.crossed(b, true);
+    rows.windowShowsText = false;
+    expect(rows.told).toEqual([]);
+    rows.windowShowsText = true;
+    expect(rows.told).toEqual([B]);
+  });
+
+  // The design, section 8: Back returns the focus to the row or the control
+  // that opened the screen. That control is the one that had the focus as
+  // the screen opened; where its element has gone, as in one column always,
+  // it is found again by what it said of itself (openerMark of screens.ts).
+  // The focus is left alone where something else has taken it by then, and
+  // where another side screen stands in this one's place.
+  it("theFocusGoesBackToItsOpenerOrToItsMarkAndNowhereOnceSomethingElseHasIt", () => {
+    const control = { name: "the row's control" }, mark = { testid: "session-open", row: "session:" + A };
+    const asked: unknown[] = [];
+    const stands = (control: unknown): boolean => { asked.push(control); return true; }, gone = (): boolean => false;
+    const free = { taken: false, sideStands: false };
+    const kept = new FocusReturn({ control, mark });
+    expect(kept.owed).toBe(true);
+    // Its own element, while that is still in the page: the very control handed in, which the screen is asked about.
+    const back = kept.to({ ...free, drawn: stands });
+    expect(back).toEqual({ type: "control", control });
+    expect([back !== null && back.type === "control" && back.control === control, asked.length, asked[0] === control]).toEqual([true, 1, true]);
+    // Else the control that says the same of itself now.
+    expect(kept.to({ ...free, drawn: gone })).toEqual({ type: "mark", mark });
+    // Nowhere once something else has the focus, or another side screen stands in this one's place: the page is not even asked for the opener.
+    for (const drawn of [stands, gone]) {
+      expect(kept.to({ taken: true, sideStands: false, drawn })).toBeNull();
+      expect(kept.to({ taken: false, sideStands: true, drawn })).toBeNull();
+    }
+    expect(asked).toHaveLength(1);
+    // A control that said no test id is found by its own element or not at all.
+    const unmarked = new FocusReturn({ control, mark: null });
+    expect([unmarked.owed, unmarked.to({ ...free, drawn: () => true }), unmarked.to({ ...free, drawn: gone })]).toEqual([true, { type: "control", control }, null]);
+    // A screen that opened with the focus on no control owes it nowhere.
+    const none = new FocusReturn<{ name: string }>(null);
+    expect([none.owed, none.to({ ...free, drawn: () => true }), none.to({ ...free, drawn: gone })]).toEqual([false, null, null]);
   });
 });

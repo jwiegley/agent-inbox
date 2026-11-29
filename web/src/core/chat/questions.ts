@@ -28,14 +28,18 @@
 // before the session last marked the item as superseded is let go
 // (`#heedMarks`), so that the marked snapshot shows, which takes no answer.
 // Each question is read whole while hera is heard, once for what it is asked
-// under; a Positron question only while the page may hold Positron text, and
-// its text goes at a purge (`forgetPositronText`; C1.6). A list whose panels
+// under, and none while the page stands in an idle spell (`#draw`); a
+// Positron question only while the page may hold Positron text, and its
+// text goes at a purge (`forgetPositronText`; C1.6). A list whose panels
 // draw nothing a snapshot lacks (`snapshotServes`: a detail's, which draws no
 // context) asks for a personal question whole only where the snapshot
 // cannot be drawn and answered as it stands: one marked as superseded, and
 // one whose copy hera's refusal marked stale. hera gives a device 30 reads
 // of an item a minute for everything, and a snapshot is the item whole but
-// for its context, which no answer's digest covers (core/digest.ts).
+// for its context, which no answer's digest covers (core/digest.ts). Such a
+// list's Positron question, whose text no snapshot holds, is given the copy
+// the session holds of it in memory, where it holds one that serves, and is
+// read whole only where it does not (`#takeHeldText`).
 //
 // What a write carries. An answer is given the version on screen and
 // nothing else, so what hera is sent is the digest of the words John read
@@ -63,10 +67,13 @@
 // comes or goes; when its bar becomes another; when what its bar draws
 // beyond the version's digest changes (`barFace`): the offline line, which
 // follows the connection alone, an option's or an escape's being enabled,
-// and the reason under one; and when a panel collapses or opens. Each
-// question says that its controls wait (`waits`), a tap and Chat about this
-// are refused here meanwhile, whatever a screen drew, and the list sets its
-// view again once the wait has had its time.
+// and the reason under one; when a panel collapses or opens; and when a
+// press opens the sheet of every option, which comes under the finger
+// (`moreOptions`). Each question says that its controls wait (`waits`), a
+// tap, on the bar or in the sheet of every option, a letter sheet's Send,
+// Chat about this and the press that opens a sheet are refused here
+// meanwhile, whatever a screen drew, and the list sets its view again once
+// the wait has had its time.
 //
 // A notice among the questions, which a detail lists and no chat pins, is
 // marked read on the version on screen (`markRead`), where a tap answers.
@@ -101,10 +108,11 @@ export interface PinnedQuestion {
 
 // What the list reads of the session: the stream's items and the device's
 // marks of them, the flow, the newest snapshot of an item and how often it
-// was marked as superseded, the read of an item whole, whether the page may
-// hold Positron text, hera's word that an item changed, and the passing
-// line.
-export type QuestionsSession = Pick<InboxSession, "stream" | "flow" | "local" | "stored" | "whole" | "onItemChanged" | "marksOf" | "holdsText" | "line">;
+// was marked as superseded, the read of an item whole, the copy with its
+// text that the session holds of a Positron item, whether the page may hold
+// Positron text, whether it stands in an idle spell, hera's word that an
+// item changed, and the passing line.
+export type QuestionsSession = Pick<InboxSession, "stream" | "flow" | "local" | "stored" | "whole" | "heldText" | "onItemChanged" | "marksOf" | "holdsText" | "idled" | "line">;
 
 // What the list is given beside its session: the page's clock; the zone its
 // times are shown in; the size of type the screen lays out for, read at each
@@ -133,10 +141,10 @@ export interface QuestionsDeps {
 // - Chat stays only where it is held, Chat about this or No, then chat
 //   (chatAction): a Chat that opens the session's chat would open the chat
 //   John is in, and one that is disabled is not drawn either;
-// - Reply stays unless it is a steward's letter sheet, which a pinned panel
-//   does not open yet, and neither is a steward's More nor the sheet of every
-//   option offered there: each is the item's own screen's. Past four options
-//   the bar shows the four that screen's bar shows;
+// - a steward's More is not offered there: it is the item's own screen's,
+//   as Drop and Not a question are (John's J60). Reply stays, a steward's
+//   letter sheet's too, and past four options the bar shows the four that
+//   screen's bar shows and keeps the sheet of them all (`moreSheet`);
 // - in large type the options stand stacked, not at the full width that
 //   screen gives them behind its Context button: a chat shows no context.
 //
@@ -145,10 +153,9 @@ export function pinnedBar(question: { screen: Pick<ShownScreen, "item" | "bar"> 
   const bar = question.screen.bar;
   if (bar.type === "stewardNotReady") return { ...bar, more: null };
   if (bar.type !== "options") return bar;
-  const version = question.screen.item, chat = chatAction(version);
+  const chat = chatAction(question.screen.item);
   return {
-    ...bar, moreSheet: null, more: null,
-    reply: replyAction(version) === "letterSheet" ? null : bar.reply,
+    ...bar, more: null,
     chat: chat === "heldChat" || chat === "noThenChatSheet" ? bar.chat : null,
     style: bar.style === "fullWidth" ? "stacked" : bar.style,
   };
@@ -310,11 +317,12 @@ export class OpenQuestions {
   }
 
   // A tap or a click on the labelled button of the option `key` of the
-  // question `id` (S6.7): it answers the version on screen, by the path
-  // `screen`, under the hold. Null, with nothing sent, for a question the
-  // view does not list, when its bar on screen offers no such option,
-  // enabled, while its version is withheld, and while the bottom's controls
-  // wait.
+  // question `id` (S6.7), on its bar or in the sheet of every option: it
+  // answers the version on screen, by the path `screen`, under the hold.
+  // Null, with nothing sent, for a question the view does not list, when its
+  // bar on screen offers no such option, enabled, among the four it shows or
+  // in its sheet, while its version is withheld, and while the bottom's
+  // controls wait.
   tapOption(id: string, key: string): Promise<FlowResult | null> {
     const question = this.#question(id), bar = question?.screen.bar;
     if (question === null || bar === undefined || bar.type !== "options" || !(bar.moreSheet ?? bar.buttons).some((button) => button.key === key && button.enabled))
@@ -353,24 +361,64 @@ export class OpenQuestions {
     return held;
   }
 
+  // The Send of a steward's letter sheet on the question `id` (S6.4, C3.3):
+  // the version `shown`, which the sheet read off this list at the tap
+  // (`version`), is answered with the letter `key` and `condition`, null for
+  // none, by the path `screen`, under the hold, as an option's button
+  // answers. hera's refusal, and the device's own, are the sheet's to show.
+  // Null, with nothing sent, and the sheet stays as it was: for a question
+  // the view does not list, unless `shown` is the very version on screen,
+  // and while the bottom's controls wait.
+  answerLetter(id: string, shown: Shown<Item>, key: string, condition: string | null): Promise<FlowResult | null> {
+    const question = this.#question(id);
+    if (question === null || question.shown !== shown || shown.item.id !== id || this.#deps.still.waits()) return Promise.resolve(null);
+    return this.#session.flow.answer(shown, key, condition, "screen");
+  }
+
   // What a press on Reply (`reply`) or on Chat (`chat`) of the question `id`
   // opens over the chat (S6.4, S6.9; escapeAction.ts), on the version on
-  // screen: `replySheet`, the one-line text sheet of a Reply; of a Chat,
+  // screen: of a Reply, `replySheet`, the one-line text sheet, or
+  // `letterSheet`, a steward's letters and condition; of a Chat,
   // `noThenChatSheet`, the text sheet of a No, then chat, or `chatAbout`,
   // which opens nothing and is `chatAbout`'s to hold. Null, and nothing
   // opens, for a question the view does not list, while its version is
   // withheld, while the bottom's controls wait, and where the control is one
-  // a pinned panel does not carry (pinnedBar): a steward's letter sheet, and
-  // a Chat that is not held.
-  opens(id: string, control: "reply" | "chat"): "replySheet" | "noThenChatSheet" | "chatAbout" | null {
+  // a pinned panel does not carry (pinnedBar): a Chat that is not held.
+  opens(id: string, control: "reply" | "chat"): "replySheet" | "letterSheet" | "noThenChatSheet" | "chatAbout" | null {
     const shown = this.#question(id)?.shown ?? null;
     if (shown === null || this.#deps.still.waits()) return null;
-    if (control === "reply") return replyAction(shown.item) === "textSheet" ? "replySheet" : null;
+    if (control === "reply") {
+      switch (replyAction(shown.item)) {
+        case "textSheet": return "replySheet";
+        case "letterSheet": return "letterSheet";
+        default: return null;
+      }
+    }
     switch (chatAction(shown.item)) {
       case "heldChat": return "chatAbout";
       case "noThenChatSheet": return "noThenChatSheet";
       default: return null;
     }
+  }
+
+  // What a press on More options of the question `id` opens (S6.4): the
+  // sheet of every option, which lists the buttons given here, the bar's as
+  // it stands at the press. Null, and nothing opens, for a question the view
+  // does not list, where its bar offers no such sheet, having four options
+  // or fewer or none to tap, while its version is withheld, and while the
+  // bottom's controls wait. A tap in the sheet is `tapOption`'s to answer.
+  //
+  // The sheet comes under the finger that pressed: under 700 it stands at
+  // the window's foot, over the button. So a press that opens it is a move
+  // of the bottom, which the clock is told: every option waits for the
+  // settle time from the sheet's opening, in the sheet and on the bar, and
+  // the second tap of a double tap on More options answers nothing. A press
+  // that opens nothing moves nothing.
+  moreOptions(id: string): OptionButton[] | null {
+    const question = this.#question(id), bar = question?.screen.bar;
+    if (question === null || bar === undefined || bar.type !== "options" || question.shown === null || this.#deps.still.waits()) return null;
+    if (bar.moreSheet !== null) this.#deps.still.moved();
+    return bar.moreSheet;
   }
 
   // John took the version the question `id` changed to, under its bar's changed line (S6.8): it is the version on screen from now on.
@@ -381,9 +429,9 @@ export class OpenQuestions {
     this.#draw();
   }
 
-  // The version of the question `id` on screen, which a Reply's or a No,
-  // then chat's sheet takes; null for a question the view does not list, and
-  // while its version is withheld.
+  // The version of the question `id` on screen, which a Reply's sheet, a
+  // No, then chat's and a steward's letter sheet take; null for a question
+  // the view does not list, and while its version is withheld.
   version(id: string): Shown<Item> | null {
     return this.#question(id)?.shown ?? null;
   }
@@ -444,10 +492,15 @@ export class OpenQuestions {
 
   // Draws the questions the source last set lists, as the session holds
   // them now: which are listed; the copies of those alone are kept; each is
-  // read whole where it needs it; and each is shown on its version. A
-  // drawing that shows something else to answer is a move of the bottom,
-  // which the clock is told, and the list's watch of the clock then sets the
-  // view, as it does when whatever else shares the bottom moved it.
+  // read whole where it needs it, none of them while the page stands in an
+  // idle spell (the session's `idled`), as the item's own screen reads none
+  // (item/screenModel.ts): from the purge of ten idle minutes until John's
+  // next input a panel stands on its snapshot, and the drawing its screen
+  // makes when the page may show text again reads each; and each is shown
+  // on its version. A drawing that shows something else to answer is a move
+  // of the bottom, which the clock is told, and the list's watch of the
+  // clock then sets the view, as it does when whatever else shares the
+  // bottom moved it.
   #draw(): void {
     const source = this.#source;
     if (this.#closed || source === null) return;
@@ -462,7 +515,7 @@ export class OpenQuestions {
     this.#copies.keepOnly([...ids]);
     for (const id of [...this.#asked.keys()]) if (!ids.has(id)) this.#asked.delete(id);
     for (const id of [...this.#heeded.keys()]) if (!ids.has(id)) this.#heeded.delete(id);
-    if (live) for (const stored of listed) this.#read(stored, holding);
+    if (live && !this.#session.idled) for (const stored of listed) this.#read(stored, holding);
 
     const local = this.#session.local.get(), nowMs = this.#deps.now(), size = this.#deps.size();
     const drawn: Drawn[] = [], faces: Face[] = [];
@@ -533,11 +586,14 @@ export class OpenQuestions {
   // answered of the snapshot, as a row of the stream is. A Positron
   // question, whose text only a whole read brings, a marked snapshot, above
   // which only a whole read may bring a version that can be read, and a
-  // stale copy are read as on any list.
+  // stale copy are read as on any list; but a Positron question is first
+  // given the copy the session holds of it in memory, where that serves
+  // (`#takeHeldText`), and is then not asked for.
   #read(stored: Item, holding: boolean): void {
     const id = stored.id;
     this.#heedMarks(id);
     if (this.#deps.snapshotServes === true && !stored.positron && !stored.superseded && !this.#copies.isStale(id)) return;
+    if (this.#deps.snapshotServes === true && holding) this.#takeHeldText(stored);
     if (this.#reading.has(id) || !this.#copies.needsWhole(id, stored) || (stored.positron && !holding)) return;
     const asking = String(stored.rev) + (stored.superseded ? "s" : "") + "|" + String(this.#session.marksOf(id)) + "|" + String(this.#forgotten) + "|" + String(this.#heardAnew);
     if (this.#asked.get(id) === asking) return;
@@ -552,5 +608,26 @@ export class OpenQuestions {
       if (read.refused !== undefined) this.#session.line.set(read.refused);
       this.#draw();
     });
+  }
+
+  // Takes, for the Positron question `stored` of a list whose snapshots
+  // serve, the copy with its text that the session holds in memory, in place
+  // of a whole read (the session's `heldText`): a panel of such a list draws
+  // no context, which is all that copy may lack, and hera gives a device 30
+  // reads of an item a minute, so a detail opened again spends none on what
+  // the session still holds. Only while the page may hold Positron text, the
+  // caller's to say, and only a copy that serves as a whole read's would:
+  // where the question still needs one, none is on its way and hera's
+  // refusal has not marked its copy stale, and the copy held is not behind
+  // the snapshot, nor at the `rev` of one marked as superseded. Nothing is
+  // stored, and the copy goes with the others at a purge
+  // (`forgetPositronText`), as the session's own does.
+  #takeHeldText(stored: Item): void {
+    const id = stored.id;
+    if (!stored.positron || this.#reading.has(id) || this.#copies.isStale(id) || !this.#copies.needsWhole(id, stored)) return;
+    const held = this.#session.heldText(id);
+    if (held === null || held.rev < stored.rev || (stored.superseded && held.rev === stored.rev)) return;
+    // Taken while hera is heard: `#read` is asked for nothing else.
+    this.#copies.took(held, id, true);
   }
 }

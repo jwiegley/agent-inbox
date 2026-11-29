@@ -22,8 +22,9 @@ import type { ChatMessage, Delivery } from "../../../src/core/wire/events";
 import { isAgentMessageId } from "../../../src/core/wire/ids";
 import { handover, tapOf } from "../../support/chat";
 
-// The chat of ChatModelContractTests.swift, and its zone.
+// The chat of ChatModelContractTests.swift, and its zone; and the handover chat, whose list the record's cases draw.
 const CHAT = "chat:48d63b54-1793914207";
+const HANDOVER = "chat:e6f7a8b9-1794060000";
 const ZONE = "America/Los_Angeles";
 
 // `2026-11-07T22:{minute}:00.000Z`.
@@ -82,7 +83,7 @@ describe("ChatModelContractTests.swift", () => {
 
 describe("the plan's own cases", () => {
   it("whatWasCommittedIsWhatIsNamedNotWhatTheModelHoldsNow", () => {
-    const drawn = new DrawnList(), before = chatEntries(handover.slice(0, 3), "UTC");        // m-2001, m-2002 and John's held message
+    const drawn = new DrawnList(HANDOVER), before = chatEntries(handover.slice(0, 3), "UTC");        // m-2001, m-2002 and John's held message
     drawn.commit(before, true);
     const after = chatEntries(handover, "UTC");                      // m-2004 has joined the model; no render has committed it
     expect(newestAgentMessageId(after)).toBe("m-2004");
@@ -92,7 +93,7 @@ describe("the plan's own cases", () => {
   });
 
   it("theRecordIsACopyThatALaterChangeOfTheListCannotReach", () => {
-    const drawn = new DrawnList(), list = chatEntries(handover.slice(0, 2), "UTC");
+    const drawn = new DrawnList(HANDOVER), list = chatEntries(handover.slice(0, 2), "UTC");
     drawn.commit(list, true);
     list.push(...chatEntries([handover[3]!], "UTC"));               // the array the component was handed is changed in place
     expect([drawn.takeAtTap()!.shown_message_id, drawn.count]).toEqual(["m-2002", 2]);
@@ -100,12 +101,12 @@ describe("the plan's own cases", () => {
   });
 
   it("aChatNotListedGivesNoTap", () => {
-    const drawn = new DrawnList();
+    const drawn = new DrawnList(HANDOVER);
     expect(drawn.takeAtTap()).toBeNull();                            // before any commit
     drawn.commit([], false);
     expect(drawn.takeAtTap()).toBeNull();
     drawn.commit([], true);
-    expect(drawn.takeAtTap()).toEqual({ shown_message_id: null });  // listed, and it lists no agent message: an explicit null
+    expect(drawn.takeAtTap()).toEqual({ chat: HANDOVER, shown_message_id: null });  // listed, and it lists no agent message: an explicit null
     drawn.commit(chatEntries(handover, "UTC"), false);               // a Positron chat whose text was forgotten while its rows still stood
     expect(drawn.takeAtTap()).toBeNull();
   });
@@ -113,7 +114,7 @@ describe("the plan's own cases", () => {
 
 describe("the record of what was drawn, what the cases above leave open", () => {
   it("the record says whether the last commit was listed, and how many entries it held", () => {
-    const drawn = new DrawnList();
+    const drawn = new DrawnList(HANDOVER);
     expect([drawn.listed, drawn.count]).toEqual([false, 0]);
     drawn.commit(chatEntries(handover, "UTC"), true);
     expect([drawn.listed, drawn.count]).toEqual([true, 4]);
@@ -124,7 +125,7 @@ describe("the record of what was drawn, what the cases above leave open", () => 
   });
 
   it("a tap keeps the value of its moment, whatever is committed after it", () => {
-    const drawn = new DrawnList();
+    const drawn = new DrawnList(HANDOVER);
     drawn.commit(chatEntries(handover.slice(0, 3), "UTC"), true);
     const tap = drawn.takeAtTap()!;
     drawn.commit(chatEntries(handover, "UTC"), true);
@@ -132,24 +133,40 @@ describe("the record of what was drawn, what the cases above leave open", () => 
     expect(tap.shown_message_id).toBe("m-2002");
   });
 
-  it("a tap holds the one key and nothing else, and each taking gives a value of its own", () => {
-    const drawn = new DrawnList();
+  // W7's Task 22 (the fix wave's m18 a): beside the message it names, a tap holds the chat whose list was drawn.
+  it("a tap holds its chat and the one key of the wire and nothing else, and each taking gives a value of its own", () => {
+    const drawn = new DrawnList(HANDOVER);
     drawn.commit(chatEntries(handover, "UTC"), true);
     const first = drawn.takeAtTap()!, second = drawn.takeAtTap()!;
-    expect(Object.keys(first)).toEqual(["shown_message_id"]);
-    expect(JSON.stringify(first)).toBe("{\"shown_message_id\":\"m-2004\"}");
+    expect(Object.keys(first).sort()).toEqual(["chat", "shown_message_id"]);
+    expect([first.chat, first.shown_message_id]).toEqual([HANDOVER, "m-2004"]);
     expect(second).not.toBe(first);
     expect(second).toEqual(first);
     drawn.commit([], true);
-    expect(JSON.stringify(drawn.takeAtTap())).toBe("{\"shown_message_id\":null}");   // the key is there, as null
+    expect(JSON.parse(JSON.stringify(drawn.takeAtTap()))).toEqual({ chat: HANDOVER, shown_message_id: null });   // the key is there, as null
+  });
+
+  // The chat is the record's own, said when the record is made, and never read off the entries: a list that drew no
+  // message names its chat all the same, and a record of another chat that drew the very same entries names the other.
+  it("aTapNamesTheChatOfTheRecordThatMadeIt", () => {
+    const here = new DrawnList(HANDOVER), there = new DrawnList(CHAT);
+    here.commit(chatEntries(handover, "UTC"), true);
+    there.commit(chatEntries(handover, "UTC"), true);
+    expect([here.takeAtTap()!.chat, there.takeAtTap()!.chat]).toEqual([HANDOVER, CHAT]);
+    expect(there.takeAtTap()!.shown_message_id).toBe(here.takeAtTap()!.shown_message_id);
+    here.commit([], true);
+    expect(here.takeAtTap()).toEqual({ chat: HANDOVER, shown_message_id: null });
+    // A chat that is not listed gives no tap, whichever chat it is.
+    here.commit([], false);
+    expect(here.takeAtTap()).toBeNull();
   });
 
   it("an agent message out of the field's form is not passed over for an older one", () => {
     const entries = chatEntries([message("m-5", 5, { at: time(1) }), message("m-06", 6, { at: time(2) })], "UTC");
     expect(newestAgentMessageId(entries)).toBeNull();                // what John read last has no name hera takes: none is named
-    const drawn = new DrawnList();
+    const drawn = new DrawnList(HANDOVER);
     drawn.commit(entries, true);
-    expect(drawn.takeAtTap()).toEqual({ shown_message_id: null });
+    expect(drawn.takeAtTap()).toEqual({ chat: HANDOVER, shown_message_id: null });
   });
 
   it("the name is read off the entries as they are given, in their order", () => {
@@ -159,9 +176,12 @@ describe("the record of what was drawn, what the cases above leave open", () => 
   });
 
   it("the tests' tapOf is the tap of a list that drew those messages", () => {
-    expect(tapOf(handover)).toEqual({ shown_message_id: "m-2004" });
-    expect(tapOf(handover.slice(0, 3))).toEqual({ shown_message_id: "m-2002" });
-    expect(tapOf([])).toEqual({ shown_message_id: null });
+    expect(tapOf(handover)).toEqual({ chat: HANDOVER, shown_message_id: "m-2004" });
+    expect(tapOf(handover.slice(0, 3))).toEqual({ chat: HANDOVER, shown_message_id: "m-2002" });
+    // A list of no message is the handover chat's unless the test says whose it is.
+    expect(tapOf([])).toEqual({ chat: HANDOVER, shown_message_id: null });
+    expect(tapOf([], CHAT)).toEqual({ chat: CHAT, shown_message_id: null });
+    expect(tapOf([message("m-5", 5)])).toEqual({ chat: CHAT, shown_message_id: "m-5" });
     expect(Object.isFrozen(tapOf(handover))).toBe(true);
   });
 

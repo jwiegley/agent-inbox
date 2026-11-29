@@ -10,14 +10,15 @@
 // diff the string hera's answer spelt, and nothing here reads one.
 //
 // The question opens in John's tap on Approve, over that button: its act
-// takes nothing for SETTLE_MS after the tap (chat/still.ts's clock), is drawn
-// waiting meanwhile, and `confirm` refuses a press made then, whatever the
-// drawing showed. It names the head it was asked about, and approves that
-// head and no other: once the review no longer offers it, the question goes.
+// takes nothing for SETTLE_MS after the tap, is drawn waiting meanwhile, and
+// `confirm` refuses a press made then, whatever the drawing showed, as the
+// one record of such a question has it (Asked of app/asked.ts). It names the
+// head it was asked about, and approves that head and no other: once the
+// review no longer offers it, the question goes.
+import { Asked } from "../app/asked";
 import type { HistoryState, Route } from "../app/routes";
-import { BottomStill } from "../chat/still";
 import * as L from "../lines";
-import { Cell } from "../observe";
+import type { Cell } from "../observe";
 import type { ReviewModel, ReviewView } from "../side/review";
 import { ageShort } from "../stream/ages";
 import type { FileDiff } from "../wire/review";
@@ -93,44 +94,39 @@ export interface ApproveQuestion<O> { head: string; question: string; action: st
 // in that press, before anything is waited for, so that a second press finds
 // none asked, and the model sends no second approval while one is out.
 //
+// The question's wait and its cover are the one record's of a question
+// asked before an act (Asked of app/asked.ts), which this is a record over:
+// its act takes nothing for SETTLE_MS after the tap; the drawing that covers
+// the root draws none, and lets go of the question for good; and an open and
+// a close move `changes` on. What is this record's own: the head, the
+// question's words, and the approval.
+//
 // The head asked about is the one the model offered at the tap. A review
 // read again meanwhile may offer another, or none; a purge forgets it. The
 // question then names a commit John was not asked about as the head, so it
 // goes, at the change itself, with nothing sent.
 //
-// A sheet is a modal dialog, which the browser draws above the cover of a
-// hidden page: the drawing that covers the root draws none, and lets go of
-// the question for good, so that none opens again by itself when the page is
-// shown.
-//
-// An open and a close move `changes` on, by which a screen that reads it is
-// drawn again; letting go in `drawn` changes no cell, since the drawing that
-// asked is the one that draws without it. What a listener of `changes`
-// throws, and what an approval rejects with, is handed to `onFault`, so that
-// neither stops the model's forgetting.
+// What a listener of `changes` throws, and what an approval rejects with,
+// is handed to `onFault`, so that neither stops the model's forgetting.
 export class ApproveAsked<O> {
   // Counts the opens and the closes.
-  readonly changes = new Cell(0);
+  readonly changes: Cell<number>;
 
   readonly #review: Pick<ReviewModel, "view" | "approve">;
-  readonly #still: BottomStill;
-  readonly #now: () => number;
-  readonly #onFault: ((error: unknown) => void) | undefined;
+  // What is asked: the head, and the control that asked.
+  readonly #asked: Asked<{ head: string; opener: O | null }>;
   readonly #unsubscribe: () => void;
-  // What is asked: the head, and the control that asked; null while nothing is.
-  #asked: { head: string; opener: O | null } | null = null;
-  #gone = false;
 
   // `review` is the session's model of the review; `now` the page's clock,
   // in milliseconds since the epoch; `onFault` is handed what a listener of
   // `changes` throws and what an approval rejects with.
   constructor(review: Pick<ReviewModel, "view" | "approve">, now: () => number, onFault?: (error: unknown) => void) {
     this.#review = review;
-    this.#now = now;
-    this.#still = new BottomStill(now);
-    this.#onFault = onFault;
+    this.#asked = new Asked(now, onFault);
+    this.changes = this.#asked.changes;
     this.#unsubscribe = review.view.subscribe((view) => {
-      if (this.#asked !== null && view.approvable !== this.#asked.head) this.#close();
+      const asked = this.#asked.asked();
+      if (asked !== null && view.approvable !== asked.head) this.#asked.cancel();
     });
   }
 
@@ -140,85 +136,53 @@ export class ApproveAsked<O> {
   // offered, not while an approval is out, and not once the screen has gone.
   ask(opener: O | null): boolean {
     const view = this.#review.view.get();
-    if (this.#gone || view.approvable === null || view.approving) return false;
-    this.#asked = { head: view.approvable, opener };
-    this.#still.moved();
-    this.#moved();
-    return true;
+    if (view.approvable === null || view.approving) return false;
+    return this.#asked.ask({ head: view.approvable, opener });
   }
 
   // Whether the question stands over the screen. It says so from the open itself, drawn yet or not.
   covers(): boolean {
-    return this.#asked !== null;
+    return this.#asked.covers();
   }
 
   // Whether the question's act waits now.
   waits(): boolean {
-    return this.#asked !== null && this.#still.waits();
+    return this.#asked.waits();
   }
 
   // How long from now until the act's wait has had its time, when the screen is to be drawn again; null while it does not wait.
   waitsFor(): number | null {
-    return this.waits() ? this.#still.until - this.#now() : null;
+    return this.#asked.waitsFor();
   }
 
   // What stands in a drawing, `hidden` while the page is hidden and the
   // root covered: the question, or null for none. Under the cover the
   // question is let go of here, for good.
   drawn(hidden: boolean): ApproveQuestion<O> | null {
-    if (hidden) this.#asked = null;
-    const asked = this.#asked;
-    if (asked === null) return null;
-    return { head: asked.head, question: L.approveCommit(L.shortCommit(asked.head)), action: L.approve, waits: this.#still.waits(), opener: asked.opener };
+    const drawn = this.#asked.drawn(hidden);
+    if (drawn === null) return null;
+    const { head, opener } = drawn.what;
+    return { head, question: L.approveCommit(L.shortCommit(head)), action: L.approve, waits: drawn.waits, opener };
   }
 
   // John confirmed: the head he was asked about is approved, and the
   // question closes first. It says whether the press was taken: not while
   // the act waits, the question then left standing, and not with none asked.
   confirm(): boolean {
-    const asked = this.#asked;
-    if (asked === null || this.#still.waits()) return false;
-    this.#close();
-    this.#review.approve(asked.head).catch((error: unknown) => this.#fault(error));
+    const asked = this.#asked.confirm();
+    if (asked === null) return false;
+    this.#review.approve(asked.head).catch((error: unknown) => this.#asked.fault(error));
     return true;
   }
 
   // Cancel, Escape, the scrim and the close button: the question closes and nothing is sent. It says whether one stood.
   cancel(): boolean {
-    return this.#close();
+    return this.#asked.cancel();
   }
 
   // The screen has gone: the question goes with it, no change of the review is heard and nothing is asked again.
   gone(): void {
-    this.#gone = true;
-    this.#asked = null;
+    this.#asked.gone();
     this.#unsubscribe();
-  }
-
-  // Closes the question, if one stands, and says whether one did. What is
-  // held goes first, and the listeners are told after.
-  #close(): boolean {
-    if (this.#asked === null) return false;
-    this.#asked = null;
-    this.#moved();
-    return true;
-  }
-
-  // Tells the listeners of an open or a close. What one throws is handed on, and whoever opened or closed goes on.
-  #moved(): void {
-    try {
-      this.changes.set(this.changes.get() + 1);
-    } catch (error) {
-      this.#fault(error);
-    }
-  }
-
-  // Hands `error` on. What `onFault` throws in turn has nowhere further to go.
-  #fault(error: unknown): void {
-    try {
-      this.#onFault?.(error);
-    } catch {
-      // Nothing is left to tell.
-    }
   }
 }

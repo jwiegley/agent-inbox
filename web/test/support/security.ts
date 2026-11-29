@@ -41,7 +41,7 @@ function historyHash(seq: number): string {
 }
 
 // The records `from` to `to` of a chain, each body hash the SHA-256 of the
-// text `record <seq>`, each `op` "answer" and the three ids null. They are
+// text `record <seq>`, each `op` "answer" and the four ids null. They are
 // linked from `start` where one is given, and otherwise from the record before
 // `from` of the history that begins at genesis. None for a `to` below `from`.
 export async function chain(from: number, to: number, start?: AuditCheckpoint): Promise<AuditSummary[]> {
@@ -50,7 +50,7 @@ export async function chain(from: number, to: number, start?: AuditCheckpoint): 
   for (let seq = from; seq <= to; seq += 1) {
     const body = bodyOf(seq);
     previous = linkOf(previous, body);
-    records.push({ seq, body_sha256: body, hash: previous, op: "answer", device_id: null, answer_id: null, message_id: null });
+    records.push({ seq, body_sha256: body, hash: previous, op: "answer", device_id: null, answer_id: null, message_id: null, write_id: null });
   }
   return records;
 }

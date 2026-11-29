@@ -29,7 +29,8 @@ of a move that a request made keeps the request's signature.
   hold dropped after `applied`, `not_sent`, with the line it gives; a drop that cannot be written is an applier's
   failure too, settled by what it left (the coordinator's ruling on Task 35c, in 40d). A hold of 0 is applied by the
   call that placed it, without waiting for the loop's next look (C3.1: it takes effect at once).
-- `cancel` undoes a hold for the device that placed it (C3.3).
+- `cancel` undoes a hold for the device that placed it (C3.3). `standing` names the hold of an op on a target that
+  still waits, for a call that places no second one beside it (C3.4's Digest).
 - `drop_for_target` drops the holds on an item that resolved on outside evidence during its hold, as the engine's
   listener (`attach`), saying why by the winner's line of C11.1 (§6.8); an answer of the app's that the winner names as
   its own is no answer that lost, and its hold is left, and so is a batch's, whose op's applier passes over each of its
@@ -164,6 +165,14 @@ class Holds:
             with contextlib.suppress(RuntimeError):  # no loop runs: the next tick applies it
                 asyncio.get_running_loop().call_soon(self._take_effect, hold_id, now)
         return hold
+
+    def standing(self, op: str, target: str) -> dict | None:
+        """The hold of the op `op` on `target` that still waits, as C2.3's Hold, whichever device placed it; None while
+        none does. A hold waits while it is `held`: one applied as it fell due, undone or dropped waits no longer, so
+        that this never names a hold that can no longer take effect or be undone. Of several, the first in due order.
+        It reads and changes nothing: who may undo the hold it names is `cancel`'s rule."""
+        pending = self._pending("AND op = ? AND target = ?", (op, target))
+        return _hold_json(self._row(pending[0])) if pending else None
 
     def cancel(self, hold_id: str, device_id: str, now: float, *, request_sig: dict | None = None) -> dict:
         """Undo the hold `hold_id` for `device_id`, the device that placed it, while it is held, and return C3.3's body,

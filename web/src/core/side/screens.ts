@@ -17,12 +17,15 @@
 // to is pushStep's.
 //
 // And the chat that a row of the Fleet's list or a detail opens (S7.8, S11;
-// C3.4): one function for the key and the button alike (openFleetChat), with
+// C3.4): one function for the key and the button alike (openFleetChat),
+// which asks by the one opener of every list (app/openChat.ts), with
 // the name of what stands on top that its arrival is judged by (topKey); the
 // item a panel of a detail opens by its title (openPanelItem), and which
 // item a side screen stands over, for a title that is the way back to it
 // (itemUnder); and the control that opened a pushed screen, as it is found
 // again when the screen has gone (openerMark, openerAmong).
+import { openChatFromList } from "../app/openChat";
+import type { ChatAsker } from "../app/openChat";
 import type { HistoryState, Route } from "../app/routes";
 import type { InboxSession } from "../app/session";
 import type { JsonValue } from "../wire/json";
@@ -109,16 +112,18 @@ export function topKey(screen: SideScreen | null): string {
 // Opens the chat of `target`, a session's or a steward's session's, from the
 // Fleet's list or from a detail, and pushes the chat's screen (S7.8, S11).
 //
-// hera is asked through the fleet's model, which always asks it, and asks
-// nothing for a target with no session. No chat comes with the line to
-// show, which goes to the session's passing line, the page's notice: hera's
-// refusal as it stands, the connection's line, or, for a target with no
-// session, that it has none to chat with. A chat whose path cannot be had
-// puts the line the session gives for it there too, as it is given
-// (`tagOf`): hera's own line for a read it refused for its rate, a second
-// time or with a long wait, and else that the item opens when hera answers.
-// The read for the path is one of the session's whole reads, so the chat's
-// screen that then opens is served by it.
+// hera is asked by the one opener of a chat asked from a list
+// (openChatFromList of app/openChat.ts), as the Fleet's: it asks through
+// the fleet's model, which always asks hera, and asks nothing for a target
+// with no session. No chat comes with the line to show, which that opener
+// puts on the session's passing line, the page's notice: hera's refusal as
+// it stands, the connection's line, or, for a target with no session, that
+// it has none to chat with. A chat whose path cannot be had puts the line
+// the session gives for it there too, as it is given (`tagOf`): hera's own
+// line for a read it refused for its rate, a second time or with a long
+// wait, and else that the item opens when hera answers. The read for the
+// path is one of the session's whole reads, so the chat's screen that then
+// opens is served by it.
 //
 // Each of the two waits may last seconds. So what stood on top when the chat
 // was asked for is noted first (`shownNow`: topKey's name, or null once the
@@ -129,20 +134,13 @@ export function topKey(screen: SideScreen | null): string {
 // after the purge. The chat is then pushed at its own tag's path with its id
 // and nothing else, as the stream's own Chat pushes it, and as a chat that
 // was not held: no held Chat's return stands over it.
-export async function openFleetChat(session: Pick<InboxSession, "fleet" | "tagOf" | "line" | "shows" | "heldChatPushed">, target: FleetKeyTarget,
-  shownNow: () => string | null, push: (to: Route, state: JsonValue) => void): Promise<void> {
+export async function openFleetChat(session: ChatAsker & Pick<InboxSession, "shows" | "heldChatPushed">, target: FleetKeyTarget, shownNow: () => string | null,
+  push: (to: Route, state: JsonValue) => void): Promise<void> {
   const asked = shownNow();
-  const opened = await session.fleet.openChat(target.chatSession);
-  if (opened.chatId === null) {
-    if (opened.line !== null) session.line.set(opened.line);
-    return;
-  }
-  const found = await session.tagOf(opened.chatId);
-  if (found.tag === null) return session.line.set(found.line);
-  const tag = found.tag;
-  if (!chatArrives(asked, shownNow()) || !session.shows.get()) return;
+  const opened = await openChatFromList(session, { item: null, sessionId: target.chatSession, from: "fleet" });
+  if (opened.chatId === null || !chatArrives(asked, shownNow()) || !session.shows.get()) return;
   session.heldChatPushed.set(null);
-  push({ name: "item", tag }, { v: 1, item_id: opened.chatId });
+  push({ name: "item", tag: opened.tag }, { v: 1, item_id: opened.chatId });
 }
 
 // The tag of the item a side screen on `route` stands over, for a panel's
@@ -151,8 +149,12 @@ export async function openFleetChat(session: Pick<InboxSession, "fleet" | "tagOf
 // very item in front (`front`: what that screen says, its tag null once its
 // pass has ended) or has not said yet (`front` null). Null on every other
 // route; and null where the pass has moved the item's screen on to another
-// item, or has ended: the route keeps the tag its pass began at (pushStep),
-// so Back would then show the item the pass is at and not the route's.
+// item, or has ended. The item's entry follows its pass (passOwed and
+// passStep of app/routes.ts, since the parity pass's Task 19), but not
+// while a side screen's entry is in front, where the page cannot write the
+// entry beneath, nor once the pass has ended: the route then names the item
+// the pass showed before, so Back would show the item the pass is at, or
+// none, and not the route's.
 export function itemUnder(route: Route, front: { tag: string | null } | null): string | null {
   if (route.name !== "item") return null;
   return front === null || front.tag === route.tag ? route.tag : null;

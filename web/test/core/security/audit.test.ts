@@ -8,7 +8,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { canonicalBytes } from "../../../src/core/canonical";
 import { chainPruned } from "../../../src/core/security/alarms";
-import { GENESIS, START, link, verify } from "../../../src/core/security/audit";
+import { GENESIS, START, link, verified, verify } from "../../../src/core/security/audit";
 import type { AuditCheckpoint } from "../../../src/core/security/audit";
 import type { AuditBase, AuditSummary } from "../../../src/core/wire/sync";
 import { sha256Hex } from "../../support/node";
@@ -22,7 +22,7 @@ const B4 = "ff8ceda1b50bddc5921e6c4b26c7513487cac705c69816f90f22fc39fa5f4860";
 const H4 = "dbc9d78b131b41274fd322326cef371895a9c606948f8defd8ba42599fb524ec";
 
 function rec(seq: number, body: string, hash: string, op = "answer"): AuditSummary {
-  return { seq, body_sha256: body, hash, op, device_id: null, answer_id: null, message_id: null };
+  return { seq, body_sha256: body, hash, op, device_id: null, answer_id: null, message_id: null, write_id: null };
 }
 
 function ok(seq: number, hash: string): unknown {
@@ -93,7 +93,7 @@ describe("AuditBaseTests.swift", () => {
     // The alarm that verdict raises, of the seq it carries: its id and its kind are a break's.
     const seq = verdict.type === "prunedPastCheckpoint" ? verdict.seq : -1;
     expect(chainPruned(seq, AT)).toStrictEqual({ id: "chain:10", kind: "chainBroken", text: "The audit was pruned past this device's checkpoint at record 10.",
-      raised_at: AT, acknowledged_at: null, device_id: null });
+      raised_at: AT, acknowledged_at: null, device_id: null, adopt: null });
     // Going on from the base: an empty page moves the checkpoint to the base,
     // and a page that does not link to the base's hash breaks at its first
     // record, after the alarm.
@@ -239,6 +239,28 @@ describe("the chain, this client's own cases (C4.5, C2.4)", () => {
     expect(await verify([], { seq: 905, hash: h }, null, 905)).toEqual(ok(905, h));
     expect(await verify([], { seq: 905, hash: h }, null, null)).toEqual(ok(905, h));
     expect(await verify([], START, null, 0)).toEqual(ok(0, A1.h0));
+  });
+
+  // What John's Acknowledge of a break adopts is the record the chain broke
+  // at (J50; W7's Task 47): the check gives it beside its verdict, which
+  // names the record's seq alone, and gives none where the verdict holds no
+  // break.
+  it("theCheckNamesTheRecordItBrokeAt", async () => {
+    const second = rec(2, A1.b2, A1.h1);
+    const found = await verified([rec(1, A1.b1, A1.h1), second], START, null, null);
+    expect(found.verdict).toEqual({ type: "broken", atSeq: 2 });
+    expect(found.broken).toBe(second);
+    // A chain that holds, and an audit that ends before the checkpoint, whatever its records: no record broke.
+    expect(await verified([R1, R2], START, null, 2)).toEqual({ verdict: ok(2, A1.h2), broken: null });
+    expect(await verified([rec(413, A1.b1, A1.h1)], { seq: 905, hash: A1.h2 }, null, 412)).toEqual({ verdict: { type: "endsBeforeCheckpoint", seq: 905 }, broken: null });
+    // A prune past the checkpoint whose remainder breaks: the remainder's record, inside the prune's verdict; and none where the remainder holds.
+    const remainder = rec(3, B3, A1.h1);
+    const pruned = await verified([remainder], { seq: 1, hash: A1.h1 }, { seq: 2, hash: A1.h2 }, null);
+    expect(pruned.verdict).toEqual({ type: "prunedPastCheckpoint", seq: 1, then: { type: "broken", atSeq: 3 } });
+    expect(pruned.broken).toBe(remainder);
+    expect(await verified([R3], { seq: 1, hash: A1.h1 }, { seq: 2, hash: A1.h2 }, null)).toEqual({ verdict: { type: "prunedPastCheckpoint", seq: 1, then: ok(3, H3) }, broken: null });
+    // `verify` is that check's verdict.
+    expect(await verify([rec(1, A1.b1, A1.h1), second], START, null, null)).toEqual(found.verdict);
   });
 
   it("aCheckpointWhoseSeqIsNoNumberNeverStartsAtTheBase", async () => {

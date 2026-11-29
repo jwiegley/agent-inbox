@@ -511,7 +511,11 @@ export function decodeStewardDetail(raw: JsonValue, path: string = ""): StewardD
 }
 
 // The pane's answer that `raw` spells, `path` being the place of `raw` in its
-// document. Its text is kept as it came (C0.4).
+// document. Its text is kept as it was read (C0.4): the pane's call has its
+// body read with each lone surrogate as U+FFFD (the `parse` of `pane` in
+// net/endpoints.ts; parseJson of json.ts), so a pane that held one reaches
+// this with the mark in its place and is read like any other. A value handed
+// here that still holds one is refused at its place, as everywhere.
 export function decodePane(raw: JsonValue, path: string = ""): PaneResponse {
   const pane = asObject(raw, path);
   return {

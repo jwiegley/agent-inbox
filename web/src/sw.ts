@@ -9,11 +9,11 @@
 // The worker holds no key and calls nothing of the API. It caches one
 // bundle's files, at install, and answers a navigation with the network's
 // index whenever hera gives one in time. A new worker waits beside the old
-// one until the page tells it to take over (9.3): it does not skip its wait
-// at install, and it takes no page that it did not load, so a page loaded
-// before the first worker stays without one until its next load. A push
-// shows a card whatever it carries, and nothing of it is used before its
-// whole shape was checked (10.2).
+// one until a page asks it, by its own bundle's name, to take over (9.3):
+// it does not skip its wait at install, and it takes no page that it did
+// not load, so a page loaded before the first worker stays without one
+// until its next load. A push shows a card whatever it carries, and nothing
+// of it is used before its whole shape was checked (10.2).
 //
 // The build emits this file as /sw.js, a script of its own that loads no
 // other: its files under src/sw/ are built into it. The stamp puts the
@@ -76,7 +76,7 @@ self.addEventListener("fetch", (event) => {
 });
 
 self.addEventListener("message", (event) => {
-  onMessage(event.data, () => void self.skipWaiting());
+  onMessage(event.data, BUNDLE, () => void self.skipWaiting());
 });
 
 self.addEventListener("push", (event) => {

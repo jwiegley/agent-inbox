@@ -6,18 +6,22 @@
 // rule of the policy, asked another origin for anything, threw, or wrote an
 // error to the console. And what more than one spec needs beside them: the
 // one clock that paces the loads of a run against the gateway's limit by
-// address, the waits, and the trial of a markup sink with the report that the
-// guard keeps of it. And two things that keep one test's pairings out of the
-// next: a profile of a test's own has its devices revoked when it is closed,
-// and the alarm of a new device that stands on the worker's profile, and no
-// other alarm, is acknowledged before each test's page runs the client.
+// address, the pace of a device's showings of the History against the pages
+// that hera gives it, the waits, and the trial of a markup sink with the
+// report that the guard keeps of it. And two things that keep one test's
+// pairings out of the next: a profile has its devices revoked when it is
+// closed, a test's own
+// and the worker's alike, and the alarm of a new device that stands on the
+// worker's profile, and no other alarm, is acknowledged before each test's
+// page runs the client. And the watch of the fixture fleet's loop: a test of
+// a run with a fleet begins only while the loop's process is there.
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test as base, expect } from "@playwright/test";
 import type { BrowserContext, BrowserType, ConsoleMessage, Page, Request, ViewportSize } from "@playwright/test";
 import { ALARM_STORE, acknowledgeNewDevices } from "./support/alarms";
 import { readEnv } from "./support/env";
-import { revoke, startPair, uniqueName } from "./support/gateway";
+import { isLoop, revoke, startPair, uniqueName } from "./support/gateway";
 
 export interface Profile { context: BrowserContext; deviceId: string }
 // `console` holds every message of the console whose type is `error`, in the
@@ -35,15 +39,18 @@ let current: Guard | null = null;
 // neither the call nor the limit: the call, hera's own answer, which says
 // the limit by its code and the wait it asks, and what the worker's contexts
 // had asked of hera in the minute before, since hera gives a device 30 reads
-// of an item a minute, the rows on screen among them, and an address 300
-// requests (gateway/agent_inbox/limits.py). A note changes no verdict: the
-// test fails by the guard's lists, as before.
+// of an item a minute, the rows on screen among them, and the run's gateway
+// an address 3,000 requests (gateway/agent_inbox/limits.py; the setup's
+// `address_per_minute`). A note changes no verdict: the test fails by the
+// guard's lists, as before.
 interface Refused { call: string; before: string; said: string }
 let refused: Refused[] = [];
 // Each request of each context of the worker in the last minute: when, by which context, and what.
 const MINUTE_MS = 60_000;
 const asked: { at: number; context: number; method: string; path: string }[] = [];
 let contexts = 0;
+// The number that `asked` knows each watched context by.
+const serials = new WeakMap<BrowserContext, number>();
 
 // A request of the context `context`, kept for a minute.
 function noteAsked(context: number, method: string, url: URL): void {
@@ -175,14 +182,16 @@ export function cutByLoads(): readonly string[] {
   return cut;
 }
 
-// The gateway gives one address 300 requests a minute, with bursts of 60
+// A gateway gives one address 300 requests a minute, with bursts of 60
 // (gateway/README.md, "Limits"), and answers 429 beyond them; a page that was
 // loaded then is hera's refusal as text. Every test of a run comes from one
-// address. A load of the page is six requests at the most: the page, its
-// script, its style sheet, the sync, the stream and the worker's script. So a
-// load that is one of many in a row waits until 1,500 ms have passed since
-// the load before it, in which the address earns 7.5 requests, more than the
-// load spends.
+// address, so the run's own gateway is given ten times that by its
+// gateway.toml, 3,000 a minute with bursts of 600 (`address_per_minute`,
+// which the development gateway alone reads; global-setup.ts). A load of the
+// page is six requests at the most: the page, its script, its style sheet,
+// the sync, the stream and the worker's script. So a load that is one of
+// many in a row waits until 150 ms have passed since the load before it, in
+// which the address earns 7.5 requests, more than the load spends.
 //
 // The clock is one for the worker, and the run has one worker
 // (playwright.config.ts): a worker loads this module once, whichever specs it
@@ -195,11 +204,11 @@ export function cutByLoads(): readonly string[] {
 // than six requests: the worker installs then, and its install asks for the
 // build's list, the index and every file of the list, some fifteen requests
 // with the manifest and the icon that such a page asks for. So that load
-// moves the clock on by the 3 s in which the address earns fifteen, and
+// moves the clock on by the 300 ms in which the address earns fifteen, and
 // pairIn's own load is a paced one: a spec that pairs profile after profile
 // under the worker keeps inside the limit by that alone.
-const BETWEEN_LOADS_MS = 1_500;
-const WORKER_INSTALL_MS = 3_000;
+const BETWEEN_LOADS_MS = 150;
+const WORKER_INSTALL_MS = 300;
 let lastLoadAt = 0;
 
 // Before a load of `page` (`goto` or `reload`) that is one of many in a row:
@@ -208,6 +217,69 @@ export async function paced(page: Page): Promise<void> {
   const wait = lastLoadAt + BETWEEN_LOADS_MS - Date.now();
   if (wait > 0) await page.waitForTimeout(wait);
   lastLoadAt = Date.now();
+}
+
+// hera gives a device ten pages of its history at once and one more every
+// 6 s (HISTORY_PER_MINUTE and HISTORY_BURST of gateway/agent_inbox/limits.py),
+// and answers 429 beyond them, for which the browser writes a line that the
+// guard fails a test by. A showing of the History reads one page, and goes
+// on by the cursor for up to five while the rows of a page left the stream
+// today (HISTORY_PAGES_AT_ONCE of src/core/history/model.ts): on a new fleet
+// that is one page, and late in a whole run, whose every item left the
+// stream today, five. So a device that shows the History from one freshly
+// loaded document after another, as the worker's own does where a spec walks
+// the routes or sweeps the screens, spends its ten pages in two showings (the
+// whole run of 2026-11-27: e2e/policy.spec.ts in chromium-phone, behind the
+// sweeps of e2e/look.spec.ts). So does a device of a test's own that shows
+// the History, searches it, and shows it again after a purge: five pages, one
+// and five inside two seconds (the whole run of 2026-11-28:
+// e2e/offline.spec.ts in chromium-desktop). The History's model reads again
+// by itself only 60 s after its last read began, which hera's pace has
+// earned back by then: what spends the ten is a showing in a new document,
+// by a load or in the next test's page, and a showing after a purge.
+//
+// So every shared way to the History waits here first: `openHistory` of
+// support/appPage.ts, the row `history` of SCREENS (support/look.ts), and
+// the specs that press the entry or load the path themselves
+// (e2e/policy.spec.ts, e2e/look.spec.ts); and a test that has the History
+// shown again after a purge calls this before the page is shown.
+//
+// A device that has asked for fewer than five pages in the last minute has
+// six of its ten to spend at the least, since a minute earns ten: a showing's
+// five fit. What a context asked is in `asked`, by its number, every request
+// of it as watch() saw it sent, which is when hera counts it, a search's
+// page and a page whose request was aborted among them.
+const HISTORY_PATH = "/v1/history";
+const HISTORY_PAGES_A_SHOWING = 5;
+// How long past the minute a wait ends, so that the page it waited out is a minute old by hera's clock too.
+const PAST_THE_MINUTE_MS = 250;
+
+// When the context numbered `context` asked for each page of the history within the minute before `now`, the oldest first.
+function historyAsked(context: number, now: number): number[] {
+  return asked.filter((one) => one.context === context && one.method === "GET" && one.path.split("?")[0] === HISTORY_PATH && now - one.at < MINUTE_MS).map((one) => one.at);
+}
+
+// Before `page` shows the History, by a load at its path, by a press of its
+// entry, or by being shown again after a purge with the History in front:
+// waits until the page's context has asked hera for fewer than
+// five pages of the history in the last minute, a minute at the most where
+// nothing asks meanwhile. The time waited is the pacing's and none of the
+// test's: the test's limit is moved on by as much. A context that these
+// fixtures do not watch has no record, and nothing is waited for.
+export async function historyPaced(page: Page): Promise<void> {
+  const context = serials.get(page.context());
+  if (context === undefined) return;
+  // Two waits at the most: a context that still asks for five pages in each minute while this waits is at fault (a
+  // read tried again and again), and the wait would otherwise never end, with no limit of the test's to end it.
+  for (let waits = 0; ; waits += 1) {
+    const now = Date.now(), pages = historyAsked(context, now);
+    if (pages.length < HISTORY_PAGES_A_SHOWING) return;
+    if (waits === 2) throw new Error("historyPaced: after two waits the context still asked for " + String(pages.length) + " pages of the history in the last minute");
+    // Once the fifth newest of them is a minute old, four are left.
+    const wait = (pages[pages.length - HISTORY_PAGES_A_SHOWING] ?? now) + MINUTE_MS + PAST_THE_MINUTE_MS - now;
+    base.info().setTimeout(base.info().timeout + wait);
+    await page.waitForTimeout(wait);
+  }
 }
 
 // Every page of `context`, now and later, reports to the guard, and each load of one moves the clock of `paced`:
@@ -228,6 +300,7 @@ async function watch(context: BrowserContext, origin: string, installs: boolean,
     if (message.type() === "error") current?.console.push(text);
   });
   const serial = ++contexts;
+  serials.set(context, serial);
   let first = installs;
   context.on("request", (request) => {
     if (request.isNavigationRequest()) {
@@ -496,8 +569,8 @@ export function assignMarkup(): string {
 // The path of the gateway's origin at which a page reaches the origin's
 // database with none of the client's code: the build's list, which is JSON.
 const BARE_PATH = "/build.json";
-// What one request earns back of the gateway's limit by address, 300 a minute.
-const ONE_REQUEST_MS = 200;
+// What one request earns back of the run's gateway's limit by address, 3,000 a minute.
+const ONE_REQUEST_MS = 20;
 
 // WebKit's report of its own viewer: it shows a file that is no page as text,
 // in an element that it styles by an attribute of its own making, and the
@@ -512,7 +585,8 @@ const VIEWER_REPORT = "style-src-attr inline";
 // of any other kind is left exactly as it is: a broken or rewound chain or
 // a stranger's answer that the product raised on this profile, by a fault
 // or by a test, stands in the next test's page, and a spec that raises one
-// clears it itself through the page's own Acknowledge. The page is left at
+// raises it on a device of its own or clears it itself through the page's
+// own Acknowledge, which a rewound chain's alarm has not. The page is left at
 // that path. Its load is one request of the address's limit and no load of
 // the client, so the clock of `paced` is moved by one request's worth and
 // no further. In WebKit (`engine`) the load leaves the viewer's one report
@@ -532,11 +606,33 @@ async function quiet(page: Page, engine: string, guard: Guard): Promise<void> {
   lastLoadAt = Math.max(before, Date.now() - BETWEEN_LOADS_MS + ONE_REQUEST_MS);
 }
 
-export const test = base.extend<{ fresh: BrowserContext; guard: Guard }, { profile: Profile; pageWorker: PageWorker }>({
+// The line a test fails by where the fixture fleet's loop is gone: it names the process that the run's file names.
+function loopGone(pid: number): string {
+  return "the fixture fleet's loop is gone (pid " + String(pid) + "): every later test of this run would fail for it";
+}
+
+// The watch of the fixture fleet's loop, which the automatic fixture
+// `loopAlive` makes before each test of a run with a fleet: the loop's
+// process is looked for by the process id that the run's file names and by
+// nothing else (`ps -p <pid>`, isLoop of support/gateway.ts, which reads the
+// exit status and the command line and no letter of a state), and where it
+// is gone this throws the line that names it. A loop says a pass that fails
+// and goes on, and ends by itself at the fifth in a row (gateway/README.md,
+// step 3); a fleet without its loop asks nothing and types nothing, so that
+// every test after its end would fail for it, or pass against a fleet that
+// stands still. A run without a fleet has no loop, and nothing is looked for.
+export function loopMustRun(): void {
+  const env = readEnv();
+  if (env.fleet && !isLoop(env.loopPid, env.stateDir)) throw new Error(loopGone(env.loopPid));
+}
+
+export const test = base.extend<{ fresh: BrowserContext; guard: Guard; loopAlive: void }, { profile: Profile; pageWorker: PageWorker }>({
   // No worker over a page, unless the spec's file allows it (PageWorker, above).
   pageWorker: ["block", { option: true, scope: "worker" }],
 
-  // The worker's own profile, paired once, before the first test that uses it.
+  // The worker's own profile, paired once, before the first test that uses it. The devices that were paired in it,
+  // the worker's own by its id among them, are revoked once it is closed, as a test's own profile's are (`fresh`,
+  // below), whatever became of the worker and of the close: no worker leaves an active device in hera's roster.
   profile: [async ({ playwright, browserName, pageWorker }, use, worker) => {
     const opened = await open(playwright[browserName], worker.project.use, "profile", pageWorker);
     try {
@@ -544,9 +640,19 @@ export const test = base.extend<{ fresh: BrowserContext; guard: Guard }, { profi
       await paired.page.close();
       await use({ context: opened.context, deviceId: paired.deviceId });
     } finally {
-      await opened.close();
+      try {
+        await opened.close();
+      } finally {
+        for (const deviceId of pairedIn.get(opened.context) ?? []) revoke(deviceId);
+      }
     }
   }, { scope: "worker" }],
+
+  // On every test, before it begins: in a run with a fleet, the fleet's loop must be there (loopMustRun).
+  loopAlive: [async ({}, use) => {
+    loopMustRun();
+    await use();
+  }, { auto: true }],
 
   // On every test. Whatever is left in one of the four lists fails the test,
   // unless the test emptied the list itself after asserting on it.

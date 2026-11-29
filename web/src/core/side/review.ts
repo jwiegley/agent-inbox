@@ -47,10 +47,10 @@
 // that it shows what hera lists now: after one taken what is left, and after
 // one hera refused the review as it stands, with its new head. The line of
 // an approval that failed stays after that read.
+import { failedLine } from "../item/answerFlow";
 import type { AnswerFlow, CallResult } from "../item/answerFlow";
 import { approveRouter, routerReview } from "../net/endpoints";
 import { Cell } from "../observe";
-import { isHerasOwn } from "../wire/refusal";
 import type { CommitInfo, FileDiff, RouterReview } from "../wire/review";
 
 // What the screen draws. A view is set whole, once for each change, and one
@@ -183,9 +183,9 @@ export class ReviewModel {
     return true;
   }
 
-  // The line of a call that failed: hera's own reason as it stands, else the connection's line.
+  // The line of a call that failed: hera's own reason as it stands (`failedLine`, the one reader of it), else the connection's line.
   #lineOf(reply: Failed): string {
-    return reply.type === "refused" && isHerasOwn(reply.refusal) ? reply.refusal.error.reason : this.#deps.offlineLine();
+    return failedLine(reply) ?? this.#deps.offlineLine();
   }
 
   // Whether any file's diff of the review held is altered.

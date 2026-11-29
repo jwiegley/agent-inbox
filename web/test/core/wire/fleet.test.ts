@@ -11,7 +11,7 @@
 // the Fleet's rows say: a row is made here only of what the case decoded.
 import { describe, expect, it } from "vitest";
 import * as L from "../../../src/core/lines";
-import { sessionDetail, sessionsRead, stewardDetail } from "../../../src/core/net/endpoints";
+import { fleet, history, openItems, pane, readItem, sessionDetail, sessionsRead, startChat, stewardDetail, typeDigest } from "../../../src/core/net/endpoints";
 import type { FleetClock } from "../../../src/core/side/clock";
 import { conductorRow, sessionRow, topicRow } from "../../../src/core/side/rows";
 import { targetOf } from "../../../src/core/side/sections";
@@ -27,7 +27,7 @@ import type { JsonObject, JsonValue } from "../../../src/core/wire/json";
 import { parseWireTime } from "../../../src/core/wire/time";
 import { AT, IDS, detailBody, fleetBody, fleetFull, fleetWords, paneBody, readsBody, stewardBody } from "../../support/fleetSamples";
 import { T0 } from "../../support/keys";
-import { fixture } from "../../support/node";
+import { fixture, readText } from "../../support/node";
 
 // The zone of every clock time a row reads here: T0 is 14:20:05 there.
 const LA = "America/Los_Angeles";
@@ -670,6 +670,46 @@ describe("the plan's own cases", () => {
     expect(pane.text).toBe(text);
     expect(Array.from(pane.text)).toEqual(Array.from(text));
     expect(refusal(() => decodePane(paneBody(IDS.ares, "$ make\ud800"), "pane")).message).toBe("dataCorrupted at pane.text");
+  });
+
+  // W7's Task 26 (W4's parked `a lenient reader for pane text that holds a
+  // lone surrogate`): hera's sanitizer serves none (C0.4), but a pane that
+  // held one was a body the strict reader refused whole, so that the pane
+  // read the offline line at every poll while hera was live. The pane's
+  // answer alone is read with the reader's one option: each lone surrogate
+  // of a string is U+FFFD, the mark a pane's drawing gives it anyway, and
+  // everything else of the text is as it came. A pair is one character, and
+  // stays.
+  it("aPaneThatHoldsALoneSurrogateIsRead", () => {
+    const body = (text: string): string => '{"session_id":"' + IDS.ares + '","text":"' + text + '","captured_at":"' + AT + '","lines":2}';
+    const read = (text: string): string => decodePane(parseJson(body(text), { loneSurrogates: "replace" })).text;
+    expect(read("$ make\\ud800\\nok \\udfff\\ud83d")).toBe("$ make\uFFFD\nok \uFFFD\uFFFD");
+    expect(read("a\\udc00\\ud800b")).toBe("a\uFFFD\uFFFDb");                    // a low one before a high one is two alone
+    expect(read("e\\u0301 \\ud83d\\ude00 **x**  ")).toBe("e\u0301 \u{1F600} **x**  ");  // a pair, a combining mark and the spaces stay as they came
+    // The endpoint is the one that asks for it, and the client reads its answer so.
+    expect(pane(IDS.ares).parse).toEqual({ loneSurrogates: "replace" });
+    // What else the wire does not carry is still refused: a number that is no safe integer, a key with a lone surrogate, and text that is not JSON.
+    for (const torn of [body("ok").replace('"lines":2', '"lines":2.5'), body("ok").replace('"lines":2', '"lines":2,"\\ud800":1'), body("ok").slice(1)])
+      expect(refusal(() => parseJson(torn, { loneSurrogates: "replace" })).message, torn).toBe("dataCorrupted");
+  });
+
+  // Every other answer is read as before: the strict reader refuses a
+  // document that holds a lone surrogate, and no other call of the fleet's,
+  // nor any call at all, asks for the option.
+  it("everyOtherAnswerStillRefusesOne", () => {
+    const torn = '{"session_id":"' + IDS.ares + '","text":"$ make\\ud800","captured_at":"' + AT + '","lines":2}';
+    expect(refusal(() => parseJson(torn)).message).toBe("dataCorrupted");
+    const detail = swap(JSON.stringify({ ...(detailBody(IDS.ares) as JsonObject), doing: "cut HALF" }), "HALF", "\\ud83d");
+    expect(refusal(() => decodeSessionDetail(parseJson(detail))).message).toBe("dataCorrupted");
+    // Read with the pane's option, the same document is a detail like any other: the option is the reader's, and no decoder's.
+    expect(decodeSessionDetail(parseJson(detail, { loneSurrogates: "replace" })).doing).toBe("cut \uFFFD");
+    for (const [name, endpoint] of [["fleet", fleet()], ["sessionsRead", sessionsRead([IDS.ares])], ["sessionDetail", sessionDetail(IDS.ares)],
+      ["stewardDetail", stewardDetail("nix-steward", true)], ["typeDigest", typeDigest("nix-steward", 3000)], ["startChat", startChat(IDS.ares)],
+      ["readItem", readItem("qna:0123456789ab")], ["history", history({})], ["openItems", openItems()]] as const)
+      expect(endpoint.parse, name).toBeUndefined();
+    // The option is named once in the client's sources: at the pane's call.
+    const sources = ["net/endpoints.ts", "net/client.ts", "net/sse.ts", "side/pane.ts", "side/fleetModel.ts", "app/session.ts"].map((file) => readText("src/core/" + file));
+    expect(sources.map((text) => text.match(/loneSurrogates: "replace"/g)?.length ?? 0)).toEqual([1, 0, 0, 0, 0, 0]);
   });
 
   // The samples as the bodies hera would serve (test/support/fleetSamples.ts), by their rules.

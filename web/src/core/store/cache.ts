@@ -10,12 +10,19 @@
 //
 // A write of a Positron snapshot reaches two other stores in that same
 // transaction, and no write reaches them otherwise (C1.6, C3.4): once an
-// item is Positron's, the draft kept under its id and every chat message
-// that waits for it in the outbox are words the stores may not hold, and
-// they leave with the write that makes the item Positron's here, so that no
-// reader finds the withheld snapshot beside them (`sweep`). The removed
-// messages are handed out once, from memory (`takeTurnedPositron`), to
-// whoever gives their text back to John.
+// item is Positron's, the draft and the letter sheet's condition kept under
+// its id, every chat message that waits for it in the outbox, and the title
+// that an answer waiting for it there was entered under, are words the
+// stores may not hold, and they leave with the write that makes the item
+// Positron's here, so that no reader finds the withheld snapshot beside them
+// (`sweep`). The removed messages are handed out once, from memory
+// (`takeTurnedPositron`), to whoever gives their text back to John.
+//
+// A record may come to stand beside a Positron snapshot all the same, after
+// the write that swept: a window that had not yet heard of the item's turn
+// wrote it, or a build before the sweep reached it left it. So the same
+// sweep is made, with no write of the cache, for every item the cache holds
+// as a Positron item, at the start of each session (`sweepPositron`).
 //
 // The store is every tab's and window's of the browser (7.8), each with a
 // sync engine of its own, so a write is conditional on where its writer
@@ -49,7 +56,7 @@ import type { JsonValue } from "../wire/json";
 import { decodeCounts } from "../wire/sync";
 import type { Counts } from "../wire/sync";
 import { committed, requested } from "./db";
-import { draftKey } from "./drafts";
+import { conditionKey, draftKey } from "./drafts";
 
 // 7.3: an entry that no sync has confirmed for 7 days is deleted at the next open.
 export const CACHE_MAX_AGE_MS = 7 * 86_400_000;
@@ -254,24 +261,43 @@ function positronIds(items: readonly Item[]): string[] {
 // one of `ids`: its own keys read `kind: "message"` and that id as `target`.
 // The device it was given under is not asked: the words of a Positron chat
 // are none the store may hold, whoever's they are. An answer is no message,
-// and stays; what it holds of the item's words, its title, is the outbox's
-// to withhold (Outbox.withholdTitle).
+// and stays; what it holds of the item's words is its title (`titledFor`).
 function waitsFor(record: unknown, ids: readonly string[]): boolean {
   if (typeof record !== "object" || record === null) return false;
   const kept: { kind?: unknown; target?: unknown } = record;
   return kept.kind === "message" && typeof kept.target === "string" && ids.includes(kept.target);
 }
 
+// Whether a record of the store `outbox` names one of `ids` as its target
+// under a title other than that id: the title the item's asker had when the
+// record was entered. A Positron item's title is text no store may hold
+// (C1.6; the design, 7.3), so such a record is rewritten under the item's
+// id, which is what an entry is titled by when its item gives no title; the
+// device it was given under is not asked. The sweep rewrites it, and the
+// outbox itself for one item (Outbox.withholdTitle): the rule is spelt here
+// alone.
+export function titledFor(record: unknown, ids: readonly string[]): record is { target: string } {
+  if (typeof record !== "object" || record === null || Array.isArray(record)) return false;
+  const kept: { target?: unknown; title?: unknown } = record;
+  return typeof kept.target === "string" && ids.includes(kept.target) && kept.title !== kept.target;
+}
+
 // What the write of the Positron snapshots `ids` takes out of the other two
 // stores, as requests of the write's own transaction `tx`, which is open
-// over them: the record `draft:<id>` of each, and every record of the outbox
-// that is a message waiting for one of them (waitsFor). The outbox has no
-// index, so it is read whole, and each deletion is asked for inside that
-// read's own event. Each record deleted joins `removed`, as the store held
-// it; they are removed only once the transaction has completed.
+// over them: the records `draft:<id>` and `condition:<id>` of each; every
+// record of the outbox that is a message waiting for one of them (waitsFor);
+// and the title of every other record of the outbox that names one of them,
+// an answer's, which becomes the item's id while the answer stays and waits
+// (titledFor). The outbox has no index, so it is read whole, and each
+// deletion and each rewriting is asked for inside that read's own event.
+// Each record deleted joins `removed`, as the store held it; they are
+// removed only once the transaction has completed.
 function sweep(tx: IDBTransaction, ids: readonly string[], removed: unknown[]): void {
   const drafts = tx.objectStore(DRAFTS);
-  for (const id of ids) drafts.delete(draftKey(id));
+  for (const id of ids) {
+    drafts.delete(draftKey(id));
+    drafts.delete(conditionKey(id));
+  }
   const outbox = tx.objectStore(OUTBOX);
   const keys = outbox.getAllKeys();
   const values = outbox.getAll();
@@ -280,9 +306,12 @@ function sweep(tx: IDBTransaction, ids: readonly string[], removed: unknown[]): 
     const records: unknown[] = values.result;
     keys.result.forEach((key, index) => {
       const record = records[index];
-      if (!waitsFor(record, ids)) return;
-      outbox.delete(key);
-      removed.push(record);
+      if (waitsFor(record, ids)) {
+        outbox.delete(key);
+        removed.push(record);
+      } else if (titledFor(record, ids)) {
+        outbox.put({ ...record, title: record.target }, key);
+      }
     });
   });
 }
@@ -436,8 +465,38 @@ export class Cache {
     }, positronIds(open));
   }
 
-  // The records of the outbox that this cache's writes have removed since
-  // this was last called, for chats that turned Positron: each as the store
+  // The sweep with no write of the cache, which the start of a session asks
+  // for: one transaction over the three stores reads every record of the
+  // cache, and for the items it holds as Positron items takes out of the
+  // drafts and the outbox what a write of their snapshots takes out
+  // (`sweep`). Nothing of the cache itself is changed, its cursor and its
+  // epoch least of all, so it asks nothing of where a writer stands. What it
+  // removed of the outbox joins what `takeTurnedPositron` hands out, once
+  // the transaction has completed. A cache that holds no Positron item
+  // sweeps nothing.
+  async sweepPositron(): Promise<void> {
+    const tx = this.#db.transaction([STORE, OUTBOX, DRAFTS], "readwrite");
+    const done = committed(tx);
+    const store = tx.objectStore(STORE);
+    const keys = store.getAllKeys();
+    const values = store.getAll();
+    const removed: unknown[] = [];
+    // Both lists are in the keys' order, and the second read's event comes after the first's.
+    values.addEventListener("success", () => {
+      const records: unknown[] = values.result;
+      const ids: string[] = [];
+      keys.result.forEach((key, index) => {
+        if (isItemKey(key) && keptAsPositron(records[index])) ids.push(key.slice(ITEM.length));
+      });
+      if (ids.length > 0) sweep(tx, ids, removed);
+    });
+    await done;
+    this.#turned.push(...removed);
+  }
+
+  // The records of the outbox that this cache's writes and its sweeps have
+  // removed since this was last called, for chats that turned Positron: each
+  // as the store
   // held it, of whatever device, in the order removed, and handed out once.
   // The cache names no device and reads no entry: the outbox's `entriesOf`
   // reads this device's messages from them, oldest first. They are kept in

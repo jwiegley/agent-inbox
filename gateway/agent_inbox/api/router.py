@@ -9,7 +9,10 @@ coordinator). The review takes no HEAD, which would run its git for nothing.
 
 The record of an approval keeps the request's signature and names its verdict, `accepted`; the record of a refusal by
 the handler names `refused` and the refusal's code under the same op, as the roster calls' do
-(`api.app._refusal_recorded`), and `audit.approvals` leaves it out. An approval holds both store paths until the
+(`api.app._refusal_recorded`), and `audit.approvals` leaves it out. An approval names no answer and no message, so its
+body names a `write_id` of the device's making (C3.1, C3.5; John's decision J54), and each of its records, accepted
+or refused, names the device that signed it and that id (`writes.signed_write`), so that a sync's summary serves both
+and the device holds an approval made in its name to its journal. An approval holds both store paths until the
 stores have been read against the new copy (`routercopy.approve`), so the guard checks it at once: the writes it holds,
 and those paused for the drift it mends, go on again without waiting for the guard's next round."""
 import asyncio
@@ -17,7 +20,8 @@ import asyncio
 from aiohttp import web
 
 from agent_inbox import ids
-from agent_inbox.api.app import DEVICE, _refusal_recorded, json_body, json_response, read_off_loop, request_sig
+from agent_inbox.api.app import DEVICE, _refusal_recorded, json_body, json_response, read_off_loop
+from agent_inbox.api.writes import named_write, signed_write
 from agent_inbox.context import Context
 from agent_inbox.routercopy import approve_async, router_status
 from agent_inbox.vocab import GatewayError
@@ -32,20 +36,27 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         return json_response(await read_off_loop(ctx.cfg, router_status))
 
     async def approve_commit(request: web.Request) -> web.Response:
-        """C3.5: `{"commit"}` becomes the router copy, in the signing device's name. A body without a commit of C0.5's
+        """C3.5: `{"commit", "write_id"}` becomes the router copy, in the signing device's name. A body without a
+        `write_id` of its form, or with one that is spent (`writes.signed_write`), or without a commit of C0.5's
         form is `malformed`; then, once no other approval is under way, the switches, `writes_disabled` and
         `breaker_tripped` (§12.7 check 3); then `unknown_commit`, `review_stale`, `review_altered` and
-        `already_approved`, as `routercopy.approve` refuses them."""
-        by = f"device:{request[DEVICE]['device_id']}"
-        with _refusal_recorded(ctx, request, "router-approve", commit=None, by=by):
-            commit = json_body(request).get("commit")
+        `already_approved`, as `routercopy.approve` refuses them. Each record names the device and the write's id,
+        where the request names one in its form."""
+        device_id = request[DEVICE]["device_id"]
+        named = {"device_id": device_id, "write_id": None, "commit": None, "by": f"device:{device_id}"}
+        with _refusal_recorded(ctx, request, "router-approve", **named):
+            body = json_body(request)
+        named["write_id"] = named_write(body.get("write_id"))
+        with _refusal_recorded(ctx, request, "router-approve", **named):
+            sig, commit = signed_write(ctx, request, body.get("write_id")), body.get("commit")
             if not (isinstance(commit, str) and ids.COMMIT.fullmatch(commit)):
                 raise GatewayError("malformed")
+        named["commit"] = commit
         async with approving:
-            with _refusal_recorded(ctx, request, "router-approve", commit=commit, by=by):
+            with _refusal_recorded(ctx, request, "router-approve", **named):
                 ctx.switches.check_writes(ctx.clock.now())
-                approved = await approve_async(ctx.db, ctx.cfg, commit, by, ctx.clock.now(), listed_only=True,
-                                               request_sig=request_sig(request))
+                approved = await approve_async(ctx.db, ctx.cfg, commit, named["by"], ctx.clock.now(),
+                                               listed_only=True, request_sig=sig)
         if ctx.copy is not None:
             await ctx.copy.check_stores(ctx.clock.now())
         return json_response(approved)

@@ -32,7 +32,7 @@ import { ItemPager, KeptOpen } from "../../../src/core/item/pager";
 import type { PagerMove, Walk } from "../../../src/core/item/pager";
 import { NO_MARKS } from "../../../src/core/stream/local";
 import { StreamModel } from "../../../src/core/stream/model";
-import { Pass, advanceNext, endLine, position } from "../../../src/core/stream/pass";
+import { Pass, advanceNext, endLine, position, unreachableHosts } from "../../../src/core/stream/pass";
 import { decodeEvent } from "../../../src/core/wire/events";
 import { decodeHealth } from "../../../src/core/wire/health";
 import type { Item } from "../../../src/core/wire/item";
@@ -94,9 +94,11 @@ function walk(pager: ItemPager, given: Given = {}): Walk {
     given.unreachable ?? UNREACHABLE);
 }
 
-// The line `pager` ends its pass on over `w`, the stored items read from the sample.
-function lineOf(pager: ItemPager, w: Walk, lastHeardMs: number | null): string | null {
-  return pager.endLine(w, (id) => ITEMS.find((one) => one.id === id) ?? null, lastHeardMs, LA);
+// The line `pager` ends its pass on over `w`, the stored items read from the
+// sample; `syncedMs` is the time of the sync that ended on what the stream
+// shows, null while none has.
+function lineOf(pager: ItemPager, w: Walk, syncedMs: number | null): string | null {
+  return pager.endLine(w, (id) => ITEMS.find((one) => one.id === id) ?? null, syncedMs, LA);
 }
 
 // A pager whose pass has ended with every item John can act on skipped, one after the other with the down chevron.
@@ -442,6 +444,42 @@ describe("ItemPagerContractTests.swift", () => {
     // Something is left: the line needs no time.
     const left = walk(pager, { order: [clioPoll, clioNotice] });
     expect(lineOf(pager, left, null)).toBe("End of stream \u00B7 2 on clio");
+  });
+
+  // W7's Task 15 (M7): the pager is told of a sync that ended on what the
+  // stream shows, and of nothing else. An ended pass over an empty order,
+  // with no such sync, reads nothing, however lately hera was heard: its
+  // caller hands null while the session's `synced` is false (screenModel.ts),
+  // as after a resync that emptied the cache. With the time of the sync that
+  // ended, the line, which reads that time.
+  it("streamClearWaitsForASyncToHaveEnded", () => {
+    const pager = new ItemPager(poll);
+    pager.show(null);
+    const empty = walk(pager, { order: [] });
+    expect([pager.hasEnded(empty), lineOf(pager, empty, null)]).toEqual([true, null]);
+    expect(lineOf(pager, empty, T0 + 4_000)).toBe("Stream clear \u00B7 synced 14:20:09");
+    // While the pass goes on there is no line, whatever sync has ended.
+    const going = new ItemPager(poll);
+    expect(lineOf(going, walk(going, { order: [] }), T0)).toBeNull();
+  });
+
+  // W7's Task 15 (M9): the hosts the gateway counts items on as unreachable
+  // are one rule, the pass's (unreachableHosts), which the pager's walk and
+  // the line the pass ends on both take: a host whose count is zero is none,
+  // and the hosts stand by name in code unit order.
+  it("theHostsCountedUnreachableAreOneRuleForThePagerAndTheEndLine", () => {
+    expect(unreachableHosts({ zeta: 1, clio: 2, hera: 0, Clio: 3 })).toEqual([["Clio", 3], ["clio", 2], ["zeta", 1]]);
+    expect(unreachableHosts({})).toEqual([]);
+    // The pager passes over an item on a host that is counted, and comes to one whose host's count is zero.
+    const pager = new ItemPager(poll);
+    const counted = walk(pager, { order: [clioPoll, notice], unreachable: { clio: 2 } });
+    const cleared = walk(pager, { order: [clioPoll, notice], unreachable: { clio: 0 } });
+    expect([pager.next(counted), pager.next(cleared)]).toEqual([notice, clioPoll]);
+    // And the line counts by the same hosts: none for a count of zero.
+    pager.show(null);
+    pager.pass.skip(notice);
+    pager.pass.skip(clioPoll);
+    expect([lineOf(pager, counted, T0), lineOf(pager, cleared, T0)]).toEqual(["End of stream \u00B7 2 on clio \u00B7 1 skipped", "End of stream \u00B7 2 skipped"]);
   });
 
   // What the pager keeps of the items it draws
