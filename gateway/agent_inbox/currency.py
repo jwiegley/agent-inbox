@@ -74,9 +74,10 @@ GONE_AFTER_S = 120.0  # rule 9: a session is gone once the listings have shown i
 _ON_ITS_WAY = ("in_hold", "sending", "saved", "waiting", "not_picked_up")
 _LEFT_WITH_SESSION = ("resolved_elsewhere", "cleared")  # the states rule 9 leaves an item in
 NOTICE_DAY_S = 86400.0  # rule 12: an event's notice, and one whose condition is no longer known open, leaves this old
-# The gateway's notices that never expire (the coordinator's ruling 5): each says that something John did not do was
-# done in his name or to his gateway, and stays until he reads it or its condition clears.
-SECURITY_CHECKS = ("answer-unsigned", "roster-unseen", "build-unapproved", "breaker", "router-drift")
+# The gateway's notices that never expire (the coordinator's ruling 5, and for `ha-refused`, the one sign of a forged
+# call, the ruling on this module's first report): each says that something John did not do was done in his name
+# or to his gateway, and stays until he reads it or its condition clears.
+SECURITY_CHECKS = ("answer-unsigned", "roster-unseen", "build-unapproved", "breaker", "router-drift", "ha-refused")
 READING_BACK_S = 3600.0  # rule 11: a chat stored closed while the model's reading was to come is looked at this long
 
 

@@ -688,9 +688,10 @@ def test_a_condition_that_cleared_keeps_its_own_reason(tmp_path):
 @pytest.mark.parametrize("check,args,event", [
     ("answer-unsigned", {"name": "iPhone"}, True), ("build-unapproved", {}, True),
     ("roster-unseen", {"name": "Tablet"}, False), ("breaker", {"cause": "rate-minute"}, False),
-    ("router-drift", {"path": "router"}, False)])
+    ("router-drift", {"path": "router"}, False),
+    ("ha-refused", {"what": "secret"}, False)])   # the one sign of a forged call: the coordinator's later ruling
 def test_a_security_notice_never_expires_open_settled_or_an_events(tmp_path, check, args, event):
-    assert check in SECURITY_CHECKS and len(SECURITY_CHECKS) == 5
+    assert check in SECURITY_CHECKS and len(SECURITY_CHECKS) == 6
     ctx, engine, notices = noticed(tmp_path)
     notice = notices.once(check, T0, **args) if event else notices.open(check, T0, **args)
     ticks(engine, listing(T0 + 5), listing(T0 + 2 * DAY))
