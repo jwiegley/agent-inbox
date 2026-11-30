@@ -51,7 +51,7 @@ const NOT_READ = "Answer in the pane or on Discord: the steward has not read the
 const CLIO_MENU = "qna:c1c2c3c4c5c6";
 const CLIO_NOTICE = "page:00112233445566778899aabbccddeeff";
 // The mark hera gives an item that is answered in the pane alone.
-const NEEDS_PANE = "Labels differ: answer in the pane.";
+const NEEDS_PANE = "Labels differ: answer at the terminal.";
 // For how long before now the host of the unreachable items has been out of reach.
 const DOWN_FOR_MS = 3_600_000;
 
