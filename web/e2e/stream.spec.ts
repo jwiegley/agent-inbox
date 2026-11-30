@@ -1992,6 +1992,9 @@ test("aSwipeBegunInsideTheListsSettleTimeSendsNothing", async ({ fresh, guard, b
   // (LIST_SETTLE_MS). The first row is answered by a full swipe, and the row under it comes up to its place.
   await stopClock(page);
   await letPass(page, LIST_SETTLE_MS);
+  // The first row waits no more as the finger comes down: were a wait of it begun under the stopped clock, by a
+  // row that the fleet moved or wrote anew, the swipe would show no label, and this line says so first.
+  await expect(rowButton(upper, "answer:" + key(upperId)), "the first row waits no more before it is swiped").toBeEnabled();
   let lift = await swipe(upper, 40, full);
   await expect(upper.getByTestId("swipe-label")).toBeVisible();
   await lift();
