@@ -17,7 +17,8 @@ answered either and says less, so it closes `superseded` while the call's item s
 
 **What withdraws it** (rule 13). A reading that shows the item's call pending no more, `none`, or `pending` with
 another call, closes it `Answered in the pane`: the call's result is in the file, an answer or a cancel, or the
-session has gone on. A reading of `unknown`, and none, close nothing. A session that is gone takes its item by rule 9,
+session has gone on. A reading of `unknown`, and none, close nothing. An item that left so comes back when a later
+read shows the same call pending again, which only a read that was wrong can be followed by (`_BACK_FROM`). A session that is gone takes its item by rule 9,
 and gives it back while the call still stands (`Withdrawal._held_open`, which reads `held` here). Rules 10 to 12
 never judge it: it is a `poll`, no chat and no notice.
 
@@ -33,7 +34,10 @@ from agent_inbox.shape.piask import native_id, shape_pi_ask
 from agent_inbox.sources import Snapshot
 from agent_inbox.store import get_item, open_items
 
-_BACK_FROM = ("superseded",)  # the closes that the call's item comes back from at registration
+# The closes that the call's item comes back from at registration, when a read shows its call pending: the card
+# that took its place has gone, and a read that said `none` wrongly, as where the directory's newest file was for a
+# moment another Pi process's while the box stood open, is followed by one that shows the same call pending again.
+_BACK_FROM = ("superseded", "answered_in_pane")
 
 
 def is_native(item: dict) -> bool:
@@ -85,8 +89,9 @@ class NativeAsks:
         """The item of each pending call of a session that the catalog lists, where its box has no card (the
         module's "One row, not two"), each session in a guard of its own; and the scanner's question pages of a
         session whose call's item stands, closed `superseded`. An item stored already takes what the call now says;
-        one that closed `superseded` comes back, in the stream with its own escapes; one closed for any other
-        reason, or marked read, stays as it is."""
+        one that closed `superseded`, or `Answered in the pane` on a read that this one contradicts, comes back, in
+        the stream with its own escapes (`_BACK_FROM`); one closed for any other reason, or marked read, stays as
+        it is."""
         self._read_native()
         items = open_items(self.ctx.db)
         carded = _carded(items)

@@ -227,12 +227,44 @@ def test_the_session_going_on_to_another_call_closes_the_first_and_opens_the_sec
     assert [item["ask"] for item in open_items(ctx.db)] == ["And then?"]
 
 
-def test_an_item_that_was_answered_in_the_pane_never_comes_back_for_the_same_call(tmp_path):
+def test_an_item_that_a_wrong_reading_closed_comes_back_when_a_later_read_shows_its_call_pending_again(tmp_path):
+    # A read can say `none` wrongly, as where the directory's newest file is for a moment another Pi process's
+    # while the box is open. The call's item then left as answered in the pane, and must not be lost for good.
     ctx, engine = engine_of(tmp_path)
     tick(ctx, engine, T0, pending())
+    since = get_item(ctx.db, ID)["since"]
     tick(ctx, engine, T0 + 5, NONE)
-    tick(ctx, engine, T0 + 10, pending())  # a reading that could only be a mistaken one
     assert state_of(ctx)[2] == "answered_in_pane"
+    tick(ctx, engine, T0 + 10, unknown("bad-line"))
+    assert state_of(ctx)[2] == "answered_in_pane"                    # a read that proves nothing brings nothing back
+    tick(ctx, engine, T0 + 15, pending())
+    assert state_of(ctx) == ("open", "blocking", None)
+    back = get_item(ctx.db, ID)
+    assert back["reason"] is None and back["escapes"] == shaped()["escapes"] and back["since"] == since
+    tick(ctx, engine, T0 + 20, NONE)                                 # and when it is answered, it leaves as before
+    assert state_of(ctx)[2] == "answered_in_pane"
+
+
+def test_the_chat_under_a_question_that_a_wrong_reading_closed_does_not_show_meanwhile(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    talk(ctx, engine, T0)
+    talk(ctx, engine, T0 + 5, pending())
+    assert state_of(ctx, CHAT)[2] == "superseded"
+    since = head(ctx)
+    talk(ctx, engine, T0 + 15, NONE)                                 # the wrong reading
+    talk(ctx, engine, T0 + 25, pending())                            # and the right one again, inside the half minute
+    talk(ctx, engine, T0 + 60, pending())
+    assert state_of(ctx) == ("open", "blocking", None) and chat_events(ctx, since) == []
+
+
+def test_an_item_that_john_marked_read_or_that_left_with_its_session_is_not_brought_back_by_registration(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    tick(ctx, engine, T0, pending())
+    for state, code in (("marked_read", "marked_read"), ("resolved_elsewhere", "session_ended")):
+        put_item(ctx.db, close({**get_item(ctx.db, ID), "state": "open", "stream": "blocking", "reason": None}, state,
+                               code, T0 + 1, ctx.cfg.tz), T0 + 1, ctx.tag_key)
+        engine._register_native(types.SimpleNamespace(now=T0 + 5, sessions={SID: PI}))
+        assert state_of(ctx)[2] == code
 
 
 def test_a_session_that_is_gone_takes_its_item_with_it_and_brings_it_back_while_the_call_still_stands(tmp_path):
