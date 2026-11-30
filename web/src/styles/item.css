@@ -189,6 +189,31 @@
   font-weight: 600;
 }
 
+/* The question, which heads what scrolls on an item's own screen (the
+   owner's ruling of 2026-11-30): the panel's question's look, with the room
+   of the screen's other blocks around it. */
+.item-ask {
+  margin-block: var(--s-4);
+}
+
+/* An option that cannot be pressed, in the Options block: muted, with its words whole. */
+.item-option-list > li[data-enabled="false"] .item-option-label {
+  color: var(--text-muted);
+}
+
+/* A terminal's raw capture, under the options: shut until its label is
+   pressed, and opened in place. */
+.item-capture {
+  margin-block-start: var(--s-5);
+}
+
+.item-capture > summary {
+  min-height: 2.75rem;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+
 /* The Options block: every option, its key before its label, its whole
    description under them with its own line breaks. */
 .item-option-list {

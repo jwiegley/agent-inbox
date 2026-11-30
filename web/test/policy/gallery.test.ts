@@ -444,7 +444,7 @@ describe("the gallery's states", () => {
     expect(all(tested([session], "last-response"), (el) => el.tag === "pre").length).toBeGreaterThan(0);
     const [foot] = all([session], (el) => el.tag === "footer");
     expect([foot!.props.class, buttons([foot!]).map((button) => [button.props["data-testid"], button.props.class, textOf(button)])]).toEqual([
-      "panel", [["detail-pane", "btn", "Pane"], ["detail-chat", "btn btn--primary", "Chat"]]]);
+      "panel", [["detail-pane", "btn", "Terminal view"], ["detail-chat", "btn btn--primary", "Chat"]]]);
     // A steward's: under Status its topic, its word, its reason and its line; its purpose; its members; its
     // decisions, each over its option; its two digests; and at its foot Chat alone.
     const steward = detail("detail-steward", "steward-detail");

@@ -87,7 +87,11 @@ const constants: [string, string][] = [
   ["steward", "Steward"],
   ["topic", "Topic"],
   ["riskyOnly", "Risky only"],
-  ["pane", "Pane"],
+  // The owner's ruling of 2026-11-30: the button that opens a session's pane and its screen's title read `Terminal view`, where Lines.swift has `Pane`;
+  // the screen says under its title what it is; and a terminal's raw capture stands under an item's options behind a label.
+  ["pane", "Terminal view"],
+  ["paneReadOnly", "A read-only picture of the session's terminal. To type, use the terminal itself."],
+  ["terminalCapture", "Terminal capture"],
   ["previousItem", "Previous item"],
   ["nextItem", "Next item"],
   ["dropQuestion", "Drop"],

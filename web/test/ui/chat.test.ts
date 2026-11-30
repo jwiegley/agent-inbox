@@ -103,7 +103,7 @@ describe("the chat's bar (3.2)", () => {
     expect(ids([bar])).toEqual(["chat-bar", "chat-back", "chat-title", "chat-pane", "chat-new-window", "chat-more"]);
     const back = byTestId([bar], "chat-back"), pane = byTestId([bar], "chat-pane");
     expect([back.tag, back.props["aria-label"], (back.children[0] as El).props["data-icon"]]).toEqual(["button", "Inbox", "back"]);
-    expect([pane.tag, pane.props["aria-label"], (pane.children[0] as El).props["data-icon"]]).toEqual(["button", "Pane", "pane"]);
+    expect([pane.tag, pane.props["aria-label"], (pane.children[0] as El).props["data-icon"]]).toEqual(["button", "Terminal view", "pane"]);
     // The title is the bar's one heading, one line, and no control.
     const title = byTestId([bar], "chat-title");
     expect([title.tag, title.props.class, textOf(title)]).toEqual(["h1", "bar-title", "archive-migrate"]);
@@ -799,7 +799,7 @@ describe("the chat's pinned bottom", () => {
     const quote = all(nodes, (el) => el.props.class === "quote")[0]!;
     expect([quote.props["data-tone"], (quote.children as El[]).map((el) => [el.props.class, textOf(el)])]).toEqual(["attention", [["label", "Answer in the pane"], [undefined, reason]]]);
     const pane = byTestId(nodes, "chat-bottom-pane");
-    expect([pane.props.class, textOf(pane), (pane.children[0] as El).props["data-icon"]]).toEqual(["btn btn--primary", "Pane", "pane"]);
+    expect([pane.props.class, textOf(pane), (pane.children[0] as El).props["data-icon"]]).toEqual(["btn btn--primary", "Terminal view", "pane"]);
     press(pane);
     press(byTestId(nodes, "done-for-now"));
     expect(done).toEqual(["pane", "leave"]);

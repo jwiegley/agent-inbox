@@ -280,6 +280,8 @@ export function PaneScreenDrawn(props: PaneScreenDrawnProps): VNode {
         <div class="bar-actions">
           <Button icon="copy" testid="pane-copy" disabled={props.copy === null} onClick={props.copy ?? undefined}>{props.copyLabel}</Button>
         </div>
+        {/* What the screen is, directly under its title: a picture, which takes no typing (the owner's ruling of 2026-11-30). */}
+        <p class="pane-note option-reason" data-testid="pane-note">{L.paneReadOnly}</p>
       </header>
       {props.pinned}
       {props.children}

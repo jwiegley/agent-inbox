@@ -139,7 +139,7 @@ describe("the swipe", () => {
     const chat = rowActions({ ...item("chat-discussion"), ask: null }, NO_MARKS, true, false);
     expect([chat.trailingFullSwipe, commitLabel(chat, { name: "trailing", offset: 240, full: true })]).toEqual([true, "Done for now"]);
     // An edge with nothing on it, which rowActions never makes, has nothing to name.
-    const bare: RowActions = { leading: [], leadingFullSwipe: true, trailing: [], trailingFullSwipe: true, menu: [], options: [] };
+    const bare: RowActions = { leading: [], leadingFullSwipe: true, trailing: [], trailingFullSwipe: true, menu: [], options: [], listed: null };
     expect([commitLabel(bare, { name: "leading", offset: 240, full: true }), commitLabel(bare, { name: "trailing", offset: 240, full: true })]).toEqual([null, null]);
   });
 

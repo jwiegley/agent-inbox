@@ -477,8 +477,17 @@ export function formStep(step: number, steps: number): string {
   return step + " of " + steps;
 }
 
-// Lines.swift.
-export const pane = "Pane";
+// The owner's ruling of 2026-11-30, in place of Lines.swift's `Pane`: the
+// button that opens a session's pane, and the first word of that screen's
+// title. The screen is a picture of the terminal and takes no typing, and
+// `Pane` promised a place to answer in.
+export const pane = "Terminal view";
+
+// The owner's ruling of 2026-11-30. The one line under the title of a session's terminal view: what it is, and where to type.
+export const paneReadOnly = "A read-only picture of the session's terminal. To type, use the terminal itself.";
+
+// The owner's ruling of 2026-11-30. The label of the closed disclosure that holds a context captured raw from a terminal (`context_format` `pane`), under an item's options.
+export const terminalCapture = "Terminal capture";
 
 // Lines.swift.
 export const previousItem = "Previous item";
