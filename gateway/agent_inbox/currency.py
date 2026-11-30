@@ -1,0 +1,142 @@
+"""Currency (design §4.8; contracts C1.4, C1.5, C1.8's rules 9 to 12; John's decision of 2026-11-29, J82): the Inbox
+page holds only what is current and can be acted on. An item stays in the stream only while its session still exists
+on its host and is not stopped, and while a notice says what is still true and is no more than a day old; one that
+fails a rule leaves the stream by itself and is listed in the history with its reason. Nothing is deleted, and no
+state is new: a question or a chat leaves as `resolved_elsewhere`, a notice as `cleared`.
+
+The rules are private methods of the engine, which mixes this class in beside `withdrawal.Withdrawal`, and the tick
+applies them once withdrawal's eight are done (`_current`), to the items that are `open` in the stream and to no
+other. Nothing leaves on doubt (§4.8):
+
+- an item that is `held`, `sending`, `awaiting_confirmation`, `uncertain` or `not_applied` is never judged, nor is
+  one with a write of John's in flight (`in_flight`): a hold that stands on it, a send of the direct route's to its
+  session that is being typed, or a message of his in its chat that has not yet been sent. A close would drop that
+  hold as answered in the pane, and take from the page the one place that says what became of his words;
+- a host whose last listing was not got, a host that no listing names, and a single listing that lacks a session
+  each say nothing of that session (`Currency._session_gone`).
+
+Rule 9, the session is gone (`_session_gone`): the item's session is absent, its host's last listing got and two
+clean listings in a row lacking it, or the listing shows it archived, stopped or queued, in each case for
+GONE_AFTER_S from the first listing that showed so, which covers a row that did not parse and a restart. A session
+in error exists. The reason is `session_ended`. An item that left so comes back when its session is listed again
+and its source still holds its question open (`_session_back`), since a host that listed nothing for a while took
+no question away; a chat comes back as any chat does, when its agent speaks again.
+"""
+import json
+import sqlite3
+
+from agent_inbox.lifecycle import reopen
+from agent_inbox.logrule import log_event
+from agent_inbox.shape.fleet import halted
+from agent_inbox.sources import Snapshot
+from agent_inbox.store import open_items
+
+GONE_AFTER_S = 120.0  # rule 9: a session is gone once the listings have shown it gone for this long, and twice
+# A message of John's that its route has yet to type into its session (C2.2's delivery states): in its hold, being
+# sent, or saved with the director, whose worker has not sent it yet.
+_ON_ITS_WAY = ("in_hold", "sending", "saved", "waiting", "not_picked_up")
+_LEFT_WITH_SESSION = ("resolved_elsewhere", "cleared")  # the states rule 9 leaves an item in
+
+
+def in_flight(db: sqlite3.Connection, item: dict) -> bool:
+    """Whether a write of John's to `item` is on its way, so that no rule of currency may close the item under it: a
+    hold that stands on it, whatever its op, a message's and a Done for now's among them; a send of the direct
+    route's to its session that agent-deck is called for now, `sending`; or, for a chat, a message of John's in it
+    that has not been typed into its session yet (`_ON_ITS_WAY`). A message that was sent, and waits for its reply,
+    is not in flight: the session works on it (rule 10)."""
+    if db.execute("SELECT 1 FROM holds WHERE target = ? AND state = 'held' LIMIT 1", (item["id"],)).fetchone():
+        return True
+    session_id = item["asker"]["session_id"]
+    if session_id is not None and db.execute("SELECT 1 FROM conductor_sends WHERE session_id = ? AND "
+                                             "state = 'sending' LIMIT 1", (session_id,)).fetchone():
+        return True
+    if item["chat"] is None:
+        return False
+    return db.execute("SELECT 1 FROM messages WHERE chat_id = ? AND json_extract(data, '$.from') = 'john' AND "
+                      "json_extract(data, '$.delivery.state') IN (SELECT value FROM json_each(?)) LIMIT 1",
+                      (item["id"], json.dumps(_ON_ITS_WAY))).fetchone() is not None
+
+
+class Currency:
+    """The rules of currency, mixed into the engine as its private methods. They use the engine's context, its
+    `_store`, `_close` and `_held_open`. What they keep between ticks is in memory and costs nothing to lose but a
+    wait begun again: for each session that the listings show gone, when that was first seen, the listing last
+    counted, and how many clean listings in a row have shown it."""
+
+    def _currency_begin(self) -> None:
+        self._gone: dict[str, tuple[float, float, int]] = {}  # by session id: first seen gone, last listing, the run
+        self._gone_judged: set[str] = set()  # the sessions judged in this tick: the others' runs are forgotten
+
+    def _current(self, snap: Snapshot) -> list[dict]:
+        """The rules of currency over the items that are `open` in the stream, each item in a guard of its own, and
+        then the return of what left with a session that is listed again (`_session_back`). It returns what it
+        wrote, as each rule of withdrawal does."""
+        written = []
+        for item in open_items(self.ctx.db):
+            if item["state"] != "open" or item["stream"] is None:
+                continue
+            try:
+                found = self._stale(item, snap)
+                if found is None or in_flight(self.ctx.db, item):
+                    continue
+                state, code = found
+                written.append(self._close(item, state, code, snap.now, None))
+            except Exception as error:  # one item that no rule can read is not the others'
+                log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
+        written += self._session_back(snap)
+        self._gone = {session_id: run for session_id, run in self._gone.items() if session_id in self._gone_judged}
+        self._gone_judged = set()
+        return written
+
+    def _stale(self, item: dict, snap: Snapshot) -> tuple[str, str] | None:
+        """The state and C1.5's code that `item`, `open` in the stream, leaves with by the first rule of currency
+        that it fails; None while it is current, and while nothing says otherwise."""
+        if self._session_gone(item, snap):
+            return ("cleared" if item["kind"] == "notice" else "resolved_elsewhere"), "session_ended"
+        return None
+
+    def _session_gone(self, item: dict, snap: Snapshot) -> bool:
+        """Whether the session of `item` is gone (rule 9): the catalog lacks it, or lists it archived, stopped or
+        queued (`shape.fleet.halted`), by a listing of its host that was got, and has shown so in two clean listings
+        or more in a row, for GONE_AFTER_S from the first of them. Each clean listing counts once, by the time it
+        was got, however many ticks read it; a listing that was not got, and a host that no listing names, neither
+        count nor break the run; and a listing that shows the session there, in any other status, `error` among
+        them, starts it over. False for an item of no session, a gateway's own notice among them."""
+        session_id = item["asker"]["session_id"]
+        if session_id is None:
+            return False
+        self._gone_judged.add(session_id)
+        session = snap.sessions.get(session_id)
+        if session is not None and not (session.archived or halted(session)):
+            self._gone.pop(session_id, None)
+            return False
+        host = snap.hosts.get(item["asker"]["host"] if session is None else session.host)
+        if host is None or not host.reachable or host.listed_at is None:
+            return False
+        first, counted, run = self._gone.get(session_id, (snap.now, None, 0))
+        if counted != host.listed_at:
+            counted, run = host.listed_at, run + 1
+        self._gone[session_id] = (first, counted, run)
+        return run >= 2 and snap.now - first >= GONE_AFTER_S
+
+    def _session_back(self, snap: Snapshot) -> list[dict]:
+        """Each item that left with its session, `session_ended`, whose session a listing of its host that was got
+        names again, neither archived nor halted, and whose source still holds its question open
+        (`Withdrawal._held_open`: a card's router row, a steward's ledger, the pass's pages, a session's menu, a
+        declaration that stands), back in the stream. One whose source let it go, or cannot be read, stays out,
+        and so does a chat, which comes back when its agent speaks again (§7.3)."""
+        listed = [session.id for session in snap.sessions.values() if not (session.archived or halted(session))
+                  and (host := snap.hosts.get(session.host)) is not None and host.reachable]
+        rows = self.ctx.db.execute(
+            "SELECT data FROM items WHERE stream IS NULL AND state IN (SELECT value FROM json_each(?)) AND session_id "
+            "IN (SELECT value FROM json_each(?)) AND json_extract(data, '$.reason.code') = 'session_ended' "
+            "ORDER BY seq", (json.dumps(_LEFT_WITH_SESSION), json.dumps(listed))).fetchall()
+        written = []
+        for row in rows:
+            item = json.loads(row["data"])
+            try:
+                if item["chat"] is None and self._held_open(item, snap):
+                    written.append(self._store(reopen(item), item, snap.now))
+            except Exception as error:
+                log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
+        return written

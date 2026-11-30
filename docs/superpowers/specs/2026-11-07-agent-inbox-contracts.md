@@ -369,13 +369,13 @@ An escape that the form offers and no route carries is present and disabled, wit
 | `uncertain` | its run, `Check` | see §4.7 |
 | `refused` | its run while the question is open, else `null` | the router refused |
 | `not_applied` | its run, `Not applied` | a default won before John's answer |
-| `resolved_elsewhere` | `null` | answered in the pane, superseded, gone, session ended |
+| `resolved_elsewhere` | `null` | answered in the pane, superseded, gone, session ended; or no longer current (C1.8, "Currency") |
 | `answered_on_discord` | `null` | the router's `reply` is a Discord id |
 | `defaulted` | `null` | a DECISIONS.md line `by: steward default` |
 | `policy` | `null`, never in the stream | the standing Yes, `reply` `policy:` |
 | `marked_read` | `null` | Mark read or Not a question |
 | `done_for_now` | `null` until the agent writes again | a chat closed by John; `chat.parked` while his turn is unfinished |
-| `cleared` | `null` | a notice's condition cleared |
+| `cleared` | `null` | a notice's condition cleared; or its session ended, or it expired (C1.8, "Currency") |
 
 ### 1.5 Reasons (§4.7; CC-10)
 
@@ -570,7 +570,7 @@ A prose question's chat on the direct route (§4.3 row 10, CC-9): the session's 
 
 ### 1.8 Withdrawal: the rules and their order (§4.8; CC-67)
 
-An item leaves on positive evidence only, never because a read failed, and always with one of C1.5's reasons (§4.8). The gateway's tick applies eight rules, in this order, to what the tick's one read of its sources shows. A store that could not be read, a host whose listing was not got, a pass that is not new or that read a location with errors, and a steward whose files were not read each say nothing, and a rule that would read them does nothing.
+An item leaves on positive evidence only, never because a read failed, and always with one of C1.5's reasons (§4.8). The gateway's tick applies the eight rules of withdrawal and then the rules of currency (below, "Currency"), in this order, to what the tick's one read of its sources shows. A store that could not be read, a host whose listing was not got, a pass that is not new or that read a location with errors, and a steward whose files were not read each say nothing, and a rule that would read them does nothing.
 
 | Rule | Evidence | What becomes of the item |
 |---|---|---|
@@ -582,6 +582,7 @@ An item leaves on positive evidence only, never because a read failed, and alway
 | 6 | a notice's condition cleared: a stall, an error, a stale steward STATUS, a hold (C8.10); a missed menu left | `cleared`, with C1.5's text for its kind; a missed menu, `resolved_elsewhere` |
 | 7 | the transcript's reader no longer shows the item's `tool_use_id` pending (below) | `resolved_elsewhere`, `answered_in_pane` |
 | 8 | Mark read's 4 hours have passed on an item still open at its source | back in the stream, once (§4.7) |
+| 9 | the item's session is gone: absent from two clean listings of its host, or listed archived, stopped or queued, for two minutes (below) | `resolved_elsewhere`, `session_ended`; a notice, `cleared`, `session_ended` |
 
 **Rule 7, the transcript watch** (§4.8's seventh row; CC-67). It applies to a `qna:` item whose `native.tool_use_id` is not `null`, a Claude menu, a form or its review whose join named the call (§4.9), while the item is `open`, `held`, or `refused` in its run, and its current step's router row reads `pending` or `publishing`. An item `sending` or `awaiting_confirmation` is its executor's and rule 1's. A Pi or Codex card has no `tool_use_id` and leaves by rules 1 to 3 alone.
 
@@ -591,6 +592,11 @@ An item leaves on positive evidence only, never because a read failed, and alway
 - **How the item leaves.** `resolved_elsewhere`, with the reason `answered_in_pane` in its first text, `Answered in the pane`, its `at` the time of the read. No option is named: the reader gives the calls still pending and nothing of an answered call's result, so the gateway cannot tell an option chosen from text typed in the menu's own row or from the menu dismissed. Naming the option, C1.5's second text, waits for a change to the reader, which is the director's.
 - **Its winner** (C3.1) is `{"by": "pane", "device_id": null, "via": null, "choice": null, "at": <the read's time>}`. A later answer to the item is 409 `already_answered`, `Already answered in the pane.` (C11.0). A hold on it is dropped, its receipt `dropped` with the code `resolved` and the line `Not sent: already answered in the pane` (C11.2). A notification that stands for it is replaced by `Answered in the pane · {time}` and cleared (C7.9, C11.5).
 - **The row after it.** The router's row stays `pending` until the scanner's own pass settles it. Registration never reopens an item that rule 7 closed, and when its row later leaves `pending`, the item keeps its reason, its time and its winner.
+
+**Currency: the Inbox page holds only what is current** (John's decision of 2026-11-29, J82). An item stays in the stream only while its session still exists on its host and is not stopped, while the turn that asked is still its session's newest, while it asks John something, and, for a notice, while what it reports is still true and for no longer than a day. An item that fails one of these leaves the stream by itself and is listed in the history with its reason; nothing is deleted, and no state is new. The rules below are applied after rule 8, to the items that are `open` in the stream and to no other.
+
+- **Nothing leaves on doubt.** An item that is `held`, `sending`, `awaiting_confirmation`, `uncertain` or `not_applied` is never closed by these rules. Nor is an item with a write of John's in flight: a hold that stands on it, a message's and a Done for now's among them; a send of the direct route's to its session that is being typed; or a message of his in its chat that has not yet been typed into the session, in its hold, `sending`, `saved`, `waiting` or `not_picked_up` (C2.2). A message that was sent and waits for its reply is not in flight. A host whose last listing was not got, a host that no listing names, a read that failed, and a single listing that lacks a session each close nothing.
+- **Rule 9, the session is gone.** The item's session is absent from its host's listing, or the listing shows it archived, `stopped` or `queued`: by a listing of that host that was got, in two clean listings or more in a row, and for 120 s from the first of them, so that a row that did not parse, a session newer than one listing, and a restart close nothing. A listing that was not got neither counts nor breaks the run; one that shows the session there, in any other status, `error` among them, starts it over. The item leaves `resolved_elsewhere`, `session_ended`; a notice leaves `cleared` with the same code. It applies to every item that names a session, the chat of a session whose discussions all went inactive among them, which nothing else reads again. **It returns**: an item that left so comes back to the stream when a listing that was got names its session again, neither archived nor halted, and its source still holds its question open, a card's router row `pending` or `publishing`, a steward's files, the pass's pages, a session's menu, a declaration that stands; a chat does not, and comes back as any chat does (§7.3).
 
 ## 2. Events and sync (§12.6)
 

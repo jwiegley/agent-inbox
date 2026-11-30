@@ -23,6 +23,9 @@ are private methods of the engine, each named for its row of §4.8, given the sn
    router row still holds the question open: answered in its pane (C1.8's rule 7; G-15).
 8. `_returns`: Mark read's return, once (§4.7).
 
+After them come the rules of currency (`currency.Currency._current`, the engine's third mixin; C1.8's rules 9 on),
+which take out of the stream what is no longer current and can no longer be acted on.
+
 A session ends only by rule 1; an ended session's questions and pages leave by rule 3 on a clean pass and its missed
 menu by rule 6 (§4.8, §16.1, §16.2), and its declared question by rule 5 on hera's listing. Every item that leaves
 `open`, `held` or `sending` on such evidence is told to the engine's listeners with C3.1's winner, every key of it
@@ -136,7 +139,8 @@ class Withdrawal:
     async def _withdraw(self, snap: Snapshot) -> None:
         """The rules, in their order (§4.8, C1.8); the cards that registration noted are done with once rule 5's
         first half has run, and its second, the declared questions' (`declared.Declared._declared_evidence`, which
-        the engine mixes in beside this class), follows it."""
+        the engine mixes in beside this class), follows it. The rules of currency come last
+        (`currency.Currency._current`)."""
         self._router_left_pending(snap)
         self._superseded_with_continuity(snap)
         self._question_gone(snap)
@@ -147,6 +151,7 @@ class Withdrawal:
         self._notices_clear(snap)
         await self._transcript_watch(snap)
         self._returns(snap)
+        self._current(snap)
 
     def _close(self, item: dict, state: str, code: str, now: float, winner: dict | None, *, variant: int = 0,
                receipt: dict | None = None, decision: str | None = None,

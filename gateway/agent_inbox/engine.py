@@ -86,6 +86,7 @@ from dataclasses import dataclass
 from agent_inbox import copycaps, stewardlines
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
+from agent_inbox.currency import Currency
 from agent_inbox.declared import Declared, asked_since, standing
 from agent_inbox.executors.conductor import (REPLY_KEY, _turn_of, _with_reply, conductor_name_of, empty, following,
                                              made_chat, match_replies, sent_again, session_of_conductor)
@@ -214,9 +215,9 @@ class _Card:
     pane_read: bool = False
 
 
-class Engine(Withdrawal, Declared):
+class Engine(Withdrawal, Declared, Currency):
     """Registration over the sources, with the judging of the declared questions that wait (`Declared`), and then
-    withdrawal (`Withdrawal`), a tick at a time. What it keeps between ticks is in memory and costs nothing to lose:
+    withdrawal (`Withdrawal`) and the rules of currency (`Currency`), a tick at a time. What it keeps between ticks is in memory and costs nothing to lose:
     each card's snapshot and transcript read, each steward's last response, each chat's inputs, when each session was
     first seen in a menu, the timers' starts that withdrawal keeps, and each declaring session's last response and
     the time of its last read."""
@@ -224,6 +225,7 @@ class Engine(Withdrawal, Declared):
     def __init__(self, ctx: Context, sources: Sources) -> None:
         super().__init__()
         self._declared_begin()
+        self._currency_begin()
         self.ctx = ctx
         self.sources = sources
         # Each is called with an item's id and C3.1's winner, or None, when an item leaves `open`, `held` or `sending`
