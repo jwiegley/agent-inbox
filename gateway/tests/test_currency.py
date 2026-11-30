@@ -748,3 +748,75 @@ def test_with_no_pass_read_no_page_expires(tmp_path):
     sources.state = None
     ticks(engine, sources)
     assert [state_of(ctx, page)[0] for page in (W.STALL, W.ERROR, W.STALE)] == ["open", "open", "open"]
+
+
+# Across the rules: an answer in flight, and the first tick after the upgrade.
+
+from agent_inbox.holds import Holds  # noqa: E402
+from tests.helpers import ha_burst, ha_ctx, ha_due, ha_step  # noqa: E402
+
+
+@pytest.mark.parametrize("protect", ["held", "sending", "awaiting_confirmation", "uncertain", "a hold", "in_hold",
+                                     "sending message", "saved"])
+def test_a_chat_that_fails_every_rule_at_once_survives_while_johns_write_is_on_its_way_and_no_hold_is_dropped(
+        tmp_path, protect):
+    # Its session is gone, its turn is the agent's and it asks nothing: each rule would close it, and a close of an
+    # open item tells the listeners, who drop every hold on it as answered in the pane.
+    ctx, engine = engine_of(tmp_path)
+    ctx.holds = Holds(ctx)
+    ctx.holds.attach(engine)
+    heard = []
+    engine.listeners.append(lambda item_id, winner: heard.append(item_id))
+    chat = chat_of(ctx, GONE, ask=None, turn="agent")
+    hold_on(ctx, chat["id"], "message")
+    if protect in ("held", "sending", "awaiting_confirmation", "uncertain"):
+        chat = put_item(ctx.db, {**chat, "state": protect, "stream": "rest" if protect == "uncertain" else None}, T0,
+                        ctx.tag_key)
+        ctx.db.execute("DELETE FROM holds")
+        hold_on(ctx, "chat:another", "message")
+    elif protect != "a hold":
+        ctx.db.execute("DELETE FROM holds")
+        johns(ctx, GONE, protect.split()[0])
+    before = state_of(ctx, chat["id"])
+    ticks(engine, listing(T0), listing(T0 + 10), listing(T0 + AFTER), listing(T0 + 2 * AFTER))
+    assert state_of(ctx, chat["id"]) == before and heard == []
+    assert [row["state"] for row in ctx.db.execute("SELECT state FROM holds")] in (["held"], [])
+    if protect in ("a hold", "in_hold", "sending message", "saved"):   # and once the write is settled, it leaves
+        ctx.db.execute("DELETE FROM holds")
+        ctx.db.execute("DELETE FROM messages")
+        ticks(engine, listing(T0 + 2 * AFTER + 10))
+        assert state_of(ctx, chat["id"]) == ("resolved_elsewhere", None, "session_ended") and heard == [chat["id"]]
+
+
+def test_the_first_tick_after_the_upgrade_closes_dozens_at_once_and_notifies_for_none_that_was_never_notified(
+        tmp_path):
+    # Risk 4: about 57 closes at once, against Home Assistant's 500 notifications a day. Only an item whose card may
+    # stand on the phone is withdrawn there, by its line and its clear; an item never notified sends nothing.
+    ctx, posts = ha_ctx(tmp_path)
+    notified = ha_burst(ctx, 2, session=GONE)                       # two blocking cards of a session long gone
+    for n in range(55):                                             # and 55 chats that only reported, never notified
+        chat_of(ctx, f"d1e2f3a4-17940{20001 + n}", ask=None)
+    ha_due(ctx)
+    assert [post["op"] for post in posts] == ["notify", "notify"]
+    assert {post["tag"] for post in posts} == {item["tag"] for item in notified}
+    assert ctx.db.execute("SELECT count(*) FROM notifications").fetchone()[0] == 2
+    def listing(at):   # with no steward's files, so that the ticks register nothing new to notify
+        return FakeSources(now=at, sessions=SESSIONS, hosts={"hera": HostState(True, 0.0, at)}, stewards={})
+    engine = Engine(ctx, listing(ctx.clock.now()))
+    now = ctx.clock.now()
+    ticks(engine, listing(now), listing(now + 10))
+    closed = ctx.db.execute("SELECT count(*) FROM items WHERE stream IS NULL AND json_extract(data, '$.reason.code') "
+                            "= 'nothing_asked'").fetchone()[0]
+    assert closed == 55                                             # all of them, in the upgrade's first tick
+    del posts[:]
+    ha_step(ctx, 30)
+    assert posts == []                                              # 55 closes, and not one notification
+    ticks(engine, listing(now + AFTER))
+    assert [state_of(ctx, item["id"])[2] for item in notified] == ["session_ended", "session_ended"]
+    ha_step(ctx, AFTER)
+    ha_step(ctx, 20)
+    assert {post["tag"] for post in posts} == {item["tag"] for item in notified}
+    lines = [post["body"] for post in posts if post["op"] == "notify"]
+    assert len(lines) == 2 and all(line.startswith("Session ended · ") for line in lines)
+    assert len(posts) == 4 and sorted(post["op"] for post in posts) == ["clear", "clear", "notify", "notify"]
+    assert ctx.db.execute("SELECT count(*) FROM notifications").fetchone()[0] == 2
