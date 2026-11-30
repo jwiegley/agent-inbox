@@ -1,7 +1,8 @@
 """Currency (design §4.8; contracts C1.4, C1.5, C1.8's rules 9 to 12; John's decision of 2026-11-29, J82): the Inbox
 page holds only what is current and can be acted on. An item stays in the stream only while its session still exists
-on its host and is not stopped, and while a notice says what is still true and is no more than a day old; one that
-fails a rule leaves the stream by itself and is listed in the history with its reason. Nothing is deleted, and no
+on its host and is not stopped, while the turn that asked is still its session's newest, while it asks John
+something, and while a notice says what is still true and is no more than a day old; one that fails a rule leaves
+the stream by itself and is listed in the history with its reason. Nothing is deleted, and no
 state is new: a question or a chat leaves as `resolved_elsewhere`, a notice as `cleared`.
 
 The rules are private methods of the engine, which mixes this class in beside `withdrawal.Withdrawal`, and the tick
@@ -41,6 +42,13 @@ coordinator's rulings 1 to 3): never for a Positron item, never in development, 
 verdict for a turn, kept in the store. Until a turn's reading is back nothing is known of it: an open chat stays,
 and a chat out of the stream waits there.
 
+Rule 12, a notice past its day (`Currency._expired`): a notice stays only while what it reports is still true,
+and an event's notice, which nothing ever clears, for no longer than NOTICE_DAY_S. It leaves as `cleared`,
+`expired`. A notice whose condition is still open never expires, however old: a gateway's own notice whose
+episode is open, a page that the latest pass still lists, a held key whose hold the pass still carries, and a
+stall, which stands until its pane moves (withdrawal's rule 6). Nor does a security notice (SECURITY_CHECKS; the
+coordinator's ruling 5), open, settled or an event's.
+
 Nothing enters the stream to leave it at once (the coordinator's ruling 10): a chat that one of these rules keeps
 out (`Currency._kept_out`) is stored closed when it is new, and neither an agent's new message nor the direct
 route's reply brings it back (`Withdrawal._chat_evidence`, `executors.conductor._replied`).
@@ -49,6 +57,7 @@ import json
 import sqlite3
 from typing import TYPE_CHECKING
 
+from agent_inbox.clock import parse_ts
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
 from agent_inbox.shape.cards import pending_calls
@@ -64,6 +73,10 @@ GONE_AFTER_S = 120.0  # rule 9: a session is gone once the listings have shown i
 # sent, or saved with the director, whose worker has not sent it yet.
 _ON_ITS_WAY = ("in_hold", "sending", "saved", "waiting", "not_picked_up")
 _LEFT_WITH_SESSION = ("resolved_elsewhere", "cleared")  # the states rule 9 leaves an item in
+NOTICE_DAY_S = 86400.0  # rule 12: an event's notice, and one whose condition is no longer known open, leaves this old
+# The gateway's notices that never expire (the coordinator's ruling 5): each says that something John did not do was
+# done in his name or to his gateway, and stays until he reads it or its condition clears.
+SECURITY_CHECKS = ("answer-unsigned", "roster-unseen", "build-unapproved", "breaker", "router-drift")
 READING_BACK_S = 3600.0  # rule 11: a chat stored closed while the model's reading was to come is looked at this long
 
 
@@ -197,7 +210,52 @@ class Currency:
         if item["chat"] is not None:
             code, _ = self._kept_out(item, snap, gone=False)
             return None if code is None else ("resolved_elsewhere", code)
+        if item["kind"] == "notice" and self._expired(item, snap):
+            return "cleared", "expired"
         return None
+
+    def _expired(self, notice: dict, snap: Snapshot) -> bool:
+        """Whether `notice`, an open notice, is past its day (rule 12): its condition is not known to be open, and
+        NOTICE_DAY_S has passed since it began to stand as an event's notice does.
+
+        A gateway's own notice, `pipe:<check>:<episode>`: never one of SECURITY_CHECKS; never while its episode is
+        the check's open one (`health.Notices.open`); else a day from its `since`, or, for a condition that was
+        settled (`health.Notices.settle`), which leaves its notice as an event's, from the settling, the episode's
+        `cleared_at`, so that a notice that stood for days as a condition has its day as an event's too.
+
+        A page, `page:<key>`: never while its condition stands as far as the scanner says (`_page_stands`), nor
+        while that cannot be told; else a day from its `since`. Any other notice never expires."""
+        prefix, _, rest = notice["id"].partition(":")
+        begun = parse_ts(notice["since"])
+        if prefix == "pipe":
+            check, _, episode = rest.rpartition(":")
+            if check in SECURITY_CHECKS:
+                return False
+            row = self.ctx.db.execute("SELECT episode, open, cleared_at FROM checks WHERE name = ?",
+                                      (check,)).fetchone()
+            if row is not None and str(row["episode"]) == episode:
+                if row["open"]:
+                    return False
+                begun = max(begun, row["cleared_at"] or begun)
+        elif prefix != "page" or self._page_stands(notice, snap) is not False:
+            return False
+        return snap.now - begun > NOTICE_DAY_S
+
+    def _page_stands(self, page: dict, snap: Snapshot) -> bool | None:
+        """Whether the condition of `page`, a `page:` notice, still stands by what the scanner last said, or None
+        where that cannot be told: a stall stands until its pane moves, which rule 6 reads; any other stands while
+        the latest pass lists its page, and a held key's while that pass's `recovery_holds` carry its hold, None
+        while they are out of their form (C8.10); with no pass read, None."""
+        if page["native"]["kind"] == "stall":
+            return True
+        p = None if snap.state is None else snap.state.pass_result
+        if p is None:
+            return None
+        if page["id"] in {listed.item_id for listed in p.pages}:
+            return True
+        if page["native"]["kind"] == "held":
+            return None if p.holds is None else page["native"]["dedupe_key"] in p.holds
+        return False
 
     def _kept_out(self, chat: dict, snap: Snapshot, *, gone: bool | None = None,
                   said: str | None = None) -> tuple[str | None, bool]:

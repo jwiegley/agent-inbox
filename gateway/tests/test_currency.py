@@ -630,3 +630,121 @@ def test_with_no_reader_or_with_the_key_off_the_fixed_rule_decides_at_once(tmp_p
     ctx.asks = AsksReader(ctx, reading=model)                    # a reader, but gateway.toml says `off`
     assert ctx.cfg.asks_model == "off" and asks(ctx, chat_of(ctx, ARES, ask=None), "The index is rebuilt.") is False
     assert model.started == [] and meta_get(ctx.db, VERDICTS) is None
+
+
+# Rule 12 (John's rule 4): a notice stays only while what it reports is still true, and an event's notice no longer
+# than a day. The security notices and any condition that is still open are exempt (the coordinator's ruling 5).
+
+from agent_inbox.currency import NOTICE_DAY_S, SECURITY_CHECKS  # noqa: E402
+from agent_inbox.health import Notices  # noqa: E402
+from agent_inbox.readers.scanstate import StateView, parse_pass  # noqa: E402
+from tests import test_engine_withdraw as W  # noqa: E402
+
+DAY = NOTICE_DAY_S
+
+
+def noticed(tmp_path):
+    ctx = make_ctx(tmp_path)
+    return ctx, Engine(ctx, listing(T0)), Notices(ctx)
+
+
+def test_an_events_notice_leaves_as_expired_once_it_is_a_day_old(tmp_path):
+    ctx, engine, notices = noticed(tmp_path)
+    notice = notices.once("not-applied", T0, q_id="nix-4", key="B")
+    ticks(engine, listing(T0 + 5), listing(T0 + DAY - 5))
+    assert state_of(ctx, notice["id"]) == ("open", "rest", None)
+    ticks(engine, listing(T0 + DAY + 5))
+    assert state_of(ctx, notice["id"]) == ("cleared", None, "expired")
+    assert get_item(ctx.db, notice["id"])["reason"]["text"] == "Expired 14:20"   # hera's zone, the day after
+    again = notices.once("not-applied", T0 + DAY + 10, q_id="nix-5", key="A")    # the next event is its own notice
+    ticks(engine, listing(T0 + DAY + 15))
+    assert state_of(ctx, again["id"]) == ("open", "rest", None) and again["id"] != notice["id"]
+
+
+@pytest.mark.parametrize("check,args", [("scanner-silent", {}), ("host-clio", {"host": "clio", "n": 3}),
+                                        ("ha-down", {"time": "2026-11-07T22:20:05.000Z"}),
+                                        ("refresh-failed", {"cause": "exit 1", "name": "phone", "date": "12 Nov"})])
+def test_a_condition_that_is_still_open_never_expires_and_one_that_was_settled_has_a_day_from_then(tmp_path, check,
+                                                                                               args):
+    ctx, engine, notices = noticed(tmp_path)
+    notice = notices.open(check, T0, **args)
+    ticks(engine, listing(T0 + 5), listing(T0 + 3 * DAY))
+    assert state_of(ctx, notice["id"])[0] == "open"                 # three days on, and still true
+    notices.settle(check, T0 + 3 * DAY, **args)                     # it can clear no more: an event's notice now
+    ticks(engine, listing(T0 + 3 * DAY + 5), listing(T0 + 4 * DAY - 5))
+    assert state_of(ctx, notice["id"])[0] == "open"                 # a day from its settling, not from its raising
+    ticks(engine, listing(T0 + 4 * DAY + 5))
+    assert state_of(ctx, notice["id"]) == ("cleared", None, "expired")
+
+
+def test_a_condition_that_cleared_keeps_its_own_reason(tmp_path):
+    ctx, engine, notices = noticed(tmp_path)
+    notice = notices.open("scanner-silent", T0)
+    notices.clear("scanner-silent", T0 + 60)
+    ticks(engine, listing(T0 + 2 * DAY))
+    assert state_of(ctx, notice["id"]) == ("cleared", None, "cleared")
+
+
+@pytest.mark.parametrize("check,args,event", [
+    ("answer-unsigned", {"name": "iPhone"}, True), ("build-unapproved", {}, True),
+    ("roster-unseen", {"name": "Tablet"}, False), ("breaker", {"cause": "rate-minute"}, False),
+    ("router-drift", {"path": "router"}, False)])
+def test_a_security_notice_never_expires_open_settled_or_an_events(tmp_path, check, args, event):
+    assert check in SECURITY_CHECKS and len(SECURITY_CHECKS) == 5
+    ctx, engine, notices = noticed(tmp_path)
+    notice = notices.once(check, T0, **args) if event else notices.open(check, T0, **args)
+    ticks(engine, listing(T0 + 5), listing(T0 + 2 * DAY))
+    if not event:
+        notices.settle(check, T0 + 2 * DAY, **args)
+    ticks(engine, listing(T0 + 9 * DAY))
+    assert state_of(ctx, notice["id"]) == ("open", "rest", None)
+
+
+def test_a_notice_that_a_mark_read_holds_is_not_judged(tmp_path):
+    ctx, engine, notices = noticed(tmp_path)
+    notice = notices.once("ha-unsent", T0, n=2)
+    held = put_item(ctx.db, {**notice, "state": "held", "stream": None}, T0 + 5, ctx.tag_key)
+    ticks(engine, listing(T0 + 2 * DAY))
+    assert state_of(ctx, held["id"]) == ("held", None, None)
+
+
+def passed(now, raw, progress=None):
+    """A tick's sources whose pass is `raw`, read anew, as tests/test_engine_withdraw.py makes them."""
+    sources = W.snap([], raw=raw, now=now)
+    sources.state = StateView(2, parse_pass(raw, "America/Los_Angeles"), {}, progress or {})
+    return sources
+
+
+def pages(tmp_path):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, W.snap([], changed=True))
+    ticks(engine, W.snap([], changed=True))
+    assert [state_of(ctx, page)[0] for page in (W.STALL, W.ERROR, W.STALE)] == ["open", "open", "open"]
+    return ctx, engine
+
+
+def test_a_page_whose_condition_the_passes_still_report_stays_however_old_it_is(tmp_path):
+    ctx, engine = pages(tmp_path)
+    ticks(engine, passed(W.T0 + 3 * DAY, {**W.RAW, **W.LATER}))        # the pass lists each of them still
+    assert [state_of(ctx, page)[0] for page in (W.STALL, W.ERROR, W.STALE)] == ["open", "open", "open"]
+
+
+def test_a_page_that_no_pass_lists_any_more_expires_after_a_day_where_no_clean_read_cleared_it(tmp_path):
+    # The pass no longer lists the error or the stale STATUS, but it read neither place cleanly, so rule 6 says
+    # nothing: the scanner no longer reports them, and a day on they leave. A stall stands until its pane moves.
+    ctx, engine = pages(tmp_path)
+    unclean = [{"where": "clio/list", "error": "refused"}, {"where": "steward_status", "error": "boom"}]
+    gone = {**W.RAW, **W.LATER, "steward_alerts": [], "stalled_sessions": [], "errors": unclean}
+    ticks(engine, passed(W.T0 + 90, gone))
+    assert [state_of(ctx, page)[0] for page in (W.STALL, W.ERROR, W.STALE)] == ["open", "open", "open"]
+    ticks(engine, passed(W.T0 + DAY + 90, gone))
+    assert state_of(ctx, W.ERROR) == state_of(ctx, W.STALE) == ("cleared", None, "expired")
+    assert state_of(ctx, W.STALL) == ("open", "rest", None)
+
+
+def test_with_no_pass_read_no_page_expires(tmp_path):
+    ctx, engine = pages(tmp_path)
+    sources = W.snap([], changed=False, now=W.T0 + 3 * DAY)
+    sources.state = None
+    ticks(engine, sources)
+    assert [state_of(ctx, page)[0] for page in (W.STALL, W.ERROR, W.STALE)] == ["open", "open", "open"]
