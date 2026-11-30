@@ -21,7 +21,7 @@ from agent_inbox.readers.discussions import Discussion, Turn
 from agent_inbox.readers.pinative import NONE, Asked, Reading, call_key, unknown
 from agent_inbox.readers.scanstate import StateView, parse_pass
 from agent_inbox.shape.piask import OPTIONS_MOST, native_id, shape_pi_ask
-from agent_inbox.store import events_after, get_item, open_items, put_item
+from agent_inbox.store import events_after, get_item, newest_message, open_items, put_item
 from agent_inbox.vocab import ANSWER_IN_PANE
 from agent_inbox.withdrawal import asks as holds_place
 from tests.fakes import FakeSources
@@ -460,6 +460,32 @@ def test_once_the_question_is_answered_in_the_pane_the_chat_comes_back_by_the_or
     talk(ctx, engine, T0 + 10 + QUIET, NONE, discussion=discussion, turns=turns)
     talk(ctx, engine, T0 + 15 + QUIET, NONE, discussion=discussion, turns=turns)
     assert state_of(ctx, CHAT) == (("open", "rest", None) if back else ("resolved_elsewhere", None, "superseded"))
+
+
+def test_the_answer_to_his_own_message_that_comes_while_a_question_stands_waits_for_the_question_to_go(tmp_path):
+    # The coordinator's ruling 11 brings his chat back with the reply to a message of his own, whatever it says;
+    # but not beside a question of the same session: it stays out until the question is gone, and then returns.
+    event = "app:7c1e2b9a40d3:4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
+    working = Turn(event=event, discussion=DISCUSSION.id, body="Go on.", state="waiting", created=T0 - 6, result=None,
+                   wait=None, wait_at=None, sent_at=T0 + 4, hold=None, request="native:r2")
+    done = dataclasses.replace(working, state="done", result="Done: the append path is settled.")
+    ctx, engine = engine_of(tmp_path)
+    talk(ctx, engine, T0)
+    talk(ctx, engine, T0 + 5, turns=[working])                       # his message is sent: the session works on it
+    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "moved_on")
+    card(ctx)                                                        # and then it asks, by a card
+    since = head(ctx)
+    for dt in (10, 15, 20, 60):
+        talk(ctx, engine, T0 + dt, turns=[done])                     # its answer to him is there, under the card
+        assert state_of(ctx, CHAT)[0] == "resolved_elsewhere", dt
+    assert newest_message(ctx.db, CHAT, "agent")[0] == f"reply:{event}" and chat_events(ctx, since) == []
+    close_card(ctx, T0 + 62)
+    talk(ctx, engine, T0 + 65, turns=[done])
+    talk(ctx, engine, T0 + 60 + QUIET - 1, turns=[done])
+    assert chat_events(ctx, since) == []                             # not between two rows of one box
+    talk(ctx, engine, T0 + 60 + QUIET, turns=[done])
+    assert state_of(ctx, CHAT) == ("open", "rest", None) and get_item(ctx.db, CHAT)["ask"] is None
+    assert chat_events(ctx, since) == ["open"]                       # and then it returns, once, though it only reports
 
 
 def test_the_chat_comes_back_after_a_restart_and_a_chat_superseded_by_something_else_does_not(tmp_path):
