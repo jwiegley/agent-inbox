@@ -10,17 +10,18 @@ from pathlib import Path
 import pytest
 
 from agent_inbox.clock import ts
-from agent_inbox.currency import GONE_AFTER_S, asks, judged_for_asking
+from agent_inbox.currency import GONE_AFTER_S, QUESTION_QUIET_S, asks, judged_for_asking
 from agent_inbox.engine import Engine
 from agent_inbox.lifecycle import close, counts, reopen
 from agent_inbox.model import snapshot
 from agent_inbox.notify import policy
 from agent_inbox.piasks import is_native
 from agent_inbox.readers.catalog import HostState, parse_session
+from agent_inbox.readers.discussions import Discussion, Turn
 from agent_inbox.readers.pinative import NONE, Asked, Reading, call_key, unknown
 from agent_inbox.readers.scanstate import StateView, parse_pass
 from agent_inbox.shape.piask import OPTIONS_MOST, native_id, shape_pi_ask
-from agent_inbox.store import get_item, open_items, put_item
+from agent_inbox.store import events_after, get_item, open_items, put_item
 from agent_inbox.vocab import ANSWER_IN_PANE
 from agent_inbox.withdrawal import asks as holds_place
 from tests.fakes import FakeSources
@@ -354,6 +355,176 @@ def test_a_missed_menu_of_the_session_leaves_once_the_calls_item_asks_its_questi
     tick(ctx, engine, T0, pending())
     assert state_of(ctx, f"menu:{SID}") == ("resolved_elsewhere", None, "question_gone")
     assert state_of(ctx) == ("open", "blocking", None)
+
+
+# One row for one question (the coordinator's ruling B): while a question of a session stands in the stream, the
+# director's card or the call's own item, that session's discussion chat is not in the stream beside it.
+
+CHAT = f"chat:{SID}"
+DISCUSSION = Discussion(id="9a8b7c6d5e4f3a2b1c0d9e8f", location="local/pi-work", identity={"session": SID},
+                        context="Which constraints matter to you?", state="active", thread=None, created=T0 - 3600,
+                        request="native:r1")
+REPORT = dataclasses.replace(DISCUSSION, context="The index is rebuilt.")
+QUIET = QUESTION_QUIET_S
+
+
+def talk(ctx, engine, at, reading=None, *, discussion=DISCUSSION, turns=(), read_at=None):
+    """One tick at `at` with the session's discussion bound, and the reader's last reading of the session."""
+    tick(ctx, engine, at, reading, read_at=read_at, discussions=([discussion], list(turns)), router_rows=[])
+
+
+def chat_events(ctx, after=0):
+    """The states in which the chat was written into the stream after the event `after`, oldest first."""
+    return [event["data"]["state"] for event in events_after(ctx.db, after, 500)
+            if event["type"] == "item" and event["data"]["id"] == CHAT and event["data"]["stream"] is not None]
+
+
+def head(ctx):
+    return ctx.db.execute("SELECT COALESCE(MAX(seq), 0) FROM events").fetchone()[0]
+
+
+def test_a_chat_in_the_stream_leaves_when_a_card_of_its_session_stands_and_comes_back_when_none_does(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    talk(ctx, engine, T0)
+    assert state_of(ctx, CHAT) == ("open", "rest", None)
+    card(ctx)
+    talk(ctx, engine, T0 + 5)
+    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "superseded")
+    assert get_item(ctx.db, CHAT)["reason"]["text"] == "Superseded"
+    talk(ctx, engine, T0 + 10)
+    talk(ctx, engine, T0 + 300)
+    assert state_of(ctx, CHAT)[2] == "superseded"                    # for as long as the card stands
+    close_card(ctx, T0 + 301)
+    talk(ctx, engine, T0 + 305)
+    talk(ctx, engine, T0 + 300 + QUIET - 1)
+    assert state_of(ctx, CHAT)[2] == "superseded"                    # not at once: another row of the box may follow
+    talk(ctx, engine, T0 + 300 + QUIET)
+    assert state_of(ctx, CHAT) == ("open", "rest", None)             # its newest turn still asks: the ordinary rules
+
+
+def test_a_chat_that_is_new_while_a_question_stands_is_stored_out_of_the_stream_and_enters_when_it_is_gone(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    tick(ctx, engine, T0, pending())                                 # the call's own item stands first
+    assert state_of(ctx) == ("open", "blocking", None)
+    talk(ctx, engine, T0 + 5, pending())
+    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "superseded") and chat_events(ctx) == []
+    talk(ctx, engine, T0 + 10, NONE)                                 # answered in the pane
+    assert state_of(ctx)[2] == "answered_in_pane"
+    talk(ctx, engine, T0 + 15, NONE)
+    assert chat_events(ctx) == []
+    talk(ctx, engine, T0 + 10 + QUIET, NONE)
+    assert state_of(ctx, CHAT) == ("open", "rest", None) and chat_events(ctx) == ["open"]
+
+
+def test_the_chat_does_not_flap_while_the_card_and_the_calls_item_hand_over_to_each_other(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    talk(ctx, engine, T0)
+    card(ctx)
+    talk(ctx, engine, T0 + 5, pending())                             # the director's card is the row
+    assert state_of(ctx, CHAT)[2] == "superseded" and state_of(ctx) is None
+    since = head(ctx)
+    close_card(ctx, T0 + 7)                                          # the card goes; the call is still pending
+    for dt in (10, 15, 20, 25, 30, 35, 40, 45):                      # the reader has not read since the card went
+        talk(ctx, engine, T0 + dt, pending(), read_at=T0 + 6)
+        assert state_of(ctx) is None and state_of(ctx, CHAT)[2] == "superseded", dt
+    talk(ctx, engine, T0 + 50, pending())                            # it has: the call's own item is the row now
+    assert state_of(ctx) == ("open", "blocking", None) and state_of(ctx, CHAT)[2] == "superseded"
+    card(ctx, "qna:00000000bbbb")                                    # and a card takes its place again
+    talk(ctx, engine, T0 + 55, pending())
+    assert state_of(ctx)[2] == "superseded" and state_of(ctx, CHAT)[2] == "superseded"
+    close_card(ctx, T0 + 57, "qna:00000000bbbb")
+    for dt in (60, 65, 70, 100, 130, 200):                           # no card and no item, but the call is pending
+        talk(ctx, engine, T0 + dt, pending(), read_at=T0 + 56)
+        assert state_of(ctx, CHAT)[2] == "superseded", dt
+    assert chat_events(ctx, since) == []                             # not once in the stream through all of it
+
+
+@pytest.mark.parametrize("discussion,turns,back", [
+    (DISCUSSION, (), True),                                          # its newest turn still asks
+    (REPORT, (), False),                                             # it only reports: the ordinary rules keep it out
+    (DISCUSSION, "his", True),                                       # a report that answers his own message
+])
+def test_once_the_question_is_answered_in_the_pane_the_chat_comes_back_by_the_ordinary_rules(tmp_path, discussion,
+                                                                                            turns, back):
+    if turns == "his":
+        turns = (Turn(event="app:7c1e2b9a40d3:4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", discussion=DISCUSSION.id,
+                      body="Go on.", state="done", created=T0 - 60, result="Done: the append path is settled.",
+                      wait=None, wait_at=None, sent_at=T0 - 50, hold=None, request="native:r2"),)
+    ctx, engine = engine_of(tmp_path)
+    talk(ctx, engine, T0, discussion=DISCUSSION, turns=turns)        # in the stream: it asks, or it answers him
+    assert state_of(ctx, CHAT) == ("open", "rest", None)
+    talk(ctx, engine, T0 + 5, pending(), discussion=discussion, turns=turns)
+    assert state_of(ctx) == ("open", "blocking", None) and state_of(ctx, CHAT)[2] == "superseded"
+    talk(ctx, engine, T0 + 10, NONE, discussion=discussion, turns=turns)
+    assert state_of(ctx)[2] == "answered_in_pane"
+    talk(ctx, engine, T0 + 10 + QUIET, NONE, discussion=discussion, turns=turns)
+    talk(ctx, engine, T0 + 15 + QUIET, NONE, discussion=discussion, turns=turns)
+    assert state_of(ctx, CHAT) == (("open", "rest", None) if back else ("resolved_elsewhere", None, "superseded"))
+
+
+def test_the_chat_comes_back_after_a_restart_and_a_chat_superseded_by_something_else_does_not(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    talk(ctx, engine, T0)
+    card(ctx)
+    talk(ctx, engine, T0 + 5)
+    assert state_of(ctx, CHAT)[2] == "superseded"
+    close_card(ctx, T0 + 7)
+    again = Engine(ctx, listing(T0 + 10))                            # a new process: what it kept in memory is gone
+    talk(ctx, again, T0 + 10)
+    assert state_of(ctx, CHAT)[2] == "superseded"                    # it waits its while from its own start
+    talk(ctx, again, T0 + 10 + QUIET)
+    assert state_of(ctx, CHAT) == ("open", "rest", None)
+
+    ctx, engine = engine_of(tmp_path / "new")                        # a chat that was new while the question stood
+    card(ctx)
+    talk(ctx, engine, T0)
+    assert state_of(ctx, CHAT)[2] == "superseded" and chat_events(ctx) == []
+    close_card(ctx, T0 + 2)
+    again = Engine(ctx, listing(T0 + 5))                             # the note that it took a new message is gone
+    talk(ctx, again, T0 + 5)
+    talk(ctx, again, T0 + 5 + QUIET)
+    assert state_of(ctx, CHAT) == ("open", "rest", None) and chat_events(ctx) == ["open"]
+
+    ctx, engine = engine_of(tmp_path / "declared")                   # one that a declared poll took out (C8.12)
+    talk(ctx, engine, T0)
+    put_item(ctx.db, close(get_item(ctx.db, CHAT), "resolved_elsewhere", "superseded", T0 + 1, ctx.cfg.tz), T0 + 1,
+             ctx.tag_key)
+    for dt in (5, 10, QUIET + 10, 10 * QUIET):
+        talk(ctx, engine, T0 + dt)
+    assert state_of(ctx, CHAT)[2] == "superseded"                    # it comes back with its agent's next message
+
+
+def test_a_chat_of_the_direct_routes_own_and_a_chat_with_his_write_on_its_way_are_left_where_they_are(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    item = session_item(ctx, CHAT, "chat", "conductor", SID, SINCE, stream="rest")
+    item["chat"] = {"session_id": SID, "route": "conductor", "binding": None, "turn": "john", "parked": False,
+                    "live_line": None, "quick_replies": [], "last_agent_at": SINCE}
+    put_item(ctx.db, item, T0, ctx.tag_key)
+    card(ctx)
+    tick(ctx, engine, T0 + 5)
+    tick(ctx, engine, T0 + 10)
+    assert state_of(ctx, CHAT) == ("open", "rest", None)             # only a chat that a discussion binds is judged
+
+    ctx, engine = engine_of(tmp_path / "held")
+    talk(ctx, engine, T0)
+    ctx.db.execute("INSERT INTO holds (hold_id, device_id, op, target, state, due_at, created_at) "
+                   "VALUES ('h-1', '7c1e2b9a40d3', 'message', ?, 'held', ?, ?)", (CHAT, T0 + 3600, T0))
+    card(ctx)
+    talk(ctx, engine, T0 + 5)
+    assert state_of(ctx, CHAT) == ("open", "rest", None)             # nothing closes under a write of his
+    ctx.db.execute("DELETE FROM holds")
+    talk(ctx, engine, T0 + 10)
+    assert state_of(ctx, CHAT)[2] == "superseded"
+
+
+def test_a_card_marked_read_is_no_question_in_the_stream_and_a_pending_call_alone_takes_no_open_chat_out(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    talk(ctx, engine, T0)
+    stored = card(ctx)
+    put_item(ctx.db, close(stored, "marked_read", "marked_read", T0 + 1, ctx.cfg.tz), T0 + 1, ctx.tag_key)
+    talk(ctx, engine, T0 + 5, unknown("remote-failed"))
+    talk(ctx, engine, T0 + 10, unknown("remote-failed"))
+    assert state_of(ctx, CHAT) == ("open", "rest", None)
 
 
 # The other rules.

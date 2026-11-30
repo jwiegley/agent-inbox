@@ -70,7 +70,7 @@ from agent_inbox.shape.cards import pending_calls
 from agent_inbox.shape.chats import shown_digest
 from agent_inbox.shape.fleet import halted
 from agent_inbox.sources import Snapshot
-from agent_inbox.store import newest_message, open_items
+from agent_inbox.store import IN_FLIGHT_STATES, get_item, meta_get, meta_set, newest_message, open_items, txn
 
 if TYPE_CHECKING:  # the context's own module needs nothing of this one
     from agent_inbox.context import Context
@@ -93,6 +93,12 @@ _APP_TURN_REPLY = "reply:app:"  # and of the reply to a discussion's turn whose 
 _APP_TURN = "turn:app:"  # and of such a turn's own message, John's (`executors.discussion.turn_key`)
 _SHOWN = "shown:"  # and of a message that the director showed after a hold (C8.3)
 READING_BACK_S = 3600.0  # rule 11: a chat stored closed while the model's reading was to come is looked at this long
+# One row for one question: a chat that a question of its session took out comes back no sooner than this after a
+# question of the session last stood, so that a card and a Pi call's own item hand over to each other, and a card
+# follows a card, without the chat showing between them. It is the reader of Pi's files' pace for a remote, so that
+# a reading made after a card went is in hand by then.
+QUESTION_QUIET_S = 30.0
+UNDER_QUESTION = "chats_under_question"  # meta's key: the ids of the chats that a question of their session took out
 
 
 def in_flight(db: sqlite3.Connection, item: dict) -> bool:
@@ -288,6 +294,93 @@ class Currency:
     def _currency_begin(self) -> None:
         self._gone: dict[str, tuple[float, float, int]] = {}  # by session id: first seen gone, last listing, the run
         self._gone_judged: set[str] = set()  # the sessions judged in this tick: the others' runs are forgotten
+        self._questions_now: frozenset[str] = frozenset()  # the sessions with a question in the stream, this tick
+        self._question_seen: dict[str, float] = {}  # by session id: the last tick at which one of its questions stood
+        self._questions_since: float | None = None  # the first tick that looked: nothing is known of before it
+
+    def _note_questions(self, snap: Snapshot) -> None:
+        """Note, once a tick and before the chats are registered, the sessions that have a question standing: a
+        router card or the item of a Pi session's own `ask_user` call (C8.13), in the stream or with its answer on
+        its way. One query, whatever the number of chats."""
+        rows = self.ctx.db.execute(
+            "SELECT DISTINCT session_id FROM items WHERE session_id IS NOT NULL AND (stream IS NOT NULL OR state IN "
+            "(SELECT value FROM json_each(?))) AND ((id >= 'qna:' AND id < 'qna;') OR (id >= 'page:' AND id < 'page;' "
+            "AND json_extract(data, '$.native.tool_use_id') IS NOT NULL))", (json.dumps(IN_FLIGHT_STATES),))
+        self._questions_now = frozenset(row["session_id"] for row in rows)
+        if self._questions_since is None:
+            self._questions_since = snap.now
+        for session_id in self._questions_now:
+            self._question_seen[session_id] = snap.now
+        self._question_seen = {session_id: at for session_id, at in self._question_seen.items()
+                               if snap.now - at < 10 * QUESTION_QUIET_S}
+
+    def _under_question(self, chat: dict, snap: Snapshot, *, entering: bool) -> bool:
+        """Whether a question of its session keeps `chat` out of the stream (C1.8, "One row for one question"):
+        only a chat that a discussion binds, `source` `discussion`. An open chat leaves only while a question of
+        its session stands, as this tick noted (`_note_questions`). A chat that would enter or come back
+        (`entering`) is kept out for longer, so that it does not show between two rows of one box: also while a
+        question of the session stood under QUESTION_QUIET_S ago; and while the reader of Pi's files shows a call
+        of the session pending, whose item a card's leaving is about to bring."""
+        session_id = chat["chat"]["session_id"]
+        if chat["source"] != "discussion" or session_id is None:
+            return False
+        if session_id in self._questions_now:
+            return True
+        if not entering:
+            return False
+        last = self._question_seen.get(session_id)
+        if last is not None and snap.now - last < QUESTION_QUIET_S:
+            return True
+        pending = getattr(self, "_pending", None)  # the engine's other mixin's (`piasks.NativeAsks`)
+        return pending is not None and pending(session_id) is not None
+
+    def _taken_out(self) -> list[str]:
+        """The ids of the chats that a question of their session took out, as meta keeps them, oldest first."""
+        try:
+            kept = json.loads(meta_get(self.ctx.db, UNDER_QUESTION) or "[]")
+        except ValueError:
+            return []
+        return [chat_id for chat_id in kept if isinstance(chat_id, str)] if isinstance(kept, list) else []
+
+    def _note_taken_out(self, chat_id: str, *, out: bool) -> None:
+        """In the caller's transaction, or its own: note that the chat `chat_id` was taken out by a question of its
+        session (`out`), or is so no longer."""
+        kept = self._taken_out()
+        if (chat_id in kept) == out:
+            return
+        kept = [*kept, chat_id] if out else [one for one in kept if one != chat_id]
+        with txn(self.ctx.db):
+            meta_set(self.ctx.db, UNDER_QUESTION, json.dumps(kept, separators=(",", ":")))
+
+    def _question_back(self, snap: Snapshot) -> list[dict]:
+        """Each chat that a question of its session took out, back in the stream once no question of the session
+        keeps it out (`_under_question`) and the ordinary rules have it current (`_kept_out`): its newest turn
+        still asks, or answers a message of John's own. One that the ordinary rules keep out for another reason
+        stays out as it is, and comes back as any chat does, with its agent's next message; one whose reading by
+        the model is still to come waits. A chat that something else has since closed or brought back is forgotten
+        here. What is kept is in the store, so a restart loses none; but what stood a moment before a restart is
+        not known after it, so none comes back until QUESTION_QUIET_S have passed since the first tick."""
+        written = []
+        if self._questions_since is None or snap.now - self._questions_since < QUESTION_QUIET_S:
+            return written
+        for chat_id in self._taken_out():
+            try:
+                chat = get_item(self.ctx.db, chat_id)
+                if (chat is None or chat["chat"] is None or chat["state"] != "resolved_elsewhere"
+                        or (chat["reason"] or {}).get("code") != "superseded"):
+                    self._note_taken_out(chat_id, out=False)
+                    continue
+                back = reopen(chat)
+                code, waits = self._kept_out(back, snap)
+                if code == "superseded" or (code is None and waits):
+                    continue
+                with txn(self.ctx.db):
+                    if code is None:
+                        written.append(self._store(back, chat, snap.now))
+                    self._note_taken_out(chat_id, out=False)
+            except Exception as error:
+                log_event("withdraw.failed", item=chat_id, error=type(error).__name__.lower())
+        return written
 
     def _current(self, snap: Snapshot) -> list[dict]:
         """The rules of currency over the items that are `open` in the stream, each item in a guard of its own, and
@@ -302,10 +395,14 @@ class Currency:
                 if found is None or in_flight(self.ctx.db, item):
                     continue
                 state, code = found
-                written.append(self._close(item, state, code, snap.now, None))
+                with txn(self.ctx.db):
+                    written.append(self._close(item, state, code, snap.now, None))
+                    if code == "superseded":  # a chat that a question of its session took out: it comes back
+                        self._note_taken_out(item["id"], out=True)
             except Exception as error:  # one item that no rule can read is not the others'
                 log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
         written += self._session_back(snap)
+        written += self._question_back(snap)
         written += self._reading_back(snap)
         self._gone = {session_id: run for session_id, run in self._gone.items() if session_id in self._gone_judged}
         self._gone_judged = set()
@@ -317,7 +414,7 @@ class Currency:
         if self._session_gone(item, snap):
             return ("cleared" if item["kind"] == "notice" else "resolved_elsewhere"), "session_ended"
         if item["chat"] is not None:
-            code, _ = self._kept_out(item, snap, gone=False)
+            code, _ = self._kept_out(item, snap, gone=False, entering=False)
             return None if code is None else ("resolved_elsewhere", code)
         if item["kind"] == "notice" and self._expired(item, snap):
             return "cleared", "expired"
@@ -380,10 +477,13 @@ class Currency:
         return False
 
     def _kept_out(self, chat: dict, snap: Snapshot, *, gone: bool | None = None, said: str | None = None,
-                  key: str | None = None) -> tuple[str | None, bool]:
+                  key: str | None = None, entering: bool = True) -> tuple[str | None, bool]:
         """What keeps `chat`, a `chat:` item, out of the stream, as C1.5's code, and whether its entering waits on
         something that may pass with no new message of the agent's: `session_ended`, its session gone (`gone`,
-        read here when not given); `moved_on`, its turn the agent's, which passes when that turn is finished,
+        read here when not given); `superseded`, a question of its session standing in the stream, or, for a chat
+        that would enter (`entering`, false only for an open chat), one that stood a moment ago
+        (`_under_question`; "One row for one question"), which passes when the question goes; `moved_on`, its
+        turn the agent's, which passes when that turn is finished,
         unless a declaration stands on it, whose own rule judges it (C8.12); `nothing_asked`, its newest agent
         turn asking nothing (`asks`, with `said` and `key`, that turn's text and its source key where the caller
         has them), which a reply to a message of John's own from the app never is (`answers_john`). (None, True)
@@ -397,6 +497,8 @@ class Currency:
         from agent_inbox.declared import standing  # the engine's other mixin's module, which imports withdrawal's
         if self._session_gone(chat, snap) if gone is None else gone:
             return "session_ended", False
+        if self._under_question(chat, snap, entering=entering):
+            return "superseded", True
         if chat["chat"]["turn"] == "agent" and standing(self.ctx.db, chat["id"]) is None:
             return "moved_on", True
         asked = asks(self.ctx, chat, said, key, sessions=snap.sessions,
@@ -416,6 +518,8 @@ class Currency:
         code, waits = self._kept_out(chat, snap, said=said, key=key)
         if code is None and not waits:
             return chat
+        if code == "superseded":  # it enters once no question of its session stands (`_question_back`)
+            self._note_taken_out(chat["id"], out=True)
         return close(chat, "resolved_elsewhere", code or "nothing_asked", snap.now, self.ctx.cfg.tz,
                      reach=self._reach(chat))
 

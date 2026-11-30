@@ -309,6 +309,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         (`Declared._judge_declarations`, C8.12), the pages of a pass whenever
         `state.json` changed and again while one of them waits for its host's first listing (`_pages_wait`), then the
         Pi sessions' pending `ask_user` calls as their reader last read them (`NativeAsks._register_native`, C8.13),
+        the sessions that now have a question standing noted for the chats (`Currency._note_questions`),
         and after them the decision-89 signal's reading of the stewards' lines (`_observe_steward_lines`); while the
         first start lasts, then its count of the stores read (`_first_start`); then the conductor route's replies
         (`_match_replies`), and the steward answers that they and the stewards' files, read again after them, settle
@@ -343,6 +344,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
             self._register_native(snap)
         except Exception as error:  # a source of its own: its failure stops no other's registration
             log_event("engine.native_failed", error=type(error).__name__.lower())
+        self._note_questions(snap)
         self._observe_steward_lines(snap)
         if snap.discussions is not None:
             await self._register_chats(snap)

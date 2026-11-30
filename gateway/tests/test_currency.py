@@ -207,7 +207,7 @@ def test_an_item_that_left_with_its_session_returns_when_the_session_is_listed_a
     rows = [RouterRow(**row)]
     ticks(engine, listing(T0, router_rows=rows))
     assert state_of(ctx, "qna:00000000aaaa")[0] == "open"
-    chat_of(ctx)
+    chat_of(ctx, source="conductor")   # the direct route's own: a discussion's chat leaves under the card (C1.8)
     ticks(engine, listing(T0 + 10, router_rows=rows), listing(T0 + AFTER, router_rows=rows))
     assert state_of(ctx, "qna:00000000aaaa")[2] == state_of(ctx, f"chat:{GONE}")[2] == "session_ended"
     back = {**SESSIONS, GONE: dataclasses.replace(SESSIONS[ARES], id=GONE, substate="idle-at-empty-prompt")}
