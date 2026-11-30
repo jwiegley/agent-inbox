@@ -958,7 +958,7 @@ def test_a_local_session_is_read_afresh_with_its_lines(tmp_path):
     write(tmp_path, entries=[header(), assistant(ask()), chosen()])
     reading, tail = read_record((tmp_path,), SID)
     assert reading == NONE and result_of(tail, "call_1")["selections"] == ("SQLite",)
-    assert read_record((tmp_path,), "nobody-1794000600") == (Reading("unknown", None, "no-directory"), [])
+    assert read_record((tmp_path,), OTHER) == (Reading("unknown", None, "no-directory"), [])
     assert read_record((tmp_path,), "../x") == (Reading("unknown", None, "not-a-session-id"), [])
     write(tmp_path, entries=[assistant(ask())])
     assert read_record((tmp_path,), SID) == (Reading("unknown", None, "no-header"), [])
