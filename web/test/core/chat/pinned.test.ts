@@ -23,7 +23,7 @@ import { describe, expect, it } from "vitest";
 import { pinned, pinnedItems } from "../../../src/core/chat/pinned";
 import { headerLines } from "../../../src/core/item/headerLine";
 import { itemScreen } from "../../../src/core/item/itemScreen";
-import { NO_MARKS } from "../../../src/core/stream/local";
+import { NO_MARKS, runOf } from "../../../src/core/stream/local";
 import { StreamModel } from "../../../src/core/stream/model";
 import type { StreamRow } from "../../../src/core/stream/model";
 import { Pass, advanceNext } from "../../../src/core/stream/pass";
@@ -251,20 +251,28 @@ describe("the questions a chat pins: DeclaredPollContractTests.swift", () => {
 });
 
 describe("a chat a declaration makes blocking: DeclaredShapesContractTests.swift", () => {
-  // The ids of the items a run's rows stand for.
+  // The ids of the items a section's rows stand for.
   const idsOf = (rows: readonly StreamRow[]): string[] => rows.flatMap((row) => (row.type === "item" ? [row.item.id] : []));
 
-  it("aBlockingChatIsDrawnInTheBlockingRun", () => {
+  // The Swift's aBlockingChatIsDrawnInTheBlockingRun, under J82's rule: the
+  // page is laid out by kind, so a chat that a declaration makes blocking
+  // stands among the chats, and what tells it from another chat is its
+  // run's mark on its row and the word in its label.
+  it("aBlockingChatIsDrawnAmongTheChatsWithItsRunsMark", () => {
     const model = new StreamModel(() => T0);
     const items = DECLARED;
+    const sections = (): string[][] => {
+      const shown = model.view.get().sections;
+      return [idsOf(shown.questions), idsOf(shown.chats), idsOf(shown.notices)];
+    };
+    const laidOut = [[DECLARED_ROUTINE, DECLARED_MENU, DECLARED_POLL], [DECLARED_CHAT], [DECLARED_HELD]];
     model.update(items, null, null, NO_MARKS);
-    expect(idsOf(model.view.get().blocking)).toEqual([DECLARED_POLL, DECLARED_MENU, DECLARED_CHAT]);
-    expect(idsOf(model.view.get().rest)).toEqual([DECLARED_ROUTINE, DECLARED_HELD]);
-    // The runs come from each item's `stream` alone: the chat still declared blocking, served in the rest.
+    expect(sections()).toEqual(laidOut);
+    // The run comes from the item's `stream` alone, and moves no row: the chat still declared blocking, served in the rest.
     const moved = items.map((one) => (one.id === DECLARED_CHAT ? from(DECLARED, DECLARED_CHAT, { stream: "rest" }) : one));
     model.update(moved, null, null, NO_MARKS);
-    expect(idsOf(model.view.get().blocking)).toEqual([DECLARED_POLL, DECLARED_MENU]);
-    expect(idsOf(model.view.get().rest)).toEqual([DECLARED_ROUTINE, DECLARED_CHAT, DECLARED_HELD]);
+    expect(sections()).toEqual(laidOut);
+    expect([runOf(from(DECLARED, DECLARED_CHAT)), runOf(from(DECLARED, DECLARED_CHAT, { stream: "rest" }))]).toEqual(["blocking", "rest"]);
 
     const chat = from(DECLARED, DECLARED_CHAT);
     const row = presentRow(chat, NO_MARKS, T0, LA);
@@ -278,8 +286,7 @@ describe("a chat a declaration makes blocking: DeclaredShapesContractTests.swift
     // Once the declaration has ended.
     const ended = from(DECLARED, DECLARED_CHAT, { shape: "derived", blocking: { value: false, how: null, blocks: null }, deadline: null, stream: "rest" });
     model.update(items.map((one) => (one.id === DECLARED_CHAT ? ended : one)), null, null, NO_MARKS);
-    expect(idsOf(model.view.get().blocking)).toEqual([DECLARED_POLL, DECLARED_MENU]);
-    expect(idsOf(model.view.get().rest)).toEqual([DECLARED_ROUTINE, DECLARED_CHAT, DECLARED_HELD]);
+    expect(sections()).toEqual(laidOut);
     const after = presentRow(ended, NO_MARKS, T0, LA);
     expect(after.accessibilityLabel).toBe("Chat, ares-eval, on hera, 3 minutes ago. What should the eval's pass mark be, and why?");
     expect(after.marks).toEqual([]);

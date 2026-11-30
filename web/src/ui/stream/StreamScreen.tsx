@@ -1,7 +1,8 @@
-// The stream's screen (S5; the design, section 8; the look-and-feel
-// addendum, 4.3 and 6): the two runs under their headers, each row with its
-// marks, an unreachable host's group, the outbox's review row, the arrivals'
-// pill, and the line of a stream with nothing left. What is drawn is core's,
+// The stream's screen (S5; J82; the design, section 8; the look-and-feel
+// addendum, 4.3 and 6): the three sections under their headers, the
+// questions, the chats and the notices, each row with its marks and a
+// question's with its options, an unreachable host's group, the outbox's
+// review row, the arrivals' pill, and the line of a stream with nothing left. What is drawn is core's,
 // as one value (stream/screen.ts); this file keeps what only a screen has,
 // and tells the session what the screen sees:
 //
@@ -74,7 +75,7 @@ import { paneSession } from "../../core/item/canAct";
 import * as L from "../../core/lines";
 import { filterChoices } from "../../core/stream/choices";
 import { DrawnStream, KEPT_FOR_MS } from "../../core/stream/drawn";
-import type { Run } from "../../core/stream/local";
+import { SECTIONS } from "../../core/stream/local";
 import type { StreamView } from "../../core/stream/model";
 import { focusAtShut, focusGoesBack, StreamOver } from "../../core/stream/over";
 import { PointersDown } from "../../core/stream/pointers";
@@ -108,8 +109,6 @@ const AGE_TICK_MS = 10_000;
 // time, before it goes: S5.7's 300 ms, within which the sheet's own
 // transition ends.
 const FADE_MS = 300;
-
-const RUNS: readonly Run[] = ["blocking", "rest"];
 
 export interface StreamScreenProps {
   // The app, of which the screen reads the connection alone: when a sync last ended.
@@ -223,7 +222,7 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   }, []);
 
   // The ids of the items whose rows are kept now.
-  const keptIds = (): string[] => RUNS.flatMap((run) => drawn.rows(run, [])).flatMap((row) => (row.content.type === "departing" ? [row.content.item.id] : []));
+  const keptIds = (): string[] => SECTIONS.flatMap((section) => drawn.rows(section, [])).flatMap((row) => (row.content.type === "departing" ? [row.content.item.id] : []));
 
   // Each change of the model's rows is told to the drawn stream once, before
   // the rows are drawn from it, so that the two are in step. The rows it
@@ -741,7 +740,7 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     return () => document.removeEventListener("pointerdown", away, true);
   }, [what]);
 
-  const draw = (row: ScreenRow, run: Run): VNode => {
+  const draw = (row: ScreenRow): VNode => {
     switch (row.type) {
       case "item":
       case "departing": {
@@ -753,16 +752,16 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
         const controls = row.type !== "item" ? undefined : rowControls(row, { writes, local, fullSwipe, menuId, picked }, { onAct: act, onMenu: toggleMenu, onPick: pick });
         const isFading = row.type === "departing" && fading.value.has(row.itemId);
         // A row that offers nothing, as one kept after its item left, is a plain row: nothing swipes it.
-        if (controls === undefined) return <Row key={row.key} row={row} run={run} kind={stored?.kind ?? null} since={stored?.since ?? null}
+        if (controls === undefined) return <Row key={row.key} row={row} kind={stored?.kind ?? null} since={stored?.since ?? null}
           selected={row.itemId === marked} arrived={row.itemId === arrived.value} fading={isFading} timeZone={timeZone} onOpen={open} />;
         // Any other is one a finger swipes; a mouse and a pen have its buttons and its menu.
         return (
-          <SwipeRow key={row.key} row={row} run={run} kind={stored?.kind ?? null} since={stored?.since ?? null} selected={row.itemId === marked}
+          <SwipeRow key={row.key} row={row} kind={stored?.kind ?? null} since={stored?.since ?? null} selected={row.itemId === marked}
             arrived={row.itemId === arrived.value} fading={isFading} timeZone={timeZone} onOpen={open} controls={controls} slot={swipes} onSwipeAnswer={swipeAnswer} />
         );
       }
       case "group":
-        return <Group key={row.key} group={row} onToggle={toggle}>{row.rows.map((inner) => draw(inner, run))}</Group>;
+        return <Group key={row.key} group={row} onToggle={toggle}>{row.rows.map((inner) => draw(inner))}</Group>;
       case "review":
         return <ReviewRow key={row.key} row={row} onReview={review} />;
     }
@@ -782,17 +781,17 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
         {filtering && <FilterSheet layout={layout} choices={filterChoices(stream.unfiltered)} filter={view.filter} onChange={(filter) => stream.setFilter(filter)} onDone={shut} />}
       </div>
       {screen.filterBar !== null && <FilterBar line={screen.filterBar} onClear={() => stream.setFilter(null)} />}
-      {screen.runs.map(({ run, header, rows }) => {
-        // A run with no row has no header.
+      {screen.sections.map(({ section, header, rows }) => {
+        // A section with no row has no header.
         if (rows.length === 0) return null;
         const parts = headerParts(header);
         return (
-          <section class="stream-run" key={run}>
-            <h2 class="run-head label" data-run={run} data-testid={"run-" + run}>
+          <section class="stream-run" key={section} data-section={section}>
+            <h2 class="run-head label" data-section={section} data-testid={"section-" + section}>
               {parts.words}
               {parts.count !== null && <span class="run-head-count">{parts.count}</span>}
             </h2>
-            <ul class="stream-rows">{rows.map((row) => draw(row, run))}</ul>
+            <ul class="stream-rows">{rows.map((row) => draw(row))}</ul>
           </section>
         );
       })}

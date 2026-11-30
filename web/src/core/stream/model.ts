@@ -1,6 +1,9 @@
-// The stream as John sees it (S5): two runs of rows, the title and the run
-// headers, the filter and its bar, and the pill over the arrivals held while
-// he touches or scrolls the list. StreamModel.swift, carried.
+// The stream as John sees it (S5; J82): three sections of rows, the title
+// and the sections' headers, the filter and its bar, and the pill over the
+// arrivals held while he touches or scrolls the list. StreamModel.swift,
+// carried, and since J82 laid out by what an item is and not by its run: the
+// questions, which have options to answer by; then the chats; then the
+// notices and every item of another kind; each newest first.
 //
 // The gateway decides which items are in the stream and every number shown
 // (C1.1, C2.5, C2.6). The model draws the rows from the items whose `stream`
@@ -19,50 +22,51 @@ import type { Item } from "../wire/item";
 import type { Counts } from "../wire/sync";
 import { filterLabel, filterMatches } from "./filter";
 import type { StreamFilter } from "./filter";
-import { runOf } from "./local";
-import type { LocalState, Run } from "./local";
+import { runOf, sectionOf, SECTIONS } from "./local";
+import type { LocalState, Section } from "./local";
 
 // One row of the stream (S5.1).
 //
 // - item: an item of the stream.
-// - unreachable: the items of one run on a host that `health.hosts` marks
-//   unreachable, which no one can answer, gathered at the end of their run
-//   (S4.8). `since` is when the host became unreachable, as the gateway wrote
-//   it.
+// - unreachable: the items of one section on a host that `health.hosts`
+//   marks unreachable, which no one can answer, gathered at the end of their
+//   section (S4.8). `since` is when the host became unreachable, as the
+//   gateway wrote it.
 // - notSent: the outbox's answers too old to go by themselves, the review
-//   line at the head of its run (S9.5).
-export type StreamRow = { type: "item"; item: Item } | { type: "unreachable"; run: Run; host: string; since: string | null; items: Item[] }
-  | { type: "notSent"; run: Run; count: number };
+//   line at the head of the questions, whose answers they are (S9.5): one
+//   row over those of both runs.
+export type StreamRow = { type: "item"; item: Item } | { type: "unreachable"; section: Section; host: string; since: string | null; items: Item[] }
+  | { type: "notSent"; count: number };
 
-// An item's own id. A group is `unreachable-{run}-{host}`
-// (`unreachable-blocking-clio`), the identifier an open group is known by,
-// and the outbox's row is `not-sent-{run}`.
+// An item's own id. A group is `unreachable-{section}-{host}`
+// (`unreachable-questions-clio`), the identifier an open group is known by,
+// and the outbox's row is `not-sent`.
 export function rowId(row: StreamRow): string {
   switch (row.type) {
     case "item": return row.item.id;
-    case "unreachable": return "unreachable-" + row.run + "-" + row.host;
-    case "notSent": return "not-sent-" + row.run;
+    case "unreachable": return "unreachable-" + row.section + "-" + row.host;
+    case "notSent": return "not-sent";
   }
 }
 
 // What the stream's screen draws, as one value.
 export interface StreamView {
-  // The blocking run's rows as shown: the newest update without its held arrivals, under the filter.
-  blocking: StreamRow[];
-  // The other run's rows as shown: the newest update without its held arrivals, under the filter.
-  rest: StreamRow[];
+  // Each section's rows as shown: the newest update without its held arrivals, under the filter.
+  sections: Record<Section, StreamRow[]>;
   // newBlocking's line over held arrivals, or newArrivals' when none of them
-  // is blocking; null when no arrival is held (S5.7).
+  // is blocking; null when no arrival is held (S5.7). A blocking arrival is
+  // one hera puts in the blocking run, whichever section it shows in.
   pill: string | null;
   // inboxTitle's line, from the newest counts: the unread count, then each unreachable host's.
   title: string;
-  blockingHeader: string;
-  restHeader: string;
+  // Each section's header, from the newest counts: the words alone before
+  // the first sync, and for a gateway that sends the section no number.
+  headers: Record<Section, string>;
   // The filter on the stream, or null. A new model has none, so every load of the page clears it (S5.5).
   filter: StreamFilter | null;
   // filtered's line while a filter is on, else null: the filter's own words,
-  // the rows it hides of those shown without it, and those of them in the
-  // blocking run.
+  // the rows it hides of those shown without it, and those of them that hera
+  // puts in the blocking run, in whichever section.
   filterBar: string | null;
   // The number of the last update, counted from 1, which departedSince reads by; 0 before the first.
   generation: number;
@@ -81,51 +85,68 @@ export type StreamKey = "next" | "previous" | "open";
 
 // One update's rows before the filter, its counts, and the ids of its items in the stream.
 interface Arranged {
-  blocking: StreamRow[];
-  rest: StreamRow[];
+  sections: Record<Section, StreamRow[]>;
   counts: Counts | null;
   // The ids of the items whose `stream` is not null, the ones being sent among them.
   members: ReadonlySet<string>;
 }
 
-const NOTHING: Arranged = { blocking: [], rest: [], counts: null, members: new Set<string>() };
+// A section's rows, each section's own list.
+function emptySections(): Record<Section, StreamRow[]> {
+  return { questions: [], chats: [], notices: [] };
+}
 
-// Oldest `since` first, then by id. The wire's form of a moment is of one
-// width and in digits (C0.3), so its text sorts as its moments do.
-function bySinceThenId(a: Item, b: Item): number {
-  if (a.since !== b.since) return a.since < b.since ? -1 : 1;
+const NOTHING: Arranged = { sections: emptySections(), counts: null, members: new Set<string>() };
+
+// Newest `since` first, then by id (J82): what was asked last stands first
+// in its section. The wire's form of a moment is of one width and in digits
+// (C0.3), so its text sorts as its moments do.
+function byNewestThenId(a: Item, b: Item): number {
+  if (a.since !== b.since) return a.since < b.since ? 1 : -1;
   return L.byCodeUnit(a.id, b.id);
 }
 
 // The rows of the items whose `stream` is not null and that are not being
-// sent, each run oldest `since` first, then by id. A run's items on hosts
-// `health.hosts` marks unreachable gather in one row for each host at its
-// end, hosts by name, and a run with answers not sent is headed by their row.
+// sent, each in its section (sectionOf), a section's newest `since` first,
+// then by id. A section's items on hosts `health.hosts` marks unreachable
+// gather in one row for each host at its end, hosts by name, and the
+// questions are headed by the row of the answers not sent, where there are
+// any, those of both runs as one.
 function arrange(items: readonly Item[], counts: Counts | null, health: Health | null, local: LocalState): Arranged {
   const down = (health?.hosts ?? []).filter((host) => !host.reachable);
   const downHosts = [...new Set(down.map((host) => host.host))].sort(L.byCodeUnit);
   const inStream = items.filter((item) => item.stream !== null);
-  const listed = inStream.filter((item) => !local.sending.has(item.id)).sort(bySinceThenId);
+  const listed = inStream.filter((item) => !local.sending.has(item.id)).sort(byNewestThenId);
+  const notSent = local.notSent.blocking + local.notSent.rest;
 
-  const rowsOf = (run: Run): StreamRow[] => {
-    const inRun = listed.filter((item) => runOf(item) === run);
+  const rowsOf = (section: Section): StreamRow[] => {
+    const inSection = listed.filter((item) => sectionOf(item) === section);
     const rows: StreamRow[] = [];
-    const count = local.notSent[run];
-    if (count > 0) rows.push({ type: "notSent", run, count });
-    for (const item of inRun) if (!downHosts.includes(item.asker.host)) rows.push({ type: "item", item });
+    if (section === "questions" && notSent > 0) rows.push({ type: "notSent", count: notSent });
+    for (const item of inSection) if (!downHosts.includes(item.asker.host)) rows.push({ type: "item", item });
     for (const host of downHosts) {
-      const gathered = inRun.filter((item) => item.asker.host === host);
-      if (gathered.length > 0) rows.push({ type: "unreachable", run, host, since: down.find((one) => one.host === host)?.since ?? null, items: gathered });
+      const gathered = inSection.filter((item) => item.asker.host === host);
+      if (gathered.length > 0) rows.push({ type: "unreachable", section, host, since: down.find((one) => one.host === host)?.since ?? null, items: gathered });
     }
     return rows;
   };
 
-  return { blocking: rowsOf("blocking"), rest: rowsOf("rest"), counts, members: new Set(inStream.map((item) => item.id)) };
+  return { sections: { questions: rowsOf("questions"), chats: rowsOf("chats"), notices: rowsOf("notices") }, counts, members: new Set(inStream.map((item) => item.id)) };
 }
 
 // The items the rows stand for, in order, each group's in its place; the outbox's row stands for none.
 function itemsOf(rows: readonly StreamRow[]): Item[] {
   return rows.flatMap((row) => (row.type === "item" ? [row.item] : row.type === "unreachable" ? row.items : []));
+}
+
+// The sections' rows one after another, in the page's order.
+function inOrder(sections: Record<Section, readonly StreamRow[]>): StreamRow[] {
+  return SECTIONS.flatMap((section) => sections[section]);
+}
+
+// Each section's rows as `each` makes them of its own.
+function eachSection(sections: Record<Section, readonly StreamRow[]>, each: (rows: readonly StreamRow[]) => StreamRow[]): Record<Section, StreamRow[]> {
+  return { questions: each(sections.questions), chats: each(sections.chats), notices: each(sections.notices) };
 }
 
 // The rows with only the items `keep` accepts: each group cut to the items it
@@ -139,7 +160,7 @@ function keeping(rows: readonly StreamRow[], keep: (item: Item) => boolean): Str
       if (keep(row.item)) kept.push(row);
     } else {
       const items = row.items.filter(keep);
-      if (items.length > 0) kept.push({ type: "unreachable", run: row.run, host: row.host, since: row.since, items });
+      if (items.length > 0) kept.push({ type: "unreachable", section: row.section, host: row.host, since: row.since, items });
     }
   }
   return kept;
@@ -297,8 +318,8 @@ export class StreamModel {
 
   // The stream's true order, which the pass and the pager take (S5.7): the
   // ids of the newest update's items under the filter, the held arrivals
-  // among them, the blocking run, then the rest, each with its unreachable
-  // groups' items last.
+  // among them, the questions, then the chats, then the notices, each
+  // newest first with its unreachable groups' items last.
   get orderedIds(): string[] {
     return this.rows.map((item) => item.id);
   }
@@ -308,7 +329,7 @@ export class StreamModel {
   // screen opens and picks from, so that none of them reads the cache for
   // them.
   get rows(): Item[] {
-    return [...itemsOf(under(this.#filter, this.#latest.blocking)), ...itemsOf(under(this.#filter, this.#latest.rest))];
+    return itemsOf(under(this.#filter, inOrder(this.#latest.sections)));
   }
 
   // The items of the newest update in the stream's true order, whatever the
@@ -317,13 +338,12 @@ export class StreamModel {
   // behind the pill are among them, and the items being sent are not, as in
   // `rows`.
   get unfiltered(): Item[] {
-    return [...itemsOf(this.#latest.blocking), ...itemsOf(this.#latest.rest)];
+    return itemsOf(inOrder(this.#latest.sections));
   }
 
   // The ids of the items shown, in display order: orderedIds without the arrivals held behind the pill.
   get displayedIds(): string[] {
-    const view = this.view.get();
-    return [...itemsOf(view.blocking), ...itemsOf(view.rest)].map((item) => item.id);
+    return itemsOf(inOrder(this.view.get().sections)).map((item) => item.id);
   }
 
   // The ids of the items that left the stream under a write of this device's
@@ -337,10 +357,9 @@ export class StreamModel {
   // The ids of the items whose rows the keys move through (section 8), in
   // display order: displayedIds, but the items of an unreachable host's group
   // that is drawn closed, whose rows do not show; a group is open when
-  // `openGroups` holds its row's id (rowId, `unreachable-{run}-{host}`).
+  // `openGroups` holds its row's id (rowId, `unreachable-{section}-{host}`).
   keyedIds(openGroups: ReadonlySet<string>): string[] {
-    const view = this.view.get();
-    return [...view.blocking, ...view.rest].flatMap((row) => {
+    return inOrder(this.view.get().sections).flatMap((row) => {
       if (row.type === "unreachable" && !openGroups.has(rowId(row))) return [];
       return itemsOf([row]).map((item) => item.id);
     });
@@ -364,27 +383,28 @@ export class StreamModel {
   #drawn(): StreamView {
     const latest = this.#latest, seen = this.#seen, filter = this.#filter;
     const wasSeen = (item: Item): boolean => seen.has(item.id);
-    const shownBlocking = keeping(latest.blocking, wasSeen), shownRest = keeping(latest.rest, wasSeen);
-    const blocking = under(filter, shownBlocking), rest = under(filter, shownRest);
+    const blocking = (items: readonly Item[]): number => items.filter((item) => runOf(item) === "blocking").length;
+    const shown = eachSection(latest.sections, (rows) => keeping(rows, wasSeen));
 
-    // The pill is over the held arrivals, the items of the newest update that John has not been shown, filter or no filter.
-    const newBlocking = itemsOf(latest.blocking).length - itemsOf(shownBlocking).length;
-    const newRest = itemsOf(latest.rest).length - itemsOf(shownRest).length;
+    // The pill is over the held arrivals, the items of the newest update that
+    // John has not been shown, filter or no filter, and says first how many
+    // of them hera marks blocking, in whichever section each will show.
+    const held = itemsOf(inOrder(latest.sections)).filter((item) => !wasSeen(item));
+    const newBlocking = blocking(held);
 
     let filterBar: string | null = null;
     if (filter !== null) {
-      const hiddenBlocking = itemsOf(shownBlocking).length - itemsOf(blocking).length;
-      const hiddenRest = itemsOf(shownRest).length - itemsOf(rest).length;
-      filterBar = L.filtered(filterLabel(filter), hiddenBlocking + hiddenRest, hiddenBlocking);
+      const hidden = itemsOf(inOrder(shown)).filter((item) => !filterMatches(filter, item));
+      filterBar = L.filtered(filterLabel(filter), hidden.length, blocking(hidden));
     }
 
+    // A section's number is the gateway's, and none where it sent none (C2.6): rows are never counted in its place.
+    const counts = latest.counts;
     return {
-      blocking,
-      rest,
-      pill: newBlocking > 0 ? L.newBlocking(newBlocking) : newRest > 0 ? L.newArrivals(newRest) : null,
-      title: L.inboxTitle(latest.counts?.unread ?? null, latest.counts?.unreachable ?? {}),
-      blockingHeader: L.blockingHeader(latest.counts?.blocking ?? null),
-      restHeader: L.restHeader(latest.counts?.rest ?? null),
+      sections: eachSection(shown, (rows) => under(filter, rows)),
+      pill: newBlocking > 0 ? L.newBlocking(newBlocking) : held.length > 0 ? L.newArrivals(held.length) : null,
+      title: L.inboxTitle(counts?.unread ?? null, counts?.unreachable ?? {}),
+      headers: { questions: L.questionsHeader(counts?.questions ?? null), chats: L.chatsHeader(counts?.chats ?? null), notices: L.noticesHeader(counts?.notices ?? null) },
       filter,
       filterBar,
       generation: this.#generation,

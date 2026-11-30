@@ -63,16 +63,16 @@ function item(name: string, overrides: Partial<Item> = {}): Item {
   return { ...decodeItem(parseJson(fixture(name))), ...overrides };
 }
 
-const counts = { unread: 11, blocking: 7, rest: 4, badge: 6, check: 0, unreachable: { clio: 2 } };
+const counts = { unread: 11, blocking: 7, rest: 4, badge: 6, check: 0, unreachable: { clio: 2 }, questions: 7, chats: 2, notices: 2 };
 const down = decodeHealth(parseJson('{"hosts":[{"host":"clio","reachable":false,"since":"2026-11-07T21:02:00.000Z","open_items":2,"blocking_items":1}]}'));
 
-// The rows of the screen over `items`, both runs' in order, with the device's marks `local` and the groups `open`.
+// The rows of the screen over `items`, the three sections' in order, with the device's marks `local` and the groups `open`.
 function rowsOf(items: Item[], local: LocalState = NO_MARKS, open: string[] = []): ScreenRow[] {
   const model = new StreamModel(() => T0), drawn = new DrawnStream();
   model.update(items, counts, down, local);
   drawn.update(model, false, () => null);
   const screen = streamScreen({ view: model.view.get(), drawn, local, rowCopies: new Map(), openGroups: new Set(open), synced: true, lastSyncedMs: T0, nowMs: T0, timeZone: LA });
-  return screen.runs.flatMap((run) => run.rows);
+  return screen.sections.flatMap((section) => section.rows);
 }
 
 // The one row of `items` that is the item `id`'s.
@@ -83,7 +83,7 @@ function itemRow(items: Item[], id: string, local: LocalState = NO_MARKS): Extra
 }
 
 // What a row is given beside its row, where a test does not turn on it.
-const PLAIN = { run: "blocking", kind: "poll", since: "2026-11-07T22:08:10.000Z", selected: false, arrived: false, fading: false, timeZone: LA, onOpen: (): void => undefined } as const;
+const PLAIN = { kind: "poll", since: "2026-11-07T22:08:10.000Z", selected: false, arrived: false, fading: false, timeZone: LA, onOpen: (): void => undefined } as const;
 
 // The test ids inside `el`, in document order.
 function testIds(el: El): unknown[] {
@@ -153,8 +153,10 @@ describe("a row of the stream (S5.2)", () => {
   it("aDimmedRowSaysWhyAndTheStatesAreAttributes", () => {
     const base = item("c17-poll");
     const dimmed = itemRow([{ ...base, marks: { ...base.marks, rereading: true } }], POLL);
-    const [li] = expand(Row({ ...PLAIN, row: dimmed, run: "rest", selected: true, arrived: true })) as [El];
+    // The row's run is the item's own, as the screen's value gives it (J82): a row of the rest has no bar.
+    const [li] = expand(Row({ ...PLAIN, row: { ...dimmed, run: "rest" }, selected: true, arrived: true })) as [El];
     expect([li.props["data-dimmed"], li.props["data-run"], li.props["data-selected"], li.props["data-arrived"], li.props["data-departing"]]).toEqual(["true", "rest", "true", "true", undefined]);
+    expect([dimmed.run, (expand(Row({ ...PLAIN, row: dimmed })) as [El])[0].props["data-run"]]).toEqual(["blocking", "blocking"]);
     expect(textOf(byTestId([li], "row-dim"))).toBe("Changed in the pane: re-reading");
     // The selected row's control says that it is the current one, and the state's words name the dimming first.
     expect(byTestId([li], "row-open").props["aria-current"]).toBe("true");
@@ -170,7 +172,7 @@ describe("a row of the stream (S5.2)", () => {
     model.update([], counts, null, NO_MARKS);
     drawn.update(model, true, () => ({ ...poll, stream: null, reason: { code: "answered_in_pane", text: "Answered in the pane: 2", at: formatWireTime(T0) } }));
     const kept = streamScreen({ view: model.view.get(), drawn, local: NO_MARKS, rowCopies: new Map(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: T0, timeZone: LA })
-      .runs[0]!.rows[0]!;
+      .sections[0]!.rows[0]!;
     if (kept.type !== "departing") throw new Error("the row is not kept");
     const [reading] = expand(Row({ ...PLAIN, row: kept })) as [El];
     expect([reading.props["data-item"], reading.props["data-departing"], textOf(byTestId([reading], "row-line"))]).toEqual([POLL, undefined, "Answered in the pane: 2"]);
@@ -204,10 +206,10 @@ describe("the rows that are no item's (S4.8, S9.5)", () => {
       "button", "btn btn--row", "false", "clio", undefined, "clio unreachable since 13:02 \u00B7 1 item"]);
     expect((control.children[0] as El).props["data-icon"]).toBe("disclose");
     (control.props.onClick as () => void)();
-    expect(toggled).toEqual(["unreachable-blocking-clio"]);
+    expect(toggled).toEqual(["unreachable-questions-clio"]);
 
     // Open, it says so, and its rows stand under it in a list of their own.
-    const [open] = rowsOf(ITEMS, NO_MARKS, ["unreachable-blocking-clio"]).filter((row) => row.type === "group");
+    const [open] = rowsOf(ITEMS, NO_MARKS, ["unreachable-questions-clio"]).filter((row) => row.type === "group");
     if (open?.type !== "group") throw new Error("no group");
     const inner = h("li", { "data-testid": "row" });
     const [opened] = expand(Group({ group: open, onToggle: () => undefined, children: inner })) as [El];
@@ -217,13 +219,16 @@ describe("the rows that are no item's (S4.8, S9.5)", () => {
     expect([rows.tag, rows.props.class, rows.children.map((row) => (row as El).props["data-testid"])]).toEqual(["ul", "stream-rows", ["row"]]);
   });
 
-  it("theReviewRowIsARowButtonOfItsRun", () => {
-    const review = rowsOf(ITEMS, { ...NO_MARKS, notSent: { blocking: 0, rest: 2 } }).find((row) => row.type === "review");
+  // J82: one review row, over the answers not sent of both runs, and the first row of the page. It says no run.
+  it("theReviewRowIsOneRowButtonOverBothRuns", () => {
+    const rows = rowsOf(ITEMS, { ...NO_MARKS, notSent: { blocking: 1, rest: 2 } });
+    const review = rows.find((row) => row.type === "review");
     if (review?.type !== "review") throw new Error("no review row");
+    expect([rows.filter((row) => row.type === "review").length, rows[0]]).toEqual([1, review]);
     const [li] = expand(ReviewRow({ row: review })) as [El];
     const control = byTestId([li], "review-row");
-    expect([li.tag, li.props.class, control.tag, control.props.class, control.props["data-run"], textOf(control)]).toEqual([
-      "li", "stream-group", "button", "btn btn--row", "rest", "Not sent (2) \u00B7 Review"]);
+    expect([li.tag, li.props.class, control.tag, control.props.class, "data-run" in control.props, textOf(control)]).toEqual([
+      "li", "stream-group", "button", "btn btn--row", false, "Not sent (3) \u00B7 Review"]);
   });
 });
 
@@ -306,7 +311,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
   // pointer, is drawn waiting and starts nothing.
   it("aSecondPressOnTheButtonThatCameUnderThePointerStartsNothing", () => {
     const SECOND = "qna:aaaaaaaaaaaa";
-    const polls = [item("c17-poll"), item("c17-poll", { id: SECOND, tag: "aaaaaaaaaaaaaaaa", since: "2026-11-07T22:09:10.000Z" })];
+    const polls = [item("c17-poll"), item("c17-poll", { id: SECOND, tag: "aaaaaaaaaaaaaaaa", since: "2026-11-07T22:07:10.000Z" })];
     const model = new StreamModel(() => T0), drawn = new DrawnStream();
     let local: LocalState = NO_MARKS, now = T0;
     const answered: string[] = [];
@@ -322,7 +327,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
       drawn.update(model, false, () => null);
       const screen = streamScreen({ view: model.view.get(), drawn, local, rowCopies: new Map(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: now, timeZone: LA });
       writes.drew(screen, (id) => drawn.digestMovesOf(id), { local, fullSwipe: true });
-      return screen.runs.flatMap((run) => run.rows).flatMap((row) => (row.type !== "item" ? [] : expand(Row({ ...PLAIN, row, controls: rowControls(row,
+      return screen.sections.flatMap((section) => section.rows).flatMap((row) => (row.type !== "item" ? [] : expand(Row({ ...PLAIN, row, controls: rowControls(row,
         { writes, local, fullSwipe: true, menuId: null, picked: null },
         { onAct: (id, action, press) => void writes.act(id, action, press), onMenu: () => undefined, onPick: () => undefined }) })) as El[]));
     };
@@ -444,7 +449,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
       const screen = streamScreen({ view: model.view.get(), drawn, local: NO_MARKS, rowCopies: new Map(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: now,
         timeZone: LA });
       writes.drew(screen, (id) => drawn.digestMovesOf(id), { local: NO_MARKS, fullSwipe: true });
-      const rows = screen.runs.flatMap((run) => run.rows).flatMap((row) => (row.type === "item" ? [row] : []));
+      const rows = screen.sections.flatMap((section) => section.rows).flatMap((row) => (row.type === "item" ? [row] : []));
       const of = (id: string): RowControls => rowControls(rows.find((row) => row.itemId === id)!, { writes, local: NO_MARKS, fullSwipe: true, menuId, picked }, hands);
       const controls = of(POLL);
       const [li] = expand(Row({ ...PLAIN, row: rows.find((row) => row.itemId === POLL)!, controls })) as [El];
@@ -507,7 +512,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
       return [row.grouped, buttons(li).map((button) => button.props["data-action"]), offer.leading.map(actionCode), offer.leadingFullSwipe, offer.trailingFullSwipe];
     };
     const ITEMS = [poll, menu, notice, away];
-    const open = rowsOf(ITEMS, NO_MARKS, ["unreachable-blocking-clio", "unreachable-rest-clio"]);
+    const open = rowsOf(ITEMS, NO_MARKS, ["unreachable-questions-clio", "unreachable-notices-clio"]);
     // Outside a group, a routine poll's row answers, the recommended option by a full swipe, and a notice is marked read by one.
     expect(read(open, POLL, NO_MARKS, true)).toEqual([false, ["answer:1", "answer:2", "answer:3", "read"], ["answer:1", "answer:2", "answer:3"], true, false]);
     expect(read(open, NOTICE, NO_MARKS, true)).toEqual([false, ["open", "read"], ["open"], false, true]);
@@ -669,18 +674,18 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     const notice = item("notice-stall");
     const picks: [string, boolean][] = [];
     const row = itemRow([notice], NOTICE);
-    const [li] = expand(Row({ ...PLAIN, run: "rest", kind: "notice", row, controls: controlsOf(notice, { picked: false, onPick: (id, on) => picks.push([id, on]) }) })) as [El];
+    const [li] = expand(Row({ ...PLAIN, kind: "notice", row, controls: controlsOf(notice, { picked: false, onPick: (id, on) => picks.push([id, on]) }) })) as [El];
     const box = byTestId([li], "select-box");
     const holder = li.children[0] as El;
     expect([li.props["data-picking"], holder.tag, holder.props.class, holder.children]).toEqual(["true", "label", "stream-pick", [box]]);
     expect([box.tag, box.props.type, box.props.checked, box.props["aria-label"]]).toEqual(["input", "checkbox", false, row.row.accessibilityLabel]);
     (box.props.onChange as (event: unknown) => void)({});
-    const [picked] = expand(Row({ ...PLAIN, run: "rest", kind: "notice", row, controls: controlsOf(notice, { picked: true, onPick: (id, on) => picks.push([id, on]) }) })) as [El];
+    const [picked] = expand(Row({ ...PLAIN, kind: "notice", row, controls: controlsOf(notice, { picked: true, onPick: (id, on) => picks.push([id, on]) }) })) as [El];
     expect(byTestId([picked], "select-box").props.checked).toBe(true);
     (byTestId([picked], "select-box").props.onChange as (event: unknown) => void)({});
     expect(picks).toEqual([[NOTICE, true], [NOTICE, false]]);
     // A row that is not being picked from has none, and says nothing of picking.
-    const [plain] = expand(Row({ ...PLAIN, run: "rest", kind: "notice", row, controls: controlsOf(notice) })) as [El];
+    const [plain] = expand(Row({ ...PLAIN, kind: "notice", row, controls: controlsOf(notice) })) as [El];
     expect([plain.props["data-picking"], all([plain], (el) => el.props["data-testid"] === "select-box")]).toEqual([undefined, []]);
   });
 });
@@ -1620,7 +1625,11 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
   it("theScreenDrawsTheOneValueWithItsTestIds", () => {
     expect(text).toContain("const screen = streamScreen({");
     expect(text).toContain('<div class="stream" data-testid="stream" data-holding={holding.value ? "true" : undefined} ref={list} onPointerDown={pressed} onPointerMove={seen} onContextMenu={menuAsked} onFocusIn={focusTaken}>');
-    expect(text).toContain('<h2 class="run-head label" data-run={run} data-testid={"run-" + run}>');
+    // J82: a section's heading says which section it is, and is found by it; the screen draws the sections of the one value in its order.
+    expect(text).toContain('<h2 class="run-head label" data-section={section} data-testid={"section-" + section}>');
+    expect(text).toContain('<section class="stream-run" key={section} data-section={section}>');
+    expect(text).toContain("{screen.sections.map(({ section, header, rows }) => {");
+    expect(text).not.toMatch(/"run-" \+|data-run=/);
     expect(text).toContain("if (rows.length === 0) return null;");
     expect(text).toContain("{screen.clear !== null && <EndLine line={screen.clear} />}");
     expect(text).toContain("row.scrollIntoView({ block: \"center\" });");

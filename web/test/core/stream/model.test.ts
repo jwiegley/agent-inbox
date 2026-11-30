@@ -1,5 +1,13 @@
-// The stream's model (S5): two runs by `since`, the gateway's numbers, the
-// filter, and the arrivals held behind the pill. Three groups of tests.
+// The stream's model (S5; J82): three sections by kind, each newest `since`
+// first, the gateway's numbers, the filter, and the arrivals held behind the
+// pill. Three groups of tests.
+//
+// Since J82 the web's stream is laid out by what an item is, the questions,
+// the chats and the notices, where the Swift's has a blocking run and the
+// rest, each oldest first. A test of the Swift's whose subject that changed
+// stands here under a name of the new rule, and the port's map names it for
+// the Swift's (test/ledger/map.json); every other keeps its Swift name, with
+// what it expects in the new order.
 //
 // The first is the plan's own cases, on items made by `mk`. The second and
 // the third are StreamModelTests.swift and StreamModelContractTests.swift
@@ -7,8 +15,8 @@
 // the sample stream-basic, each of its events read by decodeEvent as a sync
 // serves it; a moment is a number of milliseconds where the Swift has a Date;
 // a Swift Set of kinds is an array; and what the Swift reads off its model
-// (`blocking`, `rest`, `title`, `pill`, `filter`, `filterBar`, `generation`)
-// is read off the model's one view here. The Swift's `departed`, the rows that
+// (`title`, `pill`, `filter`, `filterBar`, `generation`, and its rows, here
+// `sections`) is read off the model's one view here. The Swift's `departed`, the rows that
 // left in the last update, is `departedSince` of the generation before it.
 // The last group is this client's own.
 //
@@ -51,8 +59,15 @@ function basicItems(): Item[] {
   });
 }
 
+// The sample's counts, as a gateway older than J82 sends them: with no number for a section.
 function basicCounts(): Counts {
   return decodeCounts(BASIC.counts);
+}
+
+// The sample's counts as the gateway sends them since J82, with the three
+// sections' numbers: seven questions, two chats, two notices.
+function countsNow(): Counts {
+  return { ...basicCounts(), questions: 7, chats: 2, notices: 2 };
 }
 
 function basicHealth(): Health {
@@ -74,17 +89,17 @@ function marks(of: { sending?: string[]; queued?: string[]; notSent?: Partial<Re
   };
 }
 
-// A model that has taken one update: the sample's items, counts and health, but where others are given.
+// A model that has taken one update: the sample's items, its counts as sent since J82 and its health, but where others are given.
 function modelOf(given: { items?: Item[]; counts?: Counts | null; health?: Health | null; local?: LocalState } = {}): StreamModel {
   const m = new StreamModel(() => T0);
-  m.update(given.items ?? basicItems(), given.counts === undefined ? basicCounts() : given.counts,
+  m.update(given.items ?? basicItems(), given.counts === undefined ? countsNow() : given.counts,
     given.health === undefined ? basicHealth() : given.health, given.local ?? NO_MARKS);
   return m;
 }
 
 // One more update, under the sample's health.
 function update(m: StreamModel, items: Item[], given: { counts?: Counts; local?: LocalState } = {}): void {
-  m.update(items, given.counts ?? basicCounts(), basicHealth(), given.local ?? NO_MARKS);
+  m.update(items, given.counts ?? countsNow(), basicHealth(), given.local ?? NO_MARKS);
 }
 
 function view(m: StreamModel): StreamView {
@@ -96,13 +111,13 @@ function departed(m: StreamModel): ReadonlySet<string> {
   return m.departedSince(view(m).generation - 1);
 }
 
-// Each row as its item's id, `host:id,id` for a group, `notSent:run:n` for the outbox's row.
+// Each row as its item's id, `host:id,id` for a group, `notSent:n` for the outbox's row.
 function rows(of: StreamRow[]): string[] {
   return of.map((row) => {
     switch (row.type) {
       case "item": return row.item.id;
       case "unreachable": return row.host + ":" + row.items.map((one) => one.id).join(",");
-      case "notSent": return "notSent:" + row.run + ":" + row.count;
+      case "notSent": return "notSent:" + row.count;
     }
   });
 }
@@ -134,12 +149,28 @@ function f(parts: Partial<StreamFilter> = {}): StreamFilter {
   return { kinds: [], host: null, group: null, steward: null, topic: null, riskyOnly: false, ...parts };
 }
 
-// The sample's rows in the stream's true order, the blocking run and then the rest, each with clio's item last.
-const ORDER = [
-  "qna:2b3b5c56de32", "qna:7d0e4b1c9a2f", "qna:4a5b6c7d8e9f", "qna:9f3c0d1e2a4b", "stq:ingest-steward:ingest-2",
-  "stq:nix-steward:nix-4", "qna:c1c2c3c4c5c6", "page:0123456789abcdef0123456789abcdef", "chat:48d63b54-1793914207",
-  "page:fedcba9876543210fedcba9876543210", "page:00112233445566778899aabbccddeeff",
-];
+// The sample's questions, chats and notices on the hosts that are reached, each newest first.
+const QUESTIONS = ["stq:nix-steward:nix-4", "stq:ingest-steward:ingest-2", "qna:9f3c0d1e2a4b", "qna:4a5b6c7d8e9f", "qna:7d0e4b1c9a2f", "qna:2b3b5c56de32"];
+const CHATS = ["page:fedcba9876543210fedcba9876543210", "chat:48d63b54-1793914207"];
+const NOTICES = ["page:0123456789abcdef0123456789abcdef"];
+
+// The sample's rows in the stream's true order: the questions, the chats and the notices, each newest first with clio's item last.
+const ORDER = [...QUESTIONS, "qna:c1c2c3c4c5c6", ...CHATS, ...NOTICES, "page:00112233445566778899aabbccddeeff"];
+
+// A moment after every `since` of the sample: an arrival asked then stands first in its section.
+const NEWEST = "2026-11-07T22:19:00.000Z";
+
+// The row of the item `id` among those the model shows, in whichever section; null where none is shown.
+function shownItem(m: StreamModel, id: string): Item | null {
+  for (const row of [...view(m).sections.questions, ...view(m).sections.chats, ...view(m).sections.notices])
+    if (row.type === "item" && row.item.id === id) return row.item;
+  return null;
+}
+
+// The view's title and its three headers, in the page's order.
+function numbers(v: StreamView): string[] {
+  return [v.title, v.headers.questions, v.headers.chats, v.headers.notices];
+}
 
 // Arrivals' ids, of the shapes C0.5 gives a page and a chat.
 const NEW_PAGE = "page:0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a";
@@ -153,29 +184,44 @@ describe("the stream's model: the plan's cases", () => {
     model = new StreamModel(clock.now);
   });
 
-  const counts: Counts = { unread: 44, blocking: 12, rest: 32, badge: 9, check: 1, unreachable: { clio: 11 } };
+  const counts: Counts = { unread: 44, blocking: 12, rest: 32, badge: 9, check: 1, unreachable: { clio: 11 }, questions: 9, chats: 3, notices: 32 };
   const down = decodeHealth(parseJson(
     '{"hosts": [{"host": "clio", "reachable": false, "since": "2026-11-07T21:02:00.000Z", "open_items": 2, "blocking_items": 1}]}'));
   const ids = (of: StreamRow[]): string[] => of.map(rowId);
 
-  // The sample c17-poll under the id of `n`, in that run, waiting since `minutesAgo` before T0, asked on that host.
-  function mk(n: number, run: Run, minutesAgo: number, host: string): Item {
+  // The sample c17-poll under the id of `n`, in that run, waiting since `minutesAgo` before T0, asked on that host, as an item of that kind.
+  function mk(n: number, run: Run, minutesAgo: number, host: string, kind: string = "poll"): Item {
     const sample = decodeItem(parseJson(fixture("c17-poll")));
-    return { ...sample, id: "qna:" + String(n).padStart(12, "0"), stream: run, since: formatWireTime(T0 - minutesAgo * 60_000),
+    return { ...sample, id: "qna:" + String(n).padStart(12, "0"), kind, stream: run, since: formatWireTime(T0 - minutesAgo * 60_000),
       asker: { ...sample.asker, host } };
   }
 
-  it("twoRunsOldestFirstUnreachableLast", () => {
-    const a = mk(1, "blocking", 3, "hera"), b = mk(2, "blocking", 9, "hera"), c = mk(3, "blocking", 5, "clio"), d = mk(4, "rest", 60, "hera"), e = mk(5, "rest", 120, "clio");
-    model.update([a, b, c, d, e], counts, down, { ...NO_MARKS, notSent: { blocking: 0, rest: 2 } });
+  // J82: the plan's twoRunsOldestFirstUnreachableLast, under the new rule. A
+  // section is of a kind, whatever the run: the questions hold a blocking
+  // one and one of the rest, the chats a blocking one, and a kind this build
+  // does not know stands with the notices.
+  it("threeSectionsNewestFirstUnreachableLast", () => {
+    const a = mk(1, "blocking", 3, "hera"), b = mk(2, "rest", 9, "hera", "yesno"), c = mk(3, "blocking", 5, "clio");
+    const d = mk(4, "rest", 60, "hera", "chat"), e = mk(5, "blocking", 30, "hera", "chat");
+    const g = mk(6, "rest", 120, "clio", "notice"), h = mk(7, "rest", 1, "hera", "notice"), u = mk(8, "rest", 2, "hera", "digest");
+    model.update([g, d, b, u, c, a, h, e], counts, down, { ...NO_MARKS, notSent: { blocking: 1, rest: 2 } });
     const v = model.view.get();
-    expect(ids(v.blocking)).toEqual([b.id, a.id, "unreachable-blocking-clio"]);
-    expect(ids(v.rest)).toEqual(["not-sent-rest", d.id, "unreachable-rest-clio"]);
-    expect(model.orderedIds).toEqual([b.id, a.id, c.id, d.id, e.id]);
-    expect([v.title, v.blockingHeader, v.restHeader]).toEqual(["Inbox 44 \u00B7 11 on clio", "BLOCKING 12", "THE REST 32"]);   // counts', never the rows'
-    expect(model.keyedIds(new Set())).toEqual([b.id, a.id, d.id]);                                   // a closed group's rows take no key
-    expect(model.keyedIds(new Set(["unreachable-blocking-clio"]))).toEqual([b.id, a.id, c.id, d.id]);
-    expect([model.keyTarget("next", null, new Set()), model.keyTarget("next", b.id, new Set()), model.keyTarget("previous", b.id, new Set())]).toEqual([b.id, a.id, null]);
+    expect(ids(v.sections.questions)).toEqual(["not-sent", a.id, b.id, "unreachable-questions-clio"]);
+    expect(ids(v.sections.chats)).toEqual([e.id, d.id]);
+    expect(ids(v.sections.notices)).toEqual([h.id, u.id, "unreachable-notices-clio"]);
+    expect(model.orderedIds).toEqual([a.id, b.id, c.id, e.id, d.id, h.id, u.id, g.id]);
+    expect(numbers(v)).toEqual(["Inbox 44 \u00B7 11 on clio", "QUESTIONS 9", "CHATS 3", "NOTICES 32"]);   // counts', never the rows'
+    expect(model.keyedIds(new Set())).toEqual([a.id, b.id, e.id, d.id, h.id, u.id]);                // a closed group's rows take no key
+    expect(model.keyedIds(new Set(["unreachable-questions-clio"]))).toEqual([a.id, b.id, c.id, e.id, d.id, h.id, u.id]);
+    expect([model.keyTarget("next", null, new Set()), model.keyTarget("next", a.id, new Set()), model.keyTarget("previous", a.id, new Set())]).toEqual([a.id, b.id, null]);
+    expect([model.keyTarget("next", b.id, new Set()), model.keyTarget("previous", h.id, new Set())]).toEqual([e.id, d.id]);   // the keys go on from one section into the next
+  });
+
+  // Two items asked at the same moment stand by their ids, in each section.
+  it("aSectionsItemsOfOneMomentStandByTheirIds", () => {
+    const a = mk(3, "rest", 5, "hera"), b = mk(1, "blocking", 5, "hera"), c = mk(2, "rest", 5, "hera"), d = mk(9, "rest", 5, "hera", "chat"), e = mk(4, "rest", 5, "hera", "chat");
+    model.update([a, b, c, d, e], counts, null, NO_MARKS);
+    expect(model.orderedIds).toEqual([b.id, c.id, a.id, e.id, d.id]);
   });
 
   it("holdingKeepsWhatJohnSees", () => {
@@ -184,13 +230,13 @@ describe("the stream's model: the plan's cases", () => {
     model.setHolding(true, "touch");
     model.update([b, n1, n2], counts, null, NO_MARKS);                    // a left; two arrived
     expect(model.displayedIds).toEqual([b.id]);                           // the departure applied at once, the arrivals wait
-    expect(model.orderedIds).toEqual([n1.id, b.id, n2.id]);
+    expect(model.orderedIds).toEqual([n1.id, n2.id, b.id]);               // the newest first, each in its place
     expect(model.view.get().pill).toBe("1 new blocking \u2191");
     expect([...model.departedSince(1)]).toEqual([a.id]);
     model.setHolding(true, "scroll"); model.setHolding(false, "touch");
     expect(model.displayedIds).toEqual([b.id]);                           // any holder holds
     model.setHolding(false, "scroll");
-    expect([model.displayedIds, model.view.get().pill]).toEqual([[n1.id, b.id, n2.id], null]);
+    expect([model.displayedIds, model.view.get().pill]).toEqual([[n1.id, n2.id, b.id], null]);
   });
 
   it("filtersNeverHideSilently", async () => {
@@ -198,7 +244,7 @@ describe("the stream's model: the plan's cases", () => {
     model.setFilter({ kinds: [], host: "andoria-08", group: null, steward: null, topic: null, riskyOnly: false });
     const v = model.view.get();
     expect(v.filterBar).toBe("Filtered: andoria-08 \u00B7 2 hidden (1 blocking) \u00B7 Clear");
-    expect([v.title, v.blockingHeader]).toEqual(["Inbox 44 \u00B7 11 on clio", "BLOCKING 12"]);      // a filter changes no number
+    expect(numbers(v)).toEqual(["Inbox 44 \u00B7 11 on clio", "QUESTIONS 9", "CHATS 3", "NOTICES 32"]);   // a filter changes no number
     await clock.advance(FILTER_IDLE_MS - 1); model.expireFilter(clock.now()); expect(model.view.get().filter).not.toBeNull();
     await clock.advance(1); model.expireFilter(clock.now()); expect(model.view.get().filter).toBeNull();
   });
@@ -216,18 +262,18 @@ describe("StreamModelTests.swift", () => {
     });
   }
 
-  it("twoRunsOldestFirstUnreachableLast", () => {
+  // The Swift's twoRunsOldestFirstUnreachableLast, under J82's rule.
+  it("threeSectionsNewestFirstUnreachableLast", () => {
     const v = view(modelOf());
-    expect(ids(v.blocking)).toEqual(["qna:2b3b5c56de32", "qna:7d0e4b1c9a2f", "qna:4a5b6c7d8e9f", "qna:9f3c0d1e2a4b",
-      "stq:ingest-steward:ingest-2", "stq:nix-steward:nix-4", 'clio:["qna:c1c2c3c4c5c6"]']);
-    expect(ids(v.rest)).toEqual(["page:0123456789abcdef0123456789abcdef", "chat:48d63b54-1793914207",
-      "page:fedcba9876543210fedcba9876543210", 'clio:["page:00112233445566778899aabbccddeeff"]']);
-    expect([v.title, v.blockingHeader, v.restHeader]).toEqual(["Inbox 11 \u00B7 2 on clio", "BLOCKING 7", "THE REST 4"]);
+    expect(ids(v.sections.questions)).toEqual([...QUESTIONS, 'clio:["qna:c1c2c3c4c5c6"]']);
+    expect(ids(v.sections.chats)).toEqual(CHATS);
+    expect(ids(v.sections.notices)).toEqual([...NOTICES, 'clio:["page:00112233445566778899aabbccddeeff"]']);
+    expect(numbers(v)).toEqual(["Inbox 11 \u00B7 2 on clio", "QUESTIONS 7", "CHATS 2", "NOTICES 2"]);
   });
 
   it("localMarks", () => {
     const m = modelOf({ local: marks({ sending: ["qna:2b3b5c56de32"], queued: ["qna:4a5b6c7d8e9f"], notSent: { blocking: 2 } }) });
-    expect(ids(view(m).blocking)[0]).toBe("notSent:2");
+    expect(ids(view(m).sections.questions)[0]).toBe("notSent:2");
     expect(m.orderedIds).not.toContain("qna:2b3b5c56de32");
     expect(m.orderedIds).toContain("qna:4a5b6c7d8e9f");
   });
@@ -235,7 +281,7 @@ describe("StreamModelTests.swift", () => {
   it("filtersNeverHideSilently", () => {
     const m = modelOf();
     m.setFilter(f({ host: "andoria-08" }));
-    expect(m.orderedIds).toEqual(["qna:4a5b6c7d8e9f", "qna:9f3c0d1e2a4b"]);
+    expect(m.orderedIds).toEqual(["qna:9f3c0d1e2a4b", "qna:4a5b6c7d8e9f"]);
     expect(view(m).filterBar).toBe("Filtered: andoria-08 \u00B7 9 hidden (5 blocking) \u00B7 Clear");
     expect(view(m).title).toBe("Inbox 11 \u00B7 2 on clio");
     m.touched(T0);
@@ -254,15 +300,13 @@ describe("StreamModelTests.swift", () => {
     if (first === undefined) throw new Error("the sample stream-basic is empty");
     const changed: Item = { ...first, rev: 2, ask: "Changed?" };
     const late: Item = { ...changed, id: "qna:0a0a0a0a0a0a", tag: "0a0a0a0a0a0a0a0a" };
-    m.update([changed, ...items.slice(1), late], basicCounts(), basicHealth(), marks({}));
-    const shown = view(m).blocking[0];
-    expect(shown?.type === "item" ? shown.item.rev : null).toBe(2);
+    m.update([changed, ...items.slice(1), late], countsNow(), basicHealth(), marks({}));
+    expect(shownItem(m, first.id)?.rev).toBe(2);
     expect(view(m).pill).toBe("1 new blocking \u2191");
     expect(m.displayedIds).not.toContain("qna:0a0a0a0a0a0a");
     expect(m.orderedIds).toContain("qna:0a0a0a0a0a0a");
     m.releaseHeld();
-    const now = view(m).blocking[0];
-    expect(now?.type === "item" ? now.item.rev : null).toBe(2);
+    expect(shownItem(m, first.id)?.rev).toBe(2);
     expect(view(m).pill).toBeNull();
     expect(m.displayedIds).toContain("qna:0a0a0a0a0a0a");
   });
@@ -287,24 +331,26 @@ describe("StreamModelContractTests.swift", () => {
     expect([first?.id, first?.seq, first?.context, first?.context_format]).toEqual([file.id, 1001, null, file.context_format]);
     expect(items.map((one) => one.seq)).toEqual([1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010, 1011, 1012]);
     const m = new StreamModel(() => T0);
-    m.update(items, basicCounts(), basicHealth(), NO_MARKS);
-    expect(rows(view(m).blocking)).toEqual(["qna:2b3b5c56de32", "qna:7d0e4b1c9a2f", "qna:4a5b6c7d8e9f", "qna:9f3c0d1e2a4b",
-      "stq:ingest-steward:ingest-2", "stq:nix-steward:nix-4", "clio:qna:c1c2c3c4c5c6"]);
-    expect(rows(view(m).rest)).toEqual(["page:0123456789abcdef0123456789abcdef", "chat:48d63b54-1793914207",
-      "page:fedcba9876543210fedcba9876543210", "clio:page:00112233445566778899aabbccddeeff"]);
+    m.update(items, countsNow(), basicHealth(), NO_MARKS);
+    expect(rows(view(m).sections.questions)).toEqual([...QUESTIONS, "clio:qna:c1c2c3c4c5c6"]);
+    expect(rows(view(m).sections.chats)).toEqual(CHATS);
+    expect(rows(view(m).sections.notices)).toEqual([...NOTICES, "clio:page:00112233445566778899aabbccddeeff"]);
     expect(m.orderedIds).toEqual(ORDER);                                // eleven: the answered item is in no run
-    expect([view(m).title, view(m).blockingHeader, view(m).restHeader]).toEqual(["Inbox 11 \u00B7 2 on clio", "BLOCKING 7", "THE REST 4"]);
+    expect(numbers(view(m))).toEqual(["Inbox 11 \u00B7 2 on clio", "QUESTIONS 7", "CHATS 2", "NOTICES 2"]);
   });
 
   // Order and groups
 
-  it("runsSortBySinceThenIdWhateverTheOrderTheyCameIn", () => {
+  // The Swift's runsSortBySinceThenIdWhateverTheOrderTheyCameIn, under J82's rule: the newest first, and a tie by id.
+  it("sectionsSortNewestFirstThenByIdWhateverTheOrderTheyCameIn", () => {
     const tie = "2026-11-07T22:14:00.000Z";  // qna:2b3b5c56de32 now ties with qna:9f3c0d1e2a4b
-    const m = modelOf({ items: changing("qna:2b3b5c56de32", { since: tie }).reverse() });
-    expect(rows(view(m).blocking)).toEqual(["qna:7d0e4b1c9a2f", "qna:4a5b6c7d8e9f", "qna:2b3b5c56de32", "qna:9f3c0d1e2a4b",
-      "stq:ingest-steward:ingest-2", "stq:nix-steward:nix-4", "clio:qna:c1c2c3c4c5c6"]);
-    expect(rows(view(m).rest)).toEqual(["page:0123456789abcdef0123456789abcdef", "chat:48d63b54-1793914207",
-      "page:fedcba9876543210fedcba9876543210", "clio:page:00112233445566778899aabbccddeeff"]);
+    for (const items of [changing("qna:2b3b5c56de32", { since: tie }), changing("qna:2b3b5c56de32", { since: tie }).reverse()]) {
+      const m = modelOf({ items });
+      expect(rows(view(m).sections.questions)).toEqual(["stq:nix-steward:nix-4", "stq:ingest-steward:ingest-2", "qna:2b3b5c56de32", "qna:9f3c0d1e2a4b",
+        "qna:4a5b6c7d8e9f", "qna:7d0e4b1c9a2f", "clio:qna:c1c2c3c4c5c6"]);
+      expect(rows(view(m).sections.chats)).toEqual(CHATS);
+      expect(rows(view(m).sections.notices)).toEqual([...NOTICES, "clio:page:00112233445566778899aabbccddeeff"]);
+    }
   });
 
   it("unreachableHostsGatherByNameWithTheirOwnSince", () => {
@@ -315,70 +361,107 @@ describe("StreamModelContractTests.swift", () => {
       { host: "hera", reachable: true, since: null, open_items: 8, blocking_items: 4 },
     ]);
     const m = modelOf({ health });
-    expect(rows(view(m).blocking)).toEqual(["qna:2b3b5c56de32", "qna:7d0e4b1c9a2f", "stq:ingest-steward:ingest-2", "stq:nix-steward:nix-4",
-      "andoria-08:qna:4a5b6c7d8e9f,qna:9f3c0d1e2a4b", "clio:qna:c1c2c3c4c5c6"]);
-    const sinces = view(m).blocking.flatMap((row) => (row.type === "unreachable" ? [row.host + " " + (row.since ?? "nil")] : []));
+    expect(rows(view(m).sections.questions)).toEqual(["stq:nix-steward:nix-4", "stq:ingest-steward:ingest-2", "qna:7d0e4b1c9a2f", "qna:2b3b5c56de32",
+      "andoria-08:qna:9f3c0d1e2a4b,qna:4a5b6c7d8e9f", "clio:qna:c1c2c3c4c5c6"]);
+    const sinces = view(m).sections.questions.flatMap((row) => (row.type === "unreachable" ? [row.host + " " + (row.since ?? "nil")] : []));
     expect(sinces).toEqual(["andoria-08 " + andoriaSince, "clio " + clioSince]);
-    expect(rows(view(m).rest)).toEqual(["page:0123456789abcdef0123456789abcdef", "chat:48d63b54-1793914207",
-      "page:fedcba9876543210fedcba9876543210", "clio:page:00112233445566778899aabbccddeeff"]);
-    expect(m.orderedIds).toEqual(["qna:2b3b5c56de32", "qna:7d0e4b1c9a2f", "stq:ingest-steward:ingest-2", "stq:nix-steward:nix-4",
-      "qna:4a5b6c7d8e9f", "qna:9f3c0d1e2a4b", "qna:c1c2c3c4c5c6",
-      "page:0123456789abcdef0123456789abcdef", "chat:48d63b54-1793914207",
-      "page:fedcba9876543210fedcba9876543210", "page:00112233445566778899aabbccddeeff"]);
+    expect(rows(view(m).sections.chats)).toEqual(CHATS);
+    expect(rows(view(m).sections.notices)).toEqual([...NOTICES, "clio:page:00112233445566778899aabbccddeeff"]);
+    expect(m.orderedIds).toEqual(["stq:nix-steward:nix-4", "stq:ingest-steward:ingest-2", "qna:7d0e4b1c9a2f", "qna:2b3b5c56de32",
+      "qna:9f3c0d1e2a4b", "qna:4a5b6c7d8e9f", "qna:c1c2c3c4c5c6", ...CHATS, ...NOTICES, "page:00112233445566778899aabbccddeeff"]);
   });
 
   it("withoutHealthNoHostIsUnreachable", () => {
     const m = modelOf({ health: null });
-    expect(rows(view(m).blocking)).toEqual(["qna:c1c2c3c4c5c6", "qna:2b3b5c56de32", "qna:7d0e4b1c9a2f", "qna:4a5b6c7d8e9f",
-      "qna:9f3c0d1e2a4b", "stq:ingest-steward:ingest-2", "stq:nix-steward:nix-4"]);
-    expect(rows(view(m).rest)).toEqual(["page:0123456789abcdef0123456789abcdef", "page:00112233445566778899aabbccddeeff",
-      "chat:48d63b54-1793914207", "page:fedcba9876543210fedcba9876543210"]);
+    expect(rows(view(m).sections.questions)).toEqual([...QUESTIONS, "qna:c1c2c3c4c5c6"]);
+    expect(rows(view(m).sections.chats)).toEqual(CHATS);
+    expect(rows(view(m).sections.notices)).toEqual(["page:00112233445566778899aabbccddeeff", "page:0123456789abcdef0123456789abcdef"]);
     const health = healthWith([{ host: "clio", reachable: true, since: "2026-11-07T21:02:00.000Z", open_items: 2, blocking_items: 1 }]);
-    expect(view(modelOf({ health })).blocking).toEqual(view(m).blocking);
+    expect(view(modelOf({ health })).sections).toEqual(view(m).sections);
   });
 
-  it("anItemInARunThisBuildDoesNotKnowShowsInTheRest", () => {
+  // The Swift's anItemInARunThisBuildDoesNotKnowShowsInTheRest, under J82's
+  // rule. The page is laid out by kind, so an item in a run this build does
+  // not know shows in its kind's section like any other, and is counted with
+  // the rest, never as blocking; and an item of a kind this build does not
+  // know stands with the notices, so that neither is ever hidden (C0.2).
+  it("anItemInARunOrOfAKindThisBuildDoesNotKnowStillShows", () => {
     const later = arrival("qna:2b3b5c56de32", "qna:0b0b0b0b0b0b", { stream: "later", since: "2026-11-07T21:40:00.000Z" });
-    const m = modelOf({ items: [...changing("qna:4a5b6c7d8e9f", { stream: null }), later] });
-    expect(rows(view(m).rest)).toEqual(["page:0123456789abcdef0123456789abcdef", "chat:48d63b54-1793914207", "qna:0b0b0b0b0b0b",
-      "page:fedcba9876543210fedcba9876543210", "clio:page:00112233445566778899aabbccddeeff"]);
+    const digest = arrival("chat:48d63b54-1793914207", NEW_PAGE, { kind: "digest", since: "2026-11-07T21:00:00.000Z" });
+    const m = modelOf({ items: [...changing("qna:4a5b6c7d8e9f", { stream: null }), later, digest] });
+    expect(rows(view(m).sections.questions)).toEqual(["stq:nix-steward:nix-4", "stq:ingest-steward:ingest-2", "qna:9f3c0d1e2a4b", "qna:7d0e4b1c9a2f",
+      "qna:2b3b5c56de32", "qna:0b0b0b0b0b0b", "clio:qna:c1c2c3c4c5c6"]);
+    expect(rows(view(m).sections.chats)).toEqual(CHATS);
+    expect(rows(view(m).sections.notices)).toEqual([NEW_PAGE, ...NOTICES, "clio:page:00112233445566778899aabbccddeeff"]);
     expect(m.orderedIds).not.toContain("qna:4a5b6c7d8e9f");
     expect(m.orderedIds).not.toContain("qna:e1e2e3e4e5e6");
+    const held = modelOf();
+    held.setHolding(true);
+    update(held, [...basicItems(), later]);
+    expect(view(held).pill).toBe("1 new \u2191");
   });
 
-  it("notSentHeadsEachRunThatHasAnyAndIsNoItem", () => {
-    const m = modelOf({ local: marks({ notSent: { blocking: 0, rest: 3 } }) });
-    expect([rows(view(m).blocking)[0], rows(view(m).rest)[0]]).toEqual(["qna:2b3b5c56de32", "notSent:rest:3"]);
+  // The Swift's notSentHeadsEachRunThatHasAnyAndIsNoItem, under J82's rule:
+  // the answers not sent are answers to questions, and one row over those of
+  // both runs heads the questions.
+  it("notSentHeadsTheQuestionsAsOneRowAndIsNoItem", () => {
+    const m = modelOf({ local: marks({ notSent: { blocking: 1, rest: 3 } }) });
+    expect([rows(view(m).sections.questions)[0], rows(view(m).sections.chats)[0], rows(view(m).sections.notices)[0]])
+      .toEqual(["notSent:4", "page:fedcba9876543210fedcba9876543210", "page:0123456789abcdef0123456789abcdef"]);
     expect(m.orderedIds).toEqual(modelOf().orderedIds);
     m.setFilter(f({ host: "andoria-08" }));
-    expect(rows(view(m).rest)).toEqual(["notSent:rest:3"]);
+    expect(rows(view(m).sections.questions)).toEqual(["notSent:4", "qna:9f3c0d1e2a4b", "qna:4a5b6c7d8e9f"]);
+    expect([view(m).sections.chats, view(m).sections.notices]).toEqual([[], []]);
     expect(view(m).filterBar).toBe("Filtered: andoria-08 \u00B7 9 hidden (5 blocking) \u00B7 Clear");
+    // Those of one run alone are counted as they are, and with none there is no row; the row heads the questions though no question is left.
+    expect(rows(view(modelOf({ local: marks({ notSent: { rest: 3 } }) })).sections.questions)[0]).toBe("notSent:3");
+    expect(rows(view(modelOf({ local: marks({}) })).sections.questions)[0]).toBe("stq:nix-steward:nix-4");
+    const none = modelOf({ items: basicItems().filter((one) => one.kind === "chat"), local: marks({ notSent: { blocking: 2 } }) });
+    expect([rows(view(none).sections.questions), rows(view(none).sections.chats)]).toEqual([["notSent:2"], CHATS]);
   });
 
-  it("rowIdsAreUniqueAcrossBothRuns", () => {
+  // The Swift's rowIdsAreUniqueAcrossBothRuns, under J82's rule.
+  it("rowIdsAreUniqueAcrossTheSections", () => {
     const m = modelOf({ local: marks({ notSent: { blocking: 1, rest: 2 } }) });
-    const blocking = view(m).blocking.map(rowId), rest = view(m).rest.map(rowId);
-    expect(new Set([...blocking, ...rest]).size).toBe(blocking.length + rest.length);
-    expect(blocking.slice(0, 2)).toEqual(["not-sent-blocking", "qna:2b3b5c56de32"]);
-    expect(blocking.at(-1)).toBe("unreachable-blocking-clio");
-    expect([rest[0], rest.at(-1)]).toEqual(["not-sent-rest", "unreachable-rest-clio"]);
+    const questions = view(m).sections.questions.map(rowId), chats = view(m).sections.chats.map(rowId), notices = view(m).sections.notices.map(rowId);
+    expect(new Set([...questions, ...chats, ...notices]).size).toBe(questions.length + chats.length + notices.length);
+    expect(questions.slice(0, 2)).toEqual(["not-sent", "stq:nix-steward:nix-4"]);
+    expect(questions.at(-1)).toBe("unreachable-questions-clio");
+    expect([chats, notices.at(-1)]).toEqual([CHATS, "unreachable-notices-clio"]);
   });
 
   // Numbers
 
   it("everyNumberShownIsTheGatewaysCounts", () => {
-    const counts: Counts = { unread: 44, blocking: 12, rest: 32, badge: 9, check: 1, unreachable: { clio: 11, ares: 3 } };
+    const counts: Counts = { unread: 44, blocking: 12, rest: 32, badge: 9, check: 1, unreachable: { clio: 11, ares: 3 }, questions: 13, chats: 21, notices: 10 };
     const m = modelOf({ counts, local: marks({ sending: ["qna:2b3b5c56de32"] }) });
-    const numbers = (): string[] => [view(m).title, view(m).blockingHeader, view(m).restHeader];
-    expect(numbers()).toEqual(["Inbox 44 \u00B7 3 on ares \u00B7 11 on clio", "BLOCKING 12", "THE REST 32"]);
+    expect(numbers(view(m))).toEqual(["Inbox 44 \u00B7 3 on ares \u00B7 11 on clio", "QUESTIONS 13", "CHATS 21", "NOTICES 10"]);
     // The bar's numbers are the rows the filter hides, of the 10 shown without it; the title stays the gateway's.
     m.setFilter(f({ host: "andoria-08" }));
     expect(view(m).filterBar).toBe("Filtered: andoria-08 \u00B7 8 hidden (4 blocking) \u00B7 Clear");
-    expect(numbers()).toEqual(["Inbox 44 \u00B7 3 on ares \u00B7 11 on clio", "BLOCKING 12", "THE REST 32"]);
+    expect(numbers(view(m))).toEqual(["Inbox 44 \u00B7 3 on ares \u00B7 11 on clio", "QUESTIONS 13", "CHATS 21", "NOTICES 10"]);
     expect(view(modelOf({ counts: { unread: 11, blocking: 7, rest: 4, badge: 6, check: 0, unreachable: {} } })).title).toBe("Inbox 11");
     const unsynced = modelOf({ counts: null });
-    expect([view(unsynced).title, view(unsynced).blockingHeader, view(unsynced).restHeader]).toEqual(["Inbox", "BLOCKING", "THE REST"]);
+    expect(numbers(view(unsynced))).toEqual(["Inbox", "QUESTIONS", "CHATS", "NOTICES"]);
     expect(unsynced.orderedIds).toHaveLength(11);
+  });
+
+  // J82: a gateway older than the sections sends their headers no number,
+  // and so do the counts a device kept from one. Each header then reads its
+  // words alone, as before the first sync: the rows are there and in their
+  // order, the title keeps the gateway's own number, and no row is counted
+  // in a number's place, since what the list shows is not what the stream
+  // holds while arrivals wait or a filter is on. One number sent is shown by
+  // itself, and a 0 is a number.
+  it("aGatewayThatSendsNoSectionCountsLeavesTheHeadersTheirWordsAlone", () => {
+    const older = modelOf({ counts: basicCounts() });
+    expect(numbers(view(older))).toEqual(["Inbox 11 \u00B7 2 on clio", "QUESTIONS", "CHATS", "NOTICES"]);
+    expect([older.orderedIds, view(older).sections]).toEqual([ORDER, view(modelOf()).sections]);
+    expect(numbers(view(modelOf({ counts: { ...basicCounts(), chats: 2 } })))).toEqual(["Inbox 11 \u00B7 2 on clio", "QUESTIONS", "CHATS 2", "NOTICES"]);
+    expect(numbers(view(modelOf({ counts: { ...basicCounts(), questions: 0, chats: 0, notices: 0 } })))).toEqual(["Inbox 11 \u00B7 2 on clio", "QUESTIONS 0", "CHATS 0", "NOTICES 0"]);
+    // The next counts, from a gateway that sends them, give each header its number.
+    update(older, basicItems());
+    expect(numbers(view(older))).toEqual(["Inbox 11 \u00B7 2 on clio", "QUESTIONS 7", "CHATS 2", "NOTICES 2"]);
   });
 
   // Filters
@@ -390,14 +473,13 @@ describe("StreamModelContractTests.swift", () => {
       return m.orderedIds;
     };
     expect(shown(f({ kinds: ["notice"] }))).toEqual(["page:0123456789abcdef0123456789abcdef", "page:00112233445566778899aabbccddeeff"]);
-    expect(shown(f({ kinds: ["yesno", "chat"] }))).toEqual(["qna:4a5b6c7d8e9f", "qna:9f3c0d1e2a4b", "chat:48d63b54-1793914207",
-      "page:fedcba9876543210fedcba9876543210"]);
-    expect(shown(f({ group: "conductor" }))).toEqual(["stq:ingest-steward:ingest-2", "stq:nix-steward:nix-4",
+    expect(shown(f({ kinds: ["yesno", "chat"] }))).toEqual(["qna:9f3c0d1e2a4b", "qna:4a5b6c7d8e9f", ...CHATS]);
+    expect(shown(f({ group: "conductor" }))).toEqual(["stq:nix-steward:nix-4", "stq:ingest-steward:ingest-2",
       "page:0123456789abcdef0123456789abcdef"]);
     expect(shown(f({ steward: "nix-steward" }))).toEqual(["stq:nix-steward:nix-4"]);
     expect(shown(f({ topic: "ingest" }))).toEqual(["stq:ingest-steward:ingest-2"]);
-    expect(shown(f({ riskyOnly: true }))).toEqual(["qna:7d0e4b1c9a2f", "qna:4a5b6c7d8e9f", "qna:9f3c0d1e2a4b"]);
-    expect(shown(f({ kinds: ["poll"], host: "hera", group: "conductor" }))).toEqual(["stq:ingest-steward:ingest-2", "stq:nix-steward:nix-4"]);
+    expect(shown(f({ riskyOnly: true }))).toEqual(["qna:9f3c0d1e2a4b", "qna:4a5b6c7d8e9f", "qna:7d0e4b1c9a2f"]);
+    expect(shown(f({ kinds: ["poll"], host: "hera", group: "conductor" }))).toEqual(["stq:nix-steward:nix-4", "stq:ingest-steward:ingest-2"]);
     expect(shown(f())).toEqual(modelOf().orderedIds);
   });
 
@@ -419,16 +501,16 @@ describe("StreamModelContractTests.swift", () => {
   it("aFilterCutsGroupsToWhatMatchesAndCountsWhatItHides", () => {
     const m = modelOf();
     m.setFilter(f({ kinds: ["notice"] }));
-    expect(rows(view(m).blocking)).toEqual([]);
-    expect(rows(view(m).rest)).toEqual(["page:0123456789abcdef0123456789abcdef", "clio:page:00112233445566778899aabbccddeeff"]);
+    expect([rows(view(m).sections.questions), rows(view(m).sections.chats)]).toEqual([[], []]);
+    expect(rows(view(m).sections.notices)).toEqual(["page:0123456789abcdef0123456789abcdef", "clio:page:00112233445566778899aabbccddeeff"]);
     expect(view(m).filterBar).toBe("Filtered: NOTICE \u00B7 9 hidden (7 blocking) \u00B7 Clear");
     m.setFilter(f({ group: "my-sessions" }));
-    expect(rows(view(m).blocking)).toEqual(["qna:2b3b5c56de32", "qna:4a5b6c7d8e9f", "qna:9f3c0d1e2a4b", "clio:qna:c1c2c3c4c5c6"]);
+    expect(rows(view(m).sections.questions)).toEqual(["qna:9f3c0d1e2a4b", "qna:4a5b6c7d8e9f", "qna:2b3b5c56de32", "clio:qna:c1c2c3c4c5c6"]);
     expect(view(m).filterBar).toBe("Filtered: my-sessions \u00B7 4 hidden (3 blocking) \u00B7 Clear");
-    expect([view(m).title, view(m).blockingHeader, view(m).restHeader]).toEqual(["Inbox 11 \u00B7 2 on clio", "BLOCKING 7", "THE REST 4"]);
+    expect(numbers(view(m))).toEqual(["Inbox 11 \u00B7 2 on clio", "QUESTIONS 7", "CHATS 2", "NOTICES 2"]);
     m.setFilter(null);
     expect(view(m).filterBar).toBeNull();
-    expect([view(m).blocking, view(m).rest]).toEqual([view(modelOf()).blocking, view(modelOf()).rest]);
+    expect(view(m).sections).toEqual(view(modelOf()).sections);
   });
 
   it("theIdleClockStartsWhenTheFilterIsSet", () => {
@@ -473,10 +555,11 @@ describe("StreamModelContractTests.swift", () => {
   it("theTrueOrderHasTheHeldArrivalsInPlaceAndTheShownOrderLacksThem", () => {
     const m = modelOf();
     m.setHolding(true);
-    const arrivals = [arrival("qna:2b3b5c56de32", "qna:0c0c0c0c0c0c"), arrival("page:0123456789abcdef0123456789abcdef", NEW_PAGE)];
+    const arrivals = [arrival("qna:2b3b5c56de32", "qna:0c0c0c0c0c0c", { since: NEWEST }), arrival("page:0123456789abcdef0123456789abcdef", NEW_PAGE, { since: NEWEST })];
     update(m, [...basicItems(), ...arrivals]);
     expect(m.orderedIds).toEqual(modelOf({ items: [...basicItems(), ...arrivals] }).orderedIds);
-    expect(m.orderedIds[0]).toBe("qna:0c0c0c0c0c0c");
+    // What was asked last stands first in its section: the question at the head of the list, the notice at the head of the notices.
+    expect([m.orderedIds[0], m.orderedIds[m.orderedIds.indexOf(NEW_PAGE) + 1]]).toEqual(["qna:0c0c0c0c0c0c", "page:0123456789abcdef0123456789abcdef"]);
     expect([m.displayedIds, view(m).pill]).toEqual([modelOf().orderedIds, "1 new blocking \u2191"]);
     m.releaseHeld();
     expect([m.displayedIds, view(m).pill]).toEqual([m.orderedIds, null]);
@@ -485,15 +568,15 @@ describe("StreamModelContractTests.swift", () => {
   it("whileHoldingADepartureAndTheDevicesOwnMarksApplyAtOnceWithTheNewNumbers", () => {
     const m = modelOf();
     m.setHolding(true);
-    const fewer: Counts = { unread: 9, blocking: 5, rest: 4, badge: 4, check: 0, unreachable: { clio: 2 } };
+    const fewer: Counts = { unread: 9, blocking: 5, rest: 4, badge: 4, check: 0, unreachable: { clio: 2 }, questions: 5, chats: 2, notices: 2 };
     const own = marks({ sending: ["qna:4a5b6c7d8e9f"], notSent: { blocking: 2 } });
     update(m, changing("qna:2b3b5c56de32", { stream: null }), { counts: fewer, local: own });
     const left = modelOf().orderedIds.filter((id) => id !== "qna:2b3b5c56de32" && id !== "qna:4a5b6c7d8e9f");
     expect([m.displayedIds, m.orderedIds]).toEqual([left, left]);
-    expect([rows(view(m).blocking)[0], view(m).pill]).toEqual(["notSent:blocking:2", null]);
+    expect([rows(view(m).sections.questions)[0], view(m).pill]).toEqual(["notSent:2", null]);
     // Only the row that left the stream departed; the device's own answer took the other away.
     expect(departed(m)).toEqual(new Set(["qna:2b3b5c56de32"]));
-    expect([view(m).title, view(m).blockingHeader, view(m).restHeader]).toEqual(["Inbox 9 \u00B7 2 on clio", "BLOCKING 5", "THE REST 4"]);
+    expect(numbers(view(m))).toEqual(["Inbox 9 \u00B7 2 on clio", "QUESTIONS 5", "CHATS 2", "NOTICES 2"]);
   });
 
   // Hera takes the item of a write of this device's out of the stream,
@@ -585,7 +668,7 @@ describe("StreamModelContractTests.swift", () => {
     m.setHolding(true);
     const changed = changing("qna:9f3c0d1e2a4b", { rev: 2, ask: "Restart it now?" });
     update(m, [...changed, arrival("qna:2b3b5c56de32", "qna:0c0c0c0c0c0c")]);
-    const shown = view(m).blocking.flatMap((row) => (row.type === "item" && row.item.id === "qna:9f3c0d1e2a4b" ? [row.item] : []));
+    const shown = view(m).sections.questions.flatMap((row) => (row.type === "item" && row.item.id === "qna:9f3c0d1e2a4b" ? [row.item] : []));
     expect(shown.map((one) => [one.rev, one.ask])).toEqual([[2, "Restart it now?"]]);
     expect([m.displayedIds, view(m).pill, departed(m).size]).toEqual([modelOf().orderedIds, "1 new blocking \u2191", 0]);
   });
@@ -670,17 +753,17 @@ describe("StreamModelContractTests.swift", () => {
 
   // The rows' items in the stream's true order, pinned id by id, since
   // orderedIds is the rows' own ids and comparing the two held whatever the
-  // order: the blocking run then the rest, each unreachable group's items
-  // last; a held arrival in its place though it is not displayed; and the
-  // filter's rows alone.
+  // order: the questions, the chats, then the notices, each newest first
+  // with its unreachable group's items last; a held arrival in its place
+  // though it is not displayed; and the filter's rows alone.
   it("theRowsItemsAreTheStreamsTrueOrder", () => {
     const m = modelOf();
     expect([m.rows.map((one) => one.id), m.orderedIds]).toEqual([ORDER, ORDER]);
     m.setHolding(true);
-    update(m, [...basicItems(), arrival("qna:2b3b5c56de32", "qna:0c0c0c0c0c0c")]);
+    update(m, [...basicItems(), arrival("qna:2b3b5c56de32", "qna:0c0c0c0c0c0c", { since: NEWEST })]);
     expect([m.rows.map((one) => one.id), m.displayedIds]).toEqual([["qna:0c0c0c0c0c0c", ...ORDER], ORDER]);
     m.setFilter(f({ host: "andoria-08" }));
-    expect(m.rows.map((one) => one.id)).toEqual(["qna:4a5b6c7d8e9f", "qna:9f3c0d1e2a4b"]);
+    expect(m.rows.map((one) => one.id)).toEqual(["qna:9f3c0d1e2a4b", "qna:4a5b6c7d8e9f"]);
   });
 
   // The keys' rows: J, K, O and Return pass over the items of an unreachable
@@ -689,24 +772,24 @@ describe("StreamModelContractTests.swift", () => {
   it("theKeysPassOverAClosedUnreachableGroup", () => {
     const m = modelOf();
     const clio = ["qna:c1c2c3c4c5c6", "page:00112233445566778899aabbccddeeff"];
-    const open = new Set(["unreachable-blocking-clio", "unreachable-rest-clio"]);
+    const open = new Set(["unreachable-questions-clio", "unreachable-notices-clio"]);
     const none = new Set<string>();
     expect(m.displayedIds).toEqual(expect.arrayContaining(clio));
     expect(m.keyedIds(none)).toEqual(m.displayedIds.filter((id) => !clio.includes(id)));
     expect(m.keyedIds(open)).toEqual(m.displayedIds);
-    expect(m.keyedIds(new Set(["unreachable-rest-clio"]))).toEqual(m.displayedIds.filter((id) => id !== "qna:c1c2c3c4c5c6"));
-    // J from the last blocking row before clio's group: the rest's first row
+    expect(m.keyedIds(new Set(["unreachable-notices-clio"]))).toEqual(m.displayedIds.filter((id) => id !== "qna:c1c2c3c4c5c6"));
+    // J from the last question before clio's group: the chats' first row
     // while the group is closed, clio's item once it is open; K back from the
-    // rest's first row likewise.
-    expect(m.keyTarget("next", "stq:nix-steward:nix-4", none)).toBe("page:0123456789abcdef0123456789abcdef");
-    expect(m.keyTarget("next", "stq:nix-steward:nix-4", open)).toBe("qna:c1c2c3c4c5c6");
-    expect(m.keyTarget("previous", "page:0123456789abcdef0123456789abcdef", none)).toBe("stq:nix-steward:nix-4");
+    // chats' first row likewise.
+    expect(m.keyTarget("next", "qna:2b3b5c56de32", none)).toBe("page:fedcba9876543210fedcba9876543210");
+    expect(m.keyTarget("next", "qna:2b3b5c56de32", open)).toBe("qna:c1c2c3c4c5c6");
+    expect(m.keyTarget("previous", "page:fedcba9876543210fedcba9876543210", none)).toBe("qna:2b3b5c56de32");
     // With none shown, or one the keys pass over, O opens the first; K before the first and J after the last open nothing.
-    expect(m.keyTarget("open", null, none)).toBe("qna:2b3b5c56de32");
-    expect(m.keyTarget("open", "qna:c1c2c3c4c5c6", none)).toBe("qna:2b3b5c56de32");
+    expect(m.keyTarget("open", null, none)).toBe("stq:nix-steward:nix-4");
+    expect(m.keyTarget("open", "qna:c1c2c3c4c5c6", none)).toBe("stq:nix-steward:nix-4");
     expect(m.keyTarget("open", "qna:7d0e4b1c9a2f", none)).toBe("qna:7d0e4b1c9a2f");
-    expect(m.keyTarget("previous", "qna:2b3b5c56de32", none)).toBeNull();
-    expect(m.keyTarget("next", "page:fedcba9876543210fedcba9876543210", none)).toBeNull();
+    expect(m.keyTarget("previous", "stq:nix-steward:nix-4", none)).toBeNull();
+    expect(m.keyTarget("next", "page:0123456789abcdef0123456789abcdef", none)).toBeNull();
   });
 
   it("theNewestHeldUpdateIsTheOneShown", () => {
@@ -754,11 +837,11 @@ describe("StreamModelContractTests.swift", () => {
     m.setHolding(true);
     update(m, [...basicItems(), arrival("qna:4a5b6c7d8e9f", "qna:0e0e0e0e0e0e")]);
     m.setFilter(f({ host: "andoria-08" }));
-    expect([m.displayedIds, view(m).pill]).toEqual([["qna:4a5b6c7d8e9f", "qna:9f3c0d1e2a4b"], "1 new blocking \u2191"]);
-    expect(m.orderedIds).toEqual(["qna:0e0e0e0e0e0e", "qna:4a5b6c7d8e9f", "qna:9f3c0d1e2a4b"]);
+    expect([m.displayedIds, view(m).pill]).toEqual([["qna:9f3c0d1e2a4b", "qna:4a5b6c7d8e9f"], "1 new blocking \u2191"]);
+    expect(m.orderedIds).toEqual(["qna:9f3c0d1e2a4b", "qna:0e0e0e0e0e0e", "qna:4a5b6c7d8e9f"]);
     expect(view(m).filterBar).toBe("Filtered: andoria-08 \u00B7 9 hidden (5 blocking) \u00B7 Clear");
     m.setHolding(false);
-    expect(m.displayedIds).toEqual(["qna:0e0e0e0e0e0e", "qna:4a5b6c7d8e9f", "qna:9f3c0d1e2a4b"]);
+    expect(m.displayedIds).toEqual(["qna:9f3c0d1e2a4b", "qna:0e0e0e0e0e0e", "qna:4a5b6c7d8e9f"]);
     expect(view(m).filterBar).toBe("Filtered: andoria-08 \u00B7 9 hidden (5 blocking) \u00B7 Clear");
   });
 
@@ -767,19 +850,19 @@ describe("StreamModelContractTests.swift", () => {
     m.setHolding(true);
     const late = arrival("qna:c1c2c3c4c5c6", "qna:0f0f0f0f0f0f", { since: "2026-11-07T21:30:00.000Z" });
     update(m, [...basicItems(), late]);
-    expect([view(m).pill, rows(view(m).blocking).at(-1)]).toEqual(["1 new blocking \u2191", "clio:qna:c1c2c3c4c5c6"]);
+    expect([view(m).pill, rows(view(m).sections.questions).at(-1)]).toEqual(["1 new blocking \u2191", "clio:qna:c1c2c3c4c5c6"]);
     expect(m.orderedIds).toContain("qna:0f0f0f0f0f0f");
     expect(m.displayedIds).not.toContain("qna:0f0f0f0f0f0f");
     m.setHolding(false);
-    expect(rows(view(m).blocking).at(-1)).toBe("clio:qna:c1c2c3c4c5c6,qna:0f0f0f0f0f0f");
+    expect(rows(view(m).sections.questions).at(-1)).toBe("clio:qna:0f0f0f0f0f0f,qna:c1c2c3c4c5c6");
   });
 });
 
 describe("the stream's model: this client's own", () => {
   it("aNewModelShowsNothingAndNoNumber", () => {
     const m = new StreamModel(() => T0);
-    expect(view(m)).toEqual({ blocking: [], rest: [], pill: null, title: "Inbox", blockingHeader: "BLOCKING", restHeader: "THE REST",
-      filter: null, filterBar: null, generation: 0 });
+    expect(view(m)).toEqual({ sections: { questions: [], chats: [], notices: [] }, pill: null, title: "Inbox",
+      headers: { questions: "QUESTIONS", chats: "CHATS", notices: "NOTICES" }, filter: null, filterBar: null, generation: 0 });
     expect([m.orderedIds, m.rows, m.displayedIds, m.isHolding, m.awaitingReturn.size, m.departedSince(0).size]).toEqual([[], [], [], false, 0, 0]);
     expect(m.keyTarget("open", null, new Set())).toBeNull();
   });
@@ -813,15 +896,38 @@ describe("the stream's model: this client's own", () => {
     expect([m.isHolding, view(m).generation]).toEqual([false, 3]);
   });
 
-  // A row is one of three, and its id says which: an item's own, a group's by its run and host, the outbox's by its run.
+  // A row is one of three, and its id says which: an item's own, a group's by its section and host, the outbox's one row.
   it("aRowsIdIsItsItemsItsGroupsOrTheOutboxRows", () => {
     const one = item("qna:c1c2c3c4c5c6");
     expect(rowId({ type: "item", item: one })).toBe("qna:c1c2c3c4c5c6");
-    expect(rowId({ type: "unreachable", run: "rest", host: "clio", since: null, items: [one] })).toBe("unreachable-rest-clio");
-    expect(rowId({ type: "notSent", run: "blocking", count: 2 })).toBe("not-sent-blocking");
+    expect(rowId({ type: "unreachable", section: "notices", host: "clio", since: null, items: [one] })).toBe("unreachable-notices-clio");
+    expect(rowId({ type: "notSent", count: 2 })).toBe("not-sent");
     const m = modelOf();
-    const group = view(m).blocking.at(-1);
-    expect(group?.type === "unreachable" ? [group.run, group.host, group.since] : null).toEqual(["blocking", "clio", "2026-11-07T21:02:00.000Z"]);
+    const group = view(m).sections.questions.at(-1);
+    expect(group?.type === "unreachable" ? [group.section, group.host, group.since] : null).toEqual(["questions", "clio", "2026-11-07T21:02:00.000Z"]);
+  });
+
+  // J82: a section is of a kind and of no run. A chat hera marks blocking
+  // stands with the chats, a question of the rest with the questions and a
+  // blocking notice with the notices; the pill and the filter's bar still
+  // count by the run, in whichever section the item shows.
+  it("theSectionIsTheKindsAndThePillAndTheBarCountBlockingByTheRun", () => {
+    const items = [...changing("chat:48d63b54-1793914207", { stream: "blocking" }).map((one) => (one.id === "qna:9f3c0d1e2a4b" ? { ...one, stream: "rest" } : one))];
+    const m = modelOf({ items });
+    expect(m.orderedIds).toEqual(ORDER);
+    m.setFilter(f({ kinds: ["poll", "yesno", "notice"] }));
+    expect(view(m).filterBar).toBe("Filtered: POLL, YES/NO, NOTICE \u00B7 2 hidden (1 blocking) \u00B7 Clear");
+    m.setFilter(f({ kinds: ["chat", "notice"] }));
+    expect(view(m).filterBar).toBe("Filtered: CHAT, NOTICE \u00B7 7 hidden (6 blocking) \u00B7 Clear");
+    m.setFilter(null);
+    m.setHolding(true);
+    const chat = arrival("chat:48d63b54-1793914207", NEW_CHAT, { stream: "blocking", since: NEWEST });
+    update(m, [...items, arrival("qna:2b3b5c56de32", "qna:0c0c0c0c0c0c", { stream: "rest" })]);
+    expect(view(m).pill).toBe("1 new \u2191");
+    update(m, [...items, arrival("qna:2b3b5c56de32", "qna:0c0c0c0c0c0c", { stream: "rest" }), chat]);
+    expect(view(m).pill).toBe("1 new blocking \u2191");
+    m.setHolding(false);
+    expect(rows(view(m).sections.chats)).toEqual([NEW_CHAT, ...CHATS]);
   });
 
   // The rows that left were not resolved elsewhere, as when a pairing ends and every row goes with it.

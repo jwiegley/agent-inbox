@@ -33,10 +33,12 @@ const counts = { unread: 3, blocking: 3, rest: 0, badge: 3, check: 0, unreachabl
 // clio unreachable, as a sync serves it.
 const down = decodeHealth(parseJson('{"hosts":[{"host":"clio","reachable":false,"since":"2026-11-07T21:02:00.000Z","open_items":1,"blocking_items":1}]}'));
 
-// Three routine polls one after the other in the blocking run, each with the same three options.
+// Three routine polls one under the other among the questions, each with the
+// same three options: the first was asked last, since a section's newest
+// stands first (J82).
 const first = item("c17-poll");
-const second = item("c17-poll", { id: SECOND, tag: "aaaaaaaaaaaaaaaa", since: "2026-11-07T22:09:10.000Z" });
-const third = item("c17-poll", { id: THIRD, tag: "bbbbbbbbbbbbbbbb", since: "2026-11-07T22:10:10.000Z" });
+const second = item("c17-poll", { id: SECOND, tag: "aaaaaaaaaaaaaaaa", since: "2026-11-07T22:07:10.000Z" });
+const third = item("c17-poll", { id: THIRD, tag: "bbbbbbbbbbbbbbbb", since: "2026-11-07T22:06:10.000Z" });
 
 // A press by a pointer on one of the row's own buttons, and the others.
 const CLICK: RowPress = { by: "button", clicks: 1 }, MENU: RowPress = { by: "menu", clicks: 1 }, SWIPED: RowPress = { by: "swipe", clicks: 1 };
@@ -270,7 +272,7 @@ describe("the list's stillness after its own rows move (U13)", () => {
     counted.drawn.update(counted.model, false, () => null);
     const screen = (open: string[]) => streamScreen({ view: counted.model.view.get(), drawn: counted.drawn, local: NO_MARKS, rowCopies: new Map(), openGroups: new Set(open), synced: true,
       lastSyncedMs: T0, nowMs: T0, timeZone: LA });
-    expect([placesIn(screen([])), placesIn(screen(["unreachable-blocking-clio"]))]).toEqual([4, 5]);
+    expect([placesIn(screen([])), placesIn(screen(["unreachable-questions-clio"]))]).toEqual([4, 5]);
   });
 
   // Every way a row comes to a place holds it: a row that comes back, an
@@ -308,7 +310,7 @@ describe("the list's stillness after its own rows move (U13)", () => {
     const notice = item("notice-stall");
     const grouped = settled([first, item("clio-menu"), notice], down);
     expect([grouped.waiting(NOTICE), grouped.waiting(CLIO_MENU)]).toEqual([false, true]);
-    grouped.open = new Set(["unreachable-blocking-clio"]);
+    grouped.open = new Set(["unreachable-questions-clio"]);
     grouped.draw();
     expect([grouped.waiting(POLL), grouped.waiting(CLIO_MENU), grouped.waiting(NOTICE)]).toEqual([false, true, true]);
     grouped.pass(LIST_SETTLE_MS);
@@ -439,7 +441,7 @@ describe("the list's stillness after its own rows move (U13)", () => {
     const POLL_WRITES = ["answer:1", "answer:2", "answer:3", "read", "notAQuestion"];
     expect(placesOf(screen([]), () => 0, writesOf)).toEqual([{ id: POLL, place: 1, moves: 0, writes: POLL_WRITES }, { id: NOTICE, place: 3, moves: 0, writes: ["read"] }]);
     // The group open: its row, and then the row inside it, which answers nothing while its host is unreachable. Each row with the number of times its version has moved.
-    expect(placesOf(screen(["unreachable-blocking-clio"]), (id) => (id === CLIO_MENU ? 2 : 0), writesOf)).toEqual([
+    expect(placesOf(screen(["unreachable-questions-clio"]), (id) => (id === CLIO_MENU ? 2 : 0), writesOf)).toEqual([
       { id: POLL, place: 1, moves: 0, writes: POLL_WRITES }, { id: CLIO_MENU, place: 3, moves: 2, writes: ["read", "notAQuestion"] },
       { id: NOTICE, place: 4, moves: 0, writes: ["read"] }]);
     expect(LIST_SETTLE_MS).toBe(500);

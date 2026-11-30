@@ -469,11 +469,11 @@ describe("a resync, a search by tag, and the seven days", () => {
   // InboxStoreContractTests.theStreamAndTheHistory, its stream half. The
   // unread stream is every item whose `stream` is set, a value this build
   // does not list included: the cache gives those in the order of their
-  // ids, and the order John reads them in, by run, then oldest `since`, then
-  // id, is the stream model's over what the cache gives (7.3), where the
-  // Swift's store sorts. The Swift sorts a run it does not list after the
-  // others by its word; here it is shown among the rest, by its `since`
-  // (`runOf`), which for these five is the Swift's own order. Its history
+  // ids, and the order John reads them in is the stream model's over what
+  // the cache gives (7.3), where the Swift's store sorts: by run, then
+  // oldest `since`, then id. Since J82 the web's order is by section, then
+  // newest `since`, then id, whatever the run, one this build does not list
+  // among them: these five are questions all. Its history
   // half has no counterpart: the cache keeps no item that left the stream
   // (7.3), and each of the four reads as none.
   it("theStreamAndTheHistory", async () => {
@@ -489,7 +489,7 @@ describe("a resync, a search by tag, and the seven days", () => {
     const model = new StreamModel(() => T0);
     model.update(kept, null, null, NO_MARKS);
     const shown = model.view.get();
-    expect([...shown.blocking, ...shown.rest].map(rowId)).toEqual([c, b, d, a, e].map((one) => one.id));
+    expect([...shown.sections.questions, ...shown.sections.chats, ...shown.sections.notices].map(rowId)).toEqual([b, d, c, e, a].map((one) => one.id));
     for (const one of gone) expect(await cache.item(one.id), one.id).toBeNull();
     expect([await cache.item("qna:999999999999"), await cache.itemByTag("9999999999999999")]).toEqual([null, null]);
   });

@@ -99,7 +99,7 @@ export class RowWrites {
         else if (row.type === "group") walk(row.rows);
       }
     };
-    for (const run of screen.runs) walk(run.rows);
+    for (const section of screen.sections) walk(section.rows);
     this.#rows = rows;
     this.still.note(placesOf(screen, movesOf, (row) => offeredWrites(rowActions(row.item, offers.local, offers.fullSwipe, row.grouped))), this.#now(), placesIn(screen));
   }

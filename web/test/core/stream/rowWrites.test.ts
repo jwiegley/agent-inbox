@@ -44,7 +44,7 @@ const down = decodeHealth(parseJson('{"hosts":[{"host":"clio","reachable":false,
 
 // Two routine polls one after the other, the second another session's, each with the same three options.
 const first = item("c17-poll");
-const second = item("c17-poll", { id: SECOND, tag: "aaaaaaaaaaaaaaaa", since: "2026-11-07T22:09:10.000Z" });
+const second = item("c17-poll", { id: SECOND, tag: "aaaaaaaaaaaaaaaa", since: "2026-11-07T22:07:10.000Z" });
 // The first under a newer version: other words under the same keys, with the digest hera serves for them.
 const newer: Item = { ...first, rev: first.rev + 1, ask: "Drop the staging tables too?", display_digest: "a".repeat(64) };
 
@@ -280,7 +280,7 @@ describe("a row's writes are made on the row as it is drawn (U4)", () => {
     screen.rows.act(CLIO_MENU, ANSWER_1, MENU);
     screen.rows.swipeAnswer(CLIO_MENU, "1", true, 0);
     expect(screen.calls).toEqual([]);
-    screen.open = new Set(["unreachable-blocking-clio"]);
+    screen.open = new Set(["unreachable-questions-clio"]);
     screen.pass(5_000);
     expect([screen.rows.item(CLIO_MENU), screen.rows.grouped(CLIO_MENU), screen.rows.grouped(POLL)]).toEqual([menu, true, false]);
     screen.selection.selected.set(CLIO_MENU);

@@ -279,7 +279,7 @@ export function SwipeRow(props: SwipeRowProps): VNode {
     onAct: (action, clicks) => holder.tap(action, clicks),
   };
   return (
-    <Row row={props.row} run={props.run} kind={props.kind} since={props.since} selected={props.selected} arrived={props.arrived} fading={props.fading}
+    <Row row={props.row} kind={props.kind} since={props.since} selected={props.selected} arrived={props.arrived} fading={props.fading}
       timeZone={props.timeZone} onOpen={props.onOpen} controls={props.controls} swipe={swipe} />
   );
 }

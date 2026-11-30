@@ -118,7 +118,7 @@ export function menuStands(menu: OpenMenu, moves: number | null): boolean {
 }
 
 // The place of each item's row in `screen`, counted down the list as it is
-// drawn: the filter's bar where there is one, then each run's rows, a group's
+// drawn: the filter's bar where there is one, then each section's rows, a group's
 // row and, while it is open, each row inside it. A row kept after its item
 // left and the outbox's row hold a place and are no item's. `movesOf` gives
 // how many times an item's version has moved, and `writesOf` the writes an
@@ -133,7 +133,7 @@ export function placesOf(screen: StreamScreenModel, movesOf: (id: string) => num
       if (row.type === "group") walk(row.rows);
     }
   };
-  for (const run of screen.runs) walk(run.rows);
+  for (const section of screen.sections) walk(section.rows);
   return placed;
 }
 
@@ -150,7 +150,7 @@ export function placesIn(screen: StreamScreenModel): number {
       if (row.type === "group") walk(row.rows);
     }
   };
-  for (const run of screen.runs) walk(run.rows);
+  for (const section of screen.sections) walk(section.rows);
   return places;
 }
 

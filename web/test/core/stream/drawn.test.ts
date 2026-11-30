@@ -11,7 +11,9 @@
 // read by decodeEvent as a sync serves it. The Swift's DrawnStream is a value
 // and here it is an object, so that `drawn(m)` makes a new one at each call
 // as the Swift's does; what the Swift reads off its model (`blocking`,
-// `rest`) is read off the model's one view; the Swift's `departed` is
+// `rest`) is read off the model's one view, whose rows stand since J82 in
+// three sections, the questions, the chats and the notices, each newest
+// first; the Swift's `departed` is
 // `departedSince` of the generation before the last; `m.filter = ...` is
 // `setFilter`; and the store the Swift's `resolved` stands for is a Map the
 // tests fill.
@@ -19,7 +21,7 @@ import { describe, expect, it } from "vitest";
 import { DrawnStream, KEPT_FOR_MS } from "../../../src/core/stream/drawn";
 import type { DrawnRow } from "../../../src/core/stream/drawn";
 import { NO_MARKS } from "../../../src/core/stream/local";
-import type { LocalState, Run } from "../../../src/core/stream/local";
+import type { LocalState, Run, Section } from "../../../src/core/stream/local";
 import { StreamModel } from "../../../src/core/stream/model";
 import { decodeEvent } from "../../../src/core/wire/events";
 import { decodeHealth } from "../../../src/core/wire/health";
@@ -55,7 +57,7 @@ function basicHealth(): Health {
   return decodeHealth(BASIC.health);
 }
 
-// The blocking run's rows, top first, then the rest's, each run's unreachable group last.
+// Rows of the sample: the questions stand first, newest first, then the chats, then the notices, each section's unreachable group last (J82).
 const poll = "qna:2b3b5c56de32", positron = "qna:7d0e4b1c9a2f", yesno = "qna:4a5b6c7d8e9f", second = "qna:9f3c0d1e2a4b";
 const nix = "stq:nix-steward:nix-4", grouped = "qna:c1c2c3c4c5c6";
 const notice = "page:0123456789abcdef0123456789abcdef", groupedNotice = "page:00112233445566778899aabbccddeeff";
@@ -113,14 +115,14 @@ function note(d: DrawnStream, m: StreamModel, fingerDown: boolean, stored: (id: 
   return d.update(m, fingerDown, stored);
 }
 
-// The rows drawn of a run.
-function rowsOf(d: DrawnStream, m: StreamModel, run: Run): DrawnRow[] {
-  return d.rows(run, m.view.get()[run]);
+// The rows drawn of a section.
+function rowsOf(d: DrawnStream, m: StreamModel, section: Section): DrawnRow[] {
+  return d.rows(section, m.view.get().sections[section]);
 }
 
-// The identity of each row drawn, down both runs.
+// The identity of each row drawn, down the three sections.
 function ids(d: DrawnStream, m: StreamModel): string[] {
-  return [...rowsOf(d, m, "blocking"), ...rowsOf(d, m, "rest")].map((row) => row.id);
+  return [...rowsOf(d, m, "questions"), ...rowsOf(d, m, "chats"), ...rowsOf(d, m, "notices")].map((row) => row.id);
 }
 
 // The screen as it first draws the sample.
@@ -130,9 +132,9 @@ function drawn(m: StreamModel): DrawnStream {
   return d;
 }
 
-// The item of the row kept under that id in the blocking run.
+// The item of the row kept under that id among the questions.
 function keptItem(d: DrawnStream, m: StreamModel, id: string): Item {
-  const kept = rowsOf(d, m, "blocking").find((row) => row.id === id);
+  const kept = rowsOf(d, m, "questions").find((row) => row.id === id);
   if (kept === undefined || kept.content.type !== "departing") throw new Error("no row is kept as " + id);
   return kept.content.item;
 }
@@ -143,9 +145,9 @@ describe("DrawnStreamContractTests.swift", () => {
   it("theFirstDrawingIsTheModelsRowsEachItemsAtItsFirstGeneration", () => {
     const m = model();
     expect(ids(drawn(m), m)).toEqual([
-      poll + "#0", positron + "#0", yesno + "#0", second + "#0", "stq:ingest-steward:ingest-2#0", nix + "#0",
-      "unreachable-blocking-clio", notice + "#0", "chat:48d63b54-1793914207#0", "page:fedcba9876543210fedcba9876543210#0",
-      "unreachable-rest-clio",
+      nix + "#0", "stq:ingest-steward:ingest-2#0", second + "#0", yesno + "#0", positron + "#0", poll + "#0",
+      "unreachable-questions-clio", "page:fedcba9876543210fedcba9876543210#0", "chat:48d63b54-1793914207#0", notice + "#0",
+      "unreachable-notices-clio",
     ]);
     expect([drawn(m).isKeeping, drawn(m).keyOf(grouped)]).toEqual([false, grouped + "#0"]);
   });
@@ -160,8 +162,9 @@ describe("DrawnStreamContractTests.swift", () => {
     const tickets = note(d, m, true, resolved);
     expect([tickets.length, d.isKeeping]).toEqual([1, true]);
     expect(ids(d, m)).toEqual(before.map((id) => (id === yesno + "#0" ? "departing-" + yesno : id)));
-    const kept = rowsOf(d, m, "blocking").find((row) => row.id === "departing-" + yesno);
-    expect(kept?.content).toEqual({ type: "departing", item: resolved(yesno) });
+    // The row kept reads the stored item, which is in no run, and keeps the mark of the run its item was drawn in.
+    const kept = rowsOf(d, m, "questions").find((row) => row.id === "departing-" + yesno);
+    expect(kept?.content).toEqual({ type: "departing", item: resolved(yesno), run: "blocking" });
     expect(keptItem(d, m, "departing-" + yesno).reason?.text).toBe("Answered in the pane: B");
   });
 
@@ -169,10 +172,14 @@ describe("DrawnStreamContractTests.swift", () => {
   it("aRowKeptWithNoStoredItemReadsTheItemAsLastDrawn", () => {
     const m = model();
     const d = drawn(m);
-    update(m, leaving([yesno]));
+    const chat = "chat:48d63b54-1793914207";
+    update(m, leaving([yesno, chat]));
     note(d, m, true);
-    const kept = rowsOf(d, m, "blocking").find((row) => row.id === "departing-" + yesno);
-    expect(kept?.content).toEqual({ type: "departing", item: sample(yesno) });
+    const kept = rowsOf(d, m, "questions").find((row) => row.id === "departing-" + yesno);
+    expect(kept?.content).toEqual({ type: "departing", item: sample(yesno), run: "blocking" });
+    // A row is kept in its own section, at its place, with its own run's mark.
+    expect(rowsOf(d, m, "chats").map((row) => row.content)).toEqual([{ type: "item", item: sample("page:fedcba9876543210fedcba9876543210") },
+      { type: "departing", item: sample(chat), run: "rest" }]);
   });
 
   it("aRowWhoseItemLeavesWithNoFingerDownGoesAtOnceAndTheRowsBelowMoveUpUnchanged", () => {
@@ -190,7 +197,7 @@ describe("DrawnStreamContractTests.swift", () => {
     const d = drawn(m);
     update(m, leaving([grouped]));
     expect([note(d, m, true, resolved), d.isKeeping]).toEqual([[], false]);
-    expect(ids(d, m)).not.toContain("unreachable-blocking-clio");
+    expect(ids(d, m)).not.toContain("unreachable-questions-clio");
   });
 
   // A departure is the screen's once: a filter's change of the rows, which is
@@ -216,7 +223,7 @@ describe("DrawnStreamContractTests.swift", () => {
     update(m, leaving([yesno]), marks({ sending: [poll] }));
     expect(m.departedSince(m.view.get().generation - 1).size).toBe(0);
     expect(note(d, m, true, resolved)).toHaveLength(1);
-    expect(rowsOf(d, m, "blocking").map((row) => row.id)).toContain("departing-" + yesno);
+    expect(rowsOf(d, m, "questions").map((row) => row.id)).toContain("departing-" + yesno);
   });
 
   // A kept row goes at its ticket's expiry, or at once when its item is shown
@@ -295,31 +302,33 @@ describe("DrawnStreamContractTests.swift", () => {
   // A row that moves to another place is drawn anew while a finger is down,
   // and only then: John's own answer takes the top row away with no finger
   // down, and when it comes back under a finger, every row below it has moved
-  // a place, in both runs and inside the groups.
+  // a place, in every section and inside the groups.
   it("aRowThatMovesIsDrawnAnewOnlyWhileAFingerIsDown", () => {
     const m = model();
     const d = drawn(m);
     const before = ids(d, m);
-    update(m, basicItems(), marks({ sending: [poll] }));
+    update(m, basicItems(), marks({ sending: [nix] }));
     note(d, m, false);
-    expect(ids(d, m)).toEqual(before.filter((id) => id !== poll + "#0"));
+    expect(ids(d, m)).toEqual(before.filter((id) => id !== nix + "#0"));
     update(m, basicItems());
     note(d, m, true);
-    expect([d.keyOf(poll), d.keyOf(positron), d.keyOf(grouped)]).toEqual([poll + "#0", positron + "#1", grouped + "#1"]);
-    expect([d.keyOf(notice), d.keyOf(groupedNotice)]).toEqual([notice + "#1", groupedNotice + "#1"]);
+    expect([d.keyOf(nix), d.keyOf(positron), d.keyOf(grouped)]).toEqual([nix + "#0", positron + "#1", grouped + "#1"]);
+    expect([d.keyOf("chat:48d63b54-1793914207"), d.keyOf(notice), d.keyOf(groupedNotice)]).toEqual(["chat:48d63b54-1793914207#1", notice + "#1", groupedNotice + "#1"]);
   });
 
   // Places
 
-  // Places run down both runs: each item's row, each item of a group in turn,
-  // and the outbox's row and each kept row as one. The rows on screen are
-  // given top first, a kept row's item among them no more.
-  it("placesCountDownBothRunsWithGroupsTheOutboxAndKeptRows", () => {
+  // The Swift's placesCountDownBothRunsWithGroupsTheOutboxAndKeptRows, under
+  // J82's rule. Places run down the sections: each item's row, each item of
+  // a group in turn, and the outbox's row, which heads the questions, and
+  // each kept row as one. The rows on screen are given top first, a kept
+  // row's item among them no more.
+  it("placesCountDownTheSectionsWithGroupsTheOutboxAndKeptRows", () => {
     const outbox = marks({ notSent: { rest: 1 } });
     const m = model(outbox);
     const d = drawn(m);
-    expect([d.placeOf(poll), d.placeOf(nix), d.placeOf(grouped)]).toEqual([0, 5, 6]);
-    expect([d.placeOf(notice), d.placeOf(groupedNotice)]).toEqual([8, 11]);
+    expect([d.placeOf(nix), d.placeOf(poll), d.placeOf(grouped)]).toEqual([1, 6, 7]);
+    expect([d.placeOf("chat:48d63b54-1793914207"), d.placeOf(notice), d.placeOf(groupedNotice)]).toEqual([9, 10, 11]);
     update(m, leaving([yesno]), outbox);
     note(d, m, true, resolved);
     expect([d.placeOf(yesno), d.placeOf(second), d.placeOf(groupedNotice)]).toEqual([null, 3, 11]);

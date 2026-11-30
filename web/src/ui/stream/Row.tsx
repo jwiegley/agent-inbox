@@ -42,7 +42,7 @@
 // the way to the menu.
 import type { VNode } from "preact";
 import { more, rowHost } from "../../core/lines";
-import type { LocalState, Run } from "../../core/stream/local";
+import type { LocalState } from "../../core/stream/local";
 import { markText } from "../../core/stream/row";
 import type { RowMark } from "../../core/stream/row";
 import { rowActionName, rowActions, rowButtons } from "../../core/stream/rowActions";
@@ -130,9 +130,9 @@ export interface RowSwipe {
 }
 
 export interface RowProps {
+  // The row, which says the run hera puts its item in (`run`): a blocking
+  // one is told from the others of its section by the look's bar.
   row: Extract<ScreenRow, { type: "item" | "departing" }>;
-  // The run the row stands in, a group's rows in their group's.
-  run: Run;
   // The item's kind as hera sent it; null where the page holds no snapshot of the item.
   kind: string | null;
   // The wire time the row's age is counted from; null where the page holds no snapshot of the item.
@@ -199,7 +199,7 @@ function ActionButton({ action, busy, swiped, as, onAct }: { action: RowAction; 
 }
 
 export function Row(props: RowProps): VNode {
-  const { row, run } = props;
+  const { row } = props;
   const shown = row.row;
   // A kept row reads why its item left, as hera wrote it, where it was given a reason.
   const line = row.type === "departing" && row.reason !== "" ? row.reason : shown.line;
@@ -225,7 +225,7 @@ export function Row(props: RowProps): VNode {
       data-testid="row"
       data-item={row.itemId}
       data-kind={props.kind ?? undefined}
-      data-run={run}
+      data-run={row.run}
       data-unopened={flag(shown.unopened)}
       data-dimmed={flag(shown.dimmed !== null)}
       data-selected={flag(props.selected)}
