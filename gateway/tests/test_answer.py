@@ -496,7 +496,7 @@ def test_a_paused_router_path_and_a_paused_session_refuse_in_that_order(tmp_path
             ctx.switches.resume_path("router")
             r = await post(c, d)
             assert (await r.json())["error"] == {
-                "code": "target_paused", "reason": "Answers to ares-pipeline paused after a refusal: check the pane.",
+                "code": "target_paused", "reason": "Answers to ares-pipeline paused after a refusal: check the terminal.",
                 "args": {"title": "ares-pipeline", "positron": False}, "retry_after_s": None}
     run(go())
 
@@ -540,7 +540,7 @@ def test_a_decided_card_whose_row_cannot_be_read_is_refused_all_the_same(tmp_pat
         async with client_for(build_app(ctx)) as c:
             return await (await post(c, d)).json()
     got = run(go())
-    assert (got["error"]["reason"], got["winner"]) == ("Already answered in the pane.", {
+    assert (got["error"]["reason"], got["winner"]) == ("Already answered at the terminal.", {
         "by": "unknown", "device_id": None, "via": None, "choice": None, "at": ts(NOW - 30)})
 
 def test_a_card_marked_read_is_answerable_from_the_history_until_its_row_leaves_pending(tmp_path):
@@ -592,8 +592,8 @@ def test_a_steward_question_decided_by_its_default_prints_the_defaults_time(tmp_
 
 def test_an_option_is_refused_by_its_own_reason_where_the_item_has_no_mark(tmp_path):
     options = json.loads((FIX / "item_d1.json").read_text())["options"]
-    options[1] = {**options[1], "enabled": False, "disabled_reason": "Labels differ: answer in the pane"}
-    options[2] = {**options[2], "enabled": False, "disabled_reason": "This option needs the pane."}
+    options[1] = {**options[1], "enabled": False, "disabled_reason": "Labels differ: answer at the terminal"}
+    options[2] = {**options[2], "enabled": False, "disabled_reason": "This option needs the terminal."}
     ctx, d, _ = setup(tmp_path, options=options)  # a Pi card's: the keys and labels are D1's, so is its digest
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -604,7 +604,7 @@ def test_an_option_is_refused_by_its_own_reason_where_the_item_has_no_mark(tmp_p
     run(go())
 
 def test_the_labels_mark_is_labels_differ_and_a_notice_is_not_answerable(tmp_path):
-    marks = {"needs_pane": "Labels differ: answer in the pane", "still_open": False, "reread_at": None,
+    marks = {"needs_pane": "Labels differ: answer at the terminal", "still_open": False, "reread_at": None,
              "rereading": False, "returned": False}
     ctx, d, _ = setup(tmp_path, marks=marks)
     card(ctx, 1, kind="notice", source="page", options=[])
@@ -636,7 +636,7 @@ def test_a_steward_that_has_not_read_s2_and_s3_or_could_not_be_read_takes_no_ans
             r = await post_to(c, d, "stq:nix-steward:nix-4", choice="A", display_digest=digest)
             got = await r.json()
             assert (r.status, got["error"]["reason"]) == (
-                422, "Answer in the pane or on Discord: the steward has not read the app's label yet.")
+                422, "Answer at the terminal or on Discord: the steward has not read the app's label yet.")
             (ctx.cfg.conductor_dir / "nix-steward/steward-state.json").write_text('{"text_version": 1}')
             ctx.sources = None  # no reader of the stewards' files: fails closed
             r = await post_to(c, d, "stq:nix-steward:nix-4", choice="A", display_digest=digest)
@@ -775,7 +775,7 @@ def test_an_answer_whose_target_is_paused_when_its_hold_falls_due_is_sent_nothin
                 ctx.switches.note_refusal("0a1b2c3d-1794000000", NOW)
             await ctx.holds.tick(NOW + 4)
     run(go())
-    line = "Answers to ares-pipeline paused after a refusal: check the pane"
+    line = "Answers to ares-pipeline paused after a refusal: check the terminal"
     not_sent = {"state": "dropped", "code": "not_sent", "text": line, "at": ts(NOW)}
     item = stored(ctx)
     assert routed(ctx) == [] and (item["state"], item["stream"], item["answer"]["receipt"]) == (

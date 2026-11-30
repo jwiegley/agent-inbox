@@ -46,7 +46,7 @@ def lined(ctx, answer_id):
 
 
 @pytest.mark.parametrize("state, code, variant, args, line", [
-    ("resolved_elsewhere", "answered_in_pane", 1, {"key": "2"}, "Answered in the pane: 2 · 14:21"),
+    ("resolved_elsewhere", "answered_in_pane", 1, {"key": "2"}, "Answered at the terminal: 2 · 14:21"),
     ("answered_on_discord", "answered_on_discord", 0, {}, "Answered on Discord · 14:21"),
     ("resolved_elsewhere", "session_ended", 0, {}, "Session ended · 14:21"),
     ("marked_read", "marked_read", 0, {}, "Marked read · 14:21"),
@@ -90,7 +90,7 @@ def test_refused_with_its_question_gone_is_a_close_and_refused_in_its_run_is_not
     assert len(posts) == 1
     with txn(ctx.db):
         put_item(ctx.db, {**get_item(ctx.db, item["id"]), "state": "refused", "stream": None,
-                          "reason": {"code": "refused", "text": "Changed or answered in the pane; nothing sent",
+                          "reason": {"code": "refused", "text": "Changed or answered at the terminal; nothing sent",
                                      "at": ts(ctx.clock.now())}}, ctx.clock.now(), ctx.tag_key)
     step()
     assert [p["op"] for p in posts[1:]] == ["notify", "clear"]
@@ -128,7 +128,7 @@ def test_an_item_closed_by_its_own_notification_sends_nothing_more(tmp_path):
 
 @pytest.mark.parametrize("state, text, said", [
     ("uncertain", "Uncertain: check the session", "Uncertain: check the session"),
-    ("unconfirmed", "⚠ Unconfirmed: check the pane", "Unconfirmed: check the pane")])
+    ("unconfirmed", "⚠ Unconfirmed: check the terminal", "Unconfirmed: check the terminal")])
 def test_an_answer_said_uncertain_and_recorded_later_has_its_line_replaced_by_the_outcomes(tmp_path, state, text, said):
     ctx, posts = ha_ctx(tmp_path)
     step = partial(ha_step, ctx)
@@ -164,7 +164,7 @@ def test_an_old_recorded_answer_does_not_keep_a_later_cards_close_silent(tmp_pat
     step(60)
     assert len(posts) == 2 and not closed_by_own(ctx.db, get_item(ctx.db, item["id"]))
     ends(ctx, get_item(ctx.db, item["id"]), "resolved_elsewhere", "answered_in_pane", variant=1, key="2"); step()
-    assert [(p["op"], p.get("body")) for p in posts[2:]] == [("notify", "Answered in the pane: 2 · 14:22"),
+    assert [(p["op"], p.get("body")) for p in posts[2:]] == [("notify", "Answered at the terminal: 2 · 14:22"),
                                                              ("clear", None)]
 
 
@@ -195,9 +195,9 @@ def test_a_card_that_came_back_and_closes_again_is_withdrawn_again(tmp_path):
 
 
 @pytest.mark.parametrize("receipt, text, said", [
-    ("unconfirmed", "⚠ Unconfirmed: check the pane", "Unconfirmed: check the pane"),
+    ("unconfirmed", "⚠ Unconfirmed: check the terminal", "Unconfirmed: check the terminal"),
     ("uncertain", "Uncertain: check the session", "Uncertain: check the session"),
-    ("refused", "Labels differ: answer in the pane", "Labels differ: answer in the pane"),
+    ("refused", "Labels differ: answer at the terminal", "Labels differ: answer at the terminal"),
     ("dropped", "Not sent", "Not sent"),
     ("recorded", "✓ Recorded", None), ("applied", "✓ Applied", None), ("sent", "Sent · the steward applies it at its next turn", None),
     ("sending", "Sending 1", None), ("accepted", None, None), ("awaiting_confirmation", "Sent; the display has not caught up", None)])
@@ -330,7 +330,7 @@ def test_an_outcome_is_marked_with_the_line_queued_for_it_and_waits_until_it_is_
         assert lined(ctx, answer_id) is None
         step()
         assert lined(ctx, answer_id) == code
-    assert [p["body"] for p in posts[1:]] == ["Uncertain: check the session", "Unconfirmed: check the pane", "x"]
+    assert [p["body"] for p in posts[1:]] == ["Uncertain: check the session", "Unconfirmed: check the terminal", "x"]
 
 
 @pytest.mark.parametrize("state", ["accepted", "sending", "sent", "awaiting_confirmation", "held"])
@@ -364,11 +364,11 @@ def test_a_close_and_an_outcome_in_one_step_leave_the_outcomes_line_standing(tmp
     ha_answer_row(ctx, item, "refused", said)                               # the answer from the card was refused,
     with txn(ctx.db):                                                       # and its question is gone
         put_item(ctx.db, {**get_item(ctx.db, item["id"]), "state": "refused", "stream": None,
-                          "reason": {"code": "refused", "text": "Changed or answered in the pane; nothing sent",
+                          "reason": {"code": "refused", "text": "Changed or answered at the terminal; nothing sent",
                                      "at": ts(ctx.clock.now())}}, ctx.clock.now(), ctx.tag_key)
     step(); step(30)
     assert [(p["op"], p.get("body")) for p in posts[1:]] == [
-        ("notify", "Changed or answered in the pane; nothing sent · 14:20"), ("clear", None), ("notify", said)]
+        ("notify", "Changed or answered at the terminal; nothing sent · 14:20"), ("clear", None), ("notify", said)]
     assert notification(ctx.db, item["tag"])["result"] == "replaced"
 
 
@@ -427,7 +427,7 @@ def test_send_line_takes_c11_5s_codes_and_refuses_what_it_could_never_compose(tm
     assert len(ctx.notifier.sender.queued("replacement")) == 4
     step()
     assert [p["body"] for p in posts[1:]] == ["Not sent: the question changed", "Not sent",
-                                              "Not sent: already answered in the pane (2)",
+                                              "Not sent: already answered at the terminal (2)",
                                               "Not sent: answers paused on hera"]
     assert all((p["level"], p["buttons"]) == ("passive", []) for p in posts[1:])
 
@@ -481,7 +481,7 @@ def test_a_second_withdrawal_behind_one_that_never_went_out_still_ends_with_its_
     ctx.notifier.sender.post = accept
     step(60)
     assert [(p["op"], p.get("body")) for p in posts[1:]] == [
-        ("notify", "Answered in the pane · 14:20"), ("notify", "Answered in the pane · 14:20"), ("clear", None)]
+        ("notify", "Answered at the terminal · 14:20"), ("notify", "Answered at the terminal · 14:20"), ("clear", None)]
     assert notification(ctx.db, item["tag"])["result"] == "cleared"
 
 
@@ -514,7 +514,7 @@ def test_a_withdrawal_is_two_ha_notify_records_and_holds_no_text(tmp_path):
     records = [json.loads(row["body"]) for row in ctx.db.execute("SELECT body FROM audit WHERE op = 'ha-notify'")]
     assert [(r["what"], r["level"], r["nonces"], r["result"]) for r in records[1:]] == [
         ("replacement", "passive", [], "sent"), ("clear", None, [], "sent")]
-    assert "Answered in the pane" not in json.dumps(records)
+    assert "Answered at the terminal" not in json.dumps(records)
 
 
 def test_the_helpers_chat_answer_and_reply(tmp_path):

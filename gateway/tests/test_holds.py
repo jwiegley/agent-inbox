@@ -64,7 +64,7 @@ def test_drops(tmp_path):
     holds = Holds(ctx)
     h = holds.place("7c1e2b9a40d3", "answer", "qna:2b3b5c56de32", 3000, T0)
     (dropped,) = holds.drop_for_target("qna:2b3b5c56de32", {"by": "pane", "choice": "B"}, T0 + 1)
-    assert dropped["reason"]["text"] == "Not sent: already answered in the pane (B)"
+    assert dropped["reason"]["text"] == "Not sent: already answered at the terminal (B)"
     held_item(ctx)
     holds.place("7c1e2b9a40d3", "answer", "qna:2b3b5c56de32", 3000, T0 + 2)
     assert holds.drop_pending_at_start(T0 + 3) == 1
@@ -241,10 +241,10 @@ WINNER = {"device_id": None, "via": None, "at": "2026-11-08T17:00:00.000Z"}  # C
     ({**WINNER, "by": "nobody", "choice": "2"}, "Not sent"),  # a `by` outside C1.2's, which C11.1 has no line for
     ({**WINNER, "by": "steward-default", "choice": "A", "at": "17:00Z"}, "Not sent"),  # a stamp no line can print
     ({**WINNER, "by": "discord", "choice": "2"}, "Not sent: already answered on Discord: 2"),
-    ({**WINNER, "by": "pane", "choice": "B"}, "Not sent: already answered in the pane (B)"),
-    ({**WINNER, "by": "pane", "choice": None}, "Not sent: already answered in the pane"),
-    ({**WINNER, "by": "worker", "choice": "B"}, "Not sent: already answered in the pane (B)"),
-    ({**WINNER, "by": "unknown", "choice": "1"}, "Not sent: already answered in the pane (1)"),
+    ({**WINNER, "by": "pane", "choice": "B"}, "Not sent: already answered at the terminal (B)"),
+    ({**WINNER, "by": "pane", "choice": None}, "Not sent: already answered at the terminal"),
+    ({**WINNER, "by": "worker", "choice": "B"}, "Not sent: already answered at the terminal (B)"),
+    ({**WINNER, "by": "unknown", "choice": "1"}, "Not sent: already answered at the terminal (1)"),
     ({**WINNER, "by": "ha", "via": "watch", "choice": "1"}, "Not sent: already answered from a notification: 1"),
     ({**WINNER, "by": "policy", "choice": "1"}, "Not sent: approved by your standing policy"),
     ({**WINNER, "by": "app", "device_id": "aaaaaaaaaaaa", "choice": "1"},
@@ -917,7 +917,7 @@ def test_an_applier_that_sent_nothing_has_its_hold_dropped_not_sent_through_its_
 def test_an_applier_that_sent_nothing_names_why_in_its_drops_line(tmp_path, monkeypatch):
     ctx = make_ctx(tmp_path)
     active(ctx)
-    paused = "Answers to ares-pipeline paused after a refusal: check the pane."
+    paused = "Answers to ares-pipeline paused after a refusal: check the terminal."
     async def sent_nothing(c, hold):
         return NotSent(paused)
     monkeypatch.setitem(HOLD_APPLIERS, "answer", Applier(sent_nothing))

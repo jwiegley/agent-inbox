@@ -604,7 +604,7 @@ def _taken(item: dict, row: RouterRow | None, files: StewardFiles | None, now: f
     An `ask:` item `refused` out of the stream on which no declaration stands is taken too: C8.12's `changed` row
     closed it, its question gone, and nothing but Mark read would take it out of its run again were a later answer
     held, undone or left unsent, which puts an item back `open` (F3 of phase 2D's whole-branch review). Its winner
-    is not known, so the 409 reads `Already answered in the pane.`"""
+    is not known, so the 409 reads `Already answered at the terminal.`"""
     state = item["state"]
     if state in _OWN_ANSWER or state in _DECIDED_ELSEWHERE:
         return True

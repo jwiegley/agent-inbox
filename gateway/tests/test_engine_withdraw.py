@@ -138,7 +138,7 @@ def test_unreadable_ledger_closes_no_steward_question(tmp_path):
 def test_rereading_clears_on_a_clean_new_pass(tmp_path):
     ctx, engine = settle(tmp_path)
     item = get_item(ctx.db, "qna:2b3b5c56de32")
-    refused = {"state": "refused", "code": "session_changed", "text": "Changed in the pane: re-reading", "at": "2026-11-07T22:20:15.000Z"}
+    refused = {"state": "refused", "code": "session_changed", "text": "Changed at the terminal: re-reading", "at": "2026-11-07T22:20:15.000Z"}
     answer = {"answer_id": "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "by": "app", "device_id": "7c1e2b9a40d3", "via": None,
               "path": "screen", "choice": "1", "condition": None, "text": None, "given_at": "2026-11-07T22:20:05.123Z",
               "hold_id": None, "due_at": None, "receipt": refused, "decision": None}
@@ -218,8 +218,8 @@ def test_a_recorded_app_answer_settles_the_item_answered(tmp_path):
 
 @pytest.mark.parametrize("reply,choice,state,text", [
     ("app:ha:iphone:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", 1, "answered", "Answered 1 from the iPhone"),
-    ("bridge:someone", 2, "resolved_elsewhere", "Answered in the pane: 2"),  # a winner the router does not name
-    ("bridge:someone", None, "resolved_elsewhere", "Answered in the pane"),
+    ("bridge:someone", 2, "resolved_elsewhere", "Answered at the terminal: 2"),  # a winner the router does not name
+    ("bridge:someone", None, "resolved_elsewhere", "Answered at the terminal"),
 ])
 def test_a_recorded_row_names_its_winner_in_the_history(tmp_path, reply, choice, state, text):
     ctx, _ = settle(tmp_path, snap([{**ROW, "status": "recorded", "reply": reply, "choice": choice}], changed=False))
@@ -347,7 +347,7 @@ def test_a_card_asked_again_is_gone_only_from_a_pass_begun_after_its_own_row(tmp
 def test_rereading_waits_for_a_pass_begun_after_the_refusal(tmp_path):
     ctx, engine = settle(tmp_path)
     sent = sending(ctx, "qna:2b3b5c56de32", T0 + 1)
-    refused = {"state": "refused", "code": "session_changed", "text": "Changed in the pane: re-reading",
+    refused = {"state": "refused", "code": "session_changed", "text": "Changed at the terminal: re-reading",
                "at": "2026-11-07T22:20:15.000Z"}
     put_item(ctx.db, {**sent, "state": "refused", "stream": "blocking", "marks": {**sent["marks"], "rereading": True},
                       "answer": {**sent["answer"], "receipt": refused}}, T0 + 5, ctx.tag_key)
@@ -383,7 +383,7 @@ def lines(files, *text):
      "Dropped: hold applies", {"by": "pane", "device_id": None, "via": None, "choice": "drop",
                                "at": "2026-11-07T23:10:00.000Z"}),
     ("D-4 20261107T231000Z nix-4 B follow unstable | by: John, in my session (pane or Discord) | post: - | mail: -",
-     "resolved_elsewhere", "Answered in the pane: B", {"by": "pane", "device_id": None, "via": None, "choice": "B",
+     "resolved_elsewhere", "Answered at the terminal: B", {"by": "pane", "device_id": None, "via": None, "choice": "B",
                                                        "at": "2026-11-07T23:10:00.000Z"}),
     ("D-4 20261107T231000Z nix-4 A pin | by: nix-worker-1, asserted | post: - | mail: -", "resolved_elsewhere",
      "Resolved in the session", {"by": "worker", "device_id": None, "via": None, "choice": "A",
@@ -404,7 +404,7 @@ def test_johns_line_for_another_letter_closes_a_question_in_sending_and_refuses_
     engine.sources = snap([], changed=False, now=T0 + 5).with_stewards({"nix-steward": lines(files, other)})
     run(engine.tick())
     item = get_item(ctx.db, "stq:nix-steward:nix-4")
-    assert (item["state"], item["reason"]["text"]) == ("resolved_elsewhere", "Answered in the pane: B")
+    assert (item["state"], item["reason"]["text"]) == ("resolved_elsewhere", "Answered at the terminal: B")
     assert item["answer"]["receipt"] == {"state": "refused", "code": "closed", "text": "Already decided: D-4",
                                          "at": ts(T0 + 5)}
     assert heard[-1][0] == "stq:nix-steward:nix-4"
@@ -551,7 +551,7 @@ def test_a_request_the_gateway_did_not_send_closes_the_chat_a_minute_at_a_time(t
         assert get_item(ctx.db, CHAT)["state"] == state
     chat = get_item(ctx.db, CHAT)
     assert (chat["state"], chat["stream"], chat["reason"]["text"]) == ("resolved_elsewhere", None,
-                                                                       "Answered in the pane")
+                                                                       "Answered at the terminal")
     assert reads == [0, 1, 0, 1]
 
 def test_a_chat_whose_turn_has_no_request_on_record_is_never_read(tmp_path):
@@ -833,7 +833,7 @@ def test_a_row_with_no_reply_tells_the_listeners_of_no_winner(tmp_path):
     engine.sources = snap([{**ROW, "status": "recorded", "reply": None, "choice": 2}], changed=False, now=T0 + 5)
     run(engine.tick())
     item = get_item(ctx.db, "qna:2b3b5c56de32")
-    assert (item["state"], item["reason"]["text"], heard) == ("resolved_elsewhere", "Answered in the pane: 2",
+    assert (item["state"], item["reason"]["text"], heard) == ("resolved_elsewhere", "Answered at the terminal: 2",
                                                               [("qna:2b3b5c56de32", None)])
 
 def failing_at(where, text):
@@ -1157,7 +1157,7 @@ def test_a_re_read_of_the_discussion_store_that_fails_closes_nothing(tmp_path):
     assert raced(tmp_path, [], None, "native:r9") == ("open", ["question", "discussions"])
 
 
-# Rule 3 for a prose question's chat (phase 2A, Task 6; CC-9): the chat leaves as `Answered in the pane` when a clean
+# Rule 3 for a prose question's chat (phase 2A, Task 6; CC-9): the chat leaves as `Answered at the terminal` when a clean
 # pass begun after its question finds no question at its location and no send of the gateway's to its session is in
 # flight.
 
@@ -1204,7 +1204,7 @@ def test_a_prose_chat_leaves_as_answered_in_the_pane_on_a_clean_pass(tmp_path):
     # pass 2 reads local/dev-prose cleanly with no question, no send in flight
     chat = prose_chat_then(tmp_path, prose_snap([], "2026-11-07T14:21:00", T0 + 90))
     assert (chat["state"], chat["stream"]) == ("resolved_elsewhere", None)
-    assert chat["reason"] == {"code": "answered_in_pane", "text": "Answered in the pane", "at": ANY}
+    assert chat["reason"] == {"code": "answered_in_pane", "text": "Answered at the terminal", "at": ANY}
     assert chat["escapes"]["chat"] == {"enabled": True, "via": "conductor", "reason": None}
 
 @pytest.mark.parametrize("send", ["sending", "sent"])
@@ -1263,7 +1263,7 @@ def test_a_reply_that_asks_again_leaves_as_answered_in_the_pane_once_its_questio
     assert (chat["state"], chat["native"]["kind"], chat["since"]) == ("open", "question", ts(T0 + 30))
     engine.sources = prose_snap([], "2026-11-07T14:22:00", T0 + 150)  # answered in the pane
     run(engine.tick())
-    assert get_item(ctx.db, PROSE_CHAT)["reason"] == {"code": "answered_in_pane", "text": "Answered in the pane",
+    assert get_item(ctx.db, PROSE_CHAT)["reason"] == {"code": "answered_in_pane", "text": "Answered at the terminal",
                                                       "at": ANY}
 
 

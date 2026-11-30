@@ -43,9 +43,9 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "session_not_listed": (404, "Session not listed."),
     "unknown_decision": (404, "No such decision."),
     "unknown_tag": (404, "No item for that notification."),
-    "already_answered": (409, "Already answered in the pane ({key})."),
+    "already_answered": (409, "Already answered at the terminal ({key})."),
     "item_changed": (409, "Item changed: look again."),
-    "labels_differ": (409, "Labels differ: answer in the pane."),
+    "labels_differ": (409, "Labels differ: answer at the terminal."),
     "hold_applied": (409, "Too late to undo: already sent."),
     "resend_unavailable": (409, "Nothing to send again."),
     "key_reused": (409, "This key is already enrolled: reset the app's keys and pair again."),
@@ -64,9 +64,9 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "idempotency_mismatch": (422, "That answer was already sent with different content."),
     "not_answerable": (422, "The inbox cannot answer this yet: the director's router is not approved."),
     "needs_pane": (422, "Answer at the terminal."),
-    "steward_not_ready": (422, "Answer in the pane or on Discord: the steward has not read the app's label yet."),
+    "steward_not_ready": (422, "Answer at the terminal or on Discord: the steward has not read the app's label yet."),
     "invalid_choice": (422, "Not one of its options."),
-    "choice_needs_pane": (422, "This option needs the pane."),
+    "choice_needs_pane": (422, "This option needs the terminal."),
     "condition_not_allowed": (422, "A condition goes only with a steward's letter."),
     "use_answer_bar": (422, "Use the answer bar."),
     "confirm_control": (422, "Confirm: {effect}."),
@@ -78,7 +78,7 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "placeholder_text": (422, "That is the field's own placeholder: word it differently."),
     "use_done": (422, "A chat leaves with Done for now."),
     "notices_only": (422, "Only notices can be marked read together."),
-    "chat_unavailable": (422, "Chat with this session in the pane for now."),
+    "chat_unavailable": (422, "Chat with this session at the terminal for now."),
     "resend_needs_pane": (422, "Not sent: the session is no longer listed."),
     "risky_path": (422, "Risky: answer it on the item screen."),
     "risky_outbox": (422, "Offline: answer it when hera is reachable."),
@@ -98,7 +98,7 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "writes_disabled": (503, "Answers paused on hera."),
     "breaker_tripped": (503, "Answers paused: too many in a short time. Clear it from a paired device's roster."),
     "router_drift": (503, "Answers paused on {path} until you approve the refresh."),
-    "target_paused": (503, "Answers to {title} paused after a refusal: check the pane."),
+    "target_paused": (503, "Answers to {title} paused after a refusal: check the terminal."),
     "host_unreachable": (503, "{host} unreachable: answer when it is back."),
 }
 # The second line of `device_pending`, for a device that awaits only an enrolled device's approval (C6.4).
@@ -165,13 +165,13 @@ RECEIPTS: dict[tuple[str, str | None], str] = {
     ("sent", None): "Sent · the steward applies it at its next turn",
     ("applied", None): "✓ Applied",
     ("awaiting_confirmation", None): "Sent; the display has not caught up",
-    ("unconfirmed", None): "⚠ Unconfirmed: check the pane",
+    ("unconfirmed", None): "⚠ Unconfirmed: check the terminal",
     ("uncertain", None): "Uncertain: check the session",
     ("refused", "changed"): "That question changed or was answered locally. No input sent.",
-    ("refused", "claimed"): "Already answered in the pane",
-    ("refused", "not_pending"): "Already answered in the pane",
-    ("refused", "label_mismatch"): "Labels differ: answer in the pane",
-    ("refused", "session_changed"): "Changed in the pane: re-reading",
+    ("refused", "claimed"): "Already answered at the terminal",
+    ("refused", "not_pending"): "Already answered at the terminal",
+    ("refused", "label_mismatch"): "Labels differ: answer at the terminal",
+    ("refused", "session_changed"): "Changed at the terminal: re-reading",
     ("refused", "draft_mismatch"): "Not sent: the typed text did not match; nothing entered",  # R6 and R8, C8.8
     ("refused", "box_open"): "Not sent: a box is open in the session; answer it there first",  # AR1's guard, C8.2
     ("refused", "closed"): "Already decided: {decision}",
@@ -179,7 +179,7 @@ RECEIPTS: dict[tuple[str, str | None], str] = {
     ("refused", "not_sent"): "Not sent",
     ("refused", "router_drift"): "Answers paused on router until you approve the refresh",
     ("not_applied", None): "Default applied {hhmm}Z: {default}; your {key} was not applied",
-    ("dropped", "resolved"): "Not sent: already answered in the pane ({key})",
+    ("dropped", "resolved"): "Not sent: already answered at the terminal ({key})",
     ("dropped", "restart"): "Not sent: gateway restarted",
     ("dropped", "revoked"): "Not sent",  # C11.2: the hold of a device revoked meanwhile
     ("dropped", "not_sent"): "Not sent",  # C11.2: an applier that sent nothing (the coordinator's ruling on Task 33, in 35c)
@@ -204,7 +204,7 @@ REASONS: dict[str, tuple[str, ...]] = {
     "answered_text": ("Answered (text)",),
     "answered_chat": ("Continued in the chat", "Answered {key}, then chat"),
     "answered_on_discord": ("Answered on Discord",),
-    "answered_in_pane": ("Answered in the pane", "Answered in the pane: {key}"),
+    "answered_in_pane": ("Answered at the terminal", "Answered at the terminal: {key}"),
     "superseded": ("Superseded",),
     "question_gone": ("Question gone",),
     "session_ended": ("Session ended",),
@@ -221,7 +221,7 @@ REASONS: dict[str, tuple[str, ...]] = {
     "expired": ("Expired {time}",),
     "not_sent_restart": ("Not sent: gateway restarted",),
     "uncertain": ("Uncertain: check the session",),
-    "refused": ("Changed or answered in the pane; nothing sent",),
+    "refused": ("Changed or answered at the terminal; nothing sent",),
     "not_applied": ("Default applied {hhmm}Z: {default}; your {key} was not applied",),
     "awaiting_confirmation": ("Sent; the display has not caught up",),
 }
@@ -325,10 +325,10 @@ CONTROL_EFFECTS: dict[str, str] = {
 # are not repeated here.
 REPLACEMENTS: dict[str, str] = {
     "withdrawn": "{reason} · {time}",
-    "unconfirmed": "Unconfirmed: check the pane",
+    "unconfirmed": "Unconfirmed: check the terminal",
     "changed": "Not sent: the question changed",
     "not_sent": "Not sent",
-    "answered_in_pane": "Not sent: already answered in the pane ({key})",
+    "answered_in_pane": "Not sent: already answered at the terminal ({key})",
     "paused": "Not sent: answers paused on hera",
 }
 # C11.5's last row, the answer automation's own two lines, for when hera gave no answer and for when it refused

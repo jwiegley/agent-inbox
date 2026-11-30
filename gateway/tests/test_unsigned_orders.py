@@ -118,7 +118,7 @@ def test_a_reply_in_the_answers_name_while_it_is_held_raises_a_notice_and_credit
     item = get_item(ctx.db, CARD)
     assert unsigned(ctx) == ["pipe:answer-unsigned:1"]
     assert (item["state"], item["reason"]["code"], item["reason"]["text"]) == (
-        "resolved_elsewhere", "answered_in_pane", "Answered in the pane")  # never "Answered 2 · 1 s", Recorded
+        "resolved_elsewhere", "answered_in_pane", "Answered at the terminal")  # never "Answered 2 · 1 s", Recorded
     state, reason = hold_of(ctx)
     assert (state, reason["code"], reason["text"]) == ("dropped", "resolved", "Not sent")  # at once
     assert (item["answer"]["receipt"]["state"], item["answer"]["receipt"]["text"]) == ("dropped", "Not sent")

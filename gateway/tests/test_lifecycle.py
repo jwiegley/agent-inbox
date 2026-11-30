@@ -104,8 +104,8 @@ TEXTS = [
     ("answered_chat", 0, "answered", {}, "Continued in the chat"),  # phase 2A: a held Chat recorded (C8.8)
     ("answered_chat", 1, "answered", {"key": "3"}, "Answered 3, then chat"),  # and a No, then chat's, its No's key
     ("answered_on_discord", 0, "answered_on_discord", {}, "Answered on Discord"),
-    ("answered_in_pane", 0, "resolved_elsewhere", {}, "Answered in the pane"),
-    ("answered_in_pane", 1, "resolved_elsewhere", {"key": "B"}, "Answered in the pane: B"),
+    ("answered_in_pane", 0, "resolved_elsewhere", {}, "Answered at the terminal"),
+    ("answered_in_pane", 1, "resolved_elsewhere", {"key": "B"}, "Answered at the terminal: B"),
     ("superseded", 0, "resolved_elsewhere", {}, "Superseded"),
     ("question_gone", 0, "resolved_elsewhere", {}, "Question gone"),
     ("session_ended", 0, "resolved_elsewhere", {}, "Session ended"),
@@ -125,7 +125,7 @@ TEXTS = [
     ("expired", 0, "cleared", {}, "Expired 14:20"),  # J82: a notice past its day
     ("not_sent_restart", 0, "open", {}, "Not sent: gateway restarted"),
     ("uncertain", 0, "uncertain", {}, "Uncertain: check the session"),
-    ("refused", 0, "refused", {}, "Changed or answered in the pane; nothing sent"),
+    ("refused", 0, "refused", {}, "Changed or answered at the terminal; nothing sent"),
     ("not_applied", 0, "not_applied", {"default": "hold", "hhmm": "17:00", "key": "B"},
      "Default applied 17:00Z: hold; your B was not applied"),
     ("awaiting_confirmation", 0, "awaiting_confirmation", {}, "Sent; the display has not caught up"),
@@ -175,7 +175,7 @@ def test_a_positron_items_other_texts_are_as_composed():
     theirs = item("qna:000000000001", positron=True)
     assert close(theirs, "answered", "answered", NOW, TZ, key="2", secs=9)["reason"]["text"] == "Answered 2 · 9 s"
     assert close(theirs, "resolved_elsewhere", "answered_in_pane", NOW, TZ, variant=1, key="2")["reason"]["text"] == \
-        "Answered in the pane: 2"
+        "Answered at the terminal: 2"
 
 @pytest.mark.parametrize("state", ["uncertain", "not_applied", "refused", "open"])
 def test_a_reason_can_keep_the_item_in_its_run(state):
@@ -346,7 +346,7 @@ def test_close_cleans_the_default_and_the_key_it_quotes():
                  default="hold \u200bghp_" + "A1b2C3d4" * 5, key="B\x1b[0m")
     assert late["reason"]["text"] == "Default applied 17:00Z: hold ghp_⟨masked 44⟩C3d4; your B was not applied"
     assert close(item("qna:000000000001"), "resolved_elsewhere", "answered_in_pane", NOW, TZ, variant=1,
-                 key="2\u200b")["reason"]["text"] == "Answered in the pane: 2"
+                 key="2\u200b")["reason"]["text"] == "Answered at the terminal: 2"
 
 
 def test_mark_read_brings_an_item_back_once_at_most():

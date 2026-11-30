@@ -370,7 +370,7 @@ def test_a_withdrawals_replacement_and_clear(tmp_path):
         async with joined(ctx) as j:
             await answered_in_the_pane(ctx, item)
             card, replacement, clear = bodies(j.cfg)
-            assert replacement == {**card, "body": "Answered in the pane: 2 · 14:21", "level": "passive",
+            assert replacement == {**card, "body": "Answered at the terminal: 2 · 14:21", "level": "passive",
                                    "buttons": []}                           # passive, with no button, under the title
             assert clear == {"v": 1, "op": "clear", "tag": tag}             # and then the clear
             assert fakeha.standing(j.cfg) == {}                             # nothing stands under the tag

@@ -9,7 +9,7 @@ the session's lock, which every executor shares:
 1. **The session's own record is read afresh** (`readers.pinative.read_record`, or over ssh `remote_record`),
    never from what the background reader keeps. The item's call must still be pending there, and be the question
    that the item shows: one question, one choice, and under the key that John chose the option that he saw. A call
-   pending no more ends the answer as `changed`, the item `Answered in the pane`. A record that cannot be read, or
+   pending no more ends the answer as `changed`, the item `Answered at the terminal`. A record that cannot be read, or
    that is not as the item shows it, sends nothing.
 2. **The session's terminal is looked at once** (`look`): the pane of the catalog's `tmux_session`, by one tmux
    command, here or over ssh. Not in a mode of tmux's own, and showing pi-ask-user's box for this question, with
@@ -40,7 +40,7 @@ answer's row of `answers` while that is unsettled, and as the audit's record:
 | What happened | Receipt | Item |
 |---|---|---|
 | the result names the option | `recorded` | `answered`, C1.5's line of an answer from the app |
-| the call was pending no more, no key sent | `refused`, `changed` | `resolved_elsewhere`, `Answered in the pane` |
+| the call was pending no more, no key sent | `refused`, `changed` | `resolved_elsewhere`, `Answered at the terminal` |
 | nothing was sent, or a digit alone | `refused`, `not_sent`, and why (`vocab.NATIVE_NOT_SENT`) | back `open` |
 | Enter was sent and the result does not confirm it | `uncertain` | `uncertain` |
 

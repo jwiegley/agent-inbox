@@ -383,7 +383,7 @@ class Withdrawal:
         """On a new pass only: each card whose row is still `pending`, and each question page, at a location that the
         pass read cleanly (`location_clean`) and where it found no question, is gone, provided the pass began after the
         question did (`_waiting_since`). A chat that holds a prose question's message, its location and kind kept in
-        `native` (CC-9), leaves the same way as `Answered in the pane`, but not while a send of the gateway's to its
+        `native` (CC-9), leaves the same way as `Answered at the terminal`, but not while a send of the gateway's to its
         session is `sending` or `sent` (`send_in_flight`), since John's own answer may be what took the question
         away. A card that a router refusal marked `rereading` has the mark cleared by the first such pass that began
         after the refusal and found its question still there. Locations are compared as the items hold them, sanitized
@@ -479,7 +479,7 @@ class Withdrawal:
 
     async def _chat_evidence(self, snap: Snapshot) -> list[dict]:
         """Once in each minute of its own (`_read_due`), each open discussion chat whose session shows a human request
-        the gateway did not send leaves as `Answered in the pane` (`_chat_read`); a chat first seen counts as read
+        the gateway did not send leaves as `Answered at the terminal` (`_chat_read`); a chat first seen counts as read
         then, so that its first read too falls at its own second of the minute. Then each chat done for now, or
         answered in the pane, that took an agent's new message since rule 5 last ran comes back to the stream, unread
         and no longer parked: a reply to John's turn, a new bound question (§7.3), or a later message or a message
@@ -564,7 +564,7 @@ class Withdrawal:
 
         The same read is judged for rule 10 (C1.8, "By rule 5's read"; `currency.went_on`, `currency.human_request`):
         a newest request that the chat does not know, under a newest human request that it does, is no request of
-        John's, and closes the chat `moved_on` in place of `Answered in the pane`; and under a newest request that
+        John's, and closes the chat `moved_on` in place of `Answered at the terminal`; and under a newest request that
         the chat knows, a session at work again, or one that said more and stopped, closes it `moved_on` too, but
         for a chat that a declaration stands on, and for one that shows a message of John's that ended held and
         that nothing has answered (`currency.waits_on_held`): its session is then still at work on his own
@@ -677,7 +677,7 @@ class Withdrawal:
 
     async def _transcript_watch(self, snap: Snapshot) -> list[dict]:
         """Each card that its transcript's reader no longer shows pending while its router row still holds it open,
-        withdrawn as `Answered in the pane` with the pane as its winner (`_watch_read`).
+        withdrawn as `Answered at the terminal` with the pane as its winner (`_watch_read`).
 
         A card is watched while C1.8's rule 7 applies to it by this tick's snapshot: a `qna:` item whose join named
         its call, `open`, `held`, or `refused` in its run (`_watchable`), its current row `pending` or `publishing` in

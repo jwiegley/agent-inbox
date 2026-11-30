@@ -49,7 +49,7 @@ def test_a_menu_answered_in_its_pane_closes_itself(tmp_path):
             await ticked(d.ctx, lambda: state_of(d, card_id) == "resolved_elsewhere", timeout_s=60)
 
         run(go())
-        assert get_item(d.ctx.db, card_id)["reason"]["text"] == "Answered in the pane"
+        assert get_item(d.ctx.db, card_id)["reason"]["text"] == "Answered at the terminal"
         assert router_status(d.cfg, d.rows["dev-menu"]) in ("pending", "publishing")   # no scan ran since: the watch, not rule 1
 
 

@@ -32,7 +32,7 @@ The scanner's own page of the box, a question's `page:` item of the session, can
 closes `superseded` while the call's item stands.
 
 **What withdraws it** (rule 13). A reading that shows the item's call pending no more, `none`, or `pending` with
-another call, closes it `Answered in the pane`: the call's result is in the file, an answer or a cancel, or the
+another call, closes it `Answered at the terminal`: the call's result is in the file, an answer or a cancel, or the
 session has gone on. A reading of `unknown`, and none, close nothing. An item that left so comes back when a later
 read shows the same call pending again, which only a read that was wrong can be followed by (`_BACK_FROM`). A
 session that is gone takes its item by rule 9,
@@ -195,7 +195,7 @@ class NativeAsks:
         no card is (the module's "One row, not two"), each session in a guard of its own; and what gives way to a
         call's item that stands, in the stream or with John's answer on its way, closed `superseded`: the
         scanner's question pages of its session, and the session's open cards. An item stored already takes what
-        the call now says; one that closed `superseded`, or `Answered in the pane` on a read that this one
+        the call now says; one that closed `superseded`, or `Answered at the terminal` on a read that this one
         contradicts, comes back, in the stream with its own escapes (`_BACK_FROM`); one closed for any other
         reason, or marked read, stays as it is."""
         self._read_native()
@@ -262,7 +262,7 @@ class NativeAsks:
                 log_event("shape.failed", item=item["id"], error=type(error).__name__.lower())
 
     def _native_evidence(self, snap: Snapshot) -> list[dict]:
-        """Rule 13: each call's item that is `open` in the stream, closed `Answered in the pane`, with the pane as
+        """Rule 13: each call's item that is `open` in the stream, closed `Answered at the terminal`, with the pane as
         its winner, once this tick's reading of its session shows its call pending no more; closed `superseded`
         while its call is pending and a router card is the row of its session's box (`_card_is_row`); and closed
         `Session ended`, whatever

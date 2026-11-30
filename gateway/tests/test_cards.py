@@ -43,7 +43,7 @@ def test_labels_differ_fails_closed():
     other["pending_questions"][0]["questions"][0]["options"][1]["label"] = "Lenient"
     join = join_claude(row().snapshot, other)
     item = shape_card(row(), join=join, session=SESSION, positron_hosts=(), caps=R1R2)
-    assert not join.ok and item["marks"]["needs_pane"] == "Labels differ: answer in the pane"
+    assert not join.ok and item["marks"]["needs_pane"] == "Labels differ: answer at the terminal"
     assert all(not o["enabled"] for o in item["options"])
     twice = copy.deepcopy(TRANSCRIPT)
     twice["pending_questions"].append(copy.deepcopy(twice["pending_questions"][0]))
@@ -83,7 +83,7 @@ def test_custom_choice_option_needs_the_pane():
     pi = row(snapshot={"body": "", "question": "Which branch?", "options": {"1": "Main", "2": "Use the other branch"},
                        "selected": 1, "tool": "pi", "fingerprint": "c" * 64})
     item = shape_card(pi, join=None, session=SESSION, positron_hosts=(), caps=R1R2)
-    assert item["options"][1]["enabled"] is False and item["options"][1]["disabled_reason"] == "This option needs the pane."
+    assert item["options"][1]["enabled"] is False and item["options"][1]["disabled_reason"] == "This option needs the terminal."
     assert item["native"]["question_index"] == 0
 
 def test_text_is_sanitized_before_shaping():
@@ -150,14 +150,14 @@ def test_a_claude_menu_needs_its_join():
     # §4.9: answerable only while the join holds. No join, or one made for a review step, is no join.
     for join in (None, join_claude(REVIEW, TWO, review=True)):
         item = shape_card(row(), join=join, session=SESSION, positron_hosts=(), caps=R1R2)
-        assert item["marks"]["needs_pane"] == "Labels differ: answer in the pane"
+        assert item["marks"]["needs_pane"] == "Labels differ: answer at the terminal"
         assert [(o["label"], o["description"], o["recommended"], o["enabled"], o["disabled_reason"]) for o in item["options"]] == [
-            ("Strict (Recommended)", None, False, False, "Labels differ: answer in the pane"),
-            ("Permissive", None, False, False, "Labels differ: answer in the pane")]
+            ("Strict (Recommended)", None, False, False, "Labels differ: answer at the terminal"),
+            ("Permissive", None, False, False, "Labels differ: answer at the terminal")]
         assert (item["native"]["question_index"], item["native"]["tool_use_id"], item["form"]) == (0, None, None)
     # A review step needs its join too.
     item = shape_card(row(id="3c4d5e6f7a8b", snapshot=REVIEW), join=None, session=SESSION, positron_hosts=(), caps=R1R2)
-    assert item["marks"]["needs_pane"] == "Labels differ: answer in the pane" and item["form"] is None
+    assert item["marks"]["needs_pane"] == "Labels differ: answer at the terminal" and item["form"] is None
 
 
 def test_a_later_tab_joins_by_its_own_question():
@@ -201,7 +201,7 @@ def test_custom_choice_is_read_from_the_pane_label():
                        "selected": 1, "tool": "pi", "fingerprint": "c" * 64})
     choice = shape_card(pi, join=None, session=SESSION, positron_hosts=(), caps=R1R2)["options"][1]
     assert (choice["label"], choice["enabled"], choice["disabled_reason"]) == (
-        "Use password=⟨masked 12⟩", False, "This option needs the pane.")
+        "Use password=⟨masked 12⟩", False, "This option needs the terminal.")
     # A wrapped label matches at a word, not inside one.
     assert not labels_match("Both filesystems", "Both files") and labels_match("Both files (Recommended)", "Both files")
 
@@ -399,7 +399,7 @@ def test_a_multi_select_tab_needs_the_pane_and_its_form_goes_on():
     item = shape_card(row(snapshot=codex), join=tab, session=SESSION, positron_hosts=(), caps=R1R2)
     assert (item["kind"], item["marks"]["needs_pane"]) == ("yesno", None) and all(o["enabled"] for o in item["options"])
     item = shape_card(row(snapshot=REVIEW), join=tab, session=SESSION, positron_hosts=(), caps=R1R2)
-    assert (item["kind"], item["marks"]["needs_pane"]) == ("yesno", "Labels differ: answer in the pane")
+    assert (item["kind"], item["marks"]["needs_pane"]) == ("yesno", "Labels differ: answer at the terminal")
     # multiSelect is Claude's boolean: any other value is a result in another shape, which joins nothing.
     for value in ("true", 1, None):
         odd = copy.deepcopy(TRANSCRIPT)
@@ -447,15 +447,15 @@ def test_a_pi_or_codex_label_the_sanitizer_changes_is_served_disabled(tool):
                 "options": {"1": "Main", "2": "Ship\u200b it", "3": "Use password=not-a-real-one"}}
     item = shape_card(row(snapshot=snapshot), join=None, session=SESSION, positron_hosts=(), caps=R1R2)
     assert [(o["key"], o["label"], o["enabled"], o["disabled_reason"]) for o in item["options"]] == [
-        ("1", "Main", True, None), ("2", "Ship it", False, "Labels differ: answer in the pane"),
-        ("3", "Use password=⟨masked 14⟩", False, "Labels differ: answer in the pane")]
+        ("1", "Main", True, None), ("2", "Ship it", False, "Labels differ: answer at the terminal"),
+        ("3", "Use password=⟨masked 14⟩", False, "Labels differ: answer at the terminal")]
     assert item["marks"]["needs_pane"] is None and item["kind"] == "poll"
 
 
 # The coordinator's rulings on Task 20c's review (applied in Task 25c): the sanitized-label check holds for every card,
 # whatever its tool or kind, and a tool_use_id is served only in the transcript's own form.
 
-LABELS_DIFFER = "Labels differ: answer in the pane"
+LABELS_DIFFER = "Labels differ: answer at the terminal"
 
 
 @pytest.mark.parametrize("snapshot", [
