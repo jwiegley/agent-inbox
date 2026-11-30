@@ -191,13 +191,14 @@ class NativeAsks:
         self._ended = frozenset(kept)
 
     def _register_native(self, snap: Snapshot) -> None:
-        """The item of each pending call of a session that the catalog lists, where it is the row of its box and
-        no card is (the module's "One row, not two"), each session in a guard of its own; and what gives way to a
-        call's item that stands, in the stream or with John's answer on its way, closed `superseded`: the
-        scanner's question pages of its session, and the session's open cards. An item stored already takes what
-        the call now says; one that closed `superseded`, or `Answered at the terminal` on a read that this one
-        contradicts, comes back, in the stream with its own escapes (`_BACK_FROM`); one closed for any other
-        reason, or marked read, stays as it is."""
+        """The item of each pending call of a session that the catalog lists, where it is the row of its box and no
+        card is (the module's "One row, not two"), each session in a guard of its own; and what gives way to a
+        call's item that stands, in the stream or with John's answer on its way, closed `superseded`: the scanner's
+        question pages of its session, and the session's open cards, those that stood before it; a card that the
+        router raises while it stands is refused at its registration (`_row_before`). An item stored already takes
+        what the call now says; one that closed `superseded`, or `Answered at the terminal` on a read that this one
+        contradicts, comes back, in the stream with its own escapes (`_BACK_FROM`); one closed for any other reason,
+        or marked read, stays as it is."""
         self._read_native()
         self._note_halted(snap)
         for session_id, (reading, _) in self._native.items():
@@ -260,6 +261,16 @@ class NativeAsks:
                     self._close(item, "resolved_elsewhere", "superseded", snap.now, None)
             except Exception as error:
                 log_event("shape.failed", item=item["id"], error=type(error).__name__.lower())
+
+    def _row_before(self, card: dict) -> bool:
+        """Whether a call's own item of `card`'s session stands, in the stream or with John's answer on its way,
+        and is the row of the box before `card`, a router card as it is shaped (`_card_is_row`): such a card is
+        stored closed at its registration, `superseded`, and is never in the stream (`Engine._register_card`)."""
+        session_id = card["asker"]["session_id"]
+        return any(
+            is_native(item) and item["asker"]["session_id"] == session_id
+            and ((item["stream"] is not None and item["state"] == "open") or item["state"] in _ON_ITS_WAY)
+            and not _card_is_row(item, [card]) for item in open_items(self.ctx.db))
 
     def _native_evidence(self, snap: Snapshot) -> list[dict]:
         """Rule 13: each call's item that is `open` in the stream, closed `Answered at the terminal`, with the pane as

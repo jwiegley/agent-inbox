@@ -916,6 +916,13 @@ def test_a_call_says_whether_it_takes_several_choices():
     assert judged(assistant(ask())).asked.multiple is False
 
 
+def test_a_call_says_whether_it_asks_for_an_overlays_box():
+    assert judged(assistant(ask(question="Go?", options=["a"], displayMode="overlay"))).asked.overlay is True
+    assert judged(assistant(ask(question="Go?", options=["a"], displayMode="inline"))).asked.overlay is False
+    assert judged(assistant(ask(question="Go?", options=["a"], displayMode=7))).asked.overlay is False
+    assert judged(assistant(ask())).asked.overlay is False
+
+
 def test_options_are_taken_as_pi_ask_user_itself_takes_them_so_that_their_numbers_are_the_boxs():
     # Its own coercion (index.ts, coerceOption): a string, a number or a boolean is its text, trimmed; an object's
     # title is the first of title, label, text, value, name and option that is a string with something in it.

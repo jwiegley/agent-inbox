@@ -90,6 +90,10 @@ def test_what_the_inbox_does_not_answer_is_listed_disabled_and_says_why_in_plain
     # An option of which nothing is left once it is cleaned has no number that is the box's: nothing is answered.
     assert needs(shaped(asked=dataclasses.replace(ASKED, options=(("SQLite", None), ("\x00", None))))) == ANSWER_IN_PANE
     assert needs(shaped(asked=dataclasses.replace(ASKED, question=None))) == ANSWER_IN_PANE
+    # One option alone: the pointer cannot be seen to move to it, so the box cannot be proved live (C8.15).
+    assert needs(shaped(asked=dataclasses.replace(ASKED, options=(("Go on", None),)))) == ANSWER_IN_PANE
+    # An overlay's box stands in from the line's beginning, and is not read.
+    assert needs(shaped(asked=dataclasses.replace(ASKED, overlay=True))) == ANSWER_IN_PANE
     assert all(len(line) <= 72 for line in (SEVERAL_CHOICES, SEVERAL_QUESTIONS, TYPED_ANSWER, NO_TERMINAL))
 
 
@@ -519,6 +523,34 @@ def test_a_card_that_arrives_after_a_calls_item_that_the_inbox_answers_gives_way
     card(ctx, "qna:00000000bbbb")
     tick(ctx, engine, T0 + 10, pending())
     assert [item["id"] for item in open_items(ctx.db)] == [ID]
+
+
+def test_a_card_that_the_router_raises_while_the_calls_item_stands_is_never_in_the_stream(tmp_path):
+    from agent_inbox.readers.routerstore import RouterRow
+    from tests.helpers import router_row
+    ctx, engine = engine_of(tmp_path)
+    tick(ctx, engine, T0, pending())
+    since = head(ctx)
+    box = {"body": "", "question": "Which store?", "options": {"1": "SQLite", "2": "Postgres"}, "selected": 1,
+           "tool": "pi", "fingerprint": "c" * 64}                    # a Pi box as the scanner reads one
+    row = RouterRow(**router_row(id="00000000cccc", location="local/pi-work", identity={"session": SID, "tool": "pi"},
+                                 created=T0 + 1, snapshot=box))
+    tick(ctx, engine, T0 + 5, pending(), router_rows=[row])
+    assert state_of(ctx, "qna:00000000cccc") == ("resolved_elsewhere", None, "superseded")
+    shown = [event["data"]["id"] for event in events_after(ctx.db, since, 500)
+             if event["type"] == "item" and event["data"]["stream"] is not None]
+    assert "qna:00000000cccc" not in shown and state_of(ctx) == ("open", "blocking", None)
+    tick(ctx, engine, T0 + 10, pending(), router_rows=[row])         # and it stays so while the row is pending
+    assert state_of(ctx, "qna:00000000cccc")[2] == "superseded" and len(open_items(ctx.db)) == 1
+    # A card of a call that the inbox does not answer is registered as any card: it may be the row.
+    other = RouterRow(**router_row(id="00000000dddd", location="local/pi-work", snapshot=box,
+                                   identity={"session": SID, "tool": "pi"}, created=T0 + 20))
+    ctx2, engine2 = engine_of(tmp_path / "two")
+    tick(ctx2, engine2, T0, kept())
+    tick(ctx2, engine2, T0 + 5, kept(), router_rows=[other])
+    card_now = get_item(ctx2.db, "qna:00000000dddd")
+    assert card_now["state"] == "open" and card_now["options"][0]["enabled"] is True
+    assert state_of(ctx2)[2] == "superseded"                         # and the call's item gives way to it
 
 
 def test_a_card_gives_way_while_johns_answer_to_the_calls_item_is_on_its_way(tmp_path):

@@ -584,7 +584,8 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         session with a declared question standing, from a row created at or after that question's `since`
         (`declared.asked_since`), is the router's sight of the declared question: it is stored closed,
         `resolved_elsewhere`, `superseded`, straight into the history, and noted for nothing (C8.12, "One wait, one
-        row")."""
+        row"). And so is a new card of a session whose own call's item stands and is the row of the box
+        (`NativeAsks._row_before`; C8.13, "One row, not two"): it never enters the stream."""
         card = self._card(row)
         row = dataclasses.replace(row, snapshot=card.snapshot)
         source, _ = classify(row.snapshot)
@@ -616,7 +617,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
             item["form"] = copy.deepcopy(stored["form"])
             item["native"].update(question_index=stored["native"]["question_index"],
                                   tool_use_id=stored["native"]["tool_use_id"])
-        if own and source == "prose-yesno" and _asked_before(self.ctx.db, row):
+        if own and ((source == "prose-yesno" and _asked_before(self.ctx.db, row)) or self._row_before(item)):
             self._store(close(item, "resolved_elsewhere", "superseded", snap.now, self.ctx.cfg.tz,
                               reach=self._reach(item)), None, snap.now)
             return

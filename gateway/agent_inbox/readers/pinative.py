@@ -97,6 +97,7 @@ class Asked:
     options: tuple[tuple[str, str | None], ...]
     batch: tuple[tuple[str, str | None, tuple[tuple[str, str | None], ...]], ...] = ()
     multiple: bool = False
+    overlay: bool = False  # the call asks for its box as an overlay (`displayMode`), which the gateway does not read
 
 
 @dataclass(frozen=True)
@@ -222,11 +223,11 @@ def _asked(entry: dict, message: dict) -> dict[str, Asked]:
 
 
 def _call(call_id: str, asked_at: float | None, arguments: object) -> Asked:
-    """The call as its arguments give it (pi-ask-user's `AskParams`): `question`, `context`, `options` and
-    `allowMultiple`, which says whether a choice of one option answers it, and for a batch `questions`, each with
-    the first three. An argument of another type than its own reads as absent. The others are not read:
-    `allowFreeform` and `allowComment`, which add rows to the box that the gateway never chooses, and
-    `displayMode`, `singleSelectLayout`, `contextExpanded`, `overlayToggleKey`, `commentToggleKey` and `timeout`,
+    """The call as its arguments give it (pi-ask-user's `AskParams`): `question`, `context`, `options`,
+    `allowMultiple`, which says whether a choice of one option answers it, and `displayMode`, read only for
+    whether the call itself asks for an overlay; and for a batch `questions`, each with the first three. An
+    argument of another type than its own reads as absent. The others are not read: `allowFreeform` and
+    `allowComment`, which add rows to the box that the gateway never chooses, and `singleSelectLayout`, `contextExpanded`, `overlayToggleKey`, `commentToggleKey` and `timeout`,
     which say how it is drawn and how long it waits: what the box shows is read from the terminal before a key is
     sent (`executors.native`)."""
     args = arguments if isinstance(arguments, dict) else {}
@@ -234,7 +235,8 @@ def _call(call_id: str, asked_at: float | None, arguments: object) -> Asked:
                   for asked in args.get("questions") or () if isinstance(asked, dict)
                   and _text(asked.get("question")) is not None) if isinstance(args.get("questions"), list) else ()
     return Asked(call_id, asked_at, _text(args.get("question")), _text(args.get("context")),
-                 _options(args.get("options")), batch, args.get("allowMultiple") is True)
+                 _options(args.get("options")), batch, args.get("allowMultiple") is True,
+                 args.get("displayMode") == "overlay")
 
 
 def _text(value: object) -> str | None:
