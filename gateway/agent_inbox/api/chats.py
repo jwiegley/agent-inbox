@@ -14,10 +14,11 @@ session the catalog does not list `chat_unavailable`. It is made and recorded as
 an item uses too (`executors.conductor.open_chat`).
 
 `POST /v1/chats/{chat_id}/messages` (C3.4) takes John's text for a chat through its checks, the first failure its
-refusal, in this order: the body's shape; the switches, the kill switch and the breaker, and for a message whose route
-is `discussion` or `conductor` (the chat's own, or the direct route for a reply under a message that the director
-does not hold, below) the router copy's files and that route's path, by the three routes' one check
-(`executors.router.writable_copy`; §12.7 check 3; the coordinator's rulings on Tasks 30, 33 and 34); idempotency, by
+refusal, in this order: the body's shape; the switches, the kill switch and the breaker; then, for a message whose
+route is `discussion` or `conductor` (the chat's own, or the direct route for a reply under a message that the
+director does not hold, below), the router copy's files and that route's path, by the three routes' one check
+(`executors.router.writable_copy`; §12.7 check 3), which refuses no message: where it does not allow the write the
+message goes by the direct route, the gateway's own way (`_check_switches`; C8.17, John's J84); idempotency, by
 the device and the message id, bound to the chat id and the text (CC-18), a replay answering C3.1's
 body again; the chat: not found, held or being sent, `already_answered`, the hold being the pending write (the
 coordinator's ruling on Task 29), and one with no text path, `needs_pane`: a `pane` route, and a discussion route that
@@ -82,8 +83,8 @@ bound, and the new message goes by the direct route, with no binding, under that
 grammar on the original's text among them, which its first acceptance, for the discussion, did not make. Its checks,
 in this order, the first failure its refusal:
 the body's shape (`resend_id` a lowercase UUID v4 and `shown_message_id` in its form, `malformed`; `hold_ms`,
-`invalid_hold`); the switches and
-`router_drift` on that route's path, `discussion` or `conductor` (`executors.router.writable_copy`); idempotency, by
+`invalid_hold`); the switches, and the copy's check of that route's path, `discussion` or `conductor`, which
+refuses none and sends it by the direct route where the copy does not allow it (`_check_switches`); idempotency, by
 the device and `resend_id` over the chat id and the original message's id, a replay answering its 202 again; the
 chat, `not_found`, and one held or being sent, `already_answered`, and so while a held Chat on an item of the chat's
 session is under way, its winner that Chat (C3.3); `resend_unavailable` unless the original message's delivery
@@ -321,7 +322,7 @@ def _message(ctx: Context, request: web.Request, device_id: str, chat_id: str, b
     captured = None if bound is not None else captured_of(ctx.db, chat, given["shown"])
     route = route_of(ctx.db, chat, captured) if bound is None else _kept_route(bound, "message") or route_of(
         ctx.db, chat, None)
-    _check_switches(ctx, route, now)
+    route = _check_switches(ctx, route, now)
     if bound is not None:
         return _replay(ctx, request, bound, binding, now)
     held_to_its_first_record(ctx.db, device_id, given["message_id"], "message", binding)
@@ -394,17 +395,26 @@ def _shown_given(body: dict) -> tuple[bool, str | None]:
     return True, shown
 
 
-def _check_switches(ctx: Context, route: str | None, now: float) -> None:
-    """§12.7 check 3's switches, in their order: `writes_disabled` and `breaker_tripped` (`Switches.check_writes`); and
-    for a message whose route is `discussion` or `conductor`, the three routes' one check of the copy and that route's
-    path (`executors.router.writable_copy`): `router_drift` while no copy is approved or its files do not match their
-    hashes, which the check itself settles into the paused paths, or while the path is paused (the coordinator's
-    rulings on Tasks 30, 33 and 34). `route` is the message's own (`route_of`), the direct route's for a reply that
-    goes by it in a chat that a discussion binds, so that the pause that refuses it is the one of the path that
-    would carry it. A chat with no text path, and no chat, takes no path's pause: its refusal is the chat's own."""
+def _check_switches(ctx: Context, route: str | None, now: float, *, own_way: bool = True) -> str | None:
+    """§12.7 check 3's switches for a message of John's whose route is `route` (`route_of`), and the route that
+    carries it. `writes_disabled` and `breaker_tripped` first (`Switches.check_writes`), which refuse every write.
+    Then, for a route `discussion` or `conductor`, the three routes' one check of the copy and that route's path
+    (`executors.router.writable_copy`): while it allows the write, the route is `route`. While it does not,
+    `router_drift`, no copy approved, its files not matching their hashes, which the check itself settles into the
+    paused paths, or the path paused, the message is not refused: it goes by the direct route, `conductor`, by the
+    gateway's own way, which needs no copy (`executors.conductor._own_way`; John's J84, the gateway acts itself). A
+    chat with no text path, and no chat, takes no path's pause: its refusal is the chat's own. Not `own_way`, as
+    for a reply from a notification, which is not held (C7.3), the path's refusal stands as it was."""
     ctx.switches.check_writes(now)
-    if route in _PATHS:
+    if route not in _PATHS:
+        return route
+    try:
         writable_copy(ctx, now, _PATHS[route])
+    except GatewayError as refusal:
+        if refusal.code != "router_drift" or not own_way:
+            raise
+        return "conductor"
+    return route
 
 
 def _replay(ctx: Context, request: web.Request, bound: sqlite3.Row, binding: str, now: float) -> dict:
@@ -623,7 +633,7 @@ def _resend(ctx: Context, request: web.Request, device_id: str, chat_id: str, me
     named = _original(ctx.db, chat_id, message_id)
     captured = None if bound is not None else _resend_captured(ctx.db, chat_id, named, shown)
     route = (None if bound is None else _kept_route(bound, "resend")) or _resend_route(ctx.db, named, captured)
-    writable_copy(ctx, now, _PATHS[route])
+    route = _check_switches(ctx, route, now)
     if bound is not None:
         due_at = replay_bound(ctx, request, bound, "resend", binding, now, message_id=resend_id,
                               resend_of=message_id, hold_id=bound["hold_id"])

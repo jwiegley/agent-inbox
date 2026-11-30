@@ -1313,11 +1313,12 @@ def test_a_message_id_a_refusal_named_is_bound_to_the_text_that_was_refused(tmp_
     async def go():
         async with client_for(build_app(ctx)) as c:
             assert (await post(c, d, "/v1/chats", {"session": chats_rig.WORKER})).status == 200
-            ctx.switches.pause_path("conductor", "router_drift", float(NOW))
-            assert await refusal(await post(c, d, path, first)) == (503, "router_drift")
-            # while the pause stands it is the pause that answers, as C3.1 orders the checks
+            # The kill switch, since the path's pause refuses no message any more (J84)
+            ctx.cfg.kill_switch_path.write_text("")
+            assert await refusal(await post(c, d, path, first)) == (503, "writes_disabled")
+            # while the switch stands it is the switch that answers, as C3.1 orders the checks
             paused = await refusal(await post(c, d, path, other))
-            ctx.switches.resume_path("conductor")
+            ctx.cfg.kill_switch_path.unlink()
             head = audit_summaries(ctx.db, 0)["head"]
             changed = await refusal(await post(c, d, path, other))
             left = held_and_bound(ctx), since(ctx, head)
@@ -1326,7 +1327,7 @@ def test_a_message_id_a_refusal_named_is_bound_to_the_text_that_was_refused(tmp_
             replayed = (await (await post(c, d, path, first)).json())["replayed"]
             return paused, changed, left, taken, replayed, await refusal(await post(c, d, path, other))
     paused, changed, (nothing, refused), (status, accepted), replayed, bound = run(go())
-    assert paused == (503, "router_drift")
+    assert paused == (503, "writes_disabled")
     assert changed == (422, "idempotency_mismatch") and nothing == ([], [])  # no hold placed
     assert [(r["op"], r["verdict"], r["code"], r["device_id"], r["message_id"], r["target"]) for r in refused] == [
         ("message", "refused", "idempotency_mismatch", d, chats_rig.MID, chat)]
@@ -1452,11 +1453,12 @@ def test_a_send_agains_id_a_refusal_named_is_bound_to_the_message_that_was_refus
     first, another = chats_rig.resend_path(remote), chats_rig.resend_path(worker, other_id)
     async def go():
         async with client_for(build_app(ctx)) as c:
-            ctx.switches.pause_path("conductor", "router_drift", float(NOW))
-            assert await refusal(await post(c, d, first, chats_rig.AGAIN)) == (503, "router_drift")
-            # while the pause stands it is the pause that answers, as C3.4 orders the checks
+            # The kill switch, since the path's pause refuses no Send again any more (J84)
+            ctx.cfg.kill_switch_path.write_text("")
+            assert await refusal(await post(c, d, first, chats_rig.AGAIN)) == (503, "writes_disabled")
+            # while the switch stands it is the switch that answers, as C3.4 orders the checks
             paused = await refusal(await post(c, d, another, chats_rig.AGAIN))
-            ctx.switches.resume_path("conductor")
+            ctx.cfg.kill_switch_path.unlink()
             head, placed = audit_summaries(ctx.db, 0)["head"], held_and_bound(ctx)
             typed = chats_rig.agent_deck_sends(ctx)
             # the id, which a sync serves, under the other chat's message, and as a message's own id, another op
@@ -1471,7 +1473,7 @@ def test_a_send_agains_id_a_refusal_named_is_bound_to_the_message_that_was_refus
             fresh = await post(c, d, another, {"resend_id": FRESH_ID, "hold_ms": 3000})
             return paused, changed, message, left, taken, fresh.status, len(typed)
     paused, changed, message, (no_hold, none_typed, refused, offered), (status, accepted), fresh, typed = run(go())
-    assert paused == (503, "router_drift")
+    assert paused == (503, "writes_disabled")
     assert changed == (422, "idempotency_mismatch") and message == (422, "idempotency_mismatch")
     assert no_hold and none_typed and offered == [True, True]  # no hold placed, nothing sent, both still offered
     assert [(r["op"], r["verdict"], r["code"], r["device_id"], r["message_id"], r.get("resend_of"), r["target"])
@@ -1554,16 +1556,16 @@ def test_an_id_refused_then_accepted_and_pruned_is_spent(tmp_path):
 
 def test_a_message_refused_then_accepted_and_pruned_is_not_typed_again(tmp_path):
     # The same corner for a message, where no item's state stands in the way: Task 50's re-review saw the text typed a
-    # second time. Refused while the path was paused, accepted on John's re-send, the row of `answers` gone since.
+    # second time. Refused while the kill switch was set, accepted on John's re-send, the row of `answers` gone since.
     ctx, d = chats_rig.setup(tmp_path)
     chat, path = f"chat:{chats_rig.WORKER}", f"/v1/chats/chat:{chats_rig.WORKER}/messages"
     first = chats_rig.msg("Append speed most.")
     async def go():
         async with client_for(build_app(ctx)) as c:
             assert (await post(c, d, "/v1/chats", {"session": chats_rig.WORKER})).status == 200
-            ctx.switches.pause_path("conductor", "router_drift", float(NOW))
-            assert await refusal(await post(c, d, path, first)) == (503, "router_drift")
-            ctx.switches.resume_path("conductor")
+            ctx.cfg.kill_switch_path.write_text("")
+            assert await refusal(await post(c, d, path, first)) == (503, "writes_disabled")
+            ctx.cfg.kill_switch_path.unlink()
             assert (await post(c, d, path, first)).status == 202  # John's own words, again
             with txn(ctx.db):
                 ctx.db.execute("DELETE FROM answers")

@@ -538,37 +538,50 @@ def test_a_message_whose_session_stopped_during_its_hold_is_held_unsent_with_sen
     assert sends(ctx) == [] and (receipt["state"], receipt["code"]) == (state, code)
 
 
-def test_a_message_whose_path_was_paused_after_its_acceptance_is_refused_with_the_paused_line(tmp_path):
+OUTPUT = {"success": True, "session_id": "5e6f7a8b-1794003600", "role": "assistant", "content": "Earlier words.",
+          "timestamp": "2026-11-07T22:00:00.000Z", "tool": "claude"}  # `session output --json`, before a send
+
+
+def own_way(ctx, output=OUTPUT, sent=SENT):
+    """The context's runner as one that answers what the gateway's own way calls: agent-deck's send with `sent`,
+    and its `session output` with `output`; the launcher is given nothing, and a call of it is the test's
+    failure."""
+    ctx.run = fake_runner({("session", "send"): sent, ("session", "output"): output}, ctx.calls)
+
+
+def test_a_message_whose_path_was_paused_after_its_acceptance_goes_by_the_gateways_own_way(tmp_path):
+    # Amended for J84 (2026-11-30): a message of John's is not refused for want of the copy; the gateway carries it
+    # itself. The pause still refuses every other write of the path (below).
     ctx, d = setup(tmp_path)
     async def go():
         async with client_for(build_app(ctx)) as c:
             await open_chat(c, d)
             assert (await chat_message(c, d, "Status, please.", hold_ms=3000)).status == 202
             ctx.switches.pause_path("conductor", "router_drift", float(NOW))
-            # the hold manager meets no path's pause: the executor's own check refuses it
+            own_way(ctx)
             await ctx.holds.tick(NOW + 3)
     run(go())
     (john,) = messages(ctx)
-    assert (john["delivery"]["state"], john["delivery"]["line"]) == (
-        "refused", "Answers paused on conductor until you approve the refresh")
-    assert sends(ctx) == []
+    assert (john["delivery"]["state"], john["delivery"]["line"]) == ("sent", "Sent; no reply matched yet")
+    assert [stdin for _, stdin in sends(ctx)] == ["Status, please."] and launched(ctx, "identity") == []
 
 
-def test_the_conductor_path_and_the_switches_refuse_a_message_before_it_is_held(tmp_path):
+def test_the_switches_refuse_a_message_before_it_is_held_and_the_paths_pause_does_not(tmp_path):
     ctx, d = setup(tmp_path)
     async def go():
         async with client_for(build_app(ctx)) as c:
             await open_chat(c, d)
+            ctx.cfg.kill_switch_path.touch()
             ctx.switches.pause_path("conductor", "router_drift", float(NOW))
             r = await chat_message(c, d, "Status, please.")
-            paused = (r.status, await r.json())
-            ctx.switches.resume_path("conductor")
-            ctx.cfg.kill_switch_path.touch()
-            r = await chat_message(c, d, "Status, please.")
-            return paused, (r.status, (await r.json())["error"]["code"])
-    (status, body), disabled = run(go())
-    assert (status, body["error"]["code"], body["error"]["args"]) == (503, "router_drift", {"path": "conductor"})
-    assert disabled == (503, "writes_disabled") and messages(ctx) == [] and ctx.calls == []
+            disabled = (r.status, (await r.json())["error"]["code"])
+            ctx.cfg.kill_switch_path.unlink()
+            # Amended for J84: the path's pause alone refuses no message of John's; it is held, for the own way.
+            r = await chat_message(c, d, "Status, please.", hold_ms=3000)
+            return disabled, (r.status, (await r.json()).get("message_id"))
+    disabled, paused = run(go())
+    assert disabled == (503, "writes_disabled") and paused == (202, MID) and ctx.calls == []
+    assert [m["delivery"]["state"] for m in messages(ctx)] == ["in_hold"]
 
 
 def test_an_undone_message_on_the_conductor_route_is_cancelled_and_sent_nothing(tmp_path):
@@ -1986,10 +1999,8 @@ def test_a_conductor_route_write_meets_the_copys_files_at_the_call(tmp_path):
             await open_chat(c, d)
             ctx.copy = Drifted()
             got = []
-            for path, payload in ((f"/v1/chats/{STEWARD_CHAT}/messages", {"message_id": MID, "text": "Status?",
-                                                                       "as_command": False, "confirm": None,
-                                                                       "hold_ms": 0}),
-                                  (f"/v1/items/{STQ}/more", {"hold_ms": 0}),
+            # Not John's message any more, which goes by the gateway's own way (J84): every other write of the path
+            for path, payload in ((f"/v1/items/{STQ}/more", {"hold_ms": 0}),
                                   # Drop too (the coordinator's ruling on Task 35c, in 40d)
                                   (f"/v1/items/{STQ}/drop", {"display_digest": get_item(ctx.db, STQ)["display_digest"],
                                                              "confirmed": True, "hold_ms": 0}),
@@ -2004,11 +2015,11 @@ def test_a_conductor_route_write_meets_the_copys_files_at_the_call(tmp_path):
                 body = await r.json()
                 got.append((r.status, body["error"]["code"], body["error"]["args"]))
             return got
-    assert run(go()) == [(503, "router_drift", {"path": "conductor"})] * 6
+    assert run(go()) == [(503, "router_drift", {"path": "conductor"})] * 5
     assert ctx.calls == [] and ctx.db.execute("SELECT COUNT(*) FROM holds").fetchone()[0] == 0
 
 
-def test_a_conductor_send_meets_the_copys_files_when_its_hold_falls_due(tmp_path):
+def test_a_message_meets_the_copys_files_when_its_hold_falls_due_and_goes_by_the_own_way(tmp_path):
     ctx, d = setup(tmp_path)
     class Drifted(ApprovedCopy):
         def check_files(self, now):
@@ -2018,13 +2029,17 @@ def test_a_conductor_send_meets_the_copys_files_when_its_hold_falls_due(tmp_path
             await open_chat(c, d)
             assert (await chat_message(c, d, "Status, please.", hold_ms=3000)).status == 202
             ctx.copy = Drifted()  # the copy's files changed after the acceptance
+            own_way(ctx)
             await ctx.holds.tick(NOW + 3)
-    run(go())
+            # a steward call's send, which only the copy carries, is refused as before
+            return await send(ctx, steward_session(ctx), "nix-4 more", chat_id=STEWARD_CHAT, op="more", item_id=STQ)
+    more = run(go())
     (john,) = messages(ctx)
-    assert (john["delivery"]["state"], john["delivery"]["line"]) == (
-        "refused", "Answers paused on conductor until you approve the refresh")
-    assert sends(ctx) == [] and [(r["state"], r["code"]) for r in records(ctx, "conductor-send")] == [
-        ("refused", "router_drift")]
+    # Amended for J84: John's message goes by the gateway's own way, with nothing of the copy's.
+    assert (john["delivery"]["state"], john["delivery"]["line"]) == ("sent", "Sent; no reply matched yet")
+    assert (more["state"], more["code"]) == ("refused", "router_drift")
+    assert len(sends(ctx)) == 1 and [(r["state"], r["code"]) for r in records(ctx, "conductor-send")] == [
+        ("sent", None), ("refused", "router_drift")]
 
 
 def test_a_wall_clock_jump_cuts_off_no_send_still_in_flight(tmp_path):

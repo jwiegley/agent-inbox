@@ -313,26 +313,34 @@ def test_the_switches_come_before_the_chat_and_the_discussion_path_only_for_its_
     async def go():
         async with client_for(build_app(ctx)) as c:
             ctx.switches.pause_path("discussion", "router_drift", NOW)
-            r = await message(c, d)
-            assert (r.status, (await r.json())["error"]["args"]) == (503, {"path": "discussion"})
-            rewrite(ctx, CHAT, chat={**get_item(ctx.db, CHAT)["chat"], "route": "pane"})
+            kept = get_item(ctx.db, CHAT)["chat"]
+            rewrite(ctx, CHAT, chat={**kept, "route": "pane"})
             assert await refusal(await message(c, d)) == (422, "needs_pane")  # a pane chat takes no path
-            ctx.switches.resume_path("discussion")
             ctx.cfg.kill_switch_path.write_text("")
             assert await refusal(await message(c, d, chat_id="chat:0a1b2c3d-1794000000")) == (503, "writes_disabled")
+            ctx.cfg.kill_switch_path.unlink()
+            rewrite(ctx, CHAT, chat=kept)
+            # Amended for J84: while its discussion's path is paused a message is not refused. It is accepted for
+            # the direct route, which the gateway carries itself, and is no turn of the discussion.
+            r = await message(c, d, hold_ms=3000)
+            assert r.status == 202
     run(go())
-    assert johns(ctx) == []
+    (john,) = johns(ctx)
+    assert john["binding"] is None and john["delivery"]["state"] == "in_hold"
+    row = ctx.db.execute("SELECT payload FROM answers WHERE answer_id = ?", (john["message_id"],)).fetchone()
+    assert json.loads(row["payload"])["route"] == "conductor"
 
-def test_a_copy_whose_files_do_not_match_refuses_the_message_router_drift(tmp_path):
+def test_a_copy_whose_files_do_not_match_does_not_refuse_the_message_which_goes_direct(tmp_path):
+    # Amended for J84: the copy is not the only route for a message of John's.
     ctx, d = setup(tmp_path)
     ctx.copy.check_files = lambda now: False
     async def go():
         async with client_for(build_app(ctx)) as c:
-            r = await message(c, d)
-            assert (r.status, await r.json()) == (503, {"error": {
-                "code": "router_drift", "reason": "Answers paused on discussion until you approve the refresh.",
-                "args": {"path": "discussion"}, "retry_after_s": None}})
+            r = await message(c, d, hold_ms=3000)
+            assert r.status == 202
     run(go())
+    (john,) = johns(ctx)
+    assert john["binding"] is None and ctx.calls == []
 
 @pytest.mark.parametrize("chat_id,state,status,code", [
     ("chat:0a1b2c3d-1794000000", None, 404, "not_found"),  # no such chat

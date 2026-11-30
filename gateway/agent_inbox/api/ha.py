@@ -747,7 +747,7 @@ async def _reply(ctx: Context, item: dict, nonce: sqlite3.Row, given: dict) -> s
     chat = chats._chat(ctx, item["id"])
     captured = _reply_captured(db, chat)
     route = chats.route_of(db, chat, captured)
-    chats._check_switches(ctx, route, now)
+    chats._check_switches(ctx, route, now, own_way=False)
     text = chats._check_chat(ctx, chat, {"text": given["reply_text"] or "", "as_command": False, "confirm": None}, now,
                              route)
     ctx.switches.take_typed(given["iphone"], False, now)

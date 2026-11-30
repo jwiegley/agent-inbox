@@ -358,7 +358,7 @@ def unreachable(ctx, host):
     (f"chat:{REMOTE}", {"resend_id": RESEND.upper(), "hold_ms": 11000}, ("kill",), 400, "malformed"),
     (UNKNOWN_CHAT, {"resend_id": RESEND, "hold_ms": 11000}, ("kill",), 422, "invalid_hold"),
     (UNKNOWN_CHAT, AGAIN, ("kill",), 503, "writes_disabled"),
-    (UNKNOWN_CHAT, AGAIN, ("drift",), 503, "router_drift"),  # the conductor path's pause, before the chat
+    (UNKNOWN_CHAT, AGAIN, ("drift",), 404, "not_found"),  # the conductor path's pause refuses none (J84): the chat's
     (UNKNOWN_CHAT, AGAIN, ("unlist", "unreachable"), 404, "not_found"),
     (f"chat:{REMOTE}", AGAIN, ("done", "unlist"), 409, "already_answered"),
     (f"chat:{REMOTE}", AGAIN, ("sent", "unlist", "unreachable"), 409, "resend_unavailable"),
@@ -517,7 +517,12 @@ def test_send_again_goes_to_the_messages_own_discussion_and_what_r2_refuses_is_n
     (f"chat:{BOUND}", {"resend_id": RESEND.upper(), "hold_ms": 11000}, ("kill",), 400, "malformed"),
     (f"chat:{BOUND}", {"resend_id": RESEND, "hold_ms": 11000}, ("kill",), 422, "invalid_hold"),
     (f"chat:{BOUND}", AGAIN, ("kill", "drift"), 503, "writes_disabled"),
-    (f"chat:{BOUND}", AGAIN, ("drift", "done"), 503, "router_drift"),   # the discussion path's pause, before the chat
+    # The discussion path's pause refuses none (J84): the Send again goes by the direct route, the gateway's own way,
+    # and meets that route's checks, the chat's first
+    (f"chat:{BOUND}", AGAIN, ("drift", "done"), 409, "already_answered"),
+    (f"chat:{BOUND}", AGAIN, ("drift", "unlist"), 422, "resend_needs_pane"),
+    (f"chat:{BOUND}", AGAIN, ("drift", "unreachable"), 503, "host_unreachable"),
+    (f"chat:{BOUND}", AGAIN, ("drift",), 202, None),
     (f"chat:{BOUND}", AGAIN, ("done", "taken", "no_r2"), 409, "already_answered"),
     (f"chat:{BOUND}", AGAIN, ("taken", "no_r2", "rate"), 409, "resend_unavailable"),
     (f"chat:{BOUND}", AGAIN, ("no_r2", "rate"), 422, "needs_pane"),

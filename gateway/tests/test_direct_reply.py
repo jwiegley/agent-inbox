@@ -126,17 +126,17 @@ def test_without_the_marker_nothing_is_routed_by_the_capture(tmp_path, caps):
 def _host_down(ctx):
     unreachable(ctx, "hera")
 
-def _conductor_paused(ctx):
-    ctx.switches.pause_path("conductor", "router_drift", float(NOW))
-
 def _a_stewards(ctx):
     chat = get_item(ctx.db, CHAT)
     with txn(ctx.db):
         put_item(ctx.db, {**chat, "asker": {**chat["asker"], "steward": "nix-steward"}}, NOW, ctx.tag_key)
 
+def _killed(ctx):
+    ctx.cfg.kill_switch_path.write_text("")
+
 @pytest.mark.parametrize("fault,text,status,code", [
     (_host_down, TEXT, 503, "host_unreachable"),                 # C3.4's check of the direct route's host
-    (_conductor_paused, TEXT, 503, "router_drift"),              # the pause of the path that would carry it
+    (_killed, TEXT, 503, "writes_disabled"),                     # the kill switch; the path's pause refuses none (J84)
     (_a_stewards, "nix-4 a", 422, "use_answer_bar"),             # the steward's grammar (C8.6, SEC-1)
     (_a_stewards, "pause", 422, "confirm_control"),
 ])
@@ -148,16 +148,18 @@ def test_a_direct_reply_meets_the_direct_routes_own_checks_before_its_hold(tmp_p
     ((got, body),) = calls(ctx, d, (MESSAGES, named(page, text=text)))
     assert (got, body["error"]["code"]) == (status, code)
     assert ctx.db.execute("SELECT COUNT(*) FROM holds").fetchone()[0] == 0 and ctx.calls == []
-    if code == "router_drift":
-        assert body["error"]["reason"] == "Answers paused on conductor until you approve the refresh."
+    if code == "writes_disabled":
+        ctx.cfg.kill_switch_path.unlink()
     said(ctx, f"reply:{DISCORD_EVENT}", NOW - 5)                             # the director's own is the newest again
     assert calls(ctx, d, (MESSAGES, msg(text=text)))[0][0] == 202 and payload(ctx, MID)["route"] == "discussion"
 
-def test_the_discussion_paths_pause_does_not_refuse_a_direct_reply(tmp_path):
+def test_the_discussion_paths_pause_refuses_neither_a_direct_reply_nor_a_turn_which_then_goes_direct(tmp_path):
+    # Amended for J84: a message that would be a turn of the discussion goes by the direct route while the
+    # discussion's path is paused, carried by the gateway itself, and binds no discussion.
     ctx, d, opening, page = paged(tmp_path)
     ctx.switches.pause_path("discussion", "router_drift", float(NOW))
-    refused, taken = calls(ctx, d, (MESSAGES, named(opening, mid=SECOND)), (MESSAGES, named(page)))
-    assert (refused[0], refused[1]["error"]["code"]) == (503, "router_drift")
+    turned, taken = calls(ctx, d, (MESSAGES, named(opening, mid=SECOND)), (MESSAGES, named(page)))
+    assert turned[0] == 202 and payload(ctx, SECOND)["route"] == "conductor" and message(ctx, SECOND)["binding"] is None
     assert taken[0] == 202 and payload(ctx, MID)["route"] == "conductor"
 
 def test_a_replay_is_checked_on_the_path_its_row_keeps_and_captures_nothing_anew(tmp_path):
@@ -171,9 +173,9 @@ def test_a_replay_is_checked_on_the_path_its_row_keeps_and_captures_nothing_anew
     assert (status, again["replayed"]) == (202, True)
     got = payload(ctx, MID)
     assert (got["route"], got["shown_kind"]) == ("conductor", "not_directors")
-    ctx.switches.pause_path("conductor", "router_drift", float(NOW))         # and its own path's pause refuses it
-    ((status, body),) = calls(ctx, d, (MESSAGES, named(newer)))
-    assert (status, body["error"]["code"]) == (503, "router_drift")
+    ctx.switches.pause_path("conductor", "router_drift", float(NOW))         # its own path's pause refuses no replay
+    ((status, again),) = calls(ctx, d, (MESSAGES, named(newer)))             # either (J84): the row answers
+    assert (status, again["replayed"]) == (202, True) and payload(ctx, MID)["route"] == "conductor"
 
 def test_a_tick_during_a_direct_replys_send_leaves_it_as_its_executor_wrote_it(tmp_path):
     # M5: the row's route says which settle is the message's. A payload that still said `discussion` would have the
@@ -231,7 +233,7 @@ def test_send_again_of_a_turn_the_director_held_stays_its_discussions_otherwise(
     assert (got["route"], got["shown_kind"]) == ("discussion", kind) and message(ctx, RESEND)["binding"] == DISC
     assert len(submits(ctx)) == 1 and agent_deck_sends(ctx) == []
 
-@pytest.mark.parametrize("fault,code", [(_host_down, "host_unreachable"), (_conductor_paused, "router_drift"),
+@pytest.mark.parametrize("fault,code", [(_host_down, "host_unreachable"), (_killed, "writes_disabled"),
                                         (_a_stewards, "use_answer_bar")])
 def test_a_send_again_that_goes_direct_meets_the_direct_routes_checks(tmp_path, fault, code):
     ctx, d, _, page = paged(tmp_path)

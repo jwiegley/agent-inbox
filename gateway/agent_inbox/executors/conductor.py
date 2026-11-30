@@ -134,6 +134,17 @@ app's opens is made and recorded by one transaction (`open_chat`), for `POST /v1
 question alike. The chat that `POST /v1/chats` opens for any session of the catalog is `session_chat`'s, made empty,
 out of the stream, when the store holds none (`empty`; C3.4).
 
+**Without the copy** (John's J84 of 2026-11-30; the contracts' C8.17). The copy gives the route three things: leave
+to write, the session's identity and baseline, and the reply's poll. While it does not allow the write
+(`router_drift`), a message of John's, the ops `message` and `resend`, is carried all the same, by the gateway's
+own way (`_own_way`): the same send, once, under the same lock, row and record; its own guards before a key, the
+session's own question open (`menu`) and a Pi session at work (`working`); a baseline that is the time and version
+of the session's last response, as agent-deck's `session output` gives it, marked `own_way`; agent-deck's answer
+for the outcome, and for one that it leaves `uncertain` the session's own record, which makes it `sent` where it
+shows one more prompt of the text; and the reply read by `session output` once the session's turn is over
+(`_own_poll`). A Pi session's send goes without agent-deck's guard of the input prompt, which 1.16.40 never finds
+in Pi's composer. Every other write of the path is refused `router_drift` as before.
+
 A chat's messages, the reply, a divider and John's own, are stored withheld in their events when the chat is Positron's
 (C1.6; the coordinator's ruling on Task 22: a conductor's chat is Positron's exactly when `is_positron` says so for its
 session), and when the chat is not stored, which the gateway can then not tell.
@@ -172,6 +183,7 @@ from agent_inbox.sanitize import sanitize
 from agent_inbox.shape.chats import (around_ask, chat_route, newest_binding, prose_parts, quick_replies,
                                      shape_conductor_chat, shape_session_chat)
 from agent_inbox.shape.risk import assess
+from agent_inbox.sources import read_output
 from agent_inbox.store import get_item, put_item, put_message, txn
 from agent_inbox.vocab import DELIVERY, REFUSALS, GatewayError
 from agent_inbox.vocab import line as vocab_line
@@ -240,19 +252,32 @@ _SAID_BEFORE = "said_before"
 _TURNS_APART = "\n\n"  # what the copy's reader puts between two assistant messages of one turn (`_add_text`)
 _GIVEN_BACK = "given_back"  # the mark, in its row of `answers`, of a Send again whose hold was undone or dropped
 _OWN_WRITE_MARK = {True: {_OWN_WRITE: True}, False: {}}
+# The gateway's own way (J84; the module's "Without the copy"): the writes of John's that it carries while the copy
+# does not allow them, his chat messages and their Send again; the baseline's mark of a send made so, whose reply
+# is read by agent-deck's `session output`; how long and how often a session's own record is read for John's text
+# after a send that agent-deck could not confirm; and how often the reply of a remote's session is looked for.
+_OWN_WAY_OPS = ("message", "resend")
+_OWN_WAY = "own_way"
+OWN_CONFIRM_S = 10.0
+OWN_CONFIRM_EVERY_S = 1.0
+OWN_CONFIRM_READS_MOST = 12
+OWN_REMOTE_POLL_S = 30.0
+_RECORDED = ("pi", "claude")  # the tools whose sessions keep a record that the gateway reads (`executors.native`)
 # C11.1's line for a write paused on the conductor path, as C11.4's lines print theirs, without a closing period.
 _PAUSED = REFUSALS["router_drift"][1].format(path="conductor").removesuffix(".")
 
 
-def send_argv(cfg: Config, session: Session) -> list[str]:
+def send_argv(cfg: Config, session: Session, *, guarded: bool = True) -> list[str]:
     """agent-deck's send to `session`, its text on stdin (`--message-file -`), untagged and answered as JSON, typed now
     (`--no-wait`) and refused before anything is typed while no input prompt shows (`--require-input-prompt`), as the
     director's worker sends (the coordinator's ruling on Task 40, in 40d), through `remote <name>` for a remote's
     session (§7.4 step 7), with `--` before the session's id (SEC-10). Never `--wait`, whose output can be the previous
-    turn's (§7.5)."""
+    turn's (§7.5). Not `guarded`, it is sent without agent-deck's own guard of the input prompt, for a Pi session
+    by the gateway's own way alone, whose composer agent-deck 1.16.40 takes for no input prompt and so refuses
+    every send to (`_own_guard` stands in for it)."""
     prefix = [] if session.remote is None else ["remote", session.remote]
     return [cfg.agent_deck, *prefix, "session", "send", "--json", "--no-tag", "--message-file", "-", "--no-wait",
-            "--require-input-prompt", "--", session.id]
+            *(["--require-input-prompt"] if guarded else []), "--", session.id]
 
 
 async def send(ctx: Context, session: Session, text: str, *, chat_id: str, op: str, item_id: str | None = None,
@@ -332,6 +357,8 @@ _POLL_FAILED: dict[str, float] = {}
 # When a row held for want of a reply was last polled, by the send's id, on the same clock: it is polled again only
 # LATE_POLL_S after (M22). A restart forgets it too, and polls at once.
 _LATE_POLLED: dict[str, float] = {}
+# When a row of the gateway's own way was last polled, by the send's id, on the same clock (`_poll_due`).
+_OWN_POLLED: dict[str, float] = {}
 
 
 async def _send(ctx: Context, session_id: str, text: str, *, chat_id: str, op: str, item_id: str | None,
@@ -386,6 +413,9 @@ async def _locked(ctx: Context, send_id: str, attempt: _Send, text: str, flight:
         try:
             copy_dir = writable_copy(ctx, now, path="conductor")
         except GatewayError as refusal:
+            if refusal.code == "router_drift" and attempt.op in _OWN_WAY_OPS:
+                # No copy carries it: the gateway's own way, for a message of John's (J84)
+                return await _own_way(ctx, send_id, attempt, text, flight, current, wanted, own_write)
             code = "router_drift" if refusal.code == "router_drift" else "not_sent"
             return _settle(ctx, send_id, attempt, "refused", code, now)
         identity = await _identity(ctx, copy_dir, current)
@@ -410,6 +440,158 @@ async def _locked(ctx: Context, send_id: str, attempt: _Send, text: str, flight:
         state, code = _outcome(result, send_id)
         unproven = current.remote is not None and not ctx.cfg.remote_delivery_proven
         return _settle(ctx, send_id, attempt, state, code, ctx.clock.now(), remote_unproven=unproven)
+
+
+# Without the copy (J84): the gateway's own way.
+
+async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight: _Flight, current: Session,
+                   wanted: Callable[[sqlite3.Connection], bool] | None, own_write: bool) -> dict:
+    """`_locked`, from where the approved copy would give the session's identity and baseline, for a message of
+    John's while no copy allows it (`router_drift`: none approved, its files changed, or its path paused): the
+    send made by agent-deck all the same, with nothing of the director's.
+
+    In this order, each a refusal with nothing typed: the session's own question is open, by the reading that the
+    gateway keeps of a Pi or a Claude session (`menu`: text typed then would go into the question's box); a Pi
+    session is working (`working`); a writer of the discussion route stands before the send (`_other_writer`); the
+    session's last response cannot be read (`session_changed`), since the reply is known by its being another
+    (`_own_poll`); the write is no longer wanted, or the kill switch or the breaker is set (`_baselined`). The
+    baseline kept is that last response's time and version, marked `own_way`, with the Claude conversation that
+    the catalog names, for the fresh-context divider.
+
+    Then agent-deck's send, once, and its answer read as ever (`_outcome`). A Pi session's is sent without
+    agent-deck's guard of the input prompt (`send_argv`), and agent-deck cannot say that a Pi session took its
+    line up (`delivery` `unverified`), so an answer that leaves the send `uncertain` is looked into: where the
+    session keeps a record that the gateway reads, Pi's file or Claude's transcript, and that record shows one
+    more prompt of John's text than it did before the send, within OWN_CONFIRM_S, the send is `sent`. Else it
+    stays `uncertain`, as for a session of any other tool."""
+    reading = None if ctx.pinative is None else ctx.pinative.readings().get(current.id)
+    if reading is not None and reading[0].state == "pending":
+        return _settle(ctx, send_id, attempt, "refused", "menu", ctx.clock.now())
+    if current.tool == "pi" and current.status == "running":
+        return _settle(ctx, send_id, attempt, "refused", "working", ctx.clock.now())
+    writer = await _other_writer(ctx, attempt.session_id)
+    if writer is not None:
+        log_event("conductor.one_writer", send=send_id, op=attempt.op, cause=writer)
+        return _settle(ctx, send_id, attempt, "refused", _ONE_WRITER, ctx.clock.now())
+    said = await read_output(ctx.cfg, ctx.run, current, None)
+    if said.outcome != "read":
+        log_event("conductor.no_baseline", session=attempt.session_id, op=attempt.op, way="own")
+        return _settle(ctx, send_id, attempt, "refused", "session_changed", ctx.clock.now())
+    typed = await _prompts(ctx, current, text)
+    baseline = {_OWN_WAY: True, "identity": {"thread": current.claude_session_id},
+                "state": {"at": said.timestamp, "version": said.version}, **_OWN_WRITE_MARK[own_write]}
+    refused = _baselined(ctx, send_id, attempt, baseline, wanted, own_way=True)
+    if refused is not None:
+        return _settle(ctx, send_id, attempt, "refused", refused, ctx.clock.now())
+    flight.called_at = ctx.clock.monotonic()
+    result = await ctx.run(send_argv(ctx.cfg, current, guarded=current.tool != "pi"), stdin=text,
+                           timeout=SEND_TIMEOUT_S, env=development_env(ctx.cfg))
+    state, code = _outcome(result, send_id)
+    if state == "uncertain" and typed is not None and await _typed_since(ctx, current, text, typed):
+        log_event("conductor.own_confirmed", send=send_id)
+        state, code = "sent", None
+    unproven = current.remote is not None and not ctx.cfg.remote_delivery_proven
+    return _settle(ctx, send_id, attempt, state, code, ctx.clock.now(), remote_unproven=unproven)
+
+
+def prompts_of(lines: list, tool: str | None, text: str) -> int:
+    """How many prompts of exactly `text`, the white space at its ends apart, the lines of a session's own record
+    hold: a Pi session file's `message` entries of the role `user`, by the text of their content; a Claude
+    transcript's `user` lines, no sidechain's, whose content is that text, as Claude Code writes a typed prompt.
+    A line that is neither is passed over, whatever it holds."""
+    wanted, found = text.strip(), 0
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        message = entry.get("message") if isinstance(entry, dict) else None
+        if not isinstance(message, dict) or message.get("role") != "user":
+            continue
+        if tool == "pi" and entry.get("type") != "message":
+            continue
+        if tool == "claude" and (entry.get("type") != "user" or entry.get("isSidechain") is True):
+            continue
+        content = message.get("content")
+        said = content if isinstance(content, str) else "".join(
+            block["text"] for block in content if isinstance(block, dict) and block.get("type") == "text"
+            and isinstance(block.get("text"), str)) if isinstance(content, list) else None
+        found += said is not None and said.strip() == wanted
+    return found
+
+
+async def _prompts(ctx: Context, session: Session, text: str) -> int | None:
+    """How many prompts of `text` the session's own record holds now (`prompts_of`), read afresh as the gateway's
+    answer to a session's question reads it (`executors.native.read_now`); None for a session of a tool that keeps
+    none that the gateway reads, and where no line of it could be read."""
+    from agent_inbox.executors.native import read_now  # the executor of a session's own question
+    if session.tool not in _RECORDED:
+        return None
+    destination = None
+    if session.host != HERA:
+        destination = None if ctx.catalog is None else ctx.catalog.destination(session.host)
+        if destination is None:
+            return None
+    reading, lines = await read_now(ctx, session, destination)
+    if not lines and reading.state == "unknown":
+        return None
+    return await asyncio.to_thread(prompts_of, lines, session.tool, text)
+
+
+async def _typed_since(ctx: Context, session: Session, text: str, before: int) -> bool:
+    """Whether the session's own record comes to hold more prompts of `text` than the `before` that it held before
+    the send, within OWN_CONFIRM_S, read every OWN_CONFIRM_EVERY_S, OWN_CONFIRM_READS_MOST times at the most."""
+    loop = asyncio.get_running_loop()
+    began = loop.time()
+    for read in range(OWN_CONFIRM_READS_MOST):
+        if read:
+            if loop.time() - began >= OWN_CONFIRM_S:
+                break
+            await asyncio.sleep(OWN_CONFIRM_EVERY_S)
+        now = await _prompts(ctx, session, text)
+        if now is not None and now > before:
+            return True
+    return False
+
+
+def _own(row: sqlite3.Row) -> bool:
+    """Whether the send's row was made by the gateway's own way, as its baseline is marked; false for a baseline
+    that cannot be read, and for none."""
+    try:
+        return json.loads(row["baseline"]).get(_OWN_WAY) is True
+    except (ValueError, AttributeError, TypeError):
+        return False
+
+
+async def _own_poll(ctx: Context, row: sqlite3.Row) -> dict:
+    """One poll of a send made by the gateway's own way, in the form that the copy's poll answers in (`_match`): the
+    session's last response, read by agent-deck (`sources.read_output`).
+
+    The reply is a response other than the one that stood before the send, by its time, that says something,
+    once the session's turn is over: the catalog lists the session, not `running`, by a listing of its host got
+    after this response was first seen, and the response is still that one. Until then the poll is pending, and
+    keeps what it saw; a read that fails is a poll that failed, made again later (`LAUNCHER_FAILED`). What stood
+    before the send and has not changed says nothing: a session that answers nothing is held after its hour, as
+    any send is."""
+    baseline = json.loads(row["baseline"])
+    state = baseline["state"]
+    session = None if ctx.catalog is None else ctx.catalog.session(row["session_id"])
+    if session is None:
+        return dict(LAUNCHER_FAILED)
+    said = await read_output(ctx.cfg, ctx.run, session, None)
+    if said.outcome != "read":
+        return dict(LAUNCHER_FAILED)
+    if said.timestamp is None or said.timestamp == state.get("at") or not (said.content or "").strip():
+        return {"outcome": "pending", "state": {**state, "seen": None}}
+    now, seen = ctx.clock.now(), state.get("seen")
+    if not (isinstance(seen, list) and len(seen) == 3 and seen[:2] == [said.version, said.timestamp]):
+        return {"outcome": "pending", "state": {**state, "seen": [said.version, said.timestamp, now]}}
+    listed = ctx.catalog.hosts().get(session.host)
+    over = (session.status != "running" and listed is not None and listed.listed_at is not None
+            and listed.listed_at > seen[2])
+    if not over:
+        return {"outcome": "pending", "state": state}
+    return {"outcome": "completed", "content": said.content}
 
 
 async def _other_writer(ctx: Context, session_id: str) -> str | None:
@@ -471,7 +653,7 @@ def _still_its(current: Session | None, attempt: _Send) -> str | None:
 
 
 def _baselined(ctx: Context, send_id: str, attempt: _Send, baseline: dict,
-               wanted: Callable[[sqlite3.Connection], bool] | None = None) -> str | None:
+               wanted: Callable[[sqlite3.Connection], bool] | None = None, *, own_way: bool = False) -> str | None:
     """In one transaction, just before agent-deck is called, and only while the send's row is still `sending`, so
     that a send settled meanwhile is never made; while its write is still `wanted`, read in this transaction, so that
     nothing is typed for a write settled while the send waited for the session's lock (the review of Task 35c); and
@@ -481,7 +663,8 @@ def _baselined(ctx: Context, send_id: str, attempt: _Send, baseline: dict,
     paths that a failed files check pauses kept: the chat's fresh-context divider (`_fresh_context`), and the row's
     baseline, the identity and the snapshot's state, which a cut-off row's settle reads as the send having gone so far
     that it may have been typed. None for a send still to be made, else the code of its refusal: `not_sent`, or
-    `router_drift` for the copy and the path."""
+    `router_drift` for the copy and the path. A send by the gateway's own way (`own_way`) is checked again against
+    the kill switch and the breaker alone, no copy carrying it."""
     with txn(ctx.db):
         if ctx.db.execute("SELECT 1 FROM conductor_sends WHERE send_id = ? AND state = 'sending'",
                           (send_id,)).fetchone() is None:
@@ -490,7 +673,10 @@ def _baselined(ctx: Context, send_id: str, attempt: _Send, baseline: dict,
             log_event("conductor.not_wanted", send=send_id, op=attempt.op)
             return "not_sent"
         try:
-            writable_copy(ctx, ctx.clock.now(), path="conductor")
+            if own_way:  # no copy carries it: the kill switch and the breaker alone are read again (J84)
+                ctx.switches.check_writes(ctx.clock.now())
+            else:
+                writable_copy(ctx, ctx.clock.now(), path="conductor")
         except GatewayError as refusal:  # caught here, so that a pause the files check wrote is committed
             log_event("conductor.refused_at_send", send=send_id, op=attempt.op, code=refusal.code)
             return "router_drift" if refusal.code == "router_drift" else "not_sent"
@@ -1247,13 +1433,18 @@ async def match_replies(ctx: Context, now: float) -> int:
     if not rows:
         return 0
     info = routercopy.current(ctx.db, ctx.cfg)
-    if info is None:
-        return 0
-    transcripts = Transcripts(ctx.cfg, lambda: info.dir, run=ctx.run)
+    if info is None:  # no copy: only the sends made by the gateway's own way are read, by agent-deck
+        rows = [row for row in rows if _own(row)]
+        if not rows:
+            return 0
+    transcripts = None if info is None else Transcripts(ctx.cfg, lambda: info.dir, run=ctx.run)
     gate = asyncio.Semaphore(POLLS_AT_ONCE)
 
     async def polled(row: sqlite3.Row) -> dict:
         async with gate:
+            if _own(row):
+                _OWN_POLLED[row["send_id"]] = ctx.clock.monotonic()
+                return await _own_poll(ctx, row)
             return await _poll(transcripts, row)
 
     results = await asyncio.gather(*(polled(row) for row in rows), return_exceptions=True)
@@ -1271,12 +1462,19 @@ async def match_replies(ctx: Context, now: float) -> int:
 def _poll_due(ctx: Context, row: sqlite3.Row) -> bool:
     """Whether the send's row is to be polled now, on the context's monotonic clock: a `sent` row unless the launcher
     failed its last poll less than POLL_RETRY_S before (`_POLL_FAILED`); a row held for want of a reply, LATE_POLL_S
-    after its last poll (`_LATE_POLLED`)."""
+    after its last poll (`_LATE_POLLED`); and a row of the gateway's own way to a remote's session, whose poll is
+    a command over ssh, OWN_REMOTE_POLL_S after its last (`_OWN_POLLED`)."""
     if row["state"] == "held":
         polled = _LATE_POLLED.get(row["send_id"])
         return polled is None or ctx.clock.monotonic() - polled >= LATE_POLL_S
     failed = _POLL_FAILED.get(row["send_id"])
-    return failed is None or ctx.clock.monotonic() - failed >= POLL_RETRY_S
+    if failed is not None and ctx.clock.monotonic() - failed < POLL_RETRY_S:
+        return False
+    own = _OWN_POLLED.get(row["send_id"])
+    if own is None or not _own(row):
+        return True
+    session = None if ctx.catalog is None else ctx.catalog.session(row["session_id"])
+    return session is None or session.remote is None or ctx.clock.monotonic() - own >= OWN_REMOTE_POLL_S
 
 
 async def _poll(transcripts: Transcripts, row: sqlite3.Row) -> dict:
@@ -1543,6 +1741,7 @@ def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, made: dic
                 arrive_again(db, back["id"], now)
     _POLL_FAILED.pop(row["send_id"], None)
     _LATE_POLLED.pop(row["send_id"], None)
+    _OWN_POLLED.pop(row["send_id"], None)
     return 1
 
 
