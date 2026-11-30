@@ -197,7 +197,7 @@ describe("what scrolls: the header, the context and the Options block (S6.2)", (
     const captured = item("c17-poll", { ask: "Finish the checkpoint?", context: "Finish the checkpoint?\n1. Yes, finish the checkpoint\n2. Keep paused", context_format: "pane",
       options: [off("1", "Yes, finish the checkpoint", "Writes it,\nthen stops."), off("2", "Keep paused", null)], marks: { ...item("c17-poll").marks, needs_pane: "Needs the pane for now" } });
     const drawn = expand(Context({ screen: screenOf(captured), timeZone: "UTC", origin: ORIGIN, onSession: null }));
-    expect(order(drawn)).toEqual(["panel-question", "item-options", "item-options-reason", "item-capture", "item-capture-toggle", "item-context"]);
+    expect(order(drawn)).toEqual(["panel-question", "item-options", "item-options-reason", "item-capture", "item-capture-toggle"]);
     // The question is the heading, said once, and takes the focus a script gives it.
     const ask = byTestId(drawn, "panel-question");
     expect([ask.tag, ask.props.class, ask.props.tabindex, textOf(ask), withId(drawn, "panel-question").length]).toEqual(["h1", "panel-question item-ask", -1, "Finish the checkpoint?", 1]);
@@ -206,10 +206,18 @@ describe("what scrolls: the header, the context and the Options block (S6.2)", (
     expect(all([block], (el) => el.tag === "li").map((li) => [li.props["data-key"], li.props["data-enabled"], textOf(li)])).toEqual([
       ["1", "false", "1Yes, finish the checkpointWrites it,\nthen stops."], ["2", "false", "2Keep paused"]]);
     expect([all([block], (el) => el.tag === "button"), withId([block], "item-options-reason").map(textOf)]).toEqual([[], [served]]);
-    // The capture is a disclosure of the page's own, shut: no `open`, its label a summary, the text inside as pane text.
+    // The capture is shut: its label is a button of the look's that says so, and its text is not drawn.
     const capture = byTestId(drawn, "item-capture"), label = byTestId(drawn, "item-capture-toggle");
-    expect([capture.tag, "open" in capture.props, label.tag, textOf(label), capture.children.indexOf(label)]).toEqual(["details", false, "summary", "Terminal capture", 0]);
-    expect([byTestId([capture], "item-context").props["data-format"], textOf(byTestId([capture], "item-context"))]).toEqual(["pane", captured.context]);
+    expect([capture.tag, label.tag, label.props.class, label.props["aria-expanded"], textOf(label), capture.children.length]).toEqual(["section", "button", "btn btn--row", "false", "Terminal capture", 1]);
+    // Its press is handed to the screen, which keeps whose capture is open; open, the terminal's text stands under the label, as pane text, in place.
+    const presses: string[] = [];
+    const opened = expand(Context({ screen: screenOf(captured), timeZone: "UTC", origin: ORIGIN, onSession: null, captureOpen: true, onCapture: () => presses.push("capture") }));
+    (byTestId(opened, "item-capture-toggle").props.onClick as (event: unknown) => void)({});
+    expect([presses, byTestId(opened, "item-capture-toggle").props["aria-expanded"], order(opened)]).toEqual([["capture"], "true",
+      ["panel-question", "item-options", "item-options-reason", "item-capture", "item-capture-toggle", "item-context"]]);
+    const text = byTestId([byTestId(opened, "item-capture")], "item-context");
+    expect([text.props["data-format"], (text.children as El[]).map((el) => [el.tag, el.props.class]), textOf(text)]).toEqual(["pane", [["pre", "mono"]], captured.context]);
+    expect(all(drawn, (el) => el.tag === "details" || el.tag === "summary")).toEqual([]);
     // A context in another format stands between the question and the options, open as it was, and there is no capture.
     for (const format of ["markdown", "gateway"]) {
       const written = expand(Context({ screen: screenOf({ ...captured, context: "Compare **both**.", context_format: format }), timeZone: "UTC", origin: ORIGIN, onSession: null }));
@@ -235,7 +243,7 @@ describe("what scrolls: the header, the context and the Options block (S6.2)", (
     const context = byTestId(drawn, "item-context");
     expect([context.props["data-format"], (context.children as El[]).map((el) => el.tag), textOf(context)]).toEqual(["markdown", ["p", "ul"], "Compare both files.onetwo"]);
     // Pane text is one `pre`, in the monospaced face, with its markup as characters.
-    const pane = byTestId(expand(Context({ screen: screenOf(item("permission-r8", { context: "$ make\n<b>*x*</b>" })), timeZone: "UTC", origin: ORIGIN, onSession: null })), "item-context");
+    const pane = byTestId(expand(Context({ screen: screenOf(item("permission-r8", { context: "$ make\n<b>*x*</b>" })), timeZone: "UTC", origin: ORIGIN, onSession: null, captureOpen: true })), "item-context");
     expect([pane.props["data-format"], (pane.children as El[]).map((el) => [el.tag, el.props.class]), textOf(pane)]).toEqual(["pane", [["pre", "mono"]], "$ make\n<b>*x*</b>"]);
     // No context, no element for one.
     expect(withId(expand(Context({ screen: screenOf(item("c17-poll", { context: null })), timeZone: "UTC", origin: ORIGIN, onSession: null })), "item-context")).toEqual([]);

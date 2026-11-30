@@ -175,7 +175,13 @@ test("theItemScreenReadsAsTheDesignDrawsIt", async ({ page }, info) => {
   await expect(page.getByTestId("panel-question")).toHaveText("Which policy should be used for this evaluation?");
   await expect(page.getByTestId("panel-default")).toHaveText("No deadline. The session waits.");
   await expect(options.first()).toHaveAttribute("data-recommended", "true");
+  // The menu's context is a terminal's raw capture: it stands under the options, shut, and opens in place at its label (the owner's ruling of 2026-11-30).
+  await expect(page.getByTestId("item-context")).toHaveCount(0);
+  await expect(page.getByTestId("item-capture-toggle")).toHaveAttribute("aria-expanded", "false");
+  await page.getByTestId("item-capture-toggle").click();
   await expect(page.getByTestId("item-context")).toHaveAttribute("data-format", "pane");
+  await page.getByTestId("item-capture-toggle").click();
+  await expect(page.getByTestId("item-context")).toHaveCount(0);
   await expect(page.getByTestId("item-position")).toHaveText(/^\d+ of \d+$/);
 
   // Under 700 CSS pixels the item's screen is the one pane, and the list is behind it.
@@ -294,7 +300,7 @@ test("thePaneTheChatAndTheSessionOpenTheirLaterScreens", async ({ page }, info) 
   // count again, and stays so no longer than that read takes.
   await expect(page).toHaveTitle(INBOX_TITLE, { timeout: LIVE_WAIT_MS });
   // And the pane's heading names its session beside `Pane` (J63), by that same read.
-  await expect(page.getByTestId("pane-title")).toHaveText("Pane dev-menu");
+  await expect(page.getByTestId("pane-title")).toHaveText("Terminal view dev-menu");
   await page.getByTestId("pane-back").click();
   await expect(paneScreen).toHaveCount(0);
   await expect(item).toHaveAttribute("data-item", id);
