@@ -630,7 +630,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
       ["bar", "bar-line", "bar-next"], "Answered in the pane: 2", "quote", "btn btn--primary"]);
     // Settled: the line alone.
     const settled = barOf(screenOf({ ...poll, marks: { ...poll.marks, rereading: true } }), actions);
-    expect([ids(settled), textOf(byTestId(settled, "bar-line"))]).toEqual([["bar", "bar-line"], "Changed in the pane: re-reading"]);
+    expect([ids(settled), textOf(byTestId(settled, "bar-line"))]).toEqual([["bar", "bar-line"], "Changed at the terminal: re-reading"]);
     // Changed on screen: the one button.
     const changed = barOf(screenOf({ ...poll, rev: 2, display_digest: "1".repeat(64) }, { version: poll }), actions);
     expect([ids(changed), byTestId(changed, "bar-changed").props.class, textOf(byTestId(changed, "bar-changed"))]).toEqual([["bar", "bar-changed"], "btn btn--primary", "Changed \u00B7 Show new version"]);

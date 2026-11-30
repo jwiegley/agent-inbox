@@ -116,15 +116,15 @@ describe("ChatModelContractTests.swift", () => {
       message("m-4", 4, { from: "other", via: null, text: "hello" }),
     ], ZONE);
     expect(entries).toEqual([
-      { type: "muted", id: "m-1", text: "You, in the pane: " + typed },
-      { type: "muted", id: "m-2", text: "You, in the pane" },
+      { type: "muted", id: "m-1", text: "You, at the terminal: " + typed },
+      { type: "muted", id: "m-2", text: "You, at the terminal" },
       { type: "muted", id: "m-3", text: "Another session sent a message" },
       { type: "muted", id: "m-4", text: "Another session sent a message" },
     ]);
     const first = entries[0]!;
     if (first.type !== "muted") throw new Error("not muted");
     expect(Array.from(first.text, (character) => character.codePointAt(0))).toEqual([
-      0x59, 0x6f, 0x75, 0x2c, 0x20, 0x69, 0x6e, 0x20, 0x74, 0x68, 0x65, 0x20, 0x70, 0x61, 0x6e, 0x65, 0x3a, 0x20,
+      0x59, 0x6f, 0x75, 0x2c, 0x20, 0x61, 0x74, 0x20, 0x74, 0x68, 0x65, 0x20, 0x74, 0x65, 0x72, 0x6d, 0x69, 0x6e, 0x61, 0x6c, 0x3a, 0x20,
       0x2a, 0x2a, 0x6e, 0x6f, 0x74, 0x20, 0x62, 0x6f, 0x6c, 0x64, 0x2a, 0x2a, 0x20, 0x60, 0x78, 0x60, 0x2028, 0x5b, 0x61, 0x5d, 0x28, 0x62, 0x29, 0x20,
       0x65, 0x301,
     ]);
@@ -296,11 +296,11 @@ describe("a chat's entries, what the cases above leave open", () => {
   it("what John typed in the pane is left out of its line whenever the message is withheld", () => {
     const pane = (text: string | null, withheld: boolean): ChatMessage => message("m-1", 1, { from: "other", via: "pane", text, withheld });
     const line = (one: ChatMessage): string => chatEntries([one], "UTC").map((entry) => (entry.type === "muted" ? entry.text : "no muted line")).join();
-    expect(line(pane("git status", false))).toBe("You, in the pane: git status");
+    expect(line(pane("git status", false))).toBe("You, at the terminal: git status");
     // hera sends a withheld message no text (C1.6); were one to come with it, the mark decides.
-    expect(line(pane("git status", true))).toBe("You, in the pane");
-    expect(line(pane(null, false))).toBe("You, in the pane");
-    expect(line(pane("", false))).toBe("You, in the pane: ");
+    expect(line(pane("git status", true))).toBe("You, at the terminal");
+    expect(line(pane(null, false))).toBe("You, at the terminal");
+    expect(line(pane("", false))).toBe("You, at the terminal: ");
   });
 
   it("a message carries itself whole into its entry", () => {

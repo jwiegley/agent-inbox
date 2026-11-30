@@ -431,7 +431,7 @@ describe("ItemScreenContractTests.swift", () => {
       { name: "no document", change: (of) => ({ ...of, options: null }), changed: false, bar: { type: "needsPane", reason: "Answer at the terminal." } },
       { name: "uncertain", change: (of) => ({ ...of, state: "uncertain", answer: answer("uncertain", "Uncertain: check the session") }), changed: false,
         bar: { type: "settled", line: "Uncertain: check the session" } },
-      { name: "re-reading", change: (of) => marked(of, { rereading: true }), changed: false, bar: { type: "settled", line: "Changed in the pane: re-reading" } },
+      { name: "re-reading", change: (of) => marked(of, { rereading: true }), changed: false, bar: { type: "settled", line: "Changed at the terminal: re-reading" } },
     ];
     rules.forEach((rule, place) => {
       let made = poll();
@@ -446,7 +446,7 @@ describe("ItemScreenContractTests.swift", () => {
     });
 
     // A notice and a steward question that has not read its labels come after all of those.
-    const rereading = { type: "settled", line: "Changed in the pane: re-reading" };
+    const rereading = { type: "settled", line: "Changed at the terminal: re-reading" };
     expect(bar(marked(sample(NOTICE), { rereading: true }))).toEqual(rereading);
     expect(bar(marked(sample(NOT_READY), { rereading: true }))).toEqual(rereading);
     expect(bar(marked(sample(NOT_READY), { needs_pane: PANE_LINE }))).toEqual({ type: "needsPane", reason: PANE_LINE });
@@ -572,7 +572,7 @@ describe("ItemScreenContractTests.swift", () => {
     expect(bar(poll({ state: "not_applied", answer: answer("not_applied", notApplied) }))).toEqual({ type: "settled", line: notApplied });
 
     expect(bar(marked(poll(), { rereading: true }))).toEqual({ type: "settled", line: L.changedInThePane });
-    expect(L.changedInThePane).toBe("Changed in the pane: re-reading");
+    expect(L.changedInThePane).toBe("Changed at the terminal: re-reading");
     for (const state of ["open", "refused"]) expect(panel(bar(poll({ state }))), state + " in the stream is answered again").not.toBeNull();
   });
 
