@@ -25,6 +25,8 @@ Registration is slice 1's rows of §4.3, as this module decides them; withdrawal
   (§4.3 row 10, CC-9). One paged while a send to the session awaits its reply waits for a later pass, and one that
   asks what the chat's newest agent message asks is that message (Task 6's review).
 - The discussions of a session with one open are one chat, its messages upserted by their source keys (§7.1).
+  A new chat that is not current, its session gone, its turn the agent's, or asking nothing, is stored closed, in the
+  history and never in the stream (`currency.Currency._entering`; C1.8, "Nothing enters to leave at once").
 - Each stored chat whose session the catalog lists follows that row, at every tick and before anything is registered
   (`_follow_chats`, C1.2, C1.6): its Positron flag; the direct route, for one made with no text path while the catalog
   lacked its session; and, for a steward's own session, its steward's name. A prose question whose session only the
@@ -217,7 +219,8 @@ class _Card:
 
 class Engine(Withdrawal, Declared, Currency):
     """Registration over the sources, with the judging of the declared questions that wait (`Declared`), and then
-    withdrawal (`Withdrawal`) and the rules of currency (`Currency`), a tick at a time. What it keeps between ticks is in memory and costs nothing to lose:
+    withdrawal (`Withdrawal`) and the rules of currency (`Currency`), a tick at a time. What it keeps between ticks is
+    in memory and costs nothing to lose:
     each card's snapshot and transcript read, each steward's last response, each chat's inputs, when each session was
     first seen in a menu, the timers' starts that withdrawal keeps, and each declaring session's last response and
     the time of its last read."""

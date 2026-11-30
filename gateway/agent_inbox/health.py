@@ -12,7 +12,8 @@ time it arises is the next episode. Two watch events, `not-applied` and `answer-
 of its own, which ends as it begins, so that a second event never rewrites the first one's notice (`Notices.once`).
 The reconciliation's `reconcile` watches a day's missing pages, which can clear only while the day is reconciled: once
 the day has ended with pages still missing, its notice stays, as an event's does, until John reads it, for a day
-at most from then (`Notices.settle`; C1.8's rule 12). Every health notice is time-sensitive but `router-changed` (§8.1, `shape_pipe`).
+at most from then (`Notices.settle`; C1.8's rule 12). Every health notice is time-sensitive but `router-changed`
+(§8.1, `shape_pipe`).
 
 `Health` runs the checks over each tick's snapshot (`evaluate`), raises the events that others report through the
 context (`raise_notice`, `breaker_tripped`), and serves C10.1's snapshot (`snapshot`), every key of it present and
@@ -205,8 +206,8 @@ class Notices:
         """The notice of `check`'s open episode, as stored, for a condition that can no longer clear: its ask brought
         up to date from `args`, its `since` and its state kept, and its episode ended at `now`, so that it stays in the
         stream until John reads it, as an event's does (`once`), for a day at most from `now`, one he marked read
-        staying read, and the next time the condition arises is a new episode. With no episode open, or its item gone, it is `once`. Refused as `open`
-        refuses."""
+        staying read, and the next time the condition arises is a new episode. With no episode open, or its item
+        gone, it is `once`. Refused as `open` refuses."""
         ask = _ask(check, self.ctx.cfg.tz, **args)
         row = self._row(check)
         shown = self._shown(check, row)

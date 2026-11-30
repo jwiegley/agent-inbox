@@ -1,13 +1,13 @@
-"""Currency (design §4.8; contracts C1.4, C1.5, C1.8's rules 9 to 12; John's decision of 2026-11-29, J82): the Inbox
-page holds only what is current and can be acted on. An item stays in the stream only while its session still exists
-on its host and is not stopped, while the turn that asked is still its session's newest, while it asks John
-something, and while a notice says what is still true and is no more than a day old; one that fails a rule leaves
-the stream by itself and is listed in the history with its reason. Nothing is deleted, and no
-state is new: a question or a chat leaves as `resolved_elsewhere`, a notice as `cleared`.
+"""Currency (design section 4.8; contracts C1.4, C1.5, C1.8's rules 9 to 12; John's decision of 2026-11-29, J82): the
+Inbox page holds only what is current and can be acted on. An item stays in the stream only while its session still
+exists on its host and is not stopped, while the turn that asked is still its session's newest, while it asks John
+something, and while a notice says what is still true and is no more than a day old; one that fails a rule leaves the
+stream by itself and is listed in the history with its reason. Nothing is deleted, and no state is new: a question or a
+chat leaves as `resolved_elsewhere`, a notice as `cleared`.
 
 The rules are private methods of the engine, which mixes this class in beside `withdrawal.Withdrawal`, and the tick
 applies them once withdrawal's eight are done (`_current`), to the items that are `open` in the stream and to no
-other. Nothing leaves on doubt (§4.8):
+other. Nothing leaves on doubt (design section 4.8):
 
 - an item that is `held`, `sending`, `awaiting_confirmation`, `uncertain` or `not_applied` is never judged, nor is
   one with a write of John's in flight (`in_flight`): a hold that stands on it, a send of the direct route's to its
@@ -346,7 +346,7 @@ class Currency:
         names again, neither archived nor halted, and whose source still holds its question open
         (`Withdrawal._held_open`: a card's router row, a steward's ledger, the pass's pages, a session's menu, a
         declaration that stands), back in the stream. One whose source let it go, or cannot be read, stays out,
-        and so does a chat, which comes back when its agent speaks again (§7.3)."""
+        and so does a chat, which comes back when its agent speaks again (design section 7.3)."""
         listed = [session.id for session in snap.sessions.values() if not (session.archived or halted(session))
                   and (host := snap.hosts.get(session.host)) is not None and host.reachable]
         rows = self.ctx.db.execute(

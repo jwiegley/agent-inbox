@@ -817,6 +817,6 @@ def test_the_first_tick_after_the_upgrade_closes_dozens_at_once_and_notifies_for
     ha_step(ctx, 20)
     assert {post["tag"] for post in posts} == {item["tag"] for item in notified}
     lines = [post["body"] for post in posts if post["op"] == "notify"]
-    assert len(lines) == 2 and all(line.startswith("Session ended · ") for line in lines)
+    assert len(lines) == 2 and all(line.startswith("Session ended \u00b7 ") for line in lines)
     assert len(posts) == 4 and sorted(post["op"] for post in posts) == ["clear", "clear", "notify", "notify"]
     assert ctx.db.execute("SELECT count(*) FROM notifications").fetchone()[0] == 2
