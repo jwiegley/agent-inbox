@@ -258,6 +258,9 @@ def test_a_replacement_keeps_the_tag_and_drops_the_buttons():
         "f10774211135067e", "https://inbox.hera.lan/item/2805c8d5d9dfcc11", {"tag": "2805c8d5d9dfcc11"})
     done = D1(kind="chat", reason={"code": "done_for_now", "text": "Done for now 14:21", "at": "2026-11-07T22:21:00.000Z"})
     assert replacement_text(done, "withdrawn", TZ) == "Done for now 14:21"          # it carries its own time
+    expired = D1(kind="notice", state="cleared", stream=None,
+                 reason={"code": "expired", "text": "Expired 14:21", "at": "2026-11-07T22:21:00.000Z"})
+    assert replacement_text(expired, "withdrawn", TZ) == "Expired 14:21"            # and so does a notice past its day
     quoted = D1(reason={"code": "default_applied", "text": "Default applied: a\tb, 17:00Z", "at": "2026-11-08T01:00:00.000Z"})
     assert replacement_text(quoted, "withdrawn", TZ) == "Default applied 17:00Z"   # the Positron form quotes nothing
     timed = D1(reason={"code": "default_applied", "text": "Default applied: at 09:30Z\tor so, 17:00Z",

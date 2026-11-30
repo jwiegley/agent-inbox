@@ -3088,7 +3088,7 @@ The gateway composes all but the automation's two, as the body of C7.2's replace
 
 | When | Line |
 |---|---|
-| an item closed after its notification (C7.9's withdrawal) | `{reason} · {time}`, as `Answered in the pane · {time}`: `{reason}` is the item's `reason.text` as it stands (C1.5) and `{time}` its reason's `at`. A text that carries a time of its own, `default_applied`'s, `done_for_now`'s, `cleared`'s and `not_applied`'s, and the Positron form of `dropped`, stands alone, without the ` · {time}`. C7.2 says when a line takes its Positron form |
+| an item closed after its notification (C7.9's withdrawal) | `{reason} · {time}`, as `Answered in the pane · {time}`: `{reason}` is the item's `reason.text` as it stands (C1.5) and `{time}` its reason's `at`. A text that carries a time of its own, `default_applied`'s, `done_for_now`'s, `cleared`'s, `not_applied`'s and `expired`'s, and the Positron form of `dropped`, stands alone, without the ` · {time}`. C7.2 says when a line takes its Positron form |
 | an answer from a notification ended `unconfirmed` | `Unconfirmed: check the pane` |
 | one ended `uncertain`, `refused`, `not_applied` or `dropped` | its `receipt.text` as it stands (C11.2) |
 | one ended `recorded` or `applied`, and one still `accepted`, `sending`, `sent` or `awaiting_confirmation` | no line |
