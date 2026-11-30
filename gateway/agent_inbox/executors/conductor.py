@@ -1558,7 +1558,8 @@ def _unmatched(ctx: Context, row: sqlite3.Row, now: float, *, baseline: dict | N
     """A row whose reply cannot be matched from its baseline any more, its poll held by the copy or answered out of
     form, or its reply not come within the hour: the row ends `held`, with `baseline` as its baseline when given, the
     one its last poll left, John's message reads `Held: no reply yet; check the session`, and the chat's turn follows.
-    It is logged as `event`."""
+    A chat that had left the stream as `moved_on` while its session worked on the send comes back to it, once no
+    other send to it waits, so that the hold's line is seen on the page (C1.8's rule 10). It is logged as `event`."""
     log_event(event, send=row["send_id"])
     with txn(ctx.db):
         if not _still_sent(ctx.db, row["send_id"]):
@@ -1568,6 +1569,9 @@ def _unmatched(ctx: Context, row: sqlite3.Row, now: float, *, baseline: dict | N
         chat = get_item(ctx.db, row["chat_id"])
         _johns_delivery(ctx, row, "held_no_reply", _NO_REPLY_LINE, now, True if chat is None else chat["positron"])
         _turn_follows(ctx, row["chat_id"], now)
+        chat = get_item(ctx.db, row["chat_id"])
+        if chat is not None and _left_as(chat, "moved_on") and _turn_of(ctx.db, row["chat_id"]) == "john":
+            put_item(ctx.db, reopen(chat), now, ctx.tag_key)  # so that the hold's line is seen on the page (C1.8)
     _POLL_FAILED.pop(row["send_id"], None)
 
 

@@ -2874,3 +2874,28 @@ def test_a_continuations_reply_brings_a_bound_chat_back_only_where_it_asks(tmp_p
     assert run(match_replies(ctx, NOW + 30)) == 1
     assert get_item(ctx.db, STEWARD_CHAT)["state"] == ("open" if back else "resolved_elsewhere")
 
+
+def test_a_chat_out_as_moved_on_comes_back_when_its_send_ends_held_with_no_reply(tmp_path):
+    # Decision 3 of the first report: "Held: no reply yet" is seen on the page, and not only inside the chat.
+    ctx, d = sent_message(tmp_path)
+    tick_once(ctx, NOW + 5)
+    chat = get_item(ctx.db, STEWARD_CHAT)
+    assert (chat["state"], chat["reason"]["code"]) == ("resolved_elsewhere", "moved_on")
+    ctx.run = answering(ctx.calls)  # every poll pending
+    assert run(match_replies(ctx, NOW + 3600)) == 0 and get_item(ctx.db, STEWARD_CHAT)["state"] == "resolved_elsewhere"
+    assert run(match_replies(ctx, NOW + 3660)) == 0 and rows(ctx)[0]["state"] == "held"
+    chat = get_item(ctx.db, STEWARD_CHAT)
+    assert (chat["state"], chat["stream"], chat["reason"], chat["chat"]["turn"]) == ("open", "rest", None, "john")
+    (john,) = messages(ctx)
+    assert john["delivery"]["line"] == "Held: no reply yet; check the session"
+    tick_once(ctx, NOW + 3665)
+    assert get_item(ctx.db, STEWARD_CHAT)["state"] == "open"
+
+
+def test_a_chat_done_for_now_stays_down_when_its_send_ends_held_with_no_reply(tmp_path):
+    ctx, d = sent_message(tmp_path)
+    chat = get_item(ctx.db, STEWARD_CHAT)
+    put_item(ctx.db, close(chat, "done_for_now", "done_for_now", float(NOW), ctx.cfg.tz), float(NOW), ctx.tag_key)
+    ctx.run = answering(ctx.calls)
+    assert run(match_replies(ctx, NOW + 3660)) == 0 and rows(ctx)[0]["state"] == "held"
+    assert get_item(ctx.db, STEWARD_CHAT)["state"] == "done_for_now"

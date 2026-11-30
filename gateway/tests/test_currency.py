@@ -893,3 +893,33 @@ def test_how_the_gateway_knows_that_a_chats_newest_agent_turn_answers_a_message_
     assert newest("reply:send:s-unknown", T0 + 30) == (False, False)                 # a send that the store lacks
     assert answers_john(ctx.db, chat, f"reply:{APP_EVENT}") is True                  # by a key that the caller has
 
+
+# A chat that left as `moved_on` after John's message comes back when that turn ends held with no reply, so that the
+# hold's line is seen on the page (decision 3 of the first report).
+
+@pytest.mark.parametrize("hold,line", [("no-reply", "Held: no reply yet; check the session"),
+                                       ("uncertain", "Held: input may have landed; check the session")])
+def test_a_chat_out_as_moved_on_comes_back_when_johns_turn_ends_held_with_no_reply(tmp_path, hold, line):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, bound(T0))
+    working = turn(APP_EVENT, T0 + 4, "native:r2", state="waiting")
+    ticks(engine, bound(T0), bound(T0 + 5, [working]))
+    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "moved_on")
+    held = dataclasses.replace(working, state="held", hold=hold)
+    ticks(engine, bound(T0 + 3700, [held]), bound(T0 + 3705, [held]))
+    assert state_of(ctx, CHAT) == ("open", "rest", None)
+    (johns_message,) = [m for m in get_messages(ctx.db, CHAT, None, 10)[0] if m["from"] == "john"]
+    assert (johns_message["delivery"]["state"], johns_message["delivery"]["line"]) == (f"held_{hold.replace('-', '_')}",
+                                                                                      line)
+    assert stream_events(ctx)[-1] == (CHAT, "open")
+
+
+def test_a_chat_that_john_put_down_stays_down_when_his_turn_ends_held(tmp_path):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, bound(T0))
+    working = turn(APP_EVENT, T0 + 4, "native:r2", state="waiting")
+    ticks(engine, bound(T0))
+    put_item(ctx.db, close(get_item(ctx.db, CHAT), "done_for_now", "done_for_now", T0 + 1, TZ), T0 + 1, ctx.tag_key)
+    ticks(engine, bound(T0 + 5, [working]), bound(T0 + 3700, [dataclasses.replace(working, state="held",
+                                                                                 hold="no-reply")]))
+    assert state_of(ctx, CHAT) == ("done_for_now", None, "done_for_now")

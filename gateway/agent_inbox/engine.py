@@ -1082,7 +1082,8 @@ class Engine(Withdrawal, Declared, Currency):
         newest agent message of any source as the store holds it (`store.newest_message`): a row that joins the chat
         before a message it already holds, as one made long before the copy carried the marker may, or one older than a
         prose question's page that John has since read, takes the place its time gives it and brings nothing back (C8.3,
-        "When the chat is shaped again")."""
+        "When the chat is shaped again"). And a chat that had left as `moved_on` is noted so too when a message of
+        John's in it is stored held in this tick, his turn ended with no reply to come (C1.8's rule 10)."""
         session = snap.sessions.get(session_id)
         unproven = not self.ctx.cfg.remote_delivery_proven
         absent = self._absent_from(session_id, snap)
@@ -1117,6 +1118,12 @@ class Engine(Withdrawal, Declared, Currency):
                 continue
             if kept["from"] == "john" and (kept["delivery"] or {}).get("state") == "held_unsent":
                 note_held(self.ctx.db, written["id"], kept)  # logged once, by the write's own row (C8.4)
+            if (kept["from"] == "john" and kept["seq"] > head and _left_as_moved_on(stored)
+                    and str((kept["delivery"] or {}).get("state")).startswith("held_")):
+                # His turn ended held in this tick, with no reply to come: the chat that left while its session
+                # worked on it is noted, for rule 5 to bring back where it is current, so that the hold's line is
+                # seen on the page (C1.8's rule 10)
+                self._new_agent_messages.add(written["id"])
             if kept["from"] == "agent" and kept["rev"] == 1 and kept["seq"] > head:
                 if source_key.startswith(_ROW_KEYS):
                     rows.add(source_key)
@@ -1195,6 +1202,12 @@ class Engine(Withdrawal, Declared, Currency):
         if stored is not None:  # a new wait, with its escapes as shaped
             merged = {**reopen(merged), "since": item["since"], "escapes": copy.deepcopy(item["escapes"])}
         self._store(merged, stored, snap.now)
+
+
+def _left_as_moved_on(stored: dict | None) -> bool:
+    """Whether the stored chat is out of the stream because its session had moved on (C1.8's rule 10)."""
+    return (stored is not None and stored["state"] == "resolved_elsewhere"
+            and (stored["reason"] or {}).get("code") == "moved_on")
 
 
 def _newest_said(chat: dict, messages: list[tuple[str, dict]]) -> tuple[str | None, str | None]:
