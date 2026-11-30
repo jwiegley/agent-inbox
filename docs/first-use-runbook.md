@@ -122,8 +122,11 @@ The request is `docs/requests/2026-11-18-production-vhost-hera.md`. The coordina
   forwarders = []
   factor = "none"
   positron_hosts = []
+  asks_model = "jev"
   TOML
   ```
+
+  As hera's own file stands since 2026-11-30: `positron_hosts` names the four work-only hosts, and `asks_model = "jev"` lets a model's narrow reading decide whether a personal session's chat asks John anything (the gateway's README, the table of keys; it was turned on after one measurement on real turns, recorded in the coordinator's notes). Without the line the fixed rule decides, a sentence that ends in a question mark.
 
   `web_root` is written with its leading `~`, which the gateway expands; the shell does not, inside the quoted here-document. The path is one link that follows the bundle across upgrades, so the line is written once. `port` is 7443, the gateway's default, and the same number hera's vhost proxies to; the line may be left out, and the file then shows six lines.
 
