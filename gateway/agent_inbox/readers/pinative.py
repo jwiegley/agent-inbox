@@ -624,26 +624,30 @@ class PiNative:
 
     async def refresh_local(self) -> None:
         """Read hera's sessions, each in a thread, off the event loop; a file that is the one last read, by its
-        identity, is not read again while its last reading was not `unknown`."""
+        identity, is not read again while its last reading was not `unknown`. A Claude session's file is the one
+        last read only while its listing names the same Claude session too, by which a path is told stale."""
         from agent_inbox.readers import claudenative  # which imports this module
         listed = self._listed()
         self._forget(listed)
         for session in listed.get(HERA, []):
             at = self._ctx.clock.now()
             if session.tool == "claude":
-                path = session.transcript_path
+                path, listed_as = session.transcript_path, (session.claude_session_id,)
                 identify = (claudenative.file_identity, path, self._claude_roots)
                 read = (claudenative.read_local, path, self._claude_roots, session.claude_session_id)
             else:
+                listed_as = ()
                 identify, read = (file_identity, self._roots, session.id), (read_local, self._roots, session.id)
             try:
                 identity = await asyncio.to_thread(*identify)
+                identity = None if identity is None else identity + listed_as
                 before = self._readings.get(session.id)
                 if identity is not None and self._local.get(session.id) == identity and before is not None \
                         and before.state != "unknown":
                     self._at[session.id] = at
                     continue
                 reading, identity = await asyncio.to_thread(*read)
+                identity = None if identity is None else identity + listed_as
             except Exception as error:  # one session that cannot be read is not the others'
                 log_event("pinative.read_failed", session=session.id, error=type(error).__name__.lower())
                 reading, identity = unknown("read-failed"), None
@@ -656,15 +660,15 @@ class PiNative:
     def failing(self) -> dict[str, float]:
         """The remotes whose command is failing, each with the clock's time of the first round of that run of
         failures: the command timed out, did not exit 0, printed no JSON object, could not be started, or could not
-        be made for want of a destination. A round that is got ends the run, and so does the host's having no Pi
-        session left to read, or no listing got, which is the catalog's own to say. Health makes its notice of it,
-        one episode a host (`health.Health._pi_unread`; C11.8's `pi-unread-<host>`)."""
+        be made for want of a destination. A round that is got ends the run, and so does the host's having no
+        session left that a command could read, or no listing got, which is the catalog's own to say. Health makes
+        its notice of it, one episode a host (`health.Health._pi_unread`; C11.8's `pi-unread-<host>`)."""
         return dict(self._failing)
 
     async def refresh_remotes(self) -> None:
-        """Read each remote's sessions, Pi's and Claude's, one command a host, the hosts together. A host with no destination that
-        agent-deck names, and one whose command cannot be made, is not read, and its sessions' readings are
-        `unknown`."""
+        """Read each remote's sessions, Pi's and Claude's, one command a host, the hosts together. A host with no
+        destination that agent-deck names, and one whose command cannot be made, is not read, and its sessions'
+        readings are `unknown`."""
         listed = self._listed()
         self._forget(listed)
         if not self._remote:
