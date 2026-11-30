@@ -379,13 +379,16 @@ def test_a_positron_item_makes_no_call_and_a_personal_ones_call_names_neither_ti
         put_message(ctx.db, message, T0, "disc:9a8b7c6d5e4f3a2b1c0d9e8f", positron)
         return stored
 
+    listed = {session: object()}                             # the catalog lists the session now
+
     async def go():
-        assert asks(ctx, chat(True)) is True                 # Positron's: the fixed rule, at once
+        assert asks(ctx, chat(True), sessions=listed) is True    # Positron's: the fixed rule, at once
+        assert asks(ctx, chat(False), sessions={}) is True       # personal as stored, but listed no more: likewise
         await ctx.asks.drain()
         assert seen == []
-        assert asks(ctx, chat(False)) is None                # personal: asked for, not waited for
+        assert asks(ctx, chat(False), sessions=listed) is None   # personal and listed: asked for, not waited for
         await ctx.asks.drain()
-        assert asks(ctx, chat(False)) is False               # the model's verdict, though the turn ends in "?"
+        assert asks(ctx, chat(False), sessions=listed) is False  # the model's verdict, though the turn ends in "?"
     run(go())
     (request,) = seen
     sent = request["body"].decode()

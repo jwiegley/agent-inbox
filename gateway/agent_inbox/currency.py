@@ -59,6 +59,7 @@ route's reply brings it back (`Withdrawal._chat_evidence`, `executors.conductor.
 """
 import json
 import sqlite3
+from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 from agent_inbox.clock import parse_ts
@@ -190,7 +191,8 @@ def johns_write(op: str, message_id: str | None) -> bool:
     return op != "chat" or message_id is not None
 
 
-def asks(ctx: "Context", item: dict, said: str | None = None, key: str | None = None) -> bool | None:
+def asks(ctx: "Context", item: dict, said: str | None = None, key: str | None = None, *,
+         sessions: Mapping[str, object] | None = None) -> bool | None:
     """Whether `item` asks John something (rule 11): True for every item that the rule does not judge
     (`judged_for_asking`), and for a chat whose newest agent turn answers a message that John himself sent from the app
     (`answers_john`, with `key`, that turn's source key where the caller has it), which is shown whatever it asks and
@@ -201,13 +203,20 @@ def asks(ctx: "Context", item: dict, said: str | None = None, key: str | None = 
     never waits for. `said` is the turn's text where the caller has it, as before its message is stored; else the text
     of the chat's newest agent message in the store.
 
-    The model is given nothing of a Positron item (C1.6), which includes every session that the catalog lacks, nor
-    anything by a gateway that is not production's, whatever reader its context holds, nor a turn of no words: the
-    fixed rule decides each at once."""
+    The model is given nothing of a Positron item (C1.6), nor of a session that the catalog does not list now,
+    whatever the item's stored flag says, since that flag is the session's as the chat was last shaped and the
+    gateway cannot tell whose work an unlisted session's is: `sessions` is the listing of the caller's tick, by
+    session id, and with none given the context's catalog is asked, a context with no catalog listing none. Nor is
+    it given anything by a gateway that is not production's, whatever reader its context holds, nor a turn of no
+    words. The fixed rule decides each at once."""
     if not judged_for_asking(item) or answers_john(ctx.db, item, key):
         return True
     fixed = item["ask"] is not None
     if ctx.asks is None or ctx.cfg.env != "prod" or ctx.cfg.asks_model != "jev" or item["positron"]:
+        return fixed
+    if sessions is None:
+        sessions = {} if ctx.catalog is None else ctx.catalog.sessions()
+    if item["asker"]["session_id"] not in sessions:
         return fixed
     if said is None:
         newest = newest_message(ctx.db, item["id"], "agent")
@@ -337,7 +346,7 @@ class Currency:
             return "session_ended", False
         if chat["chat"]["turn"] == "agent" and standing(self.ctx.db, chat["id"]) is None:
             return "moved_on", True
-        asked = asks(self.ctx, chat, said, key)
+        asked = asks(self.ctx, chat, said, key, sessions=snap.sessions)
         if asked is None:
             return None, True
         return (None, False) if asked else ("nothing_asked", False)

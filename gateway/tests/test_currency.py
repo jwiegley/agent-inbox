@@ -587,7 +587,7 @@ def test_no_usable_answer_leaves_the_fixed_rule_to_decide(tmp_path):
 
 
 def test_a_positron_items_turn_is_never_given_to_the_model(tmp_path):
-    # The session is one that the catalog lacks, which counts as Positron's (C1.6): the fixed rule decides at once.
+    # The session is one that the catalog lists in a Positron group (C1.6): the fixed rule decides at once.
     ctx, model = modelled(tmp_path, lambda turn: 0.92)
     engine = Engine(ctx, bound(T0, discussion=WAITS))
     assert get_item(ctx.db, CHAT) is None
@@ -599,6 +599,43 @@ def test_a_positron_items_turn_is_never_given_to_the_model(tmp_path):
     assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "nothing_asked")
     answered(ctx, model)
     assert model.started == [] and meta_get(ctx.db, VERDICTS) is None
+
+
+def test_the_turn_of_a_session_that_the_catalog_lacks_is_never_given_to_the_model(tmp_path):
+    # A session that the catalog lacks counts as Positron's (C1.6), since the gateway cannot tell whose work it is.
+    ctx, model = modelled(tmp_path, lambda turn: 0.92)
+    sources = bound(T0, discussion=WAITS)
+    assert sources.sessions == {}
+    engine = Engine(ctx, sources)
+    ticks(engine, sources)
+    assert get_item(ctx.db, CHAT)["positron"] is True
+    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "nothing_asked")
+    answered(ctx, model)
+    assert model.started == [] and meta_get(ctx.db, VERDICTS) is None
+
+
+def test_a_chat_stored_personal_whose_session_has_left_the_catalog_is_never_given_to_the_model(tmp_path):
+    # The stored flag says what the session was when the chat was last shaped; the catalog says what it is now.
+    ctx, model = modelled(tmp_path, lambda turn: 0.92)
+    chat = chat_of(ctx, BOUND, ask=None)
+    assert chat["positron"] is False and chat["asker"]["session_id"] == BOUND
+    listed = {BOUND: dataclasses.replace(SESSIONS[ARES], id=BOUND)}
+    assert asks(ctx, chat, WAITS.context, sessions={}) is False            # the fixed rule, at once
+    assert asks(ctx, chat, WAITS.context) is False                         # nor with no catalog to ask
+    assert model.started == [] and ctx.asks._wanted == {}
+    assert asks(ctx, chat, WAITS.context, sessions=listed) is None        # listed now: its reading is asked for
+    assert list(ctx.asks._wanted) == [digest_of(WAITS.context)]
+    # In the tick: the chat is open and personal, its session in no listing, and its newest turn only reports.
+    ctx, model = modelled(tmp_path / "tick", lambda turn: 0.92)
+    put_item(ctx.db, {**chat_of(ctx, BOUND, ask=None), "since": ts(T0 - 3600)}, T0, ctx.tag_key)
+    message = blank_message(CHAT, None, "agent", ts(T0 - 3600))
+    message.update(text=WAITS.context)
+    put_message(ctx.db, message, T0, "disc:said", False)
+    engine = Engine(ctx, listing(T0, sessions={}, reachable=False))
+    ticks(engine, listing(T0, sessions={}, reachable=False), listing(T0 + 5, sessions={}, reachable=False))
+    answered(ctx, model)
+    assert model.started == []
+    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "nothing_asked")
 
 
 def test_the_development_gateway_never_calls_the_model_whatever_it_is_given(tmp_path):
