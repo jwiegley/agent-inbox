@@ -70,6 +70,8 @@ export interface ChatBottomProps {
   pinned?: ComponentChildren;
   // The composer's field, for the screen that puts the focus in it and takes it out.
   composerRef?: Ref<HTMLTextAreaElement>;
+  // The rows the draft takes in that field as it wraps, as the screen measured them.
+  composerWrapped?: number;
   // The listener of a tap on a chip or a quick reply of that word.
   tapWord: (word: string) => () => void;
   // Send's press: the tap's own listener.
@@ -128,7 +130,7 @@ export function ChatBottom(props: ChatBottomProps): VNode {
       ) : (
         <section class="panel">
           <Composer draft={view.draft} sendable={bottom.type === "send"} sending={props.sending} sendWaits={view.sendWaits} standing={view.standing !== null}
-            fieldRef={props.composerRef} onTyped={props.onTyped} onFocus={props.onFocus} onBlur={props.onBlur} onSend={props.onSend} />
+            wrapped={props.composerWrapped} fieldRef={props.composerRef} onTyped={props.onTyped} onFocus={props.onFocus} onBlur={props.onBlur} onSend={props.onSend} />
           <Standing reason={view.standing} />
           <Line line={view.line} />
           <div class="chat-acts">

@@ -370,6 +370,48 @@ test("aSendHeraRefusesReadsItsReasonByTheField", async ({ fresh, guard }, info) 
     lines.splice(0, lines.length, ...lines.filter((line) => line !== "style-src-elem inline" && !/^Refused to apply a stylesheet\b/.test(line)));
 });
 
+// The composer grows with its text as it wraps, and not by line feeds alone (John's item of 2026-11-30: a long line
+// showed its second row cut in half on a phone). A line that wraps is shown whole, on as many rows as it takes; past
+// six rows the field keeps its height and scrolls in itself; and emptied it is one row again. Nothing is sent.
+test("aLongLineGrowsTheComposerAndIsCutNowhere", async ({ fresh }, info) => {
+  const { page, seen } = await ownDevice(fresh, 0);
+  await openChat(page, PROSE);
+  const composer = page.getByTestId("composer");
+  // What the field shows of its text: its rows, and whether its content is taller than its box.
+  const shown = (): Promise<{ rows: number; cut: boolean; height: number }> => composer.evaluate((element) => {
+    const field = element as HTMLTextAreaElement;
+    return { rows: field.rows, cut: field.scrollHeight > field.clientHeight, height: field.getBoundingClientRect().height };
+  });
+  await expect(composer).toHaveAttribute("rows", "1");
+  const one = await shown();
+  try {
+    // A line that wraps at a phone's width, and at any width once it is said four times.
+    const line = "Reply with the single word PONG and nothing else, and say nothing more than that. ";
+    await composer.fill(info.project.name.endsWith("-phone") ? line.trim() : line.repeat(4).trim());
+    await expect.poll(async () => (await shown()).rows, "the rows of a line that wraps").toBeGreaterThan(1);
+    const wrapped = await shown();
+    expect([wrapped.rows < 6, wrapped.cut, wrapped.height > one.height], "a wrapped line is whole, on rows of its own: " + JSON.stringify(wrapped)).toEqual([true, false, true]);
+    // A line feed is a row as before, beside the rows of what wraps.
+    await composer.fill("one\ntwo");
+    await expect(composer).toHaveAttribute("rows", "2");
+    expect((await shown()).cut).toBe(false);
+    // Far more than six rows: the field stops at six, and scrolls in itself.
+    await composer.fill(line.repeat(40).trim());
+    await expect(composer).toHaveAttribute("rows", "6");
+    const full = await shown();
+    expect([full.cut, full.height > wrapped.height, full.height < one.height * 6], "six rows, and the rest scrolls: " + JSON.stringify(full)).toEqual([true, true, true]);
+    expect(await composer.evaluate((element) => getComputedStyle(element).overflowY), "the field scrolls in itself").toMatch(/^(?:auto|scroll)$/);
+    const bottom = await box(page.getByTestId("chat-bottom"));
+    expect(bottom.y, "the bottom stands on the screen").toBeGreaterThan(0);
+  } finally {
+    // The draft is the store's until the composer is emptied.
+    await composer.fill("");
+  }
+  await expect(composer).toHaveAttribute("rows", "1");
+  expect((await shown()).height).toBe(one.height);
+  expect(posted(seen)).toHaveLength(0);
+});
+
 test("row8AQueuedMessageReadsHerasLine", async ({ fresh }) => {
   test.setTimeout(LONG_TEST_MS);
   const { page, seen } = await ownDevice(fresh, 0);

@@ -156,6 +156,7 @@ import type { ChatTaker } from "../keys";
 import { flag } from "../side/SessionRow";
 import { ChatBar } from "./ChatBar";
 import { ChatBottom } from "./ChatBottom";
+import { measuredRows, watchWidth } from "./composerFit";
 import { ConfirmDialog } from "./ConfirmDialog";
 import type { ListScroll } from "./listScroll";
 import { MessageList } from "./MessageList";
@@ -393,6 +394,23 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   const writing = useMemo(() => new Writing(now), [session, id, now]);
   const composer = useRef<HTMLTextAreaElement>(null);
   const takesText = view !== null && view.bottom.type !== "needsPane";
+  // The rows the draft takes in the composer as it wraps (composerFit.ts):
+  // measured before the drawing that holds the text is painted, for each
+  // draft, and again when the field's width changes. The field's rows
+  // follow it by core's rule, and a long line is cut in half no longer.
+  const wrapped = useSignal(1);
+  const draft = view?.draft ?? "";
+  useLayoutEffect(() => {
+    const field = composer.current;
+    wrapped.value = field === null ? 1 : measuredRows(field);
+  }, [wrapped, model, takesText, draft]);
+  useEffect(() => {
+    const field = composer.current;
+    if (field === null) return undefined;
+    return watchWidth(field, () => {
+      wrapped.value = measuredRows(field);
+    });
+  }, [wrapped, model, takesText]);
   void signalOf(writing.changes).value;
   const johnWrites = writing.drawn(takesText);
   // A pointer lifted, or cancelled, outside the chat's root: the window
@@ -687,7 +705,7 @@ export function ChatScreen(props: ChatScreenProps): VNode {
         }} />
       {model !== null && view !== null && (
         <ChatBottom view={view} replies={replies} sending={sending} pinned={<PinnedQuestions questions={questions} sending={sending} hands={hands} />}
-          composerRef={composer} tapWord={tapWord} onSend={send}
+          composerRef={composer} composerWrapped={wrapped.value} tapWord={tapWord} onSend={send}
           onTyped={(text) => {
             model.typed(text);
             return model.view.get().draft;

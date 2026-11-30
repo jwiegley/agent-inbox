@@ -5,8 +5,12 @@
 // screen draws these and calls `run`; it decides nothing.
 //
 // The composer grows with its lines, from one row to six, by the field's
-// `rows`: no script sets a height (4.5), so a line is what a line feed
-// ends, and a long line that wraps is one.
+// `rows`: no script sets a height (4.5). A line is what a line feed ends,
+// and since 2026-11-30 a row that a long line takes as it wraps counts as
+// one too: the screen measures how many rows the text takes in the field
+// (`wrappedRows`, of what ui/chat/composerFit.ts reads there), and the
+// field has the greater of the two counts, to the same six. Past them the
+// field scrolls in itself, as a text area does.
 //
 // A control of the bottom that starts a write, Send, a chip, a quick reply,
 // a confirmation's Send, and on a question pinned over the composer an
@@ -23,11 +27,23 @@ import type { ChatView } from "./model";
 // The most rows the composer grows to (S7.2).
 export const COMPOSER_ROWS = 6;
 
-// The rows of a composer that holds `text`: one for each of its lines, from 1 to COMPOSER_ROWS.
-export function composerRows(text: string): number {
+// The rows of a composer that holds `text`: one for each of its lines, or
+// the rows the text takes in the field as it wraps (`wrapped`), where that
+// is more, from 1 to COMPOSER_ROWS. With no measure the lines alone count.
+export function composerRows(text: string, wrapped: number = 1): number {
   let lines = 1;
   for (let at = text.indexOf("\n"); at !== -1 && lines < COMPOSER_ROWS; at = text.indexOf("\n", at + 1)) lines += 1;
-  return lines;
+  return wrapped > lines ? Math.min(COMPOSER_ROWS, Math.floor(wrapped)) : lines;
+}
+
+// The rows a field's text takes as it wraps, of the height of the field's
+// content (`scrollHeight`, read while the field has one row), the padding
+// above and below it and one line's height, each in CSS pixels: the nearest
+// whole number of lines, since a field of one row is as tall as its least
+// height where that is more than a line. 1 where a measure cannot be read.
+export function wrappedRows(scrollHeight: number, padding: number, lineHeight: number): number {
+  const rows = Math.round((scrollHeight - padding) / lineHeight);
+  return Number.isFinite(rows) && rows > 1 ? rows : 1;
 }
 
 // What leaving the item `id` writes (C3.3, C3.4): `done`, Done for now, for a chat, and `read`, Mark read, for an item that is no chat by its id.

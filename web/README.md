@@ -5497,7 +5497,10 @@ chat's session, each on the item screen's own panel and collapsed while
 John writes (`questions.ts`, `pinned.ts`); the chat's chips, hera's words
 for the newest question; John's own quick replies, a strip that draws
 nothing while his list is empty; the composer, a `textarea` of one to six
-rows, with Send and one line under it for the last send or the connection;
+rows, which follow its line feeds and, since 2026-11-30, the rows its text
+takes as it wraps, measured of the field (`composerFit.ts`), past which it
+scrolls in itself, with Send and one line under it for the last send or
+the connection;
 and Done for now or Next. A chat that takes no text shows hera's reason
 under `Answer in the pane`, with the Pane control. hera's two questions
 before a message goes, `Send as a command?` and a steward's control by what

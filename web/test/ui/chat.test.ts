@@ -699,6 +699,10 @@ describe("the chat's pinned bottom", () => {
     (composer.props.onBlur as (event: unknown) => void)(blur);
     expect(done).toEqual(["send", "focus", "blur"]);
     expect(blurs).toEqual([blur]);
+    // And they follow the rows the text takes in the field as it wraps, which the screen measures and hands in (John's item of
+    // 2026-11-30: a long line's second row was cut in half), to the same six.
+    const wrappedTo = (draft: string, composerWrapped: number): unknown => byTestId(bottom(viewOf({ draft, bottom: { type: "send" } }), { composerWrapped }).nodes, "composer").props.rows;
+    expect([wrappedTo("a long line that wraps", 2), wrappedTo("one\ntwo", 1), wrappedTo("one\ntwo", 4), wrappedTo("a very long line", 40)]).toEqual([2, 2, 4, 6]);
     // The rows follow the lines, to six and no further.
     expect(byTestId(bottom(viewOf({ draft: "1\n2\n3\n4\n5\n6\n7\n8", bottom: { type: "send" } })).nodes, "composer").props.rows).toBe(6);
     // While a send of the bottom's is under way Send is drawn waiting, and takes no second press.

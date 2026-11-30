@@ -55,6 +55,8 @@ export interface ComposerProps {
   sendWaits: boolean;
   // Whether a reason stands against the chat's sends: Send is off, and described by it.
   standing: boolean;
+  // The rows the draft takes in the field as it wraps, as the screen measured them (composerFit.ts); with none given the lines alone count.
+  wrapped?: number;
   // The field's element, for the screen that puts the focus in it and takes it out.
   fieldRef?: Ref<HTMLTextAreaElement>;
   // John's edit of the field: hands the model the field's text, and gives back what the model kept of it.
@@ -81,7 +83,7 @@ export function Composer(props: ComposerProps): VNode {
   };
   return (
     <div class="chat-compose">
-      <textarea class="field" data-testid="composer" data-part="composer" autocomplete="off" rows={composerRows(props.draft)} value={props.draft} aria-label={name}
+      <textarea class="field" data-testid="composer" data-part="composer" autocomplete="off" rows={composerRows(props.draft, props.wrapped)} value={props.draft} aria-label={name}
         ref={props.fieldRef} onInput={typed} onFocus={props.onFocus} onBlur={props.onBlur} />
       <Button variants={["primary"]} icon="send" testid="send" disabled={!props.sendable || props.standing} busy={props.sending || props.sendWaits}
         describedBy={props.standing ? STANDING_ID : undefined} onClick={props.onSend}>{L.send}</Button>
