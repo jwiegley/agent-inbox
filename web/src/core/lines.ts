@@ -491,6 +491,16 @@ export function formStep(step: number, steps: number): string {
 // `Pane` promised a place to answer in.
 export const pane = "Terminal view";
 
+// The owner's ruling of 2026-11-30. A text hera stored before it said `the
+// terminal` for the place where John answers, as a reason kept with an item
+// that left the stream then (`Answered in the pane: 2`), read in hera's
+// words of now: `in the pane` is `at the terminal`. Every other text is
+// itself. hera's stored texts are not rewritten, and the Read list would
+// say the old word for as long as it keeps them, thirty days.
+export function inTodaysWords(served: string): string {
+  return served.replace(/\bin the pane\b/g, "at the terminal");
+}
+
 // The owner's ruling of 2026-11-30. The one line under the title of a session's terminal view: what it is, and where to type.
 export const paneReadOnly = "A read-only picture of the session's terminal. To type, use the terminal itself.";
 

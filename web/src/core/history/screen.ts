@@ -82,7 +82,7 @@ export function historyRow(item: Item, nowMs: number, timeZone: string): History
   const shown = presentRow(item, NO_MARKS, nowMs, timeZone);
   return {
     id: item.id, tag: item.tag, kind: item.kind, positron: item.positron, kindLabel: shown.kindLabel, title: shown.title, host: L.rowHost(shown.host),
-    reason: item.reason?.text ?? null, actions: historyActions(item).map(rowAction),
+    reason: item.reason === null ? null : L.inTodaysWords(item.reason.text), actions: historyActions(item).map(rowAction),
   };
 }
 

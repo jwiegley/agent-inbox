@@ -80,6 +80,11 @@ describe("a row of the history: the plan's own cases", () => {
     expect([historyRow(own, T0, LA).kindLabel, historyRow(own, T0, LA).title]).toEqual(["DIGEST", "gateway"]);
     // An item with no reason has no reason's line.
     expect(historyRow(sample("answered", { reason: null }), T0, LA).reason).toBeNull();
+    // The owner's ruling of 2026-11-30: a reason hera stored before it said `the terminal` reads in its words of now, and every other reason as it was sent.
+    for (const [stored, shown] of [["Answered in the pane", "Answered at the terminal"], ["Answered in the pane: 2", "Answered at the terminal: 2"],
+      ["Changed or answered in the pane; nothing sent", "Changed or answered at the terminal; nothing sent"], ["Answered at the terminal: B", "Answered at the terminal: B"],
+      ["Answered 2 \u00B7 9 s", "Answered 2 \u00B7 9 s"], ["Windowpane cleaned in the panes", "Windowpane cleaned in the panes"]] as const)
+      expect(historyRow(sample("answered", { reason: { code: "answered_in_pane", text: stored, at: "2026-11-07T22:02:00.000Z" } }), T0, LA).reason, stored).toBe(shown);
     // J82: the reasons of an item the Inbox let go by itself read as hera wrote them, as every reason does; no text of them is kept here.
     for (const [code, text] of [["moved_on", "Session moved on"], ["nothing_asked", "Nothing asked"], ["expired", "Expired 14:02"], ["session_ended", "Session ended"]] as const)
       expect(historyRow(sample("answered", { state: code === "expired" ? "cleared" : "resolved_elsewhere", answer: null, reason: { code, text, at: "2026-11-07T22:02:00.000Z" } }), T0, LA), code)
