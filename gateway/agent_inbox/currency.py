@@ -35,7 +35,10 @@ Rule 11, nothing asked (`asks`): a chat that a discussion binds whose newest age
 newest agent message that ends in a question mark (`shape.chats.prose_ask`). A declared chat and a prose question
 that the scanner paged are not judged (`judged_for_asking`): what a session declared, and what the scanner's own
 reader took for a question, asks by that. Nor is a chat of the direct route's own, which holds John's own
-conversation with a session and comes back with any reply to an ask of his.
+conversation with a session and comes back with any reply to an ask of his. And no chat is judged while its newest
+agent turn is the reply to a message that John himself sent from the app (`answers_john`; the coordinator's ruling
+11): that reply always brings the chat back, on every route, and the chat then leaves by Done for now, by rule 9,
+or by rule 10 when its session goes on to something else.
 
 Where gateway.toml says `asks_model = "jev"`, a model reads the turn in place of the fixed rule (`asksmodel`; the
 coordinator's rulings 1 to 3): never for a Positron item, never in development, never awaited in the tick, and one
@@ -78,6 +81,8 @@ NOTICE_DAY_S = 86400.0  # rule 12: an event's notice, and one whose condition is
 # call, the ruling on this module's first report): each says that something John did not do was done in his name
 # or to his gateway, and stays until he reads it or its condition clears.
 SECURITY_CHECKS = ("answer-unsigned", "roster-unseen", "build-unapproved", "breaker", "router-drift", "ha-refused")
+_SEND_REPLY = "reply:send:"  # the source key's head of a reply to a send of the direct route's (`SEND_REPLY_KEY`)
+_APP_TURN_REPLY = "reply:app:"  # and of the reply to a discussion's turn whose event is the app's (C8.4)
 READING_BACK_S = 3600.0  # rule 11: a chat stored closed while the model's reading was to come is looked at this long
 
 
@@ -146,19 +151,55 @@ def judged_for_asking(item: dict) -> bool:
             and item["native"].get("kind") != "question")
 
 
-def asks(ctx: "Context", item: dict, said: str | None = None) -> bool | None:
+def answers_john(db: sqlite3.Connection, chat: dict, key: str | None = None) -> bool:
+    """Whether the newest agent turn of `chat` is the reply to a message that John himself sent from the app (the
+    coordinator's ruling 11): he asked for it and waits on it, so it is shown whether or not it asks. The gateway
+    knows it by the source key that the reply is stored under, which names what it answers (C2.2, C8.3, C8.6):
+
+    - `reply:<event>` with an event of the app's, `app:<device>:<message id>` or a notification's
+      `app:ha:<iphone|watch>:<message id>` (C8.4): the reply that the discussion's worker matched to a turn which
+      the app submitted. A turn whose event is a Discord message's id was written on Discord, and its reply is no
+      reply to a message from the app;
+    - `reply:send:<send id>` (`executors.discussion.SEND_REPLY_KEY`) of a send of the direct route's that typed a
+      write of John's (`johns_write`): his message, a Send again, More, Digest, an answer or a drop typed to a
+      steward, a declared poll's label, and the text of a No, then chat. The reply to a continuation that typed
+      nothing of his, a Chat on a menu's, answers no message of his, nor does a send that the store lacks.
+
+    `key` is the source key of the chat's newest agent message where the caller has it, as before the message is
+    stored; else the store's newest agent message of the chat is read. False for a chat with none."""
+    if key is None:
+        newest = newest_message(db, chat["id"], "agent")
+        if newest is None:
+            return False
+        key = newest[0]
+    if key.startswith(_SEND_REPLY):
+        row = db.execute("SELECT op, message_id FROM conductor_sends WHERE send_id = ?",
+                         (key.removeprefix(_SEND_REPLY),)).fetchone()
+        return row is not None and johns_write(row["op"], row["message_id"])
+    return key.startswith(_APP_TURN_REPLY)
+
+
+def johns_write(op: str, message_id: str | None) -> bool:
+    """Whether a send of the direct route's, by its `op` and the message it names, typed a write of John's own into
+    its session: every send but a continuation that names no message of his, which types nothing (C8.8)."""
+    return op != "chat" or message_id is not None
+
+
+def asks(ctx: "Context", item: dict, said: str | None = None, key: str | None = None) -> bool | None:
     """Whether `item` asks John something (rule 11): True for every item that the rule does not judge
-    (`judged_for_asking`). For one it does, the fixed rule, that its `ask` is not null, unless the context has the
-    model's reader (`Context.asks`, there only where gateway.toml says `asks_model = "jev"`): then the verdict kept
-    for its newest agent turn (`asksmodel.AsksReader.verdict`), the model's, or the fixed rule's where the model
-    gave no usable answer; and None while that turn's reading is still to come, which this call asks for and never
-    waits for. `said` is the turn's text where the caller has it, as before its message is stored; else the text
+    (`judged_for_asking`), and for a chat whose newest agent turn answers a message that John himself sent from the app
+    (`answers_john`, with `key`, that turn's source key where the caller has it), which is shown whatever it asks and
+    is never given to the model. For any other judged item, the fixed rule, that its `ask` is not null, unless the
+    context has the model's reader (`Context.asks`, there only where gateway.toml says `asks_model = "jev"`): then the
+    verdict kept for its newest agent turn (`asksmodel.AsksReader.verdict`), the model's, or the fixed rule's where the
+    model gave no usable answer; and None while that turn's reading is still to come, which this call asks for and
+    never waits for. `said` is the turn's text where the caller has it, as before its message is stored; else the text
     of the chat's newest agent message in the store.
 
     The model is given nothing of a Positron item (C1.6), which includes every session that the catalog lacks, nor
     anything by a gateway that is not production's, whatever reader its context holds, nor a turn of no words: the
     fixed rule decides each at once."""
-    if not judged_for_asking(item):
+    if not judged_for_asking(item) or answers_john(ctx.db, item, key):
         return True
     fixed = item["ask"] is not None
     if ctx.asks is None or ctx.cfg.env != "prod" or ctx.cfg.asks_model != "jev" or item["positron"]:
@@ -258,13 +299,15 @@ class Currency:
             return None if p.holds is None else page["native"]["dedupe_key"] in p.holds
         return False
 
-    def _kept_out(self, chat: dict, snap: Snapshot, *, gone: bool | None = None,
-                  said: str | None = None) -> tuple[str | None, bool]:
+    def _kept_out(self, chat: dict, snap: Snapshot, *, gone: bool | None = None, said: str | None = None,
+                  key: str | None = None) -> tuple[str | None, bool]:
         """What keeps `chat`, a `chat:` item, out of the stream, as C1.5's code, and whether its entering waits on
         something that may pass with no new message of the agent's: `session_ended`, its session gone (`gone`,
         read here when not given); `moved_on`, its turn the agent's, which passes when that turn is finished,
         unless a declaration stands on it, whose own rule judges it (C8.12); `nothing_asked`, its newest agent
-        turn asking nothing (`asks`, with `said`, that turn's text where the caller has it). (None, True) says
+        turn asking nothing (`asks`, with `said` and `key`, that turn's text and its source key where the caller
+        has them), which a reply to a message of John's own from the app never is (`answers_john`). (None, True)
+        says
         that nothing is known against the chat yet, but that the model's reading of its newest turn is still to
         come: an open chat stays, since nothing leaves on doubt, and one out of the stream waits there, since
         nothing enters to leave at once. (None, False) for a chat that may be in the stream.
@@ -276,20 +319,20 @@ class Currency:
             return "session_ended", False
         if chat["chat"]["turn"] == "agent" and standing(self.ctx.db, chat["id"]) is None:
             return "moved_on", True
-        asked = asks(self.ctx, chat, said)
+        asked = asks(self.ctx, chat, said, key)
         if asked is None:
             return None, True
         return (None, False) if asked else ("nothing_asked", False)
 
-    def _entering(self, chat: dict, snap: Snapshot, said: str | None = None) -> dict:
+    def _entering(self, chat: dict, snap: Snapshot, said: str | None = None, key: str | None = None) -> dict:
         """`chat`, a new chat that the store does not hold yet, as it is first stored: as it is, in the stream, or
         closed `resolved_elsewhere` for the reason that keeps it out (`_kept_out`), so that a chat which is not
         current is listed in the history and never shown in the stream (the coordinator's ruling 10). One whose
         reading by the model is still to come is stored closed as asking nothing meanwhile, and enters once the
         reading says that it asks (`Withdrawal._chat_evidence`, which registration notes it for, and
-        `_reading_back` after a restart). `said` is its newest agent turn's text, which the store does not hold
-        yet."""
-        code, waits = self._kept_out(chat, snap, said=said)
+        `_reading_back` after a restart). `said` and `key` are its newest agent turn's text and source key, which
+        the store does not hold yet."""
+        code, waits = self._kept_out(chat, snap, said=said, key=key)
         if code is None and not waits:
             return chat
         return close(chat, "resolved_elsewhere", code or "nothing_asked", snap.now, self.ctx.cfg.tz,

@@ -1103,7 +1103,7 @@ class Engine(Withdrawal, Declared, Currency):
             item = {**item, "chat": {**item["chat"], "turn": "agent"}}
         merged = merge(stored, item)
         if stored is None:  # a chat that is not current is never shown in the stream (C1.8, "Currency")
-            merged = self._entering(merged, snap, _newest_text(item, messages))
+            merged = self._entering(merged, snap, *_newest_said(item, messages))
         written = self._store(merged, stored, snap.now)
         rows = set()  # the rows' messages that the store did not hold
         for source_key, message in messages:
@@ -1197,13 +1197,14 @@ class Engine(Withdrawal, Declared, Currency):
         self._store(merged, stored, snap.now)
 
 
-def _newest_text(chat: dict, messages: list[tuple[str, dict]]) -> str | None:
-    """The text of the newest agent message of `chat` among `messages`, a chat's shaping, before the store holds
-    them: the last of the agent's at the chat's `last_agent_at`, as the shaper takes its newest; None where the
-    chat reads from a message that is not among them (`_reading_newest`), which the store holds already."""
+def _newest_said(chat: dict, messages: list[tuple[str, dict]]) -> tuple[str | None, str | None]:
+    """The text and the source key of the newest agent message of `chat` among `messages`, a chat's shaping, before
+    the store holds them: the last of the agent's at the chat's `last_agent_at`, as the shaper takes its newest;
+    (None, None) where the chat reads from a message that is not among them (`_reading_newest`), which the store
+    holds already."""
     at = chat["chat"]["last_agent_at"]
-    found = [made["text"] for _, made in messages if made["from"] == "agent" and made["at"] == at]
-    return found[-1] if found else None
+    found = [(made["text"], key) for key, made in messages if made["from"] == "agent" and made["at"] == at]
+    return found[-1] if found else (None, None)
 
 
 def _reading_newest(db: sqlite3.Connection, chat: dict, messages: list[tuple[str, dict]]) -> dict:

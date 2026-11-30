@@ -14,7 +14,7 @@ from agent_inbox.executors.discussion import delivery
 from agent_inbox.model import blank_message
 from agent_inbox.readers.catalog import HostState, parse_session
 from agent_inbox.readers.routerstore import RouterRow
-from agent_inbox.store import get_item, put_item, put_message
+from agent_inbox.store import get_item, get_messages, put_item, put_message
 from tests.fakes import FakeSources
 from tests.helpers import make_ctx, router_row, run, session_item
 
@@ -821,3 +821,75 @@ def test_the_first_tick_after_the_upgrade_closes_dozens_at_once_and_notifies_for
     assert len(lines) == 2 and all(line.startswith("Session ended \u00b7 ") for line in lines)
     assert len(posts) == 4 and sorted(post["op"] for post in posts) == ["clear", "clear", "notify", "notify"]
     assert ctx.db.execute("SELECT count(*) FROM notifications").fetchone()[0] == 2
+
+
+# The coordinator's ruling 11: the reply to a message that John himself sent from the app always brings the chat
+# back, on every route, and rule 11 does not judge the chat while that reply is its newest agent turn.
+
+from agent_inbox.currency import answers_john  # noqa: E402
+
+APP_EVENT = "app:7c1e2b9a40d3:4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"   # a turn that the app's device made (C8.4)
+HA_EVENT = "app:ha:iphone:5d3e0b2f-9c4e-4a7b-8d2f-3e4f5a6b7c8d"       # and one from a notification's reply
+
+
+@pytest.mark.parametrize("event,back", [(APP_EVENT, True), (HA_EVENT, True), ("1435990000000000000", False)])
+def test_a_report_only_reply_to_johns_own_message_from_the_app_brings_the_bound_chat_back_and_it_stays(tmp_path, event,
+                                                                                                     back):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, bound(T0))
+    working = turn(event, T0 + 4, "native:r2", state="waiting")
+    ticks(engine, bound(T0), bound(T0 + 5, [working]))
+    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "moved_on")
+    done = dataclasses.replace(working, state="done", result="Done: the append path is settled.")
+    ticks(engine, bound(T0 + 10, [done]), bound(T0 + 15, [done]), bound(T0 + 20, [done]))
+    # A reply to what he wrote on Discord is no reply to a message from the app: rule 11 judges it as before.
+    assert state_of(ctx, CHAT) == (("open", "rest", None) if back else ("resolved_elsewhere", None, "moved_on"))
+    if back:
+        assert get_item(ctx.db, CHAT)["ask"] is None and answers_john(ctx.db, get_item(ctx.db, CHAT))
+
+
+def test_the_chat_that_holds_his_answer_still_leaves_when_the_session_goes_on_and_when_it_says_more(tmp_path):
+    ctx = make_ctx(tmp_path)
+    done = turn(APP_EVENT, T0 + 4, "native:r2", result="Done: the append path is settled.")
+    engine = Engine(ctx, bound(T0, [done]))
+    ticks(engine, bound(T0, [done]), bound(T0 + 5, [done]))
+    assert state_of(ctx, CHAT) == ("open", "rest", None)             # his answer, shown though it asks nothing
+    ticks(engine, bound(READ_AT, [done], read_of("pending", "native:r2")))
+    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "moved_on")   # rule 10 still takes it
+
+    ctx = make_ctx(tmp_path / "more")
+    engine = Engine(ctx, bound(T0, [done]))
+    ticks(engine, bound(T0, [done]))
+    later = turn("1435990000000000001", T0 + 8, "native:r3", result="The index is rebuilt too.")
+    ticks(engine, bound(T0 + 10, [done, later]))                     # a newer agent turn, which answers no message of his
+    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "nothing_asked")
+
+
+def test_how_the_gateway_knows_that_a_chats_newest_agent_turn_answers_a_message_of_johns(tmp_path):
+    ctx = make_ctx(tmp_path)
+    chat = chat_of(ctx, ARES, ask=None)
+
+    def newest(key, at):
+        message = blank_message(chat["id"], None, "agent", ts(at))
+        message.update(text="Done.")
+        put_message(ctx.db, message, at, key, False)
+        return answers_john(ctx.db, chat), asks(ctx, chat)
+
+    def sent(send_id, op, message_id):
+        ctx.db.execute("INSERT INTO conductor_sends (send_id, session_id, chat_id, message_id, op, prompt, state) "
+                       "VALUES (?, ?, ?, ?, ?, 'x', 'replied')", (send_id, ARES, chat["id"], message_id, op))
+
+    assert (answers_john(ctx.db, chat), asks(ctx, chat)) == (False, False)          # no message at all
+    assert newest("disc:9a8b7c6d5e4f3a2b1c0d9e8f", T0 + 1) == (False, False)         # a discussion's opening
+    assert newest("reply:1435990000000000000", T0 + 2) == (False, False)             # the reply to a turn from Discord
+    assert newest(f"reply:{APP_EVENT}", T0 + 3) == (True, True)                      # to a turn from the app
+    assert newest("later:9a8b7c6d5e4f3a2b1c0d9e8f:0123456789abcdef", T0 + 4) == (False, False)
+    assert newest(f"reply:{HA_EVENT}", T0 + 5) == (True, True)                       # to a notification's reply
+    for n, (op, message_id, his) in enumerate([("message", "m-1", True), ("resend", "m-2", True), ("more", None, True),
+                                               ("digest", None, True), ("answer", None, True), ("drop", None, True),
+                                               ("chat", "m-3", True), ("chat", None, False)]):
+        sent(f"s-{n}", op, message_id)                                                # the direct route's sends
+        assert newest(f"reply:send:s-{n}", T0 + 10 + n) == (his, his), op
+    assert newest("reply:send:s-unknown", T0 + 30) == (False, False)                 # a send that the store lacks
+    assert answers_john(ctx.db, chat, f"reply:{APP_EVENT}") is True                  # by a key that the caller has
+
