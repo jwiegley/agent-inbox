@@ -1,0 +1,346 @@
+"""Claude Code's own record of a question that is open (the contracts' C8.14): the `AskUserQuestion` call of a
+Claude session that no result answers yet, read from the session's transcript and never from its screen.
+
+The transcript is the file that agent-deck's listing names as the session's `transcript_path`, a `.jsonl` whose name
+is the Claude session's id. Its lines are JSON objects. Only a line whose `type` is `assistant` or `user`, and whose
+`isSidechain` is not true, is a line of the session's own conversation; every other line is the program's own
+(`last-prompt`, `custom-title`, `mode`, `permission-mode`, `system`, `api-request-blob` and the rest), added again at
+every turn, and an `api-request-*` line carries COPIES of calls and of results, which are never taken for the real
+ones: only a line's own `type` says what it is.
+
+An `assistant` line holds one content block of a model's message, and the lines of one message share its
+`message.id`: a turn. A question is a block `{"type": "tool_use", "id", "name": "AskUserQuestion", "input":
+{"questions": [...]}}`. It is answered, or dismissed, when a later `user` line holds a `tool_result` block whose
+`tool_use_id` is the call's id. Results of the turn's other calls are appended while the question is still open,
+and other lines stand between a call and its result, so ids are matched and "the newest message" is never the test.
+
+`judge` reads the lines of a transcript's tail and gives one of three readings, as the Pi reader's does
+(`readers.pinative.Reading`): `pending`, with the call; `none`; `unknown`, the read proved nothing, on which nothing
+is opened and nothing is closed. What it rests on: the model writes no further message until every call of its last
+one has its result, so a call can be open only in the session's newest turn; and the lines of one turn stand
+together, no other turn's line among them. What it holds to:
+
+- **Pending** is claimed only for a call whose line the tail holds, of the newest turn, that no result in the tail
+  names, where every line after it was read.
+- **None** is claimed only where the tail shows the whole of the newest turn, or that it asked for no tool. It
+  shows the whole of a turn that begins in it: one whose first line there stands after a line of another turn's.
+  A message that the model ended by itself (`stop_reason` `end_turn`) called no tool. And a whole file hides
+  nothing.
+- **Unknown** is everything else: a tail that does not show where the newest turn began (the call's line may
+  stand just before it, its siblings' results being all that the tail holds), and a line of the conversation that
+  could not be read, until a turn begins after a later line of another turn's, or a message ends by itself: it may
+  have been the call's result, or a call of the turn that follows it.
+
+A prompt of John's proves nothing either way and is not read: it does not end a question, which a result or the
+model's next message ends, and it does not show where a turn begins.
+
+**Which lines are read.** A line of the conversation holds `"type": "assistant"` or `"type": "user"` as text,
+whatever the space about the colon, and a line that says the session went on in another file holds
+`"continuedInSessionId"`. A line with none of the three (SPOKEN) can be neither, whatever else it is, and is passed
+over unparsed: the program's own lines are most of a transcript's bytes, and the largest. A line with one of them is
+parsed, and only its own `type` says what it is.
+
+`read_local` reads a session of this host from the file system, with the care that the Pi reader takes: the path
+must be one of Claude's own tree (`path_ok`), the file a regular file of this user's and no symbolic link, opened
+without following a link and without blocking, and the opened file the one that was listed. A path that names
+another session's file than the one the listing says the session now has, after `/clear`, `/branch` or a forked
+resume, is stale and proves nothing (`stale`). A session on another host is read by the Pi reader's one command a
+host (`readers.pinative`), which takes a path for each Claude session; `remote_path_ok` says which paths may be
+given to it, and its script refuses every other whatever it is given.
+"""
+import os
+import re
+import stat
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from agent_inbox.clock import zoned_seconds
+from agent_inbox.readers.pinative import NONE, Reading, _entry_of, tail_lines, unknown
+
+if TYPE_CHECKING:
+    from agent_inbox.config import Config
+
+ASK_TOOL = "AskUserQuestion"
+# The most of a transcript's end that is looked through, here and on a remote: lines of 950 kB are ordinary, so
+# this holds four of the largest seen.
+TAIL_BYTES = 4 * 1024 * 1024
+LINE_MOST = TAIL_BYTES  # a line longer than this is not parsed: what it holds is not known
+# Of the lines of the conversation in a remote transcript's tail, the most that its host sends: the last of them.
+REMOTE_SENT_BYTES = 1024 * 1024
+# What one Claude session may add to a remote command's output at the most: those lines as JSON strings, each byte
+# at most two (a quote or a backslash escaped) and each line three more. The command's sessions are chosen so that
+# their sum stays under its bound (`readers.pinative.REMOTE_OUTPUT_MOST`).
+REMOTE_SESSION_BYTES = 2 * REMOTE_SENT_BYTES + 64 * 1024
+# What a line of the conversation, or one that says the session left the file, holds as text (the module's "Which
+# lines are read"). The remote script's `grep` says the same in its own dialect (`readers.pinative.REMOTE_SCRIPT`).
+SPOKEN = r'"type"\s*:\s*"(?:assistant|user)"|"continuedInSessionId"'
+_SPOKEN = {bytes: re.compile(SPOKEN.encode()), str: re.compile(SPOKEN)}
+PATH_MOST = 1024  # the longest path that is read, or given to a remote shell
+# Claude's own two trees under a home, in which alone a transcript is read (the reconnaissance's S).
+CLAUDE_ROOTS = (Path.home() / ".config" / "claude", Path.home() / ".claude")
+_UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+_NAME = re.compile(_UUID + r"\.jsonl")
+# A path that may be given to a remote shell: absolute; each part of letters, digits and `. _ @ + -` alone, so that
+# it holds no space, no quote, no `$`, no backquote, no glob's character, no `;`, `|`, `&`, `<` or `>`, no
+# backslash, no colon (the command's own separator) and nothing beyond ASCII; a part `.config/claude` or `.claude`
+# in it; and its name a Claude session's id and `.jsonl`. No part is `.` or `..` (checked beside it).
+_REMOTE_PATH = re.compile(r"/(?:[A-Za-z0-9._@+-]+/)*?(?:\.config/claude|\.claude)/(?:[A-Za-z0-9._@+-]+/)*" + _UUID
+                          + r"\.jsonl")
+
+
+@dataclass(frozen=True)
+class Question:
+    """One question of a call, its words as the session wrote them, not yet sanitized: its text, its `header`, its
+    options in order, each its label and its description or None, and whether it takes several (`multiSelect`)."""
+    question: str
+    header: str | None
+    options: tuple[tuple[str, str | None], ...]
+    multiple: bool
+
+
+@dataclass(frozen=True)
+class Asked:
+    """One open `AskUserQuestion` call: its id, the time of its line where that can be read, and its questions,
+    one to four as the tool takes them; none where its input is out of its form, which still says that a question
+    is open."""
+    call_id: str
+    asked_at: float | None
+    questions: tuple[Question, ...]
+
+
+def roots_of(cfg: "Config") -> tuple[Path, ...]:
+    """Where the gateway of `cfg` reads transcripts: Claude's own two trees in production (CLAUDE_ROOTS); in
+    development one directory of the development fleet's under the state directory, so that no gateway but
+    production's reads a real session's transcript."""
+    return CLAUDE_ROOTS if cfg.env == "prod" else (cfg.state_dir / "fleet" / "claude",)
+
+
+# The reading of a transcript's lines.
+
+def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
+    """The reading of a transcript's lines, oldest first; `whole` says that they are all of the file's, and not
+    only its tail's (the module's three rules).
+
+    Read in order, with what stands so far: the turn that is the newest, by its `message.id`; the questions of it;
+    the ids that results name; whether the tail shows the whole of that turn; and whether a line since could not
+    be read.
+
+    - A line that holds none of SPOKEN is the program's own and changes nothing, and so does a sidechain's, and
+      every other line that is a JSON object and neither an `assistant` nor a `user` line.
+    - An `assistant` line of a `message.id` other than the newest turn's begins a turn: the questions of every
+      turn before it are over. The tail shows the whole of it where an assistant's line of another turn stands
+      before it in the tail, or the file is whole. A question of its content is kept. A line whose message ended
+      by itself (`stop_reason` `end_turn`) says that its turn called no tool: nothing is open, whatever stood
+      before.
+    - A `user` line's `tool_result` blocks name the calls that they answer or dismiss. Nothing else of it is read:
+      a result begins no turn (where tools run as their calls stream, one may stand before a later call of its
+      own turn), and neither does a prompt.
+    - A line that says the session continued in another file (`continuedInSessionId`) ends everything: the file is
+      one that nobody writes any more.
+    - A line that holds one of SPOKEN and is too long to parse, is no JSON object, or is an `assistant` or `user`
+      line out of its form, could have been a call or its result: nothing is known from it on until a turn
+      begins after a later assistant's line of another turn, or a message ends by itself.
+
+    `unknown` where a line could not be read so; else `pending` with the first question of the newest turn that no
+    result names; else `none` where the file was left, or the tail shows the whole of the newest turn; else
+    `unknown`."""
+    turn: str | None = None  # the newest turn's `message.id`
+    asked: dict[str, Asked] = {}
+    results: set[str] = set()
+    shown = whole  # whether the tail shows the whole of the newest turn, or that it called no tool
+    seen = False  # whether an assistant's line was read in the tail so far
+    doubt = False
+    since_bad = 0  # the assistant's lines read since the line that could not be
+    left = False
+    for line in lines:
+        if len(line) <= LINE_MOST and _SPOKEN[bytes if isinstance(line, bytes) else str].search(line) is None:
+            continue
+        entry = _entry_of(line, LINE_MOST)
+        if entry is None:
+            doubt, since_bad = True, 0
+            continue
+        kind = entry.get("type")
+        if kind not in ("assistant", "user"):
+            if isinstance(entry.get("continuedInSessionId"), str):
+                left, asked, doubt = True, {}, False
+            continue
+        if entry.get("isSidechain") is True:
+            continue
+        message = entry.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        if kind == "user":
+            if isinstance(content, list):
+                results.update(block["tool_use_id"] for block in content if isinstance(block, dict)
+                               and block.get("type") == "tool_result" and isinstance(block.get("tool_use_id"), str))
+            elif not isinstance(content, str):
+                doubt, since_bad = True, 0
+            continue
+        turn_id = message.get("id") if isinstance(message, dict) else None
+        if not (isinstance(turn_id, str) and turn_id) or not isinstance(content, list):
+            doubt, since_bad = True, 0
+            continue
+        if turn_id != turn:
+            if since_bad:
+                doubt = False  # the line that could not be read stands before a line of an earlier turn
+            turn, asked, shown, left = turn_id, {}, whole or seen, False
+        seen = True
+        since_bad += 1
+        asked.update(_asked(entry, content))
+        if message.get("stop_reason") == "end_turn":
+            shown, doubt = True, False
+    if doubt:
+        return unknown("bad-line")
+    live = [one for call_id, one in asked.items() if call_id not in results]
+    if live:
+        return Reading("pending", live[0])
+    return NONE if left or shown else unknown("no-turn-start")
+
+
+def _asked(entry: dict, content: list) -> dict[str, Asked]:
+    """The `AskUserQuestion` calls of an assistant's line, by their ids, in order."""
+    at = entry.get("timestamp")
+    asked_at = zoned_seconds(at) if isinstance(at, str) else None
+    found = {}
+    for block in content:
+        if (isinstance(block, dict) and block.get("type") == "tool_use" and block.get("name") == ASK_TOOL
+                and isinstance(block.get("id"), str) and block["id"]):
+            found.setdefault(block["id"], Asked(block["id"], asked_at, _questions(block.get("input"))))
+    return found
+
+
+def _questions(given: object) -> tuple[Question, ...]:
+    """The questions of a call's input: each with its `question`, its `header`, its `options` and `multiSelect`,
+    which is false where it is absent. One with no text is left out, as is an input in any other form; an option's
+    `preview` is not read, the item being answered in the pane, where the dialog shows it."""
+    questions = given.get("questions") if isinstance(given, dict) else None
+    found = []
+    for one in questions if isinstance(questions, list) else ():
+        if isinstance(one, dict) and _text(one.get("question")) is not None:
+            found.append(Question(one["question"], _text(one.get("header")), _options(one.get("options")),
+                                  one.get("multiSelect") is True))
+    return tuple(found)
+
+
+def _text(value: object) -> str | None:
+    return value if isinstance(value, str) and value.strip() else None
+
+
+def _options(value: object) -> tuple[tuple[str, str | None], ...]:
+    """A question's options, each `{"label", "description"}`, or a plain label; one in any other form, or with no
+    label, is left out."""
+    found = []
+    for one in value if isinstance(value, list) else ():
+        if isinstance(one, str) and one.strip():
+            found.append((one, None))
+        elif isinstance(one, dict) and _text(one.get("label")) is not None:
+            found.append((one["label"], _text(one.get("description"))))
+    return tuple(found)
+
+
+# The path that a listing gives.
+
+def _parts_ok(path: str) -> bool:
+    return len(path) <= PATH_MOST and not any(part in (".", "..", "") for part in path.split("/")[1:])
+
+
+def remote_path_ok(path: object) -> bool:
+    """Whether `path`, a remote listing's `transcript_path`, may be given to that host's shell (_REMOTE_PATH): an
+    absolute path of safe characters alone, with a part `.config/claude` or `.claude`, no part `.` or `..`, none
+    empty, its name a Claude session's id and `.jsonl`, PATH_MOST characters at most. Whose home it is under the
+    gateway cannot know: the far script holds it to its own."""
+    return isinstance(path, str) and _REMOTE_PATH.fullmatch(path) is not None and _parts_ok(path)
+
+
+def path_ok(path: object, roots: Sequence[Path]) -> bool:
+    """Whether `path` is one that this host reads: absolute, under one of `roots` as it is written, with no part
+    `.` or `..` and none empty, and its name a Claude session's id and `.jsonl`."""
+    if not isinstance(path, str) or not path.startswith("/") or not _parts_ok(path):
+        return False
+    return _NAME.fullmatch(path.rpartition("/")[2]) is not None and any(
+        path.startswith(str(root).rstrip("/") + "/") for root in roots)
+
+
+def stale(path: str, claude_id: str | None) -> bool:
+    """Whether `path` names another session's file than the one that the listing says the session now has: its
+    name is not `claude_id` and `.jsonl`. After `/clear`, `/branch` or a forked resume the session writes a new
+    file under a new id; a listing that names the new id beside the old path names a file that nobody writes any
+    more. A listing that names no id says nothing of it."""
+    return bool(claude_id) and path.rpartition("/")[2] != f"{claude_id}.jsonl"
+
+
+# A session of this host.
+
+def _listed(path: object, roots: Sequence[Path]) -> tuple[Path, os.stat_result] | Reading:
+    """The transcript at `path` with its status as listed, or the `unknown` reading that says why it is not read:
+    `no-path` for no path at all, `path-refused` for one outside Claude's tree or out of its form, `no-file` where
+    there is none, `file-not-owned` for what is no regular file of this user's, a symbolic link among them."""
+    if not isinstance(path, str) or not path:
+        return unknown("no-path")
+    if not path_ok(path, roots):
+        return unknown("path-refused")
+    try:
+        listed = os.lstat(path)
+    except FileNotFoundError:
+        return unknown("no-file")
+    except OSError:
+        return unknown("file-unreadable")
+    if not stat.S_ISREG(listed.st_mode) or listed.st_uid != os.getuid():
+        return unknown("file-not-owned")
+    return Path(path), listed
+
+
+def read_file(path: Path, listed: os.stat_result) -> Reading:
+    """The reading of the transcript at `path`, which `listed` is the status of: opened without following a link
+    and without blocking, read only where the file opened is the one listed, a regular file of this user's, and
+    judged by its last TAIL_BYTES."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    except OSError:
+        return unknown("file-unreadable")
+    try:
+        # Checked on the descriptor itself, before any file object is made of it (`os.fdopen` refuses a directory
+        # and leaves the descriptor open).
+        opened = os.fstat(fd)
+        same = (stat.S_ISREG(opened.st_mode) and opened.st_uid == os.getuid()
+                and (opened.st_dev, opened.st_ino) == (listed.st_dev, listed.st_ino))
+        file = os.fdopen(fd, "rb") if same else None
+    except BaseException as error:
+        os.close(fd)
+        if isinstance(error, OSError):
+            return unknown("file-unreadable")
+        raise
+    if file is None:
+        os.close(fd)
+        return unknown("file-changed")
+    try:
+        with file:
+            start = max(0, opened.st_size - TAIL_BYTES)
+            file.seek(start)
+            data = file.read(TAIL_BYTES)
+    except OSError:
+        return unknown("file-unreadable")
+    return judge(tail_lines(data, whole=start == 0), whole=start == 0)
+
+
+def read_local(path: object, roots: Sequence[Path], claude_id: str | None) -> tuple[Reading, tuple | None]:
+    """The reading of the session of this host whose listing gives `path` as its transcript and `claude_id` as its
+    Claude session, and the identity of the file that was read, its device, its inode, its size and its
+    modification time, None where none was."""
+    found = _listed(path, roots)
+    if isinstance(found, Reading):
+        return found, None
+    if stale(str(path), claude_id):
+        return unknown("stale-path"), None
+    listed = found[1]
+    return read_file(found[0], listed), (listed.st_dev, listed.st_ino, listed.st_size, listed.st_mtime_ns)
+
+
+def file_identity(path: object, roots: Sequence[Path]) -> tuple | None:
+    """The identity that `read_local` gives of the transcript as it now stands; None where it has none."""
+    found = _listed(path, roots)
+    if isinstance(found, Reading):
+        return None
+    listed = found[1]
+    return listed.st_dev, listed.st_ino, listed.st_size, listed.st_mtime_ns
