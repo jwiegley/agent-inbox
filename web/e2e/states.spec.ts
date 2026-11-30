@@ -451,6 +451,68 @@ test("aTallPanelLeavesWhatScrollsARoomUnderTheStrip", async ({ fresh, guard }, i
   }
 });
 
+// The owner's word of 2026-11-30, as he met it: on a phone an answer is given from an item's screen, the page moves
+// on to the next item with the undo strip standing, and that next item is a risky poll of two long options. A
+// routine poll and, right after it in the stream, a protected one whose options run long; hera's answer to the
+// first is the test's own, a hold of thirty seconds, so that the strip stands. Under the strip the next item's
+// header and its question read whole, in what scrolls; its panel is capped under them; and nothing of the header
+// is cut by the panel. With INBOX_E2E_SHOTS it is pictured, for a reader to look at.
+test("theNextItemReadsUnderTheUndoStripOnAPhone", async ({ fresh, guard, browserName }, info) => {
+  test.skip(!info.project.name.endsWith("-phone"), "the phone projects: one column, the strip over the item");
+  const page = await paired(fresh, "strip");
+  const poll = sample("c17-poll");
+  const long = (key: string, label: string, description: string) => ({ key, label, description, recommended: false, enabled: true, disabled_reason: null });
+  const ask = "May I diagnose the pager mismatch against unmodified upstream before anything is published?";
+  const next = sample("c17-poll", { id: SECOND.id, tag: SECOND.tag, ask, since: "2026-11-07T22:08:09.000Z", risk: { level: "protected", rule: null, context_word: null },
+    native: { ...objectOf(poll["native"]), router_id: SECOND.router },
+    options: [long("1", "Diagnose and verify", "Compare upstream and candidate under the same environment. Keep the assertion intact; publish only after the full check passes."),
+      long("2", "Leave paused", "Keep the staged candidate; do not publish. The session stays where it is until you say otherwise at its terminal.")] });
+  await join(page, [await digested(poll), await digested(next)]);
+  // hera's answer to the first poll's answer: held, for thirty seconds from now.
+  await page.route((url) => url.pathname === "/v1/items/" + POLL + "/answer", (route) => route.fulfill({ status: 202, contentType: "application/json",
+    body: JSON.stringify({ hold_id: "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", due_at: new Date(Date.now() + 30_000).toISOString().replace(/\.\d+Z$/, ".000Z"), op: "answer", target: POLL,
+      answer_id: null, message_id: null, replayed: false, receipt: null }) }));
+  await openStream(page);
+  const row = rowOf(page, POLL);
+  await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
+  // The pass is held to the two polls by the stream's filter, their group, so that the item it comes to is the test's own whatever the fleet asks.
+  await page.getByTestId("filter-open").click();
+  await page.getByTestId("filter-group").selectOption({ label: "my-sessions" });
+  await page.getByTestId("filter-done").click();
+  await expect(page.getByTestId("row")).toHaveCount(2);
+  await takeSelectReports(guard, browserName, 1);
+  await open(page, row, "options");
+  const item = page.getByTestId("item");
+  await page.waitForTimeout(HAND_MS);
+  await item.locator('[data-testid="option"][data-key="2"]').tap();
+  await expect(page.getByTestId("strip-undo")).toBeVisible({ timeout: ACT_WAIT_MS });
+  await expect(item).toHaveAttribute("data-item", SECOND.id, { timeout: ACT_WAIT_MS });
+  await expect(item.getByTestId("panel-question")).toHaveText(ask);
+  const rem = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
+  const read = await item.evaluate((root) => {
+    const part = (id: string): DOMRect => {
+      const found = root.querySelector(id);
+      if (found === null) throw new Error("the item's screen lacks " + id);
+      return found.getBoundingClientRect();
+    };
+    const scroller = part(".item-scroll"), head = part('[data-testid="item-header"]'), asked = part('[data-testid="panel-question"]'), strip = part('[data-testid="strip"]');
+    return { scroller: scroller.height, stripOverHead: strip.bottom <= head.top + 1, headWhole: head.top >= scroller.top && head.bottom <= scroller.bottom,
+      askWhole: asked.top >= scroller.top && asked.bottom <= scroller.bottom };
+  });
+  expect(read.scroller, "what scrolls keeps seven rems under the strip: " + JSON.stringify(read)).toBeGreaterThanOrEqual(7 * rem - 1);
+  expect([read.stripOverHead, read.headWhole, read.askWhole], "the header and the question read whole under the strip: " + JSON.stringify(read)).toEqual([true, true, true]);
+  const shots = process.env["INBOX_E2E_SHOTS"] ?? "";
+  if (shots !== "") {
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await page.screenshot({ path: shots + "/" + info.project.name + "-strip-over-next-" + colorScheme + ".png", caret: "initial" });
+    }
+    await page.emulateMedia({ colorScheme: null });
+    for (const lines of [guard.violations, guard.console])
+      lines.splice(0, lines.length, ...lines.filter((line) => line !== "style-src-elem inline" && !/^Refused to apply a stylesheet\b/.test(line)));
+  }
+});
+
 test("anUnreachableHostsItemsGatherAndTakeNoAnswer", async ({ fresh }) => {
   const page = await paired(fresh, "clio");
   const down = { host: "clio", since: new Date(Date.now() - DOWN_FOR_MS).toISOString() };
