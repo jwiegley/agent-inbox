@@ -29,7 +29,11 @@ the director's scanner read it. One of the two is the row (`_card_is_row`):
   nothing.
 
 The scanner's own page of the box, a question's `page:` item of the session, cannot be answered and says less, so it
-closes `superseded` while the call's item stands.
+closes `superseded` while the call's item stands. Where the scanner pages the box as a prose question, which the
+engine would fold into the session's chat (CC-9), the page is folded nowhere while a reading shows a call of the
+session pending, nor after it while the passes go on listing that page (`_calls_page`); and a chat that took such a question before the call was read leaves `superseded`
+while the call's item or a card stands, and does not come back with the question's going
+(`currency.Currency._under_question`).
 
 **What withdraws it** (rule 13). A reading that shows the item's call pending no more, `none`, or `pending` with
 another call, closes it `Answered at the terminal`: the call's result is in the file, an answer or a cancel, or the
@@ -50,7 +54,8 @@ back, and it makes none and holds no chat out, whatever the file goes on showing
 in the store. What this does not see is a process killed and started again between two listings.
 
 What the mixin keeps between ticks in memory costs nothing to lose: for each session whose box had a card, when the
-card was first seen gone; and for each session, the item of the call that it last showed pending.
+card was first seen gone; for each session, the item of the call that it last showed pending; and the scanner's
+pages that were a call's box, without which one pass begun before an answer may fold its page once.
 """
 import copy
 import json
@@ -133,6 +138,9 @@ class NativeAsks:
         self._card_gone_at: dict[str, float | None] = {}
         self._last_call: dict[str, str] = {}  # by session id: the item's id of the call it last showed pending
         self._ended: frozenset[str] | None = None  # the store's ENDED, once read
+        # By session id: the keys of the scanner's prose pages that were a pending call's box, for as long as the
+        # passes go on listing them (`_calls_page`).
+        self._boxes_paged: dict[str, set[str]] = {}
 
     def _read_native(self) -> None:
         """Take the reader's readings as they stand, for this tick, before anything is registered, so that the
@@ -261,6 +269,27 @@ class NativeAsks:
                     self._close(item, "resolved_elsewhere", "superseded", snap.now, None)
             except Exception as error:
                 log_event("shape.failed", item=item["id"], error=type(error).__name__.lower())
+
+    def _calls_page(self, session_id: str, key: str) -> bool:
+        """Whether the prose question that the scanner pages for the session `session_id` under the page key `key`
+        is the box of a call of its own: this tick's reading shows a call of the session pending (`_pending`),
+        or the page was such a box's at an earlier pass and the passes have listed it ever since
+        (`_pages_listed`), as a pass begun before the call was answered still does. While a session is stopped
+        inside its call it shows that one box, so the page is the scanner's reading of it: it is folded into no
+        chat and makes no `page:` item (`Engine._register_pages`), whether the call's item or a card is the row,
+        and whether or not John has marked it read."""
+        if self._pending(session_id) is not None:
+            self._boxes_paged.setdefault(session_id, set()).add(key)
+            return True
+        return key in self._boxes_paged.get(session_id, ())
+
+    def _pages_listed(self, listed: set[tuple[str, str]]) -> None:
+        """Forget each page that was a call's box (`_calls_page`) and that the pass just registered no longer
+        lists, `listed` being its pages as session and key: the question has left the pane, and the same words
+        paged again are a new asking."""
+        kept = {session_id: {key for key in keys if (session_id, key) in listed}
+                for session_id, keys in self._boxes_paged.items()}
+        self._boxes_paged = {session_id: keys for session_id, keys in kept.items() if keys}
 
     def _row_before(self, card: dict) -> bool:
         """Whether a call's own item of `card`'s session stands, in the stream or with John's answer on its way,

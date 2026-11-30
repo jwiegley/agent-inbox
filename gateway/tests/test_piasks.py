@@ -893,6 +893,108 @@ def test_a_card_marked_read_is_no_question_in_the_stream_and_a_pending_call_alon
     assert state_of(ctx, CHAT) == ("open", "rest", None)
 
 
+# The scanner's own reading of the box. It pages a Pi session's box as a prose question, which the engine folds
+# into the session's chat (CC-9): a second row for the one box, which no discussion binds.
+
+RAW_PASS = json.loads((FIX / "state_pass.json").read_text())["last_full_monitor_pass"]
+BOX_PAGE = {"where": "local/pi-work", "status": "waiting",
+            "question": "Which store?\n\nContext (2 lines) - ctrl+e expand\n\nOptions: 1. SQLite 2. Postgres"}
+NEXT_PAGE = {"where": "local/pi-work", "status": "waiting", "question": "The store is in.\n\nShall I migrate it now?"}
+
+
+def paged(number, *questions):
+    """The scanner's pass `number`, which pages `questions` as prose questions and names the session."""
+    raw = {**RAW_PASS, "timestamp": f"2026-11-07T14:{20 + number}:40", "questions": list(questions),
+           "completed_at": f"2026-11-07T14:{20 + number}:50", "stalled_sessions": [], "steward_alerts": [],
+           "errors": [], "actions": [], "session_ids": {"local/pi-work": SID}}
+    return StateView(number, parse_pass(raw, "America/Los_Angeles"), {}, {})
+
+
+PROSE = dataclasses.replace(PI, substate=None)  # as agent-deck lists a Pi session at its box: no menu's substate
+
+
+def scan(ctx, engine, at, reading, state, **more):
+    tick(ctx, engine, at, reading, state=state, state_changed=True, sessions={SID: PROSE}, **more)
+
+
+def pages_of(ctx):
+    """The scanner's own `page:` items in the store."""
+    return [row["id"] for row in ctx.db.execute("SELECT id FROM items WHERE id >= 'page:' AND id < 'page;'")
+            if row["id"] != ID]
+
+
+def test_the_scanners_prose_page_of_a_pending_calls_box_is_folded_into_no_chat_and_makes_no_page(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    scan(ctx, engine, T0, pending(), paged(1, BOX_PAGE))           # the reading and the page in one tick
+    assert state_of(ctx) == ("open", "blocking", None)
+    assert get_item(ctx.db, CHAT) is None and pages_of(ctx) == []
+    for number, dt in ((2, 60), (3, 120)):                           # for as long as the call is pending
+        scan(ctx, engine, T0 + dt, pending(), paged(number, BOX_PAGE))
+    assert get_item(ctx.db, CHAT) is None and pages_of(ctx) == []
+    # Answered. A pass that was begun before the answer still lists the box: it is the same page, and is folded
+    # no more than it was, for as long as the passes go on listing it.
+    scan(ctx, engine, T0 + 125, NONE, paged(3, BOX_PAGE))
+    scan(ctx, engine, T0 + 180, NONE, paged(4, BOX_PAGE))
+    assert state_of(ctx)[2] == "answered_in_pane" and get_item(ctx.db, CHAT) is None and pages_of(ctx) == []
+    scan(ctx, engine, T0 + 240, NONE, paged(5))                     # it has left the pane
+    assert get_item(ctx.db, CHAT) is None
+    scan(ctx, engine, T0 + 300, NONE, paged(6, BOX_PAGE))           # the same words asked again, as prose: a question
+    assert state_of(ctx, CHAT) == ("open", "rest", None)
+
+
+def test_a_call_marked_read_keeps_its_boxs_page_out_of_the_chat_too(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    scan(ctx, engine, T0, pending(), paged(1, BOX_PAGE))
+    put_item(ctx.db, close(get_item(ctx.db, ID), "marked_read", "marked_read", T0 + 1, ctx.cfg.tz), T0 + 1,
+             ctx.tag_key)
+    scan(ctx, engine, T0 + 60, pending(), paged(2, BOX_PAGE))      # the question that John put away is no chat row
+    assert state_of(ctx)[0] == "marked_read" and get_item(ctx.db, CHAT) is None and pages_of(ctx) == []
+
+
+@pytest.mark.parametrize("reading", [None, NONE, unknown("remote-failed")])
+def test_a_prose_page_is_folded_as_ever_while_no_reading_shows_a_call_pending(tmp_path, reading):
+    ctx, engine = engine_of(tmp_path)
+    scan(ctx, engine, T0, reading, paged(1, BOX_PAGE))
+    assert state_of(ctx, CHAT) == ("open", "rest", None) and get_item(ctx.db, CHAT)["native"]["kind"] == "question"
+
+
+def test_a_chat_that_holds_the_boxs_folded_question_leaves_for_the_calls_item_and_does_not_return_with_it(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    scan(ctx, engine, T0, None, paged(1, BOX_PAGE))                # paged before the reader has read the call
+    chat = get_item(ctx.db, CHAT)
+    assert state_of(ctx, CHAT) == ("open", "rest", None) and chat["source"] == "conductor"
+    assert chat["ask"] == "Which store?" or chat["ask"] is not None
+    since = head(ctx)
+    scan(ctx, engine, T0 + 5, pending(), paged(1, BOX_PAGE))       # the call's own item: the one row of the box
+    assert state_of(ctx) == ("open", "blocking", None)
+    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "superseded")
+    for number, dt in ((2, 60), (3, 120)):
+        scan(ctx, engine, T0 + dt, pending(), paged(number, BOX_PAGE))
+        assert state_of(ctx, CHAT)[2] == "superseded", dt
+    # Answered at the terminal. The scanner goes on paging the box for a pass, then finds no question there: the
+    # chat's question was the box's, and nothing brings it back.
+    scan(ctx, engine, T0 + 125, NONE, paged(3, BOX_PAGE))
+    assert state_of(ctx)[2] == "answered_in_pane"
+    for number, dt in ((3, 130), (3, 150), (4, 180), (5, 240), (5, 600)):
+        scan(ctx, engine, T0 + dt, NONE, paged(number, *([BOX_PAGE] if number == 3 else [])))
+        assert state_of(ctx, CHAT)[0] == "resolved_elsewhere", dt
+    assert chat_events(ctx, since) == []
+    assert CHAT not in json.loads(meta_get(ctx.db, UNDER_QUESTION) or "[]")
+    # The session's next question, paged as prose, is a new asking: the chat is back with it, as any chat is.
+    scan(ctx, engine, T0 + 660, NONE, paged(6, NEXT_PAGE))
+    assert state_of(ctx, CHAT) == ("open", "rest", None)
+    assert get_item(ctx.db, CHAT)["ask"] == "Shall I migrate it now?"
+
+
+def test_a_folded_question_leaves_for_a_card_of_its_session_too(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    scan(ctx, engine, T0, None, paged(1, BOX_PAGE))
+    assert state_of(ctx, CHAT) == ("open", "rest", None)
+    card(ctx)
+    scan(ctx, engine, T0 + 5, None, paged(1, BOX_PAGE))
+    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "superseded")
+
+
 # The other rules.
 
 def test_the_rules_of_currency_take_it_for_a_question_and_never_judge_what_it_asks(tmp_path):

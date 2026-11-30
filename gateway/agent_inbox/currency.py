@@ -167,6 +167,12 @@ def judged_for_asking(item: dict) -> bool:
             and item["native"].get("kind") != "question")
 
 
+def folded_question(chat: dict) -> bool:
+    """Whether the newest agent message of `chat` is a prose question that the scanner paged and the engine folded
+    into it (`native.kind` `question`; CC-9): the scanner's own reading of what its session shows, a box among it."""
+    return chat["native"].get("kind") == "question"
+
+
 def answers_john(db: sqlite3.Connection, chat: dict, key: str | None = None, *, words: str | None = None,
                  discussions: Iterable[object] | None = None) -> bool:
     """Whether the newest agent turn of `chat` is the reply to a message that John himself sent from the app (the
@@ -323,13 +329,15 @@ class Currency:
 
     def _under_question(self, chat: dict, now: float, *, entering: bool) -> bool:
         """Whether a question of its session keeps `chat` out of the stream (C1.8, "One row for one question"):
-        only a chat that a discussion binds, `source` `discussion`. An open chat leaves only while a question of
-        its session stands, as this tick noted (`_note_questions`). A chat that would enter or come back
-        (`entering`) is kept out for longer, so that it does not show between two rows of one box: also while a
-        question of the session stood under QUESTION_QUIET_S ago; and while the reader of Pi's files shows a call
-        of the session pending, whose item a card's leaving is about to bring."""
+        only a chat that a discussion binds, `source` `discussion`, and one whose newest agent message is a prose
+        question that the scanner paged (`folded_question`), which is the scanner's reading of the same box. An
+        open chat leaves only while a question of its session stands, as this tick noted (`_note_questions`). A
+        chat that would enter or come back (`entering`) is kept out for longer, so that it does not show between
+        two rows of one box: also while a question of the session stood under QUESTION_QUIET_S ago; and while the
+        reader of Pi's files shows a call of the session pending, whose item a card's leaving is about to
+        bring."""
         session_id = chat["chat"]["session_id"]
-        if chat["source"] != "discussion" or session_id is None:
+        if session_id is None or not (chat["source"] == "discussion" or folded_question(chat)):
             return False
         if session_id in self._questions_now:
             return True
@@ -427,7 +435,10 @@ class Currency:
                 state, code = found
                 with txn(self.ctx.db):
                     written.append(self._close(item, state, code, snap.now, None))
-                    if code == "superseded":  # a chat that a question of its session took out: it comes back
+                    # A discussion's chat that a question of its session took out comes back when the question
+                    # has gone. A folded question's does not: what it asked was the question's own box, so it
+                    # comes back as any chat does, with its session's next message or the scanner's next asking.
+                    if code == "superseded" and item["source"] == "discussion":
                         self._note_taken_out(item["id"], out=True)
             except Exception as error:  # one item that no rule can read is not the others'
                 log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())

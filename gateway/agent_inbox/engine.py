@@ -934,13 +934,17 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         page that a declared question of its session takes, an `ask:` item whose declaration stands, open or
         marked read, or the declared message of a declared chat, is that question's own (`Declared._takes_page`;
         C8.12, "One wait, one row"): it is folded nowhere and makes no `page:` item, and a `page:` item stored for
-        it before then closes `superseded`, as a fold closes one. The pass's pages
+        it before then closes `superseded`, as a fold closes one. So is the page of a session whose own call a
+        reading shows pending, a Pi session's `ask_user` or a Claude session's `AskUserQuestion`: it is the
+        scanner's reading of that call's box, and stays so while the passes go on listing it
+        (`NativeAsks._calls_page`; C8.13, "One row, not two"). The pass's pages
         are read against the clean passes before it (`_clean_passes`), and then the pass is noted among them. A prose
         question left unfolded for want of its host's first listing (`_fold_prose`) has the pass read again at the
         next tick (`_pages_wait`)."""
         p = snap.state.pass_result
         clean = _clean_passes(self.ctx.db)
         self._pages_wait = False
+        listed: set[tuple[str, str]] = set()  # the pass's pages of a named session, as session and key
         for page in p.pages:
             try:
                 if page.question_id or page.discussion_id or _steward_question_page(page) is not None:
@@ -951,10 +955,12 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
                            else _steward_session(steward, snap.sessions))
                 kept = None if stored is None else page_form(stored)
                 named = session.id if session is not None else recorded_session(page)
+                if named is not None:
+                    listed.add((named, page.key))
                 held = named is not None and _folded(self.ctx.db, page, named)
                 folded = held and not _asked_anew(self.ctx.db, page, named, p, clean)
                 if held or (named is not None and form_of(page, session, kept) == "prose"):
-                    if self._takes_page(page, named, snap):
+                    if self._takes_page(page, named, snap) or self._calls_page(named, page.key):
                         if stored is not None and (stored["reason"] or {}).get("code") != "superseded":
                             self._close(stored, "resolved_elsewhere", "superseded", snap.now, None)
                         continue
@@ -967,6 +973,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
                 self._store(merge(stored, item), stored, snap.now)
             except Exception as error:
                 log_event("shape.failed", item=page.item_id, error=type(error).__name__.lower())
+        self._pages_listed(listed)
         try:
             with txn(self.ctx.db):
                 meta_set(self.ctx.db, CLEAN_PASSES, json.dumps(_noted_clean(clean, p), separators=(",", ":")))
