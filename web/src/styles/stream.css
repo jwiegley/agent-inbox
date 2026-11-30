@@ -176,6 +176,33 @@
   min-width: 0;
 }
 
+/* A question's options (J82): the buttons a tap answers by, under the row's
+   lines. They wrap onto as many lines as they need and each keeps to the
+   row's width, where its label wraps as a button's does (.btn-label), so
+   that a long option makes the row taller and never wider. They are in the
+   page's flow: the row's buttons at its end stand over its first line, and
+   never over these. As it stands they begin where the row's control begins,
+   a narrow row having no room to give away; from 700 they stand in the
+   column of the row's lines, beside the kind's. */
+.row-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  padding-block-start: var(--s-3);
+  padding-inline: var(--s-5);
+}
+
+.row-options > .btn {
+  max-width: 100%;
+  text-align: start;
+}
+
+@media (min-width: 700px) {
+  .row-options {
+    padding-inline-start: calc(6.5rem + var(--s-4) + var(--s-5));
+  }
+}
+
 /* A row's own buttons keep to the row: where they are more than its width
    holds, they go on under one another, from the row's end. */
 .stream .row-actions {

@@ -19,7 +19,9 @@
 // that row since the row came to its place (pointer): a row that slid under a
 // pointer at rest takes no click, however long it stands there. A press by
 // the keyboard on the button that has the focus needs no such move, nor does
-// the row's menu, which John opened on that row, nor a swipe.
+// the row's menu, which John opened on that row, nor a swipe. Nor does a tap:
+// a finger that comes down on a row is a pointer moved onto it (touched), and
+// only the row's wait holds it.
 //
 // And a row can come under a pointer at rest while its place in the list is
 // what it was (the coordinator's ruling Q8b, for what the closing end-to-end
@@ -211,6 +213,21 @@ export class RowStillness {
     this.#pointer = { x, y };
     if (id === null || last === null || (last.x === x && last.y === y)) return;
     const row = this.#rows.get(id);
+    if (row !== undefined) row.moved = true;
+  }
+
+  // A finger, or a pen, came down on the list at that point, over the row of
+  // the item `id` or over none (J82: a tap answers from the list, by one of
+  // a question's option buttons). A touch is no pointer at rest that a row
+  // can slide under: its aim is fixed as it comes down (the ruling Q26), on
+  // the row as it stands then. So it counts as a pointer moved onto that
+  // row, though none was seen before and though it comes down where the
+  // last one was. What holds a tap is the row's wait alone, as it holds
+  // every press: a row that has just come to its place, or to a new version,
+  // takes none for its settle time, and its buttons are drawn so.
+  touched(id: string | null, x: number, y: number): void {
+    this.#pointer = { x, y };
+    const row = id === null ? undefined : this.#rows.get(id);
     if (row !== undefined) row.moved = true;
   }
 

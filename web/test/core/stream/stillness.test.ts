@@ -391,6 +391,46 @@ describe("the list's stillness after its own rows move (U13)", () => {
     expect([list.takes(THIRD, CLICK), list.takes(POLL, CLICK)]).toEqual([false, false]);
   });
 
+  // J82: a tap answers from the list, by one of the row's option buttons. A
+  // finger is no pointer at rest that a row can slide under: its aim is
+  // fixed as it comes down, on the row as it stands then, so a finger that
+  // comes down on a row is a pointer moved onto it, though no pointer was
+  // ever seen before and though it comes down where the last one was. What
+  // holds a tap is the row's wait, as it holds every press: a row that has
+  // just come to its place takes none for the settle time.
+  it("aFingerThatComesDownOnARowIsAPointerMovedOntoItAndWaitsAsEveryPressDoes", () => {
+    const list = new List();
+    list.update([first, second, third]);
+    list.pass(5_000);
+    list.draw();
+    // No pointer was ever seen: a click by a pointer is taken by no row.
+    expect([POLL, SECOND].map((id) => list.takes(id, CLICK))).toEqual([false, false]);
+    list.still.touched(POLL, 40, 300);
+    expect([list.takes(POLL, CLICK), list.takes(SECOND, CLICK), list.takes(POLL, { by: "button", clicks: 2 })]).toEqual([true, false, false]);
+    // Down again at the very point, on the row that stands there now: John's own answer took the first row, and the second came up under the finger's place.
+    list.update([first, second, third], { ...NO_MARKS, sending: new Set([POLL]) });
+    list.still.touched(SECOND, 40, 300);
+    expect([list.waiting(SECOND), list.takes(SECOND, CLICK)]).toEqual([true, false]);
+    list.pass(LIST_SETTLE_MS - 1);
+    expect(list.takes(SECOND, CLICK)).toBe(false);
+    list.pass(1);
+    expect([list.waiting(SECOND), list.takes(SECOND, CLICK), list.takes(THIRD, CLICK)]).toEqual([false, true, false]);
+    // A row that comes to another place is held anew, and its finger's move is spent with the place it was made at.
+    list.update([first, second, third]);
+    list.pass(LIST_SETTLE_MS);
+    expect(list.takes(SECOND, CLICK)).toBe(false);
+    // A finger that comes down on no row, and one on a row that is not drawn, moves onto none.
+    list.still.touched(null, 40, 300);
+    list.still.touched("qna:000000000000", 40, 300);
+    expect([POLL, SECOND, THIRD].map((id) => list.takes(id, CLICK))).toEqual([false, false, false]);
+    // A row's changed version withholds a tap as it withholds every press.
+    list.update([{ ...first, rev: first.rev + 1, display_digest: "c".repeat(64) }, second, third]);
+    list.still.touched(POLL, 40, 300);
+    expect(list.takes(POLL, CLICK)).toBe(false);
+    list.pass(CHANGED_SETTLE_MS);
+    expect(list.takes(POLL, CLICK)).toBe(true);
+  });
+
   it("theKeyboardTheMenuAndASwipeNeedNoMoveOfThePointer", () => {
     const list = new List();
     list.update([first, second]);

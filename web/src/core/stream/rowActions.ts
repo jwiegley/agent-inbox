@@ -1,7 +1,9 @@
 // What a row offers without opening its item (S5.6): the swipe from each
-// edge, whether that swipe may be taken to its end, the menu, and the option
-// a digit, Y or N answers on the selected row (section 8). RowActions.swift,
-// carried rule for rule; the keys are this client's own, under the row's rule.
+// edge, whether that swipe may be taken to its end, the menu, the options a
+// question's row shows as buttons (J82), and the option a digit, Y or N
+// answers on the selected row (section 8). RowActions.swift, carried rule for
+// rule; the keys and the option buttons are this client's own, under the
+// row's rule.
 //
 // A full swipe commits the first action on its edge. It is never offered for
 // an item that is risky or protected, that needs the pane, that holds a value
@@ -21,8 +23,9 @@ import type { LocalState } from "./local";
 // One thing a row offers: on a swipe, in the menu and to a screen reader.
 //
 // - answer: an option of the item, answered from the row. `title` is what
-//   the swipe's button shows and `label` the option's own words.
-// - more: more options than the swipe shows: opens the item.
+//   its button shows, on a swipe's edge the option's key and among the row's
+//   option buttons its words, and `label` the option's own words.
+// - more: more options than the row shows: opens the item.
 // - open: opens the item. It is all the leading edge offers for a risky or
 //   protected item, or one that a swipe cannot answer.
 // - read: marks a notice or a question read.
@@ -63,7 +66,17 @@ export interface RowActions {
   // The menu: both swipes' actions, then Open pane, Not a question and Copy
   // id, where they apply: Not a question on anything but a notice and a chat.
   menu: RowAction[];
+  // The options a question's row shows as buttons (J82): the enabled ones in
+  // the producer's order, ROW_OPTIONS_MOST at the most, each titled by its
+  // own words, and then More options where there are more. None where the
+  // leading edge offers no answer.
+  options: RowAction[];
 }
+
+// How many of its options a question's row shows as buttons, at the most
+// (J82): a fifth and the ones after it are in the item, which More options
+// opens.
+export const ROW_OPTIONS_MOST = 4;
 
 // Whether the row may answer the item, or close it by a full swipe (S5.6):
 // the device holds all it needs to act, the gateway classes the item as
@@ -99,8 +112,16 @@ export function rowActions(item: Item, local: LocalState, fullSwipeEnabled: bool
 
   let leading: RowAction[] = [{ type: "open" }];
   let leadingFullSwipe = false;
+  let shown: RowAction[] = [];
   if (may && hasAnswerableQuestion(item)) {
     const options = (item.options ?? []).filter((option) => option.enabled);
+    // The row's option buttons keep the producer's order, the order a digit
+    // answers in, whatever the full swipe puts first on its edge.
+    shown = options.slice(0, ROW_OPTIONS_MOST).map((option): RowAction => {
+      const label = option.label ?? option.key;
+      return { type: "answer", key: option.key, title: label, label, recommended: option.recommended };
+    });
+    if (options.length > ROW_OPTIONS_MOST) shown.push({ type: "more" });
     // Only the full swipe commits the recommended option, so only then does
     // it go first; the producer's order is kept for everything else.
     const recommended = fullSwipeEnabled ? options.findIndex((option) => option.recommended) : -1;
@@ -134,48 +155,51 @@ export function rowActions(item: Item, local: LocalState, fullSwipeEnabled: bool
   if (item.kind !== "notice" && !chatItem) menu.push({ type: "notAQuestion" });
   menu.push({ type: "copyId" });
 
-  return { leading, leadingFullSwipe, trailing, trailingFullSwipe, menu };
+  return { leading, leadingFullSwipe, trailing, trailingFullSwipe, menu, options: shown };
 }
 
-// How many buttons a row draws at its end, at the most: three answers, the
-// two of its other edge, and the last.
-export const ROW_BUTTONS_MOST = 6;
+// How many buttons a row draws at its end, at the most: Open, the two of
+// its trailing edge, and the button of its menu.
+export const ROW_BUTTONS_MOST = 4;
 
-// The row's own buttons, which stand at the row's end over the end of its
-// first line, shown under a pointer that hovers and to the keyboard (S5.6;
-// the look's 4.3): the leading edge's answers, or its Open, then the
-// trailing edge's Mark read and Chat, and one last button.
+// The row's own buttons, in their two places (S5.6; J82; the look's 4.3).
 //
-// What is left of the row's first line before them is the row's own
-// control, which opens it, and so their number is bounded, and is the same
-// on a row of any number of options (the coordinator's ruling Q27). The
-// leading edge of a row of more than three options ends in More options,
-// and drawn as a button of its own beside the others, in its words, it ran
-// the buttons back across the whole first line: a press meant to open such
-// a row landed on an answer. So More options is no button among the
-// others. It is the row's last button, in the place where every other row
-// has the button of its menu, as the look's icon under its own name
-// (`last` is then `more`); and such a row draws no button for its menu,
-// which the context menu and a swipe's own More still open, and which
-// holds More options too. A row of four, six or seven options has the
-// buttons of a row of three, in number and in place. A chat's Done for now
-// is no button here: the row's menu has it, the trailing swipe and E, and
-// the chat's own screen under its composer.
-export interface RowButtons { actions: RowAction[]; last: "menu" | "more" }
+// - options: a question's options, which stand under the row's lines and
+//   are shown always, so that a tap answers from the list, on a phone as
+//   under a mouse: `actions.options`, each under its option's words, and
+//   More options after them where the item has more.
+// - actions: the buttons at the row's end, over the end of its first line,
+//   shown under a pointer that hovers and to the keyboard: the leading
+//   edge's Open, where the row answers nothing, then the trailing edge's
+//   Mark read and Chat. The button of the row's menu follows them, on every
+//   row.
+//
+// No answer stands at the row's end any more, on any row: an answer is
+// offered there exactly where an option button is (rowActions), and it
+// would be offered twice, to a pointer and to Tab. What is left of the
+// row's first line before those buttons is the row's own control, which
+// opens it, so their number is bounded and is the same whatever the number
+// of options (the coordinator's ruling Q27, which this keeps: its More
+// options in the menu's place is the option buttons' last now, in its
+// words). A chat's Done for now is no button here: the row's menu has it,
+// the trailing swipe and E, and the chat's own screen under its composer.
+export interface RowButtons { options: RowAction[]; actions: RowAction[] }
 
 export function rowButtons(actions: RowActions): RowButtons {
-  const drawn = [...actions.leading, ...actions.trailing].filter((action) => action.type !== "more" && action.type !== "doneForNow");
-  return { actions: drawn, last: actions.leading.some((action) => action.type === "more") ? "more" : "menu" };
+  const atEnd = [...actions.leading, ...actions.trailing].filter((action) => action.type !== "answer" && action.type !== "more" && action.type !== "doneForNow");
+  return { options: actions.options, actions: atEnd };
 }
 
 // The writes a row offers, by its buttons, its menu, a swipe or a key, each
 // by a word of its own: `answer:<key>` for an answer, and the action's type
-// for Mark read, Done for now, Chat and Not a question. The menu holds both swipes'
-// actions, so it names them all. The list's stillness reads them at each
-// drawing, to hold a row whose writes have grown where it stands
+// for Mark read, Done for now, Chat and Not a question. The menu holds both
+// swipes' actions, and the option buttons may hold one answer more, the
+// fourth option's, so the two name them all. The list's stillness reads them
+// at each drawing, to hold a row whose writes have grown where it stands
 // (stillness.ts).
 export function offeredWrites(actions: RowActions): string[] {
-  return actions.menu.filter(startsWrite).map((action) => (action.type === "answer" ? "answer:" + action.key : action.type));
+  const offered = [...actions.menu, ...actions.options].filter(startsWrite).map((action) => (action.type === "answer" ? "answer:" + action.key : action.type));
+  return [...new Set(offered)];
 }
 
 // A key pressed on the selected row of the stream (section 8): a digit, as

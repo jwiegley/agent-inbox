@@ -2,7 +2,9 @@
 // the answers from the leading edge, Read, or a chat's Done for now, and
 // Chat from the trailing one. It
 // is for pointers of the type `touch` alone: a mouse and a pen have the row's
-// own buttons and its menu (Row.tsx). Vertical panning stays the browser's,
+// own buttons and its menu (Row.tsx). A question's option buttons are every
+// pointer's, a finger's tap among them (J82): a touch that begins on one is
+// the button's, and swipes nothing. Vertical panning stays the browser's,
 // by the look's `touch-action` on a row, and when the browser takes a touch
 // for a pan it says so by a cancel, which ends the swipe here.
 //
@@ -216,7 +218,7 @@ export class SwipeHolder {
 }
 
 // What stands over a row or beside its control: a touch that begins there is its own, and swipes nothing.
-const OVER = ".menu, .stream-swipe, .row-actions, .stream-pick";
+const OVER = ".menu, .stream-swipe, .row-actions, .row-options, .stream-pick";
 
 export interface SwipeRowProps extends Omit<RowProps, "controls" | "swipe"> {
   // What the row offers without being opened: a swipe's actions are its actions.

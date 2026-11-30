@@ -251,13 +251,14 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     holding.value = stream.isHolding;
   };
 
+  // The id of the item whose row a pointer's event is over; null where it is over no row.
+  const rowUnder = (event: PointerEvent): string | null =>
+    event.target instanceof Element ? event.target.closest("li[data-item]")?.getAttribute("data-item") ?? null : null;
+
   // A pointer seen over the list, moving or coming down: the list's
   // stillness is told over which row and where, by which it knows that the
   // pointer has really moved over a row since the row came to its place.
-  const seen = (event: PointerEvent): void => {
-    const id = event.target instanceof Element ? event.target.closest("li[data-item]")?.getAttribute("data-item") ?? null : null;
-    writes.still.pointer(id, event.clientX, event.clientY);
-  };
+  const seen = (event: PointerEvent): void => writes.still.pointer(rowUnder(event), event.clientX, event.clientY);
 
   // A pointer down on the list holds the arrivals until it is lifted or
   // cancelled, wherever that happens; and a screen that goes holds nothing.
@@ -268,7 +269,12 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     fingers.current.down(event.pointerId, event.pointerType, event.isPrimary);
     stream.touched(now());
     hold(true, "touch");
-    seen(event);
+    // A mouse that comes down is a pointer seen where it is. A finger, or a
+    // pen, that comes down on a row has moved onto it, wherever a pointer was
+    // last seen: its tap on one of the row's option buttons is held by the
+    // row's wait alone (stream/stillness.ts's touched).
+    if (event.pointerType === "mouse") seen(event);
+    else writes.still.touched(rowUnder(event), event.clientX, event.clientY);
   };
   // The list lets its arrivals go once no pointer is down on it.
   const released = (): void => {

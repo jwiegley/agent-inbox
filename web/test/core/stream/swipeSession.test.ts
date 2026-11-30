@@ -155,7 +155,7 @@ describe("a swipe's session", () => {
 
   // An edge with nothing on it, which rowActions never makes, has nothing to show and nothing to commit.
   it("anEdgeWithNoActionDoesNothing", () => {
-    const bare: RowActions = { leading: [], leadingFullSwipe: true, trailing: [], trailingFullSwipe: false, menu: [] };
+    const bare: RowActions = { leading: [], leadingFullSwipe: true, trailing: [], trailingFullSwipe: false, menu: [], options: [] };
     const s = new SwipeSession(bare, 390);
     s.down(100, 300); s.move(340, 300);
     expect([s.phase, s.label, s.up()]).toEqual([{ name: "leading", offset: 240, full: true }, null, { type: "none" }]);
