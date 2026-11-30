@@ -11,11 +11,11 @@ of phase 2B)."""
 import asyncio
 import re
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from agent_inbox.clock import Clock, zoned_seconds
 from agent_inbox.config import Config
-from agent_inbox.ids import SESSION_ID
+from agent_inbox.ids import SESSION_ID, TMUX_NAME
 from agent_inbox.launch import development_env
 from agent_inbox.logrule import log_event
 from agent_inbox.readers.run import RunResult, run_json
@@ -23,7 +23,8 @@ from agent_inbox.readers.scanstate import HERA
 from agent_inbox.sanitize import joined_line
 
 LOCAL_PERIOD_S = 10  # `agent-deck list --json`
-REMOTE_PERIOD_S = 60  # `agent-deck remote sessions <remote> --json --with-errors`, for each remote
+# `agent-deck remote sessions <remote> --json --with-errors` and `agent-deck remote <remote> list --json`, for each remote
+REMOTE_PERIOD_S = 60
 CONDUCTOR_PERIOD_S = 30  # `agent-deck conductor status --json`
 STALE_AFTER_S = 3 * LOCAL_PERIOD_S  # §10.4: a value older than three refresh periods of its source is stale
 LIST_TIMEOUT_S = 15  # a call that reads hera's own state
@@ -264,6 +265,38 @@ def _remote_listing(result: RunResult, name: str) -> dict[str, Session] | None:
     return _listing([] if rows is None else rows, name, name)
 
 
+def _own_names(result: RunResult) -> dict[str, str] | None:
+    """The tmux session's name of each session that a remote's own listing names (`remote <name> list --json`, the
+    remote's `list --json` as it prints it: a list of rows), by the session's id; None for a call that failed: it did
+    not exit 0, or printed no list. Of a row only `id` and `tmux_session` are read, never its `command` (SEC-11), and
+    a name is kept only in the form that tmux may be given (`ids.TMUX_NAME`); a row that is no object, or has no
+    such id or name, gives none."""
+    if result.code != 0 or not isinstance(result.data, list):
+        return None
+    names: dict[str, str] = {}
+    for row in result.data:
+        if not isinstance(row, dict):
+            continue
+        session_id, name = row.get("id"), row.get("tmux_session")
+        if isinstance(session_id, str) and isinstance(name, str) and TMUX_NAME.fullmatch(name):
+            names[session_id] = name
+    return names
+
+
+def _named(sessions: dict[str, Session], names: dict[str, str] | None,
+           before: dict[str, Session]) -> dict[str, Session]:
+    """`sessions`, a remote's envelope's, each one that the envelope gave no tmux session's name given the one that
+    the remote's own listing has for it (`names`); where that listing failed (None), the name the session had in
+    the remote's last rows (`before`), so that one failed call takes no terminal away. A name that the envelope
+    gave stands, and a listing that was read and does not name a session leaves it without one."""
+    def name_of(session: Session) -> str | None:
+        if names is not None:
+            return names.get(session.id)
+        return before[session.id].tmux_session if session.id in before else None
+    return {session_id: session if session.tmux_session is not None
+            else replace(session, tmux_session=name_of(session)) for session_id, session in sessions.items()}
+
+
 def _conductors_of(result: RunResult) -> tuple[bool, list[str]] | None:
     """What a `conductor status --json` call said, all that the gateway reads of it (the residual round's ruling on
     the conductor-status clause): whether conductors are enabled, its `enabled`, which only `false` denies, and the
@@ -341,8 +374,12 @@ class Catalog:
 
     async def refresh_remotes(self) -> None:
         """Read each remote's sessions, one `remote sessions <name> --json --with-errors` call a remote, since the rows
-        of its envelope do not name it. The calls run together, so that a remote that is slow or dead holds up no
-        other. A remote that is no longer named is forgotten. Where `remote list` itself fails nothing is learned,
+        of its envelope do not name it; and, since those rows have no `tmux_session` (agent-deck 1.16.40), the
+        remote's own listing beside it, `remote <name> list --json`, of which each session's tmux name alone is
+        taken (`_own_names`, `_named`). The envelope alone says whether the remote was listed and which sessions
+        it has; an own listing that fails changes neither. The calls run together, so that a remote that is slow
+        or dead holds up no other. A remote that is no longer named is forgotten. Where `remote list` itself fails
+        nothing is learned,
         and the remotes stay as they were: none at all after a start, and else each as its last listing left it, its
         `as_of` growing old. The contracts give that failure no place in the snapshot or in health (C3.7's Host is a
         remote that was listed; C10.1's `sources.catalog` is hera's listing), so it is logged, by the call's exit
@@ -356,11 +393,14 @@ class Catalog:
         async with asyncio.TaskGroup() as group:
             calls = [group.create_task(self._call(["remote", "sessions", name, "--json", "--with-errors"],
                                                   REMOTE_TIMEOUT_S)) for name in names]
+            owns = [group.create_task(self._call(["remote", name, "list", "--json"], REMOTE_TIMEOUT_S))
+                    for name in names]
         now = self._clock.now()
         rows: dict[str, dict[str, Session]] = {}
-        for name, call in zip(names, calls):
+        for name, call, own in zip(names, calls, owns):
             sessions = _remote_listing(call.result(), name)
-            rows[name] = self._remote.get(name, {}) if sessions is None else sessions
+            before = self._remote.get(name, {})
+            rows[name] = before if sessions is None else _named(sessions, _own_names(own.result()), before)
             self._note(name, sessions is not None, now)
         self._remote = rows
         for gone in self._hosts.keys() - {HERA, *names}:

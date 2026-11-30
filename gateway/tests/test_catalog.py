@@ -34,6 +34,8 @@ def test_refresh_lists_hosts_and_marks_failures(tmp_path):
                ("conductor", "status"): json.loads((FIX / "conductor_status.json").read_text())}
     async def fake(argv, **kw):
         words = tuple(a for a in argv[1:] if not a.startswith("-"))
+        if words not in replies and len(words) == 3 and words[2] == "list":  # a remote's own listing, unscripted
+            return RunResult(1, None, 0, "0" * 64, False)
         return RunResult(0, replies[words], 1, "0" * 64, False)
     cat = Catalog(load_config("prod", state_dir=tmp_path), FakeClock(1794090000.0), run=fake)
     async def go():
@@ -107,9 +109,17 @@ def scripted(replies, calls=None):
     async def fake(argv, **kw):
         if calls is not None:
             calls.append((argv, kw))
-        reply = replies[tuple(a for a in argv[1:] if not a.startswith("-"))]
+        words = tuple(a for a in argv[1:] if not a.startswith("-"))
+        if own_listing(words) and words not in replies:
+            return FAILED  # a remote's own listing that a test does not script is a call that failed
+        reply = replies[words]
         return reply if isinstance(reply, RunResult) else RunResult(0, reply, 1, "0" * 64, False)
     return fake
+
+
+def own_listing(words) -> bool:
+    """Whether a call's words are those of a remote's own listing, `remote <name> list`."""
+    return len(words) == 3 and words[0] == "remote" and words[2] == "list" and words[1] != "sessions"
 
 
 def make_catalog(tmp_path, runner, **changes):
@@ -689,13 +699,15 @@ def test_each_call_is_the_cli_with_its_timeout_and_a_development_tmux_directory(
         (["agent-deck", "remote", "list", "--json"], {"timeout": 15, "env": None}),
         (["agent-deck", "remote", "sessions", "andoria-08", "--json", "--with-errors"], {"timeout": 30, "env": None}),
         (["agent-deck", "remote", "sessions", "clio", "--json", "--with-errors"], {"timeout": 30, "env": None}),
+        (["agent-deck", "remote", "andoria-08", "list", "--json"], {"timeout": 30, "env": None}),
+        (["agent-deck", "remote", "clio", "list", "--json"], {"timeout": 30, "env": None}),
         (["agent-deck", "conductor", "status", "--json"], {"timeout": 15, "env": None})]
     dev_calls = []
     dev, _ = make_catalog(tmp_path, scripted(replies_for(), dev_calls), agent_deck="/dev/devbin/agent-deck",
                           tmux_tmpdir=tmp_path / "tmux")
     run(refresh_all(dev))
-    assert len(dev_calls) == 5 and [argv[0] for argv, _ in dev_calls] == ["/dev/devbin/agent-deck"] * 5
-    assert [kw["env"] for _, kw in dev_calls] == [{"TMUX_TMPDIR": str(tmp_path / "tmux"), "TMUX": ""}] * 5
+    assert len(dev_calls) == 7 and [argv[0] for argv, _ in dev_calls] == ["/dev/devbin/agent-deck"] * 7
+    assert [kw["env"] for _, kw in dev_calls] == [{"TMUX_TMPDIR": str(tmp_path / "tmux"), "TMUX": ""}] * 7
 
 
 def test_the_catalog_through_the_real_runner_against_a_stand_in_for_agent_deck(tmp_path, caplog, monkeypatch):
@@ -726,10 +738,11 @@ print(json.dumps(reply))
     assert {name: state.reachable for name, state in cat.hosts().items()} == {"hera": True, "andoria-08": True}
     assert cat.conductors() == ["nix-steward"] and cat.status_of_source() == "ok"  # amended: the names alone
     seen = [json.loads(line) for line in calls.read_text().splitlines()]
-    assert seen == [[argv, str(tmp_path / "tmux"), ""] for argv in (
-        ["list", "--json"], ["remote", "list", "--json"],
-        ["remote", "sessions", "andoria-08", "--json", "--with-errors"], ["conductor", "status", "--json"])]
-    assert [json.loads(r.getMessage())["event"] for r in caplog.records] == ["run.done"] * 4
+    listed = [["remote", "sessions", "andoria-08", "--json", "--with-errors"], ["remote", "andoria-08", "list", "--json"]]
+    assert seen[:2] == [[argv, str(tmp_path / "tmux"), ""] for argv in (["list", "--json"], ["remote", "list", "--json"])]
+    assert sorted(seen[2:4]) == sorted([argv, str(tmp_path / "tmux"), ""] for argv in listed)  # the two run together
+    assert seen[4:] == [[["conductor", "status", "--json"], str(tmp_path / "tmux"), ""]]
+    assert [json.loads(r.getMessage())["event"] for r in caplog.records] == ["run.done"] * 5
     assert "sk-ant" not in caplog.text and "SECRET" not in caplog.text and "ANTHROPIC" not in caplog.text
 
 
@@ -901,6 +914,79 @@ def test_the_remotes_are_called_together_so_that_a_dead_one_holds_up_no_other(tm
     assert {name: state.reachable for name, state in cat.hosts().items()} == {"andoria-08": True, "clio": True}
 
 
+# What agent-deck gives of a remote's sessions in its envelope, as 1.16.40 does: no `tmux_session`. The remote's own
+# listing (`remote <name> list --json`) has it, with a `command` that is never read.
+def enveloped(row: dict) -> dict:
+    return {key: value for key, value in row.items() if key != "tmux_session"}
+
+
+def test_a_remotes_tmux_names_are_taken_from_its_own_listing(tmp_path):
+    replies = replies_for()
+    pi = {**ROWS[2], "id": "7d53a53b-1795543664", "tool": "pi"}
+    replies[("remote", "sessions", "andoria-08")] = {"sessions": [enveloped(ROWS[1]), pi], "errors": []}
+    own = ReadsByKeyOnly({"id": ROWS[1]["id"], "tmux_session": "agentdeck_tron-kernels_9b8a7c6d", "command": "SECRET"})
+    replies[("remote", "andoria-08", "list")] = [
+        own,
+        {"id": pi["id"], "tmux_session": "agentdeck_agentx_9728a157", "status": "stopped", "title": "another"},
+        {"id": "ffffffff-1794000000", "tmux_session": "agentdeck_unlisted_ffffffff"}]
+    cat, _ = make_catalog(tmp_path, scripted(replies))
+    run(cat.refresh_remotes())
+    kernels, agentx = cat.session(ROWS[1]["id"]), cat.session(pi["id"])
+    assert (kernels.tmux_session, agentx.tmux_session) == ("agentdeck_tron-kernels_9b8a7c6d", "agentdeck_agentx_9728a157")
+    # Nothing else of the remote's own row is taken, and it adds no session and takes none away.
+    assert kernels == dataclasses.replace(parse_session(enveloped(ROWS[1]), "andoria-08", "andoria-08"),
+                                          tmux_session="agentdeck_tron-kernels_9b8a7c6d")
+    assert (agentx.status, agentx.title) == (pi["status"], pi["title"]) and cat.session("ffffffff-1794000000") is None
+    assert cat.hosts()["andoria-08"] == HostState(True, T0, T0)
+    assert cat.session(ROWS[2]["id"]).tmux_session is None  # clio's own listing failed: its row has none
+    assert set(own.reads) == {"id", "tmux_session"}  # of the remote's own row, these two alone are read (SEC-11)
+
+
+def test_a_name_that_the_envelope_gives_stands_and_one_out_of_its_form_is_not_taken(tmp_path):
+    replies = replies_for()
+    odd = [{**enveloped(ROWS[1]), "id": f"{n:08x}-1794005000"} for n in range(1, 7)]
+    replies[("remote", "sessions", "andoria-08")] = {"sessions": [ROWS[1], *odd], "errors": []}
+    replies[("remote", "andoria-08", "list")] = [
+        {"id": ROWS[1]["id"], "tmux_session": "another_name"}, "no row", {"tmux_session": "agentdeck_x"},
+        *({"id": row["id"], "tmux_session": name} for row, name in zip(odd, (
+            "-t", "name with space", "a" * 129, 7, None, "name;rm")))]
+    cat, _ = make_catalog(tmp_path, scripted(replies))
+    run(cat.refresh_remotes())
+    assert cat.session(ROWS[1]["id"]).tmux_session == "agentdeck_tron-kernels_9b8a7c6d"
+    assert [cat.session(row["id"]).tmux_session for row in odd] == [None] * 6
+    assert cat.hosts()["andoria-08"].reachable
+
+
+@pytest.mark.parametrize("failed", [FAILED, TIMED_OUT, RunResult(1, [{"id": ROWS[1]["id"], "tmux_session": "other"}], 9,
+                                                                 "0" * 64, False),
+                                    {"sessions": []}, "text", None])
+def test_an_own_listing_that_fails_keeps_the_names_it_last_gave_and_fails_nothing_else(tmp_path, failed):
+    replies = replies_for()
+    replies[("remote", "sessions", "andoria-08")] = {"sessions": [enveloped(ROWS[1])], "errors": []}
+    replies[("remote", "andoria-08", "list")] = [{"id": ROWS[1]["id"], "tmux_session": "agentdeck_tron-kernels_9b8a7c6d"}]
+    cat, clock = make_catalog(tmp_path, scripted(replies))
+    run(cat.refresh_remotes())
+    clock.advance(60)
+    replies[("remote", "andoria-08", "list")] = failed
+    run(cat.refresh_remotes())
+    # The envelope was read: the host is reachable and listed now, and the session keeps the name it had.
+    assert cat.hosts()["andoria-08"] == HostState(True, T0, T0 + 60)
+    assert cat.session(ROWS[1]["id"]).tmux_session == "agentdeck_tron-kernels_9b8a7c6d"
+    # An own listing that is read and no longer names the session takes the name away.
+    replies[("remote", "andoria-08", "list")] = []
+    run(cat.refresh_remotes())
+    assert cat.session(ROWS[1]["id"]).tmux_session is None
+
+
+def test_an_envelope_that_fails_is_not_made_good_by_the_own_listing(tmp_path):
+    replies = replies_for()
+    replies[("remote", "sessions", "andoria-08")] = {"sessions": [], "errors": [{"error": "ssh: timed out"}]}
+    replies[("remote", "andoria-08", "list")] = [{"id": ROWS[1]["id"], "tmux_session": "agentdeck_tron-kernels_9b8a7c6d"}]
+    cat, _ = make_catalog(tmp_path, scripted(replies))
+    run(cat.refresh_remotes())
+    assert cat.hosts()["andoria-08"] == HostState(False, T0, None) and cat.session(ROWS[1]["id"]) is None
+
+
 def test_a_remote_list_that_cannot_be_read_leaves_the_hosts_as_they_were(tmp_path):
     replies = replies_for()
     cat, clock = make_catalog(tmp_path, scripted(replies))
@@ -946,7 +1032,8 @@ def test_only_remote_names_that_are_safe_as_an_argument_are_called(tmp_path):
     calls = []
     cat, _ = make_catalog(tmp_path, scripted(replies, calls))
     run(cat.refresh_remotes())
-    assert [argv[3] for argv, _ in calls[1:]] == ["clio", "andoria-08", "Andoria_t2.local"]  # each once, in order
+    assert [argv[3] for argv, _ in calls[1:4]] == ["clio", "andoria-08", "Andoria_t2.local"]  # each once, in order
+    assert [argv[2] for argv, _ in calls[4:]] == ["clio", "andoria-08", "Andoria_t2.local"]   # and its own listing
     assert list(cat.hosts()) == ["clio", "andoria-08", "Andoria_t2.local"]
 
 
@@ -1175,6 +1262,8 @@ def test_heras_sessions_and_state_are_keyed_by_hera_whatever_the_gateway_is_name
                ("remote", "sessions", "andoria-08"): {"sessions": [], "errors": []}}
     async def fake(argv, **kw):
         words = tuple(a for a in argv[1:] if not a.startswith("-"))
+        if words not in replies and len(words) == 3 and words[2] == "list":  # a remote's own listing, unscripted
+            return RunResult(1, None, 0, "0" * 64, False)
         return RunResult(0, replies[words], 1, "0" * 64, False)
     clock = FakeClock(1794090000.0)
     cat = Catalog(cfg, clock, run=fake)

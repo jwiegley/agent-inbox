@@ -327,7 +327,9 @@ def fake_runner(replies: dict, calls: list) -> Callable[..., Awaitable[RunResult
     longest key of `replies` that is a prefix of the tuple of its words after the program that do not begin with `-`,
     so `("session", "output")` answers any session. A reply given as a RunResult is given back as it is: an exit other
     than 0, a timeout or a program never started. A call that no key answers is a KeyError: the test's mistake, never
-    a program's failure."""
+    a program's failure; but a remote's own listing (`remote <name> list`, of which the catalog takes its sessions'
+    tmux names) that no key of three words answers is a call that failed, exit 1 with nothing printed, so that a
+    test which gives its remote rows in the envelope alone need not script it."""
     async def fake(argv: list[str], *, stdin: str | None = None, timeout: float,
                    env: dict[str, str] | None = None, max_stdout: int | None = None) -> RunResult:
         calls.append((list(argv), stdin))
@@ -335,6 +337,8 @@ def fake_runner(replies: dict, calls: list) -> Callable[..., Awaitable[RunResult
             key = argv[-1]
         else:
             words = tuple(word for word in argv[1:] if not word.startswith("-"))
+            if len(words) == 3 and words[0] == "remote" and words[2] == "list" and words not in replies:
+                return RunResult(1, None, 0, hashlib.sha256(b"").hexdigest(), False)
             prefixes = [prefix for prefix in replies if isinstance(prefix, tuple) and words[:len(prefix)] == prefix]
             if not prefixes:
                 raise KeyError(words)
