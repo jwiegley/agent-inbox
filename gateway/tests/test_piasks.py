@@ -286,6 +286,68 @@ def test_a_session_that_is_gone_takes_its_item_with_it_and_brings_it_back_while_
     assert state_of(ctx)[2] == "session_ended" and open_items(ctx.db) == []
 
 
+STOPPED = {SID: dataclasses.replace(PI, status="stopped")}
+RESUMED = {SID: dataclasses.replace(PI, substate="idle-at-empty-prompt")}   # at its prompt again: no box, no menu
+
+
+def test_a_call_whose_session_was_seen_stopped_is_over_though_its_file_still_shows_it_pending(tmp_path):
+    # Pi writes a result for a call that is cancelled or aborted, but none for one whose process was killed inside
+    # the box; and a resumed session writes none either, until its next message. The file then shows the call
+    # pending with no box on any screen. A listing that showed the session stopped says that the process which held
+    # the box ended, and the box with it.
+    ctx, engine = engine_of(tmp_path)
+    tick(ctx, engine, T0, pending())
+    assert state_of(ctx) == ("open", "blocking", None)
+    tick(ctx, engine, T0 + 5, None, sessions=STOPPED)                # killed: the reader reads no stopped session
+    assert state_of(ctx) == ("resolved_elsewhere", None, "session_ended")
+    assert get_item(ctx.db, ID)["reason"]["text"] == "Session ended"
+    for dt in (10, 15, 60, AFTER, 2 * AFTER):                        # resumed: its file is as it was
+        tick(ctx, engine, T0 + dt, pending(), sessions=RESUMED)
+        assert state_of(ctx)[2] == "session_ended" and open_items(ctx.db) == [], dt
+    again = Engine(ctx, listing(T0 + 3 * AFTER))                     # nor after a restart of the gateway
+    tick(ctx, again, T0 + 3 * AFTER, pending(), sessions=RESUMED)
+    tick(ctx, again, T0 + 3 * AFTER + 5, pending(), sessions=RESUMED)
+    assert state_of(ctx)[2] == "session_ended" and open_items(ctx.db) == []
+    second = dataclasses.replace(ASKED, call_id="call_2", question="And then?")
+    tick(ctx, again, T0 + 3 * AFTER + 10, pending(second))           # the session's next call is its own
+    assert state_of(ctx, native_id(SID, "call_2")) == ("open", "blocking", None)
+
+
+def test_a_call_that_had_the_directors_card_for_its_row_is_over_too_when_its_session_is_seen_stopped(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    card(ctx)
+    tick(ctx, engine, T0, pending())                                 # the card is the row; the call is known
+    assert state_of(ctx) is None
+    tick(ctx, engine, T0 + 5, None, sessions=STOPPED)
+    close_card(ctx, T0 + 6)
+    for dt in (10, 15, 60, 120):
+        tick(ctx, engine, T0 + dt, pending(), sessions=RESUMED)
+    assert state_of(ctx) is None and open_items(ctx.db) == []        # no item for a box that is gone
+
+
+def test_a_dead_call_keeps_no_chat_out_and_a_queued_session_counts_as_a_stopped_one(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    talk(ctx, engine, T0)
+    talk(ctx, engine, T0 + 5, pending())
+    assert state_of(ctx, CHAT)[2] == "superseded"
+    tick(ctx, engine, T0 + 10, None, sessions={SID: dataclasses.replace(PI, status="queued")},
+         discussions=([DISCUSSION], []), router_rows=[])
+    assert state_of(ctx)[2] == "session_ended"
+    talk(ctx, engine, T0 + 15, pending())
+    talk(ctx, engine, T0 + 10 + QUIET, pending())                    # the file still shows the call: it holds nothing
+    talk(ctx, engine, T0 + 15 + QUIET, pending())
+    assert state_of(ctx, CHAT) == ("open", "rest", None) and state_of(ctx)[2] == "session_ended"
+
+
+def test_a_session_in_error_or_missing_from_a_listing_ends_no_call(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    tick(ctx, engine, T0, pending())
+    tick(ctx, engine, T0 + 5, pending(), sessions={SID: dataclasses.replace(PI, status="error")})
+    tick(ctx, engine, T0 + 10, None, sessions={})                    # one listing that lacks it proves nothing
+    tick(ctx, engine, T0 + 15, pending())
+    assert state_of(ctx) == ("open", "blocking", None)
+
+
 def test_a_reading_of_a_session_that_the_catalog_lacks_opens_nothing(tmp_path):
     ctx, engine = engine_of(tmp_path)
     tick(ctx, engine, T0, pending(), sessions={})
