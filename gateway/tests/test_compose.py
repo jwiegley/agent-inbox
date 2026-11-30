@@ -150,7 +150,7 @@ ROWS = [
     (ask(3, risk={**RISKY, "level": "protected"}), [LATER, ("answer", "1 o1", True, True), ("answer", "2 o2", True, True),
                                                     ("answer", "3 o3", True, True)]),
     (ask(4, 1, risk=RISKY), [LATER, OPEN]),
-    (ask(2, marks={**D1()["marks"], "needs_pane": "Answer in the pane"}), [LATER, OPEN]),
+    (ask(2, marks={**D1()["marks"], "needs_pane": "Answer at the terminal"}), [LATER, OPEN]),
     (D1(options=[option("1", "o1", enabled=False), option("2", "o2", enabled=False)]), [LATER, OPEN]),
     (D1(kind="chat", options=[]), [LATER, ("reply", "Reply", True, False), ("done", "Done for now", False, False), OPEN]),
     (D1(kind="notice", options=[]), [("read", "Mark read", False, False), OPEN])]
@@ -160,7 +160,7 @@ def test_the_ten_rows_of_buttons(item, buttons):
     assert shown(body(item)) == buttons
 
 def test_the_first_row_that_fits_decides():
-    pane = {**D1()["marks"], "needs_pane": "Answer in the pane"}
+    pane = {**D1()["marks"], "needs_pane": "Answer at the terminal"}
     assert shown(body(D1(kind="notice", options=[], marks=pane))) == [LATER, OPEN]   # needs the pane, before a notice
     assert shown(body(D1(kind="chat", options=[], risk=RISKY))) == [                 # a chat, before its risk
         LATER, ("reply", "Reply", True, False), ("done", "Done for now", False, False), OPEN]

@@ -1021,7 +1021,7 @@ def test_a_missed_menu_back_by_its_return_has_reply_and_chat_present_and_disable
         engine.sources = menu_sources(now)
         run(engine.tick())
     shaped = get_item(ctx.db, f"menu:{ARES}")["escapes"]
-    off = {"enabled": False, "via": None, "reason": "Needs the pane for now"}
+    off = {"enabled": False, "via": None, "reason": "The inbox cannot answer this yet: the director's router is not approved"}
     assert (shaped["reply"], shaped["chat"]) == (off, off)
     read_then_due(ctx, f"menu:{ARES}", T0 + 190, reach=LISTED)
     assert get_item(ctx.db, f"menu:{ARES}")["escapes"]["chat"]["via"] == "conductor"

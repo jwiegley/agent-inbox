@@ -363,7 +363,7 @@ def test_mark_read_brings_an_item_back_once_at_most():
 
 # A closed item's escapes (C1.2).
 
-OFF = {"enabled": False, "via": None, "reason": "Needs the pane for now"}
+OFF = {"enabled": False, "via": None, "reason": "The inbox cannot answer this yet: the director's router is not approved"}
 LISTED = {"listed": True, "bound": False}
 
 def card_with_router_escapes():
@@ -421,7 +421,7 @@ def missed_menu():
     i = item("menu:0a1b2c3d-1794000000", blocking=True)
     i["asker"]["session_id"] = "0a1b2c3d-1794000000"
     i["escapes"].update(reply=OFF, chat=OFF)
-    i["marks"]["needs_pane"] = "Answer in the pane"
+    i["marks"]["needs_pane"] = "Answer at the terminal"
     return i
 
 @pytest.mark.parametrize("returned", [False, True])  # Mark unread, and Mark read's 4-hour return

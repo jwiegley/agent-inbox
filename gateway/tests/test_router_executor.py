@@ -962,7 +962,7 @@ def test_an_answer_that_a_copy_without_r1_did_not_handle_is_refused_not_sent_wit
     got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
     item = get_item(ctx.db, ITEM)
     assert got == item["answer"]["receipt"] == answers_row(ctx) == {
-        "state": "refused", "code": "not_sent", "text": "Answer in the pane", "at": ts(T0)}
+        "state": "refused", "code": "not_sent", "text": "Answer at the terminal", "at": ts(T0)}
     assert (item["state"], item["stream"] is not None, len(calls)) == ("refused", True, 1)  # in its run, called once
     assert [(e["target"], e["question"]) for e in events(caplog) if e["event"] == "router.copy_lacks_r1"] == [
         (ITEM, "2b3b5c56de32")]

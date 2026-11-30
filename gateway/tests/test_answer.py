@@ -173,7 +173,7 @@ def test_permission_dialog_needs_the_pane(tmp_path):
     three = [option("1", "Yes"), option("2", "Yes, and don't ask again for git push commands"), option("3", "No")]
     ctx, d, _ = setup(tmp_path, source="permission", kind="yesno", options=three,
                       command={"text": "git push origin main", "warning": None, "clipped": False},
-                      marks={"needs_pane": "Answer in the pane", "still_open": False, "reread_at": None,
+                      marks={"needs_pane": "Answer at the terminal", "still_open": False, "reread_at": None,
                              "rereading": False, "returned": False})
     async def go():
         async with client_for(build_app(ctx)) as c:
