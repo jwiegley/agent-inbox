@@ -208,7 +208,10 @@ async function watchWhatStands(page: Page): Promise<Watching> {
       const tools = document.querySelector('[data-testid="filter-open"]');
       if (tools !== null) rows["tools"] = tools.getBoundingClientRect().top;
       for (const option of document.querySelectorAll('[data-testid="option"]')) options[option.getAttribute("data-key") ?? ""] = option.getBoundingClientRect().top;
-      for (const part of ["panel", "panel-question"]) {
+      // The pinned panel, and the question where the panel says it, above a risky item's buttons (`panel-asked`). The question that heads an
+      // item's screen is no part of the panel since the owner's ruling of 2026-11-30: it scrolls, and comes down with the item's header and
+      // context when the strip takes its room over the detail's scroller, as those always did. It is no target of a press.
+      for (const part of ["panel", "panel-asked"]) {
         const found = document.querySelector('[data-testid="' + part + '"]');
         if (found !== null) options[part === "panel" ? part : "question"] = found.getBoundingClientRect().top;
       }
