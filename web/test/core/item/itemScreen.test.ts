@@ -30,7 +30,7 @@ import { answerBar, offersContext, offlineLine, optionButtons, standsUnderTheScr
 import type { AnswerBar, EscapeButton, OptionButton, TypeSize } from "../../../src/core/item/answerBar";
 import { chatAction, replyAction } from "../../../src/core/item/escapeAction";
 import { headerLines } from "../../../src/core/item/headerLine";
-import { collapsedPanel, itemScreen, shownScreen } from "../../../src/core/item/itemScreen";
+import { collapsedPanel, itemScreen, optionsReason, shownScreen } from "../../../src/core/item/itemScreen";
 import type { ItemScreen, ShownScreen } from "../../../src/core/item/itemScreen";
 import * as L from "../../../src/core/lines";
 import { NO_MARKS } from "../../../src/core/stream/local";
@@ -323,7 +323,7 @@ describe("ItemScreenContractTests.swift", () => {
       question: "Write the migration for file (2) only, or both?", command: null, defaultLine: "No deadline. The session waits.",
       bar: { type: "options", buttons, moreSheet: null, reply: escapeButton("Reply", false, PANE_FOR_NOW), chat: escapeButton("Chat", false, PANE_FOR_NOW),
         more: null, style: "stacked", armed: false },
-      optionsBlock: buttons, context: null, contextFormat: "markdown", step: null,
+      optionsBlock: buttons, optionsReason: null, context: null, contextFormat: "markdown", contextIsCapture: false, step: null,
     };
     expect(screen(poll())).toEqual(expected);
   });
@@ -1242,6 +1242,41 @@ describe("the answer bar and the screen, on what no Swift test holds", () => {
     for (const other of others) expect(collapsedPanel(risky, other), other.type).toEqual({ command, wholeQuestion: false });
     // The command kept is the screen's own, not a copy cut or changed.
     expect(collapsedPanel(risky, risky.bar).command).toBe(risky.command);
+  });
+
+  // The owner's ruling of 2026-11-30, on a question he could not answer on
+  // his phone. A context captured raw from a terminal repeats the question
+  // and its options, so the screen marks it as a capture, which is drawn
+  // under the options and shut; a context in any other format is none. The
+  // options are all in the block, whether they can be pressed or not, each
+  // with its whole description; and where one is disabled the block has one
+  // line that says why: the reason the disabled ones share, else the item's
+  // `needs_pane` mark, else none.
+  it("a terminal's capture is marked so, and disabled options are listed with their one reason", () => {
+    const base = poll().options![0]!;
+    const off = (key: string, label: string, reason: string | null, description: string | null = null) =>
+      ({ ...base, key, label, description, recommended: false, enabled: false, disabled_reason: reason });
+    const on = (key: string, label: string) => ({ ...base, key, label, description: null, recommended: false, enabled: true, disabled_reason: null });
+    const pane = (needs: string | null, options: Item["options"], format = "pane") =>
+      screen(poll({ context: "Continue?\n1. Yes, finish the checkpoint\n2. Keep paused", context_format: format, options, marks: { ...poll().marks, needs_pane: needs } }));
+    const served = "The inbox cannot answer this yet: the director's router is not approved";
+    const both = [off("1", "Yes, finish the checkpoint", served, "Writes the checkpoint,\nthen stops."), off("2", "Keep paused", served)];
+    const captured = pane("Needs the pane for now", both);
+    expect([captured.contextIsCapture, captured.context, captured.contextFormat]).toEqual([true, "Continue?\n1. Yes, finish the checkpoint\n2. Keep paused", "pane"]);
+    expect(captured.optionsBlock.map((option) => [option.key, option.label, option.detail, option.enabled])).toEqual([
+      ["1", "Yes, finish the checkpoint", "Writes the checkpoint,\nthen stops.", false], ["2", "Keep paused", null, false]]);
+    expect(captured.optionsReason).toBe(served);
+    // Any other format is no capture, and neither is an item with no context.
+    expect([pane(null, both, "markdown").contextIsCapture, pane(null, both, "gateway").contextIsCapture, screen(poll({ context: null, context_format: "pane" })).contextIsCapture]).toEqual([false, false, false]);
+    // The reason: the one the disabled options share; where they share none, or carry none, the item's mark; and none where nothing says.
+    expect(optionsReason(both, "the mark")).toBe(served);
+    expect(optionsReason([off("1", "A", "one"), off("2", "B", "another")], "the mark")).toBe("the mark");
+    expect(optionsReason([off("1", "A", null), off("2", "B", null)], "the mark")).toBe("the mark");
+    expect(optionsReason([off("1", "A", "one"), off("2", "B", null)], null)).toBeNull();
+    // Mixed: the enabled option's reason is not asked for, and the disabled one's is the line.
+    expect(optionsReason([on("1", "A"), off("2", "B", "not now")], null)).toBe("not now");
+    expect([optionsReason([on("1", "A"), on("2", "B")], "the mark"), optionsReason([], "the mark")]).toEqual([null, null]);
+    expect(screen(poll()).optionsReason).toBeNull();
   });
 
   it("the screen changes nothing of the item it is given", () => {

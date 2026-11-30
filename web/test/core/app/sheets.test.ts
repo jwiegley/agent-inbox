@@ -60,10 +60,10 @@ describe("the key help (the addendum, section 7)", () => {
   it("aScreensOwnGroupHoldsItsOwnKeysAsTheirCapsRead", () => {
     const groups = keyHelpScreen();
     const of = (group: string): [string[], string][] => (groups.find((one) => one.group === group)?.rows ?? []).map((row) => [row.caps, row.action]);
-    expect(of("chat")).toEqual([[["J"], "Next item"], [["\u2193"], "Next item"], [["C"], "Chat"], [["P"], "Pane"], [["E"], "Mark read or Done for now"],
+    expect(of("chat")).toEqual([[["J"], "Next item"], [["\u2193"], "Next item"], [["C"], "Chat"], [["P"], "Terminal view"], [["E"], "Mark read or Done for now"],
       [["\u2318Return"], "Send"], [["\u2318\u21E7Return"], "Send and next"], [["I"], "Inspector"]]);
     expect(of("pane")).toEqual([[["J"], "Next item"], [["\u2193"], "Next item"], [["K"], "Previous item"], [["\u2191"], "Previous item"], [["Return"], "Open"], [["O"], "Open"],
-      [["C"], "Chat"], [["P"], "Pane"], [["I"], "Inspector"]]);
+      [["C"], "Chat"], [["P"], "Terminal view"], [["I"], "Inspector"]]);
     expect(of("item")).toContainEqual([["Return"], "Confirm"]);
     expect(of("item")).toContainEqual([["\u21E7Space"], "Page up"]);
     expect(of("stream")).toContainEqual([["Return"], "Open"]);

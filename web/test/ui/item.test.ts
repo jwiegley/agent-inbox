@@ -183,6 +183,52 @@ describe("what scrolls: the header, the context and the Options block (S6.2)", (
     expect(textOf(byTestId(marked, "item-context-mark"))).toBe("Context mentions push");
   });
 
+  // The owner's ruling of 2026-11-30: what scrolls on an item's own screen is
+  // in one order. The question first, as the screen's heading; then what the
+  // asker wrote beside it; then every option, pressable or not, each with its
+  // description, and one line of why where some cannot be pressed; and a
+  // terminal's raw capture last, behind a label, shut until it is pressed.
+  it("theScreenIsTheQuestionItsContextItsOptionsAndATerminalsCaptureShutUnderThem", () => {
+    const base = item("c17-poll").options![0]!;
+    const served = "The inbox cannot answer this yet: the director's router is not approved";
+    const off = (key: string, label: string, description: string | null) => ({ ...base, key, label, description, recommended: false, enabled: false, disabled_reason: served });
+    const order = (drawn: Node[]): string[] => all(drawn, (el) => ["panel-question", "item-context", "item-options", "item-options-reason", "item-capture", "item-capture-toggle"]
+      .includes(String(el.props["data-testid"]))).map((el) => String(el.props["data-testid"]));
+    const captured = item("c17-poll", { ask: "Finish the checkpoint?", context: "Finish the checkpoint?\n1. Yes, finish the checkpoint\n2. Keep paused", context_format: "pane",
+      options: [off("1", "Yes, finish the checkpoint", "Writes it,\nthen stops."), off("2", "Keep paused", null)], marks: { ...item("c17-poll").marks, needs_pane: "Needs the pane for now" } });
+    const drawn = expand(Context({ screen: screenOf(captured), timeZone: "UTC", origin: ORIGIN, onSession: null }));
+    expect(order(drawn)).toEqual(["panel-question", "item-options", "item-options-reason", "item-capture", "item-capture-toggle", "item-context"]);
+    // The question is the heading, said once, and takes the focus a script gives it.
+    const ask = byTestId(drawn, "panel-question");
+    expect([ask.tag, ask.props.class, ask.props.tabindex, textOf(ask), withId(drawn, "panel-question").length]).toEqual(["h1", "panel-question item-ask", -1, "Finish the checkpoint?", 1]);
+    // The options are listed, both, with their descriptions whole; none is a button; and one line says why, in hera's words.
+    const block = byTestId(drawn, "item-options");
+    expect(all([block], (el) => el.tag === "li").map((li) => [li.props["data-key"], li.props["data-enabled"], textOf(li)])).toEqual([
+      ["1", "false", "1Yes, finish the checkpointWrites it,\nthen stops."], ["2", "false", "2Keep paused"]]);
+    expect([all([block], (el) => el.tag === "button"), withId([block], "item-options-reason").map(textOf)]).toEqual([[], [served]]);
+    // The capture is a disclosure of the page's own, shut: no `open`, its label a summary, the text inside as pane text.
+    const capture = byTestId(drawn, "item-capture"), label = byTestId(drawn, "item-capture-toggle");
+    expect([capture.tag, "open" in capture.props, label.tag, textOf(label), capture.children.indexOf(label)]).toEqual(["details", false, "summary", "Terminal capture", 0]);
+    expect([byTestId([capture], "item-context").props["data-format"], textOf(byTestId([capture], "item-context"))]).toEqual(["pane", captured.context]);
+    // A context in another format stands between the question and the options, open as it was, and there is no capture.
+    for (const format of ["markdown", "gateway"]) {
+      const written = expand(Context({ screen: screenOf({ ...captured, context: "Compare **both**.", context_format: format }), timeZone: "UTC", origin: ORIGIN, onSession: null }));
+      expect(order(written), format).toEqual(["panel-question", "item-context", "item-options", "item-options-reason"]);
+    }
+    // Mixed: every option is in the list, the enabled marked so, and the line is the disabled one's reason; all enabled, no line.
+    const mixed = expand(Context({ screen: screenOf({ ...captured, options: [{ ...base, key: "1", label: "Go", enabled: true, disabled_reason: null }, off("2", "Keep paused", null)] }),
+      timeZone: "UTC", origin: ORIGIN, onSession: null }));
+    expect(all([byTestId(mixed, "item-options")], (el) => el.tag === "li").map((li) => [li.props["data-key"], li.props["data-enabled"]])).toEqual([["1", "true"], ["2", "false"]]);
+    expect(withId(mixed, "item-options-reason").map(textOf)).toEqual([served]);
+    expect(withId(expand(Context({ screen: screenOf(item("c17-poll")), timeZone: "UTC", origin: ORIGIN, onSession: null })), "item-options-reason")).toEqual([]);
+    // The item's own panel, under that heading, says the question no second time; a panel anywhere else says it.
+    const panel = (headed: boolean): Node[] => expand(Panel({ screen: screenOf(captured), armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed: null,
+      actions: recorder().actions, headed }));
+    expect([withId(panel(true), "panel-question").length, withId(panel(false), "panel-question").map(textOf)]).toEqual([0, ["Finish the checkpoint?"]]);
+    // Its bar offers the terminal view under that name, where the item has a session to show.
+    expect(all(panel(true), (el) => el.props["data-testid"] === "bar-pane").map(textOf)).toEqual(["Terminal view"]);
+  });
+
   it("theContextIsMarkdownOrPaneTextAndTheOptionsBlockHasEachWholeDescription", () => {
     const poll = item("c17-poll", { context: "Compare **both** files.\n\n- one\n- two" });
     const drawn = expand(Context({ screen: screenOf(poll), timeZone: "UTC", origin: ORIGIN, onSession: null }));
@@ -215,7 +261,7 @@ describe("the item's bar and its menu (S6.9, S6.10)", () => {
     expect([header.tag, header.props.class]).toEqual(["header", "bar"]);
     expect(textOf(byTestId([header], "item-position"))).toBe("3 of 44");
     const buttons = all([header], (el) => el.tag === "button").map((el) => [el.props["data-testid"], el.props["aria-label"], el.props.class, (el.children[0] as El).props["data-icon"]]);
-    expect(buttons).toEqual([["item-back", "Inbox", "btn btn--icon btn--quiet", "back"], ["item-pane", "Pane", "btn btn--icon btn--quiet", "pane"],
+    expect(buttons).toEqual([["item-back", "Inbox", "btn btn--icon btn--quiet", "back"], ["item-pane", "Terminal view", "btn btn--icon btn--quiet", "pane"],
       ["item-prev", "Previous item", "btn btn--icon btn--quiet", "up"], ["item-next", "Next item", "btn btn--icon btn--quiet", "down"],
       ["item-menu", "More", "btn btn--icon btn--quiet", "more"]]);
     expect(byTestId([header], "item-menu").props["aria-expanded"]).toBe("false");
@@ -571,7 +617,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     const pane = barOf(screenOf(item("d3-permission")), actions);
     expect(ids(pane)).toEqual(["bar", "bar-reason", "bar-pane", "bar-noise"]);
     expect([textOf(all(pane, (el) => el.props.class === "label")[0]!), textOf(byTestId(pane, "bar-reason")), textOf(byTestId(pane, "bar-pane")), textOf(byTestId(pane, "bar-noise"))]).toEqual([
-      "Answer in the pane", item("d3-permission").marks.needs_pane, "Pane", "Not a question"]);
+      "Answer in the pane", item("d3-permission").marks.needs_pane, "Terminal view", "Not a question"]);
     expect(withId(barOf(screenOf(item("d3-permission")), { ...actions, pane: null }), "bar-pane")).toEqual([]);
     // A notice: Next, and no Chat where the session takes none.
     const notice = barOf(screenOf(item("notice-stall")), actions);
@@ -795,7 +841,8 @@ describe("the frame's place for the item (3.2)", () => {
     expect(text.match(/showHeldChat\(/g)).toHaveLength(2);
     expect(text).not.toMatch(/showChat\(/);
     // The item's own panel is never collapsed.
-    expect(text).toContain("busy={holds} collapsed={null} actions={actions} />");
+    // The item's own screen heads what scrolls with the question (Context.tsx), and says so to its panel, which draws none (the owner's ruling of 2026-11-30).
+    expect(text).toContain("busy={holds} collapsed={null} actions={actions} headed />");
     expect(text).not.toMatch(/pushState|replaceState|document\.title|keydown|style=|\.style\./);
     // A Drop is never sent from the menu: it waits for its confirmation.
     expect(text).not.toMatch(/\.drop\(/);

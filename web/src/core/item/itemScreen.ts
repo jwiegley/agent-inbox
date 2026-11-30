@@ -11,7 +11,7 @@
 import { sameServedDigest } from "../digest";
 import * as L from "../lines";
 import type { LocalState } from "../stream/local";
-import type { Command, Item } from "../wire/item";
+import type { Command, Item, ItemOption } from "../wire/item";
 import { answerBar, offlineLine, optionButton } from "./answerBar";
 import type { AnswerBar, OptionButton, TypeSize } from "./answerBar";
 import { defaultLine } from "./defaultLine";
@@ -30,14 +30,42 @@ export interface ItemScreen {
   defaultLine: string | null;
   // The answers, or the line in their place.
   bar: AnswerBar;
-  // The scrolling Options block: every option in the producer's order, each with its whole description (C1.2, S6.2).
+  // The scrolling Options block: every option in the producer's order, each
+  // with its whole description (C1.2, S6.2), whether it can be pressed or
+  // not: an item's options are never hidden because they are disabled.
   optionsBlock: OptionButton[];
+  // The one line under the Options block where an option of it is disabled:
+  // why (optionsReason); null where every option is enabled, and where
+  // neither the options nor the item says why.
+  optionsReason: string | null;
   // Everything else the asker wrote, shown as `contextFormat` says (C0.4,
   // C1.1); null in every form but a fetch of the one item.
   context: string | null;
   contextFormat: string | null;
+  // Whether the context is a terminal's raw capture (`context_format`
+  // `pane`), which repeats the question and its options as the terminal drew
+  // them: it is then shown under the options, behind a disclosure that is
+  // closed until John opens it, and never above the question. A context in
+  // any other format stands between the question and the options.
+  contextIsCapture: boolean;
   // A multi-question form's step, `1 of 3` (S6.11); null for an item that is no form.
   step: string | null;
+}
+
+// The `context_format` of a context captured raw from a terminal (C1.1).
+const CAPTURE_FORMAT = "pane";
+
+// The one line that says why options are listed and cannot be pressed (the
+// owner's ruling of 2026-11-30): the reason the disabled options carry, where
+// each carries one and they all carry the same; else the item's `needs_pane`
+// mark, `needsPane`; else none. Null where no option is disabled. The words
+// are hera's either way, shown as served.
+export function optionsReason(options: readonly ItemOption[], needsPane: string | null): string | null {
+  const disabled = options.filter((option) => !option.enabled);
+  const first = disabled[0];
+  if (first === undefined) return null;
+  const shared = first.disabled_reason !== null && disabled.every((option) => option.disabled_reason === first.disabled_reason);
+  return shared ? first.disabled_reason : needsPane;
 }
 
 // The screen of `item` as of `nowMs`, laid out for `size`. `timeZone` is the
@@ -60,8 +88,10 @@ export function itemScreen(p: { item: Item; shownVersion: Item | null; nowMs: nu
     defaultLine: defaultLine(item, p.nowMs, p.timeZone),
     bar: answerBar(item, p.shownVersion, p.size, p.local),
     optionsBlock: (item.options ?? []).map((option) => optionButton(option, option.description)),
+    optionsReason: optionsReason(item.options ?? [], item.marks.needs_pane),
     context: item.context,
     contextFormat: item.context_format,
+    contextIsCapture: item.context !== null && item.context_format === CAPTURE_FORMAT,
     step: item.form === null ? null : L.formStep(item.form.step, item.form.steps),
   };
 }

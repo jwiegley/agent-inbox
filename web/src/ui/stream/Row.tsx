@@ -48,7 +48,7 @@
 // the menu. A touch that begins on an option button is that button's, and
 // swipes nothing (SwipeRow.tsx).
 import type { VNode } from "preact";
-import { more, rowHost } from "../../core/lines";
+import { more, moreOptions, rowHost } from "../../core/lines";
 import type { LocalState } from "../../core/stream/local";
 import { markText } from "../../core/stream/row";
 import type { RowMark } from "../../core/stream/row";
@@ -285,6 +285,15 @@ export function Row(props: RowProps): VNode {
           {own.options.map((action) => (
             <ActionButton key={actionCode(action)} action={action} busy={controls.busy} onAct={act} />
           ))}
+        </div>
+      )}
+      {controls !== undefined && controls.actions.listed !== null && (
+        <div class="row-listed" data-testid="row-listed">
+          <ul class="row-listed-options">
+            {controls.actions.listed.labels.map((label, place) => <li key={place} data-testid="row-listed-option">{label}</li>)}
+            {controls.actions.listed.more && <li data-testid="row-listed-more">{moreOptions}</li>}
+          </ul>
+          {controls.actions.listed.reason !== null && <p class="option-reason" data-testid="row-listed-reason">{controls.actions.listed.reason}</p>}
         </div>
       )}
       {controls !== undefined && own !== null && (

@@ -43,16 +43,22 @@ export interface PanelProps {
   // What the panel keeps while it is collapsed, as a chat's pinned panel is while John writes; null while it is whole, as an item's own screen's always is.
   collapsed: CollapsedPanel | null;
   actions: BarActions;
+  // The question stands above the panel already, as the heading of what
+  // scrolls on an item's own screen (the owner's ruling of 2026-11-30): the
+  // panel then draws none. Every other panel, over a chat's composer and in
+  // a session's card, has no such heading and says its question itself.
+  headed?: boolean;
 }
 
-export function Panel({ screen, armedKey, contextOffered, contextFront, busy, collapsed, actions }: PanelProps): VNode {
+export function Panel({ screen, armedKey, contextOffered, contextFront, busy, collapsed, actions, headed }: PanelProps): VNode {
   const content = screen.content, whole = collapsed === null;
   const command = collapsed === null ? content.command : collapsed.command;
   // A collapsed panel's question is cut to one line, unless it is kept whole.
   const cut = collapsed !== null && !collapsed.wholeQuestion ? "true" : undefined;
   return (
     <section class="panel" data-testid="panel">
-      {content.question !== null && <p class="panel-question" data-testid="panel-question" data-cut={cut} tabindex={-1}>{content.question}</p>}
+      {/* An item's own screen heads what scrolls with the question (Context.tsx), and its panel does not say it again. */}
+      {headed !== true && content.question !== null && <p class="panel-question" data-testid="panel-question" data-cut={cut} tabindex={-1}>{content.question}</p>}
       {command !== null && <pre class="panel-command" data-testid="panel-command">{command.text}</pre>}
       {command !== null && command.clipped && <p class="option-reason" data-testid="panel-clipped">{commandClipped}</p>}
       {command !== null && command.warning !== null && <p class="quote" data-tone="danger" data-testid="panel-warning">{command.warning}</p>}

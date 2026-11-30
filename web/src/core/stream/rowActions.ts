@@ -14,6 +14,7 @@
 // a second answer for it is refused; nor for an item in an unreachable host's
 // group, which hera would refuse with `host_unreachable`.
 import { deviceCanAct, isRefusing, optionAtDigit, paneSession } from "../item/canAct";
+import { optionsReason } from "../item/itemScreen";
 import { chatAction } from "../item/escapeAction";
 import * as L from "../lines";
 import { isChatId } from "../wire/item";
@@ -71,7 +72,22 @@ export interface RowActions {
   // own words, and then More options where there are more. None where the
   // leading edge offers no answer.
   options: RowAction[];
+  // The options the row lists and offers no button for (the owner's ruling
+  // of 2026-11-30: an item's options are never hidden because they cannot
+  // be pressed); null where the item has none to list.
+  listed: ListedOptions | null;
 }
+
+// The options a row lists in plain words, with no button: the disabled ones
+// of a question the row answers, after its buttons; and every option of an
+// item the row may not answer, as a risky one, one that needs the pane or
+// one on an unreachable host. `labels` are their own words, in the
+// producer's order, as many as the row's four places leave after its
+// buttons; `more` says that the item has options the row shows neither way,
+// which its own screen has; and `reason` is the one line under them, why
+// they cannot be pressed (optionsReason), null where neither the options nor
+// the item says.
+export interface ListedOptions { labels: string[]; more: boolean; reason: string | null }
 
 // How many of its options a question's row shows as buttons, at the most
 // (J82): a fifth and the ones after it are in the item, which More options
@@ -155,7 +171,21 @@ export function rowActions(item: Item, local: LocalState, fullSwipeEnabled: bool
   if (item.kind !== "notice" && !chatItem) menu.push({ type: "notAQuestion" });
   menu.push({ type: "copyId" });
 
-  return { leading, leadingFullSwipe, trailing, trailingFullSwipe, menu, options: shown };
+  return { leading, leadingFullSwipe, trailing, trailingFullSwipe, menu, options: shown, listed: listedOptions(item, shown) };
+}
+
+// The options of `item` that its row lists in plain words, given the buttons
+// the row shows, `shown` (rowActions). A withheld item's options are not
+// held, and none is listed.
+function listedOptions(item: Item, shown: readonly RowAction[]): ListedOptions | null {
+  const all = item.options ?? [];
+  const buttons = shown.filter((action) => action.type === "answer").length;
+  // A row that answers lists the options it has no button for because they are disabled; a row that answers nothing lists them all.
+  const plain = buttons > 0 ? all.filter((option) => !option.enabled) : all;
+  if (plain.length === 0) return null;
+  const labels = plain.slice(0, Math.max(ROW_OPTIONS_MOST - buttons, 0)).map((option) => option.label ?? option.key);
+  const more = plain.length > labels.length && !shown.some((action) => action.type === "more");
+  return { labels, more, reason: optionsReason(all, item.marks.needs_pane) };
 }
 
 // How many buttons a row draws at its end, at the most: Open, the two of
