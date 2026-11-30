@@ -228,6 +228,8 @@ describe("what scrolls: the header, the context and the Options block (S6.2)", (
     const text = byTestId([byTestId(opened, "item-capture")], "item-context");
     expect([text.props["data-format"], (text.children as El[]).map((el) => [el.tag, el.props.class]), textOf(text)]).toEqual(["pane", [["pre", "mono"]], captured.context]);
     expect(all(drawn, (el) => el.tag === "details" || el.tag === "summary")).toEqual([]);
+    // Open, its long lines wrap inside the box and are not cut at its edge: a phone shows no bar for a sideways scroll.
+    expect(rules(readText("src/styles/item.css")).find((rule) => rule.selector === ".item-capture .item-context pre")?.decls).toEqual({ "white-space": "pre-wrap", "overflow-wrap": "anywhere" });
     // A context in another format stands between the question and the options, open as it was, and there is no capture.
     for (const format of ["markdown", "gateway"]) {
       const written = expand(Context({ screen: screenOf({ ...captured, context: "Compare **both**.", context_format: format }), timeZone: "UTC", origin: ORIGIN, onSession: null }));

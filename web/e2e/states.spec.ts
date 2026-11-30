@@ -405,6 +405,8 @@ test("aTerminalsQuestionIsSaidOnceWithItsOptionsListedAndItsCaptureShut", async 
   await label.click();
   await expect(label).toHaveAttribute("aria-expanded", "true");
   await expect(box.getByTestId("item-context")).toContainText("ctrl+e expand");
+  // Its long lines wrap inside the box: nothing of the text lies past the box's right edge, and the box scrolls nowhere sideways.
+  expect(await box.locator("pre").evaluate((pre) => [pre.scrollWidth <= pre.clientWidth, getComputedStyle(pre).whiteSpace]), "the capture's text keeps to its box").toEqual([true, "pre-wrap"]);
   await expect(item.getByTestId("panel-question")).toHaveCount(1);
   await pictured("item-open");
 });

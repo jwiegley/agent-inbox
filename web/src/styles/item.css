@@ -233,6 +233,15 @@
   flex: 0 0 100%;
 }
 
+/* A terminal's capture, open: its long lines wrap inside the box, each
+   keeping its own breaks and spaces, where pane text elsewhere scrolls
+   sideways. A phone shows no bar for that scroll, and a line cut at the
+   box's edge showed nothing to say there was more. */
+.item-capture .item-context pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* The one line of why, under the Options block: apart from the last option, whose description it is not. */
 .item-options > .option-reason {
   margin-top: var(--s-5);
