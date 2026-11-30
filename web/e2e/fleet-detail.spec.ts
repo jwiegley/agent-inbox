@@ -83,7 +83,7 @@ const NUDGE_PX = 24, NUDGES_MOST = 80;
 const LINES_ROOM_MS = 1_500, TRIES_MOST = 3;
 // hera's refusal of a chat it cannot open, by its code and its line (C11), and the browser's own line in the console for that status
 // as a test's route answers with it, whose words for 422 are Playwright's and not hera's server's.
-const CHAT_REFUSED = { status: 422, code: "chat_unavailable", line: "Chat with this session at the terminal for now." };
+const CHAT_REFUSED = { status: 422, code: "chat_unavailable", line: "Chat with this session at its terminal for now." };
 const UNPROCESSABLE_LINE = "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)";
 // How long the page's passing notice has to go: it stands for 2 s, and the session takes it away at its next tick, a second apart.
 const NOTICE_GONE_MS = 8_000;

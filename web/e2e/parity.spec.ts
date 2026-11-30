@@ -104,7 +104,7 @@ const BATCH_PATH = "/v1/items/read";
 
 // hera's refusal of a chat that it cannot open (C11.1 `chat_unavailable`), as a test's route answers with it, and
 // the browser's own line in the console for it, whose words for 422 are Playwright's and not hera's server's.
-const CHAT_REFUSED = { status: 422, code: "chat_unavailable", line: "Chat with this session at the terminal for now." };
+const CHAT_REFUSED = { status: 422, code: "chat_unavailable", line: "Chat with this session at its terminal for now." };
 const UNPROCESSABLE_LINE = "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)";
 
 // The two refusals of a pane: a host that hera cannot reach, and hera pacing the reads, with the wait it names in seconds.
