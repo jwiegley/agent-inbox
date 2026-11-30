@@ -928,6 +928,20 @@ async function writesUnder(page: Page, id: string): Promise<Locator> {
   return panel;
 }
 
+// The question `asked`, which dev-prose said and a pass paged, has reached its chat: the chat's row in the stream
+// reads it. A case that has the session ask, and then declare a question, makes a second pass after the
+// declaration, in which the pane asks the first question no more; and hera reads a pass at its next tick, one
+// every 5 s. Where the second pass was written before that tick, hera never saw the first question paged, and the
+// chat never took it. The chat's row being in the stream said that hera had read it, while the chat was out of the
+// stream before the case began. Since J82 the chat may stand there already, brought back by the session's reply
+// to a message of John's in a case before (the gateway's rule 10), and its row says nothing of the pass: so the
+// row's line is awaited, which is the chat's newest question (the integration pass of J82 met this in a whole run
+// of the file in chromium-desktop, `aHeldPressOnAChipSendsItOnceWhileJohnWrites` waiting for a message that never
+// came, and the four cases after it for a chat's row that the declaration left open kept out).
+async function pagedInto(page: Page, asked: string): Promise<void> {
+  await expect(chatRow(page, PROSE).getByTestId("row-line"), "the chat's row reads the question that the pass paged").toContainText(asked, { timeout: ROW_WAIT_MS });
+}
+
 test("aHeldPressOnACollapsedPanelsOptionAnswersItWhileJohnWrites", async ({ fresh }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a mouse");
   test.setTimeout(LONG_TEST_MS);
@@ -960,6 +974,7 @@ test("aHeldPressOnAChipSendsItOnceWhileJohnWrites", async ({ fresh }, info) => {
   scan();
   const { page, seen } = await ownDevice(fresh, 0);
   await expect(chatRow(page, PROSE)).toBeVisible({ timeout: ROW_WAIT_MS });
+  await pagedInto(page, asked);
   const poll = "ask:" + declare(PROSE, ["--ask", "Which lane is read while the press is held, " + info.project.name + ".", "--option", "A|The first", "--option", "B|The second"]);
   scan();
   await openChat(page, PROSE);
@@ -1396,6 +1411,7 @@ test("aChipAndAPinnedOptionTakeNoTapForTheSettleTimeAfterTheBottomChanged", asyn
   scan();
   const { page, seen } = await ownDevice(fresh, 0);
   await expect(chatRow(page, PROSE)).toBeVisible({ timeout: ROW_WAIT_MS });
+  await pagedInto(page, asked);
   const poll = "ask:" + declare(PROSE, ["--ask", "Which lane waits while the bottom settles, " + info.project.name + ".", "--option", "A|The first", "--option", "B|The second"]);
   scan();
   await openChat(page, PROSE);
