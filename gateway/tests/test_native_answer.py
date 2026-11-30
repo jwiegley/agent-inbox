@@ -252,7 +252,9 @@ def test_every_tmux_call_is_a_fixed_argv_with_the_sessions_exact_name_and_no_wor
     assert key_argv("%12", "7") == ["tmux", "-u", "send-keys", "-l", "-t", "%12", "--", "7"]
     assert key_argv("%12", "Enter") == ["tmux", "-u", "send-keys", "-t", "%12", "Enter"]
     assert key_argv("%12", "BSpace") == ["tmux", "-u", "send-keys", "-t", "%12", "BSpace"]
-    for key in ("Escape", "C-c", "0", "12", "a", "", "Up", "Down", "-l", "q"):
+    assert key_argv("%12", "Down") == ["tmux", "-u", "send-keys", "-t", "%12", "Down"]   # a Claude dialog's (C8.16)
+    assert key_argv("%12", "Up") == ["tmux", "-u", "send-keys", "-t", "%12", "Up"]
+    for key in ("Escape", "C-c", "0", "12", "a", "", "Left", "Right", "Tab", "down", "-l", "q"):
         with pytest.raises(ValueError):
             key_argv("%12", key)                                     # no other key is ever sent
     for target in ("agentdeck_x_1", "%", "%x", "-t", "=a b:", "%12;id", "=x:y", ""):
@@ -863,7 +865,9 @@ def test_the_remote_step_holds_the_name_and_the_key_to_their_forms_whatever_it_i
                   ("look", "agentdeck_x_1", "%"), ("look", "agentdeck_x_1", "%1;id"), ("look", "agentdeck_x_1", "1"),
                   ("look", "agentdeck_x_1", "%1 %2"), ("look", "agentdeck_x_1", "=other:"),
                   ("digit", "agentdeck_x_1", "-", "3"), ("enter", "agentdeck_x_1", "-"),
-                  ("erase", "agentdeck_x_1", "-")):
+                  ("erase", "agentdeck_x_1", "-"), ("down", "agentdeck_x_1", "-"), ("up", "agentdeck_x_1", "-"),
+                  ("down", "agentdeck_x_1", "%1", "3"), ("up", "agentdeck_x_1", "%1", "Up"),
+                  ("left", "agentdeck_x_1", "%1"), ("Down", "agentdeck_x_1", "%1"), ("tab", "agentdeck_x_1", "%1")):
         assert step(*words) == {"state": "refused"}, words
     assert not (tmp_path / "pwned").exists() and not (tmp_path / "calls").exists()   # and tmux was given nothing
     seen = {"state": "seen", "screen": ["0 0 %12", '\u2192 1. A "b" c\\d', ""]}
@@ -871,13 +875,15 @@ def test_the_remote_step_holds_the_name_and_the_key_to_their_forms_whatever_it_i
     assert step("digit", "agentdeck_x_1", "%12", "3")["state"] == "seen"
     assert step("enter", "agentdeck_x_1", "%12") == {"state": "sent"}
     assert step("erase", "agentdeck_x_1", "%12")["state"] == "seen"
+    assert step("down", "agentdeck_x_1", "%12") == seen and step("up", "agentdeck_x_1", "%12") == seen
 
     def look(target):
         flags = "#{pane_in_mode} #{pane_dead} #{pane_id}"
         return f"-u display-message -p -t {target} {flags} ; capture-pane -p -t {target}"
     assert (tmp_path / "calls").read_text().splitlines() == [
         look("=agentdeck_x_1:"), look("%12"), "-u send-keys -l -t %12 -- 3", look("%12"),
-        "-u send-keys -t %12 Enter", "-u send-keys -t %12 BSpace", look("%12")]
+        "-u send-keys -t %12 Enter", "-u send-keys -t %12 BSpace", look("%12"),
+        "-u send-keys -t %12 Down", look("%12"), "-u send-keys -t %12 Up", look("%12")]
     fake.write_text("#!/bin/sh\nexit 1\n")
     assert step("look", "agentdeck_x_1", "-") == {"state": "failed"}
     assert step("enter", "agentdeck_x_1", "%12") == {"state": "failed"}

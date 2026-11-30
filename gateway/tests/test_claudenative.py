@@ -150,8 +150,14 @@ def test_a_call_of_several_questions_gives_each_with_its_header_its_options_and_
     asked = judged(prompt(), asst(ask(questions=several))).asked
     assert asked.questions == (
         Question("Which store?", "Store", (("SQLite", "One file."), ("Postgres", None)), False),
-        Question("Which days?", "Days", (("Mon", "x"), ("Tue", None)), True),
+        # an option's preview is not kept, only that there is one; nor one in no form, only that there is one
+        Question("Which days?", "Days", (("Mon", "x"), ("Tue", None)), True, previews=True, unlisted=True),
         Question("No options?", None, (), False))
+    assert (asked.questions[0].previews, asked.questions[0].unlisted) == (False, False)
+    odd = judged(prompt(), asst(ask(questions=[{"question": "Which?", "options": "SQLite"},
+                                               {"question": "And?", "options": [{"label": "a", "preview": ""}]}])))
+    assert [(one.options, one.previews, one.unlisted) for one in odd.asked.questions] == [
+        ((), False, True), ((("a", None),), False, False)]
 
 
 def test_arguments_out_of_their_form_still_say_that_a_question_is_open():
@@ -324,6 +330,64 @@ def write(root, entries=(), *, name=f"{CLAUDE_ID}.jsonl", project="-work-project
 
 def local(path, root, claude_id=CLAUDE_ID):
     return read_local(str(path), (root,), claude_id)[0]
+
+
+def answer_line(call_id="toolu_q", answers=None, **more):
+    """The line of an answered dialog as Claude Code 2.1.329 writes it: the call's `tool_result`, and the line's
+    own `toolUseResult` with each question's answer."""
+    answers = {"Which store?": "Postgres"} if answers is None else answers
+    return result(call_id, content='Your questions have been answered: "Which store?"="Postgres".',
+                  toolUseResult={"questions": QUESTIONS, "answers": answers, "annotations": {}}, **more)
+
+
+def test_the_result_of_a_call_is_its_own_lines_answers_and_the_newest_of_them():
+    from agent_inbox.readers.claudenative import result_of
+    assert result_of(lines(prompt(), asst(ask())), "toolu_q") is None
+    told = lines(prompt(), asst(ask()), answer_line(), noise())
+    assert result_of(told, "toolu_q") == {"answers": {"Which store?": "Postgres"}, "error": False}
+    assert result_of([line.decode() for line in told], "toolu_q") == result_of(told, "toolu_q")
+    assert result_of(told, "toolu_other") is None
+    # a sidechain's line, a copy in a line of the program's own, and a result of another call say nothing of it
+    assert result_of(lines(asst(ask()), answer_line(sidechain=True), blob(answer_line()["message"]["content"][0],
+                                                                         role="user"), answer_line("toolu_b")),
+                     "toolu_q") is None
+    # a dismissal, and answers out of their form, give none; the block's own error is kept
+    assert result_of(lines(result(error=True)), "toolu_q") == {"answers": None, "error": True}
+    for odd in ({"answers": ["Postgres"]}, {"answers": {"Which store?": 2}}, {"answers": None}, "text", None):
+        assert result_of(lines(result(toolUseResult=odd)), "toolu_q") == {"answers": None, "error": False}
+    newest = lines(answer_line(), answer_line(answers={"Which store?": "SQLite"}))
+    assert result_of(newest, "toolu_q")["answers"] == {"Which store?": "SQLite"}
+    assert result_of([b"x" * 10, b'{"type":"user" not json', *told], "toolu_q")["answers"] == {"Which store?": "Postgres"}
+
+
+def test_a_record_read_afresh_gives_the_reading_and_the_lines_that_it_was_judged_by(tmp_path):
+    from agent_inbox.readers.claudenative import read_record, result_of
+    path = write(tmp_path, [prompt(), asst(ask()), noise()])
+    reading, tail = read_record(str(path), (tmp_path,), CLAUDE_ID)
+    assert reading.state == "pending" and reading == local(path, tmp_path) and len(tail) == 3
+    assert result_of(tail, "toolu_q") is None
+    write(tmp_path, [prompt(), asst(ask()), answer_line()])
+    reading, tail = read_record(str(path), (tmp_path,), CLAUDE_ID)
+    assert reading == NONE and result_of(tail, "toolu_q")["answers"] == {"Which store?": "Postgres"}
+    # no file, no lines; and a file that is read gives its lines whatever its reading
+    assert read_record(str(tmp_path / "projects" / "p" / f"{NEW_ID}.jsonl"), (tmp_path,), None)[1] == []
+    write(tmp_path, raw=b'{"type":"user" not json\n' + lines(answer_line())[0] + b"\n")
+    reading, tail = read_record(str(path), (tmp_path,), CLAUDE_ID)
+    assert reading.state == "unknown" and result_of(tail, "toolu_q")["answers"] == {"Which store?": "Postgres"}
+
+
+def test_a_remote_record_read_afresh_gives_the_reading_and_the_lines_sent():
+    from agent_inbox.readers.claudenative import result_of
+    from agent_inbox.readers.pinative import remote_claude_record
+    path = f"/home/dev/.claude/projects/p/{CLAUDE_ID}.jsonl"
+    reading, tail = remote_claude_record(answered({SID: part(prompt(), asst(ask()))}), SID, path)
+    assert reading.state == "pending" and len(tail) == 2
+    reading, tail = remote_claude_record(answered({SID: part(prompt(), asst(ask()), answer_line())}), SID, path)
+    assert reading == NONE and result_of(tail, "toolu_q")["answers"] == {"Which store?": "Postgres"}
+    for failed in (answered({SID: part(prompt())}, code=255), answered({SID: {"state": "missing"}}), answered({}),
+                   RunResult(None, None, 0, "", True), answered({SID: {**part(prompt()), "state": "unchanged"}})):
+        reading, tail = remote_claude_record(failed, SID, path)
+        assert reading.state == "unknown" and tail == []
 
 
 def test_a_local_sessions_open_question_is_read_from_its_transcript(tmp_path):

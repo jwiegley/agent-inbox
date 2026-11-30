@@ -1,5 +1,6 @@
-"""The native executor (the contracts' C8.15; John's word of 2026-11-30): John's answer to a Pi session's own
-question, the `page:` item of its `ask_user` call (C8.13), typed into pi-ask-user's box by the gateway itself. It
+"""The native executor (the contracts' C8.15, C8.16; John's word of 2026-11-30): John's answer to a Pi session's
+own question, the `page:` item of its `ask_user` call (C8.13), typed into pi-ask-user's box by the gateway itself;
+and to a Claude session's, the item of its `AskUserQuestion` call (C8.14), given in Claude Code's dialog (below). It
 uses nothing of the director's: no router copy, no launcher, no capabilities of a copy, and it answers while none
 is approved. What it may type is one digit and Enter, and it types them only into the box that it has read.
 
@@ -44,6 +45,16 @@ another host each step is one ssh command to the destination that agent-deck nam
 input, as the reader's is (`REMOTE_SCRIPT`), which holds the name to the same form again. No word of a question or
 of an option is ever given to tmux or to a shell: they are compared with what a screen shows, in this process.
 
+**A Claude session's dialog** (C8.16) is answered by the same steps, with what the dialog forces. Its record is
+the session's transcript (`readers.claudenative.read_record`), and its screen is read as Claude Code draws the
+dialog of one question (`claudebox`). In that dialog a digit chooses its option AND submits at once, so no digit is
+ever sent: the pointer is walked to the option by Down and Up, one row a key, and seen on the next row after each
+(`_walk`); where it stands on the option already, Down and then Up, so that it is seen to move. The transcript is
+read again before Enter, and the answer is confirmed from the `toolUseResult.answers` of the call's own result
+line, which must hold the question with the option's label and nothing else. A stop after an arrow says that one
+was sent, and which row the pointer was left on where that is not the row it stood on. What differs between the
+two tools is held in one place (`_Way`).
+
 **The outcome** is written in one transaction, on the item while it still holds the answer in `sending`, on the
 answer's row of `answers` while that is unsettled, and as the audit's record:
 
@@ -65,21 +76,23 @@ import asyncio
 import json
 import re
 import sqlite3
+from collections.abc import Callable
+from dataclasses import dataclass
 
 from agent_inbox.audit import CALLING, append_audit, audit_body, last_call
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
 from agent_inbox.ids import TMUX_NAME
-from agent_inbox.executors import pibox
+from agent_inbox.executors import claudebox, pibox
 from agent_inbox.launch import development_env
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
-from agent_inbox.readers import pinative
+from agent_inbox.readers import claudenative, pinative
 from agent_inbox.readers.catalog import REMOTE_TIMEOUT_S, Session
 from agent_inbox.readers.pinative import Asked
 from agent_inbox.readers.scanstate import HERA
 from agent_inbox.receipts import as_write, holds_answer, line_receipt, new_receipt, record_receipt, with_receipt
-from agent_inbox.shape import escapes
+from agent_inbox.shape import claudeask, escapes
 from agent_inbox.shape.piask import answerable, native_id, served
 from agent_inbox.store import get_item, put_item, txn
 from agent_inbox.vocab import NATIVE_NOT_SENT
@@ -101,9 +114,11 @@ CONFIRM_READS_MOST = 20
 SCREEN_MOST = 512 * 1024  # the bytes taken of what a remote's look prints
 SENDING_BOUND_S = 180.0  # how long an executor of this process may hold an answer before a settle takes it
 DIGITS = "123456789"  # the options that a digit reaches (the module's step 3)
+ARROWS = ("Down", "Up")  # the keys that move the pointer of Claude Code's dialog, by tmux's names of them
+ARROWS_MOST = 12  # the arrows of one answer at the most: its nine options, the two rows after them, and the proof
 
 # The script of one step on another host, given to `sh -s` on its standard input: `<step> <tmux session> <pane>
-# [<digit>]`, the step one of `look`, `digit`, `enter` and `erase`; `<pane>` the pane's id that a first look gave,
+# [<digit>]`, the step one of `look`, `digit`, `enter`, `erase`, `down` and `up`; `<pane>` the pane's id that a first look gave,
 # or `-` for that first look, which alone is aimed at the session by its name. It holds the name, the pane and the
 # digit to their forms whatever it is given, sends at most one key, and prints one JSON object: `{"state":
 # "refused"}` for arguments out of their form; `{"state": "no-tmux"}`; `{"state": "failed"}` for a tmux command that
@@ -120,7 +135,7 @@ case "${pane#%}" in ''|*[!0-9]*) if [ "$pane" != - ]; then say refused; fi ;; es
 if [ "${#pane}" -gt 10 ]; then say refused; fi
 case "$step" in
   look) if [ "$#" -ne 3 ]; then say refused; fi ;;
-  erase|enter) if [ "$#" -ne 3 ] || [ "$pane" = - ]; then say refused; fi ;;
+  erase|enter|down|up) if [ "$#" -ne 3 ] || [ "$pane" = - ]; then say refused; fi ;;
   digit) case "$key" in [1-9]) ;; *) say refused ;; esac
     if [ "$#" -ne 4 ] || [ "$pane" = - ]; then say refused; fi ;;
   *) say refused ;;
@@ -139,6 +154,12 @@ case "$step" in
     sleep 0.3 ;;
   erase)
     "$t" -u send-keys -t "$target" BSpace >/dev/null 2>&1 || say failed
+    sleep 0.3 ;;
+  down)
+    "$t" -u send-keys -t "$target" Down >/dev/null 2>&1 || say failed
+    sleep 0.3 ;;
+  up)
+    "$t" -u send-keys -t "$target" Up >/dev/null 2>&1 || say failed
     sleep 0.3 ;;
   enter)
     "$t" -u send-keys -t "$target" Enter >/dev/null 2>&1 || say failed
@@ -190,11 +211,11 @@ def look_argv(target: str) -> list[str]:
 
 
 def key_argv(target: str, key: str) -> list[str]:
-    """The command that sends one key: a digit as the character it is, `-l` and after `--`; `Enter` and `BSpace` by
-    tmux's names of them. Any other key is a ValueError: this module sends no other."""
+    """The command that sends one key: a digit as the character it is, `-l` and after `--`; `Enter`, `BSpace`,
+    `Down` and `Up` by tmux's names of them. Any other key is a ValueError: this module sends no other."""
     if key in DIGITS and len(key) == 1:
         return [TMUX, "-u", "send-keys", "-l", "-t", _aimed(target), "--", key]
-    if key in ("Enter", "BSpace"):
+    if key in ("Enter", "BSpace", *ARROWS):
         return [TMUX, "-u", "send-keys", "-t", _aimed(target), key]
     raise ValueError("no key that the native executor sends")
 
@@ -207,16 +228,17 @@ def remote_step_argv(destination: str, step: str, name: str, pane: str, key: str
 
 
 class Terminal:
-    """The pane of one session, here or on another host: `look`, and the three keys. Each call is one bounded
+    """The pane of one session, here or on another host: `look`, and the keys. Each call is one bounded
     command. The first look that is got names the pane, and every later look and key is aimed at that pane; a key
     before it is a failure, and so is a later look that names another pane. None from a look says that the command
-    failed, timed out or told nothing; `digits` counts the digits sent, and `pointer` is where `_point` last saw
-    the pointer."""
+    failed, timed out or told nothing; `digits` counts the digits sent and `arrows` the arrows, and `pointer` is
+    where the pointer was last seen in this question's box."""
 
     def __init__(self, ctx: Context, session: Session, destination: str | None) -> None:
         self._ctx, self._name, self._destination = ctx, session.tmux_session, destination
         self._pane: str | None = None
         self.digits = 0
+        self.arrows = 0
         self.pointer: int | None = None  # the option that the pointer was last seen on, in this question's box
 
     def _seen(self, screen: list[str] | None) -> list[str] | None:
@@ -243,6 +265,19 @@ class Terminal:
         if self._destination is not None:
             return self._seen(await self._step("digit", digit))
         if await self._local(key_argv(self._pane, digit)) is None:
+            return None
+        await asyncio.sleep(SETTLE_S)
+        return await self.look()
+
+    async def arrow(self, key: str) -> list[str] | None:
+        """Send `key`, Down or Up, and look once the dialog has had SETTLE_S to draw itself; None where either
+        failed."""
+        if self._pane is None or key not in ARROWS:
+            return None
+        self.arrows += 1
+        if self._destination is not None:
+            return self._seen(await self._step(key.lower()))
+        if await self._local(key_argv(self._pane, key)) is None:
             return None
         await asyncio.sleep(SETTLE_S)
         return await self.look()
@@ -286,9 +321,11 @@ class Terminal:
         return screen[:-1]
 
 
-def box_on(screen: list[str] | None) -> tuple[pibox.Box | None, str | None]:
-    """What a look shows: the box, or why none is read, `no_terminal` for a look that failed, a dead pane or flags
-    out of their form, `scrolled` for a pane in a mode of tmux's own, where keys go to tmux, and `no_box`."""
+def box_on(screen: list[str] | None, read=pibox.read_box) -> tuple[object | None, str | None]:
+    """What a look shows: the box, as `read` reads one of a screen's lines, pi-ask-user's (`pibox.read_box`) or
+    Claude Code's dialog (`claudebox.read_box`); or why none is read, `no_terminal` for a look that failed, a dead
+    pane or flags out of their form, `scrolled` for a pane in a mode of tmux's own, where keys go to tmux, and
+    `no_box`."""
     if not screen:
         return None, "no_terminal"
     flags = screen[0].split()
@@ -296,20 +333,22 @@ def box_on(screen: list[str] | None) -> tuple[pibox.Box | None, str | None]:
         return None, "no_terminal"
     if flags[0] != "0":
         return None, "scrolled"
-    box = pibox.read_box([line.rstrip() for line in screen[1:]])
+    box = read([line.rstrip() for line in screen[1:]])
     return (box, None) if box is not None else (None, "no_box")
 
 
 # The session's own record.
 
 async def read_now(ctx: Context, session: Session, destination: str | None) -> tuple[pinative.Reading, list]:
-    """The session's record read now: its reading and its tail's lines (`pinative.read_record`), over ssh for a
-    session of another host. `unknown` with no lines where the context has no reader to say where the records
-    are, and where the read fails."""
+    """The session's record read now: its reading and its tail's lines (`pinative.read_record`; for a Claude
+    session its transcript's, `claudenative.read_record`), over ssh for a session of another host. `unknown` with
+    no lines where the context has no reader to say where the records are, and where the read fails."""
     reader = ctx.pinative
     if reader is None:
         return pinative.unknown("no-reader"), []
     try:
+        if session.tool == "claude":
+            return await _read_claude(ctx, session, destination)
         if destination is None:
             return await asyncio.to_thread(pinative.read_record, reader.roots, session.id)
         argv = pinative.remote_argv(destination, {session.id: None})
@@ -321,6 +360,24 @@ async def read_now(ctx: Context, session: Session, destination: str | None) -> t
     except Exception as error:
         log_event("native.read_failed", session=session.id, error=type(error).__name__.lower())
         return pinative.unknown("read-failed"), []
+
+
+async def _read_claude(ctx: Context, session: Session, destination: str | None) -> tuple[pinative.Reading, list]:
+    """`read_now` for a Claude session: the transcript that its listing names, read afresh, here from the file
+    system and for another host by the reader's own command, the session named to it as the reader names it
+    (`claudenative.remote_locator`)."""
+    if destination is None:
+        return await asyncio.to_thread(claudenative.read_record, session.transcript_path, ctx.pinative.claude_roots,
+                                       session.claude_session_id)
+    locator = claudenative.remote_locator(session.transcript_path, session.claude_session_id)
+    if isinstance(locator, pinative.Reading):
+        return locator, []
+    argv = pinative.remote_argv(destination, {}, {session.id: (None, locator)})
+    if argv is None:
+        return pinative.unknown("no-destination"), []
+    result = await ctx.run(argv, stdin=pinative.REMOTE_SCRIPT, timeout=REMOTE_TIMEOUT_S,
+                           max_stdout=pinative.REMOTE_OUTPUT_MOST)
+    return await asyncio.to_thread(pinative.remote_claude_record, result, session.id, locator)
 
 
 def names(result: dict, title: str) -> bool:
@@ -355,19 +412,20 @@ async def _send(ctx: Context, item: dict, answer: dict) -> dict:
     except _Stop as stop:
         log_event("native.not_sent", target=item["id"], answer=answer["answer_id"], cause=stop.why)
         return _write(ctx, item["id"], answer, stop.outcome, ctx.clock.now(), why=stop.why)
+    way = _CLAUDE if session.tool == "claude" else _PI
     called, stood, wanted = False, None, None
     try:
         async with ctx.locks.lock(session.id):
             if not _unsettled(ctx.db, item["id"], answer):
                 log_event("native.settled_elsewhere", target=item["id"], answer=answer["answer_id"])
                 return _kept(ctx.db, answer["device_id"], answer["answer_id"])
-            asked = await _standing(ctx, item, session, destination, answer)
-            box, why = box_on(await terminal.look())
+            asked = await _standing(ctx, item, session, destination, answer, way)
+            box, why = box_on(await terminal.look(), way.read_box)
             if box is None:
                 raise _Stop(_NOT_SENT, why)
-            unfit = pibox.fits(box, asked)
+            unfit = way.unfit(box, asked)
             if unfit is not None:
-                raise _Stop(_NOT_SENT, "typed_into" if unfit in ("filter", "comment") else "other_box")
+                raise _Stop(_NOT_SENT, unfit)
             # Settled while this waited, as the tick settles an answer held past its bound: nothing is typed for it.
             if not _unsettled(ctx.db, item["id"], answer):
                 log_event("native.settled_elsewhere", target=item["id"], answer=answer["answer_id"])
@@ -375,31 +433,33 @@ async def _send(ctx: Context, item: dict, answer: dict) -> dict:
             if not _calling(ctx, item["id"], answer):
                 raise _Stop(_NOT_SENT, "unbegun")
             called, stood, wanted = True, box.highlighted(), int(answer["choice"])
-            await _choose(terminal, asked, wanted, stood)
+            await way.choose(terminal, asked, wanted, stood)
             # The screen cannot tell this call's box from the same question asked again: the record can.
             reading, _ = await read_now(ctx, session, destination)
             if reading.state != "pending" or reading.asked.call_id != asked.call_id:
-                raise _Stop(_NOT_SENT, "digit_typed")
+                raise _Stop(_NOT_SENT, way.blind)
             await terminal.enter()
-            title = asked.options[int(answer["choice"]) - 1][0]
-            outcome = await _confirmed(ctx, session, destination, asked.call_id, title)
+            outcome = await _confirmed(ctx, session, destination, asked, wanted, way)
     except _Stop as stop:
         why, pointer = stop.why, None
-        # The digit that proved the box live left the pointer on another option than the one meant, and than the
-        # one it stood on: a bare Enter at the terminal would take that option, so the answer names it.
-        if terminal.digits and stop.outcome == _NOT_SENT and terminal.pointer not in (None, stood, wanted):
-            why, pointer = "moved", terminal.pointer
+        # A key that moved the pointer left it on another row than the one it stood on (and, in a Pi box, than
+        # the one meant): a bare Enter at the terminal would take that row, so the answer names it.
+        if terminal.digits + terminal.arrows and stop.outcome == _NOT_SENT \
+                and terminal.pointer not in way.unnamed(stood, wanted):
+            why, pointer = way.moved, terminal.pointer
         log_event("native.stopped", target=item["id"], answer=answer["answer_id"], outcome=stop.outcome,
-                  cause=why, digits=terminal.digits)
+                  cause=why, digits=terminal.digits, arrows=terminal.arrows)
         return _write(ctx, item["id"], answer, stop.outcome, ctx.clock.now(), why=why, pointer=pointer,
-                      digits=terminal.digits if called else None)
-    return _write(ctx, item["id"], answer, outcome, ctx.clock.now(), digits=terminal.digits)
+                      digits=terminal.digits if called else None, arrows=way.arrows(terminal))
+    return _write(ctx, item["id"], answer, outcome, ctx.clock.now(), digits=terminal.digits,
+                  arrows=way.arrows(terminal))
 
 
 def _terminal(ctx: Context, item: dict, session: Session | None, answer: dict) -> tuple[Terminal, str | None]:
     """The terminal of the item's session and, for a session of another host, where ssh reaches it; or the stop
-    that says why no key may be sent at all: an item that is not a Pi call's own, or not one that the inbox
-    answers, as its shaper marked it; a choice that no digit reaches; a session that the
+    that says why no key may be sent at all: an item that is not a session's own call's, or not one that the
+    inbox answers, as its shaper marked it; a choice past the ninth option; a session that is neither Pi's nor
+    Claude's, that the
     catalog lacks, or with no tmux session's name in its form, or on a host with no destination in its form."""
     choice = answer["choice"]
     chosen = next((option for option in item["options"] or () if option["key"] == choice), None)
@@ -407,7 +467,7 @@ def _terminal(ctx: Context, item: dict, session: Session | None, answer: dict) -
             or item["marks"]["needs_pane"] is not None
             or chosen is None or not chosen["enabled"] or len(choice) != 1 or choice not in DIGITS):
         raise _Stop(_NOT_SENT, "at_terminal")
-    if session is None or session.tool != "pi" or not isinstance(session.tmux_session, str) \
+    if session is None or session.tool not in pinative.TOOLS or not isinstance(session.tmux_session, str) \
             or TMUX_NAME.fullmatch(session.tmux_session) is None:
         raise _Stop(_NOT_SENT, "no_terminal")
     destination = None
@@ -418,23 +478,42 @@ def _terminal(ctx: Context, item: dict, session: Session | None, answer: dict) -
     return Terminal(ctx, session, destination), destination
 
 
-async def _standing(ctx: Context, item: dict, session: Session, destination: str | None, answer: dict) -> Asked:
+async def _standing(ctx: Context, item: dict, session: Session, destination: str | None, answer: dict,
+                    way: "_Way") -> object:
     """The item's call as the session's record now holds it, pending (the module's step 1); or the stop: `gone`
     where the record shows it pending no more, and `not_sent` where the record cannot be read, or the call is not
-    the question that the item shows, with the option that John chose under his key."""
+    the question that the item shows, with the option that John chose under his key (`way.shown`)."""
     reading, _ = await read_now(ctx, session, destination)
     if reading.state == "unknown":
         raise _Stop(_NOT_SENT, "no_record")
     if reading.state != "pending" or native_id(session.id, reading.asked.call_id) != item["id"]:
         raise _Stop(_GONE)
-    asked = reading.asked
-    number = int(answer["choice"])
-    shown = [option["label"] for option in item["options"]]
-    if answerable(session, asked) is not None or len(asked.options) != len(shown) \
-            or any(served(title) != label for (title, _), label in zip(asked.options, shown)) \
-            or served(asked.question) != item["ask"] or number > len(asked.options):
+    if not way.shown(item, session, reading.asked, int(answer["choice"])):
         raise _Stop(_NOT_SENT, "changed")
-    return asked
+    return reading.asked
+
+
+def _pi_shown(item: dict, session: Session, asked: object, number: int) -> bool:
+    """Whether `asked`, a Pi session's pending call, is the question that `item` shows, one that the inbox
+    answers, with an option under the number `number`."""
+    if not isinstance(asked, Asked) or answerable(session, asked) is not None:
+        return False
+    shown = [option["label"] for option in item["options"]]
+    return (len(asked.options) == len(shown) and number <= len(shown) and served(asked.question) == item["ask"]
+            and all(served(title) == label for (title, _), label in zip(asked.options, shown)))
+
+
+def _pi_unfit(box: pibox.Box, asked: Asked) -> str | None:
+    """Why `box` is not the box of `asked` to send a key to, as the answer's line says it; None where it is."""
+    unfit = pibox.fits(box, asked)
+    return None if unfit is None else "typed_into" if unfit in ("filter", "comment") else "other_box"
+
+
+def _pi_said(lines: list, asked: Asked, wanted: int) -> bool | None:
+    """Whether the record's `lines` hold the call's result and it names the option `wanted` (`names`); None
+    while they hold none."""
+    result = pinative.result_of(lines, asked.call_id)
+    return None if result is None else names(result, asked.options[wanted - 1][0])
 
 
 async def _choose(terminal: Terminal, asked: Asked, wanted: int, stood: int | None) -> None:
@@ -471,10 +550,11 @@ async def _point(terminal: Terminal, asked: Asked, number: int) -> None:
     raise _Stop(_NOT_SENT, "wrong_row" if box is not None and pibox.fits(box, asked) is None else "digit_typed")
 
 
-async def _confirmed(ctx: Context, session: Session, destination: str | None, call_id: str, title: str) -> str:
-    """After Enter: `answered` once the session's record holds the call's result and it names `title` (`names`);
-    `uncertain` for a result that says anything else, and for none within CONFIRM_S, read every CONFIRM_EVERY_S,
-    CONFIRM_READS_MOST times at the most and twice at the least."""
+async def _confirmed(ctx: Context, session: Session, destination: str | None, asked: object, wanted: int,
+                     way: "_Way") -> str:
+    """After Enter: `answered` once the session's record holds the call's result and it names the option `wanted`
+    (`way.said`); `uncertain` for a result that says anything else, and for none within CONFIRM_S, read every
+    CONFIRM_EVERY_S, CONFIRM_READS_MOST times at the most and twice at the least."""
     loop = asyncio.get_running_loop()
     began = loop.time()
     for read in range(CONFIRM_READS_MOST):
@@ -483,10 +563,102 @@ async def _confirmed(ctx: Context, session: Session, destination: str | None, ca
                 break
             await asyncio.sleep(CONFIRM_EVERY_S)
         _, lines = await read_now(ctx, session, destination)
-        result = pinative.result_of(lines, call_id)
-        if result is not None:
-            return _ANSWERED if names(result, title) else _UNCERTAIN
+        said = way.said(lines, asked, wanted)
+        if said is not None:
+            return _ANSWERED if said else _UNCERTAIN
     return _UNCERTAIN
+
+
+# A Claude session's dialog (C8.16).
+
+def _claude_shown(item: dict, session: Session, asked: object, number: int) -> bool:
+    """Whether `asked`, a Claude session's pending call, is the question that `item` shows, one that the inbox
+    answers, with an option under the number `number`."""
+    if not isinstance(asked, claudenative.Asked) or claudeask.answerable(session, asked) is not None:
+        return False
+    only, shown = asked.questions[0], [option["label"] for option in item["options"]]
+    return (len(only.options) == len(shown) and number <= len(shown) and served(only.question) == item["ask"]
+            and all(served(label) == text for (label, _), text in zip(only.options, shown)))
+
+
+def _claude_unfit(box: claudebox.Box, asked: claudenative.Asked) -> str | None:
+    """Why `box` is not the dialog of `asked` to send a key to, as the answer's line says it; None where it is."""
+    return None if claudebox.fits(box, asked.questions[0]) is None else "other_box"
+
+
+async def _walk(terminal: Terminal, asked: claudenative.Asked, wanted: int, stood: int | None) -> None:
+    """Bring the pointer of Claude Code's dialog to the option `wanted` by Down and Up, one row a key, and see it
+    there after each, so that the dialog is known to be live before Enter may follow: where the pointer stands
+    on `wanted` already, Down is sent first and the pointer seen on the row after it, which every dialog has, the
+    typed answer's at the least, and then Up. No digit is ever sent: in this dialog a digit chooses its option
+    and submits at once. Or stop `not_sent` (`_step`)."""
+    question = asked.questions[0]
+    if stood is None:
+        raise _Stop(_NOT_SENT, "other_box")
+    at = stood
+    if at == wanted:
+        at = await _step(terminal, question, "Down", at + 1)
+    while at != wanted:
+        at = await _step(terminal, question, *(("Down", at + 1) if at < wanted else ("Up", at - 1)))
+
+
+async def _step(terminal: Terminal, question: claudenative.Question, key: str, to: int) -> int:
+    """Send the arrow `key`, and see the pointer on the row `to` of this question's dialog, within LOOKS_MOST
+    looks SETTLE_S apart; or stop `not_sent`: `arrow_stuck` where the dialog is this question's still and its
+    pointer is elsewhere, and `arrow_sent` where the dialog is another, is gone, or could not be looked at, so
+    that where the arrow went is not known; and before the key where ARROWS_MOST were sent already."""
+    if terminal.arrows >= ARROWS_MOST:
+        raise _Stop(_NOT_SENT, "arrow_stuck")
+    screen = await terminal.arrow(key)
+    fits = False
+    for look in range(LOOKS_MOST):
+        if look:
+            await asyncio.sleep(SETTLE_S)
+            screen = await terminal.look()
+        box, _ = box_on(screen, claudebox.read_box)
+        fits = box is not None and claudebox.fits(box, question) is None
+        if fits:
+            terminal.pointer = box.highlighted()
+            if terminal.pointer == to:
+                return to
+    raise _Stop(_NOT_SENT, "arrow_stuck" if fits else "arrow_sent")
+
+
+def _claude_said(lines: list, asked: claudenative.Asked, wanted: int) -> bool | None:
+    """Whether the transcript's `lines` hold the call's result and it says that the option `wanted` answered the
+    call's one question, and nothing else (`claudenative.result_of`): `toolUseResult.answers` holding that
+    question alone with that option's label, and no error. None while they hold none."""
+    result = claudenative.result_of(lines, asked.call_id)
+    if result is None:
+        return None
+    only = asked.questions[0]
+    return result["answers"] == {only.question: only.options[wanted - 1][0]} and not result["error"]
+
+
+@dataclass(frozen=True)
+class _Way:
+    """How one tool's box is answered: `read_box`, its reader of a screen; `shown`, whether a pending call is the
+    question that the item shows; `unfit`, why a box is not the call's; `choose`, the keys that bring the
+    pointer to the option and prove the box live; `said`, what the record says came of the call; `blind`, the
+    line of an answer stopped after its keys because the record no longer shows the call; `moved`, the line that
+    names where a key left the pointer, and `unnamed`, where it names none, of the row that the pointer stood
+    on and the one meant; and `arrows`, the count of arrows that the audit keeps, None for a tool that sends
+    none."""
+    read_box: Callable
+    shown: Callable
+    unfit: Callable
+    choose: Callable
+    said: Callable
+    blind: str
+    moved: str
+    unnamed: Callable
+    arrows: Callable
+
+
+_PI = _Way(pibox.read_box, _pi_shown, _pi_unfit, _choose, _pi_said, "digit_typed", "moved",
+           lambda stood, wanted: (None, stood, wanted), lambda terminal: None)
+_CLAUDE = _Way(claudebox.read_box, _claude_shown, _claude_unfit, _walk, _claude_said, "arrow_sent", "arrow_moved",
+               lambda stood, wanted: (None, stood), lambda terminal: terminal.arrows)
 
 
 # What is written.
@@ -530,11 +702,12 @@ def _receipt(ctx: Context, outcome: str, why: str | None, now: float, pointer: i
 
 
 def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *, why: str | None = None,
-           digits: int | None = None, pointer: int | None = None) -> dict:
+           digits: int | None = None, pointer: int | None = None, arrows: int | None = None) -> dict:
     """In one transaction: the receipt of `outcome` on the answer's row of `answers`, while that is unsettled, and
     on the item, moved as the outcome moves it (`_moved`), while the item still holds the answer in `sending`; and,
     for an answer whose `calling` record was written, the outcome's record, with `digits`, the digits that were
-    sent, or -1 where that is not known, an executor cut off; None for an answer with no `calling` record. The
+    sent, or -1 where that is not known, an executor cut off; None for an answer with no `calling` record;
+    and with `arrows`, the arrows that were sent to a Claude session's dialog, where given. The
     receipt that the answer's row then holds is returned, the outcome's own for an answer the store has no row
     of."""
     device_id, answer_id, db = answer["device_id"], answer["answer_id"], ctx.db
@@ -550,7 +723,8 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *
         record_receipt(db, device_id, answer_id, receipt, unsettled_only=True)
         if digits is not None:
             append_audit(db, audit_body(AUDIT_OP, now, device_id=device_id, answer_id=answer_id, target=item_id,
-                                        status=outcome, reason=why, digits=digits, pointer=pointer), now)
+                                        status=outcome, reason=why, digits=digits, pointer=pointer,
+                                        **({} if arrows is None else {"arrows": arrows})), now)
         kept = _kept(db, device_id, answer_id)
     ctx.bus.notify()
     return receipt if kept is None else kept

@@ -3,17 +3,19 @@
 
 The item is the one that a Pi session's `ask_user` call has (`shape.piask`, C8.13), made by the same hand
 (`shape.piask.shape_native`): a `poll` of source `menu` in the blocking run, its id C0.5's `page:` and the first 32
-hex of the call's key over the session's id and the call's id, which only the pane can answer, its options shown
-and disabled, each with the reason that the item's mark gives, that the inbox cannot answer Claude Code's question
-boxes yet (`vocab.CLAUDE_BOX`), `native.kind` `question` and `native.tool_use_id` the call's id. What differs is what a call holds:
+hex of the call's key over the session's id and the call's id, `native.kind` `question` and `native.tool_use_id`
+the call's id. A call of one question that one choice answers is answered from the inbox, by its options
+(`answerable`; C8.16); any other is answered at the terminal, its options shown and disabled, each with the reason
+that the item's mark gives. What differs is what a call holds:
 one to four questions, each with a short `header`, its options, and whether it takes several of them.
 
 Every text is the session's, cleaned as the Pi call's is, and the item is Positron's as its session is.
 """
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.claudenative import Asked, Question
-from agent_inbox.shape.piask import NO_QUESTION, _served, _titled, shape_native
-from agent_inbox.vocab import CLAUDE_BOX
+from agent_inbox.ids import TMUX_NAME
+from agent_inbox.shape.piask import NO_QUESTION, OPTIONS_MOST, _served, _titled, shape_native
+from agent_inbox.vocab import ANSWER_IN_PANE, NO_TERMINAL, SEVERAL_CHOICES, SEVERAL_QUESTIONS
 
 MULTIPLE = "More than one option may be chosen."  # said of a question whose `multiSelect` is true
 
@@ -35,6 +37,30 @@ def _listed(questions: tuple[Question, ...]) -> str:
     return "\n\n".join(parts)
 
 
+def answerable(session: Session, asked: Asked) -> str | None:
+    """Why the inbox does not answer the call `asked` of `session`, as the item says it; None where it does, by a
+    choice of one of its options (C8.16). In order: the call asks several questions together, which its dialog
+    asks on tabs and ends with a review (SEVERAL_QUESTIONS); its question takes several choices
+    (SEVERAL_CHOICES); it has no question at all, no header, fewer than two options or more than the item
+    numbers, an option of which nothing is left once it is cleaned or that the item does not list, or an option
+    with a preview, which the dialog draws beside the list, so that the item's rows are not the dialog's
+    (ANSWER_IN_PANE, each); or its session has no tmux session's name that the gateway may give to tmux
+    (NO_TERMINAL, `ids.TMUX_NAME`)."""
+    if len(asked.questions) > 1:
+        return SEVERAL_QUESTIONS
+    if not asked.questions:
+        return ANSWER_IN_PANE
+    only = asked.questions[0]
+    if only.multiple:
+        return SEVERAL_CHOICES
+    if _served(only.question) is None or _served(only.header) is None or only.previews or only.unlisted \
+            or not 2 <= len(only.options) <= OPTIONS_MOST or any(_served(label) is None for label, _ in only.options):
+        return ANSWER_IN_PANE
+    if not isinstance(session.tmux_session, str) or TMUX_NAME.fullmatch(session.tmux_session) is None:
+        return NO_TERMINAL
+    return None
+
+
 def shape_claude_ask(session: Session, asked: Asked, *, positron_hosts: tuple[str, ...], first_seen: float) -> dict:
     """The item of `asked`, an open `AskUserQuestion` call of `session` (`shape.piask.shape_native`).
 
@@ -43,7 +69,8 @@ def shape_claude_ask(session: Session, asked: Asked, *, positron_hosts: tuple[st
     question takes several options, MULTIPLE. A call of several questions is one item, since one dialog asks them
     and one result answers them: its ask is the first of them, all of them are its context (`_listed`), and it has
     no options of its own. A call whose input gave no question still says that one is open (NO_QUESTION). An
-    option's `preview` is not served: the dialog in the pane shows it."""
+    option's `preview` is not served: the dialog in the pane shows it. Whether a tap answers the item, and why
+    not, is `answerable`'s to say."""
     if len(asked.questions) == 1:
         only = asked.questions[0]
         ask, titled = _served(only.question), _titled(only.options)
@@ -53,4 +80,4 @@ def shape_claude_ask(session: Session, asked: Asked, *, positron_hosts: tuple[st
     else:
         ask, context, titled = None, None, []
     return shape_native(session, asked.call_id, asked.asked_at, ask, context, titled, positron_hosts=positron_hosts,
-                        first_seen=first_seen, needs=CLAUDE_BOX)
+                        first_seen=first_seen, needs=answerable(session, asked))

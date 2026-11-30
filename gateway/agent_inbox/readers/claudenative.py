@@ -104,11 +104,15 @@ _REMOTE_PATH = re.compile(r"/(?:[A-Za-z0-9._@+-]+/)*?(?:\.config/claude|\.claude
 @dataclass(frozen=True)
 class Question:
     """One question of a call, its words as the session wrote them, not yet sanitized: its text, its `header`, its
-    options in order, each its label and its description or None, and whether it takes several (`multiSelect`)."""
+    options in order, each its label and its description or None, and whether it takes several (`multiSelect`).
+    An option's `preview` is not kept, only that there is one; nor is an option with no label, only that there
+    is one: the dialog of either is not the list that the item's options are (C8.16)."""
     question: str
     header: str | None
     options: tuple[tuple[str, str | None], ...]
     multiple: bool
+    previews: bool = False  # whether one of its options has a `preview`, which the dialog draws beside the list
+    unlisted: bool = False  # whether its input holds an option that is not listed here, one in no form of its own
 
 
 @dataclass(frozen=True)
@@ -229,8 +233,12 @@ def _questions(given: object) -> tuple[Question, ...]:
     found = []
     for one in questions if isinstance(questions, list) else ():
         if isinstance(one, dict) and _text(one.get("question")) is not None:
-            found.append(Question(one["question"], _text(one.get("header")), _options(one.get("options")),
-                                  one.get("multiSelect") is True))
+            given, options = one.get("options"), _options(one.get("options"))
+            found.append(Question(
+                one["question"], _text(one.get("header")), options, one.get("multiSelect") is True,
+                previews=any(isinstance(option, dict) and option.get("preview") not in (None, "")
+                             for option in given if isinstance(given, list)) if isinstance(given, list) else False,
+                unlisted=(len(given) if isinstance(given, list) else 0 if given is None else 1) != len(options)))
     return tuple(found)
 
 
@@ -395,6 +403,13 @@ def read_file(path: Path, listed: os.stat_result) -> Reading:
     """The reading of the transcript at `path`, which `listed` is the status of: opened without following a link
     and without blocking, read only where the file opened is the one listed, a regular file of this user's, and
     judged by its last TAIL_BYTES."""
+    tail = _tail(path, listed)
+    return tail if isinstance(tail, Reading) else judge(tail[0], whole=tail[1])
+
+
+def _tail(path: Path, listed: os.stat_result) -> tuple[list[bytes], bool] | Reading:
+    """The complete lines of the last TAIL_BYTES of the transcript at `path`, and whether they are the whole of
+    the file; or the `unknown` reading that says why it was not read (`read_file`)."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     except OSError:
@@ -421,7 +436,50 @@ def read_file(path: Path, listed: os.stat_result) -> Reading:
             data = file.read(TAIL_BYTES)
     except OSError:
         return unknown("file-unreadable")
-    return judge(tail_lines(data, whole=start == 0), whole=start == 0)
+    return tail_lines(data, whole=start == 0), start == 0
+
+
+def read_record(path: object, roots: Sequence[Path], claude_id: object) -> tuple[Reading, list[bytes]]:
+    """`read_local`'s reading of the session's transcript, read now, and the lines of the tail that it was judged
+    by, in which the result of a call is looked for (`result_of`): whatever the reading, `unknown` among them,
+    since a result that names a call says what it says whether or not the tail shows where its turn began; no
+    lines where no file was read. For the executor that answers the session's dialog (C8.16), which reads afresh
+    and keeps nothing."""
+    found = _resolved(path, roots, claude_id)
+    if isinstance(found, Reading):
+        return found, []
+    tail = _tail(found[0], found[1])
+    if isinstance(tail, Reading):
+        return tail, []
+    return judge(tail[0], whole=tail[1]), tail[0]
+
+
+def result_of(lines: Sequence[bytes] | Sequence[str], call_id: str) -> dict | None:
+    """What the transcript says came of the call `call_id`: the newest `user` line among `lines`, no sidechain's,
+    with a `tool_result` block that names it, as Claude Code writes one for `AskUserQuestion`: `answers`, the
+    line's own `toolUseResult.answers`, each question's text with the answer given to it, None where the line
+    has none in that form, as for a dialog that was dismissed; and `error`, whether the block says `is_error`.
+    None where no result names the call."""
+    found = None
+    for line in lines:
+        if len(line) <= LINE_MOST and _SPOKEN[bytes if isinstance(line, bytes) else str].search(line) is None:
+            continue
+        entry = _entry_of(line, LINE_MOST)
+        if entry is None or entry.get("type") != "user" or entry.get("isSidechain") is True:
+            continue
+        message = entry.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        block = next((block for block in content if isinstance(block, dict) and block.get("type") == "tool_result"
+                      and block.get("tool_use_id") == call_id), None) if isinstance(content, list) else None
+        if block is None:
+            continue
+        result = entry.get("toolUseResult")
+        answers = result.get("answers") if isinstance(result, dict) else None
+        if not (isinstance(answers, dict) and all(isinstance(key, str) and isinstance(value, str)
+                                                  for key, value in answers.items())):
+            answers = None
+        found = {"answers": answers, "error": block.get("is_error") is True}
+    return found
 
 
 def read_local(path: object, roots: Sequence[Path], claude_id: object) -> tuple[Reading, tuple | None]:

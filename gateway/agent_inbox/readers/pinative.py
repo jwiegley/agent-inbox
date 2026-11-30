@@ -623,6 +623,18 @@ def remote_record(result: RunResult, session_id: str) -> tuple[Reading, list[str
     return (reading, []) if reading.state == "unknown" or tail is None else (reading, tail)
 
 
+def remote_claude_record(result: RunResult, session_id: str, locator: str) -> tuple[Reading, list[str]]:
+    """`readers.claudenative.read_record` for a Claude session of another host, from the `result` of a command
+    that named it by `locator` with no size (`remote_argv`), so that its transcript was read anew: the reading,
+    and the lines of the conversation that the far side sent, whatever the reading; no lines where the command
+    failed or the session's part is out of its form."""
+    reading = remote_readings(result, {}, {}, {session_id: (None, locator)})[session_id][2]
+    part = result.data.get(session_id) if isinstance(result.data, dict) and result.code == 0 \
+        and not result.timed_out else None
+    tail = _strings(part.get("tail")) if isinstance(part, dict) and part.get("state") == "read" else None
+    return reading, ([] if tail is None else tail)
+
+
 def _named(part: dict, kept: tuple[str, int, Reading] | None
            ) -> tuple[str, int] | tuple[str | None, int | None, Reading]:
     """The name and the size of the file that a session's `part` is of; or what the part gives outright: nothing,
@@ -721,6 +733,12 @@ class PiNative:
         """Where this host's Pi sessions' directories are: for whoever reads one session's record afresh
         (`read_record`), as the gateway's own answer does before it types and after (`executors.native`)."""
         return self._roots
+
+    @property
+    def claude_roots(self) -> tuple[Path, ...]:
+        """The trees in which alone a Claude session's transcript of this host is read: for whoever reads one
+        session's transcript afresh (`readers.claudenative.read_record`; `executors.native`)."""
+        return self._claude_roots
 
     def _listed(self) -> dict[str, list[Session]]:
         """The sessions to read, by host: those the catalog lists with one of TOOLS, not archived and not halted,

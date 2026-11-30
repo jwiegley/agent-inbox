@@ -16,13 +16,13 @@ call's item (`shape.piask.shape_pi_ask`), in the blocking run, unless the box ha
 session, a `qna:` item whose asker is the session, in the stream or with its answer on its way, is that same box as
 the director's scanner read it. One of the two is the row (`_card_is_row`):
 
-- **The call's item, where the inbox answers it** (C8.15): the reading is exact and a tap answers it, so the card
+- **The call's item, where the inbox answers it** (C8.15, C8.16): the reading is exact and a tap answers it, so the card
   gives way, `superseded`, for as long as the call's item stands, in the stream or with John's answer on its way.
   It gives way too where neither can be answered, the card for want of an approved router and the call for what it
   asks: the call's item says the whole question and says why.
 - **The card**, where it can be answered and the call's item cannot (several questions, which the router drives and
-  the gateway does not; and every call of a Claude session, whose own call the inbox does not answer, C8.14); and
-  where John's answer to the card is on its way, whatever the call's item could do. While the card is the row no
+  the gateway does not, of either tool); and where John's answer to the card is on its way, whatever the call's
+  item could do. While the card is the row no
   item is made for the call, and one that stands already closes `superseded`. When the card has gone and a read of the
   session's file that began after the gateway saw it gone still finds the call pending, the call's item is made, or
   comes back; a reading older than that may be of the box that the card's own answer has since closed, and brings

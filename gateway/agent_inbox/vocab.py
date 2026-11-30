@@ -122,11 +122,9 @@ SEVERAL_QUESTIONS = "Several questions: answer at the terminal"
 SEVERAL_CHOICES = "Several choices: answer at the terminal"
 TYPED_ANSWER = "A typed answer: answer at the terminal"
 NO_TERMINAL = "The session's terminal cannot be reached"
-# C8.14: why the inbox does not answer a Claude session's own question, whatever it asks: it does not drive Claude
-# Code's dialog. Said in place of ANSWER_IN_PANE, which the item's heading already says.
-CLAUDE_BOX = "The inbox cannot answer Claude Code's question boxes yet"
-# C8.15, C11.2: the texts of the receipt `refused`, `not_sent` of an answer that the gateway did not type into a Pi
-# session's box, by what stopped it (`executors.native`): each says that nothing was sent, and why.
+# C8.15, C8.16, C11.2: the texts of the receipt `refused`, `not_sent` of an answer that the gateway did not type
+# into a Pi session's box or a Claude session's dialog, by what stopped it (`executors.native`): each says that
+# nothing was sent, and why. The lines of an arrow are a Claude session's alone, whose dialog takes no digit.
 NATIVE_NOT_SENT = {
     "no_terminal": "Not sent: the session's terminal cannot be reached",
     "no_record": "Not sent: the session's own record could not be read",
@@ -139,6 +137,10 @@ NATIVE_NOT_SENT = {
     "digit_typed": "Not sent: the box could not be checked; a digit may have been typed",
     # the digit that proves a box live moved the pointer off the option meant, and the answer stopped after it
     "moved": "Not sent: a digit was typed; the pointer was last seen on option {n}",
+    "arrow_stuck": "Not sent: the pointer did not reach the option; an arrow was sent",
+    "arrow_sent": "Not sent: the dialog could not be checked; an arrow may have been sent",
+    # an arrow left the pointer on another row than it stood on, and the answer stopped after it
+    "arrow_moved": "Not sent: an arrow was sent; the pointer was last seen on row {n}",
     "unbegun": "Not sent: stopped before any key was sent",
     "at_terminal": "Not sent: answer at the terminal",
 }

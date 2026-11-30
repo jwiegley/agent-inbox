@@ -127,3 +127,15 @@ def test_an_option_with_no_description_fits_its_row_alone():
     lines = [line for line in screen("short-1") if line != "     Use red for the self-test."]
     assert fits(read_box(lines), other(options=(("Red", None), *COLOUR.options[1:]))) is None
     assert fits(read_box(lines), COLOUR) == "options"
+
+
+@pytest.mark.parametrize("name,question,pointer", [
+    ("short-1", COLOUR, 1), ("short-2", COLOUR, 2), ("short-3", COLOUR, 3), ("short-4", COLOUR, 4),
+    ("short-5", COLOUR, 5), ("long-1", BANNER, 1), ("long-4", BANNER, 4), ("long-5", BANNER, 5), ("long-6", BANNER, 6)])
+def test_the_drawing_that_the_executors_tests_move_is_the_real_dialog_line_for_line(name, question, pointer):
+    from tests.claudeboxes import dialog
+    real = screen(name)
+    drawn = dialog(question.question, question.header, list(question.options), pointer=pointer)
+    start = max(index for index, line in enumerate(real) if line == drawn[1]) - 1
+    assert real[start:start + len(drawn)] == drawn
+    assert read_box(drawn) == read_box(real)

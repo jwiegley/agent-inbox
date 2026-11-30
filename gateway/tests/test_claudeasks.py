@@ -12,10 +12,11 @@ from agent_inbox.model import snapshot
 from agent_inbox.piasks import is_native
 from agent_inbox.readers.claudenative import Asked, Question
 from agent_inbox.readers.pinative import NONE, Reading, call_key, unknown
-from agent_inbox.shape.claudeask import MULTIPLE, shape_claude_ask
+from agent_inbox.shape.claudeask import MULTIPLE, answerable, shape_claude_ask
 from agent_inbox.shape.piask import OPTIONS_MOST, native_id
 from agent_inbox.store import get_item, open_items, put_item
-from agent_inbox.vocab import ANSWER_IN_PANE, CLAUDE_BOX, NEEDS_PANE_FOR_NOW
+from agent_inbox.vocab import (ANSWER_IN_PANE, NEEDS_PANE_FOR_NOW, NO_TERMINAL, SEVERAL_CHOICES, SEVERAL_QUESTIONS,
+                               TYPED_ANSWER)
 from agent_inbox.withdrawal import asks as holds_place
 from tests.helpers import make_ctx, run
 from tests.test_piasks import ASKED as PI_ASKED
@@ -44,21 +45,54 @@ def test_a_call_of_one_question_is_a_poll_in_the_blocking_run_with_that_question
     assert (item["kind"], item["source"], item["shape"]) == ("poll", "menu", "derived")
     assert item["asker"]["tool"] == "claude" and item["asker"]["session_id"] == SID
     assert (item["ask"], item["context"], item["context_format"]) == ("Which store?", "Store", "markdown")
+    # One question that one choice answers: a tap answers it (C8.16), and only words of John's own do not.
     assert item["options"] == [
-        {"key": "1", "label": "SQLite", "description": "One file.", "recommended": False, "enabled": False,
-         "disabled_reason": CLAUDE_BOX},
-        {"key": "2", "label": "Postgres", "description": None, "recommended": False, "enabled": False,
-         "disabled_reason": CLAUDE_BOX}]
+        {"key": "1", "label": "SQLite", "description": "One file.", "recommended": False, "enabled": True,
+         "disabled_reason": None},
+        {"key": "2", "label": "Postgres", "description": None, "recommended": False, "enabled": True,
+         "disabled_reason": None}]
     assert item["blocking"] == {"value": True, "how": "modal", "blocks": None}
-    # The mark says why, in words that its heading, "Answer at the terminal", does not already say.
-    assert item["marks"]["needs_pane"] == CLAUDE_BOX == "The inbox cannot answer Claude Code's question boxes yet"
-    assert CLAUDE_BOX != ANSWER_IN_PANE
-    assert item["escapes"]["reply"] == item["escapes"]["chat"] == {"enabled": False, "via": None, "reason": CLAUDE_BOX}
+    assert item["marks"]["needs_pane"] is None
+    assert item["escapes"]["reply"] == item["escapes"]["chat"] == {"enabled": False, "via": None,
+                                                                   "reason": TYPED_ANSWER}
     assert item["native"] == {"router_id": None, "router_status": None, "question_index": None,
                               "tool_use_id": "toolu_q", "steward": None, "q_id": None, "discussion_ids": [],
                               "request_id": None, "dedupe_key": None, "location": None, "kind": "question"}
     assert item["since"] == ts(T0 - 30) and item["positron"] is False and item["chat"] is None
     assert is_native(item) and holds_place(item)
+
+
+def one(**fields):
+    return Asked("toolu_q", None, (dataclasses.replace(STORE, **fields),))
+
+
+@pytest.mark.parametrize("asked,session,why", [
+    (ASKED, CLAUDE, None),
+    (Asked("toolu_q", None, (STORE, DAYS)), CLAUDE, SEVERAL_QUESTIONS),
+    (Asked("toolu_q", None, (DAYS,)), CLAUDE, SEVERAL_CHOICES),
+    (Asked("toolu_q", None, ()), CLAUDE, ANSWER_IN_PANE),
+    (one(header=None), CLAUDE, ANSWER_IN_PANE),                      # its dialog's header cannot be known
+    (one(options=STORE.options[:1]), CLAUDE, ANSWER_IN_PANE),
+    (one(options=()), CLAUDE, ANSWER_IN_PANE),
+    (one(options=(("SQLite", None), ("\x00", "nothing left of its label"))), CLAUDE, ANSWER_IN_PANE),
+    (one(previews=True), CLAUDE, ANSWER_IN_PANE),                    # drawn beside the list: another dialog
+    (one(unlisted=True), CLAUDE, ANSWER_IN_PANE),                    # the dialog has a row that the item has not
+    (one(options=tuple((f"Option {n}", None) for n in range(OPTIONS_MOST + 1))), CLAUDE, ANSWER_IN_PANE),
+    (ASKED, dataclasses.replace(CLAUDE, tmux_session=None), NO_TERMINAL),
+    (ASKED, dataclasses.replace(CLAUDE, tmux_session="-t evil"), NO_TERMINAL),
+])
+def test_only_a_call_of_one_question_that_one_choice_answers_is_answered_from_the_inbox(asked, session, why):
+    assert answerable(session, asked) == why
+    item = shaped(session, asked)
+    assert item["marks"]["needs_pane"] == why
+    assert all(option["enabled"] is (why is None) and option["disabled_reason"] == why for option in item["options"])
+    assert item["escapes"]["reply"]["reason"] == (why or TYPED_ANSWER)
+
+
+def test_an_option_after_the_ninth_is_not_answered_from_the_inbox():
+    item = shaped(asked=one(options=tuple((f"Option {n}", None) for n in range(1, 12))))
+    assert [option["enabled"] for option in item["options"]] == [True] * 9 + [False] * 2
+    assert item["options"][9]["disabled_reason"] == ANSWER_IN_PANE and item["marks"]["needs_pane"] is None
 
 
 def test_a_question_that_takes_several_options_says_so_in_plain_words():
@@ -120,6 +154,11 @@ def engine_of(tmp_path):
 
 def pending(asked=ASKED):
     return Reading("pending", asked)
+
+
+def kept():
+    """A reading of a call that is kept for the terminal, which a card that can be answered is the row before."""
+    return pending(Asked("toolu_q", T0 - 30, (DAYS,)))
 
 
 def step(ctx, engine, at, reading=None, **more):
@@ -198,14 +237,22 @@ def test_a_call_whose_session_was_seen_stopped_is_over_though_its_transcript_sti
 def test_while_a_card_that_a_tap_answers_stands_the_call_has_no_item_and_takes_one_when_the_card_goes(tmp_path):
     ctx, engine = engine_of(tmp_path)
     rowed(ctx)                                                       # the router is approved: a tap answers the card
-    step(ctx, engine, T0, pending())
-    step(ctx, engine, T0 + 5, pending())
+    step(ctx, engine, T0, kept())                                    # and none answers the call's own item
+    step(ctx, engine, T0 + 5, kept())
     assert state_of(ctx, ID) is None and [item["id"] for item in open_items(ctx.db)] == ["qna:00000000aaaa"]
     close_card(ctx, T0 + 7)
-    step(ctx, engine, T0 + 10, pending(), read_at=T0 + 6)            # read before the card was seen gone
+    step(ctx, engine, T0 + 10, kept(), read_at=T0 + 6)               # read before the card was seen gone
     assert state_of(ctx, ID) is None
-    step(ctx, engine, T0 + 20, pending(), read_at=T0 + 12)
+    step(ctx, engine, T0 + 20, kept(), read_at=T0 + 12)
     assert state_of(ctx, ID) == ("open", "blocking", None)
+
+
+def test_a_call_that_a_tap_answers_is_the_row_before_any_card(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    rowed(ctx)
+    step(ctx, engine, T0, pending())
+    assert state_of(ctx, ID) == ("open", "blocking", None)
+    assert state_of(ctx, "qna:00000000aaaa") == ("resolved_elsewhere", None, "superseded")
 
 
 def test_a_card_that_cannot_be_answered_gives_way_to_the_calls_item_which_says_the_whole_question(tmp_path):
@@ -224,17 +271,18 @@ def test_a_card_that_cannot_be_answered_gives_way_to_the_calls_item_which_says_t
 
 def test_a_card_that_arrives_after_the_calls_item_takes_its_place_and_gives_it_back_when_it_goes(tmp_path):
     ctx, engine = engine_of(tmp_path)
-    step(ctx, engine, T0, pending())
+    step(ctx, engine, T0, kept())
     assert state_of(ctx, ID) == ("open", "blocking", None)
     rowed(ctx)
-    step(ctx, engine, T0 + 5, pending())
+    step(ctx, engine, T0 + 5, kept())
     assert state_of(ctx, ID) == ("resolved_elsewhere", None, "superseded")
     assert [item["id"] for item in open_items(ctx.db)] == ["qna:00000000aaaa"]
     close_card(ctx, T0 + 12)
-    step(ctx, engine, T0 + 15, pending(), read_at=T0 + 11)
+    step(ctx, engine, T0 + 15, kept(), read_at=T0 + 11)
     assert state_of(ctx, ID)[2] == "superseded"
-    step(ctx, engine, T0 + 20, pending())
-    assert state_of(ctx, ID) == ("open", "blocking", None) and get_item(ctx.db, ID)["context"] == "Store"
+    step(ctx, engine, T0 + 20, kept())
+    assert state_of(ctx, ID) == ("open", "blocking", None)
+    assert get_item(ctx.db, ID)["context"] == "Days\n\n" + MULTIPLE
 
 
 def test_the_sessions_discussion_chat_is_out_of_the_stream_while_the_question_stands(tmp_path):
