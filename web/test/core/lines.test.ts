@@ -314,7 +314,10 @@ describe("the lines this client composes", () => {
     expect(L.inboxTitle(44, { clio: 11 })).toBe("Inbox 44 \u00B7 11 on clio");
     expect(L.inboxTitle(7, { zeta: 1, clio: 2 })).toBe("Inbox 7 \u00B7 2 on clio \u00B7 1 on zeta");
     expect(L.inboxTitle(null, {})).toBe("Inbox");
-    expect([L.blockingHeader(12), L.blockingHeader(null), L.restHeader(32)]).toEqual(["BLOCKING 12", "BLOCKING", "THE REST 32"]);
+    // J82: the three sections' headers, in the form the two runs' had; a null leaves the number out, and a 0 is a number.
+    expect([L.questionsHeader(12), L.chatsHeader(3), L.noticesHeader(32)]).toEqual(["QUESTIONS 12", "CHATS 3", "NOTICES 32"]);
+    expect([L.questionsHeader(null), L.chatsHeader(null), L.noticesHeader(null)]).toEqual(["QUESTIONS", "CHATS", "NOTICES"]);
+    expect([L.questionsHeader(0), L.chatsHeader(0), L.noticesHeader(0)]).toEqual(["QUESTIONS 0", "CHATS 0", "NOTICES 0"]);
     expect([L.newBlocking(1), L.newArrivals(3)]).toEqual(["1 new blocking \u2191", "3 new \u2191"]);
     expect(L.filtered("andoria-08", 38, 2)).toBe("Filtered: andoria-08 \u00B7 38 hidden (2 blocking) \u00B7 Clear");
     expect(L.unreachableSince("clio", "13:02", 9)).toBe("clio unreachable since 13:02 \u00B7 9 items");
@@ -365,7 +368,8 @@ describe("the lines this client composes", () => {
   // the acknowledged alarms' order, which Task 47 wrote after the four were
   // counted. No file of core but this one's compares two texts by hand.
   it("everyTieBreakByAnIdTakesTheOneComparison", () => {
-    expect(readText("src/core/stream/model.ts")).toContain("  if (a.since !== b.since) return a.since < b.since ? -1 : 1;\n  return L.byCodeUnit(a.id, b.id);\n}");
+    // The stream's rows stand newest first since J82, and a tie is still the one comparison's.
+    expect(readText("src/core/stream/model.ts")).toContain("  if (a.since !== b.since) return a.since < b.since ? 1 : -1;\n  return L.byCodeUnit(a.id, b.id);\n}");
     expect(readText("src/core/chat/entries.ts")).toContain("  if (a.message.seq !== b.message.seq) return a.message.seq - b.message.seq;\n"
       + "  return L.byCodeUnit(a.message.message_id, b.message.message_id);\n}");
     expect(readText("src/core/history/days.ts")).toContain("    return bMs - aMs;\n  }\n  return L.byCodeUnit(b.id, a.id);\n}");

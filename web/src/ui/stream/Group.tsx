@@ -1,4 +1,4 @@
-// An unreachable host's row at the end of its run (S4.8, S5.1; the
+// An unreachable host's row at the end of its section (S4.8, S5.1; the
 // look-and-feel addendum, 4.3): a row button with the disclosure's icon,
 // which says whether it is open, over its items' rows while it is. Its line
 // is core's (stream/screen.ts); the rows inside it are drawn by the screen

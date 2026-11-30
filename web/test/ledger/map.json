@@ -163,6 +163,11 @@
     },
     "aResyncTheFakeAsksForIsFollowedByTheChatsRefill": {
       "none": "No store holds a chat's messages (the design, 7.3), so there is no refill that pages them back into one: a chat's one read is dropped when its model closes or forgets (`chat/model.ts`, held in test/core/chat/modelRead.test.ts), and no refill follows a resync: an open chat's messages are read from hera again (`anOpenChatIsRefilledAfterAResync` of test/core/app/session.test.ts)."
+    },
+    "anOldOutboxAnswerHeadsItsRunAndWaitsForReview": {
+      "as": [
+        "test/core/app/session.test.ts#anOldOutboxAnswerHeadsTheQuestionsAndWaitsForReview"
+      ]
     }
   },
   "InboxStoreContractTests.swift": {
@@ -1315,6 +1320,56 @@
   "PackageTests.swift": {
     "*": {
       "none": "The Swift package itself, with no rule of the product: that it names the API's version, and that its fixtures' bundle loads. There is no package here: the samples are files under test/fixtures/, which test/fixtures.test.ts holds to their sources byte for byte, and every path of the API is spelt in src/core/net/endpoints.ts."
+    }
+  },
+  "StreamModelTests.swift": {
+    "twoRunsOldestFirstUnreachableLast": {
+      "as": [
+        "test/core/stream/model.test.ts#threeSectionsNewestFirstUnreachableLast"
+      ]
+    }
+  },
+  "StreamModelContractTests.swift": {
+    "runsSortBySinceThenIdWhateverTheOrderTheyCameIn": {
+      "as": [
+        "test/core/stream/model.test.ts#sectionsSortNewestFirstThenByIdWhateverTheOrderTheyCameIn"
+      ]
+    },
+    "anItemInARunThisBuildDoesNotKnowShowsInTheRest": {
+      "as": [
+        "test/core/stream/model.test.ts#anItemInARunOrOfAKindThisBuildDoesNotKnowStillShows"
+      ]
+    },
+    "notSentHeadsEachRunThatHasAnyAndIsNoItem": {
+      "as": [
+        "test/core/stream/model.test.ts#notSentHeadsTheQuestionsAsOneRowAndIsNoItem"
+      ]
+    },
+    "rowIdsAreUniqueAcrossBothRuns": {
+      "as": [
+        "test/core/stream/model.test.ts#rowIdsAreUniqueAcrossTheSections"
+      ]
+    }
+  },
+  "DrawnStreamContractTests.swift": {
+    "placesCountDownBothRunsWithGroupsTheOutboxAndKeptRows": {
+      "as": [
+        "test/core/stream/drawn.test.ts#placesCountDownTheSectionsWithGroupsTheOutboxAndKeptRows"
+      ]
+    }
+  },
+  "ItemPagerContractTests.swift": {
+    "theOrderTheseTestsWalkIsTheStreamModelsTrueOrder": {
+      "as": [
+        "test/core/item/pager.test.ts#thePagerWalksTheStreamModelsTrueOrderAsItIsHanded"
+      ]
+    }
+  },
+  "DeclaredShapesContractTests.swift": {
+    "aBlockingChatIsDrawnInTheBlockingRun": {
+      "as": [
+        "test/core/chat/pinned.test.ts#aBlockingChatIsDrawnAmongTheChatsWithItsRunsMark"
+      ]
     }
   }
 }

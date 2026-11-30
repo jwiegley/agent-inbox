@@ -67,6 +67,10 @@ const poll = "qna:2b3b5c56de32", positron = "qna:7d0e4b1c9a2f", yesno = "qna:4a5
 const ingest = "stq:ingest-steward:ingest-2", nix = "stq:nix-steward:nix-4", clioPoll = "qna:c1c2c3c4c5c6";
 const notice = "page:0123456789abcdef0123456789abcdef", chat = "chat:48d63b54-1793914207";
 const pageChat = "page:fedcba9876543210fedcba9876543210", clioNotice = "page:00112233445566778899aabbccddeeff";
+// The order these tests walk: the Swift's, its stream's true order, a blocking
+// run and the rest, each oldest first. The pager walks the order it is
+// handed, whatever that is, so its tests keep this one; the web's stream has
+// handed it another since J82, which the first test below holds.
 const ORDER: readonly string[] = [poll, positron, yesno, permission, ingest, nix, clioPoll, notice, chat, pageChat, clioNotice];
 // The items John can act on, in order: all but clio's two.
 const REACHABLE: readonly string[] = ORDER.filter((id) => id !== clioPoll && id !== clioNotice);
@@ -130,10 +134,20 @@ const on = (id: string): PagerMove => ({ type: "on", id });
 describe("ItemPagerContractTests.swift", () => {
   // The walk
 
-  it("theOrderTheseTestsWalkIsTheStreamModelsTrueOrder", () => {
+  // The Swift's theOrderTheseTestsWalkIsTheStreamModelsTrueOrder, under J82's
+  // rule. The stream's true order is now by section, each newest first, and
+  // no longer the order these tests walk, which is the Swift's, of the same
+  // items. The pager takes the stream's order as it is handed it and walks
+  // it so: from the top, the question asked last.
+  it("thePagerWalksTheStreamModelsTrueOrderAsItIsHanded", () => {
     const model = new StreamModel(() => T0);
     model.update([...ITEMS], decodeCounts(BASIC.counts), decodeHealth(BASIC.health), NO_MARKS);
-    expect(model.orderedIds).toEqual(ORDER);
+    const trueOrder = [nix, ingest, permission, yesno, positron, poll, clioPoll, pageChat, chat, notice, clioNotice];
+    expect(model.orderedIds).toEqual(trueOrder);
+    expect([...trueOrder].sort()).toEqual([...ORDER].sort());
+    const pager = new ItemPager(nix);
+    const handed = walk(pager, { order: model.orderedIds });
+    expect([handed.order, pager.next(handed), pager.ahead(handed)]).toEqual([trueOrder, nix, ingest]);
     expect(decodeCounts(BASIC.counts).unreachable).toEqual(UNREACHABLE);
   });
 

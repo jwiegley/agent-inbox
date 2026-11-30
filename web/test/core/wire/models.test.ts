@@ -879,6 +879,32 @@ describe("the web's devices, its health and the calls of pairing", () => {
 });
 
 describe("the models' own rules", () => {
+  // J82: the Inbox page's three sections are headed by three numbers of the
+  // gateway's, the stream's items by what each is. A gateway older than that
+  // sends none, and so do the counts a device kept from one: each is then
+  // left out of what is read, never made 0, and the counts read as they
+  // always did. One that is sent and is no integer fails the counts, as any
+  // other of its numbers does.
+  it("theSectionsCountsAreReadWhereTheGatewaySendsThemAndLeftOutWhereItDoesNot", () => {
+    const base = '"unread": 5, "blocking": 3, "rest": 2, "badge": 4, "check": 1, "unreachable": {}';
+    const read = (more: string): ReturnType<typeof decodeCounts> => decodeCounts(parseJson("{" + base + more + "}"), "counts");
+    const older = { unread: 5, blocking: 3, rest: 2, badge: 4, check: 1, unreachable: {} };
+    expect(read(', "questions": 2, "chats": 1, "notices": 2')).toEqual({ ...older, questions: 2, chats: 1, notices: 2 });
+    expect(read(', "questions": 0, "chats": 0, "notices": 0')).toEqual({ ...older, questions: 0, chats: 0, notices: 0 });
+    const none = read("");
+    expect([none, Object.keys(none).sort()]).toEqual([older, ["badge", "blocking", "check", "rest", "unreachable", "unread"]]);
+    // A null is a key left out (C0.2), and each of the three is read by itself.
+    const some = read(', "questions": null, "chats": 4');
+    expect(["questions" in some, some.chats, "notices" in some]).toEqual([false, 4, false]);
+    for (const [more, expected] of [[', "chats": "1"', "typeMismatch at counts.chats"], [', "notices": 1.5', "dataCorrupted at counts.notices"],
+      [', "questions": {}', "typeMismatch at counts.questions"]] as const)
+      expect(refusal(() => decodeCounts(parseJsonByParts("{" + base + more + "}"), "counts"), expected).message, expected).toBe(expected);
+    // A sync page carries them in its counts, and a stream's `counts` frame is read by the same reader (net/sse.ts).
+    const page = decodeSyncResponse(parseJson('{"events": [], "next": 1, "head": 1, "more": false, "audit": {"records": [], "head": 0, "more": false, "base": {"seq": 0, "hash": "'
+      + "0".repeat(64) + '"}}, "roster": [], "counts": {' + base + ', "questions": 3, "chats": 1, "notices": 1}, "health": null, "server_time": "2026-11-07T22:20:05.311Z"}'));
+    expect([page.counts.questions, page.counts.chats, page.counts.notices]).toEqual([3, 1, 1]);
+  });
+
   it("a device's roster key is null when it is missing, null or empty, and a key that is sent is kept", () => {
     const sent = object(DAMAGE_DEVICE_JSON);
     for (const none of [null, ""]) expect(decodeDevice({ ...sent, roster_key_sha256: none }).roster_key_sha256, JSON.stringify(none)).toBeNull();

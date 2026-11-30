@@ -63,16 +63,16 @@ function item(name: string, overrides: Partial<Item> = {}): Item {
   return { ...decodeItem(parseJson(fixture(name))), ...overrides };
 }
 
-const counts = { unread: 11, blocking: 7, rest: 4, badge: 6, check: 0, unreachable: { clio: 2 } };
+const counts = { unread: 11, blocking: 7, rest: 4, badge: 6, check: 0, unreachable: { clio: 2 }, questions: 7, chats: 2, notices: 2 };
 const down = decodeHealth(parseJson('{"hosts":[{"host":"clio","reachable":false,"since":"2026-11-07T21:02:00.000Z","open_items":2,"blocking_items":1}]}'));
 
-// The rows of the screen over `items`, both runs' in order, with the device's marks `local` and the groups `open`.
+// The rows of the screen over `items`, the three sections' in order, with the device's marks `local` and the groups `open`.
 function rowsOf(items: Item[], local: LocalState = NO_MARKS, open: string[] = []): ScreenRow[] {
   const model = new StreamModel(() => T0), drawn = new DrawnStream();
   model.update(items, counts, down, local);
   drawn.update(model, false, () => null);
   const screen = streamScreen({ view: model.view.get(), drawn, local, rowCopies: new Map(), openGroups: new Set(open), synced: true, lastSyncedMs: T0, nowMs: T0, timeZone: LA });
-  return screen.runs.flatMap((run) => run.rows);
+  return screen.sections.flatMap((section) => section.rows);
 }
 
 // The one row of `items` that is the item `id`'s.
@@ -83,7 +83,7 @@ function itemRow(items: Item[], id: string, local: LocalState = NO_MARKS): Extra
 }
 
 // What a row is given beside its row, where a test does not turn on it.
-const PLAIN = { run: "blocking", kind: "poll", since: "2026-11-07T22:08:10.000Z", selected: false, arrived: false, fading: false, timeZone: LA, onOpen: (): void => undefined } as const;
+const PLAIN = { kind: "poll", since: "2026-11-07T22:08:10.000Z", selected: false, arrived: false, fading: false, timeZone: LA, onOpen: (): void => undefined } as const;
 
 // The test ids inside `el`, in document order.
 function testIds(el: El): unknown[] {
@@ -153,8 +153,10 @@ describe("a row of the stream (S5.2)", () => {
   it("aDimmedRowSaysWhyAndTheStatesAreAttributes", () => {
     const base = item("c17-poll");
     const dimmed = itemRow([{ ...base, marks: { ...base.marks, rereading: true } }], POLL);
-    const [li] = expand(Row({ ...PLAIN, row: dimmed, run: "rest", selected: true, arrived: true })) as [El];
+    // The row's run is the item's own, as the screen's value gives it (J82): a row of the rest has no bar.
+    const [li] = expand(Row({ ...PLAIN, row: { ...dimmed, run: "rest" }, selected: true, arrived: true })) as [El];
     expect([li.props["data-dimmed"], li.props["data-run"], li.props["data-selected"], li.props["data-arrived"], li.props["data-departing"]]).toEqual(["true", "rest", "true", "true", undefined]);
+    expect([dimmed.run, (expand(Row({ ...PLAIN, row: dimmed })) as [El])[0].props["data-run"]]).toEqual(["blocking", "blocking"]);
     expect(textOf(byTestId([li], "row-dim"))).toBe("Changed in the pane: re-reading");
     // The selected row's control says that it is the current one, and the state's words name the dimming first.
     expect(byTestId([li], "row-open").props["aria-current"]).toBe("true");
@@ -170,7 +172,7 @@ describe("a row of the stream (S5.2)", () => {
     model.update([], counts, null, NO_MARKS);
     drawn.update(model, true, () => ({ ...poll, stream: null, reason: { code: "answered_in_pane", text: "Answered in the pane: 2", at: formatWireTime(T0) } }));
     const kept = streamScreen({ view: model.view.get(), drawn, local: NO_MARKS, rowCopies: new Map(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: T0, timeZone: LA })
-      .runs[0]!.rows[0]!;
+      .sections[0]!.rows[0]!;
     if (kept.type !== "departing") throw new Error("the row is not kept");
     const [reading] = expand(Row({ ...PLAIN, row: kept })) as [El];
     expect([reading.props["data-item"], reading.props["data-departing"], textOf(byTestId([reading], "row-line"))]).toEqual([POLL, undefined, "Answered in the pane: 2"]);
@@ -204,10 +206,10 @@ describe("the rows that are no item's (S4.8, S9.5)", () => {
       "button", "btn btn--row", "false", "clio", undefined, "clio unreachable since 13:02 \u00B7 1 item"]);
     expect((control.children[0] as El).props["data-icon"]).toBe("disclose");
     (control.props.onClick as () => void)();
-    expect(toggled).toEqual(["unreachable-blocking-clio"]);
+    expect(toggled).toEqual(["unreachable-questions-clio"]);
 
     // Open, it says so, and its rows stand under it in a list of their own.
-    const [open] = rowsOf(ITEMS, NO_MARKS, ["unreachable-blocking-clio"]).filter((row) => row.type === "group");
+    const [open] = rowsOf(ITEMS, NO_MARKS, ["unreachable-questions-clio"]).filter((row) => row.type === "group");
     if (open?.type !== "group") throw new Error("no group");
     const inner = h("li", { "data-testid": "row" });
     const [opened] = expand(Group({ group: open, onToggle: () => undefined, children: inner })) as [El];
@@ -217,13 +219,16 @@ describe("the rows that are no item's (S4.8, S9.5)", () => {
     expect([rows.tag, rows.props.class, rows.children.map((row) => (row as El).props["data-testid"])]).toEqual(["ul", "stream-rows", ["row"]]);
   });
 
-  it("theReviewRowIsARowButtonOfItsRun", () => {
-    const review = rowsOf(ITEMS, { ...NO_MARKS, notSent: { blocking: 0, rest: 2 } }).find((row) => row.type === "review");
+  // J82: one review row, over the answers not sent of both runs, and the first row of the page. It says no run.
+  it("theReviewRowIsOneRowButtonOverBothRuns", () => {
+    const rows = rowsOf(ITEMS, { ...NO_MARKS, notSent: { blocking: 1, rest: 2 } });
+    const review = rows.find((row) => row.type === "review");
     if (review?.type !== "review") throw new Error("no review row");
+    expect([rows.filter((row) => row.type === "review").length, rows[0]]).toEqual([1, review]);
     const [li] = expand(ReviewRow({ row: review })) as [El];
     const control = byTestId([li], "review-row");
-    expect([li.tag, li.props.class, control.tag, control.props.class, control.props["data-run"], textOf(control)]).toEqual([
-      "li", "stream-group", "button", "btn btn--row", "rest", "Not sent (2) \u00B7 Review"]);
+    expect([li.tag, li.props.class, control.tag, control.props.class, "data-run" in control.props, textOf(control)]).toEqual([
+      "li", "stream-group", "button", "btn btn--row", false, "Not sent (3) \u00B7 Review"]);
   });
 });
 
@@ -262,21 +267,32 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     return all([li], (el) => el.props["data-testid"] === "row-action");
   }
 
-  it("aRowsOwnButtonsAreItsActionsEachNamedAndMoreIsItsLast", () => {
+  // J82: a question's options are buttons of its row, shown always, each
+  // under the option's own words; the buttons at the row's end are no
+  // answers. The row's parts stand in the order Tab walks them: its control,
+  // its state, its options in the producer's order, then the buttons at its
+  // end with More last.
+  it("aRowsOwnButtonsAreItsOptionsThenItsActionsEachNamedAndMoreIsItsLast", () => {
     const poll = item("c17-poll");
     const acted: [string, RowAction, RowPress][] = [], menus: [string, unknown][] = [];
     const controls = controlsOf(poll, { onAct: (id, action, press) => acted.push([id, action, press]), onMenu: (id, opener) => menus.push([id, opener]) });
     const [li] = expand(Row({ ...PLAIN, row: itemRow([poll], POLL), controls })) as [El];
-    // The buttons stand in the look's own place for them, after the row's control and its state.
-    const holder = li.children[2] as El;
-    expect([li.children.length, holder.tag, holder.props]).toEqual([3, "div", { class: "row-actions" }]);
-    expect(holder.children.map((child) => (child as El).props["data-testid"])).toEqual(["row-action", "row-action", "row-action", "row-action", "row-more"]);
+    // The options stand after the row's control and its state, in a holder of their own; the buttons at the row's end in the look's own place for them, after.
+    const options = li.children[2] as El, holder = li.children[3] as El;
+    expect([li.children.length, options.tag, options.props, holder.tag, holder.props]).toEqual([4, "div", { "class": "row-options", "data-testid": "row-options" }, "div", { class: "row-actions" }]);
+    expect((li.children[0] as El).props["data-testid"]).toBe("row-open");
+    expect(options.children.map((child) => [(child as El).props["data-testid"], (child as El).props["data-action"]])).toEqual([
+      ["row-action", "answer:1"], ["row-action", "answer:2"], ["row-action", "answer:3"]]);
+    expect(holder.children.map((child) => (child as El).props["data-testid"])).toEqual(["row-action", "row-more"]);
     expect(buttons(li).map((button) => button.props["data-action"])).toEqual(["answer:1", "answer:2", "answer:3", "read"]);
-    // An answer shows its key and is named whole; the recommended one is the look's primary button.
+    // An option is a real button under its option's words, named whole, its words in its name; the recommended one is the look's primary button.
     expect(buttons(li).slice(0, 3).map((button) => [button.tag, button.props.type, button.props.class, textOf(button), button.props["aria-label"]])).toEqual([
-      ["button", "button", "btn btn--primary", "1", "Answer 1: File (2) only, recommended"],
-      ["button", "button", "btn", "2", "Answer 2: Both files \u2014 one migration"],
-      ["button", "button", "btn", "3", "Answer 3: Neither: leave caf\u00E9 as is"]]);
+      ["button", "button", "btn btn--primary", "File (2) only", "Answer 1: File (2) only, recommended"],
+      ["button", "button", "btn", "Both files \u2014 one migration", "Answer 2: Both files \u2014 one migration"],
+      ["button", "button", "btn", "Neither: leave caf\u00E9 as is", "Answer 3: Neither: leave caf\u00E9 as is"]]);
+    for (const button of buttons(li).slice(0, 3)) expect(String(button.props["aria-label"])).toContain(textOf(button));
+    // None is taken out of the Tab order, and none is disabled while the row's writes do not wait.
+    expect(buttons(li).map((button) => [button.props.tabIndex, button.props.disabled, button.props["aria-busy"]])).toEqual(buttons(li).map(() => [undefined, undefined, undefined]));
     // Mark read stands back: an icon button with its name.
     const read = buttons(li)[3]!;
     expect([read.props.class, read.props["aria-label"], textOf(read), (read.children[0] as El).props["data-icon"]]).toEqual(["btn btn--icon btn--quiet", "Mark read", "", "check"]);
@@ -284,13 +300,13 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     const more = byTestId([li], "row-more");
     expect([more.props.class, more.props["aria-label"], more.props["aria-expanded"], (more.children[0] as El).props["data-icon"]]).toEqual(["btn btn--icon btn--quiet", "More", "false", "more"]);
     // A press on a button is that action on the row's item, as a press of one of the row's own buttons with the click's own count: a
-    // pointer's 1, the 2 of a double click's second, the 0 of the keyboard's. A press on More asks for the menu, with the button that asked.
+    // pointer's or a tap's 1, the 2 of a double click's second, the 0 of the keyboard's. A press on More asks for the menu, with the button that asked.
     (buttons(li)[1]!.props.onClick as (event: unknown) => void)({ detail: 1 });
     (read.props.onClick as (event: unknown) => void)({ detail: 2 });
     (buttons(li)[0]!.props.onClick as (event: unknown) => void)({ detail: 0 });
-    expect(acted).toEqual([[POLL, { type: "answer", key: "2", title: "2", label: "Both files \u2014 one migration", recommended: false }, { by: "button", clicks: 1 }],
+    expect(acted).toEqual([[POLL, { type: "answer", key: "2", title: "Both files \u2014 one migration", label: "Both files \u2014 one migration", recommended: false }, { by: "button", clicks: 1 }],
       [POLL, { type: "read" }, { by: "button", clicks: 2 }],
-      [POLL, { type: "answer", key: "1", title: "1 \u00B7 File (2) only \u2605", label: "File (2) only", recommended: true }, { by: "button", clicks: 0 }]]);
+      [POLL, { type: "answer", key: "1", title: "File (2) only", label: "File (2) only", recommended: true }, { by: "button", clicks: 0 }]]);
     const pressed = { tagName: "BUTTON" };
     (more.props.onClick as (event: unknown) => void)({ currentTarget: pressed });
     expect(menus).toEqual([[POLL, pressed]]);
@@ -306,7 +322,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
   // pointer, is drawn waiting and starts nothing.
   it("aSecondPressOnTheButtonThatCameUnderThePointerStartsNothing", () => {
     const SECOND = "qna:aaaaaaaaaaaa";
-    const polls = [item("c17-poll"), item("c17-poll", { id: SECOND, tag: "aaaaaaaaaaaaaaaa", since: "2026-11-07T22:09:10.000Z" })];
+    const polls = [item("c17-poll"), item("c17-poll", { id: SECOND, tag: "aaaaaaaaaaaaaaaa", since: "2026-11-07T22:07:10.000Z" })];
     const model = new StreamModel(() => T0), drawn = new DrawnStream();
     let local: LocalState = NO_MARKS, now = T0;
     const answered: string[] = [];
@@ -322,7 +338,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
       drawn.update(model, false, () => null);
       const screen = streamScreen({ view: model.view.get(), drawn, local, rowCopies: new Map(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: now, timeZone: LA });
       writes.drew(screen, (id) => drawn.digestMovesOf(id), { local, fullSwipe: true });
-      return screen.runs.flatMap((run) => run.rows).flatMap((row) => (row.type !== "item" ? [] : expand(Row({ ...PLAIN, row, controls: rowControls(row,
+      return screen.sections.flatMap((section) => section.rows).flatMap((row) => (row.type !== "item" ? [] : expand(Row({ ...PLAIN, row, controls: rowControls(row,
         { writes, local, fullSwipe: true, menuId: null, picked: null },
         { onAct: (id, action, press) => void writes.act(id, action, press), onMenu: () => undefined, onPick: () => undefined }) })) as El[]));
     };
@@ -444,7 +460,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
       const screen = streamScreen({ view: model.view.get(), drawn, local: NO_MARKS, rowCopies: new Map(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: now,
         timeZone: LA });
       writes.drew(screen, (id) => drawn.digestMovesOf(id), { local: NO_MARKS, fullSwipe: true });
-      const rows = screen.runs.flatMap((run) => run.rows).flatMap((row) => (row.type === "item" ? [row] : []));
+      const rows = screen.sections.flatMap((section) => section.rows).flatMap((row) => (row.type === "item" ? [row] : []));
       const of = (id: string): RowControls => rowControls(rows.find((row) => row.itemId === id)!, { writes, local: NO_MARKS, fullSwipe: true, menuId, picked }, hands);
       const controls = of(POLL);
       const [li] = expand(Row({ ...PLAIN, row: rows.find((row) => row.itemId === POLL)!, controls })) as [El];
@@ -507,7 +523,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
       return [row.grouped, buttons(li).map((button) => button.props["data-action"]), offer.leading.map(actionCode), offer.leadingFullSwipe, offer.trailingFullSwipe];
     };
     const ITEMS = [poll, menu, notice, away];
-    const open = rowsOf(ITEMS, NO_MARKS, ["unreachable-blocking-clio", "unreachable-rest-clio"]);
+    const open = rowsOf(ITEMS, NO_MARKS, ["unreachable-questions-clio", "unreachable-notices-clio"]);
     // Outside a group, a routine poll's row answers, the recommended option by a full swipe, and a notice is marked read by one.
     expect(read(open, POLL, NO_MARKS, true)).toEqual([false, ["answer:1", "answer:2", "answer:3", "read"], ["answer:1", "answer:2", "answer:3"], true, false]);
     expect(read(open, NOTICE, NO_MARKS, true)).toEqual([false, ["open", "read"], ["open"], false, true]);
@@ -521,10 +537,39 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     // The full swipe: on, the recommended option stands first and a full swipe commits it; off, the producer's order stands and no leading swipe is full.
     const second = item("c17-poll", { options: poll.options!.map((option, place) => ({ ...option, recommended: place === 1 })) });
     const rows = rowsOf([second, notice]);
-    expect(read(rows, POLL, NO_MARKS, true)).toEqual([false, ["answer:2", "answer:1", "answer:3", "read"], ["answer:2", "answer:1", "answer:3"], true, false]);
+    // The row's option buttons keep the producer's order either way, the order a digit answers in.
+    expect(read(rows, POLL, NO_MARKS, true)).toEqual([false, ["answer:1", "answer:2", "answer:3", "read"], ["answer:2", "answer:1", "answer:3"], true, false]);
     expect(read(rows, POLL, NO_MARKS, false)).toEqual([false, ["answer:1", "answer:2", "answer:3", "read"], ["answer:1", "answer:2", "answer:3"], false, false]);
     // The trailing full swipe, which answers nothing, is not the rule's.
     expect(read(rows, NOTICE, NO_MARKS, false)).toEqual([false, ["open", "read"], ["open"], false, true]);
+  });
+
+  // J82: a yes/no's row shows Yes and No; Tab walks the row's control, its
+  // options in their order, then the buttons at its end; and the sheet lets a
+  // long option wrap inside the row, which grows taller and never wider.
+  it("aYesNosRowShowsYesAndNoInTabOrderAndALongOptionWrapsInsideTheRow", () => {
+    const long = "Yes, and rebuild every derivation that depends on it before the next switch";
+    const base = item("c17-poll").options![0]!;
+    const yesno = item("c17-poll", { kind: "yesno", options: [{ ...base, key: "y", label: long, recommended: false }, { ...base, key: "n", label: "No", recommended: false }] });
+    const [li] = expand(Row({ ...PLAIN, kind: "yesno", row: itemRow([yesno], POLL), controls: controlsOf(yesno) })) as [El];
+    expect(buttons(li).map((button) => [button.props["data-action"], textOf(button), button.props["aria-label"]])).toEqual([
+      ["answer:y", long, "Answer y: " + long], ["answer:n", "No", "Answer n: No"], ["read", "", "Mark read"]]);
+    // Every control of the row is a real button, in the page's own order, which is Tab's: nothing sets a tab index.
+    const controls = all([li], (el) => el.tag === "button");
+    expect(controls.map((button) => button.props["data-action"] ?? button.props["data-testid"])).toEqual(["row-open", "answer:y", "answer:n", "read", "row-more"]);
+    expect(controls.map((button) => [button.props.type, button.props.tabIndex])).toEqual(controls.map(() => ["button", undefined]));
+    // The label is the button's own, which wraps and is never cut (.btn-label).
+    expect(all([buttons(li)[0]!], (el) => el.props.class === "btn-label").map(textOf)).toEqual([long]);
+    const sheet = rules(readText("src/styles/stream.css"));
+    const of = (selector: string, media: string | null = null): Record<string, string> | undefined =>
+      sheet.find((rule) => rule.selector === selector && rule.media === media)?.decls;
+    expect(of(".row-options")).toEqual({ "display": "flex", "flex-wrap": "wrap", "gap": "var(--s-2)", "padding-block-start": "var(--s-3)", "padding-inline": "var(--s-5)" });
+    expect(of(".row-options > .btn")).toEqual({ "max-width": "100%", "text-align": "start" });
+    expect(of(".row-options", "(min-width: 700px)")).toEqual({ "padding-inline-start": "calc(6.5rem + var(--s-4) + var(--s-5))" });
+    // They are shown always and stand in the page's flow: no rule hides them, takes the pointer from them or lifts them over the row.
+    const theirs = [...sheet, ...rules(readText("src/styles/base.css"))].filter((rule) => rule.selector.includes(".row-options"));
+    expect(theirs.flatMap((rule) => Object.keys(rule.decls)).filter((name) => ["opacity", "pointer-events", "position", "display", "visibility", "white-space", "overflow"].includes(name))).toEqual(["display"]);
+    expect(rules(readText("src/styles/base.css")).find((rule) => rule.selector === ".btn-label" && rule.media === null)?.decls).toEqual({ "overflow-wrap": "anywhere" });
   });
 
   it("aRiskyRowOffersOpenAndAStewardsItsChat", () => {
@@ -537,31 +582,41 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     expect(steward.id).toBe(STEWARD);
     expect(buttons(asked).map((button) => [button.props["data-action"], button.props["aria-label"]])).toEqual([["open", undefined], ["read", "Mark read"], ["chat", "Chat"]]);
     expect((buttons(asked)[2]!.children[0] as El).props["data-icon"]).toBe("chat");
-    // More options than a row shows (the ruling Q27): a row of four, six or seven options has the buttons of a row of three, its first three answers by their
-    // keys and Mark read, and one last button as every row has. That last one is More options, the look's icon for more under core's name for the action and
-    // with no words, which opens the item; it stands where the menu's More stands on every other row, and the row then draws no More of its menu's.
+    // More options than a row shows (J82; the ruling Q27 before it). A row shows four of its options as buttons, under their words, and a row of more than
+    // four ends them with More options, under its words, which opens the item. The buttons at the row's end are the same on a row of any number of options,
+    // Mark read and the menu's More: no answer stands there, and the row draws its menu's button always.
     const optionsOf = (count: number): Item["options"] => Array.from({ length: count }, (_, n) => ({ ...item("c17-poll").options![0]!, key: String(n + 1), label: "Lane " + String(n + 1), recommended: false }));
-    const cluster = (li: El): unknown[] => ((li.children[2] as El).children as El[]).map((button) => [
+    const partsOf = (holder: El | undefined): unknown[] => ((holder?.children ?? []) as El[]).map((button) => [
       button.props["data-testid"], button.props["data-action"], button.props.class, textOf(button), button.props["aria-label"], (button.children[0] as El | undefined)?.props?.["data-icon"]]);
-    const [narrow] = expand(Row({ ...PLAIN, row: itemRow([item("c17-poll", { options: optionsOf(3) })], POLL), controls: controlsOf(item("c17-poll", { options: optionsOf(3) })) })) as [El];
-    const answers = [1, 2, 3].map((n) => ["row-action", "answer:" + String(n), "btn", String(n), "Answer " + String(n) + ": Lane " + String(n), undefined]);
-    const read = ["row-action", "read", "btn btn--icon btn--quiet", "", "Mark read", "check"];
-    expect(cluster(narrow)).toEqual([...answers, read, ["row-more", undefined, "btn btn--icon btn--quiet", "", "More", "more"]]);
-    for (const count of [4, 6, 7]) {
+    const shown = (li: El): unknown[] => partsOf(all([li], (el) => el.props.class === "row-options")[0]);
+    const cluster = (li: El): unknown[] => partsOf(all([li], (el) => el.props.class === "row-actions")[0]);
+    const answers = (count: number): unknown[] => Array.from({ length: count }, (_, n) => ["row-action", "answer:" + String(n + 1), "btn", "Lane " + String(n + 1), "Answer " + String(n + 1) + ": Lane " + String(n + 1), undefined]);
+    const atEnd = [["row-action", "read", "btn btn--icon btn--quiet", "", "Mark read", "check"], ["row-more", undefined, "btn btn--icon btn--quiet", "", "More", "more"]];
+    for (const count of [2, 3, 4]) {
+      const few = item("c17-poll", { options: optionsOf(count) });
+      const [li] = expand(Row({ ...PLAIN, row: itemRow([few], POLL), controls: controlsOf(few) })) as [El];
+      expect([shown(li), cluster(li)], String(count)).toEqual([answers(count), atEnd]);
+    }
+    for (const count of [5, 6, 7]) {
       const many = item("c17-poll", { options: optionsOf(count) });
       const acted: [string, RowAction, RowPress][] = [];
       const [wide] = expand(Row({ ...PLAIN, row: itemRow([many], POLL), controls: controlsOf(many, { onAct: (id, action, press) => acted.push([id, action, press]) }) })) as [El];
-      expect(cluster(wide), String(count)).toEqual([...answers, read, ["row-action", "more", "btn btn--icon btn--quiet", "", "More options", "more"]]);
-      expect(cluster(wide).length, String(count)).toBe(cluster(narrow).length);
-      expect(all([wide], (el) => el.props["data-testid"] === "row-more"), String(count)).toEqual([]);
+      expect([shown(wide), cluster(wide)], String(count)).toEqual([[...answers(4), ["row-action", "more", "btn btn--quiet", "More options", undefined, undefined]], atEnd]);
       // Its press is the row's own action, which the screen answers by opening the item.
-      (buttons(wide).at(-1)!.props.onClick as (event: unknown) => void)({ detail: 1 });
+      ((byTestId([wide], "row-options").children.at(-1) as El).props.onClick as (event: unknown) => void)({ detail: 1 });
       expect(acted, String(count)).toEqual([[POLL, { type: "more" }, { by: "button", clicks: 1 }]]);
-      // The row's menu is the context menu's still, and holds More options under its words.
+      // The row's menu holds More options too, under its words, where the swipe's edge has it: after its three answers.
       const [opened] = expand(Row({ ...PLAIN, row: itemRow([many], POLL), controls: controlsOf(many, { menuOpen: true }) })) as [El];
       expect(all([opened], (el) => el.props["data-testid"] === "menu-item").map((entry) => [entry.props["data-action"], textOf(entry)]).slice(3, 5), String(count))
         .toEqual([["more", "More options"], ["read", "Mark read"]]);
     }
+    // A row that may not be answered from the list has no option button and no holder for one: the risky row above, and a row whose answer waits in the outbox.
+    expect(all([li], (el) => el.props.class === "row-options")).toEqual([]);
+    const inOutbox = item("c17-poll");
+    const [queuedRow] = expand(Row({ ...PLAIN, row: itemRow([inOutbox], POLL, { ...NO_MARKS, queued: new Set([POLL]) }),
+      controls: { ...controlsOf(inOutbox), actions: rowActions(inOutbox, { ...NO_MARKS, queued: new Set([POLL]) }, true, false) } })) as [El];
+    expect([all([queuedRow], (el) => el.props.class === "row-options"), buttons(queuedRow).map((button) => button.props["data-action"]), all([queuedRow], (el) => el.props["data-testid"] === "row-mark").map(textOf)])
+      .toEqual([[], ["open", "read"], ["queued"]]);
     // A chat's Done for now is no button of its row (the pre-flight's D16): its menu has it, under its words, a write that waits with the row's.
     const chat = item("c17-steward", { id: "chat:48d63b54-1793914207", kind: "chat", options: null });
     const actions = rowActions(chat, NO_MARKS, true, false);
@@ -669,18 +724,18 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     const notice = item("notice-stall");
     const picks: [string, boolean][] = [];
     const row = itemRow([notice], NOTICE);
-    const [li] = expand(Row({ ...PLAIN, run: "rest", kind: "notice", row, controls: controlsOf(notice, { picked: false, onPick: (id, on) => picks.push([id, on]) }) })) as [El];
+    const [li] = expand(Row({ ...PLAIN, kind: "notice", row, controls: controlsOf(notice, { picked: false, onPick: (id, on) => picks.push([id, on]) }) })) as [El];
     const box = byTestId([li], "select-box");
     const holder = li.children[0] as El;
     expect([li.props["data-picking"], holder.tag, holder.props.class, holder.children]).toEqual(["true", "label", "stream-pick", [box]]);
     expect([box.tag, box.props.type, box.props.checked, box.props["aria-label"]]).toEqual(["input", "checkbox", false, row.row.accessibilityLabel]);
     (box.props.onChange as (event: unknown) => void)({});
-    const [picked] = expand(Row({ ...PLAIN, run: "rest", kind: "notice", row, controls: controlsOf(notice, { picked: true, onPick: (id, on) => picks.push([id, on]) }) })) as [El];
+    const [picked] = expand(Row({ ...PLAIN, kind: "notice", row, controls: controlsOf(notice, { picked: true, onPick: (id, on) => picks.push([id, on]) }) })) as [El];
     expect(byTestId([picked], "select-box").props.checked).toBe(true);
     (byTestId([picked], "select-box").props.onChange as (event: unknown) => void)({});
     expect(picks).toEqual([[NOTICE, true], [NOTICE, false]]);
     // A row that is not being picked from has none, and says nothing of picking.
-    const [plain] = expand(Row({ ...PLAIN, run: "rest", kind: "notice", row, controls: controlsOf(notice) })) as [El];
+    const [plain] = expand(Row({ ...PLAIN, kind: "notice", row, controls: controlsOf(notice) })) as [El];
     expect([plain.props["data-picking"], all([plain], (el) => el.props["data-testid"] === "select-box")]).toEqual([undefined, []]);
   });
 });
@@ -722,7 +777,7 @@ describe("a swipe on a row (S5.6)", () => {
     const label = byTestId([li], "swipe-label");
     expect([strips(li).length, strip.tag, strip.props, strip.children]).toEqual([1, "div", { "class": "stream-swipe", "data-edge": "leading" }, [label]]);
     expect([label.tag, label.props.class, textOf(label)]).toEqual(["span", "stream-swipe-label", STAR]);
-    expect([li.children.indexOf(strip), (li.children[2] as El).props.class, revealed(li)]).toEqual([3, "row-actions", []]);
+    expect([li.children.indexOf(strip), (li.children[2] as El).props.class, (li.children[3] as El).props.class, revealed(li)]).toEqual([4, "row-options", "row-actions", []]);
     // A swipe that is not yet full moves the row and shows nothing.
     const [moving] = expand(Row({ ...PLAIN, row: itemRow([poll], POLL), controls: controlsOf(poll), swipe: swipeOf({ swiping: true }) })) as [El];
     expect([moving.props["data-swiping"], strips(moving)]).toEqual(["true", []]);
@@ -746,7 +801,7 @@ describe("a swipe on a row (S5.6)", () => {
     const second: RowAction = { type: "answer", key: "2", title: "2", label: "Both files \u2014 one migration", recommended: false };
     expect(acted).toEqual([[second, 1], [second, 2]]);
     // The row's own buttons stand as they did, under their own test id.
-    expect(all([li], (el) => el.props["data-testid"] === "row-action").map((button) => textOf(button))).toEqual(["1", "2", "3", ""]);
+    expect(all([li], (el) => el.props["data-testid"] === "row-action").map((button) => textOf(button))).toEqual(["File (2) only", "Both files \u2014 one migration", "Neither: leave caf\u00E9 as is", ""]);
   });
 
   it("theTrailingEdgeLeavesReadChatAndTheRowsMenu", () => {
@@ -996,7 +1051,7 @@ describe("a swipe on a row (S5.6)", () => {
     read.holder.tap({ type: "read" }, 1); read.holder.tap({ type: "answer", key: "1", title: "1", label: "x", recommended: false }, 1); read.holder.tap({ type: "open" }, 1);
     expect([read.answers, read.acts]).toEqual([[], [{ type: "open" }]]);
     // A full swipe commits an answer or a Read and nothing else: were an edge ever to offer one over another action, its release would do nothing.
-    const odd = held({ leading: [{ type: "open" }], leadingFullSwipe: true, trailing: [{ type: "chat" }], trailingFullSwipe: true, menu: [] });
+    const odd = held({ leading: [{ type: "open" }], leadingFullSwipe: true, trailing: [{ type: "chat" }], trailingFullSwipe: true, menu: [], options: [] });
     odd.holder.down(at(100), 390); odd.holder.move(at(340));
     expect(odd.holder.drawn).toEqual({ swiping: true, edge: "leading", label: "Open" });
     odd.holder.up(at(340));
@@ -1086,7 +1141,8 @@ describe("a swipe on a row (S5.6)", () => {
     expect(text).not.toMatch(/\.style\b|style=|setProperty|setAttribute|matchMedia/);
     // The row's four events go to the holder; a touch that begins on what stands over the row is not the row's.
     expect(text).toContain("onPointerMove: (event) => holder.move(event), onPointerUp: (event) => holder.up(event), onPointerCancel: (event) => holder.cancel(event),");
-    expect(text).toContain('const OVER = ".menu, .stream-swipe, .row-actions, .stream-pick";');
+    // A touch that begins on an option button is the button's, a tap that answers (J82), and swipes nothing.
+    expect(text).toContain('const OVER = ".menu, .stream-swipe, .row-actions, .row-options, .stream-pick";');
     expect(text).toContain("target.closest(OVER) !== null");
     // The row's unmounting ends the touch; so does a change of what the row offers a swipe.
     expect(text).toContain("useEffect(() => () => holder.gone(), [holder]);");
@@ -1429,8 +1485,11 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toContain("void signalOf(writes.busy).value;");
     expect(text).toContain("const left = writes.still.waitsFor(now());");
     // The list's stillness is told where a pointer is seen over the list, moving or coming down, and over which row.
-    expect(text).toMatch(/const seen = \(event: PointerEvent\): void => \{\n\s+const id = event\.target instanceof Element \? event\.target\.closest\("li\[data-item\]"\)\?\.getAttribute\("data-item"\) \?\? null : null;\n\s+writes\.still\.pointer\(id, event\.clientX, event\.clientY\);/);
-    expect(text).toMatch(/hold\(true, "touch"\);\n\s+seen\(event\);/);
+    expect(text).toContain('event.target instanceof Element ? event.target.closest("li[data-item]")?.getAttribute("data-item") ?? null : null;');
+    expect(text).toContain("const seen = (event: PointerEvent): void => writes.still.pointer(rowUnder(event), event.clientX, event.clientY);");
+    // A mouse that comes down is seen where it is; a finger or a pen that comes down on a row has moved onto it (J82; stillness.ts's touched, held by stillness.test.ts),
+    // so that a tap on an option button is held by the row's wait alone.
+    expect(text).toMatch(/hold\(true, "touch"\);\n(?:\s+\/\/.*\n)+\s+if \(event\.pointerType === "mouse"\) seen\(event\);\n\s+else writes\.still\.touched\(rowUnder\(event\), event\.clientX, event\.clientY\);/);
     // Chat opens the chat hera names and pushes its item. hera is asked by the one opener of a chat asked from a list (W7's Task 25; openChatFromList, held by
     // openChat.test.ts), as the stream's, on the item as its row was drawn: it says a refusal's line and that of a path that cannot be had on the stream's passing
     // line, and the screen asks hera for no chat and no tag itself.
@@ -1620,7 +1679,11 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
   it("theScreenDrawsTheOneValueWithItsTestIds", () => {
     expect(text).toContain("const screen = streamScreen({");
     expect(text).toContain('<div class="stream" data-testid="stream" data-holding={holding.value ? "true" : undefined} ref={list} onPointerDown={pressed} onPointerMove={seen} onContextMenu={menuAsked} onFocusIn={focusTaken}>');
-    expect(text).toContain('<h2 class="run-head label" data-run={run} data-testid={"run-" + run}>');
+    // J82: a section's heading says which section it is, and is found by it; the screen draws the sections of the one value in its order.
+    expect(text).toContain('<h2 class="run-head label" data-section={section} data-testid={"section-" + section}>');
+    expect(text).toContain('<section class="stream-run" key={section} data-section={section}>');
+    expect(text).toContain("{screen.sections.map(({ section, header, rows }) => {");
+    expect(text).not.toMatch(/"run-" \+|data-run=/);
     expect(text).toContain("if (rows.length === 0) return null;");
     expect(text).toContain("{screen.clear !== null && <EndLine line={screen.clear} />}");
     expect(text).toContain("row.scrollIntoView({ block: \"center\" });");

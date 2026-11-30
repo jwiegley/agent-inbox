@@ -33,10 +33,12 @@ const counts = { unread: 3, blocking: 3, rest: 0, badge: 3, check: 0, unreachabl
 // clio unreachable, as a sync serves it.
 const down = decodeHealth(parseJson('{"hosts":[{"host":"clio","reachable":false,"since":"2026-11-07T21:02:00.000Z","open_items":1,"blocking_items":1}]}'));
 
-// Three routine polls one after the other in the blocking run, each with the same three options.
+// Three routine polls one under the other among the questions, each with the
+// same three options: the first was asked last, since a section's newest
+// stands first (J82).
 const first = item("c17-poll");
-const second = item("c17-poll", { id: SECOND, tag: "aaaaaaaaaaaaaaaa", since: "2026-11-07T22:09:10.000Z" });
-const third = item("c17-poll", { id: THIRD, tag: "bbbbbbbbbbbbbbbb", since: "2026-11-07T22:10:10.000Z" });
+const second = item("c17-poll", { id: SECOND, tag: "aaaaaaaaaaaaaaaa", since: "2026-11-07T22:07:10.000Z" });
+const third = item("c17-poll", { id: THIRD, tag: "bbbbbbbbbbbbbbbb", since: "2026-11-07T22:06:10.000Z" });
 
 // A press by a pointer on one of the row's own buttons, and the others.
 const CLICK: RowPress = { by: "button", clicks: 1 }, MENU: RowPress = { by: "menu", clicks: 1 }, SWIPED: RowPress = { by: "swipe", clicks: 1 };
@@ -270,7 +272,7 @@ describe("the list's stillness after its own rows move (U13)", () => {
     counted.drawn.update(counted.model, false, () => null);
     const screen = (open: string[]) => streamScreen({ view: counted.model.view.get(), drawn: counted.drawn, local: NO_MARKS, rowCopies: new Map(), openGroups: new Set(open), synced: true,
       lastSyncedMs: T0, nowMs: T0, timeZone: LA });
-    expect([placesIn(screen([])), placesIn(screen(["unreachable-blocking-clio"]))]).toEqual([4, 5]);
+    expect([placesIn(screen([])), placesIn(screen(["unreachable-questions-clio"]))]).toEqual([4, 5]);
   });
 
   // Every way a row comes to a place holds it: a row that comes back, an
@@ -308,7 +310,7 @@ describe("the list's stillness after its own rows move (U13)", () => {
     const notice = item("notice-stall");
     const grouped = settled([first, item("clio-menu"), notice], down);
     expect([grouped.waiting(NOTICE), grouped.waiting(CLIO_MENU)]).toEqual([false, true]);
-    grouped.open = new Set(["unreachable-blocking-clio"]);
+    grouped.open = new Set(["unreachable-questions-clio"]);
     grouped.draw();
     expect([grouped.waiting(POLL), grouped.waiting(CLIO_MENU), grouped.waiting(NOTICE)]).toEqual([false, true, true]);
     grouped.pass(LIST_SETTLE_MS);
@@ -389,6 +391,46 @@ describe("the list's stillness after its own rows move (U13)", () => {
     expect([list.takes(THIRD, CLICK), list.takes(POLL, CLICK)]).toEqual([false, false]);
   });
 
+  // J82: a tap answers from the list, by one of the row's option buttons. A
+  // finger is no pointer at rest that a row can slide under: its aim is
+  // fixed as it comes down, on the row as it stands then, so a finger that
+  // comes down on a row is a pointer moved onto it, though no pointer was
+  // ever seen before and though it comes down where the last one was. What
+  // holds a tap is the row's wait, as it holds every press: a row that has
+  // just come to its place takes none for the settle time.
+  it("aFingerThatComesDownOnARowIsAPointerMovedOntoItAndWaitsAsEveryPressDoes", () => {
+    const list = new List();
+    list.update([first, second, third]);
+    list.pass(5_000);
+    list.draw();
+    // No pointer was ever seen: a click by a pointer is taken by no row.
+    expect([POLL, SECOND].map((id) => list.takes(id, CLICK))).toEqual([false, false]);
+    list.still.touched(POLL, 40, 300);
+    expect([list.takes(POLL, CLICK), list.takes(SECOND, CLICK), list.takes(POLL, { by: "button", clicks: 2 })]).toEqual([true, false, false]);
+    // Down again at the very point, on the row that stands there now: John's own answer took the first row, and the second came up under the finger's place.
+    list.update([first, second, third], { ...NO_MARKS, sending: new Set([POLL]) });
+    list.still.touched(SECOND, 40, 300);
+    expect([list.waiting(SECOND), list.takes(SECOND, CLICK)]).toEqual([true, false]);
+    list.pass(LIST_SETTLE_MS - 1);
+    expect(list.takes(SECOND, CLICK)).toBe(false);
+    list.pass(1);
+    expect([list.waiting(SECOND), list.takes(SECOND, CLICK), list.takes(THIRD, CLICK)]).toEqual([false, true, false]);
+    // A row that comes to another place is held anew, and its finger's move is spent with the place it was made at.
+    list.update([first, second, third]);
+    list.pass(LIST_SETTLE_MS);
+    expect(list.takes(SECOND, CLICK)).toBe(false);
+    // A finger that comes down on no row, and one on a row that is not drawn, moves onto none.
+    list.still.touched(null, 40, 300);
+    list.still.touched("qna:000000000000", 40, 300);
+    expect([POLL, SECOND, THIRD].map((id) => list.takes(id, CLICK))).toEqual([false, false, false]);
+    // A row's changed version withholds a tap as it withholds every press.
+    list.update([{ ...first, rev: first.rev + 1, display_digest: "c".repeat(64) }, second, third]);
+    list.still.touched(POLL, 40, 300);
+    expect(list.takes(POLL, CLICK)).toBe(false);
+    list.pass(CHANGED_SETTLE_MS);
+    expect(list.takes(POLL, CLICK)).toBe(true);
+  });
+
   it("theKeyboardTheMenuAndASwipeNeedNoMoveOfThePointer", () => {
     const list = new List();
     list.update([first, second]);
@@ -439,7 +481,7 @@ describe("the list's stillness after its own rows move (U13)", () => {
     const POLL_WRITES = ["answer:1", "answer:2", "answer:3", "read", "notAQuestion"];
     expect(placesOf(screen([]), () => 0, writesOf)).toEqual([{ id: POLL, place: 1, moves: 0, writes: POLL_WRITES }, { id: NOTICE, place: 3, moves: 0, writes: ["read"] }]);
     // The group open: its row, and then the row inside it, which answers nothing while its host is unreachable. Each row with the number of times its version has moved.
-    expect(placesOf(screen(["unreachable-blocking-clio"]), (id) => (id === CLIO_MENU ? 2 : 0), writesOf)).toEqual([
+    expect(placesOf(screen(["unreachable-questions-clio"]), (id) => (id === CLIO_MENU ? 2 : 0), writesOf)).toEqual([
       { id: POLL, place: 1, moves: 0, writes: POLL_WRITES }, { id: CLIO_MENU, place: 3, moves: 2, writes: ["read", "notAQuestion"] },
       { id: NOTICE, place: 4, moves: 0, writes: ["read"] }]);
     expect(LIST_SETTLE_MS).toBe(500);

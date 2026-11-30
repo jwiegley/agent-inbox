@@ -1,11 +1,22 @@
 // What the device itself knows of the stream's items, beside what hera
 // serves: the marks of its own writes and of what John has opened (S5.2, S6.5,
-// S9.5). LocalState of StreamModel.swift, carried, with the run an item shows
-// in.
+// S9.5). LocalState of StreamModel.swift, carried, with the run hera puts an
+// item in and the section of the page the item shows in.
 import type { Item } from "../wire/item";
 
-// The two runs of the stream (S5.1).
+// The two runs hera sorts the stream's items into, an item's `stream` (S5.1;
+// C1.1). The page is no longer laid out by them (J82): a row keeps its run
+// as a mark, the bar of a blocking one, and the pill, the filter's bar and
+// the outbox count by it.
 export type Run = "blocking" | "rest";
+
+// The three sections of the Inbox page (J82), by what an item is: the
+// questions, which have options to answer by; the chats; and the notices,
+// with every item of another kind.
+export type Section = "questions" | "chats" | "notices";
+
+// The sections in the page's order.
+export const SECTIONS: readonly Section[] = ["questions", "chats", "notices"];
 
 export interface LocalState {
   // The items with a write in flight: their rows leave the stream at once,
@@ -13,7 +24,9 @@ export interface LocalState {
   sending: ReadonlySet<string>;
   // The items whose answer waits in the outbox: their rows stay, marked `queued` (S9.5).
   queued: ReadonlySet<string>;
-  // By run, the outbox's answers too old to go by themselves, which wait under the review line, notSentReview's (S9.5).
+  // By run, the outbox's answers too old to go by themselves, which wait
+  // under the review line, notSentReview's (S9.5). The page shows one line
+  // over their sum.
   notSent: { blocking: number; rest: number };
   // The items John has opened, whose rows lose the unopened dot (S5.2).
   opened: ReadonlySet<string>;
@@ -38,10 +51,19 @@ export const NO_MARKS: LocalState = Object.freeze({
   reviewLines: new Map<string, string>(),
 });
 
-// The run the item shows in: `rest` for a run this build does not know, so
-// that a newer gateway's item still shows, with its unknown value, and is
-// never hidden (C0.2); and for an item in no run, which the stream does not
-// list.
+// The run of the item: `rest` for a run this build does not know, so that a
+// newer gateway's item is counted with the others and never as blocking
+// (C0.2); and for an item in no run, which the stream does not list.
 export function runOf(item: Item): Run {
   return item.stream === "blocking" ? "blocking" : "rest";
+}
+
+// The section the item shows in, by its `kind` as hera counts it for the
+// sections' headers (C2.6): `poll` and `yesno` are questions, `chat` is a
+// chat, and every other kind stands with the notices, a kind this build does
+// not know among them, so that a newer gateway's item still shows and is
+// never hidden (C0.2).
+export function sectionOf(item: Item): Section {
+  if (item.kind === "poll" || item.kind === "yesno") return "questions";
+  return item.kind === "chat" ? "chats" : "notices";
 }

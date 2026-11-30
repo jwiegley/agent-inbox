@@ -1,6 +1,6 @@
 // The answer of `GET /v1/sync` (C2.4), with the audit page, the roster, the
 // counts (C2.6) and the health snapshot it carries. The keys are the wire's own.
-import { DecodeError, arr, asObject, bool, dict, int, nat, part, partOrNull, parts, str, strOrNull, time, under } from "./decode";
+import { DecodeError, arr, asObject, bool, dict, int, intOrNull, nat, part, partOrNull, parts, str, strOrNull, time, under } from "./decode";
 import type { Read } from "./decode";
 import { decodeDevice } from "./device";
 import type { Device } from "./device";
@@ -10,14 +10,24 @@ import { decodeHealth } from "./health";
 import type { Health } from "./health";
 import type { JsonObject, JsonValue } from "./json";
 
-// The numbers the screen shows (C2.6): the title, the run headers and the
-// badge. They come from the gateway, in every sync and in the stream's
+// The numbers the screen shows (C2.6): the title, the sections' headers and
+// the badge. They come from the gateway, in every sync and in the stream's
 // `counts` frames, and the client never derives them.
 export interface Counts {
   // Every row in the unread stream, both runs, items on unreachable hosts included.
   unread: number;
+  // The stream's items by the run the gateway puts each in, its `stream`.
   blocking: number;
   rest: number;
+  // The stream's items by what each is (J82), which the Inbox page's three
+  // sections are headed by: those of kind `poll` or `yesno`; those of kind
+  // `chat`; and those of every other kind. Each is left out where the
+  // gateway sent none, as one older than J82 does, and as the counts a
+  // device kept from such a gateway are: the section's header then reads
+  // without a number, and nothing is counted in its place.
+  questions?: number;
+  chats?: number;
+  notices?: number;
   // Open blocking items and open time-sensitive items in the unread stream, on reachable hosts only.
   badge: number;
   // Items in state `uncertain`.
@@ -79,11 +89,17 @@ export interface SyncResponse {
   server_time: string;
 }
 
+// The keys of the sections' numbers, in the page's order.
+const SECTION_COUNTS = ["questions", "chats", "notices"] as const;
+
 // The counts that `raw` spells, `path` being the place of `raw` in its
 // document: a sync page's `counts`, or a stream's `counts` frame by itself.
+// The sections' three numbers are each read where the gateway sent one: a
+// key left out, or sent as null, is left out of what is read (C0.2), and one
+// that is no integer fails the counts as any other number does.
 export function decodeCounts(raw: JsonValue, path: string = ""): Counts {
   const counts = asObject(raw, path);
-  return {
+  const read: Counts = {
     unread: int(counts, "unread", path),
     blocking: int(counts, "blocking", path),
     rest: int(counts, "rest", path),
@@ -91,6 +107,11 @@ export function decodeCounts(raw: JsonValue, path: string = ""): Counts {
     check: int(counts, "check", path),
     unreachable: part(counts, "unreachable", path, (hosts, at) => dict(hosts, at, int)),
   };
+  for (const key of SECTION_COUNTS) {
+    const n = intOrNull(counts, key, path);
+    if (n !== null) read[key] = n;
+  }
+  return read;
 }
 
 const decodeAuditSummary: Read<AuditSummary> = (raw, at) => ({

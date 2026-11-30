@@ -258,7 +258,7 @@ test("eachTabHasItsOwnStreamAndItsOwnHolding", async ({ page, second }, info) =>
   await expect(held).toHaveCount(0, { timeout: ROW_WAIT_MS });
   await expect(shown).toHaveCount(0, { timeout: ROW_WAIT_MS });
   // A pointer comes down in the first tab and stays down: that tab holds its arrivals, and the other does not.
-  const lift = await holdPointer(page, page.getByTestId("run-blocking").or(page.getByTestId("run-rest")).first(), info.project.name.endsWith("-phone"));
+  const lift = await holdPointer(page, page.locator('[data-testid^="section-"]').first(), info.project.name.endsWith("-phone"));
   await expect(page.getByTestId("stream")).toHaveAttribute("data-holding", "true");
   await expect(second.getByTestId("stream")).not.toHaveAttribute("data-holding");
   openForm("dev-menu");

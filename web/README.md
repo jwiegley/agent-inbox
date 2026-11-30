@@ -1725,6 +1725,8 @@ four, with the cases of the parity pass's Task 33 in them; and
 |---|---|---|---|
 | `theFixtureStreamShowsAfterPairing` | stream | "Task 40's steps", step 1: after pairing, the stream of the fixture sessions under its freshness line; and the dot of an item not yet opened | all four |
 | `arrivalsWaitBehindThePillWhileAPointerIsDown` | stream | "What fixture mode cannot run", rows 1 and 2: arrivals held while a pointer is down, and the pill that counts them | all four |
+| `aTapOnAnOptionButtonAnswersUnderTheHoldAndARiskyRowHasNone` | stream | J82: a routine question's row shows its options as buttons under their words, each inside its row, with no hover and no swipe; a tap in the phone projects and a click in the desktop ones answers by the screen's path under the hold, and the strip's Undo brings the row back with its buttons; the risky row has no option button and keeps its `!`; in the desktop projects Tab goes from the row's control to its options in their order | all four |
+| `theSectionsHeadersReadTheGatewaysNumbersAndTheirWordsAloneWithoutThem` | stream | J82, C2.6: with each sync's `counts` given `questions`, `chats` and `notices` by the test, the headers read `QUESTIONS 41`, `CHATS 17`, `NOTICES 23`; with the three taken out, as a gateway older than the sections sends them, each header reads its words alone, the rows stand and the title keeps its number | the two desktop projects |
 | `arrivalsWaitWhileTheListIsScrolledAndThePillsPressShowsThemAtTheTop` | stream | the same two rows, the halves the case above leaves (the fix wave's Task 56; the whole-branch review's L2): on a device of the test's own, with thirty rows joined (`longStream`) and `dev-menu`'s question answered, the list at its top holds nothing; scrolled 240 px from its top by its scroller's own `scrollTo` it holds its arrivals (`data-holding`); `dev-menu`'s menu opened: the pill reads `1 new blocking` and its arrow, no row of the question is drawn, and the list stands at its 240 px; the pill pressed at its middle where it stands, with nothing brought into view for the press: the question's row is drawn, in view, the pill is gone, the list is at its top and holds no more. Seen to fail, in `chromium-desktop`, with each of three rules taken out of `src/ui/stream/StreamScreen.tsx` and put back: the scrolled list holding nothing (no `data-holding`), the pill's press doing nothing (no row), and the pill's press not going to the top (the list at 368 px) | all four; a tap in the phone projects |
 | `aQuestionAnsweredInThePaneLeavesWithItsReason` | stream | the same table, rows 3 and 4: a row whose item leaves under a pointer stays, reads its `reason.text`, fades and goes; and a swipe on such a row ends with nothing done | all four; the swipe in the phone projects |
 | `theFilterNamesWhatItHides` | stream | S5.5: the filter's bar says what it shows and how many rows it hides, and Clear brings them back | all four |
@@ -1747,8 +1749,8 @@ four, with the cases of the parity pass's Task 33 in them; and
 | `aRowUnderItsMenuTheFiltersPanelOrTheReviewTakesNoAnsweringKey` | stream | section 8, under what stands over the list, case 10 of the reviews' list, by the parity pass's Task 31, on a device of the test's own whose clock is the test's: a declared, routine poll's row is selected by J; under the review of the answers not sent, which holds `dev-menu`'s answer given more than ten minutes ago offline, under the filter's panel, with the focus where the panel put it and with the focus on the selected row, and under the row's own menu, a digit, Y and E write nothing to any item and open none; Escape shuts each; after the menu's Escape the focus is on the row's More again and the same digit answers the row, once, by the path `keyboard`, which its session takes; and the answer that waited is discarded under the review and never sent | desktop |
 | `aDelayedAnswerKeepsTheRowsButtonsBusyUntilItLands` | stream | the screens' review, U4, case 21 of the reviews' list, by the parity pass's Task 32, on a declared, routine poll of `dev-prose`'s, whose row offers its two answers, Mark read and Chat, under a hold of 5 s: with the row's Chat held back on its way to hera (`holdBack`) the row stands, each of those four buttons is disabled and says `aria-busy`, its More is not, and a press where the first answer stands sends nothing; once the call has landed the chat is pushed beside the list and the four are the row's own again. An answer's row needs no such wait to be seen, since it leaves the list at the press: with the answer held back no row of it stands, the strip reads `Answered A \u00B7 dev-prose` with Undo and no bar of a hold, and the bar comes with hera's 202; the session then takes its one answer | desktop |
 | `aRowRefusedFromItsMenuComesBackWithNoMenuOpenAndTheFocusUnmoved` | stream | case 22 of the reviews' list, by the parity pass's Task 32: `dev-menu`'s question is answered from its row's menu, opened by More, and refused by the test in hera's own form (`refuse`, 503 `host_unreachable`): the answer went once, by the path `screen`, the strip reads hera's line, and the row is back with no menu open on it, its More not expanded and the focus nowhere; nothing reached the pane | desktop |
-| `theContextMenuOnARunsHeaderHoldsNoArrival` | stream | S5.7, case 23 of the reviews' list, its first half, by the parity pass's Task 32: the secondary button comes down on a run's heading and is not let go, the engine asks for its own menu at that press, and the page hears no lift; the list holds nothing all the same, and `dev-menu`'s question, asked then, is drawn with no pill | desktop |
-| `aBlurWithAPointerDownLetsTheListGo` | stream | case 23, its second half: the mouse comes down on a run's heading and stays down, the list holding; the window is told that it lost the focus; the list holds no more, and `dev-menu`'s question, asked then, is drawn with no pill, the button still down | desktop |
+| `theContextMenuOnARunsHeaderHoldsNoArrival` | stream | S5.7, case 23 of the reviews' list, its first half, by the parity pass's Task 32: the secondary button comes down on a section's heading and is not let go, the engine asks for its own menu at that press, and the page hears no lift; the list holds nothing all the same, and `dev-menu`'s question, asked then, is drawn with no pill | desktop |
+| `aBlurWithAPointerDownLetsTheListGo` | stream | case 23, its second half: the mouse comes down on a section's heading and stays down, the list holding; the window is told that it lost the focus; the list holds no more, and `dev-menu`'s question, asked then, is drawn with no pill, the button still down | desktop |
 | `aRowOfAnItemBehindThePassShowsItAndItsMenuOpensThePane` | stream | case 29 of the reviews' list, by the parity pass's Task 33, on a device of the test's own, at 1,440 and at 800 wide, the list filtered to its polls: `dev-menu`'s question is opened from its row and J moves the pass on, the entry's path following it; a click on `dev-menu`'s row, the row of an item behind the pass, shows the question again in one new entry whose state names it; Open pane from that row's menu pushes the session's pane, an entry at the same path whose state names the pane, under the heading `Pane dev-menu`; and a click on the row while its pane is in front is the way back to the item, in the item's own entry and with the history no longer; from there the browser's Back returns to the item the pass had come to | desktop |
 | `openPaneTwiceFromARowsMenuIsOneEntry` | stream | case 30, by the parity pass's Task 33, on a device of the test's own: `dev-menu`'s question opened from its row, and Open pane chosen from the row's menu twice: after the second the pane stands, `history.length` and the entry's state are as after the first, and one Back of the browser returns to the item | desktop |
 | `theCoverShutsEveryDialogAndNoneReopens` | stream | case 33, what stands over the list, by the parity pass's Task 33, on a device of the test's own whose clock is the test's: the review, which holds `dev-menu`'s answer given more than ten minutes ago offline, and on a phone the filter, each a modal dialog: the page hidden, no dialog is open under the cover; shown, none opens by itself, and the answer waits under the review still. In the desktop projects the filter's panel and a row's menu, which are no dialog: each is in the page under the cover and stands open once the page is shown. The answer that waited is discarded unsent | all four; the filter's sheet in the phone projects, the panel and the menu in the desktop ones |
@@ -4220,11 +4222,15 @@ What the cases of these waits found of hera and of the fleet:
   budget. The coordinator ruled it a matter of the product, since John
   triaging briskly meets it the same way: the redundant reads went (below,
   "One read of an item for every asker").
-- **The stream's order is by `since`,** oldest first, and a fresh menu or
-  dialog has a `since` of its own: which item stands first, and so which
-  item a pass moves on to, depends on what the specs before left open. A
-  case that acts on the item a pass moves on to holds the pass to items of
-  its own by the stream's filter, or asserts which item it came to.
+- **The stream's order is by section and then by `since`,** newest first
+  (J82; it was by run, oldest first, before): the questions, then the
+  chats, then the notices, and in each the item asked last at the top. A
+  fresh menu or dialog has a `since` of its own, so it stands first among
+  the questions: which item stands first, and so which item a pass moves
+  on to, depends on what the specs before left open and on what the case
+  itself has just opened. A case that acts on the item a pass moves on to
+  holds the pass to items of its own by the stream's filter, or asserts
+  which item it came to.
 - **hera says a question just declared twice.** Its item comes at one
   revision and goes to the next within seconds. A Positron row whose text
   was read at the first is drawn withheld again at the second, until its
@@ -4395,7 +4401,7 @@ with W5 in it").
 | 20 | A Positron row whose text arrives under a pointer at rest: a click where Open stood, inside the settle time, answers nothing, and a digit only selects | Built: `aPositronRowsAnswersTakeNoPressAimedAtItsOpen` (stream). And, by W7's Task 32, the digit that only selects, in the same test, on the row selected and with the focus. With a row whose writes have just grown no longer held (`grew` of `src/core/stream/stillness.ts`) it fails, the digit answering inside the wait |
 | 21 | The answer's response delayed: the row's write buttons are disabled and busy until it lands | Built, by W7's Task 32: `aDelayedAnswerKeepsTheRowsButtonsBusyUntilItLands` (stream), in the two desktop projects. An answer's row leaves the list at the press, as Mark read's does, so the wait is seen on the one write that leaves its row standing, Chat, held back on its way; and the answer held back is held to what stands then, no row of it, and the strip with its Undo and no bar of a hold until hera's 202. With a write under way no longer read by the row's controls (`waits` of `src/core/stream/rowWrites.ts`) it fails, the four buttons drawn live |
 | 22 | A row answered from its menu and refused comes back with no menu open and the focus unmoved | Built, by W7's Task 32: `aRowRefusedFromItsMenuComesBackWithNoMenuOpenAndTheFocusUnmoved` (stream), in the two desktop projects. Two rules hold it, either of them enough: the press shuts the menu (`act` of `src/ui/stream/StreamScreen.tsx`), and a menu whose row is not drawn is let go of for good (`drawn` of `src/core/stream/over.ts`). With both taken out, the menu only hidden while its row is away, it fails, a menu open again on the row that came back |
-| 23 | The context menu on a run's header, then an arrival: no pill; the window's blur with a pointer down lets the list go | Built, by W7's Task 32: `theContextMenuOnARunsHeaderHoldsNoArrival` and `aBlurWithAPointerDownLetsTheListGo` (stream), in the two desktop projects. With the mouse no longer let go at the browser's menu (`menuAsked` of `src/ui/stream/StreamScreen.tsx`) the first fails, and with the window's blur no longer heard there the second, the list holding still in each |
+| 23 | The context menu on a section's header, then an arrival: no pill; the window's blur with a pointer down lets the list go | Built, by W7's Task 32: `theContextMenuOnARunsHeaderHoldsNoArrival` and `aBlurWithAPointerDownLetsTheListGo` (stream), in the two desktop projects. With the mouse no longer let go at the browser's menu (`menuAsked` of `src/ui/stream/StreamScreen.tsx`) the first fails, and with the window's blur no longer heard there the second, the list holding still in each |
 | 24 | The first drawing of an item (a phone's double tap on a low row) and a move of the pass: the options disabled and busy, a tap then sends nothing; once the item's wait is over one tap answers | Built: `anItemJustDrawnTakesNoTapUntilItsWaitIsOver` (item), which taps the option's own point at once after the first drawing. And, by W7's Task 32, the literal double tap on a low row: `aDoubleTapOnALowRowAnswersNothing` (item), in the two phone projects. With the item's wait made nothing (`SETTLE_MS` of `src/core/settle.ts`) it fails, the second tap answering |
 | 25 | A key at once after J, and at once after Show new version, sends nothing; after the item's wait it answers | Built: `aKeyAtOnceAfterTheScreenChangedAnswersNothing` (item) |
 | 26 | A sheet open when the stream moves the screen to another item is not drawn over it and does not reopen when the first returns | Built, by W7's Task 33: `aSheetIsNotDrawnOverTheItemTheStreamMovedToAndDoesNotReopen` (item), in the four projects. The stream's move is a refusal's: an answer's call held by the test while the Reply of the item the pass moved on to is opened, and then refused in hera's own form, which brings the pass back. With a sheet no longer held to its item (`sheetStands` of `src/core/item/screenModel.ts`) it fails, the other item's sheet drawn over the item the screen came back to |
@@ -4890,10 +4896,13 @@ closing end-to-end pass. Everything under `src/core` compiles without the
 DOM; a screen under `src/ui` draws what core gives it, in the look's classes
 and components, and keeps nothing of its own.
 
-**The stream** (`src/core/stream`, `src/ui/stream`; the system design's S5).
-Two runs, the blocking and the rest, each oldest `since` first and then by
-id; the items of a host that the health marks out of reach gathered in a
-shut group at the end of their run; the filter, whose bar says what it shows
+**The stream** (`src/core/stream`, `src/ui/stream`; the system design's S5;
+laid out anew by J82, below, "The Inbox page since J82").
+Three sections by what an item is, the questions, the chats and the notices,
+each newest `since` first and then by id, where W2 built two runs, the
+blocking and the rest, each oldest first; the items of a host that the
+health marks out of reach gathered in a shut group at the end of their
+section; the filter, whose bar says what it shows
 and how many rows it hides; arrivals held behind a pill while a pointer is
 down, and a row whose item left under one kept to read hera's reason
 (`model.ts`, `drawn.ts`). What a row offers without being opened: its own
@@ -5297,10 +5306,12 @@ found:
   the sixth and seventh options of the other, each answer judged by hera
   (above, "The digest, judged by the gateway").
 - A row of more than three options had its own buttons across its first
-  line (the same section). It was ruled (Q27) and has the buttons of a row
-  of three now; what the ruling cost is that such a row draws no button
-  for its menu, More options standing in that button's place, and the menu
-  is the context menu's and a swipe's own More's there.
+  line (the same section). It was ruled (Q27) and had the buttons of a row
+  of three; what the ruling cost was that such a row drew no button for
+  its menu, More options standing in that button's place. Since J82 no
+  answer stands among the buttons at a row's end: a question's options are
+  buttons under its lines, More options the last of them past four, and
+  every row draws its menu's button (below, "The Inbox page since J82").
 - WebKit reports each `select` of the filter's form as an inline style
   (above, "The W2 runbook rows"): a finding against that form, ruled since.
   The native selects stay, and with them the tests' allowance for
@@ -5379,6 +5390,68 @@ The row that the design's section 13 ends W2 with, which John runs on his
 own phone in five steps, stands since the parity pass under "John's rows"
 (below) as `JW2.1` to `JW2.5`, written there for the production name by his
 decision J55, and has no result yet.
+
+### The Inbox page since J82
+
+John's ruling J82 (2026-11-29): the Inbox page holds only what is current
+and can be acted on, laid out by what each item is. The gateway decides
+what is in the stream, as ever; the order on the page and what a row
+offers are this client's.
+
+- **Three sections, newest first.** The questions (`kind` `poll` or
+  `yesno`), then the chats (`chat`), then the notices with every other
+  kind, one this build does not know among them. In each the newest
+  `since` stands first, then the lesser id (`arrange` and `sectionOf` of
+  `src/core/stream/model.ts` and `local.ts`). They take the place of the
+  two runs, `BLOCKING n` and `THE REST n`, each oldest first. A section
+  with no row draws no header, and the line of an empty stream is as it
+  was. The pager, the palette and the questions pinned over a chat walk
+  the stream's order as it is handed them, so they follow it.
+- **The headers' numbers are the gateway's.** A sync's `counts`, and a
+  stream's `counts` frame, gain three integers, `questions`, `chats` and
+  `notices` (`decodeCounts` of `src/core/wire/sync.ts`), and the headers
+  read `QUESTIONS n`, `CHATS n`, `NOTICES n` (`src/core/lines.ts`). A
+  gateway older than that sends none, and so do the counts a device kept
+  from one: each is then left out of what is read, and its header reads
+  its words alone, `QUESTIONS`, as before the first sync. No row is
+  counted in a number's place: what the list shows is not what the stream
+  holds while arrivals wait or a filter is on.
+- **What the run still means.** An item's `stream`, `blocking` or `rest`,
+  lays out nothing now. A row keeps it as `data-run`, and the look draws a
+  blocking row's bar at its start, in whichever section; its label says
+  `blocking`. The pill reads `n new blocking` over held arrivals of the
+  blocking run and `n new` over others; the filter's bar counts the rows
+  it hides and those of them that are blocking; the navigation's badge is
+  `counts.badge` as it was. The answers not sent, counted by run in the
+  outbox, head the questions as one row over both runs.
+- **A question is answered by a tap.** Its row shows its options as real
+  buttons under its lines, each under the option's own words and named
+  `Answer {key}: {label}`, Yes and No for a yes/no: the enabled options in
+  the producer's order, which is the order the digits answer in, four at
+  the most (`ROW_OPTIONS_MOST`), then `More options`, which opens the
+  item. The swipe's edge keeps its three and More. They are shown always,
+  wrap inside the row, and Tab comes to them right after the row's own
+  control. A button is there exactly where the swipe's edge has an answer
+  (`mayAct` and an answerable question, `src/core/stream/rowActions.ts`):
+  never on a risky or protected item, one that needs the pane or holds a
+  value this build does not know, a Positron item whose text is not
+  fetched, an item on an unreachable host, or one whose answer is sending
+  or queued; such a row says why by its marks as before. A press goes by
+  the rows' writes (`src/core/stream/rowWrites.ts`), on the version drawn,
+  by the path `screen`, under the flow's hold with its Undo.
+- **The list's stillness holds a tap.** A row that has just come to its
+  place draws its buttons waiting and takes no press for the settle time.
+  A mouse's click needs, besides, a move of the pointer over the row since
+  it came there; a finger that comes down on a row counts as that move
+  (`touched` of `src/core/stream/stillness.ts`), since a touch is no
+  pointer at rest that a row can slide under.
+- **History.** An item the gateway lets go because it is no longer
+  current leaves as `resolved_elsewhere` under `moved_on` (`Session moved
+  on`) or `nothing_asked` (`Nothing asked`), and a notice as `cleared`
+  under `expired` (`Expired {time}`). The words are hera's, served in
+  `reason.text`, and the client keeps none of them. Each is listed in its
+  day, and counted in no part of the day's line (`todayLine` of
+  `src/core/history/days.ts`); `session_ended` counts as it did.
 
 ## W3: what is built
 

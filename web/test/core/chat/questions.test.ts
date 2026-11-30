@@ -396,7 +396,8 @@ describe("the questions pinned over a chat's composer: the stillness of the bott
     await drawn(chat);
     const lines = (): (string | null)[] => questions.view.get().map((question) => question.screen.offlineLine);
     const waits = (): boolean[] => questions.view.get().map((question) => question.waits);
-    expect([bars(), lines(), waits()]).toEqual([[[POLL, "options"], [PERMISSION, "options"]], [null, null], [false, false]]);
+    // The questions stand in the stream's order, as the Inbox lists them: since J82 the one asked last first.
+    expect([bars(), lines(), waits()]).toEqual([[[PERMISSION, "options"], [POLL, "options"]], [null, null], [false, false]]);
     let moves = 0;
     still.watch(() => {
       moves += 1;
@@ -753,7 +754,7 @@ describe("the questions pinned over a chat's composer: Chat about this", () => {
   it("noChatIsHeldWhereTheQuestionOffersNone", async () => {
     await synced([chatItem(), poll(), permission()]);
     await drawn(chatItem());
-    expect(bars().map((bar) => bar[0])).toEqual([POLL, PERMISSION]);
+    expect(bars().map((bar) => bar[0])).toEqual([PERMISSION, POLL]);
     // The menu's Chat needs the pane, the dialog's is No, then chat, which opens its text sheet.
     expect([await questions.chatAbout(POLL), await questions.chatAbout(PERMISSION), await questions.chatAbout("qna:000000000001")]).toEqual([null, null, null]);
     expect(posts()).toEqual([]);
@@ -1299,7 +1300,7 @@ describe("the questions pinned over a chat's composer: what a pinned panel offer
 
     it("replyOpensTheTextSheetAndChatWhatItsQuestionHolds", async () => {
       await drawn(chatItem());
-      expect(bars().map((bar) => bar[0])).toEqual([POLL, PERMISSION]);
+      expect(bars().map((bar) => bar[0])).toEqual([PERMISSION, POLL]);
       expect([questions.opens(POLL, "reply"), questions.opens(POLL, "chat")]).toEqual(["replySheet", "chatAbout"]);
       // The dialog has no Reply, and its Chat is No, then chat's sheet.
       expect([questions.opens(PERMISSION, "reply"), questions.opens(PERMISSION, "chat")]).toEqual([null, "noThenChatSheet"]);

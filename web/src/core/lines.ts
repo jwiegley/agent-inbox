@@ -210,14 +210,19 @@ export function inboxTitle(unread: number | null, unreachable: Readonly<Record<s
   return hosts.reduce((title, [name, n]) => title + " \u00B7 " + n + " on " + name, inbox + " " + unread);
 }
 
-// S5.1; Lines.swift. The blocking run's header. `n` is the gateway's `counts.blocking`, and null, before the first sync, leaves the number out.
-export function blockingHeader(n: number | null): string {
-  return n === null ? "BLOCKING" : "BLOCKING " + n;
+// J82, S5.1. The header of the page's first section, the questions. `n` is the gateway's `counts.questions`, and null leaves the number out: before the first sync, and for a gateway that sends none.
+export function questionsHeader(n: number | null): string {
+  return n === null ? "QUESTIONS" : "QUESTIONS " + n;
 }
 
-// S5.1; Lines.swift. The other run's header. `n` is the gateway's `counts.rest`, and null, before the first sync, leaves the number out.
-export function restHeader(n: number | null): string {
-  return n === null ? "THE REST" : "THE REST " + n;
+// J82, S5.1. The header of the chats' section. `n` is the gateway's `counts.chats`, and null leaves the number out, as questionsHeader's.
+export function chatsHeader(n: number | null): string {
+  return n === null ? "CHATS" : "CHATS " + n;
+}
+
+// J82, S5.1. The header of the notices' section. `n` is the gateway's `counts.notices`, and null leaves the number out, as questionsHeader's.
+export function noticesHeader(n: number | null): string {
+  return n === null ? "NOTICES" : "NOTICES " + n;
 }
 
 // C11.7; Lines.swift. The pill over held arrivals when any of them is blocking.
@@ -230,12 +235,12 @@ export function newArrivals(n: number): string {
   return n + " new \u2191";
 }
 
-// S5.5; Lines.swift. The bar while a filter is on: `what` is the filter's own words, `hidden` the rows it hides and `blocking` those of them in the blocking run.
+// S5.5; Lines.swift. The bar while a filter is on: `what` is the filter's own words, `hidden` the rows it hides and `blocking` those of them hera marks blocking.
 export function filtered(what: string, hidden: number, blocking: number): string {
   return "Filtered: " + what + " \u00B7 " + hidden + " hidden (" + blocking + " blocking) \u00B7 Clear";
 }
 
-// S4.8; Lines.swift. An unreachable host's row at the end of its run, over `n` items. `since` is the {time} of C11.0, and null, when it is not known, leaves it out.
+// S4.8; Lines.swift. An unreachable host's row at the end of its section, over `n` items. `since` is the {time} of C11.0, and null, when it is not known, leaves it out.
 export function unreachableSince(host: string, since: string | null, n: number): string {
   const items = n === 1 ? "1 item" : n + " items";
   return since === null ? host + " unreachable \u00B7 " + items : host + " unreachable since " + since + " \u00B7 " + items;
