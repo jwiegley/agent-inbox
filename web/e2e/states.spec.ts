@@ -455,7 +455,7 @@ test("anItemResolvedWhileReadKeepsItsTextUnderItsReason", async ({ page, profile
   paneKeys("dev-menu", ["2", "Enter"]);
   await expect(item).toHaveAttribute("data-bar", "resolved", { timeout: ROW_WAIT_MS });
   await expect(item).toHaveAttribute("data-item", id);
-  await expect(page.getByTestId("bar-line")).toHaveText(/^(?:Answered in the pane|Question gone)/);
+  await expect(page.getByTestId("bar-line")).toHaveText(/^(?:Answered at the terminal|Question gone)/);
   // The question still shows, with no answer to tap, and Next goes on.
   await expect(asked).toHaveText(MENU_QUESTION);
   await expect(page.getByTestId("option")).toHaveCount(0);

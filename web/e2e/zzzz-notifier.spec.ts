@@ -124,7 +124,7 @@ function holds(tapped: Tapped, expected: Record<string, unknown>, what: string):
 
 // The reasons that the History reads (C1.5); the last is also what a card withdrawn for a pane's answer says (C11.5).
 const FROM_IPHONE = "Answered 1 from the iPhone", FROM_WATCH = "Answered 1 from the Watch", FROM_IPHONE_A = "Answered A from the iPhone";
-const IN_THE_PANE = "Answered in the pane";
+const IN_THE_PANE = "Answered at the terminal";
 // hera's lines on the phone for a tap whose button is void, and for one while answers are paused (C11.5).
 const NOT_SENT = "Not sent", NOT_SENT_PAUSED = "Not sent: answers paused on hera";
 // The segments of the freshness line (C10.2), and the notices of hera's own (C11.8).

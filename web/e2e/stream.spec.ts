@@ -443,7 +443,7 @@ test("aQuestionAnsweredInThePaneLeavesWithItsReason", async ({ page, profile }, 
   const all = await states(), [kept, fading] = all.slice(-3);
   expect(all[0], "the row as it stood").toBe("||Which policy should be used for this evaluation?");
   if (phone) expect(all, "the row under the finger's swipe").toContain("true||Which policy should be used for this evaluation?");
-  expect(kept, "the kept row reads its item's reason").toMatch(/^\|\|(?:Answered in the pane|Question gone)/);
+  expect(kept, "the kept row reads its item's reason").toMatch(/^\|\|(?:Answered at the terminal|Question gone)/);
   expect(fading, "the kept row fades").toBe("|true" + (kept ?? "").slice(1));
   expect(seen.bodies("POST", "/answer"), "nothing was answered from the page").toEqual([]);
 });

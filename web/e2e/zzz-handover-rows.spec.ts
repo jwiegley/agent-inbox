@@ -89,7 +89,7 @@ const LEAD = "John replied in the agent inbox for this session.";
 const CONTEXT = "Question/context:";
 const JOHNS = "John:";
 // What the row of a chat that hera closed for an answer in the pane reads (C11.5).
-const ANSWERED_IN_THE_PANE = "Answered in the pane";
+const ANSWERED_IN_THE_PANE = "Answered at the terminal";
 
 // How long hera and the discussion's worker have to type a turn or to hold it: the worker runs every 5 s.
 const TURN_WAIT_MS = 30_000;

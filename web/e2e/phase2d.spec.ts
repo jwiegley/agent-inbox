@@ -24,7 +24,7 @@
 // Result column stands (the pre-flight ruling for this task): a Positron
 // row reads `Positron item` only until its own read is in, and its session
 // and its question after it; a card answered in its pane and left alone
-// reads `Answered in the pane`; and a default line ends with the time left,
+// reads `Answered at the terminal`; and a default line ends with the time left,
 // which is matched by its form and not by its minutes.
 //
 // The run has one fleet, which the four projects use one after another, and
@@ -109,7 +109,7 @@ const RETRY_TYPED = "> " + RETRY;
 const RECORDED = "\u2713 Recorded";
 const ANSWERED_TEXT = "Answered (text)";
 const RESOLVED_IN_SESSION = "Resolved in the session";
-const ANSWERED_IN_PANE = /^Answered in the pane(?:: \S+)?$/;
+const ANSWERED_IN_PANE = /^Answered at the terminal(?:: \S+)?$/;
 // A card whose question a pass of the scanner found gone from its pane (C1.5 `question_gone`), and the strip's line
 // for a held tap that hera dropped because its card left so, with no winner to name: C11.2's `resolved` row, alone.
 const QUESTION_GONE = "Question gone";
@@ -652,7 +652,7 @@ test("row9AMenuAnsweredInThePaneLeavesByThatLine", async ({ page, profile }) => 
 // drop of a hold whose card left with no winner. Nothing of the tap reaches the pane, which shows its own answer
 // and is typed nothing more once the hold's time is over; the one answer sent is the tap; and the History's row
 // reads `Question gone`, as served. Without the stopped gateway a tick that fell inside the pass's seconds read the
-// session first, where a listing had just shown it out of its menu, and the card left `Answered in the pane`
+// session first, where a listing had just shown it out of its menu, and the card left `Answered at the terminal`
 // (web/README.md, "Phase 2D's run, in the browser").
 //
 // The race that is left (the whole-branch review's E15): the stopped gateway moves the row's race with hera's clock
