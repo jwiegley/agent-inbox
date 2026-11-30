@@ -25,6 +25,8 @@ Registration is slice 1's rows of §4.3, as this module decides them; withdrawal
   (§4.3 row 10, CC-9). One paged while a send to the session awaits its reply waits for a later pass, and one that
   asks what the chat's newest agent message asks is that message (Task 6's review).
 - The discussions of a session with one open are one chat, its messages upserted by their source keys (§7.1).
+  A new chat that is not current, its session gone, its turn the agent's, or asking nothing, is stored closed, in the
+  history and never in the stream (`currency.Currency._entering`; C1.8, "Nothing enters to leave at once").
 - Each stored chat whose session the catalog lists follows that row, at every tick and before anything is registered
   (`_follow_chats`, C1.2, C1.6): its Positron flag; the direct route, for one made with no text path while the catalog
   lacked its session; and, for a steward's own session, its steward's name. A prose question whose session only the
@@ -86,6 +88,7 @@ from dataclasses import dataclass
 from agent_inbox import copycaps, stewardlines
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
+from agent_inbox.currency import Currency
 from agent_inbox.declared import Declared, asked_since, standing
 from agent_inbox.executors.conductor import (REPLY_KEY, _turn_of, _with_reply, conductor_name_of, empty, following,
                                              made_chat, match_replies, sent_again, session_of_conductor)
@@ -214,9 +217,10 @@ class _Card:
     pane_read: bool = False
 
 
-class Engine(Withdrawal, Declared):
+class Engine(Withdrawal, Declared, Currency):
     """Registration over the sources, with the judging of the declared questions that wait (`Declared`), and then
-    withdrawal (`Withdrawal`), a tick at a time. What it keeps between ticks is in memory and costs nothing to lose:
+    withdrawal (`Withdrawal`) and the rules of currency (`Currency`), a tick at a time. What it keeps between ticks is
+    in memory and costs nothing to lose:
     each card's snapshot and transcript read, each steward's last response, each chat's inputs, when each session was
     first seen in a menu, the timers' starts that withdrawal keeps, and each declaring session's last response and
     the time of its last read."""
@@ -224,6 +228,7 @@ class Engine(Withdrawal, Declared):
     def __init__(self, ctx: Context, sources: Sources) -> None:
         super().__init__()
         self._declared_begin()
+        self._currency_begin()
         self.ctx = ctx
         self.sources = sources
         # Each is called with an item's id and C3.1's winner, or None, when an item leaves `open`, `held` or `sending`
@@ -260,16 +265,21 @@ class Engine(Withdrawal, Declared):
 
     async def run(self, stop: asyncio.Event) -> None:
         """A tick every 5 s until `stop` is set, each starting 5 s after the one before it started, or at once when that
-        one ran longer. A tick that fails is logged, and the next one tries again."""
+        one ran longer. A tick that fails is logged, and the next one tries again. At the stop, the model's reading
+        that is under way, if any, is cancelled and waited for (`asksmodel.AsksReader.aclose`)."""
         loop = asyncio.get_running_loop()
-        while not stop.is_set():
-            started = loop.time()
-            try:
-                await self.tick()
-            except Exception as error:
-                log_event("engine.tick_failed", error=type(error).__name__.lower())
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(stop.wait(), max(0.0, TICK_S - (loop.time() - started)))
+        try:
+            while not stop.is_set():
+                started = loop.time()
+                try:
+                    await self.tick()
+                except Exception as error:
+                    log_event("engine.tick_failed", error=type(error).__name__.lower())
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(stop.wait(), max(0.0, TICK_S - (loop.time() - started)))
+        finally:
+            if self.ctx.asks is not None:  # the model's reading under way, which only the ticks ask for
+                await self.ctx.asks.aclose()
 
     async def tick(self) -> TickReport:
         """One tick (`_tick`), and then, when it appended any event to the log, a word on the bus (Task 27), so that the
@@ -498,6 +508,12 @@ class Engine(Withdrawal, Declared):
         elif written["rev"] != stored["rev"]:
             self._report["updated"] += 1
         return written
+
+    def awaits_reading(self, chat_id: str) -> None:
+        """Note the chat `chat_id` as one that took an agent's new message, for withdrawal's rule 5 to bring back
+        where it is current: the direct route's reply, which would have brought it back itself but for the
+        model's reading of that reply, still to come (`executors.conductor._replied`; C1.8's rule 11)."""
+        self._new_agent_messages.add(chat_id)
 
     def _tell(self, item_id: str, winner: dict | None) -> None:
         """Call each listener with an item that left `open`, `held` or `sending` on outside evidence, and its winner or
@@ -1066,7 +1082,8 @@ class Engine(Withdrawal, Declared):
         newest agent message of any source as the store holds it (`store.newest_message`): a row that joins the chat
         before a message it already holds, as one made long before the copy carried the marker may, or one older than a
         prose question's page that John has since read, takes the place its time gives it and brings nothing back (C8.3,
-        "When the chat is shaped again")."""
+        "When the chat is shaped again"). And a chat that had left as `moved_on` is noted so too when a message of
+        John's in it is stored held in this tick, his turn ended with no reply to come (C1.8's rule 10)."""
         session = snap.sessions.get(session_id)
         unproven = not self.ctx.cfg.remote_delivery_proven
         absent = self._absent_from(session_id, snap)
@@ -1085,7 +1102,10 @@ class Engine(Withdrawal, Declared):
             item = _reading_newest(self.ctx.db, item, messages)
         if _turn_of(self.ctx.db, item["id"]) == "agent":  # a send of the direct route's waits for its reply (C3.4)
             item = {**item, "chat": {**item["chat"], "turn": "agent"}}
-        written = self._store(merge(stored, item), stored, snap.now)
+        merged = merge(stored, item)
+        if stored is None:  # a chat that is not current is never shown in the stream (C1.8, "Currency")
+            merged = self._entering(merged, snap, *_newest_said(item, messages))
+        written = self._store(merged, stored, snap.now)
         rows = set()  # the rows' messages that the store did not hold
         for source_key, message in messages:
             try:
@@ -1098,6 +1118,12 @@ class Engine(Withdrawal, Declared):
                 continue
             if kept["from"] == "john" and (kept["delivery"] or {}).get("state") == "held_unsent":
                 note_held(self.ctx.db, written["id"], kept)  # logged once, by the write's own row (C8.4)
+            if (kept["from"] == "john" and kept["seq"] > head and _left_as_moved_on(stored)
+                    and str((kept["delivery"] or {}).get("state")).startswith("held_")):
+                # His turn ended held in this tick, with no reply to come: the chat that left while its session
+                # worked on it is noted, for rule 5 to bring back where it is current, so that the hold's line is
+                # seen on the page (C1.8's rule 10)
+                self._new_agent_messages.add(written["id"])
             if kept["from"] == "agent" and kept["rev"] == 1 and kept["seq"] > head:
                 if source_key.startswith(_ROW_KEYS):
                     rows.add(source_key)
@@ -1176,6 +1202,22 @@ class Engine(Withdrawal, Declared):
         if stored is not None:  # a new wait, with its escapes as shaped
             merged = {**reopen(merged), "since": item["since"], "escapes": copy.deepcopy(item["escapes"])}
         self._store(merged, stored, snap.now)
+
+
+def _left_as_moved_on(stored: dict | None) -> bool:
+    """Whether the stored chat is out of the stream because its session had moved on (C1.8's rule 10)."""
+    return (stored is not None and stored["state"] == "resolved_elsewhere"
+            and (stored["reason"] or {}).get("code") == "moved_on")
+
+
+def _newest_said(chat: dict, messages: list[tuple[str, dict]]) -> tuple[str | None, str | None]:
+    """The text and the source key of the newest agent message of `chat` among `messages`, a chat's shaping, before
+    the store holds them: the last of the agent's at the chat's `last_agent_at`, as the shaper takes its newest;
+    (None, None) where the chat reads from a message that is not among them (`_reading_newest`), which the store
+    holds already."""
+    at = chat["chat"]["last_agent_at"]
+    found = [(made["text"], key) for key, made in messages if made["from"] == "agent" and made["at"] == at]
+    return found[-1] if found else (None, None)
 
 
 def _reading_newest(db: sqlite3.Connection, chat: dict, messages: list[tuple[str, dict]]) -> dict:

@@ -20,6 +20,7 @@ from agent_inbox.routercopy import CopyGuard
 
 if TYPE_CHECKING:  # the engine and the holds take a context, so their modules are imported only for the annotations
     from agent_inbox.api.static import Bundle
+    from agent_inbox.asksmodel import AsksReader
     from agent_inbox.engine import Engine
     from agent_inbox.fleet import FleetCollector
     from agent_inbox.health import Health
@@ -97,6 +98,9 @@ class Context:
     # token. None while web push is not configured: a browser's read of its subscription and its making of one
     # then answer `push_off` (`api.push`).
     vapid: Vapid | None = None
+    # The model's readings of the chats' newest agent turns (the contracts' C1.8, rule 11): None while gateway.toml's
+    # `asks_model` is `off`, as it always is in development, and the fixed rule alone then says what asks.
+    asks: AsksReader | None = None
 
     def attach_health(self, health: Health) -> None:
         """Make `health` the gateway's (Task 36): its snapshot at the clock's time as `health`, which sync and the event

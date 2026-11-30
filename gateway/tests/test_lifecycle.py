@@ -44,7 +44,8 @@ def test_counts():
     items = [item("qna:000000000001", blocking=True), item("qna:000000000002"),
              item("qna:000000000003", blocking=True, host="clio"), item("qna:000000000004", state="uncertain"),
              item("pipe:scanner-silent:1", kind="notice", ts=True), item("qna:000000000005", state="held")]
-    assert counts(items, {"clio"}) == {"unread": 5, "blocking": 2, "rest": 3, "badge": 2, "check": 1, "unreachable": {"clio": 1}}
+    assert counts(items, {"clio"}) == {"unread": 5, "blocking": 2, "rest": 3, "questions": 4, "chats": 0, "notices": 1, "badge": 2, "check": 1,
+                                    "unreachable": {"clio": 1}}
 
 
 # Beyond the brief: C1.4's whole table, every C1.5 text close composes, the Positron rule on each line that quotes a
@@ -108,6 +109,8 @@ TEXTS = [
     ("superseded", 0, "resolved_elsewhere", {}, "Superseded"),
     ("question_gone", 0, "resolved_elsewhere", {}, "Question gone"),
     ("session_ended", 0, "resolved_elsewhere", {}, "Session ended"),
+    ("moved_on", 0, "resolved_elsewhere", {}, "Session moved on"),  # J82: an item that is no longer current
+    ("nothing_asked", 0, "resolved_elsewhere", {}, "Nothing asked"),
     ("resolved_in_session", 0, "resolved_elsewhere", {}, "Resolved in the session"),
     ("default_applied", 0, "defaulted", {"default": "hold", "hhmm": "17:00"}, "Default applied: hold, 17:00Z"),
     ("dropped", 0, "resolved_elsewhere", {"default": "hold"}, "Dropped: hold applies"),
@@ -119,6 +122,7 @@ TEXTS = [
     ("cleared", 1, "cleared", {}, "Running again 14:20"),
     ("cleared", 2, "cleared", {}, "STATUS fresh again 14:20"),
     ("cleared", 3, "cleared", {}, "Hold ended 14:20"),  # amended for phase 2D: a held page's (C8.10)
+    ("expired", 0, "cleared", {}, "Expired 14:20"),  # J82: a notice past its day
     ("not_sent_restart", 0, "open", {}, "Not sent: gateway restarted"),
     ("uncertain", 0, "uncertain", {}, "Uncertain: check the session"),
     ("refused", 0, "refused", {}, "Changed or answered in the pane; nothing sent"),
@@ -282,29 +286,33 @@ def test_mark_read_changes_nothing_of_the_item_it_is_given():
 
 
 def test_counts_of_an_empty_stream():
-    assert counts([], set()) == {"unread": 0, "blocking": 0, "rest": 0, "badge": 0, "check": 0, "unreachable": {}}
+    assert counts([], set()) == {"unread": 0, "blocking": 0, "rest": 0, "questions": 0, "chats": 0, "notices": 0,
+                                 "badge": 0, "check": 0, "unreachable": {}}
     assert counts([item("qna:000000000001", state="answered")], {"clio"})["unreachable"] == {}
 
 def test_counts_keep_c2_4s_order_and_are_integers():
     items = [item("qna:000000000001", blocking=True), item("qna:000000000002", host="clio", state="uncertain")]
     c = counts(iter(items), {"clio"})
-    assert list(c) == ["unread", "blocking", "rest", "badge", "check", "unreachable"]
-    assert all(type(c[k]) is int for k in list(c)[:5]) and all(type(n) is int for n in c["unreachable"].values())
+    assert list(c) == ["unread", "blocking", "rest", "questions", "chats", "notices", "badge", "check", "unreachable"]
+    assert all(type(c[k]) is int for k in list(c)[:8]) and all(type(n) is int for n in c["unreachable"].values())
 
 def test_items_on_an_unreachable_host_count_as_rows_and_checks_but_never_in_the_badge():
     items = [item("qna:000000000001", blocking=True, host="clio"), item("qna:000000000002", ts=True, host="clio"),
              item("qna:000000000003", state="uncertain", host="clio"),
              item("qna:000000000004", blocking=True, host="ares")]
     c = counts(items, {"clio", "ares", "nyx"})
-    assert c == {"unread": 4, "blocking": 2, "rest": 2, "badge": 0, "check": 1, "unreachable": {"ares": 1, "clio": 3}}
+    assert c == {"unread": 4, "blocking": 2, "rest": 2, "questions": 4, "chats": 0, "notices": 0, "badge": 0, "check": 1,
+                 "unreachable": {"ares": 1, "clio": 3}}
     assert list(c["unreachable"]) == ["ares", "clio"]  # by host; nyx has no rows, so no entry
-    assert counts(items, set()) == {"unread": 4, "blocking": 2, "rest": 2, "badge": 3, "check": 1, "unreachable": {}}
+    assert counts(items, set()) == {"unread": 4, "blocking": 2, "rest": 2, "questions": 4, "chats": 0, "notices": 0,
+                                    "badge": 3, "check": 1, "unreachable": {}}
 
 def test_the_badge_counts_each_row_once_and_only_blocking_or_time_sensitive_ones():
     items = [item("qna:000000000001", blocking=True, ts=True), item("qna:000000000002"),
              item("qna:000000000003", ts=True, state="not_applied"),
              item("qna:000000000004", blocking=True, state="refused")]
-    assert counts(items, set()) == {"unread": 4, "blocking": 2, "rest": 2, "badge": 3, "check": 0, "unreachable": {}}
+    assert counts(items, set()) == {"unread": 4, "blocking": 2, "rest": 2, "questions": 4, "chats": 0, "notices": 0,
+                                    "badge": 3, "check": 0, "unreachable": {}}
 
 def test_counts_read_the_stored_stream_not_the_state():
     gone = item("qna:000000000001", blocking=True, state="refused")
@@ -322,7 +330,8 @@ def test_a_blocking_question_marked_read_leaves_the_counts_until_it_returns():
     read, _ = mark_read(q, NOW, TZ, noise=False)
     assert counts([read], set()) == counts([], set())
     assert counts([reopen(read, returned=True)], set()) == counts([q], set()) == {
-        "unread": 1, "blocking": 1, "rest": 0, "badge": 1, "check": 0, "unreachable": {}}
+        "unread": 1, "blocking": 1, "rest": 0, "questions": 1, "chats": 0, "notices": 0, "badge": 1, "check": 0,
+        "unreachable": {}}
 
 
 # The coordinator's rulings on Task 24 (applied in Task 25c): close cleans the default and the key it quotes, and Mark
@@ -451,3 +460,20 @@ def test_an_item_whose_close_kept_its_escapes_and_a_chat_or_notice_reopened_keep
     assert reopen(chat)["escapes"] == chat["escapes"]
     notice = close(item("pipe:router-changed:1", kind="notice"), "marked_read", "marked_read", NOW, TZ, reach=LISTED)
     assert reopen(notice)["escapes"] == {"reply": None, "chat": None, "more": None, "drop": None}
+
+
+# The Inbox page's three groups (John's J82, 2026-11-29): `questions`, `chats` and `notices` count the stream's rows by
+# kind, and together they are `unread`.
+
+def test_counts_group_the_stream_by_kind_questions_chats_and_everything_else():
+    items = [item("qna:000000000001", kind="poll", blocking=True), item("qna:000000000002", kind="yesno"),
+             item("chat:0a1b2c3d-1794050000", kind="chat"), item("chat:0a1b2c3e-1794050000", kind="chat", host="clio"),
+             item("pipe:scanner-silent:1", kind="notice", ts=True), item("page:" + "0" * 32, kind="notice"),
+             item("qna:000000000003", kind="later"),                    # a kind that no group names is a notice's row
+             item("qna:000000000004", kind="poll", state="uncertain"),   # in its run still: a question
+             item("qna:000000000005", kind="poll", state="held"), item("chat:0a1b2c3f-1794050000", kind="chat",
+                                                                       state="done_for_now")]  # out of the stream
+    c = counts(items, {"clio"})
+    assert (c["questions"], c["chats"], c["notices"]) == (3, 2, 3)
+    assert c["questions"] + c["chats"] + c["notices"] == c["unread"] == c["blocking"] + c["rest"] == 8
+    assert all(type(c[key]) is int for key in ("questions", "chats", "notices"))

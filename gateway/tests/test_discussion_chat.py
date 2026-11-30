@@ -973,7 +973,7 @@ def test_a_parked_chat_comes_back_unread_with_its_turns_reply(tmp_path):
     fake.now, fake.discussion_rows = float(NOW + 6), ([discussion()], [turn(d, "waiting", sent_at=NOW + 5.0)])
     run(engine.tick())  # John's turn sent: no agent message yet, so the chat stays parked
     assert (get_item(ctx.db, CHAT)["state"], get_item(ctx.db, CHAT)["chat"]["parked"]) == ("done_for_now", True)
-    fake.discussion_rows = ([discussion()], [turn(d, "done", sent_at=NOW + 5.0, result="Done.")])
+    fake.discussion_rows = ([discussion()], [turn(d, "done", sent_at=NOW + 5.0, result="Done. Shall I go on?")])
     run(engine.tick())
     item = get_item(ctx.db, CHAT)
     assert (item["state"], item["stream"], item["chat"]["parked"]) == ("open", "rest", False)
