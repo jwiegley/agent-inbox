@@ -823,7 +823,8 @@ test("aSecondPressAnswersNoRowThatMovedUp", async ({ fresh, guard, browserName }
   // Since J82 the buttons at a row's far end are no answers: dev-menu's Mark read and More, the declared poll's
   // Mark read, Chat and More. So dev-menu's Mark read stands where the poll's Chat does, a control that starts a
   // write, and the poll's Mark read where dev-menu's row has no control. Each row's options stand under its lines,
-  // from one place: the first option of each, by its key, is the answer pressed below, at a point inside both.
+  // from one place across the row: the first option of each, by its key, is the answer pressed below, at a point
+  // inside both as they stand one after the other.
   const key = (id: string): string => (id === menuId ? "1" : "A");
   const underMarkRead = upperId === menuId ? { action: "chat", ...WAITING } : null;
 
@@ -861,10 +862,15 @@ test("aSecondPressAnswersNoRowThatMovedUp", async ({ fresh, guard, browserName }
   await letPass(page, LIST_SETTLE_MS);
   await upper.hover();
   const pressed = await rowButton(upper, "answer:" + key(upperId)).boundingBox(), below = await rowButton(lower, "answer:" + key(lowerId)).boundingBox();
-  if (pressed === null || below === null) throw new Error("a row's first option is not drawn");
-  expect([Math.round(below.x), Math.round(below.y - ((await lower.boundingBox())?.y ?? 0))], "each row's first option stands at one place in its row")
-    .toEqual([Math.round(pressed.x), Math.round(pressed.y - ((await upper.boundingBox())?.y ?? 0))]);
-  point = { x: pressed.x + Math.min(pressed.width, below.width) / 2, y: pressed.y + pressed.height / 2 };
+  const leaves = await upper.boundingBox();
+  if (pressed === null || below === null || leaves === null) throw new Error("a row's first option is not drawn");
+  // Where the second row's first option will stand once the first row has left: higher by that row's height. The
+  // two rows' lines may wrap to another number of lines, as an engine's own widths have it, so the two options need
+  // not stand at one height in their rows: the press is made at a point inside both, where they share one.
+  const from = Math.max(pressed.y, below.y - leaves.height), to = Math.min(pressed.y + pressed.height, below.y - leaves.height + below.height);
+  const left = Math.max(pressed.x, below.x), right = Math.min(pressed.x + pressed.width, below.x + below.width);
+  expect([to - from > 8, right - left > 8], "the two rows' first options stand at one place, one after the other: " + JSON.stringify({ pressed, below, leaves })).toEqual([true, true]);
+  point = { x: (left + right) / 2, y: (from + to) / 2 };
   await page.mouse.dblclick(point.x, point.y);
   await expect(upper).toHaveCount(0);
   expect(await buttonAt(lower, point), "the answer of the row that moved up, where the pressed one stood").toEqual({ action: "answer:" + key(lowerId), ...WAITING });
