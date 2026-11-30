@@ -16,14 +16,17 @@ nothing decisive after it, a directory or a file that is a symbolic link or not 
 `read_local` reads a session of this host from the file system, with the care that the director's own reader takes
 of that directory (`director/thread_transcript.py`): the directory owned and no symbolic link, at most FILES_MOST
 entries looked at, regular files of this user's only, opened without following a link and without blocking, and the
-opened file the one that was listed. It reads the header's line and the last TAIL_BYTES of the newest file, the
-newest by its modification time and then by its name.
+opened file the one that was listed. It looks under Pi's two places, as that reader does (PI_ROOTS), and reads the
+header's line and the last TAIL_BYTES of the newest file of both, the newest by its modification time and then by
+its name.
 
 A session on another host is read through ssh to the destination that agent-deck's own `remote list` names for that
 host, the one its listing of the host goes to: one command a host a round (`remote_argv`, `REMOTE_SCRIPT`), a POSIX
 shell script given on the command's standard input, which reads each listed Pi session's tail there and prints one
 JSON document, and writes nothing. A timeout, another exit, and a document that is no JSON or out of its form each
-prove nothing of that host's sessions (`remote_readings`).
+prove nothing of that host's sessions (`remote_readings`). The ssh is the system's own on macOS (`ssh_program`). A host
+whose command keeps failing is named by `PiNative.failing`, which Health makes one notice of, and the log has a
+line when that begins and when it ends, none a round.
 
 `PiNative` is the background reader: hera's Pi sessions every LOCAL_PERIOD_S and each remote's every REMOTE_PERIOD_S,
 never awaited in the engine's tick, which takes the last readings as they stand, each with the time of its read
@@ -36,7 +39,8 @@ import json
 import os
 import re
 import stat
-from collections.abc import Awaitable, Callable
+import sys
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -53,7 +57,9 @@ if TYPE_CHECKING:  # the context's own module needs nothing of this one
     from agent_inbox.config import Config
     from agent_inbox.context import Context
 
-PI_ROOT = Path.home() / ".config" / "pi" / "agent-deck"  # each session's directory is under it, by agent-deck's id
+# Each session's directory is under one of these, by agent-deck's id: the two places that the director's own reader
+# looks in (`thread_transcript.py`), and no other.
+PI_ROOTS = (Path.home() / ".config" / "pi" / "agent-deck", Path.home() / ".pi" / "agent-deck")
 ASK_TOOL = "ask_user"  # pi-ask-user's tool
 TAIL_BYTES = 256 * 1024  # the most of a file's end that is read
 LINE_MOST = 128 * 1024  # a line longer than this is not parsed: what it holds is not known
@@ -61,7 +67,6 @@ HEADER_MOST = 64 * 1024  # the most of a file's first line that is read
 FILES_MOST = 1024  # the entries of a session's directory that are looked at
 REMOTE_PERIOD_S = 30.0  # a remote's sessions are read this often: one ssh command a host
 REMOTE_SESSIONS_MOST = 32  # the Pi sessions of one host that one command reads; the rest are read at the next round
-SSH = "ssh"
 SSH_OPTIONS = ("-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10")
 # A destination as `agent-deck remote list` names one, `host` or `user@host`: nothing that ssh could take for an option
 DESTINATION = re.compile(r"(?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}@)?[A-Za-z0-9][A-Za-z0-9_.-]{0,252}")
@@ -97,11 +102,22 @@ def unknown(cause: str) -> Reading:
     return Reading("unknown", None, cause)
 
 
-def root_of(cfg: "Config") -> Path:
-    """Where the gateway of `cfg` finds the Pi sessions' directories: Pi's own in production; in development a
-    directory of the development fleet's under the state directory, so that no gateway but production's reads a
-    real session's file."""
-    return PI_ROOT if cfg.env == "prod" else cfg.state_dir / "fleet" / "pi" / "agent-deck"
+def roots_of(cfg: "Config") -> tuple[Path, ...]:
+    """Where the gateway of `cfg` finds the Pi sessions' directories: Pi's own two in production (PI_ROOTS); in
+    development one directory of the development fleet's under the state directory, so that no gateway but
+    production's reads a real session's file."""
+    return PI_ROOTS if cfg.env == "prod" else (cfg.state_dir / "fleet" / "pi" / "agent-deck",)
+
+
+def ssh_program(platform: str) -> str:
+    """The ssh that reads a remote's files, on `platform` (`sys.platform`): on macOS the system's own, by its
+    path, and never one found on PATH, since Local Network privacy there refuses fresh LAN dials from a Nix-built
+    ssh in a launchd agent's lineage, and Apple's own is exempt (the director's monitor_sessions.py has the same
+    line for the same reason); elsewhere the one on PATH."""
+    return "/usr/bin/ssh" if platform == "darwin" else "ssh"
+
+
+SSH = ssh_program(sys.platform)
 
 
 def call_key(session_id: str, call_id: str) -> str:
@@ -219,12 +235,12 @@ def _options(value: object) -> tuple[tuple[str, str | None], ...]:
 
 # A session of this host.
 
-def newest_file(directory: Path) -> tuple[Path, os.stat_result] | Reading:
+def _newest_in(directory: Path) -> tuple[Path, os.stat_result] | Reading:
     """The newest session file of `directory`, with its status as listed: the regular file of this user's named
     `*.jsonl`, no symbolic link, with the latest modification time, and of two at one time the one whose name sorts
-    last, since a name begins with its timestamp. An `unknown` reading where the directory is missing, is a
-    symbolic link, is not this user's or is no directory, where it holds more than FILES_MOST entries, and where it
-    holds no such file."""
+    last, since a name begins with its timestamp. An `unknown` reading where the directory is missing
+    (`no-directory`), where it holds no such file (`no-file`), and where it proves nothing at all: it is a symbolic
+    link, is not this user's or is no directory, or holds more than FILES_MOST entries."""
     try:
         listed = os.lstat(directory)
     except FileNotFoundError:
@@ -249,6 +265,29 @@ def newest_file(directory: Path) -> tuple[Path, os.stat_result] | Reading:
     except OSError:
         return unknown("directory-unreadable")
     return unknown("no-file") if best is None else best
+
+
+def newest_file(roots: Sequence[Path], session_id: str) -> tuple[Path, os.stat_result] | Reading:
+    """The newest session file of the session `session_id`, among those of its directory under each of `roots`
+    (`_newest_in`), by its modification time and then its name: the newest file of all of them wins. A root that
+    has no directory for the session, or one with no session file, gives none. But a directory that proves
+    nothing, a symbolic link, one not this user's, one too large or one that cannot be read, makes the whole
+    answer that `unknown` reading, whatever another root holds, as the director's reader holds the whole
+    discovery then. With no file at all: `no-file` where a directory was found, else `no-directory`."""
+    best, found_directory = None, False
+    for root in roots:
+        found = _newest_in(root / session_id)
+        if isinstance(found, Reading):
+            if found.cause not in ("no-directory", "no-file"):
+                return found
+            found_directory = found_directory or found.cause == "no-file"
+            continue
+        found_directory = True
+        if best is None or (found[1].st_mtime_ns, found[0].name) > (best[1].st_mtime_ns, best[0].name):
+            best = found
+    if best is None:
+        return unknown("no-file" if found_directory else "no-directory")
+    return best
 
 
 def read_file(path: Path, listed: os.stat_result) -> Reading:
@@ -284,21 +323,22 @@ def _is_header(line: bytes | str) -> bool:
     return entry is not None and entry.get("type") == "session"
 
 
-def read_local(root: Path, session_id: str) -> tuple[Reading, tuple | None]:
-    """The reading of the session `session_id` of this host, whose directory is under `root`, and the identity of
-    the file that was read, its device, its inode, its size and its modification time, None where none was."""
+def read_local(roots: Sequence[Path], session_id: str) -> tuple[Reading, tuple | None]:
+    """The reading of the session `session_id` of this host, whose directory is under one of `roots` or under
+    several, and the identity of the file that was read, its device, its inode, its size and its modification
+    time, None where none was."""
     if not SESSION_ID.fullmatch(session_id):
         return unknown("not-a-session-id"), None
-    found = newest_file(root / session_id)
+    found = newest_file(roots, session_id)
     if isinstance(found, Reading):
         return found, None
     path, listed = found
     return read_file(path, listed), (listed.st_dev, listed.st_ino, listed.st_size, listed.st_mtime_ns)
 
 
-def file_identity(root: Path, session_id: str) -> tuple | None:
+def file_identity(roots: Sequence[Path], session_id: str) -> tuple | None:
     """The identity that `read_local` gives of the session's newest file as it now stands; None where it has none."""
-    found = newest_file(root / session_id) if SESSION_ID.fullmatch(session_id) else None
+    found = newest_file(roots, session_id) if SESSION_ID.fullmatch(session_id) else None
     if found is None or isinstance(found, Reading):
         return None
     listed = found[1]
@@ -309,14 +349,16 @@ def file_identity(root: Path, session_id: str) -> tuple | None:
 
 # The one command that reads a host's Pi sessions (C8.13). It is given on standard input to `sh -s`, so that no shell
 # of the far side reads a word of it as its own, and takes one argument a session: `<session id>` or
-# `<session id>:<size>`, the size of the file as it was last read. For each it prints, in one JSON object by session
-# id: `{"state": "missing"}` for no directory, a symbolic link or one that is not this user's; `{"state": "empty"}`
-# for no session file; `{"state": "unchanged", ...}` where the newest file still has the size given; else
+# `<session id>:<size>`, the size of the file as it was last read. It looks for the session's directory under Pi's
+# two places, `~/.config/pi/agent-deck` and `~/.pi/agent-deck`, and takes the newest session file of both. For each
+# session it prints, in one JSON object by session id: `{"state": "missing"}` for no directory in either place, or
+# for one that is a symbolic link, is not this user's or holds too many entries, whatever the other place holds;
+# `{"state": "empty"}` for no session file; `{"state": "unchanged", ...}` where the newest file still has the size
+# given; else
 # `{"state": "read", "size", "file", "head", "tail"}`, the file's name, its first line and the lines of its last
 # 262144 bytes, each a JSON string, each list ended by an empty string. A tail that does not begin the file loses
 # its first line, which is cut. It reads and prints, and writes nothing.
 REMOTE_SCRIPT = r"""LC_ALL=C; export LC_ALL
-root="$HOME/.config/pi/agent-deck"
 quote() { tr -d '\000-\011\013-\037' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/.*/"&",/'; }
 printf '{'
 sep=''
@@ -325,16 +367,25 @@ for arg in "$@"; do
   case "$arg" in *:*) known=${arg#*:} ;; *) known='' ;; esac
   printf '%s"%s":' "$sep" "$sid"
   sep=','
-  d="$root/$sid"
-  if [ -L "$d" ] || [ ! -d "$d" ] || [ ! -O "$d" ]; then printf '{"state":"missing"}'; continue; fi
   newest=''
   n=0
-  for f in "$d"/*.jsonl; do
-    n=$((n + 1))
-    if [ "$n" -gt 1024 ]; then newest=''; break; fi
-    if [ -L "$f" ] || [ ! -f "$f" ] || [ ! -O "$f" ]; then continue; fi
-    if [ -z "$newest" ] || ! [ "$newest" -nt "$f" ]; then newest="$f"; fi
+  seen=0
+  bad=0
+  for root in "$HOME/.config/pi/agent-deck" "$HOME/.pi/agent-deck"; do
+    d="$root/$sid"
+    if [ -L "$d" ]; then bad=1; break; fi
+    if [ ! -e "$d" ]; then continue; fi
+    if [ ! -d "$d" ] || [ ! -O "$d" ]; then bad=1; break; fi
+    seen=1
+    for f in "$d"/*.jsonl; do
+      n=$((n + 1))
+      if [ "$n" -gt 1024 ]; then bad=1; break; fi
+      if [ -L "$f" ] || [ ! -f "$f" ] || [ ! -O "$f" ]; then continue; fi
+      if [ -z "$newest" ] || ! [ "$newest" -nt "$f" ]; then newest="$f"; fi
+    done
+    if [ "$bad" = 1 ]; then break; fi
   done
+  if [ "$bad" = 1 ] || [ "$seen" = 0 ]; then printf '{"state":"missing"}'; continue; fi
   if [ -z "$newest" ]; then printf '{"state":"empty"}'; continue; fi
   size=$(wc -c < "$newest" | tr -d ' ')
   printf '{"file":['
@@ -410,16 +461,17 @@ class PiNative:
     was got, and the clock's time at which that read began: what the file held then, or later. A session with none
     yet has no entry, which says nothing, as `unknown` does."""
 
-    def __init__(self, ctx: "Context", *, root: Path = PI_ROOT, remote: bool = True,
+    def __init__(self, ctx: "Context", *, roots: Sequence[Path] = PI_ROOTS, remote: bool = True,
                  run: Callable[..., Awaitable[RunResult]] | None = None) -> None:
-        """`root` holds the sessions' directories of this host; `remote` says whether the remotes are read at all;
+        """`roots` hold the sessions' directories of this host; `remote` says whether the remotes are read at all;
         `run` is the runner of the remote command, the context's own, as it stands at each call, where none is
         given."""
-        self._ctx, self._root, self._remote, self._run = ctx, root, remote, run
+        self._ctx, self._roots, self._remote, self._run = ctx, tuple(roots), remote, run
         self._readings: dict[str, Reading] = {}
         self._at: dict[str, float] = {}  # by session id: when the read that its reading stands by began
         self._local: dict[str, tuple] = {}  # by session id: the identity of the file last read
         self._far: dict[str, tuple[str, int, Reading]] = {}  # by session id: the file last read, its size, its reading
+        self._failing: dict[str, float] = {}  # by remote: when the run of failed rounds that it is in began
 
     def readings(self) -> dict[str, tuple[Reading, float]]:
         return {session_id: (reading, self._at[session_id]) for session_id, reading in self._readings.items()}
@@ -454,13 +506,13 @@ class PiNative:
         for session in listed.get(HERA, []):
             at = self._ctx.clock.now()
             try:
-                identity = await asyncio.to_thread(file_identity, self._root, session.id)
+                identity = await asyncio.to_thread(file_identity, self._roots, session.id)
                 before = self._readings.get(session.id)
                 if identity is not None and self._local.get(session.id) == identity and before is not None \
                         and before.state != "unknown":
                     self._at[session.id] = at
                     continue
-                reading, identity = await asyncio.to_thread(read_local, self._root, session.id)
+                reading, identity = await asyncio.to_thread(read_local, self._roots, session.id)
             except Exception as error:  # one session that cannot be read is not the others'
                 log_event("pinative.read_failed", session=session.id, error=type(error).__name__.lower())
                 reading, identity = unknown("read-failed"), None
@@ -469,6 +521,14 @@ class PiNative:
                 self._local.pop(session.id, None)
             else:
                 self._local[session.id] = identity
+
+    def failing(self) -> dict[str, float]:
+        """The remotes whose command is failing, each with the clock's time of the first round of that run of
+        failures: the command timed out, did not exit 0, printed no JSON object, could not be started, or could not
+        be made for want of a destination. A round that is got ends the run, and so does the host's having no Pi
+        session left to read, or no listing got, which is the catalog's own to say. Health makes its notice of it,
+        one episode a host (`health.Health._pi_unread`; C11.8's `pi-unread-<host>`)."""
+        return dict(self._failing)
 
     async def refresh_remotes(self) -> None:
         """Read each remote's Pi sessions, one command a host, the hosts together. A host with no destination that
@@ -479,7 +539,20 @@ class PiNative:
         if not self._remote:
             return
         hosts = [host for host in listed if host != HERA]
+        for gone in self._failing.keys() - set(hosts):
+            del self._failing[gone]  # nothing of it is owed a read now
         await asyncio.gather(*(self._refresh_remote(host, listed[host]) for host in hosts))
+
+    def _note_round(self, host: str, at: float, failure: dict | None) -> None:
+        """Note that the round of `host` begun at `at` failed, with `failure` what the log says of it, or was got,
+        None. The log has one line when a run of failures begins and one when it ends, and none for a round
+        between: the Health page says the rest, once a host."""
+        if failure is None:
+            if self._failing.pop(host, None) is not None:
+                log_event("pinative.remote_back", host=host)
+        elif host not in self._failing:
+            self._failing[host] = at
+            log_event("pinative.remote_failed", host=host, **failure)
 
     async def _refresh_remote(self, host: str, sessions: list[Session]) -> None:
         # The longest unread first, one never read before any, so that a host of more than the bound has each read.
@@ -492,15 +565,17 @@ class PiNative:
         try:
             if argv is None:
                 found = {session_id: (None, None, unknown("no-destination")) for session_id in wanted}
+                failure = {"code": None, "timed_out": False, "error": "no-destination"}
             else:
                 runner = self._ctx.run if self._run is None else self._run
                 result = await runner(argv, stdin=REMOTE_SCRIPT, timeout=REMOTE_TIMEOUT_S)
                 found = remote_readings(result, wanted, self._far)
-                if result.code != 0 or result.timed_out:
-                    log_event("pinative.remote_failed", host=host, code=result.code, timed_out=result.timed_out)
+                got = result.code == 0 and not result.timed_out and isinstance(result.data, dict)
+                failure = None if got else {"code": result.code, "timed_out": result.timed_out, "error": None}
         except Exception as error:
-            log_event("pinative.remote_failed", host=host, error=type(error).__name__.lower())
+            failure = {"code": None, "timed_out": False, "error": type(error).__name__.lower()}
             found = {session_id: (None, None, unknown("remote-failed")) for session_id in wanted}
+        self._note_round(host, at, failure)
         for session_id, (name, size, reading) in found.items():
             self._readings[session_id], self._at[session_id] = reading, at
             if name is None or size is None or reading.state == "unknown":

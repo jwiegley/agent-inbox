@@ -1515,8 +1515,9 @@ def test_the_context_reads_the_pi_sessions_own_files_in_a_loop_and_in_developmen
     ctx = server.build_context(cfg)
     try:
         assert "pinative" in loop_names(ctx)
-        assert ctx.pinative._root == tmp_path / "fleet" / "pi" / "agent-deck" and ctx.pinative._remote is False
-        assert pinative.root_of(dataclasses.replace(cfg, env="prod")) == Path.home() / ".config/pi/agent-deck"
+        assert ctx.pinative._roots == (tmp_path / "fleet" / "pi" / "agent-deck",) and ctx.pinative._remote is False
+        assert pinative.roots_of(dataclasses.replace(cfg, env="prod")) == (
+            Path.home() / ".config/pi/agent-deck", Path.home() / ".pi/agent-deck")
         ctx.pinative = None
         assert "pinative" not in loop_names(ctx)
     finally:

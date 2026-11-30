@@ -4,8 +4,10 @@ schema; no test reads a real session's."""
 import dataclasses
 import hashlib
 import json
+import logging
 import os
 import shutil
+import sys
 import types
 from pathlib import Path
 
@@ -190,16 +192,16 @@ def write(root, session_id=SID, name=f"2026-11-30T02-00-00-000Z_{PI_UUID}.jsonl"
 
 
 def local(root, session_id=SID):
-    return read_local(root, session_id)[0]
+    return read_local((root,), session_id)[0]
 
 
 def test_a_local_sessions_pending_call_is_read_from_its_file(tmp_path):
     path = write(tmp_path, entries=[header(), user(), assistant(ask())])
-    reading, identity = read_local(tmp_path, SID)
+    reading, identity = read_local((tmp_path,), SID)
     assert reading.state == "pending" and reading.asked.question == "Which store?"
     listed = path.stat()
     assert identity == (listed.st_dev, listed.st_ino, listed.st_size, listed.st_mtime_ns)
-    assert pinative.file_identity(tmp_path, SID) == identity
+    assert pinative.file_identity((tmp_path,), SID) == identity
     write(tmp_path, entries=[header(), user(), assistant(ask()), result()])
     assert local(tmp_path) == pinative.NONE
 
@@ -250,8 +252,8 @@ def test_a_missing_directory_an_empty_one_and_a_file_with_no_header_prove_nothin
     assert local(tmp_path) == Reading("unknown", None, "no-header")
     write(tmp_path, raw=b"")
     assert local(tmp_path) == Reading("unknown", None, "no-header")
-    assert read_local(tmp_path, "../" + SID) == (Reading("unknown", None, "not-a-session-id"), None)
-    assert pinative.file_identity(tmp_path, "../" + SID) is None
+    assert read_local((tmp_path,), "../" + SID) == (Reading("unknown", None, "not-a-session-id"), None)
+    assert pinative.file_identity((tmp_path,), "../" + SID) is None
 
 
 def test_a_symbolic_link_in_place_of_the_directory_or_of_the_file_is_never_followed(tmp_path):
@@ -269,7 +271,7 @@ def test_a_symbolic_link_in_place_of_the_directory_or_of_the_file_is_never_follo
     write(root, name="2026-11-29T00-00-00-000Z_old.jsonl", entries=[header(), assistant(ask("mine"))], mtime=T0)
     assert local(root).asked.call_id == "mine"
     # A file that became a link after it was listed is not opened.
-    listed = pinative.newest_file(root / SID)
+    listed = pinative.newest_file((root,), SID)
     listed[0].unlink()
     listed[0].symlink_to(path)
     assert pinative.read_file(*listed) == Reading("unknown", None, "file-unreadable")
@@ -277,7 +279,7 @@ def test_a_symbolic_link_in_place_of_the_directory_or_of_the_file_is_never_follo
 
 def test_a_file_that_is_another_than_the_one_listed_is_not_read(tmp_path):
     path = write(tmp_path, entries=[header(), assistant(ask())])
-    listed = pinative.newest_file(tmp_path / SID)
+    listed = pinative.newest_file((tmp_path,), SID)
     path.unlink()
     write(tmp_path, name="swap.jsonl", entries=[header(), assistant(ask())])
     (tmp_path / SID / "swap.jsonl").rename(path)
@@ -292,6 +294,53 @@ def test_of_two_session_files_the_newest_by_its_modification_time_wins_and_then_
     assert local(tmp_path).asked.call_id == "written-later"
     os.utime(tmp_path / SID / "2026-11-29T01-00-00-000Z_a.jsonl", (T0, T0))
     assert local(tmp_path).asked.call_id == "named-later"
+
+
+def test_pis_other_directory_is_looked_in_too_and_the_newest_file_of_both_wins(tmp_path):
+    # As the director's reader looks: `~/.config/pi/agent-deck/<id>/` and `~/.pi/agent-deck/<id>/`.
+    config, legacy = tmp_path / "config", tmp_path / "legacy"
+    roots = (config, legacy)
+    assert read_local(roots, SID)[0] == Reading("unknown", None, "no-directory")
+    write(legacy, name="2026-11-30T03-00-00-000Z_b.jsonl", entries=[header(), assistant(ask("in-legacy"))], mtime=T0)
+    assert read_local(roots, SID)[0].asked.call_id == "in-legacy"       # the one directory that there is
+    (config / SID).mkdir(parents=True)
+    assert read_local(roots, SID)[0].asked.call_id == "in-legacy"       # an empty one beside it changes nothing
+    write(config, name="2026-11-29T01-00-00-000Z_a.jsonl", entries=[header(), assistant(ask("in-config"))],
+          mtime=T0 + 60)
+    reading, identity = read_local(roots, SID)
+    assert reading.asked.call_id == "in-config"                          # the newer file, wherever it is
+    assert identity == pinative.file_identity(roots, SID)
+    os.utime(legacy / SID / "2026-11-30T03-00-00-000Z_b.jsonl", (T0 + 120, T0 + 120))
+    assert read_local(roots, SID)[0].asked.call_id == "in-legacy"
+    assert read_local(roots, SID)[1] != identity
+    os.utime(config / SID / "2026-11-29T01-00-00-000Z_a.jsonl", (T0 + 120, T0 + 120))
+    assert read_local(roots, SID)[0].asked.call_id == "in-legacy"       # at one time, the name that sorts last
+
+
+def test_a_directory_that_is_no_owned_directory_proves_nothing_whatever_the_other_holds(tmp_path):
+    config, legacy, real = tmp_path / "config", tmp_path / "legacy", tmp_path / "elsewhere"
+    write(config, entries=[header(), assistant(ask())])
+    write(real, entries=[header(), assistant(ask("linked"))])
+    legacy.mkdir()
+    (legacy / SID).symlink_to(real / SID, target_is_directory=True)
+    for roots in ((config, legacy), (legacy, config)):
+        assert read_local(roots, SID) == (Reading("unknown", None, "directory-not-owned"), None)
+        assert pinative.file_identity(roots, SID) is None
+    (legacy / SID).unlink()
+    (legacy / SID).write_text("a file where the directory would be")
+    assert read_local((config, legacy), SID)[0] == Reading("unknown", None, "directory-not-owned")
+    (legacy / SID).unlink()
+    assert read_local((config, legacy), SID)[0].state == "pending"
+    (legacy / SID).mkdir()
+    (config / SID / f"2026-11-30T02-00-00-000Z_{PI_UUID}.jsonl").unlink()
+    assert read_local((config, legacy), SID)[0] == Reading("unknown", None, "no-file")   # two directories, no file
+
+
+def test_the_roots_are_pis_two_directories_in_production_and_one_of_the_state_directorys_in_development(tmp_path):
+    prod = types.SimpleNamespace(env="prod", state_dir=tmp_path)
+    assert pinative.roots_of(prod) == (Path.home() / ".config/pi/agent-deck", Path.home() / ".pi/agent-deck")
+    dev = types.SimpleNamespace(env="dev", state_dir=tmp_path)
+    assert pinative.roots_of(dev) == (tmp_path / "fleet" / "pi" / "agent-deck",)
 
 
 def test_a_directory_of_more_entries_than_are_looked_at_proves_nothing(tmp_path, monkeypatch):
@@ -312,9 +361,20 @@ def test_a_call_is_keyed_by_its_session_and_its_own_id():
 
 def test_the_remote_command_is_ssh_to_the_destination_with_the_script_on_standard_input():
     argv = remote_argv("builder@clio", {SID: None, OTHER: 4096})
-    assert argv == ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "builder@clio",
+    assert argv == [pinative.SSH, "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "builder@clio",
                     "sh", "-s", "--", SID, f"{OTHER}:4096"]
     assert remote_argv("clio.lan", {SID: None})[6] == "clio.lan"
+
+
+def test_on_macos_the_ssh_is_the_systems_own_and_never_one_found_on_the_path(monkeypatch):
+    # Local Network privacy there refuses fresh LAN dials from a Nix-built ssh, and Apple's own is exempt: the
+    # director's monitor_sessions.py has the same line for the same reason.
+    assert pinative.ssh_program("darwin") == "/usr/bin/ssh" and pinative.ssh_program("linux") == "ssh"
+    assert pinative.SSH == pinative.ssh_program(sys.platform)
+    monkeypatch.setattr(pinative, "SSH", pinative.ssh_program("darwin"))
+    assert remote_argv("builder@clio", {SID: None})[0] == "/usr/bin/ssh"
+    if sys.platform == "darwin":
+        assert pinative.SSH == "/usr/bin/ssh"
 
 
 @pytest.mark.parametrize("destination", ["-oProxyCommand=x", "", "a b", "user@", "@host", "host;rm", "user@-host",
@@ -461,6 +521,34 @@ def test_the_script_follows_no_link_and_takes_the_newest_regular_file(tmp_path, 
 
 
 @pytest.mark.parametrize("shell", SHELLS)
+def test_the_script_looks_in_pis_other_directory_too_and_takes_the_newest_file_of_both(tmp_path, shell):
+    config, legacy = tmp_path / ".config" / "pi" / "agent-deck", tmp_path / ".pi" / "agent-deck"
+
+    def read():
+        return remote_readings(script(shell, tmp_path, SID), {SID: None}, {})[SID]
+    write(legacy, name="2026-11-30T03-00-00-000Z_b.jsonl", entries=[header(), assistant(ask("in-legacy"))], mtime=T0)
+    assert read()[2].asked.call_id == "in-legacy" and read()[2] == read_local((config, legacy), SID)[0]
+    (config / SID).mkdir(parents=True)
+    assert read()[2].asked.call_id == "in-legacy"
+    write(config, name="2026-11-29T01-00-00-000Z_a.jsonl", entries=[header(), assistant(ask("in-config"))],
+          mtime=T0 + 60)
+    assert read()[2].asked.call_id == "in-config" and read()[0] == "2026-11-29T01-00-00-000Z_a.jsonl"
+    os.utime(legacy / SID / "2026-11-30T03-00-00-000Z_b.jsonl", (T0 + 120, T0 + 120))
+    assert read()[2].asked.call_id == "in-legacy"
+    # A directory that is a link proves nothing, whatever the other holds, as here.
+    real = tmp_path / "elsewhere"
+    write(real, entries=[header(), assistant(ask("linked"))])
+    shutil.rmtree(legacy / SID)
+    (legacy / SID).symlink_to(real / SID, target_is_directory=True)
+    assert script(shell, tmp_path, SID).data == {SID: {"state": "missing"}}
+    assert read_local((config, legacy), SID)[0].state == "unknown"
+    (legacy / SID).unlink()
+    assert read()[2].asked.call_id == "in-config"
+    (config / SID / "2026-11-29T01-00-00-000Z_a.jsonl").unlink()
+    assert script(shell, tmp_path, SID).data == {SID: {"state": "empty"}}
+
+
+@pytest.mark.parametrize("shell", SHELLS)
 def test_the_script_gives_a_file_with_no_header_and_a_line_not_yet_whole_as_they_are_read_here(tmp_path, shell):
     root = tmp_path / ".config" / "pi" / "agent-deck"
     write(root, entries=[assistant(ask())])
@@ -504,7 +592,7 @@ def reader_of(sessions, tmp_path, *, replies=None, calls=None, **listing):
     async def refuse(argv, **more):
         raise AssertionError(f"no command is expected: {argv}")
     runner = refuse if replies is None else fake_runner(replies, calls)
-    return ctx, PiNative(ctx, root=tmp_path, run=runner)
+    return ctx, PiNative(ctx, roots=(tmp_path,), run=runner)
 
 
 def test_the_reader_reads_heras_listed_pi_sessions_and_no_others(tmp_path):
@@ -533,7 +621,7 @@ def test_a_host_whose_listing_was_not_got_is_not_read_and_a_session_no_longer_li
     ctx.catalog.listed = {}
     run(reader.refresh_local())
     assert reader.readings() == {}
-    no_catalog = PiNative(types.SimpleNamespace(catalog=None, clock=FakeClock(T0)), root=tmp_path)
+    no_catalog = PiNative(types.SimpleNamespace(catalog=None, clock=FakeClock(T0)), roots=(tmp_path,))
     run(no_catalog.refresh_local())
     run(no_catalog.refresh_remotes())
     assert no_catalog.readings() == {}
@@ -568,10 +656,10 @@ def test_a_read_that_fails_is_one_sessions_alone(tmp_path, monkeypatch):
     ctx, reader = reader_of([pi(), pi(OTHER)], tmp_path)
     real = pinative.read_local
 
-    def failing(root, session_id):
+    def failing(roots, session_id):
         if session_id == SID:
             raise RuntimeError("boom")
-        return real(root, session_id)
+        return real(roots, session_id)
     monkeypatch.setattr(pinative, "read_local", failing)
     run(reader.refresh_local())
     assert reader.readings()[SID][0] == Reading("unknown", None, "read-failed")
@@ -594,8 +682,8 @@ def test_a_remotes_pi_sessions_are_read_by_one_command_a_round(tmp_path):
     document = {SID: part(header(), assistant(ask())), OTHER: part(header(), assistant(ask()), result(), size=7)}
     ctx, reader, calls = remote_reader(tmp_path, {CLIO: document})
     run(reader.refresh_remotes())
-    assert calls == [(["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "builder@clio", "sh", "-s",
-                       "--", SID, OTHER], REMOTE_SCRIPT)]
+    assert calls == [([pinative.SSH, "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "builder@clio", "sh",
+                       "-s", "--", SID, OTHER], REMOTE_SCRIPT)]
     readings = reader.readings()
     assert readings[SID][0].state == "pending" and readings[OTHER] == (pinative.NONE, T0)
     # The next round names each file's size, and an unchanged file's reading stands as of that round.
@@ -616,7 +704,7 @@ def test_the_remote_command_is_bounded_by_the_catalogs_own_timeout(tmp_path):
         return answered({SID: part(header(), assistant(ask()))})
     ctx = types.SimpleNamespace(catalog=Listing([pi(host="clio")], {"clio": HostState(True, 0.0, T0)},
                                                 {"clio": "clio"}), clock=FakeClock(T0))
-    run(PiNative(ctx, root=tmp_path, run=runner).refresh_remotes())
+    run(PiNative(ctx, roots=(tmp_path,), run=runner).refresh_remotes())
     assert seen == [(30, None)]
 
 
@@ -639,7 +727,7 @@ def test_a_remote_round_that_fails_proves_nothing_and_drops_what_was_read_before
 def test_with_no_runner_of_its_own_the_reader_calls_the_contexts_as_it_then_stands(tmp_path):
     ctx = types.SimpleNamespace(catalog=Listing([pi(host="clio")], {"clio": HostState(True, 0.0, T0)},
                                                 {"clio": "clio"}), clock=FakeClock(T0), run=None)
-    reader = PiNative(ctx, root=tmp_path)
+    reader = PiNative(ctx, roots=(tmp_path,))
     calls = []
     ctx.run = fake_runner({("BatchMode=yes", "ConnectTimeout=10", "clio"): {SID: part(header(), assistant(ask()))}},
                           calls)  # set after the reader was made, as a test's context sets its own
@@ -647,12 +735,66 @@ def test_with_no_runner_of_its_own_the_reader_calls_the_contexts_as_it_then_stan
     assert len(calls) == 1 and reader.readings()[SID][0].state == "pending"
 
 
+def logged(caplog):
+    return [json.loads(record.getMessage()) for record in caplog.records if record.name == "agent_inbox"]
+
+
+def test_a_host_whose_rounds_fail_is_named_as_failing_since_the_first_and_logged_once_not_at_each_round(
+        tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    replies = {CLIO: RunResult(255, None, 0, "", False)}
+    ctx, reader, calls = remote_reader(tmp_path, replies, sessions=[pi(host="clio")])
+    assert reader.failing() == {}
+    for dt in (0, 30, 60, 90):
+        ctx.clock.t = T0 + dt
+        run(reader.refresh_remotes())
+    assert reader.failing() == {"clio": T0} and len(calls) == 4
+    assert [(line["event"], line["host"], line["code"]) for line in logged(caplog)] == [
+        ("pinative.remote_failed", "clio", 255)]                 # once, at the first round that failed
+    replies[CLIO] = {SID: part(header(), assistant(ask()))}
+    ctx.clock.t = T0 + 120
+    run(reader.refresh_remotes())
+    assert reader.failing() == {}
+    assert [line["event"] for line in logged(caplog)] == ["pinative.remote_failed", "pinative.remote_back"]
+    replies[CLIO] = RunResult(None, None, 0, "", True)           # and a later run of failures is its own
+    ctx.clock.t = T0 + 150
+    run(reader.refresh_remotes())
+    assert reader.failing() == {"clio": T0 + 150}
+    assert [(line["event"], line.get("timed_out")) for line in logged(caplog)][-1] == ("pinative.remote_failed", True)
+
+
+@pytest.mark.parametrize("reply", [RunResult(None, None, 0, "", True), answered(None, code=255), answered(None),
+                                   answered([1])])
+def test_every_way_the_command_itself_fails_is_a_failing_host_and_one_sessions_bad_part_is_not(tmp_path, reply):
+    ctx, reader, calls = remote_reader(tmp_path, {CLIO: reply}, sessions=[pi(host="clio")])
+    run(reader.refresh_remotes())
+    assert reader.failing() == {"clio": T0}
+    ctx, reader, calls = remote_reader(tmp_path, {CLIO: {SID: 3}}, sessions=[pi(host="clio")])
+    run(reader.refresh_remotes())
+    assert reader.failing() == {}                                # the command ran: that session's part proves nothing
+
+
+def test_a_host_with_no_destination_is_failing_and_one_no_longer_read_is_forgotten(tmp_path):
+    ctx, reader, calls = remote_reader(tmp_path, {}, sessions=[pi(host="clio")], destinations={"other": "x"})
+    run(reader.refresh_remotes())
+    assert reader.failing() == {"clio": T0} and calls == []
+    ctx.catalog.listed = {}                                      # its Pi sessions are gone: nothing is owed a read
+    run(reader.refresh_remotes())
+    assert reader.failing() == {}
+    ctx, reader, calls = remote_reader(tmp_path, {CLIO: RunResult(255, None, 0, "", False)},
+                                       sessions=[pi(host="clio")])
+    run(reader.refresh_remotes())
+    ctx.catalog.states = {"hera": HostState(True, 0.0, T0), "clio": HostState(False, T0, T0)}
+    run(reader.refresh_remotes())                                # the catalog cannot list it either: its own notice
+    assert reader.failing() == {}
+
+
 def test_a_runner_that_raises_proves_nothing(tmp_path):
     async def runner(argv, **more):
         raise OSError("no ssh")
     ctx = types.SimpleNamespace(catalog=Listing([pi(host="clio")], {"clio": HostState(True, 0.0, T0)},
                                                 {"clio": "clio"}), clock=FakeClock(T0))
-    reader = PiNative(ctx, root=tmp_path, run=runner)
+    reader = PiNative(ctx, roots=(tmp_path,), run=runner)
     run(reader.refresh_remotes())
     assert reader.readings()[SID][0] == Reading("unknown", None, "remote-failed")
 
@@ -677,7 +819,7 @@ def test_one_command_reads_no_more_sessions_than_its_bound_and_a_reader_told_not
     ctx.clock.t = T0 + 60
     run(reader.refresh_remotes())
     assert calls[2][0][-1] == f"{SID}:100"  # and so in turn, the longest unread first
-    quiet = PiNative(ctx, root=tmp_path, remote=False, run=fake_runner({}, calls))
+    quiet = PiNative(ctx, roots=(tmp_path,), remote=False, run=fake_runner({}, calls))
     run(quiet.refresh_remotes())
     assert len(calls) == 3 and quiet.readings() == {}
 

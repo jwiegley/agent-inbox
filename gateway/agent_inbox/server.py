@@ -102,7 +102,7 @@ from agent_inbox.notify.notifier import Notifier, settle_unconfigured
 from agent_inbox.notify.webpush import Vapid
 from agent_inbox.pairing import expire_pending, roster
 from agent_inbox.readers.catalog import Catalog
-from agent_inbox.readers.pinative import PiNative, root_of
+from agent_inbox.readers.pinative import PiNative, roots_of
 from agent_inbox.readers.discussions import find_turn
 from agent_inbox.readers.routerstore import read_row
 from agent_inbox.readers.transcripts import Transcripts
@@ -238,7 +238,7 @@ def build_context(cfg: Config, clock: Clock | None = None, *, tls: TlsPaths | No
         ctx.asks = AsksReader(ctx)
     # Pi's own record of each Pi session's open question (C8.13): a remote is read only by production's gateway,
     # the development fleet's remote being no host that ssh reaches.
-    ctx.pinative = PiNative(ctx, root=root_of(cfg), remote=cfg.env == "prod")
+    ctx.pinative = PiNative(ctx, roots=roots_of(cfg), remote=cfg.env == "prod")
     ctx.holds = Holds(ctx)
     ctx.holds.attach(ctx.engine)
     ctx.attach_health(Health(ctx))
