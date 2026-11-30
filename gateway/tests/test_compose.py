@@ -150,7 +150,7 @@ ROWS = [
     (ask(3, risk={**RISKY, "level": "protected"}), [LATER, ("answer", "1 o1", True, True), ("answer", "2 o2", True, True),
                                                     ("answer", "3 o3", True, True)]),
     (ask(4, 1, risk=RISKY), [LATER, OPEN]),
-    (ask(2, marks={**D1()["marks"], "needs_pane": "Answer in the pane"}), [LATER, OPEN]),
+    (ask(2, marks={**D1()["marks"], "needs_pane": "Answer at the terminal"}), [LATER, OPEN]),
     (D1(options=[option("1", "o1", enabled=False), option("2", "o2", enabled=False)]), [LATER, OPEN]),
     (D1(kind="chat", options=[]), [LATER, ("reply", "Reply", True, False), ("done", "Done for now", False, False), OPEN]),
     (D1(kind="notice", options=[]), [("read", "Mark read", False, False), OPEN])]
@@ -160,7 +160,7 @@ def test_the_ten_rows_of_buttons(item, buttons):
     assert shown(body(item)) == buttons
 
 def test_the_first_row_that_fits_decides():
-    pane = {**D1()["marks"], "needs_pane": "Answer in the pane"}
+    pane = {**D1()["marks"], "needs_pane": "Answer at the terminal"}
     assert shown(body(D1(kind="notice", options=[], marks=pane))) == [LATER, OPEN]   # needs the pane, before a notice
     assert shown(body(D1(kind="chat", options=[], risk=RISKY))) == [                 # a chat, before its risk
         LATER, ("reply", "Reply", True, False), ("done", "Done for now", False, False), OPEN]
@@ -247,9 +247,9 @@ def test_a_positron_item_says_only_positron_item():
 
 def test_a_replacement_keeps_the_tag_and_drops_the_buttons():
     closed = D1(state="resolved_elsewhere", stream=None,
-                reason={"code": "answered_in_pane", "text": "Answered in the pane: 2", "at": "2026-11-07T22:21:00.000Z"})
+                reason={"code": "answered_in_pane", "text": "Answered at the terminal: 2", "at": "2026-11-07T22:21:00.000Z"})
     text = replacement_text(closed, "withdrawn", TZ)
-    assert text == "Answered in the pane: 2 · 14:21"
+    assert text == "Answered at the terminal: 2 · 14:21"
     made = compose_replacement(closed, text, key=KEY)
     assert (made["level"], made["buttons"], made["body"], made["title"], made["tag"]) == (
         "passive", [], text, "POLL · ares-pipeline · hera", "2805c8d5d9dfcc11")
@@ -269,7 +269,7 @@ def test_a_replacement_keeps_the_tag_and_drops_the_buttons():
     untimed = D1(reason={"code": "default_applied", "text": "Default applied: a\tb", "at": "2026-11-08T01:00:00.000Z"})
     assert replacement_text(untimed, "withdrawn", TZ) == "Not sent"                # no time to be had: nothing is guessed
     assert compose_replacement(D1(positron=True), "Marked read · 14:21", key=KEY)["title"] == ""
-    assert replacement_text(D1(), "answered_in_pane", TZ, key="2") == "Not sent: already answered in the pane (2)"
+    assert replacement_text(D1(), "answered_in_pane", TZ, key="2") == "Not sent: already answered at the terminal (2)"
     assert replacement_text(D1(), "paused", TZ) == "Not sent: answers paused on hera"
 
 def test_a_withdrawn_line_whose_reason_carries_its_own_time_stands_alone():
@@ -302,9 +302,9 @@ def test_a_line_that_cannot_go_as_it_stands_takes_its_positron_form_or_not_sent(
     assert replacement_text(long, "withdrawn", TZ) == "Default applied 17:00Z"   # past the body's 1,500 characters
     whole = closed("default_applied", "Default applied: " + "d" * 1475 + ", 17:00Z")
     assert len(replacement_text(whole, "withdrawn", TZ)) == 1500                  # exactly 1,500 goes as it stands
-    assert replacement_text(closed("answered_in_pane", "Answered in the pane: a\tb"), "withdrawn", TZ) == "Not sent"
+    assert replacement_text(closed("answered_in_pane", "Answered at the terminal: a\tb"), "withdrawn", TZ) == "Not sent"
     assert replacement_text(D1(), "answered_in_pane", TZ, key="a\nb") == "Not sent"   # a code with no Positron form
-    assert replacement_text(D1(), "unconfirmed", TZ) == "Unconfirmed: check the pane"
+    assert replacement_text(D1(), "unconfirmed", TZ) == "Unconfirmed: check the terminal"
     assert replacement_text(D1(), "changed", TZ) == "Not sent: the question changed"
     assert replacement_text(D1(), "not_sent", TZ) == "Not sent"
 
@@ -323,7 +323,7 @@ def test_a_line_within_the_characters_and_past_the_bytes_takes_its_positron_form
     closed = D1(reason={"code": "default_applied", "text": text, "at": at})
     assert len(text) <= 1500 and len(encode(unheld(closed, text))) == size and not fits(unheld(closed, text))
     assert replacement_text(closed, "withdrawn", TZ) == "Default applied 17:00Z"   # the form that quotes nothing
-    pane = D1(reason={"code": "answered_in_pane", "text": "Answered in the pane: " + char * 1470, "at": at})
+    pane = D1(reason={"code": "answered_in_pane", "text": "Answered at the terminal: " + char * 1470, "at": at})
     assert replacement_text(pane, "withdrawn", TZ) == "Not sent"                    # a code with no Positron form
     assert replacement_text(D1(), "answered_in_pane", TZ, key=char * 1450) == "Not sent"
     assert line_or_not_sent(D1(), char * 1470) == "Not sent"
@@ -506,7 +506,7 @@ def test_a_replacements_line_is_measured_with_the_link_it_goes_out_under():
     assert compose.line_or_not_sent(D1(), line) == line
     assert compose.line_or_not_sent(D1(), line, ORIGIN) == "Not sent"
     assert compose.replacement_text(D1(), "answered_in_pane", TZ, origin=ORIGIN, key="2") == (
-        "Not sent: already answered in the pane (2)")
+        "Not sent: already answered at the terminal (2)")
 
 
 # P1 of the notifications' review (Task 1), as ruled: the origin's effect on a replacement's line is held at each

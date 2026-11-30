@@ -25,7 +25,9 @@ the conductor route into the steward's session, once a last look at its files fi
 (`executors.steward.send_steward_answer`), the engine settling the answer from the steward's reply and its files after
 (`executors.steward.settle`), or from its send's row when the executor was cut off (`executors.steward.settle_cut_off`);
 and for a declared poll, an `ask:` item, the same route into the session that asked, the chosen option's label typed
-only while its question still stands (`executors.declared.send_declared_answer`; C8.12);
+only while its question still stands (`executors.declared.send_declared_answer`; C8.12); and for a Pi session's own
+question, a `page:` item that its shaper left answerable, the option's digit and Enter typed into the box by the
+gateway itself, with no router copy (`executors.native.send_native_answer`; C8.15);
 the hold manager wakes the event streams once the executor is done.
 
 `DELETE /v1/holds/{hold_id}` (C3.3) undoes a hold for the device that placed it, while it is held. Its record keeps the
@@ -115,6 +117,7 @@ from agent_inbox.context import Context
 from agent_inbox.declared import standing, winner_of
 from agent_inbox.executors.conductor import apply_typed, conductor_session, new_chat, open_chat, session_chat
 from agent_inbox.executors.declared import send_declared_answer
+from agent_inbox.executors.native import send_native_answer
 # Two helpers are taken from their own modules, so that each has one copy, public there (the coordinator's ruling on
 # Tasks 30c and 31, in 35c): the router executor's read of a row off the event loop (`read_router_row`), and
 # withdrawal's reading of a steward's files (`steward_outcome`), which says whether a question is still open and who
@@ -601,7 +604,7 @@ def _taken(item: dict, row: RouterRow | None, files: StewardFiles | None, now: f
     An `ask:` item `refused` out of the stream on which no declaration stands is taken too: C8.12's `changed` row
     closed it, its question gone, and nothing but Mark read would take it out of its run again were a later answer
     held, undone or left unsent, which puts an item back `open` (F3 of phase 2D's whole-branch review). Its winner
-    is not known, so the 409 reads `Already answered in the pane.`"""
+    is not known, so the 409 reads `Already answered at the terminal.`"""
     state = item["state"]
     if state in _OWN_ANSWER or state in _DECIDED_ELSEWHERE:
         return True
@@ -770,6 +773,10 @@ def _held(item: dict, device_id: str, given: dict, hold: dict, receipt: dict) ->
 # The executor that carries an answer to its owner, by the kind of the item's id: R1 for a card, and the conductor
 # route for a steward question, in the steward's grammar, and for a declared poll, as its option's label.
 _EXECUTORS = {"qna": send_router_answer, "stq": send_steward_answer, "ask": send_declared_answer}
+# And for an answer from the app alone, whose hold can be undone: a Pi session's own question, a `page:` item, which
+# the gateway itself types into its box (`executors.native.send_native_answer`; C8.15). An answer from a notification
+# is not held, and is carried to none (`api.ha`, which reads `_EXECUTORS`).
+_APP_EXECUTORS = {"page": send_native_answer}
 
 
 async def _apply_answer(ctx: Context, hold: dict) -> NotSent | None:
@@ -787,7 +794,8 @@ async def _apply_answer(ctx: Context, hold: dict) -> NotSent | None:
     them while the hold waited (§13.9) is sent nothing too, its drop's line the pause's (`_paused_line`)."""
     db, now = ctx.db, ctx.clock.now()
     device_id, answer_id = hold["device_id"], hold["answer_id"]
-    send = _EXECUTORS.get(hold["target"].partition(":")[0])
+    owner = hold["target"].partition(":")[0]
+    send = _APP_EXECUTORS.get(owner) or _EXECUTORS.get(owner)
     with txn(db):
         stored = db.execute("SELECT payload, signature FROM answers WHERE device_id = ? AND answer_id = ?",
                             (device_id, answer_id)).fetchone()

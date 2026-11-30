@@ -339,7 +339,7 @@ def test_a_missed_menu_read_then_unread_has_reply_and_chat_present_and_disabled_
     # the review of Task 3, I1: Mark read gives the menu its listed session's chat, unheld; back by Mark unread, no tick
     # re-shapes an open missed menu, so reopen gives it its own escapes again
     ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
-    off = {"enabled": False, "via": None, "reason": "Needs the pane for now"}
+    off = {"enabled": False, "via": None, "reason": "The inbox cannot answer this yet: the director's router is not approved"}
     menu = "menu:0a1b2c3d-1794000000"
     add(ctx, menu, "poll", asker={**blank_item(menu, "poll", "menu")["asker"], "session_id": "0a1b2c3d-1794000000"},
         escapes={"reply": off, "chat": off, "more": None, "drop": None})
@@ -652,7 +652,7 @@ def in_state(ctx, d, item_id, state):
                 "answer": own_answer(d, "not_applied", "Default applied 17:00Z: hold; your 1 was not applied")}
     elif state == "refused":
         item = {**close(item, "refused", "refused", NOW, TZ),
-                "answer": own_answer(d, "refused", "Changed or answered in the pane; nothing sent")}
+                "answer": own_answer(d, "refused", "Changed or answered at the terminal; nothing sent")}
     elif state == "marked_read":
         item = close(item, "marked_read", "marked_read", NOW, TZ)
         set_return_at(ctx.db, item_id, NOW + 14400.0)

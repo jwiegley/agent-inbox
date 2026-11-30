@@ -1534,7 +1534,7 @@ def test_on_the_same_iphone_the_standing_cards_stand_and_are_withdrawn_and_refre
     ha_step(ctx)
     assert [(p["op"], p["tag"], p.get("level")) for p in posts[n:]] == [
         ("notify", changes["tag"], "passive"), ("notify", closes["tag"], "passive"), ("clear", closes["tag"], None)]
-    assert posts[n]["body"].startswith("Both, or neither?") and posts[n + 1]["body"].startswith("Answered in the pane")
+    assert posts[n]["body"].startswith("Both, or neither?") and posts[n + 1]["body"].startswith("Answered at the terminal")
     assert [notification(ctx.db, item["tag"])["result"] for item in (closes, changes, stays)] == ["cleared", "sent", "sent"]
     assert notification(ctx.db, changes["tag"])["display_digest"] == changed["display_digest"]
     assert nonce_states(ctx, stays["tag"]) == {"unused": 3}                 # its card stands, its buttons work
@@ -1581,7 +1581,7 @@ def test_on_the_same_iphone_a_withdrawal_that_the_time_off_dropped_is_made_again
     time_off(ctx, posts, keys_out, WEEK)
     ha_step(ctx)                                                            # the first step withdraws it again
     assert [(p["op"], p["tag"]) for p in posts[n:]] == [("notify", closes["tag"]), ("clear", closes["tag"])]
-    assert posts[n]["body"].startswith("Answered in the pane") and posts[n]["buttons"] == []
+    assert posts[n]["body"].startswith("Answered at the terminal") and posts[n]["buttons"] == []
     assert notification(ctx.db, closes["tag"])["result"] == "cleared" and closed_at(ctx, closes) == ctx.clock.now()
     assert nonce_states(ctx, stays["tag"]) == {"unused": 3}                 # the other card stands as it was
     ha_step(ctx, 30); ha_step(ctx, 3600)

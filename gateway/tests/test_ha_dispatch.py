@@ -291,7 +291,7 @@ def test_s2s_line_refuses_a_cards_typed_answer_at_rule_4s_close(tmp_path):
     steward_file(ctx, "DECISIONS.md", append=f"D-4 20261107T224200Z nix-4 B unstable | by: {JOHN} | post: - | "
                                              "mail: -\n")
     item = tick(ctx, engine, SENT_AT + 30, reply="closed nix-4 D-4, nothing applied")
-    assert (item["state"], item["reason"]["text"]) == ("resolved_elsewhere", "Answered in the pane: B")
+    assert (item["state"], item["reason"]["text"]) == ("resolved_elsewhere", "Answered at the terminal: B")
     row = answers_row(ctx, answer_id)
     assert (row["state"], row["receipt"]["text"], item["answer"]["receipt"]) == (
         "refused", "Already decided: D-4", row["receipt"])
@@ -722,7 +722,7 @@ def test_each_refusal_of_an_answers_checks_is_notified_true_with_its_line(tmp_pa
         rewritten(ctx, item, marks={**item["marks"], "needs_pane": ANSWER_IN_PANE})
     elif fault == "disabled":
         first, *rest = item["options"]
-        rewritten(ctx, item, options=[{**first, "enabled": False, "disabled_reason": "This option needs the pane."},
+        rewritten(ctx, item, options=[{**first, "enabled": False, "disabled_reason": "This option needs the terminal."},
                                       *rest])
     elif fault == "paused_path":
         ctx.switches.pause_path("router", "router_drift", now)
@@ -873,10 +873,11 @@ def test_an_item_that_changes_while_the_evidence_is_read_is_refused(tmp_path):
 
 
 def test_an_answer_to_an_item_that_no_executor_carries_is_not_answerable(tmp_path):
-    # a poll of an owner with no executor, as a pass's page would be: the card's checks pass, and nothing can carry it
+    # a poll of an owner with no executor, as a missed menu's item would be: the card's checks pass, and nothing can
+    # carry it. (A `page:` item has no answer button at all: C8.15.)
     ctx, posts = carded(tmp_path)
     launched = launcher(ctx)
-    item, body = card(ctx, item_id="page:0000000000a2")
+    item, body = card(ctx, item_id="menu:1a2b3c4d-1794000600")
     iphone = ctx.cfg.ha.iphone
     async def go():
         async with client_for(build_app(ctx)) as c:

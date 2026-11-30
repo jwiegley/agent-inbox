@@ -38,7 +38,7 @@ def test_outcomes(tmp_path, status, reason, receipt, state):
     after = get_item(ctx.db, item["id"])
     assert (got["state"], after["state"]) == (receipt, state)
     if reason == "label_mismatch":
-        assert after["marks"]["needs_pane"] == "Labels differ: answer in the pane"
+        assert after["marks"]["needs_pane"] == "Labels differ: answer at the terminal"
     if reason == "session_changed":
         assert after["marks"]["rereading"] is True
 
@@ -163,7 +163,7 @@ def test_a_submitting_row_of_the_items_own_answer_is_uncertain_90_s_after_the_it
 
 def test_another_answers_row_moves_the_item_and_leaves_its_own_answers_receipt(tmp_path):
     ctx = make_ctx(tmp_path)
-    claimed = {"state": "refused", "code": "claimed", "text": "Already answered in the pane", "at": ts(T0)}
+    claimed = {"state": "refused", "code": "claimed", "text": "Already answered at the terminal", "at": ts(T0)}
     answered(ctx, receipt=claimed)
     run(engine_over(ctx, [router_row(status="recorded", reply=OTHER, choice=2)], T0 + 5).tick())
     item = get_item(ctx.db, ITEM)
@@ -243,12 +243,12 @@ def test_a_forms_step_is_answered_under_its_current_tab_and_a_choice_it_lacks_is
 @pytest.mark.parametrize("status,reason,receipt,code,text", [
     ("recorded", None, "recorded", None, "✓ Recorded"),
     ("awaiting_confirmation", None, "awaiting_confirmation", None, "Sent; the display has not caught up"),
-    ("unconfirmed", None, "unconfirmed", None, "⚠ Unconfirmed: check the pane"),
+    ("unconfirmed", None, "unconfirmed", None, "⚠ Unconfirmed: check the terminal"),
     ("refused", "changed", "refused", "changed", "That question changed or was answered locally. No input sent."),
-    ("refused", "label_mismatch", "refused", "label_mismatch", "Labels differ: answer in the pane"),
-    ("refused", "session_changed", "refused", "session_changed", "Changed in the pane: re-reading"),
-    ("refused", "claimed", "refused", "claimed", "Already answered in the pane"),
-    ("refused", "not_pending", "refused", "not_pending", "Already answered in the pane"),
+    ("refused", "label_mismatch", "refused", "label_mismatch", "Labels differ: answer at the terminal"),
+    ("refused", "session_changed", "refused", "session_changed", "Changed at the terminal: re-reading"),
+    ("refused", "claimed", "refused", "claimed", "Already answered at the terminal"),
+    ("refused", "not_pending", "refused", "not_pending", "Already answered at the terminal"),
 ])
 def test_the_receipt_is_c11_2s_line_on_the_items_answer_and_its_answers_row(tmp_path, status, reason, receipt, code,
                                                                              text):
@@ -273,7 +273,7 @@ def test_a_refused_answer_puts_its_open_question_back_in_its_run(tmp_path, reaso
     item = get_item(ctx.db, ITEM)
     assert (item["state"], item["stream"], item["reason"]["code"]) == ("refused", "blocking", "refused")
     assert (item["marks"]["needs_pane"], item["marks"]["rereading"]) == (
-        "Labels differ: answer in the pane" if reason == "label_mismatch" else None, reason == "session_changed")
+        "Labels differ: answer at the terminal" if reason == "label_mismatch" else None, reason == "session_changed")
 
 @pytest.mark.parametrize("reason", ["claimed", "not_pending"])
 def test_an_answer_that_another_won_leaves_the_item_to_follow_the_row(tmp_path, reason):
@@ -759,9 +759,9 @@ def test_a_row_gone_on_with_no_reply_after_a_call_that_told_nothing_is_refused_a
     ("policy:claude-command-approval:2b3b5c56de32",
      router_row(status="recorded", reply="policy:claude-command-approval:2b3b5c56de32", choice=1),
      "Approved by your standing policy."),
-    ("ghost", router_row(status="recorded", reply="ghost", choice=3), "Already answered in the pane (3)."),
+    ("ghost", router_row(status="recorded", reply="ghost", choice=3), "Already answered at the terminal (3)."),
     ("1435990000000000000", None, "Already answered on Discord."),  # the row unread: R1's winner, its key unknown
-    (None, None, "Already answered in the pane"),  # no winner known: C11.2's own line
+    (None, None, "Already answered at the terminal"),  # no winner known: C11.2's own line
 ])
 def test_a_claimed_or_not_pending_receipt_is_the_winners_line(tmp_path, reason, winner, row, text):
     ctx = make_ctx(tmp_path); answered(ctx)
@@ -900,7 +900,7 @@ def test_a_call_whose_calling_record_cannot_be_written_is_not_made_and_its_answe
 
 @pytest.mark.parametrize("status,state,receipt,text", [("recorded", "answered", "recorded", "✓ Recorded"),
                                                        ("unconfirmed", "uncertain", "unconfirmed",
-                                                        "⚠ Unconfirmed: check the pane")])
+                                                        "⚠ Unconfirmed: check the terminal")])
 def test_rule_1_settling_the_answer_during_the_call_is_never_turned_back_by_its_awaiting_reply(tmp_path, status, state,
                                                                                               receipt, text):
     ctx = make_ctx(tmp_path); answered(ctx)
@@ -962,7 +962,7 @@ def test_an_answer_that_a_copy_without_r1_did_not_handle_is_refused_not_sent_wit
     got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
     item = get_item(ctx.db, ITEM)
     assert got == item["answer"]["receipt"] == answers_row(ctx) == {
-        "state": "refused", "code": "not_sent", "text": "Answer in the pane", "at": ts(T0)}
+        "state": "refused", "code": "not_sent", "text": "Answer at the terminal", "at": ts(T0)}
     assert (item["state"], item["stream"] is not None, len(calls)) == ("refused", True, 1)  # in its run, called once
     assert [(e["target"], e["question"]) for e in events(caplog) if e["event"] == "router.copy_lacks_r1"] == [
         (ITEM, "2b3b5c56de32")]

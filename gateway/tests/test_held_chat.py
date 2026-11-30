@@ -629,7 +629,7 @@ def test_three_held_chats_refused_for_their_digest_trip_the_breaker(tmp_path):
     assert ctx.switches.breaker()["tripped"] is True
 
 
-PAUSED = "Answers to ares-pipeline paused after a refusal: check the pane"
+PAUSED = "Answers to ares-pipeline paused after a refusal: check the terminal"
 
 
 @pytest.mark.parametrize("op", ["reply", "chat"])

@@ -33,7 +33,7 @@ def test_prose_question_is_a_chat_that_needs_the_pane():
     p = dataclasses.replace(page("question", "andoria-08/glm-5.2"),
         detail="I found two layouts. Shall I also migrate the 2025 archive now?")
     item = shape_page(p, session=IDLE, positron_hosts=(), first_seen=T0)
-    assert (item["kind"], item["chat"]["route"], item["marks"]["needs_pane"]) == ("chat", "pane", "Answer in the pane")
+    assert (item["kind"], item["chat"]["route"], item["marks"]["needs_pane"]) == ("chat", "pane", "Answer at the terminal")
     assert item["ask"] == "Shall I also migrate the 2025 archive now?" and item["chat"]["quick_replies"] == ["Yes", "No"]
     assert item["blocking"]["value"] is False
 
@@ -44,7 +44,7 @@ def test_unsupported_form_and_unverified_permission():
     perm = shape_page(dataclasses.replace(p, detail="Dangerous rm operation\nDo you want to proceed?\n\n" + UNVERIFIED),
                       session=MENU_OPEN, positron_hosts=(), first_seen=T0)
     assert (perm["kind"], perm["source"], perm["risk"]["level"], perm["risk"]["rule"]) == ("yesno", "permission", "risky", "permission-dialog")
-    assert perm["command"]["clipped"] is True and perm["marks"]["needs_pane"] == "Answer in the pane"
+    assert perm["command"]["clipped"] is True and perm["marks"]["needs_pane"] == "Answer at the terminal"
 
 def test_page_risk_runs_the_vocabulary():
     p = dataclasses.replace(page("question", "andoria-08/glm-5.2"),
@@ -87,7 +87,7 @@ SECRET = "ghp_" + "A1b2C3d4" * 5  # a GitHub token of 44 characters, which the s
 MASKED = "ghp_⟨masked 44⟩C3d4"
 ZWSP = "\N{ZERO WIDTH SPACE}"
 ASK = "Do you want to proceed?"  # the line below a permission dialog's command
-PANE = {"enabled": False, "via": None, "reason": "Needs the pane for now"}  # a native menu's reply and chat (C1.2)
+PANE = {"enabled": False, "via": None, "reason": "The inbox cannot answer this yet: the director's router is not approved"}  # a native menu's reply and chat (C1.2)
 NO_ESCAPES = {"reply": None, "chat": None, "more": None, "drop": None}
 NO_MARKS = {"needs_pane": None, "still_open": False, "reread_at": None, "rereading": False, "returned": False}
 PROSE = page("question", "andoria-08/glm-5.2")  # a question the router and the discussion store hold no row for
@@ -273,7 +273,7 @@ def test_a_permission_page_whole():
     assert item["blocking"] == {"value": True, "how": "modal", "blocks": None}  # a native modal holds its session
     assert item["time_sensitive"] == {"value": False, "how": None}
     assert item["escapes"] == {"reply": PANE, "chat": PANE, "more": None, "drop": None}
-    assert item["marks"] == {**NO_MARKS, "needs_pane": "Answer in the pane"}
+    assert item["marks"] == {**NO_MARKS, "needs_pane": "Answer at the terminal"}
     assert item["risk"] == {"level": "risky", "rule": "permission-dialog", "context_word": None}
     assert item["native"]["dedupe_key"] == p.key and item["native"]["location"] == "andoria-08/glm-5.2"
     assert item["asker"]["host"] == "andoria-08"
@@ -323,7 +323,7 @@ def test_a_menu_page_whole():
         [], None, None, None, None)
     assert item["blocking"] == {"value": True, "how": "modal", "blocks": None}
     assert item["escapes"] == {"reply": PANE, "chat": PANE, "more": None, "drop": None}
-    assert item["marks"] == {**NO_MARKS, "needs_pane": "Answer in the pane"}
+    assert item["marks"] == {**NO_MARKS, "needs_pane": "Answer at the terminal"}
     assert item["risk"] == {"level": "routine", "rule": None, "context_word": None}
     assert item["native"]["dedupe_key"] == p.key and item["native"]["location"] == "andoria-08/glm-5.2"
 
@@ -361,10 +361,10 @@ def test_a_prose_page_whole():
     assert item["time_sensitive"] == {"value": False, "how": None}
     # an escape that the form offers and no route carries is present and disabled, its via null (C1.2)
     assert item["escapes"] == {"reply": None, "chat": {"enabled": False, "via": None,
-                                                       "reason": "Needs the pane for now"}, "more": None, "drop": None}
+                                                       "reason": "The inbox cannot answer this yet: the director's router is not approved"}, "more": None, "drop": None}
     assert item["chat"] == {"session_id": IDLE.id, "route": "pane", "binding": None, "turn": "john", "parked": False,
                             "live_line": None, "quick_replies": ["Yes", "No"], "last_agent_at": ts(T0)}
-    assert item["marks"] == {**NO_MARKS, "needs_pane": "Answer in the pane"}
+    assert item["marks"] == {**NO_MARKS, "needs_pane": "Answer at the terminal"}
     assert item["risk"] == {"level": "routine", "rule": None, "context_word": None}
     assert item["native"]["dedupe_key"] == p.key and item["native"]["location"] == "andoria-08/glm-5.2"
 
@@ -492,7 +492,7 @@ def test_a_page_the_shaper_is_given_changes_nothing_of_it():
 
 
 def test_the_needs_pane_lines_are_c11_1s_without_its_period():
-    assert (NEEDS_PANE_FOR_NOW, ANSWER_IN_PANE) == ("Needs the pane for now", "Answer in the pane")
+    assert (NEEDS_PANE_FOR_NOW, ANSWER_IN_PANE) == ("The inbox cannot answer this yet: the director's router is not approved", "Answer at the terminal")
     assert NEEDS_PANE_FOR_NOW + "." == REFUSALS["not_answerable"][1]
     assert ANSWER_IN_PANE + "." == REFUSALS["needs_pane"][1]
 
@@ -612,7 +612,7 @@ def test_a_missed_menu_whole():
     assert item["blocking"] == {"value": True, "how": "modal", "blocks": None}
     assert item["time_sensitive"] == {"value": False, "how": None}
     assert item["escapes"] == {"reply": PANE, "chat": PANE, "more": None, "drop": None}
-    assert item["marks"] == {**NO_MARKS, "needs_pane": "Answer in the pane"}
+    assert item["marks"] == {**NO_MARKS, "needs_pane": "Answer at the terminal"}
     assert item["risk"] == {"level": "routine", "rule": None, "context_word": None}
     assert item["positron"] is False and item["withheld"] is False
     assert (item["deadline"], item["default"], item["notice_action"], item["answer"], item["reason"]) == (

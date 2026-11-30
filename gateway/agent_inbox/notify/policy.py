@@ -716,7 +716,7 @@ def closed_by_own(db: sqlite3.Connection, item: dict) -> bool:
     its `by` is `ha`, its receipt is in one of the two, and its row of `answers`, the pseudo device's `answer` under
     its `answer_id`, has no line queued or sent for it, its `lined` absent or `none`, and was made at or after the
     `notifications` row's `last_at`. The row is what tells an answer that went well from one whose line went out
-    first: an answer said `Uncertain: check the session` or `Unconfirmed: check the pane` and recorded later holds
+    first: an answer said `Uncertain: check the session` or `Unconfirmed: check the terminal` and recorded later holds
     that line's code, so its item's close is withdrawn as any other is: the line, true no longer, is replaced by the
     one that says how the item closed, and then cleared. `lined` is still absent at the step of a close that came
     with its record, since the outcomes are judged after the withdrawals. And an answer older than the body that

@@ -192,7 +192,7 @@ def test_the_last_look_sends_nothing_that_the_stewards_files_refuse(tmp_path, ch
     assert (got["state"], got["code"], got["text"]) == ("refused", code, text) and sends(ctx.calls) == []
     assert (item["state"], item["stream"], item["answer"]["receipt"], answers_row(ctx)[:2]) == (
         "refused", "rest", got, ("refused", got))
-    assert item["reason"]["text"] == "Changed or answered in the pane; nothing sent"
+    assert item["reason"]["text"] == "Changed or answered at the terminal; nothing sent"
 
 @pytest.mark.parametrize("stamp,sent", [("20261107T220500Z", True), ("20261107T221000Z", False)])
 def test_the_last_look_counts_a_decision_only_from_the_questions_own_since(tmp_path, stamp, sent):
@@ -473,7 +473,7 @@ def test_johns_line_for_another_letter_closes_a_sent_answers_question_by_rule_4_
     item = tick(ctx, engine, SENT_AT + 300, reply="closed nix-4 D-4, nothing applied")
     closed = {"state": "refused", "code": "closed", "text": "Already decided: D-4", "at": ts(SENT_AT + 300)}
     assert (item["state"], item["reason"]["text"], item["answer"]["receipt"], answers_row(ctx)[:2]) == (
-        "resolved_elsewhere", "Answered in the pane: B", closed, ("refused", closed))
+        "resolved_elsewhere", "Answered at the terminal: B", closed, ("refused", closed))
     assert [winner["by"] for _, winner in heard] == ["pane"]  # rule 4's, told once
 
 # Amended for the coordinator's rulings on Task 35 (in 35c): a STATUS stamp after the send counts only once the send's
@@ -635,7 +635,7 @@ def test_an_answer_cut_off_before_anything_was_typed_is_not_sent_and_back_in_its
     item = run(go())
     not_sent = {"state": "refused", "code": "not_sent", "text": "Not sent", "at": ts(SENT_AT + 10)}
     assert (item["state"], item["stream"], item["reason"]["text"], item["answer"]["receipt"]) == (
-        "refused", "blocking", "Changed or answered in the pane; nothing sent", not_sent)
+        "refused", "blocking", "Changed or answered at the terminal; nothing sent", not_sent)
     assert (answers_row(ctx)[:2], heard, sends(ctx.calls)) == (("refused", not_sent), [(STQ, None)], [])
     rows = send_rows(ctx)
     assert [(r["state"], r["baseline"]) for r in rows] == ([("refused", None)] if where == "identity" else [])
@@ -654,7 +654,7 @@ def test_a_cut_off_answer_is_settled_before_rule_4_closes_its_question_and_keeps
     item = tick(ctx, engine, SENT_AT + 10)
     not_sent = {"state": "refused", "code": "not_sent", "text": "Not sent", "at": ts(SENT_AT + 10)}
     assert (item["state"], item["reason"]["text"], item["answer"]["receipt"], answers_row(ctx)[:2], heard) == (
-        "resolved_elsewhere", "Answered in the pane: B", not_sent, ("refused", not_sent), [(STQ, None)])
+        "resolved_elsewhere", "Answered at the terminal: B", not_sent, ("refused", not_sent), [(STQ, None)])
 
 @pytest.mark.parametrize("transcript,row_state", [(PENDING, "sent"), (HELD_POLL, "held"),
                                                   ({"outcome": "completed", "content": "applied nix-4 A at 22:41Z"},
@@ -1070,7 +1070,7 @@ def test_johns_line_for_another_letter_leaves_an_uncertain_answer_to_the_pane(tm
                                              "mail: -\n")
     item = tick(ctx, engine, SENT_AT + 960)
     assert (item["state"], item["reason"]["text"], item["answer"]["receipt"]["state"], answers_row(ctx)[0]) == (
-        "resolved_elsewhere", "Answered in the pane: B", "uncertain", "uncertain")
+        "resolved_elsewhere", "Answered at the terminal: B", "uncertain", "uncertain")
 
 @pytest.mark.parametrize("stamp,notice", [("20261107T225700Z", [("not-applied", {"q_id": "nix-4", "key": "A"})]),
                                           ("20261107T224000Z", [])])  # before the send: no notice
@@ -1217,7 +1217,7 @@ def test_johns_line_for_another_letter_while_agent_deck_types_leaves_the_answer_
     assert (got["state"], sends(ctx.calls)) == ("sent", ["nix-4 A"])  # the executor's own receipt, as typed
     uncertain = {**UNCERTAIN, "at": ts(SENT_AT + 10)}
     assert (after["state"], after["reason"]["text"], after["answer"]["receipt"], answers_row(ctx)[:2]) == (
-        "resolved_elsewhere", "Answered in the pane: B", uncertain, ("uncertain", uncertain))
+        "resolved_elsewhere", "Answered at the terminal: B", uncertain, ("uncertain", uncertain))
     assert [winner["by"] for _, winner in heard] == ["pane"]
 
 
@@ -1229,12 +1229,12 @@ def test_a_typed_answers_question_decided_for_another_letter_is_uncertain_until_
     item = tick(ctx, engine, SENT_AT + 30)  # no reply yet: the letter was typed and may be recorded as a change
     uncertain = {**UNCERTAIN, "at": ts(SENT_AT + 30)}
     assert (item["state"], item["reason"]["text"], item["answer"]["receipt"], answers_row(ctx)[:2]) == (
-        "resolved_elsewhere", "Answered in the pane: B", uncertain, ("uncertain", uncertain))
+        "resolved_elsewhere", "Answered at the terminal: B", uncertain, ("uncertain", uncertain))
     # The steward's turn that read the letter then says it applied nothing: the answer is refused, the question closed.
     item = tick(ctx, engine, SENT_AT + 60, reply="nix-4 was decided already.\nclosed nix-4 D-4, nothing applied")
     closed = {**CLOSED, "at": ts(SENT_AT + 60)}
     assert (item["state"], item["reason"]["text"], item["answer"]["receipt"], answers_row(ctx)[:2]) == (
-        "resolved_elsewhere", "Answered in the pane: B", closed, ("refused", closed))
+        "resolved_elsewhere", "Answered at the terminal: B", closed, ("refused", closed))
     assert [winner["by"] for _, winner in heard] == ["pane"]  # told once, by rule 4
     assert tick(ctx, engine, SENT_AT + 65)["rev"] == item["rev"]  # settled once
 

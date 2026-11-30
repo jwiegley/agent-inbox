@@ -37,7 +37,7 @@ from tests.test_transcript_watch import answer_call, answer_receipt
 GONE = dict(outcome="pending")                         # a `question` read that shows the session at work on something new
 IDENTITY = {"session": ARES, "tool": "claude"}         # the launcher's identity of ARES, as a send's baseline keeps it
 SEND = "5d2c8e1f-6b10-4c1d-8b8e-0f8e5a529a77"          # the id of the send that `sent_row` makes
-NEEDS_PANE = {"enabled": False, "via": None, "reason": "Needs the pane for now"}       # C1.2: an escape present and disabled
+NEEDS_PANE = {"enabled": False, "via": None, "reason": "The inbox cannot answer this yet: the director's router is not approved"}       # C1.2: an escape present and disabled
 SESSIONS_CHAT = {"enabled": True, "via": "conductor", "reason": None}                  # the session's chat, by the direct route
 READS = ("output", "identity", "question")
 FAILED = {"test_the_close_for_johns_message_and_the_drop_of_its_hold_are_one_transaction": ["withdraw.failed"]}   # its evidence is made to fail
@@ -274,7 +274,7 @@ def test_a_declared_chat_whose_session_moved_on_is_answered_in_the_pane_and_come
     ctx, engine, sources, spool, made = accepted_chat(tmp_path, "--blocking")
     moved(sources, GONE); tick_at(ctx, engine, sources, CTX_NOW + 20)
     chat = get_item(ctx.db, CHAT)
-    assert (chat["state"], chat["reason"]["text"]) == ("resolved_elsewhere", "Answered in the pane")
+    assert (chat["state"], chat["reason"]["text"]) == ("resolved_elsewhere", "Answered at the terminal")
     assert (chat["shape"], chat["blocking"], chat["time_sensitive"]["value"], chat["deadline"]) == ("derived", PLAIN, False, None)
     assert verdict_of(ctx, made["id"])["ended_at"] == CTX_NOW + 20
 
@@ -526,7 +526,7 @@ def test_an_item_that_left_with_no_winner_reads_already_answered_in_the_pane_and
     answer = ask_item(ctx, made)["answer"]                       # no longer held: its hold's id and due time gone (C1.2; M13)
     assert (answer["answer_id"], answer["receipt"], answer["hold_id"], answer["due_at"]) == (answer_id, receipt, None, None)
     status, body = answer_call(ctx, "ask:" + made["id"], "A", device=device)
-    assert (status, body["winner"]["by"], body["winner"]["choice"], body["error"]["reason"]) == (409, "unknown", None, "Already answered in the pane.")
+    assert (status, body["winner"]["by"], body["winner"]["choice"], body["error"]["reason"]) == (409, "unknown", None, "Already answered at the terminal.")
     assert body["winner"]["at"] == ts(CTX_NOW + 20)              # the time of the item's reason
 
 def test_johns_message_closes_a_held_item_and_drops_its_hold_as_already_answered_on_his_device(tmp_path):

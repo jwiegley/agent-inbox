@@ -80,7 +80,7 @@ RISKY = {**EXAMPLE, "title": "YES/NO ! · ingest-worker-2 · andoria-08",   # C7
                      button("answer", "1", "1 Yes", auth=True, destructive=True), OPEN]}
 CHAT = {**EXAMPLE, "title": "CHAT · ares-pipeline · hera",                # and its row of a chat
         "buttons": [LATER, button("reply", title="Reply", auth=True), button("done", title="Done for now"), OPEN]}
-REPLACED = {**EXAMPLE, "level": "passive", "body": "Answered in the pane: 2 · 14:21", "buttons": []}
+REPLACED = {**EXAMPLE, "level": "passive", "body": "Answered at the terminal: 2 · 14:21", "buttons": []}
 CLEAR = {"v": 1, "op": "clear", "tag": TAG}
 
 

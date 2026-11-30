@@ -4,7 +4,7 @@ each learnt from the copy's own six markers by the launcher's `capabilities` (C8
 or its date. They are read when a copy is approved and at each start, kept with the approved commit in
 `meta.router_copy` as `"capabilities": {"r1", "r2", "r6", "r8", "no_then_chat", "handover"}`, and shown in the health
 snapshot (C10.1). Whatever cannot be read carries none, so that the gateway fails closed: a card whose route the copy
-lacks keeps `Needs the pane for now`, and a record of other keys, one kept before No, then chat or before the handover
+lacks keeps `The inbox cannot answer this yet: the director's router is not approved`, and a record of other keys, one kept before No, then chat or before the handover
 had its own, carries none until the next start reads the copy again. A read that failed, the launcher not started,
 timed out, exited otherwise than 0 or printing anything but C8.9's object, is told apart from one that found no
 marker: it records none and marks the record unread (`UNREAD`), and the engine makes it again, no more often than

@@ -20,7 +20,9 @@ from its owner's record and never by a new call (§4.7, UX-16), in this order:
    (`executors.router.settle_cut_off`), and each held Chat that closed its card answered, now or before the stop, with
    its chat still to open on the question (`api.dialog.sweep_recorded`); each steward answer whose executor was cut off
    from DECISIONS.md and then its send's row (`executors.steward.settle_cut_off`); each declared poll's answer whose
-   executor was cut off from its send's row alone (`executors.declared.settle_cut_off`); each message of John's still
+   executor was cut off from its send's row alone (`executors.declared.settle_cut_off`); each answer to a Pi
+   session's own question whose executor was cut off, from the audit's records of it
+   (`executors.native.settle_cut_off`; C8.15); each message of John's still
    `sending` from its route's record (`_settle_messages`); and last each answer from a notification that was accepted
    and never handed to its executor, its row of `answers` still `accepted`, which no owner's record names, refused
    `Not sent`, its item back in its run where it is still `sending` (`api.ha.settle_unsent`; the coordinator's ruling
@@ -55,8 +57,8 @@ again every LISTEN_RETRY_S, and failing at once, before the recovery, when neith
 (C0.1, CC-76), and runs the loops: the engine's tick every 5 s, which checks the copy's stores, matches the
 conductor route's replies, settles the steward answers and John's discussion messages left `sending`, the one
 scheduler of each (ruling F-10); the catalog's three cadences; the fleet collector's two reads of agent-mail; the
-holds; the reader of the Pi sessions' own files (`readers.pinative.PiNative.run`, C8.13); the notifier's step, where
-there is a notifier; the answer intake's look at what its tasks left (`api.ha.run`),
+holds; the reader of the Pi and the Claude sessions' own files (`readers.pinative.PiNative.run`, C8.13, C8.14); the
+notifier's step, where there is a notifier; the answer intake's look at what its tasks left (`api.ha.run`),
 where gateway.toml holds Home Assistant's keys; the refresh results and the pending devices every minute;
 compaction and pruning every hour; and the listeners' retry. It stops on SIGTERM, or SIGINT at a terminal: it stops
 listening first, ending the event streams at once (`end_streams_at_shutdown`), and gives a request still at work
@@ -89,7 +91,7 @@ from agent_inbox.clock import Clock
 from agent_inbox.config import Config, StatePaths, ensure_state_dir, load_tag_key, load_vapid_key, load_webhook
 from agent_inbox.context import Context
 from agent_inbox.engine import Engine
-from agent_inbox.executors import conductor, declared, discussion, router, steward
+from agent_inbox.executors import conductor, declared, discussion, native, router, steward
 from agent_inbox.executors.discussion import delivery
 from agent_inbox.fleet import FleetCollector
 from agent_inbox.health import Health, Notices
@@ -101,6 +103,7 @@ from agent_inbox.notify import policy, push
 from agent_inbox.notify.notifier import Notifier, settle_unconfigured
 from agent_inbox.notify.webpush import Vapid
 from agent_inbox.pairing import expire_pending, roster
+from agent_inbox.readers import claudenative
 from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.pinative import PiNative, roots_of
 from agent_inbox.readers.discussions import find_turn
@@ -236,9 +239,10 @@ def build_context(cfg: Config, clock: Clock | None = None, *, tls: TlsPaths | No
     ctx.engine = Engine(ctx, ctx.sources)
     if cfg.env == "prod" and cfg.asks_model == "jev":  # never in development, whatever its file says (C1.8, rule 11)
         ctx.asks = AsksReader(ctx)
-    # Pi's own record of each Pi session's open question (C8.13): a remote is read only by production's gateway,
-    # the development fleet's remote being no host that ssh reaches.
-    ctx.pinative = PiNative(ctx, roots=roots_of(cfg), remote=cfg.env == "prod")
+    # Each Pi session's own record of its open question (C8.13), and each Claude session's (C8.14): a remote is read
+    # only by production's gateway, the development fleet's remote being no host that ssh reaches.
+    ctx.pinative = PiNative(ctx, roots=roots_of(cfg), claude_roots=claudenative.roots_of(cfg),
+                            remote=cfg.env == "prod")
     ctx.holds = Holds(ctx)
     ctx.holds.attach(ctx.engine)
     ctx.attach_health(Health(ctx))
@@ -277,6 +281,7 @@ async def startup(ctx: Context) -> dict:
     await _settle_cards(ctx, now)
     await _settle_steward_answers(ctx, now)
     _settle_declared_answers(ctx, now)
+    _settle_native_answers(ctx, now)
     await _settle_messages(ctx, now)
     _settle_unsent(ctx, now)
     sends_settled = len(in_flight - _in_flight(ctx))
@@ -421,6 +426,18 @@ def _settle_declared_answers(ctx: Context, now: float) -> None:
     for item in _sending(ctx, "ask:"):
         try:
             declared.settle_cut_off(ctx, item, now)
+        except Exception as error:
+            log_event("startup.settle_failed", item=item["id"], error=type(error).__name__.lower())
+
+
+def _settle_native_answers(ctx: Context, now: float) -> None:
+    """Each answer to a Pi session's own question still `sending` whose executor the stop cut off, settled from the
+    audit's records of it (`executors.native.settle_cut_off`; C8.15): `Not sent`, its item back `open` in its run,
+    where no key was sent, and `Uncertain: check the session` where one may have been; never sent again. One that
+    cannot be settled is logged, and keeps no other from its settle."""
+    for item in _sending(ctx, "page:"):
+        try:
+            native.settle_cut_off(ctx, item, now)
         except Exception as error:
             log_event("startup.settle_failed", item=item["id"], error=type(error).__name__.lower())
 
@@ -687,8 +704,8 @@ def _loops(ctx: Context, stop: asyncio.Event, listeners: Listeners) -> dict[str,
     catalog's three cadences, hera's sessions every 10 s, each remote's every 60 s and the conductors every 30 s
     (§10.7); the fleet collector's, agent-mail's `channels` every 60 s and its `doctor` every 300 s, the said reads
     still running closed at its end (C3.7; `fleet.FleetCollector.run`); the holds, each applied at its due time; the
-    reader of the Pi sessions' own files, hera's every 10 s and each remote's every 30 s, where the context has one
-    (`readers.pinative.PiNative.run`, C8.13); the
+    reader of the Pi and the Claude sessions' own files, hera's every 10 s and each remote's every 30 s, where the
+    context has one (`readers.pinative.PiNative.run`, C8.13, C8.14); the
     notifier's step, where the context has a notifier (`Notifier.run`); the answer intake's look at what its tasks
     left, every `api.ha.LOOK_S` (`api.ha.run`), only where gateway.toml holds Home Assistant's keys, a notifier of
     web push alone having no intake; every minute the refresh script's results

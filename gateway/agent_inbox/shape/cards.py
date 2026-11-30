@@ -273,6 +273,22 @@ def permission_command(body: str) -> str:
     return "\n".join(above[kept[0]:kept[-1] + 1]) if kept else ""
 
 
+# What pi-ask-user draws under a question whose context it has folded away (its `buildContextDisplayLines`:
+# `Context (${n} lines) \u2014 ${key} expand`, the key `ctrl+e`, or `ctrl+x` or `ctrl+y` where that one is taken),
+# at the end of what the scanner read as the question; the dash as the box draws it, or as a terminal made it plain.
+_PI_CONTEXT_HINT = re.compile(r"\s*Context \(\d+ lines\) (?:\u2014|\u2013|--?) ctrl\+[exy] expand\s*\Z")
+
+
+def _question(snapshot: dict) -> str:
+    """The card's question as the router's snapshot gives it; for a Pi card without the line that pi-ask-user's box
+    itself draws under a question for a context folded away (`_PI_CONTEXT_HINT`), which is the box's own and no
+    word of the question. A question that is that line and nothing else is kept as it is."""
+    question = snapshot["question"]
+    if snapshot.get("tool") != "pi" or not isinstance(question, str):
+        return question
+    return _PI_CONTEXT_HINT.sub("", question) or question
+
+
 def shape_card(row: RouterRow, *, join: JoinResult | None, session: Session | None, positron_hosts: tuple[str, ...],
                first_id: str | None = None, first_created: float | None = None, capture: str | None = None,
                caps: Capabilities = NONE, bound: bool = False) -> dict:
@@ -343,7 +359,7 @@ def shape_card(row: RouterRow, *, join: JoinResult | None, session: Session | No
             reason = None
         options.append(option(key, label, description, recommended, enabled=reason is None, disabled_reason=reason))
 
-    ask, body = sanitize(snapshot["question"]), sanitize(snapshot["body"])
+    ask, body = sanitize(_question(snapshot)), sanitize(snapshot["body"])
     context = (pane_context(capture) if needs_join else None) or body
     command = {"text": permission_command(body), "warning": None, "clipped": False} if source == "permission" else None
     floor, floor_rule = FLOORS.get(source, ("routine", None))

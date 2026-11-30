@@ -89,20 +89,20 @@ def test_merge_keeps_gateway_fields():
               "answer": {"answer_id": "x"}, "notified": None, "ask": "old", "blocking": {"value": True, "how": "modal", "blocks": None},
               "marks": {"needs_pane": None, "still_open": False, "reread_at": None, "rereading": True, "returned": False}}
     shaped = {**stored, "since": "2026-11-07T23:00:00.000Z", "state": "open", "reason": None, "answer": None, "ask": "new",
-              "marks": {**stored["marks"], "needs_pane": "Labels differ: answer in the pane", "rereading": False}}
+              "marks": {**stored["marks"], "needs_pane": "Labels differ: answer at the terminal", "rereading": False}}
     m = merge(stored, shaped)
     assert (m["ask"], m["since"], m["state"], m["answer"], m["marks"]["rereading"], m["marks"]["needs_pane"]) == (
-        "new", "2026-11-07T22:08:10.000Z", "uncertain", {"answer_id": "x"}, True, "Labels differ: answer in the pane")
+        "new", "2026-11-07T22:08:10.000Z", "uncertain", {"answer_id": "x"}, True, "Labels differ: answer at the terminal")
 
 def test_merge_keeps_needs_pane_while_the_label_refusal_stands():
-    refused = {"state": "refused", "code": "label_mismatch", "text": "Labels differ: answer in the pane", "at": "2026-11-07T22:20:15.000Z"}
+    refused = {"state": "refused", "code": "label_mismatch", "text": "Labels differ: answer at the terminal", "at": "2026-11-07T22:20:15.000Z"}
     stored = {"id": "qna:2b3b5c56de32", "since": "2026-11-07T22:08:10.000Z", "state": "refused", "reason": None,
               "answer": {"answer_id": "x", "receipt": refused}, "notified": None, "ask": "q", "fingerprint": "f" * 64,
               "native": {"router_id": "2b3b5c56de32"}, "blocking": {"value": True, "how": "modal", "blocks": None},
-              "marks": {"needs_pane": "Labels differ: answer in the pane", "still_open": False, "reread_at": None,
+              "marks": {"needs_pane": "Labels differ: answer at the terminal", "still_open": False, "reread_at": None,
                         "rereading": False, "returned": False}}
     shaped = {**stored, "marks": {**stored["marks"], "needs_pane": None}}
-    assert merge(stored, shaped)["marks"]["needs_pane"] == "Labels differ: answer in the pane"
+    assert merge(stored, shaped)["marks"]["needs_pane"] == "Labels differ: answer at the terminal"
     assert merge(stored, {**shaped, "fingerprint": "e" * 64})["marks"]["needs_pane"] is None
 
 def test_chat_since_follows_the_newest_agent_message_and_a_tick_keeps_parked(tmp_path):
@@ -139,7 +139,7 @@ def test_a_tick_after_17_00z_keeps_the_steward_deadline(tmp_path):
 # What follows goes beyond the brief's eight: the rulings carried to this task and the rest of what it decides.
 
 RAW = json.loads((FIX / "state_pass.json").read_text())["last_full_monitor_pass"]
-LABELS_DIFFER = "Labels differ: answer in the pane"
+LABELS_DIFFER = "Labels differ: answer at the terminal"
 NIX = "5e6f7a8b-1794003600"  # conductor-nix-steward's session
 ARES = "0a1b2c3d-1794000000"  # ares-pipeline's
 LINE = "Q nix-4: pin nixpkgs to 24.11: A pin, B follow unstable?"
@@ -1761,7 +1761,7 @@ def test_a_session_named_only_by_the_scanner_gets_a_pane_chat(tmp_path):
     fleet.tick([PROSE_PAGE])
     chat = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
     assert (chat["source"], chat["chat"]["route"], chat["stream"]) == ("conductor", "pane", "rest")
-    assert chat["escapes"]["chat"] == {"enabled": False, "via": None, "reason": "Needs the pane for now"}
+    assert chat["escapes"]["chat"] == {"enabled": False, "via": None, "reason": "The inbox cannot answer this yet: the director's router is not approved"}
     assert (chat["marks"]["needs_pane"], chat["asker"]["session_id"], chat["asker"]["title"]) == (
         ANSWER_IN_PANE, PROSE_SESSION, "dev-prose")
     assert not [i for i in open_ids(fleet.ctx) if i.startswith("page:")]
@@ -1773,7 +1773,7 @@ def test_a_prose_page_with_no_session_stays_a_notice(tmp_path):
     (item_id,) = open_ids(fleet.ctx)
     item = get_item(fleet.ctx.db, item_id)
     assert (item_id[:5], item["kind"], item["marks"]["needs_pane"], item["escapes"]["chat"]) == (
-        "page:", "notice", "Answer in the pane", None)
+        "page:", "notice", "Answer at the terminal", None)
 
 def test_a_question_page_of_a_session_in_its_menu_stays_a_page(tmp_path):
     fleet = ProseFleet(tmp_path, sessions={PROSE_SESSION: dataclasses.replace(DEV_PROSE, substate="interactive-menu")})
@@ -1833,7 +1833,7 @@ def test_the_same_question_asked_again_after_it_was_answered_in_the_pane_comes_b
 
 
 def test_a_question_asked_again_after_a_close_by_hand_comes_back_only_by_a_pass_begun_after_the_close(tmp_path):
-    # the chat's own evidence: it closed `Answered in the pane`, so its question had left, and a pass begun after
+    # the chat's own evidence: it closed `Answered at the terminal`, so its question had left, and a pass begun after
     # that close that pages the key pages a new asking, whether or not any clean pass was noted for the location
     fleet = ProseFleet(tmp_path)
     fleet.tick([PROSE_PAGE])

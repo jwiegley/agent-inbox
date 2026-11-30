@@ -672,13 +672,13 @@ class Health:
             self.notices.open(check, now, host=host, n=n)
 
     def _pi_unread(self, snap: Snapshot, now: float) -> None:
-        """`pi-unread-<host>` once the reader of Pi's session files has failed to read a remote for
-        PI_UNREAD_AFTER_S (`readers.pinative.PiNative.failing`: its ssh command timed out, failed, printed no
-        document, or had no destination), with the time the failures began; cleared at the first round that is
-        got, or once the host has no Pi session left to read. One episode a host, however many rounds fail, so
-        that the Health page says it once; a host whose check would make no id of C0.5 has no notice, and is
-        logged once a process, as an unreachable host's is. With no reader nothing is raised, and what was is
-        cleared."""
+        """`pi-unread-<host>` once the reader of the Pi and the Claude sessions' own files has failed to read a
+        remote for PI_UNREAD_AFTER_S (`readers.pinative.PiNative.failing`: its ssh command timed out, failed,
+        printed no document, or had no destination), with the time the failures began; cleared at the first round
+        that is got, or once the host has no session left that its command could read. One episode a host, however
+        many rounds fail, so that the Health page says it once; a host whose check would make no id of C0.5 has no
+        notice, and is logged once a process, as an unreachable host's is. With no reader nothing is raised, and
+        what was is cleared."""
         reader = self.ctx.pinative
         failing = {} if reader is None else reader.failing()
         for check in self.notices.open_checks():

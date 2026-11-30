@@ -52,7 +52,7 @@ def test_times_print_in_heras_zone():
 
 def test_receipt_lines():
     assert RECEIPTS[("recorded", None)] == "✓ Recorded"
-    assert RECEIPTS[("refused", "label_mismatch")] == "Labels differ: answer in the pane"
+    assert RECEIPTS[("refused", "label_mismatch")] == "Labels differ: answer at the terminal"
     assert RECEIPTS[("dropped", "restart")] == "Not sent: gateway restarted"
     assert RECEIPTS[("refused", "not_sent")] == "Not sent"
     assert RECEIPTS[("refused", "router_drift")] == "Answers paused on router until you approve the refresh"
@@ -61,7 +61,7 @@ def test_already_answered_variants():
     names = {"7c1e2b9a40d3": "iPhone"}
     assert already_answered_line({"by": "discord", "choice": "2"}, names, TZ) == "Already answered on Discord: 2."
     assert already_answered_line({"by": "app", "device_id": "7c1e2b9a40d3", "choice": "1"}, names, TZ) == "Already answered on iPhone: 1."
-    assert already_answered_line({"by": "pane", "choice": "B"}, names, TZ) == "Already answered in the pane (B)."
+    assert already_answered_line({"by": "pane", "choice": "B"}, names, TZ) == "Already answered at the terminal (B)."
     assert already_answered_line({"by": "policy", "choice": "1"}, names, TZ) == "Approved by your standing policy."
 
 def test_control_effects():
@@ -229,6 +229,14 @@ def test_control_effects_are_c11_6():
     assert set(CONTROL_CELLS.values()) == set(rows)
     assert CONTROL_EFFECTS == {control: rows[cell] for control, cell in CONTROL_CELLS.items()}
 
+def test_the_lines_of_a_sessions_own_question_are_c11_14():
+    from agent_inbox.vocab import NATIVE_NOT_SENT, NO_TERMINAL, SEVERAL_CHOICES, SEVERAL_QUESTIONS, TYPED_ANSWER
+    rows = {quoted(row[0])[0]: quoted(row[1])[0] for row in contract_table("11.14")}
+    assert rows == {"several_questions": SEVERAL_QUESTIONS, "several_choices": SEVERAL_CHOICES,
+                    "typed_answer": TYPED_ANSWER, "no_terminal_mark": NO_TERMINAL, **NATIVE_NOT_SENT}
+    assert all(len(text) <= 72 for text in rows.values())
+    assert all(text.startswith("Not sent: ") for text in NATIVE_NOT_SENT.values())
+
 def test_notice_asks_are_c11_8_for_every_check():
     rows = contract_table("11.8")
     def key(check):   # a check of one host is keyed by its word alone
@@ -318,7 +326,7 @@ def test_a_winner_is_named_by_the_roster_or_as_another_device():
     assert error_body(err, TZ)[1]["error"]["reason"] == "Already answered on another device: 1."
     # with no winner the first line of C11.1's row stands
     assert error_body(GatewayError("already_answered", key="B"), TZ)[1]["error"]["reason"] == (
-        "Already answered in the pane (B).")
+        "Already answered at the terminal (B).")
 
 def test_a_default_that_won_prints_its_utc_time_and_its_words_only_for_a_personal_item():
     winner = {"by": "steward-default", "device_id": None, "via": None, "choice": "B", "at": "2026-11-07T22:19:58.000Z"}
@@ -346,13 +354,13 @@ def test_args_leave_out_a_positron_items_title_and_default(positron, args):
 
 def test_a_positron_items_target_paused_line_names_it_only_as_a_positron_item():
     paused = (503, {"error": {"code": "target_paused",
-                              "reason": "Answers to Positron item paused after a refusal: check the pane.",
+                              "reason": "Answers to Positron item paused after a refusal: check the terminal.",
                               "args": {"positron": True}, "retry_after_s": None}})
     assert error_body(GatewayError("target_paused", title="ares-pipeline", positron=True), TZ) == paused
     assert error_body(GatewayError("target_paused", title=None, positron=True), TZ) == paused  # withheld already
     personal = GatewayError("target_paused", title="ares-pipeline", positron=False)
     assert error_body(personal, TZ)[1]["error"]["reason"] == (
-        "Answers to ares-pipeline paused after a refusal: check the pane.")
+        "Answers to ares-pipeline paused after a refusal: check the terminal.")
 
 @pytest.mark.parametrize("code", REFUSALS)
 def test_no_refusal_line_carries_a_positron_items_title_or_default(code):
@@ -362,8 +370,8 @@ def test_no_refusal_line_carries_a_positron_items_title_or_default(code):
     assert "ares-pipeline" not in json.dumps(error_body(err, TZ))
 
 @pytest.mark.parametrize("by,expected", [
-    ("pane", "Already answered in the pane (B)."), ("worker", "Already answered in the pane (B)."),
-    ("unknown", "Already answered in the pane (B)."), ("discord", "Already answered on Discord: B."),
+    ("pane", "Already answered at the terminal (B)."), ("worker", "Already answered at the terminal (B)."),
+    ("unknown", "Already answered at the terminal (B)."), ("discord", "Already answered on Discord: B."),
     ("app", "Already answered on iPhone: B."), ("ha", "Already answered from a notification: B."),
     ("policy", "Approved by your standing policy."), ("steward-default", "Default applied 22:19Z: hold.")])
 def test_already_answered_line_for_each_way_of_winning(by, expected):
@@ -372,8 +380,8 @@ def test_already_answered_line_for_each_way_of_winning(by, expected):
 
 @pytest.mark.parametrize("choice", [None, ""])
 @pytest.mark.parametrize("by,expected", [
-    ("pane", "Already answered in the pane."), ("worker", "Already answered in the pane."),
-    ("unknown", "Already answered in the pane."), ("discord", "Already answered on Discord."),
+    ("pane", "Already answered at the terminal."), ("worker", "Already answered at the terminal."),
+    ("unknown", "Already answered at the terminal."), ("discord", "Already answered on Discord."),
     ("app", "Already answered on iPhone."), ("ha", "Already answered from a notification."),
     ("policy", "Approved by your standing policy."), ("steward-default", "Default applied 22:19Z: hold.")])
 def test_a_winner_with_no_known_choice_drops_the_key_from_its_line(by, expected, choice):
@@ -396,7 +404,7 @@ def test_reasons_with_more_than_one_text_are_chosen_by_position():
     assert line(REASONS["answered"][0], TZ, key="A", secs=9) == "Answered A · 9 s"
     assert line(REASONS["answered"][1], TZ, key="1", via="iPhone") == "Answered 1 from the iPhone"
     assert [line(text, TZ, key="B") for text in REASONS["answered_in_pane"]] == [
-        "Answered in the pane", "Answered in the pane: B"]
+        "Answered at the terminal", "Answered at the terminal: B"]
     assert [line(text, TZ, time=stamp) for text in REASONS["cleared"]] == [
         "Progress resumed 14:40", "Running again 14:40", "STATUS fresh again 14:40",
         "Hold ended 14:40"]  # amended for phase 2D: a held page's (C8.10)
@@ -409,9 +417,9 @@ def test_receipt_lines_are_filled_from_their_arguments():
     assert line(RECEIPTS[("sending", None)], TZ, key="A") == "Sending A"
     assert line(RECEIPTS[("sending", "outbox")], TZ, key="A", time="2026-11-07T22:02:00.000Z") == (
         "Sending A, given 14:02 offline")
-    assert RECEIPTS[("refused", "claimed")] == RECEIPTS[("refused", "not_pending")] == "Already answered in the pane"
+    assert RECEIPTS[("refused", "claimed")] == RECEIPTS[("refused", "not_pending")] == "Already answered at the terminal"
     assert line(RECEIPTS[("refused", "closed")], TZ, decision="D-3") == "Already decided: D-3"
-    assert line(RECEIPTS[("dropped", "resolved")], TZ, key="B") == "Not sent: already answered in the pane (B)"
+    assert line(RECEIPTS[("dropped", "resolved")], TZ, key="B") == "Not sent: already answered at the terminal (B)"
     assert line(RECEIPTS[("not_applied", None)], TZ, hhmm="17:00", default="hold", key="B") == (
         "Default applied 17:00Z: hold; your B was not applied")
 
@@ -631,13 +639,13 @@ def test_replacements_are_c11_5():
     said = [text for row in contract_table("11.5") for text in quoted(row[1])]
     for code, text in REPLACEMENTS.items():
         assert text in said, code
-    assert REPLACEMENTS == {"withdrawn": "{reason} · {time}", "unconfirmed": "Unconfirmed: check the pane",
+    assert REPLACEMENTS == {"withdrawn": "{reason} · {time}", "unconfirmed": "Unconfirmed: check the terminal",
                             "changed": "Not sent: the question changed", "not_sent": "Not sent",
-                            "answered_in_pane": "Not sent: already answered in the pane ({key})",
+                            "answered_in_pane": "Not sent: already answered at the terminal ({key})",
                             "paused": "Not sent: answers paused on hera"}
     assert list(AUTOMATION_LINES) == quoted(contract_table("11.5")[-1][1])
-    assert line(REPLACEMENTS["withdrawn"], TZ, reason="Answered in the pane", time="2026-11-07T22:21:00.000Z") == (
-        "Answered in the pane · 14:21")
+    assert line(REPLACEMENTS["withdrawn"], TZ, reason="Answered at the terminal", time="2026-11-07T22:21:00.000Z") == (
+        "Answered at the terminal · 14:21")
 
 
 def test_notification_lines_are_c11_11_row_for_row():

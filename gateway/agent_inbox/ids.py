@@ -40,6 +40,9 @@ COMMIT = re.compile(r"[0-9a-f]{40}")
 OPTION_KEY = re.compile(r"[1-9][0-9]?|[A-Z]")  # a router card's number, or a steward's letter
 
 # The thirteen lines of C0.5, in its order.
+# A tmux session's name as the gateway names one to tmux (C8.15): what agent-deck makes, `agentdeck_<title>_<id>`,
+# and nothing that tmux, ssh or a shell could read as anything but a name. It never begins with a dash or a dot.
+TMUX_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.+@-]{0,127}")
 PATTERNS = (ITEM_ID, SESSION_ID, STEWARD, CHANNEL, QID, UUID4, DEVICE_ID, KEY_ID, NONCE, TAG, DECISION, COMMIT,
             OPTION_KEY)
 

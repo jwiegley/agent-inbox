@@ -766,7 +766,7 @@ def test_a_done_for_a_chat_out_of_the_stream_names_the_winner_in_its_line(tmp_pa
             assert body["winner"]["by"] == "unknown"
             await ctx.notifier.step()
     run(go())
-    assert posts[1]["body"] == "Not sent: already answered in the pane" and posts[1]["buttons"] == []
+    assert posts[1]["body"] == "Not sent: already answered at the terminal" and posts[1]["buttons"] == []
     assert ctx.db.execute("SELECT COUNT(*) FROM answers").fetchone()[0] == 0
 
 

@@ -32,6 +32,11 @@ line when that begins and when it ends, none a round.
 never awaited in the engine's tick, which takes the last readings as they stand, each with the time of its read
 (`PiNative.readings`). A file that has not changed since its last read, by its identity and its size, is not read
 again, here or on a remote: its reading stands, as of the newer time.
+
+**Claude sessions too.** The same reader, in the same rounds and by the same one command a host, reads each listed
+Claude session's transcript for an open `AskUserQuestion` call (C8.14). What a transcript is and how it is judged is
+`readers.claudenative`'s; what is here of it is the remote command's part (`REMOTE_SCRIPT`'s Claude branch,
+`remote_argv`'s paths, `_claude_part`) and the choice of what one command has room for (`PiNative._chosen`).
 """
 import asyncio
 import hashlib
@@ -68,7 +73,8 @@ FILES_MOST = 1024  # the entries of a session's directory that are looked at
 REMOTE_PERIOD_S = 30.0  # a remote's sessions are read this often: one ssh command a host
 # The most bytes that are taken of what one remote command prints: past it the command is killed, and the round
 # has failed. A session's part is its tail and its first line as JSON strings, which is their bytes and some more for
-# each quote, backslash and line: 32 sessions' are well under this unless their files are far from Pi's own.
+# each quote, backslash and line: at the most twice their bytes, by which a command's sessions are chosen so that
+# what they print stays under this (REMOTE_PI_BYTES, `readers.claudenative.REMOTE_SESSION_BYTES`).
 REMOTE_OUTPUT_MOST = 24 * 1024 * 1024
 REMOTE_SESSIONS_MOST = 32  # the Pi sessions of one host that one command reads; the rest are read at the next round
 SSH_OPTIONS = ("-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10")
@@ -80,14 +86,17 @@ _ENDS = ("assistant", "user")  # the roles whose message says what the session d
 @dataclass(frozen=True)
 class Asked:
     """One pending `ask_user` call, its words as the session wrote them, not yet sanitized. `options` are a single
-    question's, each its title and its description or None; `batch` is the questions of a call that asks several
-    together (pi-ask-user's `questions`), each a question, its context and its options."""
+    question's, each its title and its description or None, in the box's own order, so that an option's place here
+    is its number there; `batch` is the questions of a call that asks several together (pi-ask-user's
+    `questions`), each a question, its context and its options; `multiple` says that a single question takes
+    several choices (`allowMultiple`)."""
     call_id: str
     asked_at: float | None  # the entry's own time, Unix seconds; None where it gives none that can be read
     question: str | None
     context: str | None
     options: tuple[tuple[str, str | None], ...]
     batch: tuple[tuple[str, str | None, tuple[tuple[str, str | None], ...]], ...] = ()
+    multiple: bool = False
 
 
 @dataclass(frozen=True)
@@ -182,7 +191,13 @@ def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
 
 def _entry(line: bytes | str) -> dict | None:
     """The JSON object that `line` is; None for a line too long to be parsed, or that is none."""
-    if len(line) > LINE_MOST:
+    return _entry_of(line, LINE_MOST)
+
+
+def _entry_of(line: bytes | str, most: int) -> dict | None:
+    """The JSON object that `line` is; None for a line longer than `most`, which is not parsed, and for one that
+    is none. The Claude reader's lines have a bound of their own (`readers.claudenative`)."""
+    if len(line) > most:
         return None
     try:
         entry = json.loads(line)
@@ -207,34 +222,77 @@ def _asked(entry: dict, message: dict) -> dict[str, Asked]:
 
 
 def _call(call_id: str, asked_at: float | None, arguments: object) -> Asked:
-    """The call as its arguments give it (pi-ask-user's `AskParams`): `question`, `context` and `options`, and for
-    a batch `questions`, each with those three. An argument of another type than its own reads as absent. The
-    others are not read: `allowMultiple`, `allowFreeform` and `allowComment`, which say how the box may be
-    answered, and `displayMode`, `singleSelectLayout`, `contextExpanded`, `overlayToggleKey`, `commentToggleKey`
-    and `timeout`, which say how it is drawn and how long it waits; the item is answered in the pane, where the
-    box itself says them."""
+    """The call as its arguments give it (pi-ask-user's `AskParams`): `question`, `context`, `options` and
+    `allowMultiple`, which says whether a choice of one option answers it, and for a batch `questions`, each with
+    the first three. An argument of another type than its own reads as absent. The others are not read:
+    `allowFreeform` and `allowComment`, which add rows to the box that the gateway never chooses, and
+    `displayMode`, `singleSelectLayout`, `contextExpanded`, `overlayToggleKey`, `commentToggleKey` and `timeout`,
+    which say how it is drawn and how long it waits: what the box shows is read from the terminal before a key is
+    sent (`executors.native`)."""
     args = arguments if isinstance(arguments, dict) else {}
     batch = tuple((asked["question"], _text(asked.get("context")), _options(asked.get("options")))
                   for asked in args.get("questions") or () if isinstance(asked, dict)
                   and _text(asked.get("question")) is not None) if isinstance(args.get("questions"), list) else ()
     return Asked(call_id, asked_at, _text(args.get("question")), _text(args.get("context")),
-                 _options(args.get("options")), batch)
+                 _options(args.get("options")), batch, args.get("allowMultiple") is True)
 
 
 def _text(value: object) -> str | None:
     return value if isinstance(value, str) and value.strip() else None
 
 
+_TITLE_KEYS = ("title", "label", "text", "value", "name", "option")  # pi-ask-user's OPTION_TITLE_KEYS, in its order
+
+
 def _options(value: object) -> tuple[tuple[str, str | None], ...]:
-    """A question's options, each `{"title", "description"}` or a plain title, as pi-ask-user takes them; one in
-    any other form, or with no title, is left out."""
+    """A question's options as pi-ask-user itself takes them (its `coerceOption`), so that the options here are the
+    rows of its box, in its order: a string, a whole number or a boolean is its own text; an object's title is the
+    first of `_TITLE_KEYS` that is a string with something in it, and its description its `description` where
+    that is one too. Each title is trimmed, as the box shows it. One in any other form is left out, as the box
+    leaves it out; a number that is no whole one is left out here, its text being JavaScript's to say."""
     found = []
     for one in value if isinstance(value, list) else ():
-        if isinstance(one, str) and one.strip():
-            found.append((one, None))
-        elif isinstance(one, dict) and isinstance(one.get("title"), str) and one["title"].strip():
-            found.append((one["title"], _text(one.get("description"))))
+        if isinstance(one, bool):
+            found.append(("true" if one else "false", None))
+        elif isinstance(one, int):
+            found.append((str(one), None))
+        elif isinstance(one, str) and one.strip():
+            found.append((one.strip(), None))
+        elif isinstance(one, dict):
+            title = next((one[key] for key in _TITLE_KEYS if isinstance(one.get(key), str) and one[key].strip()), None)
+            if title is not None:
+                found.append((title.strip(), _text(one.get("description"))))
     return tuple(found)
+
+
+def result_of(lines: Sequence[bytes] | Sequence[str], call_id: str) -> dict | None:
+    """What the session's file says came of the call `call_id`: the newest `toolResult` message among `lines` whose
+    `toolCallId` it is, as pi-ask-user writes one (its `execute`): `text`, its content's text, `User answered:
+    <the answer>` or `User cancelled the question`; and from its `details`, where they are in their form:
+    `cancelled`; `kind`, the response's, `selection` or `freeform`; `selections`, the titles chosen; and `comment`.
+    Each is None where the result does not give it in its form. None where no result names the call."""
+    found = None
+    for line in lines:
+        entry = _entry(line)
+        message = entry.get("message") if entry is not None and entry.get("type") == "message" else None
+        if not isinstance(message, dict) or message.get("role") != "toolResult" \
+                or message.get("toolCallId") != call_id:
+            continue
+        content, details = message.get("content"), message.get("details")
+        text = content if isinstance(content, str) else "".join(
+            block["text"] for block in content if isinstance(block, dict) and isinstance(block.get("text"), str)
+        ) if isinstance(content, list) else ""
+        details = details if isinstance(details, dict) else {}
+        response = details.get("response") if isinstance(details.get("response"), dict) else {}
+        selections = response.get("selections")
+        found = {
+            "text": text,
+            "selections": tuple(selections) if isinstance(selections, list) and all(
+                isinstance(one, str) for one in selections) else None,
+            "comment": response.get("comment") if isinstance(response.get("comment"), str) else None,
+            "cancelled": details.get("cancelled") if isinstance(details.get("cancelled"), bool) else None,
+            "kind": response.get("kind") if isinstance(response.get("kind"), str) else None}
+    return found
 
 
 # A session of this host.
@@ -299,9 +357,17 @@ def newest_file(roots: Sequence[Path], session_id: str) -> tuple[Path, os.stat_r
 
 
 def read_file(path: Path, listed: os.stat_result) -> Reading:
-    """The reading of the session file at `path`, which `listed` is the status of: opened without following a link
-    and without blocking, and read only where the file opened is the one listed, a regular file of this user's. Its
-    first line must be Pi's header, an object whose `type` is `session`; then its last TAIL_BYTES are judged."""
+    """The reading of the session file at `path`, which `listed` is the status of (`_tail`): its last TAIL_BYTES,
+    judged."""
+    found = _tail(path, listed)
+    return found if isinstance(found, Reading) else judge(found[0], whole=found[1])
+
+
+def _tail(path: Path, listed: os.stat_result) -> tuple[list[bytes], bool] | Reading:
+    """The complete lines of the last TAIL_BYTES of the session file at `path`, which `listed` is the status of,
+    and whether they are the whole file's; or the `unknown` reading that says why it was not read. The file is
+    opened without following a link and without blocking, and read only where the file opened is the one listed, a
+    regular file of this user's. Its first line must be Pi's header, an object whose `type` is `session`."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     except OSError:
@@ -331,7 +397,7 @@ def read_file(path: Path, listed: os.stat_result) -> Reading:
             data = file.read(TAIL_BYTES)
     except OSError:
         return unknown("file-unreadable")
-    return judge(tail_lines(data, whole=start == 0), whole=start == 0)
+    return tail_lines(data, whole=start == 0), start == 0
 
 
 def _is_header(line: bytes | str) -> bool:
@@ -353,6 +419,20 @@ def read_local(roots: Sequence[Path], session_id: str) -> tuple[Reading, tuple |
         return found, None
     path, listed = found
     return read_file(path, listed), (listed.st_dev, listed.st_ino, listed.st_size, listed.st_mtime_ns)
+
+
+def read_record(roots: Sequence[Path], session_id: str) -> tuple[Reading, list[bytes]]:
+    """The session `session_id` of this host read now, and never from what the background reader keeps: its
+    reading, as `read_local` gives it, and the lines of its file's tail that the reading was made of, in which the
+    result of a call is looked for (`result_of`); no lines where the file was not read. For the gateway's own
+    answer (`executors.native`), which reads before it types and after."""
+    if not SESSION_ID.fullmatch(session_id):
+        return unknown("not-a-session-id"), []
+    found = newest_file(roots, session_id)
+    if isinstance(found, Reading):
+        return found, []
+    tail = _tail(*found)
+    return (tail, []) if isinstance(tail, Reading) else (judge(tail[0], whole=tail[1]), tail[0])
 
 
 def file_identity(roots: Sequence[Path], session_id: str) -> tuple | None:
@@ -377,15 +457,87 @@ def file_identity(roots: Sequence[Path], session_id: str) -> tuple | None:
 # `{"state": "read", "size", "file", "head", "tail"}`, the file's name, its first line and the lines of its last
 # 262144 bytes, each a JSON string, each list ended by an empty string. A tail that does not begin the file loses
 # its first line, which is cut. It reads and prints, and writes nothing.
+#
+# An argument `<session id>:<size>:<path>`, the size empty for a file not read before, is a Claude session's (C8.14):
+# `<path>` is its transcript, or `@<Claude session id>` for a session whose listing gives no path of its own. For
+# an id, which must be one in its form (else `refused`), the script looks for `<id>.jsonl` directly inside each
+# directory of `projects/` under each of Claude's two roots and under each root's own directories, a profile's,
+# following no symbolic link, a root that is one among them, and passing over what is not this user's; at most 256
+# entries of a root and 4096 project directories in all. Exactly one file of that name is the transcript, two
+# names of one file being one; none is `{"state": "missing"}`; more than one, or the bounds met, `{"state":
+# "unsure"}`. For a path: The script reads it only where it is under this user's own `~/.config/claude` or
+# `~/.claude`, holds no character but letters, digits and `. _ / @ + -`, no part `.` or `..` and none empty, and its
+# name is a Claude session's id and `.jsonl`: for anything else, whatever it is given, `{"state": "refused"}`. For
+# a path that is a symbolic link, no regular file or not this user's, `{"state": "missing"}`; `unchanged` as above;
+# else `{"state": "read", "size", "cut", "file", "tail"}`. It looks through the file's last 4194304 bytes as they
+# stood when it took the size, without the first line where they do not begin the file, and keeps only the lines
+# that can be lines of the conversation: those that hold `"type": "assistant"` or `"type": "user"`, whatever the
+# space about the colon, or `"continuedInSessionId"` (`readers.claudenative.SPOKEN`). No other line can be one, so
+# the program's own lines, which are most of a transcript's bytes, stay where they are. The tail is those lines
+# where they are 1048576 bytes at most, `cut` 0; else the last 1048576 bytes of them without the first line, which
+# is cut, `cut` 1. The bytes are the same at both of its passes, the file only growing.
 REMOTE_SCRIPT = r"""LC_ALL=C; export LC_ALL
 quote() { tr -d '\000-\011\013-\037' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/.*/"&",/'; }
+window() {
+  tail -c +"$from" "$path" | head -c "$((size - from + 1))" | if [ "$from" -gt 1 ]; then sed 1d; else cat; fi |
+    grep -a -E '"type"[[:space:]]*:[[:space:]]*"(assistant|user)"|"continuedInSessionId"'
+}
+h='[0-9a-f]'; h4="$h$h$h$h"; h8="$h4$h4"; h12="$h8$h4"
 printf '{'
 sep=''
 for arg in "$@"; do
   sid=${arg%%:*}
-  case "$arg" in *:*) known=${arg#*:} ;; *) known='' ;; esac
   printf '%s"%s":' "$sep" "$sid"
   sep=','
+  case "$arg" in *:*:*)
+    rest=${arg#*:}
+    known=${rest%%:*}
+    path=${rest#*:}
+    case "$path" in @*)
+      id=${path#@}
+      case "$id" in $h8-$h4-$h4-$h4-$h12) ;; *) printf '{"state":"refused"}'; continue ;; esac
+      path=''; n=0; unsure=0
+      for root in "$HOME/.config/claude" "$HOME/.claude"; do
+        if [ -L "$root" ] || [ ! -d "$root" ] || [ ! -O "$root" ]; then continue; fi
+        m=0
+        for base in "$root" "$root"/*; do
+          m=$((m + 1))
+          if [ "$m" -gt 257 ]; then unsure=1; break 2; fi
+          p="$base/projects"
+          if [ -L "$base" ] || [ ! -d "$base" ] || [ ! -O "$base" ]; then continue; fi
+          if [ -L "$p" ] || [ ! -d "$p" ] || [ ! -O "$p" ]; then continue; fi
+          for d in "$p"/*; do
+            n=$((n + 1))
+            if [ "$n" -gt 4096 ]; then unsure=1; break 3; fi
+            f="$d/$id.jsonl"
+            if [ -L "$d" ] || [ ! -d "$d" ] || [ ! -O "$d" ]; then continue; fi
+            if [ -L "$f" ] || [ ! -f "$f" ] || [ ! -O "$f" ]; then continue; fi
+            if [ -z "$path" ]; then path=$f; elif ! [ "$path" -ef "$f" ]; then unsure=1; fi
+          done
+        done
+      done
+      if [ "$unsure" = 1 ]; then printf '{"state":"unsure"}'; continue; fi
+      if [ -z "$path" ]; then printf '{"state":"missing"}'; continue; fi ;;
+    *)
+      ok=1
+      case "$path" in "$HOME"/.config/claude/*|"$HOME"/.claude/*) ;; *) ok=0 ;; esac
+      case "$path" in *[!A-Za-z0-9._/@+-]*|*/../*|*/./*|*//*) ok=0 ;; esac
+      case "${path##*/}" in $h8-$h4-$h4-$h4-$h12.jsonl) ;; *) ok=0 ;; esac
+      if [ "$ok" = 0 ]; then printf '{"state":"refused"}'; continue; fi
+      if [ -L "$path" ] || [ ! -f "$path" ] || [ ! -O "$path" ]; then printf '{"state":"missing"}'; continue; fi ;;
+    esac
+    size=$(wc -c < "$path" | tr -d ' ')
+    printf '{"file":['
+    printf '%s\n' "${path##*/}" | quote
+    if [ "$size" = "$known" ]; then printf '""],"state":"unchanged","size":%s}' "$size"; continue; fi
+    if [ "$size" -gt 4194304 ]; then from=$((size - 4194303)); else from=1; fi
+    if [ "$(window | wc -c | tr -d ' ')" -gt 1048576 ]; then cut=1; else cut=0; fi
+    printf '""],"state":"read","size":%s,"cut":%s,"tail":[' "$size" "$cut"
+    if [ "$cut" = 1 ]; then window | tail -c 1048576 | sed 1d | quote; else window | quote; fi
+    printf '""]}'
+    continue ;;
+  esac
+  case "$arg" in *:*) known=${arg#*:} ;; *) known='' ;; esac
   newest=''
   n=0
   seen=0
@@ -420,50 +572,105 @@ printf '}\n'
 """
 
 
-def remote_argv(destination: str, wanted: dict[str, int | None]) -> list[str] | None:
-    """The command that reads the sessions `wanted` on the host that ssh reaches as `destination`: each session id
-    with the size of its file as last read, or None for one to read in full. None for a destination or a session id
-    out of its form, which no command line is made of."""
-    if not DESTINATION.fullmatch(destination) or not all(SESSION_ID.fullmatch(session_id) for session_id in wanted):
+def remote_argv(destination: str, wanted: dict[str, int | None],
+                claude: dict[str, tuple[int | None, str]] | None = None) -> list[str] | None:
+    """The command that reads, on the host that ssh reaches as `destination`, the Pi sessions `wanted`, each
+    session id with the size of its file as last read, or None for one to read in full; and the Claude sessions
+    `claude`, each with that size and what names its transcript, its path or `@` and its Claude session's id. None
+    for a destination, a session id or a locator out of its form (`readers.claudenative.remote_locator_ok`), which
+    no command line is made of."""
+    from agent_inbox.readers.claudenative import remote_locator_ok  # which imports this module
+    claude = claude or {}
+    if not DESTINATION.fullmatch(destination) or not all(
+            SESSION_ID.fullmatch(session_id) for session_id in (*wanted, *claude)):
+        return None
+    if not all(remote_locator_ok(locator) for _, locator in claude.values()):
         return None
     words = [session_id if size is None else f"{session_id}:{size}" for session_id, size in wanted.items()]
+    words += [f"{session_id}:{'' if size is None else size}:{path}" for session_id, (size, path) in claude.items()]
     return [SSH, *SSH_OPTIONS, destination, "sh", "-s", "--", *words]
 
 
-def remote_readings(result: RunResult, wanted: dict[str, int | None], kept: dict[str, tuple[str, int, Reading]]
+def remote_readings(result: RunResult, wanted: dict[str, int | None], kept: dict[str, tuple[str, int, Reading]],
+                    claude: dict[str, tuple[int | None, str]] | None = None
                     ) -> dict[str, tuple[str | None, int | None, Reading]]:
-    """What the command's `result` says of each session of `wanted`: the name and the size of the file read, and
-    its reading. `kept` is what the last read of each session gave, by which an `unchanged` answer is read: it
-    stands only where the file's name and size are those kept, and proves nothing otherwise. A command that timed
-    out or did not exit 0, a document that is no JSON object, and a session's part that is out of its form each
-    give `unknown`, with no file, so that the next round reads in full."""
+    """What the command's `result` says of each session of `wanted`, Pi's, and of `claude`, Claude's: the name and
+    the size of the file read, and its reading. `kept` is what the last read of each session gave, by which an
+    `unchanged` answer is read: it stands only where the file's name and size are those kept, and proves nothing
+    otherwise. A command that timed out or did not exit 0, a document that is no JSON object, and a session's part
+    that is out of its form each give `unknown`, with no file, so that the next round reads in full."""
     data = result.data if result.code == 0 and not result.timed_out and isinstance(result.data, dict) else None
     cause = "remote-timeout" if result.timed_out else "remote-failed" if data is None else None
     found: dict[str, tuple[str | None, int | None, Reading]] = {}
-    for session_id in wanted:
+    for session_id in (*wanted, *(claude or {})):
         part = None if data is None else data.get(session_id)
-        found[session_id] = (None, None, unknown(cause or "remote-form")) if not isinstance(part, dict) else _part(
-            part, kept.get(session_id))
+        if not isinstance(part, dict):
+            found[session_id] = (None, None, unknown(cause or "remote-form"))
+        else:
+            found[session_id] = (_part if session_id in wanted else _claude_part)(part, kept.get(session_id))
     return found
+
+
+def remote_record(result: RunResult, session_id: str) -> tuple[Reading, list[str]]:
+    """`read_record` for a Pi session of another host, from the `result` of a command that named it with no size
+    (`remote_argv`), so that its file was read in full: the reading and the lines of the tail; no lines where the
+    command failed or the session's part is out of its form."""
+    reading = remote_readings(result, {session_id: None}, {})[session_id][2]
+    part = result.data.get(session_id) if isinstance(result.data, dict) else None
+    tail = _strings(part.get("tail")) if isinstance(part, dict) else None
+    return (reading, []) if reading.state == "unknown" or tail is None else (reading, tail)
+
+
+def _named(part: dict, kept: tuple[str, int, Reading] | None
+           ) -> tuple[str, int] | tuple[str | None, int | None, Reading]:
+    """The name and the size of the file that a session's `part` is of; or what the part gives outright: nothing,
+    where they are out of their form, and the reading kept, where the part says that the file is unchanged and it
+    is the file kept."""
+    name, size = _strings(part.get("file")), part.get("size")
+    if name is None or len(name) != 1 or not isinstance(size, int) or isinstance(size, bool) or size < 0:
+        return None, None, unknown("remote-form")
+    if part.get("state") == "unchanged":
+        if kept is not None and kept[:2] == (name[0], size):
+            return name[0], size, kept[2]
+        return None, None, unknown("remote-form")
+    return name[0], size
 
 
 def _part(part: dict, kept: tuple[str, int, Reading] | None) -> tuple[str | None, int | None, Reading]:
     state = part.get("state")
     if state in ("missing", "empty"):
         return None, None, unknown("no-directory" if state == "missing" else "no-file")
-    name, size = _strings(part.get("file")), part.get("size")
-    if name is None or len(name) != 1 or not isinstance(size, int) or isinstance(size, bool) or size < 0:
-        return None, None, unknown("remote-form")
-    if state == "unchanged":
-        if kept is not None and kept[:2] == (name[0], size):
-            return name[0], size, kept[2]
-        return None, None, unknown("remote-form")
+    named = _named(part, kept)
+    if len(named) == 3:
+        return named
+    name, size = named
     head, tail = _strings(part.get("head")), _strings(part.get("tail"))
     if state != "read" or head is None or tail is None:
         return None, None, unknown("remote-form")
     if len(head) != 1 or not _is_header(head[0] + "\n"):
-        return name[0], size, unknown("no-header")
-    return name[0], size, judge(tail, whole=size <= TAIL_BYTES)
+        return name, size, unknown("no-header")
+    return name, size, judge(tail, whole=size <= TAIL_BYTES)
+
+
+def _claude_part(part: dict, kept: tuple[str, int, Reading] | None) -> tuple[str | None, int | None, Reading]:
+    """A Claude session's part of the document (C8.14): `refused`, a path or an id that the far script would not
+    take; `missing`, no regular file of that user's there, or none of that name; `unsure`, more than one file of
+    the name, or too many directories to look through; else its transcript's lines of the conversation, judged as a
+    local transcript's are: all of them where the file is no longer than the far side looks through and it cut
+    none, and else a tail."""
+    from agent_inbox.readers import claudenative  # which imports this module
+    state = part.get("state")
+    causes = {"refused": "path-refused", "missing": "no-file", "unsure": "several-files"}
+    if state in causes:
+        return None, None, unknown(causes[state])
+    named = _named(part, kept)
+    if len(named) == 3:
+        return named
+    name, size = named
+    tail, cut = _strings(part.get("tail")), part.get("cut")
+    if state != "read" or tail is None or cut not in (0, 1) or isinstance(cut, bool):
+        return None, None, unknown("remote-form")
+    return name, size, claudenative.judge(tail, whole=size <= claudenative.TAIL_BYTES and cut == 0)
 
 
 def _strings(value: object) -> list[str] | None:
@@ -474,18 +681,30 @@ def _strings(value: object) -> list[str] | None:
     return [line for line in value[:-1] if line.strip()]
 
 
-class PiNative:
-    """The readings of the listed Pi sessions, kept fresh in the background. `readings` gives the last reading of
-    each session that the catalog lists as a Pi session, not archived and not halted, on a host whose last listing
-    was got, and the clock's time at which that read began: what the file held then, or later. A session with none
-    yet has no entry, which says nothing, as `unknown` does."""
+TOOLS = ("pi", "claude")  # the tools whose sessions keep a record of their own of an open question
+# What one Pi session may add to a remote command's output at the most: its file's first line and its tail, as JSON
+# strings (each byte at most two), and the rest of its part.
+REMOTE_PI_BYTES = 2 * (TAIL_BYTES + HEADER_MOST) + 64 * 1024
 
-    def __init__(self, ctx: "Context", *, roots: Sequence[Path] = PI_ROOTS, remote: bool = True,
+
+class PiNative:
+    """The readings of the listed Pi and Claude sessions, kept fresh in the background. `readings` gives the last
+    reading of each session that the catalog lists with one of TOOLS, not archived and not halted, on a host whose
+    last listing was got, and the clock's time at which that read began: what the file held then, or later. A
+    session with none yet has no entry, which says nothing, as `unknown` does. A Pi session's reading is of its
+    newest session file (this module); a Claude session's is of the transcript that its listing names
+    (`readers.claudenative`, C8.14). The class keeps the name it had while it read Pi's alone."""
+
+    def __init__(self, ctx: "Context", *, roots: Sequence[Path] = PI_ROOTS,
+                 claude_roots: Sequence[Path] | None = None, remote: bool = True,
                  run: Callable[..., Awaitable[RunResult]] | None = None) -> None:
-        """`roots` hold the sessions' directories of this host; `remote` says whether the remotes are read at all;
-        `run` is the runner of the remote command, the context's own, as it stands at each call, where none is
-        given."""
+        """`roots` hold the Pi sessions' directories of this host, and `claude_roots` the trees in which alone a
+        Claude session's transcript is read here, Claude's own two where none are given; `remote` says whether
+        the remotes are read at all; `run` is the runner of the remote command, the context's own, as it stands at
+        each call, where none is given."""
+        from agent_inbox.readers.claudenative import CLAUDE_ROOTS  # which imports this module
         self._ctx, self._roots, self._remote, self._run = ctx, tuple(roots), remote, run
+        self._claude_roots = tuple(CLAUDE_ROOTS if claude_roots is None else claude_roots)
         self._readings: dict[str, Reading] = {}
         self._at: dict[str, float] = {}  # by session id: when the read that its reading stands by began
         self._local: dict[str, tuple] = {}  # by session id: the identity of the file last read
@@ -495,9 +714,15 @@ class PiNative:
     def readings(self) -> dict[str, tuple[Reading, float]]:
         return {session_id: (reading, self._at[session_id]) for session_id, reading in self._readings.items()}
 
+    @property
+    def roots(self) -> tuple[Path, ...]:
+        """Where this host's Pi sessions' directories are: for whoever reads one session's record afresh
+        (`read_record`), as the gateway's own answer does before it types and after (`executors.native`)."""
+        return self._roots
+
     def _listed(self) -> dict[str, list[Session]]:
-        """The Pi sessions to read, by host: those the catalog lists with the tool `pi`, not archived and not
-        halted, on a host whose last listing was got."""
+        """The sessions to read, by host: those the catalog lists with one of TOOLS, not archived and not halted,
+        on a host whose last listing was got."""
         catalog = self._ctx.catalog
         if catalog is None:
             return {}
@@ -505,7 +730,7 @@ class PiNative:
         found: dict[str, list[Session]] = {}
         for session in catalog.sessions().values():
             state = hosts.get(session.host)
-            if session.tool == "pi" and not session.archived and not halted(session) and state is not None \
+            if session.tool in TOOLS and not session.archived and not halted(session) and state is not None \
                     and state.reachable:
                 found.setdefault(session.host, []).append(session)
         return found
@@ -518,20 +743,31 @@ class PiNative:
                 del kept[gone]
 
     async def refresh_local(self) -> None:
-        """Read hera's Pi sessions, each in a thread, off the event loop; a file that is the one last read, by its
-        identity, is not read again while its last reading was not `unknown`."""
+        """Read hera's sessions, each in a thread, off the event loop; a file that is the one last read, by its
+        identity, is not read again while its last reading was not `unknown`. A Claude session's file is the one
+        last read only while its listing names the same Claude session too, by which a path is told stale."""
+        from agent_inbox.readers import claudenative  # which imports this module
         listed = self._listed()
         self._forget(listed)
         for session in listed.get(HERA, []):
             at = self._ctx.clock.now()
+            if session.tool == "claude":
+                path, listed_as = session.transcript_path, (session.claude_session_id,)
+                identify = (claudenative.file_identity, path, self._claude_roots, session.claude_session_id)
+                read = (claudenative.read_local, path, self._claude_roots, session.claude_session_id)
+            else:
+                listed_as = ()
+                identify, read = (file_identity, self._roots, session.id), (read_local, self._roots, session.id)
             try:
-                identity = await asyncio.to_thread(file_identity, self._roots, session.id)
+                identity = await asyncio.to_thread(*identify)
+                identity = None if identity is None else identity + listed_as
                 before = self._readings.get(session.id)
                 if identity is not None and self._local.get(session.id) == identity and before is not None \
                         and before.state != "unknown":
                     self._at[session.id] = at
                     continue
-                reading, identity = await asyncio.to_thread(read_local, self._roots, session.id)
+                reading, identity = await asyncio.to_thread(*read)
+                identity = None if identity is None else identity + listed_as
             except Exception as error:  # one session that cannot be read is not the others'
                 log_event("pinative.read_failed", session=session.id, error=type(error).__name__.lower())
                 reading, identity = unknown("read-failed"), None
@@ -544,15 +780,15 @@ class PiNative:
     def failing(self) -> dict[str, float]:
         """The remotes whose command is failing, each with the clock's time of the first round of that run of
         failures: the command timed out, did not exit 0, printed no JSON object, could not be started, or could not
-        be made for want of a destination. A round that is got ends the run, and so does the host's having no Pi
-        session left to read, or no listing got, which is the catalog's own to say. Health makes its notice of it,
-        one episode a host (`health.Health._pi_unread`; C11.8's `pi-unread-<host>`)."""
+        be made for want of a destination. A round that is got ends the run, and so does the host's having no
+        session left that a command could read, or no listing got, which is the catalog's own to say. Health makes
+        its notice of it, one episode a host (`health.Health._pi_unread`; C11.8's `pi-unread-<host>`)."""
         return dict(self._failing)
 
     async def refresh_remotes(self) -> None:
-        """Read each remote's Pi sessions, one command a host, the hosts together. A host with no destination that
-        agent-deck names, and one whose command cannot be made, is not read, and its sessions' readings are
-        `unknown`."""
+        """Read each remote's sessions, Pi's and Claude's, one command a host, the hosts together. A host with no
+        destination that agent-deck names, and one whose command cannot be made, is not read, and its sessions'
+        readings are `unknown`."""
         listed = self._listed()
         self._forget(listed)
         if not self._remote:
@@ -573,29 +809,67 @@ class PiNative:
             self._failing[host] = at
             log_event("pinative.remote_failed", host=host, **failure)
 
+    def _locator(self, session: Session) -> str | Reading | None:
+        """What names a Claude session of a remote to its host's command (`readers.claudenative.remote_locator`):
+        its transcript's path, or `@` and its Claude session's id where the listing gives no path that is its
+        own; or the `unknown` reading that says why it is not named at all. None for a Pi session."""
+        from agent_inbox.readers import claudenative  # which imports this module
+        if session.tool != "claude":
+            return None
+        return claudenative.remote_locator(session.transcript_path, session.claude_session_id)
+
+    def _chosen(self, sessions: list[Session]) -> list[Session]:
+        """The sessions of `sessions` that one command reads: the longest unread first, one never read before
+        any, so that a host of more than a command has room for has each read in its turn; REMOTE_SESSIONS_MOST Pi
+        sessions at most; and no more of both tools than the command's output bound has room for, by what each may
+        add to it at the most."""
+        from agent_inbox.readers.claudenative import REMOTE_SESSION_BYTES  # which imports this module
+        chosen, room, pi = [], REMOTE_OUTPUT_MOST, 0
+        for session in sorted(sessions, key=lambda session: (self._at.get(session.id, float("-inf")), session.id)):
+            cost = REMOTE_SESSION_BYTES if session.tool == "claude" else REMOTE_PI_BYTES
+            if cost > room or (session.tool != "claude" and pi == REMOTE_SESSIONS_MOST):
+                break
+            chosen.append(session)
+            room -= cost
+            pi += session.tool != "claude"
+        return chosen
+
     async def _refresh_remote(self, host: str, sessions: list[Session]) -> None:
-        # The longest unread first, one never read before any, so that a host of more than the bound has each read.
-        sessions = sorted(sessions, key=lambda session: (self._at.get(session.id, float("-inf")), session.id)
-                          )[:REMOTE_SESSIONS_MOST]
-        wanted = {session.id: (self._far[session.id][1] if session.id in self._far else None) for session in sessions}
-        destination = self._ctx.catalog.destination(host)
-        argv = None if destination is None else remote_argv(destination, wanted)
         at = self._ctx.clock.now()
+        sendable, locators = [], {}
+        for session in sessions:
+            locator = self._locator(session)
+            if isinstance(locator, Reading):
+                self._readings[session.id], self._at[session.id] = locator, at
+                self._far.pop(session.id, None)
+            else:
+                sendable.append(session)
+                locators[session.id] = locator
+        if not sendable:
+            self._failing.pop(host, None)  # nothing of it is owed a read now
+            return
+        chosen = self._chosen(sendable)
+        known = {session.id: (self._far[session.id][1] if session.id in self._far else None) for session in chosen}
+        wanted = {session.id: known[session.id] for session in chosen if session.tool != "claude"}
+        claude = {session.id: (known[session.id], locators[session.id]) for session in chosen
+                  if session.tool == "claude"}
+        destination = self._ctx.catalog.destination(host)
+        argv = None if destination is None else remote_argv(destination, wanted, claude)
         try:
             if argv is None:
-                found = {session_id: (None, None, unknown("no-destination")) for session_id in wanted}
+                found = {session_id: (None, None, unknown("no-destination")) for session_id in known}
                 failure = {"code": None, "timed_out": False, "error": "no-destination"}
             else:
                 runner = self._ctx.run if self._run is None else self._run
                 result = await runner(argv, stdin=REMOTE_SCRIPT, timeout=REMOTE_TIMEOUT_S,
                                       max_stdout=REMOTE_OUTPUT_MOST)
-                # Up to 32 tails of 256 KiB: split, parsed and judged in a thread, as a local file is read in one
-                found = await asyncio.to_thread(remote_readings, result, wanted, dict(self._far))
+                # Megabytes of tails: split, parsed and judged in a thread, as a local file is read in one
+                found = await asyncio.to_thread(remote_readings, result, wanted, dict(self._far), claude)
                 got = result.code == 0 and not result.timed_out and isinstance(result.data, dict)
                 failure = None if got else {"code": result.code, "timed_out": result.timed_out, "error": None}
         except Exception as error:
             failure = {"code": None, "timed_out": False, "error": type(error).__name__.lower()}
-            found = {session_id: (None, None, unknown("remote-failed")) for session_id in wanted}
+            found = {session_id: (None, None, unknown("remote-failed")) for session_id in known}
         self._note_round(host, at, failure)
         for session_id, (name, size, reading) in found.items():
             self._readings[session_id], self._at[session_id] = reading, at

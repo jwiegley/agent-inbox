@@ -85,7 +85,7 @@ def test_the_pending_call_is_found_with_its_question_its_context_and_its_options
 
 
 def test_an_option_may_be_a_plain_title_and_one_in_no_form_is_left_out():
-    options = ["Yes", {"title": "No", "description": 7}, {"description": "no title"}, 3, "  ", {"title": ""}]
+    options = ["Yes", {"title": "No", "description": 7}, {"description": "no title"}, 3.5, "  ", {"title": ""}]
     asked = judged(assistant(ask(question="Go?", options=options, allowMultiple=True))).asked
     assert asked.options == (("Yes", None), ("No", None)) and asked.context is None
 
@@ -598,7 +598,7 @@ def reader_of(sessions, tmp_path, *, replies=None, calls=None, **listing):
 def test_the_reader_reads_heras_listed_pi_sessions_and_no_others(tmp_path):
     for session_id in (SID, OTHER, "3c4d5e6f-1794000800", "4d5e6f7a-1794000900", "5e6f7a8b-1794001000"):
         write(tmp_path, session_id, entries=[header(), assistant(ask())])
-    sessions = [pi(), dataclasses.replace(pi(OTHER), tool="claude"), pi("3c4d5e6f-1794000800", archived=True),
+    sessions = [pi(), dataclasses.replace(pi(OTHER), tool="codex"), pi("3c4d5e6f-1794000800", archived=True),
                 dataclasses.replace(pi("4d5e6f7a-1794000900"), status="stopped"), pi("6f7a8b9c-1794001100")]
     ctx, reader = reader_of(sessions, tmp_path)
     assert reader.readings() == {}
@@ -899,3 +899,79 @@ def test_the_catalog_keeps_each_remotes_destination_as_remote_list_names_it(tmp_
 
 def test_no_shell_is_missing_here():
     assert SHELLS and shutil.which("sh")
+
+
+# What the gateway's own answer needs of the file (C8.15): how the box may be answered, and the call's result.
+
+def chosen(call_id="call_1", title="SQLite", **response):
+    details = {"question": "Which store?", "options": [], "cancelled": False,
+               "response": {"kind": "selection", "selections": [title], **response}}
+    return entry({"role": "toolResult", "toolCallId": call_id, "toolName": "ask_user", "isError": False,
+                  "content": [{"type": "text", "text": f"User answered: {title}"}], "details": details})
+
+
+def test_a_call_says_whether_it_takes_several_choices():
+    assert judged(assistant(ask(question="Go?", options=["a"], allowMultiple=True))).asked.multiple is True
+    assert judged(assistant(ask(question="Go?", options=["a"], allowMultiple="yes"))).asked.multiple is False
+    assert judged(assistant(ask())).asked.multiple is False
+
+
+def test_options_are_taken_as_pi_ask_user_itself_takes_them_so_that_their_numbers_are_the_boxs():
+    # Its own coercion (index.ts, coerceOption): a string, a number or a boolean is its text, trimmed; an object's
+    # title is the first of title, label, text, value, name and option that is a string with something in it.
+    options = ["  Yes ", 3, True, False, {"label": " Maybe "}, {"title": " ", "text": "Later", "description": " d "},
+               {"name": "n", "option": "o"}, {"description": "no title"}, None, 1.5, ["x"], {"title": 7}, "  "]
+    asked = judged(assistant(ask(question="Go?", options=options))).asked
+    assert asked.options == (("Yes", None), ("3", None), ("true", None), ("false", None), ("Maybe", None),
+                             ("Later", " d "), ("n", None))
+
+
+def test_the_result_of_a_call_is_found_by_its_id_with_what_it_names():
+    from agent_inbox.readers.pinative import result_of
+    tail = lines(assistant(ask()), chosen("call_0", "Other"), chosen(), user("Next."))
+    assert result_of(tail, "call_1") == {"text": "User answered: SQLite", "selections": ("SQLite",),
+                                         "comment": None, "cancelled": False, "kind": "selection"}
+    assert result_of(tail, "call_0")["selections"] == ("Other",)
+    assert result_of(tail, "call_9") is None and result_of([], "call_1") is None
+    assert result_of(lines(result(cancelled=True)), "call_1") == {
+        "text": "User cancelled", "selections": None, "comment": None, "cancelled": True, "kind": None}
+    typed = entry({"role": "toolResult", "toolCallId": "call_1",
+                   "content": [{"type": "text", "text": "User answered: x"}],
+                   "details": {"response": {"kind": "freeform", "text": "x"}, "cancelled": False}})
+    assert result_of(lines(typed), "call_1")["kind"] == "freeform"
+    assert result_of(lines(chosen(comment="because")), "call_1")["comment"] == "because"
+    bare = entry({"role": "toolResult", "toolCallId": "call_1", "content": "User answered: SQLite"})
+    assert result_of(lines(bare), "call_1") == {"text": "User answered: SQLite", "selections": None,
+                                                "comment": None, "cancelled": None, "kind": None}
+    assert result_of([b"{not json", b"7", *lines(chosen())], "call_1")["selections"] == ("SQLite",)
+    odd = entry({"role": "toolResult", "toolCallId": "call_1", "content": [{"type": "image"}, 7],
+                 "details": {"response": {"kind": "selection", "selections": "SQLite"}, "cancelled": "no"}})
+    assert result_of(lines(odd), "call_1") == {"text": "", "selections": None, "comment": None, "cancelled": None,
+                                               "kind": "selection"}
+
+
+def test_a_local_session_is_read_afresh_with_its_lines(tmp_path):
+    from agent_inbox.readers.pinative import NONE, read_record, result_of
+    write(tmp_path, entries=[header(), assistant(ask())])
+    reading, tail = read_record((tmp_path,), SID)
+    assert reading.state == "pending" and result_of(tail, "call_1") is None
+    write(tmp_path, entries=[header(), assistant(ask()), chosen()])
+    reading, tail = read_record((tmp_path,), SID)
+    assert reading == NONE and result_of(tail, "call_1")["selections"] == ("SQLite",)
+    assert read_record((tmp_path,), OTHER) == (Reading("unknown", None, "no-directory"), [])
+    assert read_record((tmp_path,), "../x") == (Reading("unknown", None, "not-a-session-id"), [])
+    write(tmp_path, entries=[assistant(ask())])
+    assert read_record((tmp_path,), SID) == (Reading("unknown", None, "no-header"), [])
+
+
+def test_a_remote_session_is_read_afresh_with_its_lines():
+    from agent_inbox.readers.pinative import NONE, remote_record, result_of
+    reading, tail = remote_record(answered({SID: part(assistant(ask()), chosen())}), SID)
+    assert reading == NONE and result_of(tail, "call_1")["selections"] == ("SQLite",)
+    assert remote_record(answered({SID: part(assistant(ask()))}), SID)[0].state == "pending"
+    for bad in (answered(None, code=255), answered({SID: {"state": "missing"}}), answered({}), answered([1]),
+                answered({SID: part(assistant(ask()))}, timed_out=True),
+                answered({SID: {"file": ["f", ""], "state": "unchanged", "size": 3}}),
+                answered({SID: part(assistant(ask()), head={"type": "x"})})):
+        reading, tail = remote_record(bad, SID)
+        assert reading.state == "unknown" and tail == []

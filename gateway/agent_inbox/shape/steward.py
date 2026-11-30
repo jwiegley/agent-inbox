@@ -41,7 +41,7 @@ from agent_inbox.withdrawal import _row_since
 
 # The reason on the options, Reply and Drop of a steward that has not read S2 and S3 (C1.7). C11.1's refusal of an
 # answer to such a steward, `steward_not_ready`, is the same line with a period.
-GATE_LINE = "Answer in the pane or on Discord: the steward has not read the app's label yet"
+GATE_LINE = "Answer at the terminal or on Discord: the steward has not read the app's label yet"
 
 # The steward's recommendation in its detail: the word in any case, then a capital letter, which only an option's is.
 _RECOMMENDATION = re.compile(r"(?i:recommend\w*):?\s+([A-D])\b")
