@@ -522,6 +522,50 @@ def test_the_last_option_under_the_pointer_is_proved_by_the_one_before_it(tmp_pa
     assert pane.keys == ["2", "3", "Enter"] and receipt(ctx)["state"] == "recorded"
 
 
+def test_a_stop_after_the_proving_digit_says_where_it_left_the_pointer(tmp_path):
+    # The other option's digit moved the pointer; the option's own then did not. A bare Enter at the terminal would
+    # now take the neighbour, so the receipt names it, and no third digit is sent to put the pointer back.
+    ctx, pane, item = made(tmp_path)
+    real = pane.press
+
+    def second_dropped(key):
+        if key == "1":
+            pane.keys.append(key)
+        else:
+            real(key)
+    pane.press = second_dropped
+    answer(ctx, item, "1")
+    assert pane.keys == ["2", "1"] and pane.selected == 1
+    text = "Not sent: a digit was typed; the pointer was last seen on option 2"
+    assert (receipt(ctx)["code"], receipt(ctx)["text"]) == ("not_sent", text) and len(text) <= 72
+    assert state(ctx) == ("open", "blocking", None)
+    assert [(one["status"], one["reason"], one.get("pointer"), one.get("digits")) for one in records(ctx)[1:]] == [
+        ("not_sent", "moved", 2, 2)]
+    # And the same where the looks after the second digit fail: option 2 is where it was last seen.
+    pane.press, pane.selected, pane.keys = real, 0, []
+
+    def looks_fail(key):
+        if key == "1":
+            pane.fail.add("look")
+    pane.on_key = looks_fail
+    answer(ctx, get_item(ctx.db, ID), "1")
+    assert pane.keys == ["2", "1"] and receipt(ctx)["text"] == text
+
+
+def test_a_stop_that_left_the_pointer_where_it_stood_or_on_the_option_meant_names_no_other_option(tmp_path):
+    ctx, pane, item = made(tmp_path)
+    real = pane.press
+    pane.press = lambda key: pane.keys.append(key)                   # a digit that never lands: the pointer is as it was
+    answer(ctx, item, "2")
+    pane.press, pane.keys = real, []
+    stopped(ctx, pane, "wrong_row")
+    pane.on_key = lambda key: write_file(tmp_path / "pi", SID, raw=b"not a session file\n")
+    answer(ctx, get_item(ctx.db, ID), "1")                           # proved by 2, back on 1, then the record fails
+    assert pane.keys == ["2", "1"] and pane.selected == 0
+    pane.keys = []
+    stopped(ctx, pane, "digit_typed")
+
+
 def test_a_dead_frame_whose_pointer_never_moves_gets_no_enter(tmp_path):
     # A Pi killed inside its box and started again leaves the frame on the screen and the call in the record; the
     # keys then go to whatever runs in the pane now.

@@ -134,6 +134,8 @@ NATIVE_NOT_SENT = {
     "typed_into": "Not sent: something is typed in the question's box",
     "wrong_row": "Not sent: the pointer did not reach the option; a digit was typed",
     "digit_typed": "Not sent: the box could not be checked; a digit may have been typed",
+    # the digit that proves a box live moved the pointer off the option meant, and the answer stopped after it
+    "moved": "Not sent: a digit was typed; the pointer was last seen on option {n}",
     "unbegun": "Not sent: stopped before any key was sent",
     "at_terminal": "Not sent: answer at the terminal",
 }
