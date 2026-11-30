@@ -28,6 +28,9 @@ ESCAPES_KEPT = frozenset({"open", "refused", "uncertain", "held", "sending", "aw
 # re-page rhythm; a notice never does.
 MARK_READ_RETURN_S = 14400
 
+# C2.6: the group of the Inbox page that a row of each kind counts in; a row of any other kind counts as a notice.
+_GROUPS = {"poll": "questions", "yesno": "questions", "chat": "chats"}
+
 # The arguments of a reason whose words may come from a session's or a steward's files (DECISIONS.md is read raw),
 # which close cleans before it copies them into the text, as every served string is (C0.4).
 _QUOTED = ("default", "key")
@@ -116,17 +119,21 @@ def mark_read(item: dict, now: float, tz: str, *, noise: bool, return_at: float 
 
 def counts(items: Iterable[dict], unreachable: set[str]) -> dict:
     """C2.6's counts over `items`, from each item's stored `stream`, never from its state (C1.1): `unread`, every row of
-    the unread stream, those on unreachable hosts included; `blocking` and `rest`, each run's rows; `badge`, the rows
+    the unread stream, those on unreachable hosts included; `blocking` and `rest`, each run's rows; `questions`,
+    `chats` and `notices`, the same rows by kind, the Inbox page's three groups: those of kind `poll` or `yesno`,
+    those of kind `chat`, and those of every other kind, so that the three add up to `unread`; `badge`, the rows
     that are blocking or time-sensitive on a host not in `unreachable` (§5.3, §9.8); `check`, the rows in state
     `uncertain`; and `unreachable`, the number of rows of each host in `unreachable` that has any, by host. The keys are
     in C2.4's order. A stream outside the two runs is a KeyError."""
     runs = {"blocking": 0, "rest": 0}
+    groups = {"questions": 0, "chats": 0, "notices": 0}
     badge = check = 0
     away: dict[str, int] = {}
     for item in items:
         if item["stream"] is None:
             continue
         runs[item["stream"]] += 1
+        groups[_GROUPS.get(item["kind"], "notices")] += 1
         if item["state"] == "uncertain":
             check += 1
         host = item["asker"]["host"]
@@ -134,5 +141,5 @@ def counts(items: Iterable[dict], unreachable: set[str]) -> dict:
             away[host] = away.get(host, 0) + 1
         elif item["blocking"]["value"] or item["time_sensitive"]["value"]:
             badge += 1
-    return {"unread": runs["blocking"] + runs["rest"], **runs, "badge": badge, "check": check,
+    return {"unread": runs["blocking"] + runs["rest"], **runs, **groups, "badge": badge, "check": check,
             "unreachable": dict(sorted(away.items()))}

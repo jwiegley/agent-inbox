@@ -678,7 +678,8 @@ A hold leaves `applied` only to be dropped, and only when its op's applier wrote
             "head": 905, "more": false,
             "base": {"seq": 0, "hash": "0000000000000000000000000000000000000000000000000000000000000000"}},
   "roster": [],
-  "counts": {"unread": 44, "blocking": 12, "rest": 32, "badge": 9, "check": 1, "unreachable": {"clio": 11}},
+  "counts": {"unread": 44, "blocking": 12, "rest": 32, "questions": 9, "chats": 21, "notices": 14, "badge": 9,
+             "check": 1, "unreachable": {"clio": 11}},
   "health": {},
   "server_time": "2026-11-07T22:20:05.311Z"
 }
@@ -699,7 +700,7 @@ event: item
 data: {"seq":1043,"at":"2026-11-07T22:10:02.000Z","type":"item","data":{"id":"qna:7d0e4b1c9a2f"}}
 
 event: counts
-data: {"unread":45,"blocking":13,"rest":32,"badge":10,"check":1,"unreachable":{"clio":11}}
+data: {"unread":45,"blocking":13,"rest":32,"questions":10,"chats":21,"notices":14,"badge":10,"check":1,"unreachable":{"clio":11}}
 
 event: fleet
 data: {"fleet_rev":13,"at":"2026-11-07T22:10:10.000Z"}
@@ -734,6 +735,7 @@ data: {"fleet_rev":13,"at":"2026-11-07T22:10:10.000Z"}
 |---|---|
 | `unread` | every row in the unread stream, both runs, items on unreachable hosts included: the title's number |
 | `blocking`, `rest` | each run's rows |
+| `questions`, `chats`, `notices` | the same rows by kind, the Inbox page's three groups (John's decision of 2026-11-29, J82): the rows of kind `poll` or `yesno`; those of kind `chat`; and those of every other kind, a kind that a client does not know among them. The three add up to `unread`. The order of the rows inside a group is the client's alone, and no field of an item carries it |
 | `badge` | open blocking items and open time-sensitive items in the unread stream, on reachable hosts only |
 | `check` | items in state `uncertain`: "1 to check" |
 | `unreachable` | `{host: rows}` for each unreachable host: "Inbox 44 · 11 on clio" |
