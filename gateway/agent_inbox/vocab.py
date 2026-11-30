@@ -78,7 +78,7 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "placeholder_text": (422, "That is the field's own placeholder: word it differently."),
     "use_done": (422, "A chat leaves with Done for now."),
     "notices_only": (422, "Only notices can be marked read together."),
-    "chat_unavailable": (422, "Chat with this session at the terminal for now."),
+    "chat_unavailable": (422, "Chat with this session at its terminal for now."),
     "resend_needs_pane": (422, "Not sent: the session is no longer listed."),
     "risky_path": (422, "Risky: answer it on the item screen."),
     "risky_outbox": (422, "Offline: answer it when hera is reachable."),
@@ -132,8 +132,9 @@ NATIVE_NOT_SENT = {
     "no_box": "Not sent: the question is not on the session's screen",
     "other_box": "Not sent: the screen shows another question",
     "typed_into": "Not sent: something is typed in the question's box",
-    "wrong_row": "Not sent: the wrong option was highlighted; nothing entered",
-    "unchecked": "Not sent: the screen could not be checked; nothing entered",
+    "wrong_row": "Not sent: the pointer did not reach the option; a digit was typed",
+    "digit_typed": "Not sent: the box could not be checked; a digit may have been typed",
+    "unbegun": "Not sent: stopped before any key was sent",
     "at_terminal": "Not sent: answer at the terminal",
 }
 
