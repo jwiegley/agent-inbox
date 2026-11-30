@@ -459,7 +459,13 @@ def file_identity(roots: Sequence[Path], session_id: str) -> tuple | None:
 # its first line, which is cut. It reads and prints, and writes nothing.
 #
 # An argument `<session id>:<size>:<path>`, the size empty for a file not read before, is a Claude session's (C8.14):
-# `<path>` is its transcript. The script reads it only where it is under this user's own `~/.config/claude` or
+# `<path>` is its transcript, or `@<Claude session id>` for a session whose listing gives no path of its own. For
+# an id, which must be one in its form (else `refused`), the script looks for `<id>.jsonl` directly inside each
+# directory of `projects/` under each of Claude's two roots and under each root's own directories, a profile's,
+# following no symbolic link, a root that is one among them, and passing over what is not this user's; at most 256
+# entries of a root and 4096 project directories in all. Exactly one file of that name is the transcript, two
+# names of one file being one; none is `{"state": "missing"}`; more than one, or the bounds met, `{"state":
+# "unsure"}`. For a path: The script reads it only where it is under this user's own `~/.config/claude` or
 # `~/.claude`, holds no character but letters, digits and `. _ / @ + -`, no part `.` or `..` and none empty, and its
 # name is a Claude session's id and `.jsonl`: for anything else, whatever it is given, `{"state": "refused"}`. For
 # a path that is a symbolic link, no regular file or not this user's, `{"state": "missing"}`; `unchanged` as above;
@@ -487,12 +493,39 @@ for arg in "$@"; do
     rest=${arg#*:}
     known=${rest%%:*}
     path=${rest#*:}
-    ok=1
-    case "$path" in "$HOME"/.config/claude/*|"$HOME"/.claude/*) ;; *) ok=0 ;; esac
-    case "$path" in *[!A-Za-z0-9._/@+-]*|*/../*|*/./*|*//*) ok=0 ;; esac
-    case "${path##*/}" in $h8-$h4-$h4-$h4-$h12.jsonl) ;; *) ok=0 ;; esac
-    if [ "$ok" = 0 ]; then printf '{"state":"refused"}'; continue; fi
-    if [ -L "$path" ] || [ ! -f "$path" ] || [ ! -O "$path" ]; then printf '{"state":"missing"}'; continue; fi
+    case "$path" in @*)
+      id=${path#@}
+      case "$id" in $h8-$h4-$h4-$h4-$h12) ;; *) printf '{"state":"refused"}'; continue ;; esac
+      path=''; n=0; unsure=0
+      for root in "$HOME/.config/claude" "$HOME/.claude"; do
+        if [ -L "$root" ] || [ ! -d "$root" ] || [ ! -O "$root" ]; then continue; fi
+        m=0
+        for base in "$root" "$root"/*; do
+          m=$((m + 1))
+          if [ "$m" -gt 257 ]; then unsure=1; break 2; fi
+          p="$base/projects"
+          if [ -L "$base" ] || [ ! -d "$base" ] || [ ! -O "$base" ]; then continue; fi
+          if [ -L "$p" ] || [ ! -d "$p" ] || [ ! -O "$p" ]; then continue; fi
+          for d in "$p"/*; do
+            n=$((n + 1))
+            if [ "$n" -gt 4096 ]; then unsure=1; break 3; fi
+            f="$d/$id.jsonl"
+            if [ -L "$d" ] || [ ! -d "$d" ] || [ ! -O "$d" ]; then continue; fi
+            if [ -L "$f" ] || [ ! -f "$f" ] || [ ! -O "$f" ]; then continue; fi
+            if [ -z "$path" ]; then path=$f; elif ! [ "$path" -ef "$f" ]; then unsure=1; fi
+          done
+        done
+      done
+      if [ "$unsure" = 1 ]; then printf '{"state":"unsure"}'; continue; fi
+      if [ -z "$path" ]; then printf '{"state":"missing"}'; continue; fi ;;
+    *)
+      ok=1
+      case "$path" in "$HOME"/.config/claude/*|"$HOME"/.claude/*) ;; *) ok=0 ;; esac
+      case "$path" in *[!A-Za-z0-9._/@+-]*|*/../*|*/./*|*//*) ok=0 ;; esac
+      case "${path##*/}" in $h8-$h4-$h4-$h4-$h12.jsonl) ;; *) ok=0 ;; esac
+      if [ "$ok" = 0 ]; then printf '{"state":"refused"}'; continue; fi
+      if [ -L "$path" ] || [ ! -f "$path" ] || [ ! -O "$path" ]; then printf '{"state":"missing"}'; continue; fi ;;
+    esac
     size=$(wc -c < "$path" | tr -d ' ')
     printf '{"file":['
     printf '%s\n' "${path##*/}" | quote
@@ -543,14 +576,15 @@ def remote_argv(destination: str, wanted: dict[str, int | None],
                 claude: dict[str, tuple[int | None, str]] | None = None) -> list[str] | None:
     """The command that reads, on the host that ssh reaches as `destination`, the Pi sessions `wanted`, each
     session id with the size of its file as last read, or None for one to read in full; and the Claude sessions
-    `claude`, each with that size and the path of its transcript. None for a destination, a session id or a path
-    out of its form (`readers.claudenative.remote_path_ok`), which no command line is made of."""
-    from agent_inbox.readers.claudenative import remote_path_ok  # which imports this module
+    `claude`, each with that size and what names its transcript, its path or `@` and its Claude session's id. None
+    for a destination, a session id or a locator out of its form (`readers.claudenative.remote_locator_ok`), which
+    no command line is made of."""
+    from agent_inbox.readers.claudenative import remote_locator_ok  # which imports this module
     claude = claude or {}
     if not DESTINATION.fullmatch(destination) or not all(
             SESSION_ID.fullmatch(session_id) for session_id in (*wanted, *claude)):
         return None
-    if not all(remote_path_ok(path) for _, path in claude.values()):
+    if not all(remote_locator_ok(locator) for _, locator in claude.values()):
         return None
     words = [session_id if size is None else f"{session_id}:{size}" for session_id, size in wanted.items()]
     words += [f"{session_id}:{'' if size is None else size}:{path}" for session_id, (size, path) in claude.items()]
@@ -619,14 +653,16 @@ def _part(part: dict, kept: tuple[str, int, Reading] | None) -> tuple[str | None
 
 
 def _claude_part(part: dict, kept: tuple[str, int, Reading] | None) -> tuple[str | None, int | None, Reading]:
-    """A Claude session's part of the document (C8.14): `refused`, a path that the far script would not read;
-    `missing`, no regular file of that user's there; else its transcript's lines of the conversation, judged as a
+    """A Claude session's part of the document (C8.14): `refused`, a path or an id that the far script would not
+    take; `missing`, no regular file of that user's there, or none of that name; `unsure`, more than one file of
+    the name, or too many directories to look through; else its transcript's lines of the conversation, judged as a
     local transcript's are: all of them where the file is no longer than the far side looks through and it cut
     none, and else a tail."""
     from agent_inbox.readers import claudenative  # which imports this module
     state = part.get("state")
-    if state in ("refused", "missing"):
-        return None, None, unknown("path-refused" if state == "refused" else "no-file")
+    causes = {"refused": "path-refused", "missing": "no-file", "unsure": "several-files"}
+    if state in causes:
+        return None, None, unknown(causes[state])
     named = _named(part, kept)
     if len(named) == 3:
         return named
@@ -717,7 +753,7 @@ class PiNative:
             at = self._ctx.clock.now()
             if session.tool == "claude":
                 path, listed_as = session.transcript_path, (session.claude_session_id,)
-                identify = (claudenative.file_identity, path, self._claude_roots)
+                identify = (claudenative.file_identity, path, self._claude_roots, session.claude_session_id)
                 read = (claudenative.read_local, path, self._claude_roots, session.claude_session_id)
             else:
                 listed_as = ()
@@ -773,20 +809,14 @@ class PiNative:
             self._failing[host] = at
             log_event("pinative.remote_failed", host=host, **failure)
 
-    def _unsendable(self, session: Session) -> Reading | None:
-        """Why a Claude session of a remote is not named to its host's command, as the `unknown` reading that says
-        so; None for one that is, and for a Pi session. Its listing gives no transcript (`no-path`); the path is
-        not one that may reach a shell (`path-refused`, `readers.claudenative.remote_path_ok`); or it names
-        another session's file than the one the listing says the session now has (`stale-path`)."""
+    def _locator(self, session: Session) -> str | Reading | None:
+        """What names a Claude session of a remote to its host's command (`readers.claudenative.remote_locator`):
+        its transcript's path, or `@` and its Claude session's id where the listing gives no path that is its
+        own; or the `unknown` reading that says why it is not named at all. None for a Pi session."""
         from agent_inbox.readers import claudenative  # which imports this module
         if session.tool != "claude":
             return None
-        path = session.transcript_path
-        if not isinstance(path, str) or not path:
-            return unknown("no-path")
-        if not claudenative.remote_path_ok(path):
-            return unknown("path-refused")
-        return unknown("stale-path") if claudenative.stale(path, session.claude_session_id) else None
+        return claudenative.remote_locator(session.transcript_path, session.claude_session_id)
 
     def _chosen(self, sessions: list[Session]) -> list[Session]:
         """The sessions of `sessions` that one command reads: the longest unread first, one never read before
@@ -806,21 +836,22 @@ class PiNative:
 
     async def _refresh_remote(self, host: str, sessions: list[Session]) -> None:
         at = self._ctx.clock.now()
-        sendable = []
+        sendable, locators = [], {}
         for session in sessions:
-            reading = self._unsendable(session)
-            if reading is None:
-                sendable.append(session)
-            else:
-                self._readings[session.id], self._at[session.id] = reading, at
+            locator = self._locator(session)
+            if isinstance(locator, Reading):
+                self._readings[session.id], self._at[session.id] = locator, at
                 self._far.pop(session.id, None)
+            else:
+                sendable.append(session)
+                locators[session.id] = locator
         if not sendable:
             self._failing.pop(host, None)  # nothing of it is owed a read now
             return
         chosen = self._chosen(sendable)
         known = {session.id: (self._far[session.id][1] if session.id in self._far else None) for session in chosen}
         wanted = {session.id: known[session.id] for session in chosen if session.tool != "claude"}
-        claude = {session.id: (known[session.id], session.transcript_path) for session in chosen
+        claude = {session.id: (known[session.id], locators[session.id]) for session in chosen
                   if session.tool == "claude"}
         destination = self._ctx.catalog.destination(host)
         argv = None if destination is None else remote_argv(destination, wanted, claude)

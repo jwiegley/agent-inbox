@@ -44,7 +44,15 @@ parsed, and only its own `type` says what it is.
 must be one of Claude's own tree (`path_ok`), the file a regular file of this user's and no symbolic link, opened
 without following a link and without blocking, and the opened file the one that was listed. A path that names
 another session's file than the one the listing says the session now has, after `/clear`, `/branch` or a forked
-resume, is stale and proves nothing (`stale`). A session on another host is read by the Pi reader's one command a
+resume, is stale and is never read (`stale`).
+
+**A session listed with no path, or a stale one, is found by its name** (`find_transcript`). agent-deck lists some
+sessions with their Claude session's id and no `transcript_path`, and their files are there all the same:
+`<Claude session id>.jsonl`, directly inside a directory of `projects/` under a root, or under one of a root's own
+directories, a profile's (`<root>/projects/*/` and `<root>/*/projects/*/`). The file is taken where exactly one file
+has that name there; none, and more than one distinct file, prove nothing. No symbolic link is followed on the
+way, a root that is one among them, and no more than PROFILES_MOST entries of a root and PROJECTS_MOST project
+directories in all are looked at. A session on another host is read by the Pi reader's one command a
 host (`readers.pinative`), which takes a path for each Claude session; `remote_path_ok` says which paths may be
 given to it, and its script refuses every other whatever it is given.
 """
@@ -78,10 +86,13 @@ REMOTE_SESSION_BYTES = 2 * REMOTE_SENT_BYTES + 64 * 1024
 SPOKEN = r'"type"\s*:\s*"(?:assistant|user)"|"continuedInSessionId"'
 _SPOKEN = {bytes: re.compile(SPOKEN.encode()), str: re.compile(SPOKEN)}
 PATH_MOST = 1024  # the longest path that is read, or given to a remote shell
+PROFILES_MOST = 256  # the entries of a root that are looked at for a profile's directory
+PROJECTS_MOST = 4096  # the project directories, of every root and profile together, in which a name is looked for
 # Claude's own two trees under a home, in which alone a transcript is read (the reconnaissance's S).
 CLAUDE_ROOTS = (Path.home() / ".config" / "claude", Path.home() / ".claude")
 _UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 _NAME = re.compile(_UUID + r"\.jsonl")
+_ID = re.compile(_UUID)  # a Claude session's id: nothing else is made part of a path, or given to a remote shell
 # A path that may be given to a remote shell: absolute; each part of letters, digits and `. _ @ + -` alone, so that
 # it holds no space, no quote, no `$`, no backquote, no glob's character, no `;`, `|`, `&`, `<` or `>`, no
 # backslash, no colon (the command's own separator) and nothing beyond ASCII; a part `.config/claude` or `.claude`
@@ -245,6 +256,27 @@ def _parts_ok(path: str) -> bool:
     return len(path) <= PATH_MOST and not any(part in (".", "..", "") for part in path.split("/")[1:])
 
 
+def remote_locator(path: object, claude_id: object) -> str | Reading:
+    """What names the transcript of a session of another host to that host's command: the listing's `path` where
+    it may be given to a shell and is not stale; else `@` and the Claude session's id, by which the far script
+    looks for the file (`find_transcript`'s search, there), where the listing gives one in its form. Or the
+    `unknown` reading that says why the session is not named at all: `path-refused` for a path that is the
+    session's own and may not be given to a shell, `no-path` for no path, or a stale one, and no id to look by."""
+    usable = isinstance(path, str) and bool(path)
+    named = isinstance(claude_id, str) and _ID.fullmatch(claude_id) is not None
+    if usable and not stale(path, claude_id if isinstance(claude_id, str) else None):
+        return path if remote_path_ok(path) else unknown("path-refused")
+    return f"@{claude_id}" if named else unknown("no-path")
+
+
+def remote_locator_ok(locator: object) -> bool:
+    """Whether `locator` is one that a command line is made of: a path that may be given to a shell
+    (`remote_path_ok`), or `@` and a Claude session's id."""
+    if isinstance(locator, str) and locator.startswith("@"):
+        return _ID.fullmatch(locator[1:]) is not None
+    return remote_path_ok(locator)
+
+
 def remote_path_ok(path: object) -> bool:
     """Whether `path`, a remote listing's `transcript_path`, may be given to that host's shell (_REMOTE_PATH): an
     absolute path of safe characters alone, with a part `.config/claude` or `.claude`, no part `.` or `..`, none
@@ -266,7 +298,8 @@ def stale(path: str, claude_id: str | None) -> bool:
     """Whether `path` names another session's file than the one that the listing says the session now has: its
     name is not `claude_id` and `.jsonl`. After `/clear`, `/branch` or a forked resume the session writes a new
     file under a new id; a listing that names the new id beside the old path names a file that nobody writes any
-    more. A listing that names no id says nothing of it."""
+    more: it is never read, and the session's file is looked for by its name. A listing that names no id says
+    nothing of it."""
     return bool(claude_id) and path.rpartition("/")[2] != f"{claude_id}.jsonl"
 
 
@@ -289,6 +322,73 @@ def _listed(path: object, roots: Sequence[Path]) -> tuple[Path, os.stat_result] 
     if not stat.S_ISREG(listed.st_mode) or listed.st_uid != os.getuid():
         return unknown("file-not-owned")
     return Path(path), listed
+
+
+def _own_directory(path: Path) -> bool:
+    """Whether `path` is a directory of this user's and no symbolic link."""
+    try:
+        listed = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISDIR(listed.st_mode) and listed.st_uid == os.getuid()
+
+
+def find_transcript(roots: Sequence[Path], claude_id: object) -> tuple[Path, os.stat_result] | Reading:
+    """The transcript of the Claude session `claude_id`, found by its name (the module's "found by its name"),
+    with its status as listed; or the `unknown` reading that says why none is taken: `no-path` for an id that is no
+    Claude session's, which is made part of no path; `no-file` where no file has the name; `several-files` where
+    more than one distinct file has it, two names of one file being one; `too-many-directories` where the bounds
+    were met before every directory was looked at, so that one file found is not known to be the only one; and
+    `directory-unreadable`. A directory that is a symbolic link or not this user's is passed over, and so is a file
+    that is a link, no regular file, or not this user's."""
+    if not isinstance(claude_id, str) or _ID.fullmatch(claude_id) is None:
+        return unknown("no-path")
+    name, found, looked = f"{claude_id}.jsonl", {}, 0
+    for root in roots:
+        if not _own_directory(root):
+            continue
+        bases = [root]
+        try:
+            with os.scandir(root) as entries:
+                for examined, entry in enumerate(entries, 1):
+                    if examined > PROFILES_MOST:
+                        return unknown("too-many-directories")
+                    if entry.name != "projects" and not entry.name.startswith(".") and not entry.is_symlink():
+                        bases.append(Path(entry.path))
+            for base in bases:
+                projects = base / "projects"
+                if not (_own_directory(base) and _own_directory(projects)):
+                    continue
+                with os.scandir(projects) as entries:
+                    for entry in entries:
+                        looked += 1
+                        if looked > PROJECTS_MOST:
+                            return unknown("too-many-directories")
+                        project = Path(entry.path)
+                        if entry.is_symlink() or not _own_directory(project):
+                            continue
+                        try:
+                            listed = os.lstat(project / name)
+                        except OSError:
+                            continue
+                        if stat.S_ISREG(listed.st_mode) and listed.st_uid == os.getuid():
+                            found[(listed.st_dev, listed.st_ino)] = (project / name, listed)
+        except OSError:
+            return unknown("directory-unreadable")
+    if len(found) != 1:
+        return unknown("several-files" if found else "no-file")
+    return next(iter(found.values()))
+
+
+def _resolved(path: object, roots: Sequence[Path], claude_id: object) -> tuple[Path, os.stat_result] | Reading:
+    """The transcript of a session whose listing gives `path` and the Claude session `claude_id`, with its status
+    as listed: the file at the path, where the listing gives one that is not stale (`_listed`); else the file
+    found by the session's name (`find_transcript`), where the listing names a Claude session; else `no-path`."""
+    given = isinstance(path, str) and bool(path)
+    named = isinstance(claude_id, str) and bool(claude_id)
+    if given and not stale(path, claude_id if named else None):
+        return _listed(path, roots)
+    return find_transcript(roots, claude_id) if named else unknown("no-path")
 
 
 def read_file(path: Path, listed: os.stat_result) -> Reading:
@@ -324,22 +424,21 @@ def read_file(path: Path, listed: os.stat_result) -> Reading:
     return judge(tail_lines(data, whole=start == 0), whole=start == 0)
 
 
-def read_local(path: object, roots: Sequence[Path], claude_id: str | None) -> tuple[Reading, tuple | None]:
+def read_local(path: object, roots: Sequence[Path], claude_id: object) -> tuple[Reading, tuple | None]:
     """The reading of the session of this host whose listing gives `path` as its transcript and `claude_id` as its
-    Claude session, and the identity of the file that was read, its device, its inode, its size and its
-    modification time, None where none was."""
-    found = _listed(path, roots)
+    Claude session (`_resolved`), and the identity of the file that was read, its device, its inode, its size and
+    its modification time, None where none was."""
+    found = _resolved(path, roots, claude_id)
     if isinstance(found, Reading):
         return found, None
-    if stale(str(path), claude_id):
-        return unknown("stale-path"), None
     listed = found[1]
     return read_file(found[0], listed), (listed.st_dev, listed.st_ino, listed.st_size, listed.st_mtime_ns)
 
 
-def file_identity(path: object, roots: Sequence[Path]) -> tuple | None:
-    """The identity that `read_local` gives of the transcript as it now stands; None where it has none."""
-    found = _listed(path, roots)
+def file_identity(path: object, roots: Sequence[Path], claude_id: object = None) -> tuple | None:
+    """The identity that `read_local` gives of the session's transcript as it now stands; None where it has
+    none."""
+    found = _resolved(path, roots, claude_id)
     if isinstance(found, Reading):
         return None
     listed = found[1]
