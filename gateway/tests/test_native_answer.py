@@ -641,3 +641,60 @@ def test_an_answer_cut_off_before_a_key_is_not_sent_and_one_cut_off_after_is_unc
     assert settle_cut_off(ctx, stuck, ctx.clock.now()) == "uncertain"
     assert state(ctx)[0] == "uncertain" and [one["status"] for one in records(ctx)] == ["calling", "uncertain"]
     assert settle_cut_off(ctx, get_item(ctx.db, ID), ctx.clock.now()) is None
+
+
+def cut_at_first_look(ctx, pane):
+    """An answer accepted and its executor cancelled at its first look: the item left `sending`."""
+    async def go():
+        async def never(argv, **more):
+            await asyncio.Event().wait()
+        ctx.run_text = never
+        async with client_for(build_app(ctx)) as client:
+            ctx.answer_id = str(uuid.uuid4())
+            body = {"answer_id": ctx.answer_id, "choice": "2", "condition": None, "outbox": False, "path": "screen",
+                    "display_digest": get_item(ctx.db, ID)["display_digest"], "given_at": ts(ctx.clock.now()),
+                    "hold_ms": 0}
+            await signed(client, "POST", f"/v1/items/{ID}/answer", body=json.dumps(body).encode(),
+                         keyid=ctx.device + ".sig", scalar=1, created=int(ctx.clock.now()))
+            for _ in range(200):
+                await asyncio.sleep(0.01)
+                if get_item(ctx.db, ID)["state"] == "sending" and native._SENDING:
+                    break
+            await asyncio.sleep(0.05)
+            for task in list(ctx.holds._running):
+                task.cancel()
+            await asyncio.gather(*ctx.holds._running, return_exceptions=True)
+    run(go())
+    ctx.run_text = pane.local
+    assert get_item(ctx.db, ID)["state"] == "sending" and not native._SENDING
+
+
+def test_the_engines_tick_settles_an_answer_that_was_cut_off(tmp_path):
+    ctx, pane, item = made(tmp_path)
+    cut_at_first_look(ctx, pane)
+    told = []
+    ctx.engine.listeners.append(lambda item_id, winner: told.append(item_id))
+    run(ctx.engine.tick())
+    assert state(ctx) == ("open", "blocking", None) and receipt(ctx)["code"] == "not_sent" and told == [ID]
+    assert pane.keys == []
+
+
+def test_a_start_settles_an_answer_that_a_stop_cut_off(tmp_path):
+    from agent_inbox import server
+    ctx, pane, item = made(tmp_path)
+    cut_at_first_look(ctx, pane)
+    server._settle_native_answers(ctx, ctx.clock.now())
+    assert state(ctx) == ("open", "blocking", None) and receipt(ctx)["code"] == "not_sent" and pane.keys == []
+
+
+def test_an_answer_that_its_executor_still_holds_is_left_to_it(tmp_path):
+    ctx, pane, item = made(tmp_path)
+    cut_at_first_look(ctx, pane)
+    stuck = get_item(ctx.db, ID)
+    native._SENDING[(ctx.device, ctx.answer_id)] = ctx.clock.monotonic()
+    try:
+        assert settle_cut_off(ctx, stuck, ctx.clock.now()) is None and state(ctx)[0] == "sending"
+        ctx.clock.advance(native.SENDING_BOUND_S + 1)                # but not for ever
+        assert settle_cut_off(ctx, stuck, ctx.clock.now()) == "refused"
+    finally:
+        native._SENDING.clear()

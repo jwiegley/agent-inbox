@@ -94,12 +94,13 @@ from agent_inbox.executors.conductor import (REPLY_KEY, _turn_of, _with_reply, c
                                              made_chat, match_replies, sent_again, session_of_conductor)
 from agent_inbox.executors.declared import settle_cut_off as settle_declared_cut_off
 from agent_inbox.executors.discussion import note_held, settle_left
+from agent_inbox.executors.native import settle_cut_off as settle_native_cut_off
 from agent_inbox.executors.router import EXPIRED
 from agent_inbox.executors.steward import answer_in_call, sent_answer, settle, settle_cut_off
 from agent_inbox.ids import STEWARD
 from agent_inbox.lifecycle import ESCAPES_KEPT, close, reopen, stream_of
 from agent_inbox.logrule import log_event
-from agent_inbox.piasks import NativeAsks
+from agent_inbox.piasks import NativeAsks, is_native
 from agent_inbox.readers.catalog import REMOTE_TIMEOUT_S, Session
 from agent_inbox.readers.discussions import ACTIVE, Discussion, Turn
 from agent_inbox.readers.routerstore import RouterRow
@@ -314,7 +315,8 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         first start lasts, then its count of the stores read (`_first_start`); then the conductor route's replies
         (`_match_replies`), and the steward answers that they and the stewards' files, read again after them, settle
         (`_settle_steward_answers`); then the declared polls' answers whose executor was cut off
-        (`_settle_declared_answers`); then John's discussion messages left `sending` (`_settle_messages`); then the
+        (`_settle_declared_answers`), and those to the Pi sessions' own questions (`_settle_native_answers`, C8.15);
+        then John's discussion messages left `sending` (`_settle_messages`); then the
         rules of withdrawal and the timers, in their order (`Withdrawal._withdraw`); then the sweep of the held Chats
         that rule 1, or an applier, closed answered without opening their chats (`_sweep_held_chats`); then the
         gateway's health checks (`_check_health`); and last the snapshot fed to the fleet collector (`_feed_fleet`),
@@ -354,6 +356,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         await self._match_replies(snap.now)
         await self._settle_steward_answers(snap.now)
         self._settle_declared_answers(snap.now)
+        self._settle_native_answers(snap.now)
         await self._settle_messages()
         await self._withdraw(snap)
         await self._sweep_held_chats(snap.now)
@@ -865,6 +868,29 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
                     self._tell(item["id"], None)
             except Exception as error:
                 log_event("declared.settle_failed", item=item["id"], error=type(error).__name__.lower())
+        return written
+
+    def _settle_native_answers(self, now: float) -> list[dict]:
+        """Each Pi call's own item still `sending` whose answer no executor of this process holds any more, settled
+        from the audit's records of it (`executors.native.settle_cut_off`; C8.15): `Not sent`, the item back `open`
+        in its run, where no key was sent, and `Uncertain: check the session` where one may have been; never sent
+        again; and the listeners told that it left `sending`. The items that left `sending` are returned. One that
+        cannot be settled is logged as `native.settle_failed`, and keeps no other from its settle."""
+        written = []
+        for item in open_items(self.ctx.db):
+            if not is_native(item) or item["state"] != "sending":
+                continue
+            try:
+                if settle_native_cut_off(self.ctx, item, now) is None:
+                    continue
+                stored = get_item(self.ctx.db, item["id"])
+                if stored["rev"] != item["rev"]:
+                    self._report["updated"] += 1
+                if stored["state"] != "sending":
+                    written.append(stored)
+                    self._tell(item["id"], None)
+            except Exception as error:
+                log_event("native.settle_failed", item=item["id"], error=type(error).__name__.lower())
         return written
 
     def _answer_in_call(self, item: dict) -> bool:
