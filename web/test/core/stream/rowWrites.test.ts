@@ -242,6 +242,9 @@ describe("a row's writes are made on the row as it is drawn (U4)", () => {
   // list's settle time the row's controls that start a write wait, and no
   // button, no item of its menu, no swipe and no key writes anything: a digit
   // only selects the row, since the words it would answer came that instant.
+  // Since J82 the answers come under the row's lines, in the list's flow: the
+  // row under it stands lower by as much, and its own controls wait with it
+  // (stillness.ts, a row that grows taller where it stands).
   it("theAnswersOfARowWhoseTextHasJustComeAreHeldFromEveryWayToAWrite", () => {
     const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
     const withheld = item("c17-positron", { risk: { ...item("c17-positron").risk, level: "routine" } });
@@ -253,7 +256,7 @@ describe("a row's writes are made on the row as it is drawn (U4)", () => {
     // The text arrives, and the screen draws the row with its answers.
     screen.rowCopies = new Map([[POSITRON, fetched]]);
     screen.draw();
-    expect([screen.drawn.digestMovesOf(POSITRON), screen.rows.item(POSITRON)?.withheld, screen.rows.waits(POSITRON), screen.rows.waits(SECOND)]).toEqual([0, false, true, false]);
+    expect([screen.drawn.digestMovesOf(POSITRON), screen.rows.item(POSITRON)?.withheld, screen.rows.waits(POSITRON), screen.rows.waits(SECOND)]).toEqual([0, false, true, true]);
     screen.hover(POSITRON);
     screen.rows.act(POSITRON, retry, CLICK);
     screen.rows.act(POSITRON, retry, MENU);

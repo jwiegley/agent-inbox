@@ -8,10 +8,10 @@ import { DrawnStream } from "../../../src/core/stream/drawn";
 import { NO_MARKS } from "../../../src/core/stream/local";
 import type { LocalState } from "../../../src/core/stream/local";
 import { StreamModel } from "../../../src/core/stream/model";
-import { offeredWrites, rowActions } from "../../../src/core/stream/rowActions";
+import { offeredWrites, rowActions, rowButtons } from "../../../src/core/stream/rowActions";
 import { streamScreen } from "../../../src/core/stream/screen";
 import type { ScreenRow } from "../../../src/core/stream/screen";
-import { CHANGED_SETTLE_MS, LIST_SETTLE_MS, menuStands, placesIn, placesOf, RowStillness } from "../../../src/core/stream/stillness";
+import { blocksOf, CHANGED_SETTLE_MS, LIST_SETTLE_MS, menuStands, placesIn, placesOf, RowStillness } from "../../../src/core/stream/stillness";
 import type { RowPress } from "../../../src/core/stream/stillness";
 import { decodeHealth } from "../../../src/core/wire/health";
 import type { Health } from "../../../src/core/wire/health";
@@ -48,6 +48,9 @@ const RELEASE: RowPress = { by: "swipe", clicks: 0 }, KEY: RowPress = { by: "key
 // (rowWrites.ts): of the item the row is drawn from, under no mark of the
 // device's and with the full swipe on.
 const writesOf = (row: Extract<ScreenRow, { type: "item" }>): string[] => offeredWrites(rowActions(row.item, NO_MARKS, true, row.grouped));
+// The blocks a row is drawn of, as the rows' writes tell the stillness of them: its line, its marks and the option
+// buttons that the same actions give it, under the device's marks `local`.
+const drawnOf = (local: LocalState) => (row: Extract<ScreenRow, { type: "item" }>): string => blocksOf(row, rowButtons(rowActions(row.item, local, true, row.grouped)).options);
 
 // The list as the stream's screen draws it: a model, what the screen draws of
 // it, and the stillness the screen keeps, noted at each drawing.
@@ -59,6 +62,8 @@ class List {
   // The Positron copies with their text that the rows hold, by item id.
   copies = new Map<string, Item>();
   now = T0;
+  // The device's marks as the model last took them, under which the rows are drawn.
+  #local: LocalState = NO_MARKS;
   // Where the pointer was last put: each move of it is to a point it was not at.
   #x = 0;
 
@@ -66,14 +71,15 @@ class List {
   update(items: Item[], local: LocalState = NO_MARKS, health: Health | null = null, fingerDown = false): void {
     this.model.update(items, counts, health, local);
     this.drawn.update(this.model, fingerDown, () => null);
+    this.#local = local;
     this.draw();
   }
 
   // One drawing, as the age's tick or a row's fade makes one: the rows as they stand.
   draw(): void {
-    const screen = streamScreen({ view: this.model.view.get(), drawn: this.drawn, local: NO_MARKS, rowCopies: this.copies, openGroups: this.open, synced: true, lastSyncedMs: T0,
+    const screen = streamScreen({ view: this.model.view.get(), drawn: this.drawn, local: this.#local, rowCopies: this.copies, openGroups: this.open, synced: true, lastSyncedMs: T0,
       nowMs: this.now, timeZone: LA });
-    this.still.note(placesOf(screen, (id) => this.drawn.digestMovesOf(id), writesOf), this.now, placesIn(screen));
+    this.still.note(placesOf(screen, (id) => this.drawn.digestMovesOf(id), writesOf, drawnOf(this.#local)), this.now, placesIn(screen));
   }
 
   // The clock moves on by `ms`.
@@ -484,6 +490,9 @@ describe("the list's stillness after its own rows move (U13)", () => {
     expect(placesOf(screen(["unreachable-questions-clio"]), (id) => (id === CLIO_MENU ? 2 : 0), writesOf)).toEqual([
       { id: POLL, place: 1, moves: 0, writes: POLL_WRITES }, { id: CLIO_MENU, place: 3, moves: 2, writes: ["read", "notAQuestion"] },
       { id: NOTICE, place: 4, moves: 0, writes: ["read"] }]);
+    // And with the blocks each row is drawn of, where the screen names them: the poll its line and its three options, the notice its line alone.
+    expect(placesOf(screen([]), () => 0, writesOf, drawnOf(NO_MARKS)).map((row) => row.blocks)).toEqual([
+      JSON.stringify([true, false, first.options!.map((option) => option.label)]), JSON.stringify([true, false, []])]);
     expect(LIST_SETTLE_MS).toBe(500);
   });
 });
@@ -524,8 +533,14 @@ describe("a row whose version changed under John (U2, U17)", () => {
   // of place alone hold nothing under this rule: the place has its own.
   it("aChangeWithTheSameDigestOrOfPlaceAloneHoldsNothingUnderThisRule", () => {
     const list = settled([first, second, third]);
-    list.update([{ ...first, rev: first.rev + 1 }, second, third], { ...NO_MARKS, opened: new Set([POLL]), queued: new Set([SECOND]) });
+    list.update([{ ...first, rev: first.rev + 1 }, second, third], { ...NO_MARKS, opened: new Set([POLL]) });
     expect([POLL, SECOND].map((id) => [list.changed(id), list.waiting(id), list.takes(id, CLICK), list.takes(id, KEY)])).toEqual([[false, false, true, true], [false, false, true, true]]);
+    // A mark that takes a row's options, as `queued` does, is no change of its version either: the row is drawn of
+    // other blocks, which the place's rule holds the list for (below, "a row that grows taller or shorter").
+    list.update([{ ...first, rev: first.rev + 1 }, second, third], { ...NO_MARKS, opened: new Set([POLL]), queued: new Set([SECOND]) });
+    expect([POLL, SECOND].map((id) => [list.changed(id), list.takes(id, KEY)])).toEqual([[false, true], [false, true]]);
+    list.pass(LIST_SETTLE_MS);
+    list.draw();
     // The row above leaves: the place's rule holds the rows that moved, and a key is taken.
     list.update([{ ...first, rev: first.rev + 1 }, second, third], { ...NO_MARKS, sending: new Set([POLL]) });
     expect([list.changed(SECOND), list.waiting(SECOND), list.takes(SECOND, KEY)]).toEqual([false, true, true]);
@@ -689,8 +704,9 @@ describe("a row whose writes grow in place (D1)", () => {
       list.hover(POSITRON);
       expect(list.waiting(POSITRON), String(ms)).toBe(true);
       for (const press of PRESSES) expect(list.takes(POSITRON, press), ms + " " + press.by).toBe(false);
-      // The row beside it grew nothing, and takes what it took.
-      expect([list.waiting(SECOND), list.takes(SECOND, CLICK), list.takes(SECOND, KEY)], String(ms)).toEqual([false, true, true]);
+      // The row under it grew nothing, and stands lower by the line and the options that came (J82): it waits as a
+      // row that has just come to its place, and takes a key, which no place holds.
+      expect([list.waiting(SECOND), list.takes(SECOND, CLICK), list.takes(SECOND, KEY)], String(ms)).toEqual([true, false, true]);
     }
     // Once the time has passed: the menu, a swipe and a key as they are, and a button once the pointer has moved over the row as it now is.
     const list = waitingForItsText();
@@ -721,10 +737,13 @@ describe("a row whose writes grow in place (D1)", () => {
     list.copies = new Map([[POSITRON, { ...fetched, rev: fetched.rev + 1, context: "Shard 12 failed twice." }]]);
     list.draw();
     expect([list.waiting(POSITRON), ...PRESSES.map((press) => list.takes(POSITRON, press))]).toEqual([false, true, true, true, true, true, true]);
-    // The text goes, at a purge: the answers go, and Open stands where they stood. Mark read and Not a question, which stay, are not held.
+    // The text goes, at a purge: the answers go, and this rule holds nothing, so a key is taken. The row is shorter
+    // by its line and its options, though, and stands as one that has just come to its place, as the row under it
+    // does (J82): Mark read and Not a question, which stay, wait for the list's settle time.
     list.copies = new Map();
     list.draw();
-    expect([list.waiting(POSITRON), ...PRESSES.map((press) => list.takes(POSITRON, press))]).toEqual([false, true, true, true, true, true, true]);
+    expect([list.still.grew(POSITRON, list.now), list.waiting(POSITRON), ...PRESSES.map((press) => list.takes(POSITRON, press))]).toEqual([false, true, false, false, false, false, false, true]);
+    expect([list.waiting(SECOND), list.takes(SECOND, CLICK), list.takes(SECOND, KEY)]).toEqual([true, false, true]);
     // And it comes back: they are held anew.
     list.pass(60_000);
     list.copies = new Map([[POSITRON, fetched]]);
@@ -749,9 +768,96 @@ describe("a row whose writes grow in place (D1)", () => {
     // The same digest, as a test may have it: only what the row offers has changed.
     list.update([first, second]);
     expect([list.drawn.digestMovesOf(POLL), list.changed(POLL), list.waiting(POLL), list.takes(POLL, CLICK), list.takes(POLL, KEY)]).toEqual([0, false, true, false, false]);
-    // And one that is disabled in place holds nothing.
+    // And one that is disabled in place holds nothing under this rule: a key is taken. Its button goes from the
+    // row's options, which is another block than the row was drawn of, and the place's rule holds the list (J82).
     const other = settled([first, second]);
     other.update([narrow, second]);
-    expect([other.waiting(POLL), other.takes(POLL, CLICK), other.takes(POLL, KEY)]).toEqual([false, true, true]);
+    expect([other.still.grew(POLL, other.now), other.waiting(POLL), other.takes(POLL, CLICK), other.takes(POLL, KEY)]).toEqual([false, true, false, true]);
+  });
+
+  // J82: a question's options stand in the list's flow, under the row's lines, and a row is as tall as the blocks
+  // it is drawn of. What makes a row taller or shorter where it stands moves every row under it, each in its place
+  // and none gone, and at the list's end the rows above it too: every row that stays is held, as when a row leaves.
+  describe("a row that grows taller or shorter where it stands (J82)", () => {
+    const BUTTON0 = { by: "button", clicks: 0 } as const;
+
+    it("theTextThatComesToAPositronRowHoldsEveryRowThatStays", () => {
+      // The Positron row is the newest and stands first; two polls stand under it.
+      const list = settled([withheld, first, second]);
+      expect(list.model.displayedIds).toEqual([POSITRON, POLL, SECOND]);
+      expect([POLL, SECOND].map((id) => [list.waiting(id), list.takes(id, CLICK)])).toEqual([[false, true], [false, true]]);
+      list.copies = new Map([[POSITRON, fetched]]);
+      list.draw();
+      // No row left and none changed its place or its version: the rows under the one that grew are held all the same.
+      expect(list.model.displayedIds).toEqual([POSITRON, POLL, SECOND]);
+      for (const id of [POLL, SECOND]) {
+        expect([list.changed(id), list.still.grew(id, list.now), list.waiting(id)], id).toEqual([false, false, true]);
+        for (const press of [CLICK, BUTTON0, MENU, SWIPED, RELEASE]) expect(list.takes(id, press), id + " " + press.by).toBe(false);
+        expect(list.takes(id, KEY), id).toBe(true);
+      }
+      expect(list.still.waitsFor(list.now)).toBe(LIST_SETTLE_MS);
+      // A drawing made meanwhile begins no wait again; and once the time has passed, a button takes a pointer's
+      // click only once the pointer has moved over the row where it now stands.
+      list.pass(LIST_SETTLE_MS - 1);
+      list.draw();
+      expect([list.waiting(POLL), list.waiting(SECOND)]).toEqual([true, true]);
+      list.pass(1);
+      list.draw();
+      expect([POLL, SECOND].map((id) => [list.waiting(id), list.takes(id, MENU), list.takes(id, RELEASE), list.takes(id, CLICK)])).toEqual([[false, true, true, false], [false, true, true, false]]);
+      list.hover(SECOND);
+      expect([list.takes(POLL, CLICK), list.takes(SECOND, CLICK)]).toEqual([false, true]);
+    });
+
+    it("anAnswerQueuedWithNoNetworkTakesItsRowsOptionsAndHoldsTheRowsAboveAndUnderIt", () => {
+      const list = settled([first, second, third]);
+      list.update([first, second, third], { ...NO_MARKS, queued: new Set([SECOND]) });
+      // The row stays, with its mark and without its options: shorter where it stands.
+      expect(list.model.displayedIds).toEqual([POLL, SECOND, THIRD]);
+      expect([POLL, SECOND, THIRD].map((id) => [list.waiting(id), list.takes(id, CLICK), list.takes(id, SWIPED)])).toEqual([[true, false, false], [true, false, false], [true, false, false]]);
+      list.pass(LIST_SETTLE_MS);
+      list.draw();
+      list.hover(THIRD);
+      expect([list.waiting(THIRD), list.takes(THIRD, CLICK), list.takes(POLL, CLICK)]).toEqual([false, true, false]);
+      // The mark goes again, as the answer is sent or dropped: taller where it stands, and the list is held anew.
+      list.update([first, second, third]);
+      expect([list.waiting(POLL), list.waiting(THIRD), list.takes(THIRD, CLICK)]).toEqual([true, true, false]);
+    });
+
+    it("aRowDrawnOfTheSameBlocksHoldsNoOtherRowAndAListThatNamesNoBlocksHoldsNothingByThem", () => {
+      // Other words in the same blocks, as a form's next step brings them: the row itself waits for its changed
+      // version, and the rows beside it stand where they stood.
+      const list = settled([first, second, third]);
+      list.update([{ ...first, rev: first.rev + 1, ask: "Drop the staging tables too?", display_digest: "a".repeat(64) }, second, third]);
+      expect([list.changed(POLL), list.waiting(POLL), list.waiting(SECOND), list.takes(SECOND, CLICK), list.waiting(THIRD)]).toEqual([true, true, false, true, false]);
+      // The age's tick, a fade, a mark that draws no block: a drawing of the same blocks holds nothing.
+      list.pass(CHANGED_SETTLE_MS);
+      list.update([{ ...first, rev: first.rev + 1, ask: "Drop the staging tables too?", display_digest: "a".repeat(64) }, second, third], { ...NO_MARKS, opened: new Set([POLL, SECOND]) });
+      expect([POLL, SECOND, THIRD].map((id) => list.waiting(id))).toEqual([false, false, false]);
+      // History's rows name no blocks, and are of one make: nothing is held by them, drawing after drawing.
+      const still = new RowStillness();
+      const rows = [{ id: "a", place: 0, moves: 0, writes: ["unread"] }, { id: "b", place: 1, moves: 0, writes: ["unread"] }];
+      still.note(rows, T0, 2);
+      still.note(rows, T0 + LIST_SETTLE_MS, 2);
+      still.note(rows, T0 + LIST_SETTLE_MS + 1, 2);
+      expect([still.waiting("a", T0 + LIST_SETTLE_MS + 1), still.waiting("b", T0 + LIST_SETTLE_MS + 1)]).toEqual([false, false]);
+    });
+
+    it("theBlocksOfARowAreItsLineItsMarksAndItsOptionButtons", () => {
+      const list = new List();
+      const drawnAs = (items: Item[], local: LocalState, copies: Map<string, Item> = new Map()): (string | undefined)[] => {
+        list.model.update(items, counts, null, local);
+        list.drawn.update(list.model, false, () => null);
+        const screen = streamScreen({ view: list.model.view.get(), drawn: list.drawn, local, rowCopies: copies, openGroups: new Set(), synced: true, lastSyncedMs: T0, nowMs: T0, timeZone: LA });
+        return placesOf(screen, () => 0, writesOf, drawnOf(local)).map((row) => row.blocks);
+      };
+      const options = first.options!.map((option) => option.label);
+      // A Positron row before its text: its first line alone. With its text: its line, and its two options under their words.
+      expect(drawnAs([withheld, first], NO_MARKS)).toEqual([JSON.stringify([false, false, []]), JSON.stringify([true, false, options])]);
+      expect(drawnAs([withheld, first], NO_MARKS, new Map([[POSITRON, fetched]]))).toEqual([JSON.stringify([true, false, text.options.map((option) => option.label)]), JSON.stringify([true, false, options])]);
+      // A queued answer: the line of its mark, and no option. A fifth option: the first four, and More options.
+      expect(drawnAs([first], { ...NO_MARKS, queued: new Set([POLL]) })).toEqual([JSON.stringify([true, true, []])]);
+      const five = [...first.options!, { ...first.options![0]!, key: "4", label: "Fourth" }, { ...first.options![0]!, key: "5", label: "Fifth" }];
+      expect(drawnAs([{ ...first, options: five }], NO_MARKS)).toEqual([JSON.stringify([true, false, [...options, "Fourth", "more"]])]);
+    });
   });
 });

@@ -58,8 +58,8 @@
 // alone, hold nothing under this rule.
 //
 // And a row's writes can grow where it stands, under the same digest: a
-// routine Positron item's row is drawn withheld, with Open where its answers
-// will be, and when its text arrives the answers take that spot (the
+// routine Positron item's row is drawn withheld, with Open and no answer,
+// and when its text arrives its answers come, under its lines since J82 (the
 // screens' fix wave, slice T). The screen tells this record which writes
 // each row offers (placesOf), and a row that offers one it did not offer at
 // the drawing before is held as a row that has just come to its place: its
@@ -69,8 +69,29 @@
 // the same time in this case, since the words it would answer are new. A row
 // whose writes shrink, or stay as they were, holds nothing under this rule.
 //
+// And a row can move while every row keeps its place and none leaves (J82;
+// the integration pass of the Inbox page's three sections). A question's
+// options stand in the list's flow, as buttons under the row's lines, and a
+// row is as tall as the blocks it is drawn of: its line, its marks and its
+// options. A Positron row is drawn withheld, of its first line alone, and
+// when its text arrives its line and its options come under it; an answer
+// queued with no network takes a row's options away; a mark comes or goes.
+// Each makes the row taller or shorter where it stands, and every row under
+// it stands lower or higher by as much, under a pointer at rest, an option
+// button of its own where another row's control stood a moment before; and
+// where the list is scrolled to its end, a row that grew shorter lets the
+// rows above it down, as a row that left does. The screen tells this record
+// which blocks each row is drawn of (blocksOf), and whenever a row that
+// stays is drawn of other blocks than in the drawing before, every row that
+// stays is held as one that has just come to its place, that row among
+// them: its controls that start a write wait for LIST_SETTLE_MS, and a
+// button takes a pointer's click only once the pointer has moved over the
+// row again. A row whose words alone change is drawn of the same blocks,
+// and holds nothing under this rule.
+//
 // Time is the page's clock, handed in. Nothing here is drawn or timed: the
 // screen draws again once a wait has had its time (waitsFor).
+import type { RowAction } from "./rowActions";
 import type { ScreenRow, StreamScreenModel } from "./screen";
 
 // How long a row's controls that start a write wait once the row has come to
@@ -101,8 +122,23 @@ export type RowPress = { by: "button" | "menu" | "swipe"; clicks: number } | { b
 // An item's row, the place it is drawn at, how many times its version has
 // moved, as the drawn stream counts the moves of its item's served digest
 // (DrawnStream's digestMovesOf), and the writes the row offers as it is
-// drawn, each by its word (rowActions.ts, offeredWrites).
-export interface PlacedRow { id: string; place: number; moves: number; writes: readonly string[] }
+// drawn, each by its word (rowActions.ts, offeredWrites). And, where the
+// list's rows are not all of one make, the blocks the row is drawn of
+// (blocksOf); a list that names none, as History's, has rows of one height
+// each, and holds nothing by them.
+export interface PlacedRow { id: string; place: number; moves: number; writes: readonly string[]; blocks?: string }
+
+// The blocks a row of the stream is drawn of under its first line, as one
+// word (Row.tsx): whether it has its line, whether it has the line of its
+// marks, where the reason it is dimmed for stands too, and its option
+// buttons, each by what it shows, `options` being what the row's actions
+// offer as buttons (rowActions.ts, rowButtons). Two drawings of a row under
+// one word are of one height, but for a line that wraps; under two words the
+// row is taller or shorter by a block, and the rows under it have moved.
+export function blocksOf(row: Extract<ScreenRow, { type: "item" }>, options: readonly RowAction[]): string {
+  const shown = options.map((action) => (action.type === "answer" ? action.title : action.type));
+  return JSON.stringify([row.row.line !== null, row.row.marks.length > 0 || row.row.dimmed !== null, shown]);
+}
 
 // A row's menu that stands open: its item's id, and how many times the row's
 // version had moved when the menu was opened.
@@ -123,14 +159,18 @@ export function menuStands(menu: OpenMenu, moves: number | null): boolean {
 // drawn: the filter's bar where there is one, then each section's rows, a group's
 // row and, while it is open, each row inside it. A row kept after its item
 // left and the outbox's row hold a place and are no item's. `movesOf` gives
-// how many times an item's version has moved, and `writesOf` the writes an
-// item's row offers as it is drawn.
-export function placesOf(screen: StreamScreenModel, movesOf: (id: string) => number, writesOf: (row: Extract<ScreenRow, { type: "item" }>) => readonly string[]): PlacedRow[] {
+// how many times an item's version has moved, `writesOf` the writes an
+// item's row offers as it is drawn, and `drawnOf`, where it is given, the
+// blocks the row is drawn of (blocksOf).
+export function placesOf(
+  screen: StreamScreenModel, movesOf: (id: string) => number, writesOf: (row: Extract<ScreenRow, { type: "item" }>) => readonly string[],
+  drawnOf?: (row: Extract<ScreenRow, { type: "item" }>) => string,
+): PlacedRow[] {
   const placed: PlacedRow[] = [];
   let place = screen.filterBar === null ? 0 : 1;
   const walk = (rows: readonly ScreenRow[]): void => {
     for (const row of rows) {
-      if (row.type === "item") placed.push({ id: row.itemId, place, moves: movesOf(row.itemId), writes: writesOf(row) });
+      if (row.type === "item") placed.push({ id: row.itemId, place, moves: movesOf(row.itemId), writes: writesOf(row), ...(drawnOf === undefined ? {} : { blocks: drawnOf(row) }) });
       place += 1;
       if (row.type === "group") walk(row.rows);
     }
@@ -160,8 +200,9 @@ export function placesIn(screen: StreamScreenModel): number {
 // has moved over it since, how many times its version has moved, and when it
 // last did, null for a row whose version has not moved while it was drawn;
 // the writes it offered, and when they last grew where it stood, null for a
-// row whose writes have not grown while it was drawn.
-interface Still { place: number; since: number; moved: boolean; moves: number; changedAt: number | null; writes: ReadonlySet<string>; grewAt: number | null }
+// row whose writes have not grown while it was drawn; and the blocks it was
+// drawn of, where the list names them.
+interface Still { place: number; since: number; moved: boolean; moves: number; changedAt: number | null; writes: ReadonlySet<string>; grewAt: number | null; blocks: string | undefined }
 
 export class RowStillness {
   // Each item's row as last noted, by the item's id.
@@ -180,24 +221,30 @@ export class RowStillness {
   // the list has lost a row since the drawing before, every row that stays
   // holds its place from now, whatever place it kept: an item's row that is
   // drawn no more, or, by `places`, the count of the list's places
-  // (placesIn), a row that was no item's, as a kept row that has gone. A
+  // (placesIn), a row that was no item's, as a kept row that has gone. So
+  // does it where a row that stays is drawn of other blocks than in the
+  // drawing before, taller or shorter where it stands (blocksOf). A
   // clock that went back starts the times of a row that stays again, so that
   // no wait outlasts its length.
   note(rows: readonly PlacedRow[], nowMs: number, places: number | null = null): void {
     const drawn = new Set(rows.map((row) => row.id));
     const left = [...this.#rows.keys()].some((id) => !drawn.has(id)) || (places !== null && this.#places !== null && places < this.#places);
+    const resized = rows.some((row) => {
+      const before = this.#rows.get(row.id);
+      return before !== undefined && before.blocks !== row.blocks;
+    });
     this.#places = places;
     const next = new Map<string, Still>();
-    for (const { id, place, moves, writes } of rows) {
+    for (const { id, place, moves, writes, blocks } of rows) {
       const before = this.#rows.get(id);
       const grew = before !== undefined && writes.some((write) => !before.writes.has(write));
-      const stays = before !== undefined && before.place === place && !grew && !left;
+      const stays = before !== undefined && before.place === place && !grew && !left && !resized;
       let changedAt = before?.changedAt ?? null;
       if (before !== undefined && before.moves !== moves) changedAt = nowMs;
       else if (changedAt !== null && changedAt > nowMs) changedAt = nowMs;
       let grewAt = before?.grewAt ?? null;
       if (grew || (grewAt !== null && grewAt > nowMs)) grewAt = nowMs;
-      next.set(id, { place, since: stays && before.since <= nowMs ? before.since : nowMs, moved: stays && before.moved, moves, changedAt, writes: new Set(writes), grewAt });
+      next.set(id, { place, since: stays && before.since <= nowMs ? before.since : nowMs, moved: stays && before.moved, moves, changedAt, writes: new Set(writes), grewAt, blocks });
     }
     this.#rows = next;
   }
