@@ -470,12 +470,28 @@ test("aRowsButtonsAndMenuWithoutTouch", async ({ page }, info) => {
   await openStream(page);
   const menu = question(page, "dev-menu"), buttons = menu.locator(".row-actions"), items = menu.getByTestId("row-menu").getByTestId("menu-item");
   await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
-  // The row's own buttons are there for a pointer that hovers, and not before it does.
+  // The row's own buttons are there for a pointer that hovers, and not before it does. They stand where the row's
+  // age stands, at the end of its first line: while they are shown the age is not drawn, so that no icon of theirs
+  // is drawn over it, and it is back, at its place, when they go.
+  const age = menu.locator(".row-age");
+  const overTheAge = (): Promise<boolean> => menu.evaluate((row) => {
+    const under = row.querySelector(".row-age")?.getBoundingClientRect();
+    if (under === undefined) throw new Error("the row has no age");
+    return [...row.querySelectorAll(".row-actions button")].some((button) => {
+      const box = button.getBoundingClientRect();
+      return box.left < under.right && box.right > under.left && box.top < under.bottom && box.bottom > under.top;
+    });
+  });
   await page.mouse.move(2, 2);
   await expect(buttons).toHaveCSS("opacity", "0");
+  await expect(age).toHaveCSS("visibility", "visible");
+  const ageAt = await age.boundingBox();
   await menu.hover();
   await expect(buttons).toHaveCSS("opacity", "1");
   await expect(buttons).toHaveCSS("pointer-events", "auto");
+  expect(await overTheAge(), "a button at the row's end stands where the age stands").toBe(true);
+  await expect(age, "the age is not drawn under the row's buttons").toHaveCSS("visibility", "hidden");
+  expect(await age.boundingBox(), "the age keeps its room").toEqual(ageAt);
   expect(await menu.getByTestId("row-action").evaluateAll((all) => all.map((one) => one.getAttribute("data-action")))).toEqual(["answer:1", "answer:2", "read"]);
   // More opens the row's menu.
   await menu.getByTestId("row-more").click();
@@ -625,6 +641,18 @@ test("aTapOnAnOptionButtonAnswersUnderTheHoldAndARiskyRowHasNone", async ({ page
     return [inside, document.documentElement.scrollWidth <= document.documentElement.clientWidth];
   });
   expect(fits, "the options inside their row, and no scroll sideways").toEqual([true, true]);
+  // At every width the first option begins under the question it answers, where the row's line begins, and two
+  // options on one line stand apart by half the root's size of type, 8 CSS pixels as a browser has it: each a
+  // target of its own.
+  const laid = await menu.evaluate((row) => {
+    const words = row.querySelector('[data-testid="row-line"]')?.getBoundingClientRect();
+    const boxes = [...row.querySelectorAll('[data-testid="row-options"] button')].map((button) => button.getBoundingClientRect());
+    const [first, second] = boxes;
+    if (words === undefined || first === undefined || second === undefined) throw new Error("the row's line or its options are not drawn");
+    return { begins: first.left - words.left, sameLine: Math.abs(first.top - second.top) < 1, apart: second.left - first.right, unit: Number.parseFloat(getComputedStyle(document.documentElement).fontSize) / 2 };
+  });
+  expect(Math.abs(laid.begins), "the first option begins where the row's line begins: " + JSON.stringify(laid)).toBeLessThanOrEqual(2);
+  expect([laid.sameLine, laid.apart >= laid.unit - 0.5], "dev-menu's two options stand on one line, half a rem apart: " + JSON.stringify(laid)).toEqual([true, true]);
   // A row that has just come to its place takes no write for the list's settle time.
   await waitedOut(page, LIST_SETTLE_MS);
   if (!phone) {

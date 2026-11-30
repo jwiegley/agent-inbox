@@ -1209,12 +1209,24 @@ describe("base.css", () => {
     expectDecls(base, ".row > .btn--row:hover", { "background-color": "transparent" }, HOVER);
     expect(all.filter((one) => /^\.row\b/.test(one.selector) && one.selector.includes(":hover") && "background-color" in one.decls).map((rule) => [rule.selector, rule.decls["background-color"]]))
       .toEqual([[".row > .btn--row:hover", "transparent"]]);
-    expect(all.filter((one) => one.selector.includes(".row-actions")).map((rule) => [rule.selector, rule.media, rule.decls["opacity"], rule.decls["pointer-events"]])).toEqual([
+    // The rules of the row's own buttons are those whose selector ends with them: the three, and none hides them
+    // by anything but their opacity.
+    const ofTheButtons = all.filter((one) => one.selector.endsWith(".row-actions"));
+    expect(ofTheButtons.map((rule) => [rule.selector, rule.media, rule.decls["opacity"], rule.decls["pointer-events"]])).toEqual([
       [".row-actions", null, "0", "none"], [".row:focus-within .row-actions", null, "1", "auto"], [".row:hover .row-actions", HOVER, "1", "auto"]]);
-    for (const rule of all.filter((one) => one.selector.includes(".row-actions"))) {
+    for (const rule of ofTheButtons) {
       expect(rule.decls["display"], rule.selector + " { display }").not.toBe("none");
       expect(rule.decls["visibility"], rule.selector + " { visibility }").toBeUndefined();
     }
+    // While the buttons are shown the row's age is not drawn under them (J82's integration pass: they are icons
+    // with no ground, and the menu's More stood over the age). Each rule that shows the buttons has its twin for
+    // the age, under the same condition and for a row that has such buttons alone; the age keeps its room, by its
+    // visibility, and no other rule of the sheet touches the visibility of an age.
+    expect(all.filter((one) => one.selector.endsWith(".row-age") && "visibility" in one.decls).map((rule) => [rule.selector, rule.media, rule.decls])).toEqual([
+      [".row:focus-within:has(> .row-actions) .row-age", null, { "visibility": "hidden" }],
+      [".row:hover:has(> .row-actions) .row-age", HOVER, { "visibility": "hidden" }]]);
+    expect(all.filter((one) => one.selector.includes(".row-actions") && !one.selector.endsWith(".row-actions")).map((rule) => rule.selector))
+      .toEqual([".row:focus-within:has(> .row-actions) .row-age", ".row:hover:has(> .row-actions) .row-age"]);
     // A dimmed row dims every text of it, a mark in its tone among them: its
     // rule has a tone's weight and stands after the tones'. A tone's rule
     // stands after the rule whose colour it changes.

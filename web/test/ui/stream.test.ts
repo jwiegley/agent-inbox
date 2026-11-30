@@ -563,9 +563,16 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     const sheet = rules(readText("src/styles/stream.css"));
     const of = (selector: string, media: string | null = null): Record<string, string> | undefined =>
       sheet.find((rule) => rule.selector === selector && rule.media === media)?.decls;
-    expect(of(".row-options")).toEqual({ "display": "flex", "flex-wrap": "wrap", "gap": "var(--s-2)", "padding-block-start": "var(--s-3)", "padding-inline": "var(--s-5)" });
+    // At every width the options stand in the column of the row's lines, under the question: inset by the kind's
+    // column, the gap after it and the control's own inset, which are the row's own (.stream-row, .btn), and apart
+    // by the gap of the row's columns, half a rem, so that each is a target of its own. No rule of a width changes it.
+    expect(of(".row-options")).toEqual({
+      "display": "flex", "flex-wrap": "wrap", "gap": "var(--s-4)", "padding-block-start": "var(--s-3)", "padding-inline": "calc(6.5rem + var(--s-4) + var(--s-5)) var(--s-5)",
+    });
+    expect(of(".stream-row")?.["grid-template-columns"]).toBe("6.5rem minmax(0, 1fr)");
+    expect(of(".stream-row")?.["column-gap"]).toBe("var(--s-4)");
     expect(of(".row-options > .btn")).toEqual({ "max-width": "100%", "text-align": "start" });
-    expect(of(".row-options", "(min-width: 700px)")).toEqual({ "padding-inline-start": "calc(6.5rem + var(--s-4) + var(--s-5))" });
+    expect(sheet.filter((rule) => rule.selector === ".row-options").map((rule) => rule.media)).toEqual([null]);
     // They are shown always and stand in the page's flow: no rule hides them, takes the pointer from them or lifts them over the row.
     const theirs = [...sheet, ...rules(readText("src/styles/base.css"))].filter((rule) => rule.selector.includes(".row-options"));
     expect(theirs.flatMap((rule) => Object.keys(rule.decls)).filter((name) => ["opacity", "pointer-events", "position", "display", "visibility", "white-space", "overflow"].includes(name))).toEqual(["display"]);

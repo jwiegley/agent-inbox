@@ -1625,6 +1625,15 @@ time {
   pointer-events: auto;
 }
 
+/* While a row's own buttons are shown they stand where its age stands, at
+   the end of its first line, and since J82 they are icons with no ground of
+   their own: the age is not drawn under them, and is back when they go. It
+   keeps its room, so that nothing of the line moves. A row with no buttons
+   of its own, as one kept after its item left, shows its age always. */
+.row:focus-within:has(> .row-actions) .row-age {
+  visibility: hidden;
+}
+
 /* A row of the blocking run: a bar at its start, besides the run's heading. */
 .row[data-run="blocking"] {
   border-inline-start: 3px solid var(--attention);
@@ -2008,6 +2017,10 @@ kbd {
   .row:hover .row-actions {
     opacity: 1;
     pointer-events: auto;
+  }
+
+  .row:hover:has(> .row-actions) .row-age {
+    visibility: hidden;
   }
 
   .row > .btn--row:hover {
