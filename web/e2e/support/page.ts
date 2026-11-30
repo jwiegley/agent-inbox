@@ -205,7 +205,9 @@ export interface Down { host: string; since: string }
 // event after hera's own, under a seq above the page's `next`, which is above
 // the request's `after`, so that the page keeps it as it keeps any; in its
 // snapshot form, without its context (C2.1); and counted in the page's
-// `counts` in its run, a blocking one in the badge too. With `down`, the
+// `counts` in its run, a blocking one in the badge too, and, where hera's
+// counts name the Inbox page's three sections (J82), in its section's, by
+// its kind as hera counts it. With `down`, the
 // items are those of a host that cannot be reached: the health names the
 // host so, the counts give it the items, and the badge, which counts the
 // blocking items of the hosts in reach alone (C2.6), stands as hera gave it.
@@ -218,13 +220,21 @@ export interface Down { host: string; since: string }
 // their wire samples by it, and longStream its notices.
 export async function join(page: Page, items: readonly Record<string, unknown>[], down?: Down): Promise<() => Promise<void>> {
   const inRun = (run: string): number => items.filter((item) => item["stream"] === run).length;
+  // The section hera counts an item in (C2.6): the questions for a poll and a yes/no, the chats for a chat, the notices for every other kind.
+  const sectionOf = (item: Record<string, unknown>): string => (item["kind"] === "poll" || item["kind"] === "yesno" ? "questions" : item["kind"] === "chat" ? "chats" : "notices");
+  const inSection = (section: string): number => items.filter((item) => sectionOf(item) === section).length;
   const endSyncs = await alter(page, SYNCS, (answer) => {
     const sync = objectOf(answer), next = numberOf(sync["next"]), had = objectOf(sync["counts"]);
     const events = [
       ...listOf(sync["events"]),
       ...items.map((item, place) => ({ seq: next + 1 + place, at: sync["server_time"], type: "item", data: { ...item, seq: next + 1 + place, context: null } })),
     ];
-    const counts = { ...had, unread: numberOf(had["unread"]) + items.length, blocking: numberOf(had["blocking"]) + inRun("blocking"), rest: numberOf(had["rest"]) + inRun("rest") };
+    // The three sections' counts, where hera sent them: a gateway from before J82 sends none, and none is made up for it.
+    const sections = Object.fromEntries(["questions", "chats", "notices"].filter((section) => typeof had[section] === "number")
+      .map((section) => [section, numberOf(had[section]) + inSection(section)]));
+    const counts = {
+      ...had, unread: numberOf(had["unread"]) + items.length, blocking: numberOf(had["blocking"]) + inRun("blocking"), rest: numberOf(had["rest"]) + inRun("rest"), ...sections,
+    };
     // The badge counts the blocking items of the hosts in reach alone (C2.6).
     if (down === undefined) return { ...sync, events, counts: { ...counts, badge: numberOf(had["badge"]) + inRun("blocking") } };
     const health = objectOf(sync["health"]);
@@ -251,6 +261,10 @@ export async function join(page: Page, items: readonly Record<string, unknown>[]
 const NOTICE = "history-read";
 // How far apart the rows' `since` stand, so that the list keeps them in the order they were made.
 const BETWEEN_ROWS_MS = 1_000;
+// The wire sample that a long list's questions are made of, a routine poll; and how far ahead of now the first of
+// them is said to have been asked, so that each stands above whatever the fleet asks during a test.
+const POLL = "c17-poll";
+const AHEAD_MS = 3_600_000;
 
 // From now on the page's syncs bring `rows` notices beside hera's own items
 // (`join`), so that the stream's list is as long: each the wire sample
@@ -264,7 +278,16 @@ const BETWEEN_ROWS_MS = 1_000;
 // hera holds none of them, so a test sends no write for one. The function
 // that is given back ends it; the page keeps the rows it was given, in its
 // cache, so the test pairs a profile of its own.
-export async function longStream(page: Page, rows: number): Promise<() => Promise<void>> {
+//
+// With `questions`, as many polls are joined besides, which stand above
+// every question that the fleet asks (J82: the questions are the list's first
+// section, and a section's newest row stands first): each the wire sample
+// `c17-poll`, a routine poll of three options, with an id, a tag and a
+// router row of its own and a `since` an hour and more ahead of now, the one
+// asked last first. A test that needs a question of the fleet's own low on
+// the screen, a row's height and more under the list's top, puts them above
+// it. hera holds none of them either.
+export async function longStream(page: Page, rows: number, questions: number = 0): Promise<() => Promise<void>> {
   const read: unknown = JSON.parse(fixture(NOTICE));
   const sample = objectOf(read), since = Date.parse(String(sample["since"]));
   const notices = await Promise.all(Array.from({ length: rows }, async (_, place) => {
@@ -275,7 +298,17 @@ export async function longStream(page: Page, rows: number): Promise<() => Promis
     };
     return { ...item, display_digest: await digestOf({ item }) };
   }));
-  return join(page, notices);
+  const asked: unknown = JSON.parse(fixture(POLL));
+  const poll = objectOf(asked), ahead = Date.now() + AHEAD_MS;
+  const polls = await Promise.all(Array.from({ length: questions }, async (_, place) => {
+    const number = (place + 1).toString(16), router = number.padStart(12, "f");
+    const item = {
+      ...poll, id: "qna:" + router, tag: number.padStart(16, "f"), since: new Date(ahead + place * BETWEEN_ROWS_MS).toISOString(),
+      native: { ...objectOf(poll["native"]), router_id: router },
+    };
+    return { ...item, display_digest: await digestOf({ item }) };
+  }));
+  return join(page, [...notices, ...polls]);
 }
 
 export interface Watched {

@@ -93,7 +93,10 @@ ADDRESS_PER_MINUTE_RANGE = (60, 6000)
 # coordinator's ruling on the whole-branch review's triage).
 KEYS = frozenset({"name", "lan", "wg", "port", "tz", "positron_hosts", "factor", HELPER_SHA256_KEY, "conductor_dir",
                   "app_repo", "agent_deck", "agent_mail", "remote_delivery_proven", *HA_KEYS, *HA_OPTIONS,
-                  "listen", *WEB_KEYS, "push_contact", "address_per_minute"})
+                  "listen", *WEB_KEYS, "push_contact", "address_per_minute", "asks_model"})
+# `asks_model`'s values (the contracts' C1.8, rule 11): `off`, the fixed rule alone, and `jev`, a model's reading
+# of a chat's newest agent turn through OpenRouter (`asksmodel`). The development gateway is always `off`.
+ASKS_MODELS = ("off", "jev")
 
 
 @dataclass(frozen=True)
@@ -227,6 +230,9 @@ class Config(StatePaths):
     forwarders: tuple[str, ...]  # the proxies before hera's nginx whose word on a client is taken; () with none
     push_contact: str | None  # the VAPID `sub` (C7.10); None while web push is off
     address_per_minute: int  # an address's requests a minute (C3.1): 300, or development's own `address_per_minute`
+    # Whether a model reads a chat's newest agent turn (C1.8's rule 11): one of ASKS_MODELS, `off` unless
+    # gateway.toml says otherwise, and always `off` in development, whatever its file says
+    asks_model: str = "off"
 
 
 def _setting(raw: dict, key: str, kind: type, default):
@@ -436,6 +442,15 @@ def _address_per_minute(raw: dict, env: str) -> int:
     return value
 
 
+def _asks_model(raw: dict, env: str) -> str:
+    """`asks_model`, held to ASKS_MODELS in both environments, any other value a ValueError that says the two; and
+    then `off` for the development gateway, which never calls the model, whatever its file says."""
+    value = raw.get("asks_model", "off")
+    if not isinstance(value, str) or value not in ASKS_MODELS:
+        raise ValueError('gateway.toml: asks_model must be "off" or "jev"')
+    return "off" if env == "dev" else value
+
+
 def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
     """Read `gateway.toml` from the state directory (the environment's own unless one is given).
     A key that is not listed (`KEYS`), named in the refusal, and a value that is missing where required, of the wrong
@@ -447,7 +462,7 @@ def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
     WEB_KEYS is refused by its name; under `loopback` `lan` and `wg` are both LOOPBACK, whatever the file holds for
     them, and the web mode's keys are read (`_web_mode`). `push_contact` is read after them, and stands under
     `loopback` alone (`_push_contact`); `address_per_minute` after it, which development alone takes
-    (`_address_per_minute`)."""
+    (`_address_per_minute`); and `asks_model`, which development reads and never takes (`_asks_model`)."""
     paths = StatePaths.of(env, state_dir)
     state_dir = paths.state_dir
     with open(paths.config_path, "rb") as f:
@@ -469,6 +484,7 @@ def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
         origin, origins, web_root, forwarders = None, (), None, ()
     push_contact = _push_contact(raw, loopback)
     address_per_minute = _address_per_minute(raw, env)
+    asks_model = _asks_model(raw, env)
     hosts = raw.get("positron_hosts", [])
     if not isinstance(hosts, list) or not all(isinstance(host, str) for host in hosts):
         raise ValueError("gateway.toml: positron_hosts must be a list of strings")
@@ -511,6 +527,7 @@ def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
         forwarders=forwarders,
         push_contact=push_contact,
         address_per_minute=address_per_minute,
+        asks_model=asks_model,
     )
 
 

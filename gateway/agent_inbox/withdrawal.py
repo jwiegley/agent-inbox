@@ -23,6 +23,9 @@ are private methods of the engine, each named for its row of §4.8, given the sn
    router row still holds the question open: answered in its pane (C1.8's rule 7; G-15).
 8. `_returns`: Mark read's return, once (§4.7).
 
+After them come the rules of currency (`currency.Currency._current`, the engine's third mixin; C1.8's rules 9 on),
+which take out of the stream what is no longer current and can no longer be acted on.
+
 A session ends only by rule 1; an ended session's questions and pages leave by rule 3 on a clean pass and its missed
 menu by rule 6 (§4.8, §16.1, §16.2), and its declared question by rule 5 on hera's listing. Every item that leaves
 `open`, `held` or `sending` on such evidence is told to the engine's listeners with C3.1's winner, every key of it
@@ -41,10 +44,13 @@ from typing import TYPE_CHECKING
 
 from agent_inbox import copycaps
 from agent_inbox.clock import parse_ts, ts, utc_hhmm
+from agent_inbox.currency import answers_john, human_request, in_flight, waits_on_held, went_on
 from agent_inbox.executors.router import (EXPIRED, answered_reason, body_typed_of_row, call_age, row_winner,
                                           settle_from_row)
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
+from agent_inbox.notify.policy import arrive_again, level_of
+from agent_inbox.piasks import is_native
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.discussions import ACTIVE, Discussion, Turn
 from agent_inbox.readers.routerstore import RouterRow
@@ -106,6 +112,9 @@ class Withdrawal:
     def __init__(self) -> None:
         self._row_first_seen: dict[tuple[str, str], float] = {}  # by (row id, status), for the two timed statuses
         self._chat_read_at: dict[str, float] = {}  # by chat id: when its session was last read
+        # By chat id, for rule 10: the chat's `since` and the request and the message of the first completed read of
+        # its session made since that message (`currency.went_on`).
+        self._chat_said: dict[str, tuple[str, str, str]] = {}
         self._watch_read_at: dict[str, float] = {}  # by watched card's item id: its last `question` read (rule 7)
         self._watch_armed: dict[str, bool] = {}  # by watched card's item id: its session's leaving its menu reads it
         self._new_cards: list[tuple[RouterRow, str]] = []  # rows registered as items of their own, until rule 5 ran
@@ -136,7 +145,10 @@ class Withdrawal:
     async def _withdraw(self, snap: Snapshot) -> None:
         """The rules, in their order (§4.8, C1.8); the cards that registration noted are done with once rule 5's
         first half has run, and its second, the declared questions' (`declared.Declared._declared_evidence`, which
-        the engine mixes in beside this class), follows it."""
+        the engine mixes in beside this class), follows it, and then rule 13, the Pi sessions' `ask_user` calls
+        (`piasks.NativeAsks._native_evidence`), before rule 6, so that a missed menu leaves in the tick in which
+        the call's item first asks its session's question. The rules of currency, 9 to 12, come last
+        (`currency.Currency._current`)."""
         self._router_left_pending(snap)
         self._superseded_with_continuity(snap)
         self._question_gone(snap)
@@ -144,9 +156,11 @@ class Withdrawal:
         await self._chat_evidence(snap)
         self._new_cards = []
         await self._declared_evidence(snap)
+        self._native_evidence(snap)
         self._notices_clear(snap)
         await self._transcript_watch(snap)
         self._returns(snap)
+        self._current(snap)
 
     def _close(self, item: dict, state: str, code: str, now: float, winner: dict | None, *, variant: int = 0,
                receipt: dict | None = None, decision: str | None = None,
@@ -471,7 +485,17 @@ class Withdrawal:
         and no longer parked: a reply to John's turn, a new bound question (§7.3), or a later message or a message
         shown after a hold that was then the chat's newest agent message, which is the only row's message that
         registration notes (C8.3). Each comes back on its own: one whose write fails is logged, and noted again for
-        the next tick."""
+        the next tick. A chat comes back only where it is then current (`currency.Currency._kept_out`; C1.8,
+        "Nothing enters to leave at once"): one whose session is gone stays out, and so does one whose newest
+        agent turn asks nothing, no longer parked, since the turn that parked it is finished; and one whose turn
+        is the agent's, or whose reading by the model is still to come, is noted again, and comes back once that
+        turn is finished, or once the reading says that it asks; and one that a question of its session keeps out
+        is noted in the store as well (`Currency._note_taken_out`), so that it comes back when the question has
+        gone though a restart came between (`Currency._question_back`). A chat that comes back with the reply to
+        a message of John's own (`currency.answers_john`; the coordinator's ruling 11), and that notifies as it then stands
+        (`notify.policy.level_of`: blocking or time-sensitive, as a declaration makes a chat), arrives again for
+        the notifier (`notify.policy.arrive_again`), in the write's own transaction, so that the answer he waited
+        for is notified as an arrival is, once (C7.8). A chat that does not notify takes no arrival."""
         written = []
         if snap.discussions is not None:
             discussions, turns = snap.discussions
@@ -487,16 +511,33 @@ class Withdrawal:
                 except Exception as error:
                     log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
             self._chat_read_at = reads
-        failed = set()
+            self._chat_said = {chat_id: said for chat_id, said in self._chat_said.items() if chat_id in reads}
+        again = set()
         for chat_id in sorted(self._new_agent_messages):
             try:
                 item = get_item(self.ctx.db, chat_id)
                 if item is not None and item["state"] in _BROUGHT_BACK:
-                    written.append(self._store(reopen(item), item, snap.now))
+                    back = reopen(item)
+                    code, waits = self._kept_out(back, snap)
+                    if code is None and not waits:
+                        with txn(self.ctx.db):
+                            stored = self._store(back, item, snap.now)
+                            written.append(stored)
+                            if level_of(stored) is not None and answers_john(self.ctx.db, stored, discussions=(
+                                    None if snap.discussions is None else snap.discussions[0])):
+                                # The answer to his own message: an arrival for the notifier, as its first was
+                                arrive_again(self.ctx.db, chat_id, snap.now)
+                    elif waits:
+                        again.add(chat_id)
+                        if code == "superseded":  # under a question: noted in the store too, against a restart
+                            self._note_taken_out(chat_id, out=True)
+                    elif item["chat"]["parked"]:  # the turn that parked it is finished, with nothing to come back for
+                        unparked = {**item, "chat": {**item["chat"], "parked": False}}
+                        written.append(self._store(unparked, item, snap.now))
             except Exception as error:  # one chat that cannot come back is not the others'
                 log_event("withdraw.failed", item=chat_id, error=type(error).__name__.lower())
-                failed.add(chat_id)
-        self._new_agent_messages = failed
+                again.add(chat_id)
+        self._new_agent_messages = again
         return written
 
     async def _chat_read(self, item: dict, discussions: list[Discussion], turns: list[Turn], snap: Snapshot,
@@ -519,15 +560,24 @@ class Withdrawal:
         director does not hold is typed so into a session that a discussion binds (C3.4), and so is the label of a
         declared poll's option; while a send that may have typed has no request on record the chat is not judged,
         since any request would read as one that the gateway did not send. The chat is read again from the store
-        too."""
+        too.
+
+        The same read is judged for rule 10 (C1.8, "By rule 5's read"; `currency.went_on`, `currency.human_request`):
+        a newest request that the chat does not know, under a newest human request that it does, is no request of
+        John's, and closes the chat `moved_on` in place of `Answered in the pane`; and under a newest request that
+        the chat knows, a session at work again, or one that said more and stopped, closes it `moved_on` too, but
+        for a chat that a declaration stands on, and for one that shows a message of John's that ended held and
+        that nothing has answered (`currency.waits_on_held`): its session is then still at work on his own
+        message, which is not a session that went on. No chat leaves as `moved_on` while a write of John's to it
+        is in flight (`currency.in_flight`)."""
         session_id = item["chat"]["session_id"]
         mine, bound, theirs = _chat_of(session_id, discussions, turns)
         if _unjudged(bound, theirs) or not _read_due(item["id"], reads[item["id"]], snap.now):
             return None
         reads[item["id"]] = snap.now
         session = snap.sessions.get(session_id)
-        observed = _observed_request(await self.sources.question(bound.identity, None if session is None
-                                                                  else session.tool))
+        read = await self.sources.question(bound.identity, None if session is None else session.tool)
+        observed = _observed_request(read)
         if observed is None:
             return None
         fresh = await self.sources.discussions()
@@ -538,12 +588,27 @@ class Withdrawal:
         if copycaps.of(self.ctx.db).handover:
             known |= {row.request for discussion in mine for row in discussion.rows}
         own = own_requests(self.ctx.db, session_id)
-        if _unjudged(bound, theirs) or own is None or observed in known | own:
+        if _unjudged(bound, theirs) or own is None:
             return None
         current = get_item(self.ctx.db, item["id"])
         if current is None or current["state"] != "open":
             return None
-        return self._close(current, "resolved_elsewhere", "answered_in_pane", snap.now, None)
+        if observed not in known | own:
+            human = human_request(read)
+            if human is None or human not in known | own:  # John typed it, or the read cannot say who did
+                return self._close(current, "resolved_elsewhere", "answered_in_pane", snap.now, None)
+        elif (self._declared_on(current) or waits_on_held(self.ctx.db, current)
+              or not went_on(read, current, self._chat_said)):
+            return None
+        if in_flight(self.ctx.db, current):
+            return None
+        return self._close(current, "resolved_elsewhere", "moved_on", snap.now, None)
+
+    def _declared_on(self, chat: dict) -> bool:
+        """Whether a declaration stands on `chat`, whose own rule then judges whether its session went on
+        (`declared.Declared._declared_chat_evidence`; C8.12)."""
+        from agent_inbox.declared import standing  # the engine's other mixin's module, which imports this one
+        return standing(self.ctx.db, chat["id"]) is not None
 
     # Rule 6 (§8.3, §4.3 row 19).
 
@@ -725,9 +790,11 @@ class Withdrawal:
     def _held_open(self, item: dict, snap: Snapshot) -> bool | None:
         """Whether the source of a marked-read item still holds its question open, or None while it cannot tell: a
         card's row still `pending` or `publishing`; a steward question that its steward's files close nothing of, its
-        ledger read; a page that the latest pass still lists, and a held key's page that it does not list whose hold
-        its `recovery_holds` still carries, None while that pass's `recovery_holds` is out of its form (C8.10); a
-        missed menu whose session a current listing shows in its menu; and a declared question's `ask:`
+        ledger read; the item of a Pi session's `ask_user` call while the reading of its session's file shows that
+        call pending, None while the reading proves nothing (C8.13); a page that the latest pass still lists, and a
+        held key's page that it does not list whose hold its `recovery_holds` still carries, None while that pass's
+        `recovery_holds` is out of its form (C8.10); a missed menu whose session a current listing shows in its
+        menu; and a declared question's `ask:`
         item while its declaration stands, no read having shown its session moved on (rule 5 has judged it in this
         tick already), and hera's listing holds the session, not `stopped`, None while hera's last listing failed
         (C8.12). A row the read lacks has left the router's window, and holds nothing open. Nothing else returns."""
@@ -744,6 +811,8 @@ class Withdrawal:
             if steward_outcome(item, files, snap.now) is not None:
                 return False
             return None if files.ledger is None else True
+        if kind == "page" and is_native(item):  # a Pi session's `ask_user` call: by its session's own file (C8.13)
+            return self._native_held(item)
         if kind == "page":
             p = None if snap.state is None else snap.state.pass_result
             if p is None:

@@ -15,11 +15,11 @@ import pytest
 
 from agent_inbox.clock import ts
 from agent_inbox.health import NOTIFIER_OFF, Notices
-from agent_inbox.lifecycle import close
+from agent_inbox.lifecycle import close, reopen
 from agent_inbox.notify import compose, policy
 from agent_inbox.notify.notifier import Notifier, settle_unconfigured
 from agent_inbox.notify.policy import (DEBOUNCE_S, HEALTH_ONLY_GAP_S, PLACES, PRESENCE_S, RETURN_S, SUMMARY_GAP_S,
-                                       WINDOW_S, concerned, level_of, present, take_place)
+                                       WINDOW_S, arrive_again, concerned, level_of, present, take_place)
 from agent_inbox.notify.webhook import NotAccepted
 from agent_inbox.pairing import revoke_device
 from agent_inbox.readers.catalog import HostState
@@ -1902,3 +1902,89 @@ def test_a_replacements_line_is_measured_at_the_attempt_under_the_configurations
     ha_step(ctx)
     assert [(post["op"], post["tag"], post["body"]) for post in posts[4:]] == [("notify", refused["tag"], "Not sent")]
     assert all(len(compose.encode(post)) <= 3000 for post in posts)
+
+
+# The review of 8c4abc88, finding 7: John's own reply takes his chat out as `moved_on` (C1.8's rule 10), and that is
+# no news to him: its card is cleared with no line. A session that went on by itself is still said.
+
+def _johns_reply(ctx, chat, via="app"):
+    from agent_inbox.executors.discussion import delivery
+    from agent_inbox.model import blank_message
+    from agent_inbox.store import put_message
+    message = blank_message(chat["id"], "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", "john", ts(ctx.clock.now()))
+    message.update(text="Take the first.", via=via, delivery=delivery("sent", None))
+    put_message(ctx.db, message, ctx.clock.now(), "turn:app:7c1e2b9a40d3:4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", False)
+
+
+def _moved_on(ctx, chat):
+    with txn(ctx.db):
+        put_item(ctx.db, close(get_item(ctx.db, chat["id"]), "resolved_elsewhere", "moved_on", ctx.clock.now(),
+                               ctx.cfg.tz), ctx.clock.now(), ctx.tag_key)
+
+
+def test_a_chat_that_johns_own_reply_took_out_as_moved_on_has_its_card_cleared_with_no_line(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    chat = blocking_chat(ctx)
+    ha_due(ctx)
+    assert [post["op"] for post in posts] == ["notify"] and posts[0]["tag"] == chat["tag"]
+    ha_step(ctx, 30)
+    _johns_reply(ctx, chat)                                    # he opens the app and answers there
+    ha_step(ctx, 5)
+    _moved_on(ctx, chat)                                       # the session works on it: the chat leaves the stream
+    ha_step(ctx, 5); ha_step(ctx, 30)
+    assert [(post["op"], post["tag"]) for post in posts[1:]] == [("clear", chat["tag"])]
+    assert not any("moved on" in str(post.get("body")) for post in posts)
+    assert notification(ctx.db, chat["tag"])["result"] == "cleared"
+    assert ctx.db.execute("SELECT closed_at FROM ha_arrivals").fetchone()["closed_at"] is not None
+    ha_step(ctx, 60)
+    assert len(posts) == 2                                     # dealt with once
+
+
+def test_a_chat_whose_session_went_on_by_itself_still_says_so_on_its_card(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    chat = blocking_chat(ctx)
+    _johns_reply(ctx, chat)                                    # a message of his from before the card: not this close's
+    ha_step(ctx, 5)
+    ha_due(ctx)
+    assert [post["op"] for post in posts] == ["notify"]
+    ha_step(ctx, 30)
+    _moved_on(ctx, chat)
+    ha_step(ctx, 5); ha_step(ctx, 30)
+    assert [post["op"] for post in posts[1:]] == ["notify", "clear"]
+    assert posts[1]["body"].startswith("Session moved on \u00b7 ") and posts[1]["buttons"] == []
+
+
+def test_another_close_after_a_reply_of_his_is_said_as_before(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    chat = blocking_chat(ctx)
+    ha_due(ctx)
+    ha_step(ctx, 30)
+    _johns_reply(ctx, chat)
+    with txn(ctx.db):
+        put_item(ctx.db, close(get_item(ctx.db, chat["id"]), "resolved_elsewhere", "session_ended", ctx.clock.now(),
+                               ctx.cfg.tz), ctx.clock.now(), ctx.tag_key)
+    ha_step(ctx, 5); ha_step(ctx, 30)
+    assert [post["op"] for post in posts[1:]] == ["notify", "clear"]
+    assert posts[1]["body"].startswith("Session ended \u00b7 ")
+
+
+def test_a_chat_that_the_reply_to_his_message_brings_back_notifies_as_an_arrival_once(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    chat = blocking_chat(ctx)
+    ha_due(ctx)
+    ha_step(ctx, 30)
+    _johns_reply(ctx, chat)
+    _moved_on(ctx, chat)
+    ha_step(ctx, 5); ha_step(ctx, 30)
+    assert [post["op"] for post in posts] == ["notify", "clear"]
+    ha_step(ctx, WINDOW_S)                                     # past its group's window, so that its place is the first
+    with txn(ctx.db):                                          # the reply to his message brings the chat back
+        back = put_item(ctx.db, reopen(get_item(ctx.db, chat["id"])), ctx.clock.now(), ctx.tag_key)
+        arrive_again(ctx.db, chat["id"], ctx.clock.now())
+    ha_step(ctx); ha_step(ctx, 19)
+    assert len(posts) == 2                                     # its 20 s, as any arrival's
+    ha_step(ctx, 1)
+    assert [post["op"] for post in posts[2:]] == ["notify"] and posts[2]["tag"] == back["tag"]
+    assert posts[2]["level"] == "active" and posts[2]["buttons"] != []
+    ha_step(ctx, 60); ha_step(ctx, 3600)
+    assert len(posts) == 3                                     # once

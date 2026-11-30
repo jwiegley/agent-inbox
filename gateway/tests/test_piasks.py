@@ -1,0 +1,781 @@
+"""A Pi session's pending `ask_user` call as an item (the contracts' C8.13): a `poll` in the blocking run that only
+the pane can answer, for exactly as long as the call is pending, and never beside the director's card for the same
+box."""
+import dataclasses
+import json
+import types
+from functools import partial
+from pathlib import Path
+
+import pytest
+
+from agent_inbox.clock import ts
+from agent_inbox.currency import GONE_AFTER_S, QUESTION_QUIET_S, UNDER_QUESTION, asks, judged_for_asking
+from agent_inbox.engine import Engine
+from agent_inbox.lifecycle import close, counts, reopen
+from agent_inbox.model import snapshot
+from agent_inbox.notify import policy
+from agent_inbox.piasks import is_native
+from agent_inbox.readers.catalog import HostState, parse_session
+from agent_inbox.readers.discussions import Discussion, Turn
+from agent_inbox.readers.pinative import NONE, Asked, Reading, call_key, unknown
+from agent_inbox.readers.scanstate import StateView, parse_pass
+from agent_inbox.shape.piask import OPTIONS_MOST, native_id, shape_pi_ask
+from agent_inbox.store import events_after, get_item, meta_get, newest_message, open_items, put_item
+from agent_inbox.vocab import ANSWER_IN_PANE
+from agent_inbox.withdrawal import asks as holds_place
+from tests.fakes import FakeSources
+from tests.helpers import ha_ctx, ha_step, make_ctx, run, session_item
+
+FIX = Path(__file__).parent / "fixtures"
+T0 = 1794090010.0
+BASE = parse_session(json.loads((FIX / "catalog_list.json").read_text())[0], "hera", None)
+SID = "1a2b3c4d-1794000600"
+PI = dataclasses.replace(BASE, id=SID, tool="pi", title="pi-work", group="Personal", status="waiting")
+WORK = dataclasses.replace(PI, group="Positron/builds")
+SINCE = "2026-11-07T22:08:10.000Z"
+ASKED = Asked("call_1", T0 - 30, "Which store?", "Two would do.", (("SQLite", "One file."), ("Postgres", None)))
+ID = native_id(SID, "call_1")
+AFTER = GONE_AFTER_S + 5
+
+
+# The item's shape.
+
+def shaped(session=PI, asked=ASKED, **more):
+    return shape_pi_ask(session, asked, positron_hosts=more.pop("positron_hosts", ()), first_seen=T0, **more)
+
+
+def test_a_pending_call_is_a_poll_in_the_blocking_run_that_only_the_pane_can_answer():
+    item = shaped()
+    assert item["id"] == ID == "page:" + call_key(SID, "call_1")[:32]
+    assert (item["kind"], item["source"], item["shape"]) == ("poll", "menu", "derived")
+    assert item["asker"] == {"session_id": SID, "title": "pi-work", "tool": "pi", "host": "hera", "group": "Personal",
+                             "conductor": None, "steward": None, "topic": None}
+    assert (item["ask"], item["context"], item["context_format"]) == ("Which store?", "Two would do.", "markdown")
+    assert item["options"] == [
+        {"key": "1", "label": "SQLite", "description": "One file.", "recommended": False, "enabled": False,
+         "disabled_reason": ANSWER_IN_PANE},
+        {"key": "2", "label": "Postgres", "description": None, "recommended": False, "enabled": False,
+         "disabled_reason": ANSWER_IN_PANE}]
+    assert item["blocking"] == {"value": True, "how": "modal", "blocks": None}
+    assert item["marks"]["needs_pane"] == ANSWER_IN_PANE == "Answer in the pane"
+    assert item["escapes"]["reply"]["enabled"] is False and item["escapes"]["chat"]["enabled"] is False
+    assert item["native"] == {"router_id": None, "router_status": None, "question_index": None,
+                              "tool_use_id": "call_1", "steward": None, "q_id": None, "discussion_ids": [],
+                              "request_id": None, "dedupe_key": None, "location": None, "kind": "question"}
+    assert item["since"] == ts(T0 - 30) and item["positron"] is False and item["chat"] is None
+    assert item["risk"]["level"] == "routine" and item["command"] is None
+    assert is_native(item) and holds_place(item)  # it asks its session's question: no missed menu beside it
+
+
+def test_the_items_id_is_stable_for_the_call_and_another_call_or_session_has_another():
+    assert shaped()["id"] == shaped(asked=dataclasses.replace(ASKED, question="Reworded?"))["id"]
+    other = dataclasses.replace(PI, id="2b3c4d5e-1794000700")
+    assert len({ID, shaped(asked=dataclasses.replace(ASKED, call_id="call_2"))["id"], shaped(other)["id"]}) == 3
+
+
+def test_every_text_of_the_call_is_sanitized_as_every_other_text_is():
+    asked = Asked("call\x1b[31m_1\x00", None, "Which\x1b[0m store?\r\nNow\x07?", "token ghp_" + "a" * 36,
+                  (("SQ\x00Lite", "One\u202e file."),))
+    item = shaped(asked=asked)
+    assert item["ask"] == "Which store?\nNow?"
+    assert "ghp_" + "a" * 36 not in item["context"] and item["context"].startswith("token ")
+    assert item["options"][0]["label"] == "SQLite" and item["options"][0]["description"] == "One file."
+    assert item["native"]["tool_use_id"] == "call_1"
+    assert item["since"] == ts(T0)  # with no time of its own, when it was first seen
+
+
+def test_a_call_with_no_question_of_its_own_still_says_that_one_is_open_and_one_from_ahead_begins_now():
+    item = shaped(asked=Asked("c", T0 + 3600, None, None, ()))
+    assert (item["ask"], item["context"], item["context_format"], item["options"]) == (
+        "A question is open in the pane", None, None, [])
+    assert item["since"] == ts(T0)  # a far clock ahead of hera's never puts the item in the future
+
+
+def test_a_call_that_asks_several_questions_shows_the_first_as_its_ask_and_all_of_them_as_its_context():
+    batch = (("Which store?", "Two would do.", (("SQLite", "One file."), ("Postgres", None))),
+             ("Ship today?", None, ()))
+    item = shaped(asked=Asked("c", None, None, None, (), batch))
+    assert item["ask"] == "Which store?" and item["options"] == [] and item["context_format"] == "markdown"
+    listed = "1. Which store?\n\n   Two would do.\n\n   - SQLite: One file.\n   - Postgres\n\n2. Ship today?"
+    assert item["context"] == listed
+    # A question given beside them is their heading, as pi-ask-user shows it, and its options are not shown as theirs.
+    headed = shaped(asked=Asked("c", None, "Before the release:", "Three things.", (("ignored", None),), batch))
+    assert headed["ask"] == "Before the release:" and headed["options"] == []
+    assert headed["context"] == "Three things.\n\n" + listed
+
+
+def test_no_more_options_are_shown_than_an_option_key_can_number():
+    many = tuple((f"Option {n}", None) for n in range(OPTIONS_MOST + 5))
+    options = shaped(asked=dataclasses.replace(ASKED, options=many))["options"]
+    assert len(options) == OPTIONS_MOST == 99 and options[-1]["key"] == "99"
+
+
+def test_a_positron_sessions_words_are_withheld_wherever_the_item_is_pushed(tmp_path):
+    assert shaped(WORK)["positron"] is True
+    assert shaped(dataclasses.replace(PI, group=None))["positron"] is True  # no group: it cannot be told
+    assert shaped(positron_hosts=("hera",))["positron"] is True
+    ctx = make_ctx(tmp_path)
+    stored = put_item(ctx.db, {**shaped(WORK), "stream": "blocking"}, T0, ctx.tag_key)
+    pushed = snapshot(stored)
+    assert pushed["withheld"] is True and pushed["asker"]["title"] is None
+    assert (pushed["ask"], pushed["context"], pushed["options"]) == (None, None, None)
+    assert pushed["id"] == ID and pushed["kind"] == "poll" and pushed["marks"]["needs_pane"] == ANSWER_IN_PANE
+
+
+# Registration and withdrawal.
+
+class Readings:
+    """What the engine takes of the background reader: its last readings, each with the time of its read."""
+
+    def __init__(self):
+        self.now = {}
+
+    def readings(self):
+        return dict(self.now)
+
+
+def listing(at, sessions=None, *, reachable=True, **more):
+    sessions = {SID: PI} if sessions is None else sessions
+    state = {"hera": HostState(reachable, 0.0, at if reachable else T0)}
+    return FakeSources(now=at, sessions=sessions, hosts=state, stewards={}, **more)
+
+
+def engine_of(tmp_path):
+    ctx = make_ctx(tmp_path)
+    ctx.pinative = Readings()
+    return ctx, Engine(ctx, listing(T0))
+
+
+def tick(ctx, engine, at, reading=None, *, read_at=None, **more):
+    """One tick at `at`, the reader's last reading of the session `reading`, taken at `read_at` (at the tick's own
+    time unless given); None for no reading at all."""
+    ctx.clock.t = at
+    ctx.pinative.now = {} if reading is None else {SID: (reading, at if read_at is None else read_at)}
+    engine.sources = listing(at, **more)
+    run(engine.tick())
+
+
+def pending(asked=ASKED):
+    return Reading("pending", asked)
+
+
+def state_of(ctx, item_id=ID):
+    item = get_item(ctx.db, item_id)
+    return None if item is None else (item["state"], item["stream"], (item["reason"] or {}).get("code"))
+
+
+def card(ctx, item_id="qna:00000000aaaa", session=SID, **more):
+    return session_item(ctx, item_id, "poll", "menu", session, SINCE, stream="blocking", **more)
+
+
+def close_card(ctx, at, item_id="qna:00000000aaaa"):
+    answered = close(get_item(ctx.db, item_id), "answered", "answered", at, ctx.cfg.tz, key="1", secs=3)
+    put_item(ctx.db, answered, at, ctx.tag_key)
+
+
+def test_a_pending_call_becomes_one_item_in_the_blocking_run_and_one_of_the_questions(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    tick(ctx, engine, T0, pending())
+    assert state_of(ctx) == ("open", "blocking", None)
+    item = get_item(ctx.db, ID)
+    assert item["ask"] == "Which store?" and len(item["options"]) == 2 and item["seq"] > 0
+    got = counts(open_items(ctx.db), set())
+    assert (got["questions"], got["chats"], got["notices"], got["blocking"], got["unread"]) == (1, 0, 0, 1, 1)
+    rev = item["rev"]
+    tick(ctx, engine, T0 + 5, pending())
+    assert get_item(ctx.db, ID)["rev"] == rev and len(open_items(ctx.db)) == 1  # the same call writes nothing more
+
+
+@pytest.mark.parametrize("reading", [None, unknown("remote-timeout"), NONE])
+def test_a_read_that_proves_nothing_and_one_that_finds_no_call_open_nothing(tmp_path, reading):
+    ctx, engine = engine_of(tmp_path)
+    tick(ctx, engine, T0, reading)
+    assert open_items(ctx.db) == []
+
+
+@pytest.mark.parametrize("reading", [None, unknown("remote-timeout"), unknown("bad-line")])
+def test_a_read_that_proves_nothing_closes_nothing(tmp_path, reading):
+    ctx, engine = engine_of(tmp_path)
+    tick(ctx, engine, T0, pending())
+    for dt in (5, 60, 3600):
+        tick(ctx, engine, T0 + dt, reading)
+    assert state_of(ctx) == ("open", "blocking", None)
+
+
+def test_the_calls_result_closes_its_item_as_answered_in_the_pane(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    tick(ctx, engine, T0, pending())
+    told = []
+    engine.listeners.append(lambda item_id, winner: told.append((item_id, winner)))
+    tick(ctx, engine, T0 + 5, NONE)
+    assert state_of(ctx) == ("resolved_elsewhere", None, "answered_in_pane")
+    assert get_item(ctx.db, ID)["reason"]["text"] == "Answered in the pane"
+    assert told == [(ID, {"by": "pane", "device_id": None, "via": None, "choice": None, "at": ts(T0 + 5)})]
+    tick(ctx, engine, T0 + 10, NONE)
+    tick(ctx, engine, T0 + 15, None)
+    assert state_of(ctx)[2] == "answered_in_pane" and open_items(ctx.db) == []
+
+
+def test_the_session_going_on_to_another_call_closes_the_first_and_opens_the_second(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    tick(ctx, engine, T0, pending())
+    second = dataclasses.replace(ASKED, call_id="call_2", question="And then?")
+    tick(ctx, engine, T0 + 5, pending(second))
+    assert state_of(ctx) == ("resolved_elsewhere", None, "answered_in_pane")
+    assert state_of(ctx, native_id(SID, "call_2")) == ("open", "blocking", None)
+    assert [item["ask"] for item in open_items(ctx.db)] == ["And then?"]
+
+
+def test_an_item_that_a_wrong_reading_closed_comes_back_when_a_later_read_shows_its_call_pending_again(tmp_path):
+    # A read can say `none` wrongly, as where the directory's newest file is for a moment another Pi process's
+    # while the box is open. The call's item then left as answered in the pane, and must not be lost for good.
+    ctx, engine = engine_of(tmp_path)
+    tick(ctx, engine, T0, pending())
+    since = get_item(ctx.db, ID)["since"]
+    tick(ctx, engine, T0 + 5, NONE)
+    assert state_of(ctx)[2] == "answered_in_pane"
+    tick(ctx, engine, T0 + 10, unknown("bad-line"))
+    assert state_of(ctx)[2] == "answered_in_pane"                    # a read that proves nothing brings nothing back
+    tick(ctx, engine, T0 + 15, pending())
+    assert state_of(ctx) == ("open", "blocking", None)
+    back = get_item(ctx.db, ID)
+    assert back["reason"] is None and back["escapes"] == shaped()["escapes"] and back["since"] == since
+    tick(ctx, engine, T0 + 20, NONE)                                 # and when it is answered, it leaves as before
+    assert state_of(ctx)[2] == "answered_in_pane"
+
+
+def test_the_chat_under_a_question_that_a_wrong_reading_closed_does_not_show_meanwhile(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    talk(ctx, engine, T0)
+    talk(ctx, engine, T0 + 5, pending())
+    assert state_of(ctx, CHAT)[2] == "superseded"
+    since = head(ctx)
+    talk(ctx, engine, T0 + 15, NONE)                                 # the wrong reading
+    talk(ctx, engine, T0 + 25, pending())                            # and the right one again, inside the half minute
+    talk(ctx, engine, T0 + 60, pending())
+    assert state_of(ctx) == ("open", "blocking", None) and chat_events(ctx, since) == []
+
+
+def test_an_item_that_john_marked_read_or_that_left_with_its_session_is_not_brought_back_by_registration(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    tick(ctx, engine, T0, pending())
+    for state, code in (("marked_read", "marked_read"), ("resolved_elsewhere", "session_ended")):
+        put_item(ctx.db, close({**get_item(ctx.db, ID), "state": "open", "stream": "blocking", "reason": None}, state,
+                               code, T0 + 1, ctx.cfg.tz), T0 + 1, ctx.tag_key)
+        engine._register_native(types.SimpleNamespace(now=T0 + 5, sessions={SID: PI}))
+        assert state_of(ctx)[2] == code
+
+
+def test_a_session_that_is_gone_takes_its_item_with_it_and_brings_it_back_while_the_call_still_stands(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    tick(ctx, engine, T0, pending())
+    for dt in (5, 15, AFTER + 5):  # the reader reads no session that is not listed: it says nothing
+        tick(ctx, engine, T0 + dt, None, sessions={})
+    assert state_of(ctx) == ("resolved_elsewhere", None, "session_ended")
+    tick(ctx, engine, T0 + AFTER + 10, None)  # listed again, but nothing read of it yet
+    assert state_of(ctx)[2] == "session_ended"
+    tick(ctx, engine, T0 + AFTER + 15, pending())
+    assert state_of(ctx) == ("open", "blocking", None)
+
+    ctx, engine = engine_of(tmp_path / "answered")
+    tick(ctx, engine, T0, pending())
+    for dt in (5, 15, AFTER + 5):
+        tick(ctx, engine, T0 + dt, None, sessions={})
+    tick(ctx, engine, T0 + AFTER + 10, NONE)  # back, and the call answered meanwhile
+    assert state_of(ctx)[2] == "session_ended" and open_items(ctx.db) == []
+
+
+STOPPED = {SID: dataclasses.replace(PI, status="stopped")}
+RESUMED = {SID: dataclasses.replace(PI, substate="idle-at-empty-prompt")}   # at its prompt again: no box, no menu
+
+
+def test_a_call_whose_session_was_seen_stopped_is_over_though_its_file_still_shows_it_pending(tmp_path):
+    # Pi writes a result for a call that is cancelled or aborted, but none for one whose process was killed inside
+    # the box; and a resumed session writes none either, until its next message. The file then shows the call
+    # pending with no box on any screen. A listing that showed the session stopped says that the process which held
+    # the box ended, and the box with it.
+    ctx, engine = engine_of(tmp_path)
+    tick(ctx, engine, T0, pending())
+    assert state_of(ctx) == ("open", "blocking", None)
+    tick(ctx, engine, T0 + 5, None, sessions=STOPPED)                # killed: the reader reads no stopped session
+    assert state_of(ctx) == ("resolved_elsewhere", None, "session_ended")
+    assert get_item(ctx.db, ID)["reason"]["text"] == "Session ended"
+    for dt in (10, 15, 60, AFTER, 2 * AFTER):                        # resumed: its file is as it was
+        tick(ctx, engine, T0 + dt, pending(), sessions=RESUMED)
+        assert state_of(ctx)[2] == "session_ended" and open_items(ctx.db) == [], dt
+    again = Engine(ctx, listing(T0 + 3 * AFTER))                     # nor after a restart of the gateway
+    tick(ctx, again, T0 + 3 * AFTER, pending(), sessions=RESUMED)
+    tick(ctx, again, T0 + 3 * AFTER + 5, pending(), sessions=RESUMED)
+    assert state_of(ctx)[2] == "session_ended" and open_items(ctx.db) == []
+    second = dataclasses.replace(ASKED, call_id="call_2", question="And then?")
+    tick(ctx, again, T0 + 3 * AFTER + 10, pending(second))           # the session's next call is its own
+    assert state_of(ctx, native_id(SID, "call_2")) == ("open", "blocking", None)
+
+
+def test_a_call_that_had_the_directors_card_for_its_row_is_over_too_when_its_session_is_seen_stopped(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    card(ctx)
+    tick(ctx, engine, T0, pending())                                 # the card is the row; the call is known
+    assert state_of(ctx) is None
+    tick(ctx, engine, T0 + 5, None, sessions=STOPPED)
+    close_card(ctx, T0 + 6)
+    for dt in (10, 15, 60, 120):
+        tick(ctx, engine, T0 + dt, pending(), sessions=RESUMED)
+    assert state_of(ctx) is None and open_items(ctx.db) == []        # no item for a box that is gone
+
+
+def test_a_dead_call_keeps_no_chat_out_and_a_queued_session_counts_as_a_stopped_one(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    talk(ctx, engine, T0)
+    talk(ctx, engine, T0 + 5, pending())
+    assert state_of(ctx, CHAT)[2] == "superseded"
+    tick(ctx, engine, T0 + 10, None, sessions={SID: dataclasses.replace(PI, status="queued")},
+         discussions=([DISCUSSION], []), router_rows=[])
+    assert state_of(ctx)[2] == "session_ended"
+    talk(ctx, engine, T0 + 15, pending())
+    talk(ctx, engine, T0 + 10 + QUIET, pending())                    # the file still shows the call: it holds nothing
+    talk(ctx, engine, T0 + 15 + QUIET, pending())
+    assert state_of(ctx, CHAT) == ("open", "rest", None) and state_of(ctx)[2] == "session_ended"
+
+
+def test_a_session_in_error_or_missing_from_a_listing_ends_no_call(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    tick(ctx, engine, T0, pending())
+    tick(ctx, engine, T0 + 5, pending(), sessions={SID: dataclasses.replace(PI, status="error")})
+    tick(ctx, engine, T0 + 10, None, sessions={})                    # one listing that lacks it proves nothing
+    tick(ctx, engine, T0 + 15, pending())
+    assert state_of(ctx) == ("open", "blocking", None)
+
+
+def test_a_reading_of_a_session_that_the_catalog_lacks_opens_nothing(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    tick(ctx, engine, T0, pending(), sessions={})
+    assert open_items(ctx.db) == []
+
+
+def test_a_reader_that_fails_or_is_not_there_stops_no_tick(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    tick(ctx, engine, T0, pending())
+    ctx.pinative = types.SimpleNamespace(readings=lambda: 1 / 0)
+    engine.sources = listing(T0 + 5)
+    run(engine.tick())
+    ctx.pinative = None
+    engine.sources = listing(T0 + 10)
+    run(engine.tick())
+    assert state_of(ctx) == ("open", "blocking", None)
+
+
+# One row, not two.
+
+def test_while_the_directors_card_stands_the_call_has_no_item_and_takes_one_when_the_card_goes(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    card(ctx)
+    tick(ctx, engine, T0, pending())
+    tick(ctx, engine, T0 + 5, pending())
+    assert state_of(ctx) is None and [item["id"] for item in open_items(ctx.db)] == ["qna:00000000aaaa"]
+    close_card(ctx, T0 + 7)
+    # A reading taken before the card was seen gone may be of the box that the card's own answer has since closed.
+    tick(ctx, engine, T0 + 10, pending(), read_at=T0 + 6)
+    assert state_of(ctx) is None
+    tick(ctx, engine, T0 + 15, pending(), read_at=T0 + 6)
+    assert state_of(ctx) is None
+    tick(ctx, engine, T0 + 20, pending(), read_at=T0 + 12)  # read after it: the call is still pending
+    assert state_of(ctx) == ("open", "blocking", None)
+
+
+def test_a_card_answered_from_the_app_leaves_no_twin_behind_it(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    card(ctx)
+    tick(ctx, engine, T0, pending())
+    close_card(ctx, T0 + 2)
+    tick(ctx, engine, T0 + 5, pending(), read_at=T0 + 1)  # the reader has not read since
+    tick(ctx, engine, T0 + 10, NONE)                       # and then reads the call's result
+    tick(ctx, engine, T0 + 15, NONE)
+    assert state_of(ctx) is None and open_items(ctx.db) == []
+
+
+def test_a_card_that_arrives_after_the_calls_item_takes_its_place_and_gives_it_back_when_it_goes(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    tick(ctx, engine, T0, pending())
+    assert state_of(ctx) == ("open", "blocking", None)
+    card(ctx)
+    tick(ctx, engine, T0 + 5, pending())
+    assert state_of(ctx) == ("resolved_elsewhere", None, "superseded")
+    assert [item["id"] for item in open_items(ctx.db)] == ["qna:00000000aaaa"]
+    tick(ctx, engine, T0 + 10, pending())
+    assert state_of(ctx)[2] == "superseded"
+    close_card(ctx, T0 + 12)
+    tick(ctx, engine, T0 + 15, pending(), read_at=T0 + 11)
+    assert state_of(ctx)[2] == "superseded"  # not on a reading older than the card's leaving
+    tick(ctx, engine, T0 + 20, pending())
+    assert state_of(ctx) == ("open", "blocking", None)
+    back = get_item(ctx.db, ID)
+    assert back["reason"] is None and back["escapes"] == shaped()["escapes"] and back["since"] == ts(T0 - 30)
+
+
+def test_a_card_of_another_session_or_one_that_is_closed_is_no_twin(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    card(ctx, session="2b3c4d5e-1794000700")
+    session_item(ctx, "qna:00000000bbbb", "poll", "menu", SID, SINCE, state="answered")
+    tick(ctx, engine, T0, pending(), sessions={SID: PI, "2b3c4d5e-1794000700": dataclasses.replace(
+        PI, id="2b3c4d5e-1794000700")})
+    assert state_of(ctx) == ("open", "blocking", None)
+
+
+def test_a_card_whose_answer_is_on_its_way_is_still_the_boxs_card(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    item = card(ctx)
+    put_item(ctx.db, {**item, "state": "sending", "stream": None}, T0, ctx.tag_key)
+    tick(ctx, engine, T0, pending())
+    assert state_of(ctx) is None
+
+
+def test_the_scanners_page_of_the_same_box_gives_way_to_the_calls_item(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    page = "page:" + "1" * 32
+    session_item(ctx, page, "poll", "menu", SID, SINCE, stream="blocking", native_kind="question")
+    stall = "page:" + "2" * 32
+    session_item(ctx, stall, "notice", "page", SID, SINCE, stream="rest", native_kind="stall")
+    tick(ctx, engine, T0, pending())
+    assert state_of(ctx) == ("open", "blocking", None)
+    assert state_of(ctx, page) == ("resolved_elsewhere", None, "superseded")
+    assert state_of(ctx, stall) == ("open", "rest", None)  # a notice of the session's asks nothing, and stays
+
+
+def test_a_missed_menu_of_the_session_leaves_once_the_calls_item_asks_its_question(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    session_item(ctx, f"menu:{SID}", "poll", "menu", SID, SINCE, stream="blocking")
+    tick(ctx, engine, T0, pending())
+    assert state_of(ctx, f"menu:{SID}") == ("resolved_elsewhere", None, "question_gone")
+    assert state_of(ctx) == ("open", "blocking", None)
+
+
+# One row for one question (the coordinator's ruling B): while a question of a session stands in the stream, the
+# director's card or the call's own item, that session's discussion chat is not in the stream beside it.
+
+CHAT = f"chat:{SID}"
+DISCUSSION = Discussion(id="9a8b7c6d5e4f3a2b1c0d9e8f", location="local/pi-work", identity={"session": SID},
+                        context="Which constraints matter to you?", state="active", thread=None, created=T0 - 3600,
+                        request="native:r1")
+REPORT = dataclasses.replace(DISCUSSION, context="The index is rebuilt.")
+QUIET = QUESTION_QUIET_S
+
+
+def talk(ctx, engine, at, reading=None, *, discussion=DISCUSSION, turns=(), read_at=None):
+    """One tick at `at` with the session's discussion bound, and the reader's last reading of the session."""
+    tick(ctx, engine, at, reading, read_at=read_at, discussions=([discussion], list(turns)), router_rows=[])
+
+
+def chat_events(ctx, after=0):
+    """The states in which the chat was written into the stream after the event `after`, oldest first."""
+    return [event["data"]["state"] for event in events_after(ctx.db, after, 500)
+            if event["type"] == "item" and event["data"]["id"] == CHAT and event["data"]["stream"] is not None]
+
+
+def head(ctx):
+    return ctx.db.execute("SELECT COALESCE(MAX(seq), 0) FROM events").fetchone()[0]
+
+
+def test_a_chat_in_the_stream_leaves_when_a_card_of_its_session_stands_and_comes_back_when_none_does(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    talk(ctx, engine, T0)
+    assert state_of(ctx, CHAT) == ("open", "rest", None)
+    card(ctx)
+    talk(ctx, engine, T0 + 5)
+    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "superseded")
+    assert get_item(ctx.db, CHAT)["reason"]["text"] == "Superseded"
+    talk(ctx, engine, T0 + 10)
+    talk(ctx, engine, T0 + 300)
+    assert state_of(ctx, CHAT)[2] == "superseded"                    # for as long as the card stands
+    close_card(ctx, T0 + 301)
+    talk(ctx, engine, T0 + 305)
+    talk(ctx, engine, T0 + 300 + QUIET - 1)
+    assert state_of(ctx, CHAT)[2] == "superseded"                    # not at once: another row of the box may follow
+    talk(ctx, engine, T0 + 300 + QUIET)
+    assert state_of(ctx, CHAT) == ("open", "rest", None)             # its newest turn still asks: the ordinary rules
+
+
+def test_a_chat_that_is_new_while_a_question_stands_is_stored_out_of_the_stream_and_enters_when_it_is_gone(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    tick(ctx, engine, T0, pending())                                 # the call's own item stands first
+    assert state_of(ctx) == ("open", "blocking", None)
+    talk(ctx, engine, T0 + 5, pending())
+    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "superseded") and chat_events(ctx) == []
+    talk(ctx, engine, T0 + 10, NONE)                                 # answered in the pane
+    assert state_of(ctx)[2] == "answered_in_pane"
+    talk(ctx, engine, T0 + 15, NONE)
+    assert chat_events(ctx) == []
+    talk(ctx, engine, T0 + 10 + QUIET, NONE)
+    assert state_of(ctx, CHAT) == ("open", "rest", None) and chat_events(ctx) == ["open"]
+
+
+def test_the_chat_does_not_flap_while_the_card_and_the_calls_item_hand_over_to_each_other(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    talk(ctx, engine, T0)
+    card(ctx)
+    talk(ctx, engine, T0 + 5, pending())                             # the director's card is the row
+    assert state_of(ctx, CHAT)[2] == "superseded" and state_of(ctx) is None
+    since = head(ctx)
+    close_card(ctx, T0 + 7)                                          # the card goes; the call is still pending
+    for dt in (10, 15, 20, 25, 30, 35, 40, 45):                      # the reader has not read since the card went
+        talk(ctx, engine, T0 + dt, pending(), read_at=T0 + 6)
+        assert state_of(ctx) is None and state_of(ctx, CHAT)[2] == "superseded", dt
+    talk(ctx, engine, T0 + 50, pending())                            # it has: the call's own item is the row now
+    assert state_of(ctx) == ("open", "blocking", None) and state_of(ctx, CHAT)[2] == "superseded"
+    card(ctx, "qna:00000000bbbb")                                    # and a card takes its place again
+    talk(ctx, engine, T0 + 55, pending())
+    assert state_of(ctx)[2] == "superseded" and state_of(ctx, CHAT)[2] == "superseded"
+    close_card(ctx, T0 + 57, "qna:00000000bbbb")
+    for dt in (60, 65, 70, 100, 130, 200):                           # no card and no item, but the call is pending
+        talk(ctx, engine, T0 + dt, pending(), read_at=T0 + 56)
+        assert state_of(ctx, CHAT)[2] == "superseded", dt
+    assert chat_events(ctx, since) == []                             # not once in the stream through all of it
+
+
+@pytest.mark.parametrize("discussion,turns,back", [
+    (DISCUSSION, (), True),                                          # its newest turn still asks
+    (REPORT, (), False),                                             # it only reports: the ordinary rules keep it out
+    (DISCUSSION, "his", True),                                       # a report that answers his own message
+])
+def test_once_the_question_is_answered_in_the_pane_the_chat_comes_back_by_the_ordinary_rules(tmp_path, discussion,
+                                                                                            turns, back):
+    if turns == "his":
+        turns = (Turn(event="app:7c1e2b9a40d3:4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", discussion=DISCUSSION.id,
+                      body="Go on.", state="done", created=T0 - 60, result="Done: the append path is settled.",
+                      wait=None, wait_at=None, sent_at=T0 - 50, hold=None, request="native:r2"),)
+    ctx, engine = engine_of(tmp_path)
+    talk(ctx, engine, T0, discussion=DISCUSSION, turns=turns)        # in the stream: it asks, or it answers him
+    assert state_of(ctx, CHAT) == ("open", "rest", None)
+    talk(ctx, engine, T0 + 5, pending(), discussion=discussion, turns=turns)
+    assert state_of(ctx) == ("open", "blocking", None) and state_of(ctx, CHAT)[2] == "superseded"
+    talk(ctx, engine, T0 + 10, NONE, discussion=discussion, turns=turns)
+    assert state_of(ctx)[2] == "answered_in_pane"
+    talk(ctx, engine, T0 + 10 + QUIET, NONE, discussion=discussion, turns=turns)
+    talk(ctx, engine, T0 + 15 + QUIET, NONE, discussion=discussion, turns=turns)
+    assert state_of(ctx, CHAT) == (("open", "rest", None) if back else ("resolved_elsewhere", None, "superseded"))
+
+
+def test_the_answer_to_his_own_message_that_comes_while_a_question_stands_waits_for_the_question_to_go(tmp_path):
+    # The coordinator's ruling 11 brings his chat back with the reply to a message of his own, whatever it says;
+    # but not beside a question of the same session: it stays out until the question is gone, and then returns.
+    event = "app:7c1e2b9a40d3:4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
+    working = Turn(event=event, discussion=DISCUSSION.id, body="Go on.", state="waiting", created=T0 - 6, result=None,
+                   wait=None, wait_at=None, sent_at=T0 + 4, hold=None, request="native:r2")
+    done = dataclasses.replace(working, state="done", result="Done: the append path is settled.")
+    ctx, engine = engine_of(tmp_path)
+    talk(ctx, engine, T0)
+    talk(ctx, engine, T0 + 5, turns=[working])                       # his message is sent: the session works on it
+    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "moved_on")
+    card(ctx)                                                        # and then it asks, by a card
+    since = head(ctx)
+    for dt in (10, 15, 20, 60):
+        talk(ctx, engine, T0 + dt, turns=[done])                     # its answer to him is there, under the card
+        assert state_of(ctx, CHAT)[0] == "resolved_elsewhere", dt
+    assert newest_message(ctx.db, CHAT, "agent")[0] == f"reply:{event}" and chat_events(ctx, since) == []
+    close_card(ctx, T0 + 62)
+    talk(ctx, engine, T0 + 65, turns=[done])
+    talk(ctx, engine, T0 + 60 + QUIET - 1, turns=[done])
+    assert chat_events(ctx, since) == []                             # not between two rows of one box
+    talk(ctx, engine, T0 + 60 + QUIET, turns=[done])
+    assert state_of(ctx, CHAT) == ("open", "rest", None) and get_item(ctx.db, CHAT)["ask"] is None
+    assert chat_events(ctx, since) == ["open"]                       # and then it returns, once, though it only reports
+
+
+APP = "app:7c1e2b9a40d3:4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
+WORKING = Turn(event=APP, discussion=DISCUSSION.id, body="Go on.", state="waiting", created=T0 - 6, result=None,
+               wait=None, wait_at=None, sent_at=T0 + 4, hold=None, request="native:r2")
+
+
+def test_the_answer_that_came_under_a_question_still_brings_his_chat_back_after_a_restart(tmp_path):
+    # The re-review's minor 2: the chat waits out as `moved_on`, noted for its return in memory alone; a restart
+    # dropped the note, and the chat stayed out for good.
+    done = dataclasses.replace(WORKING, state="done", result="Done: the append path is settled.")
+    ctx, engine = engine_of(tmp_path)
+    talk(ctx, engine, T0)
+    talk(ctx, engine, T0 + 5, turns=[WORKING])
+    assert state_of(ctx, CHAT)[2] == "moved_on"
+    card(ctx)
+    talk(ctx, engine, T0 + 10, turns=[done])                         # his answer arrives under the card
+    assert state_of(ctx, CHAT)[2] == "moved_on"
+    close_card(ctx, T0 + 12)
+    again = Engine(ctx, listing(T0 + 15))                            # a new process: its note of the message is gone
+    talk(ctx, again, T0 + 15, turns=[done])
+    assert state_of(ctx, CHAT)[2] == "moved_on"
+    talk(ctx, again, T0 + 15 + QUIET, turns=[done])
+    assert state_of(ctx, CHAT) == ("open", "rest", None)
+
+
+def test_a_chat_taken_out_whose_turn_is_the_agents_when_the_question_goes_still_returns_when_that_turn_ends_held(
+        tmp_path):
+    # The re-review's minor 3: the return pass forgot a chat that it found out by its turn, and the held turn's own
+    # return looks for `moved_on`, which a chat taken out by a question is not.
+    held = dataclasses.replace(WORKING, state="held", hold="no-reply")
+    ctx, engine = engine_of(tmp_path)
+    talk(ctx, engine, T0)
+    card(ctx)
+    talk(ctx, engine, T0 + 5, turns=[WORKING])                       # taken out by the card, his message sent meanwhile
+    assert state_of(ctx, CHAT)[2] == "superseded"
+    close_card(ctx, T0 + 7)
+    for dt in (10, 10 + QUIET, 20 + QUIET, 120):                     # the question gone: but its turn is the agent's
+        talk(ctx, engine, T0 + dt, turns=[WORKING])
+        assert state_of(ctx, CHAT)[2] == "superseded", dt
+    talk(ctx, engine, T0 + 3700, turns=[held])                       # the turn ends held, with no reply to come
+    talk(ctx, engine, T0 + 3705, turns=[held])
+    assert state_of(ctx, CHAT) == ("open", "rest", None)
+
+
+def test_a_chat_that_the_ordinary_rules_keep_out_for_good_is_forgotten_by_the_return_pass(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    talk(ctx, engine, T0)
+    card(ctx)
+    talk(ctx, engine, T0 + 5, discussion=REPORT)
+    assert json.loads(meta_get(ctx.db, UNDER_QUESTION)) == [CHAT]
+    close_card(ctx, T0 + 7)
+    talk(ctx, engine, T0 + 10 + QUIET, discussion=REPORT)            # it asks nothing: nothing more to wait for
+    assert state_of(ctx, CHAT)[2] == "superseded" and json.loads(meta_get(ctx.db, UNDER_QUESTION)) == []
+
+
+def test_the_chat_comes_back_after_a_restart_and_a_chat_superseded_by_something_else_does_not(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    talk(ctx, engine, T0)
+    card(ctx)
+    talk(ctx, engine, T0 + 5)
+    assert state_of(ctx, CHAT)[2] == "superseded"
+    close_card(ctx, T0 + 7)
+    again = Engine(ctx, listing(T0 + 10))                            # a new process: what it kept in memory is gone
+    talk(ctx, again, T0 + 10)
+    assert state_of(ctx, CHAT)[2] == "superseded"                    # it waits its while from its own start
+    talk(ctx, again, T0 + 10 + QUIET)
+    assert state_of(ctx, CHAT) == ("open", "rest", None)
+
+    ctx, engine = engine_of(tmp_path / "new")                        # a chat that was new while the question stood
+    card(ctx)
+    talk(ctx, engine, T0)
+    assert state_of(ctx, CHAT)[2] == "superseded" and chat_events(ctx) == []
+    close_card(ctx, T0 + 2)
+    again = Engine(ctx, listing(T0 + 5))                             # the note that it took a new message is gone
+    talk(ctx, again, T0 + 5)
+    talk(ctx, again, T0 + 5 + QUIET)
+    assert state_of(ctx, CHAT) == ("open", "rest", None) and chat_events(ctx) == ["open"]
+
+    ctx, engine = engine_of(tmp_path / "declared")                   # one that a declared poll took out (C8.12)
+    talk(ctx, engine, T0)
+    put_item(ctx.db, close(get_item(ctx.db, CHAT), "resolved_elsewhere", "superseded", T0 + 1, ctx.cfg.tz), T0 + 1,
+             ctx.tag_key)
+    for dt in (5, 10, QUIET + 10, 10 * QUIET):
+        talk(ctx, engine, T0 + dt)
+    assert state_of(ctx, CHAT)[2] == "superseded"                    # it comes back with its agent's next message
+
+
+def test_a_chat_of_the_direct_routes_own_and_a_chat_with_his_write_on_its_way_are_left_where_they_are(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    item = session_item(ctx, CHAT, "chat", "conductor", SID, SINCE, stream="rest")
+    item["chat"] = {"session_id": SID, "route": "conductor", "binding": None, "turn": "john", "parked": False,
+                    "live_line": None, "quick_replies": [], "last_agent_at": SINCE}
+    put_item(ctx.db, item, T0, ctx.tag_key)
+    card(ctx)
+    tick(ctx, engine, T0 + 5)
+    tick(ctx, engine, T0 + 10)
+    assert state_of(ctx, CHAT) == ("open", "rest", None)             # only a chat that a discussion binds is judged
+
+    ctx, engine = engine_of(tmp_path / "held")
+    talk(ctx, engine, T0)
+    ctx.db.execute("INSERT INTO holds (hold_id, device_id, op, target, state, due_at, created_at) "
+                   "VALUES ('h-1', '7c1e2b9a40d3', 'message', ?, 'held', ?, ?)", (CHAT, T0 + 3600, T0))
+    card(ctx)
+    talk(ctx, engine, T0 + 5)
+    assert state_of(ctx, CHAT) == ("open", "rest", None)             # nothing closes under a write of his
+    ctx.db.execute("DELETE FROM holds")
+    talk(ctx, engine, T0 + 10)
+    assert state_of(ctx, CHAT)[2] == "superseded"
+
+
+def test_a_card_marked_read_is_no_question_in_the_stream_and_a_pending_call_alone_takes_no_open_chat_out(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    talk(ctx, engine, T0)
+    stored = card(ctx)
+    put_item(ctx.db, close(stored, "marked_read", "marked_read", T0 + 1, ctx.cfg.tz), T0 + 1, ctx.tag_key)
+    talk(ctx, engine, T0 + 5, unknown("remote-failed"))
+    talk(ctx, engine, T0 + 10, unknown("remote-failed"))
+    assert state_of(ctx, CHAT) == ("open", "rest", None)
+
+
+# The other rules.
+
+def test_the_rules_of_currency_take_it_for_a_question_and_never_judge_what_it_asks(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    tick(ctx, engine, T0, pending(Asked("c", None, None, None, ())))  # even one with no words of its own
+    item = get_item(ctx.db, native_id(SID, "c"))
+    assert judged_for_asking(item) is False and asks(ctx, item) is True
+    for dt in (60, 3600, 2 * 86400):  # nor does it expire, as a notice does
+        tick(ctx, engine, T0 + dt, pending(Asked("c", None, None, None, ())))
+    assert state_of(ctx, native_id(SID, "c")) == ("open", "blocking", None)
+
+
+def test_withdrawals_own_rule_of_the_scanners_pages_never_takes_it(tmp_path):
+    raw = json.loads((FIX / "state_pass.json").read_text())["last_full_monitor_pass"]
+    clean = {**raw, "timestamp": "2026-11-07T14:21:00", "completed_at": "2026-11-07T14:21:30", "questions": [],
+             "errors": []}  # a clean pass, begun after the item, that lists no question anywhere
+    ctx, engine = engine_of(tmp_path)
+    tick(ctx, engine, T0, pending())
+    tick(ctx, engine, T0 + 90, pending(), state=StateView(2, parse_pass(clean, "America/Los_Angeles"), {}, {}),
+         state_changed=True)
+    assert state_of(ctx) == ("open", "blocking", None)
+
+
+def test_an_item_marked_read_stays_so_and_returns_only_while_the_call_is_still_pending(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    tick(ctx, engine, T0, pending())
+    item = get_item(ctx.db, ID)
+    read = put_item(ctx.db, close(item, "marked_read", "marked_read", T0 + 1, ctx.cfg.tz), T0 + 1, ctx.tag_key)
+    tick(ctx, engine, T0 + 5, pending())
+    assert state_of(ctx)[0] == "marked_read"
+    snap = types.SimpleNamespace(now=T0 + 5)
+    engine._native = {SID: (pending(), T0 + 5)}
+    assert engine._held_open(read, snap) is True
+    engine._native = {SID: (pending(dataclasses.replace(ASKED, call_id="call_2")), T0 + 5)}
+    assert engine._held_open(read, snap) is False
+    engine._native = {SID: (NONE, T0 + 5)}
+    assert engine._held_open(read, snap) is False
+    engine._native = {SID: (unknown("remote-failed"), T0 + 5)}
+    assert engine._held_open(read, snap) is None
+    engine._native = {}
+    assert engine._held_open(read, snap) is None
+
+
+# Notifications.
+
+def test_it_notifies_as_a_blocking_question_once_with_no_answer_button_and_its_card_goes_when_it_closes(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = put_item(ctx.db, {**shaped(), "stream": "blocking"}, ctx.clock.now(), ctx.tag_key)
+    assert policy.level_of(item) == "blocking"
+    step(); step(19)
+    assert posts == []  # its 20 s
+    step(1)
+    assert len(posts) == 1 and posts[0]["tag"] == item["tag"] and posts[0]["level"] == "active"
+    assert [button["kind"] for button in posts[0]["buttons"]] == ["later", "open"]  # no answer from a card
+    assert posts[0]["body"].startswith("Which store?\n1 SQLite")
+    # The director's card takes its place: the call's own card is withdrawn.
+    closed = put_item(ctx.db, close(get_item(ctx.db, ID), "resolved_elsewhere", "superseded", ctx.clock.now(),
+                                    ctx.cfg.tz), ctx.clock.now(), ctx.tag_key)
+    step(5)
+    assert [post["op"] for post in posts] == ["notify", "notify", "clear"]  # its line, and then the card is cleared
+    assert all(post["tag"] == item["tag"] for post in posts)
+    said = len(posts)
+    # And gives it back: an item notifies once, so nothing more is sent for it.
+    put_item(ctx.db, reopen(closed), ctx.clock.now(), ctx.tag_key)
+    step(5); step(60); step(3600)
+    assert len(posts) == said
+
+
+def test_a_call_that_the_directors_card_takes_within_its_20_s_is_never_notified(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = put_item(ctx.db, {**shaped(), "stream": "blocking"}, ctx.clock.now(), ctx.tag_key)
+    step(); step(10)
+    put_item(ctx.db, close(item, "resolved_elsewhere", "superseded", ctx.clock.now(), ctx.cfg.tz), ctx.clock.now(),
+             ctx.tag_key)
+    step(15); step(60)
+    assert posts == [] and get_item(ctx.db, ID)["notified"] is None

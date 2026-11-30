@@ -64,10 +64,13 @@ const ROW7_FIRST_TEXT = "Speed first.";
 const ROW7_TEXT = "Not yet, leave them.";
 // What the session says: row 2's later message; row 3's; row 4's later message and the message shown after its
 // hold; and the questions of rows 6 and 7, which no row of the director's carries.
-const ROW2_LATER = "The segment merge is done too.";
-const ROW3_LATER = "The index is rebuilt.";
-const ROW4_LATER = "The manifest is written.";
-const ROW4_SHOWN = "Two or three segments per day would both fit.";
+// Each of the four ends in a question (J82): a bound chat is kept in the stream, and brought back to it, only by
+// an agent's message that asks something, and these cases need the chat's row there after each. None opens as a
+// yes/no does, so that no quick reply is offered for one.
+const ROW2_LATER = "The segment merge is done too. What should come after it?";
+const ROW3_LATER = "The index is rebuilt. What should it be checked against?";
+const ROW4_LATER = "The manifest is written. Where should it be kept?";
+const ROW4_SHOWN = "Two or three segments per day would both fit. Which number do you want?";
 const ROW6_QUESTION = "Shall I compact the old segments?";
 const ROW7_QUESTION = "Shall I leave the old segments?";
 

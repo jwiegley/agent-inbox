@@ -11,8 +11,9 @@ ask kept up to date while it lasts, and it is cleared, `Running again`, once the
 time it arises is the next episode. Two watch events, `not-applied` and `answer-unsigned`: each event is an episode
 of its own, which ends as it begins, so that a second event never rewrites the first one's notice (`Notices.once`).
 The reconciliation's `reconcile` watches a day's missing pages, which can clear only while the day is reconciled: once
-the day has ended with pages still missing, its notice stays, as an event's does, until John reads it
-(`Notices.settle`). Every health notice is time-sensitive but `router-changed` (§8.1, `shape_pipe`).
+the day has ended with pages still missing, its notice stays, as an event's does, until John reads it, for a day
+at most from then (`Notices.settle`; C1.8's rule 12). Every health notice is time-sensitive but `router-changed` and
+`pi-unread-<host>` (§8.1, C8.13; `shape_pipe`).
 
 `Health` runs the checks over each tick's snapshot (`evaluate`), raises the events that others report through the
 context (`raise_notice`, `breaker_tripped`), and serves C10.1's snapshot (`snapshot`), every key of it present and
@@ -64,7 +65,7 @@ from agent_inbox.readers.stewards import StewardFiles
 from agent_inbox.receipts import HA_DEVICE
 from agent_inbox.routercopy import NO_COPY
 from agent_inbox.shape import escapes
-from agent_inbox.shape.pages import shape_pipe
+from agent_inbox.shape.pages import PI_UNREAD, shape_pipe
 from agent_inbox.shape.risk import percent
 from agent_inbox.sources import ROUTER_WINDOW_S, Snapshot
 from agent_inbox.store import DAY, IN_FLIGHT_STATES, get_item, meta_get, meta_set, put_item, txn
@@ -76,6 +77,7 @@ if TYPE_CHECKING:  # the context names this module's Health, so it is imported o
 
 SILENT_AFTER_S = 300  # §8.1: the scanner's notice, this long after its last pass completed
 UNREACHABLE_AFTER_S = 900  # §8.1: a host's notice, once it has been unreachable this long with open items
+PI_UNREAD_AFTER_S = 300  # C8.13: a remote's notice, once the reader of Pi's files has failed to read it this long
 # C10.1's `notifier.push` while no device holds a push subscription (C7.10), and with no push sender at all.
 PUSH_OFF = {"state": "off", "devices": 0}
 # C10.1's `notifier` while the notifier is off: with no configuration for it, or an iPhone that is not active (C7.7).
@@ -125,12 +127,14 @@ def gateway_commit() -> str | None:
 # The notices (§8.1, C11.8).
 
 def _ask(check: str, tz: str, **args: object) -> str:
-    """C11.8's ask for `check`, `host-<host>`'s line for any host, filled from `args` (`vocab.line`); for an `n` of
+    """C11.8's ask for `check`, `host-<host>`'s line and `pi-unread-<host>`'s for any host, filled from `args`
+    (`vocab.line`); for an `n` of
     1, the row's form for one where it gives one (`vocab.NOTICE_ASKS_ONE`). A check outside C11.8 is a KeyError, and
     so is a placeholder with no value."""
     if args.get("n") == 1 and check in NOTICE_ASKS_ONE:
         return line(NOTICE_ASKS_ONE[check], tz, **args)
-    return line(NOTICE_ASKS["host" if check.startswith("host-") else check], tz, **args)
+    key = "host" if check.startswith("host-") else "pi-unread" if check.startswith(PI_UNREAD) else check
+    return line(NOTICE_ASKS[key], tz, **args)
 
 
 def _item_id(check: str, episode: int) -> str:
@@ -190,7 +194,8 @@ class Notices:
              **args: object) -> dict:
         """The notice of one event of `check` (`not-applied`, `answer-unsigned`, `build-unapproved`), as stored: a new
         episode, raised at `now`, which ends as it begins, so that the next event of the check is a notice of its own
-        and never rewrites this one, which stays in the stream until John reads it. `notice_action` and `context` are
+        and never rewrites this one, which stays in the stream until John reads it, for a day at most unless it is a
+        security notice (`currency.Currency._expired`; C1.8's rule 12). `notice_action` and `context` are
         as `open` takes them, `review-builds` and the device and its build for `build-unapproved`. Refused as `open`
         refuses."""
         ask = _ask(check, self.ctx.cfg.tz, **args)
@@ -203,9 +208,9 @@ class Notices:
     def settle(self, check: str, now: float, **args: object) -> dict:
         """The notice of `check`'s open episode, as stored, for a condition that can no longer clear: its ask brought
         up to date from `args`, its `since` and its state kept, and its episode ended at `now`, so that it stays in the
-        stream until John reads it, as an event's does (`once`), one he marked read staying read, and the next time
-        the condition arises is a new episode. With no episode open, or its item gone, it is `once`. Refused as `open`
-        refuses."""
+        stream until John reads it, as an event's does (`once`), for a day at most from `now`, one he marked read
+        staying read, and the next time the condition arises is a new episode. With no episode open, or its item
+        gone, it is `once`. Refused as `open` refuses."""
         ask = _ask(check, self.ctx.cfg.tz, **args)
         row = self._row(check)
         shown = self._shown(check, row)
@@ -565,7 +570,7 @@ class Health:
         self._sources = {"router_store": snapshot.router_source, "discussion_store": snapshot.discussion_source,
                          "state_json": snapshot.state_source, "stewards": _stewards_source(snapshot.stewards)}
         for name, check in (("snapshot", self._read_for_snapshot), ("scanner-silent", self._scanner_silent),
-                            ("host", self._unreachable_hosts),
+                            ("host", self._unreachable_hosts), ("pi-unread", self._pi_unread),
                             ("router", self._router_copy), ("breaker", self._breaker), ("reconcile", self._reconcile),
                             ("answer-unsigned", self._unsigned_answers), ("roster-unseen", self._unseen_devices)):
             try:
@@ -665,6 +670,30 @@ class Health:
                     log_event("health.host_unnamed", host=host)
                 continue
             self.notices.open(check, now, host=host, n=n)
+
+    def _pi_unread(self, snap: Snapshot, now: float) -> None:
+        """`pi-unread-<host>` once the reader of Pi's session files has failed to read a remote for
+        PI_UNREAD_AFTER_S (`readers.pinative.PiNative.failing`: its ssh command timed out, failed, printed no
+        document, or had no destination), with the time the failures began; cleared at the first round that is
+        got, or once the host has no Pi session left to read. One episode a host, however many rounds fail, so
+        that the Health page says it once; a host whose check would make no id of C0.5 has no notice, and is
+        logged once a process, as an unreachable host's is. With no reader nothing is raised, and what was is
+        cleared."""
+        reader = self.ctx.pinative
+        failing = {} if reader is None else reader.failing()
+        for check in self.notices.open_checks():
+            if check.startswith(PI_UNREAD) and check.removeprefix(PI_UNREAD) not in failing:
+                self.notices.clear(check, now)
+        for host, since in failing.items():
+            if now - since < PI_UNREAD_AFTER_S:
+                continue
+            check = PI_UNREAD + host
+            if not ITEM_ID.fullmatch(_item_id(check, 1)):
+                if host not in self._unnamed:
+                    self._unnamed.add(host)
+                    log_event("health.host_unnamed", host=host)
+                continue
+            self.notices.open(check, now, host=host, time=ts(since))
 
     def _router_copy(self, snap: Snapshot, now: float) -> None:
         """`router-drift` while the router copy's guard reports drift or a write path is paused for it, which holds

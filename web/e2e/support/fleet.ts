@@ -17,7 +17,7 @@ import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { expect } from "@playwright/test";
 import { readEnv } from "./env";
-import { endLoop, inbox, inboxSoon, startLoop } from "./gateway";
+import { endLoop, inbox, inboxSoon, loopState, pauseLoop, resumeLoop, startLoop } from "./gateway";
 import type { Done } from "./gateway";
 import { RECORDED_WAIT_MS } from "./page";
 import { oneMoreTyped, typedLines } from "./typed";
@@ -160,9 +160,33 @@ export function bind(title: string, options: { channel?: boolean } = {}): void {
 // message shown after the next hold, or, where the text ends with a question
 // mark, as a prose question's message once a pass has paged it. A refusal
 // throws what the fleet wrote on its standard error.
+//
+// A posted message is said and posted with the fleet's loop held still, and
+// the loop is let go on after (the integration pass of J82). The command has
+// the session say the text first and posts the discussion's row for it only
+// then, two starts of the approved copy later; and a pass of the loop that
+// reads the pane in between pages a text that ends with a question mark as a
+// prose question of no discussion, since the row that makes it a
+// discussion's own message is not there yet (`questions`, `own_discussion`
+// of the fleet). hera then folds that page into the chat as a message of its
+// own, and the row's message joins it: the chat lists the text twice, for
+// good. Since J82 the handover's rows have every later message end with a
+// question, so that the chat stays in the stream, and row 3's fell on the
+// loop's second scan, a minute after the fleet's start, in a whole run of
+// its file: `row3ALaterMessageBringsTheChatBackToTheStream` then found two
+// messages of its text. A pass that the loop had begun before it was
+// stopped read the pane before the session said anything, and pages nothing
+// of the text; the next one finds the row. A loop that a test holds already
+// is left as it stands.
 export function later(title: string, text: string, options: { unposted?: boolean } = {}): void {
-  const done = fleet(["later", ...(options.unposted === true ? ["--unposted"] : []), title, text]);
-  if (done.status !== 0) throw new Error("dev-fleet later " + title + " failed: " + done.stderr.trimEnd());
+  const held = options.unposted !== true && !loopState().startsWith("T");
+  if (held) pauseLoop();
+  try {
+    const done = fleet(["later", ...(options.unposted === true ? ["--unposted"] : []), title, text]);
+    if (done.status !== 0) throw new Error("dev-fleet later " + title + " failed: " + done.stderr.trimEnd());
+  } finally {
+    if (held) resumeLoop();
+  }
 }
 
 // The fixture steward asks its question again, under the next id (`dev-fleet
@@ -231,7 +255,7 @@ export async function laterSoon(title: string, text: string): Promise<void> {
 // The fleet's loop held still and let go on, and the state of its process
 // as `ps` gives it (gateway.ts): by the process id of the run's file alone,
 // and only while that process is the loop.
-export { loopState, pauseLoop, resumeLoop } from "./gateway";
+export { loopState, pauseLoop, resumeLoop };
 
 // The fleet started again as new (gateway/README.md, step 8): its loop ended
 // and awaited, since a loop left running would carry on against the new

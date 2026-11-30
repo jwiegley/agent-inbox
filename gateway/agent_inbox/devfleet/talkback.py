@@ -26,12 +26,18 @@ LIVE = Path("fleet") / "live"  # under the state directory
 LIVE_KEYS = ("status", "substate", "last_activity_at", "response", "response_at", "form", "step")
 
 # Each fixture session's replies, by its title, in the order a session gives them, going round once all are given.
-# dev-prose's second ends with a question, so that the app offers its chips.
+# Each of dev-prose's asks something, a sentence of it ending in a question mark: a chat that a discussion binds
+# stays in the stream, and comes back to it, only while its newest agent turn asks (the contracts' C1.8, rule 11),
+# and dev-prose is the session that the fleet binds one to (`fleet.bind_discussion`). Only its second ends with its
+# question: that one the scanner's stand-in pages again (`fleet.questions`, which pages a response that ends with a
+# question mark), as it did before the rule; the first and the third ask in their middle, so that no pass pages
+# them and neither brings a chat back by a page.
 SCRIPTED: dict[str, tuple[str, ...]] = {
     "dev-prose": (
-        "Append speed it is: the buffered path stays, and a clean stop flushes it, so only a crash can lose a record.",
+        "Append speed it is: the buffered path stays, and a clean stop flushes it, so only a crash can lose a record. "
+        "Is that the trade you want? Say so and it stays as it is.",
         "The flush on stop is in. Should the buffer also flush every five seconds, or only on stop?",
-        "Done: the fixture store's append path is settled.",
+        "Done: the fixture store's append path is settled. Is there more to weigh here? The store is yours again.",
     ),
     "dev-menu": (
         "Noted. The evaluation runs with the policy you chose.",

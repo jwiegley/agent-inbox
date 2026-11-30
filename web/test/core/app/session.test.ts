@@ -606,7 +606,7 @@ describe("one session for a pairing: the plan's own cases", () => {
     expect([generation(b), displayed(b), b.session.synced.get()]).toEqual([0, [], false]);
     expect(b.session.stored(POLL)?.id).toBe(POLL);
     await b.session.changed(page([sample(STQ)]));
-    expect([generation(b), displayed(b), b.session.synced.get()]).toEqual([1, [POLL, STQ], true]);
+    expect([generation(b), displayed(b), b.session.synced.get()]).toEqual([1, [STQ, POLL], true]);   // the newest first (J82)
     expect(b.session.stream.view.get().title).toBe("Inbox 11 \u00B7 2 on clio");
 
     // A cache a sync has confirmed is shown at the start, with what it held.
@@ -1151,7 +1151,7 @@ describe("one session for a pairing: what the flow, the stream and the log are t
     b.session.connectionChanged("backoff", CONNECTION);
     await b.session.changed(page(STREAM));
     await settle();
-    const heads = (): unknown[] => b.session.stream.view.get().blocking.filter((row) => row.type === "notSent");
+    const heads = (): unknown[] => b.session.stream.view.get().sections.questions.filter((row) => row.type === "notSent");
     const lines = (): [string, string][] => [...b.session.local.get().reviewLines];
     expect([queued(b), heads(), lines()]).toEqual([[POLL], [], []]);
     // One millisecond inside the 600 s: the answer still goes by itself, and nothing is under review.
@@ -1163,7 +1163,7 @@ describe("one session for a pairing: what the flow, the stream and the log are t
     await b.clock.advance(1);
     b.session.tick(b.clock.now());
     await settle();
-    expect(b.session.stream.view.get().blocking[0]).toEqual({ type: "notSent", run: "blocking", count: 1 });
+    expect(b.session.stream.view.get().sections.questions[0]).toEqual({ type: "notSent", count: 1 });
     expect(lines()).toEqual([[POLL, "Answer 1, given " + hm(T0, "UTC") + " offline"]]);
     expect(queued(b)).toEqual([POLL]);
     // The reading sent nothing, and the answer is kept as it was.
@@ -1297,7 +1297,7 @@ describe("one session for a pairing: the coordinator's rulings", () => {
     expect([b.session.synced.get(), displayed(b).length]).toEqual([true, 11]);
     // After a 410: the open items hera lists, which a catch-up follows.
     await b.session.changed(change({ items: [POLL, STQ], snapshots: [sample(POLL), sample(STQ)], resynced: true }));
-    expect(displayed(b)).toEqual([POLL, STQ]);
+    expect(displayed(b)).toEqual([STQ, POLL]);
     expect(b.session.synced.get()).toBe(false);
     expect(b.session.stream.departedSince(read).size).toBe(9);
     // What the stream held besides is kept among the items out of it, and is not to be answered from.
@@ -2472,9 +2472,10 @@ describe("InboxAppContractTests.swift", () => {
     expect(bodiesTo(b.f, answerOf(POLL)).map((body) => body.outbox)).toEqual([true]);
   });
 
-  it("anOldOutboxAnswerHeadsItsRunAndWaitsForReview", async () => {
+  // The Swift's anOldOutboxAnswerHeadsItsRunAndWaitsForReview, under J82's rule: the review's one row heads the questions.
+  it("anOldOutboxAnswerHeadsTheQuestionsAndWaitsForReview", async () => {
     const b = await following({ prepare: waiting(sample(POLL), T0 - 700_000) });
-    expect(b.session.stream.view.get().blocking[0]).toEqual({ type: "notSent", run: "blocking", count: 1 });
+    expect(b.session.stream.view.get().sections.questions[0]).toEqual({ type: "notSent", count: 1 });
     expect(queued(b)).toEqual([POLL]);
     expect(sentTo(b.f, "POST", answerOf(POLL))).toEqual([]);
     // Its item's bar reads its line under the review.

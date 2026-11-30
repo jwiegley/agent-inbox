@@ -250,6 +250,29 @@ describe("HistoryContractTests.swift", () => {
     for (const [code, expected] of lines) expect(line([left(code, LEFT_AT, 1)]), code).toBe(expected);
   });
 
+  // J82: the Inbox page keeps only what is current, and an item that is no
+  // longer so leaves it by itself, under one of three codes the gateway adds:
+  // `moved_on` and `nothing_asked` for a question or a chat, `expired` for a
+  // notice. Nobody handled such an item, and a first pass may close dozens
+  // at once. So each is listed in its day, as every item that left is, and
+  // counted in no part of the day's line. `session_ended`, a code from
+  // before, counts as it always did.
+  it("anItemTheInboxLetGoByItselfIsListedInItsDayAndCountedInNoPart", () => {
+    const none = "Today: 0 handled \u00B7 0 answered \u00B7 0 elsewhere \u00B7 0 read";
+    for (const code of ["moved_on", "nothing_asked", "expired"]) expect(line([left(code, LEFT_AT, 1)]), code).toBe(none);
+    const gone = [left("moved_on", LEFT_AT, 1), left("nothing_asked", LEFT_AT, 2), left("expired", LEFT_AT, 3), left("moved_on", LEFT_AT, 4)];
+    expect(line(gone)).toBe(none);
+    expect([ids(historyDays(gone, T0, LA)).map((day) => day.length), titles(historyDays(gone, T0, LA))]).toEqual([[4], ["Today"]]);
+    // Among what John did handle they change no number.
+    const handled = [left("answered", LEFT_AT, 5), left("session_ended", LEFT_AT, 6), left("marked_read", LEFT_AT, 7)];
+    expect(line(handled)).toBe("Today: 3 handled \u00B7 1 answered \u00B7 1 elsewhere \u00B7 1 read");
+    expect(line([...gone, ...handled])).toBe(line(handled));
+    expect(ids(historyDays([...gone, ...handled], T0, LA))[0]).toHaveLength(7);
+    // They are no answers of John's, and the history offers nothing on one: a chat let go comes back when its agent next asks.
+    expect(recentlyAnswered(gone)).toEqual([]);
+    expect(gone.map((one) => historyActions({ ...one, state: one.reason?.code === "expired" ? "cleared" : "resolved_elsewhere" }))).toEqual([[], [], [], []]);
+  });
+
   // Handled is answered + elsewhere + read, as the design's example reads it (63 = 41 + 15 + 7); an item whose code is in
   // no part is listed in its day and counted in none.
   it("handledIsTheSumOfItsParts", () => {

@@ -38,7 +38,10 @@ export type HistoryAction = { type: "markUnread" } | { type: "chat" } | { type: 
 
 // What John answered himself, in the app or from a notification (C1.5).
 const ANSWERED: ReadonlySet<string> = new Set(["answered", "answered_text", "answered_chat"]);
-// What resolved elsewhere or by itself: the question or the notice no longer needed John (C1.5).
+// What resolved elsewhere or by itself: the question or the notice no longer
+// needed John (C1.5). The codes of an item the Inbox let go as no longer
+// current (J82: `moved_on`, `nothing_asked`, `expired`) are not among them
+// (todayLine).
 const ELSEWHERE: ReadonlySet<string> = new Set(["answered_on_discord", "answered_in_pane", "superseded", "question_gone", "session_ended", "resolved_in_session",
   "default_applied", "dropped", "cleared"]);
 // What John set aside without answering: a read, a report of noise, or a chat closed for now (C1.5).
@@ -185,6 +188,15 @@ export function medianSeconds(durationsMs: readonly number[]): string | null {
 //   (`not_sent_restart`, `uncertain`, `refused`, `not_applied`,
 //   `awaiting_confirmation`), or one a later build adds, is listed in its
 //   day and counted in none.
+// - So are the three codes of an item the Inbox let go by itself, since it
+//   was no longer current (J82): `moved_on` (`Session moved on`) and
+//   `nothing_asked` (`Nothing asked`), under which a question or a chat
+//   leaves, and `expired` (`Expired {time}`), a notice's. Nobody handled
+//   such an item, and the gateway's first pass may close dozens at once,
+//   which must not read as a day's work: they are left out of ELSEWHERE on
+//   purpose, listed in their day under hera's words and counted nowhere.
+//   `session_ended` is counted elsewhere as it was before J82, whichever
+//   rule of hera's closed the item: the code alone does not say.
 //
 // `answerDurationsMs` is the device's own log of what today's answers took
 // (`TimingLog.todayAnswerDurationsMs`), and is not taken from `items`. With

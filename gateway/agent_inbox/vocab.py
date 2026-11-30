@@ -174,7 +174,8 @@ HELD_UNTITLED: dict[str | None, str] = {
 # C1.5, each code's texts in the table's order, chosen by the index a caller passes. `answered` 1 is a
 # notification's line; `answered_chat` 1 is a No, then chat's; `answered_in_pane` 0 is a chat's and 1 carries the key;
 # `cleared` 0 is a stall page's, 1 an error page's, 2 a stale steward page's and 3 a held page's, whose hold ended
-# (C8.10).
+# (C8.10). `moved_on`, `nothing_asked` and `expired` are those of an item that is no longer current (C1.8's rules 9
+# to 12; John's decision of 2026-11-29, J82), with `session_ended`, which the first of those rules shares.
 REASONS: dict[str, tuple[str, ...]] = {
     "answered": ("Answered {key} · {secs} s", "Answered {key} from the {via}"),
     "answered_text": ("Answered (text)",),
@@ -184,6 +185,8 @@ REASONS: dict[str, tuple[str, ...]] = {
     "superseded": ("Superseded",),
     "question_gone": ("Question gone",),
     "session_ended": ("Session ended",),
+    "moved_on": ("Session moved on",),
+    "nothing_asked": ("Nothing asked",),
     "resolved_in_session": ("Resolved in the session",),
     "default_applied": ("Default applied: {default}, {hhmm}Z",),
     "dropped": ("Dropped: {default} applies",),
@@ -192,6 +195,7 @@ REASONS: dict[str, tuple[str, ...]] = {
     "noise": ("Noise",),
     "done_for_now": ("Done for now {time}",),
     "cleared": ("Progress resumed {time}", "Running again {time}", "STATUS fresh again {time}", "Hold ended {time}"),
+    "expired": ("Expired {time}",),
     "not_sent_restart": ("Not sent: gateway restarted",),
     "uncertain": ("Uncertain: check the session",),
     "refused": ("Changed or answered in the pane; nothing sent",),
@@ -266,6 +270,8 @@ NOTICE_ASKS: dict[str, str] = {
     "ha-refused": "Notification answer refused: {what}",
     "ha-unsent": "Gateway restarted with {n} unsent notifications",
     "push-down": "Web push down since {time}",  # C7.10: every device that holds a push subscription is in its outage
+    # C8.13: the gateway's ssh cannot read the Pi sessions' files on a remote; keyed for `pi-unread-<host>`
+    "pi-unread": "Pi sessions on {host} unread since {time}: ssh failed",
 }
 # C11.8: the ask of a notice whose `{n}` is 1, for each check whose row gives that form.
 NOTICE_ASKS_ONE: dict[str, str] = {

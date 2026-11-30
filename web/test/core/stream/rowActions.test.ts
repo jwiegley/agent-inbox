@@ -17,7 +17,7 @@ import type { TimingRecord } from "../../../src/core/store/timing";
 import { fullSwipeEnabled } from "../../../src/core/stream/fullSwipe";
 import { NO_MARKS } from "../../../src/core/stream/local";
 import type { LocalState } from "../../../src/core/stream/local";
-import { offeredWrites, ROW_BUTTONS_MOST, rowActionName, rowActions, rowButtons, rowKeyAnswer, startsWrite } from "../../../src/core/stream/rowActions";
+import { offeredWrites, ROW_BUTTONS_MOST, ROW_OPTIONS_MOST, rowActionName, rowActions, rowButtons, rowKeyAnswer, startsWrite } from "../../../src/core/stream/rowActions";
 import type { RowAction, RowActions, RowKey } from "../../../src/core/stream/rowActions";
 import { KNOWN } from "../../../src/core/wire/enums";
 import { decodeItem, hasUnknownValues, withheldForm } from "../../../src/core/wire/item";
@@ -198,38 +198,116 @@ describe("RowContractTests.swift", () => {
     expect(actions(poll({ options: numbered(3) })).leading).not.toContainEqual(MORE);
   });
 
-  // The coordinator's ruling Q27. A row's own buttons stand at its end, over
-  // the end of its first line, and what is left of that line before them is
-  // the row's own control, which opens it. A row of more than three options
-  // drew one button more than any other row, More options in its words, and
-  // its buttons then ran back across the whole first line, to the row's
-  // start. Such a row's buttons are a row of three options' now, in number
-  // and in place: its first three answers, then its other edge's, and one
-  // last button, which every row has. That last button is the row's menu's;
-  // on a row of more than three options it is More options, which opens the
-  // item, where every option is.
-  it("aRowOfMoreThanThreeOptionsHasTheButtonsOfARowOfThree", () => {
-    const three = rowButtons(actions(poll({ options: numbered(3) })));
-    expect(three).toEqual({ actions: [answer("1", "1", "Option 1"), answer("2", "2", "Option 2"), answer("3", "3", "Option 3"), READ], last: "menu" });
-    for (const count of [4, 6, 7]) {
-      const many = rowButtons(actions(poll({ options: numbered(count) })));
-      // The first three answers by their keys, Mark read, and More options as the last.
-      expect(many, String(count)).toEqual({ actions: three.actions, last: "more" });
-      expect(many.actions, String(count)).not.toContainEqual(MORE);
+  // J82: a question is answered by a tap from the list. Its row shows its
+  // options as buttons, each under the option's own words, and Yes and No
+  // for a yes/no: the options that are enabled, in the producer's order,
+  // which is the order the digits answer in, whatever the full swipe puts
+  // first on its edge; the first four of them, and after those More options,
+  // which opens the item, where every option is. The swipe's edge keeps its
+  // own three and More: four are shown here because a row's buttons wrap
+  // under its lines, where an edge has one line's room.
+  it("aQuestionsRowShowsItsOptionsAsButtonsInTheProducersOrderUpToFour", () => {
+    const shown = (key: string, label: string, recommended = false): RowAction => answer(key, label, label, recommended);
+    const upTo = (count: number): RowAction[] => Array.from({ length: count }, (_, n) => shown(String(n + 1), "Option " + String(n + 1)));
+    expect(ROW_OPTIONS_MOST).toBe(4);
+    expect(actions(poll()).options).toEqual([shown("1", "File (2) only", true), shown("2", "Both files \u2014 one migration"), shown("3", "Neither: leave caf\u00E9 as is")]);
+    for (const count of [1, 2, 3, 4]) expect(actions(poll({ options: numbered(count) })).options, String(count)).toEqual(upTo(count));
+    for (const count of [5, 6, 9]) expect(actions(poll({ options: numbered(count) })).options, String(count)).toEqual([...upTo(4), MORE]);
+    // Four options are four buttons, where the swipe's edge has three and More.
+    expect(actions(poll({ options: numbered(4) })).leading.at(-1)).toEqual(MORE);
+    // The producer's order, whatever is recommended and whether the full swipe is on: the recommended option keeps its place, and one past the fourth is in the item.
+    for (const fullSwipe of [true, false]) {
+      expect(actions(poll({ options: numbered(7, 4) }), NO_MARKS, fullSwipe).options, String(fullSwipe))
+        .toEqual([shown("1", "Option 1"), shown("2", "Option 2"), shown("3", "Option 3"), shown("4", "Option 4", true), MORE]);
+      expect(actions(poll({ options: numbered(7, 6) }), NO_MARKS, fullSwipe).options, String(fullSwipe)).toEqual([...upTo(4), MORE]);
     }
-    // With the fourth option recommended, the full swipe's answer stands first, as the swipe has it; still three answers.
-    expect(rowButtons(actions(poll({ options: numbered(7, 4) })))).toEqual({
-      actions: [answer("4", "4 \u00B7 Option 4 \u2605", "Option 4", true), answer("1", "1", "Option 1"), answer("2", "2", "Option 2"), READ], last: "more" });
-    // The other edge's Chat stands with Mark read, on a row of seven options as on one of three: six buttons, and never more.
+    // A yes/no's two, under the gateway's own words.
+    expect(actions(yesno()).options).toEqual([shown("1", "Yes"), shown("2", "No")]);
+    expect(actions(yesno([option("y", "Yes, allow once"), option("n", "No, and tell it what to do")])).options).toEqual([shown("y", "Yes, allow once"), shown("n", "No, and tell it what to do")]);
+    // An option with no label reads as its key; a disabled one is no button and does not count toward the four.
+    expect(actions(poll({ options: [option("A", null), option("B", "Beta")] })).options).toEqual([shown("A", "A"), shown("B", "Beta")]);
+    const some = [option("1", "One"), option("2", "Two", { enabled: false }), option("3", "Three"), option("4", "Four"), option("5", "Five")];
+    expect(actions(poll({ options: some })).options).toEqual([shown("1", "One"), shown("3", "Three"), shown("4", "Four"), shown("5", "Five")]);
+    expect(actions(poll({ options: [...some, option("6", "Six")] })).options).toEqual([shown("1", "One"), shown("3", "Three"), shown("4", "Four"), shown("5", "Five"), MORE]);
+  });
+
+  // J82: a button answers only where a swipe would, under the very guards
+  // (mayAct, and an answerable question). A row that may not be answered by
+  // a swipe shows no option, and says why as it always did: by its `!`, its
+  // `needs the pane` mark, its `Positron item` title, its `queued` mark, its
+  // dimming, or the unreachable host's group it stands in.
+  it("theOptionButtonsAreWithheldByEveryGuardOfASwipesAnswer", () => {
+    const loadedPositron = atRisk(POSITRON, "routine", { withheld: false, ask: "Push?", options: [option("1", "Push"), option("2", "Hold")] });
+    expect(actions(loadedPositron).options).toEqual([answer("1", "Push", "Push"), answer("2", "Hold", "Hold")]);
+    const withheld: [string, Item, LocalState, boolean][] = [
+      ["risky", item(YESNO), NO_MARKS, false],
+      ["protected", atRisk("c17-poll", "protected"), NO_MARKS, false],
+      ["a level of risk this build does not know", atRisk("c17-poll", "critical"), NO_MARKS, false],
+      ["needs the pane", marked("c17-poll", { needs_pane: "Needs the pane for now" }), NO_MARKS, false],
+      ["a value this build does not know", poll({ source: "voice" }), NO_MARKS, false],
+      ["a Positron item whose text is not fetched", atRisk(POSITRON, "routine"), NO_MARKS, false],
+      ["the withheld form", withheldForm(poll()), NO_MARKS, false],
+      ["a protected Positron item, its text fetched", item(POSITRON, { withheld: false, ask: "Push?", options: [option("1", "Push")] }), NO_MARKS, false],
+      ["on an unreachable host", poll(), NO_MARKS, true],
+      ["its answer sending", poll(), sending(POLL_ID), false],
+      ["its answer queued", poll(), queued(POLL_ID), false],
+      ["being read again", marked("c17-poll", { rereading: true }), NO_MARKS, false],
+      ["every option disabled", poll({ options: poll().options!.map((one) => option(one.key, one.label ?? "", { enabled: false })) }), NO_MARKS, false],
+      ["a steward that has not read S2 and S3", item("c17-steward"), NO_MARKS, false],
+      ["no options", poll({ options: [] }), NO_MARKS, false],
+      ["answered", poll({ state: "answered", stream: null }), NO_MARKS, false],
+      ["a notice", item(NOTICE), NO_MARKS, false],
+      ["a chat", item(CHAT), NO_MARKS, false],
+    ];
+    for (const [name, one, local, unreachable] of withheld) {
+      for (const fullSwipe of [true, false]) {
+        const a = rowActions(one, local, fullSwipe, unreachable);
+        expect([a.options, a.leading], name).toEqual([[], [OPEN]]);
+        expect(rowButtons(a).options, name).toEqual([]);
+      }
+    }
+    // A button is there exactly where the swipe's edge has an answer, and a key answers (rowKeyAnswer).
+    for (const one of [poll(), yesno(), loadedPositron, item(STEWARD), ...withheld.map(([, of]) => of)]) {
+      const a = actions(one);
+      expect([a.options.some((action) => action.type === "answer"), rowKeyAnswer(one, NO_MARKS, false, { type: "choose", index: 0 }) !== null], one.id)
+        .toEqual([a.leading.some((action) => action.type === "answer"), a.leading.some((action) => action.type === "answer")]);
+    }
+  });
+
+  // The row's own buttons, by where they stand (J82; the ruling Q27 before
+  // it). The options stand under the row's lines, shown always. The buttons
+  // at the row's end, over the end of its first line, are no answers any
+  // more, on any row: Open where the row answers nothing, then the other
+  // edge's Mark read and Chat; the row's menu's button is the last of them,
+  // on every row. So they never run back over the start of the first line,
+  // where a press opens the row, and no answer is offered twice to Tab. A
+  // chat's Done for now is no button of its row.
+  it("theRowsOwnButtonsAreItsOptionsAndAtItsEndNoAnswer", () => {
+    const three = rowButtons(actions(poll({ options: numbered(3) })));
+    expect(three).toEqual({ options: actions(poll({ options: numbered(3) })).options, actions: [READ] });
+    for (const count of [4, 6, 7]) expect(rowButtons(actions(poll({ options: numbered(count) }))).actions, String(count)).toEqual([READ]);
+    expect(rowButtons(actions(poll({ options: numbered(7) }))).options.at(-1)).toEqual(MORE);
     const chatty = (count: number): Item => ({ ...withChat("c17-poll", { enabled: true, via: "conductor", reason: null }), options: numbered(count) });
-    expect(rowButtons(actions(chatty(3))).actions.map((action) => action.type)).toEqual(["answer", "answer", "answer", "read", "chat"]);
-    expect(rowButtons(actions(chatty(7)))).toEqual({ actions: rowButtons(actions(chatty(3))).actions, last: "more" });
-    for (const of of [poll(), poll({ options: numbered(7) }), chatty(3), chatty(7), item("d3-permission"), item(STEWARD), item(NOTICE), item(CHAT)])
-      expect(rowButtons(actions(of)).actions.length + 1, of.id).toBeLessThanOrEqual(ROW_BUTTONS_MOST);
-    expect(rowButtons(actions(chatty(7))).actions.length + 1).toBe(ROW_BUTTONS_MOST);
-    // A row that offers Open alone has Open, and the menu's button last; a chat's Done for now is no button of its row.
-    expect(rowButtons(actions(item("d3-permission")))).toEqual({ actions: [OPEN, READ], last: "menu" });
-    expect(rowButtons(actions(item(CHAT)))).toEqual({ actions: [OPEN, CHAT_ACTION], last: "menu" });
+    expect([rowButtons(actions(chatty(3))).actions, rowButtons(actions(chatty(7))).actions]).toEqual([[READ, CHAT_ACTION], [READ, CHAT_ACTION]]);
+    // A row that offers Open alone has Open; with the menu's button, four at the most.
+    expect(rowButtons(actions(item("d3-permission")))).toEqual({ options: [], actions: [OPEN, READ] });
+    expect(rowButtons(actions(item(CHAT)))).toEqual({ options: [], actions: [OPEN, CHAT_ACTION] });
+    for (const of of [poll(), poll({ options: numbered(7) }), chatty(3), chatty(7), item("d3-permission"), item(STEWARD), item(NOTICE), item(CHAT)]) {
+      const own = rowButtons(actions(of));
+      expect(own.actions.length + 1, of.id).toBeLessThanOrEqual(ROW_BUTTONS_MOST);
+      expect(own.actions.some((action) => action.type === "answer" || action.type === "more" || action.type === "doneForNow"), of.id).toBe(false);
+      expect(own.options.filter((action) => action.type === "answer").length, of.id).toBeLessThanOrEqual(ROW_OPTIONS_MOST);
+    }
+    expect(ROW_BUTTONS_MOST).toBe(4);
+  });
+
+  // The list's stillness reads the writes a row offers: a fourth option's
+  // answer, which the row's button offers and its menu does not, is one.
+  it("theWritesARowOffersAreItsMenusAndItsOptionButtons", () => {
+    expect(offeredWrites(actions(poll({ options: numbered(3) })))).toEqual(["answer:1", "answer:2", "answer:3", "read", "notAQuestion"]);
+    expect(offeredWrites(actions(poll({ options: numbered(6) })))).toEqual(["answer:1", "answer:2", "answer:3", "read", "notAQuestion", "answer:4"]);
+    expect(offeredWrites(actions(poll({ options: numbered(6, 6) })))).toEqual(["answer:6", "answer:1", "answer:2", "read", "notAQuestion", "answer:3", "answer:4"]);
+    expect(offeredWrites(actions(item("d3-permission")))).toEqual(["read", "notAQuestion"]);
   });
 
   // The chat plan's Task 17 (row X6; the pre-flight's D16): a chat's Done for
@@ -242,7 +320,7 @@ describe("RowContractTests.swift", () => {
     const chat = actions(item(CHAT));
     expect([chat.trailing, chat.menu]).toEqual([[DONE_FOR_NOW, CHAT_ACTION], [OPEN, DONE_FOR_NOW, CHAT_ACTION, OPEN_PANE, COPY_ID]]);
     expect(offeredWrites(chat)).toEqual(["doneForNow", "chat"]);
-    expect(rowButtons(chat).actions).toEqual([OPEN, CHAT_ACTION]);
+    expect(rowButtons(chat)).toEqual({ options: [], actions: [OPEN, CHAT_ACTION] });
     // A question's row offers none.
     expect(offeredWrites(actions(poll()))).toEqual(["answer:1", "answer:2", "answer:3", "read", "notAQuestion"]);
   });

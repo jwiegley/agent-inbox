@@ -718,12 +718,13 @@ def test_rule_5_counts_the_request_of_every_row_while_the_copy_carries_the_marke
     ctx = make_ctx(tmp_path)
     if handover:
         set_capabilities(ctx, HANDOVER)
-    row = Row("later", W.DISCUSSION.id, D16, "native:r9", "One more thing.", W.T0 - 100, posted)
+    # The later message asks, so that only rule 5 judges the chat: one that only reports leaves by C1.8's rule 11.
+    row = Row("later", W.DISCUSSION.id, D16, "native:r9", "One more thing: which lane is next?", W.T0 - 100, posted)
     discussion = dataclasses.replace(W.DISCUSSION, rows=(row,))
     turns = [W.turn("1435990000000000000", W.T0 - 3000, "native:r2")]
 
     def sources(now, seen=None):
-        read = {"outcome": "pending", "state": {"observed_request_id": seen}, "pending_questions": []}
+        read = {"outcome": "completed", "state": {"observed_request_id": seen}, "pending_questions": []}  # at rest
         return FakeSources(now=now, router_rows=[], stewards={}, discussions=([discussion], turns),
                            question=None if seen is None else read)
     engine = Engine(ctx, sources(W.T0))

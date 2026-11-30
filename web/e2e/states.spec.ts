@@ -235,8 +235,12 @@ test("underMoreOptionsAndUnderDropsConfirmationADigitAndESendNothing", async ({ 
 // The coordinator's ruling Q27. A row of more than three options drew its buttons across its whole first line,
 // More options in its words among them: at 390 they began 18 CSS pixels from the row's edge and at 1,440 43 from
 // it, a press meant to open the row landed on an answer under a pointer that hovers, and in Chromium with touch the
-// row's start opened nothing. Such a row has the buttons of a row of three now: its first three answers, Mark read,
-// and More options as the look's icon in the place of the menu's More.
+// row's start opened nothing. Such a row had the buttons of a row of three from then on. Since J82 no answer stands
+// at a row's end at all: a question's options are buttons under its lines, four at the most and then More options,
+// in its words, and the buttons at the row's end are the same on every row, Mark read and the menu's More. So the
+// row of seven has, at its end, the buttons of the row of three still, and what Q27 protects is held as it was:
+// they begin no nearer the row's start, a press at the row's start opens it, and the options, which are many, stand
+// under the first line and inside the row's width.
 test("aRowOfSevenOptionsHasTheButtonsOfARowOfThreeAndOpensAtItsStart", async ({ fresh }, info) => {
   const seen = watch(fresh);
   const page = await paired(fresh, "seven");
@@ -248,15 +252,16 @@ test("aRowOfSevenOptionsHasTheButtonsOfARowOfThreeAndOpensAtItsStart", async ({ 
   await expect(wide).toBeVisible({ timeout: ROW_WAIT_MS });
   await expect(narrow).toBeVisible({ timeout: ROW_WAIT_MS });
 
-  // The seven options' row: three answers by their keys, Mark read, and More options last, an icon with its name and no words; and no More of the menu's.
-  expect(await actionsOf(wide)).toEqual(["answer:1", "answer:2", "answer:3", "read", "more"]);
+  // The seven options' row: its first four options and More options, in its words, under its lines; and at its
+  // end Mark read and the menu's More, as on the row of three, whose options are its three.
+  expect(await actionsOf(wide)).toEqual(["answer:1", "answer:2", "answer:3", "answer:4", "more", "read"]);
   expect(await actionsOf(narrow)).toEqual(["answer:1", "answer:2", "answer:3", "read"]);
   const more = rowButton(wide, "more");
   await expect(more).toHaveAccessibleName("More options");
-  await expect(more).toHaveText("");
-  await expect(wide.getByTestId("row-more")).toHaveCount(0);
+  await expect(more).toHaveText("More options");
+  await expect(wide.getByTestId("row-more")).toHaveCount(1);
   await expect(narrow.getByTestId("row-more")).toHaveCount(1);
-  // Its buttons stand where the three options' row has its own: they begin no nearer the row's start, end at the
+  // Its end's buttons stand where the three options' row has its own: they begin no nearer the row's start, end at the
   // row's end, and stand on one line.
   const box = async (row: Locator): Promise<{ row: { x: number; y: number; width: number }; buttons: { x: number; y: number; width: number; height: number } }> => {
     const whole = await row.boundingBox(), buttons = await row.locator(".row-actions").boundingBox();
@@ -267,6 +272,19 @@ test("aRowOfSevenOptionsHasTheButtonsOfARowOfThreeAndOpensAtItsStart", async ({ 
   expect(seven.buttons.x - seven.row.x, "where the seven options' buttons begin, against the three options'").toBeGreaterThanOrEqual(plain.buttons.x - plain.row.x - SAME_PX);
   expect(Math.abs(seven.buttons.x + seven.buttons.width - (plain.buttons.x + plain.buttons.width)), "where the two rows' buttons end").toBeLessThanOrEqual(SAME_PX);
   expect(Math.abs(seven.buttons.height - plain.buttons.height), "the height of the two rows' buttons").toBeLessThanOrEqual(SAME_PX);
+  // The options stand in a block of their own: under the row's own control, which is its lines, and inside the
+  // row's width, on as many lines as they need; and each option's button stands inside that block.
+  for (const row of [wide, narrow]) {
+    const whole = await row.boundingBox(), control = await row.getByTestId("row-open").boundingBox(), block = await row.getByTestId("row-options").boundingBox();
+    if (whole === null || control === null || block === null) throw new Error("the row is not drawn");
+    expect(block.y, "the options begin under the row's lines").toBeGreaterThanOrEqual(control.y + control.height - SAME_PX);
+    expect([block.x >= whole.x - SAME_PX, block.x + block.width <= whole.x + whole.width + SAME_PX], "the options keep to the row's width").toEqual([true, true]);
+    for (const option of await row.getByTestId("row-options").getByTestId("row-action").all()) {
+      const one = await option.boundingBox();
+      if (one === null) throw new Error("an option's button is not drawn");
+      expect([one.x >= block.x - SAME_PX, one.x + one.width <= block.x + block.width + SAME_PX, one.y >= block.y - SAME_PX], "an option's button stands inside the options' block").toEqual([true, true, true]);
+    }
+  }
   // Under a pointer that hovers the row's buttons take the pointer, and what is left of the first line before them
   // is the row's own control: at the row's start and just before the buttons it is the row's control that a press
   // meets, and inside the buttons it is one of them. Without a pointer over the row the buttons take none, and a

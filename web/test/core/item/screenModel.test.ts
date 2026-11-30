@@ -34,7 +34,7 @@ import { decodeItem } from "../../../src/core/wire/item";
 import type { Item, ItemOption } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import { decodeCounts } from "../../../src/core/wire/sync";
-import { formatWireTime } from "../../../src/core/wire/time";
+import { formatWireTime, parseWireTime } from "../../../src/core/wire/time";
 import { TestClock, settle } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestChannel, TestLocks } from "../../support/locks";
@@ -101,8 +101,19 @@ function sentBody(): Record<string, unknown> {
 // How often the item `id` was read whole.
 const readsOf = (id: string): number => f.requests.filter((r) => r.method === "GET" && r.path === wholeOf(id)).length;
 
-// A session over a scripted hera that is heard, whose sync brought `items`.
-async function synced(items: Item[]): Promise<void> {
+// An item asked as long after T0's hour as it was asked before it. The stream
+// stands newest first since J82 (stream/model.ts, held by model.test.ts), and
+// every test here names the items of its pass in the order they were asked,
+// the oldest first: with each `since` mirrored about one moment, the pass
+// walks them in that order still. Nothing here reads an item's age.
+function mirrored(one: Item): Item {
+  const since = parseWireTime(one.since);
+  return since === null ? one : { ...one, since: formatWireTime(2 * T0 - since) };
+}
+
+// A session over a scripted hera that is heard, whose sync brought `items`, each asked at its mirrored moment.
+async function synced(given: Item[]): Promise<void> {
+  const items = given.map(mirrored);
   f = new ScriptedFetch();
   clock = new TestClock(T0);
   live = true;

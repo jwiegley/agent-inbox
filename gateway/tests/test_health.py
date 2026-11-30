@@ -61,6 +61,7 @@ def test_report_command(tmp_path, capsys):
 import dataclasses
 import hashlib
 import logging
+import types
 import re
 import sqlite3
 from datetime import datetime
@@ -272,6 +273,50 @@ def test_a_host_unreachable_fifteen_minutes_with_rows_in_the_stream_has_a_notice
     assert notices(ctx) == {"pipe:host-clio:1": "clio unreachable 15 min with 3 open items"}
     check(restarted, T0 + 1005, hosts={"clio": HostState(True, T0 + 1005, T0 + 1005)})
     assert notices(ctx) == {} and get_item(ctx.db, "pipe:host-clio:1")["state"] == "cleared"
+
+
+def test_a_host_whose_pi_sessions_ssh_cannot_read_has_one_notice_from_five_minutes_on_until_a_read_is_got(tmp_path):
+    # The reader of Pi's session files (C8.13) says which hosts' rounds are failing, and since when: one episode a
+    # host on the Health page, and not a line a round.
+    ctx = make_ctx(tmp_path)
+    failing = {"clio": T0}
+    ctx.pinative = types.SimpleNamespace(failing=lambda: dict(failing))
+    h = Health(ctx)
+    check(h, T0 + 299)
+    assert notices(ctx) == {}                                   # a round or two that fail raise nothing
+    check(h, T0 + 300)
+    assert notices(ctx) == {"pipe:pi-unread-clio:1": "Pi sessions on clio unread since 14:20: ssh failed"}
+    notice = get_item(ctx.db, "pipe:pi-unread-clio:1")
+    assert notice["time_sensitive"] == {"value": False, "how": None} and notice["kind"] == "notice"
+    for dt in (330, 600, 3 * 86400):                            # one notice, however long, and it never expires open
+        check(h, T0 + dt)
+    assert list(notices(ctx)) == ["pipe:pi-unread-clio:1"] and get_item(ctx.db, "pipe:pi-unread-clio:1")["rev"] == 1
+    failing["andoria-08"] = T0 + 3 * 86400                       # another host has its own
+    check(h, T0 + 3 * 86400 + 400)
+    assert sorted(notices(ctx)) == ["pipe:pi-unread-andoria-08:1", "pipe:pi-unread-clio:1"]
+    del failing["clio"]                                          # a read of clio was got
+    check(h, T0 + 3 * 86400 + 405)
+    assert list(notices(ctx)) == ["pipe:pi-unread-andoria-08:1"]
+    cleared = get_item(ctx.db, "pipe:pi-unread-clio:1")
+    assert (cleared["state"], cleared["reason"]["text"].split()[0]) == ("cleared", "Running")
+    failing["clio"] = T0 + 4 * 86400                             # and when it fails again, that is a new episode
+    check(h, T0 + 4 * 86400 + 300)
+    assert sorted(notices(ctx)) == ["pipe:pi-unread-andoria-08:1", "pipe:pi-unread-clio:2"]
+
+
+def test_with_no_reader_nothing_is_said_and_a_host_that_names_no_id_is_logged_once(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path)
+    h = Health(ctx)
+    check(h, T0 + 900)
+    assert ctx.pinative is None and notices(ctx) == {}
+    ctx.pinative = types.SimpleNamespace(failing=lambda: {"Clio.lan": T0})
+    check(h, T0 + 900)
+    check(h, T0 + 905)
+    assert notices(ctx) == {} and [e["event"] for e in events(caplog)] == ["health.host_unnamed"]
+    ctx.pinative = types.SimpleNamespace(failing=lambda: 1 / 0)   # a reader that fails stops no other check
+    check(h, T0 + 910)
+    assert "health.check_failed" in [e["event"] for e in events(caplog)]
 
 
 def test_a_host_whose_check_makes_no_c0_5_id_is_logged_and_has_no_notice(tmp_path, caplog):

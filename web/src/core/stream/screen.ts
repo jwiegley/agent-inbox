@@ -17,7 +17,8 @@ import { mergeDisplay } from "../positron/merge";
 import type { Item } from "../wire/item";
 import { parseWireTime } from "../wire/time";
 import type { DrawnRow, DrawnStream } from "./drawn";
-import type { LocalState, Run } from "./local";
+import { runOf, SECTIONS } from "./local";
+import type { LocalState, Run, Section } from "./local";
 import { rowId } from "./model";
 import type { StreamView } from "./model";
 import { presentRow } from "./row";
@@ -29,23 +30,26 @@ import type { RowPresentation } from "./row";
 //   row's label, why it is dimmed and `unopened`, or null for neither. `item`
 //   is the item the row was drawn from, the one its words are of, and
 //   `grouped` says that the row stands in its unreachable host's group, whose
-//   items no one can answer.
+//   items no one can answer. `run` is the run hera puts the item in, by
+//   which a blocking one is told from the others of its section.
 // - departing: a row kept where it was after its item left the stream while a
 //   finger was down. `reason` is the item's `reason.text` as hera sent it,
-//   and empty where the item left with none.
-// - group: an unreachable host's row at the end of its run. `rows` are its
-//   items' rows while the group is open, and none while it is shut.
+//   and empty where the item left with none; `run` is the run its item was
+//   in as its row was last drawn.
+// - group: an unreachable host's row at the end of its section. `rows` are
+//   its items' rows while the group is open, and none while it is shut.
 // - review: the outbox's answers too old to go by themselves.
 export type ScreenRow =
-  | { type: "item"; key: string; itemId: string; row: RowPresentation; state: string | null; positron: boolean; item: Item; grouped: boolean }
-  | { type: "departing"; key: string; itemId: string; row: RowPresentation; reason: string }
+  | { type: "item"; key: string; itemId: string; row: RowPresentation; state: string | null; positron: boolean; item: Item; grouped: boolean; run: Run }
+  | { type: "departing"; key: string; itemId: string; row: RowPresentation; reason: string; run: Run }
   | { type: "group"; key: string; host: string; line: string; open: boolean; rows: ScreenRow[] }
-  | { type: "review"; key: string; run: Run; line: string };
+  | { type: "review"; key: string; line: string };
 
-// The screen. Both runs are always there, the blocking one first, each with
-// its header's line and its rows; the screen draws no header over a run with
-// no row. `clear` is the line of an empty stream, or null.
-export interface StreamScreenModel { title: string; runs: { run: Run; header: string; rows: ScreenRow[] }[]; pill: string | null; filterBar: string | null; clear: string | null }
+// The screen. The three sections are always there, in the page's order
+// (J82): the questions, the chats, the notices, each with its header's line
+// and its rows; the screen draws no header over a section with no row.
+// `clear` is the line of an empty stream, or null.
+export interface StreamScreenModel { title: string; sections: { section: Section; header: string; rows: ScreenRow[] }[]; pill: string | null; filterBar: string | null; clear: string | null }
 
 // How long the row a link arrived at keeps its ring (the look-and-feel addendum, section 6).
 export const ARRIVED_FOR_MS = 4_000;
@@ -163,7 +167,7 @@ export function returnStep(view: StreamView, tag: string, openGroups: ReadonlySe
 //
 // `clear` is `Stream clear` with the second of the last sync, and only when
 // nothing is left: a sync has ended on what the stream shows (`synced`), at a
-// time the page knows; neither run has a row, a kept one and the outbox's
+// time the page knows; no section has a row, a kept one and the outbox's
 // among them; no arrival waits behind the pill; and no filter is on, since a
 // filter that hides every row hides rows. Before the first sync it is always
 // null: a stream never synced is not known to be clear (7.4).
@@ -174,27 +178,27 @@ export function streamScreen(p: { view: StreamView; drawn: DrawnStream; local: L
   const present = (item: Item): RowPresentation => presentRow(shown(item), p.local, p.nowMs, p.timeZone);
   const itemRow = (item: Item, grouped: boolean): ScreenRow => {
     const from = shown(item), row = presentRow(from, p.local, p.nowMs, p.timeZone);
-    return { type: "item", key: p.drawn.keyOf(item.id), itemId: item.id, row, state: rowState(row.dimmed, row.unopened), positron: item.positron, item: from, grouped };
+    return { type: "item", key: p.drawn.keyOf(item.id), itemId: item.id, row, state: rowState(row.dimmed, row.unopened), positron: item.positron, item: from, grouped,
+      run: runOf(item) };
   };
   const screenRow = ({ id, content }: DrawnRow): ScreenRow => {
     switch (content.type) {
       case "item": return itemRow(content.item, false);
-      case "departing": return { type: "departing", key: id, itemId: content.item.id, row: present(content.item), reason: content.item.reason?.text ?? "" };
+      case "departing": return { type: "departing", key: id, itemId: content.item.id, row: present(content.item), reason: content.item.reason?.text ?? "", run: content.run };
       case "unreachable": {
         const since = content.since === null ? null : parseWireTime(content.since);
         const open = p.openGroups.has(id);
         return { type: "group", key: id, host: content.host, line: unreachableSince(content.host, since === null ? null : hm(since, p.timeZone), content.items.length),
           open, rows: open ? content.items.map((item) => itemRow(item, true)) : [] };
       }
-      case "notSent": return { type: "review", key: id, run: content.run, line: notSentReview(content.count) };
+      case "notSent": return { type: "review", key: id, line: notSentReview(content.count) };
     }
   };
-  const blocking = p.drawn.rows("blocking", p.view.blocking).map(screenRow);
-  const rest = p.drawn.rows("rest", p.view.rest).map(screenRow);
-  const nothingLeft = blocking.length === 0 && rest.length === 0 && p.view.pill === null && p.view.filter === null && !p.drawn.isKeeping;
+  const sections = SECTIONS.map((section) => ({ section, header: p.view.headers[section], rows: p.drawn.rows(section, p.view.sections[section]).map(screenRow) }));
+  const nothingLeft = sections.every((one) => one.rows.length === 0) && p.view.pill === null && p.view.filter === null && !p.drawn.isKeeping;
   return {
     title: p.view.title,
-    runs: [{ run: "blocking", header: p.view.blockingHeader, rows: blocking }, { run: "rest", header: p.view.restHeader, rows: rest }],
+    sections,
     pill: p.view.pill,
     filterBar: p.view.filterBar,
     clear: p.synced && p.lastSyncedMs !== null && nothingLeft ? streamClear(hms(p.lastSyncedMs, p.timeZone)) : null,
@@ -210,7 +214,7 @@ export function titleRest(title: string): string | null {
   return rest === "" ? null : rest;
 }
 
-// A run's header as its heading draws it (the look-and-feel addendum, 4.3):
+// A section's header as its heading draws it (the look-and-feel addendum, 4.3):
 // its words, and its count with the space before it, which stands in an
 // element of its own; null for a header with no count, as before the first
 // sync. The two read one after the other are the header as lines.ts gave it.
@@ -224,7 +228,7 @@ export function headerParts(header: string): { words: string; count: string | nu
 // group that holds it, which is opened first; null while no row shown is that
 // item's.
 export function rowOfTag(view: StreamView, tag: string): { itemId: string; group: string | null } | null {
-  for (const row of [...view.blocking, ...view.rest]) {
+  for (const row of SECTIONS.flatMap((section) => view.sections[section])) {
     if (row.type === "item" && row.item.tag === tag) return { itemId: row.item.id, group: null };
     if (row.type !== "unreachable") continue;
     const held = row.items.find((item) => item.tag === tag);

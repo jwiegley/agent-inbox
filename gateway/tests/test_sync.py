@@ -141,7 +141,8 @@ def test_a_sync_answers_c24s_keys_in_order_with_the_audit_after_the_devices_chec
             assert ([x["seq"] for x in body["audit"]["records"]], body["audit"]["head"], body["audit"]["more"],
                     body["audit"]["base"]) == ([2], 2, False, {"seq": 0, "hash": "0" * 64})
             assert body["roster"] == [{**roster(ctx.db)[0], "rekey_pending": False}]
-            assert body["counts"] == {"unread": 0, "blocking": 0, "rest": 0, "badge": 0, "check": 0, "unreachable": {}}
+            assert body["counts"] == {"unread": 0, "blocking": 0, "rest": 0, "questions": 0, "chats": 0, "notices": 0,
+                                      "badge": 0, "check": 0, "unreachable": {}}
             assert body["health"] == {}
             ctx.health = lambda: {"gateway": {"env": "prod"}}
             r = await get(c, d, "/v1/sync", "after=2&audit_after=2&build=dev")       # limit: 500 when not given
@@ -279,22 +280,25 @@ def test_counts_take_the_hosts_whose_last_listing_failed_as_unreachable(tmp_path
         item.update(since="2026-11-07T22:08:10.000Z", ask="Run the tests?", stream=run_,
                     blocking={"value": run_ == "blocking", "how": None, "blocks": None})
         put_item(ctx.db, item, float(NOW), ctx.tag_key)
-    assert current_counts(ctx) == {"unread": 4, "blocking": 2, "rest": 2, "badge": 2, "check": 0, "unreachable": {}}
+    assert current_counts(ctx) == {"unread": 4, "blocking": 2, "rest": 2, "questions": 4, "chats": 0, "notices": 0,
+                                   "badge": 2, "check": 0, "unreachable": {}}
     replies = {("list",): [], ("remote", "list"): [{"name": "clio"}],
                ("remote", "sessions"): {"sessions": None, "errors": [{"error": "ssh: connection refused"}]}}
     ctx.catalog = Catalog(ctx.cfg, ctx.clock, run=fake_runner(replies, []))
     run(ctx.catalog.refresh_local()); run(ctx.catalog.refresh_remotes())
-    assert current_counts(ctx) == {"unread": 4, "blocking": 2, "rest": 2, "badge": 1, "check": 0,
-                                   "unreachable": {"clio": 2}}
+    assert current_counts(ctx) == {"unread": 4, "blocking": 2, "rest": 2, "questions": 4, "chats": 0, "notices": 0,
+                                   "badge": 1, "check": 0, "unreachable": {"clio": 2}}
 
 def test_a_frame_is_compact_json_on_one_line_its_text_written_as_it_is():
     event = {"seq": 1043, "at": "2026-11-07T22:10:02.000Z", "type": "item",
              "data": {"id": "qna:7d0e4b1c9a2f", "ask": "Ship it, João?"}}
     assert sse_event(event) == ('id: 1043\nevent: item\ndata: {"seq":1043,"at":"2026-11-07T22:10:02.000Z",'
                                 '"type":"item","data":{"id":"qna:7d0e4b1c9a2f","ask":"Ship it, João?"}}\n\n').encode()
-    tally = {"unread": 45, "blocking": 13, "rest": 32, "badge": 10, "check": 1, "unreachable": {"clio": 11}}
-    assert sse_frame("counts", tally) == (b'event: counts\ndata: {"unread":45,"blocking":13,"rest":32,"badge":10,'
-                                          b'"check":1,"unreachable":{"clio":11}}\n\n')
+    tally = {"unread": 45, "blocking": 13, "rest": 32, "questions": 10, "chats": 21, "notices": 14, "badge": 10,
+             "check": 1, "unreachable": {"clio": 11}}
+    assert sse_frame("counts", tally) == (b'event: counts\ndata: {"unread":45,"blocking":13,"rest":32,"questions":10,'
+                                          b'"chats":21,"notices":14,"badge":10,"check":1,"unreachable":{"clio":11}}'
+                                          b'\n\n')
     # JSON escapes CR and LF; NEL and the line and paragraph separators are escaped too, since a reader that splits
     # text into lines by Unicode's rules would break the data line at them. The JSON still decodes to the same text.
     text = "one\ntwo\rthree\u0085four\u2028five\u2029six"

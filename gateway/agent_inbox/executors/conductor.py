@@ -152,6 +152,7 @@ from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import parse_ts, ts
 from agent_inbox.config import Config
 from agent_inbox.context import Context
+from agent_inbox.currency import asks, johns_write
 from agent_inbox.executors.discussion import (NOT_SENT_LINE, SEND_REPLY_KEY, delivery, event_of, record_delivery,
                                               still_parked, stored_message, turn_key, write_event)
 from agent_inbox.executors.router import writable_copy
@@ -160,6 +161,7 @@ from agent_inbox.launch import development_env
 from agent_inbox.lifecycle import reopen, stream_of
 from agent_inbox.logrule import log_event
 from agent_inbox.model import blank_message
+from agent_inbox.notify.policy import arrive_again, level_of
 from agent_inbox.readers.catalog import Session, is_positron
 from agent_inbox.readers.run import RunResult
 from agent_inbox.readers.scanstate import HERA
@@ -1474,7 +1476,14 @@ def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, made: dic
     settle is run for no item but a steward's question. A reply to any send that says something brings its chat
     back to the stream where a declared poll had taken it out, `superseded`, the session's next agent message
     having come (`_superseded`; C8.12, "One wait, one row"); a chat that John put down or that was answered in the
-    pane comes back only for a reply to an ask of his own (`_johns_ask`), which a poll's label is not.
+    pane comes back only for a reply to an ask of his own (`_johns_ask`), which a poll's label is not. A chat that
+    left as `moved_on` while its session worked on the send comes back with the reply to it, whatever the send, once
+    no other send to it waits (C1.8's rule 10). The reply to a write of John's own brings its chat back whether or
+    not it asks (the coordinator's ruling 11); only the reply to a continuation that typed nothing of his is held
+    to C1.8's rule 11, and brings back no judged chat that it leaves asking nothing (`currency.asks`). A chat that
+    the reply to a write of his own brings back, and that notifies as it then stands (`notify.policy.level_of`),
+    arrives again for the notifier (`notify.policy.arrive_again`), so that the answer he waited for is notified as
+    an arrival is, once.
 
     A reply that is the response which a declaration standing on the chat has already made the chat's message
     (`_declared_message`), the tick having judged the declaration before it matched the reply, is stored no second
@@ -1504,12 +1513,42 @@ def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, made: dic
                    ((reply or held or {}).get("message_id"), json.dumps(baseline, ensure_ascii=False),
                     row["send_id"]))
         if chat is not None and chat["chat"] is not None:
-            bring_back = _johns_ask(row) or (reply is not None and _superseded(chat))
-            put_item(db, _with_reply(chat, reply, _turn_of(db, row["chat_id"]), bring_back=bring_back), now,
-                     ctx.tag_key)
+            turn = _turn_of(db, row["chat_id"])
+            # A chat that rule 10 took out while its session worked on this send comes back with its reply, once no
+            # other send to it waits: a steward's, with the receipt of an answer (C1.8, "What answers a message of
+            # John's").
+            left = (_left_as(chat, "moved_on") and turn == "john")
+            bring_back = _johns_ask(row) or (reply is not None and _superseded(chat)) or left
+            # C1.8's rule 11 judges no reply to a write of John's own: his message's reply always brings the chat
+            # back. The reply to a continuation that typed nothing of his brings back no judged chat that it leaves
+            # asking nothing, and unparks it; one whose reading by the model is still to come is left to the
+            # engine's next ticks.
+            if bring_back and not johns_write(row["op"], row["message_id"]):
+                asked = asks(ctx, _with_reply(chat, reply, turn, bring_back=False), text)
+                if asked is None and ctx.engine is not None:
+                    ctx.engine.awaits_reading(row["chat_id"])
+                if not asked:
+                    bring_back, chat = False, {**chat, "chat": {**chat["chat"], "parked": asked is None and
+                                                                 chat["chat"]["parked"]}}
+            if bring_back and chat["stream"] is None and ctx.engine is not None \
+                    and ctx.engine.question_holds(chat, now):
+                # One row for one question (C1.8): a card or a Pi call's item of the session stands, so the chat
+                # stays out, noted, and comes back by the tick's rules when the question has gone.
+                bring_back = False
+            back = put_item(db, _with_reply(chat, reply, turn, bring_back=bring_back), now, ctx.tag_key)
+            if (chat["stream"] is None and back["stream"] is not None and level_of(back) is not None
+                    and johns_write(row["op"], row["message_id"])):
+                # The reply to a write of John's own brought back his chat, one that notifies: it arrives again
+                # for the notifier, as an item's first arrival does, once (C7.9; the review of 8c4abc88, finding 7).
+                arrive_again(db, back["id"], now)
     _POLL_FAILED.pop(row["send_id"], None)
     _LATE_POLLED.pop(row["send_id"], None)
     return 1
+
+
+def _left_as(chat: dict, code: str) -> bool:
+    """Whether `chat` is out of the stream as `resolved_elsewhere` for the reason `code`."""
+    return chat["state"] == "resolved_elsewhere" and (chat["reason"] or {}).get("code") == code
 
 
 def _superseded(chat: dict) -> bool:
@@ -1533,7 +1572,8 @@ def _unmatched(ctx: Context, row: sqlite3.Row, now: float, *, baseline: dict | N
     """A row whose reply cannot be matched from its baseline any more, its poll held by the copy or answered out of
     form, or its reply not come within the hour: the row ends `held`, with `baseline` as its baseline when given, the
     one its last poll left, John's message reads `Held: no reply yet; check the session`, and the chat's turn follows.
-    It is logged as `event`."""
+    A chat that had left the stream as `moved_on` while its session worked on the send comes back to it, once no
+    other send to it waits, so that the hold's line is seen on the page (C1.8's rule 10). It is logged as `event`."""
     log_event(event, send=row["send_id"])
     with txn(ctx.db):
         if not _still_sent(ctx.db, row["send_id"]):
@@ -1543,6 +1583,9 @@ def _unmatched(ctx: Context, row: sqlite3.Row, now: float, *, baseline: dict | N
         chat = get_item(ctx.db, row["chat_id"])
         _johns_delivery(ctx, row, "held_no_reply", _NO_REPLY_LINE, now, True if chat is None else chat["positron"])
         _turn_follows(ctx, row["chat_id"], now)
+        chat = get_item(ctx.db, row["chat_id"])
+        if chat is not None and _left_as(chat, "moved_on") and _turn_of(ctx.db, row["chat_id"]) == "john":
+            put_item(ctx.db, reopen(chat), now, ctx.tag_key)  # so that the hold's line is seen on the page (C1.8)
     _POLL_FAILED.pop(row["send_id"], None)
 
 
