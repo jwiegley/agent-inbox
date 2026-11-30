@@ -325,7 +325,7 @@ class Currency:
         count nor break the run; and a listing that shows the session there, in any other status, `error` among
         them, starts it over. False for an item of no session, a gateway's own notice among them."""
         session_id = item["asker"]["session_id"]
-        if session_id is None:
+        if not session_id:
             return False
         self._gone_judged.add(session_id)
         session = snap.sessions.get(session_id)
