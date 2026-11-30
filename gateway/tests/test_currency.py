@@ -730,17 +730,50 @@ def test_a_page_whose_condition_the_passes_still_report_stays_however_old_it_is(
     assert [state_of(ctx, page)[0] for page in (W.STALL, W.ERROR, W.STALE)] == ["open", "open", "open"]
 
 
-def test_a_page_that_no_pass_lists_any_more_expires_after_a_day_where_no_clean_read_cleared_it(tmp_path):
-    # The pass no longer lists the error or the stale STATUS, but it read neither place cleanly, so rule 6 says
-    # nothing: the scanner no longer reports them, and a day on they leave. A stall stands until its pane moves.
+def unseen(now, raw):
+    """A tick's sources whose pass is `raw`, read at an earlier tick: rule 6, which reads a new pass only, says
+    nothing of it, as after a restart."""
+    sources = passed(now, raw)
+    sources.state_changed = False
+    return sources
+
+
+def test_a_page_that_a_clean_pass_no_longer_lists_expires_after_a_day_where_rule_6_did_not_clear_it(tmp_path):
+    # The pass read both places cleanly and lists neither the error nor the stale STATUS, and rule 6 never saw it
+    # as a new pass: the scanner no longer reports them, and a day on they leave. A stall stands until its pane moves.
+    ctx, engine = pages(tmp_path)
+    gone = {**W.RAW, **W.LATER, "steward_alerts": [], "stalled_sessions": [], "errors": []}
+    ticks(engine, unseen(W.T0 + 90, gone))
+    assert [state_of(ctx, page)[0] for page in (W.STALL, W.ERROR, W.STALE)] == ["open", "open", "open"]
+    ticks(engine, unseen(W.T0 + DAY + 90, gone))
+    assert state_of(ctx, W.ERROR) == state_of(ctx, W.STALE) == ("cleared", None, "expired")
+    assert state_of(ctx, W.STALL) == ("open", "rest", None)
+
+
+def test_a_page_never_expires_on_a_pass_that_could_not_read_its_place_and_stands_when_it_is_listed_again(tmp_path):
+    # An error page on a host, three days old: one pass cannot list that host, and so lists no page there, and
+    # cannot check the stewards. It says nothing of either page; the next pass lists them again.
     ctx, engine = pages(tmp_path)
     unclean = [{"where": "clio/list", "error": "refused"}, {"where": "steward_status", "error": "boom"}]
     gone = {**W.RAW, **W.LATER, "steward_alerts": [], "stalled_sessions": [], "errors": unclean}
-    ticks(engine, passed(W.T0 + 90, gone))
+    for sources in (passed(W.T0 + 3 * DAY, gone), unseen(W.T0 + 3 * DAY + 5, gone), unseen(W.T0 + 9 * DAY, gone)):
+        ticks(engine, sources)
+        assert [state_of(ctx, page)[0] for page in (W.STALL, W.ERROR, W.STALE)] == ["open", "open", "open"]
+    ticks(engine, passed(W.T0 + 9 * DAY + 60, {**W.RAW, "timestamp": "2026-11-16T14:22:00",
+                                               "completed_at": "2026-11-16T14:22:30"}))
     assert [state_of(ctx, page)[0] for page in (W.STALL, W.ERROR, W.STALE)] == ["open", "open", "open"]
-    ticks(engine, passed(W.T0 + DAY + 90, gone))
-    assert state_of(ctx, W.ERROR) == state_of(ctx, W.STALE) == ("cleared", None, "expired")
-    assert state_of(ctx, W.STALL) == ("open", "rest", None)
+
+
+@pytest.mark.parametrize("errors,kept,left", [
+    ([{"where": "clio/list", "error": "refused"}], W.ERROR, W.STALE),          # the error's host was not listed
+    ([{"where": "steward_status", "error": "boom"}], W.STALE, W.ERROR),        # the stewards were not checked
+])
+def test_only_the_page_whose_own_place_was_not_read_is_kept_by_that(tmp_path, errors, kept, left):
+    ctx, engine = pages(tmp_path)
+    gone = {**W.RAW, **W.LATER, "steward_alerts": [], "stalled_sessions": [], "errors": errors}
+    ticks(engine, unseen(W.T0 + 90, gone), unseen(W.T0 + DAY + 90, gone))
+    assert state_of(ctx, kept) == ("open", "rest", None)
+    assert state_of(ctx, left) == ("cleared", None, "expired")
 
 
 def test_with_no_pass_read_no_page_expires(tmp_path):

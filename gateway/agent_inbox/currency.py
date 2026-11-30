@@ -63,6 +63,7 @@ from typing import TYPE_CHECKING
 from agent_inbox.clock import parse_ts
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
+from agent_inbox.readers.scanstate import location_clean
 from agent_inbox.shape.cards import pending_calls
 from agent_inbox.shape.fleet import halted
 from agent_inbox.sources import Snapshot
@@ -266,7 +267,8 @@ class Currency:
         `cleared_at`, so that a notice that stood for days as a condition has its day as an event's too.
 
         A page, `page:<key>`: never while its condition stands as far as the scanner says (`_page_stands`), nor
-        while that cannot be told; else a day from its `since`. Any other notice never expires."""
+        while that cannot be told, as on a pass that could not read the page's place; else a day from its `since`.
+        Any other notice never expires."""
         prefix, _, rest = notice["id"].partition(":")
         begun = parse_ts(notice["since"])
         if prefix == "pipe":
@@ -287,15 +289,27 @@ class Currency:
         """Whether the condition of `page`, a `page:` notice, still stands by what the scanner last said, or None
         where that cannot be told: a stall stands until its pane moves, which rule 6 reads; any other stands while
         the latest pass lists its page, and a held key's while that pass's `recovery_holds` carry its hold, None
-        while they are out of their form (C8.10); with no pass read, None."""
-        if page["native"]["kind"] == "stall":
+        while they are out of their form (C8.10); with no pass read, None. A pass that does not list the page says
+        that its condition is gone only where it read the page's place: None where it did not read the page's
+        location cleanly (`location_clean`, as rule 6 asks it, by the location as the item holds it), its host
+        not listed or an error at the place itself, and for a stale steward's page where the pass's check of the
+        stewards failed whole. Such a pass lists no page there because it could not look, and the next may list
+        it again."""
+        from agent_inbox.withdrawal import _STEWARD_CHECK, _as_served  # which imports this module
+        kind = page["native"]["kind"]
+        if kind == "stall":
             return True
         p = None if snap.state is None else snap.state.pass_result
         if p is None:
             return None
         if page["id"] in {listed.item_id for listed in p.pages}:
             return True
-        if page["native"]["kind"] == "held":
+        served, location = _as_served(p), page["native"]["location"]
+        if not location or not location_clean(served, location):
+            return None
+        if kind == "steward" and _STEWARD_CHECK in served.failed_locations:
+            return None
+        if kind == "held":
             return None if p.holds is None else page["native"]["dedupe_key"] in p.holds
         return False
 
