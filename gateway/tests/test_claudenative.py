@@ -1,0 +1,739 @@
+"""Claude Code's own record of an open question (the contracts' C8.14): the `AskUserQuestion` call of a Claude
+session that no result answers yet, read from the session's transcript and never from its screen. The files here are
+made from the structure that the reconnaissance of real transcripts found; no test reads a real transcript."""
+import dataclasses
+import json
+import os
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+from agent_inbox.clock import FakeClock
+from agent_inbox.readers import claudenative, pinative
+from agent_inbox.readers.catalog import HostState, parse_session
+from agent_inbox.readers.claudenative import (LINE_MOST, REMOTE_SENT_BYTES, TAIL_BYTES, Asked, Question, judge,
+                                              read_local, remote_path_ok)
+from agent_inbox.readers.pinative import NONE, REMOTE_SCRIPT, PiNative, Reading, remote_argv, remote_readings
+from agent_inbox.readers.run import RunResult, run_json
+from tests.helpers import fake_runner, run
+
+FIX = Path(__file__).parent / "fixtures"
+SID = "1a2b3c4d-1794000600"  # an agent-deck session id
+OTHER = "2b3c4d5e-1794000700"
+CLAUDE_ID = "0d9c8b7a-6f5e-4d3c-8b2a-1f0e9d8c7b6a"  # a Claude session id: its transcript's name
+T0 = 1794090010.0
+AT = "2026-11-30T02:10:00.000Z"
+BASE = parse_session(json.loads((FIX / "catalog_list.json").read_text())[0], "hera", None)
+QUESTIONS = [{"question": "Which store?", "header": "Store",
+              "options": [{"label": "SQLite", "description": "One file."}, {"label": "Postgres", "description": ""}],
+              "multiSelect": False}]
+
+
+def ask(call_id="toolu_q", questions=None, **more):
+    return {"type": "tool_use", "id": call_id, "name": "AskUserQuestion",
+            "input": {"questions": QUESTIONS if questions is None else questions, **more}}
+
+
+def tool(call_id="toolu_a", name="Bash"):
+    return {"type": "tool_use", "id": call_id, "name": name, "input": {"command": "ls"}}
+
+
+def asst(block, mid="msg_1", *, sidechain=False, at=AT, stop=None, **more):
+    return {"parentUuid": os.urandom(8).hex(), "isSidechain": sidechain, "type": "assistant", "sessionId": CLAUDE_ID,
+            "message": {"id": mid, "type": "message", "role": "assistant", "model": "m", "content": [block],
+                        "stop_reason": stop}, "uuid": os.urandom(8).hex(), "timestamp": at, **more}
+
+
+def text(words="Let me ask."):
+    return {"type": "text", "text": words}
+
+
+def result(call_id="toolu_q", *, error=False, sidechain=False, content="SQLite", **more):
+    entry = {"parentUuid": os.urandom(8).hex(), "isSidechain": sidechain, "type": "user", "sessionId": CLAUDE_ID,
+             "message": {"role": "user", "content": [{"tool_use_id": call_id, "type": "tool_result",
+                                                      "content": content, "is_error": error}]},
+             "uuid": os.urandom(8).hex(), "timestamp": AT,
+             "toolUseResult": "interrupted" if error else {"questions": [], "answers": {"Which store?": "SQLite"}}}
+    if error:
+        entry["toolDenialKind"] = "interrupted"
+    return {**entry, **more}
+
+
+def prompt(words="Go on.", **more):
+    return {"parentUuid": None, "isSidechain": False, "type": "user", "sessionId": CLAUDE_ID,
+            "message": {"role": "user", "content": words}, "uuid": os.urandom(8).hex(), "timestamp": AT, **more}
+
+
+def noise(kind="last-prompt", **more):
+    return {"type": kind, "sessionId": CLAUDE_ID, "lastPrompt": "Go on.", **more}
+
+
+def blob(*blocks, role="assistant"):
+    """An `api-request-blob` line: it carries COPIES of content blocks, which are no line of the conversation."""
+    return {"type": "api-request-blob", "sessionId": CLAUDE_ID,
+            "request": {"messages": [{"role": role, "content": list(blocks)}]}}
+
+
+def lines(*entries):
+    return [json.dumps(one, separators=(",", ":")).encode() for one in entries]
+
+
+def judged(*entries, whole=True):
+    return judge(lines(*entries), whole=whole)
+
+
+# The reading of a transcript's lines.
+
+def test_the_call_is_found_among_the_noise_lines_with_its_questions_in_order():
+    reading = judged(noise("custom-title"), prompt(), noise("mode"), asst(text()), asst(ask()),
+                     noise("last-prompt"), noise("permission-mode"), noise("system", subtype="turn_duration"))
+    assert reading.state == "pending"
+    assert reading.asked == Asked("toolu_q", 1796004600.0, (Question("Which store?", "Store", (
+        ("SQLite", "One file."), ("Postgres", None)), False),))
+
+
+def test_a_copy_of_a_call_or_of_a_result_in_an_api_request_line_is_not_taken_for_the_real_one():
+    assert judged(prompt(), blob(ask())) == NONE                       # a copy of a call opens nothing
+    copied = blob({"type": "tool_result", "tool_use_id": "toolu_q", "content": "SQLite"}, role="user")
+    assert judged(prompt(), asst(ask()), copied).state == "pending"    # and a copy of its result answers nothing
+    typed = {**blob(ask()), "request": {"type": "assistant", "messages": [asst(ask("toolu_x"))]}}
+    assert judged(prompt(), typed) == NONE                             # whatever it nests: its own type is the line's
+
+
+def test_results_of_sibling_calls_appended_while_the_question_is_open_do_not_answer_it():
+    batch = [asst(text()), asst(ask()), asst(tool("toolu_a")), asst(tool("toolu_b", "Read"))]
+    open_ = judged(prompt(), *batch, result("toolu_a", content="x"), noise(), result("toolu_b", content="y"), noise())
+    assert open_.state == "pending" and open_.asked.call_id == "toolu_q"
+    assert judged(prompt(), *batch, result("toolu_a"), result("toolu_q"), result("toolu_b")) == NONE
+
+
+def test_an_answered_call_and_a_dismissed_one_are_pending_no_more():
+    assert judged(prompt(), asst(ask()), noise(), result()) == NONE
+    assert judged(prompt(), asst(ask()), noise(), result(error=True)) == NONE
+    assert judged(prompt(), asst(ask()), result("toolu_other")).state == "pending"
+
+
+def test_a_sidechain_line_is_no_line_of_the_sessions_own_conversation():
+    assert judged(prompt(), asst(ask(), sidechain=True)) == NONE                       # a subagent's question
+    still = judged(prompt(), asst(ask()), asst(text(), "msg_sub", sidechain=True), result(sidechain=True))
+    assert still.state == "pending"                                                    # nor its turns, nor its results
+
+
+def test_the_models_next_message_ends_a_call_that_no_result_names_and_a_prompt_ends_none():
+    assert judged(prompt(), asst(ask()), asst(text("And so."), "msg_2")) == NONE      # the session went on
+    # A prompt proves nothing: whether a line of that form can be added while the box stands is not known.
+    assert judged(prompt(), asst(ask()), prompt("Never mind.")).state == "pending"
+    again = judged(prompt(), asst(ask()), result(), asst(ask("toolu_r"), "msg_2"))
+    assert again.state == "pending" and again.asked.call_id == "toolu_r"
+
+
+def test_a_line_that_the_program_adds_for_itself_ends_nothing():
+    meta = prompt("<system-reminder>note</system-reminder>", isMeta=True)
+    assert judged(prompt(), asst(ask()), meta, noise("queue-operation"), noise("file-history-snapshot")
+                  ).state == "pending"
+
+
+def test_of_two_questions_asked_together_the_first_that_no_result_names_is_given():
+    two = [asst(ask("toolu_q1")), asst(ask("toolu_q2", [{**QUESTIONS[0], "question": "Second?"}]))]
+    assert judged(prompt(), *two).asked.call_id == "toolu_q1"
+    assert judged(prompt(), *two, result("toolu_q1")).asked.questions[0].question == "Second?"
+    assert judged(prompt(), *two, result("toolu_q2"), result("toolu_q1")) == NONE
+
+
+def test_a_call_of_several_questions_gives_each_with_its_header_its_options_and_whether_it_takes_several():
+    several = [QUESTIONS[0], {"question": "Which days?", "header": "Days", "multiSelect": True,
+                              "options": [{"label": "Mon", "description": "x", "preview": "p" * 50}, "Tue",
+                                          {"description": "no label"}, 7]},
+               {"question": "No options?"}, {"header": "no question"}, "nothing"]
+    asked = judged(prompt(), asst(ask(questions=several))).asked
+    assert asked.questions == (
+        Question("Which store?", "Store", (("SQLite", "One file."), ("Postgres", None)), False),
+        Question("Which days?", "Days", (("Mon", "x"), ("Tue", None)), True),
+        Question("No options?", None, (), False))
+
+
+def test_arguments_out_of_their_form_still_say_that_a_question_is_open():
+    for bad in ({"questions": "x"}, {"questions": []}, {}, "x"):
+        block = {"type": "tool_use", "id": "toolu_q", "name": "AskUserQuestion", "input": bad}
+        assert judged(prompt(), asst(block)).asked == Asked("toolu_q", 1796004600.0, ())
+    nameless = {"type": "tool_use", "id": "", "name": "AskUserQuestion", "input": {}}
+    assert judged(prompt(), asst(nameless), asst({"type": "tool_use", "name": "AskUserQuestion"})) == NONE
+    assert judged(prompt(), asst(ask(), at="yesterday")).asked.asked_at is None
+
+
+def test_a_line_of_900_kb_before_the_call_and_one_after_it_are_read_as_any_other():
+    big_noise = blob({"type": "text", "text": "x" * 900_000})
+    big_result = result("toolu_a", content="y" * 900_000)
+    assert len(lines(big_noise)[0]) > 900_000 and len(lines(big_result)[0]) < LINE_MOST
+    reading = judged(prompt(), big_noise, asst(ask()), asst(tool("toolu_a")), big_result, big_noise, noise())
+    assert reading.state == "pending" and reading.asked.call_id == "toolu_q"
+    assert judged(prompt(), big_noise, asst(ask()), big_result, result()) == NONE
+
+
+def test_compaction_stays_in_the_file_and_its_lines_end_no_question_and_hide_none():
+    boundary = {"type": "system", "subtype": "compact_boundary", "parentUuid": None, "sessionId": CLAUDE_ID}
+    summary = prompt("This session is being continued from a previous conversation.", isCompactSummary=True)
+    assert judged(prompt(), asst(ask()), boundary).state == "pending"
+    after = judged(prompt(), asst(ask("toolu_old")), result("toolu_old"), boundary, summary, asst(ask(), "msg_9"))
+    assert after.state == "pending" and after.asked.call_id == "toolu_q"
+
+
+def test_a_file_that_its_session_has_left_for_another_holds_no_open_question():
+    left = {"type": "continued-in", "continuedInSessionId": "5e4d3c2b-1a0f-4e9d-8c7b-6a5f4e3d2c1b"}
+    assert judged(prompt(), asst(ask()), left) == NONE
+    assert judged(asst(ask()), left, whole=False) == NONE
+
+
+# A tail that does not begin the file.
+
+def test_a_call_in_the_tail_is_pending_whether_or_not_its_turn_began_in_the_tail():
+    assert judged(asst(ask()), noise(), whole=False).state == "pending"
+    assert judged(result("toolu_a"), asst(ask()), result("toolu_b"), whole=False).state == "pending"
+
+
+def test_a_tail_that_does_not_show_where_the_newest_turn_began_proves_no_absence():
+    # The call's line may stand just before the tail: its siblings' results are all that the tail holds.
+    doubt = Reading("unknown", None, "no-turn-start")
+    assert judged(result("toolu_a", content="x"), noise(), result("toolu_b"), whole=False) == doubt
+    assert judged(asst(tool("toolu_b")), result("toolu_b"), whole=False) == doubt      # a later line of the same turn
+    assert judged(result("toolu_a"), asst(text("Done."), "msg_2"), whole=False) == doubt
+    assert judged(noise(), noise("mode"), whole=False) == doubt
+    assert judged(whole=False) == doubt
+    assert judged(whole=True) == NONE and judged(noise(), whole=True) == NONE          # a whole file hides nothing
+
+
+def test_a_tail_in_which_a_turn_begins_says_none_for_every_call_before_it():
+    assert judged(asst(tool("toolu_old"), "msg_0"), asst(text(), "msg_1"), whole=False) == NONE
+    assert judged(asst(tool("toolu_old"), "msg_0"), result("toolu_old"), asst(tool(), "msg_1"), result("toolu_a"),
+                  whole=False) == NONE
+    doubt = Reading("unknown", None, "no-turn-start")
+    # A result alone begins no turn: with tools run as they stream, one may stand before a later call of its turn.
+    assert judged(result("toolu_a"), asst(tool("toolu_b")), whole=False) == doubt
+    # Nor does a prompt, or a line in its form, show where one begins.
+    assert judged(result("toolu_old"), prompt(), whole=False) == doubt
+    assert judged(result("toolu_old"), prompt(), asst(tool()), result("toolu_a"), whole=False) == doubt
+
+
+def test_a_message_that_the_model_ended_by_itself_called_no_tool_so_nothing_is_open():
+    assert judged(result("toolu_old"), asst(text("Done."), stop="end_turn"), whole=False) == NONE
+    assert judged(result("toolu_old"), asst(text("Done."), stop="end_turn"), prompt(), noise(), whole=False) == NONE
+    assert judged(result("toolu_old"), asst(text("Done."), stop="tool_use"), whole=False).state == "unknown"
+    # A call whose line the tail holds is pending whatever its message says of itself.
+    assert judged(asst(ask(), stop="end_turn"), whole=False).state == "pending"
+    # And the next turn is judged for itself.
+    assert judged(asst(text(), "msg_0", stop="end_turn"), prompt(), asst(ask(), "msg_1")).state == "pending"
+
+
+BAD = [b'{"type":"user","message":{"role":"user","content":"' + b"x" * LINE_MOST + b'"}}', b'{"type":"user" not json',
+       b'[{"type":"user"}]', b'"type":"assistant"', b'\xff{"type": "user"}', b'{"type":"assistant"}',
+       b'{"type":"user","message":7}', b'{"type":"assistant","message":{"content":[]}}',
+       b'{"type":"assistant","message":{"id":"","content":[]}}', b'{"type":"user","message":{"content":7}}',
+       b'{"type" :\t"user"']
+
+
+@pytest.mark.parametrize("bad", BAD, ids=range(len(BAD)))
+def test_a_line_of_the_conversation_that_cannot_be_read_proves_nothing_until_a_later_turn_begins(bad):
+    doubt = Reading("unknown", None, "bad-line")
+    assert judge([*lines(prompt(), asst(ask())), bad], whole=True) == doubt      # it may have been the call's result
+    hidden = judge([*lines(prompt()), bad, *lines(asst(tool()))], whole=True)
+    assert hidden == doubt                                                 # or a call of the turn that follows it
+    assert judge([*lines(prompt()), bad, *lines(asst(tool(), "msg_1"), result("toolu_a"))], whole=True) == doubt
+    assert judge([*lines(asst(text(), "msg_0")), bad, *lines(result("toolu_a"), asst(tool(), "msg_1"))],
+                 whole=True) == doubt                                      # a result between them begins nothing
+    cleared = judge([*lines(prompt()), bad, *lines(asst(tool(), "msg_1"), result("toolu_a"), asst(ask(), "msg_2"))],
+                    whole=True)
+    assert cleared.state == "pending"                                      # a later turn is read as it stands
+    assert judge([bad, *lines(asst(text(), "msg_1"), asst(text(), "msg_2"))], whole=True) == NONE
+    assert judge([*lines(asst(text(), "msg_1")), bad, *lines(asst(text(), "msg_1"), asst(text(), "msg_2"))],
+                 whole=True) == NONE                                       # a line of the old turn stands between
+    assert judge([bad, *lines(asst(text(), stop="end_turn"))], whole=True) == NONE     # a message ended by itself
+    assert judge([*lines(asst(text(), stop="end_turn")), bad], whole=True) == doubt
+
+
+def test_a_line_that_holds_no_mark_of_the_conversation_is_the_programs_own_whatever_it_is():
+    for other in (b"{not json", b"[1, 2]", b"7", b"\xff\xfe", b'{"type":"assistant-like"}', b'{"type":"usr"}',
+                  b'{"role":"assistant","content":[]}', b"x" * 300_000):
+        assert judge([*lines(prompt(), asst(ask())), other], whole=True).state == "pending", other[:30]
+        assert judge([*lines(prompt(), asst(text())), other], whole=True) == NONE, other[:30]
+    as_text = [line.decode() for line in lines(prompt(), asst(ask()))]
+    assert judge([*as_text, "{not json"], whole=True).state == "pending"   # a remote's lines are text
+    assert judge([*as_text, '{"type":"user"'], whole=True).state == "unknown"
+
+
+def test_the_marks_that_this_reader_looks_for_are_those_that_the_remote_script_keeps():
+    import re
+    grep = re.search(r"grep -a -E '([^']+)'", REMOTE_SCRIPT).group(1)
+    assert grep.replace("[[:space:]]", chr(92) + "s").replace("(assistant", "(?:assistant") == claudenative.SPOKEN
+    for size in (TAIL_BYTES, REMOTE_SENT_BYTES):
+        assert str(size) in REMOTE_SCRIPT
+    assert str(TAIL_BYTES - 1) in REMOTE_SCRIPT and LINE_MOST == TAIL_BYTES
+
+
+# The path that a listing gives.
+
+UUID = CLAUDE_ID
+TREE = "/Users/dev/.config/claude"
+GOOD = [f"{TREE}/positron/projects/-Users-dev-src-sys-agent-mail/{UUID}.jsonl",
+        f"/home/dev/.claude/projects/-home-dev-src/{UUID}.jsonl",
+        f"/home/d.e_v/.config/claude/projects/a+b@c/{UUID}.jsonl", f"/Users/dev/.claude/{UUID}.jsonl"]
+HOSTILE = [f"{TREE}/projects/../../.ssh/{UUID}.jsonl", f"{TREE}/./{UUID}.jsonl", f"{TREE[1:]}/projects/{UUID}.jsonl",
+           f"~/.config/claude/projects/{UUID}.jsonl", f"{TREE}/projects/x/{UUID}.jsonl; rm -rf /",
+           f"{TREE}/$(id)/{UUID}.jsonl", f"{TREE}/`id`/{UUID}.jsonl", f"{TREE}/a b/{UUID}.jsonl",
+           f"{TREE}/a'b/{UUID}.jsonl", f'{TREE}/a"b/{UUID}.jsonl', f"{TREE}/a\nb/{UUID}.jsonl",
+           f"{TREE}/a:b/{UUID}.jsonl", f"{TREE}/a*b/{UUID}.jsonl", f"{TREE}/a\\b/{UUID}.jsonl", f"{TREE}//{UUID}.jsonl",
+           f"{TREE}/projects/{UUID}.jsonl/", f"/Users/dev/.config/other/projects/{UUID}.jsonl",
+           f"/Users/dev/claude/projects/{UUID}.jsonl", f"/etc/{UUID}.jsonl", f"{TREE}/projects/auth.json",
+           f"{TREE}/projects/notes.jsonl", f"{TREE}/projects/{UUID.upper()}.jsonl", f"{TREE}/projects/{UUID}.jsonl.bak",
+           f"{TREE}/projects/x{UUID}.jsonl", f"{TREE}/projects/caf\u00e9/{UUID}.jsonl",
+           f"-oProxyCommand=x/.claude/{UUID}.jsonl", f"/.config/claude/{UUID}.jsonl\x00", "", "/",
+           f"{TREE}/{'a' * 2000}/{UUID}.jsonl", f"{TREE}/-rf/{UUID}.jsonl x", f"{TREE}/projects/{UUID}.jsonl\n",
+           f"{TREE}/a&b/{UUID}.jsonl", f"{TREE}/a|b/{UUID}.jsonl", f"{TREE}/a>b/{UUID}.jsonl",
+           f"{TREE}/a?b/{UUID}.jsonl", f"{TREE}/a[b]/{UUID}.jsonl", f"{TREE}/a~b/{UUID}.jsonl",
+           f"{TREE}/a#b/{UUID}.jsonl", f"{TREE}/a%b/{UUID}.jsonl",
+           f"{TREE}/a=b/{UUID}.jsonl", f"{TREE}/a,b/{UUID}.jsonl", f"{TREE}/a{{b}}/{UUID}.jsonl",
+           f"{TREE}/a!b/{UUID}.jsonl", f"{TREE}/a\tb/{UUID}.jsonl", f"{TREE}/.."]
+
+
+@pytest.mark.parametrize("path", GOOD)
+def test_a_transcript_path_of_claudes_own_tree_may_go_to_a_remote_shell(path):
+    assert remote_path_ok(path)
+
+
+@pytest.mark.parametrize("path", HOSTILE, ids=range(len(HOSTILE)))
+def test_no_other_path_reaches_a_remote_shell(path):
+    assert not remote_path_ok(path)
+    assert remote_argv("builder@clio", {}, {SID: (None, path)}) is None
+
+
+def test_a_path_that_is_no_text_is_refused():
+    for path in (None, 7, ["x"], b"/x"):
+        assert not remote_path_ok(path)
+
+
+# A session of this host.
+
+def write(root, entries=(), *, name=f"{CLAUDE_ID}.jsonl", project="-work-project", raw=None):
+    directory = root / "projects" / project
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / name
+    path.write_bytes(b"".join(line + b"\n" for line in lines(*entries)) if raw is None else raw)
+    return path
+
+
+def local(path, root, claude_id=CLAUDE_ID):
+    return read_local(str(path), (root,), claude_id)[0]
+
+
+def test_a_local_sessions_open_question_is_read_from_its_transcript(tmp_path):
+    path = write(tmp_path, [prompt(), asst(ask()), noise()])
+    reading, identity = read_local(str(path), (tmp_path,), CLAUDE_ID)
+    assert reading.state == "pending" and reading.asked.questions[0].question == "Which store?"
+    listed = path.stat()
+    assert identity == (listed.st_dev, listed.st_ino, listed.st_size, listed.st_mtime_ns)
+    assert claudenative.file_identity(str(path), (tmp_path,)) == identity
+    write(tmp_path, [prompt(), asst(ask()), noise(), result()])
+    assert local(path, tmp_path) == NONE
+
+
+def test_a_call_outside_the_tail_is_not_claimed_and_not_denied_until_a_later_turn_begins(tmp_path, monkeypatch):
+    monkeypatch.setattr(claudenative, "TAIL_BYTES", 64 * 1024)
+    filler = [result(f"toolu_{n}", content="x" * 4000) for n in range(40)]
+    path = write(tmp_path, [prompt(), asst(ask()), *filler])               # its siblings' results fill the tail
+    assert path.stat().st_size > 64 * 1024
+    assert local(path, tmp_path) == Reading("unknown", None, "no-turn-start")
+    write(tmp_path, [prompt(), asst(ask()), *filler, result(), asst(tool(), "msg_2")])
+    assert local(path, tmp_path).state == "unknown"                         # one turn's lines alone: still no start
+    write(tmp_path, [prompt(), asst(ask()), *filler, result(), asst(text("Done."), "msg_2", stop="end_turn")])
+    assert local(path, tmp_path) == NONE                                    # the session went on and came to rest
+    write(tmp_path, [prompt(), asst(ask()), *filler, result(), asst(tool(), "msg_2"), result("toolu_a"),
+                     asst(tool("toolu_c"), "msg_3")])
+    assert local(path, tmp_path) == NONE                                    # or went on working
+    write(tmp_path, [prompt(), asst(ask("toolu_old")), *filler, result("toolu_old"), asst(ask(), "msg_2")])
+    assert local(path, tmp_path).asked.call_id == "toolu_q"
+
+
+def cut_line(size):
+    """A result's line of `size` bytes and more whose own `type` stands at its end, so that what is left of it
+    after a cut still holds the mark of a line of the conversation."""
+    return {"message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_a",
+                                                     "content": "x" * size}]}, "type": "user"}
+
+
+def test_the_line_that_a_tail_begins_inside_is_dropped_and_not_taken_for_one_that_cannot_be_read(tmp_path, monkeypatch):
+    monkeypatch.setattr(claudenative, "TAIL_BYTES", 64 * 1024)
+    path = write(tmp_path, [prompt(), cut_line(80_000), asst(ask())])
+    assert local(path, tmp_path).state == "pending"
+
+
+def test_a_line_still_being_written_is_not_read(tmp_path):
+    whole = b"".join(line + b"\n" for line in lines(prompt(), asst(ask())))
+    path = write(tmp_path, raw=whole + lines(result())[0][:60])
+    assert local(path, tmp_path).state == "pending"
+    write(tmp_path, raw=whole + lines(result())[0] + b"\n")
+    assert local(path, tmp_path) == NONE
+
+
+def test_a_stale_path_whose_session_now_writes_another_file_proves_nothing(tmp_path):
+    # After /clear, /branch or a forked resume the session has a new id and a new file; where agent-deck names the
+    # new id before the new path, the old file is one that nobody writes any more.
+    path = write(tmp_path, [prompt(), asst(ask())])
+    assert local(path, tmp_path, "5e4d3c2b-1a0f-4e9d-8c7b-6a5f4e3d2c1b") == Reading("unknown", None, "stale-path")
+    assert local(path, tmp_path, None).state == "pending"                   # a listing that names no id says nothing
+
+
+@pytest.mark.parametrize("path", [None, "", 7])
+def test_a_session_with_no_transcript_path_has_no_reading(tmp_path, path):
+    assert read_local(path, (tmp_path,), CLAUDE_ID) == (Reading("unknown", None, "no-path"), None)
+    assert claudenative.file_identity(path, (tmp_path,)) is None
+
+
+def test_a_path_outside_claudes_own_tree_a_link_and_what_is_no_file_are_never_read(tmp_path):
+    root, elsewhere = tmp_path / "claude", tmp_path / "elsewhere"
+    outside = write(elsewhere, [prompt(), asst(ask())])
+    assert local(outside, root) == Reading("unknown", None, "path-refused")
+    inside = root / "projects" / "p" / f"{CLAUDE_ID}.jsonl"
+    inside.parent.mkdir(parents=True)
+    assert local(inside, root) == Reading("unknown", None, "no-file")
+    inside.symlink_to(outside)
+    assert local(inside, root) == Reading("unknown", None, "file-not-owned")   # a link is not followed
+    inside.unlink()
+    inside.mkdir()
+    assert local(inside, root) == Reading("unknown", None, "file-not-owned")
+    inside.rmdir()
+    dotted = f"{root}/projects/p/../../../elsewhere/projects/-work-project/{CLAUDE_ID}.jsonl"
+    assert read_local(dotted, (root,), CLAUDE_ID)[0] == Reading("unknown", None, "path-refused")
+    other_name = write(root, [prompt(), asst(ask())], name="notes.jsonl")
+    assert local(other_name, root) == Reading("unknown", None, "path-refused")
+
+
+def test_a_file_swapped_after_it_was_listed_is_not_read_and_leaks_no_descriptor(tmp_path):
+    path = write(tmp_path, [prompt(), asst(ask())])
+    listed = os.lstat(path)
+    path.unlink()
+    path.mkdir()
+    before = len(os.listdir("/dev/fd"))
+    for _ in range(30):
+        assert claudenative.read_file(path, listed).state == "unknown"
+    assert len(os.listdir("/dev/fd")) == before
+    path.rmdir()
+    write(tmp_path, [prompt(), asst(ask())])
+    assert claudenative.read_file(path, listed) == Reading("unknown", None, "file-changed")
+    target = write(tmp_path, [prompt(), asst(ask())], project="-other")
+    path.unlink()
+    path.symlink_to(target)                                                # a link put there since is not followed
+    assert claudenative.read_file(path, os.lstat(target)) == Reading("unknown", None, "file-unreadable")
+
+
+def test_the_roots_are_claudes_two_trees_in_production_and_one_of_the_state_directorys_in_development(tmp_path):
+    prod = types.SimpleNamespace(env="prod", state_dir=tmp_path)
+    assert claudenative.roots_of(prod) == (Path.home() / ".config/claude", Path.home() / ".claude")
+    dev = types.SimpleNamespace(env="dev", state_dir=tmp_path)
+    assert claudenative.roots_of(dev) == (tmp_path / "fleet" / "claude",)
+
+
+# A session of another host: the same one command, with a path for each Claude session.
+
+HOME_PATH = ".config/claude/projects/-work-project"
+
+
+def test_the_remote_command_names_each_claude_session_with_the_size_last_read_and_its_path():
+    path = f"/home/dev/.claude/projects/p/{CLAUDE_ID}.jsonl"
+    argv = remote_argv("builder@clio", {OTHER: 7}, {SID: (None, path), "3c4d5e6f-1794000800": (4096, path)})
+    assert argv[6:] == ["builder@clio", "sh", "-s", "--", f"{OTHER}:7", f"{SID}::{path}",
+                        f"3c4d5e6f-1794000800:4096:{path}"]
+    assert remote_argv("builder@clio", {}, {"x; rm": (None, path)}) is None
+
+
+def answered(data, code=0):
+    raw = json.dumps(data).encode()
+    return RunResult(code, data, len(raw), "", False)
+
+
+def part(*entries, size=100, cut=0, name=f"{CLAUDE_ID}.jsonl"):
+    return {"file": [name, ""], "state": "read", "size": size, "cut": cut,
+            "tail": [*(json.dumps(one) for one in entries), ""]}
+
+
+def test_a_remote_document_gives_a_claude_sessions_reading_beside_a_pi_sessions():
+    pi_part = {"file": ["f.jsonl", ""], "state": "read", "size": 9, "head": ['{"type":"session"}', ""], "tail": [""]}
+    document = {SID: part(prompt(), asst(ask())), OTHER: pi_part}
+    found = remote_readings(answered(document), {OTHER: None}, {}, {SID: (None, "/x")})
+    assert found[SID][:2] == (f"{CLAUDE_ID}.jsonl", 100) and found[SID][2].state == "pending"
+    assert found[SID][2].asked.questions[0].header == "Store" and found[OTHER][2] == NONE
+    assert remote_readings(answered({SID: part(prompt(), asst(ask()), result())}), {}, {},
+                           {SID: (None, "/x")})[SID][2] == NONE
+
+
+@pytest.mark.parametrize("given,cause", [
+    ({"state": "refused"}, "path-refused"), ({"state": "missing"}, "no-file"), ({"state": "read"}, "remote-form"),
+    ({**part(prompt()), "tail": ["{}"]}, "remote-form"), ({**part(prompt()), "size": "9"}, "remote-form"),
+    ({**part(prompt()), "cut": 2}, "remote-form"), ({**part(prompt()), "cut": True}, "remote-form"),
+    ({key: value for key, value in part(prompt()).items() if key != "cut"}, "remote-form"),
+    ({**part(prompt()), "file": ["a", "b", ""]}, "remote-form"), ("pending", "remote-form"),
+])
+def test_a_claude_sessions_part_out_of_its_form_proves_nothing(given, cause):
+    found = remote_readings(answered({SID: given}), {}, {}, {SID: (None, "/x")})
+    assert found[SID] == (None, None, Reading("unknown", None, cause))
+
+
+def test_a_remote_tail_is_the_whole_file_only_where_nothing_was_left_out_and_an_unchanged_file_keeps_its_reading():
+    def read(**how):
+        return remote_readings(answered({SID: part(result("toolu_a"), **how)}), {}, {}, {SID: (None, "/x")})[SID][2]
+    assert read(size=TAIL_BYTES) == NONE
+    assert read(size=TAIL_BYTES + 1) == Reading("unknown", None, "no-turn-start")      # the far side's look was a tail
+    assert read(size=TAIL_BYTES, cut=1) == Reading("unknown", None, "no-turn-start")   # and so is what it sent of it
+    kept = {SID: (f"{CLAUDE_ID}.jsonl", 100, judged(prompt(), asst(ask())))}
+    same = {SID: {"file": [f"{CLAUDE_ID}.jsonl", ""], "state": "unchanged", "size": 100}}
+    assert remote_readings(answered(same), {}, kept, {SID: (100, "/x")})[SID][2] == kept[SID][2]
+    assert remote_readings(answered(same), {}, {}, {SID: (100, "/x")})[SID][2].state == "unknown"
+
+
+SHELLS = [shell for shell in ("/bin/sh", "/bin/dash", "/bin/bash") if Path(shell).exists()]
+
+
+def script(shell, home, *words):
+    return run(run_json([shell, "-s", "--", *words], stdin=REMOTE_SCRIPT, timeout=30,
+                        env={"HOME": str(home), "PATH": "/usr/bin:/bin"}))
+
+
+def claude_of(got, session_id=SID):
+    return remote_readings(got, {}, {}, {session_id: (None, "/x")})[session_id]
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_script_reads_a_transcript_under_claudes_tree_and_sends_only_the_lines_of_the_conversation(tmp_path, shell):
+    question = 'Use "quotes", a back\\slash, a tab\there and caf\u00e9 \u2192 ok?'
+    big = blob({"type": "text", "text": "x" * 300_000})
+    path = write(tmp_path / ".config" / "claude", [
+        noise("custom-title"), prompt(), big, asst(text()),
+        asst(ask(questions=[{**QUESTIONS[0], "question": question}])), asst(tool()), noise("mode"), result("toolu_a"),
+        big, noise("last-prompt")])
+    before = sorted(str(one) for one in tmp_path.rglob("*"))
+    got = script(shell, tmp_path, f"{SID}::{path}")
+    assert got.code == 0 and sorted(str(one) for one in tmp_path.rglob("*")) == before   # it writes nothing
+    assert got.stdout_len < 20_000                                         # the two 300 kB lines stayed there
+    sent = [json.loads(line)["type"] for line in got.data[SID]["tail"][:-1]]
+    assert sent == ["user", "assistant", "assistant", "assistant", "user"]
+    name, size, reading = claude_of(got)
+    assert (name, size) == (path.name, path.stat().st_size) and reading.state == "pending"
+    assert reading.asked.questions[0].question == question and reading == local(path, tmp_path / ".config" / "claude")
+    legacy = write(tmp_path / ".claude", [prompt(), asst(ask()), result()])            # Claude's other tree
+    assert claude_of(script(shell, tmp_path, f"{SID}::{legacy}"))[2] == NONE
+    assert got.data[SID]["cut"] == 0
+    assert script(shell, tmp_path, f"{SID}:{size}:{path}").data == {
+        SID: {"file": [path.name, ""], "state": "unchanged", "size": size}}
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_script_reads_one_command_for_pi_and_claude_sessions_together(tmp_path, shell):
+    from tests.test_pinative import ask as pi_ask, assistant as pi_assistant, header as pi_header, write as pi_write
+    pi_write(tmp_path / ".config" / "pi" / "agent-deck", OTHER, entries=[pi_header(), pi_assistant(pi_ask())])
+    path = write(tmp_path / ".config" / "claude", [prompt(), asst(ask())])
+    got = script(shell, tmp_path, OTHER, f"{SID}::{path}")
+    found = remote_readings(got, {OTHER: None}, {}, {SID: (None, str(path))})
+    assert found[OTHER][2].state == "pending" and found[OTHER][2].asked.question == "Which store?"
+    assert found[SID][2].state == "pending" and found[SID][2].asked.call_id == "toolu_q"
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_script_refuses_whatever_is_not_a_transcript_of_claudes_tree_under_its_own_home(tmp_path, shell):
+    root = tmp_path / ".config" / "claude"
+    path = write(root, [prompt(), asst(ask())])
+    elsewhere = write(tmp_path / "elsewhere", [prompt(), asst(ask())])
+    secret = tmp_path / ".config" / "claude" / "auth.json"
+    secret.write_text('{"type":"user","token":"x"}')
+    linked = root / "projects" / "-work-project" / "5e4d3c2b-1a0f-4e9d-8c7b-6a5f4e3d2c1b.jsonl"
+    linked.symlink_to(elsewhere)
+    refused = {"state": "refused"}
+    for hostile in (elsewhere, secret, f"{root}/projects/../projects/-work-project/{CLAUDE_ID}.jsonl",
+                    f"{root}/projects/-work-project/{CLAUDE_ID}.jsonl.bak", f"{root}/projects//{CLAUDE_ID}.jsonl",
+                    f"{root}/projects/-work-project/notes.jsonl", f"{root}/projects/a b/{CLAUDE_ID}.jsonl",
+                    f"{root}/projects/$(touch pwned)/{CLAUDE_ID}.jsonl", f"{root}/projects/*/{CLAUDE_ID}.jsonl",
+                    f"relative/.claude/{CLAUDE_ID}.jsonl", f"/other/home/.claude/projects/{CLAUDE_ID}.jsonl"):
+        got = script(shell, tmp_path, f"{SID}::{hostile}")
+        assert got.code == 0 and got.data == {SID: refused}, hostile
+    assert script(shell, tmp_path, f"{SID}::{linked}").data == {SID: {"state": "missing"}}     # a link is not followed
+    assert script(shell, tmp_path, f"{SID}::{root}/projects/-work-project/5e4d3c2b-1a0f-4e9d-8c7b-6a5f4e3d2c1c.jsonl"
+                  ).data == {SID: {"state": "missing"}}
+    assert not (tmp_path / "pwned").exists() and not Path("pwned").exists()
+    assert claude_of(script(shell, tmp_path, f"{SID}::{path}"))[2].state == "pending"
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_script_looks_through_a_long_transcripts_tail_and_sends_no_more_than_its_bound(tmp_path, shell):
+    big = blob({"type": "text", "text": "x" * 900_000})
+    root = tmp_path / ".claude"
+    # Three megabytes of the program's own lines after the call: it is found, and none of them is sent.
+    path = write(root, [prompt(), asst(ask("toolu_old")), result("toolu_old"), asst(ask(), "msg_2"), big, big, big,
+                        noise()])
+    assert REMOTE_SENT_BYTES < path.stat().st_size < TAIL_BYTES
+    got = script(shell, tmp_path, f"{SID}::{path}")
+    assert got.stdout_len < 20_000 and got.data[SID]["cut"] == 0
+    assert claude_of(got)[2].asked.call_id == "toolu_q" and claude_of(got)[2] == local(path, root)
+    # A file longer than the look: the first line of the look is cut, and what stands before it is not seen.
+    path = write(root, [prompt(), asst(ask()), big, big, big, big, big, noise()])
+    assert path.stat().st_size > TAIL_BYTES
+    got = script(shell, tmp_path, f"{SID}::{path}")
+    assert got.data[SID]["tail"] == [""] and got.data[SID]["cut"] == 0
+    assert claude_of(got)[2] == Reading("unknown", None, "no-turn-start") == local(path, root)
+    path = write(root, [prompt(), asst(ask("toolu_old")), big, big, big, big, big, result("toolu_old"),
+                        asst(ask(), "msg_2"), noise()])
+    assert claude_of(script(shell, tmp_path, f"{SID}::{path}"))[2].asked.call_id == "toolu_q"
+    # The line that the look begins inside is dropped, though what is left of it holds the mark of a line.
+    path = write(root, [prompt(), cut_line(900_000), big, big, big, big, asst(ask())])
+    assert 0 < path.stat().st_size - TAIL_BYTES < 400_000
+    got = script(shell, tmp_path, f"{SID}::{path}")
+    assert got.data[SID]["cut"] == 0 and len(got.data[SID]["tail"]) == 2 and claude_of(got)[2].state == "pending"
+    # More lines of the conversation than are sent: the last of them, from the first whole line.
+    filler = [result(f"toolu_{n}", content="x" * 40_000) for n in range(40)]
+    path = write(root, [prompt(), asst(ask("toolu_old")), *filler, result("toolu_old"), asst(text(), "msg_2"),
+                        asst(ask(), "msg_3")])
+    assert REMOTE_SENT_BYTES < path.stat().st_size < TAIL_BYTES
+    got = script(shell, tmp_path, f"{SID}::{path}")
+    assert got.data[SID]["cut"] == 1 and got.stdout_len < claudenative.REMOTE_SESSION_BYTES
+    assert 20 < len(got.data[SID]["tail"]) < 30 and claude_of(got)[2].asked.call_id == "toolu_q"
+    write(root, [prompt(), asst(ask()), *filler])                          # the call is before what is sent
+    got = script(shell, tmp_path, f"{SID}::{path}")
+    assert got.data[SID]["cut"] == 1 and claude_of(got)[2] == Reading("unknown", None, "no-turn-start")
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_script_never_sends_more_for_a_session_than_the_gateway_reckons_with(tmp_path, shell):
+    # Every byte a quote or a backslash, which the script's quoting doubles: the worst that a transcript can be.
+    worst = [{"type": "user", "message": {"role": "user", "content": ('"' + chr(92)) * 50_000}} for _ in range(12)]
+    path = write(tmp_path / ".claude", worst)
+    got = script(shell, tmp_path, f"{SID}::{path}")
+    assert got.code == 0 and got.data[SID]["cut"] == 1
+    assert 2 * REMOTE_SENT_BYTES * 0.8 < got.stdout_len < claudenative.REMOTE_SESSION_BYTES
+    empty = write(tmp_path / ".claude", raw=b"")
+    assert script(shell, tmp_path, f"{SID}::{empty}").data == {
+        SID: {"file": [empty.name, ""], "state": "read", "size": 0, "cut": 0, "tail": [""]}}
+
+
+# The background reader reads both tools' sessions.
+
+class Listing:
+    def __init__(self, sessions, hosts=None, destinations=None):
+        self.listed = {session.id: session for session in sessions}
+        self.states = {"hera": HostState(True, 0.0, T0)} if hosts is None else hosts
+        self.destinations = {} if destinations is None else destinations
+
+    def sessions(self):
+        return dict(self.listed)
+
+    def hosts(self):
+        return dict(self.states)
+
+    def destination(self, host):
+        return self.destinations.get(host)
+
+
+def claude(path, session_id=SID, host="hera", **more):
+    return dataclasses.replace(BASE, id=session_id, tool="claude", host=host, remote=None if host == "hera" else host,
+                               status="waiting", transcript_path=None if path is None else str(path),
+                               claude_session_id=CLAUDE_ID, **more)
+
+
+def reader_of(sessions, tmp_path, *, replies=None, calls=None, **listing):
+    ctx = types.SimpleNamespace(catalog=Listing(sessions, **listing), clock=FakeClock(T0))
+
+    async def refuse(argv, **more):
+        raise AssertionError(f"no command is expected: {argv}")
+    runner = refuse if replies is None else fake_runner(replies, calls)
+    return ctx, PiNative(ctx, roots=(tmp_path / "pi",), claude_roots=(tmp_path / "claude",), run=runner)
+
+
+def test_the_reader_reads_heras_claude_sessions_by_the_path_that_the_listing_gives(tmp_path, monkeypatch):
+    path = write(tmp_path / "claude", [prompt(), asst(ask())])
+    sessions = [claude(path), claude(None, OTHER), claude(path, "3c4d5e6f-1794000800", archived=True),
+                dataclasses.replace(claude(path, "4d5e6f7a-1794000900"), status="stopped"),
+                dataclasses.replace(claude(path, "5e6f7a8b-1794001000"), tool="codex")]
+    ctx, reader = reader_of(sessions, tmp_path)
+    reads = []
+    real = claudenative.read_local
+    monkeypatch.setattr(claudenative, "read_local", lambda *args: reads.append(args) or real(*args))
+    run(reader.refresh_local())
+    readings = reader.readings()
+    assert set(readings) == {SID, OTHER}
+    assert readings[SID][0].state == "pending" and readings[SID][1] == T0
+    assert readings[OTHER][0] == Reading("unknown", None, "no-path")       # a session with no transcript_path
+    ctx.clock.t = T0 + 10
+    run(reader.refresh_local())
+    assert [args[0] for args in reads].count(str(path)) == 1               # an unchanged file is not read again
+    assert reader.readings()[SID][1] == T0 + 10
+    with path.open("ab") as file:
+        file.write(lines(result())[0] + b"\n")
+    run(reader.refresh_local())
+    assert reader.readings()[SID][0] == NONE
+    moved = dataclasses.replace(claude(path), claude_session_id="5e4d3c2b-1a0f-4e9d-8c7b-6a5f4e3d2c1b")
+    ctx, reader = reader_of([moved], tmp_path)
+    run(reader.refresh_local())
+    assert reader.readings()[SID][0] == Reading("unknown", None, "stale-path")     # the session now has another file
+
+
+CLIO = ("BatchMode=yes", "ConnectTimeout=10", "builder@clio")
+FAR = f"/home/dev/.claude/projects/p/{CLAUDE_ID}.jsonl"
+
+
+def remote_reader(tmp_path, replies, sessions):
+    calls = []
+    hosts = {"hera": HostState(True, 0.0, T0), "clio": HostState(True, 0.0, T0)}
+    ctx, reader = reader_of(sessions, tmp_path, replies=replies, calls=calls, hosts=hosts,
+                            destinations={"clio": "builder@clio"})
+    return ctx, reader, calls
+
+
+def test_a_remotes_pi_and_claude_sessions_are_read_by_the_one_command(tmp_path):
+    from tests.test_pinative import pi
+    document = {SID: part(prompt(), asst(ask())),
+                OTHER: {"file": ["f.jsonl", ""], "state": "read", "size": 9, "head": ['{"type":"session"}', ""],
+                        "tail": [""]}}
+    ctx, reader, calls = remote_reader(tmp_path, {CLIO: document}, [claude(FAR, host="clio"), pi(OTHER, host="clio")])
+    run(reader.refresh_remotes())
+    assert len(calls) == 1 and calls[0][0][-2:] == [OTHER, f"{SID}::{FAR}"] and calls[0][1] == REMOTE_SCRIPT
+    readings = reader.readings()
+    assert readings[SID][0].state == "pending" and readings[OTHER][0] == NONE
+    ctx.clock.t = T0 + 30
+    document[SID] = {"file": [f"{CLAUDE_ID}.jsonl", ""], "state": "unchanged", "size": 100}
+    run(reader.refresh_remotes())
+    assert calls[1][0][-1] == f"{SID}:100:{FAR}" and reader.readings()[SID][0].state == "pending"
+
+
+def test_a_remote_claude_session_whose_path_may_not_be_sent_or_that_has_none_is_not_named_to_the_command(tmp_path):
+    hostile = claude(f"/home/dev/.claude/projects/$(id)/{CLAUDE_ID}.jsonl", host="clio")
+    pathless = claude(None, OTHER, host="clio")
+    ctx, reader, calls = remote_reader(tmp_path, {}, [hostile, pathless])
+    run(reader.refresh_remotes())
+    assert calls == [] and reader.failing() == {}                          # nothing to read: no command, no failure
+    assert reader.readings()[SID][0] == Reading("unknown", None, "path-refused")
+    assert reader.readings()[OTHER][0] == Reading("unknown", None, "no-path")
+    good = claude(FAR, "3c4d5e6f-1794000800", host="clio")
+    ctx, reader, calls = remote_reader(tmp_path, {CLIO: {good.id: part(prompt(), asst(ask()))}}, [hostile, good])
+    run(reader.refresh_remotes())
+    assert calls[0][0][10:] == [f"{good.id}::{FAR}"] and reader.readings()[good.id][0].state == "pending"
+
+
+def test_a_remote_stale_path_proves_nothing(tmp_path):
+    moved = dataclasses.replace(claude(FAR, host="clio"), claude_session_id="5e4d3c2b-1a0f-4e9d-8c7b-6a5f4e3d2c1b")
+    ctx, reader, calls = remote_reader(tmp_path, {}, [moved])
+    run(reader.refresh_remotes())
+    assert calls == [] and reader.readings()[SID][0] == Reading("unknown", None, "stale-path")
+
+
+def test_one_command_names_no_more_sessions_than_its_output_bound_has_room_for(tmp_path, monkeypatch):
+    monkeypatch.setattr(pinative, "REMOTE_OUTPUT_MOST", 3 * claudenative.REMOTE_SESSION_BYTES)
+    ids = [f"{n}a2b3c4d-17940006{n}0" for n in range(1, 6)]
+    document = {session_id: part(prompt(), asst(ask())) for session_id in ids}
+    ctx, reader, calls = remote_reader(tmp_path, {CLIO: document}, [claude(FAR, one, host="clio") for one in ids])
+    run(reader.refresh_remotes())
+    assert len(calls[0][0][10:]) == 3 and set(reader.readings()) == set(ids[:3])
+    ctx.clock.t = T0 + 30
+    run(reader.refresh_remotes())
+    named = [word.partition(":")[0] for word in calls[1][0][10:]]
+    assert named == [ids[3], ids[4], ids[0]]                               # the longest unread first
+
+
+def test_no_shell_is_missing_here():
+    assert SHELLS and sys.platform

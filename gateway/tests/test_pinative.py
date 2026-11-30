@@ -598,7 +598,7 @@ def reader_of(sessions, tmp_path, *, replies=None, calls=None, **listing):
 def test_the_reader_reads_heras_listed_pi_sessions_and_no_others(tmp_path):
     for session_id in (SID, OTHER, "3c4d5e6f-1794000800", "4d5e6f7a-1794000900", "5e6f7a8b-1794001000"):
         write(tmp_path, session_id, entries=[header(), assistant(ask())])
-    sessions = [pi(), dataclasses.replace(pi(OTHER), tool="claude"), pi("3c4d5e6f-1794000800", archived=True),
+    sessions = [pi(), dataclasses.replace(pi(OTHER), tool="codex"), pi("3c4d5e6f-1794000800", archived=True),
                 dataclasses.replace(pi("4d5e6f7a-1794000900"), status="stopped"), pi("6f7a8b9c-1794001100")]
     ctx, reader = reader_of(sessions, tmp_path)
     assert reader.readings() == {}
