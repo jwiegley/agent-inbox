@@ -93,10 +93,13 @@ ADDRESS_PER_MINUTE_RANGE = (60, 6000)
 # coordinator's ruling on the whole-branch review's triage).
 KEYS = frozenset({"name", "lan", "wg", "port", "tz", "positron_hosts", "factor", HELPER_SHA256_KEY, "conductor_dir",
                   "app_repo", "agent_deck", "agent_mail", "remote_delivery_proven", *HA_KEYS, *HA_OPTIONS,
-                  "listen", *WEB_KEYS, "push_contact", "address_per_minute", "asks_model"})
+                  "listen", *WEB_KEYS, "push_contact", "address_per_minute", "asks_model", "pi_idle_send"})
 # `asks_model`'s values (the contracts' C1.8, rule 11): `off`, the fixed rule alone, and `jev`, a model's reading
 # of a chat's newest agent turn through OpenRouter (`asksmodel`). The development gateway is always `off`.
 ASKS_MODELS = ("off", "jev")
+# `pi_idle_send`'s values (the contracts' C8.17): what the gateway does where a chat message that it typed into a
+# Pi session stands behind the session's idle dialog, `send`, one Enter, the dialog's plain send, or `hold`, no key.
+PI_IDLE_SENDS = ("send", "hold")
 
 
 @dataclass(frozen=True)
@@ -233,6 +236,7 @@ class Config(StatePaths):
     # Whether a model reads a chat's newest agent turn (C1.8's rule 11): one of ASKS_MODELS, `off` unless
     # gateway.toml says otherwise, and always `off` in development, whatever its file says
     asks_model: str = "off"
+    pi_idle_send: str = "send"  # one of PI_IDLE_SENDS (C8.17)
 
 
 def _setting(raw: dict, key: str, kind: type, default):
@@ -451,6 +455,14 @@ def _asks_model(raw: dict, env: str) -> str:
     return "off" if env == "dev" else value
 
 
+def _pi_idle_send(raw: dict) -> str:
+    """`pi_idle_send`, held to PI_IDLE_SENDS, any other value a ValueError that says the two; `send` with none."""
+    value = raw.get("pi_idle_send", "send")
+    if not isinstance(value, str) or value not in PI_IDLE_SENDS:
+        raise ValueError('gateway.toml: pi_idle_send must be "send" or "hold"')
+    return value
+
+
 def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
     """Read `gateway.toml` from the state directory (the environment's own unless one is given).
     A key that is not listed (`KEYS`), named in the refusal, and a value that is missing where required, of the wrong
@@ -528,6 +540,7 @@ def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
         push_contact=push_contact,
         address_per_minute=address_per_minute,
         asks_model=asks_model,
+        pi_idle_send=_pi_idle_send(raw),
     )
 
 

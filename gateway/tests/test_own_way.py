@@ -4,16 +4,17 @@ director's: its own guards before a key, agent-deck's answer for the outcome, th
 that agent-deck could not confirm, and agent-deck's `session output` for the reply."""
 import dataclasses
 import json
+from pathlib import Path
 
 import pytest
 
 from agent_inbox.api.app import build_app
-from agent_inbox.executors import conductor
+from agent_inbox.executors import conductor, native, pibox
 from agent_inbox.executors.conductor import match_replies, prompts_of, send, send_argv
 from agent_inbox.readers import claudenative, pinative
 from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.pinative import NONE, Reading
-from agent_inbox.readers.run import RunResult
+from agent_inbox.readers.run import RunResult, TextResult
 from tests.helpers import client_for, fake_runner, make_ctx, run
 from tests.test_claudenative import CLAUDE_ID, asst, prompt, text as said_block
 from tests.test_claudenative import write as write_transcript
@@ -25,6 +26,7 @@ from tests.test_pinative import write as write_pi
 from tests.test_piasks import PI
 from tests.test_piasks import SID as PI_SID
 
+FIX = Path(__file__).parent / "fixtures"
 LATER = {**OUTPUT, "content": "All quiet: 1 open, 0 for you.", "timestamp": "2026-11-07T22:21:00.000Z"}
 UNVERIFIED = {"success": True, "session_id": PI_SID, "message": "(echoed)", "tagged": False, "delivery": "unverified",
               "submitted": False, "confirmation": "unknown", "transport": "tmux"}  # agent-deck 1.16.40, a Pi session
@@ -33,6 +35,7 @@ UNVERIFIED = {"success": True, "session_id": PI_SID, "message": "(echoed)", "tag
 @pytest.fixture(autouse=True)
 def no_waits(monkeypatch):
     monkeypatch.setattr(conductor, "OWN_CONFIRM_EVERY_S", 0)
+    monkeypatch.setattr(conductor, "OWN_IDLE_EVERY_S", 0)
     monkeypatch.setattr(conductor, "OWN_CONFIRM_READS_MOST", 3)
 
 
@@ -220,9 +223,39 @@ def pi_ctx(tmp_path, *, tool="pi", status="waiting"):
     return ctx, session, record
 
 
-def typing(ctx, record, reply, *typed):
-    """The runner of a session whose send agent-deck answers with `reply`, and whose record then holds `typed`."""
+IDLE_SCREEN = [line.rstrip() for line in json.loads((FIX / "pi_idle.json").read_text())["idle"]]
+AT_REST = [*IDLE_SCREEN[:44], "\u2500" * 200, "", "\u2500" * 200, *IDLE_SCREEN[47:]]  # the composer, empty
+PANE = "%7"
+
+
+class Pane:
+    """A Pi session's pane as tmux shows it: `screen`, its lines, and the keys sent to it; `on_enter` is what an
+    Enter does. `fail` holds the commands that fail, `look` among them."""
+
+    def __init__(self, screen=AT_REST):
+        self.screen, self.keys, self.looks, self.on_enter, self.fail = list(screen), [], 0, None, set()
+
+    async def run_text(self, argv, *, timeout, env=None):
+        assert argv[:2] == ["tmux", "-u"]
+        if argv[2] == "display-message":
+            self.looks += 1
+            assert argv == native.look_argv(native.target_of(PI.tmux_session) if self.looks == 1 else PANE)
+            if "look" in self.fail:
+                return TextResult(1, "", False)
+            return TextResult(0, "\n".join([f"0 0 {PANE}", *self.screen]) + "\n", False)
+        assert argv == native.key_argv(PANE, "Enter")                # the one key ever sent, to the pane's own id
+        self.keys.append(argv[-1])
+        if self.on_enter is not None:
+            self.on_enter()
+        return TextResult(0, "", False)
+
+
+def typing(ctx, record, reply, *typed, pane=None, idle=False):
+    """The runner of a session whose send agent-deck answers with `reply`, and whose record then holds `typed`;
+    its pane `pane`, a new one at rest with none given, which shows Pi's idle dialog after the send where `idle`."""
     output = {**OUTPUT, "session_id": PI_SID}
+    ctx.pane = Pane() if pane is None else pane
+    ctx.run_text = ctx.pane.run_text
 
     async def runner(argv, *, stdin=None, timeout, env=None, max_stdout=None):
         ctx.calls.append((list(argv), stdin))
@@ -231,6 +264,8 @@ def typing(ctx, record, reply, *typed):
         else:
             assert argv[1:3] == ["session", "send"]
             record(*typed)
+            if idle:
+                ctx.pane.screen = list(IDLE_SCREEN)
             data = reply
         return RunResult(0, data, 1, "", False)
     ctx.run = runner
@@ -309,3 +344,123 @@ def test_the_prompts_of_a_record_are_counted_by_their_exact_words():
         asst(said_block("Go on.")), {"type": "last-prompt", "lastPrompt": "Go on."})]
     assert prompts_of(claude, "claude", "Go on.") == 2 and prompts_of(claude, "claude", "Go") == 0
     assert prompts_of([line.encode() for line in claude], "claude", " Go on.\n") == 2
+
+
+# A Pi session's idle dialog (the coordinator's ruling of 2026-11-30; gateway.toml's `pi_idle_send`).
+
+PROMPT = entry({"role": "user", "content": [{"type": "text", "text": "Go on, then."}]})
+
+
+def idle_send(tmp_path, *, enters=True, **cfg):
+    """A send to a Pi session that has sat idle: agent-deck types the line, the idle dialog stands over it, and an
+    Enter there sends it, so that the session's file takes the prompt, where `enters`."""
+    ctx, session, record = pi_ctx(tmp_path)
+    ctx.cfg = dataclasses.replace(ctx.cfg, **cfg)
+    typing(ctx, record, UNVERIFIED, idle=True)
+
+    def entered():
+        ctx.pane.screen = list(AT_REST)
+        if enters:
+            record(PROMPT)
+    ctx.pane.on_enter = entered
+    return ctx, session
+
+
+def test_the_idle_dialog_that_a_send_left_takes_one_enter_and_the_file_confirms_it(tmp_path):
+    ctx, session = idle_send(tmp_path)
+    got = run(send(ctx, session, "Go on, then.", chat_id=f"chat:{PI_SID}", op="message"))
+    assert (got["state"], got["code"]) == ("sent", None)
+    assert ctx.pane.keys == ["Enter"] and ctx.pane.looks == 2        # looked before the send, and after it
+    assert [(r["state"], r.get("idle_enter")) for r in records(ctx, "conductor-send")] == [("sent", True)]
+
+
+def test_with_pi_idle_send_hold_no_key_is_sent_and_the_send_is_uncertain(tmp_path):
+    ctx, session = idle_send(tmp_path, pi_idle_send="hold")
+    assert run(send(ctx, session, "Go on, then.", chat_id=f"chat:{PI_SID}", op="message"))["state"] == "uncertain"
+    assert ctx.pane.keys == [] and "idle_enter" not in records(ctx, "conductor-send")[0]
+
+
+def test_an_enter_that_the_file_does_not_confirm_leaves_the_send_uncertain_and_is_on_record(tmp_path):
+    ctx, session = idle_send(tmp_path, enters=False)
+    assert run(send(ctx, session, "Go on, then.", chat_id=f"chat:{PI_SID}", op="message"))["state"] == "uncertain"
+    assert ctx.pane.keys == ["Enter"]                                # one, and never another
+    assert [(r["state"], r.get("idle_enter")) for r in records(ctx, "conductor-send")] == [("uncertain", True)]
+
+
+def test_an_idle_dialog_that_stood_before_the_send_takes_no_text_at_all(tmp_path):
+    ctx, session, record = pi_ctx(tmp_path)
+    typing(ctx, record, UNVERIFIED, pane=Pane(IDLE_SCREEN))          # left there from the terminal: its keys are letters
+    got = run(send(ctx, session, "Go on, then.", chat_id=f"chat:{PI_SID}", op="message"))
+    assert (got["state"], got["code"]) == ("refused", "menu") and sends(ctx) == [] and ctx.pane.keys == []
+
+
+@pytest.mark.parametrize("after", [
+    AT_REST,                                                         # no dialog: the line may have gone, or not
+    [*IDLE_SCREEN[:44], "Session idle for 3m; 10.1% context exceeds 10%", "Enter send", *IDLE_SCREEN[46:]],
+    [*IDLE_SCREEN, "\u256d\u2500 ask_user \u2500\u256e", "\u2502 Which? \u2502", "\u2570\u2500\u256f"],
+])
+def test_any_other_screen_after_the_send_takes_no_key(tmp_path, after):
+    ctx, session, record = pi_ctx(tmp_path)
+    typing(ctx, record, UNVERIFIED)
+    real = ctx.run
+
+    async def runner(argv, **more):
+        result = await real(argv, **more)
+        if argv[1:3] == ["session", "send"]:
+            ctx.pane.screen = list(after)
+        return result
+    ctx.run = runner
+    assert run(send(ctx, session, "Go on, then.", chat_id=f"chat:{PI_SID}", op="message"))["state"] == "uncertain"
+    assert ctx.pane.keys == [] and ctx.pane.looks == 1 + conductor.OWN_IDLE_LOOKS
+
+
+def test_a_pane_that_could_not_be_looked_at_before_the_send_takes_no_enter_after_it(tmp_path):
+    ctx, session = idle_send(tmp_path)
+    ctx.pane.fail = {"look"}
+    assert run(send(ctx, session, "Go on, then.", chat_id=f"chat:{PI_SID}", op="message"))["state"] == "uncertain"
+    assert ctx.pane.keys == [] and len(sends(ctx)) == 1              # the send is made; whose dialog it is, not known
+    ctx, session, record = pi_ctx(tmp_path / "unnamed")              # nor a session with no terminal to name
+    ctx.catalog = Catalog(dataclasses.replace(session, tmux_session=None))
+    typing(ctx, record, UNVERIFIED, idle=True)
+    got = run(send(ctx, ctx.catalog.session(PI_SID), "Go on, then.", chat_id=f"chat:{PI_SID}", op="message"))
+    assert got["state"] == "uncertain" and ctx.pane.looks == 0 and ctx.pane.keys == []
+
+
+def test_a_claude_sessions_pane_is_never_looked_at_for_it(tmp_path):
+    ctx, session, record = pi_ctx(tmp_path, tool="claude")
+    typing(ctx, record, {**SENT, "submitted": False, "delivery": "typed_not_submitted"}, idle=True)
+    assert run(send(ctx, session, "Go on, then.", chat_id=f"chat:{PI_SID}", op="message"))["state"] == "uncertain"
+    assert ctx.pane.looks == 0 and ctx.pane.keys == []
+
+
+def test_the_idle_dialog_is_read_only_in_its_own_two_lines_as_the_last_thing_on_the_screen():
+    assert pibox.idle_prompt(IDLE_SCREEN) is True and pibox.idle_prompt(AT_REST) is False
+    assert IDLE_SCREEN[44:46] == ["Session idle for 38m46s; 10.1% context exceeds 10%",
+                                  "Enter send \u00b7 c compact + send \u00b7 C new session + send \u00b7 Esc cancel"]
+    at = 44
+    for timed in ("Session idle for 1h32m49s; 10.1% context exceeds 10%", "Session idle for 14m48s; 34% context exceeds 10%"):
+        assert pibox.idle_prompt([*IDLE_SCREEN[:at], timed, *IDLE_SCREEN[at + 1:]]) is True
+    for odd in (
+            [*IDLE_SCREEN[:at], "Session idle for a while; 10.1% context exceeds 10%", *IDLE_SCREEN[at + 1:]],
+            [*IDLE_SCREEN[:at], " " + IDLE_SCREEN[at], *IDLE_SCREEN[at + 1:]],
+            [*IDLE_SCREEN[:at + 1], "Enter send \u00b7 Esc cancel", *IDLE_SCREEN[at + 2:]],
+            [*IDLE_SCREEN[:at + 1], "", *IDLE_SCREEN[at + 1:]],            # the two lines apart
+            [*IDLE_SCREEN[:at + 2], *IDLE_SCREEN[at:]],                      # the dialog twice
+            [*IDLE_SCREEN, "a", "b"],                                        # more under it than Pi's foot
+            [*IDLE_SCREEN[:at + 2], "\u2502 a frame's line \u2502"],
+            IDLE_SCREEN[:at + 1], [], [""]):
+        assert pibox.idle_prompt(odd) is False
+
+
+def test_pi_idle_send_is_send_unless_gateway_toml_says_hold(tmp_path):
+    from agent_inbox.config import KEYS, load_config
+    base = 'lan = "127.0.0.1"\nwg = "10.6.0.1"\n'
+    (tmp_path / "gateway.toml").write_text(base)
+    assert "pi_idle_send" in KEYS and load_config("prod", state_dir=tmp_path).pi_idle_send == "send"
+    (tmp_path / "gateway.toml").write_text(base + 'pi_idle_send = "hold"\n')
+    assert load_config("prod", state_dir=tmp_path).pi_idle_send == "hold"
+    assert load_config("dev", state_dir=tmp_path).pi_idle_send == "hold"
+    for bad in ('"enter"', "true", "1", '""'):
+        (tmp_path / "gateway.toml").write_text(base + f"pi_idle_send = {bad}\n")
+        with pytest.raises(ValueError, match='pi_idle_send must be "send" or "hold"'):
+            load_config("prod", state_dir=tmp_path)

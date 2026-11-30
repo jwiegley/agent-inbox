@@ -262,6 +262,8 @@ OWN_CONFIRM_S = 10.0
 OWN_CONFIRM_EVERY_S = 1.0
 OWN_CONFIRM_READS_MOST = 12
 OWN_REMOTE_POLL_S = 30.0
+OWN_IDLE_LOOKS = 3  # the looks in which a Pi session's idle dialog is looked for after a send, and how far apart
+OWN_IDLE_EVERY_S = 0.5
 _RECORDED = ("pi", "claude")  # the tools whose sessions keep a record that the gateway reads (`executors.native`)
 # C11.1's line for a write paused on the conductor path, as C11.4's lines print theirs, without a closing period.
 _PAUSED = REFUSALS["router_drift"][1].format(path="conductor").removesuffix(".")
@@ -463,7 +465,12 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     line up (`delivery` `unverified`), so an answer that leaves the send `uncertain` is looked into: where the
     session keeps a record that the gateway reads, Pi's file or Claude's transcript, and that record shows one
     more prompt of John's text than it did before the send, within OWN_CONFIRM_S, the send is `sent`. Else it
-    stays `uncertain`, as for a session of any other tool."""
+    stays `uncertain`, as for a session of any other tool.
+
+    A Pi session's pane is looked at before the send (`_idle_shown`): its idle dialog standing already refuses
+    the send, `menu`. Where that look showed none and the send is left `uncertain`, the dialog that then stands
+    is this send's, and takes one Enter (`_idle_enter`), unless gateway.toml's `pi_idle_send` is `hold`; the
+    record is then read as above."""
     reading = None if ctx.pinative is None else ctx.pinative.readings().get(current.id)
     if reading is not None and reading[0].state == "pending":
         return _settle(ctx, send_id, attempt, "refused", "menu", ctx.clock.now())
@@ -478,6 +485,14 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
         log_event("conductor.no_baseline", session=attempt.session_id, op=attempt.op, way="own")
         return _settle(ctx, send_id, attempt, "refused", "session_changed", ctx.clock.now())
     typed = await _prompts(ctx, current, text)
+    terminal, idle = _pi_terminal(ctx, current), None
+    if terminal is not None:
+        # A Pi session's pane, looked at before a key: its idle dialog standing already takes letters as its own
+        # keys, so nothing is typed into it; and a look that shows none makes one that shows after the send this
+        # send's own.
+        idle = await _idle_shown(terminal)
+        if idle:
+            return _settle(ctx, send_id, attempt, "refused", "menu", ctx.clock.now())
     baseline = {_OWN_WAY: True, "identity": {"thread": current.claude_session_id},
                 "state": {"at": said.timestamp, "version": said.version}, **_OWN_WRITE_MARK[own_write]}
     refused = _baselined(ctx, send_id, attempt, baseline, wanted, own_way=True)
@@ -487,11 +502,56 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     result = await ctx.run(send_argv(ctx.cfg, current, guarded=current.tool != "pi"), stdin=text,
                            timeout=SEND_TIMEOUT_S, env=development_env(ctx.cfg))
     state, code = _outcome(result, send_id)
+    entered = False
+    if state == "uncertain" and typed is not None and idle is False and ctx.cfg.pi_idle_send == "send":
+        entered = await _idle_enter(terminal, send_id)
     if state == "uncertain" and typed is not None and await _typed_since(ctx, current, text, typed):
         log_event("conductor.own_confirmed", send=send_id)
         state, code = "sent", None
     unproven = current.remote is not None and not ctx.cfg.remote_delivery_proven
-    return _settle(ctx, send_id, attempt, state, code, ctx.clock.now(), remote_unproven=unproven)
+    return _settle(ctx, send_id, attempt, state, code, ctx.clock.now(), remote_unproven=unproven,
+                   idle_enter=entered)
+
+
+def _pi_terminal(ctx: Context, session: Session) -> "Terminal | None":
+    """The pane of a Pi session, to look at for its idle dialog (`executors.native.Terminal`); None for a session
+    of another tool, for one whose tmux session's name the gateway may not give to tmux, and for a remote's with
+    no destination in its form."""
+    from agent_inbox.executors.native import Terminal  # the executor of a session's own question
+    from agent_inbox.readers.pinative import DESTINATION
+    if session.tool != "pi" or not isinstance(session.tmux_session, str) \
+            or ids.TMUX_NAME.fullmatch(session.tmux_session) is None:
+        return None
+    destination = None
+    if session.host != HERA:
+        destination = None if ctx.catalog is None else ctx.catalog.destination(session.host)
+        if destination is None or DESTINATION.fullmatch(destination) is None:
+            return None
+    return Terminal(ctx, session, destination)
+
+
+async def _idle_shown(terminal: "Terminal") -> bool | None:
+    """Whether the pane shows Pi's idle dialog now (`pibox.idle_prompt`), by one look; None where the look failed,
+    the pane is dead or in a mode of tmux's own, so that nothing is known."""
+    from agent_inbox.executors import pibox
+    from agent_inbox.executors.native import box_on
+    shown, why = box_on(await terminal.look(), pibox.idle_prompt)
+    return shown if why is None else None
+
+
+async def _idle_enter(terminal: "Terminal", send_id: str) -> bool:
+    """One Enter, the idle dialog's plain send, into the pane that the look before the send named, where a look
+    now shows that dialog, within OWN_IDLE_LOOKS looks OWN_IDLE_EVERY_S apart; whether it was sent. The dialog
+    was not there before this send's text was typed, and the session's lock is held, so the line that it holds
+    back is this send's (the coordinator's ruling of 2026-11-30, `pi_idle_send`). Any other screen: no key."""
+    for look in range(OWN_IDLE_LOOKS):
+        if look:
+            await asyncio.sleep(OWN_IDLE_EVERY_S)
+        if await _idle_shown(terminal):
+            sent = await terminal.enter()
+            log_event("conductor.idle_enter", send=send_id, sent=sent)
+            return sent
+    return False
 
 
 def prompts_of(lines: list, tool: str | None, text: str) -> int:
@@ -762,18 +822,21 @@ def _insert(db: sqlite3.Connection, send_id: str, attempt: _Send, text: str, now
                 attempt.hold_id, attempt.device_id, now))
 
 
-def _record(ctx: Context, send_id: str | None, attempt: _Send, state: str, code: str | None, now: float) -> None:
+def _record(ctx: Context, send_id: str | None, attempt: _Send, state: str, code: str | None, now: float,
+            idle_enter: bool = False) -> None:
     """The `conductor-send` record of a send, in the caller's transaction: its ids, the op and the hold, the outcome and
     its code, never text (§12.9); no send's id for a message of John's that no send was made for
-    (`settle_cut_off_message`)."""
+    (`settle_cut_off_message`); and `idle_enter` true where the gateway sent an Enter of its own to a Pi session's
+    idle dialog after it (C8.17)."""
     append_audit(ctx.db, audit_body("conductor-send", now, device_id=attempt.device_id, message_id=attempt.message_id,
                                     send_id=send_id, session_id=attempt.session_id, chat_id=attempt.chat_id,
                                     target=attempt.item_id or attempt.chat_id, send_op=attempt.op,
-                                    hold_id=attempt.hold_id, state=state, code=code), now)
+                                    hold_id=attempt.hold_id, state=state, code=code,
+                                    **({"idle_enter": True} if idle_enter else {})), now)
 
 
 def _settle(ctx: Context, send_id: str, attempt: _Send, state: str, code: str | None, now: float, *,
-            remote_unproven: bool = False) -> dict:
+            remote_unproven: bool = False, idle_enter: bool = False) -> dict:
     """A send's outcome written in one transaction: its row, with its `sent_at` when it was sent, and what its end
     writes (`_ended`), John's line saying that the outcome may be unconfirmed while `remote_unproven`; a refusal's row
     keeps the baseline it had, none when the refusal came before it. A row that `settle_cut_off` settled meanwhile
@@ -783,7 +846,7 @@ def _settle(ctx: Context, send_id: str, attempt: _Send, state: str, code: str | 
             log_event("conductor.cut_off_before", send=send_id)
             row = ctx.db.execute("SELECT state FROM conductor_sends WHERE send_id = ?", (send_id,)).fetchone()
             return {"state": row["state"], "code": None, "send_id": send_id}
-        _ended(ctx, send_id, attempt, state, code, now, remote_unproven=remote_unproven)
+        _ended(ctx, send_id, attempt, state, code, now, remote_unproven=remote_unproven, idle_enter=idle_enter)
     return {"state": state, "code": code, "send_id": send_id}
 
 
@@ -795,12 +858,12 @@ def _move(db: sqlite3.Connection, send_id: str, state: str, sent_at: float | Non
 
 
 def _ended(ctx: Context, send_id: str | None, attempt: _Send, state: str, code: str | None, now: float, *,
-           recorded: str | None = None, remote_unproven: bool = False) -> None:
+           recorded: str | None = None, remote_unproven: bool = False, idle_enter: bool = False) -> None:
     """In the caller's transaction, once the send's row is settled, or for a message of John's that no send's row names
     (`send_id` None, `settle_cut_off_message`): its record, its code `recorded` when given, else `code`; John's message
     that it carries, given the delivery its outcome makes (`_johns_outcome`); and the turn of its chat, the agent's
     while a send to it waits for its reply."""
-    _record(ctx, send_id, attempt, state, recorded or code, now)
+    _record(ctx, send_id, attempt, state, recorded or code, now, idle_enter)
     _johns_outcome(ctx, attempt, state, code, now, remote_unproven)
     _turn_follows(ctx, attempt.chat_id, now)
 
