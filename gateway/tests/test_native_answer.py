@@ -14,8 +14,9 @@ from agent_inbox.audit import verify_chain
 from agent_inbox.clock import ts
 from agent_inbox.engine import Engine
 from agent_inbox.executors import native
-from agent_inbox.executors.native import (REMOTE_STEP, TMUX_NAME, key_argv, look_argv, names, remote_step_argv,
-                                          settle_cut_off)
+from agent_inbox.executors.native import (REMOTE_STEP, key_argv, look_argv, names, remote_step_argv, settle_cut_off,
+                                          target_of)
+from agent_inbox.ids import TMUX_NAME
 from agent_inbox.readers import pinative
 from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.pinative import Reading, judge
@@ -35,6 +36,7 @@ OPTIONS = [{"title": "SQLite", "description": "One file."}, {"title": "Postgres"
 QUESTION = "Which store shall the index use?"
 ID = native_id(SID, "call_1")
 NAME = PI.tmux_session
+PANE = "%7"  # the pane's own id, which the first look gives and every later command is aimed at
 CLIO = dataclasses.replace(PI, host="clio", remote="clio")
 
 
@@ -79,8 +81,8 @@ class Pane:
     def __init__(self, root, *, question=QUESTION, options=OPTIONS, width=80, call_id="call_1", **drawn):
         self.root, self.question, self.options, self.width, self.call_id = root, question, list(options), width, call_id
         self.drawn = drawn
-        self.selected, self.query, self.open, self.mode, self.dead = 0, "", True, "0", "0"
-        self.calls, self.keys = [], []
+        self.selected, self.query, self.open, self.mode, self.dead, self.pane = 0, "", True, "0", "0", PANE
+        self.calls, self.keys, self.targets = [], [], []
         self.entries = [header(), assistant(ask(call_id, question=question, options=self.options))]
         self.on_key = None  # called with each key before it takes effect
         self.fail = set()  # the steps whose command fails: `look`, `digit`, `enter`, `erase`, `record`
@@ -120,16 +122,24 @@ class Pane:
         assert self.selected < rows
 
     def look(self):
-        return [f"{self.mode} {self.dead}", *self.shown()]
+        return [f"{self.mode} {self.dead} {self.pane}", *self.shown()]
+
+    def aimed(self, target, look=False):
+        """Note what a command was aimed at: the pane that a first look named, or, for a look alone, the session
+        by its exact name. No key is ever aimed at a session's name."""
+        self.targets.append(target)
+        assert target == PANE or (look and target == target_of(NAME)), self.targets
 
     async def local(self, argv, *, timeout, env=None):
         self.calls.append((list(argv), None))
         assert argv[:2] == ["tmux", "-u"] and timeout == native.TMUX_TIMEOUT_S and env is None
         if argv[2] == "display-message":
-            assert argv == look_argv(NAME)
+            self.aimed(argv[5], look=True)
+            assert argv == look_argv(argv[5])
             return TextResult(1, "", False) if "look" in self.fail else TextResult(0, "\n".join(self.look()) + "\n",
                                                                                  False)
-        assert argv[2] == "send-keys" and argv == key_argv(NAME, argv[-1])
+        self.aimed(argv[argv.index("-t") + 1])
+        assert argv[2] == "send-keys" and argv == key_argv(PANE, argv[-1])
         step = {"Enter": "enter", "BSpace": "erase"}.get(argv[-1], "digit")
         if step in self.fail:
             return TextResult(1, "", False)
@@ -150,6 +160,7 @@ class Pane:
                                    "tail": [*raw[1:], ""]}})
         assert stdin == REMOTE_STEP and words[1] == NAME and argv == remote_step_argv("builder@clio", *words)
         step = words[0]
+        self.aimed(target_of(NAME) if words[2] == "-" else words[2], look=step == "look")
         if step in self.fail:
             return answered({"state": "failed"})
         if step != "look":
@@ -220,7 +231,7 @@ def test_a_tap_chooses_the_option_in_the_box_and_the_sessions_record_confirms_it
     assert status == 202 and body["receipt"]["state"] in ("held", "sending", "recorded")
     assert pane.keys == ["2", "Enter"]
     assert [argv for argv, _ in pane.calls] == [
-        look_argv(NAME), key_argv(NAME, "2"), look_argv(NAME), key_argv(NAME, "Enter")]
+        look_argv(target_of(NAME)), key_argv(PANE, "2"), look_argv(PANE), key_argv(PANE, "Enter")]
     assert receipt(ctx)["state"] == "recorded" and receipt(ctx)["text"] == "\u2713 Recorded"
     done = get_item(ctx.db, ID)
     assert (done["state"], done["stream"], done["reason"]["code"]) == ("answered", None, "answered")
@@ -233,16 +244,25 @@ def test_a_tap_chooses_the_option_in_the_box_and_the_sessions_record_confirms_it
 
 def test_every_tmux_call_is_a_fixed_argv_with_the_sessions_exact_name_and_no_word_of_the_question():
     target = "=agentdeck_x_1:"
-    assert look_argv("agentdeck_x_1") == ["tmux", "-u", "display-message", "-p", "-t", target,
-                                          "#{pane_in_mode} #{pane_dead}", ";", "capture-pane", "-p", "-t", target]
-    assert key_argv("agentdeck_x_1", "7") == ["tmux", "-u", "send-keys", "-l", "-t", target, "--", "7"]
-    assert key_argv("agentdeck_x_1", "Enter") == ["tmux", "-u", "send-keys", "-t", target, "Enter"]
-    assert key_argv("agentdeck_x_1", "BSpace") == ["tmux", "-u", "send-keys", "-t", target, "BSpace"]
+    assert target_of("agentdeck_x_1") == target
+    flags = "#{pane_in_mode} #{pane_dead} #{pane_id}"
+    assert look_argv(target) == ["tmux", "-u", "display-message", "-p", "-t", target, flags, ";", "capture-pane",
+                                 "-p", "-t", target]
+    assert look_argv("%12")[5] == look_argv("%12")[-1] == "%12"
+    assert key_argv("%12", "7") == ["tmux", "-u", "send-keys", "-l", "-t", "%12", "--", "7"]
+    assert key_argv("%12", "Enter") == ["tmux", "-u", "send-keys", "-t", "%12", "Enter"]
+    assert key_argv("%12", "BSpace") == ["tmux", "-u", "send-keys", "-t", "%12", "BSpace"]
     for key in ("Escape", "C-c", "0", "12", "a", "", "Up", "Down", "-l", "q"):
         with pytest.raises(ValueError):
-            key_argv("agentdeck_x_1", key)                           # no other key is ever sent
-    assert remote_step_argv("builder@clio", "digit", "agentdeck_x_1", "3")[6:] == [
-        "builder@clio", "sh", "-s", "--", "digit", "agentdeck_x_1", "3"]
+            key_argv("%12", key)                                     # no other key is ever sent
+    for target in ("agentdeck_x_1", "%", "%x", "-t", "=a b:", "%12;id", "=x:y", ""):
+        with pytest.raises(ValueError):
+            look_argv(target)                                        # nor a command aimed at anything else
+        with pytest.raises(ValueError):
+            key_argv(target, "Enter")
+    assert remote_step_argv("builder@clio", "digit", "agentdeck_x_1", "%12", "3")[6:] == [
+        "builder@clio", "sh", "-s", "--", "digit", "agentdeck_x_1", "%12", "3"]
+    assert remote_step_argv("builder@clio", "look", "agentdeck_x_1", "-")[10:] == ["look", "agentdeck_x_1", "-"]
 
 
 def test_a_session_of_another_host_is_answered_by_one_ssh_command_a_step(tmp_path):
@@ -251,8 +271,10 @@ def test_a_session_of_another_host_is_answered_by_one_ssh_command_a_step(tmp_pat
     assert receipt(ctx)["state"] == "recorded" and state(ctx) == ("answered", None, "answered")
     steps = [(argv[10], stdin is REMOTE_STEP or stdin == REMOTE_STEP) for argv, stdin in pane.calls]
     assert steps[0] == (SID, False)                                  # the record, by the reader's own script
-    assert steps[1:4] == [("look", True), ("digit", True), ("enter", True)] and steps[4][0] == SID
-    assert pane.keys == ["3", "Enter"] and pane.calls[2][0][10:] == ["digit", NAME, "3"]
+    assert steps[1:3] == [("look", True), ("digit", True)] and steps[3] == (SID, False)   # the record, before Enter
+    assert steps[4] == ("enter", True) and steps[5][0] == SID
+    assert pane.keys == ["3", "Enter"] and pane.calls[1][0][10:] == ["look", NAME, "-"]
+    assert pane.calls[2][0][10:] == ["digit", NAME, PANE, "3"] and pane.calls[4][0][10:] == ["enter", NAME, PANE]
 
 
 # Each stop sends nothing, or takes back what it sent.
@@ -329,10 +351,13 @@ def test_the_wrong_highlighted_row_gets_no_enter(tmp_path):
     pane.press = lost
     answer(ctx, item, "2")
     assert pane.keys == ["2"]                                        # and no Enter after it
-    assert sum(argv == look_argv(NAME) for argv, _ in pane.calls) == 1 + native.LOOKS_MOST
+    looks = [argv[5] for argv, _ in pane.calls if argv[2] == "display-message"]
+    assert looks == [target_of(NAME)] + [PANE] * native.LOOKS_MOST
     pane.keys, pane.press = [], real
     stopped(ctx, pane, "wrong_row")
-    assert [one["status"] for one in records(ctx)] == ["calling", "not_sent"]
+    assert "a digit was typed" in receipt(ctx)["text"] and "nothing" not in receipt(ctx)["text"]
+    assert [(one["status"], one["reason"], one.get("digits")) for one in records(ctx)] == [
+        ("calling", None, None), ("not_sent", "wrong_row", 1)]
 
 
 def test_a_pointer_that_moves_late_is_waited_for_within_the_looks(tmp_path):
@@ -359,7 +384,7 @@ def test_a_digit_that_lands_in_the_filter_of_another_box_is_taken_out_again(tmp_
     answer(ctx, item, "3")
     assert pane.keys == ["3", "BSpace"] and pane.query == ""         # the filter is as it was, and no Enter went
     pane.keys = []
-    stopped(ctx, pane, "wrong_row")
+    stopped(ctx, pane, "digit_typed")
 
 
 def test_another_questions_box_that_takes_the_digit_gets_no_enter(tmp_path):
@@ -372,7 +397,7 @@ def test_another_questions_box_that_takes_the_digit_gets_no_enter(tmp_path):
     answer(ctx, item, "2")
     assert pane.keys == ["2"] and pane.selected == 1                 # its pointer moved, and nothing was entered
     pane.keys = []
-    stopped(ctx, pane, "wrong_row")
+    stopped(ctx, pane, "digit_typed")
 
 
 def test_it_waits_for_the_sessions_lock_and_types_nothing_for_an_answer_settled_meanwhile(tmp_path):
@@ -439,7 +464,137 @@ def test_a_look_that_fails_after_the_digit_sends_no_enter(tmp_path):
     answer(ctx, item, "2")
     assert pane.keys == ["2"]
     pane.keys = []
-    stopped(ctx, pane, "unchecked")
+    stopped(ctx, pane, "digit_typed")
+    assert "a digit may have been typed" in receipt(ctx)["text"]
+    assert [(one["status"], one["reason"], one["digits"]) for one in records(ctx)[1:]] == [
+        ("not_sent", "digit_typed", 1)]
+
+
+def test_a_remote_digit_step_that_fails_or_times_out_says_that_a_digit_may_have_been_typed(tmp_path):
+    ctx, pane, item = made(tmp_path, CLIO)
+    pane.fail = {"digit"}
+    answer(ctx, item, "2")
+    stopped(ctx, pane, "wrong_row")                                  # the looks after it show the pointer elsewhere
+    assert "a digit was typed" in receipt(ctx)["text"]
+    real = pane.remote
+
+    async def timed_out(argv, **more):
+        if argv[10] == "digit":
+            pane.calls.append((list(argv), more.get("stdin")))
+            return RunResult(None, None, 0, "", True)
+        return await real(argv, **more)
+    ctx.run, pane.fail, pane.targets = timed_out, set(), []
+    answer(ctx, get_item(ctx.db, ID), "2")
+    stopped(ctx, pane, "wrong_row")
+    pane.fail = {"look"}                                             # and where no look after it is got either
+    real_look, state_ = pane.look, {"n": 0}
+
+    def first_only():
+        state_["n"] += 1
+        if state_["n"] > 1:
+            pane.fail.add("look")
+        return real_look()
+    pane.fail, pane.look = set(), first_only
+    answer(ctx, get_item(ctx.db, ID), "2")
+    stopped(ctx, pane, "digit_typed")
+    assert "a digit may have been typed" in receipt(ctx)["text"]
+    assert not any(argv[10] == "enter" for argv, _ in pane.calls)
+
+
+# The box must be seen to be live, and the call to be pending still, before Enter.
+
+@pytest.mark.parametrize("options,choice,keys", [
+    (OPTIONS, "1", ["2", "1", "Enter"]),                             # the pointer stands on the first row already
+    (OPTIONS, "2", ["2", "Enter"]), (OPTIONS[:2], "1", ["2", "1", "Enter"]),
+])
+def test_the_pointer_is_seen_to_move_before_enter_by_another_options_digit_where_it_stood_on_the_one_meant(
+        tmp_path, options, choice, keys):
+    ctx, pane, item = made(tmp_path, options=options)
+    answer(ctx, item, choice)
+    assert pane.keys == keys and receipt(ctx)["state"] == "recorded"
+    assert records(ctx)[-1]["digits"] == len(keys) - 1
+
+
+def test_the_last_option_under_the_pointer_is_proved_by_the_one_before_it(tmp_path):
+    ctx, pane, item = made(tmp_path)
+    pane.selected = 2
+    answer(ctx, item, "3")
+    assert pane.keys == ["2", "3", "Enter"] and receipt(ctx)["state"] == "recorded"
+
+
+def test_a_dead_frame_whose_pointer_never_moves_gets_no_enter(tmp_path):
+    # A Pi killed inside its box and started again leaves the frame on the screen and the call in the record; the
+    # keys then go to whatever runs in the pane now.
+    ctx, pane, item = made(tmp_path)
+    real = pane.press
+    pane.press = lambda key: pane.keys.append(key)                   # nothing in the frame answers a key
+    answer(ctx, item, "1")                                           # the frame shows the pointer on the first row
+    assert pane.keys == ["2"]                                        # the proof fails at its first digit
+    pane.keys, pane.press = [], real
+    stopped(ctx, pane, "wrong_row")
+
+
+def test_an_identical_next_box_is_told_from_this_calls_by_the_record_before_enter(tmp_path):
+    ctx, pane, item = made(tmp_path)
+
+    def next_box(key):                                               # John answers at the terminal, and the session
+        if key == "2" and len(pane.entries) == 2:                    # asks the same question again at once
+            pane.entries += [chosen("call_1", "SQLite"),
+                             assistant(ask("call_2", question=QUESTION, options=OPTIONS))]
+            pane.save()
+    pane.on_key = next_box
+    answer(ctx, item, "2")
+    assert pane.keys == ["2"]                                        # the screen is the same box to the eye: no Enter
+    pane.keys = []
+    stopped(ctx, pane, "digit_typed")
+    assert len(pane.entries) == 4                                    # and the second call is still John's to answer
+
+
+def test_a_record_that_cannot_be_read_before_enter_sends_no_enter(tmp_path):
+    ctx, pane, item = made(tmp_path)
+    pane.on_key = lambda key: write_file(tmp_path / "pi", SID, raw=b"not a session file\n")
+    answer(ctx, item, "2")
+    assert pane.keys == ["2"]
+    pane.keys = []
+    stopped(ctx, pane, "digit_typed")
+
+
+def test_a_look_that_names_no_pane_is_no_look_and_a_later_look_of_another_pane_is_none(tmp_path):
+    ctx, pane, item = made(tmp_path)
+    pane.pane = "7"
+    answer(ctx, item, "2")
+    stopped(ctx, pane, "no_terminal")
+    pane.pane, pane.targets = PANE, []
+
+    def moved(key):                                                  # the answer is from another pane than was asked
+        pane.pane = "%8"
+    pane.on_key = moved
+    answer(ctx, get_item(ctx.db, ID), "2")
+    assert pane.keys == ["2"]
+    pane.keys = []
+    stopped(ctx, pane, "digit_typed")
+
+
+def test_an_answer_settled_between_the_look_and_the_first_key_is_not_typed(tmp_path):
+    ctx, pane, item = made(tmp_path)
+    real = pane.look
+
+    def settled_meanwhile():                                         # the tick settles it as Not sent, 180 s on
+        from agent_inbox.lifecycle import reopen
+        from agent_inbox.store import put_item
+        put_item(ctx.db, reopen(get_item(ctx.db, ID)), ctx.clock.now(), ctx.tag_key)
+        return real()
+    pane.look = settled_meanwhile
+    ctx.answer_id = str(uuid.uuid4())
+    given = {"answer_id": ctx.answer_id, "device_id": ctx.device, "choice": "2", "given_at": ts(ctx.clock.now())}
+    from agent_inbox.store import put_item
+    sending = {**item, "state": "sending", "stream": None, "answer": {
+        "answer_id": ctx.answer_id, "by": "app", "device_id": ctx.device, "via": None, "path": "screen",
+        "choice": "2", "condition": None, "text": None, "given_at": given["given_at"], "hold_id": None,
+        "due_at": None, "receipt": None, "decision": None}}
+    put_item(ctx.db, sending, ctx.clock.now(), ctx.tag_key)
+    run(native.send_native_answer(ctx, sending, given))
+    assert pane.keys == [] and records(ctx) == [] and state(ctx) == ("open", "blocking", None)
 
 
 def test_a_result_that_names_another_option_is_uncertain_and_never_a_success(tmp_path):
@@ -474,7 +629,7 @@ def test_no_result_in_time_is_uncertain(tmp_path, monkeypatch):
     real = pinative.read_record
     monkeypatch.setattr(pinative, "read_record", lambda *args: reads.append(1) or real(*args))
     answer(ctx, item, "2")
-    assert receipt(ctx)["state"] == "uncertain" and len(reads) == 1 + 4     # before the keys, and four times after
+    assert receipt(ctx)["state"] == "uncertain" and len(reads) == 2 + 4     # before the keys, before Enter, and after
 
 
 def test_a_result_with_no_details_is_confirmed_by_its_text_alone():
@@ -608,7 +763,7 @@ def test_it_is_answered_with_no_router_copy_approved(tmp_path):
     ctx.copy = None
     ctx.db.execute("DELETE FROM meta WHERE key LIKE 'router%'")
     answer(ctx, item, "1")
-    assert receipt(ctx)["state"] == "recorded" and pane.keys == ["1", "Enter"]
+    assert receipt(ctx)["state"] == "recorded" and pane.keys == ["2", "1", "Enter"]
     assert not any("launcher" in " ".join(argv) for argv, _ in pane.calls)
 
 
@@ -653,26 +808,35 @@ def test_the_remote_step_holds_the_name_and_the_key_to_their_forms_whatever_it_i
     (tmp_path / "bin").mkdir()
     fake = tmp_path / "bin" / "tmux"
     fake.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/calls"\ncase "$*" in *capture-pane*) '
-                    'printf "0 0\\n\\342\\206\\222 1. A \\"b\\" c\\\\d\\n";; esac\n')
+                    'printf "0 0 %%12\\n\\342\\206\\222 1. A \\"b\\" c\\\\d\\n";; esac\n')
     fake.chmod(0o755)
     for name in ("", "-t x", "a b", "x;touch pwned", "$(touch pwned)", "a:b", ".x", "x" * 129, "caf\u00e9", "a/b"):
-        assert step("look", name) == {"state": "refused"}, name
-    for words in (("digit", "agentdeck_x_1", "0"), ("digit", "agentdeck_x_1", "12"), ("digit", "agentdeck_x_1"),
-                  ("digit", "agentdeck_x_1", "Escape"), ("escape", "agentdeck_x_1"), ("look", "agentdeck_x_1", "3"),
-                  ("enter", "agentdeck_x_1", "Escape"), ("look",), ()):
+        assert step("look", name, "-") == {"state": "refused"}, name
+    for words in (("digit", "agentdeck_x_1", "%1", "0"), ("digit", "agentdeck_x_1", "%1", "12"),
+                  ("digit", "agentdeck_x_1", "%1"), ("digit", "agentdeck_x_1", "%1", "Escape"),
+                  ("escape", "agentdeck_x_1", "%1"), ("look", "agentdeck_x_1", "-", "3"),
+                  ("enter", "agentdeck_x_1", "%1", "Escape"), ("look", "agentdeck_x_1"), ("look",), (),
+                  ("look", "agentdeck_x_1", "%"), ("look", "agentdeck_x_1", "%1;id"), ("look", "agentdeck_x_1", "1"),
+                  ("look", "agentdeck_x_1", "%1 %2"), ("look", "agentdeck_x_1", "=other:"),
+                  ("digit", "agentdeck_x_1", "-", "3"), ("enter", "agentdeck_x_1", "-"),
+                  ("erase", "agentdeck_x_1", "-")):
         assert step(*words) == {"state": "refused"}, words
     assert not (tmp_path / "pwned").exists() and not (tmp_path / "calls").exists()   # and tmux was given nothing
-    assert step("look", "agentdeck_x_1") == {"state": "seen", "screen": ["0 0", '\u2192 1. A "b" c\\d', ""]}
-    assert step("digit", "agentdeck_x_1", "3")["state"] == "seen" and step("enter", "agentdeck_x_1") == {
-        "state": "sent"}
-    assert step("erase", "agentdeck_x_1")["state"] == "seen"
-    look = "-u display-message -p -t =agentdeck_x_1: #{pane_in_mode} #{pane_dead} ; capture-pane -p -t =agentdeck_x_1:"
+    seen = {"state": "seen", "screen": ["0 0 %12", '\u2192 1. A "b" c\\d', ""]}
+    assert step("look", "agentdeck_x_1", "-") == seen and step("look", "agentdeck_x_1", "%12") == seen
+    assert step("digit", "agentdeck_x_1", "%12", "3")["state"] == "seen"
+    assert step("enter", "agentdeck_x_1", "%12") == {"state": "sent"}
+    assert step("erase", "agentdeck_x_1", "%12")["state"] == "seen"
+
+    def look(target):
+        flags = "#{pane_in_mode} #{pane_dead} #{pane_id}"
+        return f"-u display-message -p -t {target} {flags} ; capture-pane -p -t {target}"
     assert (tmp_path / "calls").read_text().splitlines() == [
-        look, "-u send-keys -l -t =agentdeck_x_1: -- 3", look, "-u send-keys -t =agentdeck_x_1: Enter",
-        "-u send-keys -t =agentdeck_x_1: BSpace", look]
+        look("=agentdeck_x_1:"), look("%12"), "-u send-keys -l -t %12 -- 3", look("%12"),
+        "-u send-keys -t %12 Enter", "-u send-keys -t %12 BSpace", look("%12")]
     fake.write_text("#!/bin/sh\nexit 1\n")
-    assert step("look", "agentdeck_x_1") == {"state": "failed"} and step("enter", "agentdeck_x_1") == {
-        "state": "failed"}
+    assert step("look", "agentdeck_x_1", "-") == {"state": "failed"}
+    assert step("enter", "agentdeck_x_1", "%12") == {"state": "failed"}
 
 
 # An executor that was cut off.
@@ -701,11 +865,14 @@ def test_an_answer_cut_off_before_a_key_is_not_sent_and_one_cut_off_after_is_unc
             for task in list(ctx.holds._running):
                 task.cancel()
             await asyncio.gather(*ctx.holds._running, return_exceptions=True)
+    pane.targets = []
     run(cut(lambda argv: argv[2] == "display-message"))              # at the first look: nothing was typed
     stuck = get_item(ctx.db, ID)
     assert stuck["state"] == "sending" and not native._SENDING
     assert settle_cut_off(ctx, stuck, ctx.clock.now()) == "refused"
     assert state(ctx) == ("open", "blocking", None) and receipt(ctx)["code"] == "not_sent" and pane.keys == []
+    assert receipt(ctx)["text"] == NATIVE_NOT_SENT["unbegun"]
+    pane.targets = []
     run(cut(lambda argv: argv[-1] == "Enter"))                       # at Enter: the digit went, and who knows more
     stuck = get_item(ctx.db, ID)
     assert stuck["state"] == "sending" and pane.keys == ["2"]
