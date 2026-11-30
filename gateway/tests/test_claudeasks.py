@@ -16,7 +16,7 @@ from agent_inbox.shape.claudeask import MULTIPLE, answerable, shape_claude_ask
 from agent_inbox.shape.piask import OPTIONS_MOST, native_id
 from agent_inbox.store import get_item, open_items, put_item
 from agent_inbox.vocab import (ANSWER_IN_PANE, NEEDS_PANE_FOR_NOW, NO_TERMINAL, SEVERAL_CHOICES, SEVERAL_QUESTIONS,
-                               TYPED_ANSWER)
+                               TYPED_ANSWER, WITH_PREVIEWS)
 from agent_inbox.withdrawal import asks as holds_place
 from tests.helpers import make_ctx, run
 from tests.test_piasks import ASKED as PI_ASKED
@@ -75,7 +75,9 @@ def one(**fields):
     (one(options=STORE.options[:1]), CLAUDE, ANSWER_IN_PANE),
     (one(options=()), CLAUDE, ANSWER_IN_PANE),
     (one(options=(("SQLite", None), ("\x00", "nothing left of its label"))), CLAUDE, ANSWER_IN_PANE),
-    (one(previews=True), CLAUDE, ANSWER_IN_PANE),                    # drawn beside the list: another dialog
+    (one(previews=True), CLAUDE, WITH_PREVIEWS),                     # drawn beside the list: another dialog
+    (one(previews=True, header=None), CLAUDE, WITH_PREVIEWS),        # the reason that John can act on comes first
+    (one(previews=True, multiple=True), CLAUDE, SEVERAL_CHOICES),
     (one(unlisted=True), CLAUDE, ANSWER_IN_PANE),                    # the dialog has a row that the item has not
     (one(options=tuple((f"Option {n}", None) for n in range(OPTIONS_MOST + 1))), CLAUDE, ANSWER_IN_PANE),
     (ASKED, dataclasses.replace(CLAUDE, tmux_session=None), NO_TERMINAL),

@@ -15,7 +15,7 @@ from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.claudenative import Asked, Question
 from agent_inbox.ids import TMUX_NAME
 from agent_inbox.shape.piask import NO_QUESTION, OPTIONS_MOST, _served, _titled, shape_native
-from agent_inbox.vocab import ANSWER_IN_PANE, NO_TERMINAL, SEVERAL_CHOICES, SEVERAL_QUESTIONS
+from agent_inbox.vocab import ANSWER_IN_PANE, NO_TERMINAL, SEVERAL_CHOICES, SEVERAL_QUESTIONS, WITH_PREVIEWS
 
 MULTIPLE = "More than one option may be chosen."  # said of a question whose `multiSelect` is true
 
@@ -41,9 +41,10 @@ def answerable(session: Session, asked: Asked) -> str | None:
     """Why the inbox does not answer the call `asked` of `session`, as the item says it; None where it does, by a
     choice of one of its options (C8.16). In order: the call asks several questions together, which its dialog
     asks on tabs and ends with a review (SEVERAL_QUESTIONS); its question takes several choices
-    (SEVERAL_CHOICES); it has no question at all, no header, fewer than two options or more than the item
-    numbers, an option of which nothing is left once it is cleaned or that the item does not list, or an option
-    with a preview, which the dialog draws beside the list, so that the item's rows are not the dialog's
+    (SEVERAL_CHOICES); one of its options has a preview, which the dialog draws beside the list, so that the
+    dialog is another than the one the gateway reads (WITH_PREVIEWS); it has no question at all, no header, fewer
+    than two options or more than the item numbers, or an option of which nothing is left once it is cleaned or
+    that the item does not list, so that the item's rows are not the dialog's
     (ANSWER_IN_PANE, each); or its session has no tmux session's name that the gateway may give to tmux
     (NO_TERMINAL, `ids.TMUX_NAME`)."""
     if len(asked.questions) > 1:
@@ -53,7 +54,9 @@ def answerable(session: Session, asked: Asked) -> str | None:
     only = asked.questions[0]
     if only.multiple:
         return SEVERAL_CHOICES
-    if _served(only.question) is None or _served(only.header) is None or only.previews or only.unlisted \
+    if only.previews:
+        return WITH_PREVIEWS
+    if _served(only.question) is None or _served(only.header) is None or only.unlisted \
             or not 2 <= len(only.options) <= OPTIONS_MOST or any(_served(label) is None for label, _ in only.options):
         return ANSWER_IN_PANE
     if not isinstance(session.tmux_session, str) or TMUX_NAME.fullmatch(session.tmux_session) is None:
