@@ -3624,7 +3624,7 @@ for each project.
 | `pastFourOptionsTheBarShowsFourAndTheSheetAll` | states | S6.4: `c17-poll` with six options, the fifth recommended: the bar shows 1, 2, 3 and 5, and More options the sheet of all six; and on a protected copy of the item the key 6 arms its option, which then stands fifth on the bar, and Escape lets it go | all four; the key in the desktop projects |
 | `moreOptionsOpensOnItsCloseControlAndReturnThereSendsNothing` | states | S6.4, case 14 of the reviews' list, its focus half: on `c17-poll` with six options, a routine poll, More options opened by Return opens with the focus on its close control, and Return there closes the sheet and answers nothing | desktop |
 | `underMoreOptionsAndUnderDropsConfirmationADigitAndESendNothing` | states | section 8, case 11 of the reviews' list, its More options half, and the rest of case 14, by the parity pass's Task 31: on `c17-poll` with six options, a routine poll, with More options open a digit and E write nothing and the sheet stands with its six options; Escape closes it and leaves the item, and the focus is on More options, the control that opened the sheet | desktop |
-| `aRowOfSevenOptionsHasTheButtonsOfARowOfThreeAndOpensAtItsStart` | states | the ruling Q27, on `c17-poll` with seven options beside the same poll with three: the row of seven draws three answers, Mark read and More options, an icon named `More options` with no words, and no More of its menu's; its buttons begin no nearer the row's start than the other row's, end where they end and stand on one line; under a pointer that hovers, the row's own control is what a press meets at the row's start and just before the buttons, and a button inside them; a press at the row's start opens it; and under a pointer that hovers More options opens it too | all four; More options' press in the desktop projects |
+| `aRowOfSevenOptionsHasTheButtonsOfARowOfThreeAndOpensAtItsStart` | states | the ruling Q27, on `c17-poll` with seven options beside the same poll with three: since J82 the row of seven draws its first four options and More options, in its words, as buttons under its lines, in a block that keeps to the row's width, and at its end Mark read and the menu's More, as the row of three does (until then: three answers, Mark read and More options as an icon at its end, and no More of its menu's); the buttons at its end begin no nearer the row's start than the other row's, end where they end and stand on one line; under a pointer that hovers, the row's own control is what a press meets at the row's start and just before the buttons, and a button inside them; a press at the row's start opens it; and under a pointer that hovers More options opens it too | all four; More options' press in the desktop projects |
 | `aStewardThatHasNotReadItsLabelsOffersMoreAndThePane` | states | S6.4: the sample `c17-steward`: both options disabled under hera's reason, More and the Pane enabled | all four |
 | `anItemThatNeedsThePaneOffersNoAnswer` | states | S6.4: `c17-poll` with `marks.needs_pane`: the row's mark `needs the pane` and no answer on the row, and the bar reading hera's line with no option | all four |
 | `anUnreachableHostsItemsGatherAndTakeNoAnswer` | states | S4.8: the samples `clio-menu` and `clio-notice` under a host out of reach for an hour: one shut group in each run, reading `clio unreachable since` its time and `1 item`, the heading ending `2 on clio`, and the opened group's row offering Open and no answer | all four |
@@ -3695,7 +3695,13 @@ leave:
   what a press meets on its first line at `ROW_START` and just before the
   buttons, and one of the buttons inside them; and a press at `ROW_START`
   opens the row. The case of six
-  options opens its row by the ordinary `open`.
+  options opens its row by the ordinary `open`. Since J82 no answer stands
+  at a row's end, on any row: a question's options are buttons under its
+  lines, four at the most and then More options in its words, and the
+  buttons at the end are Mark read, Chat and the menu's More whatever the
+  number of options (`rowButtons`). The case holds the same of the end's
+  buttons as before, and that the options' block stands under the row's
+  own control and inside the row's width.
 - **A question answered in its pane leaves by whichever of hera's rules sees
   the pane first** (above, "The W2 runbook rows"): the case of an item
   resolved while it is read takes `Answered in the pane` or `Question gone`
