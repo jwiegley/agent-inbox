@@ -14,7 +14,8 @@ from agent_inbox.executors.discussion import delivery
 from agent_inbox.model import blank_message
 from agent_inbox.readers.catalog import HostState, parse_session
 from agent_inbox.readers.routerstore import RouterRow
-from agent_inbox.store import get_item, get_messages, put_item, put_message
+from agent_inbox.sanitize import sanitize
+from agent_inbox.store import get_item, get_messages, newest_message, put_item, put_message
 from tests.fakes import FakeSources
 from tests.helpers import make_ctx, router_row, run, session_item
 
@@ -1009,6 +1010,126 @@ def test_a_chat_out_as_moved_on_comes_back_when_johns_turn_ends_held_with_no_rep
     assert (johns_message["delivery"]["state"], johns_message["delivery"]["line"]) == (f"held_{hold.replace('-', '_')}",
                                                                                       line)
     assert stream_events(ctx)[-1] == (CHAT, "open")
+
+
+def returned(tmp_path, hold="no-reply"):
+    """A chat that left as `moved_on` under John's message and came back when that turn ended held; its held turn."""
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, bound(T0))
+    working = turn(APP_EVENT, T0 + 4, "native:r2", state="waiting")
+    ticks(engine, bound(T0), bound(T0 + 5, [working]))
+    held = dataclasses.replace(working, state="held", hold=hold)
+    ticks(engine, bound(T0 + 3700, [held]), bound(T0 + 3705, [held]))
+    assert state_of(ctx, CHAT) == ("open", "rest", None)
+    return ctx, engine, held
+
+
+STILL = read_of("pending", "native:r2", human="native:r2")    # the session, still at work on his own message
+
+
+@pytest.mark.parametrize("hold", ["no-reply", "uncertain", "not-sent"])
+def test_the_return_lasts_while_the_session_is_still_at_work_on_the_request_that_was_held(tmp_path, hold):
+    # "Still answering his own message" is not "went on": rule 5's next reads find the session at work under the
+    # request the chat knows, and the hold's line stays on the page.
+    ctx, engine, held = returned(tmp_path, hold)
+    first = slot_after(CHAT, T0 + 3705)
+    for n in range(4):
+        ticks(engine, bound(first + 60 * n, [held], STILL))
+        assert state_of(ctx, CHAT) == ("open", "rest", None), n
+    assert len(engine.sources.calls) > 0                      # the read was made, and judged
+
+
+def test_the_return_lasts_through_a_restart_that_loses_what_rule_5_had_read(tmp_path):
+    ctx, engine, held = returned(tmp_path)
+    first = slot_after(CHAT, T0 + 3705)
+    ticks(engine, bound(first, [held], STILL))
+    again = Engine(ctx, bound(first + 5, [held]))             # a new process: `_chat_said` and the read times are gone
+    assert again._chat_said == {}
+    for n in range(1, 4):
+        ticks(again, bound(first + 60 * n, [held], STILL))
+        assert state_of(ctx, CHAT) == ("open", "rest", None), n
+    done = read_of("completed", "native:r2", human="native:r2", message="m-9")
+    ticks(again, bound(first + 300, [held], done), bound(first + 360, [held], done))
+    assert state_of(ctx, CHAT) == ("open", "rest", None)      # and at rest under it, as before
+
+
+def test_once_the_agent_has_spoken_after_the_held_message_the_session_going_on_takes_the_chat_as_before(tmp_path):
+    ctx, engine, held = returned(tmp_path)
+    asked = turn("1435990000000000001", T0 + 3800, "native:r3", result="The index is rebuilt. Shall I go on?")
+    ticks(engine, bound(T0 + 3810, [held, asked]))
+    assert state_of(ctx, CHAT) == ("open", "rest", None)
+    at = slot_after(CHAT, T0 + 3810)
+    ticks(engine, bound(at, [held, asked], read_of("pending", "native:r3", human="native:r3")))
+    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "moved_on")
+
+
+# Under the marker `handover` the director's recovery post for that hold, a `shown:` row, is the chat's newest agent
+# message: it is the late answer to his own message, and rule 11 does not judge it.
+
+from agent_inbox.copycaps import Capabilities  # noqa: E402
+from agent_inbox.readers.discussions import Row  # noqa: E402
+from agent_inbox.shape.chats import shown_digest  # noqa: E402
+from tests.helpers import set_capabilities  # noqa: E402
+
+LATE = "The append path is settled, and nothing else changed."
+
+
+def shown_row(event, words=LATE, at=T0 + 3900):
+    return Row(kind="shown", discussion=DISCUSSION.id, digest=shown_digest(event, words), request="native:r2",
+               context=words, created=at, posted=True)
+
+
+@pytest.mark.parametrize("event,stays", [(APP_EVENT, True), (HA_EVENT, True), ("1435990000000000000", False)])
+def test_the_recovery_post_of_a_held_turn_of_his_from_the_app_answers_him_though_it_only_reports(tmp_path, event,
+                                                                                               stays):
+    ctx = make_ctx(tmp_path)
+    set_capabilities(ctx, Capabilities(r1=True, r2=True, handover=True))
+    engine = Engine(ctx, bound(T0))
+    working = turn(event, T0 + 4, "native:r2", state="waiting")
+    ticks(engine, bound(T0), bound(T0 + 5, [working]))
+    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "moved_on")
+    held = dataclasses.replace(working, state="held", hold="no-reply")
+    ticks(engine, bound(T0 + 3700, [held]), bound(T0 + 3705, [held]))
+    assert state_of(ctx, CHAT) == ("open", "rest", None)
+    late = dataclasses.replace(DISCUSSION, rows=(shown_row(event),))
+    ticks(engine, *(bound(T0 + 3905 + 5 * n, [held], discussion=late) for n in range(3)))
+    key, newest = newest_message(ctx.db, CHAT, "agent")
+    assert key == f"shown:{DISCUSSION.id}:{shown_digest(event, LATE)}" and newest["text"] == LATE
+    chat = get_item(ctx.db, CHAT)
+    assert chat["ask"] is None                                    # it only reports
+    assert answers_john(ctx.db, chat) is stays
+    # A turn that he wrote on Discord is no message from the app: its late answer is judged as any report is.
+    assert state_of(ctx, CHAT) == (("open", "rest", None) if stays else ("resolved_elsewhere", None, "nothing_asked"))
+
+
+def test_a_shown_row_answers_him_only_by_the_digest_of_a_held_turn_of_his_own(tmp_path):
+    ctx = make_ctx(tmp_path)
+    chat = chat_of(ctx, ARES, ask=None)
+    key = f"shown:{DISCUSSION.id}:{shown_digest(APP_EVENT, LATE)}"
+
+    def stored(source_key, sender, at, text, state=None):
+        message = blank_message(chat["id"], None, sender, ts(at))
+        message.update(text=text, delivery=None if state is None else delivery(state, None))
+        put_message(ctx.db, message, at, source_key, False)
+
+    stored(key, "agent", T0 + 50, LATE)
+    assert answers_john(ctx.db, chat) is False                    # no turn of his at all
+    stored("turn:1435990000000000000", "john", T0 + 1, "Go on.", "held_no_reply")
+    assert answers_john(ctx.db, chat) is False                    # a held turn, but written on Discord
+    stored(f"turn:{HA_EVENT}", "john", T0 + 2, "Go on.", "held_no_reply")
+    assert answers_john(ctx.db, chat) is False                    # from the app, but the row is another turn's
+    stored(f"turn:{APP_EVENT}", "john", T0 + 3, "Go on.", "replied")
+    assert answers_john(ctx.db, chat) is False                    # the turn it names was not held
+    stored(f"turn:{APP_EVENT}", "john", T0 + 3, "Go on.", "held_uncertain")
+    assert answers_john(ctx.db, chat) is True and asks(ctx, chat) is True
+    assert answers_john(ctx.db, chat, f"shown:{DISCUSSION.id}:0123456789abcdef") is False   # another row's digest
+    # The digest is over the words as the director wrote them, which the caller gives where the sanitizer changed
+    # what the store holds of them.
+    raw = "The key was ghp_" + "a1B2" * 9 + ", and nothing else changed."
+    masked = f"shown:{DISCUSSION.id}:{shown_digest(APP_EVENT, raw)}"
+    stored(masked, "agent", T0 + 60, sanitize(raw))
+    assert sanitize(raw) != raw and answers_john(ctx.db, chat) is False
+    assert answers_john(ctx.db, chat, words=raw) is True
 
 
 def test_a_chat_that_john_put_down_stays_down_when_his_turn_ends_held(tmp_path):

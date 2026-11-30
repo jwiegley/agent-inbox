@@ -59,7 +59,7 @@ route's reply brings it back (`Withdrawal._chat_evidence`, `executors.conductor.
 """
 import json
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING
 
 from agent_inbox.clock import parse_ts
@@ -67,6 +67,7 @@ from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
 from agent_inbox.readers.scanstate import location_clean
 from agent_inbox.shape.cards import pending_calls
+from agent_inbox.shape.chats import shown_digest
 from agent_inbox.shape.fleet import halted
 from agent_inbox.sources import Snapshot
 from agent_inbox.store import newest_message, open_items
@@ -89,6 +90,8 @@ SECURITY_CHECKS = ("answer-unsigned", "roster-unseen", "build-unapproved", "brea
 NEVER_EXPIRE = (*SECURITY_CHECKS, "not-applied")
 _SEND_REPLY = "reply:send:"  # the source key's head of a reply to a send of the direct route's (`SEND_REPLY_KEY`)
 _APP_TURN_REPLY = "reply:app:"  # and of the reply to a discussion's turn whose event is the app's (C8.4)
+_APP_TURN = "turn:app:"  # and of such a turn's own message, John's (`executors.discussion.turn_key`)
+_SHOWN = "shown:"  # and of a message that the director showed after a hold (C8.3)
 READING_BACK_S = 3600.0  # rule 11: a chat stored closed while the model's reading was to come is looked at this long
 
 
@@ -157,7 +160,8 @@ def judged_for_asking(item: dict) -> bool:
             and item["native"].get("kind") != "question")
 
 
-def answers_john(db: sqlite3.Connection, chat: dict, key: str | None = None) -> bool:
+def answers_john(db: sqlite3.Connection, chat: dict, key: str | None = None, *, words: str | None = None,
+                 discussions: Iterable[object] | None = None) -> bool:
     """Whether the newest agent turn of `chat` is the reply to a message that John himself sent from the app (the
     coordinator's ruling 11): he asked for it and waits on it, so it is shown whether or not it asks. The gateway
     knows it by the source key that the reply is stored under, which names what it answers (C2.2, C8.3, C8.6):
@@ -169,20 +173,67 @@ def answers_john(db: sqlite3.Connection, chat: dict, key: str | None = None) -> 
     - `reply:send:<send id>` (`executors.discussion.SEND_REPLY_KEY`) of a send of the direct route's that typed a
       write of John's (`johns_write`): his message, a Send again, More, Digest, an answer or a drop typed to a
       steward, a declared poll's label, and the text of a No, then chat. The reply to a continuation that typed
-      nothing of his, a Chat on a menu's, answers no message of his, nor does a send that the store lacks.
+      nothing of his, a Chat on a menu's, answers no message of his, nor does a send that the store lacks;
+    - `shown:<discussion>:<digest>`, a message that the director showed after a hold (C8.3), where it is the
+      recovery post of a turn of his from the app that ended held: the late answer to his own message, which the
+      worker could match to no turn. The director names such a row by `shape.chats.shown_digest` of the turn's
+      event and the row's words, so the row answers him where its digest is that of a message of his in this
+      chat, stored under `turn:app:...`, whose delivery is held. The digest is over the words as the director
+      wrote them: `words`, where the caller has them, else those of the row of that key among `discussions`,
+      the tick's, else the stored message's text, which is the same wherever the sanitizer changed nothing.
 
     `key` is the source key of the chat's newest agent message where the caller has it, as before the message is
     stored; else the store's newest agent message of the chat is read. False for a chat with none."""
+    text = None
     if key is None:
         newest = newest_message(db, chat["id"], "agent")
         if newest is None:
             return False
-        key = newest[0]
+        key, text = newest[0], newest[1]["text"]
     if key.startswith(_SEND_REPLY):
         row = db.execute("SELECT op, message_id FROM conductor_sends WHERE send_id = ?",
                          (key.removeprefix(_SEND_REPLY),)).fetchone()
         return row is not None and johns_write(row["op"], row["message_id"])
+    if key.startswith(_SHOWN):
+        return _shown_for_his_hold(db, chat, key, words, discussions, text)
     return key.startswith(_APP_TURN_REPLY)
+
+
+def _shown_for_his_hold(db: sqlite3.Connection, chat: dict, key: str, words: str | None,
+                        discussions: Iterable[object] | None, text: str | None) -> bool:
+    """Whether the `shown:` row of `key` is the recovery post of a held turn of John's from the app in `chat`
+    (`answers_john`)."""
+    _, _, named = key.partition(":")
+    discussion_id, _, digest = named.rpartition(":")
+    if words is None:
+        words = next((row.context for discussion in discussions or () if discussion.id == discussion_id
+                      for row in discussion.rows if row.kind == "shown" and row.digest == digest), None)
+    if words is None and text is None:
+        stored = db.execute("SELECT data FROM messages WHERE source_key = ? AND chat_id = ?",
+                            (key, chat["id"])).fetchone()
+        text = None if stored is None else json.loads(stored["data"])["text"]
+    words = text if words is None else words
+    if not words:
+        return False
+    his = db.execute("SELECT source_key FROM messages WHERE chat_id = ? AND source_key >= ? AND source_key < ? AND "
+                     "json_extract(data, '$.from') = 'john' AND "
+                     "substr(json_extract(data, '$.delivery.state'), 1, 5) = 'held_'",
+                     (chat["id"], _APP_TURN, _APP_TURN[:-1] + ";")).fetchall()
+    return any(shown_digest(row["source_key"].removeprefix("turn:"), words) == digest for row in his)
+
+
+def waits_on_held(db: sqlite3.Connection, chat: dict) -> bool:
+    """Whether `chat` shows a message of John's that ended held and that nothing has answered: his newest message
+    in it is held (C2.2's `held_unsent`, `held_uncertain`, `held_no_reply`) and no agent message stands after it,
+    as the chat lists them (`at`, then `seq`). The chat came back to the stream for that hold's line (C1.8's rule
+    10), and while it stands so a session that is at work under a request the chat knows is, as far as anyone can
+    tell, still at work on his own message: rule 5's read does not take that for a session that went on
+    (`Withdrawal._chat_read`). Read from the store, so a restart loses nothing of it."""
+    his = newest_message(db, chat["id"], "john")
+    if his is None or not str((his[1]["delivery"] or {}).get("state")).startswith("held_"):
+        return False
+    agents = newest_message(db, chat["id"], "agent")
+    return agents is None or (agents[1]["at"], agents[1]["seq"]) < (his[1]["at"], his[1]["seq"])
 
 
 def johns_write(op: str, message_id: str | None) -> bool:
@@ -192,11 +243,11 @@ def johns_write(op: str, message_id: str | None) -> bool:
 
 
 def asks(ctx: "Context", item: dict, said: str | None = None, key: str | None = None, *,
-         sessions: Mapping[str, object] | None = None) -> bool | None:
+         sessions: Mapping[str, object] | None = None, discussions: Iterable[object] | None = None) -> bool | None:
     """Whether `item` asks John something (rule 11): True for every item that the rule does not judge
     (`judged_for_asking`), and for a chat whose newest agent turn answers a message that John himself sent from the app
-    (`answers_john`, with `key`, that turn's source key where the caller has it), which is shown whatever it asks and
-    is never given to the model. For any other judged item, the fixed rule, that its `ask` is not null, unless the
+    (`answers_john`, with `key`, that turn's source key where the caller has it, and `discussions`, the tick's,
+    for a shown row's own words), which is shown whatever it asks and is never given to the model. For any other judged item, the fixed rule, that its `ask` is not null, unless the
     context has the model's reader (`Context.asks`, there only where gateway.toml says `asks_model = "jev"`): then the
     model's verdict for its newest agent turn where one is kept (`asksmodel.AsksReader.verdict`); the fixed rule's
     for a turn that is never sent, one too long or one that carries a secret-looking sign, and, for now, for one
@@ -210,7 +261,7 @@ def asks(ctx: "Context", item: dict, said: str | None = None, key: str | None = 
     session id, and with none given the context's catalog is asked, a context with no catalog listing none. Nor is
     it given anything by a gateway that is not production's, whatever reader its context holds, nor a turn of no
     words. The fixed rule decides each at once."""
-    if not judged_for_asking(item) or answers_john(ctx.db, item, key):
+    if not judged_for_asking(item) or answers_john(ctx.db, item, key, discussions=discussions):
         return True
     fixed = item["ask"] is not None
     if ctx.asks is None or ctx.cfg.env != "prod" or ctx.cfg.asks_model != "jev" or item["positron"]:
@@ -347,7 +398,8 @@ class Currency:
             return "session_ended", False
         if chat["chat"]["turn"] == "agent" and standing(self.ctx.db, chat["id"]) is None:
             return "moved_on", True
-        asked = asks(self.ctx, chat, said, key, sessions=snap.sessions)
+        asked = asks(self.ctx, chat, said, key, sessions=snap.sessions,
+                     discussions=None if snap.discussions is None else snap.discussions[0])
         if asked is None:
             return None, True
         return (None, False) if asked else ("nothing_asked", False)

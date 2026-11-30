@@ -44,7 +44,7 @@ from typing import TYPE_CHECKING
 
 from agent_inbox import copycaps
 from agent_inbox.clock import parse_ts, ts, utc_hhmm
-from agent_inbox.currency import human_request, in_flight, went_on
+from agent_inbox.currency import human_request, in_flight, waits_on_held, went_on
 from agent_inbox.executors.router import (EXPIRED, answered_reason, body_typed_of_row, call_age, row_winner,
                                           settle_from_row)
 from agent_inbox.lifecycle import close, reopen
@@ -551,8 +551,10 @@ class Withdrawal:
         a newest request that the chat does not know, under a newest human request that it does, is no request of
         John's, and closes the chat `moved_on` in place of `Answered in the pane`; and under a newest request that
         the chat knows, a session at work again, or one that said more and stopped, closes it `moved_on` too, but
-        for a chat that a declaration stands on. No chat leaves as `moved_on` while a write of John's to it is in
-        flight (`currency.in_flight`)."""
+        for a chat that a declaration stands on, and for one that shows a message of John's that ended held and
+        that nothing has answered (`currency.waits_on_held`): its session is then still at work on his own
+        message, which is not a session that went on. No chat leaves as `moved_on` while a write of John's to it
+        is in flight (`currency.in_flight`)."""
         session_id = item["chat"]["session_id"]
         mine, bound, theirs = _chat_of(session_id, discussions, turns)
         if _unjudged(bound, theirs) or not _read_due(item["id"], reads[item["id"]], snap.now):
@@ -580,7 +582,8 @@ class Withdrawal:
             human = human_request(read)
             if human is None or human not in known | own:  # John typed it, or the read cannot say who did
                 return self._close(current, "resolved_elsewhere", "answered_in_pane", snap.now, None)
-        elif self._declared_on(current) or not went_on(read, current, self._chat_said):
+        elif (self._declared_on(current) or waits_on_held(self.ctx.db, current)
+              or not went_on(read, current, self._chat_said)):
             return None
         if in_flight(self.ctx.db, current):
             return None
