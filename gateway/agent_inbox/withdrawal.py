@@ -491,8 +491,8 @@ class Withdrawal:
         is the agent's, or whose reading by the model is still to come, is noted again, and comes back once that
         turn is finished, or once the reading says that it asks; and one that a question of its session keeps out
         is noted in the store as well (`Currency._note_taken_out`), so that it comes back when the question has
-        gone though a restart came between (`Currency._question_back`). A chat that comes back with the reply to a message
-        of John's own (`currency.answers_john`; the coordinator's ruling 11), and that notifies as it then stands
+        gone though a restart came between (`Currency._question_back`). A chat that comes back with the reply to
+        a message of John's own (`currency.answers_john`; the coordinator's ruling 11), and that notifies as it then stands
         (`notify.policy.level_of`: blocking or time-sensitive, as a declaration makes a chat), arrives again for
         the notifier (`notify.policy.arrive_again`), in the write's own transaction, so that the answer he waited
         for is notified as an arrival is, once (C7.8). A chat that does not notify takes no arrival."""

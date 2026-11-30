@@ -696,16 +696,50 @@ def test_a_remotes_pi_sessions_are_read_by_one_command_a_round(tmp_path):
     assert set(reader.readings()) == {SID, OTHER} and len(calls) == 2
 
 
-def test_the_remote_command_is_bounded_by_the_catalogs_own_timeout(tmp_path):
+def test_the_remote_command_is_bounded_in_its_time_and_in_the_bytes_taken_of_its_output(tmp_path):
     seen = []
 
-    async def runner(argv, *, stdin=None, timeout, env=None):
-        seen.append((timeout, env))
+    async def runner(argv, *, stdin=None, timeout, env=None, max_stdout=None):
+        seen.append((timeout, env, max_stdout))
         return answered({SID: part(header(), assistant(ask()))})
     ctx = types.SimpleNamespace(catalog=Listing([pi(host="clio")], {"clio": HostState(True, 0.0, T0)},
                                                 {"clio": "clio"}), clock=FakeClock(T0))
     run(PiNative(ctx, roots=(tmp_path,), run=runner).refresh_remotes())
-    assert seen == [(30, None)]
+    assert seen == [(30, None, pinative.REMOTE_OUTPUT_MOST)] and pinative.REMOTE_OUTPUT_MOST == 24 * 1024 * 1024
+
+
+def test_what_a_remote_printed_is_judged_off_the_event_loop_as_a_local_file_is(tmp_path, monkeypatch):
+    import threading
+    threads = []
+    real = pinative.remote_readings
+
+    def judged_in(*args):
+        threads.append(threading.current_thread() is threading.main_thread())
+        return real(*args)
+    monkeypatch.setattr(pinative, "remote_readings", judged_in)
+    ctx, reader, calls = remote_reader(tmp_path, {CLIO: {SID: part(header(), assistant(ask()))}},
+                                       sessions=[pi(host="clio")])
+    run(reader.refresh_remotes())
+    assert threads == [False] and reader.readings()[SID][0].state == "pending"
+
+
+def test_an_output_past_the_bound_is_a_round_that_failed(tmp_path):
+    ctx, reader, calls = remote_reader(tmp_path, {CLIO: RunResult(None, None, 0, "", False)},
+                                       sessions=[pi(host="clio")])
+    run(reader.refresh_remotes())
+    assert reader.readings()[SID][0] == Reading("unknown", None, "remote-failed") and reader.failing() == {"clio": T0}
+
+
+def test_a_file_swapped_for_a_directory_after_it_was_listed_leaks_no_descriptor(tmp_path):
+    # The re-review's minor 6: `os.fdopen` refuses a directory and leaves the descriptor open.
+    path = write(tmp_path, entries=[header(), assistant(ask())])
+    listed = pinative.newest_file((tmp_path,), SID)
+    path.unlink()
+    path.mkdir()
+    before = len(os.listdir("/dev/fd"))
+    for _ in range(50):
+        assert pinative.read_file(*listed).state == "unknown"
+    assert len(os.listdir("/dev/fd")) == before
 
 
 @pytest.mark.parametrize("reply", [RunResult(None, None, 0, "", True), answered(None, code=255), answered(None),

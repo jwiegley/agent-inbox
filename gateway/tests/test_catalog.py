@@ -213,6 +213,45 @@ def test_a_killed_child_whose_own_child_holds_its_stdout_leaves_no_transport_ope
     assert [str(caught.exc_value) for caught in unraisable] == []
 
 
+PRINTS_FOR_EVER = "import sys\nwhile True:\n    sys.stdout.write('x' * 65536)\n"
+
+
+def test_run_json_takes_no_more_of_a_programs_output_than_its_caller_bounds_it_to(monkeypatch, caplog):
+    # The re-review's minor 5: `communicate` reads whatever a program prints; a caller that reads a far host's files
+    # bounds it. Past the bound the child is killed and the call has failed, as one that could not be started.
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    unraisable = []
+    monkeypatch.setattr(sys, "unraisablehook", unraisable.append)
+    began = time.monotonic()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ResourceWarning)
+        result = run(run_json([sys.executable, "-c", PRINTS_FOR_EVER], timeout=30, max_stdout=1 << 20))
+        gc.collect()
+    assert result == RunResult(None, None, 0, EMPTY_SHA256, False) and time.monotonic() - began < 20
+    assert [str(caught.exc_value) for caught in unraisable] == []
+    events = [json.loads(r.getMessage()) for r in caplog.records if r.name == "agent_inbox"]
+    assert [(e["event"], e["limit"]) for e in events] == [("run.too_large", 1 << 20)]
+    exact = "import sys; sys.stdout.write('[' + '1,' * 498 + '11]')"      # 1,000 bytes: at the bound, and one under it
+    at_the_bound = run(run_json([sys.executable, "-c", exact], timeout=10, max_stdout=1000))
+    assert (at_the_bound.stdout_len, at_the_bound.data) == (1000, [1] * 498 + [11])
+    assert run(run_json([sys.executable, "-c", exact], timeout=10, max_stdout=999)).code is None
+
+
+def test_a_bounded_call_feeds_stdin_keeps_the_exit_code_and_times_out_as_any_other(tmp_path):
+    echoed = run(run_json([sys.executable, "-c", "import json, sys; print(json.dumps({'got': sys.stdin.read()}))"],
+                          stdin="caf\u00e9", timeout=10, max_stdout=1 << 20))
+    assert (echoed.code, echoed.data) == (0, {"got": "caf\u00e9"})
+    failed = run(run_json([sys.executable, "-c", "print('{\"a\": 1}'); raise SystemExit(3)"], timeout=10,
+                          max_stdout=1 << 20))
+    assert (failed.code, failed.data, failed.stdout_len) == (3, {"a": 1}, 9)
+    pid_file = tmp_path / "pid"
+    slow = run(run_json([sys.executable, "-c", SLEEPS_AFTER_WRITING_ITS_PID, str(pid_file)], timeout=2,
+                        max_stdout=1 << 20))
+    assert slow == RunResult(None, None, 0, EMPTY_SHA256, True) and gone(int(pid_file.read_text()))
+    deaf = run(run_json([sys.executable, "-c", "print('{}')"], stdin="x" * (1 << 20), timeout=10, max_stdout=1 << 20))
+    assert (deaf.code, deaf.data) == (0, {})                               # a program that reads none of its input
+
+
 def test_run_json_kills_its_child_when_it_is_cancelled(tmp_path):
     pid_file = tmp_path / "pid"
     async def go():

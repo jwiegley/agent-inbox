@@ -40,11 +40,55 @@ def _close_pipes(process: asyncio.subprocess.Process) -> None:
         transport.close()
 
 
+class _TooLarge(Exception):
+    """The program printed more than its caller's bound."""
+
+
+async def _bounded(process: asyncio.subprocess.Process, fed: bytes | None, most: int) -> tuple[bytes, bytes | None]:
+    """What `process` printed, at most `most` bytes of it, and what it said on stderr where that is piped, once it
+    has ended, as `communicate` gives them: `fed` is written to its stdin, which is then closed, while its output
+    is read, so that neither side waits on the other. One byte more than `most` is a _TooLarge, raised at once
+    with whatever else was under way cancelled; the caller kills the child."""
+    async def feed() -> None:
+        if process.stdin is None:
+            return
+        with contextlib.suppress(BrokenPipeError, ConnectionResetError):  # a program that reads none of it
+            if fed:
+                process.stdin.write(fed)
+                await process.stdin.drain()
+        with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+            process.stdin.close()
+            await process.stdin.wait_closed()
+
+    async def printed() -> bytes:
+        parts, taken = [], 0
+        while chunk := await process.stdout.read(65536):
+            taken += len(chunk)
+            if taken > most:
+                raise _TooLarge
+            parts.append(chunk)
+        return b"".join(parts)
+
+    async def said() -> bytes | None:
+        return None if process.stderr is None else await process.stderr.read()
+
+    try:
+        async with asyncio.TaskGroup() as group:
+            feeding, reading, saying = (group.create_task(work) for work in (feed(), printed(), said()))
+    except* _TooLarge:
+        raise _TooLarge from None
+    del feeding
+    await process.wait()
+    return reading.result(), saying.result()
+
+
 async def _run(argv: list[str], *, stdin: str | None, timeout: float, env: dict[str, str] | None,
-               stderr: list[str] | None) -> tuple[int | None, bytes, bool]:
+               stderr: list[str] | None, max_stdout: int | None = None) -> tuple[int | None, bytes, bool]:
     """Run `argv` as `run_json` says, for it and for `run_text`: the exit code, what the program printed and whether the
-    wait timed out. A program that could not be started or that timed out has no exit code and printed nothing. This is
-    where the child is started, waited for and killed, where `stderr` is filled, and where the call is logged."""
+    wait timed out. A program that could not be started or that timed out has no exit code and printed nothing, and
+    neither has one that printed more than `max_stdout` bytes, where the caller gives that bound. This is where the
+    child is started, waited for and killed, where `stderr` is filled, and where the call is logged; a bounded
+    call's output, which may be large, is hashed for the log off the event loop."""
     try:
         process = await asyncio.create_subprocess_exec(
             *argv, stdin=asyncio.subprocess.DEVNULL if stdin is None else asyncio.subprocess.PIPE,
@@ -56,26 +100,42 @@ async def _run(argv: list[str], *, stdin: str | None, timeout: float, env: dict[
         if stderr is not None:
             stderr.append(f"{argv[0]} could not be started: {type(error).__name__}")
         return None, b"", False
+    fed = None if stdin is None else stdin.encode("utf-8")
     try:
         stdout, said = await asyncio.wait_for(
-            process.communicate(None if stdin is None else stdin.encode("utf-8")), timeout)
+            process.communicate(fed) if max_stdout is None else _bounded(process, fed, max_stdout), timeout)
     except TimeoutError:
         log_event("run.timeout", argv0=argv[0])
         return None, b"", True
+    except _TooLarge:
+        log_event("run.too_large", argv0=argv[0], limit=max_stdout)
+        return None, b"", False
     finally:
         if process.returncode is None:  # the wait ended before the child did: it goes with the call
             with contextlib.suppress(ProcessLookupError):
                 process.kill()
             await process.wait()
             _close_pipes(process)
-    log_event("run.done", argv0=argv[0], code=process.returncode, stdout=stdout)  # the raw bytes: hashed once
+    if max_stdout is None:
+        log_event("run.done", argv0=argv[0], code=process.returncode, stdout=stdout)  # the raw bytes: hashed once
+    else:
+        await asyncio.to_thread(log_event, "run.done", argv0=argv[0], code=process.returncode, stdout=stdout)
     if stderr is not None:
         stderr.append((said or b"").decode("utf-8", "replace"))
     return process.returncode, stdout, False
 
 
+def _read(stdout: bytes) -> tuple[object | None, str]:
+    """What `stdout` is as JSON, None for what is none or nested too deep to parse, and its SHA-256."""
+    data = None
+    with contextlib.suppress(ValueError, RecursionError):
+        data = json.loads(stdout)
+    return data, hashlib.sha256(stdout).hexdigest()
+
+
 async def run_json(argv: list[str], *, stdin: str | None = None, timeout: float,
-                   env: dict[str, str] | None = None, stderr: list[str] | None = None) -> RunResult:
+                   env: dict[str, str] | None = None, stderr: list[str] | None = None,
+                   max_stdout: int | None = None) -> RunResult:
     """Run `argv` and wait at most `timeout` seconds for it to exit, feeding it `stdin` (an empty one when None). `env`
     is added to the environment the gateway has. The child is killed when the wait ends before it does, whether by the
     timeout or by the caller's cancellation, and its pipes are closed with it (`_close_pipes`). A program that cannot be
@@ -88,14 +148,19 @@ async def run_json(argv: list[str], *, stdin: str | None = None, timeout: float,
     why it failed, as the development fleet's calls of the launcher are (`devfleet.fleet._launch`; the coordinator's
     ruling on Task 40d); none of the gateway's own calls gives one. Only `argv[0]`, the exit code and stdout's length
     and SHA-256 are logged: the rest of the command line can hold John's words, and stdout can hold anything a
-    session said (SEC-11)."""
-    code, stdout, timed_out = await _run(argv, stdin=stdin, timeout=timeout, env=env, stderr=stderr)
+    session said (SEC-11).
+
+    `max_stdout` bounds the bytes that are taken of what the program prints, for a caller whose program reads what
+    the gateway does not control, another host's files: a program that prints one byte more is killed at once, and
+    the call is a result with no exit code, logged as `run.too_large` with the bound. Such a call's output may be
+    megabytes, so it is hashed and parsed in a thread, off the event loop. With no bound everything is taken, as
+    agent-deck's and the launcher's few kilobytes are."""
+    code, stdout, timed_out = await _run(argv, stdin=stdin, timeout=timeout, env=env, stderr=stderr,
+                                         max_stdout=max_stdout)
     if code is None:
         return RunResult(None, None, 0, EMPTY_SHA256, timed_out)
-    data = None
-    with contextlib.suppress(ValueError, RecursionError):  # not JSON, or nested too deep to parse
-        data = json.loads(stdout)
-    return RunResult(code, data, len(stdout), hashlib.sha256(stdout).hexdigest(), False)
+    data, digest = _read(stdout) if max_stdout is None else await asyncio.to_thread(_read, stdout)
+    return RunResult(code, data, len(stdout), digest, False)
 
 
 async def run_text(argv: list[str], *, timeout: float, env: dict[str, str] | None = None) -> TextResult:

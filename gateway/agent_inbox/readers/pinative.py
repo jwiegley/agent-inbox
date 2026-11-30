@@ -66,6 +66,10 @@ LINE_MOST = 128 * 1024  # a line longer than this is not parsed: what it holds i
 HEADER_MOST = 64 * 1024  # the most of a file's first line that is read
 FILES_MOST = 1024  # the entries of a session's directory that are looked at
 REMOTE_PERIOD_S = 30.0  # a remote's sessions are read this often: one ssh command a host
+# The most bytes that are taken of what one remote command prints: past it the command is killed, and the round
+# has failed. A session's part is its tail and its first line as JSON strings, which is their bytes and some more for
+# each quote, backslash and line: 32 sessions' are well under this unless their files are far from Pi's own.
+REMOTE_OUTPUT_MOST = 24 * 1024 * 1024
 REMOTE_SESSIONS_MOST = 32  # the Pi sessions of one host that one command reads; the rest are read at the next round
 SSH_OPTIONS = ("-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10")
 # A destination as `agent-deck remote list` names one, `host` or `user@host`: nothing that ssh could take for an option
@@ -236,7 +240,11 @@ def _options(value: object) -> tuple[tuple[str, str | None], ...]:
 # A session of this host.
 
 def _newest_in(directory: Path) -> tuple[Path, os.stat_result] | Reading:
-    """The newest session file of `directory`, with its status as listed: the regular file of this user's named
+    """The newest session file of `directory`, with its status as listed. The directory is held to what the
+    director's reader holds it to (`thread_transcript.py`): this user's own, and no symbolic link; and here a
+    directory besides. Its mode is not checked, there or here: whatever its mode, nothing in it is read but a
+    regular file of this user's own, opened without following a link, and no other user can make such a file.
+    The file is the regular file of this user's named
     `*.jsonl`, no symbolic link, with the latest modification time, and of two at one time the one whose name sorts
     last, since a name begins with its timestamp. An `unknown` reading where the directory is missing
     (`no-directory`), where it holds no such file (`no-file`), and where it proves nothing at all: it is a symbolic
@@ -299,11 +307,22 @@ def read_file(path: Path, listed: os.stat_result) -> Reading:
     except OSError:
         return unknown("file-unreadable")
     try:
-        with os.fdopen(fd, "rb") as file:
-            opened = os.fstat(file.fileno())
-            if (not stat.S_ISREG(opened.st_mode) or opened.st_uid != os.getuid()
-                    or (opened.st_dev, opened.st_ino) != (listed.st_dev, listed.st_ino)):
-                return unknown("file-changed")
+        # Checked on the descriptor itself, before any file object is made of it: `os.fdopen` refuses a directory
+        # and leaves the descriptor open, so a file swapped for one after it was listed would leak it.
+        opened = os.fstat(fd)
+        same = (stat.S_ISREG(opened.st_mode) and opened.st_uid == os.getuid()
+                and (opened.st_dev, opened.st_ino) == (listed.st_dev, listed.st_ino))
+        file = os.fdopen(fd, "rb") if same else None
+    except BaseException as error:
+        os.close(fd)
+        if isinstance(error, OSError):
+            return unknown("file-unreadable")
+        raise
+    if file is None:
+        os.close(fd)
+        return unknown("file-changed")
+    try:
+        with file:
             head = file.readline(HEADER_MOST + 1)
             if not _is_header(head):
                 return unknown("no-header")
@@ -568,8 +587,10 @@ class PiNative:
                 failure = {"code": None, "timed_out": False, "error": "no-destination"}
             else:
                 runner = self._ctx.run if self._run is None else self._run
-                result = await runner(argv, stdin=REMOTE_SCRIPT, timeout=REMOTE_TIMEOUT_S)
-                found = remote_readings(result, wanted, self._far)
+                result = await runner(argv, stdin=REMOTE_SCRIPT, timeout=REMOTE_TIMEOUT_S,
+                                      max_stdout=REMOTE_OUTPUT_MOST)
+                # Up to 32 tails of 256 KiB: split, parsed and judged in a thread, as a local file is read in one
+                found = await asyncio.to_thread(remote_readings, result, wanted, dict(self._far))
                 got = result.code == 0 and not result.timed_out and isinstance(result.data, dict)
                 failure = None if got else {"code": result.code, "timed_out": result.timed_out, "error": None}
         except Exception as error:
