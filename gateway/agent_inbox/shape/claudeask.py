@@ -4,7 +4,8 @@
 The item is the one that a Pi session's `ask_user` call has (`shape.piask`, C8.13), made by the same hand
 (`shape.piask.shape_native`): a `poll` of source `menu` in the blocking run, its id C0.5's `page:` and the first 32
 hex of the call's key over the session's id and the call's id, which only the pane can answer, its options shown
-and disabled, `native.kind` `question` and `native.tool_use_id` the call's id. What differs is what a call holds:
+and disabled, each with the reason that the item's mark gives, that the inbox cannot answer Claude Code's question
+boxes yet (`vocab.CLAUDE_BOX`), `native.kind` `question` and `native.tool_use_id` the call's id. What differs is what a call holds:
 one to four questions, each with a short `header`, its options, and whether it takes several of them.
 
 Every text is the session's, cleaned as the Pi call's is, and the item is Positron's as its session is.
@@ -12,6 +13,7 @@ Every text is the session's, cleaned as the Pi call's is, and the item is Positr
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.claudenative import Asked, Question
 from agent_inbox.shape.piask import NO_QUESTION, _served, _titled, shape_native
+from agent_inbox.vocab import CLAUDE_BOX
 
 MULTIPLE = "More than one option may be chosen."  # said of a question whose `multiSelect` is true
 
@@ -51,4 +53,4 @@ def shape_claude_ask(session: Session, asked: Asked, *, positron_hosts: tuple[st
     else:
         ask, context, titled = None, None, []
     return shape_native(session, asked.call_id, asked.asked_at, ask, context, titled, positron_hosts=positron_hosts,
-                        first_seen=first_seen)
+                        first_seen=first_seen, needs=CLAUDE_BOX)

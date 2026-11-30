@@ -15,7 +15,7 @@ from agent_inbox.readers.pinative import NONE, Reading, call_key, unknown
 from agent_inbox.shape.claudeask import MULTIPLE, shape_claude_ask
 from agent_inbox.shape.piask import OPTIONS_MOST, native_id
 from agent_inbox.store import get_item, open_items, put_item
-from agent_inbox.vocab import ANSWER_IN_PANE
+from agent_inbox.vocab import ANSWER_IN_PANE, CLAUDE_BOX
 from agent_inbox.withdrawal import asks as holds_place
 from tests.helpers import make_ctx, run
 from tests.test_piasks import ASKED as PI_ASKED
@@ -46,12 +46,14 @@ def test_a_call_of_one_question_is_a_poll_in_the_blocking_run_with_that_question
     assert (item["ask"], item["context"], item["context_format"]) == ("Which store?", "Store", "markdown")
     assert item["options"] == [
         {"key": "1", "label": "SQLite", "description": "One file.", "recommended": False, "enabled": False,
-         "disabled_reason": ANSWER_IN_PANE},
+         "disabled_reason": CLAUDE_BOX},
         {"key": "2", "label": "Postgres", "description": None, "recommended": False, "enabled": False,
-         "disabled_reason": ANSWER_IN_PANE}]
+         "disabled_reason": CLAUDE_BOX}]
     assert item["blocking"] == {"value": True, "how": "modal", "blocks": None}
-    assert item["marks"]["needs_pane"] == ANSWER_IN_PANE
-    assert item["escapes"]["reply"]["enabled"] is False and item["escapes"]["chat"]["enabled"] is False
+    # The mark says why, in words that its heading, "Answer at the terminal", does not already say.
+    assert item["marks"]["needs_pane"] == CLAUDE_BOX == "The inbox cannot answer Claude Code's question boxes yet"
+    assert CLAUDE_BOX != ANSWER_IN_PANE
+    assert item["escapes"]["reply"] == item["escapes"]["chat"] == {"enabled": False, "via": None, "reason": CLAUDE_BOX}
     assert item["native"] == {"router_id": None, "router_status": None, "question_index": None,
                               "tool_use_id": "toolu_q", "steward": None, "q_id": None, "discussion_ids": [],
                               "request_id": None, "dedupe_key": None, "location": None, "kind": "question"}
