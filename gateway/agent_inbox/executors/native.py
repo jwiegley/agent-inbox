@@ -28,7 +28,9 @@ the session's lock, which every executor shares:
    the inbox. After each digit the screen is read again, and Enter may follow only where the box is still this
    question's and its pointer is on the option meant. Where it is not, nothing more is sent, but for one
    Backspace where the box shows the digit as its filter's whole text, which is how the digit lands in a box of
-   fewer options; and the answer then says that a digit was typed. Escape and Ctrl-C are never sent.
+   fewer options; and the answer then says that a digit was typed, and, where the proving digit left the pointer
+   on another option than it stood on, which option: no further digit is sent to put it back. Escape and Ctrl-C
+   are never sent.
 4. **The record is read again before Enter**, since a screen cannot tell this call's box from the same question
    asked again: the call must be pending still, by its id. Then Enter.
 5. **The record confirms it, not the screen.** The call's `toolResult` must appear within CONFIRM_S, and name the
@@ -208,12 +210,14 @@ class Terminal:
     """The pane of one session, here or on another host: `look`, and the three keys. Each call is one bounded
     command. The first look that is got names the pane, and every later look and key is aimed at that pane; a key
     before it is a failure, and so is a later look that names another pane. None from a look says that the command
-    failed, timed out or told nothing; `digits` counts the digits sent."""
+    failed, timed out or told nothing; `digits` counts the digits sent, and `pointer` is where `_point` last saw
+    the pointer."""
 
     def __init__(self, ctx: Context, session: Session, destination: str | None) -> None:
         self._ctx, self._name, self._destination = ctx, session.tmux_session, destination
         self._pane: str | None = None
         self.digits = 0
+        self.pointer: int | None = None  # the option that the pointer was last seen on, in this question's box
 
     def _seen(self, screen: list[str] | None) -> list[str] | None:
         """`screen`, a look's lines, where its flags name a pane: the pane, for the first of them, and the same
@@ -351,7 +355,7 @@ async def _send(ctx: Context, item: dict, answer: dict) -> dict:
     except _Stop as stop:
         log_event("native.not_sent", target=item["id"], answer=answer["answer_id"], cause=stop.why)
         return _write(ctx, item["id"], answer, stop.outcome, ctx.clock.now(), why=stop.why)
-    called = False
+    called, stood, wanted = False, None, None
     try:
         async with ctx.locks.lock(session.id):
             if not _unsettled(ctx.db, item["id"], answer):
@@ -370,8 +374,8 @@ async def _send(ctx: Context, item: dict, answer: dict) -> dict:
                 return _kept(ctx.db, answer["device_id"], answer["answer_id"])
             if not _calling(ctx, item["id"], answer):
                 raise _Stop(_NOT_SENT, "unbegun")
-            called = True
-            await _choose(terminal, asked, int(answer["choice"]), box.highlighted())
+            called, stood, wanted = True, box.highlighted(), int(answer["choice"])
+            await _choose(terminal, asked, wanted, stood)
             # The screen cannot tell this call's box from the same question asked again: the record can.
             reading, _ = await read_now(ctx, session, destination)
             if reading.state != "pending" or reading.asked.call_id != asked.call_id:
@@ -380,9 +384,14 @@ async def _send(ctx: Context, item: dict, answer: dict) -> dict:
             title = asked.options[int(answer["choice"]) - 1][0]
             outcome = await _confirmed(ctx, session, destination, asked.call_id, title)
     except _Stop as stop:
+        why, pointer = stop.why, None
+        # The digit that proved the box live left the pointer on another option than the one meant, and than the
+        # one it stood on: a bare Enter at the terminal would take that option, so the answer names it.
+        if terminal.digits and stop.outcome == _NOT_SENT and terminal.pointer not in (None, stood, wanted):
+            why, pointer = "moved", terminal.pointer
         log_event("native.stopped", target=item["id"], answer=answer["answer_id"], outcome=stop.outcome,
-                  cause=stop.why, digits=terminal.digits)
-        return _write(ctx, item["id"], answer, stop.outcome, ctx.clock.now(), why=stop.why,
+                  cause=why, digits=terminal.digits)
+        return _write(ctx, item["id"], answer, stop.outcome, ctx.clock.now(), why=why, pointer=pointer,
                       digits=terminal.digits if called else None)
     return _write(ctx, item["id"], answer, outcome, ctx.clock.now(), digits=terminal.digits)
 
@@ -451,8 +460,10 @@ async def _point(terminal: Terminal, asked: Asked, number: int) -> None:
             await asyncio.sleep(SETTLE_S)
             screen = await terminal.look()
         box, _ = box_on(screen)
-        if box is not None and pibox.fits(box, asked) is None and box.highlighted() == number:
-            return
+        if box is not None and pibox.fits(box, asked) is None:
+            terminal.pointer = box.highlighted()
+            if terminal.pointer == number:
+                return
         if box is not None and box.query:
             break  # the digit went into a filter: no later look shows the pointer on the option
     if box is not None and box.query == digit:
@@ -506,20 +517,20 @@ def _kept(db: sqlite3.Connection, device_id: str, answer_id: str) -> dict | None
     return None if row is None else json.loads(row["receipt"])
 
 
-def _receipt(ctx: Context, outcome: str, why: str | None, now: float) -> dict:
-    """C11.2's receipt of `outcome` (the module's table)."""
+def _receipt(ctx: Context, outcome: str, why: str | None, now: float, pointer: int | None = None) -> dict:
+    """C11.2's receipt of `outcome` (the module's table); `pointer` is the option that `moved`'s line names."""
     tz = ctx.cfg.tz
     if outcome == _ANSWERED:
         return line_receipt("recorded", None, now, tz)
     if outcome == _GONE:
         return line_receipt("refused", "changed", now, tz)
     if outcome == _NOT_SENT:
-        return new_receipt("refused", "not_sent", NATIVE_NOT_SENT[why or "unbegun"], now)
+        return new_receipt("refused", "not_sent", NATIVE_NOT_SENT[why or "unbegun"].format(n=pointer), now)
     return line_receipt("uncertain", None, now, tz)
 
 
 def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *, why: str | None = None,
-           digits: int | None = None) -> dict:
+           digits: int | None = None, pointer: int | None = None) -> dict:
     """In one transaction: the receipt of `outcome` on the answer's row of `answers`, while that is unsettled, and
     on the item, moved as the outcome moves it (`_moved`), while the item still holds the answer in `sending`; and,
     for an answer whose `calling` record was written, the outcome's record, with `digits`, the digits that were
@@ -527,7 +538,7 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *
     receipt that the answer's row then holds is returned, the outcome's own for an answer the store has no row
     of."""
     device_id, answer_id, db = answer["device_id"], answer["answer_id"], ctx.db
-    receipt = _receipt(ctx, outcome, why, now)
+    receipt = _receipt(ctx, outcome, why, now, pointer)
     with txn(db):
         stored = get_item(db, item_id)
         if stored is not None and stored["state"] == "sending" and holds_answer(stored, device_id, answer_id):
@@ -539,7 +550,7 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *
         record_receipt(db, device_id, answer_id, receipt, unsettled_only=True)
         if digits is not None:
             append_audit(db, audit_body(AUDIT_OP, now, device_id=device_id, answer_id=answer_id, target=item_id,
-                                        status=outcome, reason=why, digits=digits), now)
+                                        status=outcome, reason=why, digits=digits, pointer=pointer), now)
         kept = _kept(db, device_id, answer_id)
     ctx.bus.notify()
     return receipt if kept is None else kept
