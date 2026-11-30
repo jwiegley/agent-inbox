@@ -230,12 +230,10 @@ def test_control_effects_are_c11_6():
     assert CONTROL_EFFECTS == {control: rows[cell] for control, cell in CONTROL_CELLS.items()}
 
 def test_the_lines_of_a_sessions_own_question_are_c11_14():
-    from agent_inbox.vocab import (NATIVE_NOT_SENT, NO_TERMINAL, SEVERAL_CHOICES, SEVERAL_QUESTIONS, TYPED_ANSWER,
-                                   WITH_PREVIEWS)
+    from agent_inbox.vocab import NATIVE_NOT_SENT, NO_TERMINAL, SEVERAL_CHOICES, SEVERAL_QUESTIONS, TYPED_ANSWER
     rows = {quoted(row[0])[0]: quoted(row[1])[0] for row in contract_table("11.14")}
     assert rows == {"several_questions": SEVERAL_QUESTIONS, "several_choices": SEVERAL_CHOICES,
-                    "typed_answer": TYPED_ANSWER, "no_terminal_mark": NO_TERMINAL, "with_previews": WITH_PREVIEWS,
-                    **NATIVE_NOT_SENT}
+                    "typed_answer": TYPED_ANSWER, "no_terminal_mark": NO_TERMINAL, **NATIVE_NOT_SENT}
     assert {"arrow_stuck", "arrow_sent", "arrow_moved"} < set(NATIVE_NOT_SENT)  # a Claude dialog's (C8.16)
     assert all(len(text) <= 72 for text in rows.values())
     assert all(text.startswith("Not sent: ") for text in NATIVE_NOT_SENT.values())

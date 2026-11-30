@@ -16,7 +16,7 @@ from agent_inbox.readers.run import RunResult, TextResult
 from agent_inbox.shape.piask import native_id
 from agent_inbox.store import get_item
 from agent_inbox.vocab import NATIVE_NOT_SENT
-from tests.claudeboxes import dialog, screen
+from tests.claudeboxes import dialog, preview_dialog, screen
 from tests.fakes import FakeSources
 from tests.helpers import CTX_NOW, enrol, make_ctx, run
 from tests.test_claudenative import BASE, CLAUDE_ID, SID, ask, asst, lines, prompt
@@ -85,10 +85,16 @@ class Dialog:
     def options(self):
         return [(one["label"], one["description"] or None) for one in self.question["options"]]
 
+    def previews(self):
+        return [one.get("preview") for one in self.question["options"]]
+
     def shown(self):
         if not self.open:
             return ["", "\u276f Ask me which store.", "", "\u23fa Answered Claude's questions:", "", "\u2500" * 200,
                     "\u276f", "\u2500" * 200]
+        if self.drawn is None and any(self.previews()):  # the dialog of a question whose options have previews
+            return screen(preview_dialog(self.question["question"], self.question["header"], self.options(),
+                                         self.previews(), pointer=self.pointer))
         return screen(self.drawn or dialog(self.question["question"], self.question["header"], self.options(),
                                            pointer=self.pointer))
 
@@ -104,8 +110,8 @@ class Dialog:
         if not self.open or self.mode != "0":
             return
         options = len(self.question["options"])
-        if key == "Down":
-            self.pointer = min(options + 2, self.pointer + 1)
+        if key == "Down":  # past the options: the typed answer's row, where there is one, and `Chat about this`
+            self.pointer = min(options + (1 if any(self.previews()) else 2), self.pointer + 1)
         elif key == "Up":
             self.pointer = max(1, self.pointer - 1)
         elif key == "Enter" and self.pointer <= options:
@@ -285,7 +291,6 @@ def test_a_transcript_that_cannot_be_read_sends_nothing(tmp_path):
     {**QUESTION, "question": "Which store, then?"},
     {**QUESTION, "multiSelect": True},
     {**QUESTION, "options": QUESTION["options"][:2]},
-    {**QUESTION, "options": [{**QUESTION["options"][0], "preview": "a = 1"}, *QUESTION["options"][1:]]},
 ])
 def test_a_transcript_whose_question_is_not_the_one_shown_sends_nothing(tmp_path, now):
     ctx, pane, item = made(tmp_path)
@@ -415,3 +420,39 @@ def test_a_session_that_is_no_longer_listed_or_has_no_terminal_gets_no_command(t
         answer(ctx, get_item(ctx.db, ID), "2")
         stopped(ctx, pane, "no_terminal")
     assert pane.calls == []
+
+
+# A question whose options have previews (C8.16): another drawing of the dialog, the same keys.
+
+SKETCHED = {**QUESTION, "options": [{**QUESTION["options"][0], "preview": "+---+\n| a |\n+---+"},
+                                    {**QUESTION["options"][1], "preview": "+---+---+\n| a | b |\n+---+---+"},
+                                    QUESTION["options"][2]]}
+
+
+@pytest.mark.parametrize("stands,choice,keys", [
+    (1, "2", ["Down", "Enter"]),
+    (1, "1", ["Down", "Up", "Enter"]),
+    (3, "3", ["Down", "Up", "Enter"]),                               # Down from the last option is `Chat about this`
+    (4, "2", ["Up", "Up", "Enter"]),                                 # from `Chat about this`, the list's mark on 3
+    (2, "3", ["Down", "Enter"]),                                     # the option with no preview
+])
+def test_a_dialog_with_previews_is_answered_by_the_same_arrows_and_enter(tmp_path, stands, choice, keys):
+    ctx, pane, item = made(tmp_path, question=SKETCHED)
+    assert item["marks"]["needs_pane"] is None and all(option["enabled"] for option in item["options"])
+    assert "Previews" in item["context"] and "| a | b |" in item["context"]      # the page has them all to show
+    pane.pointer = stands
+    answer(ctx, item, choice)
+    assert pane.keys == keys and receipt(ctx)["state"] == "recorded"
+    assert pane.entries[-1]["toolUseResult"]["answers"] == {
+        QUESTION["question"]: QUESTION["options"][int(choice) - 1]["label"]}
+
+
+def test_a_call_with_previews_whose_screen_shows_the_plain_dialog_gets_no_key_and_the_other_way_about(tmp_path):
+    ctx, pane, item = made(tmp_path, question=SKETCHED)
+    pane.drawn = dialog(QUESTION["question"], "Store", OPTIONS)
+    answer(ctx, item, "2")
+    stopped(ctx, pane, "other_box")
+    ctx, pane, item = made(tmp_path / "plain")
+    pane.drawn = preview_dialog(QUESTION["question"], "Store", OPTIONS, ["a", "b", None])
+    answer(ctx, item, "2")
+    stopped(ctx, pane, "other_box")

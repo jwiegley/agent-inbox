@@ -16,6 +16,13 @@ them (`tests/fixtures/claude_boxes.json`). The dialog of ONE question that takes
 - a rule; the row `Chat about this`, numbered after that; a blank line;
 - the foot, a line that begins `Enter to select` and ends `Esc to cancel`.
 
+**A question whose options have previews** is drawn otherwise, and is read too: the rows stand in a column at
+the left, each `<pointer> <number>. <label>` with no description, a label too long for the column going on at the
+next line under it; beside them, from the first row's line down, a box holds the pointed option's preview, and a
+line of notes follows it; there is no row of a typed answer; and `Chat about this` stands under the rule with no
+number. While the pointer is on `Chat about this` the list keeps its mark on the option it last stood on, so the
+pointer is then that row's alone. Only the column of the list is read: what the box holds is not.
+
 A dialog of several questions, and one whose question takes several choices, have another header, a row of tabs
 between arrows that ends in `Submit`, and are not read: each is answered at the terminal. Nor is the review of
 answers that such a dialog ends with, nor a dialog whose top or foot is off the screen.
@@ -42,6 +49,11 @@ _RULE = re.compile(rf"\u2500{{{RULE_LEAST},}}(?: \S.*)?")  # the last rule of a 
 _HEADER = re.compile(r" \u2610 (\S.*)")
 _ROW = re.compile(rf"({POINTER}| ) (\d{{1,2}})\. (\S.*)")
 _MORE = re.compile(r" {5}(\S.*)")  # a label's later line, or a description's
+BOX_TOP = "\u250c"  # the corner at which the preview's box begins, on the first row's line
+_BOX_TOP = re.compile(r"\u250c\u2500+\u2510?")
+_BESIDE = ("\u250c", "\u2502", "\u2514", "Notes: ")  # what stands beside the list, in the preview's column
+_LABEL_MORE = re.compile(r" {4}(\S.*)")  # a label's later line, in the list's column
+_CHAT_ROW = re.compile(rf"({POINTER}| ) {re.escape(CHAT)}")
 
 
 @dataclass(frozen=True)
@@ -58,13 +70,16 @@ class Box:
     """The dialog of one question on a screen: `header` and `prompt`, its header's and its question's words,
     squeezed; `rows`, its options' in the screen's order, numbered from 1; `typed` and `chat`, the numbers of the
     typed answer's row and of `Chat about this`, the two after the options; and `pointed`, the numbers of the rows
-    that the pointer is on, those two among them."""
+    that the pointer is on, those two among them. `preview` says that it is the dialog of a question whose
+    options have previews: its rows hold the labels alone, it has no typed answer's row, `typed` None, and
+    `chat` is the number after its last option's, the row that Down from that option reaches."""
     header: str
     prompt: str
     rows: tuple[Row, ...]
-    typed: int
+    typed: int | None
     chat: int
     pointed: tuple[int, ...]
+    preview: bool = False
 
     def highlighted(self) -> int | None:
         """The number of the row that the pointer is on, an option's or one of the two after them; None where it
@@ -96,6 +111,11 @@ def read_box(screen: list[str]) -> Box | None:
     if not asked or (any(barred) and not all(barred)) or (not any(barred) and (len(asked) != 1 or asked[0][0] == " ")):
         return None
     prompt = squeezed("".join(line[len(BAR):] if line.startswith(BAR) else line for line in asked))
+    header = squeezed(_HEADER.fullmatch(screen[at])[1])
+    rest = list(lines)
+    if rest and BOX_TOP in rest[0]:
+        return _with_previews(header, prompt, rest)
+    lines = iter(rest)
     found: list[list] = []  # each [number, squeezed text, selected, the row's own words]
     for line in lines:  # the rows, to the rule after them
         if _RULE.fullmatch(line):
@@ -122,24 +142,66 @@ def read_box(screen: list[str]) -> Box | None:
     if last[3] != CHAT or int(last[2]) != typed[0] + 1:
         return None
     pointed = [row[0] for row in (*found, typed) if row[2]] + ([int(last[2])] if last[1] == POINTER else [])
-    return Box(squeezed(_HEADER.fullmatch(screen[at])[1]), prompt,
-               tuple(Row(number, text, selected) for number, text, selected, _ in found), typed[0], int(last[2]),
-               tuple(pointed))
+    return Box(header, prompt, tuple(Row(number, text, selected) for number, text, selected, _ in found), typed[0],
+               int(last[2]), tuple(pointed))
+
+
+def _with_previews(header: str, prompt: str, lines: list[str]) -> Box | None:
+    """The dialog of a question whose options have previews, from `lines`, the screen after the blank line under
+    its question (the module's docstring); None where it cannot be read as one. The list's column ends where the
+    preview's box begins on the first row's line, and each later line is read in that column alone, while what
+    stands beside it is the box, the line of notes, or nothing."""
+    column = lines[0].index(BOX_TOP)
+    if _BOX_TOP.fullmatch(lines[0][column:]) is None:
+        return None
+    found: list[list] = []  # each [number, squeezed label, selected]
+    rest = iter(lines)
+    for line in rest:
+        if _RULE.fullmatch(line):
+            break
+        left, beside = line[:column].rstrip(), line[column:]
+        if beside and not beside.startswith(_BESIDE):
+            return None
+        if not left:
+            continue
+        if (row := _ROW.fullmatch(left)) is not None:
+            found.append([int(row[2]), squeezed(row[3]), row[1] == POINTER])
+        elif (more := _LABEL_MORE.fullmatch(left)) is not None and found:
+            found[-1][1] += squeezed(more[1])
+        else:
+            return None
+    else:
+        return None
+    last = _CHAT_ROW.fullmatch(next(rest, None) or "")
+    if last is None or next(rest, None) != "":
+        return None
+    foot = next(rest, None) or ""
+    if not (foot.startswith(FOOT) and foot.endswith(FOOT_END)):
+        return None
+    if len(found) < 2 or [row[0] for row in found] != list(range(1, len(found) + 1)):
+        return None
+    chat = len(found) + 1
+    # On `Chat about this` the list keeps the mark of the option that the pointer left: the pointer is the row's
+    pointed = (chat,) if last[1] == POINTER else tuple(number for number, _, selected in found if selected)
+    return Box(header, prompt, tuple(Row(number, text, selected and last[1] != POINTER)
+                                     for number, text, selected in found), None, chat, pointed, preview=True)
 
 
 def fits(box: Box, question: Question) -> str | None:
     """Why `box` is not the dialog of the call's one `question`, as it must be before a key is sent; None where it
     is. In order: `question`, its header is not the question's, or it does not begin with the question's opening
     words, OPENING_MOST characters of them at the most; `options`, its rows are not the question's options, each
-    under its own number with its own label and, where it has one, its description, in order and all of them;
-    `pointer`, the pointer is on no row, or on more than one."""
+    under its own number with its own label and, where it has one, its description, in order and all of them, or
+    in a dialog with previews its label alone; or it is a dialog with previews and the question has none, or the
+    other way about; `pointer`, the pointer is on no row, or on more than one."""
     words = squeezed(question.question or "")
     if not words or box.header != squeezed(question.header or "") or not box.prompt.startswith(words[:OPENING_MOST]):
         return "question"
-    if len(box.rows) != len(question.options):
+    if len(box.rows) != len(question.options) or box.preview != bool(question.previews):
         return "options"
     for row, (label, description) in zip(box.rows, question.options):
-        if not squeezed(label or "") or row.text != squeezed(label) + squeezed(description or ""):
+        shown = squeezed(label or "") + ("" if box.preview else squeezed(description or ""))
+        if not squeezed(label or "") or row.text != shown:
             return "options"
     if box.highlighted() is None:
         return "pointer"

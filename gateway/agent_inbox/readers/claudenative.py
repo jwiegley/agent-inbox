@@ -105,13 +105,15 @@ _REMOTE_PATH = re.compile(r"/(?:[A-Za-z0-9._@+-]+/)*?(?:\.config/claude|\.claude
 class Question:
     """One question of a call, its words as the session wrote them, not yet sanitized: its text, its `header`, its
     options in order, each its label and its description or None, and whether it takes several (`multiSelect`).
-    An option's `preview` is not kept, only that there is one; nor is an option with no label, only that there
-    is one: the dialog of either is not the list that the item's options are (C8.16)."""
+    Its options' previews are kept beside them (`previews`). An option with no label is not kept, only that
+    there is one (`unlisted`): its dialog is not the list that the item's options are (C8.16)."""
     question: str
     header: str | None
     options: tuple[tuple[str, str | None], ...]
     multiple: bool
-    previews: bool = False  # whether one of its options has a `preview`, which the dialog draws beside the list
+    # Each option's `preview`, in the options' order, None for one with none; () where no option has one. A
+    # question with previews has another dialog, which draws the pointed option's beside the list (C8.16).
+    previews: tuple[str | None, ...] = ()
     unlisted: bool = False  # whether its input holds an option that is not listed here, one in no form of its own
 
 
@@ -227,8 +229,8 @@ def _asked(entry: dict, content: list) -> dict[str, Asked]:
 
 def _questions(given: object) -> tuple[Question, ...]:
     """The questions of a call's input: each with its `question`, its `header`, its `options` and `multiSelect`,
-    which is false where it is absent. One with no text is left out, as is an input in any other form; an option's
-    `preview` is not read, the item being answered in the pane, where the dialog shows it."""
+    which is false where it is absent, and its options' previews. One with no text is left out, as is an input in
+    any other form."""
     questions = given.get("questions") if isinstance(given, dict) else None
     found = []
     for one in questions if isinstance(questions, list) else ():
@@ -236,14 +238,25 @@ def _questions(given: object) -> tuple[Question, ...]:
             given, options = one.get("options"), _options(one.get("options"))
             found.append(Question(
                 one["question"], _text(one.get("header")), options, one.get("multiSelect") is True,
-                previews=any(isinstance(option, dict) and option.get("preview") not in (None, "")
-                             for option in given if isinstance(given, list)) if isinstance(given, list) else False,
+                previews=_previews(given),
                 unlisted=(len(given) if isinstance(given, list) else 0 if given is None else 1) != len(options)))
     return tuple(found)
 
 
 def _text(value: object) -> str | None:
     return value if isinstance(value, str) and value.strip() else None
+
+
+def _previews(given: object) -> tuple[str | None, ...]:
+    """The previews of a question's options, index for index with those that `_options` keeps: each one's
+    `preview` where it is text that says something, else None; () where none of them has one."""
+    found = []
+    for one in given if isinstance(given, list) else ():
+        if isinstance(one, str) and one.strip():
+            found.append(None)
+        elif isinstance(one, dict) and _text(one.get("label")) is not None:
+            found.append(_text(one.get("preview")))
+    return tuple(found) if any(preview is not None for preview in found) else ()
 
 
 def _options(value: object) -> tuple[tuple[str, str | None], ...]:

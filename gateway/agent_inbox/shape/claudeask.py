@@ -15,7 +15,8 @@ from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.claudenative import Asked, Question
 from agent_inbox.ids import TMUX_NAME
 from agent_inbox.shape.piask import NO_QUESTION, OPTIONS_MOST, _served, _titled, shape_native
-from agent_inbox.vocab import ANSWER_IN_PANE, NO_TERMINAL, SEVERAL_CHOICES, SEVERAL_QUESTIONS, WITH_PREVIEWS
+from agent_inbox.sanitize import sanitize, strip_ansi
+from agent_inbox.vocab import ANSWER_IN_PANE, NO_TERMINAL, SEVERAL_CHOICES, SEVERAL_QUESTIONS
 
 MULTIPLE = "More than one option may be chosen."  # said of a question whose `multiSelect` is true
 
@@ -37,12 +38,47 @@ def _listed(questions: tuple[Question, ...]) -> str:
     return "\n\n".join(parts)
 
 
+PREVIEW_MOST = 4_000  # the most characters served of one option's preview
+PREVIEW_LINES_MOST = 60  # and the most lines
+PREVIEW_CUT = "..."  # the line that stands for what was cut
+
+
+def _previewed(question: Question) -> str | None:
+    """The previews of a question's options as Markdown, for the item's context: under the line `Previews`, for
+    each option that has one, its number and its label in bold as the item's options have them, and under that
+    its preview in a fenced block, as the session wrote it, cleaned as every text of the session's is, cut at
+    PREVIEW_LINES_MOST lines and PREVIEW_MOST characters; its fence is longer than any run of backticks in it.
+    None where no option has one."""
+    parts = []
+    for number, ((label, _), preview) in enumerate(zip(question.options, question.previews), 1):
+        text = sanitize(strip_ansi(preview)).strip("\n").rstrip() if preview else ""
+        if not text.strip() or _served(label) is None:
+            continue
+        lines = text.split("\n")
+        if len(lines) > PREVIEW_LINES_MOST or len(text) > PREVIEW_MOST:
+            lines = [*text[:PREVIEW_MOST].split("\n")[:PREVIEW_LINES_MOST], PREVIEW_CUT]
+        fence = "`" * max(3, 1 + max((len(run) for line in lines for run in _ticks(line)), default=0))
+        parts.append(f"**{number}. {_served(label)}**\n\n{fence}text\n" + "\n".join(lines) + f"\n{fence}")
+    return None if not parts else "Previews\n\n" + "\n\n".join(parts)
+
+
+def _ticks(line: str) -> list[str]:
+    """The runs of backticks in `line`."""
+    runs, run = [], ""
+    for char in line:
+        if char == "`":
+            run += char
+        elif run:
+            runs.append(run)
+            run = ""
+    return [*runs, run] if run else runs
+
+
 def answerable(session: Session, asked: Asked) -> str | None:
     """Why the inbox does not answer the call `asked` of `session`, as the item says it; None where it does, by a
     choice of one of its options (C8.16). In order: the call asks several questions together, which its dialog
     asks on tabs and ends with a review (SEVERAL_QUESTIONS); its question takes several choices
-    (SEVERAL_CHOICES); one of its options has a preview, which the dialog draws beside the list, so that the
-    dialog is another than the one the gateway reads (WITH_PREVIEWS); it has no question at all, no header, fewer
+    (SEVERAL_CHOICES); it has no question at all, no header, fewer
     than two options or more than the item numbers, or an option of which nothing is left once it is cleaned or
     that the item does not list, so that the item's rows are not the dialog's
     (ANSWER_IN_PANE, each); or its session has no tmux session's name that the gateway may give to tmux
@@ -54,8 +90,6 @@ def answerable(session: Session, asked: Asked) -> str | None:
     only = asked.questions[0]
     if only.multiple:
         return SEVERAL_CHOICES
-    if only.previews:
-        return WITH_PREVIEWS
     if _served(only.question) is None or _served(only.header) is None or only.unlisted \
             or not 2 <= len(only.options) <= OPTIONS_MOST or any(_served(label) is None for label, _ in only.options):
         return ANSWER_IN_PANE
@@ -71,13 +105,15 @@ def shape_claude_ask(session: Session, asked: Asked, *, positron_hosts: tuple[st
     description, OPTIONS_MOST of them at most; its context is the question's `header`, and under it, where the
     question takes several options, MULTIPLE. A call of several questions is one item, since one dialog asks them
     and one result answers them: its ask is the first of them, all of them are its context (`_listed`), and it has
-    no options of its own. A call whose input gave no question still says that one is open (NO_QUESTION). An
-    option's `preview` is not served: the dialog in the pane shows it. Whether a tap answers the item, and why
-    not, is `answerable`'s to say."""
+    no options of its own. A call whose input gave no question still says that one is open (NO_QUESTION). The
+    previews of a single question's options are served in its context, under its header (`_previewed`): the
+    dialog in the pane shows one beside the list, and the page has the context to show them all. Whether a tap
+    answers the item, and why not, is `answerable`'s to say."""
     if len(asked.questions) == 1:
         only = asked.questions[0]
         ask, titled = _served(only.question), _titled(only.options)
-        context = "\n\n".join(filter(None, (_served(only.header), MULTIPLE if only.multiple else None))) or None
+        context = "\n\n".join(filter(None, (_served(only.header), MULTIPLE if only.multiple else None,
+                                            _previewed(only)))) or None
     elif asked.questions:
         ask, context, titled = _served(asked.questions[0].question), _listed(asked.questions), []
     else:

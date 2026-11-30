@@ -150,14 +150,15 @@ def test_a_call_of_several_questions_gives_each_with_its_header_its_options_and_
     asked = judged(prompt(), asst(ask(questions=several))).asked
     assert asked.questions == (
         Question("Which store?", "Store", (("SQLite", "One file."), ("Postgres", None)), False),
-        # an option's preview is not kept, only that there is one; nor one in no form, only that there is one
-        Question("Which days?", "Days", (("Mon", "x"), ("Tue", None)), True, previews=True, unlisted=True),
+        # each option's preview beside it, by its place; an option in no form is not kept, only that there is one
+        Question("Which days?", "Days", (("Mon", "x"), ("Tue", None)), True, previews=("p" * 50, None),
+                 unlisted=True),
         Question("No options?", None, (), False))
-    assert (asked.questions[0].previews, asked.questions[0].unlisted) == (False, False)
+    assert (asked.questions[0].previews, asked.questions[0].unlisted) == ((), False)
     odd = judged(prompt(), asst(ask(questions=[{"question": "Which?", "options": "SQLite"},
                                                {"question": "And?", "options": [{"label": "a", "preview": ""}]}])))
     assert [(one.options, one.previews, one.unlisted) for one in odd.asked.questions] == [
-        ((), False, True), ((("a", None),), False, False)]
+        ((), (), True), ((("a", None),), (), False)]
 
 
 def test_arguments_out_of_their_form_still_say_that_a_question_is_open():

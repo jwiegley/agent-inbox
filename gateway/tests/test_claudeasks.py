@@ -16,7 +16,7 @@ from agent_inbox.shape.claudeask import MULTIPLE, answerable, shape_claude_ask
 from agent_inbox.shape.piask import OPTIONS_MOST, native_id
 from agent_inbox.store import get_item, open_items, put_item
 from agent_inbox.vocab import (ANSWER_IN_PANE, NEEDS_PANE_FOR_NOW, NO_TERMINAL, SEVERAL_CHOICES, SEVERAL_QUESTIONS,
-                               TYPED_ANSWER, WITH_PREVIEWS)
+                               TYPED_ANSWER)
 from agent_inbox.withdrawal import asks as holds_place
 from tests.helpers import make_ctx, run
 from tests.test_piasks import ASKED as PI_ASKED
@@ -75,9 +75,8 @@ def one(**fields):
     (one(options=STORE.options[:1]), CLAUDE, ANSWER_IN_PANE),
     (one(options=()), CLAUDE, ANSWER_IN_PANE),
     (one(options=(("SQLite", None), ("\x00", "nothing left of its label"))), CLAUDE, ANSWER_IN_PANE),
-    (one(previews=True), CLAUDE, WITH_PREVIEWS),                     # drawn beside the list: another dialog
-    (one(previews=True, header=None), CLAUDE, WITH_PREVIEWS),        # the reason that John can act on comes first
-    (one(previews=True, multiple=True), CLAUDE, SEVERAL_CHOICES),
+    (one(previews=("a = 1", None)), CLAUDE, None),                   # drawn beside the list, and read there (C8.16)
+    (one(previews=("a = 1", "b = 2"), multiple=True), CLAUDE, SEVERAL_CHOICES),
     (one(unlisted=True), CLAUDE, ANSWER_IN_PANE),                    # the dialog has a row that the item has not
     (one(options=tuple((f"Option {n}", None) for n in range(OPTIONS_MOST + 1))), CLAUDE, ANSWER_IN_PANE),
     (ASKED, dataclasses.replace(CLAUDE, tmux_session=None), NO_TERMINAL),
@@ -95,6 +94,24 @@ def test_an_option_after_the_ninth_is_not_answered_from_the_inbox():
     item = shaped(asked=one(options=tuple((f"Option {n}", None) for n in range(1, 12))))
     assert [option["enabled"] for option in item["options"]] == [True] * 9 + [False] * 2
     assert item["options"][9]["disabled_reason"] == ANSWER_IN_PANE and item["marks"]["needs_pane"] is None
+
+
+def test_the_previews_of_a_questions_options_are_served_in_its_context_each_under_its_options_number():
+    sketch = "+---+\n| a |\n+---+"
+    item = shaped(asked=one(previews=(sketch, None)))
+    assert item["context_format"] == "markdown" and item["context"] == (
+        "Store\n\nPreviews\n\n**1. SQLite**\n\n```text\n+---+\n| a |\n+---+\n```")
+    assert [option["description"] for option in item["options"]] == ["One file.", None]   # the options as ever
+    both = shaped(asked=one(previews=("x = 1\n", "  y\n\n  z  \n")))["context"]
+    assert both.endswith("**1. SQLite**\n\n```text\nx = 1\n```\n\n**2. Postgres**\n\n```text\n  y\n\n  z\n```")
+    assert shaped(asked=one(previews=()))["context"] == "Store"
+    # cleaned as every text of the session's is, fenced past any backticks of its own, and cut
+    dirty = shaped(asked=one(previews=("a\x1b[31m b\x00\n``` c ````", None)))["context"]
+    assert "\x1b" not in dirty and "\x00" not in dirty and "`````text\na b\n``` c ````\n`````" in dirty
+    long = shaped(asked=one(previews=("\n".join(f"line {n}" for n in range(200)), None)))["context"]
+    assert long.count("\n") < 80 and long.endswith("line 59\n...\n```")
+    wide = shaped(asked=one(previews=("w" * 9000, None)))["context"]
+    assert len(wide) < 4200 and wide.endswith("\n...\n```")
 
 
 def test_a_question_that_takes_several_options_says_so_in_plain_words():

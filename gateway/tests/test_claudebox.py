@@ -139,3 +139,86 @@ def test_the_drawing_that_the_executors_tests_move_is_the_real_dialog_line_for_l
     start = max(index for index, line in enumerate(real) if line == drawn[1]) - 1
     assert real[start:start + len(drawn)] == drawn
     assert read_box(drawn) == read_box(real)
+
+
+# A question whose options have previews: the list at the left, the pointed option's preview in a box beside it,
+# no descriptions, no typed answer's row, and `Chat about this` under no number.
+
+def asked(call: dict) -> Question:
+    """A captured call's one question, as the reader makes it of the call's input."""
+    options = call["options"]
+    return Question(call["question"], call["header"], tuple((one["label"], one["description"]) for one in options),
+                    False, previews=tuple(one.get("preview") for one in options))
+
+
+LAYOUT, NARROW = (asked(call) for call in SCREENS["preview-calls"])
+
+
+@pytest.mark.parametrize("name,pointer", [("preview-1", 1), ("preview-2", 2), ("preview-3", 3)])
+def test_a_dialog_with_previews_is_read_by_its_list_alone(name, pointer):
+    box = read_box(screen(name))
+    assert (box.header, box.prompt, box.preview) == ("Layout", "Whichlayoutfortheself-test?", True)
+    assert [(row.number, row.text) for row in box.rows] == [(1, "Rows"), (2, "Columns"), (3, "Grid")]
+    assert (box.typed, box.chat) == (None, 4) and box.highlighted() == pointer
+    assert fits(box, LAYOUT) is None
+
+
+def test_with_the_pointer_on_chat_about_this_the_lists_own_mark_is_only_where_it_was():
+    lines = screen("preview-4")
+    assert sum(line.startswith(POINTER) for line in lines[-20:]) == 2      # the list keeps its mark on the last row
+    box = read_box(lines)
+    assert box.highlighted() == box.chat == 4 and fits(box, LAYOUT) is None
+
+
+@pytest.mark.parametrize("name,pointer", [("pv2-200-1", 1), ("pv2-200-2", 2), ("pv2-200-3", 3), ("pv2-200-4", 4),
+                                          ("pv2-200-5", 5), ("pv2-100-2", 2), ("pv2-80-2", 2)])
+def test_a_label_that_wraps_an_option_with_no_preview_and_a_narrower_pane_are_read(name, pointer):
+    box = read_box(screen(name))
+    assert [(row.number, row.text) for row in box.rows] == [
+        (1, "Rows"), (2, "Columns,eachaswideasitslongestlineallows"), (3, "Grid"), (4, "Decidelater")]
+    assert box.preview and box.chat == 5 and box.highlighted() == pointer and fits(box, NARROW) is None
+
+
+def test_a_pane_too_narrow_for_the_dialogs_foot_is_not_read():
+    assert read_box(screen("pv2-60-2")) is None                      # at 60 columns the foot wraps: nothing is sent
+
+
+def test_a_dialog_with_previews_fits_only_a_call_with_previews_and_one_without_only_a_call_without():
+    with_previews, plain = read_box(screen("preview-1")), read_box(screen("short-1"))
+    bare = Question(LAYOUT.question, LAYOUT.header, LAYOUT.options, False)
+    assert fits(with_previews, bare) == "options" and fits(with_previews, LAYOUT) is None
+    assert fits(plain, Question(COLOUR.question, COLOUR.header, COLOUR.options, False,
+                                previews=("a", None, None))) == "options"
+    renamed = Question(LAYOUT.question, LAYOUT.header, (("Rows", None), ("Column", None), ("Grid", None)), False,
+                       previews=LAYOUT.previews)
+    assert fits(with_previews, renamed) == "options"
+    assert fits(with_previews, Question(LAYOUT.question, LAYOUT.header, LAYOUT.options[:2], False,
+                                        previews=LAYOUT.previews[:2])) == "options"
+
+
+@pytest.mark.parametrize("old,new", [
+    ("  2. Columns                      \u2502", "  2. Columns                      x"),   # no box beside the list
+    ("  Chat about this", "  4. Chat about this"),                   # the plain dialog's own row, out of its place
+    ("  Chat about this", "  Chat"),
+    ("  3. Grid ", "  4. Grid "),
+    ("\u276f 1. Rows  ", "\u276f 1. [ ] Rows"),
+])
+def test_a_dialog_with_previews_out_of_its_form_is_not_read_or_fits_no_call(old, new):
+    box = read_box(changed("preview-1", old, new))
+    assert box is None or fits(box, LAYOUT) is not None
+
+
+@pytest.mark.parametrize("name,question,pointer,width", [
+    ("preview-1", LAYOUT, 1, 200), ("preview-2", LAYOUT, 2, 200), ("preview-3", LAYOUT, 3, 200),
+    ("preview-4", LAYOUT, 4, 200), ("pv2-200-2", NARROW, 2, 200), ("pv2-200-3", NARROW, 3, 200),
+    ("pv2-200-4", NARROW, 4, 200), ("pv2-200-5", NARROW, 5, 200), ("pv2-100-2", NARROW, 2, 100),
+    ("pv2-80-2", NARROW, 2, 80)])
+def test_the_drawing_of_a_dialog_with_previews_is_the_real_one_line_for_line(name, question, pointer, width):
+    # pv2-200-1 is left out: Claude Code renders that preview's Markdown, and the drawing shows it as written.
+    from tests.claudeboxes import preview_dialog
+    real = screen(name)
+    drawn = preview_dialog(question.question, question.header, list(question.options), list(question.previews),
+                           pointer=pointer, width=width)
+    start = max(index for index, line in enumerate(real) if line == drawn[1]) - 1
+    assert real[start:start + len(drawn)] == drawn
+    assert read_box(drawn) == read_box(real)

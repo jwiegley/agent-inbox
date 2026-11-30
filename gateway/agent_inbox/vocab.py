@@ -122,8 +122,6 @@ SEVERAL_QUESTIONS = "Several questions: answer at the terminal"
 SEVERAL_CHOICES = "Several choices: answer at the terminal"
 TYPED_ANSWER = "A typed answer: answer at the terminal"
 NO_TERMINAL = "The session's terminal cannot be reached"
-# C8.16: a Claude session's question one of whose options has a preview, which the dialog draws beside the list.
-WITH_PREVIEWS = "Options with previews: answer at the terminal"
 # C8.15, C8.16, C11.2: the texts of the receipt `refused`, `not_sent` of an answer that the gateway did not type
 # into a Pi session's box or a Claude session's dialog, by what stopped it (`executors.native`): each says that
 # nothing was sent, and why. The lines of an arrow are a Claude session's alone, whose dialog takes no digit.
