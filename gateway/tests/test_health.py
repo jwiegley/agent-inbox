@@ -285,7 +285,7 @@ def test_a_host_whose_pi_sessions_ssh_cannot_read_has_one_notice_from_five_minut
     check(h, T0 + 299)
     assert notices(ctx) == {}                                   # a round or two that fail raise nothing
     check(h, T0 + 300)
-    assert notices(ctx) == {"pipe:pi-unread-clio:1": "Pi sessions on clio unread since 14:20: ssh failed"}
+    assert notices(ctx) == {"pipe:pi-unread-clio:1": "Pi and Claude sessions on clio unread since 14:20: ssh failed"}
     notice = get_item(ctx.db, "pipe:pi-unread-clio:1")
     assert notice["time_sensitive"] == {"value": False, "how": None} and notice["kind"] == "notice"
     for dt in (330, 600, 3 * 86400):                            # one notice, however long, and it never expires open
