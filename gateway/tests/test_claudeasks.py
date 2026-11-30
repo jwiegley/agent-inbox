@@ -15,12 +15,12 @@ from agent_inbox.readers.pinative import NONE, Reading, call_key, unknown
 from agent_inbox.shape.claudeask import MULTIPLE, shape_claude_ask
 from agent_inbox.shape.piask import OPTIONS_MOST, native_id
 from agent_inbox.store import get_item, open_items, put_item
-from agent_inbox.vocab import ANSWER_IN_PANE, CLAUDE_BOX
+from agent_inbox.vocab import ANSWER_IN_PANE, CLAUDE_BOX, NEEDS_PANE_FOR_NOW
 from agent_inbox.withdrawal import asks as holds_place
 from tests.helpers import make_ctx, run
 from tests.test_piasks import ASKED as PI_ASKED
 from tests.test_piasks import (PI, AFTER, BASE, CHAT, DISCUSSION, SID, T0, Readings, card, chat_events, close_card, listing,
-                               state_of, tick)
+                               rowed, state_of, tick)
 
 CLAUDE = dataclasses.replace(BASE, id=SID, tool="claude", title="claude-work", group="Personal", status="waiting")
 STOPPED = {SID: dataclasses.replace(CLAUDE, status="stopped")}
@@ -195,9 +195,9 @@ def test_a_call_whose_session_was_seen_stopped_is_over_though_its_transcript_sti
     assert state_of(ctx, native_id(SID, "toolu_r")) == ("open", "blocking", None)
 
 
-def test_while_the_directors_card_stands_the_call_has_no_item_and_takes_one_when_the_card_goes(tmp_path):
+def test_while_a_card_that_a_tap_answers_stands_the_call_has_no_item_and_takes_one_when_the_card_goes(tmp_path):
     ctx, engine = engine_of(tmp_path)
-    card(ctx)
+    rowed(ctx)                                                       # the router is approved: a tap answers the card
     step(ctx, engine, T0, pending())
     step(ctx, engine, T0 + 5, pending())
     assert state_of(ctx, ID) is None and [item["id"] for item in open_items(ctx.db)] == ["qna:00000000aaaa"]
@@ -208,11 +208,25 @@ def test_while_the_directors_card_stands_the_call_has_no_item_and_takes_one_when
     assert state_of(ctx, ID) == ("open", "blocking", None)
 
 
+def test_a_card_that_cannot_be_answered_gives_way_to_the_calls_item_which_says_the_whole_question(tmp_path):
+    # As on the live fleet of 2026-11-30: the director's router is not approved, so its card of a Claude session's
+    # dialog can be answered no more than the call's own item, which says the whole question and says why.
+    ctx, engine = engine_of(tmp_path)
+    made = card(ctx)
+    put_item(ctx.db, {**made, "marks": {**made["marks"], "needs_pane": NEEDS_PANE_FOR_NOW}}, T0, ctx.tag_key)
+    step(ctx, engine, T0, pending())
+    assert state_of(ctx, ID) == ("open", "blocking", None)
+    assert state_of(ctx, "qna:00000000aaaa") == ("resolved_elsewhere", None, "superseded")
+    assert [item["id"] for item in open_items(ctx.db)] == [ID]
+    step(ctx, engine, T0 + 5, pending())
+    assert state_of(ctx, ID) == ("open", "blocking", None) and state_of(ctx, "qna:00000000aaaa")[2] == "superseded"
+
+
 def test_a_card_that_arrives_after_the_calls_item_takes_its_place_and_gives_it_back_when_it_goes(tmp_path):
     ctx, engine = engine_of(tmp_path)
     step(ctx, engine, T0, pending())
     assert state_of(ctx, ID) == ("open", "blocking", None)
-    card(ctx)
+    rowed(ctx)
     step(ctx, engine, T0 + 5, pending())
     assert state_of(ctx, ID) == ("resolved_elsewhere", None, "superseded")
     assert [item["id"] for item in open_items(ctx.db)] == ["qna:00000000aaaa"]

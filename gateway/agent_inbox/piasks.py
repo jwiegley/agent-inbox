@@ -21,9 +21,9 @@ the director's scanner read it. One of the two is the row (`_card_is_row`):
   It gives way too where neither can be answered, the card for want of an approved router and the call for what it
   asks: the call's item says the whole question and says why.
 - **The card**, where it can be answered and the call's item cannot (several questions, which the router drives and
-  the gateway does not); where John's answer to the card is on its way, whatever the call's item could do; and
-  for every Claude session, whose own call the inbox does not answer (C8.14). While the card is the row no item is
-  made for the call, and one that stands already closes `superseded`. When the card has gone and a read of the
+  the gateway does not; and every call of a Claude session, whose own call the inbox does not answer, C8.14); and
+  where John's answer to the card is on its way, whatever the call's item could do. While the card is the row no
+  item is made for the call, and one that stands already closes `superseded`. When the card has gone and a read of the
   session's file that began after the gateway saw it gone still finds the call pending, the call's item is made, or
   comes back; a reading older than that may be of the box that the card's own answer has since closed, and brings
   nothing.
@@ -112,11 +112,11 @@ def _answers(item: dict) -> bool:
 def _card_is_row(native: dict, cards: list[dict]) -> bool:
     """Whether, of `native`, a call's own item as it is shaped or stored, and `cards`, the open router cards of its
     session, the card is the one row of the box (the module's "One row, not two"): never with no card; always while
-    a card's answer is on its way, or its outcome unsettled, its state other than `open`; always for a session that
-    is not Pi's; and else only where a card can be answered and the call's item cannot."""
+    a card's answer is on its way, or its outcome unsettled, its state other than `open`; and else only where a
+    card can be answered and the call's item cannot, whichever tool's the session is."""
     if not cards:
         return False
-    if any(card["state"] != "open" for card in cards) or native["asker"]["tool"] != "pi":
+    if any(card["state"] != "open" for card in cards):
         return True
     return not _answers(native) and any(_answers(card) for card in cards)
 
