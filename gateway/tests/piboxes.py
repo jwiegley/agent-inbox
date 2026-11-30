@@ -1,0 +1,97 @@
+"""pi-ask-user's single-select box as it draws it, for the tests of what the gateway reads of a screen (C8.15): a
+port of the lines that its source makes (`index.ts`'s `renderInlineLayout`, `buildListLines`, `frameBodyLines` and
+the two borders; `single-select-layout.ts`'s `renderSingleSelectRows`), without their colours, which a capture of a
+pane does not carry. It is made from the source as read, not from a run of it."""
+import math
+import textwrap
+
+ARROW, RULE, BAR = "\u2192", "\u2500", "\u2502"
+VERSION = "0.17.2"
+HELP = ("type filter \u2022 ctrl+h erase \u2022 \u2191\u2193 navigate \u2022 enter select \u2022 "
+        "esc clear/cancel \u2022 ctrl+c cancel")
+
+
+def wrapped(text, width):
+    """`wrapText`: white space made one space, then wrapped by words."""
+    text = " ".join(text.split())
+    return textwrap.wrap(text, max(1, width), break_long_words=True) or [""]
+
+
+def rows_of(options, selected, width, *, freeform=True, comment=None, max_rows=None, hide=False):
+    """`renderSingleSelectRows`: the rows of the list, the window about the selected one where they do not fit."""
+    width = max(12, width)
+    items = [("option", title, description) for title, description in options]
+    if comment is not None:
+        items.append(("comment", f"[{'\u2713' if comment else ' '}] Add extra context after selection", None))
+    if freeform:
+        items.append(("freeform", "Type something. \u2014 Enter a custom response", None))
+    blocks = []
+    for index, (kind, title, description) in enumerate(items):
+        pointer = ARROW if index == selected else " "
+        prefix = f"{pointer}   " if kind != "option" else f"{pointer} {index + 1}. "
+        lines = [(prefix if n == 0 else " " * len(prefix)) + part
+                 for n, part in enumerate(wrapped(title, max(8, width - len(prefix))))]
+        if kind == "option" and description and not hide:
+            lines += ["      " + part for part in wrapped(description, max(8, width - 6))]
+        blocks.append([line.rstrip() for line in lines])
+    everything = [line for block in blocks for line in block]
+    if not max_rows or len(everything) <= max_rows:
+        return everything
+    indicator = f"  ({selected + 1}/{len(items)})"
+    available = max_rows - 1 if max_rows > 1 else 1
+    chosen = blocks[selected]
+    if len(chosen) >= available:
+        return (chosen[:available] + ([indicator] if max_rows > 1 else []))[:max_rows]
+    start, end, used = selected, selected + 1, len(chosen)
+    while True:
+        if end < len(blocks) and used + len(blocks[end]) <= available:
+            used += len(blocks[end])
+            end += 1
+        elif start > 0 and used + len(blocks[start - 1]) <= available:
+            start -= 1
+            used += len(blocks[start])
+        else:
+            break
+    return ([line for block in blocks[start:end] for line in block] + [indicator])[:max_rows]
+
+
+def box(question, options, *, selected=0, width=80, split=None, query="", comment=None, freeform=True,
+        context=None, title="ask_user", max_rows=12, indent=""):
+    """The lines of the box of one question as an inline prompt draws it at `width`: `options` each a title and a
+    description or None; `selected` the row the pointer is on, from 0; `split` the two columns of a wide box, as
+    the box itself chooses where it is None; `query` what was typed into the filter; `comment` the comment row's
+    state, None for none; `indent` put before every line, as an overlay's box stands in from the left."""
+    inner = width - 4
+    prompt = [" " + line for line in wrapped(question, inner - 2)]
+    if context is not None:
+        shown = [" Context:", *(" " + line for line in wrapped(context, inner - 2))]
+        prompt += [f"Context ({len(shown)} lines) \u2014 ctrl+e expand"] if len(shown) > 3 else ["", *shown]
+    split = inner >= 84 if split is None else split
+
+    def listed(list_width, hide):
+        head = ["Filter: " + (query or "type to filter")]
+        if query and not options:
+            return head + ["No matching options"]
+        return (head + rows_of(options, selected, list_width, freeform=freeform, comment=comment,
+                               max_rows=max(1, max_rows - 1), hide=hide))[:max_rows]
+    if split:
+        left = max(32, min(math.floor((inner - 3) * 0.42), inner - 3 - 28))
+        mode, chosen = listed(left, True), options[selected] if selected < len(options) else None
+        preview = ["Custom response"] if chosen is None else [chosen[0], "", *wrapped(
+            chosen[1] or "No additional details provided for this option.", inner - 3 - left), "",
+            RULE * 3, "", "Press Enter to select this option."]
+        count = min(max_rows, max(len(mode), len(preview)))
+        mode = [f"{(mode[n] if n < len(mode) else ''):<{left}} {BAR} {preview[n] if n < len(preview) else ''}"
+                for n in range(count)]
+    else:
+        mode = listed(inner, False)
+    body = [*prompt, "", *mode, "", *(" " + line for line in wrapped(HELP, inner - 2))]
+    label, tag = f" {title} ", f" v{VERSION} "
+    top = f"\u256d{RULE}{label}{RULE * max(0, width - 2 - 1 - len(label))}\u256e"
+    bottom = f"\u2570{RULE * max(0, width - 2 - len(tag) - 1)}{tag}{RULE}\u256f"
+    return [indent + line for line in (top, *(f"{BAR} {line:<{inner}} {BAR}" for line in body), bottom)]
+
+
+def screen(lines, *, above=("pi 1.6  ~/work", "", "> Pick a store for me."), below=("", " ctx 12%  model m")):
+    """A pane that shows `lines` between what Pi draws above its prompt and below it."""
+    return [*above, *lines, *below]
