@@ -667,10 +667,21 @@ def test_the_reader_reads_heras_claude_sessions_by_the_path_that_the_listing_giv
         file.write(lines(result())[0] + b"\n")
     run(reader.refresh_local())
     assert reader.readings()[SID][0] == NONE
-    moved = dataclasses.replace(claude(path), claude_session_id="5e4d3c2b-1a0f-4e9d-8c7b-6a5f4e3d2c1b")
-    ctx, reader = reader_of([moved], tmp_path)
+
+
+def test_a_listing_that_names_another_claude_session_makes_an_unchanged_file_stale(tmp_path):
+    path = write(tmp_path / "claude", [prompt(), asst(ask())])
+    ctx, reader = reader_of([claude(path)], tmp_path)
     run(reader.refresh_local())
-    assert reader.readings()[SID][0] == Reading("unknown", None, "stale-path")     # the session now has another file
+    assert reader.readings()[SID][0].state == "pending"
+    # After /clear the session has a new id; the old file is as it was, and its question is nobody's any more.
+    moved = dataclasses.replace(claude(path), claude_session_id="5e4d3c2b-1a0f-4e9d-8c7b-6a5f4e3d2c1b")
+    ctx.catalog.listed[SID] = moved
+    run(reader.refresh_local())
+    assert reader.readings()[SID][0] == Reading("unknown", None, "stale-path")
+    ctx.catalog.listed[SID] = claude(path)
+    run(reader.refresh_local())
+    assert reader.readings()[SID][0].state == "pending"
 
 
 CLIO = ("BatchMode=yes", "ConnectTimeout=10", "builder@clio")
