@@ -301,7 +301,22 @@ test("theFixtureStreamShowsAfterPairing", async ({ page }) => {
   await expect(menu).toHaveAttribute("data-run", "blocking");
   await expect(steward).toBeVisible();
   await expect(steward).toHaveAttribute("data-run", "blocking");
-  await expect(page.getByTestId("run-blocking")).toHaveText(/^BLOCKING \d+$/);
+  // J82: the questions stand under their own header, which reads the gateway's number where it sends one
+  // (theSectionsHeadersReadTheGatewaysNumbersAndTheirWordsAloneWithoutThem below); a blocking question keeps its run's mark.
+  await expect(page.getByTestId("section-questions")).toHaveText(/^QUESTIONS( \d+)?$/);
+  await expect(page.locator('[data-testid="section-questions"] ~ ul > [data-testid="row"]').first()).toBeVisible();
+  const drawn = await page.locator("section[data-section]").evaluateAll((all) => all.map((one) => one.getAttribute("data-section") ?? ""));
+  expect(drawn, "the sections drawn, each once and in the page's order").toEqual(["questions", "chats", "notices"].filter((section) => drawn.includes(section)));
+  // Each section's rows are of its kinds, the newest first.
+  const laidOut = await page.locator("section[data-section]").evaluateAll((all) => all.map((one) => ({
+    section: one.getAttribute("data-section") ?? "",
+    rows: [...one.querySelectorAll(':scope > ul > [data-testid="row"]')].map((row) => ({ kind: row.getAttribute("data-kind") ?? "", at: row.querySelector("time")?.getAttribute("datetime") ?? "" })),
+  })));
+  for (const { section, rows } of laidOut) {
+    for (const row of rows) expect(section === "questions" ? ["poll", "yesno"].includes(row.kind) : section === "chats" ? row.kind === "chat" : !["poll", "yesno", "chat"].includes(row.kind), section + " holds a " + row.kind).toBe(true);
+    const times = rows.map((row) => row.at).filter((at) => at !== "");
+    expect(times, section + ": the newest first").toEqual([...times].sort().reverse());
+  }
   await expect(page.getByTestId("stream-title")).toHaveText(/^Inbox \d+/);
   await expect(page.getByTestId("freshness")).toHaveText(/^Live \u00B7 synced/);
   await expect(page).toHaveTitle(/^Inbox \(\d+\)$/);
@@ -321,7 +336,7 @@ test("arrivalsWaitBehindThePillWhileAPointerIsDown", async ({ page }, info) => {
   await openStream(page);
   const menu = question(page, "dev-menu"), pill = page.getByTestId("pill");
   await expect(menu).toHaveCount(0, { timeout: ROW_WAIT_MS });
-  const lift = await holdPointer(page, page.getByTestId("run-blocking").or(page.getByTestId("run-rest")).first(), info.project.name.endsWith("-phone"));
+  const lift = await holdPointer(page, page.locator('[data-testid^="section-"]').first(), info.project.name.endsWith("-phone"));
   await expect(page.getByTestId("stream")).toHaveAttribute("data-holding", "true");
   openForm("dev-menu");
   await expect(pill).toHaveText("1 new blocking \u2191", { timeout: ROW_WAIT_MS });
@@ -545,6 +560,110 @@ test("aSwipeAnswersARoutineRowAndOnlyThat", async ({ page, profile }, info) => {
   expect(seen.bodies("POST", "/answer")).toHaveLength(1);
 });
 
+// J82: a question is answered by a tap from the list. Its row shows its options as buttons under their own words,
+// with no hover and no swipe, in every project: a finger's tap in the phone ones, a mouse's click in the desktop
+// ones. The press is the screen's answer under its hold, which the strip's Undo takes back, and the row comes back
+// with its buttons. A risky row has no such button, and says why by its `!` as it always did. No button stands
+// outside its row, and the page scrolls nowhere sideways. On a keyboard, Tab goes from the row's own control to its
+// options in their order.
+test("aTapOnAnOptionButtonAnswersUnderTheHoldAndARiskyRowHasNone", async ({ page, profile }, info) => {
+  const phone = info.project.name.endsWith("-phone");
+  openForm("dev-menu");
+  openForm("dev-permission");
+  const seen = watch(profile.context);
+  await openStream(page, HOLD_S);
+  const menu = question(page, "dev-menu"), permission = question(page, "dev-permission"), line = page.getByTestId("strip-line");
+  await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(permission).toBeVisible({ timeout: ROW_WAIT_MS });
+  for (const row of [menu, permission])
+    expect(await row.evaluate((one) => one.closest("section")?.getAttribute("data-section")), "a question stands among the questions").toBe("questions");
+  const options = menu.getByTestId("row-options").getByRole("button");
+  await expect(options.first()).toBeVisible();
+  await expect(options.first()).toHaveText("Strict");
+  await expect(options.first()).toHaveAttribute("aria-label", /^Answer 1: Strict/);
+  await expect(options.first()).toHaveAttribute("data-action", "answer:1");
+  expect(await options.count(), "dev-menu's options, each a button").toBeGreaterThanOrEqual(2);
+  expect(await options.evaluateAll((all) => all.map((one) => one.tagName + ":" + (one.getAttribute("type") ?? "") + ":" + String((one as HTMLButtonElement).tabIndex))))
+    .toEqual((await options.allTextContents()).map(() => "BUTTON:button:0"));
+  await expect(permission.getByTestId("row-options")).toHaveCount(0);
+  await expect(permission.locator('[data-action^="answer:"]')).toHaveCount(0);
+  await expect(permission.getByTestId("row-bang")).toHaveCount(1);
+  // Each option stands inside its row, and the page is no wider than its window.
+  const fits = await menu.evaluate((row) => {
+    const box = row.getBoundingClientRect();
+    const inside = [...row.querySelectorAll('[data-testid="row-options"] button')].every((button) => {
+      const own = button.getBoundingClientRect();
+      return own.width > 0 && own.left >= box.left && own.right <= box.right + 0.5;
+    });
+    return [inside, document.documentElement.scrollWidth <= document.documentElement.clientWidth];
+  });
+  expect(fits, "the options inside their row, and no scroll sideways").toEqual([true, true]);
+  // A row that has just come to its place takes no write for the list's settle time.
+  await waitedOut(page, LIST_SETTLE_MS);
+  if (!phone) {
+    await menu.getByTestId("row-open").focus();
+    await page.keyboard.press("Tab");
+    await expect(options.first()).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(options.nth(1)).toBeFocused();
+    await menu.hover();
+  }
+  expect(seen.bodies("POST", "/answer")).toEqual([]);
+  if (phone) await options.first().tap();
+  else await options.first().click();
+  await expect(line).toHaveText("Answered 1 \u00B7 dev-menu");
+  await expect(menu).toHaveCount(0);
+  await expect.poll(() => seen.bodies("POST", "/answer").map((body) => [member(body, "choice"), member(body, "path")])).toEqual([["1", "screen"]]);
+  // Undo inside the hold: the row is back, its options with it, and nothing more was sent.
+  if (phone) await page.getByTestId("strip-undo").tap();
+  else await page.getByTestId("strip-undo").click();
+  await expect(menu).toBeVisible({ timeout: WRITE_WAIT_MS });
+  await expect(options.first()).toHaveText("Strict");
+  expect(seen.bodies("POST", "/answer")).toHaveLength(1);
+});
+
+// J82: a section's header reads the gateway's own number, and its words alone where the gateway sends none, as one
+// older than the sections does: the rows are there either way, and the title keeps its number. The development
+// gateway of this run may be of either age, so each answer of a sync is given the three numbers, or has them taken
+// out, by the test; the stream's first frame is hera's own counts and would take a sync's place, so it is held.
+test("theSectionsHeadersReadTheGatewaysNumbersAndTheirWordsAloneWithoutThem", async ({ page }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "once in each engine, in the desktop projects");
+  openForm("dev-menu");
+  await openStream(page);
+  const menu = question(page, "dev-menu");
+  await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+  const ofSync = (url: URL): boolean => url.pathname === "/v1/sync";
+  // The page loaded again, every sync of it answered with hera's own page whose counts `change` made.
+  const loadedWith = async (change: (counts: Record<string, unknown>) => Record<string, unknown>): Promise<void> => {
+    await page.unroute(ofSync);
+    await page.route(ofSync, async (route) => {
+      const response = await route.fetch();
+      const body: unknown = response.status() === 200 ? await response.json() : null;
+      if (typeof body !== "object" || body === null) {
+        await route.fulfill({ response });
+        return;
+      }
+      const had: unknown = Reflect.get(body, "counts");
+      await route.fulfill({ response, json: { ...body, counts: change({ ...(typeof had === "object" ? had : null) }) } });
+    });
+    await paced(page);
+    await page.reload();
+    await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+  };
+  await page.route((url) => url.pathname === "/v1/stream", () => undefined);
+  await loadedWith((counts) => ({ ...counts, questions: 41, chats: 17, notices: 23 }));
+  await expect(page.getByTestId("section-questions")).toHaveText("QUESTIONS 41");
+  for (const [section, words] of [["chats", "CHATS 17"], ["notices", "NOTICES 23"]] as const)
+    if (await page.getByTestId("section-" + section).count() > 0) await expect(page.getByTestId("section-" + section)).toHaveText(words);
+  // A gateway that sends none: the words alone, the rows as they were, and the title's own number.
+  await loadedWith((counts) => Object.fromEntries(Object.entries(counts).filter(([key]) => !["questions", "chats", "notices"].includes(key))));
+  await expect(page.getByTestId("section-questions")).toHaveText("QUESTIONS");
+  for (const section of ["chats", "notices"])
+    if (await page.getByTestId("section-" + section).count() > 0) await expect(page.getByTestId("section-" + section)).toHaveText(section.toUpperCase());
+  await expect(page.getByTestId("stream-title")).toHaveText(/^Inbox \d+/);
+  await expect(menu.getByTestId("row-options").getByRole("button").first()).toBeVisible();
+});
+
 test("theKeysOfTheStream", async ({ page, profile, guard, browserName }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a keyboard");
   openForm("dev-menu");
@@ -700,12 +819,12 @@ test("aSecondPressAnswersNoRowThatMovedUp", async ({ fresh, guard, browserName }
   const [upperId = "", lowerId = ""] = await page.getByTestId("row").evaluateAll((all) => all.map((one) => one.getAttribute("data-item") ?? ""));
   expect([upperId, lowerId].sort(), "the two polls under the filter").toEqual([asked, menuId].sort());
   const upper = rowOf(page, upperId), lower = rowOf(page, lowerId);
-  // A row's own buttons stand from its far end, dev-menu's two answers and Mark read, the declared poll's two
-  // answers, Mark read and Chat: so dev-menu's first answer and the poll's second stand at one place, and each row's
-  // Mark read stands where the other has a control that starts a write. The answer of each row that is pressed
-  // below, by its option's key, and what then stands at the pressed control's place on the row that moved up.
-  const key = (id: string): string => (id === menuId ? "1" : "B");
-  const underMarkRead = upperId === menuId ? "chat" : "answer:2";
+  // Since J82 the buttons at a row's far end are no answers: dev-menu's Mark read and More, the declared poll's
+  // Mark read, Chat and More. So dev-menu's Mark read stands where the poll's Chat does, a control that starts a
+  // write, and the poll's Mark read where dev-menu's row has no control. Each row's options stand under its lines,
+  // from one place: the first option of each, by its key, is the answer pressed below, at a point inside both.
+  const key = (id: string): string => (id === menuId ? "1" : "A");
+  const underMarkRead = upperId === menuId ? { action: "chat", ...WAITING } : null;
 
   // The page's clock stands from here on, every row having stood at its place for the list's settle time
   // (LIST_SETTLE_MS): what follows is inside a row's wait for as long as the test says.
@@ -718,13 +837,16 @@ test("aSecondPressAnswersNoRowThatMovedUp", async ({ fresh, guard, browserName }
   let point = await middleOf(rowButton(upper, "read"));
   await rowButton(upper, "read").dblclick();
   await expect(upper).toHaveCount(0);
-  expect(await buttonAt(lower, point), "the control of the row that moved up, where the pressed one stood").toEqual({ action: underMarkRead, ...WAITING });
+  expect(await buttonAt(lower, point), "the control of the row that moved up, where the pressed one stood").toEqual(underMarkRead);
   await expect.poll(() => itemWrites(seen)).toEqual([write(upperId, "read")]);
-  // A click of its own after a real move of the pointer over that row, still inside its wait: nothing.
-  await page.mouse.move(point.x + 3, point.y + 2);
-  await pressAtRest(page);
-  await page.waitForTimeout(NOTHING_SENT_MS);
-  expect(await buttonAt(lower, point), "the row still waits: the page's clock stands").toEqual({ action: underMarkRead, ...WAITING });
+  // A click of its own after a real move of the pointer over that row, still inside its wait: nothing. Where no
+  // control of that row stands there, a press would open the row, which is no write and is not this case's.
+  if (underMarkRead !== null) {
+    await page.mouse.move(point.x + 3, point.y + 2);
+    await pressAtRest(page);
+    await page.waitForTimeout(NOTHING_SENT_MS);
+    expect(await buttonAt(lower, point), "the row still waits: the page's clock stands").toEqual(underMarkRead);
+  }
   expect(itemWrites(seen), "nothing was written to the row that moved up").toEqual([write(upperId, "read")]);
   // The Mark read is undone inside its hold, and the first row is back above the second.
   await expect.poll(() => seen.responses("POST", write(upperId, "read")).length, { timeout: WRITE_WAIT_MS }).toBe(1);
@@ -737,8 +859,12 @@ test("aSecondPressAnswersNoRowThatMovedUp", async ({ fresh, guard, browserName }
   // An answer by a double click: one request, the first row's, and the second row is not answered.
   await letPass(page, LIST_SETTLE_MS);
   await upper.hover();
-  point = await middleOf(rowButton(upper, "answer:" + key(upperId)));
-  await rowButton(upper, "answer:" + key(upperId)).dblclick();
+  const pressed = await rowButton(upper, "answer:" + key(upperId)).boundingBox(), below = await rowButton(lower, "answer:" + key(lowerId)).boundingBox();
+  if (pressed === null || below === null) throw new Error("a row's first option is not drawn");
+  expect([Math.round(below.x), Math.round(below.y - ((await lower.boundingBox())?.y ?? 0))], "each row's first option stands at one place in its row")
+    .toEqual([Math.round(pressed.x), Math.round(pressed.y - ((await upper.boundingBox())?.y ?? 0))]);
+  point = { x: pressed.x + Math.min(pressed.width, below.width) / 2, y: pressed.y + pressed.height / 2 };
+  await page.mouse.dblclick(point.x, point.y);
   await expect(upper).toHaveCount(0);
   expect(await buttonAt(lower, point), "the answer of the row that moved up, where the pressed one stood").toEqual({ action: "answer:" + key(lowerId), ...WAITING });
   const one = [write(upperId, "read"), write(upperId, "answer")];
@@ -763,7 +889,7 @@ test("aSecondPressAnswersNoRowThatMovedUp", async ({ fresh, guard, browserName }
   // Each session takes its one answer in its pane.
   await page.clock.resume();
   await paneHolds("dev-menu", STRICT_TAKEN);
-  await typedOnce("dev-prose", typed, LET_GO);
+  await typedOnce("dev-prose", typed, KEPT);
   expect(itemWrites(seen)).toHaveLength(3);
   await takeSelectReports(guard, browserName, 1);
 });
@@ -2032,12 +2158,15 @@ test("aRowUnderItsMenuTheFiltersPanelOrTheReviewTakesNoAnsweringKey", async ({ f
   await goOnline(page);
   await expect(review).toHaveText("Not sent (1) \u00B7 Review");
 
-  // J until the declared poll's row is the selected one, which gives it the focus.
+  // The declared poll's row is made the selected one, with the focus in it: J walks to it from wherever the
+  // selection stands, and K where it stands above, since the newest question is the list's first row now (J82).
   const selected = page.locator('[data-testid="row"][data-selected="true"]');
   const rows = await page.getByTestId("row").count();
-  for (let presses = 0; presses < rows; presses += 1) {
-    if ((await selected.count()) === 1 && (await selected.getAttribute("data-item")) === asked) break;
-    await page.keyboard.press("j");
+  for (const key of ["j", "k"]) {
+    for (let presses = 0; presses < rows; presses += 1) {
+      if ((await selected.count()) === 1 && (await selected.getAttribute("data-item")) === asked) break;
+      await page.keyboard.press(key);
+    }
   }
   await expect(poll).toHaveAttribute("data-selected", "true");
   await expect(control).toBeFocused();
@@ -2361,7 +2490,7 @@ test("theContextMenuOnARunsHeaderHoldsNoArrival", async ({ page }, info) => {
     window.addEventListener("pointerup", () => { heard.lifts += 1; }, true);
   });
   const heard = (): Promise<unknown> => page.evaluate((): unknown => Reflect.get(window, "e2eMenuAsked"));
-  const at = await middleOf(page.getByTestId("run-blocking").or(page.getByTestId("run-rest")).first());
+  const at = await middleOf(page.locator('[data-testid^="section-"]').first());
   await page.mouse.move(at.x, at.y);
   await page.mouse.down({ button: "right" });
   try {
@@ -2387,7 +2516,7 @@ test("aBlurWithAPointerDownLetsTheListGo", async ({ page }, info) => {
   await openStream(page);
   const menu = question(page, "dev-menu"), pill = page.getByTestId("pill"), list = page.getByTestId("stream");
   await expect(menu).toHaveCount(0, { timeout: ROW_WAIT_MS });
-  const lift = await holdPointer(page, page.getByTestId("run-blocking").or(page.getByTestId("run-rest")).first(), false);
+  const lift = await holdPointer(page, page.locator('[data-testid^="section-"]').first(), false);
   try {
     await expect(list).toHaveAttribute("data-holding", "true");
     await page.evaluate(() => { window.dispatchEvent(new Event("blur")); });
@@ -2931,7 +3060,8 @@ test("theThirtiethRowIsInViewAndSelectedAfterBack", async ({ fresh }, info) => {
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("thirtieth"));
   const notices = await downHostsNotices(LONG_ROWS);
-  const thirtieth = String(notices[LONG_ROWS - 1]?.["id"]);
+  // The list's thirtieth row is the notice asked first: a section's newest stands first (J82), and the group's with it.
+  const thirtieth = String(notices[0]?.["id"]);
   const end = await join(page, notices, { host: DOWN_HOST, since: new Date(Date.now() - DOWN_FOR_MS).toISOString() });
   const unanswered = (): undefined => undefined;
   await page.route(STREAMS, unanswered);
