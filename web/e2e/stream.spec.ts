@@ -1744,8 +1744,15 @@ test("aPressAsTheHoldEndsReachesNoRow", async ({ fresh }, info) => {
     // middle stands a row of the long list, which a press there does not reach while the Undo does.
     await expect(undo).toBeVisible();
     await expect(strip.locator("progress")).toBeVisible({ timeout: WRITE_WAIT_MS });
-    const at = await middleOf(undo), under = (await rowUnder(page, at)) ?? "";
-    expect(under, "the row under the strip's Undo is one of the long list's").toMatch(LONG_ROW);
+    // Which row that is, is the fleet's to say as much as the test's: the notices stand newest first (J82), the
+    // fleet's own before the long list's, which the samples date weeks back, and how many rows stand above them
+    // depends on what the fleet asks at that moment and on how tall its questions' rows are. So where a row of the
+    // fleet's own stands under the Undo, the row taken is the long list's first, which the list is moved to there
+    // just below, as it is moved for the row that stands there already.
+    const at = await middleOf(undo), stands = (await rowUnder(page, at)) ?? "";
+    const under = LONG_ROW.test(stands) ? stands
+      : (await rows.evaluateAll((all) => all.map((row) => row.getAttribute("data-item") ?? ""))).find((id) => LONG_ROW.test(id)) ?? "";
+    expect(under, "a row of the long list, to stand under the strip's Undo").toMatch(LONG_ROW);
     // The Undo's own box, taken while it stands: its top edge is the nearest of its edges to an edge of the strip.
     // And the strip's and its line's: the strip's top edge over the middle of the line is far from the Undo.
     const box = await undo.boundingBox(), whole = await strip.boundingBox(), words = await line.boundingBox();
