@@ -21,7 +21,9 @@ from agent_inbox.sanitize import WEB_NAME_MOST, pairing_name, sanitize
 
 PORTS = {"prod": 7443, "dev": 7444}  # CC-1: defaults, which `gateway.toml` may override
 STATE_DIRS = {"prod": "agent-inbox", "dev": "agent-inbox-dev"}  # under ~/.local/share
-FACTORS = ("localauth", "yubikey")  # what production accepts; development has none (C4.6)
+# What production accepts (C4.6). `none` is no factor at all, and production has it only where gateway.toml says
+# so in as many words (John's J80 and J81, 2026-11-29); development always has it.
+FACTORS = ("localauth", "yubikey", "none")
 # The development gateway's agent-deck: the fixture fleet's stand-in (Task 39), in the gateway's own `devbin/`.
 DEV_AGENT_DECK = Path(__file__).resolve().parents[1] / "devbin" / "agent-deck"
 # The development gateway's agent-mail: the fixture fleet's stand-in beside it, which answers `channels` and `doctor`

@@ -200,10 +200,11 @@ def test_factor_for_a_name_it_does_not_know_is_an_error_and_never_no_factor(tmp_
         factor_for(cfg)
 
 
-def test_none_is_for_the_development_gateway_alone(tmp_path):
-    prod = dataclasses.replace(config(tmp_path), factor="none")  # a Config that `load_config` never makes
-    with pytest.raises(ValueError):
-        factor_for(prod)
+def test_none_in_production_is_no_factor_and_confirms_without_asking(tmp_path):
+    prod = dataclasses.replace(config(tmp_path), factor="none")  # gateway.toml's `factor = "none"` (J80, J81)
+    factor = factor_for(prod)
+    assert isinstance(factor, NoFactor) and factor.name == "none"
+    assert factor.confirm("Pair phone") is True
 
 
 # The coordinator's ruling on Task 9: `localauth` runs its helper only while the helper's SHA-256 is the one

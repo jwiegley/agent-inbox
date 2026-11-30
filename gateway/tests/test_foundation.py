@@ -186,11 +186,17 @@ def test_config_refuses_an_unknown_environment(tmp_path):
     with pytest.raises(ValueError):
         load_config("staging", state_dir=tmp_path)
 
-def test_factor_is_none_in_development_and_never_none_in_production(tmp_path):
+def test_factor_is_none_in_development_and_none_in_production_only_when_named(tmp_path):
     write_toml(tmp_path, 'lan = "192.168.1.20"\nwg = "10.6.0.1"\nfactor = "yubikey"\n')
     assert load_config("prod", state_dir=tmp_path).factor == "yubikey"
     assert load_config("dev", state_dir=tmp_path).factor == "none"
-    for refused in ("none", "touchid"):
+    # John's J80 and J81: production takes no factor where gateway.toml says so in as many words.
+    write_toml(tmp_path, 'lan = "192.168.1.20"\nwg = "10.6.0.1"\nfactor = "none"\n')
+    assert load_config("prod", state_dir=tmp_path).factor == "none"
+    # Left unsaid, production's factor is still `localauth`, never `none`.
+    write_toml(tmp_path, 'lan = "192.168.1.20"\nwg = "10.6.0.1"\n')
+    assert load_config("prod", state_dir=tmp_path).factor == "localauth"
+    for refused in ("touchid", "", "None", "off"):
         write_toml(tmp_path, f'lan = "192.168.1.20"\nwg = "10.6.0.1"\nfactor = "{refused}"\n')
         with pytest.raises(ValueError):
             load_config("prod", state_dir=tmp_path)

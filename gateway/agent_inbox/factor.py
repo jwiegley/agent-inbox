@@ -105,7 +105,9 @@ class YubiKeyFactor:
 
 
 class NoFactor:
-    """No factor: it confirms whatever it is asked. Only the development gateway has it."""
+    """No factor: it confirms whatever it is asked. The development gateway always has it; production has it only
+    where gateway.toml says `factor = "none"` (John's J80 and J81): a pairing then rests on the command run at hera
+    and on the terminal's confirmation of the comparison code alone."""
 
     name = "none"
 
@@ -125,13 +127,13 @@ def install_helper(data: bytes, bin_dir: Path) -> tuple[Path, str]:
 
 
 def factor_for(cfg: Config, on_mismatch: Callable[[str | None], None] | None = None) -> HeraFactor:
-    """The factor `cfg.factor` names. A name this does not know is an error, never `NoFactor`, and so is `none` on
-    any gateway but the development one (`load_config` already refuses it in production). `localauth` checks its
-    helper against `cfg.factor_helper_sha256`, and tells `on_mismatch` of a helper it refuses for that."""
+    """The factor `cfg.factor` names. A name this does not know is an error, never `NoFactor`: `NoFactor` is for
+    `none` alone, which development always has and production has only when gateway.toml names it. `localauth`
+    checks its helper against `cfg.factor_helper_sha256`, and tells `on_mismatch` of a helper it refuses for that."""
     if cfg.factor == "localauth":
         return LocalAuthFactor(cfg.bin_dir / HELPER, cfg.factor_helper_sha256, on_mismatch=on_mismatch)
     if cfg.factor == "yubikey":
         return YubiKeyFactor()
-    if cfg.factor == "none" and cfg.env == "dev":
+    if cfg.factor == "none":
         return NoFactor()
     raise ValueError(f"no factor {cfg.factor!r} for the {cfg.env} gateway")

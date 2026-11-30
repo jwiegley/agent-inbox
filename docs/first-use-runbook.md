@@ -120,7 +120,7 @@ The request is `docs/requests/2026-11-18-production-vhost-hera.md`. The coordina
   origin = "https://inbox.hera.lan"
   web_root = "~/.local/share/agent-inbox-web"
   forwarders = []
-  factor = "localauth"
+  factor = "none"
   positron_hosts = []
   TOML
   ```
@@ -156,6 +156,7 @@ The request is `docs/requests/2026-11-18-production-vhost-hera.md`. The coordina
   - If not: something reached the loopback port without the vhost, or the vhost dropped the header. Send nothing to `127.0.0.1:7443` by hand; every check goes through the name.
 - [ ] **E5. The signed API refuses the unsigned.** `curl -s https://inbox.hera.lan/v1/sync`.
   - See: a JSON refusal whose `code` is `signature_missing`.
+- **E6 and E7 are not done on hera since 2026-11-29**: by John's decision (J80, J81) hera has no factor, `factor = "none"` in `gateway.toml`, and a pairing is the command at hera's terminal and its `y` alone (`gateway/README.md`, "No factor (`none`)"). Go to F. The two steps stand for a host that takes `localauth`.
 - [ ] **E6. Build and install hera's factor.** You build the helper yourself, with `swiftc`, as `gateway/README.md` says under "Hera's factor", "Touch ID or the Apple Watch (`localauth`)". The package does not build it, and the nix-config session recommends that it stay so: the helper needs no signing identity, no entitlement and no privacy grant, and the copy installed in the state directory is the one that runs. With "Use Apple Watch to unlock apps and your Mac" on in hera's System Settings and the Watch unlocked on your wrist, from the checkout: `swiftc -O ~/src/sys/agent-inbox/gateway/factor/hera_factor.swift -o "${TMPDIR:-/tmp}/hera-factor" && agent-inbox factor install "${TMPDIR:-/tmp}/hera-factor"`.
   - See: the helper copied to `~/.local/share/agent-inbox/bin/hera-factor`, and a line `factor_helper_sha256 = "..."` added to `gateway.toml`.
 - [ ] **E7. The factor's first check, at hera's keyboard.** `~/.local/share/agent-inbox/bin/hera-factor "Test the agent inbox factor"; echo "exit $?"`. Run it twice: approve once, cancel once.
@@ -239,7 +240,7 @@ The whole of it is `homeassistant/README.md` at `<commit>`, steps 1 to 10, on Ho
 
 ## I. Pairing the phone's Safari and the Mac's browser
 
-Each pairing takes hera's factor twice and is confirmed at hera's terminal. The link is good once, for 5 minutes.
+Each pairing is confirmed at hera's terminal. With `factor = "none"`, as hera has it since 2026-11-29, nothing else is asked: where the steps below say `Approve the factor` or `then the factor again`, there is nothing to do. The link is good once, for 5 minutes.
 
 Before I1: the phone's address must be among the vhost's sources (step C1). A phone that is not admitted sees nginx's `403 Forbidden` page in place of `Pair this browser`.
 

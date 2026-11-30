@@ -54,7 +54,7 @@ Each gateway keeps its state in a directory of mode 0700: `~/.local/share/agent-
 | `forwarders` | with `listen = "loopback"`: required in production, where it is written `forwarders = []`; `[]` in development | the addresses, as hera sees them, of the proxies that stand before hera's own nginx: a list of unicast IPv4 addresses, each in its canonical spelling and named once, none to 4 of them. Production has no such proxy, hera's nginx being the one there is (John's decision of 2026-11-18), so its list is empty; the key is required all the same, so that the empty list is written on purpose, and a file without it is refused by the key's name. A set-up with a further proxy in front names that proxy's address here. A forwarded address is read against it (below, "The web mode") |
 | `tz` | `"America/Los_Angeles"` | the zone in which refusal lines compose their times |
 | `positron_hosts` | `[]` | hosts whose sessions are Positron work whatever their group |
-| `factor` | `"localauth"` in production | the pairing factor, `localauth` or `yubikey`. Development always uses `none`, whatever the file says, and production refuses `none` |
+| `factor` | `"localauth"` in production | the pairing factor: `localauth`, `yubikey`, or `none` for no factor at all (below, "No factor (`none`)"). Development always uses `none`, whatever the file says; production has `none` only where the file says so |
 | `factor_helper_sha256` | none | the SHA-256 of `bin/hera-factor`, in lowercase hex, which `agent-inbox factor install` writes. `localauth` runs the helper only while it matches |
 | `conductor_dir` | `"~/.local/share/agent-deck/conductor"` | John's conductor repository |
 | `app_repo` | `"/Users/johnw/src/sys/agent-inbox"` | the repository the app is built from |
@@ -103,7 +103,7 @@ The production tag key is read from the login keychain, once, at start: `/usr/bi
 
 ## Hera's factor
 
-Pairing a device asks for a factor, and so does the terminal's confirmation of its comparison code: Touch ID or an Apple Watch approval, or a touch on a YubiKey, which takes a person at hera. In production `factor` in `gateway.toml` chooses it, `localauth` or `yubikey`. The development gateway asks for none.
+Pairing a device asks for a factor, and so does the terminal's confirmation of its comparison code: Touch ID or an Apple Watch approval, or a touch on a YubiKey, which takes a person at hera. In production `factor` in `gateway.toml` chooses it, `localauth` or `yubikey`, or `none` where John wants no factor. The development gateway asks for none.
 
 What the gateway checks is a program's answer: the helper's exit status, or what `ykman` prints. So the factor proves that John is at hera only while hera is honest. A hostile process of John's can replace the helper, or put a `ykman` of its own first on the PATH, as it can take the gateway's TLS key, its store and the router copy (the design's §13.12 and §14.4). One thing narrows this for `localauth`: the helper runs only while its SHA-256 is the one `agent-inbox factor install` recorded in `gateway.toml`. A helper replaced by a program that does not know of the record is refused unrun, said on stderr, and recorded in the audit as `factor-mismatch`, with the SHA-256 of the helper found and of the one recorded; a program that rewrites the record too is not stopped.
 
@@ -126,6 +126,10 @@ Then check it, with John at the keyboard:
 Touch ID or the Watch is asked. The exit is 0 after an approval and 1 after Cancel, or at once when nothing can be asked, with the system's reason on stderr.
 
 **What hera offers.** hera is a Mac Studio, which has no Touch ID reader of its own. On 2026-11-08 the check above, run from a background session, exited 1 at once, saying `Biometric accessory is not paired.`, so no Touch ID keyboard is paired, and `canEvaluatePolicy` for a companion device alone answered `No companion device was discovered.`, so no Watch was found from there. John's decision of 2026-11-08 is that hera's factor is `localauth`, so its `gateway.toml` says `factor = "localauth"`, and the first check at the keyboard, the one above with the Watch on and near, is his at install (below, "Setting up hera"). For the Watch to be found, hera's System Settings must have "Use Apple Watch to unlock apps and your Mac" on (under Login Password on a Mac with no Touch ID reader, Touch ID & Password on one with), with the Watch unlocked on John's wrist. Until that check shows the helper asking for the factor, no pairing on hera can be confirmed; `factor = "yubikey"` is the other choice.
+
+### No factor (`none`)
+
+John's decision of 2026-11-29 (J80, J81): he uses no Apple Watch for the inbox, hera has no Touch ID reader, and only his own machines reach hera, so hera's `gateway.toml` says `factor = "none"`. Nothing is asked then: `agent-inbox pair` prints its code at once, and a pairing rests on two things alone, that the command was run at hera, and that the terminal's `y` followed a comparison of the six digits with the browser's. `agent-inbox breaker reset` likewise asks nothing. What is given up: any process that runs as John on hera can pair a browser without him, where before it needed his finger, his Watch or his key. Such a process can already read the store and type into his sessions, so the factor kept it from little; a stranger on the network gains nothing, since the command runs only at hera. `none` is taken only when the file names it; left unsaid, the factor is `localauth`. The helper and its recorded SHA-256, where they are installed, are then unused and may stay.
 
 ### A YubiKey (`yubikey`)
 
@@ -167,7 +171,7 @@ On hera the service is to come from nix-config, by John's decision of 2026-11-16
 
    The gateway reads it once at each start. It names every item's tag (C7.1), so it is made once and kept.
 
-3. **Hera's factor**: the helper built and installed, then its first check at the keyboard, which must exit 0 after an approval and 1 after Cancel (above, "Touch ID or the Apple Watch"), with the Watch setting on (above, "What hera offers").
+3. **Hera's factor**: by John's decision of 2026-11-29 there is none, `factor = "none"` in `gateway.toml` (above, "No factor (`none`)"), and this step is nothing more than that line. With `localauth` instead: the helper built and installed, then its first check at the keyboard, which must exit 0 after an approval and 1 after Cancel (above, "Touch ID or the Apple Watch"), with the Watch setting on (above, "What hera offers").
 
 4. **The first router commit, once R1 and R2 have landed**, in this order (§16.0, and the director plan's landing order):
 
