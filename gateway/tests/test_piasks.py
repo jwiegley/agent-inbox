@@ -468,7 +468,8 @@ def test_a_card_that_arrives_after_the_calls_item_takes_its_place_and_gives_it_b
     tick(ctx, engine, T0 + 20, kept())
     assert state_of(ctx) == ("open", "blocking", None)
     back = get_item(ctx.db, ID)
-    assert back["reason"] is None and back["escapes"] == shaped(asked=SEVERAL)["escapes"] and back["since"] == ts(T0 - 30)
+    assert back["reason"] is None and back["escapes"] == shaped(asked=SEVERAL)["escapes"]
+    assert back["since"] == ts(T0 - 30)
 
 
 def test_a_card_of_another_session_or_one_that_is_closed_is_no_twin(tmp_path):

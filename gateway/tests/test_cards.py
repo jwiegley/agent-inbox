@@ -206,6 +206,27 @@ def test_custom_choice_is_read_from_the_pane_label():
     assert not labels_match("Both filesystems", "Both files") and labels_match("Both files (Recommended)", "Both files")
 
 
+def test_a_pi_boxs_own_hint_of_a_folded_context_is_no_part_of_the_cards_ask():
+    # pi-ask-user draws `Context (N lines) \u2014 ctrl+e expand` under a question whose context it folded away
+    # (its `buildContextDisplayLines`); the scanner reads the line as the question's end.
+    def asked(question, **more):
+        snap = {"body": "", "question": question, "options": {"1": "Yes", "2": "No"}, "selected": 1, "tool": "pi",
+                "fingerprint": "c" * 64, **more}
+        return shape_card(row(snapshot=snap), join=None, session=None, positron_hosts=())["ask"]
+    hint = "Context (6 lines) \u2014 ctrl+e expand"
+    assert asked(f"Resume from checkpoint 217? {hint}") == "Resume from checkpoint 217?"
+    assert asked(f"Resume from checkpoint 217?\n{hint}\n") == "Resume from checkpoint 217?"
+    for key in ("ctrl+x", "ctrl+y"):                                 # the keys it falls back to
+        assert asked(f"Resume? Context (12 lines) \u2014 {key} expand") == "Resume?"
+    assert asked("Resume? Context (4 lines) - ctrl+e expand") == "Resume?"   # a dash that a terminal made plain
+    # Only that line, only at the end, only on a Pi card.
+    assert asked(f"{hint}") == hint                                  # nothing else would be left: it is kept
+    assert asked(f"Is {hint} the hint? Yes") == f"Is {hint} the hint? Yes"
+    assert asked("Expand the Context (6 lines)?") == "Expand the Context (6 lines)?"
+    assert asked(f"Resume? {hint}", tool="claude") == f"Resume? {hint}"
+    assert asked(f"Resume? {hint}", tool="codex") == f"Resume? {hint}"
+
+
 def test_one_recommended_option_is_marked():
     both = join_claude(menu_snapshot("Which?", ["A (Recommended)", "B (Recommended)"]),
                        transcript_of("Which?", ["A (Recommended)", "B (Recommended)"]))
