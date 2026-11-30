@@ -79,30 +79,31 @@ def test_the_pending_call_is_found_with_its_question_its_context_and_its_options
     reading = judged(header(), user("Pick a store."), assistant(ask()))
     assert reading.state == "pending"
     assert reading.asked == Asked("call_1", 1796004600.0, "Which store?", "Two would do.",
-                                  (("SQLite", "One file."), ("Postgres", None)), False)
+                                  (("SQLite", "One file."), ("Postgres", None)))
 
 
 def test_an_option_may_be_a_plain_title_and_one_in_no_form_is_left_out():
     options = ["Yes", {"title": "No", "description": 7}, {"description": "no title"}, 3, "  ", {"title": ""}]
     asked = judged(assistant(ask(question="Go?", options=options, allowMultiple=True))).asked
-    assert asked.options == (("Yes", None), ("No", None)) and asked.multiple is True and asked.context is None
+    assert asked.options == (("Yes", None), ("No", None)) and asked.context is None
 
 
 def test_a_call_that_asks_several_questions_gives_each_with_its_own_options():
     batch = [{"question": "Which store?", "context": "Two would do.", "options": ["SQLite", "Postgres"]},
-             {"question": "Ship today?", "allowMultiple": True}, {"context": "no question"}, "nothing"]
+             {"question": "Ship today?", "allowMultiple": True}, {"context": "no question"}, "nothing",
+             {"question": " "}, {"question": 4}]
     asked = judged(assistant(ask(questions=batch))).asked
     assert asked.question is None and asked.options == ()
-    assert asked.batch == (("Which store?", "Two would do.", (("SQLite", None), ("Postgres", None)), False),
-                           ("Ship today?", None, (), True))
+    assert asked.batch == (("Which store?", "Two would do.", (("SQLite", None), ("Postgres", None))),
+                           ("Ship today?", None, ()))
 
 
-def test_arguments_of_another_type_read_as_absent_and_the_drawing_ones_are_ignored():
+def test_arguments_of_another_type_read_as_absent_and_the_others_are_not_read():
     asked = judged(assistant(ask(question=3, context=["x"], options="a", allowMultiple="yes", questions={},
                                  displayMode="inline", timeout=5, allowFreeform=False, allowComment=True))).asked
-    assert asked == Asked("call_1", 1796004600.0, None, None, (), False)
+    assert asked == Asked("call_1", 1796004600.0, None, None, ())
     assert judged(assistant({"type": "toolCall", "id": "c", "name": "ask_user", "arguments": "x"})).asked == Asked(
-        "c", 1796004600.0, None, None, (), False)
+        "c", 1796004600.0, None, None, ())
 
 
 def test_an_answered_call_and_a_cancelled_one_are_pending_no_more():
@@ -633,6 +634,17 @@ def test_a_remote_round_that_fails_proves_nothing_and_drops_what_was_read_before
     run(reader.refresh_remotes())
     assert calls[-1][0][-1] == SID  # read in full again: no size is named after a round that failed
     assert reader.readings()[SID][0].state == "unknown"
+
+
+def test_with_no_runner_of_its_own_the_reader_calls_the_contexts_as_it_then_stands(tmp_path):
+    ctx = types.SimpleNamespace(catalog=Listing([pi(host="clio")], {"clio": HostState(True, 0.0, T0)},
+                                                {"clio": "clio"}), clock=FakeClock(T0), run=None)
+    reader = PiNative(ctx, root=tmp_path)
+    calls = []
+    ctx.run = fake_runner({("BatchMode=yes", "ConnectTimeout=10", "clio"): {SID: part(header(), assistant(ask()))}},
+                          calls)  # set after the reader was made, as a test's context sets its own
+    run(reader.refresh_remotes())
+    assert len(calls) == 1 and reader.readings()[SID][0].state == "pending"
 
 
 def test_a_runner_that_raises_proves_nothing(tmp_path):

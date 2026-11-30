@@ -49,6 +49,7 @@ from agent_inbox.executors.router import (EXPIRED, answered_reason, body_typed_o
                                           settle_from_row)
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
+from agent_inbox.piasks import is_native
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.discussions import ACTIVE, Discussion, Turn
 from agent_inbox.readers.routerstore import RouterRow
@@ -143,7 +144,9 @@ class Withdrawal:
     async def _withdraw(self, snap: Snapshot) -> None:
         """The rules, in their order (§4.8, C1.8); the cards that registration noted are done with once rule 5's
         first half has run, and its second, the declared questions' (`declared.Declared._declared_evidence`, which
-        the engine mixes in beside this class), follows it. The rules of currency come last
+        the engine mixes in beside this class), follows it, and then rule 13, the Pi sessions' `ask_user` calls
+        (`piasks.NativeAsks._native_evidence`), before rule 6, so that a missed menu leaves in the tick in which
+        the call's item first asks its session's question. The rules of currency, 9 to 12, come last
         (`currency.Currency._current`)."""
         self._router_left_pending(snap)
         self._superseded_with_continuity(snap)
@@ -152,6 +155,7 @@ class Withdrawal:
         await self._chat_evidence(snap)
         self._new_cards = []
         await self._declared_evidence(snap)
+        self._native_evidence(snap)
         self._notices_clear(snap)
         await self._transcript_watch(snap)
         self._returns(snap)
@@ -768,7 +772,8 @@ class Withdrawal:
     def _held_open(self, item: dict, snap: Snapshot) -> bool | None:
         """Whether the source of a marked-read item still holds its question open, or None while it cannot tell: a
         card's row still `pending` or `publishing`; a steward question that its steward's files close nothing of, its
-        ledger read; a page that the latest pass still lists, and a held key's page that it does not list whose hold
+        ledger read; the item of a Pi session's `ask_user` call while the reading of its session's file shows that
+        call pending, None while the reading proves nothing (C8.13); a page that the latest pass still lists, and a held key's page that it does not list whose hold
         its `recovery_holds` still carries, None while that pass's `recovery_holds` is out of its form (C8.10); a
         missed menu whose session a current listing shows in its menu; and a declared question's `ask:`
         item while its declaration stands, no read having shown its session moved on (rule 5 has judged it in this
@@ -787,6 +792,8 @@ class Withdrawal:
             if steward_outcome(item, files, snap.now) is not None:
                 return False
             return None if files.ledger is None else True
+        if kind == "page" and is_native(item):  # a Pi session's `ask_user` call: by its session's own file (C8.13)
+            return self._native_held(item)
         if kind == "page":
             p = None if snap.state is None else snap.state.pass_result
             if p is None:

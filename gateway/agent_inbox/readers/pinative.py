@@ -45,11 +45,12 @@ from agent_inbox.clock import zoned_seconds
 from agent_inbox.ids import SESSION_ID
 from agent_inbox.logrule import log_event
 from agent_inbox.readers.catalog import LOCAL_PERIOD_S, REMOTE_TIMEOUT_S, Session
-from agent_inbox.readers.run import RunResult, run_json
+from agent_inbox.readers.run import RunResult
 from agent_inbox.readers.scanstate import HERA
 from agent_inbox.shape.fleet import halted
 
 if TYPE_CHECKING:  # the context's own module needs nothing of this one
+    from agent_inbox.config import Config
     from agent_inbox.context import Context
 
 PI_ROOT = Path.home() / ".config" / "pi" / "agent-deck"  # each session's directory is under it, by agent-deck's id
@@ -71,14 +72,13 @@ _ENDS = ("assistant", "user")  # the roles whose message says what the session d
 class Asked:
     """One pending `ask_user` call, its words as the session wrote them, not yet sanitized. `options` are a single
     question's, each its title and its description or None; `batch` is the questions of a call that asks several
-    together (pi-ask-user's `questions`), each a question, its context, its options and whether it takes several."""
+    together (pi-ask-user's `questions`), each a question, its context and its options."""
     call_id: str
     asked_at: float | None  # the entry's own time, Unix seconds; None where it gives none that can be read
     question: str | None
     context: str | None
     options: tuple[tuple[str, str | None], ...]
-    multiple: bool
-    batch: tuple[tuple[str, str | None, tuple[tuple[str, str | None], ...], bool], ...] = ()
+    batch: tuple[tuple[str, str | None, tuple[tuple[str, str | None], ...]], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -95,6 +95,13 @@ NONE = Reading("none")
 
 def unknown(cause: str) -> Reading:
     return Reading("unknown", None, cause)
+
+
+def root_of(cfg: "Config") -> Path:
+    """Where the gateway of `cfg` finds the Pi sessions' directories: Pi's own in production; in development a
+    directory of the development fleet's under the state directory, so that no gateway but production's reads a
+    real session's file."""
+    return PI_ROOT if cfg.env == "prod" else cfg.state_dir / "fleet" / "pi" / "agent-deck"
 
 
 def call_key(session_id: str, call_id: str) -> str:
@@ -180,16 +187,18 @@ def _asked(entry: dict, message: dict) -> dict[str, Asked]:
 
 
 def _call(call_id: str, asked_at: float | None, arguments: object) -> Asked:
-    """The call as its arguments give it (pi-ask-user's `AskParams`): `question`, `context`, `options` and
-    `allowMultiple`, and for a batch `questions`, each with those four. An argument of another type than its own
-    reads as absent, and so do the arguments that say only how the box is drawn or how long it waits."""
+    """The call as its arguments give it (pi-ask-user's `AskParams`): `question`, `context` and `options`, and for
+    a batch `questions`, each with those three. An argument of another type than its own reads as absent. The
+    others are not read: `allowMultiple`, `allowFreeform` and `allowComment`, which say how the box may be
+    answered, and `displayMode`, `singleSelectLayout`, `contextExpanded`, `overlayToggleKey`, `commentToggleKey`
+    and `timeout`, which say how it is drawn and how long it waits; the item is answered in the pane, where the
+    box itself says them."""
     args = arguments if isinstance(arguments, dict) else {}
-    batch = tuple((asked["question"], _text(asked.get("context")), _options(asked.get("options")),
-                   asked.get("allowMultiple") is True)
+    batch = tuple((asked["question"], _text(asked.get("context")), _options(asked.get("options")))
                   for asked in args.get("questions") or () if isinstance(asked, dict)
-                  and isinstance(asked.get("question"), str)) if isinstance(args.get("questions"), list) else ()
+                  and _text(asked.get("question")) is not None) if isinstance(args.get("questions"), list) else ()
     return Asked(call_id, asked_at, _text(args.get("question")), _text(args.get("context")),
-                 _options(args.get("options")), args.get("allowMultiple") is True, batch)
+                 _options(args.get("options")), batch)
 
 
 def _text(value: object) -> str | None:
@@ -402,7 +411,10 @@ class PiNative:
     yet has no entry, which says nothing, as `unknown` does."""
 
     def __init__(self, ctx: "Context", *, root: Path = PI_ROOT, remote: bool = True,
-                 run: Callable[..., Awaitable[RunResult]] = run_json) -> None:
+                 run: Callable[..., Awaitable[RunResult]] | None = None) -> None:
+        """`root` holds the sessions' directories of this host; `remote` says whether the remotes are read at all;
+        `run` is the runner of the remote command, the context's own, as it stands at each call, where none is
+        given."""
         self._ctx, self._root, self._remote, self._run = ctx, root, remote, run
         self._readings: dict[str, Reading] = {}
         self._at: dict[str, float] = {}  # by session id: when the read that its reading stands by began
@@ -481,7 +493,8 @@ class PiNative:
             if argv is None:
                 found = {session_id: (None, None, unknown("no-destination")) for session_id in wanted}
             else:
-                result = await self._run(argv, stdin=REMOTE_SCRIPT, timeout=REMOTE_TIMEOUT_S)
+                runner = self._ctx.run if self._run is None else self._run
+                result = await runner(argv, stdin=REMOTE_SCRIPT, timeout=REMOTE_TIMEOUT_S)
                 found = remote_readings(result, wanted, self._far)
                 if result.code != 0 or result.timed_out:
                     log_event("pinative.remote_failed", host=host, code=result.code, timed_out=result.timed_out)

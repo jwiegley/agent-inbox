@@ -27,6 +27,7 @@ if TYPE_CHECKING:  # the engine and the holds take a context, so their modules a
     from agent_inbox.holds import Holds
     from agent_inbox.notify.notifier import Notifier
     from agent_inbox.notify.webpush import Vapid
+    from agent_inbox.readers.pinative import PiNative
     from agent_inbox.sources import Sources
 
 
@@ -101,6 +102,9 @@ class Context:
     # The model's readings of the chats' newest agent turns (the contracts' C1.8, rule 11): None while gateway.toml's
     # `asks_model` is `off`, as it always is in development, and the fixed rule alone then says what asks.
     asks: AsksReader | None = None
+    # The reader of the Pi sessions' own files (C8.13), which keeps in the background what each listed Pi session's
+    # file says of a pending `ask_user` call: None reads none, and no such call is then an item.
+    pinative: PiNative | None = None
 
     def attach_health(self, health: Health) -> None:
         """Make `health` the gateway's (Task 36): its snapshot at the clock's time as `health`, which sync and the event
