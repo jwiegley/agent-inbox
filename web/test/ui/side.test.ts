@@ -570,7 +570,7 @@ describe("a session's detail (S10.6)", () => {
     press(back);
     // The foot: Pane and Chat, each a button that does its hand's work.
     const pane = byTestId(drawn, "detail-pane"), chat = byTestId(drawn, "detail-chat");
-    expect([pane.tag, textOf(pane), pane.props.disabled, chat.tag, textOf(chat), chat.props.disabled, chat.props.class]).toEqual(["button", "Pane", undefined, "button", "Chat",
+    expect([pane.tag, textOf(pane), pane.props.disabled, chat.tag, textOf(chat), chat.props.disabled, chat.props.class]).toEqual(["button", "Terminal view", undefined, "button", "Chat",
       undefined, "btn btn--primary"]);
     press(pane);
     press(chat);
@@ -1264,7 +1264,11 @@ describe("the pane's screen (S6.9; the design, 7.8; the addendum, 4.14)", () => 
     expect([bar.tag, back.tag, back.props["aria-label"], back.props.class, (back.children[0] as El).props["data-icon"]]).toEqual(["header", "button", "Back", "btn btn--icon btn--quiet", "back"]);
     const [title] = all([bar], (el) => el.tag === "h1") as [El];
     // The heading names the session beside `Pane` (J63): the word, a space, and the name it is handed, in a span of its own.
-    expect([title.props.class, title.props["data-testid"], title.props.tabindex, textOf(title)]).toEqual(["bar-title", "pane-title", -1, "Pane ares-pipeline"]);
+    expect([title.props.class, title.props["data-testid"], title.props.tabindex, textOf(title)]).toEqual(["bar-title", "pane-title", -1, "Terminal view ares-pipeline"]);
+    // Directly under the title, in the bar, one line says what the screen is (the owner's ruling of 2026-11-30): a picture, which takes no typing.
+    const note = byTestId([bar], "pane-note");
+    expect([note.tag, note.props.class, textOf(note), bar.children.at(-1)]).toEqual(["p", "pane-note option-reason",
+      "A read-only picture of the session's terminal. To type, use the terminal itself.", note]);
     const named = byTestId([title], "pane-session");
     expect([named.tag, textOf(named)]).toEqual(["span", "ares-pipeline"]);
     expect([copy.tag, textOf(copy), copy.props.disabled, (copy.children[0] as El).props["data-icon"]]).toEqual(["button", "Copy", undefined, "copy"]);
@@ -1294,7 +1298,7 @@ describe("the pane's screen (S6.9; the design, 7.8; the addendum, 4.14)", () => 
   it("thePanesHeadingReadsPaneAndPositronItemForASessionCoreNamesSo", () => {
     const drawn = paneScreenOf(null, { name: "Positron item" });
     const [title] = all(drawn, (el) => el.tag === "h1") as [El];
-    expect([title.props["data-testid"], textOf(title), textOf(byTestId([title], "pane-session"))]).toEqual(["pane-title", "Pane Positron item", "Positron item"]);
+    expect([title.props["data-testid"], textOf(title), textOf(byTestId([title], "pane-session"))]).toEqual(["pane-title", "Terminal view Positron item", "Positron item"]);
   });
 
   // X4 of W4's fix wave: the box says that it is a region which scrolls by
@@ -1387,12 +1391,12 @@ describe("the pane's screen (S6.9; the design, 7.8; the addendum, 4.14)", () => 
     const first = screenIn(tab()), second = screenIn(tab());
     first.setShown(true); await settle(); second.setShown(true); await settle();
     const view = second.view.get();
-    expect([first.view.get().turn, view.turn, view.elsewhere]).toEqual(["reading", "elsewhere", "The pane is open in another window."]);
+    expect([first.view.get().turn, view.turn, view.elsewhere]).toEqual(["reading", "elsewhere", "The terminal view is open in another window."]);
     const done: string[] = [];
     const drawn = paneScreenOf(view, {}, { atFoot: false, onShowHere: () => void done.push("here") });
     expect((drawn[0] as El).props["data-turn"]).toBe("elsewhere");
     const line = byTestId(drawn, "pane-elsewhere"), here = byTestId(drawn, "pane-show-here");
-    expect([line.tag, line.props.class, textOf(line)]).toEqual(["p", "empty", "The pane is open in another window."]);
+    expect([line.tag, line.props.class, textOf(line)]).toEqual(["p", "empty", "The terminal view is open in another window."]);
     expect([here.tag, textOf(here), here.props.class, here.props.disabled]).toEqual(["button", "Show it here", "btn btn--primary", undefined]);
     press(here);
     expect(done).toEqual(["here"]);

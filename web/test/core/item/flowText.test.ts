@@ -145,7 +145,7 @@ const ACCEPTED = { hold_id: H, due_at: "2026-11-07T22:20:08.000Z", op: "answer",
 
 // The lines the cases name more than once.
 const NOT_SENT = "Not sent \u00B7 Send", UNCERTAIN = "Uncertain: check the session", OFFLINE = "Offline", RECORDED = "\u2713 Recorded";
-const ONE_LINE = "One line only: no line break or tab.", NEEDS_PANE = "Needs the pane for now", PANE = "Answer in the pane.";
+const ONE_LINE = "One line only: no line break or tab.", NEEDS_PANE = "The inbox cannot answer this yet: the director's router is not approved", PANE = "Answer at the terminal.";
 const CHANGED = "Item changed: look again.", TOO_LATE = "Too late to undo: already sent.", ASKS_COMMAND = "Send as a command?";
 const MISMATCH = "Not sent: the typed text did not match; nothing entered", UNCONFIRMED = "\u26A0 Unconfirmed: check the pane";
 const REPLIED = "Replied \u00B7 ares-pipeline \u00B7 Undo", CHAT_HELD = "Chat \u00B7 ares-pipeline \u00B7 Undo";
@@ -385,7 +385,7 @@ describe("Reply, the held Chat and the other writes: the plan's own cases", () =
 
   it("aStewardsConditionTravelsOnTheAnswerCall", async () => {
     const steward = new ItemCopies().show(item("steward-ready"));
-    expect(await flow.reply(steward, "only on the staging lock")).toEqual({ type: "refused", line: "Needs the pane for now" });   // no Reply call carries a letter
+    expect(await flow.reply(steward, "only on the staging lock")).toEqual({ type: "refused", line: NEEDS_PANE });   // no Reply call carries a letter
     f.on("POST", "/v1/items/stq:ingest-steward:ingest-2/answer", { status: 202, json: { ...ACCEPTED, target: "stq:ingest-steward:ingest-2" } });
     await flow.answer(steward, "A", "only on the staging lock", "screen");
     expect(f.requests.length).toBe(1);

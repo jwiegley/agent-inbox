@@ -30,7 +30,7 @@ import { answerBar, offersContext, offlineLine, optionButtons, standsUnderTheScr
 import type { AnswerBar, EscapeButton, OptionButton, TypeSize } from "../../../src/core/item/answerBar";
 import { chatAction, replyAction } from "../../../src/core/item/escapeAction";
 import { headerLines } from "../../../src/core/item/headerLine";
-import { collapsedPanel, itemScreen, shownScreen } from "../../../src/core/item/itemScreen";
+import { collapsedPanel, itemScreen, optionsReason, shownScreen } from "../../../src/core/item/itemScreen";
 import type { ItemScreen, ShownScreen } from "../../../src/core/item/itemScreen";
 import * as L from "../../../src/core/lines";
 import { NO_MARKS } from "../../../src/core/stream/local";
@@ -82,6 +82,8 @@ const NOTICE = "page:0123456789abcdef0123456789abcdef", ANSWERED = "qna:e1e2e3e4
 const NOT_READY_LINE = "Answer in the pane or on Discord: the steward has not read the app's label yet";
 const PANE_LINE = "Needs the pane until the router can answer this dialog";
 const PANE_FOR_NOW = "Needs the pane for now";
+// The reason the client itself gives an escape that hera enables and this app does not carry (lines.ts, needsThePaneForNow), in the words hera now serves for the same.
+const NOT_CARRIED = "The inbox cannot answer this yet: the director's router is not approved";
 const ZEROS = "0".repeat(64);
 
 // The item `id` of stream-basic, and its routine poll with three enabled
@@ -208,7 +210,7 @@ describe("the plan's own cases", () => {
     expect(answerBar(changed, poll, "standard", NO_MARKS)).toEqual({ type: "changed" });
     expect(answerBar(changed, poll, "standard", { ...NO_MARKS, sending: new Set([id]), sendingLines: new Map([[id, "Sending 1"]]) })).toEqual({ type: "settled", line: "Sending 1" });
     expect(answerBar(item("c17-positron"), null, "standard", NO_MARKS)).toEqual({ type: "loading" });
-    expect(answerBar(item("c17-poll", { kind: "survey" }), null, "standard", NO_MARKS)).toEqual({ type: "needsPane", reason: "Answer in the pane." });
+    expect(answerBar(item("c17-poll", { kind: "survey" }), null, "standard", NO_MARKS)).toEqual({ type: "needsPane", reason: "Answer at the terminal." });
     expect(answerBar(poll, null, "standard", { ...NO_MARKS, queued: new Set([id]) })).toEqual({ type: "settled", line: "Queued: sends when hera answers" });
     expect(answerBar(item("notice-stall"), null, "standard", NO_MARKS)).toEqual({ type: "notice", chat: null });
   });
@@ -273,9 +275,9 @@ describe("ItemScreenTests.swift", () => {
     expect(bar(poll(), { version: another(poll()) })).toEqual({ type: "changed" });
     const gone = poll({ stream: null, reason: { code: "answered_in_pane", text: "Answered in the pane: 2", at: "2026-11-07T22:20:05.000Z" } });
     expect(bar(gone)).toEqual({ type: "resolved", line: "Answered in the pane: 2" });
-    expect(bar(poll({ kind: "survey" }))).toEqual({ type: "needsPane", reason: "Answer in the pane." });
+    expect(bar(poll({ kind: "survey" }))).toEqual({ type: "needsPane", reason: "Answer at the terminal." });
     expect(panel(bar(poll({ fingerprint: null }))), "a router card without its fingerprint, as the gateway reads it").not.toBeNull();
-    expect(bar(poll({ options: null })), "an item with no document").toEqual({ type: "needsPane", reason: "Answer in the pane." });
+    expect(bar(poll({ options: null })), "an item with no document").toEqual({ type: "needsPane", reason: "Answer at the terminal." });
   });
 
   // The screen agrees with the row on an id already sending or queued.
@@ -323,7 +325,7 @@ describe("ItemScreenContractTests.swift", () => {
       question: "Write the migration for file (2) only, or both?", command: null, defaultLine: "No deadline. The session waits.",
       bar: { type: "options", buttons, moreSheet: null, reply: escapeButton("Reply", false, PANE_FOR_NOW), chat: escapeButton("Chat", false, PANE_FOR_NOW),
         more: null, style: "stacked", armed: false },
-      optionsBlock: buttons, context: null, contextFormat: "markdown", step: null,
+      optionsBlock: buttons, optionsReason: null, context: null, contextFormat: "markdown", contextIsCapture: false, step: null,
     };
     expect(screen(poll())).toEqual(expected);
   });
@@ -391,7 +393,7 @@ describe("ItemScreenContractTests.swift", () => {
     expect([shownScreen.context, shownScreen.contextFormat]).toEqual([context, "pane"]);
 
     const unknown = screen(poll({ context, context_format: "rtf" }));
-    expect(unknown.bar).toEqual({ type: "needsPane", reason: "Answer in the pane." });
+    expect(unknown.bar).toEqual({ type: "needsPane", reason: "Answer at the terminal." });
     expect([unknown.context, unknown.contextFormat]).toEqual([context, "rtf"]);
     expect([screen(sample(NOTICE)).context, screen(sample(NOTICE)).contextFormat]).toEqual([null, "pane"]);
   });
@@ -423,13 +425,13 @@ describe("ItemScreenContractTests.swift", () => {
       { name: "out of the stream", change: (of) => ({ ...of, stream: null, reason: { code: "superseded", text: "Superseded", at: "2026-11-07T22:19:00.000Z" } }),
         changed: false, bar: { type: "resolved", line: "Superseded" } },
       { name: "a changed digest", change: same, changed: true, bar: { type: "changed" } },
-      { name: "an unknown value", change: (of) => ({ ...of, kind: "survey" }), changed: false, bar: { type: "needsPane", reason: "Answer in the pane." } },
+      { name: "an unknown value", change: (of) => ({ ...of, kind: "survey" }), changed: false, bar: { type: "needsPane", reason: "Answer at the terminal." } },
       { name: "the gateway's mark", change: (of) => marked(of, { needs_pane: PANE_LINE }), changed: false, bar: { type: "needsPane", reason: PANE_LINE } },
       { name: "withheld", change: withheldForm, changed: false, bar: { type: "loading" } },
-      { name: "no document", change: (of) => ({ ...of, options: null }), changed: false, bar: { type: "needsPane", reason: "Answer in the pane." } },
+      { name: "no document", change: (of) => ({ ...of, options: null }), changed: false, bar: { type: "needsPane", reason: "Answer at the terminal." } },
       { name: "uncertain", change: (of) => ({ ...of, state: "uncertain", answer: answer("uncertain", "Uncertain: check the session") }), changed: false,
         bar: { type: "settled", line: "Uncertain: check the session" } },
-      { name: "re-reading", change: (of) => marked(of, { rereading: true }), changed: false, bar: { type: "settled", line: "Changed in the pane: re-reading" } },
+      { name: "re-reading", change: (of) => marked(of, { rereading: true }), changed: false, bar: { type: "settled", line: "Changed at the terminal: re-reading" } },
     ];
     rules.forEach((rule, place) => {
       let made = poll();
@@ -444,7 +446,7 @@ describe("ItemScreenContractTests.swift", () => {
     });
 
     // A notice and a steward question that has not read its labels come after all of those.
-    const rereading = { type: "settled", line: "Changed in the pane: re-reading" };
+    const rereading = { type: "settled", line: "Changed at the terminal: re-reading" };
     expect(bar(marked(sample(NOTICE), { rereading: true }))).toEqual(rereading);
     expect(bar(marked(sample(NOT_READY), { rereading: true }))).toEqual(rereading);
     expect(bar(marked(sample(NOT_READY), { needs_pane: PANE_LINE }))).toEqual({ type: "needsPane", reason: PANE_LINE });
@@ -539,7 +541,7 @@ describe("ItemScreenContractTests.swift", () => {
       ["answer by", (of) => ({ ...of, answer: answer("held", null, "robot") })],
       ["receipt state", (of) => ({ ...of, answer: answer("pending", null) })],
     ];
-    const pane = { type: "needsPane", reason: "Answer in the pane." };
+    const pane = { type: "needsPane", reason: "Answer at the terminal." };
     for (const [field, change] of unknowns) {
       expect(bar(change(poll())), "an unknown " + field).toEqual(pane);
       expect(bar(marked(change(poll()), { needs_pane: PANE_LINE })), "an unknown " + field + " comes before the gateway's mark").toEqual(pane);
@@ -570,7 +572,7 @@ describe("ItemScreenContractTests.swift", () => {
     expect(bar(poll({ state: "not_applied", answer: answer("not_applied", notApplied) }))).toEqual({ type: "settled", line: notApplied });
 
     expect(bar(marked(poll(), { rereading: true }))).toEqual({ type: "settled", line: L.changedInThePane });
-    expect(L.changedInThePane).toBe("Changed in the pane: re-reading");
+    expect(L.changedInThePane).toBe("Changed at the terminal: re-reading");
     for (const state of ["open", "refused"]) expect(panel(bar(poll({ state }))), state + " in the stream is answered again").not.toBeNull();
   });
 
@@ -580,7 +582,7 @@ describe("ItemScreenContractTests.swift", () => {
       [escape(true, "conductor"), escapeButton("Chat", true, null)],
       [escape(true, "discussion"), escapeButton("Chat", true, null)],
       [escape(true, "router-chat"), escapeButton("Chat", true, null)],
-      [escape(false, "conductor", "Chat with this session in the pane for now."), escapeButton("Chat", false, "Chat with this session in the pane for now.")],
+      [escape(false, "conductor", "Chat with this session at the terminal for now."), escapeButton("Chat", false, "Chat with this session at the terminal for now.")],
     ];
     for (const [given, expected] of table)
       expect(bar(escaping(sample(NOTICE), { chat: given })), JSON.stringify(given)).toEqual({ type: "notice", chat: expected });
@@ -590,9 +592,9 @@ describe("ItemScreenContractTests.swift", () => {
   it("aStewardThatHasNotReadItsLabelsOffersMoreAndThePane", () => {
     const noReason = bar(withOptions(sample(NOT_READY), (one) => ({ ...one, disabled_reason: null })));
     if (noReason.type !== "stewardNotReady") throw new Error("not ready without a reason: " + noReason.type);
-    expect(noReason.reason).toBe("Answer in the pane.");
+    expect(noReason.reason).toBe("Answer at the terminal.");
     expect(noReason.buttons.every((b) => !b.enabled)).toBe(true);
-    expect(L.answerInThePane).toBe("Answer in the pane.");
+    expect(L.answerInThePane).toBe("Answer at the terminal.");
 
     expect(bar(escaping(sample(NOT_READY), { more: null }))).toEqual({ type: "stewardNotReady", reason: NOT_READY_LINE,
       buttons: [button("A", "pin", { enabled: false, reason: NOT_READY_LINE }), button("B", "follow unstable", { enabled: false, reason: NOT_READY_LINE })],
@@ -700,8 +702,8 @@ describe("ItemScreenContractTests.swift", () => {
       [escape(true, "steward-condition"), escapeButton("Reply (letter, condition)", true, null)],
       [escape(true, "steward-condition", "stale"), escapeButton("Reply (letter, condition)", true, null)],
       [escape(true, "router-text"), escapeButton("Reply", true, null)],
-      [escape(true, "discussion"), escapeButton("Reply", false, PANE_FOR_NOW)],
-      [escape(true, null), escapeButton("Reply", false, PANE_FOR_NOW)],
+      [escape(true, "discussion"), escapeButton("Reply", false, NOT_CARRIED)],
+      [escape(true, null), escapeButton("Reply", false, NOT_CARRIED)],
       [escape(false, "steward-condition", NOT_READY_LINE), escapeButton("Reply (letter, condition)", false, NOT_READY_LINE)],
       [escape(false, null), escapeButton("Reply", false, null)],
     ];
@@ -713,10 +715,10 @@ describe("ItemScreenContractTests.swift", () => {
     // value outside reply's list (C1.2), so the whole item needs the pane.
     for (const via of ["conductor", "telepathy"]) {
       const given = escape(true, via);
-      expect(bar(escaping(poll(), { reply: given })), via).toEqual({ type: "needsPane", reason: "Answer in the pane." });
-      expect(bar(escaping(sample(READY), { reply: given })), "a steward's " + via).toEqual({ type: "needsPane", reason: "Answer in the pane." });
+      expect(bar(escaping(poll(), { reply: given })), via).toEqual({ type: "needsPane", reason: "Answer at the terminal." });
+      expect(bar(escaping(sample(READY), { reply: given })), "a steward's " + via).toEqual({ type: "needsPane", reason: "Answer at the terminal." });
     }
-    expect(L.needsThePaneForNow).toBe(PANE_FOR_NOW);
+    expect(L.needsThePaneForNow).toBe(NOT_CARRIED);
   });
 
   it("chatIsEnabledWhereTheAppCarriesIt", () => {
@@ -727,7 +729,7 @@ describe("ItemScreenContractTests.swift", () => {
       [escape(true, "router-chat"), escapeButton("Chat", true, null)],
       [escape(true, "no-then-chat"), escapeButton("Chat (No, then chat)", true, null)],
       [escape(false, "no-then-chat", PANE_FOR_NOW), escapeButton("Chat (No, then chat)", false, PANE_FOR_NOW)],
-      [escape(true, null), escapeButton("Chat", false, PANE_FOR_NOW)],
+      [escape(true, null), escapeButton("Chat", false, NOT_CARRIED)],
       [escape(false, "conductor"), escapeButton("Chat", false, null)],
     ];
     for (const [given, expected] of table)
@@ -735,14 +737,14 @@ describe("ItemScreenContractTests.swift", () => {
     // A chat by a steward's condition, or by a way this build does not know,
     // is a value outside chat's list (C1.2), so the whole item needs the pane.
     for (const via of ["steward-condition", "smoke-signal"])
-      expect(bar(escaping(sample(YESNO), { chat: escape(true, via) })), via).toEqual({ type: "needsPane", reason: "Answer in the pane." });
+      expect(bar(escaping(sample(YESNO), { chat: escape(true, via) })), via).toEqual({ type: "needsPane", reason: "Answer at the terminal." });
   });
 
   it("moreIsAStewardQuestionsAndGoesByTheConductor", () => {
     const table: [Escape | null, EscapeButton | null][] = [
       [null, null],
       [escape(true, "conductor"), escapeButton("More", true, null)],
-      [escape(true, null), escapeButton("More", false, PANE_FOR_NOW)],
+      [escape(true, null), escapeButton("More", false, NOT_CARRIED)],
       [escape(false, "conductor", NOT_READY_LINE), escapeButton("More", false, NOT_READY_LINE)],
     ];
     for (const [given, expected] of table)
@@ -750,7 +752,7 @@ describe("ItemScreenContractTests.swift", () => {
     // More by a discussion, or by a way this build does not know, is a value
     // outside more's list (C1.2), so the whole item needs the pane.
     for (const via of ["discussion", "relay"])
-      expect(bar(escaping(sample(READY), { more: escape(true, via) })), via).toEqual({ type: "needsPane", reason: "Answer in the pane." });
+      expect(bar(escaping(sample(READY), { more: escape(true, via) })), via).toEqual({ type: "needsPane", reason: "Answer at the terminal." });
     const notSteward = escaping(poll(), { more: escape(true, "conductor") });
     expect(panel(bar(notSteward)), "the poll still offers its options").not.toBeNull();
     expect(panel(bar(notSteward))?.more, "More is a steward question's alone").toBeNull();
@@ -765,7 +767,7 @@ describe("ItemScreenContractTests.swift", () => {
     // A newer gateway's way of carrying a chat.
     const routerForm = escaping(sample(YESNO), { chat: escape(true, "router-form") });
     expect(hasUnknownValues(routerForm)).toBe(true);
-    expect(bar(routerForm)).toEqual({ type: "needsPane", reason: "Answer in the pane." });
+    expect(bar(routerForm)).toEqual({ type: "needsPane", reason: "Answer at the terminal." });
     const vias = ["router-text", "discussion", "steward-condition", "router-chat", "conductor", "no-then-chat", "router-form"];
     const escapes: [keyof Escapes, string[]][] = [
       ["reply", ["router-text", "discussion", "steward-condition"]],
@@ -922,7 +924,7 @@ describe("ItemScreenContractTests.swift", () => {
     expect(L.changedShowNewVersion).toBe("Changed \u00B7 Show new version");
     expect(L.confirmDrop("nix-4")).toBe("Confirm: drop nix-4.");
     expect(L.commandClipped).toBe("command clipped");
-    expect(L.answerInThePaneHeading).toBe("Answer in the pane");
+    expect(L.answerInThePaneHeading).toBe("Answer at the terminal");
   });
 
   // A chat's pinned panel, collapsed while John writes, keeps a screen's
@@ -958,7 +960,7 @@ describe("ItemScreenContractTests.swift", () => {
     const under: AnswerBar[] = [{ type: "settled", line: "Sending 1" }, { type: "resolved", line: "Answered 1 \u00B7 4 s" }, { type: "notice", chat: null },
       { type: "notice", chat: chatButton }];
     expect(under.map(standsUnderTheScroll)).toEqual([true, true, true, true]);
-    const within: AnswerBar[] = [{ type: "changed" }, { type: "loading" }, { type: "needsPane", reason: "Answer in the pane." },
+    const within: AnswerBar[] = [{ type: "changed" }, { type: "loading" }, { type: "needsPane", reason: "Answer at the terminal." },
       { type: "stewardNotReady", reason: "not ready", buttons: [], more: null, style: "stacked" },
       { type: "options", buttons: [], moreSheet: null, reply: null, chat: chatButton, more: null, style: "fullWidth", armed: false }];
     expect(within.map(standsUnderTheScroll)).toEqual([false, false, false, false, false]);
@@ -981,7 +983,7 @@ describe("EscapeActionContractTests.swift", () => {
     const reply = (of: Item): EscapeButton | null => panel(bar(of))?.reply ?? null;
     const card = from(DIALOG, POLL);
     expect(reply(card)).toEqual(escapeButton("Reply", true, null));
-    expect(reply(escaping(card, { reply: escape(true, "discussion") }))).toEqual(escapeButton("Reply", false, PANE_FOR_NOW));
+    expect(reply(escaping(card, { reply: escape(true, "discussion") }))).toEqual(escapeButton("Reply", false, NOT_CARRIED));
     expect(reply(escaping(card, { reply: escape(false, "router-text", "x") }))).toEqual(escapeButton("Reply", false, "x"));
     const dialog = from(DIALOG, "qna:4e7a1c9b0d2f");
     expect(panel(bar(dialog)), "the dialog offers its options").not.toBeNull();
@@ -1210,8 +1212,8 @@ describe("the answer bar and the screen, on what no Swift test holds", () => {
   });
 
   it("a kept snapshot that hera has since replaced needs the pane, whatever it offered", () => {
-    expect(bar(poll({ superseded: true }))).toEqual({ type: "needsPane", reason: "Answer in the pane." });
-    expect(bar(sample(NOTICE, { superseded: true }))).toEqual({ type: "needsPane", reason: "Answer in the pane." });
+    expect(bar(poll({ superseded: true }))).toEqual({ type: "needsPane", reason: "Answer at the terminal." });
+    expect(bar(sample(NOTICE, { superseded: true }))).toEqual({ type: "needsPane", reason: "Answer at the terminal." });
   });
 
   it("the offline line is the bar's and the item's, whatever version the screen shows", () => {
@@ -1242,6 +1244,41 @@ describe("the answer bar and the screen, on what no Swift test holds", () => {
     for (const other of others) expect(collapsedPanel(risky, other), other.type).toEqual({ command, wholeQuestion: false });
     // The command kept is the screen's own, not a copy cut or changed.
     expect(collapsedPanel(risky, risky.bar).command).toBe(risky.command);
+  });
+
+  // The owner's ruling of 2026-11-30, on a question he could not answer on
+  // his phone. A context captured raw from a terminal repeats the question
+  // and its options, so the screen marks it as a capture, which is drawn
+  // under the options and shut; a context in any other format is none. The
+  // options are all in the block, whether they can be pressed or not, each
+  // with its whole description; and where one is disabled the block has one
+  // line that says why: the reason the disabled ones share, else the item's
+  // `needs_pane` mark, else none.
+  it("a terminal's capture is marked so, and disabled options are listed with their one reason", () => {
+    const base = poll().options![0]!;
+    const off = (key: string, label: string, reason: string | null, description: string | null = null) =>
+      ({ ...base, key, label, description, recommended: false, enabled: false, disabled_reason: reason });
+    const on = (key: string, label: string) => ({ ...base, key, label, description: null, recommended: false, enabled: true, disabled_reason: null });
+    const pane = (needs: string | null, options: Item["options"], format = "pane") =>
+      screen(poll({ context: "Continue?\n1. Yes, finish the checkpoint\n2. Keep paused", context_format: format, options, marks: { ...poll().marks, needs_pane: needs } }));
+    const served = "The inbox cannot answer this yet: the director's router is not approved";
+    const both = [off("1", "Yes, finish the checkpoint", served, "Writes the checkpoint,\nthen stops."), off("2", "Keep paused", served)];
+    const captured = pane("Needs the pane for now", both);
+    expect([captured.contextIsCapture, captured.context, captured.contextFormat]).toEqual([true, "Continue?\n1. Yes, finish the checkpoint\n2. Keep paused", "pane"]);
+    expect(captured.optionsBlock.map((option) => [option.key, option.label, option.detail, option.enabled])).toEqual([
+      ["1", "Yes, finish the checkpoint", "Writes the checkpoint,\nthen stops.", false], ["2", "Keep paused", null, false]]);
+    expect(captured.optionsReason).toBe(served);
+    // Any other format is no capture, and neither is an item with no context.
+    expect([pane(null, both, "markdown").contextIsCapture, pane(null, both, "gateway").contextIsCapture, screen(poll({ context: null, context_format: "pane" })).contextIsCapture]).toEqual([false, false, false]);
+    // The reason: the one the disabled options share; where they share none, or carry none, the item's mark; and none where nothing says.
+    expect(optionsReason(both, "the mark")).toBe(served);
+    expect(optionsReason([off("1", "A", "one"), off("2", "B", "another")], "the mark")).toBe("the mark");
+    expect(optionsReason([off("1", "A", null), off("2", "B", null)], "the mark")).toBe("the mark");
+    expect(optionsReason([off("1", "A", "one"), off("2", "B", null)], null)).toBeNull();
+    // Mixed: the enabled option's reason is not asked for, and the disabled one's is the line.
+    expect(optionsReason([on("1", "A"), off("2", "B", "not now")], null)).toBe("not now");
+    expect([optionsReason([on("1", "A"), on("2", "B")], "the mark"), optionsReason([], "the mark")]).toEqual([null, null]);
+    expect(screen(poll()).optionsReason).toBeNull();
   });
 
   it("the screen changes nothing of the item it is given", () => {

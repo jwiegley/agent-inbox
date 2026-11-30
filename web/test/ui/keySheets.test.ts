@@ -55,7 +55,7 @@ describe("the key map's sheet (section 8; the addendum, section 7)", () => {
     expect(groups.map((group) => {
       const [title] = withId(group, "key-group-title");
       return [title!.tag, title!.props.class, textOf(title!)];
-    })).toEqual([["h3", "label", "Anywhere"], ["h3", "label", "Stream"], ["h3", "label", "Item"], ["h3", "label", "Chat"], ["h3", "label", "Fleet"], ["h3", "label", "Pane"]]);
+    })).toEqual([["h3", "label", "Anywhere"], ["h3", "label", "Stream"], ["h3", "label", "Item"], ["h3", "label", "Chat"], ["h3", "label", "Fleet"], ["h3", "label", "Terminal view"]]);
   });
 
   // It holds no list of its own (the addendum, section 7): every row is one of core's screen, in its order.

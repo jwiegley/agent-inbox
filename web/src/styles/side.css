@@ -398,3 +398,15 @@
   flex-direction: column;
   padding-bottom: var(--inset-b);
 }
+
+/* The terminal view's one line under its title (the owner's ruling of
+   2026-11-30): the bar's second line, as wide as the bar, so that the side
+   screen's rows stay as they are. */
+.side > .bar:has(> .pane-note) {
+  flex-wrap: wrap;
+}
+
+.pane-note {
+  flex: 0 0 100%;
+  padding-block-end: var(--s-3);
+}

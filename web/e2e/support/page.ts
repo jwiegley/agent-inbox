@@ -616,7 +616,8 @@ export async function chatNeedsThePane(page: Page): Promise<void> {
   const chat = page.getByTestId("escape-chat"), reason = page.getByTestId("escape-reason");
   await expect(chat).toHaveText("Chat");
   await expect(chat).toBeDisabled();
-  await expect(reason).toHaveText("Needs the pane for now");
+  // hera's own words, shown as served: the reason as it was, or as it reads once the gateway says why (2026-11-30).
+  await expect(reason).toHaveText(/^(Needs the pane for now|The inbox cannot answer this yet: the director's router is not approved)$/);
   expect(await chat.getAttribute("aria-describedby")).toBe(await reason.getAttribute("id"));
 }
 

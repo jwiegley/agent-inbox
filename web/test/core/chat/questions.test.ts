@@ -497,7 +497,7 @@ describe("the questions pinned over a chat's composer: the stillness of the bott
     // A steward's bar that is not ready: its options and its reason. A bar that needs the pane: its reason.
     const notReady = (reason: string, enabled: boolean): AnswerBar => ({ type: "stewardNotReady", reason, buttons: [button("a", { enabled })], more: null, style: "stacked" });
     expect(new Set([barFace(notReady("Not ready", false), null), barFace(notReady("Still reading", false), null), barFace(notReady("Not ready", true), null)]).size).toBe(3);
-    expect(barFace({ type: "needsPane", reason: "Answer in the pane." }, null)).not.toBe(barFace({ type: "needsPane", reason: "It asks for a file." }, null));
+    expect(barFace({ type: "needsPane", reason: "Answer at the terminal." }, null)).not.toBe(barFace({ type: "needsPane", reason: "It asks for a file." }, null));
     // The settled and the resolved lines carry ages and outcomes that a drawing reads again: only the bar's type is in the face.
     expect(barFace({ type: "settled", line: "Recorded 2m ago" }, null)).toBe(barFace({ type: "settled", line: "Recorded 3m ago" }, null));
     expect(barFace({ type: "resolved", line: "Answered elsewhere" }, null)).toBe(barFace({ type: "resolved", line: "Dropped" }, null));
@@ -789,10 +789,10 @@ describe("the questions pinned over a chat's composer: a version that could not 
     // No refresh is asked of the list here: the session tells it of the mark.
     await session.changed(change({ items: [POLL], unread: [POLL] }));
     const marked = only();
-    expect([marked.screen.bar, marked.shown!.item.superseded, marked.shown!.item.rev]).toEqual([{ type: "needsPane", reason: "Answer in the pane." }, true, 1]);
+    expect([marked.screen.bar, marked.shown!.item.superseded, marked.shown!.item.rev]).toEqual([{ type: "needsPane", reason: "Answer at the terminal." }, true, 1]);
     await clock.advance(SETTLE_MS);
     expect([only().waits, await questions.tapOption(POLL, "1")]).toEqual([false, null]);
-    expect(await session.flow.answer(only().shown!, "1", null, "screen")).toEqual({ type: "refused", line: "Answer in the pane." });
+    expect(await session.flow.answer(only().shown!, "1", null, "screen")).toEqual({ type: "refused", line: "Answer at the terminal." });
     await settle(); questions.refresh(chat, false); questions.refresh(chat, false); await settle();
     expect([posts(), readsOf(POLL), only().screen.bar.type], "asked whole again, once").toEqual([[], 3, "needsPane"]);
     // The read made after the mark decodes: its copy is the item as hera holds it.
@@ -1267,7 +1267,7 @@ describe("the questions pinned over a chat's composer: what a pinned panel offer
   it("everyOtherBarIsPinnedAsItIs", async () => {
     await drawn(chatItem());
     const question = only();
-    for (const bar of [{ type: "needsPane", reason: "Answer in the pane." }, { type: "settled", line: "Sending 1" }, { type: "resolved", line: "Answered in the pane: 2" },
+    for (const bar of [{ type: "needsPane", reason: "Answer at the terminal." }, { type: "settled", line: "Sending 1" }, { type: "resolved", line: "Answered in the pane: 2" },
       { type: "changed" }, { type: "loading" }] as const) expect(pinnedBar({ screen: { ...question.screen, bar } }), bar.type).toBe(bar);
   });
 

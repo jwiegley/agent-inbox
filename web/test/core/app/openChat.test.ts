@@ -89,8 +89,8 @@ describe("the one opener of a chat asked from a list (W7, Task 25)", () => {
       // An item whose Chat types into its session is no such call: refused before anything is sent, with the escape's own line.
       const sent = b.posts(b.chatOf);
       const typed: Item = { ...b.item, escapes: { ...b.item.escapes, chat: { enabled: true, via: "router-chat", reason: null } } };
-      expect(await openChatFromList(b.session, { item: typed, sessionId: null, from }), from).toEqual({ chatId: null, tag: null, line: "Needs the pane for now" });
-      expect([b.posts(b.chatOf), b.session.line.get(), b.asked], from).toEqual([sent, "Needs the pane for now", []]);
+      expect(await openChatFromList(b.session, { item: typed, sessionId: null, from }), from).toEqual({ chatId: null, tag: null, line: "The inbox cannot answer this yet: the director's router is not approved" });
+      expect([b.posts(b.chatOf), b.session.line.get(), b.asked], from).toEqual([sent, "The inbox cannot answer this yet: the director's router is not approved", []]);
       // The lines of a chat whose path cannot be had, each as the session gives it; the chat was opened, so the correction is told.
       for (const line of NO_PATH) {
         const lost = await bench({ tag: () => Promise.resolve({ tag: null, line }) });
@@ -107,8 +107,8 @@ describe("the one opener of a chat asked from a list (W7, Task 25)", () => {
     expect([fleet.asked, fleet.posts(CHATS), fleet.posts(fleet.chatOf), fleet.session.line.get()]).toEqual([["tag:" + SESSION_CHAT], 1, 0, null]);
     fleet.asked.splice(0);
     // A target with no session says so, and hera is asked nothing.
-    expect(await openChatFromList(fleet.session, { item: null, sessionId: null, from: "fleet" })).toEqual({ chatId: null, tag: null, line: "Chat with this session in the pane for now." });
-    expect([fleet.session.line.get(), fleet.posts(CHATS), fleet.asked]).toEqual(["Chat with this session in the pane for now.", 1, []]);
+    expect(await openChatFromList(fleet.session, { item: null, sessionId: null, from: "fleet" })).toEqual({ chatId: null, tag: null, line: "Chat with this session at the terminal for now." });
+    expect([fleet.session.line.get(), fleet.posts(CHATS), fleet.asked]).toEqual(["Chat with this session at the terminal for now.", 1, []]);
     fleet.f.on("POST", CHATS, RESTARTING);
     expect(await openChatFromList(fleet.session, { item: null, sessionId: IDS.andoria, from: "fleet" })).toEqual({ chatId: null, tag: null, line: "hera is restarting." });
     fleet.f.on("POST", CHATS, { fail: true });
@@ -141,7 +141,7 @@ describe("the one opener of a chat asked from a list (W7, Task 25)", () => {
     await openFleetChat(side.session, { chatSession: null, positron: false, pane: null }, () => "list", side.push);
     expect([history.session.line.get(), history.pushed, history.asked, history.session.heldChatPushed.get()]).toEqual(["hera is restarting.", [], [], HELD]);
     expect([side.session.line.get(), side.pushed, side.asked, side.posts(CHATS), side.session.heldChatPushed.get()])
-      .toEqual(["Chat with this session in the pane for now.", [], [], 1, HELD]);
+      .toEqual(["Chat with this session at the terminal for now.", [], [], 1, HELD]);
     const opened = await bench(), beside = await bench();
     await openHistoryChat(opened.session, opened.item, () => true, opened.push);
     await openFleetChat(beside.session, { chatSession: IDS.andoria, positron: false, pane: null }, () => "list", beside.push);

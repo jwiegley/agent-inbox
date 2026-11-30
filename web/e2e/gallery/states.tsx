@@ -960,7 +960,7 @@ export const STATES: readonly GalleryState[] = [
         <div class="panel-options" data-style="stacked">
           {option("1", "Rename the columns only")}
           {option("2", "Rename the columns and the sheet", { reasonId: OPTION_REASON_ID })}
-          <p class="option-reason" id={OPTION_REASON_ID}>Needs the pane for now</p>
+          <p class="option-reason" id={OPTION_REASON_ID}>The inbox cannot answer this yet: the director&apos;s router is not approved</p>
         </div>
       </div>
     ),

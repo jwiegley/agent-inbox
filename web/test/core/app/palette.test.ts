@@ -135,7 +135,7 @@ describe("the palette, on what no Swift test holds", () => {
     expect(PALETTE_ACTIONS.map(actionTitle)).toEqual([
       "Inbox", "Read", "Fleet", "Next item", "Previous item", "Open", "Back", "Search", "Inspector", "Key map",
       "Option 1", "Option 2", "Option 3", "Option 4", "Option 5", "Option 6", "Option 7", "Option 8", "Option 9",
-      "Yes", "No", "Confirm", "Reply", "Chat", "Pane", "Mark read or Done for now", "Page down", "Page up", "Undo", "Send", "Send and next",
+      "Yes", "No", "Confirm", "Reply", "Chat", "Terminal view", "Mark read or Done for now", "Page down", "Page up", "Undo", "Send", "Send and next",
     ]);
     expect(actionTitle({ type: "palette" })).toBe("Command palette");
   });

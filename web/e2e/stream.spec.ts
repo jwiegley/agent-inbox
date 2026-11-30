@@ -208,7 +208,10 @@ async function watchWhatStands(page: Page): Promise<Watching> {
       const tools = document.querySelector('[data-testid="filter-open"]');
       if (tools !== null) rows["tools"] = tools.getBoundingClientRect().top;
       for (const option of document.querySelectorAll('[data-testid="option"]')) options[option.getAttribute("data-key") ?? ""] = option.getBoundingClientRect().top;
-      for (const part of ["panel", "panel-question"]) {
+      // The pinned panel, and the question where the panel says it, above a risky item's buttons (`panel-asked`). The question that heads an
+      // item's screen is no part of the panel since the owner's ruling of 2026-11-30: it scrolls, and comes down with the item's header and
+      // context when the strip takes its room over the detail's scroller, as those always did. It is no target of a press.
+      for (const part of ["panel", "panel-asked"]) {
         const found = document.querySelector('[data-testid="' + part + '"]');
         if (found !== null) options[part === "panel" ? part : "question"] = found.getBoundingClientRect().top;
       }
@@ -496,7 +499,7 @@ test("aRowsButtonsAndMenuWithoutTouch", async ({ page }, info) => {
   // More opens the row's menu.
   await menu.getByTestId("row-more").click();
   await expect(menu.getByTestId("row-menu")).toBeVisible();
-  for (const name of ["Open pane", "Not a question", "Copy id"]) await expect(items.filter({ hasText: name })).toHaveCount(1);
+  for (const name of ["Open terminal view", "Not a question", "Copy id"]) await expect(items.filter({ hasText: name })).toHaveCount(1);
   const byMore = await items.allTextContents();
   await page.keyboard.press("Escape");
   await expect(menu.getByTestId("row-menu")).toHaveCount(0);
@@ -2731,7 +2734,7 @@ test("aRowOfAnItemBehindThePassShowsItAndItsMenuOpensThePane", async ({ fresh, g
       await openPaneFromTheMenuOf(menu);
       await expect(paneScreen).toBeVisible();
       await expect(item, "the pane stands in the item's place" + at).toHaveCount(0);
-      await expect(page.getByTestId("pane-title")).toHaveText("Pane dev-menu");
+      await expect(page.getByTestId("pane-title")).toHaveText("Terminal view dev-menu");
       expect([path(), await entries(), await state()], "the pane is an entry at the same path" + at)
         .toEqual([firstPath, behind + 2, { v: 1, item_id: first, session_id: expect.stringMatching(SESSION_ID), view: "pane" }]);
 
@@ -2856,7 +2859,7 @@ test("oneClickOnTheRowOfTheItemUnderAPaneShowsItWhereThePassMovedOnBeneath", asy
     // dev-permission's pane over its item, meanwhile: an entry at the same path, whose state names the pane.
     await openPaneFromTheMenuOf(permission);
     await expect(paneScreen).toBeVisible();
-    await expect(page.getByTestId("pane-title")).toHaveText("Pane dev-permission");
+    await expect(page.getByTestId("pane-title")).toHaveText("Terminal view dev-permission");
     const paned = await state(), stacked = await entries();
     expect([path(), paned]).toEqual([itemPath, { v: 1, item_id: under, session_id: expect.stringMatching(SESSION_ID), view: "pane" }]);
 

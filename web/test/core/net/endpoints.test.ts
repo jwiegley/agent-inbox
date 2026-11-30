@@ -722,7 +722,7 @@ describe("DialogWireContractTests.swift", () => {
     const client = new GatewayClient({ fetch: f.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout, journal: { record: async (id, kind) => { journalled.push(kind + " " + id); } } });
     f.on("POST", "/v1/items/qna:2b3b5c56de32/reply", { status: 202, text: '{"hold_id":"6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b","due_at":"2026-11-07T22:20:08.123Z","op":"reply","target":"qna:2b3b5c56de32","answer_id":null,"message_id":"' + REPLY_ID + '","replayed":false,"receipt":null}' });
-    f.on("POST", "/v1/items/qna:4e7a1c9b0d2f/chat", { status: 422, text: '{"error":{"code":"chat_unavailable","reason":"Chat with this session in the pane for now.","args":{},"retry_after_s":null}}' });
+    f.on("POST", "/v1/items/qna:4e7a1c9b0d2f/chat", { status: 422, text: '{"error":{"code":"chat_unavailable","reason":"Chat with this session at the terminal for now.","args":{},"retry_after_s":null}}' });
     const held = await client.call(reply("qna:2b3b5c56de32", { message_id: REPLY_ID, text: "x", display_digest: D, hold_ms: 0 }, REPLY_ID));
     expect([held.op, held.message_id, held.receipt]).toEqual(["reply", REPLY_ID, null]);
     const refused: unknown = await client.call(heldChat("qna:4e7a1c9b0d2f", { message_id: CHAT_ID, display_digest: D, text: null, as_command: false,

@@ -199,6 +199,22 @@
   text-align: start;
 }
 
+/* The options a row lists and has no button for (the owner's ruling of
+   2026-11-30): their own words one under another, in the place of the
+   option buttons, and under them the one line that says why. Plain text: a
+   press on them is no answer. */
+.row-listed {
+  padding-block-start: var(--s-3);
+  padding-inline: calc(6.5rem + var(--s-4) + var(--s-5)) var(--s-5);
+  overflow-wrap: anywhere;
+}
+
+.row-listed-options {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+
 /* A row's own buttons keep to the row: where they are more than its width
    holds, they go on under one another, from the row's end. */
 .stream .row-actions {

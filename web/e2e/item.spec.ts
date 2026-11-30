@@ -73,7 +73,7 @@ const ASK_READS = "**/v1/items/ask:*";
 const SHORT_WINDOW_PX = 479;
 // hera's refusal of a Chat it cannot open, by its code and its line (C11), and the browser's own line in the console for that status
 // as a test's route answers with it, whose words for 422 are Playwright's and not hera's server's.
-const CHAT_REFUSED = { status: 422, code: "chat_unavailable", line: "Chat with this session in the pane for now." };
+const CHAT_REFUSED = { status: 422, code: "chat_unavailable", line: "Chat with this session at the terminal for now." };
 const UNPROCESSABLE_LINE = "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)";
 // How long the page's passing notice has to go: it stands for 2 s, and the session takes it away at its next tick, a second apart.
 const NOTICE_GONE_MS = 8_000;
@@ -175,7 +175,13 @@ test("theItemScreenReadsAsTheDesignDrawsIt", async ({ page }, info) => {
   await expect(page.getByTestId("panel-question")).toHaveText("Which policy should be used for this evaluation?");
   await expect(page.getByTestId("panel-default")).toHaveText("No deadline. The session waits.");
   await expect(options.first()).toHaveAttribute("data-recommended", "true");
+  // The menu's context is a terminal's raw capture: it stands under the options, shut, and opens in place at its label (the owner's ruling of 2026-11-30).
+  await expect(page.getByTestId("item-context")).toHaveCount(0);
+  await expect(page.getByTestId("item-capture-toggle")).toHaveAttribute("aria-expanded", "false");
+  await page.getByTestId("item-capture-toggle").click();
   await expect(page.getByTestId("item-context")).toHaveAttribute("data-format", "pane");
+  await page.getByTestId("item-capture-toggle").click();
+  await expect(page.getByTestId("item-context")).toHaveCount(0);
   await expect(page.getByTestId("item-position")).toHaveText(/^\d+ of \d+$/);
 
   // Under 700 CSS pixels the item's screen is the one pane, and the list is behind it.
@@ -294,7 +300,7 @@ test("thePaneTheChatAndTheSessionOpenTheirLaterScreens", async ({ page }, info) 
   // count again, and stays so no longer than that read takes.
   await expect(page).toHaveTitle(INBOX_TITLE, { timeout: LIVE_WAIT_MS });
   // And the pane's heading names its session beside `Pane` (J63), by that same read.
-  await expect(page.getByTestId("pane-title")).toHaveText("Pane dev-menu");
+  await expect(page.getByTestId("pane-title")).toHaveText("Terminal view dev-menu");
   await page.getByTestId("pane-back").click();
   await expect(paneScreen).toHaveCount(0);
   await expect(item).toHaveAttribute("data-item", id);

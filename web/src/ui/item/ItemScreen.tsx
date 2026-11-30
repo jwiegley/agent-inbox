@@ -213,6 +213,8 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   const over = useMemo(() => new ItemOver<HTMLElement>(session.purges), [session]);
   useEffect(() => () => over.gone(), [over]);
   const contextFront = useSignal(false);
+  // The item whose terminal capture John has opened; null while none is. Another item's is shut, as this one's is at first.
+  const captureOf = useSignal<string | null>(null);
   const short = useSignal(window.innerHeight < SHORT_WINDOW);
   // A write of this screen's that leaves its item on screen is under way.
   const busy = useSignal(false);
@@ -739,7 +741,8 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         menu={screen === null ? [] : itemMenu(screen.item)} menuOpen={menuShown} onMenu={toggleMenu} busy={holds} onAct={act} inspector={props.inspector} />
       {props.pinned}
       <div key={shownId ?? "none"} class={screen === null ? "scroll scroll--last item-scroll" : "scroll item-scroll"} ref={scroller} onScroll={scrolled}>
-        {screen !== null && <Context screen={screen} timeZone={timeZone} origin={location.origin} onSession={asker} />}
+        {screen !== null && <Context screen={screen} timeZone={timeZone} origin={location.origin} onSession={asker} captureOpen={shownId !== null && captureOf.value === shownId}
+          onCapture={() => { captureOf.value = captureOf.value === shownId ? null : shownId; }} />}
         {screen === null && endLine !== null && (
           <div class="item-end">
             <p class="empty" data-testid="end-line">{endLine}</p>
@@ -748,7 +751,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         )}
       </div>
       {screen !== null && (
-        <Panel screen={screen} armedKey={view?.armedKey ?? null} contextOffered={offered} contextFront={front} busy={holds} collapsed={null} actions={actions} />
+        <Panel screen={screen} armedKey={view?.armedKey ?? null} contextOffered={offered} contextFront={front} busy={holds} collapsed={null} actions={actions} headed />
       )}
       {drawSheet()}
     </div>

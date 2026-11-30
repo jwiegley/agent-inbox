@@ -67,7 +67,7 @@ const chatOf = (id: string): string => "/v1/chats/" + id + "/messages";
 const resendOf = (id: string, messageId: string): string => chatOf(id) + "/" + messageId + "/resend";
 
 // The lines the cases name, and John's words in them.
-const STORE = "Store could not be read.", QUEUED = "Queued: sends when hera answers", PANE = "Answer in the pane.", OFFLINE = "Offline";
+const STORE = "Store could not be read.", QUEUED = "Queued: sends when hera answers", PANE = "Answer at the terminal.", OFFLINE = "Offline";
 const FAST_TESTS = "Run only the fast tests.", NOT_SHARED = "Not on the shared host.", MIGRATE = "Migrate it.", HALF = "half a thought about lane seven";
 
 // The page every sync of the device is answered with at first, and the one a later sync brings: nothing new.

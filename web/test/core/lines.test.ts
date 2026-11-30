@@ -59,7 +59,7 @@ const constants: [string, string][] = [
   ["keysItem", "Item"],
   ["keysChat", "Chat"],
   ["keysFleet", "Fleet"],
-  ["keysPane", "Pane"],
+  ["keysPane", "Terminal view"],
   ["quickReplies", "Quick replies"],
   ["add", "Add"],
   ["remove", "Remove"],
@@ -87,7 +87,11 @@ const constants: [string, string][] = [
   ["steward", "Steward"],
   ["topic", "Topic"],
   ["riskyOnly", "Risky only"],
-  ["pane", "Pane"],
+  // The owner's ruling of 2026-11-30: the button that opens a session's pane and its screen's title read `Terminal view`, where Lines.swift has `Pane`;
+  // the screen says under its title what it is; and a terminal's raw capture stands under an item's options behind a label.
+  ["pane", "Terminal view"],
+  ["paneReadOnly", "A read-only picture of the session's terminal. To type, use the terminal itself."],
+  ["terminalCapture", "Terminal capture"],
   ["previousItem", "Previous item"],
   ["nextItem", "Next item"],
   ["dropQuestion", "Drop"],
@@ -109,21 +113,21 @@ const constants: [string, string][] = [
   ["notAppliedMark", "Not applied"],
   ["stillOpenMark", "still open 4h"],
   ["queuedMark", "queued"],
-  ["needsPaneMark", "needs the pane"],
+  ["needsPaneMark", "answer at the terminal"],
   ["riskyFilterWord", "risky"],
   ["openAction", "Open"],
   ["markReadAction", "Mark read"],
   ["doneForNowAction", "Done for now"],
   ["chatAction", "Chat"],
-  ["openPaneAction", "Open pane"],
+  ["openPaneAction", "Open terminal view"],
   ["notAQuestionAction", "Not a question"],
   ["copyIdAction", "Copy id"],
   ["noDeadline", "No deadline. The session waits."],
   ["dueNow", "due now"],
-  ["answerInThePane", "Answer in the pane."],
-  ["answerInThePaneHeading", "Answer in the pane"],
-  ["needsThePaneForNow", "Needs the pane for now"],
-  ["changedInThePane", "Changed in the pane: re-reading"],
+  ["answerInThePane", "Answer at the terminal."],
+  ["answerInThePaneHeading", "Answer at the terminal"],
+  ["needsThePaneForNow", "The inbox cannot answer this yet: the director's router is not approved"],
+  ["changedInThePane", "Changed at the terminal: re-reading"],
   ["changedShowNewVersion", "Changed \u00B7 Show new version"],
   ["commandClipped", "command clipped"],
   ["replyWithCondition", "Reply (letter, condition)"],
@@ -182,7 +186,7 @@ const constants: [string, string][] = [
   ["digestCut", "DIGEST.md cut at 32 KB"],
   ["nothingToShowWhileUnreachable", "Nothing to show while hera is unreachable"],
   ["hiddenWhileIdle", "Hidden while this page is idle"],
-  ["chatUnavailable", "Chat with this session in the pane for now."],
+  ["chatUnavailable", "Chat with this session at the terminal for now."],
   ["copy", "Copy"],
   // John's decisions J46 (2026-11-22) and J62 (2026-11-24), in C11.7: what a pane's Copy reads for about 2 seconds after a copy, and what the page's notice line reads for about 2 seconds after `Copy id` on a row, an item or a chat, by the same two outcomes.
   ["copied", "Copied"],
@@ -190,7 +194,7 @@ const constants: [string, string][] = [
   ["inspector", "Inspector"],
   ["search", "Search"],
   ["back", "Back"],
-  ["paneOpenElsewhere", "The pane is open in another window."],
+  ["paneOpenElsewhere", "The terminal view is open in another window."],
   ["showItHere", "Show it here"],
   // History, Health, the review, Settings, the alarms, the key map and the palette (W5, Appendix A).
   ["recentlyAnswered", "Recently Answered"],
@@ -419,7 +423,7 @@ describe("the lines this client composes", () => {
   it("the chat's lines", () => {
     expect(L.sessionRestarted("14:40")).toBe("Session restarted 14:40: new conversation");
     expect(L.freshContext("14:40")).toBe("Fresh context 14:40");
-    expect([L.youInThePane("git status"), L.youInThePane(null)]).toEqual(["You, in the pane: git status", "You, in the pane"]);
+    expect([L.youInThePane("git status"), L.youInThePane(null)]).toEqual(["You, at the terminal: git status", "You, at the terminal"]);
     expect(L.anotherSessionSentAMessage).toBe("Another session sent a message");
     expect(L.confirmControl("pause ingest-steward: it stops nudging and offering")).toBe("Confirm: pause ingest-steward: it stops nudging and offering.");
     expect([L.messageTo("archive-migrate"), L.doneForNow("archive-migrate")]).toEqual(["Message to archive-migrate \u00B7 Undo", "Done for now \u00B7 archive-migrate \u00B7 Undo"]);
@@ -663,8 +667,8 @@ describe("ChatModelContractTests.swift", () => {
   it("theChatsLinesReadAsWritten", () => {
     expect(L.sessionRestarted("14:40")).toBe("Session restarted 14:40: new conversation");
     expect(L.freshContext("14:40")).toBe("Fresh context 14:40");
-    expect(L.youInThePane("git status")).toBe("You, in the pane: git status");
-    expect(L.youInThePane(null)).toBe("You, in the pane");
+    expect(L.youInThePane("git status")).toBe("You, at the terminal: git status");
+    expect(L.youInThePane(null)).toBe("You, at the terminal");
     expect(L.anotherSessionSentAMessage).toBe("Another session sent a message");
     expect(L.sendAsCommand).toBe("Send as a command?");
     expect(L.confirmControl("pause ingest-steward: it stops nudging and offering"))
@@ -686,7 +690,7 @@ describe("StreamModelContractTests.swift", () => {
     expect(L.rowState(null, false)).toBeNull();
     expect(L.rowState(null, true)).toBe("unopened");
     expect(L.rowState("waiting on agent", true)).toBe("waiting on agent, unopened");
-    expect(L.rowState("Changed in the pane: re-reading", false)).toBe("Changed in the pane: re-reading");
+    expect(L.rowState("Changed at the terminal: re-reading", false)).toBe("Changed at the terminal: re-reading");
     expect(L.notSentAnswer("A", "14:02")).toBe("Answer A, given 14:02 offline");
   });
 });
@@ -877,7 +881,7 @@ describe("SideScreenLinesTests.swift", () => {
   it("theRowsMenusAndEscapesWordsAreLinesMembers", () => {
     expect([L.deadlineMark("17:00Z"), L.rereadMark("14:02")]).toEqual(["\u23F2 17:00Z", "re-read 14:02"]);
     expect([L.timeSensitiveMark, L.checkMark, L.notAppliedMark, L.stillOpenMark, L.queuedMark, L.needsPaneMark])
-      .toEqual(["time-sensitive", "Check", "Not applied", "still open 4h", "queued", "needs the pane"]);
+      .toEqual(["time-sensitive", "Check", "Not applied", "still open 4h", "queued", "answer at the terminal"]);
     expect(["poll", "yesno", "chat", "notice"].map(L.kindTag)).toEqual(["POLL", "YES/NO", "CHAT", "NOTICE"]);
     expect(["poll", "yesno", "chat", "notice"].map(L.kindSpoken)).toEqual(["Poll", "Yes or no", "Chat", "Notice"]);
     expect(L.headerFirstLine("YES/NO", true, "w", "h", "6m", "q-4a5b6c")).toBe("YES/NO ! \u00B7 w \u00B7 h \u00B7 6m \u00B7 q-4a5b6c");
@@ -885,7 +889,7 @@ describe("SideScreenLinesTests.swift", () => {
     expect(L.answerAction("2", "Both", false)).toBe("Answer 2: Both");
     expect(L.fullSwipeTitle("1", "File (2) only")).toBe("1 \u00B7 File (2) only \u2605");
     expect([L.openAction, L.markReadAction, L.doneForNowAction, L.chatAction, L.openPaneAction, L.notAQuestionAction, L.copyIdAction])
-      .toEqual(["Open", "Mark read", "Done for now", "Chat", "Open pane", "Not a question", "Copy id"]);
+      .toEqual(["Open", "Mark read", "Done for now", "Chat", "Open terminal view", "Not a question", "Copy id"]);
     expect([L.replyWithCondition, L.chatAfterNo]).toEqual(["Reply (letter, condition)", "Chat (No, then chat)"]);
     expect([L.riskyFilterWord, L.topicFilterWord("nix-config")]).toEqual(["risky", "+nix-config"]);
   });

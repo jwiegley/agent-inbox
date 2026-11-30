@@ -83,7 +83,7 @@ const A = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", B = "1a9f6b63-4d2e-4c9f-8b88-6
 
 // The lines the cases name. The connection's line is the session's to compose (D13), and is stubbed.
 const OPENS = "Offline: opens when hera answers", OFFLINE = "Offline \u00B7 last synced 22:20", NOT_SENT = "Not sent \u00B7 Send";
-const REVOKED = "This device was revoked.", IN_THE_PANE = "Answer in the pane.";
+const REVOKED = "This device was revoked.", IN_THE_PANE = "Answer at the terminal.";
 const WORKING = "Working \u00B7 running tests \u00B7 6m";
 // What a proxy between the page and hera answers of its own: a page, and no body of C0.6's.
 const PROXYS_PAGE = "<html><head><title>502 Bad Gateway</title></head><body><center><h1>502 Bad Gateway</h1></center></body></html>";
@@ -1390,15 +1390,15 @@ describe("ChatModelContractTests.swift", () => {
     expect(view(model).bottom).toEqual({ type: "doneForNow" });
   });
 
-  // But for its sends, which are refused with `Answer in the pane.`: those lines are sending's.
+  // But for its sends, which are refused with `Answer at the terminal.`: those lines are sending's.
   it("aChatThatTakesNoTextNeedsThePane", async () => {
     f.on("GET", TALK_MESSAGES, page([]));
     const cases: [Item, string][] = [
       [item("prose-page"), "Answer in the pane"],
-      [withMarks(item("prose-page"), { needs_pane: null }), "Answer in the pane."],
+      [withMarks(item("prose-page"), { needs_pane: null }), "Answer at the terminal."],
       [withMarks(item("chat-discussion"), { needs_pane: "Answer in the pane: the binding was lost" }), "Answer in the pane: the binding was lost"],
-      [withMarks(withChat(item("chat-discussion"), { route: "telepathy" }), { needs_pane: "a mark" }), "Answer in the pane."],
-      [item("chat-discussion", { chat: null }), "Answer in the pane."],
+      [withMarks(withChat(item("chat-discussion"), { route: "telepathy" }), { needs_pane: "a mark" }), "Answer at the terminal."],
+      [item("chat-discussion", { chat: null }), "Answer at the terminal."],
     ];
     for (const [chat, line] of cases) {
       const model = await open(chat);

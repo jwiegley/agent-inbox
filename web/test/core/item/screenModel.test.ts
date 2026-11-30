@@ -657,14 +657,14 @@ describe("the item screen's model: the coordinator's rulings", () => {
     // The change names the item, brings no snapshot of it, and says that its latest word could not be read.
     await session.changed(change({ items: [POLL], unread: [POLL] })); m.refresh();
     expect([session.stored(POLL)!.superseded, session.stored(POLL)!.rev]).toEqual([true, 1]);
-    expect(m.view.get().screen!.bar).toEqual({ type: "needsPane", reason: "Answer in the pane." });
+    expect(m.view.get().screen!.bar).toEqual({ type: "needsPane", reason: "Answer at the terminal." });
     expect([m.view.get().id, m.view.get().screen!.content.question, m.view.get().shown!.item.superseded]).toEqual([POLL, POLL_ASK, true]);
     // Nothing answers it, the wait over or not: no tap, no key, and not the flow, given the version on screen.
     await clock.advance(SETTLE_MS);
     expect(m.view.get().waits).toBe(false);
     f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
     expect([await m.tapOption("1"), await m.key({ type: "choose", index: 0 }), await m.key({ type: "yes" }), await m.key({ type: "confirm" })]).toEqual([null, null, null, null]);
-    expect(await session.flow.answer(m.view.get().shown!, "1", null, "screen")).toEqual({ type: "refused", line: "Answer in the pane." });
+    expect(await session.flow.answer(m.view.get().shown!, "1", null, "screen")).toEqual({ type: "refused", line: "Answer at the terminal." });
     // The item is asked for again, once; hera's answer of the same `rev` is not taken for the later one.
     await settle(); m.refresh(); m.refresh(); await settle();
     expect([readsOf(POLL), m.view.get().screen!.bar.type, m.view.get().shown!.item.superseded]).toEqual([2, "needsPane", true]);
@@ -731,7 +731,7 @@ describe("the item screen's model: the superseded mark after a resync", () => {
     await session.changed(change({ resynced: true, items: rest.map((one) => one.id), snapshots: rest })); m.refresh();
     expect([session.stored(POLL)!.superseded, session.stored(POLL)!.rev]).toEqual([true, 1]);
     const v = m.view.get();
-    expect([v.id, v.screen!.bar, v.shown!.item.superseded]).toEqual([POLL, { type: "needsPane", reason: "Answer in the pane." }, true]);
+    expect([v.id, v.screen!.bar, v.shown!.item.superseded]).toEqual([POLL, { type: "needsPane", reason: "Answer at the terminal." }, true]);
     f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
     await clock.advance(SETTLE_MS);
     expect([m.view.get().waits, await m.tapOption("1"), await m.key({ type: "choose", index: 0 }), await m.key({ type: "confirm" })]).toEqual([false, null, null, null]);
@@ -766,10 +766,10 @@ describe("the item screen's model: the residual round's rulings", () => {
     // No refresh is asked of the model here: the session tells it of the mark.
     await session.changed(change({ items: [POLL], unread: [POLL] }));
     const marked = m.view.get();
-    expect([marked.screen!.bar, marked.shown!.item.superseded, marked.shown!.item.rev]).toEqual([{ type: "needsPane", reason: "Answer in the pane." }, true, 1]);
+    expect([marked.screen!.bar, marked.shown!.item.superseded, marked.shown!.item.rev]).toEqual([{ type: "needsPane", reason: "Answer at the terminal." }, true, 1]);
     await clock.advance(SETTLE_MS);
     expect([m.view.get().waits, await m.tapOption("1"), await m.key({ type: "choose", index: 0 }), await m.key({ type: "confirm" })]).toEqual([false, null, null, null]);
-    expect(await session.flow.answer(m.view.get().shown!, "1", null, "screen")).toEqual({ type: "refused", line: "Answer in the pane." });
+    expect(await session.flow.answer(m.view.get().shown!, "1", null, "screen")).toEqual({ type: "refused", line: "Answer at the terminal." });
     await settle(); m.refresh(); m.refresh(); await settle();
     expect([posts(), readsOf(POLL), m.view.get().screen!.bar.type], "asked whole again, once").toEqual([[], 3, "needsPane"]);
     // The read made after the mark decodes: its copy is the item as hera holds it.
@@ -829,7 +829,7 @@ describe("the item screen's model: the residual round's rulings, at a resync", (
     await session.changed(change({ resynced: true, items: rest.map((one) => one.id), snapshots: rest })); m.refresh();
     const v = m.view.get();
     expect([session.stored(POLL)!.superseded, session.stored(POLL)!.rev, session.marksOf(POLL)]).toEqual([true, 1, 2]);
-    expect([v.id, v.screen!.bar, v.shown!.item.superseded]).toEqual([POLL, { type: "needsPane", reason: "Answer in the pane." }, true]);
+    expect([v.id, v.screen!.bar, v.shown!.item.superseded]).toEqual([POLL, { type: "needsPane", reason: "Answer at the terminal." }, true]);
     f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
     await clock.advance(SETTLE_MS);
     expect([await m.tapOption("1"), await m.key({ type: "choose", index: 0 })]).toEqual([null, null]);

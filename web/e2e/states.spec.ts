@@ -339,12 +339,74 @@ test("anItemThatNeedsThePaneOffersNoAnswer", async ({ fresh }) => {
   const row = rowOf(page, POLL);
   // The row says so, and offers no answer.
   await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
-  await expect(row.getByTestId("row-mark")).toHaveText(["needs the pane"]);
+  await expect(row.getByTestId("row-mark")).toHaveText(["answer at the terminal"]);
   await expect(answersOf(row)).toHaveCount(0);
   // And the item's screen reads hera's line in the answers' place.
   await open(page, row, "needsPane");
   await expect(page.getByTestId("bar-reason")).toHaveText(NEEDS_PANE);
   await expect(page.getByTestId("option")).toHaveCount(0);
+});
+
+// The owner's ruling of 2026-11-30, on a question of a terminal's dialog that he met on his phone: its screen said
+// the question twice, listed no option and sent him to a pane he could do nothing in. Such an item, as hera serves
+// one: its context a terminal's raw capture, which repeats the question and the options, and its two options each
+// disabled under hera's reason. Its row lists the options in plain words with the one reason, and no button. Its
+// screen says the question once, as its heading; lists both options, the first with its description, and under
+// them the reason; keeps the capture under them, shut, until its label is pressed, which opens it in place; and
+// offers the terminal's view under that name. With INBOX_E2E_SHOTS naming a directory, the screen is pictured
+// there in each colour scheme, shut and open, for a reader to look at.
+test("aTerminalsQuestionIsSaidOnceWithItsOptionsListedAndItsCaptureShut", async ({ fresh, guard }, info) => {
+  const page = await paired(fresh, "capture");
+  const poll = sample("c17-poll");
+  const served = "The inbox cannot answer this yet: the director's router is not approved";
+  const ask = "Finish the checkpoint before the session is paused?";
+  const capture = ask + "\n\nThe checkpoint holds six segments, two of them unwritten.\n\n  1. Yes, finish the checkpoint\n  2. Keep paused\n\nContext (6 lines) - ctrl+e expand";
+  const option = (key: string, label: string, description: string | null) => ({ key, label, description, recommended: false, enabled: false, disabled_reason: served });
+  await join(page, [await digested({ ...poll, ask, context: capture, context_format: "pane",
+    options: [option("1", "Yes, finish the checkpoint", "Writes the two segments, then stops."), option("2", "Keep paused", null)],
+    marks: { ...objectOf(poll["marks"]), needs_pane: NEEDS_PANE } })]);
+  await openStream(page);
+  const row = rowOf(page, POLL);
+  await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(row.getByTestId("row-listed-option")).toHaveText(["Yes, finish the checkpoint", "Keep paused"]);
+  await expect(row.getByTestId("row-listed-reason")).toHaveText(served);
+  await expect(answersOf(row)).toHaveCount(0);
+  await open(page, row, "needsPane");
+  const item = page.getByTestId("item"), box = item.getByTestId("item-capture"), label = item.getByTestId("item-capture-toggle");
+  await expect(item.getByTestId("panel-question")).toHaveText([ask]);
+  await expect(item.locator('[data-testid="item-options"] li')).toHaveText([/^1Yes, finish the checkpointWrites the two segments, then stops\.$/, /^2Keep paused$/]);
+  await expect(item.getByTestId("item-options-reason")).toHaveText(served);
+  await expect(item.getByTestId("option")).toHaveCount(0);
+  await expect(item.getByTestId("bar-pane")).toHaveText("Terminal view");
+  // The capture is shut: its label shows, and its text does not.
+  await expect(label).toHaveText("Terminal capture");
+  await expect(label).toHaveAttribute("aria-expanded", "false");
+  await expect(box.getByTestId("item-context")).toHaveCount(0);
+  // The order down the page: the question, the options, their reason, the capture's label, and then the bar with the marks and the other actions.
+  const tops = await item.evaluate((root) => ["panel-question", "item-options", "item-options-reason", "item-capture-toggle", "bar"]
+    .map((id) => Math.round(root.querySelector('[data-testid="' + id + '"]')?.getBoundingClientRect().top ?? -1)));
+  expect([tops.every((top) => top >= 0), tops], "each part is drawn, one under another").toEqual([true, [...tops].sort((a, b) => a - b)]);
+  expect(new Set(tops).size).toBe(tops.length);
+  const shots = process.env["INBOX_E2E_SHOTS"] ?? "";
+  const pictured = async (name: string): Promise<void> => {
+    if (shots === "") return;
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      // The caret is left as it is: to hide it Playwright adds a sheet to the page, which the page's policy refuses, and reports.
+      await page.screenshot({ path: shots + "/" + info.project.name + "-" + name + "-" + colorScheme + ".png", caret: "initial" });
+    }
+    await page.emulateMedia({ colorScheme: null });
+    // A picture is the test's own doing: to take one Playwright adds a sheet to the page, which the page's policy refuses and reports. Those lines are taken here, and no other.
+    for (const lines of [guard.violations, guard.console])
+      lines.splice(0, lines.length, ...lines.filter((line) => line !== "style-src-elem inline" && !/^Refused to apply a stylesheet\b/.test(line)));
+  };
+  await pictured("item-shut");
+  // Pressed, it opens in place: the terminal's own text, under the options still, and the question is said by the page once.
+  await label.click();
+  await expect(label).toHaveAttribute("aria-expanded", "true");
+  await expect(box.getByTestId("item-context")).toContainText("ctrl+e expand");
+  await expect(item.getByTestId("panel-question")).toHaveCount(1);
+  await pictured("item-open");
 });
 
 test("anUnreachableHostsItemsGatherAndTakeNoAnswer", async ({ fresh }) => {
@@ -445,7 +507,7 @@ test("aQuestionMarkedReadIsCountedAtTheEndOfThePass", async ({ page, guard, brow
 // Every sync of a page, whatever its query.
 const SYNCS = "**/v1/sync*";
 // The line of an item that this build cannot be sure it reads as hera holds it (C11), under the bar's heading.
-const IN_THE_PANE = "Answer in the pane.";
+const IN_THE_PANE = "Answer at the terminal.";
 // What an update that cannot be read holds in the place of its item's options: a text, where a list is.
 const NO_LIST = "a form of the options that this build does not read";
 // The name, on a page's window, of what ends the page's open streams (streamsCanBeEnded).

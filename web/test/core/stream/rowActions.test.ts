@@ -148,7 +148,7 @@ describe("RowContractTests.swift", () => {
     expect(rowActionName(answer("B", "B", "wait"))).toBe("Answer B: wait");
     const names: [RowAction, string][] = [
       [MORE, "More options"], [OPEN, "Open"], [READ, "Mark read"], [DONE_FOR_NOW, "Done for now"], [CHAT_ACTION, "Chat"],
-      [OPEN_PANE, "Open pane"], [NOT_A_QUESTION, "Not a question"], [COPY_ID, "Copy id"],
+      [OPEN_PANE, "Open terminal view"], [NOT_A_QUESTION, "Not a question"], [COPY_ID, "Copy id"],
     ];
     for (const [action, name] of names) expect(rowActionName(action), name).toBe(name);
   });
@@ -243,7 +243,7 @@ describe("RowContractTests.swift", () => {
       ["risky", item(YESNO), NO_MARKS, false],
       ["protected", atRisk("c17-poll", "protected"), NO_MARKS, false],
       ["a level of risk this build does not know", atRisk("c17-poll", "critical"), NO_MARKS, false],
-      ["needs the pane", marked("c17-poll", { needs_pane: "Needs the pane for now" }), NO_MARKS, false],
+      ["answer at the terminal", marked("c17-poll", { needs_pane: "Needs the pane for now" }), NO_MARKS, false],
       ["a value this build does not know", poll({ source: "voice" }), NO_MARKS, false],
       ["a Positron item whose text is not fetched", atRisk(POSITRON, "routine"), NO_MARKS, false],
       ["the withheld form", withheldForm(poll()), NO_MARKS, false],
@@ -299,6 +299,36 @@ describe("RowContractTests.swift", () => {
       expect(own.options.filter((action) => action.type === "answer").length, of.id).toBeLessThanOrEqual(ROW_OPTIONS_MOST);
     }
     expect(ROW_BUTTONS_MOST).toBe(4);
+  });
+
+  // The owner's ruling of 2026-11-30: an item's options are never hidden
+  // because they cannot be pressed. A row lists, in plain words and with no
+  // button, the options it offers none for: the disabled ones of a question
+  // it answers, and every option of one it may not answer; four places in
+  // all with its buttons, then More options; and under them one line of why,
+  // the reason the disabled options share or the item's `needs_pane` mark.
+  it("aRowListsTheOptionsItHasNoButtonForWithTheirOneReason", () => {
+    const served = "The inbox cannot answer this yet: the director's router is not approved";
+    const off = (key: string, label: string | null, reason: string | null = served): ItemOption => ({ ...option(key, label, { enabled: false }), disabled_reason: reason });
+    // The owner's item: two options, each disabled, and the mark: both are listed, with hera's reason, and there is no button.
+    const paused = actions(marked("c17-poll", { needs_pane: "Needs the pane for now" }, { options: [off("1", "Yes, finish the checkpoint"), off("2", "Keep paused")] }));
+    expect([paused.options, paused.listed]).toEqual([[], { labels: ["Yes, finish the checkpoint", "Keep paused"], more: false, reason: served }]);
+    // Where the options carry no reason of their own, the item's mark is the line.
+    expect(actions(marked("c17-poll", { needs_pane: "Needs the pane for now" }, { options: [off("1", "A", null), off("2", null, null)] })).listed)
+      .toEqual({ labels: ["A", "2"], more: false, reason: "Needs the pane for now" });
+    // A risky row answers nothing from the list: its options are listed, enabled as they are, and nothing needs saying but its `!`.
+    expect(actions(item(YESNO)).listed).toEqual({ labels: item(YESNO).options!.map((one) => one.label ?? one.key), more: false, reason: null });
+    // Mixed: the enabled as buttons, the disabled listed after them with their reason; four places in all, then More options, once.
+    const mixed = actions(poll({ options: [option("1", "One"), off("2", "Two"), option("3", "Three"), off("4", "Four"), off("5", "Five")] }));
+    expect([mixed.options.map((action) => (action.type === "answer" ? action.key : action.type)), mixed.listed]).toEqual([["1", "3"], { labels: ["Two", "Four"], more: true, reason: served }]);
+    const full = actions(poll({ options: [...numbered(5), off("6", "Six")] }));
+    expect([full.options.at(-1), full.listed]).toEqual([MORE, { labels: [], more: false, reason: served }]);
+    expect(actions(poll({ options: [off("1", "A"), off("2", "B"), off("3", "C"), off("4", "D"), off("5", "E")] })).listed).toEqual({ labels: ["A", "B", "C", "D"], more: true, reason: served });
+    // A row whose every option is a button lists none; nor does an item with no options, a notice, or a Positron item whose options are withheld.
+    for (const one of [poll(), yesno(), item(NOTICE), item(CHAT), poll({ options: [] }), withheldForm(poll())]) expect(actions(one).listed, one.id + " " + one.kind).toBeNull();
+    // A row that may not answer for a reason of the device's lists its options still: queued, sending, on an unreachable host.
+    for (const a of [actions(poll(), queued(POLL_ID)), actions(poll(), sending(POLL_ID)), rowActions(poll(), NO_MARKS, true, true)])
+      expect([a.options, a.listed]).toEqual([[], { labels: ["File (2) only", "Both files \u2014 one migration", "Neither: leave caf\u00E9 as is"], more: false, reason: null }]);
   });
 
   // The list's stillness reads the writes a row offers: a fourth option's
@@ -372,7 +402,7 @@ describe("RowContractTests.swift", () => {
   it("anItemTheDeviceCannotActOnOffersOnlyOpen", () => {
     const cannot: [string, Item][] = [
       ["re-reading", marked("c17-poll", { rereading: true })],
-      ["needs the pane", marked("c17-poll", { needs_pane: "Needs the pane for now" })],
+      ["answer at the terminal", marked("c17-poll", { needs_pane: "Needs the pane for now" })],
       ["unknown source", poll({ source: "voice" })],
       ["unknown context format", poll({ context_format: "html" })],
       ["every option disabled", poll({ options: poll().options!.map((one) => option(one.key, one.label ?? "", { enabled: false })) })],
@@ -460,7 +490,7 @@ describe("RowContractTests.swift", () => {
       ["risky", atRisk(NOTICE, "risky")],
       ["protected", atRisk(NOTICE, "protected")],
       ["unknown risk level", atRisk(NOTICE, "critical")],
-      ["needs the pane", marked(NOTICE, { needs_pane: "Needs the pane for now" })],
+      ["answer at the terminal", marked(NOTICE, { needs_pane: "Needs the pane for now" })],
       ["unknown source", item(NOTICE, { source: "voice" })],
       ["withheld", withheldForm(item(NOTICE))],
       ["a withheld chat", withheldForm(chat)],
@@ -606,7 +636,7 @@ describe("the key a digit, Y or N answers on the selected row (section 8)", () =
       ["protected", (base) => ({ ...base, risk: { ...base.risk, level: "protected" } })],
       ["an unknown source", (base) => ({ ...base, source: "voice" })],
       ["a superseded snapshot", (base) => ({ ...base, superseded: true })],
-      ["needs the pane", (base) => ({ ...base, marks: { ...base.marks, needs_pane: "Answer in the pane" } })],
+      ["answer at the terminal", (base) => ({ ...base, marks: { ...base.marks, needs_pane: "Answer in the pane" } })],
       ["re-reading", (base) => ({ ...base, marks: { ...base.marks, rereading: true } })],
       ["withheld", withheldForm],
       ["no document", (base) => ({ ...base, options: null })],

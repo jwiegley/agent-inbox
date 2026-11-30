@@ -140,7 +140,7 @@ const CHANGED = "Item changed: look again.";
 // The lines the cases name more than once.
 const REPLIED = "Replied \u00B7 ares-pipeline \u00B7 Undo", NO_THEN_CHAT = "No, then chat \u00B7 ingest-worker-2 \u00B7 Undo";
 const ON_IPHONE = "Already answered on iPhone.", ASKS_COMMAND = "Send as a command?", NOT_SENT = "Not sent \u00B7 Send";
-const IN_THE_PANE = "Answer in the pane.", QUEUED = "Queued: sends when hera answers", NEEDS_PANE = "Needs the pane for now";
+const IN_THE_PANE = "Answer at the terminal.", QUEUED = "Queued: sends when hera answers", NEEDS_PANE = "Needs the pane for now";
 const TO_PIPELINE = "Message to ares-pipeline \u00B7 Undo", UNCERTAIN = "Uncertain: check the session";
 // How long a test that makes several worlds may take: each world is a
 // session of its own over a database of its own, and the test signs some

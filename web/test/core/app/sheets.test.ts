@@ -35,9 +35,9 @@ describe("the key help (the addendum, section 7)", () => {
   // The pane's group stands last, under its own heading (W7's Task 25): the map knows the pane as a screen, so its group has rows.
   it("eachGroupIsNamedByItsLineThePanesAmongThem", () => {
     expect([groupTitle("anywhere"), groupTitle("stream"), groupTitle("item"), groupTitle("chat"), groupTitle("fleet"), groupTitle("pane")])
-      .toEqual(["Anywhere", "Stream", "Item", "Chat", "Fleet", "Pane"]);
+      .toEqual(["Anywhere", "Stream", "Item", "Chat", "Fleet", "Terminal view"]);
     expect(keyHelpScreen().map((group) => [group.group, group.title])).toEqual([["anywhere", "Anywhere"], ["stream", "Stream"], ["item", "Item"], ["chat", "Chat"], ["fleet", "Fleet"],
-      ["pane", "Pane"]]);
+      ["pane", "Terminal view"]]);
   });
 
   // There is no second list to drift: the screen is the map's own help, row for row, each press as its cap and each action under its name.
@@ -60,10 +60,10 @@ describe("the key help (the addendum, section 7)", () => {
   it("aScreensOwnGroupHoldsItsOwnKeysAsTheirCapsRead", () => {
     const groups = keyHelpScreen();
     const of = (group: string): [string[], string][] => (groups.find((one) => one.group === group)?.rows ?? []).map((row) => [row.caps, row.action]);
-    expect(of("chat")).toEqual([[["J"], "Next item"], [["\u2193"], "Next item"], [["C"], "Chat"], [["P"], "Pane"], [["E"], "Mark read or Done for now"],
+    expect(of("chat")).toEqual([[["J"], "Next item"], [["\u2193"], "Next item"], [["C"], "Chat"], [["P"], "Terminal view"], [["E"], "Mark read or Done for now"],
       [["\u2318Return"], "Send"], [["\u2318\u21E7Return"], "Send and next"], [["I"], "Inspector"]]);
     expect(of("pane")).toEqual([[["J"], "Next item"], [["\u2193"], "Next item"], [["K"], "Previous item"], [["\u2191"], "Previous item"], [["Return"], "Open"], [["O"], "Open"],
-      [["C"], "Chat"], [["P"], "Pane"], [["I"], "Inspector"]]);
+      [["C"], "Chat"], [["P"], "Terminal view"], [["I"], "Inspector"]]);
     expect(of("item")).toContainEqual([["Return"], "Confirm"]);
     expect(of("item")).toContainEqual([["\u21E7Space"], "Page up"]);
     expect(of("stream")).toContainEqual([["Return"], "Open"]);

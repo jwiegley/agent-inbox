@@ -17,7 +17,7 @@
 import type { VNode } from "preact";
 import type { ShownScreen } from "../../core/item/itemScreen";
 import { headerParts } from "../../core/item/screenModel";
-import { options } from "../../core/lines";
+import { options, terminalCapture } from "../../core/lines";
 import { Markdown } from "../markdown/Markdown";
 import { Button } from "../look/Button";
 import { Time } from "../look/Time";
@@ -31,15 +31,25 @@ export interface ContextProps {
   origin: string;
   // Opens the session that asks the item; null where no session asks it, and the title is then no control.
   onSession: (() => void) | null;
+  // Whether a terminal's capture is open, which the screen keeps for the item
+  // shown, and its label's press. It is shut until John opens it, by a
+  // button of the look's, as an unreachable host's group is.
+  captureOpen?: boolean;
+  onCapture?: () => void;
 }
 
 // The context's format under which it is drawn as Markdown (C1.1); any other is pane text.
 const MARKDOWN = "markdown";
 
-export function Context({ screen, timeZone, origin, onSession }: ContextProps): VNode {
+export function Context({ screen, timeZone, origin, onSession, captureOpen, onCapture }: ContextProps): VNode {
   const content = screen.content, header = content.header;
   const parts = headerParts(header.first);
   const context = content.context;
+  // The order of an item's screen (the owner's ruling of 2026-11-30): the
+  // question first, as the screen's heading; then what the asker wrote
+  // beside it; then its options, every one, with why where some cannot be
+  // pressed; and a terminal's raw capture last, shut until it is opened,
+  // since it repeats the question and the options as the terminal drew them.
   return (
     <>
       <header class="item-head">
@@ -57,7 +67,8 @@ export function Context({ screen, timeZone, origin, onSession }: ContextProps): 
         {header.status !== "" && <p data-testid="item-status">{header.status}</p>}
         {header.contextMark !== null && <p class="item-head-mark" data-testid="item-context-mark">{header.contextMark}</p>}
       </header>
-      {context !== null && (
+      {content.question !== null && <h1 class="panel-question item-ask" data-testid="panel-question" tabindex={-1}>{content.question}</h1>}
+      {context !== null && !content.contextIsCapture && (
         <div class="item-context" data-testid="item-context" data-format={content.contextFormat ?? undefined}>
           {content.contextFormat === MARKDOWN ? <Markdown text={context} origin={origin} /> : <pre class="mono">{context}</pre>}
         </div>
@@ -67,7 +78,7 @@ export function Context({ screen, timeZone, origin, onSession }: ContextProps): 
           <h2 class="label">{options}</h2>
           <ul class="item-option-list">
             {content.optionsBlock.map((option) => (
-              <li key={option.key} data-key={option.key}>
+              <li key={option.key} data-key={option.key} data-enabled={option.enabled ? "true" : "false"}>
                 <p class="item-option-head">
                   <span class="item-option-key">{option.key}</span>
                   <span class="item-option-label">{option.label}</span>
@@ -77,6 +88,17 @@ export function Context({ screen, timeZone, origin, onSession }: ContextProps): 
               </li>
             ))}
           </ul>
+          {content.optionsReason !== null && <p class="option-reason" data-testid="item-options-reason">{content.optionsReason}</p>}
+        </section>
+      )}
+      {context !== null && content.contextIsCapture && (
+        <section class="item-capture" data-testid="item-capture">
+          <Button variants={["row"]} icon="disclose" expanded={captureOpen === true} testid="item-capture-toggle" onClick={onCapture}>{terminalCapture}</Button>
+          {captureOpen === true && (
+            <div class="item-context" data-testid="item-context" data-format={content.contextFormat ?? undefined}>
+              <pre class="mono">{context}</pre>
+            </div>
+          )}
         </section>
       )}
     </>

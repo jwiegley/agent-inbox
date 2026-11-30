@@ -432,7 +432,7 @@ export const stillOpenMark = "still open 4h";
 export const queuedMark = "queued";
 
 // S5.2; Lines.swift. A row's mark for an item that cannot be answered here.
-export const needsPaneMark = "needs the pane";
+export const needsPaneMark = "answer at the terminal";
 
 // S5.6; Lines.swift. A row's answer as a screen reader and the menus name it.
 export function answerAction(key: string, label: string, recommended: boolean): string {
@@ -457,7 +457,7 @@ export const doneForNowAction = "Done for now";
 export const chatAction = "Chat";
 
 // S5.6; Lines.swift. A row's action that opens the asking session's pane.
-export const openPaneAction = "Open pane";
+export const openPaneAction = "Open terminal view";
 
 // S5.6; Lines.swift. A row's and a screen's action that marks an item noise.
 export const notAQuestionAction = "Not a question";
@@ -477,8 +477,25 @@ export function formStep(step: number, steps: number): string {
   return step + " of " + steps;
 }
 
-// Lines.swift.
-export const pane = "Pane";
+// The owner's ruling of 2026-11-30 on the client's own words: nothing the
+// page says names a `pane` as the place where John must answer, or as the
+// read-only view of a session's terminal. The place is `the terminal`, and
+// the view `Terminal view`. So, each in place of Lines.swift's text: `pane`,
+// `paneReadOnly`, `needsPaneMark`, `openPaneAction`, `answerInThePane`,
+// `answerInThePaneHeading`, `needsThePaneForNow`, `chatUnavailable`,
+// `keysPane`, `paneOpenElsewhere`, `changedInThePane` and `youInThePane`.
+// The members keep their names.
+// The owner's ruling of 2026-11-30, in place of Lines.swift's `Pane`: the
+// button that opens a session's pane, and the first word of that screen's
+// title. The screen is a picture of the terminal and takes no typing, and
+// `Pane` promised a place to answer in.
+export const pane = "Terminal view";
+
+// The owner's ruling of 2026-11-30. The one line under the title of a session's terminal view: what it is, and where to type.
+export const paneReadOnly = "A read-only picture of the session's terminal. To type, use the terminal itself.";
+
+// The owner's ruling of 2026-11-30. The label of the closed disclosure that holds a context captured raw from a terminal (`context_format` `pane`), under an item's options.
+export const terminalCapture = "Terminal capture";
 
 // Lines.swift.
 export const previousItem = "Previous item";
@@ -612,16 +629,16 @@ export function dueIn(rel: string): string {
 export const dueNow = "due now";
 
 // C11.1 (`needs_pane`); Lines.swift. The bar of an item this device refuses where hera would refuse it with that code.
-export const answerInThePane = "Answer in the pane.";
+export const answerInThePane = "Answer at the terminal.";
 
 // C11.1 (`needs_pane`); Lines.swift. The needs-the-pane bar's heading, above the reason.
-export const answerInThePaneHeading = "Answer in the pane";
+export const answerInThePaneHeading = "Answer at the terminal";
 
 // C11.1 (`not_answerable`); Lines.swift. Why an escape shows disabled, in the words hera gives the escapes it disables itself (C1.2).
-export const needsThePaneForNow = "Needs the pane for now";
+export const needsThePaneForNow = "The inbox cannot answer this yet: the director's router is not approved";
 
 // C11.2; Lines.swift. The line of an item refused while its question is open, until the pane is read again.
-export const changedInThePane = "Changed in the pane: re-reading";
+export const changedInThePane = "Changed at the terminal: re-reading";
 
 // S6.8; Lines.swift. In place of the answers once the item changed on screen, until John takes the new version.
 export const changedShowNewVersion = "Changed \u00B7 Show new version";
@@ -675,7 +692,7 @@ export const conditionTooLong = "Too long: at most 300 characters.";
 export const textTooLong = "Too long: at most 4000 characters.";
 
 // C11.1 (`chat_unavailable`); Lines.swift. For a conductor the fleet lists with no session, which has no chat to open.
-export const chatUnavailable = "Chat with this session in the pane for now.";
+export const chatUnavailable = "Chat with this session at the terminal for now.";
 
 // The strip (C11.2)
 
@@ -792,7 +809,7 @@ export function freshContext(time: string): string {
 
 // S7.5, C2.2; Lines.swift. The muted line for what John typed in the session's pane: `text` as it stands, and null, for a message withheld, leaves it out.
 export function youInThePane(text: string | null): string {
-  return text === null ? "You, in the pane" : "You, in the pane: " + text;
+  return text === null ? "You, at the terminal" : "You, at the terminal: " + text;
 }
 
 // S7.5, C2.2; Lines.swift. The muted line for a message another session sent into the chat's session.
@@ -879,7 +896,7 @@ export const keysChat = "Chat";
 export const keysFleet = "Fleet";
 
 // C11.12: the key help's group for a pane.
-export const keysPane = "Pane";
+export const keysPane = "Terminal view";
 
 // C11.12: the quick replies' strip's name and their editor's (the addendum, section 8).
 export const quickReplies = "Quick replies";
@@ -1208,7 +1225,7 @@ export const search = "Search";
 export const back = "Back";
 
 // The design, 7.8. A pane's view while another view of the device polls the pane.
-export const paneOpenElsewhere = "The pane is open in another window.";
+export const paneOpenElsewhere = "The terminal view is open in another window.";
 
 // The design, 7.8. The control that takes the pane's polling over to this view.
 export const showItHere = "Show it here";

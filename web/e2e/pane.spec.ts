@@ -74,7 +74,7 @@ const MENU = "dev-menu", REMOTE_SHELL = "dev-remote-shell", REMOTE = "dev-remote
 // The fleet's one session of the Positron group, which has a pane of its own too.
 const POSITRON = "dev-positron";
 // The two lines of 7.8, as the design writes them.
-const OPEN_ELSEWHERE = "The pane is open in another window.";
+const OPEN_ELSEWHERE = "The terminal view is open in another window.";
 const SHOW_IT_HERE = "Show it here";
 // Copy's own word, and the word it says in its place once the browser took a copy (C11.7; John's decision J46).
 const COPY = "Copy", COPIED_SAID = "Copied";
@@ -411,14 +411,14 @@ test("copyGivesTheAttachCommand", async ({ page }, info) => {
 test("aPanesHeadingNamesItsSessionAndAPositronSessionsReadsPositronItem", async ({ page }) => {
   const title = page.getByTestId("pane-title"), named = page.getByTestId("pane-session");
   await openPane(page, MENU);
-  await expect(title).toHaveText("Pane dev-menu");
+  await expect(title).toHaveText("Terminal view dev-menu");
   await expect(named).toHaveText("dev-menu");
   await page.getByTestId("pane-back").click();
   await page.getByTestId("detail-back").click();
   await expect(page.getByTestId("session-detail")).toHaveCount(0);
 
   await openPane(page, POSITRON);
-  await expect(title).toHaveText("Pane Positron item");
+  await expect(title).toHaveText("Terminal view Positron item");
   await expect(named).toHaveText("Positron item");
   await expect(pane(page).locator("header.bar"), "the pane's bar names nothing of the session").not.toContainText(POSITRON);
   await expect(page).toHaveTitle("Positron item");

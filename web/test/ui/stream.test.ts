@@ -157,10 +157,10 @@ describe("a row of the stream (S5.2)", () => {
     const [li] = expand(Row({ ...PLAIN, row: { ...dimmed, run: "rest" }, selected: true, arrived: true })) as [El];
     expect([li.props["data-dimmed"], li.props["data-run"], li.props["data-selected"], li.props["data-arrived"], li.props["data-departing"]]).toEqual(["true", "rest", "true", "true", undefined]);
     expect([dimmed.run, (expand(Row({ ...PLAIN, row: dimmed })) as [El])[0].props["data-run"]]).toEqual(["blocking", "blocking"]);
-    expect(textOf(byTestId([li], "row-dim"))).toBe("Changed in the pane: re-reading");
+    expect(textOf(byTestId([li], "row-dim"))).toBe("Changed at the terminal: re-reading");
     // The selected row's control says that it is the current one, and the state's words name the dimming first.
     expect(byTestId([li], "row-open").props["aria-current"]).toBe("true");
-    expect(textOf(li.children[1] as El)).toBe("Changed in the pane: re-reading, unopened");
+    expect(textOf(li.children[1] as El)).toBe("Changed at the terminal: re-reading, unopened");
   });
 
   // A row kept after its item left reads hera's reason where its line was, and carries the leaving's attribute only once it fades.
@@ -579,6 +579,33 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     expect(rules(readText("src/styles/base.css")).find((rule) => rule.selector === ".btn-label" && rule.media === null)?.decls).toEqual({ "overflow-wrap": "anywhere" });
   });
 
+  // The owner's ruling of 2026-11-30: a row never hides its item's options
+  // because they cannot be pressed. It lists them in plain words where the
+  // option buttons would stand, with no button among them, and under them
+  // the one line of why; a question it answers keeps its buttons and lists
+  // its disabled options after them.
+  it("aRowListsTheOptionsThatCannotBePressedInPlainWordsWithTheirReason", () => {
+    const served = "The inbox cannot answer this yet: the director's router is not approved";
+    const base = item("c17-poll").options![0]!;
+    const off = (key: string, label: string) => ({ ...base, key, label, recommended: false, enabled: false, disabled_reason: served });
+    const paused = item("c17-poll", { options: [off("1", "Yes, finish the checkpoint"), off("2", "Keep paused")], marks: { ...item("c17-poll").marks, needs_pane: "Needs the pane for now" } });
+    const [li] = expand(Row({ ...PLAIN, row: itemRow([paused], POLL), controls: controlsOf(paused) })) as [El];
+    const listed = byTestId([li], "row-listed");
+    expect([listed.tag, listed.props.class, li.children.indexOf(listed), all([li], (el) => el.props.class === "row-options")]).toEqual(["div", "row-listed", 2, []]);
+    expect(all([listed], (el) => el.props["data-testid"] === "row-listed-option").map((one) => [one.tag, textOf(one)])).toEqual([["li", "Yes, finish the checkpoint"], ["li", "Keep paused"]]);
+    expect([textOf(byTestId([listed], "row-listed-reason")), all([listed], (el) => el.tag === "button"), all([li], (el) => String(el.props["data-action"] ?? "").startsWith("answer:"))])
+      .toEqual([served, [], []]);
+    // Mixed: the enabled option is a button, the disabled one is listed after the buttons, and past four places the list ends in More options, in words.
+    const mixed = item("c17-poll", { options: [{ ...base, key: "1", label: "Go", recommended: false }, off("2", "Keep paused"), off("3", "C"), off("4", "D"), off("5", "E")] });
+    const [both] = expand(Row({ ...PLAIN, row: itemRow([mixed], POLL), controls: controlsOf(mixed) })) as [El];
+    expect([(both.children[2] as El).props.class, (both.children[3] as El).props.class, buttons(both).map((button) => button.props["data-action"])]).toEqual(["row-options", "row-listed", ["answer:1", "read"]]);
+    expect(all([byTestId([both], "row-listed")], (el) => el.tag === "li").map((one) => [one.props["data-testid"], textOf(one)])).toEqual([
+      ["row-listed-option", "Keep paused"], ["row-listed-option", "C"], ["row-listed-option", "D"], ["row-listed-more", "More options"]]);
+    // A row whose every option is a button lists nothing.
+    const plain = item("c17-poll");
+    expect(all(expand(Row({ ...PLAIN, row: itemRow([plain], POLL), controls: controlsOf(plain) })), (el) => el.props["data-testid"] === "row-listed")).toEqual([]);
+  });
+
   it("aRiskyRowOffersOpenAndAStewardsItsChat", () => {
     const risky = item("d3-permission");
     const [li] = expand(Row({ ...PLAIN, row: itemRow([risky], PERMISSION), controls: controlsOf(risky) })) as [El];
@@ -678,7 +705,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
       ["button", "btn btn--row", "menu-item", "answer:2", "Answer 2: Both files \u2014 one migration"],
       ["button", "btn btn--row", "menu-item", "answer:3", "Answer 3: Neither: leave caf\u00E9 as is"],
       ["button", "btn btn--row", "menu-item", "read", "Mark read"],
-      ["button", "btn btn--row", "menu-item", "pane", "Open pane"],
+      ["button", "btn btn--row", "menu-item", "pane", "Open terminal view"],
       ["button", "btn btn--row", "menu-item", "noise", "Not a question"],
       ["button", "btn btn--row", "menu-item", "copy", "Copy id"]]);
     // An item with an icon of the look's has it before its words.
@@ -1058,7 +1085,7 @@ describe("a swipe on a row (S5.6)", () => {
     read.holder.tap({ type: "read" }, 1); read.holder.tap({ type: "answer", key: "1", title: "1", label: "x", recommended: false }, 1); read.holder.tap({ type: "open" }, 1);
     expect([read.answers, read.acts]).toEqual([[], [{ type: "open" }]]);
     // A full swipe commits an answer or a Read and nothing else: were an edge ever to offer one over another action, its release would do nothing.
-    const odd = held({ leading: [{ type: "open" }], leadingFullSwipe: true, trailing: [{ type: "chat" }], trailingFullSwipe: true, menu: [], options: [] });
+    const odd = held({ leading: [{ type: "open" }], leadingFullSwipe: true, trailing: [{ type: "chat" }], trailingFullSwipe: true, menu: [], options: [], listed: null });
     odd.holder.down(at(100), 390); odd.holder.move(at(340));
     expect(odd.holder.drawn).toEqual({ swiping: true, edge: "leading", label: "Open" });
     odd.holder.up(at(340));
