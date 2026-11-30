@@ -2805,6 +2805,41 @@ def test_the_reply_to_johns_own_message_brings_the_chat_back_whether_or_not_it_a
     assert get_item(ctx.db, STEWARD_CHAT)["state"] == "open"          # no rule takes his answer out as asking nothing
 
 
+def arrivals_of(ctx, item_id=None):
+    return [(row["state"], row["seen_at"]) for row in ctx.db.execute(
+        "SELECT state, seen_at FROM ha_arrivals WHERE item_id = ?", (item_id or STEWARD_CHAT,))]
+
+
+def test_the_chat_that_the_reply_to_his_own_message_brings_back_arrives_again_for_the_notifier_once(tmp_path):
+    # The review of 8c4abc88, finding 7: the answer he waited for is notified as an arrival is.
+    ctx, d = sent_message(tmp_path)
+    chat = close(get_item(ctx.db, STEWARD_CHAT), "resolved_elsewhere", "moved_on", float(NOW), ctx.cfg.tz)
+    put_item(ctx.db, chat, float(NOW), ctx.tag_key)
+    assert arrivals_of(ctx) == []
+    ctx.run = answering(ctx.calls, transcript=completed("Paused."))
+    assert run(match_replies(ctx, NOW + 30)) == 1
+    assert get_item(ctx.db, STEWARD_CHAT)["stream"] == "rest"
+    assert arrivals_of(ctx) == [("waiting", NOW + 30)]
+    tick_once(ctx, NOW + 35)
+    tick_once(ctx, NOW + 40)
+    assert arrivals_of(ctx) == [("waiting", NOW + 30)]                 # once: no later tick arrives it again
+
+
+def test_a_reply_that_brings_no_chat_back_and_one_to_a_continuation_arrive_nothing(tmp_path):
+    ctx, d = sent_message(tmp_path)                                    # the chat is open: the reply brings nothing back
+    ctx.run = answering(ctx.calls, transcript=completed("Paused."))
+    assert run(match_replies(ctx, NOW + 30)) == 1
+    assert get_item(ctx.db, STEWARD_CHAT)["stream"] == "rest" and arrivals_of(ctx) == []
+
+    ctx, d = sent_message(tmp_path / "continuation")                   # a Chat on a menu's typed nothing of his
+    ctx.db.execute("UPDATE conductor_sends SET op = 'chat', message_id = NULL")
+    chat = close(get_item(ctx.db, STEWARD_CHAT), "resolved_elsewhere", "moved_on", float(NOW), ctx.cfg.tz)
+    put_item(ctx.db, chat, float(NOW), ctx.tag_key)
+    ctx.run = answering(ctx.calls, transcript=completed("What would you like to clarify?"))
+    assert run(match_replies(ctx, NOW + 30)) == 1
+    assert get_item(ctx.db, STEWARD_CHAT)["stream"] == "rest" and arrivals_of(ctx) == []
+
+
 @pytest.mark.parametrize("state,code,back", [("resolved_elsewhere", "moved_on", True),
                                              ("done_for_now", "done_for_now", False)])
 def test_a_stewards_chat_that_left_while_it_worked_on_an_answer_comes_back_with_its_receipt(tmp_path, state, code,

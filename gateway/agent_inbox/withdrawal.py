@@ -44,11 +44,12 @@ from typing import TYPE_CHECKING
 
 from agent_inbox import copycaps
 from agent_inbox.clock import parse_ts, ts, utc_hhmm
-from agent_inbox.currency import human_request, in_flight, waits_on_held, went_on
+from agent_inbox.currency import answers_john, human_request, in_flight, waits_on_held, went_on
 from agent_inbox.executors.router import (EXPIRED, answered_reason, body_typed_of_row, call_age, row_winner,
                                           settle_from_row)
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
+from agent_inbox.notify.policy import arrive_again
 from agent_inbox.piasks import is_native
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.discussions import ACTIVE, Discussion, Turn
@@ -488,7 +489,10 @@ class Withdrawal:
         "Nothing enters to leave at once"): one whose session is gone stays out, and so does one whose newest
         agent turn asks nothing, no longer parked, since the turn that parked it is finished; and one whose turn
         is the agent's, or whose reading by the model is still to come, is noted again, and comes back once that
-        turn is finished, or once the reading says that it asks."""
+        turn is finished, or once the reading says that it asks. A chat that comes back with the reply to a message
+        of John's own (`currency.answers_john`; the coordinator's ruling 11) arrives again for the notifier
+        (`notify.policy.arrive_again`), in the write's own transaction, so that the answer he waited for is
+        notified as an arrival is, once (C7.8)."""
         written = []
         if snap.discussions is not None:
             discussions, turns = snap.discussions
@@ -513,7 +517,12 @@ class Withdrawal:
                     back = reopen(item)
                     code, waits = self._kept_out(back, snap)
                     if code is None and not waits:
-                        written.append(self._store(back, item, snap.now))
+                        with txn(self.ctx.db):
+                            written.append(self._store(back, item, snap.now))
+                            if answers_john(self.ctx.db, back, discussions=(
+                                    None if snap.discussions is None else snap.discussions[0])):
+                                # The answer to his own message: an arrival for the notifier, as its first was
+                                arrive_again(self.ctx.db, chat_id, snap.now)
                     elif waits:
                         again.add(chat_id)
                     elif item["chat"]["parked"]:  # the turn that parked it is finished, with nothing to come back for

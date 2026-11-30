@@ -247,7 +247,8 @@ def asks(ctx: "Context", item: dict, said: str | None = None, key: str | None = 
     """Whether `item` asks John something (rule 11): True for every item that the rule does not judge
     (`judged_for_asking`), and for a chat whose newest agent turn answers a message that John himself sent from the app
     (`answers_john`, with `key`, that turn's source key where the caller has it, and `discussions`, the tick's,
-    for a shown row's own words), which is shown whatever it asks and is never given to the model. For any other judged item, the fixed rule, that its `ask` is not null, unless the
+    for a shown row's own words), which is shown whatever it asks and is never given to the model. For any other
+    judged item, the fixed rule, that its `ask` is not null, unless the
     context has the model's reader (`Context.asks`, there only where gateway.toml says `asks_model = "jev"`): then the
     model's verdict for its newest agent turn where one is kept (`asksmodel.AsksReader.verdict`); the fixed rule's
     for a turn that is never sent, one too long or one that carries a secret-looking sign, and, for now, for one

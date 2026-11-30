@@ -946,6 +946,31 @@ def test_a_report_only_reply_to_johns_own_message_from_the_app_brings_the_bound_
         assert get_item(ctx.db, CHAT)["ask"] is None and answers_john(ctx.db, get_item(ctx.db, CHAT))
 
 
+def arrivals_of(ctx, item_id=CHAT):
+    return [(row["state"], row["seen_at"]) for row in ctx.db.execute(
+        "SELECT state, seen_at FROM ha_arrivals WHERE item_id = ?", (item_id,))]
+
+
+@pytest.mark.parametrize("event,said,arrives", [
+    (APP_EVENT, "Done: the append path is settled.", True),          # the answer to his own message
+    (HA_EVENT, "Done. Shall I go on?", True),
+    ("1435990000000000000", "Done. Shall I go on?", False),          # a new question: back, but an item notifies once
+])
+def test_the_chat_that_his_answer_brings_back_arrives_again_for_the_notifier_once(tmp_path, event, said, arrives):
+    # The review of 8c4abc88, finding 7: the answer he waited for is notified as an arrival is.
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, bound(T0))
+    working = turn(event, T0 + 4, "native:r2", state="waiting")
+    ticks(engine, bound(T0), bound(T0 + 5, [working]))
+    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "moved_on") and arrivals_of(ctx) == []
+    done = dataclasses.replace(working, state="done", result=said)
+    ticks(engine, bound(T0 + 10, [done]))
+    assert state_of(ctx, CHAT) == ("open", "rest", None)
+    assert arrivals_of(ctx) == ([("waiting", T0 + 10)] if arrives else [])
+    ticks(engine, bound(T0 + 15, [done]), bound(T0 + 20, [done]))
+    assert arrivals_of(ctx) == ([("waiting", T0 + 10)] if arrives else [])   # once
+
+
 def test_the_chat_that_holds_his_answer_still_leaves_when_the_session_goes_on_and_when_it_says_more(tmp_path):
     ctx = make_ctx(tmp_path)
     done = turn(APP_EVENT, T0 + 4, "native:r2", result="Done: the append path is settled.")

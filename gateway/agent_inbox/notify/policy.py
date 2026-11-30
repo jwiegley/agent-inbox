@@ -15,9 +15,10 @@ unread stream as one that notifies, from which its 20 s run; `held`, once presen
 `closed_at`, the moment the item's close was dealt with, by the withdrawal or by the intake whose Mark read or Done
 for now closed it, null again once the item is back in the stream, so that each close is dealt with once. A row is
 never made `waiting` again, which is why an item notifies once: one that comes back into the stream finds its row
-settled. The one item that notifies again is a chat that a declaration makes notify (C8.12), whose row is set back
-to `waiting` for it, in the acceptance's own transaction (`arrive_again`): the row is never removed, so that a close
-of the chat always finds it.
+settled. The one item that notifies again is a chat: one that a declaration makes notify (C8.12), whose row is set
+back to `waiting` for it, in the acceptance's own transaction (`arrive_again`), and one that the reply to a message
+of John's own brings back to the stream, whose row is set back in the write that brings it back (C7.9). The row is
+never removed, so that a close of the chat always finds it.
 
 What it remembers of an answer or a reply from a card is in that write's own row of `answers`, under the pseudo
 device: `lined` in its payload, once its outcome has been dealt with, the code of the line queued for it or `none`
@@ -432,7 +433,9 @@ def arrive_again(db: sqlite3.Connection, item_id: str, now: float) -> None:
     blocking one is held back for presence, and it is posted under its own tag with new nonces and takes its place
     as any arrival of its level does; one that left the stream meanwhile, or notifies no longer, is settled with
     nothing sent. A step that is a turning on settles it with the rest of the stream first, and it does not fall
-    due (`turn_on`). Only a chat that a declaration makes notify arrives so: any other item notifies once."""
+    due (`turn_on`). Only two things arrive so: a chat that a declaration makes notify, and a chat that the reply
+    to a message of John's own brings back to the stream (`Withdrawal._chat_evidence`,
+    `executors.conductor._replied`; C7.9). Any other item notifies once."""
     set_back = db.execute("UPDATE ha_arrivals SET state = 'waiting', seen_at = ?, held = 0 WHERE item_id = ?",
                           (now, item_id)).rowcount
     if not set_back:
@@ -747,6 +750,20 @@ def closed_by_own(db: sqlite3.Connection, item: dict) -> bool:
                       (item["tag"], HA_DEVICE, item["id"], NO_LINE)).fetchone() is not None
 
 
+def left_by_his_reply(db: sqlite3.Connection, item: dict) -> bool:
+    """Whether `item` is a chat that left the stream because John answered it (C1.8's rule 10, "By its turn"): its
+    reason is `moved_on`, and it holds a message of John's written at or after the last body that was accepted
+    under its tag, the card that stands. A chat that left as `moved_on` with no such message left because its
+    session went on by itself, which its card's line says."""
+    if item["chat"] is None or (item["reason"] or {}).get("code") != "moved_on":
+        return False
+    card = notification(db, item["tag"])
+    newest = db.execute("SELECT MAX(at) FROM messages WHERE chat_id = ? AND json_extract(data, '$.from') = 'john'",
+                        (item["id"],)).fetchone()[0]
+    return card is not None and card["last_at"] is not None and newest is not None \
+        and parse_ts(newest) >= card["last_at"]
+
+
 def note_returns(db: sqlite3.Connection) -> None:
     """Each step, after the changed item: each row of `ha_arrivals` that holds a `closed_at` while its item is back in
     the unread stream has it set null, so that the item's next close is dealt with as its first was (C7.9). Nothing
@@ -768,6 +785,10 @@ def withdraw(ctx: Context, now: float) -> None:
     that only joined the summary, and one whose card was cleared or reported invalid, sends neither. Items are taken
     in the order of their last change.
 
+    A chat that John's own reply took out of the stream (`left_by_his_reply`; C1.8's rule 10) sends the clear and
+    no line: he answered it, in the app or on Discord, and a card that then read `Session moved on` would tell him
+    of his own act as if it were the session's.
+
     A clear that still waits in the queue for the tag, an earlier withdrawal's that Home Assistant never took, is
     dropped first: the queue keeps one clear a tag, and this one's place is after this line. A `notifications` row
     is made only for an item that fell due, which has its row of `ha_arrivals` from then on, so the item of every
@@ -788,7 +809,8 @@ def withdraw(ctx: Context, now: float) -> None:
             db.execute("UPDATE ha_arrivals SET closed_at = ? WHERE item_id = ?", (now, item["id"]))
             if result in _CARD_MAY_STAND and not own:
                 sender.drop(tag=item["tag"], what="clear")
-                ctx.notifier.send_line(item["tag"], "withdrawn", now)
+                if not left_by_his_reply(db, item):
+                    ctx.notifier.send_line(item["tag"], "withdrawn", now)
                 sender.enqueue(item["tag"], "clear", now)
 
 
