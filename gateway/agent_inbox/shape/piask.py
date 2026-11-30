@@ -55,7 +55,9 @@ def answerable(session: Session, asked: Asked) -> str | None:
     choice of one of its options (C8.15). In order: the call asks several questions together (SEVERAL_QUESTIONS);
     its question takes several choices (SEVERAL_CHOICES); it has no option, so that only words of John's own
     answer it (TYPED_ANSWER); it has no question, an option of which nothing is left once it is cleaned, or more
-    options than the item numbers, so that the item's numbers are not the box's (ANSWER_IN_PANE); or its session
+    options than the item numbers, so that the item's numbers are not the box's; or one option alone, to which the
+    pointer cannot be seen to move, so that its box cannot be proved live; or it asks for an overlay, whose box
+    the gateway does not read (ANSWER_IN_PANE, each); or its session
     has no tmux session's name that the gateway may give to tmux (NO_TERMINAL, `ids.TMUX_NAME`)."""
     if asked.batch:
         return SEVERAL_QUESTIONS
@@ -63,7 +65,7 @@ def answerable(session: Session, asked: Asked) -> str | None:
         return SEVERAL_CHOICES
     if not asked.options:
         return TYPED_ANSWER
-    if _served(asked.question) is None or len(asked.options) > OPTIONS_MOST \
+    if _served(asked.question) is None or not 2 <= len(asked.options) <= OPTIONS_MOST or asked.overlay \
             or any(_served(title) is None for title, _ in asked.options):
         return ANSWER_IN_PANE
     if not isinstance(session.tmux_session, str) or TMUX_NAME.fullmatch(session.tmux_session) is None:
