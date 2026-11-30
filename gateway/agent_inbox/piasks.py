@@ -14,12 +14,22 @@ call's item (`shape.piask.shape_pi_ask`), in the blocking run, unless the box ha
 
 **One row, not two.** While a session is stopped inside `ask_user` it shows one box, so an open router card of that
 session, a `qna:` item whose asker is the session, in the stream or with its answer on its way, is that same box as
-the director's scanner read it. The card can be answered and the call's item cannot, so the card is the one row:
-while one stands no item is made for the call, and one that stands already closes `superseded`. When the card has
-gone and a read of the session's file that began after the gateway saw it gone still finds the call pending, the
-call's item is made, or comes back; a reading older than that may be of the box that the card's own answer has since
-closed, and brings nothing. The scanner's own page of the box, a question's `page:` item of the session, cannot be
-answered either and says less, so it closes `superseded` while the call's item stands.
+the director's scanner read it. One of the two is the row (`_card_is_row`):
+
+- **The call's item, where the inbox answers it** (C8.15): the reading is exact and a tap answers it, so the card
+  gives way, `superseded`, for as long as the call's item stands, in the stream or with John's answer on its way.
+  It gives way too where neither can be answered, the card for want of an approved router and the call for what it
+  asks: the call's item says the whole question and says why.
+- **The card**, where it can be answered and the call's item cannot (several questions, which the router drives and
+  the gateway does not); where John's answer to the card is on its way, whatever the call's item could do; and
+  for every Claude session, whose own call the inbox does not answer (C8.14). While the card is the row no item is
+  made for the call, and one that stands already closes `superseded`. When the card has gone and a read of the
+  session's file that began after the gateway saw it gone still finds the call pending, the call's item is made, or
+  comes back; a reading older than that may be of the box that the card's own answer has since closed, and brings
+  nothing.
+
+The scanner's own page of the box, a question's `page:` item of the session, cannot be answered and says less, so it
+closes `superseded` while the call's item stands.
 
 **What withdraws it** (rule 13). A reading that shows the item's call pending no more, `none`, or `pending` with
 another call, closes it `Answered in the pane`: the call's result is in the file, an answer or a cancel, or the
@@ -63,6 +73,7 @@ ENDED_MOST = 500  # and no more of them than this: the oldest are dropped
 # that took its place has gone, and a read that said `none` wrongly, as where the directory's newest file was for a
 # moment another Pi process's while the box stood open, is followed by one that shows the same call pending again.
 _BACK_FROM = ("superseded", "answered_in_pane")
+_ON_ITS_WAY = ("held", "sending")  # the states of a call's item while John's answer to it is on its way (C8.15)
 
 
 def is_native(item: dict) -> bool:
@@ -78,9 +89,31 @@ def _shaped(session: Session, asked: object, *, positron_hosts: tuple[str, ...],
     return shape(session, asked, positron_hosts=positron_hosts, first_seen=first_seen)
 
 
-def _carded(items: list[dict]) -> set[str]:
-    """The sessions that have an open router card among `items`, the open items."""
-    return {item["asker"]["session_id"] for item in items if item["id"].startswith("qna:")}
+def _cards(items: list[dict]) -> dict[str, list[dict]]:
+    """The open router cards among `items`, the open items, by their session."""
+    found: dict[str, list[dict]] = {}
+    for item in items:
+        if item["id"].startswith("qna:"):
+            found.setdefault(item["asker"]["session_id"], []).append(item)
+    return found
+
+
+def _answers(item: dict) -> bool:
+    """Whether a tap can answer `item` as it is shaped: no mark keeps it for the terminal, and an option is
+    enabled."""
+    return item["marks"]["needs_pane"] is None and any(option["enabled"] for option in item["options"] or ())
+
+
+def _card_is_row(native: dict, cards: list[dict]) -> bool:
+    """Whether, of `native`, a call's own item as it is shaped or stored, and `cards`, the open router cards of its
+    session, the card is the one row of the box (the module's "One row, not two"): never with no card; always while
+    a card's answer is on its way, or its outcome unsettled, its state other than `open`; always for a session that
+    is not Pi's; and else only where a card can be answered and the call's item cannot."""
+    if not cards:
+        return False
+    if any(card["state"] != "open" for card in cards) or native["asker"]["tool"] != "pi":
+        return True
+    return not _answers(native) and any(_answers(card) for card in cards)
 
 
 def _merged(stored: dict | None, item: dict) -> dict:
@@ -158,41 +191,55 @@ class NativeAsks:
         self._ended = frozenset(kept)
 
     def _register_native(self, snap: Snapshot) -> None:
-        """The item of each pending call of a session that the catalog lists, where its box has no card (the
-        module's "One row, not two"), each session in a guard of its own; and the scanner's question pages of a
-        session whose call's item stands, closed `superseded`. An item stored already takes what the call now says;
-        one that closed `superseded`, or `Answered in the pane` on a read that this one contradicts, comes back, in
-        the stream with its own escapes (`_BACK_FROM`); one closed for any other reason, or marked read, stays as
-        it is."""
+        """The item of each pending call of a session that the catalog lists, where it is the row of its box and
+        no card is (the module's "One row, not two"), each session in a guard of its own; and what gives way to a
+        call's item that stands, in the stream or with John's answer on its way, closed `superseded`: the
+        scanner's question pages of its session, and the session's open cards. An item stored already takes what
+        the call now says; one that closed `superseded`, or `Answered in the pane` on a read that this one
+        contradicts, comes back, in the stream with its own escapes (`_BACK_FROM`); one closed for any other
+        reason, or marked read, stays as it is."""
         self._read_native()
         self._note_halted(snap)
         for session_id, (reading, _) in self._native.items():
             if reading.state == "pending":
                 self._last_call[session_id] = native_id(session_id, reading.asked.call_id)
         items = open_items(self.ctx.db)
-        carded = _carded(items)
+        cards = _cards(items)
+        shaped: dict[str, dict] = {}
+        for session_id, (reading, _) in self._native.items():
+            session = snap.sessions.get(session_id)
+            if session is None or reading.state != "pending":
+                continue
+            try:
+                shaped[session_id] = _shaped(session, reading.asked, positron_hosts=self.ctx.cfg.positron_hosts,
+                                             first_seen=snap.now)
+            except Exception as error:
+                log_event("shape.failed", item=f"pi-ask:{session_id}", error=type(error).__name__.lower())
+        # The sessions whose box has a card for its row: those with a card and no call's item to stand before it.
+        carded = {session_id for session_id, own in cards.items()
+                  if session_id not in shaped or _card_is_row(shaped[session_id], own)}
         for session_id in carded:
             self._card_gone_at[session_id] = None
         for session_id in [session_id for session_id in self._card_gone_at if session_id not in carded]:
-            if self._pending(session_id) is None:
-                del self._card_gone_at[session_id]  # no call pending and no card: nothing left to tell apart
+            if self._pending(session_id) is None or session_id in cards:
+                del self._card_gone_at[session_id]  # nothing left to tell apart, or the call's item is the row now
             elif self._card_gone_at[session_id] is None:
                 self._card_gone_at[session_id] = snap.now
         standing = set()
-        for session_id, (reading, at) in self._native.items():
+        for session_id, item in shaped.items():
             try:
-                session = snap.sessions.get(session_id)
-                if session is None or reading.state != "pending" or session_id in carded:
+                if session_id in carded:
                     continue
                 gone_at = self._card_gone_at.get(session_id)
-                if gone_at is not None and at < gone_at:
+                if gone_at is not None and self._native[session_id][1] < gone_at:
                     continue  # read before the card was seen gone: it may be the box that the card's answer closed
-                item = _shaped(session, reading.asked, positron_hosts=self.ctx.cfg.positron_hosts,
-                               first_seen=snap.now)
                 if self._over(item["id"]):
                     continue  # its session was seen halted since: the box is gone, whatever the file shows
                 stored = get_item(self.ctx.db, item["id"])
                 if stored is not None and stored["stream"] is None:
+                    if stored["state"] in _ON_ITS_WAY:
+                        standing.add(session_id)  # John's answer to it is on its way: it is still the box's row
+                        continue
                     if stored["state"] != "resolved_elsewhere" or stored["reason"]["code"] not in _BACK_FROM:
                         continue
                     back = reopen(_merged(stored, item))
@@ -204,9 +251,12 @@ class NativeAsks:
                 log_event("shape.failed", item=f"pi-ask:{session_id}", error=type(error).__name__.lower())
         for item in items:
             try:
-                if (item["id"].startswith("page:") and not is_native(item) and item["stream"] is not None
-                        and item["state"] == "open" and item["native"].get("kind") == "question"
-                        and item["asker"]["session_id"] in standing):
+                if (item["stream"] is None or item["state"] != "open"
+                        or item["asker"]["session_id"] not in standing):
+                    continue
+                if item["id"].startswith("qna:") or (
+                        item["id"].startswith("page:") and not is_native(item)
+                        and item["native"].get("kind") == "question"):
                     self._close(item, "resolved_elsewhere", "superseded", snap.now, None)
             except Exception as error:
                 log_event("shape.failed", item=item["id"], error=type(error).__name__.lower())
@@ -214,13 +264,14 @@ class NativeAsks:
     def _native_evidence(self, snap: Snapshot) -> list[dict]:
         """Rule 13: each call's item that is `open` in the stream, closed `Answered in the pane`, with the pane as
         its winner, once this tick's reading of its session shows its call pending no more; closed `superseded`
-        while its call is pending and its session's box has a router card; and closed `Session ended`, whatever
+        while its call is pending and a router card is the row of its session's box (`_card_is_row`); and closed
+        `Session ended`, whatever
         the reading, once its session was seen halted (`_note_halted`). A reading of `unknown`, and none, say
         nothing else. Each item is judged in a guard of its own."""
         from agent_inbox.withdrawal import pane_winner  # the engine's other mixin's module, which imports this one
         written = []
         items = open_items(self.ctx.db)
-        carded = _carded(items)
+        cards = _cards(items)
         for item in items:
             try:
                 if not is_native(item) or item["state"] != "open" or item["stream"] is None:
@@ -235,7 +286,7 @@ class NativeAsks:
                 if reading.state != "pending" or native_id(session_id, reading.asked.call_id) != item["id"]:
                     written.append(self._close(item, "resolved_elsewhere", "answered_in_pane", snap.now,
                                                pane_winner(snap.now)))
-                elif session_id in carded:
+                elif _card_is_row(item, cards.get(session_id, [])):
                     written.append(self._close(item, "resolved_elsewhere", "superseded", snap.now, None))
             except Exception as error:
                 log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
