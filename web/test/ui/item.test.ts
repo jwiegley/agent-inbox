@@ -188,6 +188,16 @@ describe("what scrolls: the header, the context and the Options block (S6.2)", (
   // asker wrote beside it; then every option, pressable or not, each with its
   // description, and one line of why where some cannot be pressed; and a
   // terminal's raw capture last, behind a label, shut until it is pressed.
+  // The owner's word of 2026-11-30: a tall panel left what scrolls a sliver under the undo strip. The panel is capped, by a height that counts the
+  // strip's room whether the strip stands or not, so that the strip's coming changes nothing of the panel; past the cap it scrolls in itself.
+  it("thePanelIsCappedSoThatWhatScrollsKeepsARoomWhetherTheStripStandsOrNot", () => {
+    const sheet = rules(readText("src/styles/item.css"));
+    expect(sheet.find((rule) => rule.selector === '.item:not([data-context-behind="true"]) > .panel' && rule.media === null)?.decls).toEqual({
+      "max-height": "calc(100% - 3rem - 2.75rem - (3 * var(--s-3) + 2.75rem + 0.25rem) - 7rem)", "overflow-y": "auto", "overscroll-behavior": "contain" });
+    // The strip's room in that sum is the room the item's grid keeps for it where the context is behind the panel.
+    expect(sheet.find((rule) => rule.selector === '.item[data-context-behind="true"]')?.decls["grid-template-rows"]).toContain("calc(3 * var(--s-3) + 2.75rem + 0.25rem)");
+  });
+
   it("theScreenIsTheQuestionItsContextItsOptionsAndATerminalsCaptureShutUnderThem", () => {
     const base = item("c17-poll").options![0]!;
     const served = "The inbox cannot answer this yet: the director's router is not approved";
@@ -930,7 +940,7 @@ describe("the frame's place for the item (3.2)", () => {
       for (const [property, value] of Object.entries(rule.decls))
         if (/color$|^border(?:-top)?$|^background/.test(property)) expect(value, rule.selector + " { " + property + " }").toMatch(/^(?:0|(?:1px solid )?var\(--[a-z0-9-]+\))$/);
     expect(sheet.filter((rule) => rule.selector.includes("data-context")).map((rule) => rule.selector)).toEqual([
-      '.item[data-context-behind="true"]', '.item[data-context-behind="true"] > .bar', '.item[data-context-behind="true"] > .freshness-room',
+      '.item:not([data-context-behind="true"]) > .panel', '.item[data-context-behind="true"]', '.item[data-context-behind="true"] > .bar', '.item[data-context-behind="true"] > .freshness-room',
       '.item[data-context-behind="true"] > .strip', '.item[data-context-behind="true"] > .item-scroll', '.item[data-context-behind="true"] > .panel',
       '.item[data-context-behind="true"] > .laid-over',
       '.item[data-context-front="true"] > .panel > :not(.item-bar)', '.item[data-context-front="true"] .item-bar > :not(.item-escapes)']);

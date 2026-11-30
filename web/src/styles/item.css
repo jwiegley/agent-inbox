@@ -37,6 +37,21 @@
   z-index: var(--z-sticky);
 }
 
+/* The panel leaves what scrolls a workable room (the owner's word of
+   2026-11-30: under the undo strip, a risky item of two long options left
+   the next item's header and question a sliver of some 50 px on a phone).
+   The panel is at most the item's height less the bar, the freshness
+   line's room, the strip's room and seven rems for what scrolls, and
+   scrolls in itself past that. The strip's room is counted whether the
+   strip stands or not, so that its coming and going changes the panel's
+   size by nothing, and moves no option under a finger. Where the context
+   is behind the panel (below), the panel has the pane and its own rule. */
+.item:not([data-context-behind="true"]) > .panel {
+  max-height: calc(100% - 3rem - 2.75rem - (3 * var(--s-3) + 2.75rem + 0.25rem) - 7rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 /* What scrolls: the header, the context and the Options block, one under
    another, no wider than a column of reading. */
 .item-scroll {

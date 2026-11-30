@@ -409,6 +409,46 @@ test("aTerminalsQuestionIsSaidOnceWithItsOptionsListedAndItsCaptureShut", async 
   await pictured("item-open");
 });
 
+// The owner's word of 2026-11-30: on a phone, a risky item of two long options had a panel so tall that, with the
+// undo strip over it, its header and question were a sliver of some 50 px. A window of a phone with its browser's
+// bars, 390 by 664, and a protected poll of two options whose descriptions run long. The panel is capped and scrolls
+// in itself; what scrolls keeps a room that holds the strip's and seven rems more, so that under the strip the header
+// and the question still read; and the question's heading stands in view. With INBOX_E2E_SHOTS it is pictured.
+test("aTallPanelLeavesWhatScrollsARoomUnderTheStrip", async ({ fresh, guard }, info) => {
+  test.skip(!info.project.name.endsWith("-phone"), "the phone projects: one column");
+  const page = await paired(fresh, "tall");
+  await page.setViewportSize({ width: 390, height: 664 });
+  const poll = sample("c17-poll");
+  const long = (key: string, label: string, description: string) => ({ key, label, description, recommended: false, enabled: true, disabled_reason: null });
+  await join(page, [await digested({ ...poll, ask: "May I diagnose the pager mismatch against unmodified upstream before anything is published?",
+    risk: { level: "protected", rule: null, context_word: null },
+    options: [long("1", "Diagnose and verify", "Compare upstream and candidate under the same environment. Keep the assertion intact; publish only after the full check passes."),
+      long("2", "Leave paused", "Keep the staged candidate; do not publish. The session stays where it is until you say otherwise at its terminal.")] })]);
+  await openStream(page);
+  const row = rowOf(page, POLL);
+  await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
+  await open(page, row, "options");
+  const item = page.getByTestId("item");
+  await expect(item.getByTestId("option")).toHaveCount(2);
+  const rem = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
+  const sizes = await item.evaluate((root) => {
+    const scroller = root.querySelector(".item-scroll"), panel = root.querySelector('[data-testid="panel"]'), ask = root.querySelector('[data-testid="panel-question"]');
+    if (scroller === null || panel === null || ask === null) throw new Error("the item's screen lacks a part");
+    const box = scroller.getBoundingClientRect(), asked = ask.getBoundingClientRect();
+    return { scroller: box.height, panel: panel.clientHeight, panelWhole: panel.scrollHeight, askInView: asked.top >= box.top && asked.top < box.bottom };
+  });
+  // The strip's room, 3 * 0.375 + 2.75 + 0.25 rem, and seven rems more, less a pixel for the rounding.
+  expect(sizes.scroller, "what scrolls keeps the strip's room and seven rems: " + JSON.stringify(sizes)).toBeGreaterThanOrEqual((4.125 + 7) * rem - 1);
+  expect(sizes.askInView, "the question's heading stands in view").toBe(true);
+  expect(sizes.panelWhole, "the panel is taller than its cap, and scrolls in itself").toBeGreaterThan(sizes.panel);
+  const shots = process.env["INBOX_E2E_SHOTS"] ?? "";
+  if (shots !== "") {
+    await page.screenshot({ path: shots + "/" + info.project.name + "-tall-panel.png", caret: "initial" });
+    for (const lines of [guard.violations, guard.console])
+      lines.splice(0, lines.length, ...lines.filter((line) => line !== "style-src-elem inline" && !/^Refused to apply a stylesheet\b/.test(line)));
+  }
+});
+
 test("anUnreachableHostsItemsGatherAndTakeNoAnswer", async ({ fresh }) => {
   const page = await paired(fresh, "clio");
   const down = { host: "clio", since: new Date(Date.now() - DOWN_FOR_MS).toISOString() };
