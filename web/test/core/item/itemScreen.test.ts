@@ -582,7 +582,7 @@ describe("ItemScreenContractTests.swift", () => {
       [escape(true, "conductor"), escapeButton("Chat", true, null)],
       [escape(true, "discussion"), escapeButton("Chat", true, null)],
       [escape(true, "router-chat"), escapeButton("Chat", true, null)],
-      [escape(false, "conductor", "Chat with this session at the terminal for now."), escapeButton("Chat", false, "Chat with this session at the terminal for now.")],
+      [escape(false, "conductor", "Chat with this session at its terminal for now."), escapeButton("Chat", false, "Chat with this session at its terminal for now.")],
     ];
     for (const [given, expected] of table)
       expect(bar(escaping(sample(NOTICE), { chat: given })), JSON.stringify(given)).toEqual({ type: "notice", chat: expected });

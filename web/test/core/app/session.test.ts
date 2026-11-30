@@ -3144,8 +3144,8 @@ describe("InboxAppContractTests.swift", () => {
     const b = await following();
     const unknown = "chat:0f0e0d0c-1793000000", conductors = "chat:0d1e2c3f-1793990000";
     b.f.on("GET", wholeOf(unknown), { status: 404, json: refusal("not_found", "Item not found.") });
-    b.f.on("POST", "/v1/chats", { status: 422, json: refusal("chat_unavailable", "Chat with this session at the terminal for now.") });
-    expect(await b.session.startChat("0f0e0d0c-1793000000")).toEqual({ chatId: null, line: "Chat with this session at the terminal for now." });
+    b.f.on("POST", "/v1/chats", { status: 422, json: refusal("chat_unavailable", "Chat with this session at its terminal for now.") });
+    expect(await b.session.startChat("0f0e0d0c-1793000000")).toEqual({ chatId: null, line: "Chat with this session at its terminal for now." });
     b.f.on("POST", "/v1/chats", { fail: true });
     expect(await b.session.startChat("0f0e0d0c-1793000000")).toEqual({ chatId: null, line: OFFLINE_SINCE });
 

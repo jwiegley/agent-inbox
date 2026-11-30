@@ -2801,7 +2801,7 @@ describe("the fix wave's cases: what moves the chat's bottom", () => {
   // going follow the item's asker, and each is a move of the bottom: the writes there wait their time.
   it("thePaneButtonsComingIsAMoveOfTheBottom", async () => {
     f.on("POST", "/v1/chats/" + CHAT + "/done", accepted(G, CHAT, { op: "done" }));
-    const asked = withMarks(item("chat-handover"), { needs_pane: "Chat with this session at the terminal for now." });
+    const asked = withMarks(item("chat-handover"), { needs_pane: "Chat with this session at its terminal for now." });
     expect(asked.asker.session_id).not.toBeNull();
     const unasked: Item = { ...asked, asker: { ...asked.asker, session_id: null } };
     const model = await open(unasked, rawMessagesOf(CHAT));

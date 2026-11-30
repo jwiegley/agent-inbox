@@ -791,7 +791,7 @@ describe("the chat's pinned bottom", () => {
   });
 
   it("aChatThatTakesNoTextHasItsLineTheReasonThePaneAndItsLeavingInTheComposersPlace", () => {
-    const reason = "Chat with this session at the terminal for now.";
+    const reason = "Chat with this session at its terminal for now.";
     const { nodes, done } = bottom(viewOf({ bottom: { type: "needsPane", reason }, offersPane: true, line: "Answer at the terminal." }));
     expect(ids(nodes)).toEqual(["chat-bottom", "chat-pins", "replies", "chat-line", "chat-reason", "chat-bottom-pane", "done-for-now"]);
     expect(textOf(byTestId(nodes, "chat-line"))).toBe("Answer at the terminal.");
@@ -820,7 +820,7 @@ describe("the chat's pinned bottom", () => {
     const line = "Offline: opens when hera answers";
     const unlisted = [viewOf({ listed: false, entries: [], line }), viewOf({ listed: false, entries: [], line, draft: "Append speed most.", bottom: { type: "send" } }),
       viewOf({ listed: false, entries: [], line: "Not sent \u00B7 Send", draft: "Append speed most.", bottom: { type: "send" } }),
-      viewOf({ listed: false, entries: [], line, bottom: { type: "needsPane", reason: "Chat with this session at the terminal for now." } })];
+      viewOf({ listed: false, entries: [], line, bottom: { type: "needsPane", reason: "Chat with this session at its terminal for now." } })];
     for (const view of unlisted) {
       const list = expand(ListRegion({ entries: view.entries, liveLine: view.liveLine, name: view.title, timeZone: "UTC", origin: ORIGIN, atEnd: false, opened: new Set(),
         rows: new Map(), waits: false, onShowMore: () => undefined, onUndo: () => undefined, sendAgain: () => () => undefined }));

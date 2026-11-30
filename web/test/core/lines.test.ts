@@ -186,7 +186,7 @@ const constants: [string, string][] = [
   ["digestCut", "DIGEST.md cut at 32 KB"],
   ["nothingToShowWhileUnreachable", "Nothing to show while hera is unreachable"],
   ["hiddenWhileIdle", "Hidden while this page is idle"],
-  ["chatUnavailable", "Chat with this session at the terminal for now."],
+  ["chatUnavailable", "Chat with this session at its terminal for now."],
   ["copy", "Copy"],
   // John's decisions J46 (2026-11-22) and J62 (2026-11-24), in C11.7: what a pane's Copy reads for about 2 seconds after a copy, and what the page's notice line reads for about 2 seconds after `Copy id` on a row, an item or a chat, by the same two outcomes.
   ["copied", "Copied"],

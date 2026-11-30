@@ -702,7 +702,7 @@ export const conditionTooLong = "Too long: at most 300 characters.";
 export const textTooLong = "Too long: at most 4000 characters.";
 
 // C11.1 (`chat_unavailable`); Lines.swift. For a conductor the fleet lists with no session, which has no chat to open.
-export const chatUnavailable = "Chat with this session at the terminal for now.";
+export const chatUnavailable = "Chat with this session at its terminal for now.";
 
 // The strip (C11.2)
 

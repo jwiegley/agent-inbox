@@ -190,8 +190,8 @@ describe("HistorySearchTests.swift", () => {
 
   it("aFirstPageThatDidNotComeEndsTheSearchWithItsLine", () => {
     const search = new HistorySearch("q");
-    search.missed("Chat with this session at the terminal for now.", "q", null);
-    expect(search.phase).toEqual(failed("Chat with this session at the terminal for now."));
+    search.missed("Chat with this session at its terminal for now.", "q", null);
+    expect(search.phase).toEqual(failed("Chat with this session at its terminal for now."));
     // Nothing is asked for after it.
     expect(search.askForNextPage()).toBeNull();
   });
