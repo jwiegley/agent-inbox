@@ -1087,7 +1087,10 @@ class Engine(Withdrawal, Declared, Currency):
             item = _reading_newest(self.ctx.db, item, messages)
         if _turn_of(self.ctx.db, item["id"]) == "agent":  # a send of the direct route's waits for its reply (C3.4)
             item = {**item, "chat": {**item["chat"], "turn": "agent"}}
-        written = self._store(merge(stored, item), stored, snap.now)
+        merged = merge(stored, item)
+        if stored is None:  # a chat that is not current is never shown in the stream (C1.8, "Currency")
+            merged = self._entering(merged, snap)
+        written = self._store(merged, stored, snap.now)
         rows = set()  # the rows' messages that the store did not hold
         for source_key, message in messages:
             try:

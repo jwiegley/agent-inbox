@@ -44,6 +44,7 @@ from typing import TYPE_CHECKING
 
 from agent_inbox import copycaps
 from agent_inbox.clock import parse_ts, ts, utc_hhmm
+from agent_inbox.currency import human_request, in_flight, went_on
 from agent_inbox.executors.router import (EXPIRED, answered_reason, body_typed_of_row, call_age, row_winner,
                                           settle_from_row)
 from agent_inbox.lifecycle import close, reopen
@@ -109,6 +110,9 @@ class Withdrawal:
     def __init__(self) -> None:
         self._row_first_seen: dict[tuple[str, str], float] = {}  # by (row id, status), for the two timed statuses
         self._chat_read_at: dict[str, float] = {}  # by chat id: when its session was last read
+        # By chat id, for rule 10: the chat's `since` and the request and the message of the first completed read of
+        # its session made since that message (`currency.went_on`).
+        self._chat_said: dict[str, tuple[str, str, str]] = {}
         self._watch_read_at: dict[str, float] = {}  # by watched card's item id: its last `question` read (rule 7)
         self._watch_armed: dict[str, bool] = {}  # by watched card's item id: its session's leaving its menu reads it
         self._new_cards: list[tuple[RouterRow, str]] = []  # rows registered as items of their own, until rule 5 ran
@@ -476,7 +480,9 @@ class Withdrawal:
         and no longer parked: a reply to John's turn, a new bound question (§7.3), or a later message or a message
         shown after a hold that was then the chat's newest agent message, which is the only row's message that
         registration notes (C8.3). Each comes back on its own: one whose write fails is logged, and noted again for
-        the next tick."""
+        the next tick. A chat comes back only where it is then current (`currency.Currency._kept_out`; C1.8,
+        "Nothing enters to leave at once"): one whose session is gone stays out, and one whose turn is the
+        agent's is noted again, and comes back once that turn is finished."""
         written = []
         if snap.discussions is not None:
             discussions, turns = snap.discussions
@@ -492,16 +498,22 @@ class Withdrawal:
                 except Exception as error:
                     log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
             self._chat_read_at = reads
-        failed = set()
+            self._chat_said = {chat_id: said for chat_id, said in self._chat_said.items() if chat_id in reads}
+        again = set()
         for chat_id in sorted(self._new_agent_messages):
             try:
                 item = get_item(self.ctx.db, chat_id)
                 if item is not None and item["state"] in _BROUGHT_BACK:
-                    written.append(self._store(reopen(item), item, snap.now))
+                    back = reopen(item)
+                    code, waits = self._kept_out(back, snap)
+                    if code is None:
+                        written.append(self._store(back, item, snap.now))
+                    elif waits:
+                        again.add(chat_id)
             except Exception as error:  # one chat that cannot come back is not the others'
                 log_event("withdraw.failed", item=chat_id, error=type(error).__name__.lower())
-                failed.add(chat_id)
-        self._new_agent_messages = failed
+                again.add(chat_id)
+        self._new_agent_messages = again
         return written
 
     async def _chat_read(self, item: dict, discussions: list[Discussion], turns: list[Turn], snap: Snapshot,
@@ -524,15 +536,22 @@ class Withdrawal:
         director does not hold is typed so into a session that a discussion binds (C3.4), and so is the label of a
         declared poll's option; while a send that may have typed has no request on record the chat is not judged,
         since any request would read as one that the gateway did not send. The chat is read again from the store
-        too."""
+        too.
+
+        The same read is judged for rule 10 (C1.8, "By rule 5's read"; `currency.went_on`, `currency.human_request`):
+        a newest request that the chat does not know, under a newest human request that it does, is no request of
+        John's, and closes the chat `moved_on` in place of `Answered in the pane`; and under a newest request that
+        the chat knows, a session at work again, or one that said more and stopped, closes it `moved_on` too, but
+        for a chat that a declaration stands on. No chat leaves as `moved_on` while a write of John's to it is in
+        flight (`currency.in_flight`)."""
         session_id = item["chat"]["session_id"]
         mine, bound, theirs = _chat_of(session_id, discussions, turns)
         if _unjudged(bound, theirs) or not _read_due(item["id"], reads[item["id"]], snap.now):
             return None
         reads[item["id"]] = snap.now
         session = snap.sessions.get(session_id)
-        observed = _observed_request(await self.sources.question(bound.identity, None if session is None
-                                                                  else session.tool))
+        read = await self.sources.question(bound.identity, None if session is None else session.tool)
+        observed = _observed_request(read)
         if observed is None:
             return None
         fresh = await self.sources.discussions()
@@ -543,12 +562,26 @@ class Withdrawal:
         if copycaps.of(self.ctx.db).handover:
             known |= {row.request for discussion in mine for row in discussion.rows}
         own = own_requests(self.ctx.db, session_id)
-        if _unjudged(bound, theirs) or own is None or observed in known | own:
+        if _unjudged(bound, theirs) or own is None:
             return None
         current = get_item(self.ctx.db, item["id"])
         if current is None or current["state"] != "open":
             return None
-        return self._close(current, "resolved_elsewhere", "answered_in_pane", snap.now, None)
+        if observed not in known | own:
+            human = human_request(read)
+            if human is None or human not in known | own:  # John typed it, or the read cannot say who did
+                return self._close(current, "resolved_elsewhere", "answered_in_pane", snap.now, None)
+        elif self._declared_on(current) or not went_on(read, current, self._chat_said):
+            return None
+        if in_flight(self.ctx.db, current):
+            return None
+        return self._close(current, "resolved_elsewhere", "moved_on", snap.now, None)
+
+    def _declared_on(self, chat: dict) -> bool:
+        """Whether a declaration stands on `chat`, whose own rule then judges whether its session went on
+        (`declared.Declared._declared_chat_evidence`; C8.12)."""
+        from agent_inbox.declared import standing  # the engine's other mixin's module, which imports this one
+        return standing(self.ctx.db, chat["id"]) is not None
 
     # Rule 6 (§8.3, §4.3 row 19).
 

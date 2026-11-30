@@ -21,12 +21,21 @@ GONE_AFTER_S from the first listing that showed so, which covers a row that did 
 in error exists. The reason is `session_ended`. An item that left so comes back when its session is listed again
 and its source still holds its question open (`_session_back`), since a host that listed nothing for a while took
 no question away; a chat comes back as any chat does, when its agent speaks again.
+
+Rule 10, the session has moved on: the turn that asked is no longer its session's newest. A chat whose turn is the
+agent's has had John's answer, from the app or from Discord, and its session works on it: it leaves as `moved_on`
+and comes back when the agent speaks again (`_stale`). And the read that withdrawal's rule 5 makes of an open
+discussion chat's session, once a minute, shows a session that went on by itself (`went_on`,
+`Withdrawal._chat_read`): at work again under a request that the chat knows, having said more under it, or under a
+newer request that John did not type. A chat that would leave so never enters the stream: neither a new one nor one
+that an agent's message would bring back (`_kept_out`).
 """
 import json
 import sqlite3
 
-from agent_inbox.lifecycle import reopen
+from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
+from agent_inbox.shape.cards import pending_calls
 from agent_inbox.shape.fleet import halted
 from agent_inbox.sources import Snapshot
 from agent_inbox.store import open_items
@@ -55,6 +64,42 @@ def in_flight(db: sqlite3.Connection, item: dict) -> bool:
     return db.execute("SELECT 1 FROM messages WHERE chat_id = ? AND json_extract(data, '$.from') = 'john' AND "
                       "json_extract(data, '$.delivery.state') IN (SELECT value FROM json_each(?)) LIMIT 1",
                       (item["id"], json.dumps(_ON_ITS_WAY))).fetchone() is not None
+
+
+def went_on(result: dict, chat: dict, said: dict[str, tuple[str, str, str]]) -> bool:
+    """Whether `result`, a `question` read of the session of the open chat `chat` whose newest request is one that
+    the chat knows, shows that the session went on by itself since it asked (rule 10):
+
+    - its `outcome` is `pending` with no call pending, `pending_questions` an empty list in the reader's form
+      (`shape.cards.pending_calls`): it is at work again, with no question of its own open. A read that shows a
+      call pending proves nothing here, since that question has a card of its own, or is this one;
+    - its `outcome` is `completed` under a `request_id` and a `message_id` other than those of the first such read
+      made since the chat's newest agent message, which `said` keeps by the chat's id with the chat's `since`: it
+      has said more under the same request, and stopped again. The first read after a new agent message proves
+      nothing, and is what the next is held against; so a session that said more before that read is not found
+      out by this, and nothing is guessed of it.
+
+    A `held` read, a launcher's failure and a `completed` read that names no message prove nothing."""
+    if result.get("outcome") == "pending":
+        return pending_calls(result) == []
+    request, message = result.get("request_id"), result.get("message_id")
+    if result.get("outcome") != "completed" or not (isinstance(request, str) and isinstance(message, str)):
+        return False
+    now_said = (chat["since"], request, message)
+    before = said.get(chat["id"])
+    if before is None or before[0] != chat["since"]:
+        said[chat["id"]] = now_said
+        return False
+    return before != now_said
+
+
+def human_request(result: dict) -> str | None:
+    """The newest request that John typed, as a `question` read's `state` names it beside the newest request of any
+    kind (`withdrawal._observed_request`): the two differ only by a record that he did not type, as a task's
+    notification (C8.3). None for a read that names none, as an older copy's."""
+    state = result.get("state")
+    human = state.get("human_request_id") if isinstance(state, dict) else None
+    return human if isinstance(human, str) and human else None
 
 
 class Currency:
@@ -93,7 +138,34 @@ class Currency:
         that it fails; None while it is current, and while nothing says otherwise."""
         if self._session_gone(item, snap):
             return ("cleared" if item["kind"] == "notice" else "resolved_elsewhere"), "session_ended"
+        if item["chat"] is not None:
+            code, _ = self._kept_out(item, snap, gone=False)
+            return None if code is None else ("resolved_elsewhere", code)
         return None
+
+    def _kept_out(self, chat: dict, snap: Snapshot, *, gone: bool | None = None) -> tuple[str | None, bool]:
+        """What keeps `chat`, a `chat:` item, out of the stream, as C1.5's code, and whether that may pass with no
+        new message of the agent's: `session_ended`, its session gone (`gone`, read here when not given);
+        `moved_on`, its turn the agent's, which passes when that turn is finished, unless a declaration stands on
+        it, whose own rule judges it (C8.12). (None, False) for a chat that may be in the stream. It is asked of an
+        open chat by `_stale`, of a new chat before it is first stored (`_entering`), and of a chat that an
+        agent's new message would bring back (`Withdrawal._chat_evidence`), so that none enters the stream to
+        leave it at once."""
+        from agent_inbox.declared import standing  # the engine's other mixin's module, which imports withdrawal's
+        if self._session_gone(chat, snap) if gone is None else gone:
+            return "session_ended", False
+        if chat["chat"]["turn"] == "agent" and standing(self.ctx.db, chat["id"]) is None:
+            return "moved_on", True
+        return None, False
+
+    def _entering(self, chat: dict, snap: Snapshot) -> dict:
+        """`chat`, a new chat that the store does not hold yet, as it is first stored: as it is, in the stream, or
+        closed `resolved_elsewhere` for the reason that keeps it out (`_kept_out`), so that a chat which is not
+        current is listed in the history and never shown in the stream (the coordinator's ruling 10)."""
+        code, _ = self._kept_out(chat, snap)
+        if code is None:
+            return chat
+        return close(chat, "resolved_elsewhere", code, snap.now, self.ctx.cfg.tz, reach=self._reach(chat))
 
     def _session_gone(self, item: dict, snap: Snapshot) -> bool:
         """Whether the session of `item` is gone (rule 9): the catalog lacks it, or lists it archived, stopped or

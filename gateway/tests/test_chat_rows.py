@@ -723,7 +723,7 @@ def test_rule_5_counts_the_request_of_every_row_while_the_copy_carries_the_marke
     turns = [W.turn("1435990000000000000", W.T0 - 3000, "native:r2")]
 
     def sources(now, seen=None):
-        read = {"outcome": "pending", "state": {"observed_request_id": seen}, "pending_questions": []}
+        read = {"outcome": "completed", "state": {"observed_request_id": seen}, "pending_questions": []}  # at rest
         return FakeSources(now=now, router_rows=[], stewards={}, discussions=([discussion], turns),
                            question=None if seen is None else read)
     engine = Engine(ctx, sources(W.T0))

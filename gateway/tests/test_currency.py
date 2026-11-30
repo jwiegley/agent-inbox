@@ -217,3 +217,168 @@ def test_an_item_that_left_with_its_session_returns_when_the_session_is_listed_a
     ticks(engine, listing(T0 + AFTER + 20, router_rows=done), listing(T0 + AFTER + 30, router_rows=done),
           listing(T0 + 3 * AFTER, router_rows=done), listing(T0 + 3 * AFTER + 10, back, router_rows=done))
     assert state_of(ctx, "qna:00000000aaaa")[0] == "resolved_elsewhere"  # its row let it go: it does not return
+
+
+# Rule 10 (John's rule 2): the session has moved on. By the chat's turn, and by the read that rule 5 makes.
+
+from agent_inbox.readers.discussions import Discussion, Turn  # noqa: E402
+from agent_inbox.store import events_after  # noqa: E402
+from tests.test_engine_withdraw import slot_after  # noqa: E402
+
+BOUND = "c3d4e5f6-1794010000"  # the session that DISCUSSION binds, which no listing here names: rule 9 needs two
+CHAT = f"chat:{BOUND}"
+DISCUSSION = Discussion(id="9a8b7c6d5e4f3a2b1c0d9e8f", location="local/ingest-worker-3", identity={"session": BOUND},
+                        context="Which constraints matter to you?", state="active", thread=None, created=T0 - 3600,
+                        request="native:r1")
+
+
+def turn(event, at, request, *, state="done", result="Append speed. Shall I go on?"):
+    return Turn(event=event, discussion=DISCUSSION.id, body="Append speed.", state=state, created=at - 10,
+                result=result if state in ("ready", "done", "notice") else None, wait=None, wait_at=None,
+                sent_at=None if state == "received" else at, hold=None, request=request)
+
+
+def bound(now, turns=(), read=None, discussion=DISCUSSION):
+    """A tick's sources with DISCUSSION and `turns`, hera's listing not got, so that rule 9 says nothing of the
+    session; `read` is what a `question` read of it gives."""
+    return FakeSources(now=now, router_rows=[], stewards={}, discussions=([discussion], list(turns)), question=read,
+                       hosts={"hera": HostState(False, 0.0, None)})
+
+
+def stream_events(ctx, after=0):
+    """The item events after `after` that show an item in the stream, as (id, state)."""
+    return [(event["data"]["id"], event["data"]["state"]) for event in events_after(ctx.db, after, 500)
+            if event["type"] == "item" and event["data"]["stream"] is not None]
+
+
+@pytest.mark.parametrize("source", ["discussion", "conductor"])
+def test_a_chat_whose_turn_is_the_agents_leaves_as_moved_on(tmp_path, source):
+    ctx, engine = engine_of(tmp_path)
+    chat_of(ctx, ARES, source=source, turn="agent")
+    chat_of(ctx, GONE, source=source, turn="john")
+    ticks(engine, listing(T0))
+    assert state_of(ctx, f"chat:{ARES}") == ("resolved_elsewhere", None, "moved_on")
+    assert get_item(ctx.db, f"chat:{ARES}")["reason"]["text"] == "Session moved on"
+    assert state_of(ctx, f"chat:{GONE}") == ("open", "rest", None)
+
+
+@pytest.mark.parametrize("flight", [lambda ctx: hold_on(ctx, f"chat:{ARES}", "message"),
+                                    *(lambda ctx, state=state: johns(ctx, ARES, state)
+                                      for state in ("in_hold", "sending", "saved", "waiting", "not_picked_up"))])
+def test_a_chat_does_not_leave_as_moved_on_while_a_write_of_johns_is_in_flight(tmp_path, flight):
+    ctx, engine = engine_of(tmp_path)
+    chat_of(ctx, ARES, turn="agent")
+    flight(ctx)
+    ticks(engine, listing(T0), listing(T0 + 10))
+    assert state_of(ctx, f"chat:{ARES}") == ("open", "rest", None)
+
+
+def test_johns_own_message_once_sent_takes_the_chat_out_while_its_session_works_on_it(tmp_path):
+    # The coordinator's ruling 7: while the agent works on John's reply from the app the chat is out of the stream.
+    ctx, engine = engine_of(tmp_path)
+    chat_of(ctx, ARES, turn="agent")
+    johns(ctx, ARES, "saved")
+    ticks(engine, listing(T0))
+    assert state_of(ctx, f"chat:{ARES}") == ("open", "rest", None)
+    johns(ctx, ARES, "sent")
+    ticks(engine, listing(T0 + 5))
+    assert state_of(ctx, f"chat:{ARES}") == ("resolved_elsewhere", None, "moved_on")
+
+
+def test_a_new_chat_whose_turn_is_the_agents_never_enters_the_stream_and_comes_when_its_agent_asks(tmp_path):
+    ctx = make_ctx(tmp_path)
+    working = turn("1435990000000000000", T0 - 20, "native:r2", state="waiting")
+    engine = Engine(ctx, bound(T0, [working]))
+    ticks(engine, bound(T0, [working]), bound(T0 + 5, [working]))
+    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "moved_on") and stream_events(ctx) == []
+    ticks(engine, bound(T0 + 10, [dataclasses.replace(working, state="done", result="Done. Shall I go on?")]))
+    assert state_of(ctx, CHAT) == ("open", "rest", None) and stream_events(ctx) == [(CHAT, "open")]
+
+
+def test_a_closed_chat_that_takes_a_message_while_johns_turn_is_unfinished_comes_back_once_the_turn_is(tmp_path):
+    ctx = make_ctx(tmp_path)
+    asked = turn("1435990000000000000", T0 - 3000, "native:r2")
+    working = turn("1435990000000000001", T0 + 4, "native:r3", state="waiting")
+    engine = Engine(ctx, bound(T0, [asked]))
+    ticks(engine, bound(T0, [asked]), bound(T0 + 5, [asked, working]))
+    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "moved_on")
+    head = len(events_after(ctx.db, 0, 500))
+    later = dataclasses.replace(turn("1435990000000000002", T0 + 8, "native:r4", result="And which lane?"))
+    ticks(engine, bound(T0 + 10, [asked, working, later]))   # another turn's reply joins while r3 is unfinished
+    assert state_of(ctx, CHAT)[2] == "moved_on" and stream_events(ctx, head) == []
+    ticks(engine, bound(T0 + 15, [asked, dataclasses.replace(working, state="held", sent_at=None), later]))
+    assert state_of(ctx, CHAT) == ("open", "rest", None)
+
+
+READ_AT = slot_after(CHAT, T0)  # the chat's own second of its minute, at which rule 5 reads its session
+
+
+def read_of(outcome, observed, *, human=None, calls=(), message=None):
+    state = {"observed_request_id": observed, **({} if human is None else {"human_request_id": human})}
+    return {"outcome": outcome, "state": state, "pending_questions": list(calls),
+            **({} if message is None else {"request_id": observed, "message_id": message, "body": "x"})}
+
+
+def after_reads(tmp_path, *reads, turns=None):
+    """The chat's state after each of `reads`, one at each minute of its own; `turns` are the discussion's."""
+    ctx = make_ctx(tmp_path)
+    turns = [turn("1435990000000000000", T0 - 3000, "native:r2")] if turns is None else turns
+    engine = Engine(ctx, bound(T0, turns))
+    ticks(engine, bound(T0, turns))
+    seen = []
+    for n, read in enumerate(reads):
+        ticks(engine, bound(READ_AT + 60 * n, turns, read))
+        seen.append(state_of(ctx, CHAT)[::2])
+    return ctx, seen
+
+
+@pytest.mark.parametrize("read,code", [
+    (read_of("completed", "native:r9", human="native:r2"), "moved_on"),          # a newer request that John did not type
+    (read_of("pending", "native:r9", human="native:r1"), "moved_on"),
+    (read_of("completed", "native:r9", human="native:r9"), "answered_in_pane"),  # one he typed in the pane
+    (read_of("completed", "native:r9", human="native:r8"), "answered_in_pane"),  # he typed, and then it went on
+    (read_of("completed", "native:r9"), "answered_in_pane"),                     # a copy that names no human request
+])
+def test_a_newer_request_that_john_did_not_type_is_the_session_moving_on(tmp_path, read, code):
+    _, seen = after_reads(tmp_path, read)
+    assert seen == [("resolved_elsewhere", code)]
+
+
+@pytest.mark.parametrize("read,leaves", [
+    (read_of("pending", "native:r2"), True),                                     # at work again under its own request
+    (read_of("pending", "native:r2", calls=[{"tool_use_id": "toolu_1", "questions": []}]), False),  # a question open
+    (read_of("completed", "native:r2"), False),
+    ({"outcome": "held", "reason": "conversation_changed", "state": {"observed_request_id": "native:r2"}}, False),
+    ({"outcome": "held", "reason": "launcher_failed"}, False),
+])
+def test_a_session_at_work_again_with_no_new_request_has_moved_on(tmp_path, read, leaves):
+    _, seen = after_reads(tmp_path, read)
+    assert seen == [("resolved_elsewhere", "moved_on") if leaves else ("open", None)]
+
+
+def test_a_session_that_said_more_under_the_same_request_has_moved_on(tmp_path):
+    first, more = read_of("completed", "native:r2", message="t:msg_01"), read_of("completed", "native:r2",
+                                                                                 message="t:msg_02")
+    _, seen = after_reads(tmp_path, first, first, more)
+    assert seen == [("open", None), ("open", None), ("resolved_elsewhere", "moved_on")]
+
+
+def test_the_first_read_after_a_new_agent_message_only_says_what_the_session_last_said(tmp_path):
+    ctx = make_ctx(tmp_path)
+    one, two = turn("1435990000000000000", T0 - 3000, "native:r2"), turn("1435990000000000001", T0 + 30, "native:r3")
+    engine = Engine(ctx, bound(T0, [one]))
+    ticks(engine, bound(T0, [one]), bound(READ_AT, [one], read_of("completed", "native:r2", message="t:msg_01")),
+          bound(READ_AT + 60, [one, two], read_of("completed", "native:r3", message="t:msg_02")),
+          bound(READ_AT + 120, [one, two], read_of("completed", "native:r3", message="t:msg_02")))
+    assert state_of(ctx, CHAT) == ("open", "rest", None)
+
+
+@pytest.mark.parametrize("read", [read_of("pending", "native:r2"), read_of("completed", "native:r9", human="native:r2")])
+def test_no_read_closes_a_chat_as_moved_on_under_a_write_of_johns(tmp_path, read):
+    ctx = make_ctx(tmp_path)
+    turns = [turn("1435990000000000000", T0 - 3000, "native:r2")]
+    engine = Engine(ctx, bound(T0, turns))
+    ticks(engine, bound(T0, turns))
+    hold_on(ctx, CHAT, "message")
+    ticks(engine, bound(READ_AT, turns, read))
+    assert state_of(ctx, CHAT) == ("open", "rest", None)

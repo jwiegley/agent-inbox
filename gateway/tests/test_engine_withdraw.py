@@ -528,7 +528,9 @@ def turn(event, at, request):
                 result="Done.", wait=None, wait_at=None, sent_at=at, hold=None, request=request)
 
 def chat_sources(now, turns, observed=None):
-    read = {"outcome": "pending", "state": {"observed_request_id": observed}, "pending_questions": []}
+    # A session at rest under `observed`: a read that is `pending` with no call pending is one at work again, which
+    # C1.8's rule 10 takes for the session moving on (tests/test_currency.py).
+    read = {"outcome": "completed", "state": {"observed_request_id": observed}, "pending_questions": []}
     return FakeSources(now=now, router_rows=[], stewards={}, discussions=([DISCUSSION], turns),
                        question=None if observed is None else read)
 
@@ -1136,7 +1138,7 @@ def raced(tmp_path, before, after, observed):
     engine = Engine(ctx, chat_sources(T0, [old]))
     run(engine.tick())
     at = slot_after(CHAT, T0)
-    read = {"outcome": "pending", "state": {"observed_request_id": observed}, "pending_questions": []}
+    read = {"outcome": "completed", "state": {"observed_request_id": observed}, "pending_questions": []}
     engine.sources = Racing(now=at, router_rows=[], stewards={}, discussions=([DISCUSSION], [old, *before]),
                             question=read, after=None if after is None else ([DISCUSSION], [old, *after]))
     run(engine.tick())
