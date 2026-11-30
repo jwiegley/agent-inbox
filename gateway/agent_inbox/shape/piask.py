@@ -62,6 +62,32 @@ def _batch(asked: Asked) -> str:
     return "\n\n".join(parts)
 
 
+def shape_native(session: Session, call_id: str, asked_at: float | None, ask: str | None, context: str | None,
+                 titled: list[tuple[str, str | None]], *, positron_hosts: tuple[str, ...], first_seen: float) -> dict:
+    """The item of a session's own open call, whichever tool's: all of it but `seq`, `rev`, `display_digest` and
+    `tag`, which the store fills. `ask`, `context` and the options `titled` are given as they are served, cleaned
+    already; an `ask` of None is NO_QUESTION. The options are keyed by their numbers from 1, none recommended, each
+    disabled with `Answer in the pane`. Its risk is `assess` over the ask and the options, with the context as
+    context. Its `since` is the time of the call's own entry, `asked_at`, where it gives one that is not after
+    `first_seen`, when the gateway first saw the call, and else `first_seen`: a far host's clock never puts an
+    item ahead of hera's."""
+    item = blank_item(native_id(session.id, call_id), "poll", "menu", session.host)
+    item["asker"].update(asker_block(session))
+    item["positron"] = is_positron(session, session.host, positron_hosts)
+    item["since"] = ts(first_seen if asked_at is None else min(asked_at, first_seen))
+    options = [option(str(number), title, description, enabled=False, disabled_reason=ANSWER_IN_PANE)
+               for number, (title, description) in enumerate(titled, 1)]
+    ask = ask or NO_QUESTION
+    item.update(ask=ask, context=context, context_format=None if context is None else "markdown", options=options,
+                risk=assess(ask=ask, options=options, command=None, context=context))
+    # A native modal that only the pane can answer, as `shape.pages` makes one.
+    item["blocking"] = {"value": True, "how": "modal", "blocks": None}
+    item["escapes"].update(reply=needs_pane_escape(None), chat=needs_pane_escape(None))
+    item["marks"]["needs_pane"] = ANSWER_IN_PANE
+    item["native"].update(kind="question", tool_use_id=(_served(call_id) or item["id"])[:CALL_ID_MOST])
+    return item
+
+
 def shape_pi_ask(session: Session, asked: Asked, *, positron_hosts: tuple[str, ...], first_seen: float) -> dict:
     """The item of `asked`, a pending `ask_user` call of `session`: all of it but `seq`, `rev`, `display_digest` and
     `tag`, which the store fills.
@@ -75,23 +101,10 @@ def shape_pi_ask(session: Session, asked: Asked, *, positron_hosts: tuple[str, .
     Its risk is `assess` over the ask and the options, with the context as context. Its `since` is the time of the
     call's own entry, where it gives one that is not after `first_seen`, when the gateway first saw the call, and
     else `first_seen`: a far host's clock never puts an item ahead of hera's."""
-    item = blank_item(native_id(session.id, asked.call_id), "poll", "menu", session.host)
-    item["asker"].update(asker_block(session))
-    item["positron"] = is_positron(session, session.host, positron_hosts)
-    item["since"] = ts(first_seen if asked.asked_at is None else min(asked.asked_at, first_seen))
     if asked.batch:
         ask = _served(asked.question) or _served(asked.batch[0][0])
         context, titled = "\n\n".join(filter(None, (_served(asked.context), _batch(asked)))), []
     else:
         ask, context, titled = _served(asked.question), _served(asked.context), _titled(asked.options)
-    options = [option(str(number), title, description, enabled=False, disabled_reason=ANSWER_IN_PANE)
-               for number, (title, description) in enumerate(titled, 1)]
-    ask = ask or NO_QUESTION
-    item.update(ask=ask, context=context, context_format=None if context is None else "markdown", options=options,
-                risk=assess(ask=ask, options=options, command=None, context=context))
-    # A native modal that only the pane can answer, as `shape.pages` makes one.
-    item["blocking"] = {"value": True, "how": "modal", "blocks": None}
-    item["escapes"].update(reply=needs_pane_escape(None), chat=needs_pane_escape(None))
-    item["marks"]["needs_pane"] = ANSWER_IN_PANE
-    item["native"].update(kind="question", tool_use_id=(_served(asked.call_id) or item["id"])[:CALL_ID_MOST])
-    return item
+    return shape_native(session, asked.call_id, asked.asked_at, ask, context, titled, positron_hosts=positron_hosts,
+                        first_seen=first_seen)

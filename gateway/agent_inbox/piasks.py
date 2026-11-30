@@ -1,6 +1,12 @@
 """The items of the Pi sessions' pending `ask_user` calls (the contracts' C8.13; C1.8's rule 13): registration and
 withdrawal of what `readers.pinative` reads of each session's own file, as a mixin of the engine's.
 
+**Claude sessions' too.** A Claude session's open `AskUserQuestion` call (C8.14) is read by the same reader, from
+the session's transcript (`readers.claudenative`), and has the same item under every rule below: what is said here
+of a Pi session's call, its box, its file and its result is said of a Claude session's call, its dialog, its
+transcript and its `tool_result`. Only the shaper differs, chosen by what the reading holds (`_shaped`), since the
+two tools' calls hold different things. The names here, and the store's key, are from when Pi's were the only ones.
+
 **What is registered.** The reader keeps, in the background, a reading of each listed Pi session, with the time of
 its read; a tick takes them as they stand and never waits for a read. A session whose reading is `pending` has the
 call's item (`shape.piask.shape_pi_ask`), in the blocking run, unless the box has a row already (below). A reading of
@@ -41,7 +47,10 @@ import json
 
 from agent_inbox.lifecycle import reopen
 from agent_inbox.logrule import log_event
+from agent_inbox.readers import claudenative
+from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.pinative import Reading
+from agent_inbox.shape.claudeask import shape_claude_ask
 from agent_inbox.shape.fleet import halted
 from agent_inbox.shape.piask import native_id, shape_pi_ask
 from agent_inbox.sources import Snapshot
@@ -57,9 +66,16 @@ _BACK_FROM = ("superseded", "answered_in_pane")
 
 
 def is_native(item: dict) -> bool:
-    """Whether `item` is the item of a Pi session's `ask_user` call: a `page:` item that names its call, as no page
-    of the scanner's does."""
+    """Whether `item` is the item of a session's own call, a Pi session's `ask_user` or a Claude session's
+    `AskUserQuestion`: a `page:` item that names its call, as no page of the scanner's does."""
     return item["id"].startswith("page:") and item["native"].get("tool_use_id") is not None
+
+
+def _shaped(session: Session, asked: object, *, positron_hosts: tuple[str, ...], first_seen: float) -> dict:
+    """The item of the call `asked` of `session`: a Claude session's `AskUserQuestion` call by its own shaper
+    (C8.14), a Pi session's `ask_user` call by its own (C8.13)."""
+    shape = shape_claude_ask if isinstance(asked, claudenative.Asked) else shape_pi_ask
+    return shape(session, asked, positron_hosts=positron_hosts, first_seen=first_seen)
 
 
 def _carded(items: list[dict]) -> set[str]:
@@ -171,8 +187,8 @@ class NativeAsks:
                 gone_at = self._card_gone_at.get(session_id)
                 if gone_at is not None and at < gone_at:
                     continue  # read before the card was seen gone: it may be the box that the card's answer closed
-                item = shape_pi_ask(session, reading.asked, positron_hosts=self.ctx.cfg.positron_hosts,
-                                    first_seen=snap.now)
+                item = _shaped(session, reading.asked, positron_hosts=self.ctx.cfg.positron_hosts,
+                               first_seen=snap.now)
                 if self._over(item["id"]):
                     continue  # its session was seen halted since: the box is gone, whatever the file shows
                 stored = get_item(self.ctx.db, item["id"])
