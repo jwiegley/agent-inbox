@@ -114,6 +114,29 @@ BREAKER_TRIPPED_WEB = ("Answers paused: too many in a short time. "
 NEEDS_PANE_FOR_NOW = REFUSALS["not_answerable"][1].removesuffix(".")
 ANSWER_IN_PANE = REFUSALS["needs_pane"][1].removesuffix(".")
 
+# C8.15: why the inbox does not answer a Pi session's own question, as the item's `marks.needs_pane` and each of its
+# options' reason say it: the call asks several questions together; its question takes several choices; it takes
+# only words of John's own; or its session has no terminal that the gateway can name. Any other cause, a risky or a
+# protected question among them, is ANSWER_IN_PANE.
+SEVERAL_QUESTIONS = "Several questions: answer at the terminal"
+SEVERAL_CHOICES = "Several choices: answer at the terminal"
+TYPED_ANSWER = "A typed answer: answer at the terminal"
+NO_TERMINAL = "The session's terminal cannot be reached"
+# C8.15, C11.2: the texts of the receipt `refused`, `not_sent` of an answer that the gateway did not type into a Pi
+# session's box, by what stopped it (`executors.native`): each says that nothing was sent, and why.
+NATIVE_NOT_SENT = {
+    "no_terminal": "Not sent: the session's terminal cannot be reached",
+    "no_record": "Not sent: the session's own record could not be read",
+    "changed": "Not sent: the question is not as it was shown",
+    "scrolled": "Not sent: the session's terminal is scrolled back",
+    "no_box": "Not sent: the question is not on the session's screen",
+    "other_box": "Not sent: the screen shows another question",
+    "typed_into": "Not sent: something is typed in the question's box",
+    "wrong_row": "Not sent: the wrong option was highlighted; nothing entered",
+    "unchecked": "Not sent: the screen could not be checked; nothing entered",
+    "at_terminal": "Not sent: answer at the terminal",
+}
+
 # C11.1's six lines of `already_answered`, by the winner's `by` (C1.2). The pane's is the row's first line, and a
 # worker's or an unknown winner's takes it too (C11.2).
 _PANE_LINE = REFUSALS["already_answered"][1]

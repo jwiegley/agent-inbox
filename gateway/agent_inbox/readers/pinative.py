@@ -678,6 +678,12 @@ class PiNative:
     def readings(self) -> dict[str, tuple[Reading, float]]:
         return {session_id: (reading, self._at[session_id]) for session_id, reading in self._readings.items()}
 
+    @property
+    def roots(self) -> tuple[Path, ...]:
+        """Where this host's Pi sessions' directories are: for whoever reads one session's record afresh
+        (`read_record`), as the gateway's own answer does before it types and after (`executors.native`)."""
+        return self._roots
+
     def _listed(self) -> dict[str, list[Session]]:
         """The sessions to read, by host: those the catalog lists with one of TOOLS, not archived and not halted,
         on a host whose last listing was got."""

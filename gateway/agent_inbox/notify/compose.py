@@ -276,12 +276,14 @@ def _row(item: dict) -> list[_Button]:
     The first row, Later and Open, is also that of an item whose card the script would refuse for what the composer
     does not choose (M13 of the notifier's whole-branch review, as ruled): a question with an enabled option whose
     key is not an option key (`ids.OPTION_KEY`, the one form the script takes in a button's id), since its button
-    could not be sent, and any item whose title cannot name its host (`_title`)."""
+    could not be sent, and any item whose title cannot name its host (`_title`). And it is that of every `page:`
+    item, a session's own question among them (C8.15): the gateway answers one from the app, where its hold can be
+    undone, and takes no answer to one from a notification, which is not held (`api.ha`)."""
     kind = item["kind"]
     enabled = [option for option in item["options"] or [] if option["enabled"]]
     keyed = all(isinstance(option["key"], str) and ids.OPTION_KEY.fullmatch(option["key"]) for option in enabled)
     if (item["positron"] or item["marks"]["needs_pane"] or (kind in _QUESTIONS and not (enabled and keyed))
-            or not _names_its_host(item)):
+            or not _names_its_host(item) or item["id"].startswith("page:")):
         return [_LATER, _OPEN]
     if kind == "notice":
         return [_READ, _OPEN]

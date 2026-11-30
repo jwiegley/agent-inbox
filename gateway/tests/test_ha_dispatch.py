@@ -873,10 +873,11 @@ def test_an_item_that_changes_while_the_evidence_is_read_is_refused(tmp_path):
 
 
 def test_an_answer_to_an_item_that_no_executor_carries_is_not_answerable(tmp_path):
-    # a poll of an owner with no executor, as a pass's page would be: the card's checks pass, and nothing can carry it
+    # a poll of an owner with no executor, as a missed menu's item would be: the card's checks pass, and nothing can
+    # carry it. (A `page:` item has no answer button at all: C8.15.)
     ctx, posts = carded(tmp_path)
     launched = launcher(ctx)
-    item, body = card(ctx, item_id="page:0000000000a2")
+    item, body = card(ctx, item_id="menu:1a2b3c4d-1794000600")
     iphone = ctx.cfg.ha.iphone
     async def go():
         async with client_for(build_app(ctx)) as c:
