@@ -127,7 +127,7 @@ const constants: [string, string][] = [
   ["answerInThePane", "Answer at the terminal."],
   ["answerInThePaneHeading", "Answer at the terminal"],
   ["needsThePaneForNow", "The inbox cannot answer this yet: the director's router is not approved"],
-  ["changedInThePane", "Changed in the pane: re-reading"],
+  ["changedInThePane", "Changed at the terminal: re-reading"],
   ["changedShowNewVersion", "Changed \u00B7 Show new version"],
   ["commandClipped", "command clipped"],
   ["replyWithCondition", "Reply (letter, condition)"],
@@ -423,7 +423,7 @@ describe("the lines this client composes", () => {
   it("the chat's lines", () => {
     expect(L.sessionRestarted("14:40")).toBe("Session restarted 14:40: new conversation");
     expect(L.freshContext("14:40")).toBe("Fresh context 14:40");
-    expect([L.youInThePane("git status"), L.youInThePane(null)]).toEqual(["You, in the pane: git status", "You, in the pane"]);
+    expect([L.youInThePane("git status"), L.youInThePane(null)]).toEqual(["You, at the terminal: git status", "You, at the terminal"]);
     expect(L.anotherSessionSentAMessage).toBe("Another session sent a message");
     expect(L.confirmControl("pause ingest-steward: it stops nudging and offering")).toBe("Confirm: pause ingest-steward: it stops nudging and offering.");
     expect([L.messageTo("archive-migrate"), L.doneForNow("archive-migrate")]).toEqual(["Message to archive-migrate \u00B7 Undo", "Done for now \u00B7 archive-migrate \u00B7 Undo"]);
@@ -667,8 +667,8 @@ describe("ChatModelContractTests.swift", () => {
   it("theChatsLinesReadAsWritten", () => {
     expect(L.sessionRestarted("14:40")).toBe("Session restarted 14:40: new conversation");
     expect(L.freshContext("14:40")).toBe("Fresh context 14:40");
-    expect(L.youInThePane("git status")).toBe("You, in the pane: git status");
-    expect(L.youInThePane(null)).toBe("You, in the pane");
+    expect(L.youInThePane("git status")).toBe("You, at the terminal: git status");
+    expect(L.youInThePane(null)).toBe("You, at the terminal");
     expect(L.anotherSessionSentAMessage).toBe("Another session sent a message");
     expect(L.sendAsCommand).toBe("Send as a command?");
     expect(L.confirmControl("pause ingest-steward: it stops nudging and offering"))
@@ -690,7 +690,7 @@ describe("StreamModelContractTests.swift", () => {
     expect(L.rowState(null, false)).toBeNull();
     expect(L.rowState(null, true)).toBe("unopened");
     expect(L.rowState("waiting on agent", true)).toBe("waiting on agent, unopened");
-    expect(L.rowState("Changed in the pane: re-reading", false)).toBe("Changed in the pane: re-reading");
+    expect(L.rowState("Changed at the terminal: re-reading", false)).toBe("Changed at the terminal: re-reading");
     expect(L.notSentAnswer("A", "14:02")).toBe("Answer A, given 14:02 offline");
   });
 });

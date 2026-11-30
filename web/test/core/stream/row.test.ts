@@ -351,7 +351,7 @@ describe("RowContractTests.swift", () => {
     expect(row(chat).dimmed, "John's turn").toBeNull();
     expect(row({ ...chat, chat: { ...chat.chat!, turn: "agent" } }).dimmed).toBe("waiting on agent");
     const rereading = poll({ marks: marks("c17-poll", { rereading: true }) });
-    expect([row(rereading).dimmed, row(rereading).marks]).toEqual(["Changed in the pane: re-reading", []]);
+    expect([row(rereading).dimmed, row(rereading).marks]).toEqual(["Changed at the terminal: re-reading", []]);
     expect(row(poll()).dimmed).toBeNull();
   });
 

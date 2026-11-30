@@ -157,10 +157,10 @@ describe("a row of the stream (S5.2)", () => {
     const [li] = expand(Row({ ...PLAIN, row: { ...dimmed, run: "rest" }, selected: true, arrived: true })) as [El];
     expect([li.props["data-dimmed"], li.props["data-run"], li.props["data-selected"], li.props["data-arrived"], li.props["data-departing"]]).toEqual(["true", "rest", "true", "true", undefined]);
     expect([dimmed.run, (expand(Row({ ...PLAIN, row: dimmed })) as [El])[0].props["data-run"]]).toEqual(["blocking", "blocking"]);
-    expect(textOf(byTestId([li], "row-dim"))).toBe("Changed in the pane: re-reading");
+    expect(textOf(byTestId([li], "row-dim"))).toBe("Changed at the terminal: re-reading");
     // The selected row's control says that it is the current one, and the state's words name the dimming first.
     expect(byTestId([li], "row-open").props["aria-current"]).toBe("true");
-    expect(textOf(li.children[1] as El)).toBe("Changed in the pane: re-reading, unopened");
+    expect(textOf(li.children[1] as El)).toBe("Changed at the terminal: re-reading, unopened");
   });
 
   // A row kept after its item left reads hera's reason where its line was, and carries the leaving's attribute only once it fades.

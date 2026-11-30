@@ -483,10 +483,8 @@ export function formStep(step: number, steps: number): string {
 // the view `Terminal view`. So, each in place of Lines.swift's text: `pane`,
 // `paneReadOnly`, `needsPaneMark`, `openPaneAction`, `answerInThePane`,
 // `answerInThePaneHeading`, `needsThePaneForNow`, `chatUnavailable`,
-// `keysPane` and `paneOpenElsewhere`. The members keep their names. Two
-// keep their words: `changedInThePane` and `youInThePane` say where a
-// question changed and where John typed, as hera's own reasons do (`Answered
-// in the pane`), and send him nowhere.
+// `keysPane`, `paneOpenElsewhere`, `changedInThePane` and `youInThePane`.
+// The members keep their names.
 // The owner's ruling of 2026-11-30, in place of Lines.swift's `Pane`: the
 // button that opens a session's pane, and the first word of that screen's
 // title. The screen is a picture of the terminal and takes no typing, and
@@ -640,7 +638,7 @@ export const answerInThePaneHeading = "Answer at the terminal";
 export const needsThePaneForNow = "The inbox cannot answer this yet: the director's router is not approved";
 
 // C11.2; Lines.swift. The line of an item refused while its question is open, until the pane is read again.
-export const changedInThePane = "Changed in the pane: re-reading";
+export const changedInThePane = "Changed at the terminal: re-reading";
 
 // S6.8; Lines.swift. In place of the answers once the item changed on screen, until John takes the new version.
 export const changedShowNewVersion = "Changed \u00B7 Show new version";
@@ -811,7 +809,7 @@ export function freshContext(time: string): string {
 
 // S7.5, C2.2; Lines.swift. The muted line for what John typed in the session's pane: `text` as it stands, and null, for a message withheld, leaves it out.
 export function youInThePane(text: string | null): string {
-  return text === null ? "You, in the pane" : "You, in the pane: " + text;
+  return text === null ? "You, at the terminal" : "You, at the terminal: " + text;
 }
 
 // S7.5, C2.2; Lines.swift. The muted line for a message another session sent into the chat's session.
