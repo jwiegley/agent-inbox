@@ -233,6 +233,22 @@ describe("what scrolls: the header, the context and the Options block (S6.2)", (
     const panel = (headed: boolean): Node[] => expand(Panel({ screen: screenOf(captured), armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed: null,
       actions: recorder().actions, headed }));
     expect([withId(panel(true), "panel-question").length, withId(panel(false), "panel-question").map(textOf)]).toEqual([0, ["Finish the checkpoint?"]]);
+    // A risky or protected item's own panel says the question once more, in short, directly above the buttons that answer or confirm it,
+    // so that what is approved is on screen at the press wherever the heading has scrolled to; an ordinary item's panel does not, and
+    // a panel with no heading over it keeps its own question and adds none.
+    const own = (of: Item, headed: boolean): El => (expand(Panel({ screen: screenOf(of), armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed: null,
+      actions: recorder().actions, headed })) as [El])[0];
+    const risky = item("d3-permission", { marks: { ...item("d3-permission").marks, needs_pane: null } }), guarded = item("c17-poll", { risk: { level: "protected", rule: null, context_word: null } });
+    for (const one of [risky, guarded]) {
+      const drawnPanel = own(one, true), parts = (drawnPanel.children as El[]).map((el) => el.props["data-testid"]);
+      expect(screenOf(one).bar.type === "options" && (screenOf(one).bar as { armed: boolean }).armed, one.id).toBe(true);
+      expect([withId([drawnPanel], "panel-question").length, withId([drawnPanel], "panel-asked").map((el) => [el.tag, el.props.class, textOf(el)]), parts.indexOf("panel-asked"), parts.at(-1)], one.id)
+        .toEqual([0, [["p", "panel-asked", one.ask]], parts.length - 2, "bar"]);
+      expect([withId([own(one, false)], "panel-question").map(textOf), withId([own(one, false)], "panel-asked")], one.id).toEqual([[one.ask], []]);
+    }
+    expect([withId([own(item("c17-poll"), true)], "panel-asked"), withId([own(item("c17-poll"), true)], "panel-question")]).toEqual([[], []]);
+    expect(rules(readText("src/styles/item.css")).find((rule) => rule.selector === ".panel-asked")?.decls).toEqual({ "font-weight": "600", "color": "var(--text-strong)",
+      "white-space": "nowrap", "overflow": "hidden", "text-overflow": "ellipsis" });
     // Its bar offers the terminal view under that name, where the item has a session to show.
     expect(all(panel(true), (el) => el.props["data-testid"] === "bar-pane").map(textOf)).toEqual(["Terminal view"]);
   });
@@ -625,7 +641,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     const pane = barOf(screenOf(item("d3-permission")), actions);
     expect(ids(pane)).toEqual(["bar", "bar-reason", "bar-pane", "bar-noise"]);
     expect([textOf(all(pane, (el) => el.props.class === "label")[0]!), textOf(byTestId(pane, "bar-reason")), textOf(byTestId(pane, "bar-pane")), textOf(byTestId(pane, "bar-noise"))]).toEqual([
-      "Answer in the pane", item("d3-permission").marks.needs_pane, "Terminal view", "Not a question"]);
+      "Answer at the terminal", item("d3-permission").marks.needs_pane, "Terminal view", "Not a question"]);
     expect(withId(barOf(screenOf(item("d3-permission")), { ...actions, pane: null }), "bar-pane")).toEqual([]);
     // A notice: Next, and no Chat where the session takes none.
     const notice = barOf(screenOf(item("notice-stall")), actions);

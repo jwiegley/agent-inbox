@@ -383,7 +383,7 @@ describe("a chat's opening is asked of hera once at a time", () => {
     const other = model.openChat(IDS.ares), none = await model.openChat(null);
     await settle();
     // Each of the two askings is signed before it is sent, so which reaches hera first is not fixed: hera is asked once for each session, in either order.
-    expect([[...opens()].sort(), none]).toEqual([['{"session":"' + IDS.andoria + '"}', '{"session":"' + IDS.ares + '"}'].sort(), { chatId: null, line: "Chat with this session in the pane for now." }]);
+    expect([[...opens()].sort(), none]).toEqual([['{"session":"' + IDS.andoria + '"}', '{"session":"' + IDS.ares + '"}'].sort(), { chatId: null, line: "Chat with this session at the terminal for now." }]);
     answer();
     const [one, two, three] = await Promise.all([first, second, other]);
     expect([one, two, three]).toEqual([{ chatId: "chat:" + IDS.andoria, line: null }, { chatId: "chat:" + IDS.andoria, line: null }, { chatId: "chat:" + IDS.ares, line: null }]);
@@ -702,8 +702,8 @@ describe("the plan's own cases", () => {
     expect(await model.openChat(IDS.director)).toEqual({ chatId: "chat:" + IDS.director, line: null });
     expect(opens()).toEqual(['{"session":"' + IDS.director + '"}']);
 
-    f.on("POST", CHATS, { status: 422, json: refusal("chat_unavailable", "Chat with this session in the pane for now.") });
-    expect(await model.openChat(IDS.andoria)).toEqual({ chatId: null, line: "Chat with this session in the pane for now." });
+    f.on("POST", CHATS, { status: 422, json: refusal("chat_unavailable", "Chat with this session at the terminal for now.") });
+    expect(await model.openChat(IDS.andoria)).toEqual({ chatId: null, line: "Chat with this session at the terminal for now." });
     f.on("POST", CHATS, { status: 503, json: refusal("unavailable", "hera is restarting.") });
     expect(await model.openChat(IDS.andoria)).toEqual({ chatId: null, line: "hera is restarting." });
     // The next that works comes with no line.
@@ -722,7 +722,7 @@ describe("the plan's own cases", () => {
     const quiet = model.conductor("quiet-steward");
     expect([quiet === null, quiet?.session_id]).toEqual([false, null]);
     const before = f.requests.length;
-    expect(await model.openChat(quiet!.session_id)).toEqual({ chatId: null, line: "Chat with this session in the pane for now." });
+    expect(await model.openChat(quiet!.session_id)).toEqual({ chatId: null, line: "Chat with this session at the terminal for now." });
     expect(f.requests.length).toBe(before);
   });
 
@@ -741,7 +741,7 @@ describe("the plan's own cases", () => {
     model.state.subscribe(() => { sets += 1; });
     f.on("POST", CHATS, { status: 200, json: { chat_id: "chat:" + IDS.director, created: false } });
     expect((await model.openChat(IDS.director)).line).toBeNull();                // one that worked leaves the read's line standing
-    f.on("POST", CHATS, { status: 422, json: refusal("chat_unavailable", "Chat with this session in the pane for now.") });
+    f.on("POST", CHATS, { status: 422, json: refusal("chat_unavailable", "Chat with this session at the terminal for now.") });
     expect((await model.openChat(IDS.andoria)).chatId).toBeNull();
     f.on("POST", CHATS, { fail: true });
     expect((await model.openChat(IDS.andoria)).line).toBe(OFFLINE_LINE);

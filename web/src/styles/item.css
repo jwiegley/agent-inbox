@@ -201,6 +201,17 @@
   color: var(--text-muted);
 }
 
+/* A risky or protected item's question, said once more in the pinned panel
+   directly above the buttons that would answer it: one line, cut with an
+   ellipsis, in the weight of a name. The whole of it heads the screen. */
+.panel-asked {
+  font-weight: 600;
+  color: var(--text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* The one line of why, under the Options block: apart from the last option, whose description it is not. */
 .item-options > .option-reason {
   margin-top: var(--s-5);

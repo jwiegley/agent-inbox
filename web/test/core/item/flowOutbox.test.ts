@@ -1578,7 +1578,7 @@ describe("the outbox's flush: this client's own", () => {
     w.f.on("POST", answerOf(STQ), accepted(H, { target: STQ }));
     await w.flow.flush();
     expect([postPaths(w.f), await idsIn(w.outbox), sending(w)]).toEqual([[answerOf(STQ)], [A], [STQ]]);
-    expect(await w.flow.sendReviewed(A)).toEqual({ type: "refused", line: "Answer in the pane." });
+    expect(await w.flow.sendReviewed(A)).toEqual({ type: "refused", line: "Answer at the terminal." });
     expect([posts(w.f).length, await idsIn(w.outbox)]).toEqual([1, [A]]);
     await w.flow.discardReviewed(A);
     expect([await w.outbox.all(), queued(w)]).toEqual([[], []]);

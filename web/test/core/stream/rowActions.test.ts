@@ -148,7 +148,7 @@ describe("RowContractTests.swift", () => {
     expect(rowActionName(answer("B", "B", "wait"))).toBe("Answer B: wait");
     const names: [RowAction, string][] = [
       [MORE, "More options"], [OPEN, "Open"], [READ, "Mark read"], [DONE_FOR_NOW, "Done for now"], [CHAT_ACTION, "Chat"],
-      [OPEN_PANE, "Open pane"], [NOT_A_QUESTION, "Not a question"], [COPY_ID, "Copy id"],
+      [OPEN_PANE, "Open terminal view"], [NOT_A_QUESTION, "Not a question"], [COPY_ID, "Copy id"],
     ];
     for (const [action, name] of names) expect(rowActionName(action), name).toBe(name);
   });
@@ -243,7 +243,7 @@ describe("RowContractTests.swift", () => {
       ["risky", item(YESNO), NO_MARKS, false],
       ["protected", atRisk("c17-poll", "protected"), NO_MARKS, false],
       ["a level of risk this build does not know", atRisk("c17-poll", "critical"), NO_MARKS, false],
-      ["needs the pane", marked("c17-poll", { needs_pane: "Needs the pane for now" }), NO_MARKS, false],
+      ["answer at the terminal", marked("c17-poll", { needs_pane: "Needs the pane for now" }), NO_MARKS, false],
       ["a value this build does not know", poll({ source: "voice" }), NO_MARKS, false],
       ["a Positron item whose text is not fetched", atRisk(POSITRON, "routine"), NO_MARKS, false],
       ["the withheld form", withheldForm(poll()), NO_MARKS, false],
@@ -402,7 +402,7 @@ describe("RowContractTests.swift", () => {
   it("anItemTheDeviceCannotActOnOffersOnlyOpen", () => {
     const cannot: [string, Item][] = [
       ["re-reading", marked("c17-poll", { rereading: true })],
-      ["needs the pane", marked("c17-poll", { needs_pane: "Needs the pane for now" })],
+      ["answer at the terminal", marked("c17-poll", { needs_pane: "Needs the pane for now" })],
       ["unknown source", poll({ source: "voice" })],
       ["unknown context format", poll({ context_format: "html" })],
       ["every option disabled", poll({ options: poll().options!.map((one) => option(one.key, one.label ?? "", { enabled: false })) })],
@@ -490,7 +490,7 @@ describe("RowContractTests.swift", () => {
       ["risky", atRisk(NOTICE, "risky")],
       ["protected", atRisk(NOTICE, "protected")],
       ["unknown risk level", atRisk(NOTICE, "critical")],
-      ["needs the pane", marked(NOTICE, { needs_pane: "Needs the pane for now" })],
+      ["answer at the terminal", marked(NOTICE, { needs_pane: "Needs the pane for now" })],
       ["unknown source", item(NOTICE, { source: "voice" })],
       ["withheld", withheldForm(item(NOTICE))],
       ["a withheld chat", withheldForm(chat)],
@@ -636,7 +636,7 @@ describe("the key a digit, Y or N answers on the selected row (section 8)", () =
       ["protected", (base) => ({ ...base, risk: { ...base.risk, level: "protected" } })],
       ["an unknown source", (base) => ({ ...base, source: "voice" })],
       ["a superseded snapshot", (base) => ({ ...base, superseded: true })],
-      ["needs the pane", (base) => ({ ...base, marks: { ...base.marks, needs_pane: "Answer in the pane" } })],
+      ["answer at the terminal", (base) => ({ ...base, marks: { ...base.marks, needs_pane: "Answer in the pane" } })],
       ["re-reading", (base) => ({ ...base, marks: { ...base.marks, rereading: true } })],
       ["withheld", withheldForm],
       ["no document", (base) => ({ ...base, options: null })],

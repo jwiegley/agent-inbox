@@ -313,7 +313,7 @@ describe("the copies, beyond the Swift's tests", () => {
     const shown = copies.shown(POLL, marked);
     expect(shown).toBe(marked);
     expect([shown?.superseded, shown === null || deviceCanAct(shown)]).toEqual([true, false]);
-    expect(shown === null ? null : answerBar(shown, null, "standard", NO_MARKS)).toEqual({ type: "needsPane", reason: "Answer in the pane." });
+    expect(shown === null ? null : answerBar(shown, null, "standard", NO_MARKS)).toEqual({ type: "needsPane", reason: "Answer at the terminal." });
     expect(copies.needsWhole(POLL, marked), "a whole read is asked for under the mark").toBe(true);
     // The read brought the same `rev` again: it is not taken for the later version.
     copies.took(wholePoll(), POLL, true);
@@ -345,7 +345,7 @@ describe("the copies, beyond the Swift's tests", () => {
     copies.outdated(POLL);
     const shown = copies.shown(POLL, marked);
     expect(shown).toBe(marked);
-    expect(shown === null ? null : answerBar(shown, null, "standard", NO_MARKS)).toEqual({ type: "needsPane", reason: "Answer in the pane." });
+    expect(shown === null ? null : answerBar(shown, null, "standard", NO_MARKS)).toEqual({ type: "needsPane", reason: "Answer at the terminal." });
     expect(copies.needsWhole(POLL, marked), "it is asked for whole again").toBe(true);
     // The version John read stays, and another item's copy is not touched.
     expect([copies.versionOf(POLL), copies.needsWhole(YESNO, sample(YESNO))]).toEqual([version, false]);

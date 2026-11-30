@@ -184,7 +184,7 @@ describe("FleetDetailScreenTests.swift", () => {
     for (const notice of [{ type: "notice", chat: null }, { type: "notice", chat }] as AnswerBar[]) expect(panelNext(notice)).toBe("markRead");
     for (const bar of [{ type: "settled", line: "Sending 1" }, { type: "resolved", line: "Answered 1 \u00B7 ares-pipeline" }] as AnswerBar[]) expect(panelNext(bar), bar.type).toBeNull();
     const others: AnswerBar[] = [
-      { type: "changed" }, { type: "loading" }, { type: "needsPane", reason: "Answer in the pane." },
+      { type: "changed" }, { type: "loading" }, { type: "needsPane", reason: "Answer at the terminal." },
       { type: "stewardNotReady", reason: "not ready", buttons: [], more: null, style: "stacked" },
       { type: "options", buttons: [], moreSheet: null, reply: null, chat, more: null, style: "stacked", armed: false },
     ];
@@ -390,7 +390,7 @@ describe("a detail's open items as panels: the pre-flight's rulings", () => {
     // No refresh is asked of the panels here: the session tells their list of the mark.
     await b.session.changed(change({ items: [POLL], unread: [POLL] }));
     const marked = only(panels);
-    expect([marked.screen.bar, marked.shown!.item.superseded, marked.next]).toEqual([{ type: "needsPane", reason: "Answer in the pane." }, true, null]);
+    expect([marked.screen.bar, marked.shown!.item.superseded, marked.next]).toEqual([{ type: "needsPane", reason: "Answer at the terminal." }, true, null]);
     await b.clock.advance(SETTLE_MS);
     expect([only(panels).waits, await panels.questions.tapOption(POLL, "1"), posts(b)]).toEqual([false, null, []]);
     // The read made after the mark, the panel's first of this item (its snapshot served it until the mark): its copy is the item as hera holds it, and takes an
@@ -462,7 +462,7 @@ describe("a detail's open items as panels: the pre-flight's rulings", () => {
     // A steward that has not read its labels: no More, as on a chat's pinned panel. Every other bar is drawn as it is.
     const unread: AnswerBar = { type: "stewardNotReady", reason: "not ready", buttons: [], more: chat, style: "stacked" };
     expect(detailBar({ screen: { item: asked.screen.item, bar: unread } })).toEqual({ ...unread, more: null });
-    for (const other of [{ type: "needsPane", reason: "Answer in the pane." }, { type: "settled", line: "Sending 1" }, { type: "resolved", line: "Answered in the pane: 2" },
+    for (const other of [{ type: "needsPane", reason: "Answer at the terminal." }, { type: "settled", line: "Sending 1" }, { type: "resolved", line: "Answered in the pane: 2" },
       { type: "changed" }, { type: "loading" }] as const) expect(detailBar({ screen: { item: asked.screen.item, bar: other } }), other.type).toBe(other);
     panels.close();
   });
@@ -1021,7 +1021,7 @@ describe("a detail's open items as panels: the reads of an item (the fix wave of
     b.f.on("GET", wholeOf(POLL), whole("c17-poll", "THE POLL'S LATER CONTEXT", { rev: 2 }));
     const panels = panelsOver(b);
     panels.setListed([POLL]);
-    expect([only(panels).screen.bar, only(panels).shown!.item.superseded]).toEqual([{ type: "needsPane", reason: "Answer in the pane." }, true]);
+    expect([only(panels).screen.bar, only(panels).shown!.item.superseded]).toEqual([{ type: "needsPane", reason: "Answer at the terminal." }, true]);
     await settle();
     expect([readsOf(b, POLL), only(panels).screen.bar.type, only(panels).shown!.item.rev, only(panels).shown!.item.superseded]).toEqual([1, "options", 2, false]);
     // The read was the session's own: its copy serves the next asker, the item's screen among them, with no second read.

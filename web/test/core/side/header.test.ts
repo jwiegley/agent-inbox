@@ -202,7 +202,7 @@ describe("FleetPresentationTests.swift", () => {
   it("theListShowsTheModelsLineOnlyWhereTheHeaderDoesNotSayIt", () => {
     const segments = ["Offline \u00B7 last synced 14:20", "hera 4"];
     expect(ownLine("Offline \u00B7 last synced 14:20", segments)).toBeNull();
-    expect(ownLine("Chat with this session in the pane for now.", segments)).toBe("Chat with this session in the pane for now.");
+    expect(ownLine("Chat with this session at the terminal for now.", segments)).toBe("Chat with this session at the terminal for now.");
     expect(ownLine(null, segments)).toBeNull();
 
     const offline = headerIn("backoff", {});
@@ -211,7 +211,7 @@ describe("FleetPresentationTests.swift", () => {
     // A line the header does not carry stands: a chat that could not be
     // opened, and the offline line of a read that got no answer while the
     // header still reads Live, or names another time.
-    expect(ownLine("Chat with this session in the pane for now.", offline)).toBe("Chat with this session in the pane for now.");
+    expect(ownLine("Chat with this session at the terminal for now.", offline)).toBe("Chat with this session at the terminal for now.");
     expect(ownLine(OFFLINE, headerIn("live", {}))).toBe(OFFLINE);
     expect(ownLine("Offline \u00B7 last synced 14:19", offline)).toBe("Offline \u00B7 last synced 14:19");
     // hera's refusal is the header's first segment while it stands, and is said once.
@@ -251,7 +251,7 @@ describe("FleetPresentationTests.swift", () => {
     const drawn = headerIn("backoff", {});
     expect(under(OFFLINE, drawn, fleet, true)).toBeNull();
     expect(under(null, drawn, fleet, true)).toBeNull();
-    expect(under("Chat with this session in the pane for now.", drawn, fleet, true)).toBe("Chat with this session in the pane for now.");
+    expect(under("Chat with this session at the terminal for now.", drawn, fleet, true)).toBe("Chat with this session at the terminal for now.");
     // No snapshot and Live, the first read still under way: what `ownLine` gives, nothing while the model has no line.
     const first = headerIn("live", {}, null);
     expect(under(null, first, null, false)).toBeNull();
@@ -335,11 +335,11 @@ describe("the plan's own cases", () => {
     const hidden = "Hidden while this page is idle";
     expect(listLine({ line: null, segments: [LIVE], snapshot: null, offline: false, idle: true })).toBe(hidden);
     expect(listLine({ line: OFFLINE, segments: [OFFLINE], snapshot: null, offline: true, idle: true })).toBe(hidden);
-    expect(listLine({ line: "Chat with this session in the pane for now.", segments: [LIVE], snapshot: null, offline: false, idle: true })).toBe(hidden);
+    expect(listLine({ line: "Chat with this session at the terminal for now.", segments: [LIVE], snapshot: null, offline: false, idle: true })).toBe(hidden);
     // With a snapshot held nothing is hidden: the model's own line, as ever.
     expect(listLine({ line: null, segments: [LIVE, ...FLEET], snapshot: fleet, offline: false, idle: true })).toBeNull();
-    expect(listLine({ line: "Chat with this session in the pane for now.", segments: [LIVE, ...FLEET], snapshot: fleet, offline: false, idle: true }))
-      .toBe("Chat with this session in the pane for now.");
+    expect(listLine({ line: "Chat with this session at the terminal for now.", segments: [LIVE, ...FLEET], snapshot: fleet, offline: false, idle: true }))
+      .toBe("Chat with this session at the terminal for now.");
     expect(listLine({ line: OFFLINE, segments: [OFFLINE, ...FLEET], snapshot: fleet, offline: true, idle: true })).toBeNull();
   });
 

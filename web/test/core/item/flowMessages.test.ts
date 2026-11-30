@@ -1211,7 +1211,7 @@ describe("The flow's part in a chat: the plan's own cases", () => {
     expect(await flow.write({ type: "done", chat: item("chat-handover") }, null)).toEqual({ type: "refused", line: OFFLINE });
     expect([flow.strip.get(), sending(w)]).toEqual([outcome(w, OFFLINE, CHAT), []]);
     w.knobs.offline = false;
-    expect(await flow.write({ type: "done", chat: item("prose-page") }, null)).toEqual({ type: "refused", line: "Answer in the pane." });
+    expect(await flow.write({ type: "done", chat: item("prose-page") }, null)).toEqual({ type: "refused", line: "Answer at the terminal." });
     expect([f.requests, sending(w)]).toEqual([[], []]);
     // A Positron chat's line is withheld at the purge, and its row leaves at once.
     f.on("POST", doneOf(CHAT), accepted(H, "done", CHAT));

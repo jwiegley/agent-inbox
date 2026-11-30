@@ -124,7 +124,7 @@ const A = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", B = "1a9f6b63-4d2e-4c9f-8b88-6
 
 // The lines the cases name. The connection's line is the session's to compose (D13), and is stubbed.
 const OPENS = "Offline: opens when hera answers", OFFLINE = "Offline \u00B7 last synced 22:20", NOT_SENT = "Not sent \u00B7 Send";
-const QUEUED = "Queued: sends when hera answers", REVOKED = "This device was revoked.", IN_THE_PANE = "Answer in the pane.";
+const QUEUED = "Queued: sends when hera answers", REVOKED = "This device was revoked.", IN_THE_PANE = "Answer at the terminal.";
 const NOTHING_TO_SEND = "Nothing to send.", TOO_LONG = "Too long: at most 4000 characters.", UNCERTAIN = "Uncertain: check the session";
 const TO_ARCHIVE = "Message to archive-migrate \u00B7 Undo", TO_WORKER = "Message to ingest-worker-3 \u00B7 Undo";
 const TO_PIPELINE = "Message to ares-pipeline \u00B7 Undo";
@@ -2801,7 +2801,7 @@ describe("the fix wave's cases: what moves the chat's bottom", () => {
   // going follow the item's asker, and each is a move of the bottom: the writes there wait their time.
   it("thePaneButtonsComingIsAMoveOfTheBottom", async () => {
     f.on("POST", "/v1/chats/" + CHAT + "/done", accepted(G, CHAT, { op: "done" }));
-    const asked = withMarks(item("chat-handover"), { needs_pane: "Chat with this session in the pane for now." });
+    const asked = withMarks(item("chat-handover"), { needs_pane: "Chat with this session at the terminal for now." });
     expect(asked.asker.session_id).not.toBeNull();
     const unasked: Item = { ...asked, asker: { ...asked.asker, session_id: null } };
     const model = await open(unasked, rawMessagesOf(CHAT));
@@ -3197,7 +3197,7 @@ describe("ChatModelContractTests.swift", () => {
     expect(view(model).bottom).toEqual({ type: "doneForNow" });
   });
 
-  // Its sends, which the device refuses with `Answer in the pane.`; the rest is modelRead.test.ts's.
+  // Its sends, which the device refuses with `Answer at the terminal.`; the rest is modelRead.test.ts's.
   it("aChatThatTakesNoTextNeedsThePane", async () => {
     const cases: Item[] = [
       item("prose-page"),

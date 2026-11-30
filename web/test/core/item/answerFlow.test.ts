@@ -396,10 +396,10 @@ describe("the answer flow: the plan's own cases", () => {
 
   it("eachLocalRefusalInItsOrder", async () => {
     const show = (it: Item) => new ItemCopies().show(it);
-    expect(await flow.answer(show(item("d3-permission", { kind: "survey" })), "1", null, "swipe")).toEqual({ type: "refused", line: "Answer in the pane." });
+    expect(await flow.answer(show(item("d3-permission", { kind: "survey" })), "1", null, "swipe")).toEqual({ type: "refused", line: "Answer at the terminal." });
     expect(await flow.answer(show(item("d3-permission")), "1", null, "swipe")).toEqual({ type: "refused", line: "Risky: answer it on the item screen." });
     expect(await flow.answer(show(item("declared-poll")), "A", null, "swipe")).toEqual({ type: "refused", line: "Risky: answer it on the item screen." });
-    expect(await flow.answer(show(item("c17-positron")), "1", null, "screen")).toEqual({ type: "refused", line: "Answer in the pane." });
+    expect(await flow.answer(show(item("c17-positron")), "1", null, "screen")).toEqual({ type: "refused", line: "Answer at the terminal." });
     flow.close();
     expect(await flow.answer(version, "1", null, "screen")).toEqual({ type: "refused", line: "This device was revoked." });
     expect(f.requests).toEqual([]);
@@ -407,7 +407,7 @@ describe("the answer flow: the plan's own cases", () => {
 
   // The plan's `d3-permission` is the sample without its `needs the pane`
   // mark (`actable`), here and in the next case: with the mark the tap is
-  // refused a step earlier, with `Answer in the pane.`, hera reachable or not.
+  // refused a step earlier, with `Answer at the terminal.`, hera reachable or not.
   it("offlineARiskyAnswerIsRefusedAtTheTapAndNothingIsKept", async () => {
     offline = true;
     for (const [name, key] of [["d3-permission", "1"], ["declared-poll", "A"]] as const)
@@ -576,14 +576,14 @@ describe("AnswerFlowContractTests.swift", () => {
     const w = await world();
     const cases: [Item, "screen" | "swipe" | "keyboard", string][] = [
       // A value this build does not know comes first, even on a risky item from a swipe.
-      [sample(YESNO, { kind: "survey" }), "swipe", "Answer in the pane."],
-      [sample(POLL, { risk: { ...sample(POLL).risk, level: "severe" } }), "swipe", "Answer in the pane."],
+      [sample(YESNO, { kind: "survey" }), "swipe", "Answer at the terminal."],
+      [sample(POLL, { risk: { ...sample(POLL).risk, level: "severe" } }), "swipe", "Answer at the terminal."],
       [sample(YESNO), "swipe", "Risky: answer it on the item screen."],
       [sample(POSITRON), "swipe", "Risky: answer it on the item screen."],
-      [sample(DIALOG), "screen", "Answer in the pane."],
-      [sample(POSITRON), "screen", "Answer in the pane."],
-      [sample(POLL, { options: null }), "screen", "Answer in the pane."],
-      [sample(POLL, { options: null }), "keyboard", "Answer in the pane."],
+      [sample(DIALOG), "screen", "Answer at the terminal."],
+      [sample(POSITRON), "screen", "Answer at the terminal."],
+      [sample(POLL, { options: null }), "screen", "Answer at the terminal."],
+      [sample(POLL, { options: null }), "keyboard", "Answer at the terminal."],
     ];
     for (const [target, path, line] of cases) {
       expect(await w.flow.answer(show(target), "1", null, path), target.id + " " + path).toEqual({ type: "refused", line });
@@ -1474,7 +1474,7 @@ describe("AnswerFlowContractTests.swift", () => {
     expect([L.moreHeld("nix-4"), L.dropHeld("nix-4")]).toEqual(["More \u00B7 nix-4 \u00B7 Undo", "Drop \u00B7 nix-4 \u00B7 Undo"]);
     expect([L.markedReadNotices(3), L.markedReadNotices(1)]).toEqual(["Marked read: 3 notices \u00B7 Undo", "Marked read: 1 notice \u00B7 Undo"]);
     expect([L.riskyPath, L.riskyOutbox]).toEqual(["Risky: answer it on the item screen.", "Offline: answer it when hera is reachable."]);
-    expect([L.answerInThePane, L.nothingToSend]).toEqual(["Answer in the pane.", "Nothing to send."]);
+    expect([L.answerInThePane, L.nothingToSend]).toEqual(["Answer at the terminal.", "Nothing to send."]);
   });
 
   // A replay whose hold hera no longer keeps
@@ -1865,13 +1865,13 @@ describe("the answer flow: this client's own", () => {
     const failures: [string, unknown][] = [["the key cannot be read", new Error("no key")], ["the target is refused", new GatewayError("target")]];
     for (const [label, failure] of failures) {
       const w = await world({ client: { call: () => Promise.reject(failure) } });
-      expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen"), label).toEqual({ type: "refused", line: "Answer in the pane." });
-      expect(w.flow.strip.get(), label).toEqual(outcome(w, "Answer in the pane.", POLL));
+      expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen"), label).toEqual({ type: "refused", line: "Answer at the terminal." });
+      expect(w.flow.strip.get(), label).toEqual(outcome(w, "Answer at the terminal.", POLL));
       expect([sending(w), queued(w), await w.outbox.all()], label).toEqual([[], [], []]);
     }
     // A routine answer whose item's id is out of form: its call is never built.
     const w = await world();
-    expect(await w.flow.answer(show(sample(POLL, { id: "qna:../x" })), "1", null, "screen")).toEqual({ type: "refused", line: "Answer in the pane." });
+    expect(await w.flow.answer(show(sample(POLL, { id: "qna:../x" })), "1", null, "screen")).toEqual({ type: "refused", line: "Answer at the terminal." });
     expect([w.f.requests, sending(w), await w.outbox.all()]).toEqual([[], [], []]);
     // A client whose pairing has ended sends nothing, and the write is over.
     const ended = await world({ client: { call: () => Promise.reject(new GatewayError("notPaired")) } });

@@ -76,7 +76,7 @@ describe("John's own quick replies", () => {
     // The bottom waits (D4).
     expect(disabled({ waits: true })).toBe(true);
     // The chat takes no text: it needs the pane, or it is not listed.
-    expect(disabled({ bottom: { type: "needsPane", reason: "Answer in the pane." } })).toBe(true);
+    expect(disabled({ bottom: { type: "needsPane", reason: "Answer at the terminal." } })).toBe(true);
     expect(disabled({ listed: false, entries: [] })).toBe(true);
     // The words stand all the same: a strip that takes no tap is drawn so, and not taken away.
     expect(ownReplies(view({ waits: true }), false, LIST, false).words).toEqual(LIST);

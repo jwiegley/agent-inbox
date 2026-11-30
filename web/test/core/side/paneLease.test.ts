@@ -50,7 +50,7 @@ const HIDDEN = "Hidden while this page is idle";
 const TEXT = "$ make test\nok  42 tests";
 const AS_OF = "as of 14:20:05";
 // The other-window line (7.8).
-const ELSEWHERE = "The pane is open in another window.";
+const ELSEWHERE = "The terminal view is open in another window.";
 // What a view that shows nothing draws: before it is shown, once it is hidden, and under another view of its own tab.
 const AWAY: PaneScreenView = { turn: "away", drawn: null, asOf: null, line: null, elsewhere: null };
 // Nobody holds the lock `pane`, and one view does.

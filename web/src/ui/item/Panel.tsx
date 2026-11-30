@@ -67,6 +67,11 @@ export function Panel({ screen, armedKey, contextOffered, contextFront, busy, co
       )}
       {whole && content.step !== null && <p class="panel-step" data-testid="panel-step">{content.step}</p>}
       {whole && <div class="panel-proposal" data-testid="panel-proposal" />}
+      {/* A risky or protected item's question once more, in short, directly above the buttons that answer or confirm: what is
+          approved is on screen at the press, wherever the heading has scrolled to (S6.7). An ordinary item's panel has none. */}
+      {headed === true && screen.bar.type === "options" && screen.bar.armed && content.question !== null && (
+        <p class="panel-asked" data-testid="panel-asked">{content.question}</p>
+      )}
       <AnswerBar bar={screen.bar} itemId={screen.item.id} offlineLine={screen.offlineLine} armedKey={armedKey} contextOffered={contextOffered} contextFront={contextFront}
         busy={busy} actions={actions} />
     </section>

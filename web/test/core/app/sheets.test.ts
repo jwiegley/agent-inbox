@@ -35,9 +35,9 @@ describe("the key help (the addendum, section 7)", () => {
   // The pane's group stands last, under its own heading (W7's Task 25): the map knows the pane as a screen, so its group has rows.
   it("eachGroupIsNamedByItsLineThePanesAmongThem", () => {
     expect([groupTitle("anywhere"), groupTitle("stream"), groupTitle("item"), groupTitle("chat"), groupTitle("fleet"), groupTitle("pane")])
-      .toEqual(["Anywhere", "Stream", "Item", "Chat", "Fleet", "Pane"]);
+      .toEqual(["Anywhere", "Stream", "Item", "Chat", "Fleet", "Terminal view"]);
     expect(keyHelpScreen().map((group) => [group.group, group.title])).toEqual([["anywhere", "Anywhere"], ["stream", "Stream"], ["item", "Item"], ["chat", "Chat"], ["fleet", "Fleet"],
-      ["pane", "Pane"]]);
+      ["pane", "Terminal view"]]);
   });
 
   // There is no second list to drift: the screen is the map's own help, row for row, each press as its cap and each action under its name.

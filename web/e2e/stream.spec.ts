@@ -496,7 +496,7 @@ test("aRowsButtonsAndMenuWithoutTouch", async ({ page }, info) => {
   // More opens the row's menu.
   await menu.getByTestId("row-more").click();
   await expect(menu.getByTestId("row-menu")).toBeVisible();
-  for (const name of ["Open pane", "Not a question", "Copy id"]) await expect(items.filter({ hasText: name })).toHaveCount(1);
+  for (const name of ["Open terminal view", "Not a question", "Copy id"]) await expect(items.filter({ hasText: name })).toHaveCount(1);
   const byMore = await items.allTextContents();
   await page.keyboard.press("Escape");
   await expect(menu.getByTestId("row-menu")).toHaveCount(0);

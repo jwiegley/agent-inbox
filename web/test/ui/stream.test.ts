@@ -705,7 +705,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
       ["button", "btn btn--row", "menu-item", "answer:2", "Answer 2: Both files \u2014 one migration"],
       ["button", "btn btn--row", "menu-item", "answer:3", "Answer 3: Neither: leave caf\u00E9 as is"],
       ["button", "btn btn--row", "menu-item", "read", "Mark read"],
-      ["button", "btn btn--row", "menu-item", "pane", "Open pane"],
+      ["button", "btn btn--row", "menu-item", "pane", "Open terminal view"],
       ["button", "btn btn--row", "menu-item", "noise", "Not a question"],
       ["button", "btn btn--row", "menu-item", "copy", "Copy id"]]);
     // An item with an icon of the look's has it before its words.

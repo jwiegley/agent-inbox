@@ -80,11 +80,11 @@ describe("SessionChatContractTests.swift", () => {
   it("anyListedSessionOpensItsChat", async () => {
     f.on("POST", CHATS, inTurn(
       { status: 200, json: { chat_id: "chat:7e8f9a0b-1794020000", created: true } },
-      { status: 422, json: refusal("chat_unavailable", "Chat with this session in the pane for now.") },
+      { status: 422, json: refusal("chat_unavailable", "Chat with this session at the terminal for now.") },
       { fail: true },
     ));
     expect(await openSessionChat(flow, LISTED, offlineLine)).toEqual({ chatId: "chat:7e8f9a0b-1794020000", line: null });
-    expect(await openSessionChat(flow, UNLISTED, offlineLine)).toEqual({ chatId: null, line: "Chat with this session in the pane for now." });
+    expect(await openSessionChat(flow, UNLISTED, offlineLine)).toEqual({ chatId: null, line: "Chat with this session at the terminal for now." });
     expect(await openSessionChat(flow, LISTED, offlineLine)).toEqual({ chatId: null, line: OFFLINE });
     expect(bodies()).toEqual(['{"session":"7e8f9a0b-1794020000"}', '{"session":"ffffffff-1790000000"}', '{"session":"7e8f9a0b-1794020000"}']);
   });
@@ -114,7 +114,7 @@ describe("the chat of any session: this client's own", () => {
   });
 
   it("aSessionIdOutOfFormIsNeverSent", async () => {
-    expect(await openSessionChat(flow, "ares pipeline", offlineLine)).toEqual({ chatId: null, line: "Answer in the pane." });
+    expect(await openSessionChat(flow, "ares pipeline", offlineLine)).toEqual({ chatId: null, line: "Answer at the terminal." });
     expect(f.requests).toEqual([]);
   });
 

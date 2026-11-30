@@ -74,7 +74,7 @@ const MENU = "dev-menu", REMOTE_SHELL = "dev-remote-shell", REMOTE = "dev-remote
 // The fleet's one session of the Positron group, which has a pane of its own too.
 const POSITRON = "dev-positron";
 // The two lines of 7.8, as the design writes them.
-const OPEN_ELSEWHERE = "The pane is open in another window.";
+const OPEN_ELSEWHERE = "The terminal view is open in another window.";
 const SHOW_IT_HERE = "Show it here";
 // Copy's own word, and the word it says in its place once the browser took a copy (C11.7; John's decision J46).
 const COPY = "Copy", COPIED_SAID = "Copied";
