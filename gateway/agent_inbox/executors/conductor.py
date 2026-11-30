@@ -1530,6 +1530,11 @@ def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, made: dic
                 if not asked:
                     bring_back, chat = False, {**chat, "chat": {**chat["chat"], "parked": asked is None and
                                                                  chat["chat"]["parked"]}}
+            if bring_back and chat["stream"] is None and ctx.engine is not None \
+                    and ctx.engine.question_holds(chat, now):
+                # One row for one question (C1.8): a card or a Pi call's item of the session stands, so the chat
+                # stays out, noted, and comes back by the tick's rules when the question has gone.
+                bring_back = False
             back = put_item(db, _with_reply(chat, reply, turn, bring_back=bring_back), now, ctx.tag_key)
             if (chat["stream"] is None and back["stream"] is not None and level_of(back) is not None
                     and johns_write(row["op"], row["message_id"])):

@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from agent_inbox.clock import ts
-from agent_inbox.currency import GONE_AFTER_S, QUESTION_QUIET_S, asks, judged_for_asking
+from agent_inbox.currency import GONE_AFTER_S, QUESTION_QUIET_S, UNDER_QUESTION, asks, judged_for_asking
 from agent_inbox.engine import Engine
 from agent_inbox.lifecycle import close, counts, reopen
 from agent_inbox.model import snapshot
@@ -21,7 +21,7 @@ from agent_inbox.readers.discussions import Discussion, Turn
 from agent_inbox.readers.pinative import NONE, Asked, Reading, call_key, unknown
 from agent_inbox.readers.scanstate import StateView, parse_pass
 from agent_inbox.shape.piask import OPTIONS_MOST, native_id, shape_pi_ask
-from agent_inbox.store import events_after, get_item, newest_message, open_items, put_item
+from agent_inbox.store import events_after, get_item, meta_get, newest_message, open_items, put_item
 from agent_inbox.vocab import ANSWER_IN_PANE
 from agent_inbox.withdrawal import asks as holds_place
 from tests.fakes import FakeSources
@@ -518,6 +518,60 @@ def test_the_answer_to_his_own_message_that_comes_while_a_question_stands_waits_
     talk(ctx, engine, T0 + 60 + QUIET, turns=[done])
     assert state_of(ctx, CHAT) == ("open", "rest", None) and get_item(ctx.db, CHAT)["ask"] is None
     assert chat_events(ctx, since) == ["open"]                       # and then it returns, once, though it only reports
+
+
+APP = "app:7c1e2b9a40d3:4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
+WORKING = Turn(event=APP, discussion=DISCUSSION.id, body="Go on.", state="waiting", created=T0 - 6, result=None,
+               wait=None, wait_at=None, sent_at=T0 + 4, hold=None, request="native:r2")
+
+
+def test_the_answer_that_came_under_a_question_still_brings_his_chat_back_after_a_restart(tmp_path):
+    # The re-review's minor 2: the chat waits out as `moved_on`, noted for its return in memory alone; a restart
+    # dropped the note, and the chat stayed out for good.
+    done = dataclasses.replace(WORKING, state="done", result="Done: the append path is settled.")
+    ctx, engine = engine_of(tmp_path)
+    talk(ctx, engine, T0)
+    talk(ctx, engine, T0 + 5, turns=[WORKING])
+    assert state_of(ctx, CHAT)[2] == "moved_on"
+    card(ctx)
+    talk(ctx, engine, T0 + 10, turns=[done])                         # his answer arrives under the card
+    assert state_of(ctx, CHAT)[2] == "moved_on"
+    close_card(ctx, T0 + 12)
+    again = Engine(ctx, listing(T0 + 15))                            # a new process: its note of the message is gone
+    talk(ctx, again, T0 + 15, turns=[done])
+    assert state_of(ctx, CHAT)[2] == "moved_on"
+    talk(ctx, again, T0 + 15 + QUIET, turns=[done])
+    assert state_of(ctx, CHAT) == ("open", "rest", None)
+
+
+def test_a_chat_taken_out_whose_turn_is_the_agents_when_the_question_goes_still_returns_when_that_turn_ends_held(
+        tmp_path):
+    # The re-review's minor 3: the return pass forgot a chat that it found out by its turn, and the held turn's own
+    # return looks for `moved_on`, which a chat taken out by a question is not.
+    held = dataclasses.replace(WORKING, state="held", hold="no-reply")
+    ctx, engine = engine_of(tmp_path)
+    talk(ctx, engine, T0)
+    card(ctx)
+    talk(ctx, engine, T0 + 5, turns=[WORKING])                       # taken out by the card, his message sent meanwhile
+    assert state_of(ctx, CHAT)[2] == "superseded"
+    close_card(ctx, T0 + 7)
+    for dt in (10, 10 + QUIET, 20 + QUIET, 120):                     # the question gone: but its turn is the agent's
+        talk(ctx, engine, T0 + dt, turns=[WORKING])
+        assert state_of(ctx, CHAT)[2] == "superseded", dt
+    talk(ctx, engine, T0 + 3700, turns=[held])                       # the turn ends held, with no reply to come
+    talk(ctx, engine, T0 + 3705, turns=[held])
+    assert state_of(ctx, CHAT) == ("open", "rest", None)
+
+
+def test_a_chat_that_the_ordinary_rules_keep_out_for_good_is_forgotten_by_the_return_pass(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    talk(ctx, engine, T0)
+    card(ctx)
+    talk(ctx, engine, T0 + 5, discussion=REPORT)
+    assert json.loads(meta_get(ctx.db, UNDER_QUESTION)) == [CHAT]
+    close_card(ctx, T0 + 7)
+    talk(ctx, engine, T0 + 10 + QUIET, discussion=REPORT)            # it asks nothing: nothing more to wait for
+    assert state_of(ctx, CHAT)[2] == "superseded" and json.loads(meta_get(ctx.db, UNDER_QUESTION)) == []
 
 
 def test_the_chat_comes_back_after_a_restart_and_a_chat_superseded_by_something_else_does_not(tmp_path):

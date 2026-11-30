@@ -65,6 +65,7 @@ from typing import TYPE_CHECKING
 from agent_inbox.clock import parse_ts
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
+from agent_inbox.notify.policy import arrive_again, level_of
 from agent_inbox.readers.scanstate import location_clean
 from agent_inbox.shape.cards import pending_calls
 from agent_inbox.shape.chats import shown_digest
@@ -320,7 +321,7 @@ class Currency:
         self._question_seen = {session_id: at for session_id, at in self._question_seen.items()
                                if snap.now - at < 10 * QUESTION_QUIET_S}
 
-    def _under_question(self, chat: dict, snap: Snapshot, *, entering: bool) -> bool:
+    def _under_question(self, chat: dict, now: float, *, entering: bool) -> bool:
         """Whether a question of its session keeps `chat` out of the stream (C1.8, "One row for one question"):
         only a chat that a discussion binds, `source` `discussion`. An open chat leaves only while a question of
         its session stands, as this tick noted (`_note_questions`). A chat that would enter or come back
@@ -335,7 +336,7 @@ class Currency:
         if not entering:
             return False
         last = self._question_seen.get(session_id)
-        if last is not None and snap.now - last < QUESTION_QUIET_S:
+        if last is not None and now - last < QUESTION_QUIET_S:
             return True
         pending = getattr(self, "_pending", None)  # the engine's other mixin's (`piasks.NativeAsks`)
         return pending is not None and pending(session_id) is not None
@@ -358,31 +359,54 @@ class Currency:
         with txn(self.ctx.db):
             meta_set(self.ctx.db, UNDER_QUESTION, json.dumps(kept, separators=(",", ":")))
 
+    def question_holds(self, chat: dict, now: float) -> bool:
+        """Whether a question of its session keeps `chat`, a chat out of the stream, from coming back now
+        (`_under_question`), noting it, where one does, as a chat that comes back when the question has gone
+        (`_question_back`). For whatever would bring a chat back outside the tick's own rules: the direct route's
+        reply (`executors.conductor._replied`)."""
+        held = self._under_question(chat, now, entering=True)
+        if held:
+            self._note_taken_out(chat["id"], out=True)
+        return held
+
     def _question_back(self, snap: Snapshot) -> list[dict]:
-        """Each chat that a question of its session took out, back in the stream once no question of the session
+        """Each chat that a question of its session kept out, back in the stream once no question of the session
         keeps it out (`_under_question`) and the ordinary rules have it current (`_kept_out`): its newest turn
-        still asks, or answers a message of John's own. One that the ordinary rules keep out for another reason
-        stays out as it is, and comes back as any chat does, with its agent's next message; one whose reading by
-        the model is still to come waits. A chat that something else has since closed or brought back is forgotten
-        here. What is kept is in the store, so a restart loses none; but what stood a moment before a restart is
-        not known after it, so none comes back until QUESTION_QUIET_S have passed since the first tick."""
+        still asks, or answers a message of John's own. The chats are those noted in the store: one that the
+        question took out of the stream, `superseded`, and one that was out already, done for now or resolved
+        elsewhere for whatever reason, when something that would have brought it back came under the question, an
+        agent's new message (`Withdrawal._chat_evidence`) or the direct route's reply (`question_holds`). A chat
+        whose return waits on something that may pass, its turn the agent's or its reading by the model still to
+        come, stays noted, so that a turn which ends held brings it back here (C1.8's rule 10 looks for
+        `moved_on`, which a chat that a question took out is not). One that the ordinary rules keep out for good,
+        asking nothing or its session gone, is forgotten, and comes back as any chat does; so is one that
+        something else has since brought back. A chat that was out already and comes back with the answer to a
+        message of John's own, and notifies, arrives again for the notifier, as it would have without the
+        question (C7.9). What is kept is in the store, so a restart loses none; but what stood a moment before a
+        restart is not known after it, so none comes back until QUESTION_QUIET_S have passed since the first
+        tick."""
+        from agent_inbox.withdrawal import _BROUGHT_BACK  # which imports this module
         written = []
         if self._questions_since is None or snap.now - self._questions_since < QUESTION_QUIET_S:
             return written
         for chat_id in self._taken_out():
             try:
                 chat = get_item(self.ctx.db, chat_id)
-                if (chat is None or chat["chat"] is None or chat["state"] != "resolved_elsewhere"
-                        or (chat["reason"] or {}).get("code") != "superseded"):
+                if chat is None or chat["chat"] is None or chat["state"] not in _BROUGHT_BACK:
                     self._note_taken_out(chat_id, out=False)
                     continue
                 back = reopen(chat)
                 code, waits = self._kept_out(back, snap)
-                if code == "superseded" or (code is None and waits):
+                if waits:
                     continue
                 with txn(self.ctx.db):
                     if code is None:
-                        written.append(self._store(back, chat, snap.now))
+                        stored = self._store(back, chat, snap.now)
+                        written.append(stored)
+                        if ((chat["reason"] or {}).get("code") != "superseded" and level_of(stored) is not None
+                                and answers_john(self.ctx.db, stored, discussions=(
+                                    None if snap.discussions is None else snap.discussions[0]))):
+                            arrive_again(self.ctx.db, chat_id, snap.now)
                     self._note_taken_out(chat_id, out=False)
             except Exception as error:
                 log_event("withdraw.failed", item=chat_id, error=type(error).__name__.lower())
@@ -503,7 +527,7 @@ class Currency:
         from agent_inbox.declared import standing  # the engine's other mixin's module, which imports withdrawal's
         if self._session_gone(chat, snap) if gone is None else gone:
             return "session_ended", False
-        if self._under_question(chat, snap, entering=entering):
+        if self._under_question(chat, snap.now, entering=entering):
             return "superseded", True
         if chat["chat"]["turn"] == "agent" and standing(self.ctx.db, chat["id"]) is None:
             return "moved_on", True

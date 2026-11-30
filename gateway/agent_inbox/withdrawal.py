@@ -489,7 +489,9 @@ class Withdrawal:
         "Nothing enters to leave at once"): one whose session is gone stays out, and so does one whose newest
         agent turn asks nothing, no longer parked, since the turn that parked it is finished; and one whose turn
         is the agent's, or whose reading by the model is still to come, is noted again, and comes back once that
-        turn is finished, or once the reading says that it asks. A chat that comes back with the reply to a message
+        turn is finished, or once the reading says that it asks; and one that a question of its session keeps out
+        is noted in the store as well (`Currency._note_taken_out`), so that it comes back when the question has
+        gone though a restart came between (`Currency._question_back`). A chat that comes back with the reply to a message
         of John's own (`currency.answers_john`; the coordinator's ruling 11), and that notifies as it then stands
         (`notify.policy.level_of`: blocking or time-sensitive, as a declaration makes a chat), arrives again for
         the notifier (`notify.policy.arrive_again`), in the write's own transaction, so that the answer he waited
@@ -527,6 +529,8 @@ class Withdrawal:
                                 arrive_again(self.ctx.db, chat_id, snap.now)
                     elif waits:
                         again.add(chat_id)
+                        if code == "superseded":  # under a question: noted in the store too, against a restart
+                            self._note_taken_out(chat_id, out=True)
                     elif item["chat"]["parked"]:  # the turn that parked it is finished, with nothing to come back for
                         unparked = {**item, "chat": {**item["chat"], "parked": False}}
                         written.append(self._store(unparked, item, snap.now))
