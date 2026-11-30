@@ -53,7 +53,9 @@ import type { ChatModel, ChatView } from "../../../src/core/chat/model";
 import { answerBar } from "../../../src/core/item/answerBar";
 import { ConditionSheet } from "../../../src/core/item/sheets";
 import { hm } from "../../../src/core/lines";
+import { historyScreen } from "../../../src/core/history/screen";
 import { mergeDisplay } from "../../../src/core/positron/merge";
+import { ROW_FETCH_PACE_MS } from "../../../src/core/positron/rowFetch";
 import { DAY_MS, fullSwipeTripLine } from "../../../src/core/settings/rules";
 import { SETTLE_MS } from "../../../src/core/settle";
 import { Cache } from "../../../src/core/store/cache";
@@ -738,6 +740,54 @@ describe("one session for a pairing: the plan's own cases", () => {
     b.session.tick(b.clock.now());
     await settle();
     expect(sentTo(b.f, "GET", ITEMS)).toHaveLength(2);
+  });
+
+  // The owner's word of 2026-11-30, on the live page: every work session's
+  // row read `Positron item`, with no title and no question, until its item
+  // was opened, in the Inbox and in Read. hera's sync and its history carry
+  // no Positron words (C1.6), and the page asked for them only for the rows
+  // on screen, at its 10 s tick, and never for Read's. The page now asks for
+  // the text of every row it draws as a sync or a page of the History brings
+  // the item, with no tick and no row on screen, and holds it in memory
+  // alone as before; hera unheard, or the page hidden, it asks for nothing.
+  it("everyDrawnRowsPositronTextIsAskedForAsASyncOrAPageOfTheHistoryBringsIt", async () => {
+    const b = await bench({ rowsAtOnce: true });
+    b.f.on("GET", ITEMS, { status: 200, json: { items: [fetchedPositron()] } });
+    // hera not heard: the cache's rows are drawn, and nothing is asked.
+    b.session.setVisible(true);
+    b.session.connectionChanged("backoff", CONNECTION);
+    await b.session.changed(page(STREAM));
+    await settle();
+    expect(sentTo(b.f, "GET", ITEMS)).toEqual([]);
+    // Heard: the one Positron row of the stream is asked for, though no row came on screen and no tick was made.
+    b.session.connectionChanged("live", CONNECTION);
+    await settle();
+    expect(sentTo(b.f, "GET", ITEMS).map((request) => request.query)).toEqual(["ids=" + POSITRON]);
+    const copy = b.session.rowCopies.get().get(POSITRON);
+    expect([copy?.withheld, copy?.asker.title, copy?.ask === null]).toEqual([false, fetchedPositron().asker.title, false]);
+    expect(mergeDisplay(b.session.stored(POSITRON)!, copy ?? null).withheld).toBe(false);
+    // The same sync again asks nothing more.
+    await b.session.changed(page(STREAM));
+    await settle();
+    expect(sentTo(b.f, "GET", ITEMS)).toHaveLength(1);
+    // A page of the History with a work session's item that left the stream: its row is asked for too, and drawn from the copy.
+    const reason = { code: "moved_on", text: "Session moved on", at: formatWireTime(T0 - 60_000) };
+    const left: Item = { ...sample(POSITRON), id: "qna:0d0d0d0d0d0d", tag: "0d0d0d0d0d0d0d0d", stream: null, state: "resolved_elsewhere", reason };
+    b.f.on("GET", "/v1/history", { status: 200, json: { items: [left], next_cursor: null, head: 1013 } });
+    b.f.on("GET", ITEMS, { status: 200, json: { items: [{ ...fetchedPositron(), id: left.id, tag: left.tag, stream: null, state: "resolved_elsewhere", reason }] } });
+    await b.clock.advance(ROW_FETCH_PACE_MS);
+    await b.session.history.show();
+    await settle();
+    expect(sentTo(b.f, "GET", ITEMS).map((request) => request.query)).toEqual(["ids=" + POSITRON, "ids=" + left.id]);
+    const titles = (copies: ReadonlyMap<string, Item>): string[] =>
+      historyScreen(b.session.history.view.get(), b.clock.now(), "UTC", false, copies).days.flatMap((day) => day.rows).filter((row) => row.id === left.id).map((row) => row.title);
+    expect([titles(new Map()), titles(b.session.rowCopies.get())]).toEqual([["Positron item"], [fetchedPositron().asker.title]]);
+    // The page hidden: the text is purged, and a sync asks for none while nobody is at the screen.
+    b.session.setVisible(false);
+    await b.clock.advance(ROW_FETCH_PACE_MS);
+    await b.session.changed(page([{ ...sample(POSITRON), rev: sample(POSITRON).rev + 1, seq: 2001 }]));
+    await settle();
+    expect([b.session.rowCopies.get().size, sentTo(b.f, "GET", ITEMS).length]).toEqual([0, 2]);
   });
 
   // Section 8: after ten minutes with no key and no pointer the Positron text goes, once, and comes back only after John's next input.

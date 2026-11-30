@@ -233,7 +233,9 @@ export function HistoryScreen({ session, layout, hidden, now, timeZone, push: pu
   // The screen is made anew of each view the model sets, and of no drawing between two of them; and when the page may show text no longer, or again:
   // emptied by the purge, the list says that the page is idle, on the model's line's place (core's historyScreen).
   const idle = !signalOf(session.shows).value;
-  const screen = useMemo(() => historyScreen(view, now(), timeZone, idle), [view, now, timeZone, idle]);
+  // The rows are drawn from the session's copies with their text, where it holds any: a work session's row then says its title.
+  const copies = signalOf(session.rowCopies).value;
+  const screen = useMemo(() => historyScreen(view, now(), timeZone, idle, copies), [view, now, timeZone, idle, copies]);
   writes.drew(view);
   // A row's write that begins or ends draws the screen again, as an open or a close of the question does.
   void signalOf(writes.busy).value;

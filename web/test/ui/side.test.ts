@@ -1947,7 +1947,9 @@ describe("the parity pass: a place kept, a line while idle, and what the hooks k
     expect(inspector).toContain("const idle = !signalOf(session.shows).value;");
     expect(inspector.indexOf("const pane = detailed !== null")).toBeLessThan(inspector.indexOf("const line = detailed === null"));
     expect(readText("src/ui/history/HistoryScreen.tsx")).toContain("const idle = !signalOf(session.shows).value;\n"
-      + "  const screen = useMemo(() => historyScreen(view, now(), timeZone, idle), [view, now, timeZone, idle]);");
+      + "  // The rows are drawn from the session's copies with their text, where it holds any: a work session's row then says its title.\n"
+      + "  const copies = signalOf(session.rowCopies).value;\n"
+      + "  const screen = useMemo(() => historyScreen(view, now(), timeZone, idle, copies), [view, now, timeZone, idle, copies]);");
     // The pane's line is its view's, which core makes with the session's own rule (`mayRead`): the screen adds nothing.
     expect(read("PaneScreen")).toContain('{view !== null && view.line !== null && <p class="quote" data-tone="attention" role="status" data-testid="pane-line">{view.line}</p>}');
     expect(readText("src/core/side/paneScreen.ts")).toContain("line: idleLine({ held: text !== null, idle: !this.#deps.mayRead() }) ?? (this.#turn === \"reading\" ? line : null),");

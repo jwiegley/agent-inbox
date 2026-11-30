@@ -163,7 +163,7 @@ export interface Bench {
 // own, unless `locks` and `channel` give another page's: the session is then
 // a second tab of that page's browser, with a port of its own on each.
 export async function bench(on: { db?: IDBDatabase; snapshot?: CacheSnapshot; clock?: TestClock; prepare?: (db: IDBDatabase) => Promise<void>;
-  checkDigests?: () => boolean; timeZone?: string; locks?: TestLocks; channel?: TestChannel } = {}): Promise<Bench> {
+  checkDigests?: () => boolean; timeZone?: string; locks?: TestLocks; channel?: TestChannel; rowsAtOnce?: boolean } = {}): Promise<Bench> {
   const db = on.db ?? await openDb(new IDBFactory());
   const f = new ScriptedFetch(), clock = on.clock ?? new TestClock(T0), locks = on.locks ?? new TestLocks(), channel = on.channel ?? new TestChannel();
   f.on("POST", PRESENCE, { status: 204 });
@@ -175,7 +175,9 @@ export async function bench(on: { db?: IDBDatabase; snapshot?: CacheSnapshot; cl
   const mismatches: string[] = [], faults: unknown[] = [];
   const session = new InboxSession({ db, client, cache, settings, locks: locks.port(), channel: channel.port(), deviceId: DEVICE, timeZone: on.timeZone ?? "UTC",
     now: clock.now, sleep: clock.sleep, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, checkDigests: on.checkDigests,
-    onDigestMismatch: (itemId) => { mismatches.push(itemId); }, onFault: (error) => { faults.push(error); } });
+    onDigestMismatch: (itemId) => { mismatches.push(itemId); }, onFault: (error) => { faults.push(error); },
+    // Only the rows on screen are asked for their Positron text, at the tick, unless a test says `rowsAtOnce`: a test of another matter scripts no read for rows it does not look at.
+    rowsAtOnce: on.rowsAtOnce === true });
   await session.start(on.snapshot ?? NO_CACHE);
   return { db, f, clock, locks, channel, cache, settings, session, mismatches, faults };
 }

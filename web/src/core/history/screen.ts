@@ -28,6 +28,7 @@ import type { KeyHolder } from "../side/keys";
 import { NO_MARKS } from "../stream/local";
 import { presentRow } from "../stream/row";
 import type { RowPress } from "../stream/stillness";
+import { mergeDisplay } from "../positron/merge";
 import type { Item } from "../wire/item";
 import type { JsonValue } from "../wire/json";
 import { formatWireTime } from "../wire/time";
@@ -143,10 +144,16 @@ export interface HistoryScreenModel {
 // line is the idle line, in the model's line's place and whatever that line
 // is, as on the Fleet's list (`idleLine` of side/header.ts; W7's Task 26).
 // It stands only over a list with no row, so no row's place counts it.
-export function historyScreen(view: HistoryView, nowMs: number, timeZone: string, idle: boolean = false): HistoryScreenModel {
+//
+// `copies` are the Positron copies with their text that the session holds in
+// memory, by item id (the session's `rowCopies`): a row is drawn from the
+// newer of the page's snapshot and its copy (mergeDisplay), as a row of the
+// stream is, so that a work session's row says which session it was.
+export function historyScreen(view: HistoryView, nowMs: number, timeZone: string, idle: boolean = false,
+  copies: ReadonlyMap<string, Item> = new Map<string, Item>()): HistoryScreenModel {
   const search = view.search, results = search?.type === "found" ? search.results : null;
   const unreadable = search === null ? view.unreadable : results?.unreadable ?? 0;
-  const days = view.days.map((day) => ({ startMs: day.startMs, at: formatWireTime(day.startMs), title: day.title, rows: day.items.map((item) => historyRow(item, nowMs, timeZone)) }));
+  const days = view.days.map((day) => ({ startMs: day.startMs, at: formatWireTime(day.startMs), title: day.title, rows: day.items.map((item) => historyRow(mergeDisplay(item, copies.get(item.id) ?? null), nowMs, timeZone)) }));
   return {
     searching: search !== null, typed: view.typed, recent: view.recent, today: view.today, line: idleLine({ held: days.length > 0, idle }) ?? view.line,
     progress: search?.type === "asking" ? L.search : null,

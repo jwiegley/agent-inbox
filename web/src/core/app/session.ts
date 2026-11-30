@@ -195,7 +195,7 @@ import type { Connection, SyncChange, SyncState } from "../net/sync";
 import { Cell } from "../observe";
 import type { ChannelPort, LockPort } from "../ports";
 import { IdlePurge } from "../positron/purge";
-import { PositronRowFetch } from "../positron/rowFetch";
+import { PositronRowFetch, ROW_FETCH_PACE_MS } from "../positron/rowFetch";
 import { PositronTextCache } from "../positron/textCache";
 import { judged, sameSettings, settingsChanged } from "../settings/rules";
 import { paneSessionOf, shownSession } from "../side/detailScreens";
@@ -248,7 +248,14 @@ import type { LoseInputs, ReloadDrop } from "./update";
 export interface SessionDeps { db: IDBDatabase; client: Pick<GatewayClient, "call">; cache: Cache; settings: SettingsStore; locks: LockPort;
   channel: ChannelPort; deviceId: string; timeZone: string; now: () => number; sleep: (ms: number, signal: AbortSignal) => Promise<void>;
   setTimeout: (fn: () => void, ms: number) => unknown; clearTimeout: (id: unknown) => void; onFault?: (error: unknown) => void;
-  checkDigests?: () => boolean; onDigestMismatch?: (itemId: string) => void }
+  checkDigests?: () => boolean; onDigestMismatch?: (itemId: string) => void;
+  // Whether the Positron text of every row the page draws is asked for, the
+  // stream's and the History's, as a sync or a page brings their items:
+  // what the page does. With false only the stream's rows on screen are
+  // asked for, at the tick, as before the owner's word of 2026-11-30: a
+  // test of another matter has it so, and scripts no read of hera's for
+  // rows it does not look at.
+  rowsAtOnce?: boolean }
 
 // What a link's tag came to (D14): the item it names; no item, for a tag out
 // of form and one hera does not hold; hera refused the read for its rate, a
@@ -411,6 +418,8 @@ export class InboxSession {
   readonly #deviceId: string;
   readonly #timeZone: string;
   readonly #setTimeout: (fn: () => void, ms: number) => unknown;
+  // Whether every drawn row's text is asked for as its item comes, and not the rows on screen at the tick alone (SessionDeps).
+  readonly #rowsAtOnce: boolean;
   readonly #clearTimeout: (id: unknown) => void;
   readonly #fault: (error: unknown) => void;
   readonly #digestsChecked: () => boolean;
@@ -490,6 +499,7 @@ export class InboxSession {
     const { sleep, setTimeout, clearTimeout, onFault } = deps;
     this.sleep = (ms, signal) => sleep(ms, signal);
     this.#setTimeout = (fn, ms) => setTimeout(fn, ms);
+    this.#rowsAtOnce = deps.rowsAtOnce !== false;
     this.#clearTimeout = (id) => clearTimeout(id);
     this.#fault = (error) => onFault?.(error);
     const { checkDigests, onDigestMismatch } = deps;
@@ -553,6 +563,8 @@ export class InboxSession {
       onFault: this.#fault,
     });
     this.#historyMinute = Math.floor(this.#now() / MINUTE_MS);
+    // The History's rows are owed their Positron text as the stream's are, as each page of them comes.
+    this.history.view.subscribe(() => this.#rowsChanged());
     this.review = new ReviewModel({ call: (endpoint) => this.flow.call(endpoint), offlineLine: () => this.offlineLine(), onFault: this.#fault });
     this.paneLease = new PaneLease({ locks: deps.locks, channel: deps.channel, now: this.#now, onFault: this.#fault });
     this.#idle = new IdlePurge(this.#now());
@@ -690,6 +702,8 @@ export class InboxSession {
     this.#guarded(() => this.history.wentLive());
     this.#flush();
     void this.fleet.reconnected().catch(this.#fault);
+    // hera is heard anew: the rows drawn from the cache meanwhile are owed their text.
+    this.#rowsChanged();
   }
 
   // The engine's count of the events and items it passed over because they
@@ -1684,6 +1698,7 @@ export class InboxSession {
     if (fed !== null && fed.counts === this.#counts && fed.health === this.#health && fed.local === local && sameItems(fed.items, items)) return;
     this.#fed = { items, counts: this.#counts, health: this.#health, local };
     this.stream.update(items, this.#counts, this.#health, local);
+    this.#rowsChanged();
   }
 
   // Sends the outbox's due entries through the flow, one flush at a time:
@@ -1863,17 +1878,38 @@ export class InboxSession {
     });
   }
 
-  // The fetch of Positron text the rows on screen are due at `nowMs`, if any
-  // (positron/rowFetch.ts): `GET /v1/items?ids=` for the ids it gives, what
+  // The Positron items whose rows the page draws, in the order their text is
+  // asked for: the stream's rows on screen, the rest of the stream's rows,
+  // and the History's rows as held. Each once.
+  #drawnRows(): Item[] {
+    const visible = this.#rows.visible, rows = this.stream.rows;
+    if (!this.#rowsAtOnce) return rows.filter((item) => visible.has(item.id));
+    const listed = [...rows.filter((item) => visible.has(item.id)), ...rows.filter((item) => !visible.has(item.id)),
+      ...this.history.view.get().days.flatMap((day) => day.items)];
+    const seen = new Set<string>();
+    return listed.filter((item) => !seen.has(item.id) && seen.add(item.id) !== undefined);
+  }
+
+  // The rows' text is asked for now, where the page may hold it and hera is
+  // heard: as a sync brings the stream's rows and as the History's pages
+  // come, without waiting for the tick (the owner's word of 2026-11-30: a
+  // work session's row must say which session asks, and what, without being
+  // opened; J81).
+  #rowsChanged(): void {
+    if (this.#rowsAtOnce && this.#state === "live" && this.#mayHoldText()) this.#fetchRows(this.#now());
+  }
+
+  // The fetch of Positron text the rows the page draws are due at `nowMs`,
+  // if any (positron/rowFetch.ts): every row of the stream, on screen or
+  // not, and every row of the History, since a row that says `Positron
+  // item` tells John nothing. `GET /v1/items?ids=` for the ids it gives, what
   // came kept under the text cache's epoch read before the call, and the
   // rows' copies set from what the cache then holds, unless the text was
   // purged meanwhile. What came of an item that was marked as superseded
   // while the fetch was out (`marksOf`) is not kept, and the item is not
   // settled by this reply: it is asked for again.
   #fetchRows(nowMs: number): void {
-    const visible = this.#rows.visible;
-    if (visible.size === 0) return;
-    const request = this.#rows.due(this.stream.rows.filter((item) => visible.has(item.id)), this.rowCopies.get(), nowMs);
+    const request = this.#rows.due(this.#drawnRows(), this.rowCopies.get(), nowMs);
     if (request === null) return;
     const epoch = this.#text.epoch;
     const marks = new Map(request.ids.map((id) => [id, this.marksOf(id)]));
@@ -1899,6 +1935,8 @@ export class InboxSession {
       const copies = this.#rows.received(request, held);
       for (const id of request.ids) if (markedSince(id)) this.#rows.unsettle(id);
       if (copies.size > 0) this.rowCopies.set(new Map([...this.rowCopies.get(), ...copies]));
+      // More rows than one read takes: the next goes once the reads' pace allows, and not only at the next tick.
+      if (this.#rows.owes(this.#drawnRows(), this.rowCopies.get())) this.#setTimeout(() => this.#rowsChanged(), ROW_FETCH_PACE_MS);
     })();
   }
 }

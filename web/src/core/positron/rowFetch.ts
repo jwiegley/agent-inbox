@@ -144,6 +144,16 @@ export class PositronRowFetch {
   }
 
   // Whether the page has stayed in front since `request` began, so that what it brings back may go into the cache.
+  // Whether any of `rows` is still owed its text: a Positron row shown
+  // withheld, with no read of it out and none settled at its rev. The
+  // session asks after a read has come, to know whether another is to go.
+  owes(rows: readonly Item[], copies: ReadonlyMap<string, Item>): boolean {
+    return rows.some((row) => {
+      const shown = mergeDisplay(row, copies.get(row.id) ?? null);
+      return shown.positron && shown.withheld && !this.#inFlight.has(row.id) && this.#settled.get(row.id) !== row.rev;
+    });
+  }
+
   isCurrent(request: FetchRequest): boolean {
     return request.visit === this.#visit;
   }
