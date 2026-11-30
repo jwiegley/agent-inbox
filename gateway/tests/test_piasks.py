@@ -22,7 +22,7 @@ from agent_inbox.readers.pinative import NONE, Asked, Reading, call_key, unknown
 from agent_inbox.readers.scanstate import StateView, parse_pass
 from agent_inbox.shape.piask import OPTIONS_MOST, native_id, shape_pi_ask
 from agent_inbox.store import events_after, get_item, meta_get, newest_message, open_items, put_item
-from agent_inbox.vocab import ANSWER_IN_PANE
+from agent_inbox.vocab import ANSWER_IN_PANE, NO_TERMINAL, SEVERAL_CHOICES, SEVERAL_QUESTIONS, TYPED_ANSWER
 from agent_inbox.withdrawal import asks as holds_place
 from tests.fakes import FakeSources
 from tests.helpers import ha_ctx, ha_step, make_ctx, run, session_item
@@ -45,7 +45,7 @@ def shaped(session=PI, asked=ASKED, **more):
     return shape_pi_ask(session, asked, positron_hosts=more.pop("positron_hosts", ()), first_seen=T0, **more)
 
 
-def test_a_pending_call_is_a_poll_in_the_blocking_run_that_only_the_pane_can_answer():
+def test_a_pending_call_of_one_question_is_a_poll_in_the_blocking_run_whose_options_a_tap_answers():
     item = shaped()
     assert item["id"] == ID == "page:" + call_key(SID, "call_1")[:32]
     assert (item["kind"], item["source"], item["shape"]) == ("poll", "menu", "derived")
@@ -53,19 +53,57 @@ def test_a_pending_call_is_a_poll_in_the_blocking_run_that_only_the_pane_can_ans
                              "conductor": None, "steward": None, "topic": None}
     assert (item["ask"], item["context"], item["context_format"]) == ("Which store?", "Two would do.", "markdown")
     assert item["options"] == [
-        {"key": "1", "label": "SQLite", "description": "One file.", "recommended": False, "enabled": False,
-         "disabled_reason": ANSWER_IN_PANE},
-        {"key": "2", "label": "Postgres", "description": None, "recommended": False, "enabled": False,
-         "disabled_reason": ANSWER_IN_PANE}]
+        {"key": "1", "label": "SQLite", "description": "One file.", "recommended": False, "enabled": True,
+         "disabled_reason": None},
+        {"key": "2", "label": "Postgres", "description": None, "recommended": False, "enabled": True,
+         "disabled_reason": None}]
     assert item["blocking"] == {"value": True, "how": "modal", "blocks": None}
-    assert item["marks"]["needs_pane"] == ANSWER_IN_PANE == "Answer at the terminal"
-    assert item["escapes"]["reply"]["enabled"] is False and item["escapes"]["chat"]["enabled"] is False
+    assert item["marks"]["needs_pane"] is None                       # the gateway itself answers its box (C8.15)
+    typed = {"enabled": False, "via": None, "reason": "A typed answer: answer at the terminal"}
+    assert item["escapes"]["reply"] == typed == item["escapes"]["chat"] and TYPED_ANSWER == typed["reason"]
     assert item["native"] == {"router_id": None, "router_status": None, "question_index": None,
                               "tool_use_id": "call_1", "steward": None, "q_id": None, "discussion_ids": [],
                               "request_id": None, "dedupe_key": None, "location": None, "kind": "question"}
     assert item["since"] == ts(T0 - 30) and item["positron"] is False and item["chat"] is None
     assert item["risk"]["level"] == "routine" and item["command"] is None
     assert is_native(item) and holds_place(item)  # it asks its session's question: no missed menu beside it
+
+
+def needs(item):
+    """The item's mark, where it is also the reason of each of its options, all disabled, and of its escapes."""
+    reasons = {option["disabled_reason"] for option in item["options"]} | {
+        item["escapes"]["reply"]["reason"], item["escapes"]["chat"]["reason"]}
+    assert not any(option["enabled"] for option in item["options"]) and reasons == {item["marks"]["needs_pane"]}
+    return item["marks"]["needs_pane"]
+
+
+def test_what_the_inbox_does_not_answer_is_listed_disabled_and_says_why_in_plain_words():
+    assert needs(shaped(asked=dataclasses.replace(ASKED, multiple=True))) == SEVERAL_CHOICES == (
+        "Several choices: answer at the terminal")
+    batch = (("Which store?", None, (("SQLite", None),)), ("Ship today?", None, ()))
+    assert needs(shaped(asked=Asked("c", None, None, None, (), batch))) == SEVERAL_QUESTIONS == (
+        "Several questions: answer at the terminal")
+    assert needs(shaped(asked=dataclasses.replace(ASKED, options=()))) == TYPED_ANSWER
+    for name in (None, "", "-L other", "a b", "x;y", "a" * 129, ".hidden", "caf\u00e9"):
+        away = dataclasses.replace(PI, tmux_session=name)
+        assert needs(shaped(away)) == NO_TERMINAL == "The session's terminal cannot be reached", name
+    # An option of which nothing is left once it is cleaned has no number that is the box's: nothing is answered.
+    assert needs(shaped(asked=dataclasses.replace(ASKED, options=(("SQLite", None), ("\x00", None))))) == ANSWER_IN_PANE
+    assert needs(shaped(asked=dataclasses.replace(ASKED, question=None))) == ANSWER_IN_PANE
+    assert all(len(line) <= 72 for line in (SEVERAL_CHOICES, SEVERAL_QUESTIONS, TYPED_ANSWER, NO_TERMINAL))
+
+
+def test_an_option_after_the_ninth_is_listed_and_not_answered_since_no_digit_reaches_it():
+    eleven = tuple((f"Option {n}", None) for n in range(1, 12))
+    options = shaped(asked=dataclasses.replace(ASKED, options=eleven))["options"]
+    assert [one["enabled"] for one in options] == [True] * 9 + [False] * 2
+    assert [one["disabled_reason"] for one in options[8:]] == [None, ANSWER_IN_PANE, ANSWER_IN_PANE]
+
+
+def test_a_protected_question_is_answered_as_a_protected_card_is_and_keeps_its_risk():
+    item = shaped(asked=dataclasses.replace(ASKED, question="Shall I push to main?"))
+    assert item["risk"]["level"] == "protected" and item["marks"]["needs_pane"] is None
+    assert all(option["enabled"] for option in item["options"])
 
 
 def test_the_items_id_is_stable_for_the_call_and_another_call_or_session_has_another():
@@ -89,6 +127,7 @@ def test_a_call_with_no_question_of_its_own_still_says_that_one_is_open_and_one_
     item = shaped(asked=Asked("c", T0 + 3600, None, None, ()))
     assert (item["ask"], item["context"], item["context_format"], item["options"]) == (
         "A question is open in the pane", None, None, [])
+    assert item["marks"]["needs_pane"] == TYPED_ANSWER
     assert item["since"] == ts(T0)  # a far clock ahead of hera's never puts the item in the future
 
 
@@ -97,6 +136,7 @@ def test_a_call_that_asks_several_questions_shows_the_first_as_its_ask_and_all_o
              ("Ship today?", None, ()))
     item = shaped(asked=Asked("c", None, None, None, (), batch))
     assert item["ask"] == "Which store?" and item["options"] == [] and item["context_format"] == "markdown"
+    assert item["marks"]["needs_pane"] == SEVERAL_QUESTIONS
     listed = "1. Which store?\n\n   Two would do.\n\n   - SQLite: One file.\n   - Postgres\n\n2. Ship today?"
     assert item["context"] == listed
     # A question given beside them is their heading, as pi-ask-user shows it, and its options are not shown as theirs.
@@ -109,6 +149,7 @@ def test_no_more_options_are_shown_than_an_option_key_can_number():
     many = tuple((f"Option {n}", None) for n in range(OPTIONS_MOST + 5))
     options = shaped(asked=dataclasses.replace(ASKED, options=many))["options"]
     assert len(options) == OPTIONS_MOST == 99 and options[-1]["key"] == "99"
+    assert not any(option["enabled"] for option in options)          # more rows than the item can number
 
 
 def test_a_positron_sessions_words_are_withheld_wherever_the_item_is_pushed(tmp_path):
@@ -120,7 +161,7 @@ def test_a_positron_sessions_words_are_withheld_wherever_the_item_is_pushed(tmp_
     pushed = snapshot(stored)
     assert pushed["withheld"] is True and pushed["asker"]["title"] is None
     assert (pushed["ask"], pushed["context"], pushed["options"]) == (None, None, None)
-    assert pushed["id"] == ID and pushed["kind"] == "poll" and pushed["marks"]["needs_pane"] == ANSWER_IN_PANE
+    assert pushed["id"] == ID and pushed["kind"] == "poll" and pushed["marks"]["needs_pane"] is None
 
 
 # Registration and withdrawal.

@@ -1,0 +1,515 @@
+"""The native executor (the contracts' C8.15; John's word of 2026-11-30): John's answer to a Pi session's own
+question, the `page:` item of its `ask_user` call (C8.13), typed into pi-ask-user's box by the gateway itself. It
+uses nothing of the director's: no router copy, no launcher, no capabilities of a copy, and it answers while none
+is approved. What it may type is one digit and Enter, and it types them only into the box that it has read.
+
+When the answer's hold falls due its applier has set the item `sending` (`api.writes._apply_answer`). Then, under
+the session's lock, which every executor shares:
+
+1. **The session's own record is read afresh** (`readers.pinative.read_record`, or over ssh `remote_record`),
+   never from what the background reader keeps. The item's call must still be pending there, and be the question
+   that the item shows: one question, one choice, and under the key that John chose the option that he saw. A call
+   pending no more ends the answer as `changed`, the item `Answered in the pane`. A record that cannot be read, or
+   that is not as the item shows it, sends nothing.
+2. **The session's terminal is looked at once** (`look`): the pane of the catalog's `tmux_session`, by one tmux
+   command, here or over ssh. Not in a mode of tmux's own, and showing pi-ask-user's box for this question, with
+   its opening words and its options under their numbers, nothing typed into its filter and no comment turned on
+   (`pibox.read_box`, `pibox.fits`). Anything else sends nothing.
+3. **The option is chosen by its digit.** pi-ask-user's own handler moves the pointer to the option of a digit from
+   1 to 9 while the filter is empty and shows that many options, and does nothing else with it (its `index.ts`,
+   `WrappedSingleSelectList.handleInput`: `const numMatch = data.match(/^[1-9]$/)` ... `this.selectedIndex = idx`).
+   It is the one key whose effect does not depend on where the pointer stood, on the bindings of the arrows, or on
+   how a title matches a filter. So an option after the ninth is not answered from the inbox. The screen is then
+   read again, and Enter is sent only where the box is still this question's and its pointer is on the option
+   meant. Where it is not, nothing more is sent, but for one Backspace where the box shows the digit as its
+   filter's whole text, which is how the digit lands in a box of fewer options. Escape and Ctrl-C are never sent.
+4. **The record confirms it, not the screen.** The call's `toolResult` must appear within CONFIRM_S, and name the
+   option: pi-ask-user writes `details.response` `{"kind": "selection", "selections": [<title>]}` and the text
+   `User answered: <title>` (its `execute`). That result: `recorded`, the item `answered` by John. A result that
+   says anything else, or none in time: `uncertain`, never a success.
+
+Every tmux call is a fixed argv with no shell, its target `=<session>:`, the session's exact name, which is held
+to TMUX_NAME before it is used; on another host each step is one ssh command to the destination that agent-deck
+names, the script given on its standard input, as the reader's is (`REMOTE_SCRIPT`), which holds the name to the
+same form again. No word of a question or of an option is ever given to tmux or to a shell: they are compared with
+what a screen shows, in this process.
+
+**The outcome** is written in one transaction, on the item while it still holds the answer in `sending`, on the
+answer's row of `answers` while that is unsettled, and as the audit's record:
+
+| What happened | Receipt | Item |
+|---|---|---|
+| the result names the option | `recorded` | `answered`, C1.5's line of an answer from the app |
+| the call was pending no more, no key sent | `refused`, `changed` | `resolved_elsewhere`, `Answered in the pane` |
+| nothing was sent, or a digit alone | `refused`, `not_sent`, and why (`vocab.NATIVE_NOT_SENT`) | back `open` |
+| Enter was sent and the result does not confirm it | `uncertain` | `uncertain` |
+
+**The audit** has two records of each answer that reaches the terminal, `native-answer`, never with text: one
+with the status `calling` before the first key, in a transaction of its own, and the outcome's. An answer whose
+executor was cut off, by a stop or a failure, is settled from them (`settle_cut_off`): no `calling` record, nothing
+was typed, `Not sent` and the item back in its run; a `calling` record with no outcome after it, `Uncertain: check
+the session`. Nothing is ever sent again.
+"""
+import asyncio
+import json
+import re
+import sqlite3
+
+from agent_inbox.audit import CALLING, append_audit, audit_body, last_call
+from agent_inbox.clock import parse_ts
+from agent_inbox.context import Context
+from agent_inbox.executors import pibox
+from agent_inbox.launch import development_env
+from agent_inbox.lifecycle import close, reopen
+from agent_inbox.logrule import log_event
+from agent_inbox.readers import pinative
+from agent_inbox.readers.catalog import REMOTE_TIMEOUT_S, Session
+from agent_inbox.readers.pinative import Asked
+from agent_inbox.readers.scanstate import HERA
+from agent_inbox.receipts import as_write, holds_answer, line_receipt, new_receipt, record_receipt, with_receipt
+from agent_inbox.shape import escapes
+from agent_inbox.shape.piask import answerable, native_id, served
+from agent_inbox.store import get_item, put_item, txn
+from agent_inbox.vocab import NATIVE_NOT_SENT
+
+AUDIT_OP = "native-answer"
+# A tmux session's name as the gateway will name one to tmux: what agent-deck makes (`agentdeck_<title>_<id>`),
+# and nothing that tmux, ssh or a shell could read as anything but a name. It never begins with a dash.
+TMUX_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.+@-]{0,127}")
+TMUX = "tmux"  # found on the gateway's PATH, as agent-deck is
+FLAGS = "#{pane_in_mode} #{pane_dead}"  # the first line of a look: tmux's own mode in the pane, and a dead pane
+TMUX_TIMEOUT_S = 10.0  # one tmux command of this host
+SETTLE_S = 0.3  # what the box is given to draw itself again after a key
+LOOKS_MOST = 5  # the looks, SETTLE_S apart, in which the pointer must be seen on the option after its digit
+CONFIRM_S = 10.0  # how long the call's result is waited for in the session's record after Enter
+CONFIRM_EVERY_S = 0.5  # and how often the record is read meanwhile
+CONFIRM_READS_MOST = 20
+SCREEN_MOST = 512 * 1024  # the bytes taken of what a remote's look prints
+SENDING_BOUND_S = 180.0  # how long an executor of this process may hold an answer before a settle takes it
+DIGITS = "123456789"  # the options that a digit reaches (the module's step 3)
+
+# The script of one step on another host, given to `sh -s` on its standard input: `<step> <tmux session> [<digit>]`,
+# the step one of `look`, `digit`, `enter` and `erase`. It holds the session's name to TMUX_NAME's form whatever
+# it is given, sends at most one key, and prints one JSON object: `{"state": "refused"}` for arguments out of
+# their form; `{"state": "no-tmux"}`; `{"state": "failed"}` for a tmux command that failed; `{"state": "sent"}`
+# after Enter; and else `{"state": "seen", "screen": [...]}`, the pane's lines after its key, each a JSON string,
+# the first of them FLAGS and the list ended by an empty string. It writes nothing.
+REMOTE_STEP = r"""LC_ALL=C; export LC_ALL
+quote() { tr -d '\000-\011\013-\037' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/.*/"&",/'; }
+say() { printf '{"state":"%s"}\n' "$1"; exit 0; }
+step=$1; name=$2; key=$3
+case "$name" in ''|-*|.*|*[!A-Za-z0-9_.+@-]*) say refused ;; esac
+if [ "${#name}" -gt 128 ]; then say refused; fi
+case "$step" in
+  look|erase|enter) if [ "$#" -ne 2 ]; then say refused; fi ;;
+  digit) case "$key" in [1-9]) ;; *) say refused ;; esac
+    if [ "$#" -ne 3 ]; then say refused; fi ;;
+  *) say refused ;;
+esac
+t=$(command -v tmux 2>/dev/null) || t=''
+if [ -z "$t" ]; then
+  for c in /run/current-system/sw/bin/tmux "$HOME/.nix-profile/bin/tmux" /opt/homebrew/bin/tmux \
+      /usr/local/bin/tmux /usr/bin/tmux; do
+    if [ -x "$c" ]; then t=$c; break; fi
+  done
+fi
+if [ -z "$t" ]; then say no-tmux; fi
+target="=$name:"
+case "$step" in
+  look) ;;
+  digit)
+    "$t" -u send-keys -l -t "$target" -- "$key" >/dev/null 2>&1 || say failed
+    sleep 0.3 ;;
+  erase)
+    "$t" -u send-keys -t "$target" BSpace >/dev/null 2>&1 || say failed
+    sleep 0.3 ;;
+  enter)
+    "$t" -u send-keys -t "$target" Enter >/dev/null 2>&1 || say failed
+    say sent ;;
+esac
+shown=$("$t" -u display-message -p -t "$target" '#{pane_in_mode} #{pane_dead}' \; capture-pane -p -t "$target" \
+  2>/dev/null) || say failed
+printf '{"state":"seen","screen":['
+printf '%s\n' "$shown" | quote
+printf '""]}\n'
+"""
+
+# The answers that an executor of this process is sending, by device and answer id, each with when it began on the
+# monotonic clock: the settle of a cut-off answer passes them over for SENDING_BOUND_S. None outlives the process.
+_SENDING: dict[tuple[str, str], float] = {}
+
+_ANSWERED, _GONE, _NOT_SENT, _UNCERTAIN = "answered", "gone", "not_sent", "uncertain"
+
+
+class _Stop(Exception):
+    """The answer ends here, with nothing more sent: `outcome`, and for `not_sent` the key of its line."""
+
+    def __init__(self, outcome: str, why: str | None = None) -> None:
+        super().__init__(outcome)
+        self.outcome, self.why = outcome, why
+
+
+# The terminal.
+
+def target_of(name: str) -> str:
+    """tmux's target for the pane that the session `name` shows: the session by its exact name, and its current
+    window's active pane. A name with `=` before it matches no other session's beginning."""
+    return f"={name}:"
+
+
+def look_argv(name: str) -> list[str]:
+    """The one command that looks at the session's pane: its flags (FLAGS) on a first line, then its screen."""
+    target = target_of(name)
+    return [TMUX, "-u", "display-message", "-p", "-t", target, FLAGS, ";", "capture-pane", "-p", "-t", target]
+
+
+def key_argv(name: str, key: str) -> list[str]:
+    """The command that sends one key: a digit as the character it is, `-l` and after `--`; `Enter` and `BSpace` by
+    tmux's names of them. Any other key is a ValueError: this module sends no other."""
+    if key in DIGITS and len(key) == 1:
+        return [TMUX, "-u", "send-keys", "-l", "-t", target_of(name), "--", key]
+    if key in ("Enter", "BSpace"):
+        return [TMUX, "-u", "send-keys", "-t", target_of(name), key]
+    raise ValueError("no key that the native executor sends")
+
+
+def remote_step_argv(destination: str, step: str, name: str, key: str | None = None) -> list[str]:
+    """The ssh command of one step on another host: the reader's own ssh and options, and REMOTE_STEP's
+    arguments."""
+    words = [step, name] if key is None else [step, name, key]
+    return [pinative.SSH, *pinative.SSH_OPTIONS, destination, "sh", "-s", "--", *words]
+
+
+class Terminal:
+    """The pane of one session, here or on another host: `look`, and the three keys. Each call is one bounded
+    command. `None` from a look, and False from a key, say that the command failed or told nothing."""
+
+    def __init__(self, ctx: Context, session: Session, destination: str | None) -> None:
+        self._ctx, self._name, self._destination = ctx, session.tmux_session, destination
+
+    async def look(self) -> list[str] | None:
+        """The pane's lines, the first of them its flags; None for a look that failed."""
+        if self._destination is not None:
+            return await self._step("look")
+        got = await self._local(look_argv(self._name))
+        return None if got is None else got.split("\n")
+
+    async def digit(self, digit: str) -> list[str] | None:
+        """Send `digit`, and look once the box has had SETTLE_S to draw itself; None where either failed."""
+        if self._destination is not None:
+            return await self._step("digit", digit)
+        if await self._local(key_argv(self._name, digit)) is None:
+            return None
+        await asyncio.sleep(SETTLE_S)
+        return await self.look()
+
+    async def erase(self) -> None:
+        """Send one Backspace."""
+        if self._destination is not None:
+            await self._step("erase")
+        else:
+            await self._local(key_argv(self._name, "BSpace"))
+
+    async def enter(self) -> bool:
+        """Send Enter; whether the command that sent it succeeded."""
+        if self._destination is not None:
+            result = await self._remote("enter")
+            return isinstance(result, dict) and result.get("state") == "sent"
+        return await self._local(key_argv(self._name, "Enter")) is not None
+
+    async def _local(self, argv: list[str]) -> str | None:
+        cfg = self._ctx.cfg
+        if cfg.tmux_tmpdir is not None and not cfg.tmux_tmpdir.is_dir():
+            return None  # development with no fleet: tmux would dial the live server
+        result = await self._ctx.run_text(argv, timeout=TMUX_TIMEOUT_S, env=development_env(cfg))
+        return result.text if result.code == 0 and not result.timed_out and result.text is not None else None
+
+    async def _remote(self, step: str, key: str | None = None) -> object:
+        argv = remote_step_argv(self._destination, step, self._name, key)
+        result = await self._ctx.run(argv, stdin=REMOTE_STEP, timeout=REMOTE_TIMEOUT_S, max_stdout=SCREEN_MOST)
+        return result.data if result.code == 0 and not result.timed_out else None
+
+    async def _step(self, step: str, key: str | None = None) -> list[str] | None:
+        data = await self._remote(step, key)
+        screen = data.get("screen") if isinstance(data, dict) and data.get("state") == "seen" else None
+        if not isinstance(screen, list) or not screen or screen[-1] != "" \
+                or not all(isinstance(line, str) for line in screen):
+            return None
+        return screen[:-1]
+
+
+def box_on(screen: list[str] | None) -> tuple[pibox.Box | None, str | None]:
+    """What a look shows: the box, or why none is read, `no_terminal` for a look that failed, a dead pane or flags
+    out of their form, `scrolled` for a pane in a mode of tmux's own, where keys go to tmux, and `no_box`."""
+    if not screen:
+        return None, "no_terminal"
+    flags = screen[0].split()
+    if len(flags) != 2 or flags[1] != "0" or flags[0] not in ("0", "1"):
+        return None, "no_terminal"
+    if flags[0] != "0":
+        return None, "scrolled"
+    box = pibox.read_box([line.rstrip() for line in screen[1:]])
+    return (box, None) if box is not None else (None, "no_box")
+
+
+# The session's own record.
+
+async def read_now(ctx: Context, session: Session, destination: str | None) -> tuple[pinative.Reading, list]:
+    """The session's record read now: its reading and its tail's lines (`pinative.read_record`), over ssh for a
+    session of another host. `unknown` with no lines where the context has no reader to say where the records
+    are, and where the read fails."""
+    reader = ctx.pinative
+    if reader is None:
+        return pinative.unknown("no-reader"), []
+    try:
+        if destination is None:
+            return await asyncio.to_thread(pinative.read_record, reader.roots, session.id)
+        argv = pinative.remote_argv(destination, {session.id: None})
+        if argv is None:
+            return pinative.unknown("no-destination"), []
+        result = await ctx.run(argv, stdin=pinative.REMOTE_SCRIPT, timeout=REMOTE_TIMEOUT_S,
+                               max_stdout=pinative.REMOTE_OUTPUT_MOST)
+        return await asyncio.to_thread(pinative.remote_record, result, session.id)
+    except Exception as error:
+        log_event("native.read_failed", session=session.id, error=type(error).__name__.lower())
+        return pinative.unknown("read-failed"), []
+
+
+def names(result: dict, title: str) -> bool:
+    """Whether the call's `result` (`pinative.result_of`) says that the option `title` was chosen, and nothing
+    else: by its `details`, a selection of that one title with no comment, not cancelled; or, for a result that
+    carries no details at all, by its text, `User answered: <title>`."""
+    if result["kind"] is None and result["selections"] is None and result["cancelled"] is None:
+        return result["text"] == f"User answered: {title}"
+    return (result["kind"] == "selection" and result["selections"] == (title,) and result["comment"] is None
+            and result["cancelled"] is False)
+
+
+# The answer.
+
+async def send_native_answer(ctx: Context, item: dict, answer: dict) -> dict:
+    """Carry `answer`, the app's answer to the Pi call's item `item` as its applier hands it over, to the session's
+    box (the module's docstring), and return the receipt that the answer then has. While it runs the answer is
+    this process's (`_SENDING`)."""
+    sending = (answer["device_id"], answer["answer_id"])
+    _SENDING[sending] = ctx.clock.monotonic()
+    try:
+        return await _send(ctx, item, answer)
+    finally:
+        _SENDING.pop(sending, None)
+
+
+async def _send(ctx: Context, item: dict, answer: dict) -> dict:
+    session_id = item["asker"]["session_id"]
+    session = None if ctx.catalog is None or session_id is None else ctx.catalog.session(session_id)
+    try:
+        terminal, destination = _terminal(ctx, item, session, answer)
+    except _Stop as stop:
+        log_event("native.not_sent", target=item["id"], answer=answer["answer_id"], cause=stop.why)
+        return _write(ctx, item["id"], answer, stop.outcome, ctx.clock.now(), why=stop.why)
+    typed = False
+    try:
+        async with ctx.locks.lock(session.id):
+            if not _unsettled(ctx.db, item["id"], answer):
+                log_event("native.settled_elsewhere", target=item["id"], answer=answer["answer_id"])
+                return _kept(ctx.db, answer["device_id"], answer["answer_id"])
+            asked = await _standing(ctx, item, session, destination, answer)
+            box, why = box_on(await terminal.look())
+            if box is None:
+                raise _Stop(_NOT_SENT, why)
+            unfit = pibox.fits(box, asked)
+            if unfit is not None:
+                raise _Stop(_NOT_SENT, "typed_into" if unfit in ("filter", "comment") else "other_box")
+            if not _calling(ctx, item["id"], answer):
+                raise _Stop(_NOT_SENT, "unchecked")
+            typed = True
+            await _choose(terminal, asked, answer["choice"])
+            await terminal.enter()
+            title = asked.options[int(answer["choice"]) - 1][0]
+            outcome = await _confirmed(ctx, session, destination, asked.call_id, title)
+    except _Stop as stop:
+        log_event("native.stopped", target=item["id"], answer=answer["answer_id"], outcome=stop.outcome,
+                  cause=stop.why)
+        return _write(ctx, item["id"], answer, stop.outcome, ctx.clock.now(), why=stop.why, typed=typed)
+    return _write(ctx, item["id"], answer, outcome, ctx.clock.now(), typed=True)
+
+
+def _terminal(ctx: Context, item: dict, session: Session | None, answer: dict) -> tuple[Terminal, str | None]:
+    """The terminal of the item's session and, for a session of another host, where ssh reaches it; or the stop
+    that says why no key may be sent at all: an item that is not a Pi call's own, or not one that the inbox
+    answers, as its shaper marked it; a choice that no digit reaches; a session that the
+    catalog lacks, or with no tmux session's name in its form, or on a host with no destination in its form."""
+    choice = answer["choice"]
+    chosen = next((option for option in item["options"] or () if option["key"] == choice), None)
+    if (not item["id"].startswith("page:") or item["native"].get("tool_use_id") is None
+            or item["marks"]["needs_pane"] is not None
+            or chosen is None or not chosen["enabled"] or len(choice) != 1 or choice not in DIGITS):
+        raise _Stop(_NOT_SENT, "at_terminal")
+    if session is None or session.tool != "pi" or not isinstance(session.tmux_session, str) \
+            or TMUX_NAME.fullmatch(session.tmux_session) is None:
+        raise _Stop(_NOT_SENT, "no_terminal")
+    destination = None
+    if session.host != HERA:
+        destination = ctx.catalog.destination(session.host)
+        if destination is None or pinative.DESTINATION.fullmatch(destination) is None:
+            raise _Stop(_NOT_SENT, "no_terminal")
+    return Terminal(ctx, session, destination), destination
+
+
+async def _standing(ctx: Context, item: dict, session: Session, destination: str | None, answer: dict) -> Asked:
+    """The item's call as the session's record now holds it, pending (the module's step 1); or the stop: `gone`
+    where the record shows it pending no more, and `not_sent` where the record cannot be read, or the call is not
+    the question that the item shows, with the option that John chose under his key."""
+    reading, _ = await read_now(ctx, session, destination)
+    if reading.state == "unknown":
+        raise _Stop(_NOT_SENT, "no_record")
+    if reading.state != "pending" or native_id(session.id, reading.asked.call_id) != item["id"]:
+        raise _Stop(_GONE)
+    asked = reading.asked
+    number = int(answer["choice"])
+    shown = [option["label"] for option in item["options"]]
+    if answerable(session, asked) is not None or len(asked.options) != len(shown) \
+            or any(served(title) != label for (title, _), label in zip(asked.options, shown)) \
+            or served(asked.question) != item["ask"] or number > len(asked.options):
+        raise _Stop(_NOT_SENT, "changed")
+    return asked
+
+
+async def _choose(terminal: Terminal, asked: Asked, choice: str) -> None:
+    """Send the option's digit, and see the pointer on it in this question's box before Enter may follow (the
+    module's step 3); or stop `not_sent`, having taken the digit out of a filter that shows it alone."""
+    wanted = int(choice)
+    screen = await terminal.digit(choice)
+    box = None
+    for look in range(LOOKS_MOST):
+        if look:
+            await asyncio.sleep(SETTLE_S)
+            screen = await terminal.look()
+        box, _ = box_on(screen)
+        if box is not None and pibox.fits(box, asked) is None and box.highlighted() == wanted:
+            return
+        if box is not None and box.query:
+            break  # the digit went into a filter: no later look shows the pointer on the option
+    if box is not None and box.query == choice:
+        await terminal.erase()
+    raise _Stop(_NOT_SENT, "wrong_row" if box is not None else "unchecked")
+
+
+async def _confirmed(ctx: Context, session: Session, destination: str | None, call_id: str, title: str) -> str:
+    """After Enter: `answered` once the session's record holds the call's result and it names `title` (`names`);
+    `uncertain` for a result that says anything else, and for none within CONFIRM_S, read every CONFIRM_EVERY_S,
+    CONFIRM_READS_MOST times at the most and twice at the least."""
+    loop = asyncio.get_running_loop()
+    began = loop.time()
+    for read in range(CONFIRM_READS_MOST):
+        if read:
+            if read > 1 and loop.time() - began >= CONFIRM_S:
+                break
+            await asyncio.sleep(CONFIRM_EVERY_S)
+        _, lines = await read_now(ctx, session, destination)
+        result = pinative.result_of(lines, call_id)
+        if result is not None:
+            return _ANSWERED if names(result, title) else _UNCERTAIN
+    return _UNCERTAIN
+
+
+# What is written.
+
+def _calling(ctx: Context, item_id: str, answer: dict) -> bool:
+    """The `calling` record of an answer whose first key is about to be sent, in a transaction of its own; whether
+    it was written. One that cannot be written is logged, and no key is sent."""
+    try:
+        append_audit(ctx.db, audit_body(AUDIT_OP, ctx.clock.now(), device_id=answer["device_id"],
+                                        answer_id=answer["answer_id"], target=item_id, status=CALLING,
+                                        reason=None), ctx.clock.now())
+    except Exception as error:
+        log_event("native.calling_unrecorded", target=item_id, error=type(error).__name__.lower())
+        return False
+    return True
+
+
+def _unsettled(db: sqlite3.Connection, item_id: str, answer: dict) -> bool:
+    """Whether the item still holds the answer in `sending`: nothing has settled it while its executor waited."""
+    stored = get_item(db, item_id)
+    return (stored is not None and stored["state"] == "sending"
+            and holds_answer(stored, answer["device_id"], answer["answer_id"]))
+
+
+def _kept(db: sqlite3.Connection, device_id: str, answer_id: str) -> dict | None:
+    row = db.execute("SELECT receipt FROM answers WHERE device_id = ? AND answer_id = ?",
+                     (device_id, answer_id)).fetchone()
+    return None if row is None else json.loads(row["receipt"])
+
+
+def _receipt(ctx: Context, outcome: str, why: str | None, now: float) -> dict:
+    """C11.2's receipt of `outcome` (the module's table)."""
+    tz = ctx.cfg.tz
+    if outcome == _ANSWERED:
+        return line_receipt("recorded", None, now, tz)
+    if outcome == _GONE:
+        return line_receipt("refused", "changed", now, tz)
+    if outcome == _NOT_SENT:
+        return new_receipt("refused", "not_sent", NATIVE_NOT_SENT[why or "unchecked"], now)
+    return line_receipt("uncertain", None, now, tz)
+
+
+def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *, why: str | None = None,
+           typed: bool = False) -> dict:
+    """In one transaction: the receipt of `outcome` on the answer's row of `answers`, while that is unsettled, and
+    on the item, moved as the outcome moves it (`_moved`), while the item still holds the answer in `sending`; and,
+    for an answer whose `calling` record was written (`typed`), the outcome's record. The receipt that the answer's
+    row then holds is returned, the outcome's own for an answer the store has no row of."""
+    device_id, answer_id, db = answer["device_id"], answer["answer_id"], ctx.db
+    receipt = _receipt(ctx, outcome, why, now)
+    with txn(db):
+        stored = get_item(db, item_id)
+        if stored is not None and stored["state"] == "sending" and holds_answer(stored, device_id, answer_id):
+            reach = escapes.reach(db, ctx.catalog, stored["asker"]["session_id"])
+            put_item(db, with_receipt(_moved(stored, outcome, answer, now, ctx.cfg.tz, reach), device_id,
+                                      answer_id, receipt), now, ctx.tag_key)
+        elif stored is not None:
+            log_event("native.settled_elsewhere", target=item_id, answer=answer_id)
+        record_receipt(db, device_id, answer_id, receipt, unsettled_only=True)
+        if typed:
+            append_audit(db, audit_body(AUDIT_OP, now, device_id=device_id, answer_id=answer_id, target=item_id,
+                                        status=outcome, reason=why), now)
+        kept = _kept(db, device_id, answer_id)
+    ctx.bus.notify()
+    return receipt if kept is None else kept
+
+
+def _moved(item: dict, outcome: str, answer: dict, now: float, tz: str, reach: dict) -> dict:
+    """`item`, `sending`, as `outcome` leaves it, as a copy (the module's table)."""
+    if outcome == _ANSWERED:
+        given = answer.get("given_at")
+        secs = 0 if given is None else max(0, round(now - parse_ts(given)))
+        return close(item, "answered", "answered", now, tz, key=answer["choice"], secs=secs, reach=reach)
+    if outcome == _GONE:
+        return close(item, "resolved_elsewhere", "answered_in_pane", now, tz, reach=reach)
+    if outcome == _NOT_SENT:
+        return reopen(item, returned=item["marks"]["returned"])
+    return close(item, "uncertain", "uncertain", now, tz, reach=reach)
+
+
+def at_work(ctx: Context, answer: dict) -> bool:
+    """Whether an executor of this process still sends `answer`, begun no more than SENDING_BOUND_S ago."""
+    begun = _SENDING.get((answer["device_id"], answer["answer_id"]))
+    return begun is not None and ctx.clock.monotonic() - begun <= SENDING_BOUND_S
+
+
+def settle_cut_off(ctx: Context, item: dict, now: float) -> str | None:
+    """Settle at `now` the answer that the Pi call's item `item` holds, `sending`, when no executor of this
+    process holds it, its executor cut off; and return the state of the receipt that the answer then has, None
+    where nothing was settled. By the audit alone (the module's docstring): no `calling` record of the answer,
+    `Not sent`, nothing having been typed, the item back `open` in its run; a `calling` record with no outcome
+    after it, `Uncertain: check the session`. Nothing is sent."""
+    own = item["answer"]
+    answer = None if own is None else as_write(own)
+    if answer is None or item["state"] != "sending" or at_work(ctx, answer):
+        return None
+    call = last_call(ctx.db, AUDIT_OP, answer["device_id"], answer_id=answer["answer_id"])
+    if call is not None and call.outcome is not None:
+        return None  # its outcome is written: the item's own write is another's to make
+    outcome = _NOT_SENT if call is None else _UNCERTAIN
+    log_event("native.cut_off", target=item["id"], answer=answer["answer_id"], outcome=outcome)
+    return _write(ctx, item["id"], answer, outcome, now, why="unchecked", typed=call is not None)["state"]
