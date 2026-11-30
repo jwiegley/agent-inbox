@@ -198,9 +198,10 @@ def asks(ctx: "Context", item: dict, said: str | None = None, key: str | None = 
     (`answers_john`, with `key`, that turn's source key where the caller has it), which is shown whatever it asks and
     is never given to the model. For any other judged item, the fixed rule, that its `ask` is not null, unless the
     context has the model's reader (`Context.asks`, there only where gateway.toml says `asks_model = "jev"`): then the
-    verdict kept for its newest agent turn (`asksmodel.AsksReader.verdict`), the model's, or the fixed rule's where the
-    model gave no usable answer; and None while that turn's reading is still to come, which this call asks for and
-    never waits for. `said` is the turn's text where the caller has it, as before its message is stored; else the text
+    model's verdict for its newest agent turn where one is kept (`asksmodel.AsksReader.verdict`); the fixed rule's
+    for a turn that is never sent, one too long or one that carries a secret-looking sign, and, for now, for one
+    whose call failed; and None while that turn's reading is still to come, which this call asks for and never
+    waits for. `said` is the turn's text where the caller has it, as before its message is stored; else the text
     of the chat's newest agent message in the store.
 
     The model is given nothing of a Positron item (C1.6), nor of a session that the catalog does not list now,

@@ -576,14 +576,32 @@ def test_a_reading_lost_to_a_restart_is_made_again_and_one_that_was_kept_never_f
     assert json.loads(meta_get(ctx.db, VERDICTS))[digest_of(WAITS.context)][0] == 1
 
 
-def test_no_usable_answer_leaves_the_fixed_rule_to_decide(tmp_path):
+def test_no_usable_answer_leaves_the_fixed_rule_to_decide_for_now_and_keeps_no_verdict(tmp_path):
     ctx, model = modelled(tmp_path, lambda turn: None)
     engine = Engine(ctx, personal(T0, discussion=WAITS))
     ticks(engine, personal(T0, discussion=WAITS))
     answered(ctx, model)
     ticks(engine, personal(T0 + 5, discussion=WAITS), personal(T0 + 10, discussion=WAITS))
     assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "nothing_asked") and stream_events(ctx) == []
-    assert json.loads(meta_get(ctx.db, VERDICTS))[digest_of(WAITS.context)][2] == "rule"
+    assert meta_get(ctx.db, VERDICTS) is None and model.turns == [WAITS.context]
+    # Ten minutes on the model is asked again, and its reading of an ask brings the chat in.
+    model.said = lambda turn: 0.92
+    ctx.clock.t += 601
+    ticks(engine, personal(T0 + 605, discussion=WAITS))
+    answered(ctx, model)
+    ticks(engine, personal(T0 + 610, discussion=WAITS))
+    assert model.turns == [WAITS.context] * 2
+    assert state_of(ctx, CHAT) == ("open", "rest", None) and stream_events(ctx) == [(CHAT, "open")]
+
+
+def test_a_turn_that_carries_a_secret_looking_sign_is_judged_by_the_fixed_rule_and_never_given_to_the_model(tmp_path):
+    signed = dataclasses.replace(DISCUSSION, context="I connected as deploy:hunter2@db1.internal. Shall I go on?")
+    ctx, model = modelled(tmp_path, lambda turn: 0.02)
+    engine = Engine(ctx, personal(T0, discussion=signed))
+    ticks(engine, personal(T0, discussion=signed), personal(T0 + 5, discussion=signed))
+    answered(ctx, model)
+    assert model.started == [] and meta_get(ctx.db, VERDICTS) is None
+    assert state_of(ctx, CHAT) == ("open", "rest", None)       # it ends in a question: the fixed rule keeps it
 
 
 def test_a_positron_items_turn_is_never_given_to_the_model(tmp_path):
