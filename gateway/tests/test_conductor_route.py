@@ -2775,3 +2775,26 @@ def test_delivery_of_reads_each_outcome_as_its_line():
     assert shown("refused", "not_sent") == ("refused", "Not sent", False, "not_sent")
     assert shown("refused", "router_drift")[:2] == (
         "refused", "Answers paused on conductor until you approve the refresh")
+
+
+# The direct route's reply and C1.8's rule 11 (J82): a reply to John's own ask brings a chat that a discussion binds
+# back only where it asks something; a chat of the direct route's own is not judged, and comes back as before.
+
+@pytest.mark.parametrize("source,said,state", [
+    ("discussion", "Paused.", "done_for_now"),                    # a report: the chat stays where John put it
+    ("discussion", "Paused. Shall I resume at noon?", "open"),
+    ("conductor", "Paused.", "open"),
+])
+def test_a_report_only_reply_brings_back_no_chat_that_a_discussion_binds(tmp_path, source, said, state):
+    ctx, d = sent_message(tmp_path)
+    chat = close(get_item(ctx.db, STEWARD_CHAT), "done_for_now", "done_for_now", float(NOW), ctx.cfg.tz)
+    put_item(ctx.db, {**chat, "source": source, "chat": {**chat["chat"], "parked": True}}, float(NOW), ctx.tag_key)
+    head = ctx.db.execute("SELECT max(seq) FROM events").fetchone()[0]
+    ctx.run = answering(ctx.calls, transcript=completed(said))
+    assert run(match_replies(ctx, NOW + 30)) == 1
+    chat = get_item(ctx.db, STEWARD_CHAT)
+    assert (chat["state"], chat["stream"]) == (state, None if state != "open" else "rest")
+    assert [m["text"] for m in messages(ctx) if m["from"] == "agent"] == [said]   # the reply joins the chat either way
+    shown = [json.loads(row["data"]) for row in ctx.db.execute(
+        "SELECT data FROM events WHERE seq > ? AND type = 'item' AND target = ?", (head, STEWARD_CHAT))]
+    assert [event["stream"] for event in shown if event["stream"] is not None] == ([] if state != "open" else ["rest"])

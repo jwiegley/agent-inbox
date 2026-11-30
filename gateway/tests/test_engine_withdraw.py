@@ -524,8 +524,9 @@ DISCUSSION = Discussion(id="9a8b7c6d5e4f3a2b1c0d9e8f", location="local/ingest-wo
 CHAT = "chat:c3d4e5f6-1794010000"
 
 def turn(event, at, request):
+    # Its reply asks, so that the chat stays in the stream: one that only reports leaves it (C1.8's rule 11).
     return Turn(event=event, discussion=DISCUSSION.id, body="Append speed.", state="done", created=at - 10,
-                result="Done.", wait=None, wait_at=None, sent_at=at, hold=None, request=request)
+                result="Done. Shall I go on?", wait=None, wait_at=None, sent_at=at, hold=None, request=request)
 
 def chat_sources(now, turns, observed=None):
     # A session at rest under `observed`: a read that is `pending` with no call pending is one at work again, which

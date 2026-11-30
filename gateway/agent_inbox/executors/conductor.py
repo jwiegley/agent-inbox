@@ -152,6 +152,7 @@ from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import parse_ts, ts
 from agent_inbox.config import Config
 from agent_inbox.context import Context
+from agent_inbox.currency import asks
 from agent_inbox.executors.discussion import (NOT_SENT_LINE, SEND_REPLY_KEY, delivery, event_of, record_delivery,
                                               still_parked, stored_message, turn_key, write_event)
 from agent_inbox.executors.router import writable_copy
@@ -1474,7 +1475,9 @@ def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, made: dic
     settle is run for no item but a steward's question. A reply to any send that says something brings its chat
     back to the stream where a declared poll had taken it out, `superseded`, the session's next agent message
     having come (`_superseded`; C8.12, "One wait, one row"); a chat that John put down or that was answered in the
-    pane comes back only for a reply to an ask of his own (`_johns_ask`), which a poll's label is not.
+    pane comes back only for a reply to an ask of his own (`_johns_ask`), which a poll's label is not; and a chat
+    that a discussion binds comes back for no reply that asks nothing, which leaves it where it is, no longer parked
+    (`currency.asks`; C1.8's rule 11).
 
     A reply that is the response which a declaration standing on the chat has already made the chat's message
     (`_declared_message`), the tick having judged the declaration before it matched the reply, is stored no second
@@ -1505,8 +1508,11 @@ def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, made: dic
                     row["send_id"]))
         if chat is not None and chat["chat"] is not None:
             bring_back = _johns_ask(row) or (reply is not None and _superseded(chat))
-            put_item(db, _with_reply(chat, reply, _turn_of(db, row["chat_id"]), bring_back=bring_back), now,
-                     ctx.tag_key)
+            turn = _turn_of(db, row["chat_id"])
+            # C1.8's rule 11: a reply that asks nothing brings back no chat that the rule judges, and unparks it
+            if bring_back and not asks(ctx, _with_reply(chat, reply, turn, bring_back=False)):
+                bring_back, chat = False, {**chat, "chat": {**chat["chat"], "parked": False}}
+            put_item(db, _with_reply(chat, reply, turn, bring_back=bring_back), now, ctx.tag_key)
     _POLL_FAILED.pop(row["send_id"], None)
     _LATE_POLLED.pop(row["send_id"], None)
     return 1

@@ -382,3 +382,89 @@ def test_no_read_closes_a_chat_as_moved_on_under_a_write_of_johns(tmp_path, read
     hold_on(ctx, CHAT, "message")
     ticks(engine, bound(READ_AT, turns, read))
     assert state_of(ctx, CHAT) == ("open", "rest", None)
+
+
+# Rule 11 (John's rule 3): a chat that asks nothing. The fixed rule: a chat asks when its item's `ask` is not null.
+
+from agent_inbox.currency import asks, judged_for_asking  # noqa: E402
+from agent_inbox.lifecycle import close  # noqa: E402
+
+TZ = "America/Los_Angeles"
+
+
+def test_a_discussion_chat_whose_newest_agent_turn_asks_nothing_leaves_and_one_that_asks_stays(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    chat_of(ctx, ARES, ask=None)
+    chat_of(ctx, GONE, ask="Shall I go on?")
+    ticks(engine, listing(T0))
+    assert state_of(ctx, f"chat:{ARES}") == ("resolved_elsewhere", None, "nothing_asked")
+    assert get_item(ctx.db, f"chat:{ARES}")["reason"]["text"] == "Nothing asked"
+    assert state_of(ctx, f"chat:{GONE}") == ("open", "rest", None)
+
+
+def test_only_a_discussions_chat_is_judged_never_a_declared_chat_nor_a_folded_prose_question(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    direct = chat_of(ctx, ARES, source="conductor", ask=None)       # the direct route's: John's own conversation
+    declared = put_item(ctx.db, {**chat_of(ctx, GONE, ask=None), "shape": "declared"}, T0, ctx.tag_key)
+    prose = chat_of(ctx, BOUND, ask=None)
+    prose["native"]["kind"] = "question"                            # the scanner's page of a question, folded in
+    prose = put_item(ctx.db, prose, T0, ctx.tag_key)
+    assert [judged_for_asking(item) for item in (direct, declared, prose)] == [False, False, False]
+    assert [asks(ctx, item) for item in (direct, declared, prose)] == [True, True, True]
+    assert judged_for_asking(chat_of(ctx, "d1e2f3a4-1794020001", ask=None))
+    ticks(engine, listing(T0, hosts={}))
+    assert [state_of(ctx, item["id"])[0] for item in (direct, declared, prose)] == ["open", "open", "open"]
+    assert state_of(ctx, "chat:d1e2f3a4-1794020001")[2] == "nothing_asked"
+    card(ctx, session=ARES, )                                       # and no question, whatever it asks
+    assert asks(ctx, get_item(ctx.db, "qna:00000000aaaa"))
+
+
+def test_a_chat_that_asks_nothing_stays_while_a_write_of_johns_is_in_flight(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    chat_of(ctx, ARES, ask=None)
+    johns(ctx, ARES, "in_hold")
+    ticks(engine, listing(T0), listing(T0 + 5))
+    assert state_of(ctx, f"chat:{ARES}") == ("open", "rest", None)
+
+
+REPORT = dataclasses.replace(DISCUSSION, context="The lanes are evaluated. Nothing was skipped.")
+
+
+def test_a_new_chat_whose_opening_only_reports_is_listed_in_the_history_and_never_in_the_stream(tmp_path):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, bound(T0, discussion=REPORT))
+    ticks(engine, bound(T0, discussion=REPORT), bound(T0 + 5, discussion=REPORT))
+    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "nothing_asked") and stream_events(ctx) == []
+    asked = turn("1435990000000000000", T0 + 8, "native:r2", result="Done. Which lane is next?")
+    ticks(engine, bound(T0 + 10, [asked], discussion=REPORT))     # it comes back when its agent speaks, and asks
+    assert state_of(ctx, CHAT) == ("open", "rest", None) and stream_events(ctx) == [(CHAT, "open")]
+
+
+@pytest.mark.parametrize("state,code", [("done_for_now", "done_for_now"), ("resolved_elsewhere", "answered_in_pane"),
+                                        ("resolved_elsewhere", "moved_on")])
+def test_a_report_only_reply_never_brings_a_closed_chat_back_and_makes_no_event_in_the_stream(tmp_path, state, code):
+    # The flap: a reply that only reports must not put the chat into the stream for one tick.
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, bound(T0))
+    ticks(engine, bound(T0))
+    chat = close(get_item(ctx.db, CHAT), state, code, T0 + 1, TZ)
+    put_item(ctx.db, {**chat, "chat": {**chat["chat"], "parked": True}}, T0 + 1, ctx.tag_key)
+    head = len(events_after(ctx.db, 0, 500))
+    said = turn("1435990000000000000", T0 + 4, "native:r2", result="Done: the append path is settled.")
+    ticks(engine, bound(T0 + 5, [said]), bound(T0 + 10, [said]), Engine(ctx, bound(T0 + 15, [said])).sources)
+    chat = get_item(ctx.db, CHAT)
+    assert (chat["state"], chat["stream"], chat["reason"]["code"], chat["ask"]) == (state, None, code, None)
+    assert chat["chat"]["parked"] is False                        # John's turn is finished: nothing holds it parked
+    assert stream_events(ctx, head) == []
+    more = turn("1435990000000000001", T0 + 18, "native:r3", result="One more thing: shall I rebuild the index?")
+    ticks(engine, bound(T0 + 20, [said, more]))
+    assert state_of(ctx, CHAT) == ("open", "rest", None)
+
+
+def test_an_open_chat_whose_agent_replies_with_a_report_leaves_as_nothing_asked(tmp_path):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, bound(T0))
+    ticks(engine, bound(T0))
+    assert state_of(ctx, CHAT) == ("open", "rest", None)
+    ticks(engine, bound(T0 + 5, [turn("1435990000000000000", T0 + 4, "native:r2", result="Done.")]))
+    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "nothing_asked")

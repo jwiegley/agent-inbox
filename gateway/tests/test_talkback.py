@@ -209,6 +209,19 @@ def test_a_send_types_appends_the_prompt_and_its_scripted_reply_and_sets_the_liv
     assert scripted_reply("dev-prose", len(SCRIPTED["dev-prose"])) == SCRIPTED["dev-prose"][0]  # it goes round
 
 
+def test_every_reply_of_the_session_that_the_fleet_binds_asks_and_only_the_second_is_paged_again():
+    # C1.8's rule 11 (J82): a chat that a discussion binds is in the stream only while its newest agent turn asks.
+    # dev-prose is the one session that the fleet binds a discussion to, so its opening and each of its replies
+    # asks, by the gateway's own reading of a message (`prose_ask`); and only the second ends with its question,
+    # which is what the scanner's stand-in pages (`fleet.questions`), as before.
+    from agent_inbox.devfleet import panes
+    from agent_inbox.shape.chats import prose_ask
+    replies = SCRIPTED["dev-prose"]
+    assert prose_ask(panes.PROSE) and all(prose_ask(reply) for reply in replies)
+    assert [reply.endswith("?") for reply in replies] == [False, True, False]
+    assert replies[0].startswith("Append speed it is: ")
+
+
 def test_a_send_to_the_steward_is_answered_in_its_grammar_and_applied(tmp_path, capsys, monkeypatch):
     cfg = dev(tmp_path)
     monkeypatch.setenv("AGENT_INBOX_STATE", str(tmp_path))

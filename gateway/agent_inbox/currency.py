@@ -27,11 +27,22 @@ agent's has had John's answer, from the app or from Discord, and its session wor
 and comes back when the agent speaks again (`_stale`). And the read that withdrawal's rule 5 makes of an open
 discussion chat's session, once a minute, shows a session that went on by itself (`went_on`,
 `Withdrawal._chat_read`): at work again under a request that the chat knows, having said more under it, or under a
-newer request that John did not type. A chat that would leave so never enters the stream: neither a new one nor one
-that an agent's message would bring back (`_kept_out`).
+newer request that John did not type.
+
+Rule 11, nothing asked (`asks`): a chat that a discussion binds whose newest agent turn only reports leaves as
+`nothing_asked`. The fixed rule is that a chat asks when its item's `ask` is not null, the last sentence of its
+newest agent message that ends in a question mark (`shape.chats.prose_ask`). A declared chat and a prose question
+that the scanner paged are not judged (`judged_for_asking`): what a session declared, and what the scanner's own
+reader took for a question, asks by that. Nor is a chat of the direct route's own, which holds John's own
+conversation with a session and comes back with any reply to an ask of his.
+
+Nothing enters the stream to leave it at once (the coordinator's ruling 10): a chat that one of these rules keeps
+out (`Currency._kept_out`) is stored closed when it is new, and neither an agent's new message nor the direct
+route's reply brings it back (`Withdrawal._chat_evidence`, `executors.conductor._replied`).
 """
 import json
 import sqlite3
+from typing import TYPE_CHECKING
 
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
@@ -39,6 +50,9 @@ from agent_inbox.shape.cards import pending_calls
 from agent_inbox.shape.fleet import halted
 from agent_inbox.sources import Snapshot
 from agent_inbox.store import open_items
+
+if TYPE_CHECKING:  # the context's own module needs nothing of this one
+    from agent_inbox.context import Context
 
 GONE_AFTER_S = 120.0  # rule 9: a session is gone once the listings have shown it gone for this long, and twice
 # A message of John's that its route has yet to type into its session (C2.2's delivery states): in its hold, being
@@ -102,6 +116,22 @@ def human_request(result: dict) -> str | None:
     return human if isinstance(human, str) and human else None
 
 
+def judged_for_asking(item: dict) -> bool:
+    """Whether `item` is one that rule 11 judges: the chat of a session whose questions the director bound as
+    discussions (`source` `discussion`), but not while a declaration decorates it (`shape` `declared`; C8.12), nor
+    while its newest agent message is a prose question that the scanner paged and the engine folded into it
+    (`native.kind` `question`; CC-9). A card, a steward's question and a notice are never judged, nor is a chat of
+    the direct route's own."""
+    return (item["chat"] is not None and item["source"] == "discussion" and item["shape"] != "declared"
+            and item["native"].get("kind") != "question")
+
+
+def asks(ctx: "Context", item: dict) -> bool:
+    """Whether `item` asks John something (rule 11): true for every item that the rule does not judge
+    (`judged_for_asking`); for one it does, the fixed rule, that its `ask` is not null."""
+    return not judged_for_asking(item) or item["ask"] is not None
+
+
 class Currency:
     """The rules of currency, mixed into the engine as its private methods. They use the engine's context, its
     `_store`, `_close` and `_held_open`. What they keep between ticks is in memory and costs nothing to lose but a
@@ -147,15 +177,17 @@ class Currency:
         """What keeps `chat`, a `chat:` item, out of the stream, as C1.5's code, and whether that may pass with no
         new message of the agent's: `session_ended`, its session gone (`gone`, read here when not given);
         `moved_on`, its turn the agent's, which passes when that turn is finished, unless a declaration stands on
-        it, whose own rule judges it (C8.12). (None, False) for a chat that may be in the stream. It is asked of an
-        open chat by `_stale`, of a new chat before it is first stored (`_entering`), and of a chat that an
-        agent's new message would bring back (`Withdrawal._chat_evidence`), so that none enters the stream to
-        leave it at once."""
+        it, whose own rule judges it (C8.12); `nothing_asked`, its newest agent turn asking nothing (`asks`).
+        (None, False) for a chat that may be in the stream. It is asked of an open chat by `_stale`, of a new chat
+        before it is first stored (`_entering`), and of a chat that an agent's new message would bring back
+        (`Withdrawal._chat_evidence`), so that none enters the stream to leave it at once."""
         from agent_inbox.declared import standing  # the engine's other mixin's module, which imports withdrawal's
         if self._session_gone(chat, snap) if gone is None else gone:
             return "session_ended", False
         if chat["chat"]["turn"] == "agent" and standing(self.ctx.db, chat["id"]) is None:
             return "moved_on", True
+        if not asks(self.ctx, chat):
+            return "nothing_asked", False
         return None, False
 
     def _entering(self, chat: dict, snap: Snapshot) -> dict:

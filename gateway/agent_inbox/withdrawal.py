@@ -481,8 +481,9 @@ class Withdrawal:
         shown after a hold that was then the chat's newest agent message, which is the only row's message that
         registration notes (C8.3). Each comes back on its own: one whose write fails is logged, and noted again for
         the next tick. A chat comes back only where it is then current (`currency.Currency._kept_out`; C1.8,
-        "Nothing enters to leave at once"): one whose session is gone stays out, and one whose turn is the
-        agent's is noted again, and comes back once that turn is finished."""
+        "Nothing enters to leave at once"): one whose session is gone stays out, and so does one whose newest
+        agent turn asks nothing, no longer parked, since the turn that parked it is finished; and one whose turn
+        is the agent's is noted again, and comes back once that turn is finished."""
         written = []
         if snap.discussions is not None:
             discussions, turns = snap.discussions
@@ -510,6 +511,9 @@ class Withdrawal:
                         written.append(self._store(back, item, snap.now))
                     elif waits:
                         again.add(chat_id)
+                    elif item["chat"]["parked"]:  # the turn that parked it is finished, with nothing to come back for
+                        unparked = {**item, "chat": {**item["chat"], "parked": False}}
+                        written.append(self._store(unparked, item, snap.now))
             except Exception as error:  # one chat that cannot come back is not the others'
                 log_event("withdraw.failed", item=chat_id, error=type(error).__name__.lower())
                 again.add(chat_id)
