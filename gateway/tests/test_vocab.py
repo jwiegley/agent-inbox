@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 from agent_inbox import health
 from agent_inbox.ids import PIPE_CHECKS
+from agent_inbox.lifecycle import close
+from agent_inbox.model import blank_item
 from agent_inbox.shape.pages import shape_pipe
 from agent_inbox.vocab import (REFUSALS, RECEIPTS, GatewayError, error_body, line,
                                already_answered_line, BREAKER_TRIPPED_WEB, CONTROL_EFFECTS, DEVICE_PENDING_APPROVE,
@@ -149,9 +151,17 @@ def test_already_answered_lines_are_the_six_of_c11_1(by, n):
 
 def test_reasons_are_c1_5():
     rows = contract_table("1.5")
-    assert len(rows) == 21  # phase 2A: answered_chat
+    assert len(rows) == 24  # phase 2A: answered_chat; J82: moved_on, nothing_asked and expired
     assert REASONS == {quoted(code)[0]: tuple(quoted(text)) for code, text in rows}
     assert REASONS["cleared"][3] == "Hold ended {time}"  # phase 2D: a held page's, the row's fourth text (C8.10)
+
+def test_the_reasons_of_an_item_that_is_no_longer_current_are_the_approved_ones():
+    # John's J82 (2026-11-29): the texts that the web client shows for the codes the gateway writes.
+    assert (REASONS["session_ended"], REASONS["moved_on"], REASONS["nothing_asked"], REASONS["expired"]) == (
+        ("Session ended",), ("Session moved on",), ("Nothing asked",), ("Expired {time}",))
+    gone = close(blank_item("pipe:reconcile:1", "notice", "pipeline"), "cleared", "expired", 1794090005.0, "America/Los_Angeles")
+    assert (gone["state"], gone["stream"], gone["reason"]) == (
+        "cleared", None, {"code": "expired", "text": "Expired 14:20", "at": "2026-11-07T22:20:05.000Z"})
 
 def test_receipts_are_c11_2():
     expected = {}
@@ -501,7 +511,7 @@ def test_phase_2a_receipts_reasons_and_lines():
     assert RECEIPTS[("held", "no_then_chat")] == "No, then chat · {title} · Undo"
     assert RECEIPTS[("refused", "draft_mismatch")] == "Not sent: the typed text did not match; nothing entered"
     assert REASONS["answered_chat"] == ("Continued in the chat", "Answered {key}, then chat")
-    assert len(contract_table("1.5")) == 21
+    assert len(contract_table("1.5")) == 24  # J82 adds three: moved_on, nothing_asked and expired
     assert DELIVERY[("sent", "queued")] == "Queued; the session is working"
     assert DELIVERY[("held_unsent", "working")] == "Not sent: the session is working"
     assert DELIVERY[("held_unsent", "menu")] == "Not sent: a menu or a draft is open in the session"

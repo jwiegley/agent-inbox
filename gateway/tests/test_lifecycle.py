@@ -109,6 +109,8 @@ TEXTS = [
     ("superseded", 0, "resolved_elsewhere", {}, "Superseded"),
     ("question_gone", 0, "resolved_elsewhere", {}, "Question gone"),
     ("session_ended", 0, "resolved_elsewhere", {}, "Session ended"),
+    ("moved_on", 0, "resolved_elsewhere", {}, "Session moved on"),  # J82: an item that is no longer current
+    ("nothing_asked", 0, "resolved_elsewhere", {}, "Nothing asked"),
     ("resolved_in_session", 0, "resolved_elsewhere", {}, "Resolved in the session"),
     ("default_applied", 0, "defaulted", {"default": "hold", "hhmm": "17:00"}, "Default applied: hold, 17:00Z"),
     ("dropped", 0, "resolved_elsewhere", {"default": "hold"}, "Dropped: hold applies"),
@@ -120,6 +122,7 @@ TEXTS = [
     ("cleared", 1, "cleared", {}, "Running again 14:20"),
     ("cleared", 2, "cleared", {}, "STATUS fresh again 14:20"),
     ("cleared", 3, "cleared", {}, "Hold ended 14:20"),  # amended for phase 2D: a held page's (C8.10)
+    ("expired", 0, "cleared", {}, "Expired 14:20"),  # J82: a notice past its day
     ("not_sent_restart", 0, "open", {}, "Not sent: gateway restarted"),
     ("uncertain", 0, "uncertain", {}, "Uncertain: check the session"),
     ("refused", 0, "refused", {}, "Changed or answered in the pane; nothing sent"),

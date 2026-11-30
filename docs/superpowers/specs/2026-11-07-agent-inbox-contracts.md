@@ -391,6 +391,8 @@ An escape that the form offers and no route carries is present and disabled, wit
 | `superseded` | `Superseded` |
 | `question_gone` | `Question gone` |
 | `session_ended` | `Session ended` |
+| `moved_on` | `Session moved on` |
+| `nothing_asked` | `Nothing asked` |
 | `resolved_in_session` | `Resolved in the session` |
 | `default_applied` | `Default applied: {default}, {HH:MM}Z` |
 | `dropped` | `Dropped: {default} applies` |
@@ -399,6 +401,7 @@ An escape that the form offers and no route carries is present and disabled, wit
 | `noise` | `Noise` |
 | `done_for_now` | `Done for now {time}` |
 | `cleared` | `Progress resumed {time}`, `Running again {time}`, `STATUS fresh again {time}`, `Hold ended {time}` |
+| `expired` | `Expired {time}` |
 | `not_sent_restart` | `Not sent: gateway restarted` |
 | `uncertain` | `Uncertain: check the session` |
 | `refused` | `Changed or answered in the pane; nothing sent` |
