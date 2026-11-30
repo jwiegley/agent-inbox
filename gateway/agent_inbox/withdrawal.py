@@ -773,9 +773,10 @@ class Withdrawal:
         """Whether the source of a marked-read item still holds its question open, or None while it cannot tell: a
         card's row still `pending` or `publishing`; a steward question that its steward's files close nothing of, its
         ledger read; the item of a Pi session's `ask_user` call while the reading of its session's file shows that
-        call pending, None while the reading proves nothing (C8.13); a page that the latest pass still lists, and a held key's page that it does not list whose hold
-        its `recovery_holds` still carries, None while that pass's `recovery_holds` is out of its form (C8.10); a
-        missed menu whose session a current listing shows in its menu; and a declared question's `ask:`
+        call pending, None while the reading proves nothing (C8.13); a page that the latest pass still lists, and a
+        held key's page that it does not list whose hold its `recovery_holds` still carries, None while that pass's
+        `recovery_holds` is out of its form (C8.10); a missed menu whose session a current listing shows in its
+        menu; and a declared question's `ask:`
         item while its declaration stands, no read having shown its session moved on (rule 5 has judged it in this
         tick already), and hera's listing holds the session, not `stopped`, None while hera's last listing failed
         (C8.12). A row the read lacks has left the router's window, and holds nothing open. Nothing else returns."""

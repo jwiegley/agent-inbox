@@ -71,10 +71,10 @@ def shape_pi_ask(session: Session, asked: Asked, *, positron_hosts: tuple[str, .
     pane`, OPTIONS_MOST of them at most. A call that asks several questions together (pi-ask-user's `questions`)
     has as its ask the question given beside them, which is their heading there, or the first of them where none
     is; all of them, each with its context and its options, are its context (`_batch`), after the call's own; and
-    it has no options of its own. A call that names no question at all still says that one is open (NO_QUESTION). Its risk is `assess` over the ask
-    and the options, with the context as context. Its `since` is the time of the call's own entry, where it gives
-    one that is not after `first_seen`, when the gateway first saw the call, and else `first_seen`: a far host's
-    clock never puts an item ahead of hera's."""
+    it has no options of its own. A call that names no question at all still says that one is open (NO_QUESTION).
+    Its risk is `assess` over the ask and the options, with the context as context. Its `since` is the time of the
+    call's own entry, where it gives one that is not after `first_seen`, when the gateway first saw the call, and
+    else `first_seen`: a far host's clock never puts an item ahead of hera's."""
     item = blank_item(native_id(session.id, asked.call_id), "poll", "menu", session.host)
     item["asker"].update(asker_block(session))
     item["positron"] = is_positron(session, session.host, positron_hosts)
