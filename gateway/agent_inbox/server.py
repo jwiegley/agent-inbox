@@ -20,7 +20,9 @@ from its owner's record and never by a new call (§4.7, UX-16), in this order:
    (`executors.router.settle_cut_off`), and each held Chat that closed its card answered, now or before the stop, with
    its chat still to open on the question (`api.dialog.sweep_recorded`); each steward answer whose executor was cut off
    from DECISIONS.md and then its send's row (`executors.steward.settle_cut_off`); each declared poll's answer whose
-   executor was cut off from its send's row alone (`executors.declared.settle_cut_off`); each message of John's still
+   executor was cut off from its send's row alone (`executors.declared.settle_cut_off`); each answer to a Pi
+   session's own question whose executor was cut off, from the audit's records of it
+   (`executors.native.settle_cut_off`; C8.15); each message of John's still
    `sending` from its route's record (`_settle_messages`); and last each answer from a notification that was accepted
    and never handed to its executor, its row of `answers` still `accepted`, which no owner's record names, refused
    `Not sent`, its item back in its run where it is still `sending` (`api.ha.settle_unsent`; the coordinator's ruling
@@ -89,7 +91,7 @@ from agent_inbox.clock import Clock
 from agent_inbox.config import Config, StatePaths, ensure_state_dir, load_tag_key, load_vapid_key, load_webhook
 from agent_inbox.context import Context
 from agent_inbox.engine import Engine
-from agent_inbox.executors import conductor, declared, discussion, router, steward
+from agent_inbox.executors import conductor, declared, discussion, native, router, steward
 from agent_inbox.executors.discussion import delivery
 from agent_inbox.fleet import FleetCollector
 from agent_inbox.health import Health, Notices
@@ -279,6 +281,7 @@ async def startup(ctx: Context) -> dict:
     await _settle_cards(ctx, now)
     await _settle_steward_answers(ctx, now)
     _settle_declared_answers(ctx, now)
+    _settle_native_answers(ctx, now)
     await _settle_messages(ctx, now)
     _settle_unsent(ctx, now)
     sends_settled = len(in_flight - _in_flight(ctx))
@@ -423,6 +426,18 @@ def _settle_declared_answers(ctx: Context, now: float) -> None:
     for item in _sending(ctx, "ask:"):
         try:
             declared.settle_cut_off(ctx, item, now)
+        except Exception as error:
+            log_event("startup.settle_failed", item=item["id"], error=type(error).__name__.lower())
+
+
+def _settle_native_answers(ctx: Context, now: float) -> None:
+    """Each answer to a Pi session's own question still `sending` whose executor the stop cut off, settled from the
+    audit's records of it (`executors.native.settle_cut_off`; C8.15): `Not sent`, its item back `open` in its run,
+    where no key was sent, and `Uncertain: check the session` where one may have been; never sent again. One that
+    cannot be settled is logged, and keeps no other from its settle."""
+    for item in _sending(ctx, "page:"):
+        try:
+            native.settle_cut_off(ctx, item, now)
         except Exception as error:
             log_event("startup.settle_failed", item=item["id"], error=type(error).__name__.lower())
 
