@@ -561,7 +561,9 @@ def test_a_call_that_becomes_one_the_inbox_answers_takes_the_row_from_its_card(t
     rowed(ctx)
     tick(ctx, engine, T0, kept())
     assert state_of(ctx) is None                                     # the card is the row
-    tick(ctx, engine, T0 + 5, pending())                             # the same call, read as one choice answers
+    # The same call, read as one that a choice answers: its item takes the row at once, on the reading there is,
+    # since the card has not gone and no answer of its own can have closed the box.
+    tick(ctx, engine, T0 + 5, pending(), read_at=T0 + 1)
     assert state_of(ctx) == ("open", "blocking", None) and state_of(ctx, "qna:00000000aaaa")[2] == "superseded"
 
 

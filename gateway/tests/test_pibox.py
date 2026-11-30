@@ -81,6 +81,7 @@ def test_a_list_that_shows_a_window_of_its_rows_is_read_by_those_it_shows():
     [], ["> hello"], box(QUESTION, list(OPTIONS), indent="  "),               # an overlay's box stands in
     box(QUESTION, list(OPTIONS), title="ask_user 1/3"),                        # a batch's page
     box(QUESTION, list(OPTIONS))[:-1],                                         # it runs off the screen
+    ["> " + box(QUESTION, list(OPTIONS))[0], *box(QUESTION, list(OPTIONS))[1:]],   # a frame not at the line's beginning
     [line for line in box(QUESTION, list(OPTIONS)) if "Filter:" not in line],  # no single-select list
     box(QUESTION, [], query="zz"),                                             # no matching options
     [line.replace(f"{BAR} {ARROW} 1.", f"{BAR} *  1.") for line in box(QUESTION, list(OPTIONS))],
@@ -88,6 +89,11 @@ def test_a_list_that_shows_a_window_of_its_rows_is_read_by_those_it_shows():
 ])
 def test_what_is_no_whole_single_select_box_at_the_lines_beginning_is_not_read(lines):
     assert read_box(screen(lines)) is None
+
+
+def test_a_box_with_no_bottom_line_is_not_read_whatever_follows_it():
+    lines = box(QUESTION, list(OPTIONS))
+    assert read_box(lines[:-1]) is None and read_box(lines[:-3]) is None and read_box(lines) is not None
 
 
 def test_the_last_box_on_the_screen_is_the_one_read_and_what_pi_draws_about_it_is_nothing():

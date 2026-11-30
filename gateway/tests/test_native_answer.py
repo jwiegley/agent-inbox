@@ -362,6 +362,77 @@ def test_a_digit_that_lands_in_the_filter_of_another_box_is_taken_out_again(tmp_
     stopped(ctx, pane, "wrong_row")
 
 
+def test_another_questions_box_that_takes_the_digit_gets_no_enter(tmp_path):
+    ctx, pane, item = made(tmp_path)
+
+    def swap(key):                                                   # between the look and the key: another box,
+        if key == "2":                                               # with as many options, whose second row the
+            pane.question = "Delete the old index as well?"          # digit then points at
+    pane.on_key = swap
+    answer(ctx, item, "2")
+    assert pane.keys == ["2"] and pane.selected == 1                 # its pointer moved, and nothing was entered
+    pane.keys = []
+    stopped(ctx, pane, "wrong_row")
+
+
+def test_it_waits_for_the_sessions_lock_and_types_nothing_for_an_answer_settled_meanwhile(tmp_path):
+    ctx, pane, item = made(tmp_path)
+
+    async def go():
+        async with client_for(build_app(ctx)) as client:
+            ctx.answer_id = str(uuid.uuid4())
+            body = {"answer_id": ctx.answer_id, "choice": "2", "condition": None, "outbox": False, "path": "screen",
+                    "display_digest": item["display_digest"], "given_at": ts(ctx.clock.now()), "hold_ms": 0}
+            async with ctx.locks.lock(SID):                          # another write to the session is under way
+                await signed(client, "POST", f"/v1/items/{ID}/answer", body=json.dumps(body).encode(),
+                             keyid=ctx.device + ".sig", scalar=1, created=int(ctx.clock.now()))
+                for _ in range(40):
+                    await asyncio.sleep(0.01)
+                assert get_item(ctx.db, ID)["state"] == "sending" and pane.calls == []
+                # ... and meanwhile the item is settled by another hand: closed as answered at the terminal.
+                from agent_inbox.lifecycle import close
+                from agent_inbox.store import put_item
+                gone = close(get_item(ctx.db, ID), "resolved_elsewhere", "answered_in_pane", ctx.clock.now(),
+                             ctx.cfg.tz)
+                put_item(ctx.db, gone, ctx.clock.now(), ctx.tag_key)
+            for _ in range(40):
+                await asyncio.sleep(0.01)
+    run(go())
+    assert pane.calls == [] and pane.keys == [] and state(ctx) == ("resolved_elsewhere", None, "answered_in_pane")
+
+
+def test_under_the_lock_the_answer_goes_on_once_the_lock_is_free(tmp_path):
+    ctx, pane, item = made(tmp_path)
+
+    async def go():
+        async with client_for(build_app(ctx)) as client:
+            ctx.answer_id = str(uuid.uuid4())
+            body = {"answer_id": ctx.answer_id, "choice": "2", "condition": None, "outbox": False, "path": "screen",
+                    "display_digest": item["display_digest"], "given_at": ts(ctx.clock.now()), "hold_ms": 0}
+            async with ctx.locks.lock(SID):
+                await signed(client, "POST", f"/v1/items/{ID}/answer", body=json.dumps(body).encode(),
+                             keyid=ctx.device + ".sig", scalar=1, created=int(ctx.clock.now()))
+                for _ in range(40):
+                    await asyncio.sleep(0.01)
+                assert pane.calls == []
+            return await settled(ctx, ctx.device, ctx.answer_id)
+    assert run(go())["state"] == "recorded" and pane.keys == ["2", "Enter"]
+
+
+def test_the_executor_itself_sends_no_key_for_what_the_answer_call_would_have_refused(tmp_path):
+    ctx, pane, item = made(tmp_path)
+    given = {"answer_id": str(uuid.uuid4()), "device_id": ctx.device, "choice": "2", "given_at": ts(ctx.clock.now())}
+    cases = [({**item, "marks": {**item["marks"], "needs_pane": "Several choices: answer at the terminal"}}, "2"),
+             ({**item, "options": [{**one, "enabled": False} for one in item["options"]]}, "2"),
+             (item, "7"), (item, "0"), (item, "22"), (item, "Enter"),
+             ({**item, "native": {**item["native"], "tool_use_id": None}}, "2"),
+             ({**item, "id": "qna:00000000aaaa"}, "2")]
+    for crafted, choice in cases:
+        got = run(native.send_native_answer(ctx, crafted, {**given, "choice": choice}))
+        assert (got["code"], got["text"]) == ("not_sent", NATIVE_NOT_SENT["at_terminal"]), choice
+    assert pane.calls == [] and pane.keys == [] and not native._SENDING
+
+
 def test_a_look_that_fails_after_the_digit_sends_no_enter(tmp_path):
     ctx, pane, item = made(tmp_path)
     pane.on_key = lambda key: pane.fail.add("look")
