@@ -635,7 +635,7 @@ def test_with_no_reader_or_with_the_key_off_the_fixed_rule_decides_at_once(tmp_p
 # Rule 12 (John's rule 4): a notice stays only while what it reports is still true, and an event's notice no longer
 # than a day. The security notices and any condition that is still open are exempt (the coordinator's ruling 5).
 
-from agent_inbox.currency import NOTICE_DAY_S, SECURITY_CHECKS  # noqa: E402
+from agent_inbox.currency import NEVER_EXPIRE, NOTICE_DAY_S, SECURITY_CHECKS  # noqa: E402
 from agent_inbox.health import Notices  # noqa: E402
 from agent_inbox.readers.scanstate import StateView, parse_pass  # noqa: E402
 from tests import test_engine_withdraw as W  # noqa: E402
@@ -650,13 +650,13 @@ def noticed(tmp_path):
 
 def test_an_events_notice_leaves_as_expired_once_it_is_a_day_old(tmp_path):
     ctx, engine, notices = noticed(tmp_path)
-    notice = notices.once("not-applied", T0, q_id="nix-4", key="B")
+    notice = notices.once("ha-unsent", T0, n=2)
     ticks(engine, listing(T0 + 5), listing(T0 + DAY - 5))
     assert state_of(ctx, notice["id"]) == ("open", "rest", None)
     ticks(engine, listing(T0 + DAY + 5))
     assert state_of(ctx, notice["id"]) == ("cleared", None, "expired")
     assert get_item(ctx.db, notice["id"])["reason"]["text"] == "Expired 14:20"   # hera's zone, the day after
-    again = notices.once("not-applied", T0 + DAY + 10, q_id="nix-5", key="A")    # the next event is its own notice
+    again = notices.once("ha-unsent", T0 + DAY + 10, n=1)                        # the next event is its own notice
     ticks(engine, listing(T0 + DAY + 15))
     assert state_of(ctx, again["id"]) == ("open", "rest", None) and again["id"] != notice["id"]
 
@@ -698,6 +698,15 @@ def test_a_security_notice_never_expires_open_settled_or_an_events(tmp_path, che
     if not event:
         notices.settle(check, T0 + 2 * DAY, **args)
     ticks(engine, listing(T0 + 9 * DAY))
+    assert state_of(ctx, notice["id"]) == ("open", "rest", None)
+
+
+def test_the_notice_of_an_answer_that_was_not_applied_never_expires(tmp_path):
+    # The coordinator's ruling on the review of 8c4abc88: John's answer did not take, and he must come to know it.
+    assert "not-applied" in NEVER_EXPIRE and NEVER_EXPIRE == (*SECURITY_CHECKS, "not-applied")
+    ctx, engine, notices = noticed(tmp_path)
+    notice = notices.once("not-applied", T0, q_id="nix-4", key="B")
+    ticks(engine, listing(T0 + 5), listing(T0 + DAY + 5), listing(T0 + 9 * DAY))
     assert state_of(ctx, notice["id"]) == ("open", "rest", None)
 
 

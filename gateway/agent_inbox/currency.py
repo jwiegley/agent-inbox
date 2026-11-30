@@ -50,7 +50,8 @@ and an event's notice, which nothing ever clears, for no longer than NOTICE_DAY_
 `expired`. A notice whose condition is still open never expires, however old: a gateway's own notice whose
 episode is open, a page that the latest pass still lists, a held key whose hold the pass still carries, and a
 stall, which stands until its pane moves (withdrawal's rule 6). Nor does a security notice (SECURITY_CHECKS; the
-coordinator's ruling 5), open, settled or an event's.
+coordinator's ruling 5), open, settled or an event's, nor the notice of an answer of John's that was not applied
+(NEVER_EXPIRE).
 
 Nothing enters the stream to leave it at once (the coordinator's ruling 10): a chat that one of these rules keeps
 out (`Currency._kept_out`) is stored closed when it is new, and neither an agent's new message nor the direct
@@ -82,6 +83,9 @@ NOTICE_DAY_S = 86400.0  # rule 12: an event's notice, and one whose condition is
 # call, the ruling on this module's first report): each says that something John did not do was done in his name
 # or to his gateway, and stays until he reads it or its condition clears.
 SECURITY_CHECKS = ("answer-unsigned", "roster-unseen", "build-unapproved", "breaker", "router-drift", "ha-refused")
+# Every notice of the gateway's that never expires: the six, and `not-applied`, which says that an answer of John's
+# own did not take (the coordinator's ruling on the review of 8c4abc88): he must come to know it, however late.
+NEVER_EXPIRE = (*SECURITY_CHECKS, "not-applied")
 _SEND_REPLY = "reply:send:"  # the source key's head of a reply to a send of the direct route's (`SEND_REPLY_KEY`)
 _APP_TURN_REPLY = "reply:app:"  # and of the reply to a discussion's turn whose event is the app's (C8.4)
 READING_BACK_S = 3600.0  # rule 11: a chat stored closed while the model's reading was to come is looked at this long
@@ -261,7 +265,7 @@ class Currency:
         """Whether `notice`, an open notice, is past its day (rule 12): its condition is not known to be open, and
         NOTICE_DAY_S has passed since it began to stand as an event's notice does.
 
-        A gateway's own notice, `pipe:<check>:<episode>`: never one of SECURITY_CHECKS; never while its episode is
+        A gateway's own notice, `pipe:<check>:<episode>`: never one of NEVER_EXPIRE; never while its episode is
         the check's open one (`health.Notices.open`); else a day from its `since`, or, for a condition that was
         settled (`health.Notices.settle`), which leaves its notice as an event's, from the settling, the episode's
         `cleared_at`, so that a notice that stood for days as a condition has its day as an event's too.
@@ -273,7 +277,7 @@ class Currency:
         begun = parse_ts(notice["since"])
         if prefix == "pipe":
             check, _, episode = rest.rpartition(":")
-            if check in SECURITY_CHECKS:
+            if check in NEVER_EXPIRE:
                 return False
             row = self.ctx.db.execute("SELECT episode, open, cleared_at FROM checks WHERE name = ?",
                                       (check,)).fetchone()
