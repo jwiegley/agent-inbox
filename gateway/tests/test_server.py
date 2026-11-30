@@ -1518,6 +1518,8 @@ def test_the_context_reads_the_pi_sessions_own_files_in_a_loop_and_in_developmen
         assert ctx.pinative._roots == (tmp_path / "fleet" / "pi" / "agent-deck",) and ctx.pinative._remote is False
         assert pinative.roots_of(dataclasses.replace(cfg, env="prod")) == (
             Path.home() / ".config/pi/agent-deck", Path.home() / ".pi/agent-deck")
+        # And a Claude session's transcript (C8.14) only under the development fleet's own directory.
+        assert ctx.pinative._claude_roots == (tmp_path / "fleet" / "claude",)
         ctx.pinative = None
         assert "pinative" not in loop_names(ctx)
     finally:
