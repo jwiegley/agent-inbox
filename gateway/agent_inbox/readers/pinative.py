@@ -86,14 +86,17 @@ _ENDS = ("assistant", "user")  # the roles whose message says what the session d
 @dataclass(frozen=True)
 class Asked:
     """One pending `ask_user` call, its words as the session wrote them, not yet sanitized. `options` are a single
-    question's, each its title and its description or None; `batch` is the questions of a call that asks several
-    together (pi-ask-user's `questions`), each a question, its context and its options."""
+    question's, each its title and its description or None, in the box's own order, so that an option's place here
+    is its number there; `batch` is the questions of a call that asks several together (pi-ask-user's
+    `questions`), each a question, its context and its options; `multiple` says that a single question takes
+    several choices (`allowMultiple`)."""
     call_id: str
     asked_at: float | None  # the entry's own time, Unix seconds; None where it gives none that can be read
     question: str | None
     context: str | None
     options: tuple[tuple[str, str | None], ...]
     batch: tuple[tuple[str, str | None, tuple[tuple[str, str | None], ...]], ...] = ()
+    multiple: bool = False
 
 
 @dataclass(frozen=True)
@@ -219,34 +222,77 @@ def _asked(entry: dict, message: dict) -> dict[str, Asked]:
 
 
 def _call(call_id: str, asked_at: float | None, arguments: object) -> Asked:
-    """The call as its arguments give it (pi-ask-user's `AskParams`): `question`, `context` and `options`, and for
-    a batch `questions`, each with those three. An argument of another type than its own reads as absent. The
-    others are not read: `allowMultiple`, `allowFreeform` and `allowComment`, which say how the box may be
-    answered, and `displayMode`, `singleSelectLayout`, `contextExpanded`, `overlayToggleKey`, `commentToggleKey`
-    and `timeout`, which say how it is drawn and how long it waits; the item is answered in the pane, where the
-    box itself says them."""
+    """The call as its arguments give it (pi-ask-user's `AskParams`): `question`, `context`, `options` and
+    `allowMultiple`, which says whether a choice of one option answers it, and for a batch `questions`, each with
+    the first three. An argument of another type than its own reads as absent. The others are not read:
+    `allowFreeform` and `allowComment`, which add rows to the box that the gateway never chooses, and
+    `displayMode`, `singleSelectLayout`, `contextExpanded`, `overlayToggleKey`, `commentToggleKey` and `timeout`,
+    which say how it is drawn and how long it waits: what the box shows is read from the terminal before a key is
+    sent (`executors.native`)."""
     args = arguments if isinstance(arguments, dict) else {}
     batch = tuple((asked["question"], _text(asked.get("context")), _options(asked.get("options")))
                   for asked in args.get("questions") or () if isinstance(asked, dict)
                   and _text(asked.get("question")) is not None) if isinstance(args.get("questions"), list) else ()
     return Asked(call_id, asked_at, _text(args.get("question")), _text(args.get("context")),
-                 _options(args.get("options")), batch)
+                 _options(args.get("options")), batch, args.get("allowMultiple") is True)
 
 
 def _text(value: object) -> str | None:
     return value if isinstance(value, str) and value.strip() else None
 
 
+_TITLE_KEYS = ("title", "label", "text", "value", "name", "option")  # pi-ask-user's OPTION_TITLE_KEYS, in its order
+
+
 def _options(value: object) -> tuple[tuple[str, str | None], ...]:
-    """A question's options, each `{"title", "description"}` or a plain title, as pi-ask-user takes them; one in
-    any other form, or with no title, is left out."""
+    """A question's options as pi-ask-user itself takes them (its `coerceOption`), so that the options here are the
+    rows of its box, in its order: a string, a whole number or a boolean is its own text; an object's title is the
+    first of `_TITLE_KEYS` that is a string with something in it, and its description its `description` where
+    that is one too. Each title is trimmed, as the box shows it. One in any other form is left out, as the box
+    leaves it out; a number that is no whole one is left out here, its text being JavaScript's to say."""
     found = []
     for one in value if isinstance(value, list) else ():
-        if isinstance(one, str) and one.strip():
-            found.append((one, None))
-        elif isinstance(one, dict) and isinstance(one.get("title"), str) and one["title"].strip():
-            found.append((one["title"], _text(one.get("description"))))
+        if isinstance(one, bool):
+            found.append(("true" if one else "false", None))
+        elif isinstance(one, int):
+            found.append((str(one), None))
+        elif isinstance(one, str) and one.strip():
+            found.append((one.strip(), None))
+        elif isinstance(one, dict):
+            title = next((one[key] for key in _TITLE_KEYS if isinstance(one.get(key), str) and one[key].strip()), None)
+            if title is not None:
+                found.append((title.strip(), _text(one.get("description"))))
     return tuple(found)
+
+
+def result_of(lines: Sequence[bytes] | Sequence[str], call_id: str) -> dict | None:
+    """What the session's file says came of the call `call_id`: the newest `toolResult` message among `lines` whose
+    `toolCallId` it is, as pi-ask-user writes one (its `execute`): `text`, its content's text, `User answered:
+    <the answer>` or `User cancelled the question`; and from its `details`, where they are in their form:
+    `cancelled`; `kind`, the response's, `selection` or `freeform`; `selections`, the titles chosen; and `comment`.
+    Each is None where the result does not give it in its form. None where no result names the call."""
+    found = None
+    for line in lines:
+        entry = _entry(line)
+        message = entry.get("message") if entry is not None and entry.get("type") == "message" else None
+        if not isinstance(message, dict) or message.get("role") != "toolResult" \
+                or message.get("toolCallId") != call_id:
+            continue
+        content, details = message.get("content"), message.get("details")
+        text = content if isinstance(content, str) else "".join(
+            block["text"] for block in content if isinstance(block, dict) and isinstance(block.get("text"), str)
+        ) if isinstance(content, list) else ""
+        details = details if isinstance(details, dict) else {}
+        response = details.get("response") if isinstance(details.get("response"), dict) else {}
+        selections = response.get("selections")
+        found = {
+            "text": text,
+            "selections": tuple(selections) if isinstance(selections, list) and all(
+                isinstance(one, str) for one in selections) else None,
+            "comment": response.get("comment") if isinstance(response.get("comment"), str) else None,
+            "cancelled": details.get("cancelled") if isinstance(details.get("cancelled"), bool) else None,
+            "kind": response.get("kind") if isinstance(response.get("kind"), str) else None}
+    return found
 
 
 # A session of this host.
@@ -311,9 +357,17 @@ def newest_file(roots: Sequence[Path], session_id: str) -> tuple[Path, os.stat_r
 
 
 def read_file(path: Path, listed: os.stat_result) -> Reading:
-    """The reading of the session file at `path`, which `listed` is the status of: opened without following a link
-    and without blocking, and read only where the file opened is the one listed, a regular file of this user's. Its
-    first line must be Pi's header, an object whose `type` is `session`; then its last TAIL_BYTES are judged."""
+    """The reading of the session file at `path`, which `listed` is the status of (`_tail`): its last TAIL_BYTES,
+    judged."""
+    found = _tail(path, listed)
+    return found if isinstance(found, Reading) else judge(found[0], whole=found[1])
+
+
+def _tail(path: Path, listed: os.stat_result) -> tuple[list[bytes], bool] | Reading:
+    """The complete lines of the last TAIL_BYTES of the session file at `path`, which `listed` is the status of,
+    and whether they are the whole file's; or the `unknown` reading that says why it was not read. The file is
+    opened without following a link and without blocking, and read only where the file opened is the one listed, a
+    regular file of this user's. Its first line must be Pi's header, an object whose `type` is `session`."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     except OSError:
@@ -343,7 +397,7 @@ def read_file(path: Path, listed: os.stat_result) -> Reading:
             data = file.read(TAIL_BYTES)
     except OSError:
         return unknown("file-unreadable")
-    return judge(tail_lines(data, whole=start == 0), whole=start == 0)
+    return tail_lines(data, whole=start == 0), start == 0
 
 
 def _is_header(line: bytes | str) -> bool:
@@ -365,6 +419,20 @@ def read_local(roots: Sequence[Path], session_id: str) -> tuple[Reading, tuple |
         return found, None
     path, listed = found
     return read_file(path, listed), (listed.st_dev, listed.st_ino, listed.st_size, listed.st_mtime_ns)
+
+
+def read_record(roots: Sequence[Path], session_id: str) -> tuple[Reading, list[bytes]]:
+    """The session `session_id` of this host read now, and never from what the background reader keeps: its
+    reading, as `read_local` gives it, and the lines of its file's tail that the reading was made of, in which the
+    result of a call is looked for (`result_of`); no lines where the file was not read. For the gateway's own
+    answer (`executors.native`), which reads before it types and after."""
+    if not SESSION_ID.fullmatch(session_id):
+        return unknown("not-a-session-id"), []
+    found = newest_file(roots, session_id)
+    if isinstance(found, Reading):
+        return found, []
+    tail = _tail(*found)
+    return (tail, []) if isinstance(tail, Reading) else (judge(tail[0], whole=tail[1]), tail[0])
 
 
 def file_identity(roots: Sequence[Path], session_id: str) -> tuple | None:
@@ -507,6 +575,16 @@ def remote_readings(result: RunResult, wanted: dict[str, int | None], kept: dict
         else:
             found[session_id] = (_part if session_id in wanted else _claude_part)(part, kept.get(session_id))
     return found
+
+
+def remote_record(result: RunResult, session_id: str) -> tuple[Reading, list[str]]:
+    """`read_record` for a Pi session of another host, from the `result` of a command that named it with no size
+    (`remote_argv`), so that its file was read in full: the reading and the lines of the tail; no lines where the
+    command failed or the session's part is out of its form."""
+    reading = remote_readings(result, {session_id: None}, {})[session_id][2]
+    part = result.data.get(session_id) if isinstance(result.data, dict) else None
+    tail = _strings(part.get("tail")) if isinstance(part, dict) else None
+    return (reading, []) if reading.state == "unknown" or tail is None else (reading, tail)
 
 
 def _named(part: dict, kept: tuple[str, int, Reading] | None
