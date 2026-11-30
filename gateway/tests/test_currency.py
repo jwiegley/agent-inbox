@@ -951,13 +951,19 @@ def arrivals_of(ctx, item_id=CHAT):
         "SELECT state, seen_at FROM ha_arrivals WHERE item_id = ?", (item_id,))]
 
 
-@pytest.mark.parametrize("event,said,arrives", [
-    (APP_EVENT, "Done: the append path is settled.", True),          # the answer to his own message
-    (HA_EVENT, "Done. Shall I go on?", True),
-    ("1435990000000000000", "Done. Shall I go on?", False),          # a new question: back, but an item notifies once
+@pytest.mark.parametrize("event,said,notifies,arrives", [
+    (APP_EVENT, "Done: the append path is settled.", True, True),    # the answer to his own message
+    (HA_EVENT, "Done. Shall I go on?", True, True),
+    ("1435990000000000000", "Done. Shall I go on?", True, False),    # a new question: back, but an item notifies once
+    (APP_EVENT, "Done: the append path is settled.", False, False),  # a chat that does not notify takes no arrival
 ])
-def test_the_chat_that_his_answer_brings_back_arrives_again_for_the_notifier_once(tmp_path, event, said, arrives):
-    # The review of 8c4abc88, finding 7: the answer he waited for is notified as an arrival is.
+def test_the_chat_that_his_answer_brings_back_arrives_again_for_the_notifier_once(tmp_path, monkeypatch, event, said,
+                                                                                 notifies, arrives):
+    # The review of 8c4abc88, finding 7: the answer he waited for is notified as an arrival is. A discussion's chat
+    # is blocking by nothing of its own (C7.8), so one that notifies, as a declaration makes one, is stood in for.
+    from agent_inbox import withdrawal
+    if notifies:
+        monkeypatch.setattr(withdrawal, "level_of", lambda item: "blocking" if item["stream"] is not None else None)
     ctx = make_ctx(tmp_path)
     engine = Engine(ctx, bound(T0))
     working = turn(event, T0 + 4, "native:r2", state="waiting")

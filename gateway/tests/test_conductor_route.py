@@ -2814,30 +2814,41 @@ def test_the_chat_that_the_reply_to_his_own_message_brings_back_arrives_again_fo
     # The review of 8c4abc88, finding 7: the answer he waited for is notified as an arrival is.
     ctx, d = sent_message(tmp_path)
     chat = close(get_item(ctx.db, STEWARD_CHAT), "resolved_elsewhere", "moved_on", float(NOW), ctx.cfg.tz)
-    put_item(ctx.db, chat, float(NOW), ctx.tag_key)
+    blocking = {"value": True, "how": "declared", "blocks": None}      # a chat that notifies, as a declaration makes one
+    put_item(ctx.db, {**chat, "blocking": blocking}, float(NOW), ctx.tag_key)
     assert arrivals_of(ctx) == []
     ctx.run = answering(ctx.calls, transcript=completed("Paused."))
     assert run(match_replies(ctx, NOW + 30)) == 1
-    assert get_item(ctx.db, STEWARD_CHAT)["stream"] == "rest"
+    assert get_item(ctx.db, STEWARD_CHAT)["stream"] == "blocking"
     assert arrivals_of(ctx) == [("waiting", NOW + 30)]
     tick_once(ctx, NOW + 35)
     tick_once(ctx, NOW + 40)
     assert arrivals_of(ctx) == [("waiting", NOW + 30)]                 # once: no later tick arrives it again
 
-
-def test_a_reply_that_brings_no_chat_back_and_one_to_a_continuation_arrive_nothing(tmp_path):
-    ctx, d = sent_message(tmp_path)                                    # the chat is open: the reply brings nothing back
+    ctx, d = sent_message(tmp_path / "quiet")                          # a chat that does not notify takes no arrival
+    chat = close(get_item(ctx.db, STEWARD_CHAT), "resolved_elsewhere", "moved_on", float(NOW), ctx.cfg.tz)
+    put_item(ctx.db, chat, float(NOW), ctx.tag_key)
     ctx.run = answering(ctx.calls, transcript=completed("Paused."))
     assert run(match_replies(ctx, NOW + 30)) == 1
     assert get_item(ctx.db, STEWARD_CHAT)["stream"] == "rest" and arrivals_of(ctx) == []
 
+
+def test_a_reply_that_brings_no_chat_back_and_one_to_a_continuation_arrive_nothing(tmp_path):
+    blocking = {"value": True, "how": "declared", "blocks": None}
+    ctx, d = sent_message(tmp_path)                                    # the chat is open: the reply brings nothing back
+    put_item(ctx.db, {**get_item(ctx.db, STEWARD_CHAT), "blocking": blocking, "stream": "blocking"}, float(NOW),
+             ctx.tag_key)
+    ctx.run = answering(ctx.calls, transcript=completed("Paused."))
+    assert run(match_replies(ctx, NOW + 30)) == 1
+    assert get_item(ctx.db, STEWARD_CHAT)["stream"] == "blocking" and arrivals_of(ctx) == []
+
     ctx, d = sent_message(tmp_path / "continuation")                   # a Chat on a menu's typed nothing of his
     ctx.db.execute("UPDATE conductor_sends SET op = 'chat', message_id = NULL")
     chat = close(get_item(ctx.db, STEWARD_CHAT), "resolved_elsewhere", "moved_on", float(NOW), ctx.cfg.tz)
-    put_item(ctx.db, chat, float(NOW), ctx.tag_key)
+    put_item(ctx.db, {**chat, "blocking": blocking}, float(NOW), ctx.tag_key)
     ctx.run = answering(ctx.calls, transcript=completed("What would you like to clarify?"))
     assert run(match_replies(ctx, NOW + 30)) == 1
-    assert get_item(ctx.db, STEWARD_CHAT)["stream"] == "rest" and arrivals_of(ctx) == []
+    assert get_item(ctx.db, STEWARD_CHAT)["stream"] == "blocking" and arrivals_of(ctx) == []
 
 
 @pytest.mark.parametrize("state,code,back", [("resolved_elsewhere", "moved_on", True),
