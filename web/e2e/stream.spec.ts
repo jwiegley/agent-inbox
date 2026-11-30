@@ -516,6 +516,30 @@ test("copyIdOnARowsMenuSaysCopiedOnTheNotice", async ({ page, profile }, info) =
   expect(itemWrites(seen), "nothing was written to any item").toEqual([]);
 });
 
+// How long a full swipe's label has to show, and how many swipes swipeAtRest makes at the most.
+const LABEL_MS = 1_500;
+const SWIPES_MOST = 3;
+
+// A full swipe on `row` from its leading edge, by `full` CSS pixels, begun while the row waits for nothing, and
+// held: the function given back lifts the finger. The list is the fleet's as well as the test's (J82: a row leaves
+// the stream by itself once it is no longer current, a section's newest row comes at its head, and a row that
+// grows or shrinks moves the rows under it), and whenever a row leaves, comes above or is drawn taller or shorter,
+// the rows that stay wait for the list's settle time, in which a swipe that begins shows no label and commits
+// nothing. So the swipe is begun once `answer`, a button of the row's own that starts a write, is drawn waiting
+// no more; and where it still shows no label, since a wait began between that reading and the finger, it is
+// lifted, which commits nothing, and made again once the settle time has passed, SWIPES_MOST times at the most.
+// The last swipe is given back as it stands: a test's own assertion says what it shows.
+async function swipeAtRest(page: Page, row: Locator, answer: Locator, full: number): Promise<() => Promise<void>> {
+  for (let turn = 1; ; turn += 1) {
+    await expect(answer, "the row's own answer waits no more").toBeEnabled();
+    const lift = await swipe(row, 40, full);
+    const named = await row.getByTestId("swipe-label").waitFor({ state: "visible", timeout: LABEL_MS }).then(() => true, () => false);
+    if (named || turn >= SWIPES_MOST) return lift;
+    await lift();
+    await waitedOut(page, LIST_SETTLE_MS);
+  }
+}
+
 test("aSwipeAnswersARoutineRowAndOnlyThat", async ({ page, profile }, info) => {
   test.skip(!info.project.name.endsWith("-phone"), "the phone projects: a finger");
   openForm("dev-menu");
@@ -532,8 +556,10 @@ test("aSwipeAnswersARoutineRowAndOnlyThat", async ({ page, profile }, info) => {
   // ago, and may have moved the first.
   await waitedOut(page, LIST_SETTLE_MS);
 
-  // A full swipe on a routine row names what it commits before the finger lifts, and answers when it does.
-  let lift = await swipe(menu, 40, full);
+  // A full swipe on a routine row names what it commits before the finger lifts, and answers when it does. The
+  // swipe is begun while the row waits for nothing (swipeAtRest): the fleet may take a row out of the list, or
+  // bring or write one anew, at any moment, and every row then waits again.
+  let lift = await swipeAtRest(page, menu, rowButton(menu, "answer:1"), full);
   await expect(menu).toHaveAttribute("data-swiping", "true");
   await expect(menu.getByTestId("swipe-label")).toHaveText("1 \u00B7 Strict \u2605");
   expect(seen.bodies("POST", "/answer")).toEqual([]);
@@ -1998,9 +2024,13 @@ test("aSwipeBegunInsideTheListsSettleTimeSendsNothing", async ({ fresh, guard, b
   // (LIST_SETTLE_MS). The first row is answered by a full swipe, and the row under it comes up to its place.
   await stopClock(page);
   await letPass(page, LIST_SETTLE_MS);
-  // The first row waits no more as the finger comes down: were a wait of it begun under the stopped clock, by a
-  // row that the fleet moved or wrote anew, the swipe would show no label, and this line says so first.
-  await expect(rowButton(upper, "answer:" + key(upperId)), "the first row waits no more before it is swiped").toBeEnabled();
+  // The first row waits no more as the finger comes down. A wait of it that began under the stopped clock, by a
+  // row that the fleet took, brought or wrote anew meanwhile, never ends by itself, and a swipe inside it shows no
+  // label: so the stopped clock is let pass once more for such a wait, twice at the most, and this line says first
+  // where the row still waits.
+  const first = rowButton(upper, "answer:" + key(upperId));
+  for (let turn = 0; turn < 2 && !(await first.isEnabled()); turn += 1) await letPass(page, CHANGED_SETTLE_MS);
+  await expect(first, "the first row waits no more before it is swiped").toBeEnabled();
   let lift = await swipe(upper, 40, full);
   await expect(upper.getByTestId("swipe-label")).toBeVisible();
   await lift();
