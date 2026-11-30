@@ -924,7 +924,7 @@ def test_the_first_tick_after_the_upgrade_closes_dozens_at_once_and_notifies_for
 # The coordinator's ruling 11: the reply to a message that John himself sent from the app always brings the chat
 # back, on every route, and rule 11 does not judge the chat while that reply is its newest agent turn.
 
-from agent_inbox.currency import answers_john  # noqa: E402
+from agent_inbox.currency import answers_john, waits_on_held  # noqa: E402
 
 APP_EVENT = "app:7c1e2b9a40d3:4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"   # a turn that the app's device made (C8.4)
 HA_EVENT = "app:ha:iphone:5d3e0b2f-9c4e-4a7b-8d2f-3e4f5a6b7c8d"       # and one from a notification's reply
@@ -1131,6 +1131,33 @@ def test_the_recovery_post_of_a_held_turn_of_his_from_the_app_answers_him_though
     assert answers_john(ctx.db, chat) is stays
     # A turn that he wrote on Discord is no message from the app: its late answer is judged as any report is.
     assert state_of(ctx, CHAT) == (("open", "rest", None) if stays else ("resolved_elsewhere", None, "nothing_asked"))
+
+
+def test_under_the_handover_the_return_lasts_after_the_recovery_post_has_landed(tmp_path):
+    # The re-review's required case: his turn held with no reply, the chat back; the director's recovery post, a
+    # `shown:` row, lands; rule 5 then reads the session still at work under his request. The recovery post is the
+    # director's word about the hold and not the session's next turn: it does not end the wait.
+    ctx = make_ctx(tmp_path)
+    set_capabilities(ctx, Capabilities(r1=True, r2=True, handover=True))
+    engine = Engine(ctx, bound(T0))
+    working = turn(APP_EVENT, T0 + 4, "native:r2", state="waiting")
+    ticks(engine, bound(T0), bound(T0 + 5, [working]))
+    held = dataclasses.replace(working, state="held", hold="no-reply")
+    ticks(engine, bound(T0 + 3700, [held]), bound(T0 + 3705, [held]))
+    assert state_of(ctx, CHAT) == ("open", "rest", None)
+    late = dataclasses.replace(DISCUSSION, rows=(shown_row(APP_EVENT),))
+    ticks(engine, bound(T0 + 3905, [held], discussion=late), bound(T0 + 3910, [held], discussion=late))
+    assert newest_message(ctx.db, CHAT, "agent")[0].startswith("shown:")
+    assert waits_on_held(ctx.db, get_item(ctx.db, CHAT))
+    first = slot_after(CHAT, T0 + 3910)
+    for n in range(4):                                        # the later ticks: still at work on his own message
+        ticks(engine, bound(first + 60 * n, [held], STILL, discussion=late))
+        assert state_of(ctx, CHAT) == ("open", "rest", None), n
+    assert any(call[0] == "question" for call in engine.sources.calls)
+    # The session's own next turn does end it: a reply that the worker matched, or any message that is no shown row.
+    asked = turn("1435990000000000001", first + 300, "native:r3", result="The index is rebuilt. Shall I go on?")
+    ticks(engine, bound(first + 310, [held, asked], discussion=late))
+    assert waits_on_held(ctx.db, get_item(ctx.db, CHAT)) is False
 
 
 def test_a_shown_row_answers_him_only_by_the_digest_of_a_held_turn_of_his_own(tmp_path):

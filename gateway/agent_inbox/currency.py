@@ -229,17 +229,23 @@ def _shown_for_his_hold(db: sqlite3.Connection, chat: dict, key: str, words: str
 
 
 def waits_on_held(db: sqlite3.Connection, chat: dict) -> bool:
-    """Whether `chat` shows a message of John's that ended held and that nothing has answered: his newest message
-    in it is held (C2.2's `held_unsent`, `held_uncertain`, `held_no_reply`) and no agent message stands after it,
-    as the chat lists them (`at`, then `seq`). The chat came back to the stream for that hold's line (C1.8's rule
-    10), and while it stands so a session that is at work under a request the chat knows is, as far as anyone can
-    tell, still at work on his own message: rule 5's read does not take that for a session that went on
-    (`Withdrawal._chat_read`). Read from the store, so a restart loses nothing of it."""
+    """Whether `chat` shows a message of John's that ended held and that the session has not answered: his newest
+    message in it is held (C2.2's `held_unsent`, `held_uncertain`, `held_no_reply`) and no message of the agent's
+    own stands after it, as the chat lists them (`at`, then `seq`). A message that the director showed after a
+    hold, a `shown:` row (C8.3), is none: it is the director's word about the hold, the recovery post among them,
+    and lands while the session may still be at work on his message, so it does not end the wait (the re-review
+    of the first fix). The chat came back to the stream for that hold's line (C1.8's rule 10), and while it stands
+    so a session that is at work under a request the chat knows is, as far as anyone can tell, still at work on
+    his own message: rule 5's read does not take that for a session that went on (`Withdrawal._chat_read`). Read
+    from the store, so a restart loses nothing of it."""
     his = newest_message(db, chat["id"], "john")
     if his is None or not str((his[1]["delivery"] or {}).get("state")).startswith("held_"):
         return False
-    agents = newest_message(db, chat["id"], "agent")
-    return agents is None or (agents[1]["at"], agents[1]["seq"]) < (his[1]["at"], his[1]["seq"])
+    after = db.execute(
+        "SELECT 1 FROM messages WHERE chat_id = ? AND json_extract(data, '$.from') = 'agent' AND "
+        "(source_key IS NULL OR substr(source_key, 1, 6) != ?) AND (at > ? OR (at = ? AND seq > ?)) LIMIT 1",
+        (chat["id"], _SHOWN, his[1]["at"], his[1]["at"], his[1]["seq"])).fetchone()
+    return after is None
 
 
 def johns_write(op: str, message_id: str | None) -> bool:
