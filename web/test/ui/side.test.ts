@@ -1391,12 +1391,12 @@ describe("the pane's screen (S6.9; the design, 7.8; the addendum, 4.14)", () => 
     const first = screenIn(tab()), second = screenIn(tab());
     first.setShown(true); await settle(); second.setShown(true); await settle();
     const view = second.view.get();
-    expect([first.view.get().turn, view.turn, view.elsewhere]).toEqual(["reading", "elsewhere", "The pane is open in another window."]);
+    expect([first.view.get().turn, view.turn, view.elsewhere]).toEqual(["reading", "elsewhere", "The terminal view is open in another window."]);
     const done: string[] = [];
     const drawn = paneScreenOf(view, {}, { atFoot: false, onShowHere: () => void done.push("here") });
     expect((drawn[0] as El).props["data-turn"]).toBe("elsewhere");
     const line = byTestId(drawn, "pane-elsewhere"), here = byTestId(drawn, "pane-show-here");
-    expect([line.tag, line.props.class, textOf(line)]).toEqual(["p", "empty", "The pane is open in another window."]);
+    expect([line.tag, line.props.class, textOf(line)]).toEqual(["p", "empty", "The terminal view is open in another window."]);
     expect([here.tag, textOf(here), here.props.class, here.props.disabled]).toEqual(["button", "Show it here", "btn btn--primary", undefined]);
     press(here);
     expect(done).toEqual(["here"]);

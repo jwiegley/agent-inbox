@@ -339,7 +339,7 @@ test("anItemThatNeedsThePaneOffersNoAnswer", async ({ fresh }) => {
   const row = rowOf(page, POLL);
   // The row says so, and offers no answer.
   await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
-  await expect(row.getByTestId("row-mark")).toHaveText(["needs the pane"]);
+  await expect(row.getByTestId("row-mark")).toHaveText(["answer at the terminal"]);
   await expect(answersOf(row)).toHaveCount(0);
   // And the item's screen reads hera's line in the answers' place.
   await open(page, row, "needsPane");
@@ -507,7 +507,7 @@ test("aQuestionMarkedReadIsCountedAtTheEndOfThePass", async ({ page, guard, brow
 // Every sync of a page, whatever its query.
 const SYNCS = "**/v1/sync*";
 // The line of an item that this build cannot be sure it reads as hera holds it (C11), under the bar's heading.
-const IN_THE_PANE = "Answer in the pane.";
+const IN_THE_PANE = "Answer at the terminal.";
 // What an update that cannot be read holds in the place of its item's options: a text, where a list is.
 const NO_LIST = "a form of the options that this build does not read";
 // The name, on a page's window, of what ends the page's open streams (streamsCanBeEnded).

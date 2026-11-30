@@ -11,7 +11,7 @@ import type { ChatView } from "../../../src/core/chat/model";
 
 // A chat that needs the pane, by id.
 function needsPane(id: string): Pick<ChatView, "id" | "bottom"> {
-  return { id, bottom: { type: "needsPane", reason: "Answer in the pane." } };
+  return { id, bottom: { type: "needsPane", reason: "Answer at the terminal." } };
 }
 
 describe("the chat's pinned bottom", () => {

@@ -791,13 +791,13 @@ describe("the chat's pinned bottom", () => {
   });
 
   it("aChatThatTakesNoTextHasItsLineTheReasonThePaneAndItsLeavingInTheComposersPlace", () => {
-    const reason = "Chat with this session in the pane for now.";
-    const { nodes, done } = bottom(viewOf({ bottom: { type: "needsPane", reason }, offersPane: true, line: "Answer in the pane." }));
+    const reason = "Chat with this session at the terminal for now.";
+    const { nodes, done } = bottom(viewOf({ bottom: { type: "needsPane", reason }, offersPane: true, line: "Answer at the terminal." }));
     expect(ids(nodes)).toEqual(["chat-bottom", "chat-pins", "replies", "chat-line", "chat-reason", "chat-bottom-pane", "done-for-now"]);
-    expect(textOf(byTestId(nodes, "chat-line"))).toBe("Answer in the pane.");
+    expect(textOf(byTestId(nodes, "chat-line"))).toBe("Answer at the terminal.");
     // The reason is the look's quote, in the attention's tone, under its heading.
     const quote = all(nodes, (el) => el.props.class === "quote")[0]!;
-    expect([quote.props["data-tone"], (quote.children as El[]).map((el) => [el.props.class, textOf(el)])]).toEqual(["attention", [["label", "Answer in the pane"], [undefined, reason]]]);
+    expect([quote.props["data-tone"], (quote.children as El[]).map((el) => [el.props.class, textOf(el)])]).toEqual(["attention", [["label", "Answer at the terminal"], [undefined, reason]]]);
     const pane = byTestId(nodes, "chat-bottom-pane");
     expect([pane.props.class, textOf(pane), (pane.children[0] as El).props["data-icon"]]).toEqual(["btn btn--primary", "Terminal view", "pane"]);
     press(pane);
@@ -820,7 +820,7 @@ describe("the chat's pinned bottom", () => {
     const line = "Offline: opens when hera answers";
     const unlisted = [viewOf({ listed: false, entries: [], line }), viewOf({ listed: false, entries: [], line, draft: "Append speed most.", bottom: { type: "send" } }),
       viewOf({ listed: false, entries: [], line: "Not sent \u00B7 Send", draft: "Append speed most.", bottom: { type: "send" } }),
-      viewOf({ listed: false, entries: [], line, bottom: { type: "needsPane", reason: "Chat with this session in the pane for now." } })];
+      viewOf({ listed: false, entries: [], line, bottom: { type: "needsPane", reason: "Chat with this session at the terminal for now." } })];
     for (const view of unlisted) {
       const list = expand(ListRegion({ entries: view.entries, liveLine: view.liveLine, name: view.title, timeZone: "UTC", origin: ORIGIN, atEnd: false, opened: new Set(),
         rows: new Map(), waits: false, onShowMore: () => undefined, onUndo: () => undefined, sendAgain: () => () => undefined }));
@@ -839,7 +839,7 @@ describe("the chat's pinned bottom", () => {
   });
 
   it("aPageThatIsAChatByItsKindOffersNotAQuestionAndMarkRead", () => {
-    const page = viewOf({ id: PAGE, listed: false, entries: [], bottom: { type: "needsPane", reason: "Answer in the pane." }, offersPane: true, leaveTitle: "Mark read" });
+    const page = viewOf({ id: PAGE, listed: false, entries: [], bottom: { type: "needsPane", reason: "Answer at the terminal." }, offersPane: true, leaveTitle: "Mark read" });
     const { nodes, done } = bottom(page);
     expect(ids(nodes)).toEqual(["chat-bottom", "chat-pins", "replies", "chat-line", "chat-reason", "chat-bottom-pane", "chat-noise", "done-for-now"]);
     const noise = byTestId(nodes, "chat-noise"), leave = byTestId(nodes, "done-for-now");

@@ -108,7 +108,7 @@ describe("RowTests.swift", () => {
     const risky = presentRow(item("d3-permission"), { ...NO_MARKS, opened: new Set(["qna:9f3c0d1e2a4b"]), queued: new Set(["qna:9f3c0d1e2a4b"]) }, T0, "UTC");
     expect([risky.kindLabel, risky.bang, risky.unopened]).toEqual(["YES/NO", true, false]);
     expect(risky.line).toBe(withoutBlank(item("d3-permission").command!.text));           // the command, not the ask
-    // The sample needs the pane, and that mark is the row's last (S5.2): `queued` stands before it.
+    // The sample answer at the terminal, and that mark is the row's last (S5.2): `queued` stands before it.
     expect(risky.marks).toEqual([{ kind: "queued" }, { kind: "needsPane" }]);
     const withheld = presentRow(item("c17-positron"), NO_MARKS, T0, "UTC");
     expect([withheld.title, withheld.line, withheld.bang]).toEqual(["Positron item", null, true]);
@@ -201,7 +201,7 @@ describe("RowContractTests.swift", () => {
     expect(markText({ kind: "stillOpen" })).toBe("still open 4h");
     expect(markText({ kind: "reread", time: "14:22" })).toBe("re-read 14:22");
     expect(markText({ kind: "queued" })).toBe("queued");
-    expect(markText({ kind: "needsPane" })).toBe("needs the pane");
+    expect(markText({ kind: "needsPane" })).toBe("answer at the terminal");
   });
 
   it("theDeadlineIsTheAskersOwnCellElseTheDeadlineInTheZone", () => {
@@ -238,7 +238,7 @@ describe("RowContractTests.swift", () => {
       time_sensitive: { value: true, how: "steward-record" }, state: "uncertain",
       marks: { needs_pane: "Labels differ: answer in the pane.", still_open: true, reread_at: "2026-11-07T22:22:00.000Z", rereading: false, returned: false } });
     expect(presentRow(all, { ...NO_MARKS, queued: new Set([all.id]) }, T0, "America/Los_Angeles").marks.map(markText))
-      .toEqual(["\u23F2 17:00Z", "time-sensitive", "Check", "still open 4h", "re-read 14:22", "queued", "needs the pane"]);
+      .toEqual(["\u23F2 17:00Z", "time-sensitive", "Check", "still open 4h", "re-read 14:22", "queued", "answer at the terminal"]);
     // As the Swift has it, on the steward of its stream.
     const swift = item(STEWARD, { time_sensitive: { value: true, how: "declared" }, state: "uncertain",
       marks: marks(STEWARD, { still_open: true, reread_at: "2026-11-07T22:22:00.000Z", needs_pane: "Answer in the pane" }) });
@@ -314,7 +314,7 @@ describe("RowContractTests.swift", () => {
     expect([dialog.kind, dialog.risk.level]).toEqual(["yesno", "risky"]);
     const drawn = "Bash command\n   pytest -q gateway/tests\n   Run the fixture fleet's tests";
     expect(row(dialog).line).toBe(drawn);
-    expect(row(dialog).accessibilityLabel).toBe("Yes or no, blocking, risky, ingest-worker-2, on andoria-08, 6 minutes ago. " + drawn + ". needs the pane");
+    expect(row(dialog).accessibilityLabel).toBe("Yes or no, blocking, risky, ingest-worker-2, on andoria-08, 6 minutes ago. " + drawn + ". answer at the terminal");
     // An ask's blank lines go the same way, with those at either end, whatever the white space and the line break.
     const line = (ask: string): string | null => row(poll({ ask })).line;
     expect(line("Keep both?\n \t\u00A0\nOr one?")).toBe("Keep both?\nOr one?");
@@ -371,9 +371,9 @@ describe("RowContractTests.swift", () => {
     expect(row(item(NOTICE)).accessibilityLabel).toBe("Notice, director, on hera, 3 hours ago. ledger-semantics: no meaningful pane progress for 30 min");
     const gateway = item(NOTICE, { asker: asker(NOTICE, { title: null }), since: since(3_600_000) });
     expect(row(gateway).accessibilityLabel).toBe("Notice, gateway, on hera, 1 hour ago. ledger-semantics: no meaningful pane progress for 30 min");
-    expect(row(poll({ kind: "hold" })).accessibilityLabel).toBe("hold, blocking, ares-pipeline, on hera, 11 minutes ago. " + ASK + ". needs the pane");
+    expect(row(poll({ kind: "hold" })).accessibilityLabel).toBe("hold, blocking, ares-pipeline, on hera, 11 minutes ago. " + ASK + ". answer at the terminal");
     expect(row(atRisk("critical")).accessibilityLabel, "no risk word for a level this build does not know")
-      .toBe("Poll, blocking, ares-pipeline, on hera, 11 minutes ago. " + ASK + ". needs the pane");
+      .toBe("Poll, blocking, ares-pipeline, on hera, 11 minutes ago. " + ASK + ". answer at the terminal");
   });
 
   it("theLabelHasNoLineSegmentWhenThereIsNoLine", () => {
@@ -387,10 +387,10 @@ describe("RowContractTests.swift", () => {
       marks: marks(STEWARD, { still_open: true, reread_at: "2026-11-07T22:22:00.000Z", needs_pane: "Answer in the pane" }) });
     expect(row(all, queued(all.id)).accessibilityLabel).toBe("Poll, blocking, ingest-steward, on hera, 4 minutes ago. "
       + "no backlog, 2 workers idle: seed a backlog or wait?. \u23F2 17:00Z. time-sensitive. Check. still open 4h. re-read 14:22. "
-      + "queued. needs the pane");
+      + "queued. answer at the terminal");
     const permission = item(PERMISSION);
     expect(row(permission).accessibilityLabel).toBe("Yes or no, blocking, risky, ingest-worker-2, on andoria-08, 6 minutes ago. "
-      + (permission.command?.text ?? "") + ". needs the pane");
+      + (permission.command?.text ?? "") + ". answer at the terminal");
   });
 });
 

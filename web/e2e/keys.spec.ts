@@ -71,7 +71,7 @@ const KEYS = "Keys";
 const ANYWHERE = "Anywhere";
 const OF_THE_STREAM = "Stream";
 const OF_THE_FLEET = "Fleet";
-const OF_THE_PANE = "Pane";
+const OF_THE_PANE = "Terminal view";
 // The pane's group as the sheet draws it (W7's Task 25): each key's cap and what it does, in the map's order. The
 // arrows are U+2193 and U+2191.
 const PANE_ROWS: readonly (readonly [readonly string[], string])[] = [[["J"], "Next item"], [["\u2193"], "Next item"], [["K"], "Previous item"], [["\u2191"], "Previous item"],

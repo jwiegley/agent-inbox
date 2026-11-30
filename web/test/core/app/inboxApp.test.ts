@@ -1412,7 +1412,7 @@ describe("the session of the pairing in force (7.3, 7.4)", () => {
     expect([session.stored(POLL)?.superseded, session.stored(POLL)?.rev]).toEqual([true, 2]);
     expect(session.stream.rows.find((row) => row.id === POLL)?.superseded).toBe(true);
     const posts = f.requests.filter((r) => r.method === "POST" && r.path.startsWith("/v1/items/")).length;
-    expect(await session.flow.answer(new ItemCopies().show(session.stored(POLL)!), "1", null, "screen")).toEqual({ type: "refused", line: "Answer in the pane." });
+    expect(await session.flow.answer(new ItemCopies().show(session.stored(POLL)!), "1", null, "screen")).toEqual({ type: "refused", line: "Answer at the terminal." });
     expect(f.requests.filter((r) => r.method === "POST" && r.path.startsWith("/v1/items/")).length).toBe(posts);
     // The next snapshot that can be read, on the stream, clears both.
     streams[0]!.push(sseOf(itemEvent(1052, "c17-poll", { rev: 4 })));

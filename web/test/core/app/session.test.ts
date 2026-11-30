@@ -1184,8 +1184,8 @@ describe("one session for a pairing: the coordinator's rulings", () => {
     expect(held.superseded).toBe(true);
     expect(presentRow(held, b.session.local.get(), b.clock.now(), "UTC").marks).toEqual([{ kind: "needsPane" }]);
     expect(rowActions(held, b.session.local.get(), true, false).leading).toEqual([{ type: "open" }]);
-    expect(answerBar(held, null, "standard", b.session.local.get())).toEqual({ type: "needsPane", reason: "Answer in the pane." });
-    expect(await b.session.flow.answer(show(held), "1", null, "screen")).toEqual({ type: "refused", line: "Answer in the pane." });
+    expect(answerBar(held, null, "standard", b.session.local.get())).toEqual({ type: "needsPane", reason: "Answer at the terminal." });
+    expect(await b.session.flow.answer(show(held), "1", null, "screen")).toEqual({ type: "refused", line: "Answer at the terminal." });
     expect(b.session.stream.rows.find((row) => row.id === POLL)?.superseded).toBe(true);
     expect(b.f.requests).toEqual([]);
     // The next snapshot that can be read clears it.
@@ -1214,8 +1214,8 @@ describe("one session for a pairing: the coordinator's rulings", () => {
     expect(presentRow(held, b.session.local.get(), b.clock.now(), "UTC").marks).toEqual([{ kind: "needsPane" }]);
     expect(rowActions(held, b.session.local.get(), true, false).leading).toEqual([{ type: "open" }]);
     expect(rowKeyAnswer(held, b.session.local.get(), false, { type: "choose", index: 0 })).toBeNull();
-    expect(answerBar(held, null, "standard", b.session.local.get())).toEqual({ type: "needsPane", reason: "Answer in the pane." });
-    expect(await b.session.flow.answer(show(held), "1", null, "screen")).toEqual({ type: "refused", line: "Answer in the pane." });
+    expect(answerBar(held, null, "standard", b.session.local.get())).toEqual({ type: "needsPane", reason: "Answer at the terminal." });
+    expect(await b.session.flow.answer(show(held), "1", null, "screen")).toEqual({ type: "refused", line: "Answer at the terminal." });
     expect(b.session.stream.rows.find((row) => row.id === POLL)?.superseded).toBe(true);
     expect(b.f.requests).toEqual([]);
     // The other order in one page: the update that could not be read came first, and the snapshot is the item's latest word.
@@ -1701,7 +1701,7 @@ describe("the chats of a pairing: this client's own", () => {
     expect(view(model).bottom.type).toBe("doneForNow");
     const handed = vi.spyOn(model, "changed");
     await b.session.changed(change({ items: [TALK], unread: [TALK] }));
-    expect(view(model).bottom).toEqual({ type: "needsPane", reason: "Answer in the pane." });
+    expect(view(model).bottom).toEqual({ type: "needsPane", reason: "Answer at the terminal." });
     expect(handed.mock.calls).toEqual([[{ messages: [], resynced: false, unread: true }]]);
   });
 
@@ -3094,8 +3094,8 @@ describe("InboxAppContractTests.swift", () => {
     const b = await following();
     const unknown = "chat:0f0e0d0c-1793000000", conductors = "chat:0d1e2c3f-1793990000";
     b.f.on("GET", wholeOf(unknown), { status: 404, json: refusal("not_found", "Item not found.") });
-    b.f.on("POST", "/v1/chats", { status: 422, json: refusal("chat_unavailable", "Chat with this session in the pane for now.") });
-    expect(await b.session.startChat("0f0e0d0c-1793000000")).toEqual({ chatId: null, line: "Chat with this session in the pane for now." });
+    b.f.on("POST", "/v1/chats", { status: 422, json: refusal("chat_unavailable", "Chat with this session at the terminal for now.") });
+    expect(await b.session.startChat("0f0e0d0c-1793000000")).toEqual({ chatId: null, line: "Chat with this session at the terminal for now." });
     b.f.on("POST", "/v1/chats", { fail: true });
     expect(await b.session.startChat("0f0e0d0c-1793000000")).toEqual({ chatId: null, line: OFFLINE_SINCE });
 
