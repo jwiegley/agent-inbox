@@ -542,6 +542,17 @@ def test_a_card_that_the_router_raises_while_the_calls_item_stands_is_never_in_t
     assert "qna:00000000cccc" not in shown and state_of(ctx) == ("open", "blocking", None)
     tick(ctx, engine, T0 + 10, pending(), router_rows=[row])         # and it stays so while the row is pending
     assert state_of(ctx, "qna:00000000cccc")[2] == "superseded" and len(open_items(ctx.db)) == 1
+    # Only this tick's reading of the same call, pending, refuses a card: where the reader proves nothing of the
+    # session, or the call is answered and its item not yet withdrawn, the card is registered as any card is.
+    for at, reading, code in ((T0 + 20, unknown("remote-failed"), None), (T0 + 40, None, None), (T0 + 60, NONE, None),
+                              (T0 + 80, pending(dataclasses.replace(ASKED, call_id="call_2")), None)):
+        ctx3, engine3 = engine_of(tmp_path / f"at{int(at - T0)}")
+        tick(ctx3, engine3, T0, pending())
+        mark = head(ctx3)
+        tick(ctx3, engine3, at, reading, router_rows=[row])
+        opened = [event["data"]["state"] for event in events_after(ctx3.db, mark, 500)
+                  if event["type"] == "item" and event["data"]["id"] == "qna:00000000cccc"]
+        assert opened and opened[0] == "open", at
     # A card of a call that the inbox does not answer is registered as any card: it may be the row.
     other = RouterRow(**router_row(id="00000000dddd", location="local/pi-work", snapshot=box,
                                    identity={"session": SID, "tool": "pi"}, created=T0 + 20))

@@ -332,6 +332,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
             self._began_at = snap.now
         self._follow_chats(snap)
         seen = _first_start_read(self.ctx.db)
+        self._read_native()
         if snap.router_rows is not None:
             await self._register_cards(snap, seen)
         try:

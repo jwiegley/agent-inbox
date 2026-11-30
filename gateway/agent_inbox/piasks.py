@@ -135,8 +135,9 @@ class NativeAsks:
         self._ended: frozenset[str] | None = None  # the store's ENDED, once read
 
     def _read_native(self) -> None:
-        """Take the reader's readings as they stand, for this tick; none where the context has no reader, or where
-        it fails."""
+        """Take the reader's readings as they stand, for this tick, before anything is registered, so that the
+        cards and the calls' items are judged by one reading; none where the context has no reader, or where it
+        fails."""
         reader = self.ctx.pinative
         try:
             self._native = {} if reader is None else reader.readings()
@@ -199,7 +200,6 @@ class NativeAsks:
         what the call now says; one that closed `superseded`, or `Answered at the terminal` on a read that this one
         contradicts, comes back, in the stream with its own escapes (`_BACK_FROM`); one closed for any other reason,
         or marked read, stays as it is."""
-        self._read_native()
         self._note_halted(snap)
         for session_id, (reading, _) in self._native.items():
             if reading.state == "pending":
@@ -264,11 +264,15 @@ class NativeAsks:
 
     def _row_before(self, card: dict) -> bool:
         """Whether a call's own item of `card`'s session stands, in the stream or with John's answer on its way,
-        and is the row of the box before `card`, a router card as it is shaped (`_card_is_row`): such a card is
-        stored closed at its registration, `superseded`, and is never in the stream (`Engine._register_card`)."""
+        this tick's reading of the session shows that same call pending, and the item is the row of the box
+        before `card`, a router card as it is shaped (`_card_is_row`): such a card is stored closed at its
+        registration, `superseded`, and is never in the stream (`Engine._register_card`). While the reader proves
+        nothing of the session, and in the tick where an answered call's item is not yet withdrawn, the stored
+        item alone refuses no card: it is registered as any card is."""
         session_id = card["asker"]["session_id"]
-        return any(
-            is_native(item) and item["asker"]["session_id"] == session_id
+        pending = self._pending(session_id)
+        return pending is not None and any(
+            is_native(item) and item["id"] == pending[0] and item["asker"]["session_id"] == session_id
             and ((item["stream"] is not None and item["state"] == "open") or item["state"] in _ON_ITS_WAY)
             and not _card_is_row(item, [card]) for item in open_items(self.ctx.db))
 
