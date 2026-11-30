@@ -2731,7 +2731,7 @@ test("aRowOfAnItemBehindThePassShowsItAndItsMenuOpensThePane", async ({ fresh, g
       await openPaneFromTheMenuOf(menu);
       await expect(paneScreen).toBeVisible();
       await expect(item, "the pane stands in the item's place" + at).toHaveCount(0);
-      await expect(page.getByTestId("pane-title")).toHaveText("Pane dev-menu");
+      await expect(page.getByTestId("pane-title")).toHaveText("Terminal view dev-menu");
       expect([path(), await entries(), await state()], "the pane is an entry at the same path" + at)
         .toEqual([firstPath, behind + 2, { v: 1, item_id: first, session_id: expect.stringMatching(SESSION_ID), view: "pane" }]);
 
@@ -2856,7 +2856,7 @@ test("oneClickOnTheRowOfTheItemUnderAPaneShowsItWhereThePassMovedOnBeneath", asy
     // dev-permission's pane over its item, meanwhile: an entry at the same path, whose state names the pane.
     await openPaneFromTheMenuOf(permission);
     await expect(paneScreen).toBeVisible();
-    await expect(page.getByTestId("pane-title")).toHaveText("Pane dev-permission");
+    await expect(page.getByTestId("pane-title")).toHaveText("Terminal view dev-permission");
     const paned = await state(), stacked = await entries();
     expect([path(), paned]).toEqual([itemPath, { v: 1, item_id: under, session_id: expect.stringMatching(SESSION_ID), view: "pane" }]);
 

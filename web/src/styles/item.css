@@ -201,17 +201,15 @@
   color: var(--text-muted);
 }
 
+/* The one line of why, under the Options block: apart from the last option, whose description it is not. */
+.item-options > .option-reason {
+  margin-top: var(--s-5);
+}
+
 /* A terminal's raw capture, under the options: shut until its label is
    pressed, and opened in place. */
 .item-capture {
   margin-block-start: var(--s-5);
-}
-
-.item-capture > summary {
-  min-height: 2.75rem;
-  display: flex;
-  align-items: center;
-  cursor: pointer;
 }
 
 /* The Options block: every option, its key before its label, its whole

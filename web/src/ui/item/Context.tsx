@@ -31,12 +31,17 @@ export interface ContextProps {
   origin: string;
   // Opens the session that asks the item; null where no session asks it, and the title is then no control.
   onSession: (() => void) | null;
+  // Whether a terminal's capture is open, which the screen keeps for the item
+  // shown, and its label's press. It is shut until John opens it, by a
+  // button of the look's, as an unreachable host's group is.
+  captureOpen?: boolean;
+  onCapture?: () => void;
 }
 
 // The context's format under which it is drawn as Markdown (C1.1); any other is pane text.
 const MARKDOWN = "markdown";
 
-export function Context({ screen, timeZone, origin, onSession }: ContextProps): VNode {
+export function Context({ screen, timeZone, origin, onSession, captureOpen, onCapture }: ContextProps): VNode {
   const content = screen.content, header = content.header;
   const parts = headerParts(header.first);
   const context = content.context;
@@ -87,12 +92,14 @@ export function Context({ screen, timeZone, origin, onSession }: ContextProps): 
         </section>
       )}
       {context !== null && content.contextIsCapture && (
-        <details class="item-capture" data-testid="item-capture">
-          <summary class="label" data-testid="item-capture-toggle">{terminalCapture}</summary>
-          <div class="item-context" data-testid="item-context" data-format={content.contextFormat ?? undefined}>
-            <pre class="mono">{context}</pre>
-          </div>
-        </details>
+        <section class="item-capture" data-testid="item-capture">
+          <Button variants={["row"]} icon="disclose" expanded={captureOpen === true} testid="item-capture-toggle" onClick={onCapture}>{terminalCapture}</Button>
+          {captureOpen === true && (
+            <div class="item-context" data-testid="item-context" data-format={content.contextFormat ?? undefined}>
+              <pre class="mono">{context}</pre>
+            </div>
+          )}
+        </section>
       )}
     </>
   );

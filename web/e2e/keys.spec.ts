@@ -75,7 +75,7 @@ const OF_THE_PANE = "Pane";
 // The pane's group as the sheet draws it (W7's Task 25): each key's cap and what it does, in the map's order. The
 // arrows are U+2193 and U+2191.
 const PANE_ROWS: readonly (readonly [readonly string[], string])[] = [[["J"], "Next item"], [["\u2193"], "Next item"], [["K"], "Previous item"], [["\u2191"], "Previous item"],
-  [["Return"], "Open"], [["O"], "Open"], [["C"], "Chat"], [["P"], "Pane"], [["I"], "Inspector"]];
+  [["Return"], "Open"], [["O"], "Open"], [["C"], "Chat"], [["P"], "Terminal view"], [["I"], "Inspector"]];
 const KEY_MAP = "Key map";
 const INBOX = "Inbox";
 const NEXT_ITEM = "Next item";
