@@ -36,7 +36,7 @@ import { decodeItem } from "../../src/core/wire/item";
 import type { Item } from "../../src/core/wire/item";
 import { parseJson } from "../../src/core/wire/json";
 import { Frame } from "../../src/ui/Frame";
-import { AnswerBar } from "../../src/ui/item/AnswerBar";
+import { AnswerBar, sharedEscapeReason } from "../../src/ui/item/AnswerBar";
 import type { BarActions } from "../../src/ui/item/AnswerBar";
 import { Context } from "../../src/ui/item/Context";
 import { DropConfirm } from "../../src/ui/item/DropConfirm";
@@ -263,10 +263,20 @@ describe("what scrolls: the header, the context and the Options block (S6.2)", (
     expect([pane.props["data-format"], (pane.children as El[]).map((el) => [el.tag, el.props.class]), textOf(pane)]).toEqual(["pane", [["pre", "mono"]], "$ make\n<b>*x*</b>"]);
     // No context, no element for one.
     expect(withId(expand(Context({ screen: screenOf(item("c17-poll", { context: null })), timeZone: "UTC", origin: ORIGIN, onSession: null })), "item-context")).toEqual([]);
-    // Every option, in the producer's order, its description whole, the recommended one marked.
-    const whole = item("c17-poll");
+    // Every option, in the producer's order, its description whole, the recommended one marked: where the panel has no button for them, as on an
+    // item that must be answered at the terminal.
+    const whole = item("c17-poll", { marks: { ...item("c17-poll").marks, needs_pane: "Answer at the terminal" } });
     const options = whole.options!.map((option, at) => (at === 1 ? { ...option, description: "One migration\nA longer lock" } : option));
+    expect(screenOf({ ...whole, options }).bar.type).toBe("needsPane");
     const block = byTestId(expand(Context({ screen: screenOf({ ...whole, options }), timeZone: "UTC", origin: ORIGIN, onSession: null })), "item-options");
+    // An item the inbox can answer has its options as the panel's buttons, each with its description's first line, and they are listed no second
+    // time above (the owner's word of 2026-11-30); so with a steward's waiting buttons.
+    const live = screenOf({ ...item("c17-poll"), options });
+    expect([live.bar.type, withId(expand(Context({ screen: live, timeZone: "UTC", origin: ORIGIN, onSession: null })), "item-options"),
+      withId(barOf(live, recorder().actions), "option").map((el) => textOf(el))]).toEqual(["options", [],
+      ["1File (2) onlyRewrites the index; leaves (1) for later\u2605", "2Both files \u2014 one migrationOne migration", "3Neither: leave caf\u00E9 as isStop and report back"]]);
+    const waiting = screenOf(item("c17-steward"));
+    expect([waiting.bar.type, withId(expand(Context({ screen: waiting, timeZone: "UTC", origin: ORIGIN, onSession: null })), "item-options")]).toEqual(["stewardNotReady", []]);
     expect(textOf(all([block], (el) => el.tag === "h2")[0]!)).toBe("Options");
     expect(all([block], (el) => el.tag === "li").map((el) => [el.props["data-key"], textOf(el)])).toEqual([
       ["1", "1File (2) only\u2605Rewrites the index; leaves (1) for later"], ["2", "2Both files \u2014 one migrationOne migration\nA longer lock"],
@@ -436,8 +446,14 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     // The escapes: this sample's Reply and Chat are disabled, each under hera's reason.
     expect(["escape-reply", "escape-chat"].map((id) => [byTestId(drawn, id).props.disabled, byTestId(drawn, id).props.class, textOf(byTestId(drawn, id))])).toEqual([
       [true, "btn btn--quiet", "Reply"], [true, "btn btn--quiet", "Chat"]]);
-    expect(withId(drawn, "escape-reason").map((el) => textOf(el))).toEqual(["Needs the pane for now", "Needs the pane for now"]);
-    expect(byTestId(drawn, "escape-reply").props["aria-describedby"]).toBe(withId(drawn, "escape-reason")[0]!.props.id);
+    // The reason the two share is said once, after them both in their row, and each is described by that one line (the owner's word of 2026-11-30).
+    const [why] = withId(drawn, "escape-reason") as [El];
+    expect([withId(drawn, "escape-reason").length, textOf(why), why.props.class]).toEqual([1, "Needs the pane for now", "option-reason item-escapes-reason"]);
+    expect(["escape-reply", "escape-chat"].map((id) => byTestId(drawn, id).props["aria-describedby"])).toEqual([why.props.id, why.props.id]);
+    expect((all(drawn, (el) => el.props.class === "item-escapes")[0]!.children as El[]).at(-1)).toBe(why);
+    // Two reasons that differ stand each under its own escape, as one alone does.
+    const esc = (reason: string) => ({ title: "x", enabled: false, reason });
+    expect([sharedEscapeReason([esc("a"), esc("b"), null]), sharedEscapeReason([esc("a"), null, null]), sharedEscapeReason([null, esc("a"), esc("a")])]).toEqual([null, null, "a"]);
     // Offline, the line stands over the options.
     const offline = barOf(screenOf(item("c17-poll"), { offline: true }), actions);
     expect([textOf(byTestId(offline, "bar-offline")), ids(offline).indexOf("bar-offline") < ids(offline).indexOf("bar-options")]).toEqual(["Offline: sends within 10 min of reconnecting", true]);

@@ -212,6 +212,12 @@
   text-overflow: ellipsis;
 }
 
+/* The one reason that two or more of the escapes share, said once under
+   them all: a line of its own, as wide as their row. */
+.item-escapes-reason {
+  flex: 0 0 100%;
+}
+
 /* The one line of why, under the Options block: apart from the last option, whose description it is not. */
 .item-options > .option-reason {
   margin-top: var(--s-5);

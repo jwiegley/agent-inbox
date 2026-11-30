@@ -45,6 +45,12 @@ export function Context({ screen, timeZone, origin, onSession, captureOpen, onCa
   const content = screen.content, header = content.header;
   const parts = headerParts(header.first);
   const context = content.context;
+  // The options are listed here only where the panel draws no button for
+  // them (the owner's word of 2026-11-30: an item the inbox can answer
+  // showed each option twice). Where the panel's bar holds the options'
+  // buttons, live or a steward's waiting ones, those say each option with
+  // its description's first line, and this block is left out.
+  const inThePanel = screen.bar.type === "options" || screen.bar.type === "stewardNotReady";
   // The order of an item's screen (the owner's ruling of 2026-11-30): the
   // question first, as the screen's heading; then what the asker wrote
   // beside it; then its options, every one, with why where some cannot be
@@ -73,7 +79,7 @@ export function Context({ screen, timeZone, origin, onSession, captureOpen, onCa
           {content.contextFormat === MARKDOWN ? <Markdown text={context} origin={origin} /> : <pre class="mono">{context}</pre>}
         </div>
       )}
-      {content.optionsBlock.length > 0 && (
+      {content.optionsBlock.length > 0 && !inThePanel && (
         <section class="item-options" data-testid="item-options">
           <h2 class="label">{options}</h2>
           <ul class="item-option-list">

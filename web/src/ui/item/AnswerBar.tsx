@@ -139,17 +139,32 @@ function Options(props: { buttons: readonly OptionButton[]; layout: PanelStyle; 
 }
 
 // Reply, Chat or More: a quiet button, and under a disabled one why it is.
-function Escape(props: { which: "reply" | "chat" | "more"; button: EscapeButton | null; itemId: string; busy: boolean;
+// The id of the one line that says why two or more of an item's escapes are disabled, where they share their reason.
+function sharedReasonId(itemId: string): string {
+  return "escape-reason-" + itemId + "-shared";
+}
+
+// The reason that two or more of `buttons` carry alike, which is then said
+// once under them all and not under each (the owner's word of 2026-11-30:
+// Reply and Chat each said `A typed answer: ...`); null where no two do.
+export function sharedEscapeReason(buttons: readonly (EscapeButton | null)[]): string | null {
+  const reasons = buttons.flatMap((button) => (button === null || button.reason === null ? [] : [button.reason]));
+  return reasons.find((reason, at) => reasons.indexOf(reason) !== at) ?? null;
+}
+
+function Escape(props: { which: "reply" | "chat" | "more"; button: EscapeButton | null; itemId: string; busy: boolean; shared?: string | null;
   onPress: ((event: MouseEvent) => void) | undefined }): VNode | null {
   const { which, button } = props;
   if (button === null) return null;
-  const id = "escape-reason-" + props.itemId + "-" + which;
+  // A reason this escape shares with another is said once, after them all: the button is described by that line, and draws none of its own.
+  const said = button.reason !== null && button.reason === (props.shared ?? null);
+  const id = said ? sharedReasonId(props.itemId) : "escape-reason-" + props.itemId + "-" + which;
   return (
     <div class="item-escape">
       <Button variants={["quiet"]} testid={"escape-" + which} disabled={!button.enabled} busy={props.busy} describedBy={button.reason === null ? undefined : id} onClick={props.onPress}>
         {button.title}
       </Button>
-      {button.reason !== null && <p class="option-reason" id={id} data-testid="escape-reason">{button.reason}</p>}
+      {button.reason !== null && !said && <p class="option-reason" id={id} data-testid="escape-reason">{button.reason}</p>}
     </div>
   );
 }
@@ -168,6 +183,7 @@ export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, 
     case "options": {
       const buttons = optionButtons(bar, armedKey);
       const armed = armedKey === null ? null : buttons.find((button) => button.key === armedKey) ?? null;
+      const shared = sharedEscapeReason([bar.more, bar.reply, bar.chat]);
       return (
         <div class="item-bar" data-testid="bar">
           {offlineLine !== null && <p class="quote" data-tone="attention" data-testid="bar-offline">{offlineLine}</p>}
@@ -176,10 +192,11 @@ export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, 
           {armed !== null && <Button variants={["danger"]} testid="bar-confirm" name={L.confirm} busy={busy} onClick={actions.confirm}>{L.returnToConfirm}</Button>}
           <div class="item-escapes">
             {bar.moreSheet !== null && <Button variants={["quiet"]} testid="more-options" busy={busy} onClick={actions.moreOptions}>{L.moreOptions}</Button>}
-            <Escape which="more" button={bar.more} itemId={itemId} busy={busy} onPress={actions.more} />
-            <Escape which="reply" button={bar.reply} itemId={itemId} busy={busy} onPress={actions.reply} />
-            <Escape which="chat" button={bar.chat} itemId={itemId} busy={busy} onPress={actions.chat} />
+            <Escape which="more" button={bar.more} itemId={itemId} busy={busy} shared={shared} onPress={actions.more} />
+            <Escape which="reply" button={bar.reply} itemId={itemId} busy={busy} shared={shared} onPress={actions.reply} />
+            <Escape which="chat" button={bar.chat} itemId={itemId} busy={busy} shared={shared} onPress={actions.chat} />
             {contextOffered && <Button variants={["quiet"]} testid="context-button" pressed={contextFront} onClick={actions.context}>{L.context}</Button>}
+            {shared !== null && <p class="option-reason item-escapes-reason" id={sharedReasonId(itemId)} data-testid="escape-reason">{shared}</p>}
           </div>
         </div>
       );
