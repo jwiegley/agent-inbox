@@ -146,10 +146,10 @@ def test_blank_items_share_nothing():
 def test_option_has_the_keys_of_c12_in_order():
     assert option("A", "pin") == {"key": "A", "label": "pin", "description": None, "recommended": False,
                                   "enabled": True, "disabled_reason": None}
-    gated = option("1", None, "One line.", True, False, "Needs the pane for now")
+    gated = option("1", None, "One line.", True, False, "The inbox cannot answer this yet: the director's router is not approved")
     assert list(gated) == ["key", "label", "description", "recommended", "enabled", "disabled_reason"]
     assert (gated["label"], gated["description"], gated["recommended"], gated["enabled"], gated["disabled_reason"]) == (
-        None, "One line.", True, False, "Needs the pane for now")
+        None, "One line.", True, False, "The inbox cannot answer this yet: the director's router is not approved")
 
 def test_blank_message_emits_every_key_of_c22():
     at = "2026-11-07T22:20:05.123Z"
@@ -174,7 +174,7 @@ def test_display_doc_of_a_permission_dialog_is_d3_whatever_else_the_item_carries
     item.update(ask=want["ask"], fingerprint=want["router"]["fingerprint"],
                 context="the whole context", deadline="2026-11-08T17:00:00.000Z",
                 options=[option(o["key"], o["label"], "A description.", o["key"] == "1", o["key"] == "1",
-                                None if o["key"] == "1" else "Needs the pane for now") for o in want["options"]],
+                                None if o["key"] == "1" else "The inbox cannot answer this yet: the director's router is not approved") for o in want["options"]],
                 command={**want["command"], "clipped": True})
     item["asker"].update(session_id=want["asker"]["session_id"], title=want["asker"]["title"], tool="claude")
     item["native"].update(router_id=want["router"]["row_id"], question_index=want["router"]["question_index"])
@@ -211,7 +211,7 @@ def test_digest_covers_what_c51_names_and_nothing_else():
     ignored = {
         "context": lambda i: i.update(context="other words", context_format="plain"),
         "option extras": lambda i: i["options"][0].update(description="New.", recommended=False, enabled=False,
-                                                          disabled_reason="Needs the pane for now"),
+                                                          disabled_reason="The inbox cannot answer this yet: the director's router is not approved"),
         "deadline and default": lambda i: i.update(deadline="2026-11-08T17:00:00.000Z",
                                                     default={"text": "hold", "by_text": "17:00Z"}),
         "risk": lambda i: i.update(risk={"level": "protected", "rule": "vocab:push", "context_word": "push"}),
@@ -224,7 +224,7 @@ def test_digest_covers_what_c51_names_and_nothing_else():
                                                     steward="a-steward", topic="a-topic"),
         "native extras": lambda i: i["native"].update(router_status="answered", tool_use_id="toolu_other",
                                                       location="local/other"),
-        "marks": lambda i: i["marks"].update(needs_pane="Answer in the pane", still_open=True),
+        "marks": lambda i: i["marks"].update(needs_pane="Answer at the terminal", still_open=True),
     }
     for name, change in ignored.items():
         assert digest_after(change) == base, name

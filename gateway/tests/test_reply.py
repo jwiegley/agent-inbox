@@ -145,7 +145,7 @@ def test_reply_checks_in_order(tmp_path, change, status, code):
         stq = blank_item(STQ, "poll", "menu")
         stq.update(since=ts(CTX_NOW), stream="rest")
         stq["escapes"]["reply"] = {"enabled": change == "steward", "via": "steward-condition",
-                                   "reason": None if change == "steward" else "Needs the pane for now"}
+                                   "reason": None if change == "steward" else "The inbox cannot answer this yet: the director's router is not approved"}
         payload["display_digest"] = put_item(ctx.db, stq, CTX_NOW, ctx.tag_key)["display_digest"]
     async def go():
         async with client_for(build_app(ctx)) as c:

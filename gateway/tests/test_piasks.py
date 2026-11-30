@@ -58,7 +58,7 @@ def test_a_pending_call_is_a_poll_in_the_blocking_run_that_only_the_pane_can_ans
         {"key": "2", "label": "Postgres", "description": None, "recommended": False, "enabled": False,
          "disabled_reason": ANSWER_IN_PANE}]
     assert item["blocking"] == {"value": True, "how": "modal", "blocks": None}
-    assert item["marks"]["needs_pane"] == ANSWER_IN_PANE == "Answer in the pane"
+    assert item["marks"]["needs_pane"] == ANSWER_IN_PANE == "Answer at the terminal"
     assert item["escapes"]["reply"]["enabled"] is False and item["escapes"]["chat"]["enabled"] is False
     assert item["native"] == {"router_id": None, "router_status": None, "question_index": None,
                               "tool_use_id": "call_1", "steward": None, "q_id": None, "discussion_ids": [],

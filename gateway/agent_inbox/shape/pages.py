@@ -171,7 +171,7 @@ def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str
       text but for the ask's sentence, what stands before it and after it, as context (`chats.around_ask`; §6.3; the
       coordinator's ruling on Task 25c, and M8 of the whole-branch review).
     A permission and a menu are modal, and block their session. Each of the three needs the pane: `marks.needs_pane`
-    says `Answer in the pane`, and the escapes it would offer, Reply and Chat on a permission and a menu and Chat on a
+    says `Answer at the terminal`, and the escapes it would offer, Reply and Chat on a permission and a menu and Chat on a
     chat, are shown and disabled. A stall, an error, a stale steward STATUS (row 14) and a held key (C8.10: a key the
     scanner withheld from a session, its text the hold's reason and where to answer it) are notices whose ask is the
     text. They stay `routine`, since they ask nothing to protect, block nothing and are never time-sensitive, and the

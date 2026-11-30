@@ -67,7 +67,7 @@ def shape_native(session: Session, call_id: str, asked_at: float | None, ask: st
     """The item of a session's own open call, whichever tool's: all of it but `seq`, `rev`, `display_digest` and
     `tag`, which the store fills. `ask`, `context` and the options `titled` are given as they are served, cleaned
     already; an `ask` of None is NO_QUESTION. The options are keyed by their numbers from 1, none recommended, each
-    disabled with `Answer in the pane`. Its risk is `assess` over the ask and the options, with the context as
+    disabled with `Answer at the terminal`. Its risk is `assess` over the ask and the options, with the context as
     context. Its `since` is the time of the call's own entry, `asked_at`, where it gives one that is not after
     `first_seen`, when the gateway first saw the call, and else `first_seen`: a far host's clock never puts an
     item ahead of hera's."""

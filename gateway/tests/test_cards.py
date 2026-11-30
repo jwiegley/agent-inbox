@@ -21,7 +21,7 @@ R1R2 = Capabilities(True, True, False, False)
 R6 = Capabilities(True, True, True, False)
 R8 = Capabilities(True, True, True, True)  # one-time answers (APP_ONE_TIME), as the director's landing candidate
 R8_CHAT = Capabilities(True, True, True, True, True)  # and No, then chat, its own capability (Task 8's ruling)
-OFF = {"enabled": False, "via": None, "reason": "Needs the pane for now"}
+OFF = {"enabled": False, "via": None, "reason": "The inbox cannot answer this yet: the director's router is not approved"}
 
 def row(**kw):
     return RouterRow(**router_row(**kw))
@@ -34,7 +34,7 @@ def test_claude_menu_from_the_transcript():
         ("1", "Strict", "Reject skipped lanes.", True, True), ("2", "Permissive", "Report skipped lanes.", False, True)]
     assert item["native"]["tool_use_id"] == "toolu_01HxQ3sV9cK2mN8bR4tY7wZp" and item["native"]["question_index"] == 0
     assert item["blocking"] == {"value": True, "how": "modal", "blocks": None}
-    assert item["escapes"]["reply"] == {"enabled": False, "via": None, "reason": "Needs the pane for now"}
+    assert item["escapes"]["reply"] == {"enabled": False, "via": None, "reason": "The inbox cannot answer this yet: the director's router is not approved"}
     assert item["since"] == "2026-11-07T22:08:10.000Z" and item["marks"]["needs_pane"] is None
     assert item["asker"]["title"] == "ares-pipeline" and item["positron"] is False and item["context_format"] == "pane"
 
@@ -71,7 +71,7 @@ def test_permission_and_prose_yesno_risk():
     item = shape_card(perm, join=None, session=SESSION, positron_hosts=(), caps=R1R2)
     assert (item["kind"], item["risk"]["level"], item["risk"]["rule"]) == ("yesno", "protected", "vocab:rm -rf")
     assert "rm -rf build" in item["command"]["text"] and item["command"]["clipped"] is False
-    assert (item["marks"]["needs_pane"], item["native"]["question_index"]) == ("Answer in the pane", 0)
+    assert (item["marks"]["needs_pane"], item["native"]["question_index"]) == ("Answer at the terminal", 0)
     prose = row(snapshot={"body": "Should I run the tests?\n\n1. Yes\n2. No", "question": "Should I run the tests?",
                           "options": {"1": "Yes", "2": "No"}, "selected": 1, "tool": "claude", "reply_mode": "text",
                           "fingerprint": "b" * 64})
@@ -109,7 +109,7 @@ def test_form_steps_and_review():
 
 # Beyond the brief's tests: the rules of its Step 3 that those leave unpinned.
 
-PANE = {"enabled": False, "via": None, "reason": "Needs the pane for now"}
+PANE = {"enabled": False, "via": None, "reason": "The inbox cannot answer this yet: the director's router is not approved"}
 TWO = copy.deepcopy(TRANSCRIPT)  # a form of two questions, then its review
 TWO["pending_questions"][0]["questions"].append(
     {"question": "Which records?", "header": "Records", "multiSelect": False,
@@ -336,10 +336,10 @@ def test_a_multi_select_menu_is_a_poll_that_needs_the_pane():
         True, False)
     item = shape_card(row(), join=join, session=SESSION, positron_hosts=(), caps=R1R2)
     assert (item["id"], item["kind"], item["source"], item["state"], item["marks"]["needs_pane"]) == (
-        "qna:2b3b5c56de32", "poll", "menu", "open", "Answer in the pane")
+        "qna:2b3b5c56de32", "poll", "menu", "open", "Answer at the terminal")
     assert [(o["key"], o["label"], o["description"], o["recommended"], o["enabled"], o["disabled_reason"])
-            for o in item["options"]] == [("1", "Strict (Recommended)", None, False, False, "Answer in the pane"),
-                                          ("2", "Permissive", None, False, False, "Answer in the pane")]
+            for o in item["options"]] == [("1", "Strict (Recommended)", None, False, False, "Answer at the terminal"),
+                                          ("2", "Permissive", None, False, False, "Answer at the terminal")]
     assert item["blocking"] == {"value": True, "how": "modal", "blocks": None}
     assert item["escapes"] == {"reply": PANE, "chat": PANE, "more": None, "drop": None}
     # The refused join keeps its call's id (the coordinator's ruling on Task 20); a call of one question is no form.
@@ -351,14 +351,14 @@ def test_a_multi_select_menu_is_a_poll_that_needs_the_pane():
     snapshot = menu_snapshot("Which?", ["[ ] A", "[ ] B"])
     item = shape_card(row(snapshot=snapshot), join=join_claude(snapshot, boxed), session=SESSION, positron_hosts=(), caps=R1R2)
     assert (item["marks"]["needs_pane"], [o["label"] for o in item["options"]]) == (
-        "Answer in the pane", ["[ ] A", "[ ] B"])
+        "Answer at the terminal", ["[ ] A", "[ ] B"])
     # A poll even where its two options read as a yes/no, which only a single choice can be.
     yes_no = transcript_of("Apply these?", ["Yes", "No"])
     yes_no["pending_questions"][0]["questions"][0]["multiSelect"] = True
     snapshot = menu_snapshot("Apply these?", ["Yes", "No"])
     assert classify(snapshot) == ("menu", "yesno")
     item = shape_card(row(snapshot=snapshot), join=join_claude(snapshot, yes_no), session=SESSION, positron_hosts=(), caps=R1R2)
-    assert (item["kind"], item["marks"]["needs_pane"]) == ("poll", "Answer in the pane")
+    assert (item["kind"], item["marks"]["needs_pane"]) == ("poll", "Answer at the terminal")
 
 
 def test_a_multi_select_tab_needs_the_pane_and_its_form_goes_on():
@@ -397,10 +397,10 @@ def test_a_refused_multi_select_tab_keeps_its_place_in_its_form():
     item = shape_card(tab, join=join, session=SESSION, positron_hosts=(), caps=R1R2, first_id="2b3b5c56de32",
                       first_created=1794089290.0)
     assert (item["id"], item["kind"], item["marks"]["needs_pane"], item["native"]["router_id"]) == (
-        "qna:2b3b5c56de32", "poll", "Answer in the pane", "4d5e6f7a8b9c")
+        "qna:2b3b5c56de32", "poll", "Answer at the terminal", "4d5e6f7a8b9c")
     assert (item["native"]["tool_use_id"], item["native"]["question_index"], item["form"]) == (
         "toolu_01HxQ3sV9cK2mN8bR4tY7wZp", 1, {"step": 2, "steps": 3, "review": False})
-    assert [(o["enabled"], o["disabled_reason"]) for o in item["options"]] == [(False, "Answer in the pane")] * 2
+    assert [(o["enabled"], o["disabled_reason"]) for o in item["options"]] == [(False, "Answer at the terminal")] * 2
     # Only a menu takes its place from such a join: a card that needs no join, and a review step, take none from it.
     codex = {"body": "", "question": "Apply these?", "options": {"1": "Yes", "2": "No"}, "selected": 1,
              "tool": "codex", "fingerprint": "c" * 64}
@@ -455,7 +455,7 @@ def test_a_label_the_sanitizer_changes_is_served_disabled_on_every_card(snapshot
         (next(label for label in snapshot["options"].values() if "\u200b" in label).replace("\u200b", ""),
          LABELS_DIFFER)]
     assert all(o["enabled"] and o["disabled_reason"] is None for o in item["options"] if o not in changed)
-    assert item["marks"]["needs_pane"] == ("Answer in the pane" if snapshot.get("command_permission") else None)
+    assert item["marks"]["needs_pane"] == ("Answer at the terminal" if snapshot.get("command_permission") else None)
 
 
 @pytest.mark.parametrize("tool_use_id,served", [
@@ -659,7 +659,7 @@ def test_one_time_answers_are_served_without_no_then_chat():
     # and No, then chat's capability alone, without the one-time marker, serves neither
     alone = Capabilities(True, True, True, False, True)
     item = shape_card(row(snapshot=PERMISSION), join=None, session=SESSION, positron_hosts=(), caps=alone)
-    assert item["marks"]["needs_pane"] == "Answer in the pane" and item["escapes"]["chat"] == OFF
+    assert item["marks"]["needs_pane"] == "Answer at the terminal" and item["escapes"]["chat"] == OFF
 
 
 def test_a_permission_card_with_r8_serves_only_its_one_time_rows_in_order():
@@ -681,7 +681,7 @@ def test_always_allow_never_served_whatever_one_time_says(monkeypatch):  # Revie
             "one_time": {"yes": "2", "no": "3"}}
     item = shape_card(row(snapshot=snap), join=None, session=SESSION, positron_hosts=(), caps=R8)
     assert all(not is_always_allow(o["label"]) for o in item["options"])
-    assert item["marks"]["needs_pane"] == "Answer in the pane" and item["escapes"]["chat"] == OFF
+    assert item["marks"]["needs_pane"] == "Answer at the terminal" and item["escapes"]["chat"] == OFF
     assert ("router.bug", "always_allow") in caplog_events
     # A two-row dialog relabelled, and the copy without R8: the row is dropped all the same.
     for caps, options in ((R8, {"1": "Yes, and don't ask again", "2": "No"}),
@@ -689,7 +689,7 @@ def test_always_allow_never_served_whatever_one_time_says(monkeypatch):  # Revie
         relabelled = {**PERMISSION, "options": options, "one_time": {"yes": "1", "no": "2"}}
         item = shape_card(row(snapshot=relabelled), join=None, session=SESSION, positron_hosts=(), caps=caps)
         assert all(not is_always_allow(o["label"]) for o in item["options"])
-        assert item["marks"]["needs_pane"] == "Answer in the pane" and item["escapes"]["chat"] == OFF
+        assert item["marks"]["needs_pane"] == "Answer at the terminal" and item["escapes"]["chat"] == OFF
 
 
 # The permission card's Chat under a copy that carries No, then chat (C1.2, C8.9): the capability alone opens
@@ -712,7 +712,7 @@ def test_an_always_allow_row_beside_good_marks_closes_the_chat_and_is_never_an_o
     item = permission_card(snap)
     assert [o["key"] for o in item["options"]] == ["1", "3"]
     assert [o["label"] for o in item["options"]] == ["Yes", NO]
-    assert item["marks"]["needs_pane"] == "Answer in the pane" and item["escapes"]["chat"] == OFF
+    assert item["marks"]["needs_pane"] == "Answer at the terminal" and item["escapes"]["chat"] == OFF
 
 
 def test_a_row_that_is_not_pending_closes_the_chat_of_a_copy_with_no_then_chat():
@@ -726,7 +726,7 @@ def test_a_row_that_is_not_pending_closes_the_chat_of_a_copy_with_no_then_chat()
 def test_missing_or_bad_one_time_marks_close_the_chat_of_a_copy_with_no_then_chat(marks):
     snap = {k: v for k, v in PERMISSION.items() if k != "one_time"}
     item = permission_card(snap if marks is None else {**snap, "one_time": marks})
-    assert item["escapes"]["chat"] == OFF and item["marks"]["needs_pane"] == "Answer in the pane"
+    assert item["escapes"]["chat"] == OFF and item["marks"]["needs_pane"] == "Answer at the terminal"
 
 
 # The always-allow check is the router's own rule (C1.2, C8.8): the label, sanitized and normalized as C8.2
@@ -749,7 +749,7 @@ def test_every_form_of_the_always_allow_label_is_dropped_whatever_the_marks_say(
     for marks in ({"yes": "1", "no": "3"}, {"yes": "2", "no": "3"}):  # good marks, and marks that name the row itself
         item = permission_card({**PERMISSION, "options": {"1": "Yes", "2": label, "3": NO}, "one_time": marks})
         assert [o["key"] for o in item["options"]] == ["1", "3"]
-        assert item["marks"]["needs_pane"] == "Answer in the pane" and item["escapes"]["chat"] == OFF
+        assert item["marks"]["needs_pane"] == "Answer at the terminal" and item["escapes"]["chat"] == OFF
     assert bugs == [("router.bug", "always_allow")] * 2
 
 
@@ -768,7 +768,7 @@ NO_R1 = Capabilities(False, True, True, True, True)
 def test_a_marked_menu_of_a_copy_without_r1_serves_no_route():
     item = shape_card(row(snapshot=MARKED), join=JOINED, session=SESSION, positron_hosts=(), caps=NO_R1)
     assert item["escapes"]["reply"] == OFF and item["escapes"]["chat"] == OFF
-    assert all(o["enabled"] is False and o["disabled_reason"] == "Needs the pane for now" for o in item["options"])
+    assert all(o["enabled"] is False and o["disabled_reason"] == "The inbox cannot answer this yet: the director's router is not approved" for o in item["options"])
 
 
 def test_a_one_time_dialog_of_a_copy_without_r1_is_not_served_by_r8():
@@ -776,8 +776,8 @@ def test_a_one_time_dialog_of_a_copy_without_r1_is_not_served_by_r8():
     snap = {**PERMISSION, "options": {"1": NO, "2": "Yes"}, "one_time": {"yes": "2", "no": "1"}}
     item = permission_card(snap, caps=NO_R1)
     assert [(o["key"], o["enabled"], o["disabled_reason"]) for o in item["options"]] == [
-        ("1", False, "Needs the pane for now"), ("2", False, "Needs the pane for now")]
-    assert item["marks"]["needs_pane"] == "Needs the pane for now" and item["escapes"]["chat"] == OFF
+        ("1", False, "The inbox cannot answer this yet: the director's router is not approved"), ("2", False, "The inbox cannot answer this yet: the director's router is not approved")]
+    assert item["marks"]["needs_pane"] == "The inbox cannot answer this yet: the director's router is not approved" and item["escapes"]["chat"] == OFF
     assert [o["key"] for o in permission_card(snap)["options"]] == ["2", "1"]  # with R1, the one-time Yes first
 
 
@@ -795,7 +795,7 @@ def test_a_permission_card_without_r8_or_marks_needs_the_pane():
     for caps, snap in ((R6, PERMISSION), (R8, {k: v for k, v in PERMISSION.items() if k != "one_time"}),
                        (R8, {**PERMISSION, "one_time": {"yes": "1", "no": "2"}})):
         item = shape_card(row(snapshot=snap), join=None, session=SESSION, positron_hosts=(), caps=caps)
-        assert item["marks"]["needs_pane"] == "Answer in the pane" and item["escapes"]["chat"] == OFF
+        assert item["marks"]["needs_pane"] == "Answer at the terminal" and item["escapes"]["chat"] == OFF
         assert item["escapes"]["reply"] is None
 
 
@@ -814,8 +814,8 @@ def test_prose_yes_no_of_a_bound_session_chats_by_its_discussion():
 
 def test_without_r1_every_option_needs_the_pane():
     item = shape_card(row(snapshot=MARKED), join=JOINED, session=SESSION, positron_hosts=(), caps=NONE)
-    assert all(o["enabled"] is False and o["disabled_reason"] == "Needs the pane for now" for o in item["options"])
-    assert item["marks"]["needs_pane"] == "Needs the pane for now"
+    assert all(o["enabled"] is False and o["disabled_reason"] == "The inbox cannot answer this yet: the director's router is not approved" for o in item["options"])
+    assert item["marks"]["needs_pane"] == "The inbox cannot answer this yet: the director's router is not approved"
     assert item["escapes"]["reply"] == OFF and item["escapes"]["chat"] == OFF
     default = shape_card(row(snapshot=MARKED), join=JOINED, session=SESSION, positron_hosts=())
-    assert default["marks"]["needs_pane"] == "Needs the pane for now"  # shape_card's default fails closed
+    assert default["marks"]["needs_pane"] == "The inbox cannot answer this yet: the director's router is not approved"  # shape_card's default fails closed

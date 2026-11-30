@@ -935,7 +935,7 @@ def pane_chat(ctx, engine):
     tick(ctx, engine, NOW + 60.0, state=a_pass(1, REMOTE_PAGE), sessions=hera_only)
     chat = get_item(ctx.db, f"chat:{REMOTE}")
     assert (chat["chat"]["route"], chat["positron"], chat["marks"]["needs_pane"], chat["escapes"]["chat"]["enabled"],
-            chat["asker"]["title"], chat["asker"]["tool"]) == ("pane", True, "Answer in the pane", False,
+            chat["asker"]["title"], chat["asker"]["tool"]) == ("pane", True, "Answer at the terminal", False,
                                                                "andoria-job", None)
     return chat
 
