@@ -1509,6 +1509,20 @@ def loop_names(ctx):
         loop.close()                                                        # never awaited: closed, so that none warns
     return set(loops)
 
+def test_the_context_reads_the_pi_sessions_own_files_in_a_loop_and_in_development_none_of_a_real_session(tmp_path):
+    from agent_inbox.readers import pinative
+    cfg = dev_cfg(tmp_path)
+    ctx = server.build_context(cfg)
+    try:
+        assert "pinative" in loop_names(ctx)
+        assert ctx.pinative._roots == (tmp_path / "fleet" / "pi" / "agent-deck",) and ctx.pinative._remote is False
+        assert pinative.roots_of(dataclasses.replace(cfg, env="prod")) == (
+            Path.home() / ".config/pi/agent-deck", Path.home() / ".pi/agent-deck")
+        ctx.pinative = None
+        assert "pinative" not in loop_names(ctx)
+    finally:
+        ctx.db.close()
+
 def test_a_context_without_ha_keys_has_no_notifier_and_no_loop(tmp_path):
     ctx = server.build_context(dev_cfg(tmp_path))
     try:

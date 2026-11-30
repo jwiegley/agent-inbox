@@ -14,7 +14,8 @@ from agent_inbox.executors.discussion import delivery
 from agent_inbox.model import blank_message
 from agent_inbox.readers.catalog import HostState, parse_session
 from agent_inbox.readers.routerstore import RouterRow
-from agent_inbox.store import get_item, get_messages, put_item, put_message
+from agent_inbox.sanitize import sanitize
+from agent_inbox.store import get_item, get_messages, newest_message, put_item, put_message
 from tests.fakes import FakeSources
 from tests.helpers import make_ctx, router_row, run, session_item
 
@@ -206,7 +207,7 @@ def test_an_item_that_left_with_its_session_returns_when_the_session_is_listed_a
     rows = [RouterRow(**row)]
     ticks(engine, listing(T0, router_rows=rows))
     assert state_of(ctx, "qna:00000000aaaa")[0] == "open"
-    chat_of(ctx)
+    chat_of(ctx, source="conductor")   # the direct route's own: a discussion's chat leaves under the card (C1.8)
     ticks(engine, listing(T0 + 10, router_rows=rows), listing(T0 + AFTER, router_rows=rows))
     assert state_of(ctx, "qna:00000000aaaa")[2] == state_of(ctx, f"chat:{GONE}")[2] == "session_ended"
     back = {**SESSIONS, GONE: dataclasses.replace(SESSIONS[ARES], id=GONE, substate="idle-at-empty-prompt")}
@@ -576,18 +577,36 @@ def test_a_reading_lost_to_a_restart_is_made_again_and_one_that_was_kept_never_f
     assert json.loads(meta_get(ctx.db, VERDICTS))[digest_of(WAITS.context)][0] == 1
 
 
-def test_no_usable_answer_leaves_the_fixed_rule_to_decide(tmp_path):
+def test_no_usable_answer_leaves_the_fixed_rule_to_decide_for_now_and_keeps_no_verdict(tmp_path):
     ctx, model = modelled(tmp_path, lambda turn: None)
     engine = Engine(ctx, personal(T0, discussion=WAITS))
     ticks(engine, personal(T0, discussion=WAITS))
     answered(ctx, model)
     ticks(engine, personal(T0 + 5, discussion=WAITS), personal(T0 + 10, discussion=WAITS))
     assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "nothing_asked") and stream_events(ctx) == []
-    assert json.loads(meta_get(ctx.db, VERDICTS))[digest_of(WAITS.context)][2] == "rule"
+    assert meta_get(ctx.db, VERDICTS) is None and model.turns == [WAITS.context]
+    # Ten minutes on the model is asked again, and its reading of an ask brings the chat in.
+    model.said = lambda turn: 0.92
+    ctx.clock.t += 601
+    ticks(engine, personal(T0 + 605, discussion=WAITS))
+    answered(ctx, model)
+    ticks(engine, personal(T0 + 610, discussion=WAITS))
+    assert model.turns == [WAITS.context] * 2
+    assert state_of(ctx, CHAT) == ("open", "rest", None) and stream_events(ctx) == [(CHAT, "open")]
+
+
+def test_a_turn_that_carries_a_secret_looking_sign_is_judged_by_the_fixed_rule_and_never_given_to_the_model(tmp_path):
+    signed = dataclasses.replace(DISCUSSION, context="I connected as deploy:hunter2@db1.internal. Shall I go on?")
+    ctx, model = modelled(tmp_path, lambda turn: 0.02)
+    engine = Engine(ctx, personal(T0, discussion=signed))
+    ticks(engine, personal(T0, discussion=signed), personal(T0 + 5, discussion=signed))
+    answered(ctx, model)
+    assert model.started == [] and meta_get(ctx.db, VERDICTS) is None
+    assert state_of(ctx, CHAT) == ("open", "rest", None)       # it ends in a question: the fixed rule keeps it
 
 
 def test_a_positron_items_turn_is_never_given_to_the_model(tmp_path):
-    # The session is one that the catalog lacks, which counts as Positron's (C1.6): the fixed rule decides at once.
+    # The session is one that the catalog lists in a Positron group (C1.6): the fixed rule decides at once.
     ctx, model = modelled(tmp_path, lambda turn: 0.92)
     engine = Engine(ctx, bound(T0, discussion=WAITS))
     assert get_item(ctx.db, CHAT) is None
@@ -599,6 +618,43 @@ def test_a_positron_items_turn_is_never_given_to_the_model(tmp_path):
     assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "nothing_asked")
     answered(ctx, model)
     assert model.started == [] and meta_get(ctx.db, VERDICTS) is None
+
+
+def test_the_turn_of_a_session_that_the_catalog_lacks_is_never_given_to_the_model(tmp_path):
+    # A session that the catalog lacks counts as Positron's (C1.6), since the gateway cannot tell whose work it is.
+    ctx, model = modelled(tmp_path, lambda turn: 0.92)
+    sources = bound(T0, discussion=WAITS)
+    assert sources.sessions == {}
+    engine = Engine(ctx, sources)
+    ticks(engine, sources)
+    assert get_item(ctx.db, CHAT)["positron"] is True
+    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "nothing_asked")
+    answered(ctx, model)
+    assert model.started == [] and meta_get(ctx.db, VERDICTS) is None
+
+
+def test_a_chat_stored_personal_whose_session_has_left_the_catalog_is_never_given_to_the_model(tmp_path):
+    # The stored flag says what the session was when the chat was last shaped; the catalog says what it is now.
+    ctx, model = modelled(tmp_path, lambda turn: 0.92)
+    chat = chat_of(ctx, BOUND, ask=None)
+    assert chat["positron"] is False and chat["asker"]["session_id"] == BOUND
+    listed = {BOUND: dataclasses.replace(SESSIONS[ARES], id=BOUND)}
+    assert asks(ctx, chat, WAITS.context, sessions={}) is False            # the fixed rule, at once
+    assert asks(ctx, chat, WAITS.context) is False                         # nor with no catalog to ask
+    assert model.started == [] and ctx.asks._wanted == {}
+    assert asks(ctx, chat, WAITS.context, sessions=listed) is None        # listed now: its reading is asked for
+    assert list(ctx.asks._wanted) == [digest_of(WAITS.context)]
+    # In the tick: the chat is open and personal, its session in no listing, and its newest turn only reports.
+    ctx, model = modelled(tmp_path / "tick", lambda turn: 0.92)
+    put_item(ctx.db, {**chat_of(ctx, BOUND, ask=None), "since": ts(T0 - 3600)}, T0, ctx.tag_key)
+    message = blank_message(CHAT, None, "agent", ts(T0 - 3600))
+    message.update(text=WAITS.context)
+    put_message(ctx.db, message, T0, "disc:said", False)
+    engine = Engine(ctx, listing(T0, sessions={}, reachable=False))
+    ticks(engine, listing(T0, sessions={}, reachable=False), listing(T0 + 5, sessions={}, reachable=False))
+    answered(ctx, model)
+    assert model.started == []
+    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "nothing_asked")
 
 
 def test_the_development_gateway_never_calls_the_model_whatever_it_is_given(tmp_path):
@@ -635,7 +691,7 @@ def test_with_no_reader_or_with_the_key_off_the_fixed_rule_decides_at_once(tmp_p
 # Rule 12 (John's rule 4): a notice stays only while what it reports is still true, and an event's notice no longer
 # than a day. The security notices and any condition that is still open are exempt (the coordinator's ruling 5).
 
-from agent_inbox.currency import NOTICE_DAY_S, SECURITY_CHECKS  # noqa: E402
+from agent_inbox.currency import NEVER_EXPIRE, NOTICE_DAY_S, SECURITY_CHECKS  # noqa: E402
 from agent_inbox.health import Notices  # noqa: E402
 from agent_inbox.readers.scanstate import StateView, parse_pass  # noqa: E402
 from tests import test_engine_withdraw as W  # noqa: E402
@@ -650,13 +706,13 @@ def noticed(tmp_path):
 
 def test_an_events_notice_leaves_as_expired_once_it_is_a_day_old(tmp_path):
     ctx, engine, notices = noticed(tmp_path)
-    notice = notices.once("not-applied", T0, q_id="nix-4", key="B")
+    notice = notices.once("ha-unsent", T0, n=2)
     ticks(engine, listing(T0 + 5), listing(T0 + DAY - 5))
     assert state_of(ctx, notice["id"]) == ("open", "rest", None)
     ticks(engine, listing(T0 + DAY + 5))
     assert state_of(ctx, notice["id"]) == ("cleared", None, "expired")
     assert get_item(ctx.db, notice["id"])["reason"]["text"] == "Expired 14:20"   # hera's zone, the day after
-    again = notices.once("not-applied", T0 + DAY + 10, q_id="nix-5", key="A")    # the next event is its own notice
+    again = notices.once("ha-unsent", T0 + DAY + 10, n=1)                        # the next event is its own notice
     ticks(engine, listing(T0 + DAY + 15))
     assert state_of(ctx, again["id"]) == ("open", "rest", None) and again["id"] != notice["id"]
 
@@ -701,6 +757,15 @@ def test_a_security_notice_never_expires_open_settled_or_an_events(tmp_path, che
     assert state_of(ctx, notice["id"]) == ("open", "rest", None)
 
 
+def test_the_notice_of_an_answer_that_was_not_applied_never_expires(tmp_path):
+    # The coordinator's ruling on the review of 8c4abc88: John's answer did not take, and he must come to know it.
+    assert "not-applied" in NEVER_EXPIRE and NEVER_EXPIRE == (*SECURITY_CHECKS, "not-applied")
+    ctx, engine, notices = noticed(tmp_path)
+    notice = notices.once("not-applied", T0, q_id="nix-4", key="B")
+    ticks(engine, listing(T0 + 5), listing(T0 + DAY + 5), listing(T0 + 9 * DAY))
+    assert state_of(ctx, notice["id"]) == ("open", "rest", None)
+
+
 def test_a_notice_that_a_mark_read_holds_is_not_judged(tmp_path):
     ctx, engine, notices = noticed(tmp_path)
     notice = notices.once("ha-unsent", T0, n=2)
@@ -730,17 +795,50 @@ def test_a_page_whose_condition_the_passes_still_report_stays_however_old_it_is(
     assert [state_of(ctx, page)[0] for page in (W.STALL, W.ERROR, W.STALE)] == ["open", "open", "open"]
 
 
-def test_a_page_that_no_pass_lists_any_more_expires_after_a_day_where_no_clean_read_cleared_it(tmp_path):
-    # The pass no longer lists the error or the stale STATUS, but it read neither place cleanly, so rule 6 says
-    # nothing: the scanner no longer reports them, and a day on they leave. A stall stands until its pane moves.
+def unseen(now, raw):
+    """A tick's sources whose pass is `raw`, read at an earlier tick: rule 6, which reads a new pass only, says
+    nothing of it, as after a restart."""
+    sources = passed(now, raw)
+    sources.state_changed = False
+    return sources
+
+
+def test_a_page_that_a_clean_pass_no_longer_lists_expires_after_a_day_where_rule_6_did_not_clear_it(tmp_path):
+    # The pass read both places cleanly and lists neither the error nor the stale STATUS, and rule 6 never saw it
+    # as a new pass: the scanner no longer reports them, and a day on they leave. A stall stands until its pane moves.
+    ctx, engine = pages(tmp_path)
+    gone = {**W.RAW, **W.LATER, "steward_alerts": [], "stalled_sessions": [], "errors": []}
+    ticks(engine, unseen(W.T0 + 90, gone))
+    assert [state_of(ctx, page)[0] for page in (W.STALL, W.ERROR, W.STALE)] == ["open", "open", "open"]
+    ticks(engine, unseen(W.T0 + DAY + 90, gone))
+    assert state_of(ctx, W.ERROR) == state_of(ctx, W.STALE) == ("cleared", None, "expired")
+    assert state_of(ctx, W.STALL) == ("open", "rest", None)
+
+
+def test_a_page_never_expires_on_a_pass_that_could_not_read_its_place_and_stands_when_it_is_listed_again(tmp_path):
+    # An error page on a host, three days old: one pass cannot list that host, and so lists no page there, and
+    # cannot check the stewards. It says nothing of either page; the next pass lists them again.
     ctx, engine = pages(tmp_path)
     unclean = [{"where": "clio/list", "error": "refused"}, {"where": "steward_status", "error": "boom"}]
     gone = {**W.RAW, **W.LATER, "steward_alerts": [], "stalled_sessions": [], "errors": unclean}
-    ticks(engine, passed(W.T0 + 90, gone))
+    for sources in (passed(W.T0 + 3 * DAY, gone), unseen(W.T0 + 3 * DAY + 5, gone), unseen(W.T0 + 9 * DAY, gone)):
+        ticks(engine, sources)
+        assert [state_of(ctx, page)[0] for page in (W.STALL, W.ERROR, W.STALE)] == ["open", "open", "open"]
+    ticks(engine, passed(W.T0 + 9 * DAY + 60, {**W.RAW, "timestamp": "2026-11-16T14:22:00",
+                                               "completed_at": "2026-11-16T14:22:30"}))
     assert [state_of(ctx, page)[0] for page in (W.STALL, W.ERROR, W.STALE)] == ["open", "open", "open"]
-    ticks(engine, passed(W.T0 + DAY + 90, gone))
-    assert state_of(ctx, W.ERROR) == state_of(ctx, W.STALE) == ("cleared", None, "expired")
-    assert state_of(ctx, W.STALL) == ("open", "rest", None)
+
+
+@pytest.mark.parametrize("errors,kept,left", [
+    ([{"where": "clio/list", "error": "refused"}], W.ERROR, W.STALE),          # the error's host was not listed
+    ([{"where": "steward_status", "error": "boom"}], W.STALE, W.ERROR),        # the stewards were not checked
+])
+def test_only_the_page_whose_own_place_was_not_read_is_kept_by_that(tmp_path, errors, kept, left):
+    ctx, engine = pages(tmp_path)
+    gone = {**W.RAW, **W.LATER, "steward_alerts": [], "stalled_sessions": [], "errors": errors}
+    ticks(engine, unseen(W.T0 + 90, gone), unseen(W.T0 + DAY + 90, gone))
+    assert state_of(ctx, kept) == ("open", "rest", None)
+    assert state_of(ctx, left) == ("cleared", None, "expired")
 
 
 def test_with_no_pass_read_no_page_expires(tmp_path):
@@ -826,7 +924,7 @@ def test_the_first_tick_after_the_upgrade_closes_dozens_at_once_and_notifies_for
 # The coordinator's ruling 11: the reply to a message that John himself sent from the app always brings the chat
 # back, on every route, and rule 11 does not judge the chat while that reply is its newest agent turn.
 
-from agent_inbox.currency import answers_john  # noqa: E402
+from agent_inbox.currency import answers_john, waits_on_held  # noqa: E402
 
 APP_EVENT = "app:7c1e2b9a40d3:4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"   # a turn that the app's device made (C8.4)
 HA_EVENT = "app:ha:iphone:5d3e0b2f-9c4e-4a7b-8d2f-3e4f5a6b7c8d"       # and one from a notification's reply
@@ -846,6 +944,37 @@ def test_a_report_only_reply_to_johns_own_message_from_the_app_brings_the_bound_
     assert state_of(ctx, CHAT) == (("open", "rest", None) if back else ("resolved_elsewhere", None, "moved_on"))
     if back:
         assert get_item(ctx.db, CHAT)["ask"] is None and answers_john(ctx.db, get_item(ctx.db, CHAT))
+
+
+def arrivals_of(ctx, item_id=CHAT):
+    return [(row["state"], row["seen_at"]) for row in ctx.db.execute(
+        "SELECT state, seen_at FROM ha_arrivals WHERE item_id = ?", (item_id,))]
+
+
+@pytest.mark.parametrize("event,said,notifies,arrives", [
+    (APP_EVENT, "Done: the append path is settled.", True, True),    # the answer to his own message
+    (HA_EVENT, "Done. Shall I go on?", True, True),
+    ("1435990000000000000", "Done. Shall I go on?", True, False),    # a new question: back, but an item notifies once
+    (APP_EVENT, "Done: the append path is settled.", False, False),  # a chat that does not notify takes no arrival
+])
+def test_the_chat_that_his_answer_brings_back_arrives_again_for_the_notifier_once(tmp_path, monkeypatch, event, said,
+                                                                                 notifies, arrives):
+    # The review of 8c4abc88, finding 7: the answer he waited for is notified as an arrival is. A discussion's chat
+    # is blocking by nothing of its own (C7.8), so one that notifies, as a declaration makes one, is stood in for.
+    from agent_inbox import withdrawal
+    if notifies:
+        monkeypatch.setattr(withdrawal, "level_of", lambda item: "blocking" if item["stream"] is not None else None)
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, bound(T0))
+    working = turn(event, T0 + 4, "native:r2", state="waiting")
+    ticks(engine, bound(T0), bound(T0 + 5, [working]))
+    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "moved_on") and arrivals_of(ctx) == []
+    done = dataclasses.replace(working, state="done", result=said)
+    ticks(engine, bound(T0 + 10, [done]))
+    assert state_of(ctx, CHAT) == ("open", "rest", None)
+    assert arrivals_of(ctx) == ([("waiting", T0 + 10)] if arrives else [])
+    ticks(engine, bound(T0 + 15, [done]), bound(T0 + 20, [done]))
+    assert arrivals_of(ctx) == ([("waiting", T0 + 10)] if arrives else [])   # once
 
 
 def test_the_chat_that_holds_his_answer_still_leaves_when_the_session_goes_on_and_when_it_says_more(tmp_path):
@@ -912,6 +1041,153 @@ def test_a_chat_out_as_moved_on_comes_back_when_johns_turn_ends_held_with_no_rep
     assert (johns_message["delivery"]["state"], johns_message["delivery"]["line"]) == (f"held_{hold.replace('-', '_')}",
                                                                                       line)
     assert stream_events(ctx)[-1] == (CHAT, "open")
+
+
+def returned(tmp_path, hold="no-reply"):
+    """A chat that left as `moved_on` under John's message and came back when that turn ended held; its held turn."""
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, bound(T0))
+    working = turn(APP_EVENT, T0 + 4, "native:r2", state="waiting")
+    ticks(engine, bound(T0), bound(T0 + 5, [working]))
+    held = dataclasses.replace(working, state="held", hold=hold)
+    ticks(engine, bound(T0 + 3700, [held]), bound(T0 + 3705, [held]))
+    assert state_of(ctx, CHAT) == ("open", "rest", None)
+    return ctx, engine, held
+
+
+STILL = read_of("pending", "native:r2", human="native:r2")    # the session, still at work on his own message
+
+
+@pytest.mark.parametrize("hold", ["no-reply", "uncertain", "not-sent"])
+def test_the_return_lasts_while_the_session_is_still_at_work_on_the_request_that_was_held(tmp_path, hold):
+    # "Still answering his own message" is not "went on": rule 5's next reads find the session at work under the
+    # request the chat knows, and the hold's line stays on the page.
+    ctx, engine, held = returned(tmp_path, hold)
+    first = slot_after(CHAT, T0 + 3705)
+    for n in range(4):
+        ticks(engine, bound(first + 60 * n, [held], STILL))
+        assert state_of(ctx, CHAT) == ("open", "rest", None), n
+    assert len(engine.sources.calls) > 0                      # the read was made, and judged
+
+
+def test_the_return_lasts_through_a_restart_that_loses_what_rule_5_had_read(tmp_path):
+    ctx, engine, held = returned(tmp_path)
+    first = slot_after(CHAT, T0 + 3705)
+    ticks(engine, bound(first, [held], STILL))
+    again = Engine(ctx, bound(first + 5, [held]))             # a new process: `_chat_said` and the read times are gone
+    assert again._chat_said == {}
+    for n in range(1, 4):
+        ticks(again, bound(first + 60 * n, [held], STILL))
+        assert state_of(ctx, CHAT) == ("open", "rest", None), n
+    done = read_of("completed", "native:r2", human="native:r2", message="m-9")
+    ticks(again, bound(first + 300, [held], done), bound(first + 360, [held], done))
+    assert state_of(ctx, CHAT) == ("open", "rest", None)      # and at rest under it, as before
+
+
+def test_once_the_agent_has_spoken_after_the_held_message_the_session_going_on_takes_the_chat_as_before(tmp_path):
+    ctx, engine, held = returned(tmp_path)
+    asked = turn("1435990000000000001", T0 + 3800, "native:r3", result="The index is rebuilt. Shall I go on?")
+    ticks(engine, bound(T0 + 3810, [held, asked]))
+    assert state_of(ctx, CHAT) == ("open", "rest", None)
+    at = slot_after(CHAT, T0 + 3810)
+    ticks(engine, bound(at, [held, asked], read_of("pending", "native:r3", human="native:r3")))
+    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "moved_on")
+
+
+# Under the marker `handover` the director's recovery post for that hold, a `shown:` row, is the chat's newest agent
+# message: it is the late answer to his own message, and rule 11 does not judge it.
+
+from agent_inbox.copycaps import Capabilities  # noqa: E402
+from agent_inbox.readers.discussions import Row  # noqa: E402
+from agent_inbox.shape.chats import shown_digest  # noqa: E402
+from tests.helpers import set_capabilities  # noqa: E402
+
+LATE = "The append path is settled, and nothing else changed."
+
+
+def shown_row(event, words=LATE, at=T0 + 3900):
+    return Row(kind="shown", discussion=DISCUSSION.id, digest=shown_digest(event, words), request="native:r2",
+               context=words, created=at, posted=True)
+
+
+@pytest.mark.parametrize("event,stays", [(APP_EVENT, True), (HA_EVENT, True), ("1435990000000000000", False)])
+def test_the_recovery_post_of_a_held_turn_of_his_from_the_app_answers_him_though_it_only_reports(tmp_path, event,
+                                                                                               stays):
+    ctx = make_ctx(tmp_path)
+    set_capabilities(ctx, Capabilities(r1=True, r2=True, handover=True))
+    engine = Engine(ctx, bound(T0))
+    working = turn(event, T0 + 4, "native:r2", state="waiting")
+    ticks(engine, bound(T0), bound(T0 + 5, [working]))
+    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "moved_on")
+    held = dataclasses.replace(working, state="held", hold="no-reply")
+    ticks(engine, bound(T0 + 3700, [held]), bound(T0 + 3705, [held]))
+    assert state_of(ctx, CHAT) == ("open", "rest", None)
+    late = dataclasses.replace(DISCUSSION, rows=(shown_row(event),))
+    ticks(engine, *(bound(T0 + 3905 + 5 * n, [held], discussion=late) for n in range(3)))
+    key, newest = newest_message(ctx.db, CHAT, "agent")
+    assert key == f"shown:{DISCUSSION.id}:{shown_digest(event, LATE)}" and newest["text"] == LATE
+    chat = get_item(ctx.db, CHAT)
+    assert chat["ask"] is None                                    # it only reports
+    assert answers_john(ctx.db, chat) is stays
+    # A turn that he wrote on Discord is no message from the app: its late answer is judged as any report is.
+    assert state_of(ctx, CHAT) == (("open", "rest", None) if stays else ("resolved_elsewhere", None, "nothing_asked"))
+
+
+def test_under_the_handover_the_return_lasts_after_the_recovery_post_has_landed(tmp_path):
+    # The re-review's required case: his turn held with no reply, the chat back; the director's recovery post, a
+    # `shown:` row, lands; rule 5 then reads the session still at work under his request. The recovery post is the
+    # director's word about the hold and not the session's next turn: it does not end the wait.
+    ctx = make_ctx(tmp_path)
+    set_capabilities(ctx, Capabilities(r1=True, r2=True, handover=True))
+    engine = Engine(ctx, bound(T0))
+    working = turn(APP_EVENT, T0 + 4, "native:r2", state="waiting")
+    ticks(engine, bound(T0), bound(T0 + 5, [working]))
+    held = dataclasses.replace(working, state="held", hold="no-reply")
+    ticks(engine, bound(T0 + 3700, [held]), bound(T0 + 3705, [held]))
+    assert state_of(ctx, CHAT) == ("open", "rest", None)
+    late = dataclasses.replace(DISCUSSION, rows=(shown_row(APP_EVENT),))
+    ticks(engine, bound(T0 + 3905, [held], discussion=late), bound(T0 + 3910, [held], discussion=late))
+    assert newest_message(ctx.db, CHAT, "agent")[0].startswith("shown:")
+    assert waits_on_held(ctx.db, get_item(ctx.db, CHAT))
+    first = slot_after(CHAT, T0 + 3910)
+    for n in range(4):                                        # the later ticks: still at work on his own message
+        ticks(engine, bound(first + 60 * n, [held], STILL, discussion=late))
+        assert state_of(ctx, CHAT) == ("open", "rest", None), n
+    assert any(call[0] == "question" for call in engine.sources.calls)
+    # The session's own next turn does end it: a reply that the worker matched, or any message that is no shown row.
+    asked = turn("1435990000000000001", first + 300, "native:r3", result="The index is rebuilt. Shall I go on?")
+    ticks(engine, bound(first + 310, [held, asked], discussion=late))
+    assert waits_on_held(ctx.db, get_item(ctx.db, CHAT)) is False
+
+
+def test_a_shown_row_answers_him_only_by_the_digest_of_a_held_turn_of_his_own(tmp_path):
+    ctx = make_ctx(tmp_path)
+    chat = chat_of(ctx, ARES, ask=None)
+    key = f"shown:{DISCUSSION.id}:{shown_digest(APP_EVENT, LATE)}"
+
+    def stored(source_key, sender, at, text, state=None):
+        message = blank_message(chat["id"], None, sender, ts(at))
+        message.update(text=text, delivery=None if state is None else delivery(state, None))
+        put_message(ctx.db, message, at, source_key, False)
+
+    stored(key, "agent", T0 + 50, LATE)
+    assert answers_john(ctx.db, chat) is False                    # no turn of his at all
+    stored("turn:1435990000000000000", "john", T0 + 1, "Go on.", "held_no_reply")
+    assert answers_john(ctx.db, chat) is False                    # a held turn, but written on Discord
+    stored(f"turn:{HA_EVENT}", "john", T0 + 2, "Go on.", "held_no_reply")
+    assert answers_john(ctx.db, chat) is False                    # from the app, but the row is another turn's
+    stored(f"turn:{APP_EVENT}", "john", T0 + 3, "Go on.", "replied")
+    assert answers_john(ctx.db, chat) is False                    # the turn it names was not held
+    stored(f"turn:{APP_EVENT}", "john", T0 + 3, "Go on.", "held_uncertain")
+    assert answers_john(ctx.db, chat) is True and asks(ctx, chat) is True
+    assert answers_john(ctx.db, chat, f"shown:{DISCUSSION.id}:0123456789abcdef") is False   # another row's digest
+    # The digest is over the words as the director wrote them, which the caller gives where the sanitizer changed
+    # what the store holds of them.
+    raw = "The key was ghp_" + "a1B2" * 9 + ", and nothing else changed."
+    masked = f"shown:{DISCUSSION.id}:{shown_digest(APP_EVENT, raw)}"
+    stored(masked, "agent", T0 + 60, sanitize(raw))
+    assert sanitize(raw) != raw and answers_john(ctx.db, chat) is False
+    assert answers_john(ctx.db, chat, words=raw) is True
 
 
 def test_a_chat_that_john_put_down_stays_down_when_his_turn_ends_held(tmp_path):

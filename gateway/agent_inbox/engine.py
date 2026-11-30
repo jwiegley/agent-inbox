@@ -99,6 +99,7 @@ from agent_inbox.executors.steward import answer_in_call, sent_answer, settle, s
 from agent_inbox.ids import STEWARD
 from agent_inbox.lifecycle import ESCAPES_KEPT, close, reopen, stream_of
 from agent_inbox.logrule import log_event
+from agent_inbox.piasks import NativeAsks
 from agent_inbox.readers.catalog import REMOTE_TIMEOUT_S, Session
 from agent_inbox.readers.discussions import ACTIVE, Discussion, Turn
 from agent_inbox.readers.routerstore import RouterRow
@@ -217,8 +218,9 @@ class _Card:
     pane_read: bool = False
 
 
-class Engine(Withdrawal, Declared, Currency):
-    """Registration over the sources, with the judging of the declared questions that wait (`Declared`), and then
+class Engine(Withdrawal, Declared, Currency, NativeAsks):
+    """Registration over the sources, with the judging of the declared questions that wait (`Declared`) and the Pi
+    sessions' pending `ask_user` calls (`NativeAsks`), and then
     withdrawal (`Withdrawal`) and the rules of currency (`Currency`), a tick at a time. What it keeps between ticks is
     in memory and costs nothing to lose:
     each card's snapshot and transcript read, each steward's last response, each chat's inputs, when each session was
@@ -229,6 +231,7 @@ class Engine(Withdrawal, Declared, Currency):
         super().__init__()
         self._declared_begin()
         self._currency_begin()
+        self._native_begin()
         self.ctx = ctx
         self.sources = sources
         # Each is called with an item's id and C3.1's winner, or None, when an item leaves `open`, `held` or `sending`
@@ -304,8 +307,10 @@ class Engine(Withdrawal, Declared, Currency):
         catalog (`_follow_chats`), and the snapshot registered source by source, the declared questions that wait
         judged once the cards are registered, whether or not the router's store was read
         (`Declared._judge_declarations`, C8.12), the pages of a pass whenever
-        `state.json` changed and again while one of them waits for its host's first listing (`_pages_wait`), and after
-        them the decision-89 signal's reading of the stewards' lines (`_observe_steward_lines`); while the
+        `state.json` changed and again while one of them waits for its host's first listing (`_pages_wait`), then the
+        Pi sessions' pending `ask_user` calls as their reader last read them (`NativeAsks._register_native`, C8.13),
+        the sessions that now have a question standing noted for the chats (`Currency._note_questions`),
+        and after them the decision-89 signal's reading of the stewards' lines (`_observe_steward_lines`); while the
         first start lasts, then its count of the stores read (`_first_start`); then the conductor route's replies
         (`_match_replies`), and the steward answers that they and the stewards' files, read again after them, settle
         (`_settle_steward_answers`); then the declared polls' answers whose executor was cut off
@@ -335,6 +340,11 @@ class Engine(Withdrawal, Declared, Currency):
         if ((snap.state_changed or self._pages_wait) and snap.state is not None
                 and snap.state.pass_result is not None):
             self._register_pages(snap)
+        try:
+            self._register_native(snap)
+        except Exception as error:  # a source of its own: its failure stops no other's registration
+            log_event("engine.native_failed", error=type(error).__name__.lower())
+        self._note_questions(snap)
         self._observe_steward_lines(snap)
         if snap.discussions is not None:
             await self._register_chats(snap)

@@ -240,6 +240,14 @@ def _remote_names(data: object) -> list[str] | None:
     return list(dict.fromkeys(name for name in names if isinstance(name, str) and _REMOTE_NAME.fullmatch(name)))
 
 
+def _remote_destinations(data: object) -> dict[str, str]:
+    """Where ssh reaches each remote that `remote list --json` names, its row's `host` (`host` or `user@host`), by
+    the remote's name: what agent-deck's own calls of the remote go to. A row with no such text gives none."""
+    rows = [row for row in data if isinstance(row, dict)] if isinstance(data, list) else []
+    return {row["name"]: row["host"] for row in rows if isinstance(row.get("name"), str)
+            and _REMOTE_NAME.fullmatch(row["name"]) and isinstance(row.get("host"), str) and row["host"]}
+
+
 def _remote_listing(result: RunResult, name: str) -> dict[str, Session] | None:
     """A remote's sessions by id; None when its call failed: it did not exit 0, printed no envelope, reported an error,
     or printed an envelope that cannot be read, as after agent-deck changes its format. Such an envelope has no
@@ -305,6 +313,7 @@ class Catalog:
         self._local: dict[str, Session] = {}  # hera's last good listing
         self._remote: dict[str, dict[str, Session]] = {}  # each remote's, in the order agent-deck names them
         self._hosts: dict[str, HostState] = {}
+        self._destinations: dict[str, str] = {}  # by remote: where ssh reaches it, as `remote list` last said
         self._conductors: list[str] = []  # the conductors' names, as `conductor status` last named them
         self._conductors_enabled = False  # whether it last said they are enabled; not before it has said
         self._conductors_at: float | None = None  # when `conductor status` was last read; None before it has been
@@ -343,6 +352,7 @@ class Catalog:
         if names is None:
             log_event("catalog.remote_list_failed", code=listed.code, timed_out=listed.timed_out)
             return
+        self._destinations = _remote_destinations(listed.data)
         async with asyncio.TaskGroup() as group:
             calls = [group.create_task(self._call(["remote", "sessions", name, "--json", "--with-errors"],
                                                   REMOTE_TIMEOUT_S)) for name in names]
@@ -399,6 +409,12 @@ class Catalog:
                 if mine[session.id] is session:
                     rows[session.host].append(session)
         return [(host, sessions) for host, sessions in rows.items() if host in self._hosts]
+
+    def destination(self, host: str) -> str | None:
+        """Where ssh reaches the remote `host`, as agent-deck's `remote list` last named it (`host` or `user@host`);
+        None for hera, for a remote that is not named, and for one whose row gave none. The reader of Pi's session
+        files reads a remote's through it (`readers.pinative`; C8.13)."""
+        return self._destinations.get(host)
 
     def conductors_at(self) -> float | None:
         """The clock's time at the last `conductor status` read that was got; None before one."""

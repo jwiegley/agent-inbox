@@ -2805,6 +2805,93 @@ def test_the_reply_to_johns_own_message_brings_the_chat_back_whether_or_not_it_a
     assert get_item(ctx.db, STEWARD_CHAT)["state"] == "open"          # no rule takes his answer out as asking nothing
 
 
+def arrivals_of(ctx, item_id=None):
+    return [(row["state"], row["seen_at"]) for row in ctx.db.execute(
+        "SELECT state, seen_at FROM ha_arrivals WHERE item_id = ?", (item_id or STEWARD_CHAT,))]
+
+
+def test_the_chat_that_the_reply_to_his_own_message_brings_back_arrives_again_for_the_notifier_once(tmp_path):
+    # The review of 8c4abc88, finding 7: the answer he waited for is notified as an arrival is.
+    ctx, d = sent_message(tmp_path)
+    chat = close(get_item(ctx.db, STEWARD_CHAT), "resolved_elsewhere", "moved_on", float(NOW), ctx.cfg.tz)
+    blocking = {"value": True, "how": "declared", "blocks": None}      # a chat that notifies, as a declaration makes one
+    put_item(ctx.db, {**chat, "blocking": blocking}, float(NOW), ctx.tag_key)
+    assert arrivals_of(ctx) == []
+    ctx.run = answering(ctx.calls, transcript=completed("Paused."))
+    assert run(match_replies(ctx, NOW + 30)) == 1
+    assert get_item(ctx.db, STEWARD_CHAT)["stream"] == "blocking"
+    assert arrivals_of(ctx) == [("waiting", NOW + 30)]
+    tick_once(ctx, NOW + 35)
+    tick_once(ctx, NOW + 40)
+    assert arrivals_of(ctx) == [("waiting", NOW + 30)]                 # once: no later tick arrives it again
+
+    ctx, d = sent_message(tmp_path / "quiet")                          # a chat that does not notify takes no arrival
+    chat = close(get_item(ctx.db, STEWARD_CHAT), "resolved_elsewhere", "moved_on", float(NOW), ctx.cfg.tz)
+    put_item(ctx.db, chat, float(NOW), ctx.tag_key)
+    ctx.run = answering(ctx.calls, transcript=completed("Paused."))
+    assert run(match_replies(ctx, NOW + 30)) == 1
+    assert get_item(ctx.db, STEWARD_CHAT)["stream"] == "rest" and arrivals_of(ctx) == []
+
+
+def test_a_reply_does_not_bring_a_discussions_chat_back_beside_a_question_of_its_session_that_stands(tmp_path):
+    # The re-review's minor 4: a chat that a question took out is `superseded`, as one that a declared poll took
+    # out is, and the reply reopened it while the card stood, for the next tick to close it again.
+    from agent_inbox.currency import QUESTION_QUIET_S, UNDER_QUESTION
+    from agent_inbox.engine import Engine
+    from agent_inbox.store import events_after, meta_get
+    from tests.fakes import FakeSources
+    from tests.helpers import session_item
+    ctx, d = sent_message(tmp_path)
+    session = steward_session(ctx)
+    put_item(ctx.db, {**get_item(ctx.db, STEWARD_CHAT), "source": "discussion"}, float(NOW), ctx.tag_key)
+    card = session_item(ctx, "qna:00000000aaaa", "poll", "menu", session.id, ts(NOW), stream="blocking")
+    ctx.engine = engine = Engine(ctx, None)
+
+    def tick(at):
+        ctx.clock.t = at
+        engine.sources = FakeSources(now=at, router_rows=None, stewards={}, hosts={}, discussions=None)
+        run(engine.tick())
+
+    def in_stream(after):
+        return [event["data"]["state"] for event in events_after(ctx.db, after, 500) if event["type"] == "item"
+                and event["data"]["id"] == STEWARD_CHAT and event["data"]["stream"] is not None]
+    tick(NOW + 5)                                                      # the card stands: the chat leaves under it
+    left = get_item(ctx.db, STEWARD_CHAT)
+    assert (left["state"], left["reason"]["code"]) == ("resolved_elsewhere", "superseded")
+    since = ctx.db.execute("SELECT MAX(seq) FROM events").fetchone()[0]
+    ctx.run = answering(ctx.calls, transcript=completed("Paused. Shall I resume at noon?"))
+    assert run(match_replies(ctx, NOW + 30)) == 1                      # the reply to his message, under the card
+    chat = get_item(ctx.db, STEWARD_CHAT)
+    assert (chat["state"], chat["stream"], chat["ask"]) == ("resolved_elsewhere", None, "Shall I resume at noon?")
+    assert json.loads(meta_get(ctx.db, UNDER_QUESTION)) == [STEWARD_CHAT]
+    tick(NOW + 35)
+    assert in_stream(since) == []                                      # not once beside the card
+    put_item(ctx.db, close(card, "answered", "answered", NOW + 36, ctx.cfg.tz, key="1", secs=3), NOW + 36,
+             ctx.tag_key)
+    tick(NOW + 40)
+    assert in_stream(since) == []
+    tick(NOW + 35 + QUESTION_QUIET_S)
+    assert get_item(ctx.db, STEWARD_CHAT)["stream"] == "rest" and in_stream(since) == ["open"]
+
+
+def test_a_reply_that_brings_no_chat_back_and_one_to_a_continuation_arrive_nothing(tmp_path):
+    blocking = {"value": True, "how": "declared", "blocks": None}
+    ctx, d = sent_message(tmp_path)                                    # the chat is open: the reply brings nothing back
+    put_item(ctx.db, {**get_item(ctx.db, STEWARD_CHAT), "blocking": blocking, "stream": "blocking"}, float(NOW),
+             ctx.tag_key)
+    ctx.run = answering(ctx.calls, transcript=completed("Paused."))
+    assert run(match_replies(ctx, NOW + 30)) == 1
+    assert get_item(ctx.db, STEWARD_CHAT)["stream"] == "blocking" and arrivals_of(ctx) == []
+
+    ctx, d = sent_message(tmp_path / "continuation")                   # a Chat on a menu's typed nothing of his
+    ctx.db.execute("UPDATE conductor_sends SET op = 'chat', message_id = NULL")
+    chat = close(get_item(ctx.db, STEWARD_CHAT), "resolved_elsewhere", "moved_on", float(NOW), ctx.cfg.tz)
+    put_item(ctx.db, {**chat, "blocking": blocking}, float(NOW), ctx.tag_key)
+    ctx.run = answering(ctx.calls, transcript=completed("What would you like to clarify?"))
+    assert run(match_replies(ctx, NOW + 30)) == 1
+    assert get_item(ctx.db, STEWARD_CHAT)["stream"] == "blocking" and arrivals_of(ctx) == []
+
+
 @pytest.mark.parametrize("state,code,back", [("resolved_elsewhere", "moved_on", True),
                                              ("done_for_now", "done_for_now", False)])
 def test_a_stewards_chat_that_left_while_it_worked_on_an_answer_comes_back_with_its_receipt(tmp_path, state, code,

@@ -9,14 +9,22 @@ HTTP error, an answer this module cannot read or a turn longer than CAP, is no r
 decides. `read` never raises.
 
 It is off unless `gateway.toml` says `asks_model = "jev"`, and the development gateway never has it (`config`).
-A Positron item's turn is never given to it (C1.6), which is the caller's to hold to (`currency.asks`), and it is
-never awaited in the engine's tick: `AsksReader` reads in tasks of its own and keeps one verdict for each turn, by
-the SHA-256 of its text, in the store's `meta`, so that a turn is read once and a restart changes no item.
+A Positron item's turn is never given to it (C1.6), nor that of a session the catalog does not list, which is the
+caller's to hold to (`currency.asks`), and it is never awaited in the engine's tick: `AsksReader` reads in tasks of
+its own and keeps the model's verdict for each turn, by the SHA-256 of its text, in the store's `meta`, so that a
+turn the model has read is read once and a restart changes no item.
 
-What leaves the machine is the turn's text, as the store holds it, sanitized at ingestion with credentials masked
-(`sanitize`), the question and the model's name, and nothing else: no title, no host, no session and no item id.
-The director's reader also withholds a turn that carries a secret-looking sign; the gateway has no copy of that
-detector, and rests on its own sanitizer's masks.
+What leaves the machine is the turn's text, as the store holds it, the question and the model's name, and nothing
+else: no title, no host, no session and no item id. And only a turn that carries no secret-looking sign leaves
+at all (`secretsigns.withheld`; the review of 8c4abc88): the sanitizer's masks do not make a text safe to send,
+since a mask keeps a credential's length and, of a long one, its first and last four characters, and the sanitizer
+knows fewer shapes than the director's detector. So a turn that holds a mask, or any shape or marker that the
+director's reader of turns withholds on, is never sent, as there; the fixed rule decides for it at once, as for a
+turn longer than CAP (`sendable`). `request_body` refuses such a turn again, at the wire, whoever calls it.
+
+A call that fails, a timeout, an HTTP error, a login that expired, an answer that cannot be read, keeps no verdict:
+the fixed rule decides for that turn for now, and the model is asked again, no sooner than RETRY_AFTER_S after the
+failure, and never more than CALLS_A_MINUTE times in a minute for all turns together.
 
 The key is the `openrouter-j` entry of Pi's auth file, read at each request as the director reads its own, sent in
 that request's Authorization header and nowhere else: it is in no log line, no exception's text, no stored value
@@ -30,6 +38,7 @@ import os
 import re
 import stat
 import time
+from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,6 +47,7 @@ from typing import TYPE_CHECKING
 import aiohttp
 
 from agent_inbox.logrule import Sha256, log_event
+from agent_inbox.secretsigns import withheld
 from agent_inbox.store import meta_get, meta_set, txn
 
 if TYPE_CHECKING:  # the context's own module needs nothing of this one
@@ -53,8 +63,12 @@ QUESTION = "asks"
 AUTH_FILE = Path.home() / ".config" / "pi" / "agent" / "auth.json"  # Pi's own, which no test reads
 AUTH_ENTRY = "openrouter-j"  # John's word (2026-11-29): the login Pi holds under this name on hera
 USER_AGENT = "agent-inbox-asks/1"
-VERDICTS = "asks_verdicts"  # meta's key: {<SHA-256 of a turn>: [<1 asks, 0 nothing>, <when, Unix seconds>, <by>]}
+VERDICTS = "asks_verdicts"  # meta's key: {<SHA-256 of a turn>: [<1 asks, 0 nothing>, <when, Unix seconds>, "model"]}
 VERDICTS_KEPT_S = 30 * 86400.0  # a verdict is kept as long as an item's content is (design section 12.9)
+VERDICTS_MOST = 1000  # and no more of them than this: the oldest are dropped with a write
+RETRY_AFTER_S = 600.0  # a turn whose call failed is not asked for again sooner than this after the failure
+CALLS_A_MINUTE = 6  # the most calls that are begun in any 60 s, for all turns together
+_BY_MODEL = "model"  # who gave a kept verdict: the model alone, since a failed call keeps none
 _KEY = re.compile(r"[\x21-\x7e]{16,512}")  # printable ASCII only: a header cannot carry a line break
 
 # The director's instructions and criteria for a turn, with two changes: the first sentence says a message where
@@ -139,11 +153,21 @@ def api_key(path: Path) -> str:
     return key.strip()
 
 
+def sendable(turn: str) -> bool:
+    """Whether `turn` may be sent to the model at all: it is no longer than CAP, and carries no secret-looking
+    sign (`secretsigns.withheld`: a mask of the sanitizer's, or a shape or marker of the director's detector). For
+    any other turn nothing would ever come back, so the fixed rule decides at once, and no call is tried."""
+    return len(turn) <= CAP and not withheld(turn)
+
+
 def request_body(turn: str) -> bytes:
     """The request for `turn`, its text unaltered: the turn as the state the question is asked about, the one
-    `score` question, and the model's name. A turn over CAP is a NoReading, `over-cap`, and is not sent."""
+    `score` question, and the model's name. A turn over CAP is a NoReading, `over-cap`, and one that carries a
+    secret-looking sign is a NoReading, `withheld`: neither is sent, since the body of neither is ever made."""
     if len(turn) > CAP:
         raise NoReading("over-cap")
+    if withheld(turn):
+        raise NoReading("withheld")
     return json.dumps({
         "state": {"turn": turn},
         "questions": {QUESTION: {"type": "score", "instructions": INSTRUCTIONS, "criteria": CRITERIA}},
@@ -223,26 +247,33 @@ async def read(turn: str, *, auth_file: Path = AUTH_FILE, endpoint: str = ENDPOI
 
 
 def kept_verdict(db, digest: str) -> bool | None:
-    """The verdict that the store keeps for the turn whose digest is `digest`: whether it asks; None for none."""
+    """The verdict that the store keeps for the turn whose digest is `digest`: whether it asks; None for none. It
+    reads all that the store keeps: for a test and a tool, never for the tick, which asks the reader."""
     kept = _verdicts(db).get(digest)
     return None if kept is None else bool(kept[0])
 
 
-def keep_verdict(db, digest: str, asks: bool, by: str, now: float) -> None:
-    """Keep, in one transaction, the verdict `asks` for the turn `digest`, given `by` the `model` or the fixed
-    `rule`, at `now`, unless one is kept already: the first stands, so that no later reading changes an item.
-    Verdicts older than VERDICTS_KEPT_S are dropped with the write."""
+def keep_verdict(db, digest: str, asks: bool, now: float) -> dict[str, list]:
+    """Keep, in one transaction, the model's verdict `asks` for the turn `digest`, at `now`, unless one is kept
+    already: the first stands, so that no later reading changes an item. Verdicts older than VERDICTS_KEPT_S are
+    dropped with the write, and then the oldest of more than VERDICTS_MOST. It returns all that is then kept."""
     with txn(db):
         kept = _verdicts(db)
         if digest in kept:
-            return
+            return kept
         kept = {name: entry for name, entry in kept.items() if entry[1] >= now - VERDICTS_KEPT_S}
-        kept[digest] = [int(asks), now, by]
+        kept[digest] = [int(asks), now, _BY_MODEL]
+        if len(kept) > VERDICTS_MOST:
+            newest = sorted(kept.items(), key=lambda named: named[1][1])[-VERDICTS_MOST:]
+            kept = dict(newest)
         meta_set(db, VERDICTS, json.dumps(kept, separators=(",", ":")))
+        return kept
 
 
 def _verdicts(db) -> dict[str, list]:
-    """meta's VERDICTS, each entry held to its form; empty where meta has none, or holds something else."""
+    """meta's VERDICTS, each entry held to its form and given by the model; empty where meta has none, or holds
+    something else. An entry that an earlier build kept for the fixed rule, where a call had failed, is none: the
+    model is asked for that turn again."""
     try:
         value = json.loads(meta_get(db, VERDICTS) or "{}")
     except ValueError:
@@ -250,39 +281,65 @@ def _verdicts(db) -> dict[str, list]:
     if not isinstance(value, dict):
         return {}
     return {name: entry for name, entry in value.items()
-            if isinstance(entry, list) and len(entry) == 3 and entry[0] in (0, 1)
+            if isinstance(entry, list) and len(entry) == 3 and entry[0] in (0, 1) and entry[2] == _BY_MODEL
             and isinstance(entry[1], (int, float)) and not isinstance(entry[1], bool)}
 
 
 class AsksReader:
-    """The readings asked for and kept. `verdict` gives what the store keeps for a turn, and, for a turn with none,
-    asks for its reading and gives None: the reading is made in a task of the reader's own, one turn at a time,
-    and is kept when it is back, so that the engine's tick never waits for the model and finds the verdict at a
-    later tick. A turn with no usable answer takes the fixed rule's verdict, which its asker gives with it, and
-    that is kept as the model's would be: one verdict for a turn, whoever gave it."""
+    """The readings asked for and kept. `verdict` gives what is kept for a turn, and, for a turn with none, asks
+    for its reading and gives None: the reading is made in a task of the reader's own, one turn at a time, and is
+    kept when it is back, so that the engine's tick never waits for the model and finds the verdict at a later
+    tick. Only the model's verdict is kept. For a turn that cannot be sent (`sendable`) the fixed rule's verdict,
+    which the asker gives with the turn, is the answer at once; and for a turn whose call failed it is the answer
+    for now, until RETRY_AFTER_S have passed and the turn is asked for again.
+
+    What is kept is read from the store once, at the first asking, and held in memory from then on, each new
+    verdict written through: the reader is the store's one writer of it, and a tick that judges many chats parses
+    nothing. The failures and the times of the last minute's calls are in memory alone: a restart asks again."""
 
     def __init__(self, ctx: "Context", *, auth_file: Path = AUTH_FILE,
                  reading: Callable[..., Awaitable[Reading]] = read) -> None:
         self._ctx = ctx
         self._auth_file = auth_file
         self._read = reading
-        self._wanted: dict[str, tuple[str, bool]] = {}  # by a turn's digest: its text, and the fixed rule's verdict
+        self._kept: dict[str, list] | None = None  # the store's verdicts, once read
+        self._wanted: dict[str, str] = {}  # by a turn's digest: its text, the oldest asked first
+        self._failed: dict[str, float] = {}  # by a turn's digest: when its last call failed
+        self._calls: deque[float] = deque()  # when each call of the last minute began
         self._task: asyncio.Task[None] | None = None
 
     def verdict(self, turn: str, fixed: bool) -> bool | None:
-        """Whether `turn` asks, by the verdict kept for it; None while its reading is still to come, which this
-        call asks for. `fixed` is the fixed rule's verdict, which stands where the model gives no usable answer."""
+        """Whether `turn` asks: the model's verdict where one is kept; `fixed`, the fixed rule's, for a turn that
+        is never sent and, for now, for one whose call failed under RETRY_AFTER_S ago; None while its reading is
+        still to come, which this call asks for."""
         digest = digest_of(turn)
-        kept = kept_verdict(self._ctx.db, digest)
+        if self._kept is None:
+            self._kept = _verdicts(self._ctx.db)
+        kept = self._kept.get(digest)
         if kept is not None:
-            return kept
-        self._wanted.setdefault(digest, (turn, fixed))
+            return bool(kept[0])
+        if not sendable(turn):
+            return fixed
+        failed = self._failed.get(digest)
+        if failed is not None:
+            if self._ctx.clock.now() - failed < RETRY_AFTER_S:
+                return fixed
+            del self._failed[digest]
+        self._wanted.setdefault(digest, turn)
         self._wake()
         return None
 
+    def _may_call(self) -> bool:
+        """Whether a call may begin now: fewer than CALLS_A_MINUTE began in the last 60 s."""
+        now = self._ctx.clock.now()
+        while self._calls and not 0 <= now - self._calls[0] < 60.0:
+            self._calls.popleft()
+        return len(self._calls) < CALLS_A_MINUTE
+
     def _wake(self) -> None:
-        """A task that reads what is wanted, begun unless one runs; with no loop running, the next call begins it."""
-        if not self._wanted or (self._task is not None and not self._task.done()):
+        """A task that reads what is wanted, begun unless one runs or the minute's calls are spent; with no loop
+        running, the next call begins it."""
+        if not self._wanted or (self._task is not None and not self._task.done()) or not self._may_call():
             return
         try:
             self._task = asyncio.get_running_loop().create_task(self._read_wanted())
@@ -290,24 +347,31 @@ class AsksReader:
             self._task = None
 
     async def drain(self) -> None:
-        """Wait until every turn that is wanted now has its verdict: the one task that reads them, begun if need
-        be. For a stop's own wait, and for tests; the tick never calls it."""
+        """Wait until every turn that is wanted now, and that the minute's bound lets be read, has been read: the
+        one task that reads them, begun if need be. For a stop's own wait, and for tests; the tick never calls
+        it."""
         self._wake()
         if self._task is not None:
             await self._task
 
     async def _read_wanted(self) -> None:
-        """Read each turn that is wanted, one at a time, the oldest asked first, and keep its verdict. A turn stays
-        wanted until its verdict is kept, so that a task cancelled at a stop loses none."""
-        while self._wanted:
-            digest, (turn, fixed) = next(iter(self._wanted.items()))
+        """Read each turn that is wanted, one at a time, the oldest asked first, while the minute's bound allows:
+        what it leaves waits for the next asking. The model's verdict is kept; a call that failed keeps none, and
+        is noted with its time. A turn stays wanted until its call is back, so that a task cancelled at a stop
+        loses none."""
+        while self._wanted and self._may_call():
+            digest, turn = next(iter(self._wanted.items()))
+            self._calls.append(self._ctx.clock.now())
             reading = await self._read(turn, auth_file=self._auth_file)
-            by = "rule" if reading.asks is None else "model"
-            keep_verdict(self._ctx.db, digest, fixed if reading.asks is None else reading.asks, by,
-                         self._ctx.clock.now())
+            now = self._ctx.clock.now()
+            if reading.asks is None:
+                self._failed = {name: at for name, at in self._failed.items() if now - at < RETRY_AFTER_S}
+                self._failed[digest] = now
+            else:
+                self._kept = keep_verdict(self._ctx.db, digest, reading.asks, now)
             self._wanted.pop(digest, None)
-            log_event("asks.read", turn=Sha256(digest), by=by, asks=kept_verdict(self._ctx.db, digest),
-                      failure=reading.failure)
+            log_event("asks.read", turn=Sha256(digest), by="rule" if reading.asks is None else "model",
+                      asks=reading.asks, failure=reading.failure)
 
     async def aclose(self) -> None:
         """Cancel the reading under way, and wait until it has gone."""

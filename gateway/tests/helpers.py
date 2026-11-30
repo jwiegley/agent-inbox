@@ -329,7 +329,7 @@ def fake_runner(replies: dict, calls: list) -> Callable[..., Awaitable[RunResult
     than 0, a timeout or a program never started. A call that no key answers is a KeyError: the test's mistake, never
     a program's failure."""
     async def fake(argv: list[str], *, stdin: str | None = None, timeout: float,
-                   env: dict[str, str] | None = None) -> RunResult:
+                   env: dict[str, str] | None = None, max_stdout: int | None = None) -> RunResult:
         calls.append((list(argv), stdin))
         if str(LAUNCHER) in argv:
             key = argv[-1]

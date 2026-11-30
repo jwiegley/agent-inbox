@@ -270,6 +270,8 @@ NOTICE_ASKS: dict[str, str] = {
     "ha-refused": "Notification answer refused: {what}",
     "ha-unsent": "Gateway restarted with {n} unsent notifications",
     "push-down": "Web push down since {time}",  # C7.10: every device that holds a push subscription is in its outage
+    # C8.13: the gateway's ssh cannot read the Pi sessions' files on a remote; keyed for `pi-unread-<host>`
+    "pi-unread": "Pi sessions on {host} unread since {time}: ssh failed",
 }
 # C11.8: the ask of a notice whose `{n}` is 1, for each check whose row gives that form.
 NOTICE_ASKS_ONE: dict[str, str] = {

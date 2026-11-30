@@ -231,8 +231,10 @@ def test_control_effects_are_c11_6():
 
 def test_notice_asks_are_c11_8_for_every_check():
     rows = contract_table("11.8")
-    assert NOTICE_ASKS == {quoted(check)[0].replace("host-<host>", "host"): quoted(ask)[0] for check, ask in rows}
-    assert set(NOTICE_ASKS) == {check.replace("host-<host>", "host") for check in PIPE_CHECKS}
+    def key(check):   # a check of one host is keyed by its word alone
+        return {"host-<host>": "host", "pi-unread-<host>": "pi-unread"}.get(check, check)
+    assert NOTICE_ASKS == {key(quoted(check)[0]): quoted(ask)[0] for check, ask in rows}
+    assert set(NOTICE_ASKS) == {key(check) for check in PIPE_CHECKS}
 
 def test_placeholders_are_the_python_names_the_callers_pass():
     # the tables' own; `already_answered_line` fills the `{device}` of C11.1's winner lines
@@ -600,12 +602,12 @@ def test_each_refusal_stands_where_c11_1_has_it():
     assert list(REFUSALS) == [quoted(row[0])[0] for row in contract_table("11.1")]
 
 
-def test_pipe_checks_are_c0_5s_sixteen():
+def test_pipe_checks_are_c0_5s_seventeen():
     text = CONTRACTS.read_text(encoding="utf-8")
     listed = next(line for line in text.split("\n") if line.startswith("- **The gateway's notice checks**"))
     assert tuple(re.findall(r"`([a-z<>-]+)`", listed.split("):", 1)[1].split(". The episode")[0])) == PIPE_CHECKS
-    assert (PIPE_CHECKS[-5:] == ("ha-down", "ha-limit", "ha-refused", "ha-unsent", "push-down")
-            and len(PIPE_CHECKS) == 16)
+    assert (PIPE_CHECKS[-6:] == ("ha-down", "ha-limit", "ha-refused", "ha-unsent", "push-down", "pi-unread-<host>")
+            and len(PIPE_CHECKS) == 17)
 
 
 def test_ha_unsent_counts_one_notification_in_the_singular():
@@ -682,7 +684,7 @@ def test_web_pushs_three_refusals_its_notice_and_its_tests_line():
     codes = list(REFUSALS)
     assert codes[codes.index("nonce_expired") + 1] == "push_off"
     assert codes[codes.index("invalid_hold") + 1:][:2] == ["push_host_refused", "no_subscription"]
-    assert PIPE_CHECKS[-1] == "push-down" and NOTICE_ASKS["push-down"] == "Web push down since {time}"
+    assert PIPE_CHECKS[-2] == "push-down" and NOTICE_ASKS["push-down"] == "Web push down since {time}"
     assert line(NOTICE_ASKS["push-down"], TZ, time="2026-11-07T22:02:00.000Z") == "Web push down since 14:02"
     notice = shape_pipe("push-down", 1, "Web push down since 14:02", 1794090010.0, "hera", None)
     assert notice["id"] == "pipe:push-down:1" and notice["time_sensitive"]["value"] is True

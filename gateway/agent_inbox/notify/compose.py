@@ -41,7 +41,7 @@ _NONCE_STANDS = "0" * 22  # a nonce's 22 characters, for the measure of a body w
 _GROUP_STANDS = "0" * 16  # a session's group's 16 characters, for the measure of a replacement's line
 
 # C11.5: the reason codes whose text carries a time of its own, and so stands without the ` · {time}`.
-_OWN_TIME = frozenset({"default_applied", "done_for_now", "cleared", "not_applied"})
+_OWN_TIME = frozenset({"default_applied", "done_for_now", "cleared", "not_applied", "expired"})
 # Where `lifecycle.close` printed the default's UTC time in a reason's text, by the reason's code (C1.5's templates):
 # at the end of `default_applied`'s and at the start of `not_applied`'s, so that a time inside the default the text
 # quotes is never taken for it.
@@ -133,7 +133,7 @@ def replacement_text(item: dict, code: str, tz: str, *, origin: str | None = Non
     function's own, where the replacement's link points, and never a value of the line. For `withdrawn`,
     the line of an item closed after its notification, it is the item's `reason.text` as it stands with ` · {time}`
     from the reason's `at`, the time left out where the text carries one of its own: the reason codes
-    `default_applied`, `done_for_now`, `cleared` and `not_applied`, and a Positron item's `dropped`.
+    `default_applied`, `done_for_now`, `cleared`, `not_applied` and `expired`, and a Positron item's `dropped`.
 
     A line that holds a tab or a line break, passes the body's 1,500 characters, or makes the webhook body pass its
     3,000 bytes (`_stands`), as one may from a default it quotes, is given in its Positron form (C7.2), which quotes

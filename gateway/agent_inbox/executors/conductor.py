@@ -161,6 +161,7 @@ from agent_inbox.launch import development_env
 from agent_inbox.lifecycle import reopen, stream_of
 from agent_inbox.logrule import log_event
 from agent_inbox.model import blank_message
+from agent_inbox.notify.policy import arrive_again, level_of
 from agent_inbox.readers.catalog import Session, is_positron
 from agent_inbox.readers.run import RunResult
 from agent_inbox.readers.scanstate import HERA
@@ -1479,7 +1480,10 @@ def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, made: dic
     left as `moved_on` while its session worked on the send comes back with the reply to it, whatever the send, once
     no other send to it waits (C1.8's rule 10). The reply to a write of John's own brings its chat back whether or
     not it asks (the coordinator's ruling 11); only the reply to a continuation that typed nothing of his is held
-    to C1.8's rule 11, and brings back no judged chat that it leaves asking nothing (`currency.asks`).
+    to C1.8's rule 11, and brings back no judged chat that it leaves asking nothing (`currency.asks`). A chat that
+    the reply to a write of his own brings back, and that notifies as it then stands (`notify.policy.level_of`),
+    arrives again for the notifier (`notify.policy.arrive_again`), so that the answer he waited for is notified as
+    an arrival is, once.
 
     A reply that is the response which a declaration standing on the chat has already made the chat's message
     (`_declared_message`), the tick having judged the declaration before it matched the reply, is stored no second
@@ -1526,7 +1530,17 @@ def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, made: dic
                 if not asked:
                     bring_back, chat = False, {**chat, "chat": {**chat["chat"], "parked": asked is None and
                                                                  chat["chat"]["parked"]}}
-            put_item(db, _with_reply(chat, reply, turn, bring_back=bring_back), now, ctx.tag_key)
+            if bring_back and chat["stream"] is None and ctx.engine is not None \
+                    and ctx.engine.question_holds(chat, now):
+                # One row for one question (C1.8): a card or a Pi call's item of the session stands, so the chat
+                # stays out, noted, and comes back by the tick's rules when the question has gone.
+                bring_back = False
+            back = put_item(db, _with_reply(chat, reply, turn, bring_back=bring_back), now, ctx.tag_key)
+            if (chat["stream"] is None and back["stream"] is not None and level_of(back) is not None
+                    and johns_write(row["op"], row["message_id"])):
+                # The reply to a write of John's own brought back his chat, one that notifies: it arrives again
+                # for the notifier, as an item's first arrival does, once (C7.9; the review of 8c4abc88, finding 7).
+                arrive_again(db, back["id"], now)
     _POLL_FAILED.pop(row["send_id"], None)
     _LATE_POLLED.pop(row["send_id"], None)
     return 1

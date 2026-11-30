@@ -55,7 +55,8 @@ again every LISTEN_RETRY_S, and failing at once, before the recovery, when neith
 (C0.1, CC-76), and runs the loops: the engine's tick every 5 s, which checks the copy's stores, matches the
 conductor route's replies, settles the steward answers and John's discussion messages left `sending`, the one
 scheduler of each (ruling F-10); the catalog's three cadences; the fleet collector's two reads of agent-mail; the
-holds; the notifier's step, where there is a notifier; the answer intake's look at what its tasks left (`api.ha.run`),
+holds; the reader of the Pi sessions' own files (`readers.pinative.PiNative.run`, C8.13); the notifier's step, where
+there is a notifier; the answer intake's look at what its tasks left (`api.ha.run`),
 where gateway.toml holds Home Assistant's keys; the refresh results and the pending devices every minute;
 compaction and pruning every hour; and the listeners' retry. It stops on SIGTERM, or SIGINT at a terminal: it stops
 listening first, ending the event streams at once (`end_streams_at_shutdown`), and gives a request still at work
@@ -101,6 +102,7 @@ from agent_inbox.notify.notifier import Notifier, settle_unconfigured
 from agent_inbox.notify.webpush import Vapid
 from agent_inbox.pairing import expire_pending, roster
 from agent_inbox.readers.catalog import Catalog
+from agent_inbox.readers.pinative import PiNative, roots_of
 from agent_inbox.readers.discussions import find_turn
 from agent_inbox.readers.routerstore import read_row
 from agent_inbox.readers.transcripts import Transcripts
@@ -234,6 +236,9 @@ def build_context(cfg: Config, clock: Clock | None = None, *, tls: TlsPaths | No
     ctx.engine = Engine(ctx, ctx.sources)
     if cfg.env == "prod" and cfg.asks_model == "jev":  # never in development, whatever its file says (C1.8, rule 11)
         ctx.asks = AsksReader(ctx)
+    # Pi's own record of each Pi session's open question (C8.13): a remote is read only by production's gateway,
+    # the development fleet's remote being no host that ssh reaches.
+    ctx.pinative = PiNative(ctx, roots=roots_of(cfg), remote=cfg.env == "prod")
     ctx.holds = Holds(ctx)
     ctx.holds.attach(ctx.engine)
     ctx.attach_health(Health(ctx))
@@ -682,6 +687,8 @@ def _loops(ctx: Context, stop: asyncio.Event, listeners: Listeners) -> dict[str,
     catalog's three cadences, hera's sessions every 10 s, each remote's every 60 s and the conductors every 30 s
     (§10.7); the fleet collector's, agent-mail's `channels` every 60 s and its `doctor` every 300 s, the said reads
     still running closed at its end (C3.7; `fleet.FleetCollector.run`); the holds, each applied at its due time; the
+    reader of the Pi sessions' own files, hera's every 10 s and each remote's every 30 s, where the context has one
+    (`readers.pinative.PiNative.run`, C8.13); the
     notifier's step, where the context has a notifier (`Notifier.run`); the answer intake's look at what its tasks
     left, every `api.ha.LOOK_S` (`api.ha.run`), only where gateway.toml holds Home Assistant's keys, a notifier of
     web push alone having no intake; every minute the refresh script's results
@@ -705,6 +712,8 @@ def _loops(ctx: Context, stop: asyncio.Event, listeners: Listeners) -> dict[str,
              "minute": _every(stop, RESULTS_S, ctx.clock, {"read_results": results, "expire_pending": expire}),
              "hour": _every(stop, MAINTENANCE_S, ctx.clock, {"compact": compacted, "prune": pruned}),
              "listeners": _rebind(stop, listeners)}
+    if ctx.pinative is not None:
+        loops["pinative"] = ctx.pinative.run(stop)
     if ctx.notifier is not None:
         loops["notifier"] = ctx.notifier.run(stop)
     if ctx.cfg.ha is not None:

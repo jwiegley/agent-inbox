@@ -44,11 +44,13 @@ from typing import TYPE_CHECKING
 
 from agent_inbox import copycaps
 from agent_inbox.clock import parse_ts, ts, utc_hhmm
-from agent_inbox.currency import human_request, in_flight, went_on
+from agent_inbox.currency import answers_john, human_request, in_flight, waits_on_held, went_on
 from agent_inbox.executors.router import (EXPIRED, answered_reason, body_typed_of_row, call_age, row_winner,
                                           settle_from_row)
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
+from agent_inbox.notify.policy import arrive_again, level_of
+from agent_inbox.piasks import is_native
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.discussions import ACTIVE, Discussion, Turn
 from agent_inbox.readers.routerstore import RouterRow
@@ -143,7 +145,9 @@ class Withdrawal:
     async def _withdraw(self, snap: Snapshot) -> None:
         """The rules, in their order (§4.8, C1.8); the cards that registration noted are done with once rule 5's
         first half has run, and its second, the declared questions' (`declared.Declared._declared_evidence`, which
-        the engine mixes in beside this class), follows it. The rules of currency come last
+        the engine mixes in beside this class), follows it, and then rule 13, the Pi sessions' `ask_user` calls
+        (`piasks.NativeAsks._native_evidence`), before rule 6, so that a missed menu leaves in the tick in which
+        the call's item first asks its session's question. The rules of currency, 9 to 12, come last
         (`currency.Currency._current`)."""
         self._router_left_pending(snap)
         self._superseded_with_continuity(snap)
@@ -152,6 +156,7 @@ class Withdrawal:
         await self._chat_evidence(snap)
         self._new_cards = []
         await self._declared_evidence(snap)
+        self._native_evidence(snap)
         self._notices_clear(snap)
         await self._transcript_watch(snap)
         self._returns(snap)
@@ -484,7 +489,13 @@ class Withdrawal:
         "Nothing enters to leave at once"): one whose session is gone stays out, and so does one whose newest
         agent turn asks nothing, no longer parked, since the turn that parked it is finished; and one whose turn
         is the agent's, or whose reading by the model is still to come, is noted again, and comes back once that
-        turn is finished, or once the reading says that it asks."""
+        turn is finished, or once the reading says that it asks; and one that a question of its session keeps out
+        is noted in the store as well (`Currency._note_taken_out`), so that it comes back when the question has
+        gone though a restart came between (`Currency._question_back`). A chat that comes back with the reply to
+        a message of John's own (`currency.answers_john`; the coordinator's ruling 11), and that notifies as it then stands
+        (`notify.policy.level_of`: blocking or time-sensitive, as a declaration makes a chat), arrives again for
+        the notifier (`notify.policy.arrive_again`), in the write's own transaction, so that the answer he waited
+        for is notified as an arrival is, once (C7.8). A chat that does not notify takes no arrival."""
         written = []
         if snap.discussions is not None:
             discussions, turns = snap.discussions
@@ -509,9 +520,17 @@ class Withdrawal:
                     back = reopen(item)
                     code, waits = self._kept_out(back, snap)
                     if code is None and not waits:
-                        written.append(self._store(back, item, snap.now))
+                        with txn(self.ctx.db):
+                            stored = self._store(back, item, snap.now)
+                            written.append(stored)
+                            if level_of(stored) is not None and answers_john(self.ctx.db, stored, discussions=(
+                                    None if snap.discussions is None else snap.discussions[0])):
+                                # The answer to his own message: an arrival for the notifier, as its first was
+                                arrive_again(self.ctx.db, chat_id, snap.now)
                     elif waits:
                         again.add(chat_id)
+                        if code == "superseded":  # under a question: noted in the store too, against a restart
+                            self._note_taken_out(chat_id, out=True)
                     elif item["chat"]["parked"]:  # the turn that parked it is finished, with nothing to come back for
                         unparked = {**item, "chat": {**item["chat"], "parked": False}}
                         written.append(self._store(unparked, item, snap.now))
@@ -547,8 +566,10 @@ class Withdrawal:
         a newest request that the chat does not know, under a newest human request that it does, is no request of
         John's, and closes the chat `moved_on` in place of `Answered in the pane`; and under a newest request that
         the chat knows, a session at work again, or one that said more and stopped, closes it `moved_on` too, but
-        for a chat that a declaration stands on. No chat leaves as `moved_on` while a write of John's to it is in
-        flight (`currency.in_flight`)."""
+        for a chat that a declaration stands on, and for one that shows a message of John's that ended held and
+        that nothing has answered (`currency.waits_on_held`): its session is then still at work on his own
+        message, which is not a session that went on. No chat leaves as `moved_on` while a write of John's to it
+        is in flight (`currency.in_flight`)."""
         session_id = item["chat"]["session_id"]
         mine, bound, theirs = _chat_of(session_id, discussions, turns)
         if _unjudged(bound, theirs) or not _read_due(item["id"], reads[item["id"]], snap.now):
@@ -576,7 +597,8 @@ class Withdrawal:
             human = human_request(read)
             if human is None or human not in known | own:  # John typed it, or the read cannot say who did
                 return self._close(current, "resolved_elsewhere", "answered_in_pane", snap.now, None)
-        elif self._declared_on(current) or not went_on(read, current, self._chat_said):
+        elif (self._declared_on(current) or waits_on_held(self.ctx.db, current)
+              or not went_on(read, current, self._chat_said)):
             return None
         if in_flight(self.ctx.db, current):
             return None
@@ -768,9 +790,11 @@ class Withdrawal:
     def _held_open(self, item: dict, snap: Snapshot) -> bool | None:
         """Whether the source of a marked-read item still holds its question open, or None while it cannot tell: a
         card's row still `pending` or `publishing`; a steward question that its steward's files close nothing of, its
-        ledger read; a page that the latest pass still lists, and a held key's page that it does not list whose hold
-        its `recovery_holds` still carries, None while that pass's `recovery_holds` is out of its form (C8.10); a
-        missed menu whose session a current listing shows in its menu; and a declared question's `ask:`
+        ledger read; the item of a Pi session's `ask_user` call while the reading of its session's file shows that
+        call pending, None while the reading proves nothing (C8.13); a page that the latest pass still lists, and a
+        held key's page that it does not list whose hold its `recovery_holds` still carries, None while that pass's
+        `recovery_holds` is out of its form (C8.10); a missed menu whose session a current listing shows in its
+        menu; and a declared question's `ask:`
         item while its declaration stands, no read having shown its session moved on (rule 5 has judged it in this
         tick already), and hera's listing holds the session, not `stopped`, None while hera's last listing failed
         (C8.12). A row the read lacks has left the router's window, and holds nothing open. Nothing else returns."""
@@ -787,6 +811,8 @@ class Withdrawal:
             if steward_outcome(item, files, snap.now) is not None:
                 return False
             return None if files.ledger is None else True
+        if kind == "page" and is_native(item):  # a Pi session's `ask_user` call: by its session's own file (C8.13)
+            return self._native_held(item)
         if kind == "page":
             p = None if snap.state is None else snap.state.pass_result
             if p is None:
