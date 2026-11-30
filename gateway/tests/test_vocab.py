@@ -229,6 +229,14 @@ def test_control_effects_are_c11_6():
     assert set(CONTROL_CELLS.values()) == set(rows)
     assert CONTROL_EFFECTS == {control: rows[cell] for control, cell in CONTROL_CELLS.items()}
 
+def test_the_lines_of_a_sessions_own_question_are_c11_14():
+    from agent_inbox.vocab import NATIVE_NOT_SENT, NO_TERMINAL, SEVERAL_CHOICES, SEVERAL_QUESTIONS, TYPED_ANSWER
+    rows = {quoted(row[0])[0]: quoted(row[1])[0] for row in contract_table("11.14")}
+    assert rows == {"several_questions": SEVERAL_QUESTIONS, "several_choices": SEVERAL_CHOICES,
+                    "typed_answer": TYPED_ANSWER, "no_terminal_mark": NO_TERMINAL, **NATIVE_NOT_SENT}
+    assert all(len(text) <= 72 for text in rows.values())
+    assert all(text.startswith("Not sent: ") for text in NATIVE_NOT_SENT.values())
+
 def test_notice_asks_are_c11_8_for_every_check():
     rows = contract_table("11.8")
     def key(check):   # a check of one host is keyed by its word alone
