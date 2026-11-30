@@ -1755,6 +1755,34 @@ describe("the chats of a pairing: this client's own", () => {
     expect(handed.mock.calls).toEqual([[{ messages: [], resynced: false, unread: true }]]);
   });
 
+  // John's item of 2026-11-30: the session keeps one record of the refusals that do not end by themselves, for all its
+  // chats: what hera's health says of the kill switch stands in a chat's composer before any send, a refusal learned in
+  // one chat is every chat's, and hera heard anew lets go of what was learned.
+  it("theChatsShareOneRecordOfWhatStandsAgainstTheirSends", async () => {
+    const b = await following();
+    b.f.on("GET", chatOf(TALK), fixturePage());
+    const model = await opened(b, sample(TALK));
+    expect(view(model).standing).toBeNull();
+    // The kill switch, read from the health of a change: said at once, in the page's own words.
+    const killed = { ...HEALTH, writes: { enabled: false, kill_switch: true, breaker: { tripped: false, since: null, cause: null }, paused: [] } };
+    await b.session.changed(change({ health: killed }));
+    expect(view(model).standing).toBe("Answers paused on hera");
+    await b.session.changed(change({ health: HEALTH }));
+    expect(view(model).standing).toBeNull();
+    // A send hera refuses for its paused path: the reason stands in this chat, and is forgotten once hera is heard anew.
+    const reason = "Answers paused on " + (sample(TALK).chat?.route ?? "") + " until you approve the refresh.";
+    b.f.on("POST", chatOf(TALK), { status: 503, json: { error: { code: "router_drift", reason, args: { path: sample(TALK).chat?.route ?? "" }, retry_after_s: null } } });
+    model.typed("Skip them.");
+    await b.clock.advance(SETTLE_MS);
+    await model.send(tapOn(model));
+    await b.clock.advance(SETTLE_MS);
+    expect([view(model).standing, view(model).line, view(model).draft]).toEqual([reason, null, "Skip them."]);
+    b.session.connectionChanged("backoff", CONNECTION);
+    expect(view(model).standing).toBe(reason);
+    b.session.connectionChanged("live", CONNECTION);
+    expect(view(model).standing).toBeNull();
+  });
+
   it("aSessionThatClosesClosesEveryChatAndOpensNoneAfterwards", async () => {
     const b = await following();
     b.f.on("GET", chatOf(TALK), fixturePage());

@@ -235,15 +235,25 @@
 }
 
 /* The line under the composer, about the last send or the connection: the
-   room of one line always, whatever it holds, cut at its end, so that neither
-   the composer nor Send moves when it comes or goes. */
+   room of one line always, whatever it holds, so that neither the composer
+   nor Send moves when a line of one row comes or goes. A longer one, as
+   hera's reason for a send it refused often is, is read whole: it takes the
+   rows it needs, and is cut nowhere. */
 .chat-line {
   flex: none;
-  height: 1.45em;
+  min-height: 1.45em;
   line-height: 1.45;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+}
+
+/* Why hera would refuse a send now, by a switch that does not end by itself:
+   between the composer and its line while one stands, whole, in the colour
+   of what needs John. */
+.chat-standing {
+  flex: none;
+  line-height: 1.45;
+  color: var(--attention);
+  overflow-wrap: anywhere;
 }
 
 /* A question pinned over the composer (section 8's Chat row): the item

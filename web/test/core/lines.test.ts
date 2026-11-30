@@ -145,6 +145,7 @@ const constants: [string, string][] = [
   ["noThenChatPrompt", "What should the agent do instead?"],
   ["oneLineHint", "One line, at most 2,000 characters"],
   ["answersPaused", "Answers paused on hera"],
+  ["answersPausedBreaker", "Answers paused: too many in a short time. Reset it at hera's terminal: agent-inbox breaker reset."],
   ["updateReady", "Update ready"],
   ["noItemForThatLink", "No item for that link."],
   ["offlineThatItemOpens", "Offline: that item opens when hera answers."],

@@ -57,7 +57,7 @@ import type { OwnReplies } from "../../core/chat/replies";
 import * as L from "../../core/lines";
 import { Button } from "../look/Button";
 import { Chips, Replies } from "./Chips";
-import { Composer } from "./Composer";
+import { Composer, STANDING_ID } from "./Composer";
 
 export interface ChatBottomProps {
   // What the chat's model shows.
@@ -92,6 +92,13 @@ function Line({ line }: { line: string | null }): VNode {
   return <p class="field-status chat-line" role="status" data-testid="chat-line">{line}</p>;
 }
 
+// Why hera would refuse a send now, by a switch that does not end by itself (core/chat/standing.ts): drawn by the
+// field only while one stands, whole, in the tone of what needs John.
+function Standing({ reason }: { reason: string | null }): VNode | null {
+  if (reason === null) return null;
+  return <p class="field-status chat-standing" role="status" id={STANDING_ID} data-tone="attention" data-testid="chat-standing">{reason}</p>;
+}
+
 // The leaving of the chat, named by the view, which says what it writes.
 function Leave({ view, onLeave }: { view: ChatView; onLeave: () => void }): VNode {
   return <Button testid="done-for-now" data={{ leave: leaveWord(view.id) }} busy={view.waits} onClick={onLeave}>{view.leaveTitle}</Button>;
@@ -120,8 +127,9 @@ export function ChatBottom(props: ChatBottomProps): VNode {
         </section>
       ) : (
         <section class="panel">
-          <Composer draft={view.draft} sendable={bottom.type === "send"} sending={props.sending} sendWaits={view.sendWaits} fieldRef={props.composerRef}
-            onTyped={props.onTyped} onFocus={props.onFocus} onBlur={props.onBlur} onSend={props.onSend} />
+          <Composer draft={view.draft} sendable={bottom.type === "send"} sending={props.sending} sendWaits={view.sendWaits} standing={view.standing !== null}
+            fieldRef={props.composerRef} onTyped={props.onTyped} onFocus={props.onFocus} onBlur={props.onBlur} onSend={props.onSend} />
+          <Standing reason={view.standing} />
           <Line line={view.line} />
           <div class="chat-acts">
             {bottom.type === "doneForNow" && <Leave view={view} onLeave={props.onLeave} />}

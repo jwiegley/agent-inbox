@@ -92,6 +92,7 @@ const COMMAND = "/status";
 const CONTROL = "pause";
 const DRAFT = "half a thought, kept";
 // The reasons of the holds that make dev-limited's notices: row 11's, as the runbook has it, and the empty chat's own.
+const REFUSED_TEXT = "A message that hera refuses";
 const ROW11_REASON = "the composer holds a draft";
 const EMPTY_REASON = "the composer holds a second draft";
 
@@ -320,6 +321,53 @@ test("row7AProseQuestionsChat", async ({ fresh }) => {
   await expect.poll(() => lines.delivery(id), { message: "the lines under the message", timeout: REPLY_WAIT_MS }).toContainEqual(expect.stringMatching(ON_ITS_WAY));
   await expect.poll(() => agentsAfter(page, id), { message: "an agent message joins after John's", timeout: REPLY_WAIT_MS }).toBeGreaterThan(0);
   expect(posted(seen)).toHaveLength(1);
+});
+
+// A send that hera refuses with a switch's 503, the answer the test's own: the path's pause for a router that
+// changed (C11.1's `router_drift`), as hera words it (John's item of 2026-11-30). Its reason reads whole by the
+// field, the field keeps the text, and since the pause does not end by itself the reason stands there with Send off,
+// in this chat and in the next one opened, before a word is typed.
+const DRIFT_REASON = "Answers paused on conductor until you approve the refresh.";
+const UNAVAILABLE_LINE = "Failed to load resource: the server responded with a status of 503 (Service Unavailable)";
+
+test("aSendHeraRefusesReadsItsReasonByTheField", async ({ fresh, guard }, info) => {
+  const { page, seen } = await ownDevice(fresh, 0);
+  await openChat(page, PROSE);
+  const composer = page.getByTestId("composer"), send = page.getByTestId("send"), standing = page.getByTestId("chat-standing");
+  await expect(standing).toHaveCount(0);
+  await page.route("**/v1/chats/*/messages", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await route.fulfill({ status: 503, contentType: "application/json",
+      body: JSON.stringify({ error: { code: "router_drift", reason: DRIFT_REASON, args: { path: "conductor" }, retry_after_s: null } }) });
+  });
+  await say(page, REFUSED_TEXT);
+  await expect.poll(() => answered(seen), { timeout: WRITE_WAIT_MS }).toEqual([503]);
+  // The reason stands by the field, once, and the text is John's still.
+  await expect(standing).toHaveText(DRIFT_REASON);
+  await expect(standing).toBeVisible();
+  await expect(page.getByTestId("chat-line")).toHaveText("");
+  await expect(composer).toHaveValue(REFUSED_TEXT);
+  // Whole: no part of it is cut at the column's end, at a phone's width too, and it stands right under the field.
+  expect(await standing.evaluate((element) => [element.scrollWidth <= element.clientWidth, element.scrollHeight <= element.clientHeight,
+    getComputedStyle(element).textOverflow]), "the reason is cut nowhere").toEqual([true, true, "clip"]);
+  const field = await box(composer), said = await box(standing);
+  expect(said.y - (field.y + field.height), "the reason stands right under the field").toBeLessThan(24);
+  expect(said.y + said.height, "the reason is on the screen").toBeLessThanOrEqual(page.viewportSize()?.height ?? 0);
+  // Send is off while it stands, and described by it: nothing more goes.
+  await expect(send).toBeDisabled();
+  await expect(send).toHaveAttribute("aria-describedby", "chat-standing");
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  await expect(standing).toHaveText(DRIFT_REASON);
+  expect(posted(seen)).toHaveLength(1);
+  expect(takeLines(guard, UNAVAILABLE_LINE)).toBe(1);
+  // With INBOX_E2E_SHOTS naming a directory the screen is pictured there, for a reader to look at. A picture is the
+  // test's own doing: to take one Playwright adds a sheet to the page, which the page's policy refuses and reports.
+  // Those lines are taken here, and no other.
+  const shots = process.env["INBOX_E2E_SHOTS"] ?? "";
+  if (shots === "") return;
+  await page.screenshot({ path: shots + "/" + info.project.name + "-chat-refused.png", caret: "initial" });
+  for (const lines of [guard.violations, guard.console])
+    lines.splice(0, lines.length, ...lines.filter((line) => line !== "style-src-elem inline" && !/^Refused to apply a stylesheet\b/.test(line)));
 });
 
 test("row8AQueuedMessageReadsHerasLine", async ({ fresh }) => {

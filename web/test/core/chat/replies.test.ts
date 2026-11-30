@@ -37,7 +37,7 @@ const LIST = ["Go ahead", "Not now", "Show me the whole diff before you commit"]
 function view(over: Partial<ChatView> = {}): ChatView {
   return { id: "chat:e6f7a8b9-1794060000", title: "archive-migrate", navigationTitle: "archive-migrate", positron: false, listed: true, more: false,
     entries: chatEntries(handover, "UTC"), firstUnreadId: null, draft: "", bottom: { type: "doneForNow" }, quickReplies: [], liveLine: null, prompt: null, line: null,
-    leaveTitle: "Done for now", queued: false, offersPane: false, waits: false, sendWaits: false, ...over };
+    leaveTitle: "Done for now", queued: false, offersPane: false, waits: false, sendWaits: false, standing: null, ...over };
 }
 
 // John's message of the handover chat in the state `state`.
@@ -101,6 +101,9 @@ describe("the chat's own chips", () => {
       expect(chipsWait(view({ ...chips, entries: chatEntries([...handover.slice(0, 2), johns(settled)], "UTC") }), false), settled).toBe(false);
     // A message of John's waits in the outbox, where the list shows none of it (W7's Task 22).
     expect(chipsWait(view({ ...chips, queued: true }), false)).toBe(true);
+    // And while a switch of hera's stands against the chat's sends: a chip's word would go nowhere, and neither would one of John's own.
+    expect(chipsWait(view({ ...chips, standing: "Answers paused on hera." }), false)).toBe(true);
+    expect(ownReplies(view({ standing: "Answers paused on hera." }), false, LIST, false)).toEqual({ words: LIST, disabled: true });
   });
 });
 

@@ -633,7 +633,7 @@ describe("the chat's pinned bottom", () => {
   function viewOf(over: Partial<ChatView> = {}): ChatView {
     return { id: CHAT, title: "archive-migrate", navigationTitle: "archive-migrate", positron: false, listed: true, more: false, entries: chatEntries(handover, "UTC"),
       firstUnreadId: null, draft: "", bottom: { type: "doneForNow" }, quickReplies: [], liveLine: null, prompt: null, line: null, leaveTitle: "Done for now", queued: false,
-      offersPane: false, waits: false, sendWaits: false, ...over };
+      offersPane: false, waits: false, sendWaits: false, standing: null, ...over };
   }
 
   // The bottom drawn for `view`, nothing of John's own to reply with and no write under way unless `over` says otherwise, and what its controls were asked to do.
@@ -710,9 +710,35 @@ describe("the chat's pinned bottom", () => {
     expect(held(byTestId(bottom(viewOf({ draft: "x\ny", bottom: { type: "send" }, sendWaits: true })).nodes, "send"))).toEqual([true, "true"]);
   });
 
+  // John's item of 2026-11-30: while a switch of hera's stands against the chat's sends, the composer says the reason
+  // before he types, whole and in its own place by the field, and Send and the chips take nothing.
+  it("aReasonThatStandsIsSaidByTheFieldAndSendIsOff", () => {
+    const reason = "Answers paused on conductor until you approve the refresh.";
+    const { nodes } = bottom(viewOf({ draft: "Skip them.", bottom: { type: "send" }, standing: reason }));
+    expect(ids(nodes)).toEqual(["chat-bottom", "chat-pins", "replies", "composer", "send", "chat-standing", "chat-line"]);
+    const said = byTestId(nodes, "chat-standing"), send = byTestId(nodes, "send");
+    expect([said.tag, said.props.class, said.props.role, said.props["data-tone"], said.props.id, textOf(said)])
+      .toEqual(["p", "field-status chat-standing", "status", "attention", "chat-standing", reason]);
+    // Send is disabled, not merely waiting, so that no press reaches it, and described by the reason; the field keeps the words
+    // and takes more. A send that comes by a key all the same is the model's to refuse (core's own case).
+    expect([held(send), send.props["aria-describedby"], byTestId(nodes, "composer").props.value, byTestId(nodes, "composer").props.disabled])
+      .toEqual([[true, undefined], "chat-standing", "Skip them.", undefined]);
+    // The line keeps its own place under it, for whatever else the model says.
+    expect(textOf(byTestId(bottom(viewOf({ standing: reason, line: "Offline \u00B7 last synced 22:20" })).nodes, "chat-line"))).toBe("Offline \u00B7 last synced 22:20");
+    // With an empty composer the reason stands all the same, before any word is typed, and the chips are drawn waiting.
+    const empty = bottom(viewOf({ quickReplies: ["Yes", "No"], standing: reason })).nodes;
+    expect(ids(empty)).toEqual(["chat-bottom", "chat-pins", "chips", "chip", "chip", "replies", "composer", "send", "chat-standing", "chat-line", "done-for-now"]);
+    expect(all(empty, (el) => el.props["data-testid"] === "chip").map(held)).toEqual([[true, "true"], [true, "true"]]);
+    // No reason, no element, and Send is described by nothing.
+    const none = bottom(viewOf({ draft: "x", bottom: { type: "send" } })).nodes;
+    expect([ids(none).includes("chat-standing"), byTestId(none, "send").props["aria-describedby"]]).toEqual([false, undefined]);
+    // A chat that takes no text has its own reason, and none of these.
+    expect(ids(bottom(viewOf({ bottom: { type: "needsPane", reason: "Answer at the terminal." } })).nodes)).not.toContain("chat-standing");
+  });
+
   it("theFieldsInputIsTheModelsToTakeAndWhatTheModelKeptIsWhatTheFieldShows", () => {
     const taken: string[] = [];
-    const composer = byTestId(expand(Composer({ draft: "", sendable: false, sending: false, sendWaits: false, onTyped: (text) => {
+    const composer = byTestId(expand(Composer({ draft: "", sendable: false, sending: false, sendWaits: false, standing: false, onTyped: (text) => {
       taken.push(text);
       return text.replace("\uD83D", "");
     }, onFocus: () => undefined, onBlur: () => undefined, onSend: () => undefined })), "composer");
@@ -1157,7 +1183,7 @@ describe("the questions pinned over a chat's composer", () => {
   it("thePinnedQuestionsStandFirstInTheBottomOverTheChips", () => {
     const view: ChatView = { id: "chat:0a1b2c3d-1794000000", title: "ares-pipeline", navigationTitle: "ares-pipeline", positron: false, listed: true, more: false, entries: [],
       firstUnreadId: null, draft: "", bottom: { type: "doneForNow" }, quickReplies: ["Yes", "No"], liveLine: null, prompt: null, line: null, leaveTitle: "Done for now", queued: false,
-      offersPane: false, waits: false, sendWaits: false };
+      offersPane: false, waits: false, sendWaits: false, standing: null };
     const hands: PinnedHands = { answer: () => undefined, showNewVersion: () => undefined, next: () => undefined, reply: () => undefined, chat: () => undefined,
       moreOptions: () => undefined, pane: () => undefined };
     const nothing = (): void => undefined;

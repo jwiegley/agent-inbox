@@ -5618,7 +5618,22 @@ and these rules stand over its text wherever the two differ:
 - D5: what stands above the chat's list takes no room from it. The strip is
   laid over a room of its own between the bar and the list, as tall as the
   strip at its tallest, so that none of its steps changes the list's box,
-  and the line under the composer has the constant room of one line.
+  and the line under the composer has the room of one line at the least: a
+  line of one row comes and goes without moving the composer. Since
+  2026-11-30 a longer line takes the rows it needs and is cut nowhere:
+  hera's reason for a send it refused was cut at the column's end on a
+  phone.
+- A send hera refuses (2026-11-30): its reason is the line under the
+  composer, and the composer keeps the text. Where the refusal is one of
+  hera's three switches, which do not end by themselves (`writes_disabled`,
+  `breaker_tripped`, `router_drift`), the reason stands by the field in a
+  place of its own, in this chat and in every chat it holds for, before a
+  word is typed, and Send and the chips take nothing (`chat/standing.ts`).
+  The kill switch and the breaker are also read from the health, with no
+  send refused yet; a paused path stands against a chat only once hera has
+  refused a send by it, since which path a chat's message takes is hera's
+  to say. What was learned goes when the health's `writes` or `router_copy`
+  change, and when hera is heard anew; nothing of it is stored.
 - D16: Done for now from the stream is a row's write, in the row's menu, by
   the trailing swipe and by E, and is none of the row's own buttons; E makes
   it only with the focus inside the selected row and the row in view.

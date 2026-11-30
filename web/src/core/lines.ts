@@ -1465,6 +1465,9 @@ export function pushHealth(state: string, devices: number): string {
   return state + " \u00B7 " + (devices === 1 ? "1 browser" : devices + " browsers");
 }
 
+// C11.1 (`breaker_tripped`, as C0.7 words it for a browser). A chat's composer while the health's breaker is tripped and no send was refused yet: hera's own line for a write refused then, said before John types (chat/standing.ts).
+export const answersPausedBreaker = "Answers paused: too many in a short time. Reset it at hera's terminal: agent-inbox breaker reset.";
+
 // Lines.swift. Acknowledges one of the device's alarms.
 export const acknowledge = "Acknowledge";
 

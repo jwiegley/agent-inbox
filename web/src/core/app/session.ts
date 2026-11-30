@@ -175,6 +175,7 @@
 // text, and the item a link's tag names.
 import { ChatModel } from "../chat/model";
 import { openSessionChat } from "../chat/sessionChat";
+import { StandingRefusals } from "../chat/standing";
 import type { SessionChatOpened } from "../chat/sessionChat";
 import { servedDigestDiffers } from "../digest";
 import { AnswerFlow } from "../item/answerFlow";
@@ -440,6 +441,9 @@ export class InboxSession {
   // The counts and the health hera last sent, or the cache held at the start.
   #counts: Counts | null = null;
   #health: Health | null = null;
+  // The refusals of a chat's send that do not end by themselves, as hera's health and its refusals on this page say
+  // them: every chat's model asks it why a send would be refused now, and tells it of each refusal (chat/standing.ts).
+  readonly #standing = new StandingRefusals(() => this.#health);
   // The items John has opened.
   #opened: ReadonlySet<string> = new Set();
   // What `local` was last made from, so that it is made again only when one of the two has changed.
@@ -704,6 +708,10 @@ export class InboxSession {
     void this.fleet.reconnected().catch(this.#fault);
     // hera is heard anew: the rows drawn from the cache meanwhile are owed their text.
     this.#rowsChanged();
+    // And what a send was refused for before may hold no longer, as after a gateway started anew: nothing learned is
+    // held to, and each chat's composer is drawn by what the health says now.
+    this.#standing.forget();
+    for (const open of [...this.#chats.values()]) this.#guarded(() => open.model.heardHera());
   }
 
   // The engine's count of the events and items it passed over because they
@@ -883,6 +891,7 @@ export class InboxSession {
       now: this.#now, timeZone: this.#timeZone,
       inputNoted: () => this.inputNoted(),
       setTimeout: this.#setTimeout, clearTimeout: this.#clearTimeout,
+      standing: this.#standing,
     });
     if (this.#closed) model.close();
     else this.#chats.set(chat.id, { model, screens: 1 });

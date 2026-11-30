@@ -78,6 +78,7 @@ import { entryId, showsAHold } from "../../../src/core/chat/entries";
 import type { ChatEntry } from "../../../src/core/chat/entries";
 import { ChatModel, LONGEST_TEXT } from "../../../src/core/chat/model";
 import type { ChatDeps, ChatView } from "../../../src/core/chat/model";
+import { StandingRefusals } from "../../../src/core/chat/standing";
 import { chipsWait, ownReplies } from "../../../src/core/chat/replies";
 import { AnswerFlow } from "../../../src/core/item/answerFlow";
 import type { FlowDeps } from "../../../src/core/item/answerFlow";
@@ -89,6 +90,7 @@ import { DraftStore } from "../../../src/core/store/drafts";
 import { MarksStore } from "../../../src/core/store/marks";
 import { Outbox } from "../../../src/core/store/outbox";
 import type { ChatMessage, Delivery } from "../../../src/core/wire/events";
+import type { Health } from "../../../src/core/wire/health";
 import { isUuid, newUuid } from "../../../src/core/wire/ids";
 import { decodeItem, withheldForm } from "../../../src/core/wire/item";
 import type { ChatInfo, Item, Marks } from "../../../src/core/wire/item";
@@ -102,6 +104,7 @@ import { TestChannel, TestLocks } from "../../support/locks";
 import { fixture } from "../../support/node";
 import { refusal } from "../../support/pages";
 import { A_WRITE_ID, ScriptedFetch } from "../../support/scriptedFetch";
+import { HEALTH } from "../../support/session";
 import type { Answer as Scripted, SentRequest } from "../../support/scriptedFetch";
 
 const ORIGIN = "http://127.0.0.1:7444";
@@ -356,6 +359,74 @@ describe("the plan's own cases", () => {
     f.on("POST", POST, { status: 202, json: ACCEPTED });
     await model.send(drawn.takeAtTap());
     expect(sentBody(-1).shown_message_id).toBe("m-2002");            // what John had read
+  });
+
+  // John's item of 2026-11-30: a send that hera refuses by a switch that does not end by itself says so by the field, and
+  // from then on before he types: the reason stands in its own place, Send takes nothing, and hera's changed word frees it.
+  it("aSwitchsRefusalStandsByTheFieldUntilHerasWordChanges", async () => {
+    const reason = "Answers paused on conductor until you approve the refresh.";
+    let health: Health | null = HEALTH;
+    const standing = new StandingRefusals(() => health);
+    const given = { ...deps, standing };
+    const model = await open(withChat(item("chat-handover"), { route: "conductor" }), rawMessagesOf(CHAT), given);
+    expect(view(model).standing).toBeNull();
+    f.on("POST", POST, refuses(503, "router_drift", reason, { path: "conductor" }));
+    model.typed("Skip them and migrate.");
+    await model.send(tap(model));
+    await settled();
+    // hera's line, once, in the standing reason's place; the words are John's still.
+    expect([posts().length, view(model).standing, view(model).line, view(model).draft, view(model).bottom.type])
+      .toEqual([1, reason, null, "Skip them and migrate.", "send"]);
+    // Send takes nothing while it stands, and neither does a chip's word.
+    await model.send(tap(model));
+    await model.sendThenNext(tap(model));
+    await model.sendQuickReply("Yes", tap(model));
+    expect([posts().length, view(model).standing, view(model).draft]).toEqual([1, reason, "Skip them and migrate."]);
+    // Another chat of the route, opened afterwards, says it before John types.
+    const other = await open(withChat(item("prose-chat"), { route: "conductor" }), [], given);
+    expect([view(other).standing, view(other).line, view(other).draft]).toEqual([reason, null, ""]);
+    // A chat of another route is not held, hera having refused nothing by its path.
+    const elsewhere = await open(withChat(item("prose-chat"), { route: "discussion" }), [], given);
+    expect(view(elsewhere).standing).toBeNull();
+    // And a chat that takes no text keeps its own reason alone.
+    const pane = await open(withChat(item("prose-chat"), { route: "pane" }), [], given);
+    expect([view(pane).standing, view(pane).bottom.type]).toEqual([null, "needsPane"]);
+    // hera's word changed: John approved the copy. The next sync frees Send, and the message goes under the id it was kept with.
+    health = HEALTH.router_copy === null ? null : { ...HEALTH, router_copy: { ...HEALTH.router_copy, commit: "f".repeat(40) } };
+    model.heardHera();
+    await settled();
+    expect(view(model).standing).toBeNull();
+    f.on("POST", POST, { status: 202, json: ACCEPTED });
+    await model.send(tap(model));
+    expect([posts().length, sentBody(-1).message_id, sentBody(0).message_id]).toEqual([2, M, M]);
+  });
+
+  it("aSwitchReadFromTheHealthStandsBeforeAnySend", async () => {
+    const killed: Health = { ...HEALTH, writes: { enabled: false, kill_switch: true, breaker: { tripped: false, since: null, cause: null }, paused: [] } };
+    let health: Health | null = killed;
+    const model = await open(item("chat-handover"), rawMessagesOf(CHAT), { ...deps, standing: new StandingRefusals(() => health) });
+    expect([view(model).standing, view(model).line]).toEqual(["Answers paused on hera", null]);
+    model.typed("Skip them and migrate.");
+    await model.send(tap(model));
+    expect([posts().length, view(model).draft, view(model).bottom.type]).toEqual([0, "Skip them and migrate.", "send"]);
+    // Its coming and its going are moves of the bottom: what starts a write there waits.
+    health = HEALTH;
+    model.heardHera();
+    expect([view(model).standing, view(model).waits]).toEqual([null, true]);
+    await settled();
+    expect(view(model).waits).toBe(false);
+  });
+
+  it("aRefusalOfTheMessageOrTheMomentStandsOnlyAsTheLine", async () => {
+    const model = await open(item("chat-handover"), rawMessagesOf(CHAT), { ...deps, standing: new StandingRefusals(() => HEALTH) });
+    f.on("POST", POST, refuses(503, "host_unreachable", "hera unreachable: answer when it is back."));
+    model.typed("Skip them and migrate.");
+    await model.send(tap(model));
+    expect([view(model).standing, view(model).line, view(model).draft]).toEqual([null, "hera unreachable: answer when it is back.", "Skip them and migrate."]);
+    // The next send goes: nothing holds it.
+    f.on("POST", POST, { status: 202, json: ACCEPTED });
+    await model.send(tap(model));
+    expect(posts().length).toBe(2);
   });
 
   it("aChatNotListedTakesNoSend", async () => {

@@ -33,7 +33,10 @@
 // while a send of the bottom's is under way, and while core says that Send
 // itself waits: the model has just joined a text to one the composer held
 // (chat/model.ts). Its press is handed in whole: the listener that takes
-// what the list had drawn, first (tap.ts).
+// what the list had drawn, first (tap.ts). While a switch of hera's stands
+// against the chat's sends (`standing`; core/chat/standing.ts) Send is
+// disabled, and described by the reason, which the bottom draws by the
+// field under STANDING_ID.
 //
 // It is a function of its props and keeps nothing.
 import type { Ref, VNode } from "preact";
@@ -50,6 +53,8 @@ export interface ComposerProps {
   sending: boolean;
   // Send waits, as the model's view says: a text was just joined to one the composer held.
   sendWaits: boolean;
+  // Whether a reason stands against the chat's sends: Send is off, and described by it.
+  standing: boolean;
   // The field's element, for the screen that puts the focus in it and takes it out.
   fieldRef?: Ref<HTMLTextAreaElement>;
   // John's edit of the field: hands the model the field's text, and gives back what the model kept of it.
@@ -60,6 +65,9 @@ export interface ComposerProps {
   // Send's press: the tap's own listener.
   onSend: () => void;
 }
+
+// The id of the standing reason's element, which describes Send while it is drawn.
+export const STANDING_ID = "chat-standing";
 
 export function Composer(props: ComposerProps): VNode {
   // An accessible name is a line of core's, handed to its attribute as a variable.
@@ -75,7 +83,8 @@ export function Composer(props: ComposerProps): VNode {
     <div class="chat-compose">
       <textarea class="field" data-testid="composer" data-part="composer" autocomplete="off" rows={composerRows(props.draft)} value={props.draft} aria-label={name}
         ref={props.fieldRef} onInput={typed} onFocus={props.onFocus} onBlur={props.onBlur} />
-      <Button variants={["primary"]} icon="send" testid="send" disabled={!props.sendable} busy={props.sending || props.sendWaits} onClick={props.onSend}>{L.send}</Button>
+      <Button variants={["primary"]} icon="send" testid="send" disabled={!props.sendable || props.standing} busy={props.sending || props.sendWaits}
+        describedBy={props.standing ? STANDING_ID : undefined} onClick={props.onSend}>{L.send}</Button>
     </div>
   );
 }

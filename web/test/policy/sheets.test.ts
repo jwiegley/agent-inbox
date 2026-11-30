@@ -726,8 +726,13 @@ describe("base.css", () => {
     expectDecls(base, ".scroll", { "flex": "1", "min-height": "0", "overflow-y": "auto", "overscroll-behavior": "contain" });
     // The screen's rows, and what stands above the list, are the same at every width: no rule of them stands under a condition.
     expect(own.filter((one) => one.media !== null && (one.selector === ".chat" || /^\.chat > \.(?:bar|freshness-room|laid-over|strip)(?![\w-])/.test(one.selector)))).toEqual([]);
-    // The line under the composer: one line's room, whatever it holds.
-    expectDecls(chat, ".chat-line", { "flex": "none", "height": "1.45em", "line-height": "1.45", "white-space": "nowrap", "overflow": "hidden", "text-overflow": "ellipsis" });
+    // The line under the composer: one line's room at the least, and a longer line whole, cut nowhere: hera's reason for a send it
+    // refused was cut at the column's end on a phone (John's item of 2026-11-30). The reason that stands is whole too, in the
+    // colour of what needs him.
+    expectDecls(chat, ".chat-line", { "flex": "none", "min-height": "1.45em", "line-height": "1.45", "overflow-wrap": "anywhere" });
+    for (const cut of ["height", "white-space", "overflow", "text-overflow"]) expect(decl(chat, ".chat-line", cut), cut).toBeNull();
+    expectDecls(chat, ".chat-standing", { "flex": "none", "line-height": "1.45", "color": "var(--attention)", "overflow-wrap": "anywhere" });
+    for (const cut of ["height", "max-height", "white-space", "overflow", "text-overflow"]) expect(decl(chat, ".chat-standing", cut), cut).toBeNull();
   });
 
   // The chat's bar's menu (the parity pass's Task 24): it hangs from the

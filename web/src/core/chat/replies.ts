@@ -50,16 +50,19 @@ export interface OwnReplies { words: string[]; disabled: boolean }
 // under way.
 export function ownReplies(view: ChatView, pinnedOffersOptions: boolean, list: readonly string[], sending: boolean): OwnReplies {
   const drawn = view.quickReplies.length === 0 && !pinnedOffersOptions;
-  const disabled = view.draft !== "" || sending || showsAHold(view.entries) || view.queued || view.waits || view.bottom.type === "needsPane" || !view.listed;
+  const disabled = view.draft !== "" || sending || showsAHold(view.entries) || view.queued || view.waits || view.bottom.type === "needsPane" || !view.listed
+    || view.standing !== null;
   return { words: drawn ? [...list] : [], disabled: drawn && list.length > 0 && disabled };
 }
 
 // Whether the chat's own chips, in a drawing of `view`, take no tap and are
 // drawn waiting: the bottom's controls wait, a write of the bottom's own is
 // under way (`sending`), the list shows a message of John's in its hold, or
-// a message of his waits in the outbox.
+// a message of his waits in the outbox; and while a switch of hera's stands
+// against the chat's sends (chat/standing.ts), under which a chip's word
+// would go nowhere.
 export function chipsWait(view: ChatView, sending: boolean): boolean {
-  return view.waits || sending || showsAHold(view.entries) || view.queued;
+  return view.waits || sending || showsAHold(view.entries) || view.queued || view.standing !== null;
 }
 
 // Tells `changed` each time `settings`, the session's, come to hold another

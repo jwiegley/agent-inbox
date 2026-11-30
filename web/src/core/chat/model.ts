@@ -237,6 +237,11 @@ export interface ChatDeps {
   now: () => number; timeZone: string; newId?: () => string; inputNoted?: () => void;
   setTimeout: (fn: () => void, ms: number) => unknown;
   clearTimeout: (id: unknown) => void;
+  // The session's record of the refusals that do not end by themselves
+  // (chat/standing.ts): told of each refusal of a send of this chat's, and
+  // asked, for each drawing, why a send would be refused now. A model given
+  // none holds to no refusal past its line.
+  standing?: { note: (refusal: Refusal, status: number, route: string | null) => void; reason: (route: string | null) => string | null };
 }
 
 // What stands under the composer (S7.2, S6.4).
@@ -278,6 +283,11 @@ export interface ChatView {
   prompt: ChatPrompt | null;
   // The line under the composer; null for none.
   line: string | null;
+  // Why hera would refuse a send of this chat's now, by a switch that does
+  // not end by itself (chat/standing.ts), or null: the composer says it
+  // before John types, and Send takes nothing. Always null for a chat that
+  // takes no text, whose bottom has its own reason.
+  standing: string | null;
   // What leaving the chat is called: `Done for now` for a chat, `Mark read` for any other item.
   leaveTitle: string;
   // Whether a message of John's to this chat waits in the outbox, by the flow's last reading of it, whoever put it
@@ -452,7 +462,7 @@ function sameWords(a: readonly string[], b: readonly string[]): boolean {
 function sameView(a: ChatView, b: ChatView): boolean {
   return a.id === b.id && a.title === b.title && a.navigationTitle === b.navigationTitle && a.positron === b.positron && a.listed === b.listed
     && a.more === b.more && a.entries === b.entries && a.firstUnreadId === b.firstUnreadId && a.draft === b.draft && sameBottom(a.bottom, b.bottom)
-    && sameWords(a.quickReplies, b.quickReplies) && a.liveLine === b.liveLine && a.prompt === b.prompt && a.line === b.line
+    && sameWords(a.quickReplies, b.quickReplies) && a.liveLine === b.liveLine && a.prompt === b.prompt && a.line === b.line && a.standing === b.standing
     && a.leaveTitle === b.leaveTitle && a.queued === b.queued && a.offersPane === b.offersPane && a.waits === b.waits && a.sendWaits === b.sendWaits;
 }
 
@@ -1012,7 +1022,9 @@ export class ChatModel {
   //    nothing at all. It is no press on this chat: nothing is sent or
   //    kept, no line is said, and a confirmation that is open stays open.
   // 3. A confirmation still open is closed, and its message dropped.
-  // 4. A chat that takes no text: `Answer in the pane.`
+  // 4. A chat that takes no text: `Answer in the pane.` And one against
+  //    which a switch of hera's stands (`standing`): nothing, since the
+  //    composer says the reason already.
   // 5. No tap, the chat not listed: `Offline: opens when hera answers`, as
   //    the connection's line. Nothing is sent and nothing is kept, whatever
   //    the connection (the design, 7.7 point 6).
@@ -1128,8 +1140,12 @@ export class ChatModel {
       // The hold is hera's whether or not the screen is still there: its Undo is the flow's.
       if (reply.type === "accepted") flow.track(reply.value, this.#chat, () => undefined);
       if (this.#closed) return;
-      if (reply.type === "refused") this.#setSendLine(reply.refusal.error.reason);
-      else if (reply.type !== "accepted") this.#noAnswer(reply);
+      if (reply.type === "refused") {
+        this.#deps.standing?.note(reply.refusal, reply.status, this.#chat.chat?.route ?? null);
+        this.#setSendLine(reply.refusal.error.reason);
+      } else if (reply.type !== "accepted") {
+        this.#noAnswer(reply);
+      }
     }
     this.#set();
   }
@@ -1165,6 +1181,8 @@ export class ChatModel {
     this.#pending = null;
     if (paneLine(this.#chat) !== null) {
       this.#setSendLine(L.answerInThePane);
+    } else if (this.#standing() !== null) {
+      // A switch of hera's stands against the send, and the composer says so already: nothing goes.
     } else if (tap === null) {
       this.#setConnectionLine(L.offlineOpens);
     } else if (!NOT_WHITE_SPACE.test(text)) {
@@ -1430,6 +1448,7 @@ export class ChatModel {
   // too: an id hera has not bound, sent again with the same text, is a new
   // message to it.
   #refused(message: Outgoing, refusal: Refusal, status: number): void {
+    this.#deps.standing?.note(refusal, status, this.#chat.chat?.route ?? null);
     if (!bindsNothing(refusal, status)) this.#kept.set(message.id, message.text);
     const error = refusal.error;
     if (!isHerasOwn(refusal)) {
@@ -2289,11 +2308,20 @@ export class ChatModel {
     this.#line = text ?? this.#sendLine;
   }
 
+  // Why hera would refuse a send of this chat's now, by a switch that does
+  // not end by itself, as far as the session's record says; null where it
+  // says nothing, where the model was given no record, and once the model
+  // is closed.
+  #standing(): string | null {
+    return this.#closed ? null : this.#deps.standing?.reason(this.#chat.chat?.route ?? null) ?? null;
+  }
+
   // The view
 
   // What the screen draws now, but for the wait.
   #drawn(): Drawn {
     const chat = this.#chat, reason = paneLine(chat), empty = this.#draft === "";
+    const standing = reason === null ? this.#standing() : null;
     const bottom: ChatBottom = reason !== null ? { type: "needsPane", reason }
       : !empty ? { type: "send" }
         : chat.stream === null || this.#justSent ? { type: "next" } : { type: "doneForNow" };
@@ -2301,7 +2329,9 @@ export class ChatModel {
       id: chat.id, title: stripTitle(chat), navigationTitle: navigationTitle(chat), positron: chat.positron, listed: this.#listed, more: this.#more,
       entries: this.#listed ? this.#entries : NO_ENTRIES, firstUnreadId: this.#firstUnreadId, draft: this.#draft, bottom,
       quickReplies: empty && reason === null ? chat.chat?.quick_replies ?? [] : [],
-      liveLine: chat.chat?.turn === "agent" ? chat.chat.live_line : null, prompt: this.#prompt, line: this.#line,
+      liveLine: chat.chat?.turn === "agent" ? chat.chat.live_line : null, prompt: this.#prompt,
+      // A reason that stands is said once, in its own place by the field.
+      line: standing !== null && this.#line === standing ? null : this.#line, standing,
       leaveTitle: isChatId(chat.id) ? L.doneForNowAction : L.markReadAction, queued: this.#queuedStill(),
       // The pane is the one of the session that asks the item (`paneSession`), as the item's own screen has it.
       offersPane: reason !== null && paneSession(chat) !== null,
@@ -2352,11 +2382,14 @@ export class ChatModel {
   // - the composer's rows (bottom.ts), by which every panel pinned over it
   //   stands a line higher or lower;
   // - how many moves the model made that none of these need show
-  //   (`#ownMoves`), each a move by itself.
+  //   (`#ownMoves`), each a move by itself;
+  // - the reason that stands against a send, which has a place of its own
+  //   by the field and takes Send with it as it comes and goes.
   //
   // John's own typing changes the control and the rows, and is no move
   // (`set`).
   #faceOf(view: Drawn): string {
-    return JSON.stringify([view.listed, view.bottom.type, view.offersPane, view.quickReplies, newestAgentFace(view.entries), composerRows(view.draft), this.#ownMoves]);
+    return JSON.stringify([view.listed, view.bottom.type, view.offersPane, view.quickReplies, newestAgentFace(view.entries), composerRows(view.draft), this.#ownMoves,
+      view.standing]);
   }
 }
