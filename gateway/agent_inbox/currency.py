@@ -36,6 +36,11 @@ that the scanner paged are not judged (`judged_for_asking`): what a session decl
 reader took for a question, asks by that. Nor is a chat of the direct route's own, which holds John's own
 conversation with a session and comes back with any reply to an ask of his.
 
+Where gateway.toml says `asks_model = "jev"`, a model reads the turn in place of the fixed rule (`asksmodel`; the
+coordinator's rulings 1 to 3): never for a Positron item, never in development, never awaited in the tick, and one
+verdict for a turn, kept in the store. Until a turn's reading is back nothing is known of it: an open chat stays,
+and a chat out of the stream waits there.
+
 Nothing enters the stream to leave it at once (the coordinator's ruling 10): a chat that one of these rules keeps
 out (`Currency._kept_out`) is stored closed when it is new, and neither an agent's new message nor the direct
 route's reply brings it back (`Withdrawal._chat_evidence`, `executors.conductor._replied`).
@@ -49,7 +54,7 @@ from agent_inbox.logrule import log_event
 from agent_inbox.shape.cards import pending_calls
 from agent_inbox.shape.fleet import halted
 from agent_inbox.sources import Snapshot
-from agent_inbox.store import open_items
+from agent_inbox.store import newest_message, open_items
 
 if TYPE_CHECKING:  # the context's own module needs nothing of this one
     from agent_inbox.context import Context
@@ -59,6 +64,7 @@ GONE_AFTER_S = 120.0  # rule 9: a session is gone once the listings have shown i
 # sent, or saved with the director, whose worker has not sent it yet.
 _ON_ITS_WAY = ("in_hold", "sending", "saved", "waiting", "not_picked_up")
 _LEFT_WITH_SESSION = ("resolved_elsewhere", "cleared")  # the states rule 9 leaves an item in
+READING_BACK_S = 3600.0  # rule 11: a chat stored closed while the model's reading was to come is looked at this long
 
 
 def in_flight(db: sqlite3.Connection, item: dict) -> bool:
@@ -126,10 +132,29 @@ def judged_for_asking(item: dict) -> bool:
             and item["native"].get("kind") != "question")
 
 
-def asks(ctx: "Context", item: dict) -> bool:
-    """Whether `item` asks John something (rule 11): true for every item that the rule does not judge
-    (`judged_for_asking`); for one it does, the fixed rule, that its `ask` is not null."""
-    return not judged_for_asking(item) or item["ask"] is not None
+def asks(ctx: "Context", item: dict, said: str | None = None) -> bool | None:
+    """Whether `item` asks John something (rule 11): True for every item that the rule does not judge
+    (`judged_for_asking`). For one it does, the fixed rule, that its `ask` is not null, unless the context has the
+    model's reader (`Context.asks`, there only where gateway.toml says `asks_model = "jev"`): then the verdict kept
+    for its newest agent turn (`asksmodel.AsksReader.verdict`), the model's, or the fixed rule's where the model
+    gave no usable answer; and None while that turn's reading is still to come, which this call asks for and never
+    waits for. `said` is the turn's text where the caller has it, as before its message is stored; else the text
+    of the chat's newest agent message in the store.
+
+    The model is given nothing of a Positron item (C1.6), which includes every session that the catalog lacks, nor
+    anything by a gateway that is not production's, whatever reader its context holds, nor a turn of no words: the
+    fixed rule decides each at once."""
+    if not judged_for_asking(item):
+        return True
+    fixed = item["ask"] is not None
+    if ctx.asks is None or ctx.cfg.env != "prod" or ctx.cfg.asks_model != "jev" or item["positron"]:
+        return fixed
+    if said is None:
+        newest = newest_message(ctx.db, item["id"], "agent")
+        said = None if newest is None else newest[1]["text"]
+    if not said or not said.strip():
+        return fixed
+    return ctx.asks.verdict(said, fixed)
 
 
 class Currency:
@@ -159,6 +184,7 @@ class Currency:
             except Exception as error:  # one item that no rule can read is not the others'
                 log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
         written += self._session_back(snap)
+        written += self._reading_back(snap)
         self._gone = {session_id: run for session_id, run in self._gone.items() if session_id in self._gone_judged}
         self._gone_judged = set()
         return written
@@ -173,31 +199,65 @@ class Currency:
             return None if code is None else ("resolved_elsewhere", code)
         return None
 
-    def _kept_out(self, chat: dict, snap: Snapshot, *, gone: bool | None = None) -> tuple[str | None, bool]:
-        """What keeps `chat`, a `chat:` item, out of the stream, as C1.5's code, and whether that may pass with no
-        new message of the agent's: `session_ended`, its session gone (`gone`, read here when not given);
-        `moved_on`, its turn the agent's, which passes when that turn is finished, unless a declaration stands on
-        it, whose own rule judges it (C8.12); `nothing_asked`, its newest agent turn asking nothing (`asks`).
-        (None, False) for a chat that may be in the stream. It is asked of an open chat by `_stale`, of a new chat
-        before it is first stored (`_entering`), and of a chat that an agent's new message would bring back
-        (`Withdrawal._chat_evidence`), so that none enters the stream to leave it at once."""
+    def _kept_out(self, chat: dict, snap: Snapshot, *, gone: bool | None = None,
+                  said: str | None = None) -> tuple[str | None, bool]:
+        """What keeps `chat`, a `chat:` item, out of the stream, as C1.5's code, and whether its entering waits on
+        something that may pass with no new message of the agent's: `session_ended`, its session gone (`gone`,
+        read here when not given); `moved_on`, its turn the agent's, which passes when that turn is finished,
+        unless a declaration stands on it, whose own rule judges it (C8.12); `nothing_asked`, its newest agent
+        turn asking nothing (`asks`, with `said`, that turn's text where the caller has it). (None, True) says
+        that nothing is known against the chat yet, but that the model's reading of its newest turn is still to
+        come: an open chat stays, since nothing leaves on doubt, and one out of the stream waits there, since
+        nothing enters to leave at once. (None, False) for a chat that may be in the stream.
+
+        It is asked of an open chat by `_stale`, of a new chat before it is first stored (`_entering`), and of a
+        chat that an agent's new message would bring back (`Withdrawal._chat_evidence`)."""
         from agent_inbox.declared import standing  # the engine's other mixin's module, which imports withdrawal's
         if self._session_gone(chat, snap) if gone is None else gone:
             return "session_ended", False
         if chat["chat"]["turn"] == "agent" and standing(self.ctx.db, chat["id"]) is None:
             return "moved_on", True
-        if not asks(self.ctx, chat):
-            return "nothing_asked", False
-        return None, False
+        asked = asks(self.ctx, chat, said)
+        if asked is None:
+            return None, True
+        return (None, False) if asked else ("nothing_asked", False)
 
-    def _entering(self, chat: dict, snap: Snapshot) -> dict:
+    def _entering(self, chat: dict, snap: Snapshot, said: str | None = None) -> dict:
         """`chat`, a new chat that the store does not hold yet, as it is first stored: as it is, in the stream, or
         closed `resolved_elsewhere` for the reason that keeps it out (`_kept_out`), so that a chat which is not
-        current is listed in the history and never shown in the stream (the coordinator's ruling 10)."""
-        code, _ = self._kept_out(chat, snap)
-        if code is None:
+        current is listed in the history and never shown in the stream (the coordinator's ruling 10). One whose
+        reading by the model is still to come is stored closed as asking nothing meanwhile, and enters once the
+        reading says that it asks (`Withdrawal._chat_evidence`, which registration notes it for, and
+        `_reading_back` after a restart). `said` is its newest agent turn's text, which the store does not hold
+        yet."""
+        code, waits = self._kept_out(chat, snap, said=said)
+        if code is None and not waits:
             return chat
-        return close(chat, "resolved_elsewhere", code, snap.now, self.ctx.cfg.tz, reach=self._reach(chat))
+        return close(chat, "resolved_elsewhere", code or "nothing_asked", snap.now, self.ctx.cfg.tz,
+                     reach=self._reach(chat))
+
+    def _reading_back(self, snap: Snapshot) -> list[dict]:
+        """While the model reads (`Context.asks`): each chat that left as `nothing_asked` in the last
+        READING_BACK_S and that asks after all, by the verdict now kept for its newest agent turn, back in the
+        stream where it is current. That is a chat stored closed while its reading was still to come, whose note
+        a restart lost; its verdict is asked for again here where the store keeps none. With no reader nothing is
+        read: a chat that the fixed rule took out comes back when its agent speaks again and asks."""
+        if self.ctx.asks is None:
+            return []
+        rows = self.ctx.db.execute(
+            "SELECT data FROM items WHERE stream IS NULL AND state = 'resolved_elsewhere' AND id >= 'chat:' AND "
+            "id < 'chat;' AND closed_at >= ? AND json_extract(data, '$.reason.code') = 'nothing_asked' ORDER BY seq",
+            (snap.now - READING_BACK_S,)).fetchall()
+        written = []
+        for row in rows:
+            chat = json.loads(row["data"])
+            try:
+                back = reopen(chat)
+                if self._kept_out(back, snap) == (None, False):
+                    written.append(self._store(back, chat, snap.now))
+            except Exception as error:
+                log_event("withdraw.failed", item=chat["id"], error=type(error).__name__.lower())
+        return written
 
     def _session_gone(self, item: dict, snap: Snapshot) -> bool:
         """Whether the session of `item` is gone (rule 9): the catalog lacks it, or lists it archived, stopped or

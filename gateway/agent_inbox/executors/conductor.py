@@ -1509,9 +1509,14 @@ def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, made: dic
         if chat is not None and chat["chat"] is not None:
             bring_back = _johns_ask(row) or (reply is not None and _superseded(chat))
             turn = _turn_of(db, row["chat_id"])
-            # C1.8's rule 11: a reply that asks nothing brings back no chat that the rule judges, and unparks it
-            if bring_back and not asks(ctx, _with_reply(chat, reply, turn, bring_back=False)):
-                bring_back, chat = False, {**chat, "chat": {**chat["chat"], "parked": False}}
+            # C1.8's rule 11: a reply that asks nothing brings back no chat that the rule judges, and unparks it;
+            # one whose reading by the model is still to come is left to the engine's next ticks
+            asked = asks(ctx, _with_reply(chat, reply, turn, bring_back=False), text) if bring_back else True
+            if asked is None and ctx.engine is not None:
+                ctx.engine.awaits_reading(row["chat_id"])
+            if bring_back and not asked:
+                bring_back, chat = False, {**chat, "chat": {**chat["chat"], "parked": asked is None and
+                                                             chat["chat"]["parked"]}}
             put_item(db, _with_reply(chat, reply, turn, bring_back=bring_back), now, ctx.tag_key)
     _POLL_FAILED.pop(row["send_id"], None)
     _LATE_POLLED.pop(row["send_id"], None)

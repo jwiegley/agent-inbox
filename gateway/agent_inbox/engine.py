@@ -262,16 +262,21 @@ class Engine(Withdrawal, Declared, Currency):
 
     async def run(self, stop: asyncio.Event) -> None:
         """A tick every 5 s until `stop` is set, each starting 5 s after the one before it started, or at once when that
-        one ran longer. A tick that fails is logged, and the next one tries again."""
+        one ran longer. A tick that fails is logged, and the next one tries again. At the stop, the model's reading
+        that is under way, if any, is cancelled and waited for (`asksmodel.AsksReader.aclose`)."""
         loop = asyncio.get_running_loop()
-        while not stop.is_set():
-            started = loop.time()
-            try:
-                await self.tick()
-            except Exception as error:
-                log_event("engine.tick_failed", error=type(error).__name__.lower())
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(stop.wait(), max(0.0, TICK_S - (loop.time() - started)))
+        try:
+            while not stop.is_set():
+                started = loop.time()
+                try:
+                    await self.tick()
+                except Exception as error:
+                    log_event("engine.tick_failed", error=type(error).__name__.lower())
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(stop.wait(), max(0.0, TICK_S - (loop.time() - started)))
+        finally:
+            if self.ctx.asks is not None:  # the model's reading under way, which only the ticks ask for
+                await self.ctx.asks.aclose()
 
     async def tick(self) -> TickReport:
         """One tick (`_tick`), and then, when it appended any event to the log, a word on the bus (Task 27), so that the
@@ -500,6 +505,12 @@ class Engine(Withdrawal, Declared, Currency):
         elif written["rev"] != stored["rev"]:
             self._report["updated"] += 1
         return written
+
+    def awaits_reading(self, chat_id: str) -> None:
+        """Note the chat `chat_id` as one that took an agent's new message, for withdrawal's rule 5 to bring back
+        where it is current: the direct route's reply, which would have brought it back itself but for the
+        model's reading of that reply, still to come (`executors.conductor._replied`; C1.8's rule 11)."""
+        self._new_agent_messages.add(chat_id)
 
     def _tell(self, item_id: str, winner: dict | None) -> None:
         """Call each listener with an item that left `open`, `held` or `sending` on outside evidence, and its winner or
@@ -1089,7 +1100,7 @@ class Engine(Withdrawal, Declared, Currency):
             item = {**item, "chat": {**item["chat"], "turn": "agent"}}
         merged = merge(stored, item)
         if stored is None:  # a chat that is not current is never shown in the stream (C1.8, "Currency")
-            merged = self._entering(merged, snap)
+            merged = self._entering(merged, snap, _newest_text(item, messages))
         written = self._store(merged, stored, snap.now)
         rows = set()  # the rows' messages that the store did not hold
         for source_key, message in messages:
@@ -1181,6 +1192,15 @@ class Engine(Withdrawal, Declared, Currency):
         if stored is not None:  # a new wait, with its escapes as shaped
             merged = {**reopen(merged), "since": item["since"], "escapes": copy.deepcopy(item["escapes"])}
         self._store(merged, stored, snap.now)
+
+
+def _newest_text(chat: dict, messages: list[tuple[str, dict]]) -> str | None:
+    """The text of the newest agent message of `chat` among `messages`, a chat's shaping, before the store holds
+    them: the last of the agent's at the chat's `last_agent_at`, as the shaper takes its newest; None where the
+    chat reads from a message that is not among them (`_reading_newest`), which the store holds already."""
+    at = chat["chat"]["last_agent_at"]
+    found = [made["text"] for _, made in messages if made["from"] == "agent" and made["at"] == at]
+    return found[-1] if found else None
 
 
 def _reading_newest(db: sqlite3.Connection, chat: dict, messages: list[tuple[str, dict]]) -> dict:

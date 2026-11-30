@@ -2798,3 +2798,30 @@ def test_a_report_only_reply_brings_back_no_chat_that_a_discussion_binds(tmp_pat
     shown = [json.loads(row["data"]) for row in ctx.db.execute(
         "SELECT data FROM events WHERE seq > ? AND type = 'item' AND target = ?", (head, STEWARD_CHAT))]
     assert [event["stream"] for event in shown if event["stream"] is not None] == ([] if state != "open" else ["rest"])
+
+
+def test_a_reply_whose_reading_by_the_model_is_still_to_come_brings_nothing_back_and_is_left_to_the_engine(tmp_path):
+    from agent_inbox.asksmodel import AsksReader, Reading
+    from agent_inbox.engine import Engine
+    ctx, d = sent_message(tmp_path)
+    chat = close(get_item(ctx.db, STEWARD_CHAT), "done_for_now", "done_for_now", float(NOW), ctx.cfg.tz)
+    put_item(ctx.db, {**chat, "source": "discussion", "positron": False, "chat": {**chat["chat"], "parked": True}},
+             float(NOW), ctx.tag_key)
+    asked = []
+
+    async def model(turn, *, auth_file):
+        asked.append(turn)
+        return Reading(True, None, 0.9)
+    ctx.cfg = dataclasses.replace(ctx.cfg, asks_model="jev")
+    ctx.asks = AsksReader(ctx, reading=model)
+    ctx.engine = Engine(ctx, ctx.sources)
+    ctx.run = answering(ctx.calls, transcript=completed("Paused. I will wait for your word."))
+
+    async def go():
+        assert await match_replies(ctx, NOW + 30) == 1
+        chat = get_item(ctx.db, STEWARD_CHAT)
+        assert (chat["state"], chat["stream"], chat["chat"]["parked"]) == ("done_for_now", None, True)
+        assert ctx.engine._new_agent_messages == {STEWARD_CHAT}    # for rule 5, once the reading is back
+        await ctx.asks.drain()
+    run(go())
+    assert asked == ["Paused. I will wait for your word."]

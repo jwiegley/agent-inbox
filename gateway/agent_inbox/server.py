@@ -81,6 +81,7 @@ from aiohttp import web
 from agent_inbox import copycaps
 from agent_inbox.api import chats, dialog, ha, writes
 from agent_inbox.api.app import Listeners, build_app, check_bindable, start_listeners
+from agent_inbox.asksmodel import AsksReader
 from agent_inbox.audit import verify_chain
 from agent_inbox.builds import read_results
 from agent_inbox.clock import Clock
@@ -231,6 +232,8 @@ def build_context(cfg: Config, clock: Clock | None = None, *, tls: TlsPaths | No
     ctx.sources = LiveSources(cfg, ctx.catalog, Transcripts(cfg, functools.partial(_approved_copy_dir, ctx)))
     ctx.fleet = FleetCollector(ctx)
     ctx.engine = Engine(ctx, ctx.sources)
+    if cfg.env == "prod" and cfg.asks_model == "jev":  # never in development, whatever its file says (C1.8, rule 11)
+        ctx.asks = AsksReader(ctx)
     ctx.holds = Holds(ctx)
     ctx.holds.attach(ctx.engine)
     ctx.attach_health(Health(ctx))

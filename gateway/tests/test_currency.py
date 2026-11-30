@@ -468,3 +468,165 @@ def test_an_open_chat_whose_agent_replies_with_a_report_leaves_as_nothing_asked(
     assert state_of(ctx, CHAT) == ("open", "rest", None)
     ticks(engine, bound(T0 + 5, [turn("1435990000000000000", T0 + 4, "native:r2", result="Done.")]))
     assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "nothing_asked")
+
+
+# Rule 11 with the model's reading (the coordinator's rulings 1 and 3): off unless gateway.toml says so, never in
+# development, never for a Positron item, and never awaited in the tick.
+
+import asyncio  # noqa: E402
+
+from agent_inbox.asksmodel import VERDICTS, AsksReader, Reading, digest_of  # noqa: E402
+from agent_inbox.store import meta_get  # noqa: E402
+
+
+class Model:
+    """A stand-in for the model's reading (`asksmodel.read`): `said` maps a turn's text to the probability that it
+    asks, None for no usable answer. While `held` it does not answer, as a request under way, which the end of a
+    test's event loop cancels as a stop would. `started` are the turns it was given, each time, and `turns` those
+    it answered."""
+
+    def __init__(self, said, *, held=False):
+        self.said, self.held, self.started, self.turns = said, held, [], []
+
+    async def __call__(self, turn, *, auth_file):
+        self.started.append(turn)
+        while self.held:
+            await asyncio.sleep(0.005)
+        self.turns.append(turn)
+        asks_p = self.said(turn)
+        return Reading(None, "http-500") if asks_p is None else Reading(asks_p > 0.10, None, asks_p)
+
+
+def modelled(tmp_path, said, *, env="prod", held=False):
+    ctx = make_ctx(tmp_path, env)
+    loaded = ctx.cfg.asks_model
+    ctx.cfg = dataclasses.replace(ctx.cfg, asks_model="jev")    # as gateway.toml's `asks_model = "jev"` makes it
+    ctx.loaded_asks_model = loaded
+    model = Model(said, held=held)
+    ctx.asks = AsksReader(ctx, auth_file=tmp_path / "no-such-auth.json", reading=model)
+    return ctx, model
+
+
+def personal(now, turns=(), read=None, discussion=DISCUSSION):
+    """`bound`'s sources with the session listed as personal work, so that its chat is no Positron item (C1.6)."""
+    sources = bound(now, turns, read, discussion)
+    sources.sessions = {BOUND: dataclasses.replace(SESSIONS[ARES], id=BOUND, substate="idle-at-empty-prompt")}
+    return sources
+
+
+def answered(ctx, model):
+    """The readings asked for so far come back."""
+    model.held = False
+    run(ctx.asks.drain())
+
+
+RHETORICAL = dataclasses.replace(DISCUSSION, context="All lanes pass. Who would have thought?")
+WAITS = dataclasses.replace(DISCUSSION, context="The migration is written. I will wait for your word before I run it.")
+
+
+def test_the_model_takes_out_a_chat_that_the_fixed_rule_would_keep_only_once_its_reading_is_back(tmp_path):
+    ctx, model = modelled(tmp_path, lambda turn: 0.03, held=True)
+    put_item(ctx.db, {**chat_of(ctx, BOUND, ask="Who would have thought?"), "since": ts(T0 - 3600)}, T0, ctx.tag_key)
+    engine = Engine(ctx, personal(T0, discussion=RHETORICAL))
+    ticks(engine, personal(T0, discussion=RHETORICAL), personal(T0 + 5, discussion=RHETORICAL))
+    assert state_of(ctx, CHAT) == ("open", "rest", None)        # no reading yet: nothing leaves on doubt
+    answered(ctx, model)
+    ticks(engine, personal(T0 + 10, discussion=RHETORICAL), personal(T0 + 15, discussion=RHETORICAL))
+    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "nothing_asked")
+    assert model.turns == [RHETORICAL.context]                  # one reading for the turn, however many ticks
+
+
+def test_a_new_chat_waits_out_of_the_stream_for_its_reading_and_enters_once_when_the_model_reads_an_ask(tmp_path):
+    ctx, model = modelled(tmp_path, lambda turn: 0.92, held=True)
+    engine = Engine(ctx, personal(T0, discussion=WAITS))
+    ticks(engine, personal(T0, discussion=WAITS), personal(T0 + 5, discussion=WAITS))
+    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "nothing_asked") and stream_events(ctx) == []
+    answered(ctx, model)
+    ticks(engine, personal(T0 + 10, discussion=WAITS), personal(T0 + 15, discussion=WAITS))
+    assert state_of(ctx, CHAT) == ("open", "rest", None) and stream_events(ctx) == [(CHAT, "open")]
+    assert model.turns == [WAITS.context]
+
+
+def test_a_new_chat_that_the_model_reads_as_asking_nothing_never_enters_whatever_its_question_mark(tmp_path):
+    ctx, model = modelled(tmp_path, lambda turn: 0.02, held=True)
+    engine = Engine(ctx, personal(T0, discussion=RHETORICAL))
+    ticks(engine, personal(T0, discussion=RHETORICAL))
+    answered(ctx, model)
+    ticks(engine, personal(T0 + 5, discussion=RHETORICAL), personal(T0 + 10, discussion=RHETORICAL))
+    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "nothing_asked") and stream_events(ctx) == []
+
+
+def test_a_reading_lost_to_a_restart_is_made_again_and_one_that_was_kept_never_flips_an_item(tmp_path):
+    ctx, model = modelled(tmp_path, lambda turn: 0.92, held=True)
+    engine = Engine(ctx, personal(T0, discussion=WAITS))
+    ticks(engine, personal(T0, discussion=WAITS))
+    assert state_of(ctx, CHAT)[2] == "nothing_asked"            # waiting for its reading when the gateway stops
+    again = Model(lambda turn: 0.92)
+    ctx.asks = AsksReader(ctx, reading=again)                    # a new process: its notes of what waits are gone
+    engine = Engine(ctx, personal(T0 + 20, discussion=WAITS))
+    ticks(engine, personal(T0 + 20, discussion=WAITS))
+    answered(ctx, again)
+    ticks(engine, personal(T0 + 25, discussion=WAITS))
+    assert state_of(ctx, CHAT) == ("open", "rest", None) and stream_events(ctx) == [(CHAT, "open")]
+    flipped = Model(lambda turn: 0.01)                           # a later process, whose model would say otherwise
+    ctx.asks = AsksReader(ctx, reading=flipped)
+    engine = Engine(ctx, personal(T0 + 40, discussion=WAITS))
+    ticks(engine, personal(T0 + 40, discussion=WAITS), personal(T0 + 45, discussion=WAITS))
+    assert state_of(ctx, CHAT) == ("open", "rest", None) and flipped.started == []
+    assert json.loads(meta_get(ctx.db, VERDICTS))[digest_of(WAITS.context)][0] == 1
+
+
+def test_no_usable_answer_leaves_the_fixed_rule_to_decide(tmp_path):
+    ctx, model = modelled(tmp_path, lambda turn: None)
+    engine = Engine(ctx, personal(T0, discussion=WAITS))
+    ticks(engine, personal(T0, discussion=WAITS))
+    answered(ctx, model)
+    ticks(engine, personal(T0 + 5, discussion=WAITS), personal(T0 + 10, discussion=WAITS))
+    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "nothing_asked") and stream_events(ctx) == []
+    assert json.loads(meta_get(ctx.db, VERDICTS))[digest_of(WAITS.context)][2] == "rule"
+
+
+def test_a_positron_items_turn_is_never_given_to_the_model(tmp_path):
+    # The session is one that the catalog lacks, which counts as Positron's (C1.6): the fixed rule decides at once.
+    ctx, model = modelled(tmp_path, lambda turn: 0.92)
+    engine = Engine(ctx, bound(T0, discussion=WAITS))
+    assert get_item(ctx.db, CHAT) is None
+    listed = {BOUND: dataclasses.replace(SESSIONS[ARES], id=BOUND, group="Positron/kernels")}
+    sources = bound(T0, discussion=WAITS)
+    sources.sessions = listed
+    ticks(engine, sources)
+    assert get_item(ctx.db, CHAT)["positron"] is True
+    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "nothing_asked")
+    answered(ctx, model)
+    assert model.started == [] and meta_get(ctx.db, VERDICTS) is None
+
+
+def test_the_development_gateway_never_calls_the_model_whatever_it_is_given(tmp_path):
+    ctx, model = modelled(tmp_path, lambda turn: 0.92, env="dev")   # a reader, and a configuration forced to `jev`
+    assert ctx.loaded_asks_model == "off" and ctx.cfg.env == "dev"
+    sources = personal(T0, discussion=WAITS)
+    engine = Engine(ctx, sources)
+    ticks(engine, sources)
+    assert get_item(ctx.db, CHAT)["positron"] is False
+    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "nothing_asked")
+    answered(ctx, model)
+    assert model.started == []
+
+
+def test_a_personal_sessions_turn_is_read_and_only_its_text_is_given(tmp_path):
+    ctx, model = modelled(tmp_path, lambda turn: 0.92)
+    sources = personal(T0, discussion=WAITS)
+    engine = Engine(ctx, sources)
+    ticks(engine, sources)
+    answered(ctx, model)
+    assert model.turns == [WAITS.context]
+
+
+def test_with_no_reader_or_with_the_key_off_the_fixed_rule_decides_at_once(tmp_path):
+    ctx = make_ctx(tmp_path)
+    assert ctx.asks is None and asks(ctx, chat_of(ctx, ARES, ask=None)) is False
+    assert asks(ctx, chat_of(ctx, GONE, ask="Shall I?")) is True
+    model = Model(lambda turn: 0.92)
+    ctx.asks = AsksReader(ctx, reading=model)                    # a reader, but gateway.toml says `off`
+    assert ctx.cfg.asks_model == "off" and asks(ctx, chat_of(ctx, ARES, ask=None), "The index is rebuilt.") is False
+    assert model.started == [] and meta_get(ctx.db, VERDICTS) is None

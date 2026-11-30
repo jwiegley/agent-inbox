@@ -483,7 +483,8 @@ class Withdrawal:
         the next tick. A chat comes back only where it is then current (`currency.Currency._kept_out`; C1.8,
         "Nothing enters to leave at once"): one whose session is gone stays out, and so does one whose newest
         agent turn asks nothing, no longer parked, since the turn that parked it is finished; and one whose turn
-        is the agent's is noted again, and comes back once that turn is finished."""
+        is the agent's, or whose reading by the model is still to come, is noted again, and comes back once that
+        turn is finished, or once the reading says that it asks."""
         written = []
         if snap.discussions is not None:
             discussions, turns = snap.discussions
@@ -507,7 +508,7 @@ class Withdrawal:
                 if item is not None and item["state"] in _BROUGHT_BACK:
                     back = reopen(item)
                     code, waits = self._kept_out(back, snap)
-                    if code is None:
+                    if code is None and not waits:
                         written.append(self._store(back, item, snap.now))
                     elif waits:
                         again.add(chat_id)

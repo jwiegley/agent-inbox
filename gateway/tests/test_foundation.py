@@ -437,7 +437,7 @@ def test_config_takes_every_key_it_lists(tmp_path):
                          'lan = "192.168.1.20"\nwg = "10.6.0.1"\nname = "hera"\nport = 7443\ntz = "UTC"\n'
                          'positron_hosts = []\nfactor = "localauth"\nfactor_helper_sha256 = "' + "a" * 64 + '"\n'
                          'conductor_dir = "~/c"\napp_repo = "/srv/app"\nagent_deck = "agent-deck"\n'
-                         'agent_mail = "agent-mail"\nremote_delivery_proven = false\n')
+                         'agent_mail = "agent-mail"\nremote_delivery_proven = false\nasks_model = "off"\n')
     assert load_config("prod", state_dir=tmp_path).factor_helper_sha256 == "a" * 64
     keys = set(tomllib.loads((tmp_path / "gateway.toml").read_text()))
     # every key the configuration lists, `agent_mail` among them, and no other, but the notifier's, which are whole or
