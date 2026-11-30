@@ -36,7 +36,7 @@ def test_a_receipt_is_c1_2s_four_fields():
 @pytest.mark.parametrize("state,code,args,text", [
     ("recorded", None, {}, "✓ Recorded"),
     ("sending", None, {"key": "1"}, "Sending 1"),
-    ("refused", "not_pending", {}, "Already answered in the pane"),
+    ("refused", "not_pending", {}, "Already answered at the terminal"),
     ("refused", "not_sent", {}, "Not sent"),
     ("refused", "closed", {"decision": "D-4"}, "Already decided: D-4"),
 ])

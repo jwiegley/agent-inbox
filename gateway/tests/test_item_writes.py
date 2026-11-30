@@ -652,7 +652,7 @@ def in_state(ctx, d, item_id, state):
                 "answer": own_answer(d, "not_applied", "Default applied 17:00Z: hold; your 1 was not applied")}
     elif state == "refused":
         item = {**close(item, "refused", "refused", NOW, TZ),
-                "answer": own_answer(d, "refused", "Changed or answered in the pane; nothing sent")}
+                "answer": own_answer(d, "refused", "Changed or answered at the terminal; nothing sent")}
     elif state == "marked_read":
         item = close(item, "marked_read", "marked_read", NOW, TZ)
         set_return_at(ctx.db, item_id, NOW + 14400.0)

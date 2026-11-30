@@ -11,7 +11,7 @@ judged the same way at its own tap. At the send, under the session's lock, the d
 session while a turn of its discussions is unsettled, or a discussion message of the gateway's own is on its way:
 the message is held with Send again. A direct-routed message logs no `handover.held`. And withdrawal's rule 5
 counts the request of every send of the gateway's own among those that the chat knows, so that John's own message
-does not close his chat as `Answered in the pane`."""
+does not close his chat as `Answered at the terminal`."""
 import json
 import logging
 import sqlite3
@@ -442,7 +442,7 @@ def test_rule_5_leaves_the_chat_open_through_johns_own_direct_message_and_throug
     assert read_at(ctx, engine, at, JOHNS) == ("open", None)
     own_send(ctx, "replied", request=JOHNS)                                  # the reply is matched
     assert read_at(ctx, engine, at + 60, JOHNS) == ("open", None)
-    assert read_at(ctx, engine, at + 120, "native:typed-in-the-pane") == ("resolved_elsewhere", "Answered in the pane")
+    assert read_at(ctx, engine, at + 120, "native:typed-in-the-pane") == ("resolved_elsewhere", "Answered at the terminal")
 
 @pytest.mark.parametrize("state", ["sent", "uncertain", "held", "replied"])
 def test_a_send_that_may_have_typed_with_no_request_on_record_leaves_the_chat_unjudged(tmp_path, state):
@@ -460,7 +460,7 @@ def test_a_send_that_typed_nothing_shields_nothing(tmp_path, state, baseline):
     # anyone's, and the chat is judged as before.
     ctx, engine, at = open_chat_of(tmp_path)
     own_send(ctx, state, baseline=baseline)
-    assert read_at(ctx, engine, at, "native:typed-in-the-pane") == ("resolved_elsewhere", "Answered in the pane")
+    assert read_at(ctx, engine, at, "native:typed-in-the-pane") == ("resolved_elsewhere", "Answered at the terminal")
 
 def test_a_send_into_another_session_says_nothing_of_this_chat(tmp_path):
     ctx, engine, at = open_chat_of(tmp_path)

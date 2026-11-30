@@ -1,6 +1,6 @@
 # gateway/tests/test_transcript_watch.py
 """The transcript watch (phase 2D, Task 2; contracts C1.8 rule 7, C3.1, C11.0, C11.2, C11.5; G-15): a Claude menu, a
-form or its review answered in its pane withdraws itself as `Answered in the pane` once a `question` read of its
+form or its review answered in its pane withdraws itself as `Answered at the terminal` once a `question` read of its
 session no longer shows its call pending and its router row, read again, still reads `pending` or `publishing`. The
 read is made when the catalog first shows the session out of its menu, and else once in 60 s, four reads a tick at
 most; a read that proves nothing leaves the card as it is."""
@@ -155,7 +155,7 @@ def test_a_read_that_no_longer_shows_the_call_withdraws_the_card(tmp_path):
     run(engine.tick())
     item = get_item(ctx.db, "qna:2b3b5c56de32")
     assert (item["state"], item["stream"]) == ("resolved_elsewhere", None)
-    assert item["reason"] == {"code": "answered_in_pane", "text": "Answered in the pane", "at": ts(T0 + 60)}   # no option named (ruling 6)
+    assert item["reason"] == {"code": "answered_in_pane", "text": "Answered at the terminal", "at": ts(T0 + 60)}   # no option named (ruling 6)
 
 def test_another_call_pending_in_its_place_withdraws_the_card(tmp_path):
     ctx, engine, sources = watch(tmp_path)
@@ -357,7 +357,7 @@ def test_a_hold_on_the_card_is_dropped_with_the_panes_line(tmp_path):
     assert status == 202 and get_item(ctx.db, CARD)["state"] == "held"
     at(ctx, sources, T0 + 5, substate="waiting", transcript=ANSWERED); run(engine.tick())  # John answered in the pane meanwhile
     receipt = answer_receipt(ctx, answer_id)
-    assert (receipt["state"], receipt["code"], receipt["text"]) == ("dropped", "resolved", "Not sent: already answered in the pane")
+    assert (receipt["state"], receipt["code"], receipt["text"]) == ("dropped", "resolved", "Not sent: already answered at the terminal")
     item = get_item(ctx.db, CARD)
     assert (item["state"], item["reason"]["code"]) == ("resolved_elsewhere", "answered_in_pane")
     answer = item["answer"]                                # no longer held: its hold's id and due time gone (C1.2; M10, M13)
@@ -384,7 +384,7 @@ def test_a_later_answer_is_409_with_the_pane_as_its_winner(tmp_path):
     at(ctx, sources, T0 + 60, transcript=ANSWERED); run(engine.tick())
     device = enrol(ctx)
     status, body = answer_call(ctx, CARD, "1", device=device)
-    assert (status, body["error"]["code"], body["error"]["reason"]) == (409, "already_answered", "Already answered in the pane.")
+    assert (status, body["error"]["code"], body["error"]["reason"]) == (409, "already_answered", "Already answered at the terminal.")
     assert body["winner"] == {"by": "pane", "device_id": None, "via": None, "choice": None, "at": ts(T0 + 60)}
     ctx.read_row = lambda qid: RouterRow(**{**ROW, "status": "recorded", "reply": "1435990000000000000", "choice": 2})
     assert answer_call(ctx, CARD, "1", device=device)[1]["winner"]["by"] == "pane"       # whatever its row has become since
@@ -409,4 +409,4 @@ def test_its_notification_is_replaced_by_answered_in_the_pane(tmp_path):
     ha_step(ctx)
     item = get_item(ctx.db, CARD)
     assert [p["op"] for p in posts[-2:]] == ["notify", "clear"] and posts[-2]["tag"] == posts[-1]["tag"] == item["tag"]
-    assert re.fullmatch(r"Answered in the pane · [0-2][0-9]:[0-5][0-9]", posts[-2]["body"])    # C11.5's `{reason} · {time}`
+    assert re.fullmatch(r"Answered at the terminal · [0-2][0-9]:[0-5][0-9]", posts[-2]["body"])    # C11.5's `{reason} · {time}`

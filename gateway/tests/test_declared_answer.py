@@ -204,7 +204,7 @@ def test_a_later_answer_to_an_item_whose_question_is_gone_is_already_answered(tm
     holds = ctx.db.execute("SELECT COUNT(*) FROM holds").fetchone()[0]
     first = ctx.answer_id
     status, body = answer(ctx, gone, "B", hold_ms=3000, settle=False)        # another device's stale screen, or an outbox entry
-    assert (status, body["error"]["code"], body["error"]["reason"]) == (409, "already_answered", "Already answered in the pane.")
+    assert (status, body["error"]["code"], body["error"]["reason"]) == (409, "already_answered", "Already answered at the terminal.")
     assert body["winner"] == {"by": "unknown", "device_id": None, "via": None, "choice": None, "at": gone["reason"]["at"]}
     assert ctx.db.execute("SELECT COUNT(*) FROM holds").fetchone()[0] == holds and now_item(ctx, item) == gone      # nothing held, nothing moved
     assert ctx.db.execute("SELECT COUNT(*) FROM answers WHERE answer_id != ?", (first,)).fetchone()[0] == 0

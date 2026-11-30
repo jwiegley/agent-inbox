@@ -126,7 +126,7 @@ def test_every_text_of_the_call_is_sanitized_as_every_other_text_is():
 def test_a_call_with_no_question_of_its_own_still_says_that_one_is_open_and_one_from_ahead_begins_now():
     item = shaped(asked=Asked("c", T0 + 3600, None, None, ()))
     assert (item["ask"], item["context"], item["context_format"], item["options"]) == (
-        "A question is open in the pane", None, None, [])
+        "A question is open at the terminal", None, None, [])
     assert item["marks"]["needs_pane"] == TYPED_ANSWER
     assert item["since"] == ts(T0)  # a far clock ahead of hera's never puts the item in the future
 
@@ -267,7 +267,7 @@ def test_the_calls_result_closes_its_item_as_answered_in_the_pane(tmp_path):
     engine.listeners.append(lambda item_id, winner: told.append((item_id, winner)))
     tick(ctx, engine, T0 + 5, NONE)
     assert state_of(ctx) == ("resolved_elsewhere", None, "answered_in_pane")
-    assert get_item(ctx.db, ID)["reason"]["text"] == "Answered in the pane"
+    assert get_item(ctx.db, ID)["reason"]["text"] == "Answered at the terminal"
     assert told == [(ID, {"by": "pane", "device_id": None, "via": None, "choice": None, "at": ts(T0 + 5)})]
     tick(ctx, engine, T0 + 10, NONE)
     tick(ctx, engine, T0 + 15, None)

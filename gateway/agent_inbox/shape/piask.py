@@ -31,7 +31,7 @@ from agent_inbox.shape.common import asker_block
 from agent_inbox.shape.risk import assess
 from agent_inbox.vocab import ANSWER_IN_PANE, NO_TERMINAL, SEVERAL_CHOICES, SEVERAL_QUESTIONS, TYPED_ANSWER
 
-NO_QUESTION = "A question is open in the pane"  # the ask of a call that names no question of its own
+NO_QUESTION = "A question is open at the terminal"  # the ask of a call that names no question of its own
 OPTIONS_MOST = 99  # an option's key is its number, and C0.5's key of a number has two digits
 DIGITS_MOST = 9  # the options that the box takes a digit for: the others are not answered from the inbox (C8.15)
 CALL_ID_MOST = 200  # the most of a call's id that the item keeps

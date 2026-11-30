@@ -204,7 +204,7 @@ class Holds:
         §6.8), in due order, and return each as dropped, with the reason `resolved`. Its text says why: `Not sent: `
         and C11.1's line for `winner` (`already_answered_line`, given the winner's default and the item's Positron
         flag, an item no longer stored taken as Positron's), its first letter lowered and its closing period dropped,
-        as `Not sent: already answered in the pane (B)`; or `Not sent` alone, for no winner or one that C11.1 has no
+        as `Not sent: already answered at the terminal (B)`; or `Not sent` alone, for no winner or one that C11.1 has no
         line for. A winner that names an answer of the app's, its device and its id, as rule 1 does when it settles an
         item from its router row, is that answer's own outcome, and that answer's hold is left in place (the
         coordinator's ruling on Task 26). A hold whose op's applier passes over each item of its hold that left it

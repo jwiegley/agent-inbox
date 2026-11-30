@@ -82,7 +82,7 @@ def test_a_call_of_several_questions_is_one_item_the_first_its_ask_and_all_of_th
 
 def test_a_call_whose_input_gave_no_question_still_says_that_one_is_open():
     item = shaped(asked=Asked("toolu_q", T0 + 3600, ()))
-    assert (item["ask"], item["context"], item["options"]) == ("A question is open in the pane", None, [])
+    assert (item["ask"], item["context"], item["options"]) == ("A question is open at the terminal", None, [])
     assert item["since"] == ts(T0)                                   # a far clock ahead never puts it in the future
 
 

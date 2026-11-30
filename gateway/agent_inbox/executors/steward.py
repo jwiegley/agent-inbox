@@ -39,7 +39,7 @@ for the q-id stands on one of its lines (`readers.stewards.parse_receipt`, C8.5)
 for the letter sent is `applied`, the item `answered`; then the newest DECISIONS.md line that names the q-id, counted as
 the last look counts it: John's label, either relay label (C8.5), with the letter sent, `applied`, its `D-<n>` the
 answer's `decision`; John's label with another letter, written in the pane, is withdrawal's rule 4's, which closes the
-item `Answered in the pane: {key}` and gives the answer, typed already, `uncertain`, since the steward may have recorded
+item `Answered at the terminal: {key}` and gives the answer, typed already, `uncertain`, since the steward may have recorded
 its letter as a change, or `closed` once the steward's reply says S2's line (the ruling self3140-10; the coordinator's
 ruling on Task 40d), so the settle takes only a line of John's whose letter is the one sent;
 `steward default`, before or after the send, `not_applied`, the item back in its run with its

@@ -1328,7 +1328,7 @@ def _asked_anew(db: sqlite3.Connection, page: Page, session_id: str, p: PassResu
     its question (CC-9): the page's key is its session and its text, so a session that asks the same words again,
     "Shall I proceed?" after each step, pages the same key. It is a new asking once the question has left the pane
     and come back, which either of these shows:
-    - the chat closed `Answered in the pane`, which says that its question left, and the pass `p` that pages the key
+    - the chat closed `Answered at the terminal`, which says that its question left, and the pass `p` that pages the key
       began after that close, so that a pass read again, or one begun before the close, reopens nothing;
     - a pass begun after the key's newest asking read the page's location cleanly and found no question there (`clean`,
       the clean passes before `p`, `_clean_passes`).
