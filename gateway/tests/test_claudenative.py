@@ -375,18 +375,115 @@ def test_a_line_still_being_written_is_not_read(tmp_path):
     assert local(path, tmp_path) == NONE
 
 
-def test_a_stale_path_whose_session_now_writes_another_file_proves_nothing(tmp_path):
+NEW_ID = "5e4d3c2b-1a0f-4e9d-8c7b-6a5f4e3d2c1b"
+
+
+def test_a_stale_path_is_never_read_and_the_sessions_file_is_looked_for_by_its_id(tmp_path):
     # After /clear, /branch or a forked resume the session has a new id and a new file; where agent-deck names the
     # new id before the new path, the old file is one that nobody writes any more.
     path = write(tmp_path, [prompt(), asst(ask())])
-    assert local(path, tmp_path, "5e4d3c2b-1a0f-4e9d-8c7b-6a5f4e3d2c1b") == Reading("unknown", None, "stale-path")
+    assert local(path, tmp_path, NEW_ID) == Reading("unknown", None, "no-file")      # the new file is not there yet
     assert local(path, tmp_path, None).state == "pending"                   # a listing that names no id says nothing
+    fresh = write(tmp_path, [prompt(), asst(text("Fresh."), stop="end_turn")], name=f"{NEW_ID}.jsonl")
+    reading, identity = read_local(str(path), (tmp_path,), NEW_ID)
+    assert reading == NONE and identity[1] == fresh.stat().st_ino            # the new id's file, and not the old one
 
 
 @pytest.mark.parametrize("path", [None, "", 7])
-def test_a_session_with_no_transcript_path_has_no_reading(tmp_path, path):
-    assert read_local(path, (tmp_path,), CLAUDE_ID) == (Reading("unknown", None, "no-path"), None)
+def test_a_session_with_no_transcript_path_and_no_claude_session_has_no_reading(tmp_path, path):
+    write(tmp_path, [prompt(), asst(ask())])
+    assert read_local(path, (tmp_path,), None) == (Reading("unknown", None, "no-path"), None)
     assert claudenative.file_identity(path, (tmp_path,)) is None
+
+
+# A session that agent-deck lists with its Claude session and no transcript: its file is found by its name.
+
+@pytest.mark.parametrize("profile", ["", "personal"])
+def test_a_session_with_no_transcript_path_is_found_by_its_claude_sessions_name(tmp_path, profile):
+    path = write(tmp_path / profile, [prompt(), asst(ask())])
+    write(tmp_path / "positron", [prompt()], name=f"{NEW_ID}.jsonl")                 # another session's, elsewhere
+    reading, identity = read_local(None, (tmp_path / "elsewhere", tmp_path), CLAUDE_ID)
+    listed = path.stat()
+    assert reading.state == "pending" and identity == (listed.st_dev, listed.st_ino, listed.st_size,
+                                                       listed.st_mtime_ns)
+    assert claudenative.file_identity(None, (tmp_path,), CLAUDE_ID) == identity
+    assert claudenative.file_identity(None, (tmp_path,), NEW_ID) is not None
+    assert claudenative.file_identity(None, (tmp_path,), "6f5e4d3c-2b1a-4f0e-9d8c-7b6a5f4e3d2c") is None
+
+
+def test_a_name_found_in_more_than_one_place_proves_nothing_but_one_file_under_two_names_is_one(tmp_path):
+    first = write(tmp_path / "personal", [prompt(), asst(ask())])
+    assert local(None, tmp_path).state == "pending"
+    second = write(tmp_path / "positron", [prompt()], project="-other")
+    assert local(None, tmp_path) == Reading("unknown", None, "several-files")
+    assert claudenative.file_identity(None, (tmp_path,), CLAUDE_ID) is None
+    second.unlink()
+    os.link(first, second)                                                   # the same file, listed twice
+    assert local(None, tmp_path).state == "pending"
+    second.unlink()
+    (tmp_path / "legacy").mkdir()
+    other = write(tmp_path / "legacy", [prompt()])                           # and one in another root
+    assert read_local(None, (tmp_path, tmp_path / "legacy"), CLAUDE_ID)[0].cause == "several-files"
+    other.unlink()
+    assert read_local(None, (tmp_path, tmp_path / "legacy"), CLAUDE_ID)[0].state == "pending"
+
+
+def test_no_link_is_followed_on_the_way_to_a_file_found_by_its_name(tmp_path):
+    real = tmp_path / "real"
+    path = write(real / "personal", [prompt(), asst(ask())])
+    missing = Reading("unknown", None, "no-file")
+    root = tmp_path / "linked-root"
+    root.symlink_to(real)                                                    # the root itself, as ~/.claude may be
+    assert read_local(None, (root,), CLAUDE_ID)[0] == missing
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "personal").symlink_to(real / "personal")                        # a profile's directory
+    assert read_local(None, (root,), CLAUDE_ID)[0] == missing
+    (root / "personal").unlink()
+    (root / "personal").mkdir()
+    (root / "personal" / "projects").symlink_to(real / "personal" / "projects")
+    assert read_local(None, (root,), CLAUDE_ID)[0] == missing
+    (root / "personal" / "projects").unlink()
+    (root / "personal" / "projects").mkdir()
+    (root / "personal" / "projects" / "p").symlink_to(path.parent)           # a project's directory
+    assert read_local(None, (root,), CLAUDE_ID)[0] == missing
+    (root / "personal" / "projects" / "p").unlink()
+    (root / "personal" / "projects" / "p").mkdir()
+    (root / "personal" / "projects" / "p" / path.name).symlink_to(path)      # and the file
+    assert read_local(None, (root,), CLAUDE_ID)[0] == missing
+    (root / "personal" / "projects" / "p" / path.name).unlink()
+    (root / "personal" / "projects" / "p" / path.name).mkdir()               # or what is no regular file
+    assert read_local(None, (root,), CLAUDE_ID)[0] == missing
+    deeper = write(root / "personal" / "nested", [prompt(), asst(ask())])    # only directly inside projects/*/
+    assert deeper.exists() and read_local(None, (root,), CLAUDE_ID)[0] == missing
+    assert read_local(None, (real,), CLAUDE_ID)[0].state == "pending"
+
+
+@pytest.mark.parametrize("hostile", ["../../../etc/passwd", f"../{CLAUDE_ID}", f"x/{CLAUDE_ID}", CLAUDE_ID.upper(),
+                                     CLAUDE_ID + "\n", " " + CLAUDE_ID, "*", "", CLAUDE_ID[:-1], CLAUDE_ID + "0",
+                                     f"{CLAUDE_ID}.jsonl", 7, ["x"]])
+def test_an_id_that_is_no_claude_sessions_reaches_no_path(tmp_path, monkeypatch, hostile):
+    write(tmp_path, [prompt(), asst(ask())])
+    monkeypatch.setattr(os, "scandir", lambda *args: (_ for _ in ()).throw(AssertionError("looked")))
+    monkeypatch.setattr(os, "lstat", lambda *args: (_ for _ in ()).throw(AssertionError("looked")))
+    assert read_local(None, (tmp_path,), hostile) == (Reading("unknown", None, "no-path"), None)
+    assert claudenative.file_identity(None, (tmp_path,), hostile) is None
+
+
+def test_no_more_directories_are_looked_at_than_the_bound_and_then_nothing_is_claimed(tmp_path, monkeypatch):
+    path = write(tmp_path / "personal", [prompt(), asst(ask())], project="p0")
+    for n in range(1, 4):
+        (path.parent.parent / f"p{n}").mkdir()
+    monkeypatch.setattr(claudenative, "PROJECTS_MOST", 4)
+    assert local(None, tmp_path).state == "pending"
+    monkeypatch.setattr(claudenative, "PROJECTS_MOST", 3)
+    assert local(None, tmp_path) == Reading("unknown", None, "too-many-directories")
+    monkeypatch.setattr(claudenative, "PROJECTS_MOST", 4096)
+    for n in range(5):
+        (tmp_path / f"profile{n}").mkdir()
+    monkeypatch.setattr(claudenative, "PROFILES_MOST", 3)
+    assert local(None, tmp_path) == Reading("unknown", None, "too-many-directories")
+    assert claudenative.PROFILES_MOST == 3 and claudenative.PROJECTS_MOST == 4096
 
 
 def test_a_path_outside_claudes_own_tree_a_link_and_what_is_no_file_are_never_read(tmp_path):
@@ -405,7 +502,7 @@ def test_a_path_outside_claudes_own_tree_a_link_and_what_is_no_file_are_never_re
     dotted = f"{root}/projects/p/../../../elsewhere/projects/-work-project/{CLAUDE_ID}.jsonl"
     assert read_local(dotted, (root,), CLAUDE_ID)[0] == Reading("unknown", None, "path-refused")
     other_name = write(root, [prompt(), asst(ask())], name="notes.jsonl")
-    assert local(other_name, root) == Reading("unknown", None, "path-refused")
+    assert local(other_name, root, None) == Reading("unknown", None, "path-refused")
 
 
 def test_a_file_swapped_after_it_was_listed_is_not_read_and_leaks_no_descriptor(tmp_path):
@@ -647,21 +744,24 @@ def reader_of(sessions, tmp_path, *, replies=None, calls=None, **listing):
 
 def test_the_reader_reads_heras_claude_sessions_by_the_path_that_the_listing_gives(tmp_path, monkeypatch):
     path = write(tmp_path / "claude", [prompt(), asst(ask())])
+    nameless = dataclasses.replace(claude(None, "6f7a8b9c-1794001100"), claude_session_id=None)
     sessions = [claude(path), claude(None, OTHER), claude(path, "3c4d5e6f-1794000800", archived=True),
                 dataclasses.replace(claude(path, "4d5e6f7a-1794000900"), status="stopped"),
-                dataclasses.replace(claude(path, "5e6f7a8b-1794001000"), tool="codex")]
+                dataclasses.replace(claude(path, "5e6f7a8b-1794001000"), tool="codex"), nameless]
     ctx, reader = reader_of(sessions, tmp_path)
     reads = []
     real = claudenative.read_local
     monkeypatch.setattr(claudenative, "read_local", lambda *args: reads.append(args) or real(*args))
     run(reader.refresh_local())
     readings = reader.readings()
-    assert set(readings) == {SID, OTHER}
+    assert set(readings) == {SID, OTHER, nameless.id}
     assert readings[SID][0].state == "pending" and readings[SID][1] == T0
-    assert readings[OTHER][0] == Reading("unknown", None, "no-path")       # a session with no transcript_path
+    assert readings[OTHER][0].state == "pending"                            # no transcript_path: found by its name
+    assert readings[nameless.id][0] == Reading("unknown", None, "no-path")  # nor a Claude session to find it by
     ctx.clock.t = T0 + 10
     run(reader.refresh_local())
     assert [args[0] for args in reads].count(str(path)) == 1               # an unchanged file is not read again
+    assert [args[0] for args in reads].count(None) == 1 + 2                # nor one found by its name
     assert reader.readings()[SID][1] == T0 + 10
     with path.open("ab") as file:
         file.write(lines(result())[0] + b"\n")
@@ -678,7 +778,10 @@ def test_a_listing_that_names_another_claude_session_makes_an_unchanged_file_sta
     moved = dataclasses.replace(claude(path), claude_session_id="5e4d3c2b-1a0f-4e9d-8c7b-6a5f4e3d2c1b")
     ctx.catalog.listed[SID] = moved
     run(reader.refresh_local())
-    assert reader.readings()[SID][0] == Reading("unknown", None, "stale-path")
+    assert reader.readings()[SID][0] == Reading("unknown", None, "no-file")          # its new file is not there yet
+    write(tmp_path / "claude", [prompt(), asst(text("Fresh."), stop="end_turn")], name=f"{NEW_ID}.jsonl")
+    run(reader.refresh_local())
+    assert reader.readings()[SID][0] == NONE                                         # and then it is the one read
     ctx.catalog.listed[SID] = claude(path)
     run(reader.refresh_local())
     assert reader.readings()[SID][0].state == "pending"
@@ -714,7 +817,7 @@ def test_a_remotes_pi_and_claude_sessions_are_read_by_the_one_command(tmp_path):
 
 def test_a_remote_claude_session_whose_path_may_not_be_sent_or_that_has_none_is_not_named_to_the_command(tmp_path):
     hostile = claude(f"/home/dev/.claude/projects/$(id)/{CLAUDE_ID}.jsonl", host="clio")
-    pathless = claude(None, OTHER, host="clio")
+    pathless = dataclasses.replace(claude(None, OTHER, host="clio"), claude_session_id=None)
     ctx, reader, calls = remote_reader(tmp_path, {}, [hostile, pathless])
     run(reader.refresh_remotes())
     assert calls == [] and reader.failing() == {}                          # nothing to read: no command, no failure
@@ -726,11 +829,80 @@ def test_a_remote_claude_session_whose_path_may_not_be_sent_or_that_has_none_is_
     assert calls[0][0][10:] == [f"{good.id}::{FAR}"] and reader.readings()[good.id][0].state == "pending"
 
 
-def test_a_remote_stale_path_proves_nothing(tmp_path):
-    moved = dataclasses.replace(claude(FAR, host="clio"), claude_session_id="5e4d3c2b-1a0f-4e9d-8c7b-6a5f4e3d2c1b")
-    ctx, reader, calls = remote_reader(tmp_path, {}, [moved])
+def test_a_remote_session_with_a_stale_path_or_none_is_named_by_its_claude_session_alone(tmp_path):
+    moved = dataclasses.replace(claude(FAR, host="clio"), claude_session_id=NEW_ID)
+    pathless = claude(None, OTHER, host="clio")
+    odd = dataclasses.replace(claude(None, "3c4d5e6f-1794000800", host="clio"), claude_session_id="$(id)")
+    document = {SID: part(prompt(), asst(ask()), name=f"{NEW_ID}.jsonl"), OTHER: {"state": "unsure"}}
+    ctx, reader, calls = remote_reader(tmp_path, {CLIO: document}, [moved, pathless, odd])
     run(reader.refresh_remotes())
-    assert calls == [] and reader.readings()[SID][0] == Reading("unknown", None, "stale-path")
+    assert calls[0][0][10:] == [f"{SID}::@{NEW_ID}", f"{OTHER}::@{CLAUDE_ID}"]       # the old path is never sent
+    assert reader.readings()[SID][0].state == "pending"
+    assert reader.readings()[OTHER][0] == Reading("unknown", None, "several-files")
+    assert reader.readings()["3c4d5e6f-1794000800"][0] == Reading("unknown", None, "no-path")
+    ctx.clock.t = T0 + 30
+    document[SID] = {"file": [f"{NEW_ID}.jsonl", ""], "state": "unchanged", "size": 100}
+    run(reader.refresh_remotes())
+    assert f"{SID}:100:@{NEW_ID}" in calls[1][0] and reader.readings()[SID][0].state == "pending"
+
+
+def test_the_command_takes_a_claude_session_by_its_path_or_by_its_id_and_nothing_else():
+    assert remote_argv("builder@clio", {}, {SID: (None, f"@{CLAUDE_ID}")})[10:] == [f"{SID}::@{CLAUDE_ID}"]
+    for hostile in ("@", "@../x", f"@{CLAUDE_ID}/..", f"@{CLAUDE_ID.upper()}", f"@@{CLAUDE_ID}", f"@{CLAUDE_ID} x",
+                    f"@{CLAUDE_ID}.jsonl", "@$(id)", f"{CLAUDE_ID}"):
+        assert remote_argv("builder@clio", {}, {SID: (None, hostile)}) is None, hostile
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_script_finds_a_transcript_by_its_name_where_exactly_one_file_has_it(tmp_path, shell):
+    root = tmp_path / ".config" / "claude"
+    path = write(root / "personal", [prompt(), asst(ask())])
+    write(root / "positron", [prompt()], name=f"{NEW_ID}.jsonl")
+    got = script(shell, tmp_path, f"{SID}::@{CLAUDE_ID}")
+    name, size, reading = claude_of(got)
+    assert (name, size) == (path.name, path.stat().st_size) and reading.state == "pending"
+    assert script(shell, tmp_path, f"{SID}:{size}:@{CLAUDE_ID}").data == {
+        SID: {"file": [path.name, ""], "state": "unchanged", "size": size}}
+    direct = write(tmp_path / ".claude", [prompt()], name=f"{NEW_ID}.jsonl")         # directly under a root's projects
+    assert script(shell, tmp_path, f"{SID}::@{NEW_ID}").data == {SID: {"state": "unsure"}}   # and in positron's too
+    direct.unlink()
+    assert claude_of(script(shell, tmp_path, f"{SID}::@{NEW_ID}"))[2] == NONE                # positron's alone
+    assert script(shell, tmp_path, f"{SID}::@6f5e4d3c-2b1a-4f0e-9d8c-7b6a5f4e3d2c").data == {SID: {"state": "missing"}}
+    second = write(root / "positron", [prompt()], project="-other")
+    assert script(shell, tmp_path, f"{SID}::@{CLAUDE_ID}").data == {SID: {"state": "unsure"}}
+    assert claude_of(script(shell, tmp_path, f"{SID}::@{CLAUDE_ID}")) == (
+        None, None, Reading("unknown", None, "several-files"))
+    second.unlink()
+    os.link(path, second)                                                    # one file under two names is one
+    assert claude_of(script(shell, tmp_path, f"{SID}::@{CLAUDE_ID}"))[2].state == "pending"
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_script_follows_no_link_to_a_file_it_finds_and_takes_no_id_out_of_its_form(tmp_path, shell):
+    real = tmp_path / "real"
+    path = write(real / "personal", [prompt(), asst(ask())])
+    home = tmp_path / "home"
+    (home / ".config").mkdir(parents=True)
+    missing = {SID: {"state": "missing"}}
+    (home / ".claude").symlink_to(real)                                      # a root that is a link
+    assert script(shell, home, f"{SID}::@{CLAUDE_ID}").data == missing
+    root = home / ".config" / "claude"
+    root.mkdir()
+    (root / "personal").symlink_to(real / "personal")
+    assert script(shell, home, f"{SID}::@{CLAUDE_ID}").data == missing
+    (root / "personal").unlink()
+    (root / "personal" / "projects").mkdir(parents=True)
+    (root / "personal" / "projects" / "p").symlink_to(path.parent)
+    assert script(shell, home, f"{SID}::@{CLAUDE_ID}").data == missing
+    (root / "personal" / "projects" / "p").unlink()
+    (root / "personal" / "projects" / "p").mkdir()
+    (root / "personal" / "projects" / "p" / path.name).symlink_to(path)
+    assert script(shell, home, f"{SID}::@{CLAUDE_ID}").data == missing
+    (home / ".claude").unlink()
+    for hostile in ("@", "@../x", f"@{CLAUDE_ID.upper()}", f"@{CLAUDE_ID}/../x", "@*", f"@{CLAUDE_ID}.jsonl",
+                    "@$(touch pwned)", f"@{CLAUDE_ID} x"):
+        assert script(shell, real, f"{SID}::{hostile}").data == {SID: {"state": "refused"}}, hostile
+    assert not (tmp_path / "pwned").exists() and not (real / "pwned").exists()
 
 
 def test_one_command_names_no_more_sessions_than_its_output_bound_has_room_for(tmp_path, monkeypatch):
