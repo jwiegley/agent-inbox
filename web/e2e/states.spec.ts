@@ -585,6 +585,9 @@ test("aFormsReviewListsTheAnswersOverOneSubmit", async ({ fresh, guard }, info) 
   const row = rowOf(page, POLL);
   await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
   await expect(row.getByTestId("row-mark").first()).toHaveText("Review");
+  // The row's one button submits, and is filled as the item's own is.
+  await expect(row.getByTestId("row-action").first()).toHaveText("Submit answers");
+  await expect(row.getByTestId("row-action").first()).toHaveClass(/btn--primary/);
   await open(page, row, "options");
   const item = page.getByTestId("item");
   await expect(item.getByTestId("panel-question")).toHaveText("Submit these answers?");
