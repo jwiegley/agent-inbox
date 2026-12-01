@@ -33,7 +33,7 @@ import { readEnv } from "./support/env";
 import { declare, MENU_OPEN, openForm, paneHolds, paneText, scan, STRICT_TAKEN, times, typedIn, typedOnce } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
-  answeredLongAgo, answersOf, backToTheStream, goOffline, goOnline, letPass, loseAnswerOnce, member, middleOf, open, openItem, openStream, option, outbox,
+  answeredLongAgo, answersOf, arrived, backToTheStream, goOffline, goOnline, letPass, loseAnswerOnce, member, middleOf, open, openItem, openStream, option, outbox,
   question, queuedMark, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, SETTLE_MS, stopClock, takeCutLines, takeSelectReports, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import { holdBack } from "./support/parity";
@@ -339,6 +339,8 @@ test("anAnswerOlderThanTenMinutesWaitsForJohn", async ({ fresh, guard }) => {
   openForm("dev-menu");
   const next = page.locator('[data-testid="row"][data-kind="poll"]:not([data-item="' + first + '"])')
     .filter({ has: page.getByTestId("row-title").and(page.getByText("dev-menu", { exact: true })) }).last();
+  // It arrives while the list is on screen, and where the list stands away from its top it waits behind the pill.
+  await arrived(page, next);
   const second = await open(page, next);
   const discarded = await answeredLongAgo(page, "1");
   await backToTheStream(page);

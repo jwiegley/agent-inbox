@@ -486,6 +486,22 @@ export function question(page: Page, title: string): Locator {
 // the question that the fleet asks once.
 export const ROW_START = { x: 20, y: 20 };
 
+// The row `found` of an item that arrives while the list is on screen, once
+// it is in the list. The list holds its arrivals behind the pill while it
+// stands away from its top (S5.7), and it stands so wherever its rows are
+// taller than the window and John came back from an item, whose row is
+// brought to the middle. A phone's list of the fixture fleet is that tall
+// since 2026-11-30, when a risky row began to list its options. So where
+// the pill shows before the row does, it is pressed, as John presses it:
+// the held arrivals show and the list goes to its top, where a later
+// arrival comes straight in.
+export async function arrived(page: Page, found: Locator): Promise<void> {
+  const pill = page.getByTestId("pill");
+  await expect(found.or(pill).first(), "the row, or the pill that holds it back").toBeVisible({ timeout: ROW_WAIT_MS });
+  if (!(await found.isVisible())) await pill.click();
+  await expect(found).toBeVisible({ timeout: ROW_WAIT_MS });
+}
+
 // The row `found` opened by its own control, once it is there, and awaited
 // until the item's screen shows its item under the bar `bar`, an open
 // question's unless another is named. The item's id is given back.
