@@ -716,6 +716,16 @@ export function answered(key: string, title: string): string {
   return "Answered " + key + " \u00B7 " + title + " \u00B7 Undo";
 }
 
+// Own (C8.18; the owner's word of 2026-11-30). A form's question in its hold: the option chosen, which question of how many it is of, and the title. `step` counts from 1, and `questions` is the form's questions without its review.
+export function chosenStep(key: string, step: number, questions: number, title: string): string {
+  return "Chosen " + key + " \u00B7 question " + step + " of " + questions + " \u00B7 " + title + " \u00B7 Undo";
+}
+
+// Own (C8.18; the owner's word of 2026-11-30). A form's review of one option in its hold: what the tap does.
+export function submittingAnswers(title: string): string {
+  return "Submitting answers \u00B7 " + title + " \u00B7 Undo";
+}
+
 // C11.2: an answer on its way; null while the device knows no key for it, as for a write that is no answer.
 export function sending(key: string | null): string {
   return key === null ? "Sending" : "Sending " + key;

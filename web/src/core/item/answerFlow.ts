@@ -544,6 +544,10 @@ class TrackedWrite {
   // (`withheldLineOf`); null for any other. Once the line is this one, it
   // stays so (C1.6).
   withheldLine: string | null = null;
+  // Whether the device's line stands through the hold, hera's held line not
+  // taking its place: a form's step, whose line says which step it is,
+  // where hera's says `Answered` as of a final answer (C8.18).
+  ownLine = false;
   // hera may hold it under a hold the device has not learned, and a sync
   // decides it: its Undo was asked before a 202 that did not come back or
   // could not be read, or it is a lost answer that may not wait.
@@ -2064,8 +2068,13 @@ export class AnswerFlow {
       if (!mayWait(item)) return done(this.#refuse(L.riskyOutbox, item.id));
       return { type: "entering", entered: this.#queue(shown, parts) };
     }
-    const line = (of: Item): string => L.answered(key, stripTitle(of));
+    // A form's step says what it is, in the device's own words, which stand through the hold: a question's choice and
+    // which question it is of, and a review of one option that it submits (C8.18). Any other answer reads `Answered`.
+    const form = item.form, submits = form !== null && form.review && (item.options ?? []).length === 1;
+    const line = (of: Item): string => (form === null || (form.review && !submits) ? L.answered(key, stripTitle(of))
+      : submits ? L.submittingAnswers(stripTitle(of)) : L.chosenStep(key, form.step, form.steps - 1, stripTitle(of)));
     const write = new TrackedWrite([item.id], parts.answer_id, key, item.id);
+    write.ownLine = form !== null && (!form.review || submits);
     write.withheldLine = withheldLineOf(item, line);
     this.#begin(write, line(item));
     return { type: "begun", write, covered, parts };
@@ -2272,8 +2281,8 @@ export class AnswerFlow {
     write.dueAtMs = dueAtMs;
     write.target = accepted.target;
     this.#ownHolds.add(accepted.hold_id);
-    // hera's line takes the device's place, unless a purge has withheld the write's (C1.6).
-    const heras = receipt === null || write.line === write.withheldLine ? null : receipt.text;
+    // hera's line takes the device's place, unless a purge has withheld the write's (C1.6), or the write keeps its own (a form's step).
+    const heras = receipt === null || write.line === write.withheldLine || write.ownLine ? null : receipt.text;
     if (heras !== null) write.line = heras;
     if (this.#stripOwner === write && this.#shown !== null)
       this.#show({ text: heras ?? this.#shown.text, undoable: true, tone: "neutral", target: accepted.target, untilMs: dueAtMs,
