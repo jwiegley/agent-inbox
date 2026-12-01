@@ -158,7 +158,7 @@ describe("FleetDetailScreenTests.swift", () => {
     await model.refresh();
     const stale = "e0000005-1794100000", notice = "page:e0000005e0000005e0000005e0000005";
     const listed = openItemsOf(model, { type: "session", id: stale });
-    expect(listed).toEqual([notice, "chat:" + stale]);
+    expect(listed).toEqual(["chat:" + stale, notice]);                                    // hera's list turned round: the newest first (J94)
     const words = manifest("fleet-words");
     for (const one of words) expect(await digestOfItem(one), one.id).toBe(one.display_digest);
     const stored = words.filter((one) => listed?.includes(one.id) === true);

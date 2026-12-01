@@ -299,8 +299,8 @@ export class InboxApp {
   // at each change of the engine (5.5; security/watch.ts); null without a
   // pairing, and from a pairing's end until the next is opened.
   readonly watch: Cell<SecurityWatch | null> = new Cell<SecurityWatch | null>(null);
-  // The device alarms that stand, as that watch holds them, earliest raised
-  // first: Health shows them first, and the freshness line counts them. []
+  // The device alarms that stand, as that watch holds them, latest raised
+  // first (J94): Health shows them first, and the freshness line counts them. []
   // without a pairing.
   readonly alarms: Cell<DeviceAlarm[]> = new Cell<DeviceAlarm[]>(NO_ALARMS);
   // The device alarms John acknowledged in the last 30 days, as that watch

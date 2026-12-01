@@ -87,7 +87,7 @@ describe("InboxStoreContractTests.swift", () => {
     const earlier = alarm("unseen:0123456789ab", ago(2));
     await state.commit({ raise: [earlier] });
     expect(await kept()).toStrictEqual([earlier, first]);
-    expect(await state.standing()).toStrictEqual([earlier, first]);
+    expect(await state.standing()).toStrictEqual([first, earlier]);            // the latest raised first (J94)
     expect(await state.acknowledge("chain:9", ago(0))).toBe(true);
     // An alarm that is not kept: nothing is acknowledged, and nothing changes.
     expect(await state.acknowledge("faceid", ago(0))).toBe(false);
@@ -191,8 +191,8 @@ describe("the store audit (the design's 7.3)", () => {
     const checkpoint = { seq: 7, hash: "ab".repeat(32) };
     const rewound = chainRewound(7, "2026-11-07T22:23:00.000Z");
     expect(await state.commit({ checkpoint, raise: [rewound, chainBroken(7, "2026-11-07T22:23:00.000Z")] })).toEqual([rewound]);
-    expect((await state.standing()).map((x) => [x.id, x.kind])).toEqual([["chain:7", "chainBroken"], ["chain:9", "chainBroken"], ["stranger:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "strangerAnswer"],
-      ["rewind:7", "chainRewound"]]);
+    expect((await state.standing()).map((x) => [x.id, x.kind])).toEqual([["rewind:7", "chainRewound"], ["chain:9", "chainBroken"],
+      ["stranger:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "strangerAnswer"], ["chain:7", "chainBroken"]]);
     expect(await raw("alarm:rewind:7")).toStrictEqual(rewound);
     expect([await state.acknowledge("chain:7", "2026-11-07T22:24:00.000Z"), await state.checkpoint()]).toEqual([true, checkpoint]);
     expect([await state.acknowledge("rewind:7", "2026-11-07T22:25:00.000Z"), await state.checkpoint()]).toEqual([false, checkpoint]);
@@ -201,7 +201,7 @@ describe("the store audit (the design's 7.3)", () => {
     expect(await state.acknowledge("rewind:12", "2026-11-07T22:27:00.000Z")).toBe(false);
     const later = chainBroken(12, "2026-11-07T22:28:00.000Z");
     expect(await state.commit({ raise: [chainRewound(12, "2026-11-07T22:28:00.000Z"), later, chainRewound(7, "2026-11-07T22:28:00.000Z")] })).toEqual([later]);
-    expect((await state.standing()).map((x) => x.id)).toEqual(["chain:9", "stranger:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "rewind:7", "rewind:12", "chain:12"]);
+    expect((await state.standing()).map((x) => x.id)).toEqual(["chain:12", "rewind:12", "rewind:7", "chain:9", "stranger:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"]);
   });
 
   it("theAlarmStandsUntilAcknowledgedAndNeverComesBack", async () => {      // Review Focus 5
@@ -364,14 +364,14 @@ describe("the store audit (the design's 7.3)", () => {
     expect(await other.acknowledged()).toEqual(new Set());
   });
 
-  it("theAlarmsThatStandComeEarliestRaisedFirstThenById", async () => {
+  it("theAlarmsThatStandComeLatestRaisedFirstThenById", async () => {
     const late = chainBroken(1, "2026-11-07T22:22:00.000Z");
     const b = stranger("b7d4e2a1-9c3f-4a6e-8b5d-0e1f2a3c4d5e", "Mac Chrome", "2026-11-07T22:21:00.000Z");
     const a = newDevice(dev("bbbbbbbbbbbb"), "2026-11-07T22:21:00.000Z", T0, LA);
     const gone = chainBroken(2, "2026-11-07T22:20:00.000Z");
     await state.commit({ raise: [late, b, a, gone] });
     await state.acknowledge(gone.id, "2026-11-07T22:23:00.000Z");
-    expect(await state.standing()).toStrictEqual([a, b, late]);
+    expect(await state.standing()).toStrictEqual([late, a, b]);
   });
 
   it("onlyAnAcknowledgedAlarmIsPrunedAndOnlyAfterThirtyDays", async () => {

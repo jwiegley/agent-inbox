@@ -151,7 +151,7 @@ function sameAlarms(a: readonly DeviceAlarm[], b: readonly DeviceAlarm[]): boole
 
 export class SecurityWatch {
   // The alarms John has not acknowledged, as the store last gave them:
-  // earliest raised first. [] before start() and once the watch has stopped.
+  // latest raised first (J94). [] before start() and once the watch has stopped.
   readonly alarms: Cell<DeviceAlarm[]> = new Cell<DeviceAlarm[]>([]);
   // The alarms John acknowledged in the last 30 days, as the store last gave
   // them: latest acknowledged first (J50). It is set wherever `alarms` is,

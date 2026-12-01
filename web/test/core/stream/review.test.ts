@@ -75,6 +75,8 @@ async function opened(held: OutboxEntry[]) {
 }
 
 const THREE = [entry(FIRST, POLL), entry(SECOND, PERMISSION), entry(THIRD, NOTICE)];
+// As the sheet lists them: the outbox keeps its answers oldest first, and the sheet shows the newest first (J94).
+const SHOWN = [...THREE].reverse();
 
 describe("the review of the answers not sent, as its sheet keeps it (U15, N4)", () => {
   // The sheet comes under the finger that pressed the outbox's row of the stream: its
@@ -83,11 +85,11 @@ describe("the review of the answers not sent, as its sheet keeps it (U15, N4)", 
     const b = bench(THREE);
     expect(b.review.state.get()).toEqual({ entries: [], waiting: true, line: null });
     await b.review.open();
-    expect([b.ids(), b.review.state.get().waiting]).toEqual([[FIRST, SECOND, THIRD], true]);
+    expect([b.ids(), b.review.state.get().waiting]).toEqual([[THIRD, SECOND, FIRST], true]);
     await b.clock.advance(SETTLE_MS - 1);
     expect(b.review.state.get().waiting).toBe(true);
     await b.clock.advance(1);
-    expect(b.review.state.get()).toEqual({ entries: THREE, waiting: false, line: null });
+    expect(b.review.state.get()).toEqual({ entries: SHOWN, waiting: false, line: null });
     // An outbox with nothing to review closes nothing as the sheet opens.
     const empty = bench([]);
     await empty.review.open();
@@ -109,11 +111,11 @@ describe("the review of the answers not sent, as its sheet keeps it (U15, N4)", 
     b.gates.discard.resolve();
     await settle();
     // The act is over and the outbox is being read: the answer acted on is still listed, and nothing is live.
-    expect([b.ids(), b.review.state.get().waiting, b.calls.at(-1)]).toEqual([[FIRST, SECOND, THIRD], true, "review"]);
+    expect([b.ids(), b.review.state.get().waiting, b.calls.at(-1)]).toEqual([[THIRD, SECOND, FIRST], true, "review"]);
     b.gates.review.resolve([THREE[0]!, THREE[2]!]);
     await acting;
     // The list is drawn anew, in the one change that takes the answer out, and still waits.
-    expect([b.ids(), b.review.state.get().waiting]).toEqual([[FIRST, THIRD], true]);
+    expect([b.ids(), b.review.state.get().waiting]).toEqual([[THIRD, FIRST], true]);
     await b.clock.advance(SETTLE_MS - 1);
     expect(b.review.state.get().waiting).toBe(true);
     await b.clock.advance(1);
@@ -140,7 +142,7 @@ describe("the review of the answers not sent, as its sheet keeps it (U15, N4)", 
     await b.review.discard(SECOND);
     await b.clock.advance(SETTLE_MS - 1);
     await b.review.discard(THIRD);
-    expect([b.calls, b.ids()]).toEqual([["review", "send " + FIRST, "review"], [SECOND, THIRD]]);
+    expect([b.calls, b.ids()]).toEqual([["review", "send " + FIRST, "review"], [THIRD, SECOND]]);
     // Once it has settled, a press is taken again.
     await b.clock.advance(1);
     await b.review.discard(THIRD);
@@ -177,7 +179,7 @@ describe("the review of the answers not sent, as its sheet keeps it (U15, N4)", 
       const acting = act === "send" ? b.review.send(SECOND) : b.review.discard(SECOND);
       failing.reject(new Error("the store is gone"));
       await expect(acting).resolves.toBeUndefined();
-      expect([b.review.state.get(), b.calls], act).toEqual([{ entries: THREE, waiting: true, line: "Store could not be read." }, ["review", act + " " + SECOND, "review"]]);
+      expect([b.review.state.get(), b.calls], act).toEqual([{ entries: SHOWN, waiting: true, line: "Store could not be read." }, ["review", act + " " + SECOND, "review"]]);
       await b.clock.advance(SETTLE_MS);
       expect(b.review.state.get().waiting, act).toBe(false);
     }
@@ -187,7 +189,7 @@ describe("the review of the answers not sent, as its sheet keeps it (U15, N4)", 
     const acting = b.review.discard(FIRST);
     b.gates.review.reject(new Error("the store is gone"));
     await expect(acting).resolves.toBeUndefined();
-    expect(b.review.state.get()).toEqual({ entries: THREE, waiting: true, line: "Store could not be read." });
+    expect(b.review.state.get()).toEqual({ entries: SHOWN, waiting: true, line: "Store could not be read." });
     await b.clock.advance(SETTLE_MS);
     expect([b.review.state.get().waiting, b.closed()]).toEqual([false, 0]);
   });
