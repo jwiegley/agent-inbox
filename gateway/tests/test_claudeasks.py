@@ -32,7 +32,6 @@ ASKED = Asked("toolu_q", T0 - 30, (STORE,))
 ID = native_id(SID, "toolu_q")
 ONLY = {"sessions": {SID: CLAUDE}}
 
-
 def shaped(session=CLAUDE, asked=ASKED, **more):
     return shape_claude_ask(session, asked, positron_hosts=more.pop("positron_hosts", ()), first_seen=T0, **more)
 
@@ -270,12 +269,14 @@ def test_while_a_card_that_a_tap_answers_stands_the_call_has_no_item_and_takes_o
     assert state_of(ctx, ID) == ("open", "blocking", None)
 
 
-def test_a_call_that_a_tap_answers_is_the_row_before_any_card(tmp_path):
+def test_a_card_that_was_shown_first_and_that_a_tap_answers_keeps_the_row_from_a_call_that_one_answers_too(tmp_path):
+    # Until 2026-12-01 the call's item took the row from any card. A row that is shown is not replaced by another
+    # that does no more (J91): the card stays, and the call has no item beside it.
     ctx, engine = engine_of(tmp_path)
     rowed(ctx)
     step(ctx, engine, T0, pending())
-    assert state_of(ctx, ID) == ("open", "blocking", None)
-    assert state_of(ctx, "qna:00000000aaaa") == ("resolved_elsewhere", None, "superseded")
+    assert state_of(ctx, ID) is None
+    assert state_of(ctx, "qna:00000000aaaa") == ("open", "blocking", None)
 
 
 def test_a_card_that_cannot_be_answered_gives_way_to_the_calls_item_which_says_the_whole_question(tmp_path):

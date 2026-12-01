@@ -28,6 +28,7 @@ from tests.fakes import FakeSources
 from tests.helpers import ha_ctx, ha_step, make_ctx, run, session_item
 
 FIX = Path(__file__).parent / "fixtures"
+
 T0 = 1794090010.0
 BASE = parse_session(json.loads((FIX / "catalog_list.json").read_text())[0], "hera", None)
 SID = "1a2b3c4d-1794000600"
@@ -548,15 +549,18 @@ def test_a_card_that_the_router_raises_while_the_calls_item_stands_is_never_in_t
     assert state_of(ctx, "qna:00000000cccc")[2] == "superseded" and len(open_items(ctx.db)) == 1
     # Only this tick's reading of the same call, pending, refuses a card: where the reader proves nothing of the
     # session, or the call is answered and its item not yet withdrawn, the card is registered as any card is.
-    for at, reading, code in ((T0 + 20, unknown("remote-failed"), None), (T0 + 40, None, None), (T0 + 60, NONE, None),
-                              (T0 + 80, pending(dataclasses.replace(ASKED, call_id="call_2")), None)):
+    for at, reading, first in ((T0 + 20, unknown("remote-failed"), "open"), (T0 + 40, None, "open"),
+                               (T0 + 60, NONE, "open"),
+                               # A reading newer than the card that shows another call pending: the card's box is
+                               # that call's, whose item is the row, and the card is never in the stream (J91).
+                               (T0 + 80, pending(dataclasses.replace(ASKED, call_id="call_2")), "resolved_elsewhere")):
         ctx3, engine3 = engine_of(tmp_path / f"at{int(at - T0)}")
         tick(ctx3, engine3, T0, pending())
         mark = head(ctx3)
         tick(ctx3, engine3, at, reading, router_rows=[row])
         opened = [event["data"]["state"] for event in events_after(ctx3.db, mark, 500)
                   if event["type"] == "item" and event["data"]["id"] == "qna:00000000cccc"]
-        assert opened and opened[0] == "open", at
+        assert opened and opened[0] == first, at
     # A card of a call that the inbox does not answer is registered as any card: it may be the row.
     other = RouterRow(**router_row(id="00000000dddd", location="local/pi-work", snapshot=box,
                                    identity={"session": SID, "tool": "pi"}, created=T0 + 20))
@@ -603,15 +607,15 @@ def test_where_neither_can_be_answered_the_calls_item_is_the_row_since_it_says_w
     assert state_of(ctx, "qna:00000000aaaa")[2] == "superseded"
 
 
-def test_a_call_that_becomes_one_the_inbox_answers_takes_the_row_from_its_card(tmp_path):
+def test_a_card_that_is_the_row_and_that_a_tap_answers_keeps_it_though_the_call_becomes_one_the_inbox_answers(tmp_path):
     ctx, engine = engine_of(tmp_path)
     rowed(ctx)
     tick(ctx, engine, T0, kept())
     assert state_of(ctx) is None                                     # the card is the row
-    # The same call, read as one that a choice answers: its item takes the row at once, on the reading there is,
-    # since the card has not gone and no answer of its own can have closed the box.
+    # The same call, read as one that a choice answers: the card was shown first and a tap answers it, so it keeps
+    # the row, and no second row takes its place (J91). Until 2026-12-01 the call's item took it at once.
     tick(ctx, engine, T0 + 5, pending(), read_at=T0 + 1)
-    assert state_of(ctx) == ("open", "blocking", None) and state_of(ctx, "qna:00000000aaaa")[2] == "superseded"
+    assert state_of(ctx) is None and state_of(ctx, "qna:00000000aaaa") == ("open", "blocking", None)
 
 
 def test_the_chat_stays_out_while_the_row_passes_from_the_card_to_the_calls_item(tmp_path):

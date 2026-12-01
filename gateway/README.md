@@ -459,6 +459,17 @@ A Pi session that asks through pi-ask-user's `ask_user` tool is stopped inside t
 
 The gateway's log names a session of hera's whose file could not be read as `pinative.read_failed`; no line of the reader's carries a word of a session's.
 
+## One row for a question, settled before it is shown
+
+A session that the gateway reads natively can have the same box described twice: by the director's card and by the call's own item (and by the scanner's page of it). Until 2026-12-01 both were registered as they came, and one closed `superseded` seconds later: about 115 cards a day on hera, each a row that appeared, greyed and came back as another. Since J91 (the contracts' C8.13, "Settled before it is shown") nothing of such a box enters the stream until it is known which is the row.
+
+- A new card, or a newly paged question, of a listed Pi or Claude session waits for a reading of that session newer than itself: at most 25 s on hera, 65 s for a remote. If the reading shows the call, the card goes to the history unseen (`superseded`) and the call's item is the one row. If it shows none, the card is shown.
+- A new call's item that a tap answers is shown at once. One that only the terminal answers waits for the scanner's next pass (75 s at most) where an approved router could answer a card of it.
+- A row that is shown and can be answered is not replaced. A card asked again keeps its place from its first version.
+- Nothing waits for a session whose record the reader does not find, which is every fixture session of the development fleet: the fleet's cards appear as fast as before.
+
+To see it: questions closed `superseded` in the store's `items` should now have never had a non-null `stream` in the event log.
+
 ## Answering a Pi session's question from the inbox
 
 The gateway answers a Pi session's question box itself, with no router copy of the director's: John taps an option, and the gateway chooses it in the session's terminal (the contracts' C8.15). It types one digit and Enter, and only into a box that it has read.
