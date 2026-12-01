@@ -5456,11 +5456,19 @@ where it was.
   the end, as a row of its own.
 - **A row whose item changed is closed in place,** under `Changed: the new
   version is at the end of the list`, and the new version comes at the
-  end. A change is another served digest, or anything that would change
-  the row's box (`shapeOf`: the words of its line, whether it has a line of
-  marks, its option buttons, the options it lists, the buttons at its
-  end). What leaves the box as it is, the age and the unopened dot among
-  it, is drawn in place.
+  end. A change is anything the row shows that John reads or presses
+  (`shapeOf`: its title, the words of its line, whether it has a line of
+  marks, its option buttons and the options it lists; not the buttons at
+  its end, which take no room, are unseen until a pointer hovers, and are
+  held by the list's stillness where one comes). A version that differs in
+  none of that is taken where the row
+  stands, so that a row which reads to the letter what it read is never
+  closed: hera says a question it has just read a second time, under
+  another digest and in the same words, and an answer from the row is made
+  on the version hera holds. The age and the unopened dot are drawn in
+  place too. A row hera reads again after its terminal changed, or one an
+  agent holds, waits where it stands under that state's own words, and is
+  live again or closed by what becomes of it.
 - **A write of this device's leaves its row pending.** While an answer, a
   Mark read or a Done for now of this device's is on its way or queued,
   its row stands as it was drawn, every control off, under the write's own
