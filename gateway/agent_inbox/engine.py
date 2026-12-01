@@ -1048,11 +1048,16 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
                     chat = empty(made, now)
                 else:
                     chat = following(chat, session, files, positron_hosts=self.ctx.cfg.positron_hosts)
+                # Either way the chat comes into the stream only where it is then current (`Currency._folding`):
+                # a page that asks nothing which needs John's own words joins its chat and shows no row (J93).
                 if _asks_again(chat, newest_message(db, chat_id, "agent"), message["text"], clean.get(location)):
-                    self._store(_asking_at(chat, location, page.key), before, now)
+                    self._store(self._folding(_asking_at(chat, location, page.key), before, snap), before, now)
                 else:
-                    written = self._store(_with_prose(chat, message, location, page.key), before, now)
-                    put_message(db, message, now, _asking_key(db, page.key), written["positron"])
+                    key = _asking_key(db, page.key)
+                    folded = self._folding(_with_prose(chat, message, location, page.key), before, snap,
+                                           message["text"], key)
+                    written = self._store(folded, before, now)
+                    put_message(db, message, now, key, written["positron"])
         if stored is not None and (stored["reason"] or {}).get("code") != "superseded":
             self._close(stored, "resolved_elsewhere", "superseded", now, None)
 

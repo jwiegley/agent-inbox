@@ -533,9 +533,11 @@ class PushSender:
         or `replaced`, a card of the device's own standing under the tag, a `replacement` is queued for that device
         whose line is `withdrawn`, the line that says how the item closed, read at each attempt (`_line`), which
         removes a card still queued for the tag (`enqueue`). A row that reads `summarized` is stamped and sent
-        nothing, and a device that has no row, having subscribed after the card went, is not looked at: a line
-        goes only where that device was sent the card. No clear is ever queued, since a clear would be a push that
-        shows nothing: the line stands on the device until John clears it.
+        nothing, and so is every row of a chat that left because it asks nothing which needs John's own written
+        answer (`policy.left_unasked`; C1.8's rule 11), which leaves quietly; and a device that has no row, having
+        subscribed after the card went, is not looked at: a line goes only where that device was sent the card. No
+        clear is ever queued, since a clear would be a push that shows nothing: the line stands on the device until
+        John clears it.
 
         What one close queues for the devices shares one decision number (`next_decision`), taken only where a
         device's own card stands, and its first acceptance counts toward the day only while Home Assistant is not
@@ -553,12 +555,15 @@ class PushSender:
                           "WHERE items.stream IS NULL AND push_cards.closed_at IS NULL "
                           "ORDER BY items.seq, push_cards.device_id").fetchall()
         ended: dict[str, list[sqlite3.Row]] = {}
+        quiet = set()
         for row in rows:
             item = json.loads(row["data"])
             if policy.closed(item):
                 ended.setdefault(item["id"], []).append(row)
+                if policy.left_unasked(item):
+                    quiet.add(item["id"])
         for item_id, its in ended.items():
-            shown = [row for row in its if row["result"] in _CARD_STANDS]
+            shown = [row for row in its if row["result"] in _CARD_STANDS and item_id not in quiet]
             with txn(db):
                 db.execute("UPDATE push_cards SET closed_at = ? WHERE item_id = ? AND closed_at IS NULL",
                            (now, item_id))

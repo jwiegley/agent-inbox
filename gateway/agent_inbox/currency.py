@@ -30,20 +30,27 @@ discussion chat's session, once a minute, shows a session that went on by itself
 `Withdrawal._chat_read`): at work again under a request that the chat knows, having said more under it, or under a
 newer request that John did not type.
 
-Rule 11, nothing asked (`asks`): a chat that a discussion binds whose newest agent turn only reports leaves as
-`nothing_asked`. The fixed rule is that a chat asks when its item's `ask` is not null, the last sentence of its
-newest agent message that ends in a question mark (`shape.chats.prose_ask`). A declared chat and a prose question
-that the scanner paged are not judged (`judged_for_asking`): what a session declared, and what the scanner's own
-reader took for a question, asks by that. Nor is a chat of the direct route's own, which holds John's own
-conversation with a session and comes back with any reply to an ask of his. And no chat is judged while its newest
-agent turn is the reply to a message that John himself sent from the app (`answers_john`; the coordinator's ruling
-11): that reply always brings the chat back, on every route, and the chat then leaves by Done for now, by rule 9,
-or by rule 10 when its session goes on to something else.
+Rule 11, nothing asked (`asks`; John's decision of 2026-12-01, J93): a chat is in the stream only where its newest
+agent turn "is really, genuinely asking me an actual question that needs my long-form response", and leaves as
+`nothing_asked` otherwise: a report, a status line, an offer of further work, a question that a yes or a no
+settles, a choice among options that the turn names. The judgment is strict, and a turn is shown only on a
+confident yes. The fixed rule is `asksrule.needs_words`: the turn's last sentence is an open question, no
+sign-off, no request for a go-ahead and no choice, and the turn is not laid out as a report. It judges the chat
+that a discussion binds and the chat whose newest agent message is a prose question that the scanner paged and
+the engine folded into it (`judged_for_asking`): the scanner's pages were most of what J93 calls useless, a
+session's status lines among them. Such a page is shown as well where it ends in a yes or no, a request for a
+go-ahead, a choice or a question's box (`asksrule.closed_ask`): the scanner pages what no card and no discussion
+carries, so its session's chat is the one place where such a question can reach him, and he wants to see those. A
+declared chat is not judged: what a session declared, it asks. Nor is a chat of the direct route's own, which
+holds John's own conversation with a session and comes back with any reply to an ask of his. And no chat is judged
+while its newest agent turn is the reply to a message that John himself sent from the app (`answers_john`; the
+coordinator's ruling 11): that reply always brings the chat back, on every route, and the chat then leaves by
+Done for now, by rule 9, or by rule 10 when its session goes on to something else.
 
 Where gateway.toml says `asks_model = "jev"`, a model reads the turn in place of the fixed rule (`asksmodel`; the
-coordinator's rulings 1 to 3): never for a Positron item, never in development, never awaited in the tick, and one
-verdict for a turn, kept in the store. Until a turn's reading is back nothing is known of it: an open chat stays,
-and a chat out of the stream waits there.
+coordinator's rulings 1 to 3, and J93 for what it is asked and its bar): never for a Positron item, never in
+development, never awaited in the tick, and one number for a turn, kept in the store. Until a turn's reading is
+back nothing is known of it: an open chat stays, and a chat out of the stream waits there.
 
 Rule 12, a notice past its day (`Currency._expired`): a notice stays only while what it reports is still true,
 and an event's notice, which nothing ever clears, for no longer than NOTICE_DAY_S. It leaves as `cleared`,
@@ -54,14 +61,17 @@ coordinator's ruling 5), open, settled or an event's, nor the notice of an answe
 (NEVER_EXPIRE).
 
 Nothing enters the stream to leave it at once (the coordinator's ruling 10): a chat that one of these rules keeps
-out (`Currency._kept_out`) is stored closed when it is new, and neither an agent's new message nor the direct
-route's reply brings it back (`Withdrawal._chat_evidence`, `executors.conductor._replied`).
+out (`Currency._kept_out`) is stored closed when it is new, and neither an agent's new message, nor the direct
+route's reply, nor a prose question that the scanner paged brings it back (`Withdrawal._chat_evidence`,
+`executors.conductor._replied`, `Currency._folding`).
 """
+import copy
 import json
 import sqlite3
 from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING
 
+from agent_inbox.asksrule import closed_ask, needs_words
 from agent_inbox.clock import parse_ts
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
@@ -92,6 +102,8 @@ NEVER_EXPIRE = (*SECURITY_CHECKS, "not-applied", "not-delivered")
 _SEND_REPLY = "reply:send:"  # the source key's head of a reply to a send of the direct route's (`SEND_REPLY_KEY`)
 _APP_TURN_REPLY = "reply:app:"  # and of the reply to a discussion's turn whose event is the app's (C8.4)
 _APP_TURN = "turn:app:"  # and of such a turn's own message, John's (`executors.discussion.turn_key`)
+_PROSE = "prose:"  # and of a prose question that the scanner paged and the engine folded into the chat (CC-9)
+PAGED_LETTERS_LEAST = 16  # a page of fewer letters and digits than this is no evidence of the reply it stands in
 _SHOWN = "shown:"  # and of a message that the director showed after a hold (C8.3)
 READING_BACK_S = 3600.0  # rule 11: a chat stored closed while the model's reading was to come is looked at this long
 # One row for one question: a chat that a question of its session took out comes back no sooner than this after a
@@ -158,13 +170,14 @@ def human_request(result: dict) -> str | None:
 
 
 def judged_for_asking(item: dict) -> bool:
-    """Whether `item` is one that rule 11 judges: the chat of a session whose questions the director bound as
-    discussions (`source` `discussion`), but not while a declaration decorates it (`shape` `declared`; C8.12), nor
-    while its newest agent message is a prose question that the scanner paged and the engine folded into it
-    (`native.kind` `question`; CC-9). A card, a steward's question and a notice are never judged, nor is a chat of
-    the direct route's own."""
-    return (item["chat"] is not None and item["source"] == "discussion" and item["shape"] != "declared"
-            and item["native"].get("kind") != "question")
+    """Whether `item` is one that rule 11 judges (J93): the chat of a session whose questions the director bound as
+    discussions (`source` `discussion`), and a chat of any source while its newest agent message is a prose
+    question that the scanner paged and the engine folded into it (`folded_question`; CC-9), but neither while a
+    declaration decorates it (`shape` `declared`; C8.12). A card, a steward's question and a notice are never
+    judged, nor is a chat of the direct route's own while it holds only John's own conversation with its
+    session."""
+    return (item["chat"] is not None and item["shape"] != "declared"
+            and (item["source"] == "discussion" or folded_question(item)))
 
 
 def folded_question(chat: dict) -> bool:
@@ -173,8 +186,8 @@ def folded_question(chat: dict) -> bool:
     return chat["native"].get("kind") == "question"
 
 
-def answers_john(db: sqlite3.Connection, chat: dict, key: str | None = None, *, words: str | None = None,
-                 discussions: Iterable[object] | None = None) -> bool:
+def answers_john(db: sqlite3.Connection, chat: dict, key: str | None = None, *, said: str | None = None,
+                 words: str | None = None, discussions: Iterable[object] | None = None) -> bool:
     """Whether the newest agent turn of `chat` is the reply to a message that John himself sent from the app (the
     coordinator's ruling 11): he asked for it and waits on it, so it is shown whether or not it asks. The gateway
     knows it by the source key that the reply is stored under, which names what it answers (C2.2, C8.3, C8.6):
@@ -195,14 +208,26 @@ def answers_john(db: sqlite3.Connection, chat: dict, key: str | None = None, *, 
       wrote them: `words`, where the caller has them, else those of the row of that key among `discussions`,
       the tick's, else the stored message's text, which is the same wherever the sanitizer changed nothing.
 
+    And a page of such a reply is that reply still (J93): where the newest agent message is a prose question that
+    the scanner paged (`prose:<page key>`), the chat's newest agent message that is no page is read in its place
+    while the page is a part of it, its letters and digits, PAGED_LETTERS_LEAST of them at least, standing among
+    that message's, as the pane wraps a message and the scanner pages one paragraph of it. So the scanner's own
+    reading of the answer that John waits on does not take that answer from him.
+
     `key` is the source key of the chat's newest agent message where the caller has it, as before the message is
-    stored; else the store's newest agent message of the chat is read. False for a chat with none."""
-    text = None
+    stored, and `said` then that message's text; else the store's newest agent message of the chat is read. False
+    for a chat with none."""
+    text = said
     if key is None:
         newest = newest_message(db, chat["id"], "agent")
         if newest is None:
             return False
         key, text = newest[0], newest[1]["text"]
+    if key.startswith(_PROSE):
+        paged = _paged_from(db, chat["id"], text)
+        if paged is None:
+            return False
+        key, text = paged
     if key.startswith(_SEND_REPLY):
         row = db.execute("SELECT op, message_id FROM conductor_sends WHERE send_id = ?",
                          (key.removeprefix(_SEND_REPLY),)).fetchone()
@@ -210,6 +235,29 @@ def answers_john(db: sqlite3.Connection, chat: dict, key: str | None = None, *, 
     if key.startswith(_SHOWN):
         return _shown_for_his_hold(db, chat, key, words, discussions, text)
     return key.startswith(_APP_TURN_REPLY)
+
+
+def _letters(text: str | None) -> str:
+    """The letters and digits of `text`, in order, case folded: what a pane keeps of a message however it wraps it
+    and whatever markdown it renders (as the engine's fold reads a page against a reply)."""
+    return "".join(ch for ch in (text or "").casefold() if ch.isalnum())
+
+
+def _paged_from(db: sqlite3.Connection, chat_id: str, page: str | None) -> tuple[str, str | None] | None:
+    """The source key and the text of the newest agent message of the chat `chat_id` that is no page of the
+    scanner's, where the page `page` is a part of it (`answers_john`); None where the chat has no such message,
+    where the page has fewer than PAGED_LETTERS_LEAST letters and digits, and where they do not stand among the
+    message's."""
+    letters = _letters(page)
+    if len(letters) < PAGED_LETTERS_LEAST:
+        return None
+    row = db.execute("SELECT source_key, data FROM messages WHERE chat_id = ? AND json_extract(data, '$.from') = "
+                     "'agent' AND source_key IS NOT NULL AND substr(source_key, 1, 6) != ? "
+                     "ORDER BY at DESC, seq DESC LIMIT 1", (chat_id, _PROSE)).fetchone()
+    if row is None:
+        return None
+    text = json.loads(row["data"])["text"]
+    return (row["source_key"], text) if letters in _letters(text) else None
 
 
 def _shown_for_his_hold(db: sqlite3.Connection, chat: dict, key: str, words: str | None,
@@ -263,17 +311,20 @@ def johns_write(op: str, message_id: str | None) -> bool:
 
 def asks(ctx: "Context", item: dict, said: str | None = None, key: str | None = None, *,
          sessions: Mapping[str, object] | None = None, discussions: Iterable[object] | None = None) -> bool | None:
-    """Whether `item` asks John something (rule 11): True for every item that the rule does not judge
-    (`judged_for_asking`), and for a chat whose newest agent turn answers a message that John himself sent from the app
-    (`answers_john`, with `key`, that turn's source key where the caller has it, and `discussions`, the tick's,
-    for a shown row's own words), which is shown whatever it asks and is never given to the model. For any other
-    judged item, the fixed rule, that its `ask` is not null, unless the
-    context has the model's reader (`Context.asks`, there only where gateway.toml says `asks_model = "jev"`): then the
-    model's verdict for its newest agent turn where one is kept (`asksmodel.AsksReader.verdict`); the fixed rule's
-    for a turn that is never sent, one too long or one that carries a secret-looking sign, and, for now, for one
-    whose call failed; and None while that turn's reading is still to come, which this call asks for and never
-    waits for. `said` is the turn's text where the caller has it, as before its message is stored; else the text
-    of the chat's newest agent message in the store.
+    """Whether `item` asks John a question that needs his own written answer (rule 11; J93): True for every item
+    that the rule does not judge (`judged_for_asking`), and for a chat whose newest agent turn answers a message
+    that John himself sent from the app (`answers_john`, with `key`, that turn's source key where the caller has
+    it, and `discussions`, the tick's, for a shown row's own words), which is shown whatever it asks and is never
+    given to the model. So is a page of the scanner's (`folded_question`) that ends in a yes or no, a request for
+    a go-ahead, a choice or a question's box (`asksrule.closed_ask`): no card and no discussion carries what the
+    scanner pages, and the form of such a question is read here, with no model. For any other judged item, the
+    fixed rule's reading of its newest agent turn (`asksrule.needs_words`), unless the context has the model's
+    reader (`Context.asks`, there only where gateway.toml says `asks_model = "jev"`): then the model's verdict
+    for that turn where its number is kept (`asksmodel.AsksReader.verdict`); the fixed rule's for a turn that is
+    never sent, one too long or one that carries a secret-looking sign, and, for now, for one whose call failed;
+    and None while that turn's reading is still to come, which this call asks for and never waits for. `said` is
+    the turn's text where the caller has it, as before its message is stored; else the text of the chat's newest
+    agent message in the store, and where the store holds none, the item's `ask`.
 
     The model is given nothing of a Positron item (C1.6), nor of a session that the catalog does not list now,
     whatever the item's stored flag says, since that flag is the session's as the chat was last shaped and the
@@ -281,18 +332,21 @@ def asks(ctx: "Context", item: dict, said: str | None = None, key: str | None = 
     session id, and with none given the context's catalog is asked, a context with no catalog listing none. Nor is
     it given anything by a gateway that is not production's, whatever reader its context holds, nor a turn of no
     words. The fixed rule decides each at once."""
-    if not judged_for_asking(item) or answers_john(ctx.db, item, key, discussions=discussions):
+    if not judged_for_asking(item) or answers_john(ctx.db, item, key, said=said if key is not None else None,
+                                                   discussions=discussions):
         return True
-    fixed = item["ask"] is not None
+    if said is None:
+        newest = newest_message(ctx.db, item["id"], "agent")
+        said = item["ask"] if newest is None else newest[1]["text"]
+    if folded_question(item) and closed_ask(said):
+        return True
+    fixed = needs_words(said)
     if ctx.asks is None or ctx.cfg.env != "prod" or ctx.cfg.asks_model != "jev" or item["positron"]:
         return fixed
     if sessions is None:
         sessions = {} if ctx.catalog is None else ctx.catalog.sessions()
     if item["asker"]["session_id"] not in sessions:
         return fixed
-    if said is None:
-        newest = newest_message(ctx.db, item["id"], "agent")
-        said = None if newest is None else newest[1]["text"]
     if not said or not said.strip():
         return fixed
     return ctx.asks.verdict(said, fixed)
@@ -524,17 +578,17 @@ class Currency:
         read here when not given); `superseded`, a question of its session standing in the stream, or, for a chat
         that would enter (`entering`, false only for an open chat), one that stood a moment ago
         (`_under_question`; "One row for one question"), which passes when the question goes; `moved_on`, its
-        turn the agent's, which passes when that turn is finished,
-        unless a declaration stands on it, whose own rule judges it (C8.12); `nothing_asked`, its newest agent
-        turn asking nothing (`asks`, with `said` and `key`, that turn's text and its source key where the caller
-        has them), which a reply to a message of John's own from the app never is (`answers_john`). (None, True)
-        says
-        that nothing is known against the chat yet, but that the model's reading of its newest turn is still to
-        come: an open chat stays, since nothing leaves on doubt, and one out of the stream waits there, since
+        turn the agent's, which passes when that turn is finished, unless a declaration stands on it, whose own
+        rule judges it (C8.12); `nothing_asked`, its newest agent turn asking nothing that needs John's own
+        written answer (`asks`, with `said` and `key`, that turn's text and its source key where the caller has
+        them; J93), which a reply to a message of John's own from the app never is (`answers_john`). (None, True)
+        says that nothing is known against the chat yet, but that the model's reading of its newest turn is still
+        to come: an open chat stays, since nothing leaves on doubt, and one out of the stream waits there, since
         nothing enters to leave at once. (None, False) for a chat that may be in the stream.
 
-        It is asked of an open chat by `_stale`, of a new chat before it is first stored (`_entering`), and of a
-        chat that an agent's new message would bring back (`Withdrawal._chat_evidence`)."""
+        It is asked of an open chat by `_stale`, of a new chat before it is first stored (`_entering`), of a
+        chat that an agent's new message would bring back (`Withdrawal._chat_evidence`), and of one that a paged
+        prose question would bring in (`_folding`)."""
         from agent_inbox.declared import standing  # the engine's other mixin's module, which imports withdrawal's
         if self._session_gone(chat, snap) if gone is None else gone:
             return "session_ended", False
@@ -563,6 +617,39 @@ class Currency:
             self._note_taken_out(chat["id"], out=True)
         return close(chat, "resolved_elsewhere", code or "nothing_asked", snap.now, self.ctx.cfg.tz,
                      reach=self._reach(chat))
+
+    def _folding(self, folded: dict, before: dict | None, snap: Snapshot, said: str | None = None,
+                 key: str | None = None) -> dict:
+        """`folded`, a chat with a prose question of the scanner's folded into it (`engine._with_prose`,
+        `engine._asking_at`), as it is stored, `before` what the store held of it, None for a new chat: as it is
+        where the fold brought it nowhere, and where the chat was in the stream already, which `_stale` judges at
+        the tick's end; else as it is only where it is current (`_kept_out`), so that a page that asks nothing
+        which needs John's own words never shows its chat for a tick (J93; the coordinator's ruling 10). A new
+        chat that is not current is stored closed `resolved_elsewhere` for the reason that keeps it out, as
+        `_entering` stores one. A chat that was out of the stream stays as it left, in its state and with its
+        reason, as a discussion's chat that takes a report does, and is parked no longer unless its entering
+        waits. The message is the chat's all the same, and the chat is reached from the Fleet. One whose entering
+        waits on something that may pass, the model's reading or a turn of the agent's, is noted for rule 5 to
+        bring in where it is then current (`Withdrawal._chat_evidence`; `_reading_back` after a restart); one
+        that a question of its session keeps out is not, as a folded question that such a question took out is
+        not (`_current`): what it asked was that question's own box. `said` and `key` are the page's text and the
+        source key that its message will have, where the store does not hold the message yet."""
+        if folded["stream"] is None or (before is not None and before["stream"] is not None):
+            return folded
+        code, waits = self._kept_out(folded, snap, said=said, key=key)
+        if code is None and not waits:
+            return folded
+        if waits and code != "superseded":
+            self._new_agent_messages.add(folded["id"])
+        if before is None:
+            return close(folded, "resolved_elsewhere", code or "nothing_asked", snap.now, self.ctx.cfg.tz,
+                         reach=self._reach(folded))
+        out = copy.deepcopy(folded)
+        out.update(state=before["state"], stream=before["stream"], reason=copy.deepcopy(before["reason"]),
+                   escapes=copy.deepcopy(before["escapes"]))
+        out["marks"]["returned"] = before["marks"]["returned"]
+        out["chat"]["parked"] = before["chat"]["parked"] and waits
+        return out
 
     def _reading_back(self, snap: Snapshot) -> list[dict]:
         """While the model reads (`Context.asks`): each chat that left as `nothing_asked` in the last

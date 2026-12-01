@@ -526,7 +526,7 @@ CHAT = "chat:c3d4e5f6-1794010000"
 def turn(event, at, request):
     # Its reply asks, so that the chat stays in the stream: one that only reports leaves it (C1.8's rule 11).
     return Turn(event=event, discussion=DISCUSSION.id, body="Append speed.", state="done", created=at - 10,
-                result="Done. Shall I go on?", wait=None, wait_at=None, sent_at=at, hold=None, request=request)
+                result="Done. Who owns it now?", wait=None, wait_at=None, sent_at=at, hold=None, request=request)
 
 def chat_sources(now, turns, observed=None):
     # A session at rest under `observed`: a read that is `pending` with no call pending is one at work again, which
@@ -1269,21 +1269,21 @@ def test_a_reply_that_asks_again_leaves_as_answered_in_the_pane_once_its_questio
 
 @pytest.mark.parametrize("pane_answer", [True, False])
 def test_a_new_question_that_repeats_an_answered_ask_is_a_new_message(tmp_path, pane_answer):
-    # N1 of Task 6's re-review: a session that asks a short question again, "Shall I proceed?" after each step, asks
+    # N1 of Task 6's re-review: a session that asks a short question again, "What follows it?" after each step, asks
     # anew. Only the reply the direct route has just matched, not yet paged, is the page that asks again; an older ask,
     # answered in the pane (the chat closed) or still the chat's question (the chat open), is not that page.
     ctx = make_ctx(tmp_path)
     engine = Engine(ctx, prose_snap([PROSE_PAGE], "2026-11-07T14:19:40", T0))
     run(engine.tick())
-    johns_answer_replied(ctx, engine, "The first step is done. Shall I proceed?", T0 + 30)
-    asked = {**PROSE_PAGE, "question": "The first step is done. Shall I proceed?"}
+    johns_answer_replied(ctx, engine, "The first step is done. What follows it?", T0 + 30)
+    asked = {**PROSE_PAGE, "question": "The first step is done. What follows it?"}
     engine.sources = prose_snap([asked], "2026-11-07T14:21:00", T0 + 90)  # the reply, paged: still one message
     run(engine.tick())
     if pane_answer:
         engine.sources = prose_snap([], "2026-11-07T14:22:00", T0 + 150)  # John answers in the pane
         run(engine.tick())
         assert get_item(ctx.db, PROSE_CHAT)["reason"]["code"] == "answered_in_pane"
-    new = {**PROSE_PAGE, "question": "The second step is done as well, and its tests pass.\n\nShall I proceed?"}
+    new = {**PROSE_PAGE, "question": "The second step is done as well, and its tests pass.\n\nWhat follows it?"}
     for at in ("2026-11-07T14:24:00", "2026-11-07T14:25:00"):  # paged twice: one message
         engine.sources = prose_snap([new], at, T0 + 270 if at.endswith("24:00") else T0 + 330)
         run(engine.tick())
@@ -1293,7 +1293,7 @@ def test_a_new_question_that_repeats_an_answered_ask_is_a_new_message(tmp_path, 
     texts = [json.loads(row["data"])["text"] for row in ctx.db.execute(
         "SELECT data FROM messages WHERE chat_id = ? AND json_extract(data, '$.from') = 'agent' ORDER BY at, seq",
         (PROSE_CHAT,))]
-    assert texts == [PROSE_PAGE["question"], "The first step is done. Shall I proceed?", new["question"]]
+    assert texts == [PROSE_PAGE["question"], "The first step is done. What follows it?", new["question"]]
     assert chat["since"] == ts(T0 + 270)
 
 def agent_texts(ctx):
@@ -1303,45 +1303,45 @@ def agent_texts(ctx):
 
 @pytest.mark.parametrize("clean_pass", [True, False])
 def test_a_new_question_after_an_unpaged_reply_that_repeats_its_ask_is_a_new_message(tmp_path, clean_pass):
-    # N1 of Task 6's second re-review: the reply ends in "Shall I proceed?" and John answers it in the pane before any
-    # pass pages it, so that no page gives the chat its kind; the session's next step asks "Shall I proceed?" again.
+    # N1 of Task 6's second re-review: the reply ends in "What follows it?" and John answers it in the pane before any
+    # pass pages it, so that no page gives the chat its kind; the session's next step asks "What follows it?" again.
     # A clean pass at the location begun after the reply ends the reply's window, and without one the page, which is
     # no part of the reply, is not the reply either.
     ctx = make_ctx(tmp_path)
     engine = Engine(ctx, prose_snap([PROSE_PAGE], "2026-11-07T14:19:40", T0))
     run(engine.tick())
-    johns_answer_replied(ctx, engine, "The first step is done. Shall I proceed?", T0 + 30)
+    johns_answer_replied(ctx, engine, "The first step is done. What follows it?", T0 + 30)
     if clean_pass:
         engine.sources = prose_snap([], "2026-11-07T14:21:00", T0 + 90)  # the reply's question gone from the pane
         run(engine.tick())
-    new = {**PROSE_PAGE, "question": "The second step is done as well, and its tests pass.\n\nShall I proceed?"}
+    new = {**PROSE_PAGE, "question": "The second step is done as well, and its tests pass.\n\nWhat follows it?"}
     for at, now in (("2026-11-07T14:24:00", T0 + 270), ("2026-11-07T14:25:00", T0 + 330)):  # paged twice: one message
         engine.sources = prose_snap([new], at, now)
         run(engine.tick())
     chat = get_item(ctx.db, PROSE_CHAT)
-    assert agent_texts(ctx) == [PROSE_PAGE["question"], "The first step is done. Shall I proceed?", new["question"]]
+    assert agent_texts(ctx) == [PROSE_PAGE["question"], "The first step is done. What follows it?", new["question"]]
     assert (chat["state"], chat["stream"], chat["chat"]["turn"], chat["native"]["kind"], chat["since"]) == (
         "open", "rest", "john", "question", ts(T0 + 270))
 
 @pytest.mark.parametrize("clean_pass", [True, False])
 def test_a_page_of_part_of_a_reply_is_the_reply_only_until_a_clean_pass_after_it(tmp_path, clean_pass):
-    # The scanner pages a question's paragraph alone. "Shall I proceed?" by itself is a part of the reply, and the
+    # The scanner pages a question's paragraph alone. "What follows it?" by itself is a part of the reply, and the
     # first pass after the reply that pages it pages the reply; once a pass begun after the reply has read the
     # location cleanly and found no question there, the reply's question has left the pane, and a page that repeats
     # it is the session's next question.
     ctx = make_ctx(tmp_path)
     engine = Engine(ctx, prose_snap([PROSE_PAGE], "2026-11-07T14:19:40", T0))
     run(engine.tick())
-    reply = "The first step is done, and its tests pass.\n\nShall I proceed?"
+    reply = "The first step is done, and its tests pass.\n\nWhat follows it?"
     johns_answer_replied(ctx, engine, reply, T0 + 30)
     if clean_pass:
         engine.sources = prose_snap([], "2026-11-07T14:21:00", T0 + 90)
         run(engine.tick())
-    asked = {**PROSE_PAGE, "question": "Shall I proceed?"}
+    asked = {**PROSE_PAGE, "question": "What follows it?"}
     engine.sources = prose_snap([asked], "2026-11-07T14:24:00", T0 + 270)
     run(engine.tick())
     chat = get_item(ctx.db, PROSE_CHAT)
-    assert agent_texts(ctx) == [PROSE_PAGE["question"], reply] + (["Shall I proceed?"] if clean_pass else [])
+    assert agent_texts(ctx) == [PROSE_PAGE["question"], reply] + (["What follows it?"] if clean_pass else [])
     assert (chat["state"], chat["native"]["kind"], chat["since"]) == (
         "open", "question", ts(T0 + 270) if clean_pass else ts(T0 + 30))
 

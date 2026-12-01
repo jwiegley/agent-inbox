@@ -127,7 +127,7 @@ def test_a_session_stopped_queued_or_archived_is_gone_and_one_in_error_exists(tm
         ("resolved_elsewhere", None, "session_ended") if leaves else ("open", "blocking", None))
 
 
-def chat_of(ctx, session=GONE, *, source="discussion", ask="Shall I go on?", turn="john", state="open"):
+def chat_of(ctx, session=GONE, *, source="discussion", ask="Where does the index belong?", turn="john", state="open"):
     item = session_item(ctx, f"chat:{session}", "chat", source, session, SINCE,
                         stream="rest" if state == "open" else None, state=state)
     item.update(ask=ask)
@@ -233,7 +233,7 @@ DISCUSSION = Discussion(id="9a8b7c6d5e4f3a2b1c0d9e8f", location="local/ingest-wo
                         request="native:r1")
 
 
-def turn(event, at, request, *, state="done", result="Append speed. Shall I go on?"):
+def turn(event, at, request, *, state="done", result="Append speed. Where does the index belong?"):
     return Turn(event=event, discussion=DISCUSSION.id, body="Append speed.", state=state, created=at - 10,
                 result=result if state in ("ready", "done", "notice") else None, wait=None, wait_at=None,
                 sent_at=None if state == "received" else at, hold=None, request=request)
@@ -292,7 +292,7 @@ def test_a_new_chat_whose_turn_is_the_agents_never_enters_the_stream_and_comes_w
     engine = Engine(ctx, bound(T0, [working]))
     ticks(engine, bound(T0, [working]), bound(T0 + 5, [working]))
     assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "moved_on") and stream_events(ctx) == []
-    ticks(engine, bound(T0 + 10, [dataclasses.replace(working, state="done", result="Done. Shall I go on?")]))
+    ticks(engine, bound(T0 + 10, [dataclasses.replace(working, state="done", result="Done. Who owns it now?")]))
     assert state_of(ctx, CHAT) == ("open", "rest", None) and stream_events(ctx) == [(CHAT, "open")]
 
 
@@ -396,28 +396,52 @@ TZ = "America/Los_Angeles"
 def test_a_discussion_chat_whose_newest_agent_turn_asks_nothing_leaves_and_one_that_asks_stays(tmp_path):
     ctx, engine = engine_of(tmp_path)
     chat_of(ctx, ARES, ask=None)
-    chat_of(ctx, GONE, ask="Shall I go on?")
+    chat_of(ctx, GONE, ask="Where does the index belong?")
     ticks(engine, listing(T0))
     assert state_of(ctx, f"chat:{ARES}") == ("resolved_elsewhere", None, "nothing_asked")
     assert get_item(ctx.db, f"chat:{ARES}")["reason"]["text"] == "Nothing asked"
     assert state_of(ctx, f"chat:{GONE}") == ("open", "rest", None)
 
 
-def test_only_a_discussions_chat_is_judged_never_a_declared_chat_nor_a_folded_prose_question(tmp_path):
+def test_a_discussions_chat_and_a_page_the_scanner_folded_are_judged_never_a_declared_chat_nor_johns_own(tmp_path):
     ctx, engine = engine_of(tmp_path)
     direct = chat_of(ctx, ARES, source="conductor", ask=None)       # the direct route's: John's own conversation
     declared = put_item(ctx.db, {**chat_of(ctx, GONE, ask=None), "shape": "declared"}, T0, ctx.tag_key)
-    prose = chat_of(ctx, BOUND, ask=None)
-    prose["native"]["kind"] = "question"                            # the scanner's page of a question, folded in
-    prose = put_item(ctx.db, prose, T0, ctx.tag_key)
-    assert [judged_for_asking(item) for item in (direct, declared, prose)] == [False, False, False]
-    assert [asks(ctx, item) for item in (direct, declared, prose)] == [True, True, True]
+    paged = []
+    for session, source in ((BOUND, "discussion"), ("d1e2f3a4-1794020002", "conductor")):
+        prose = chat_of(ctx, session, source=source, ask=None)
+        prose["native"]["kind"] = "question"                        # the scanner's page, folded in (J93)
+        paged.append(put_item(ctx.db, prose, T0, ctx.tag_key))
+    assert [judged_for_asking(item) for item in (direct, declared, *paged)] == [False, False, True, True]
+    assert [asks(ctx, item) for item in (direct, declared, *paged)] == [True, True, False, False]
     assert judged_for_asking(chat_of(ctx, "d1e2f3a4-1794020001", ask=None))
     ticks(engine, listing(T0, hosts={}))
-    assert [state_of(ctx, item["id"])[0] for item in (direct, declared, prose)] == ["open", "open", "open"]
+    assert [state_of(ctx, item["id"])[0] for item in (direct, declared)] == ["open", "open"]
+    assert [state_of(ctx, item["id"])[2] for item in paged] == ["nothing_asked", "nothing_asked"]
+    asked = chat_of(ctx, "d1e2f3a4-1794020003", source="conductor", ask="The lanes are merged. Shall I push them now?")
+    assert asks(ctx, asked) is True                                 # John's own conversation: not judged
+    asked["native"]["kind"] = "question"                            # the scanner's page of a yes or no: shown
+    assert asks(ctx, asked) is True and judged_for_asking(asked)
+    bound_chat = chat_of(ctx, "d1e2f3a4-1794020004", ask="The lanes are merged. Shall I push them now?")
+    assert asks(ctx, bound_chat) is False                           # a discussion's turn: a question's to carry
     assert state_of(ctx, "chat:d1e2f3a4-1794020001")[2] == "nothing_asked"
     card(ctx, session=ARES, )                                       # and no question, whatever it asks
     assert asks(ctx, get_item(ctx.db, "qna:00000000aaaa"))
+
+
+@pytest.mark.parametrize("said", ["Shall I run the migration now?", "Do you approve the plan?",
+                                  "All of it is merged. What would you like me to do next?",
+                                  "Both layouts work. Which would you prefer, the wide one or the narrow one?",
+                                  "The index is rebuilt. Let me know if you want the old one kept.",
+                                  "Why did it fail? The lock was stale, and it is cleared now."])
+def test_a_yes_or_no_an_offer_a_choice_and_a_question_the_turn_answers_are_no_chat_for_the_inbox(tmp_path, said):
+    # J93: only a question that needs his own written answer is shown as a chat. A yes/no and a choice are a
+    # question's to carry, where one was made of them; the chat that says them is reached from the Fleet.
+    ctx, engine = engine_of(tmp_path)
+    chat_of(ctx, ARES, ask=said)
+    assert asks(ctx, get_item(ctx.db, f"chat:{ARES}")) is False
+    ticks(engine, listing(T0))
+    assert state_of(ctx, f"chat:{ARES}") == ("resolved_elsewhere", None, "nothing_asked")
 
 
 def test_a_chat_that_asks_nothing_stays_while_a_write_of_johns_is_in_flight(tmp_path):
@@ -436,7 +460,7 @@ def test_a_new_chat_whose_opening_only_reports_is_listed_in_the_history_and_neve
     engine = Engine(ctx, bound(T0, discussion=REPORT))
     ticks(engine, bound(T0, discussion=REPORT), bound(T0 + 5, discussion=REPORT))
     assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "nothing_asked") and stream_events(ctx) == []
-    asked = turn("1435990000000000000", T0 + 8, "native:r2", result="Done. Which lane is next?")
+    asked = turn("1435990000000000000", T0 + 8, "native:r2", result="Done. Which lane should the reader take?")
     ticks(engine, bound(T0 + 10, [asked], discussion=REPORT))     # it comes back when its agent speaks, and asks
     assert state_of(ctx, CHAT) == ("open", "rest", None) and stream_events(ctx) == [(CHAT, "open")]
 
@@ -457,7 +481,7 @@ def test_a_report_only_reply_never_brings_a_closed_chat_back_and_makes_no_event_
     assert (chat["state"], chat["stream"], chat["reason"]["code"], chat["ask"]) == (state, None, code, None)
     assert chat["chat"]["parked"] is False                        # John's turn is finished: nothing holds it parked
     assert stream_events(ctx, head) == []
-    more = turn("1435990000000000001", T0 + 18, "native:r3", result="One more thing: shall I rebuild the index?")
+    more = turn("1435990000000000001", T0 + 18, "native:r3", result="One more thing: where should the index live?")
     ticks(engine, bound(T0 + 20, [said, more]))
     assert state_of(ctx, CHAT) == ("open", "rest", None)
 
@@ -476,7 +500,7 @@ def test_an_open_chat_whose_agent_replies_with_a_report_leaves_as_nothing_asked(
 
 import asyncio  # noqa: E402
 
-from agent_inbox.asksmodel import VERDICTS, AsksReader, Reading, digest_of  # noqa: E402
+from agent_inbox.asksmodel import ASKS_AT_LEAST, VERDICTS, AsksReader, Reading, digest_of  # noqa: E402
 from agent_inbox.store import meta_get  # noqa: E402
 
 
@@ -495,7 +519,7 @@ class Model:
             await asyncio.sleep(0.005)
         self.turns.append(turn)
         asks_p = self.said(turn)
-        return Reading(None, "http-500") if asks_p is None else Reading(asks_p > 0.10, None, asks_p)
+        return Reading(None, "http-500") if asks_p is None else Reading(asks_p >= ASKS_AT_LEAST, None, asks_p)
 
 
 def modelled(tmp_path, said, *, env="prod", held=False):
@@ -574,7 +598,20 @@ def test_a_reading_lost_to_a_restart_is_made_again_and_one_that_was_kept_never_f
     engine = Engine(ctx, personal(T0 + 40, discussion=WAITS))
     ticks(engine, personal(T0 + 40, discussion=WAITS), personal(T0 + 45, discussion=WAITS))
     assert state_of(ctx, CHAT) == ("open", "rest", None) and flipped.started == []
-    assert json.loads(meta_get(ctx.db, VERDICTS))[digest_of(WAITS.context)][0] == 1
+    assert json.loads(meta_get(ctx.db, VERDICTS))[digest_of(WAITS.context)][0] == 0.92  # the number, not a verdict
+
+
+@pytest.mark.parametrize("number,enters", [(ASKS_AT_LEAST, True), (ASKS_AT_LEAST - 0.01, False), (0.5, False)])
+def test_only_a_confident_reading_brings_a_chat_in(tmp_path, number, enters):
+    # J93: strict, shown only on a confident yes. The fixed rule would let this turn through; the model decides.
+    asked = dataclasses.replace(DISCUSSION, context="The index is rebuilt. Where does it belong?")
+    ctx, model = modelled(tmp_path, lambda turn: number)
+    engine = Engine(ctx, personal(T0, discussion=asked))
+    ticks(engine, personal(T0, discussion=asked))
+    answered(ctx, model)
+    ticks(engine, personal(T0 + 5, discussion=asked), personal(T0 + 10, discussion=asked))
+    assert (state_of(ctx, CHAT) == ("open", "rest", None)) is enters
+    assert stream_events(ctx) == ([(CHAT, "open")] if enters else [])
 
 
 def test_no_usable_answer_leaves_the_fixed_rule_to_decide_for_now_and_keeps_no_verdict(tmp_path):
@@ -596,13 +633,14 @@ def test_no_usable_answer_leaves_the_fixed_rule_to_decide_for_now_and_keeps_no_v
 
 
 def test_a_turn_that_carries_a_secret_looking_sign_is_judged_by_the_fixed_rule_and_never_given_to_the_model(tmp_path):
-    signed = dataclasses.replace(DISCUSSION, context="I connected as deploy:hunter2@db1.internal. Shall I go on?")
+    signed = dataclasses.replace(
+        DISCUSSION, context="I connected as deploy:hunter2@db1.internal. Where should its password be kept?")
     ctx, model = modelled(tmp_path, lambda turn: 0.02)
     engine = Engine(ctx, personal(T0, discussion=signed))
     ticks(engine, personal(T0, discussion=signed), personal(T0 + 5, discussion=signed))
     answered(ctx, model)
     assert model.started == [] and meta_get(ctx.db, VERDICTS) is None
-    assert state_of(ctx, CHAT) == ("open", "rest", None)       # it ends in a question: the fixed rule keeps it
+    assert state_of(ctx, CHAT) == ("open", "rest", None)       # it ends in an open question: the fixed rule keeps it
 
 
 def test_a_positron_items_turn_is_never_given_to_the_model(tmp_path):
@@ -681,7 +719,8 @@ def test_a_personal_sessions_turn_is_read_and_only_its_text_is_given(tmp_path):
 def test_with_no_reader_or_with_the_key_off_the_fixed_rule_decides_at_once(tmp_path):
     ctx = make_ctx(tmp_path)
     assert ctx.asks is None and asks(ctx, chat_of(ctx, ARES, ask=None)) is False
-    assert asks(ctx, chat_of(ctx, GONE, ask="Shall I?")) is True
+    assert asks(ctx, chat_of(ctx, GONE, ask="Where does it belong?")) is True
+    assert asks(ctx, chat_of(ctx, GONE, ask="Shall I?")) is False
     model = Model(lambda turn: 0.92)
     ctx.asks = AsksReader(ctx, reading=model)                    # a reader, but gateway.toml says `off`
     assert ctx.cfg.asks_model == "off" and asks(ctx, chat_of(ctx, ARES, ask=None), "The index is rebuilt.") is False
@@ -954,8 +993,8 @@ def arrivals_of(ctx, item_id=CHAT):
 
 @pytest.mark.parametrize("event,said,notifies,arrives", [
     (APP_EVENT, "Done: the append path is settled.", True, True),    # the answer to his own message
-    (HA_EVENT, "Done. Shall I go on?", True, True),
-    ("1435990000000000000", "Done. Shall I go on?", True, False),    # a new question: back, but an item notifies once
+    (HA_EVENT, "Done. Who owns it now?", True, True),
+    ("1435990000000000000", "Done. Who owns it now?", True, False),    # a new question: back, but an item notifies once
     (APP_EVENT, "Done: the append path is settled.", False, False),  # a chat that does not notify takes no arrival
 ])
 def test_the_chat_that_his_answer_brings_back_arrives_again_for_the_notifier_once(tmp_path, monkeypatch, event, said,
@@ -1024,6 +1063,40 @@ def test_how_the_gateway_knows_that_a_chats_newest_agent_turn_answers_a_message_
     assert answers_john(ctx.db, chat, f"reply:{APP_EVENT}") is True                  # by a key that the caller has
 
 
+def test_the_scanners_page_of_the_reply_to_johns_own_message_is_that_reply_still(tmp_path):
+    # J93: the scanner's pages are judged for asking now. The answer that John waits on does not lose its place
+    # because the scanner paged a paragraph of it, which the fold stores as a message of its own.
+    ctx = make_ctx(tmp_path)
+    chat = chat_of(ctx, ARES, ask=None)
+    reply = "The retention rule is in `store.py`.\n\nIt keeps thirty days of a chat, and the index is rebuilt nightly."
+    page = "It keeps thirty days of a chat, and the index is\nrebuilt nightly."        # as the pane wrapped it
+
+    def said(key, text, at):
+        message = blank_message(chat["id"], None, "agent", ts(at))
+        message.update(text=text)
+        put_message(ctx.db, message, at, key, False)
+
+    said(f"reply:{APP_EVENT}", reply, T0 + 1)
+    assert answers_john(ctx.db, chat, "prose:local-ares-0011", said=page) is True      # before the page is stored
+    assert asks(ctx, chat, page, "prose:local-ares-0011") is True
+    said("prose:local-ares-0011", page, T0 + 2)
+    assert (answers_john(ctx.db, chat), asks(ctx, chat)) == (True, True)               # and at every tick after
+    said("prose:local-ares-0011:1", page, T0 + 3)                                      # paged again: the same reply
+    assert (answers_john(ctx.db, chat), asks(ctx, chat)) == (True, True)
+    short = "rebuilt nightly"                                                          # too little to be evidence
+    assert answers_john(ctx.db, chat, "prose:local-ares-0012", said=short) is False
+    other = "nix-config 14:00Z active, nothing blocked, the index is rebuilt"
+    assert answers_john(ctx.db, chat, "prose:local-ares-0013", said=other) is False    # no part of the reply
+    said("prose:local-ares-0013", other, T0 + 4)
+    assert (answers_john(ctx.db, chat), asks(ctx, chat)) == (False, False)             # the session's own next turn
+    plain = chat_of(ctx, GONE, ask=None)                                               # a page of no reply to him
+    said_at = blank_message(plain["id"], None, "agent", ts(T0 + 1))
+    said_at.update(text=reply)
+    put_message(ctx.db, said_at, T0 + 1, "disc:9a8b7c6d5e4f3a2b1c0d9e8f", False)
+    assert answers_john(ctx.db, plain, "prose:local-gone-0001", said=page) is False
+    assert answers_john(ctx.db, chat_of(ctx, BOUND, ask=None), "prose:local-b-0001", said=page) is False  # nor of none
+
+
 # A chat that left as `moved_on` after John's message comes back when that turn ends held with no reply, so that the
 # hold's line is seen on the page (decision 3 of the first report).
 
@@ -1087,7 +1160,7 @@ def test_the_return_lasts_through_a_restart_that_loses_what_rule_5_had_read(tmp_
 
 def test_once_the_agent_has_spoken_after_the_held_message_the_session_going_on_takes_the_chat_as_before(tmp_path):
     ctx, engine, held = returned(tmp_path)
-    asked = turn("1435990000000000001", T0 + 3800, "native:r3", result="The index is rebuilt. Shall I go on?")
+    asked = turn("1435990000000000001", T0 + 3800, "native:r3", result="The index is rebuilt. Where does it belong?")
     ticks(engine, bound(T0 + 3810, [held, asked]))
     assert state_of(ctx, CHAT) == ("open", "rest", None)
     at = slot_after(CHAT, T0 + 3810)
@@ -1156,7 +1229,7 @@ def test_under_the_handover_the_return_lasts_after_the_recovery_post_has_landed(
         assert state_of(ctx, CHAT) == ("open", "rest", None), n
     assert any(call[0] == "question" for call in engine.sources.calls)
     # The session's own next turn does end it: a reply that the worker matched, or any message that is no shown row.
-    asked = turn("1435990000000000001", first + 300, "native:r3", result="The index is rebuilt. Shall I go on?")
+    asked = turn("1435990000000000001", first + 300, "native:r3", result="The index is rebuilt. Where does it belong?")
     ticks(engine, bound(first + 310, [held, asked], discussion=late))
     assert waits_on_held(ctx.db, get_item(ctx.db, CHAT)) is False
 

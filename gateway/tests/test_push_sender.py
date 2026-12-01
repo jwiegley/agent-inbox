@@ -18,7 +18,7 @@ from agent_inbox.api.reads import current_counts
 from agent_inbox.clock import ts
 from agent_inbox.devfleet import fakepush
 from agent_inbox.health import Notices
-from agent_inbox.lifecycle import stream_of
+from agent_inbox.lifecycle import close, stream_of
 from agent_inbox.model import summary_tag, tag_of
 from agent_inbox.notify import compose, push, pushcall, webpush
 from agent_inbox.notify.compose import encode
@@ -26,7 +26,7 @@ from agent_inbox.notify.pushcall import Answer
 from agent_inbox.pairing import revoke_device
 from agent_inbox.store import get_item, meta_get, notification, put_item, set_notified, txn
 from agent_inbox.vocab import NOTIFICATION, REPLACEMENTS
-from tests.helpers import CTX_NOW, contract_blocks, enrol_web, poll, push_ctx, pushes, run
+from tests.helpers import CTX_NOW, blocking_chat, contract_blocks, enrol_web, poll, push_ctx, pushes, run
 from tests.test_policy import leave
 
 D1 = json.loads(contract_blocks("1.7")[0])
@@ -524,6 +524,27 @@ def test_a_replacement_goes_only_to_a_device_that_was_sent_the_card(tmp_path):  
     ctx.notifier.push.withdraw(ctx.clock.now())             # a close is dealt with once
     assert ctx.notifier.push.queued() == [] and len(pushes(ctx)) == 2
     assert not [call for call in fakepush.calls(ctx.cfg) if call["payload"]["kind"] == "clear"]
+
+
+def test_a_chat_that_leaves_because_it_asks_nothing_is_sent_no_line(tmp_path):
+    # J93: such a chat leaves quietly. Its card's row is stamped, so that the close is dealt with once.
+    ctx, _, (mac,) = push_ctx(tmp_path)
+    chat, other = blocking_chat(ctx), poll(ctx)
+    for item in (chat, other):
+        send(ctx, mac, item["tag"], level="active")
+    run(ctx.notifier.push.pump(CTX_NOW))
+    with txn(ctx.db):
+        put_item(ctx.db, close(get_item(ctx.db, chat["id"]), "resolved_elsewhere", "nothing_asked", CTX_NOW,
+                               ctx.cfg.tz), CTX_NOW, ctx.tag_key)
+    leave(ctx, other["id"])
+    ctx.notifier.push.withdraw(CTX_NOW)
+    assert queue_of(ctx) == [(mac, "replacement", other["tag"], None)]   # the poll's line, and none for the chat
+    stamped = {row["item_id"]: row["closed_at"] for row in ctx.db.execute("SELECT * FROM push_cards")}
+    assert stamped == {chat["id"]: CTX_NOW, other["id"]: CTX_NOW}
+    run(ctx.notifier.push.pump(CTX_NOW))
+    ctx.notifier.push.withdraw(CTX_NOW)
+    assert ctx.notifier.push.queued() == []
+    assert [line["kind"] for _, line in pushes(ctx)] == ["item", "item", "replacement"]
 
 
 def test_an_item_that_comes_back_and_closes_again_is_withdrawn_again(tmp_path):

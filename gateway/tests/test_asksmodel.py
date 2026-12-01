@@ -16,7 +16,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 
 from agent_inbox import asksmodel
-from agent_inbox.asksmodel import (ASKS_AT_MOST, AUTH_ENTRY, CALLS_A_MINUTE, CAP, ENDPOINT, MODEL, RETRY_AFTER_S,
+from agent_inbox.asksmodel import (ASKS_AT_LEAST, AUTH_ENTRY, CALLS_A_MINUTE, CAP, ENDPOINT, MODEL, RETRY_AFTER_S,
                                    TIMEOUT_S, VERDICTS, VERDICTS_MOST, AsksReader, NoReading, Reading, api_key,
                                    asks_probability, digest_of, keep_verdict, kept_verdict, request_body)
 from agent_inbox.config import KEYS, load_config
@@ -129,7 +129,7 @@ def test_the_request_is_the_turn_the_one_score_question_and_the_models_name(tmp_
     assert set(body) == {"state", "questions", "model"} and body["state"] == {"turn": CANARY_TEXT}
     assert body["model"] == MODEL == "~typesafe/jev-latest" and ENDPOINT == "https://openrouter.ai/api/alpha/decisions"
     assert list(body["questions"]) == ["asks"] and body["questions"]["asks"]["type"] == "score"
-    assert len(body["questions"]["asks"]["criteria"]) == 2 and (ASKS_AT_MOST, TIMEOUT_S, CAP) == (0.10, 4.0, 8000)
+    assert len(body["questions"]["asks"]["criteria"]) == 2 and (ASKS_AT_LEAST, TIMEOUT_S, CAP) == (0.80, 4.0, 8000)
     assert json.loads(request_body("x" * CAP))["state"]["turn"] == "x" * CAP
     with pytest.raises(NoReading) as failed:
         request_body("x" * (CAP + 1))
@@ -184,8 +184,8 @@ async def _slow(request):
 
 
 CASES = [
-    ("asks", lambda request: _json(answer(0.11)), Reading(True, None, 0.11)),
-    ("nothing", lambda request: _json(answer(0.10)), Reading(False, None, 0.10)),
+    ("asks", lambda request: _json(answer(0.80)), Reading(True, None, 0.80)),      # only on a confident yes (J93)
+    ("nothing", lambda request: _json(answer(0.79)), Reading(False, None, 0.79)),
     ("401", lambda request: _json({"error": {"message": "No auth credentials found"}}, 401), Reading(None, "http-401")),
     ("500", lambda request: _json({"error": "upstream"}, 500), Reading(None, "http-500")),
     ("redirect", lambda request: _redirect(), Reading(None, "http-302")),
@@ -318,11 +318,11 @@ def test_a_turn_is_read_once_and_its_verdict_is_kept_across_a_restart(tmp_path, 
     again = Model(Reading(True, None, 0.9))                   # a new process, whose model would say otherwise
     assert AsksReader(ctx, reading=again).verdict(CANARY_TEXT, False) is False and again.turns == []
     kept = json.loads(meta_get(ctx.db, VERDICTS))
-    assert kept == {digest_of(CANARY_TEXT): [0, ctx.clock.now(), "model"]}
-    assert "CANARY" not in meta_get(ctx.db, VERDICTS)
+    assert kept == {digest_of(CANARY_TEXT): [0.02, ctx.clock.now(), "model"]}   # the model's number, not the verdict
+    assert "CANARY" not in meta_get(ctx.db, VERDICTS) and VERDICTS == "asks_written"
     lines = [json.loads(record.getMessage()) for record in caplog.records if record.name == "agent_inbox"]
-    assert [(line["event"], line["turn"], line["by"], line["asks"], line["failure"]) for line in lines] == [
-        ("asks.read", digest_of(CANARY_TEXT), "model", False, None)]
+    assert [(line["event"], line["turn"], line["by"], line["asks"], line["percent"], line["failure"])
+            for line in lines] == [("asks.read", digest_of(CANARY_TEXT), "model", False, 2, None)]
     assert all("CANARY" not in record.getMessage() for record in caplog.records)
 
 
@@ -350,11 +350,12 @@ def test_a_failed_call_keeps_no_verdict_and_the_fixed_rule_decides_until_the_mod
     run(asked(fixed))
     assert model.turns == [TURN]                                # and no call sooner than ten minutes after it
     ctx.clock.t = began + RETRY_AFTER_S + 1
-    model.said = Reading(not fixed, None, 0.5)                  # the login is back
+    model.said = Reading(not fixed, None, 0.03 if fixed else 0.97)   # the login is back
     run(asked(None))                                            # asked again
     assert model.turns == [TURN, TURN]
     run(asked(not fixed))                                       # the model's verdict, kept from now on
-    assert json.loads(meta_get(ctx.db, VERDICTS)) == {digest_of(TURN): [int(not fixed), ctx.clock.now(), "model"]}
+    assert json.loads(meta_get(ctx.db, VERDICTS)) == {digest_of(TURN): [0.03 if fixed else 0.97, ctx.clock.now(),
+                                                                       "model"]}
     assert RETRY_AFTER_S == 600
 
 
@@ -401,15 +402,25 @@ def test_the_calls_of_one_minute_are_bounded_overall_and_what_waits_is_read_in_t
 
 def test_the_first_verdict_of_a_turn_stands_and_old_ones_are_dropped_with_a_write(tmp_path):
     ctx = make_ctx(tmp_path)
-    keep_verdict(ctx.db, "a" * 64, True, T0)
-    keep_verdict(ctx.db, "a" * 64, False, T0 + 5)
+    keep_verdict(ctx.db, "a" * 64, 0.9, T0)
+    keep_verdict(ctx.db, "a" * 64, 0.1, T0 + 5)
     assert kept_verdict(ctx.db, "a" * 64) is True and kept_verdict(ctx.db, "b" * 64) is None
-    keep_verdict(ctx.db, "b" * 64, False, T0 + 31 * 86400)
+    keep_verdict(ctx.db, "b" * 64, 0.1, T0 + 31 * 86400)
     assert (kept_verdict(ctx.db, "a" * 64), kept_verdict(ctx.db, "b" * 64)) == (None, False)
     meta_set(ctx.db, VERDICTS, "not json")
     assert kept_verdict(ctx.db, "b" * 64) is None                 # read as holding none, and written over
-    keep_verdict(ctx.db, "b" * 64, True, T0)
+    keep_verdict(ctx.db, "b" * 64, 0.9, T0)
     assert kept_verdict(ctx.db, "b" * 64) is True
+
+
+def test_the_number_is_kept_and_held_to_the_bar_as_it_stands_when_it_is_read(tmp_path, monkeypatch):
+    # The bar can move without a turn being read again: what is kept is the model's number.
+    ctx = make_ctx(tmp_path)
+    keep_verdict(ctx.db, "a" * 64, ASKS_AT_LEAST, T0)
+    keep_verdict(ctx.db, "b" * 64, ASKS_AT_LEAST - 0.01, T0)
+    assert (kept_verdict(ctx.db, "a" * 64), kept_verdict(ctx.db, "b" * 64)) == (True, False)
+    monkeypatch.setattr(asksmodel, "ASKS_AT_LEAST", 0.5)
+    assert (kept_verdict(ctx.db, "a" * 64), kept_verdict(ctx.db, "b" * 64)) == (True, True)
 
 
 def test_the_verdicts_kept_are_bounded_by_their_number_the_oldest_dropped_first(tmp_path, monkeypatch):
@@ -417,14 +428,20 @@ def test_the_verdicts_kept_are_bounded_by_their_number_the_oldest_dropped_first(
     monkeypatch.setattr(asksmodel, "VERDICTS_MOST", 3)
     ctx = make_ctx(tmp_path)
     for n, name in enumerate("abcde"):
-        keep_verdict(ctx.db, name * 64, True, T0 + n)
+        keep_verdict(ctx.db, name * 64, 0.9, T0 + n)
     assert sorted(json.loads(meta_get(ctx.db, VERDICTS))) == ["c" * 64, "d" * 64, "e" * 64]
 
 
-def test_a_verdict_that_an_earlier_build_kept_for_the_fixed_rule_is_no_verdict(tmp_path):
+def test_what_an_earlier_build_kept_is_no_verdict(tmp_path):
+    # Before J93 the model was asked whether a turn asks anything at all, and its verdict was kept under another
+    # key: that answers another question, and is never read. An entry out of this build's form is none either.
     ctx = make_ctx(tmp_path)
-    meta_set(ctx.db, VERDICTS, json.dumps({digest_of(TURN): [0, T0, "rule"], "c" * 64: [1, T0, "model"]}))
+    meta_set(ctx.db, "asks_verdicts", json.dumps({digest_of(TURN): [1, T0, "model"]}))
+    assert kept_verdict(ctx.db, digest_of(TURN)) is None
+    meta_set(ctx.db, VERDICTS, json.dumps({digest_of(TURN): [0, T0, "rule"], "c" * 64: [1, T0, "model"],
+                                           "d" * 64: [7, T0, "model"], "e" * 64: [True, T0, "model"]}))
     assert kept_verdict(ctx.db, digest_of(TURN)) is None and kept_verdict(ctx.db, "c" * 64) is True
+    assert kept_verdict(ctx.db, "d" * 64) is None and kept_verdict(ctx.db, "e" * 64) is None
     model = Model(Reading(True, None, 0.9))
     reader = AsksReader(ctx, reading=model)
 
@@ -437,7 +454,7 @@ def test_a_verdict_that_an_earlier_build_kept_for_the_fixed_rule_is_no_verdict(t
 
 def test_the_kept_verdicts_are_read_from_the_store_once_and_not_at_each_asking(tmp_path, monkeypatch):
     ctx = make_ctx(tmp_path)
-    keep_verdict(ctx.db, digest_of(TURN), True, T0)
+    keep_verdict(ctx.db, digest_of(TURN), 0.9, T0)
     reads = []
     real = asksmodel.meta_get
     monkeypatch.setattr(asksmodel, "meta_get", lambda db, key: reads.append(key) or real(db, key))
@@ -531,13 +548,13 @@ def test_a_positron_item_makes_no_call_and_a_personal_ones_call_names_neither_ti
     listed = {session: object()}                             # the catalog lists the session now
 
     async def go():
-        assert asks(ctx, chat(True), sessions=listed) is True    # Positron's: the fixed rule, at once
-        assert asks(ctx, chat(False), sessions={}) is True       # personal as stored, but listed no more: likewise
+        assert asks(ctx, chat(True), sessions=listed) is False   # Positron's: the fixed rule, at once
+        assert asks(ctx, chat(False), sessions={}) is False      # personal as stored, but listed no more: likewise
         await ctx.asks.drain()
         assert seen == []
         assert asks(ctx, chat(False), sessions=listed) is None   # personal and listed: asked for, not waited for
         await ctx.asks.drain()
-        assert asks(ctx, chat(False), sessions=listed) is False  # the model's verdict, though the turn ends in "?"
+        assert asks(ctx, chat(False), sessions=listed) is False  # the model's verdict
     run(go())
     (request,) = seen
     sent = request["body"].decode()
