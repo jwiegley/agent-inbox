@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from agent_inbox.executors.claudebox import POINTER, Box, Tabs, fits, read_box, read_tabs, reviewed, shown_tab
+from agent_inbox.executors.claudebox import BAR, POINTER, Box, Tabs, fits, read_box, read_tabs, reviewed, shown_tab
+from agent_inbox.executors.pibox import squeezed
 from agent_inbox.readers.claudenative import Question
 
 SCREENS = json.loads((Path(__file__).parent / "fixtures" / "claude_boxes.json").read_text())
@@ -23,6 +24,34 @@ BANNER = Question(
                "today, including the high contrast ones that were added in the last release of the terminal "
                "emulator."),
      ("Blue", "Use blue."), ("A colour (chosen) later: ask again", "Decide later.")), False)
+# A question of several paragraphs, as an agent writes one that gives its background before it asks. The screen
+# `paragraphs-1` is no capture as it stands: it is built in the layout of a masked capture of Claude Code's dialog on
+# 2026-12-01, 108 columns wide, of which only the forms of the lines were kept (the rule, the header, each line of the
+# question behind its bar and the bar ALONE between two paragraphs, the rows and their descriptions, the foot), and
+# its words are this file's own.
+PARAGRAPHS = Question(
+    "\n\n".join((
+        "The bench ran the self-test four times on the two hundred column terminal, and each run drew the long "
+        "banner across the whole width, once in every theme that the terminal ships with today. Three of the four "
+        "ended as they should: the banner stayed readable on the dark background and on the light one, and nothing "
+        "was cut off at the right edge.",
+        "The fourth run is the one that needs a decision. In the high contrast theme the banner's red reads at 4.1 "
+        "to 1 against the dark background, where the others read at 7.3 to 1 or better (the floor that the checks "
+        "hold a colour to is 4.5 to 1). So the red fails there by a little, and only there.",
+        "Nothing else changed between the runs: the same build, the same width, the same words in the banner.",
+        "Changing the colour costs a new run of the whole bench, about ten minutes.",
+        "Which colour should the fifth run of the self-test use?")),
+    "Banner colour",
+    (("Green, for every theme", "Use green, which read at 7.3 to 1 or better in every theme of the four runs, the "
+                                "high contrast one among them. The banner changes in all of them."),
+     ("Red, but not in high contrast", "Keep red where it passed, and draw the banner green in the high contrast "
+                                       "theme alone, so that three themes stay as they are and one changes."),
+     ("Keep red everywhere", "Change nothing, and record that the high contrast theme reads under the floor (4.1 to "
+                             "1 against 4.5 to 1). No new run of the bench is needed for this one."),
+     ("Stop the bench here", "Run nothing more today. The four runs' results stand as they are, and the fifth run "
+                             "waits for another day and another decision.")), False)
+BARE = BAR.rstrip()  # the bar alone: the blank line between two paragraphs of a question
+ONE_LINE = " ".join(PARAGRAPHS.question.split())  # the question's words, each break a space
 
 
 def screen(name: str) -> list[str]:
@@ -382,3 +411,99 @@ def test_no_question_is_read_from_a_dialog_with_previews_or_one_whose_typed_row_
     assert asked_on(read_box(screen("preview-1"))) is None
     assert asked_on(read_box(screen("typed-short"))) is None
     assert asked_on(None) is None
+
+
+# A question of several paragraphs (seen live on 2026-12-01): every line of it behind the bar, and the bar alone
+# between two paragraphs.
+
+def test_a_question_of_several_paragraphs_is_read_whole_with_its_rows_and_its_pointer():
+    lines = screen("paragraphs-1")
+    assert sum(line == BARE for line in lines) == 4                  # five paragraphs: four lines of the bar alone
+    box = read_box(lines)
+    assert isinstance(box, Box) and (box.header, box.title) == ("Bannercolour", "Banner colour")
+    assert box.prompt == squeezed(PARAGRAPHS.question)
+    assert [(row.number, row.label, row.description) for row in box.rows] == [
+        (number, label, description) for number, (label, description) in enumerate(PARAGRAPHS.options, 1)]
+    assert (box.typed, box.chat, box.typed_text) == (5, 6, None) and box.highlighted() == 1
+    assert [row.number for row in box.rows if row.selected] == [1]
+    assert fits(box, PARAGRAPHS) is None                             # the call's question holds the blank lines
+    assert fits(box, dataclasses.replace(PARAGRAPHS, question=ONE_LINE)) is None
+    assert fits(box, dataclasses.replace(PARAGRAPHS, question="Another " + PARAGRAPHS.question)) == "question"
+
+
+def test_the_words_of_a_question_of_several_paragraphs_are_its_lines_with_one_space_between():
+    from agent_inbox.executors.claudebox import asked_on
+    box = read_box(screen("paragraphs-1"))
+    assert box.question == ONE_LINE and "  " not in box.question and box.question == box.question.strip()
+    assert asked_on(box) == dataclasses.replace(PARAGRAPHS, question=ONE_LINE)
+    assert fits(box, asked_on(box)) is None
+
+
+def with_bars(where: str) -> list[str]:
+    """`paragraphs-1` with a line of the bar alone more: before the question's first line, after its last, or
+    beside one that stands between two paragraphs."""
+    lines = screen("paragraphs-1")
+    first = next(index for index, line in enumerate(lines) if line.startswith(BAR))
+    last = max(index for index, line in enumerate(lines) if line.startswith(BAR))
+    between = lines.index(BARE)
+    at = {"first": [first], "last": [last + 1], "both": [last + 1, first], "doubled": [between]}[where]
+    for index in at:
+        lines.insert(index, BARE)
+    return lines
+
+
+@pytest.mark.parametrize("where", ["first", "last", "both", "doubled"])
+def test_a_bar_alone_at_the_questions_start_or_end_or_twice_between_changes_nothing_that_is_read(where):
+    box, plain = read_box(with_bars(where)), read_box(screen("paragraphs-1"))
+    assert box == plain and box.question == ONE_LINE and fits(box, PARAGRAPHS) is None
+
+
+def test_a_bar_alone_followed_by_spaces_is_read_as_the_bar_alone():
+    lines = [line + "   " if line == BARE else line for line in screen("paragraphs-1")]
+    assert read_box(lines) == read_box(screen("paragraphs-1"))
+
+
+@pytest.mark.parametrize("change", ["bars alone", "a line with no bar", "a blank line", "no space after the bar"])
+def test_a_question_out_of_its_form_is_still_not_read(change):
+    lines = screen("paragraphs-1")
+    between = lines.index(BARE)
+    if change == "bars alone":                                       # a question of no words
+        lines = [BARE if line.startswith(BAR) else line for line in lines]
+    elif change == "a line with no bar":
+        lines[between + 1] = lines[between + 1][len(BAR):]
+    elif change == "a blank line":                                   # the question ends there, and no row follows
+        lines[between] = ""
+    else:
+        lines[between + 1] = BARE + lines[between + 1][len(BAR):]
+    assert read_box(lines) is None
+
+
+def test_the_drawing_of_a_question_of_several_paragraphs_is_the_fixtures_line_for_line():
+    from tests.claudeboxes import dialog
+    real = screen("paragraphs-1")
+    drawn = dialog(PARAGRAPHS.question, PARAGRAPHS.header, list(PARAGRAPHS.options), pointer=1, width=108)
+    start = max(index for index, line in enumerate(real) if line == drawn[1]) - 1
+    assert real[start:start + len(drawn)] == drawn
+    assert read_box(drawn) == read_box(real)
+
+
+# Drawn, not captured: no screen was kept of a tab, or of a dialog with previews, whose question has several
+# paragraphs. Both draw their question as the dialog of one question does, and are read by the same lines of it.
+
+def test_a_tab_whose_question_has_several_paragraphs_is_read_and_known_by_its_question():
+    from tests.claudeboxes import tabbed
+    questions = (PARAGRAPHS, SIZE)
+    drawn = tabbed([(one.question, one.header, list(one.options), []) for one in questions], [False, False], 0,
+                   pointer=2, width=108)
+    tabs = read_tabs(drawn)
+    assert isinstance(tabs, Tabs) and tabs.box is not None and tabs.box.highlighted() == 2
+    assert tabs.box.prompt == squeezed(PARAGRAPHS.question) and shown_tab(tabs, questions) == 0
+
+
+def test_a_dialog_with_previews_whose_question_has_several_paragraphs_is_read():
+    from tests.claudeboxes import preview_dialog
+    asks = dataclasses.replace(LAYOUT, question=PARAGRAPHS.question)
+    drawn = preview_dialog(asks.question, asks.header, list(asks.options), list(asks.previews), pointer=2)
+    box = read_box(drawn)
+    assert isinstance(box, Box) and box.preview and box.highlighted() == 2
+    assert box.prompt == squeezed(PARAGRAPHS.question) and fits(box, asks) is None

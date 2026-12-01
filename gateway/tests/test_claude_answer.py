@@ -211,6 +211,21 @@ def test_a_tap_moves_the_pointer_to_the_option_by_an_arrow_and_the_transcript_co
     assert "Postgres" not in json.dumps(records(ctx)) and "store" not in json.dumps(records(ctx))
 
 
+def test_a_question_of_several_paragraphs_is_found_on_the_screen_and_answered(tmp_path):
+    # Seen live on 2026-12-01: the dialog draws the bar alone between two paragraphs, the reader took that line for
+    # one out of the question's form, and each answer was refused, `no_box`, with the dialog whole on the screen.
+    asks = {**QUESTION, "question": "The index has outgrown its flat files, and two stores were tried.\n\n"
+                                    "SQLite kept every query under a second. Postgres did too, with a server to "
+                                    "keep.\n\nWhich store shall the index use?"}
+    ctx, pane, item = made(tmp_path, question=asks)
+    drawn = pane.shown()
+    assert sum(line == "\u2502" for line in drawn) == 2              # the bar alone, between the three paragraphs
+    status, _ = answer(ctx, item, "2")
+    assert status == 202 and pane.keys == ["Down", "Enter"]
+    assert receipt(ctx)["state"] == "recorded" and state(ctx) == ("answered", None, "answered")
+    assert [(one["status"], one.get("cause")) for one in records(ctx)] == [("calling", None), ("answered", None)]
+
+
 @pytest.mark.parametrize("stands,choice,keys", [
     (1, "1", ["Down", "Up", "Enter"]),                               # there already: seen to leave it and come back
     (1, "3", ["Down", "Down", "Enter"]),

@@ -9,7 +9,9 @@ them (`tests/fixtures/claude_boxes.json`). The dialog of ONE question that takes
 
 - a rule across the pane, a line of `RULE` alone;
 - the header, a space, an empty ballot box and the question's `header`;
-- a blank line; the question, on one line, or wrapped onto several, each then behind a bar (`BAR`); a blank line;
+- a blank line; the question, on one line, or wrapped onto several, each then behind a bar (`BAR`), and where it
+  has several paragraphs, a line that holds the bar alone between two of them (`BARE`; seen on 2026-12-01, the
+  screen's `paragraphs-1` built in that capture's layout); a blank line;
 - a row for each option, `<pointer> <number>. <label>`, the pointer `POINTER` on the highlighted row and a space
   on the others, and under it the option's description, indented, wrapped onto as many lines as it takes;
 - the row of the typed answer, numbered after the last option, `Type something.`, or the words typed into it,
@@ -43,6 +45,7 @@ from agent_inbox.readers.claudenative import Question
 
 POINTER = "\u276f"
 BAR = "\u2502 "  # what each line of a question that wraps stands behind
+BARE = BAR.rstrip()  # a line of such a question that holds no words: the blank line between two paragraphs
 FREEFORM = "Type something."  # the typed answer's row
 CHAT = "Chat about this"
 FOOT, FOOT_END = "Enter to select", "Esc to cancel"
@@ -115,7 +118,9 @@ def read_box(screen: list[str]) -> Box | None:
 
 def _dialog(header: str, under: list[str]) -> Box | None:
     """The dialog of one question from `under`, the screen's lines under its header's line, or under the line of
-    tabs of a dialog of several: the blank line, the question, the rows, to the foot (`read_box`)."""
+    tabs of a dialog of several: the blank line, the question, the rows, to the foot (`read_box`). A line of the
+    question that is the bar alone (`BARE`) is one of its lines, behind the bar and empty: the blank line between
+    two paragraphs, which adds nothing to its words, wherever it stands."""
     lines = iter(under)
     if next(lines, None) != "":
         return None
@@ -126,11 +131,15 @@ def _dialog(header: str, under: list[str]) -> Box | None:
         asked.append(line)
     else:
         return None
-    barred = [line.startswith(BAR) for line in asked]
+    barred = [line.startswith(BAR) or line == BARE for line in asked]
     if not asked or (any(barred) and not all(barred)) or (not any(barred) and (len(asked) != 1 or asked[0][0] == " ")):
         return None
-    prompt = squeezed("".join(line[len(BAR):] if line.startswith(BAR) else line for line in asked))
-    words = " ".join((line[len(BAR):] if line.startswith(BAR) else line).strip() for line in asked)
+    # Each line's own words: a line behind the bar without it, and the bar alone, a paragraph's end, none.
+    parts = [(line[len(BAR):] if is_barred else line).strip() for line, is_barred in zip(asked, barred)]
+    prompt = squeezed("".join(parts))
+    if not prompt:
+        return None  # bars alone: a question of no words
+    words = " ".join(part for part in parts if part)
     rest = list(lines)
     if rest and BOX_TOP in rest[0]:
         return _with_previews(header, prompt, rest)

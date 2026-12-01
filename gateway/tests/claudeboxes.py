@@ -11,6 +11,19 @@ FOOT = "Enter to select \u00b7 \u2191/\u2193 to navigate \u00b7 Esc to cancel"
 FOOT_EDIT = "Enter to select \u00b7 \u2191/\u2193 to navigate \u00b7 ctrl+g to edit in VS Code \u00b7 Esc to cancel"
 
 
+def asked_lines(question: str, width: int, *, bare: bool = True) -> list[str]:
+    """The question's lines as the dialog draws them: one line as it is, where `bare` allows it; a question that
+    wraps, each line behind the bar; and a question of several paragraphs, each paragraph so, with a line that
+    holds the bar alone between two of them (seen in a capture of 2026-12-01, 108 columns)."""
+    paragraphs = [textwrap.wrap(paragraph, width - 2) for paragraph in question.split("\n\n")]
+    if bare and len(paragraphs) == 1 and len(paragraphs[0]) == 1:
+        return paragraphs[0]
+    lines: list[str] = []
+    for paragraph in paragraphs:
+        lines += ([BAR.rstrip()] if lines else []) + [BAR + line for line in paragraph]
+    return lines
+
+
 def dialog(question: str, header: str, options: list[tuple[str, str | None]], *, pointer: int = 1,
            width: int = 200, typed: str = "") -> list[str]:
     """The dialog's lines, from the rule above its header to its foot: `options` each a label and its description
@@ -20,10 +33,7 @@ def dialog(question: str, header: str, options: list[tuple[str, str | None]], *,
     def row(number: int, label: str) -> str:
         return f"{POINTER if number == pointer else ' '} {number}. {label}"
 
-    asked = textwrap.wrap(question, width - 2)
-    lines = [RULE * width, f" {BALLOT} {header}", ""]
-    lines += asked if len(asked) == 1 else [BAR + line for line in asked]
-    lines.append("")
+    lines = [RULE * width, f" {BALLOT} {header}", "", *asked_lines(question, width), ""]
     for number, (label, description) in enumerate(options, 1):
         lines.append(row(number, label))
         lines += [f"     {line}" for line in textwrap.wrap(description or "", width - 8)]
@@ -47,10 +57,7 @@ def preview_dialog(question: str, header: str, options: list[tuple[str, str | No
     left, labels alone, and beside it the box of the pointed option's preview, as wide as the widest preview of
     them all and no wider than the pane; `pointer` past the last option is `Chat about this`, the list keeping
     its mark on the last option."""
-    asked = textwrap.wrap(question, width - 2)
-    lines = [RULE * width, f" {BALLOT} {header}", ""]
-    lines += asked if len(asked) == 1 and len(question) <= 100 else [BAR + line for line in asked]
-    lines.append("")
+    lines = [RULE * width, f" {BALLOT} {header}", "", *asked_lines(question, width, bare=len(question) <= 100), ""]
     marked = min(pointer, len(options))
     left = []
     for number, (label, _) in enumerate(options, 1):
