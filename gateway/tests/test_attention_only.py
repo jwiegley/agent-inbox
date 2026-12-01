@@ -69,11 +69,12 @@ def post(store, key, channel, state="done"):
     return key
 
 
-def main_channel_store(tmp_path, *, later=(), shown=(), discord=True, app=False, later_state="done", path=None):
+def main_channel_store(tmp_path, *, later=(), shown=(), discord=True, app=False, later_state="done", path=None,
+                       answered=ANSWERED):
     """A discussion store holding one discussion of SESSION as the older policy's `publish` left a main-channel
     surface (6f71f03's channel branch, the same at 041c845): `active`, no thread, its surface `channel`, its opening
     one receipted post in the main channel, `surface:<discussion>:0`. With `discord`, a reply that John made there
-    in Discord, answered ANSWERED under `conv:req-2`, its outcome posted in the main channel (`outcome`); with
+    in Discord, answered `answered` under `conv:req-2`, its outcome posted in the main channel (`outcome`); with
     `app`, a reply from the inbox answered the same, for which a main-channel surface posts nothing and
     `turn_answers` keeps the time. `later` and `shown` are rows `(digest, request, context, created)` of
     `surface_messages` and `shown_messages`, each posted in the main channel, a later message's receipt left
@@ -89,7 +90,7 @@ def main_channel_store(tmp_path, *, later=(), shown=(), discord=True, app=False,
         for event in ([REPLIED] if discord else []) + ([app_event(0)] if app else []):
             db.execute("INSERT INTO turns (event, discussion, body, prompt, state, baseline, send, created, result, "
                        "wait, wait_at, sent_at, hold) VALUES (?,?,?,?,?,?,?,?,?,NULL,NULL,?,NULL)",
-                       (event, DISCUSSION, "Append speed most.", "prompt", "done", "{}", "{}", NOW - 600, ANSWERED,
+                       (event, DISCUSSION, "Append speed most.", "prompt", "done", "{}", "{}", NOW - 600, answered,
                         NOW - 598))
             db.execute("INSERT INTO turn_requests VALUES (?,?)", (event, "conv:req-2"))
             db.execute("INSERT INTO turn_bindings VALUES (?,?,?)", (event, "conv:req-1", OPENING))
@@ -371,14 +372,17 @@ def chat_reads(ctx):
 
 FIRST, SECOND = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e"
 AGAIN = "7d1e2f3a-4b5c-4d6e-8f7a-9b0c1d2e3f4a"
+# An answer that ends in a question for his own words: a chat is in the stream only where its newest turn asks one
+# (C1.8's rule 11; J93), and ANSWERED ends in a yes or no.
+ASKED = "Append speed it is. Where should the index be rebuilt?"
 
 
 def test_a_main_channel_discussion_moved_while_its_chat_is_open(tmp_path):
     # What the app shows at each step of the move, for a chat that ends with the session's answer to a reply John
     # made in the main channel, an earlier later message standing before it.
-    ctx, d, store, engine = inbox(tmp_path, later=[(D16, "conv:req-1", LATER, NOW - 700)])
+    ctx, d, store, engine = inbox(tmp_path, later=[(D16, "conv:req-1", LATER, NOW - 700)], answered=ASKED)
     history = [f"disc:{DISCUSSION}", f"later:{DISCUSSION}:{D16}", f"turn:{REPLIED}", f"reply:{REPLIED}"]
-    open_bound = ("open", "discussion", DISCUSSION, "Should the index be rebuilt now?")
+    open_bound = ("open", "discussion", DISCUSSION, "Where should the index be rebuilt?")
     assert stored_keys(ctx) == history and chat_reads(ctx) == open_bound
 
     # The flip: `new`, no thread. The chat stays, bound, with all it held, and takes no reply by the direct route:
@@ -408,7 +412,7 @@ def test_a_main_channel_discussion_moved_while_its_chat_is_open(tmp_path):
     assert chats.submits(ctx)[-1] == {"discussion_id": DISCUSSION, "body": "Rebuild it now.",
                                       "event_id": f"app:{d}:{SECOND}", "shown": f"answer:{REPLIED}"}
     line_holds(store, f"app:{d}:{SECOND}", NOW + 13, NOT_THIS_DISCUSSION)
-    shown_after_hold(store, F16, "conv:req-2", ANSWERED, NOW + 14)
+    shown_after_hold(store, F16, "conv:req-2", ASKED, NOW + 14)
     read(ctx, engine, store, NOW + 16)
     held = chats.message(ctx, SECOND)["delivery"]
     assert (held["state"], held["line"], held["resend"]) == ("held_unsent", "Held: nothing sent", True)

@@ -770,6 +770,14 @@ def a_stall(item: dict) -> bool:
     return item["id"].startswith("page:") and (item.get("native") or {}).get("kind") == "stall"
 
 
+def left_unasked(item: dict) -> bool:
+    """Whether `item` is a chat that left the stream because its newest agent turn asks nothing which needs John's
+    own written answer (C1.8's rule 11; his decision of 2026-12-01, J93): its reason is `nothing_asked`. It leaves
+    quietly: a card that then read `Nothing asked` would be one more notification of a chat that he does not
+    want to hear of."""
+    return item["chat"] is not None and (item["reason"] or {}).get("code") == "nothing_asked"
+
+
 def note_returns(db: sqlite3.Connection) -> None:
     """Each step, after the changed item: each row of `ha_arrivals` that holds a `closed_at` while its item is back in
     the unread stream has it set null, so that the item's next close is dealt with as its first was (C7.9). Nothing
@@ -795,7 +803,8 @@ def withdraw(ctx: Context, now: float) -> None:
     no line: he answered it, in the app or on Discord, and a card that then read `Session moved on` would tell him
     of his own act as if it were the session's. So does a stall's page (`a_stall`): a stall is no item and asks for
     nothing (John's ruling of 2026-12-01, J92), and the close of one that stood before that ruling, its card on the
-    phone, is no news either.
+    phone, is no news either. And so does a chat that left because it asks nothing which needs his own written
+    answer (`left_unasked`; C1.8's rule 11): it leaves quietly.
 
     A clear that still waits in the queue for the tag, an earlier withdrawal's that Home Assistant never took, is
     dropped first: the queue keeps one clear a tag, and this one's place is after this line. A `notifications` row
@@ -817,7 +826,7 @@ def withdraw(ctx: Context, now: float) -> None:
             db.execute("UPDATE ha_arrivals SET closed_at = ? WHERE item_id = ?", (now, item["id"]))
             if result in _CARD_MAY_STAND and not own:
                 sender.drop(tag=item["tag"], what="clear")
-                if not left_by_his_reply(db, item) and not a_stall(item):
+                if not left_by_his_reply(db, item) and not a_stall(item) and not left_unasked(item):
                     ctx.notifier.send_line(item["tag"], "withdrawn", now)
                 sender.enqueue(item["tag"], "clear", now)
 

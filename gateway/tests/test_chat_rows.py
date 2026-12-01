@@ -407,8 +407,9 @@ def test_the_marker_gained_shapes_the_chat_again_and_the_marker_lost_takes_no_st
 
 def test_a_rows_message_brings_the_chat_back_only_when_it_is_the_chats_newest_agent_message(tmp_path):  # Review Focus 5
     old, new = f"later:{DISCUSSION}:{D16}", f"shown:{DISCUSSION}:{E16}"
+    asked = "The flush is in. Where should the index be rebuilt?"   # it comes back only where it asks (rule 11)
     ctx, store, engine = rows_ctx(tmp_path, later=[(D16, "conv:req-1", LATER, NOW - 700)],
-                                  shown=[(E16, "conv:req-7", SHOWN_TEXT, NOW - 30)],
+                                  shown=[(E16, "conv:req-7", asked, NOW - 30)],
                                   posts=[(old + ":0", "posting", None), (new + ":0", "posting", None)])
     read(ctx, engine, store, NOW)
     put_item(ctx.db, close(get_item(ctx.db, CHAT_ID), "done_for_now", "done_for_now", NOW + 1, TZ), NOW + 1, ctx.tag_key)
@@ -576,7 +577,8 @@ def test_of_two_messages_at_one_time_the_chats_newest_is_the_one_the_store_took_
     # `store.newest_message`'s own order, `at` and then `seq`: a row's message stored after a message of another
     # source at the same time is the chat's newest and brings it back; one stored before it is not.
     key, again = f"later:{DISCUSSION}:{D16}", SEND_KEY[:-1] + "0"
-    ctx, store, engine = rows_ctx(tmp_path, later=[(D16, "conv:req-1", LATER, NOW + 50)],
+    later = "The index is rebuilt. What should it be checked against?"  # it asks, so the chat comes back (rule 11)
+    ctx, store, engine = rows_ctx(tmp_path, later=[(D16, "conv:req-1", later, NOW + 50)],
                                   posts=[(key + ":0", "posting", None)])
     read(ctx, engine, store, NOW)
     a_message_of_another_source(ctx, engine, store, "send", NOW + 50)
@@ -584,7 +586,8 @@ def test_of_two_messages_at_one_time_the_chats_newest_is_the_one_the_store_took_
     post_done(store, key + ":0")
     read(ctx, engine, store, NOW + 60)
     assert newest_message(ctx.db, CHAT_ID, "agent")[0] == key
-    assert get_item(ctx.db, CHAT_ID)["state"] == "open" and reads_from(ctx)[0] == "Anything else?"
+    assert get_item(ctx.db, CHAT_ID)["state"] == "open"
+    assert reads_from(ctx)[0] == "What should it be checked against?"
     a_message_of_another_source(ctx, engine, store, "send", NOW + 50, key=again)    # and now the other way round
     done_for_now(ctx, NOW + 61)
     read(ctx, Engine(ctx, None), store, NOW + 90)
@@ -617,7 +620,10 @@ def test_known_gap_r3_a_turns_reply_joins_the_chat_before_a_direct_reply_that_th
     read(ctx, engine, store, NOW + 60)
     assert keys(ctx)[-2:] == [f"reply:{event}", other] and newest_message(ctx.db, CHAT_ID, "agent")[0] == other
     assert stored_message(ctx.db, f"reply:{event}")["ask"] == "Shall I also vacuum the tables?"  # the session's latest
-    assert get_item(ctx.db, CHAT_ID)["state"] == "open"                     # the reply brought the chat back
+    # Before J93 the reply brought the chat back, whatever the older message asked. A chat now comes back only where
+    # its newest agent message, by its place, needs his own words or answers him (C1.8's rule 11), and that message
+    # is the older one, a yes or no of no send that the store knows: the gap keeps the answer to his own turn out.
+    assert get_item(ctx.db, CHAT_ID)["state"] == "done_for_now"
     assert reads_from(ctx) == (PROSE_ASK, ["Yes", "No"], ts(NOW + 50), ts(NOW + 50))        # under the older question
     captured = capture(ctx.db, CHAT_ID, DISCUSSION, True, stored_message(ctx.db, other)["message_id"])
     assert captured == {"shown": "other", "shown_kind": "not_directors"} and routed_direct(ctx.db, captured)

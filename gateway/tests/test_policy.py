@@ -1940,6 +1940,25 @@ def test_a_chat_that_johns_own_reply_took_out_as_moved_on_has_its_card_cleared_w
     assert len(posts) == 2                                     # dealt with once
 
 
+def test_a_chat_that_leaves_because_it_asks_nothing_has_its_card_cleared_with_no_line(tmp_path):
+    # J93: a chat that is no question for his own words leaves quietly, with no notification of its leaving.
+    ctx, posts = ha_ctx(tmp_path)
+    chat = blocking_chat(ctx)
+    ha_due(ctx)
+    assert [post["op"] for post in posts] == ["notify"] and posts[0]["tag"] == chat["tag"]
+    ha_step(ctx, 30)
+    with txn(ctx.db):
+        put_item(ctx.db, close(get_item(ctx.db, chat["id"]), "resolved_elsewhere", "nothing_asked", ctx.clock.now(),
+                               ctx.cfg.tz), ctx.clock.now(), ctx.tag_key)
+    assert policy.left_unasked(get_item(ctx.db, chat["id"]))
+    ha_step(ctx, 5); ha_step(ctx, 30)
+    assert [(post["op"], post["tag"]) for post in posts[1:]] == [("clear", chat["tag"])]
+    assert not any("Nothing asked" in str(post.get("body")) for post in posts)
+    assert ctx.db.execute("SELECT closed_at FROM ha_arrivals").fetchone()["closed_at"] is not None
+    ha_step(ctx, 60)
+    assert len(posts) == 2                                     # dealt with once
+
+
 def test_a_chat_whose_session_went_on_by_itself_still_says_so_on_its_card(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
     chat = blocking_chat(ctx)
