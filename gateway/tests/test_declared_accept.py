@@ -162,7 +162,9 @@ def test_c8_12s_example_shaped_is_the_apps_fixture_one_vector_for_both_sides():
         want = json.loads(APP_POLL.read_text(encoding="utf-8"))
         filled = ("seq", "rev", "display_digest", "tag")         # what the store fills
         assert want["display_digest"] == APP_POLL_DIGEST
-        assert {key: value for key, value in item.items() if key not in filled} == {key: value for key, value in want.items() if key not in filled}
+        mine = {key: value for key, value in item.items() if key not in filled}
+        # A key that the app's file does not name reads null there (C0.2), as `about` does, which J90 added (C8.21)
+        assert mine == {**dict.fromkeys(mine), **{key: value for key, value in want.items() if key not in filled}}
 
 def test_a_response_with_no_version_is_kept_by_its_contents_hash(tmp_path):
     ctx, engine, sources, spool = scene(tmp_path)
