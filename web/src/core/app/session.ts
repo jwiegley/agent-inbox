@@ -421,6 +421,8 @@ export class InboxSession {
   readonly #setTimeout: (fn: () => void, ms: number) => unknown;
   // Whether every drawn row's text is asked for as its item comes, and not the rows on screen at the tick alone (SessionDeps).
   readonly #rowsAtOnce: boolean;
+  // The items whose row's text was asked for since the last purge: while its row is not on screen, such an item is asked for no second time (`#drawnRows`).
+  readonly #askedBehind = new Set<string>();
   readonly #clearTimeout: (id: unknown) => void;
   readonly #fault: (error: unknown) => void;
   readonly #digestsChecked: () => boolean;
@@ -1307,6 +1309,7 @@ export class InboxSession {
     this.#guarded(() => this.review.forget());
     this.#text.purge();
     this.#rows.forget();
+    this.#askedBehind.clear();
     this.flow.forgetPositronDrafts(entriesOf(this.#cache.takeTurnedPositron(), this.#deviceId));
     this.flow.withholdPositronTitles();
     this.letters.forgetPositron();
@@ -1887,14 +1890,25 @@ export class InboxSession {
     });
   }
 
-  // The Positron items whose rows the page draws, in the order their text is
-  // asked for: the stream's rows on screen, the rest of the stream's rows,
-  // and the History's rows as held. Each once.
+  // The items whose rows' text is asked for, in the order it is asked for:
+  // the stream's rows on screen, the rest of the stream's rows, and the
+  // History's rows as held. Each once.
+  //
+  // A row on screen is asked for at each version of its item, at the rows'
+  // pace, as ever. A row that is not on screen is asked for once, and not
+  // at all where it was asked for while it was on screen (`#askedBehind`),
+  // until a purge takes the text: hera's 30 item reads a minute are shared by the rows'
+  // reads, the reads by tag and the reads of an item whole, and a work
+  // session whose chat moves every few seconds, asked for again at each of
+  // its versions with no list in sight, took the reads of the item's screen
+  // John was on (the acceptance run of 2026-11-30: hera's 429 to an item
+  // read whole). Its later versions are read once its row is on screen.
   #drawnRows(): Item[] {
     const visible = this.#rows.visible, rows = this.stream.rows;
     if (!this.#rowsAtOnce) return rows.filter((item) => visible.has(item.id));
-    const listed = [...rows.filter((item) => visible.has(item.id)), ...rows.filter((item) => !visible.has(item.id)),
-      ...this.history.view.get().days.flatMap((day) => day.items)];
+    const behind = [...rows.filter((item) => !visible.has(item.id)), ...this.history.view.get().days.flatMap((day) => day.items)]
+      .filter((item) => !visible.has(item.id) && !this.#askedBehind.has(item.id));
+    const listed = [...rows.filter((item) => visible.has(item.id)), ...behind];
     const seen = new Set<string>();
     return listed.filter((item) => !seen.has(item.id) && seen.add(item.id) !== undefined);
   }
@@ -1920,6 +1934,8 @@ export class InboxSession {
   #fetchRows(nowMs: number): void {
     const request = this.#rows.due(this.#drawnRows(), this.rowCopies.get(), nowMs);
     if (request === null) return;
+    // Each row asked for is asked for no second time while it is not on screen, unless this read fails.
+    for (const id of request.ids) this.#askedBehind.add(id);
     const epoch = this.#text.epoch;
     const marks = new Map(request.ids.map((id) => [id, this.marksOf(id)]));
     const markedSince = (id: string): boolean => this.marksOf(id) !== marks.get(id);
@@ -1929,6 +1945,8 @@ export class InboxSession {
         items = (await this.#client.call(readItems(request.ids))).items;
       } catch (error) {
         this.#rows.failed(request, error, this.#now());
+        // Nothing came: the rows are owed their text still, on screen or not.
+        for (const id of request.ids) this.#askedBehind.delete(id);
         return;
       }
       if (this.#closed) return;

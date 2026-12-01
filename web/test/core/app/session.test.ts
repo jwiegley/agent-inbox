@@ -790,6 +790,74 @@ describe("one session for a pairing: the plan's own cases", () => {
     expect([b.session.rowCopies.get().size, sentTo(b.f, "GET", ITEMS).length]).toEqual([0, 2]);
   });
 
+  // The acceptance run of 2026-11-30 (item.spec's `thePaneTheChatAndTheSessionOpenTheirLaterScreens`, chromium-phone):
+  // hera answered 429 to an item read whole. Its 30 item reads a minute are shared by the rows' reads, the reads by
+  // tag and the reads of an item whole, and the page asked again for a row's text at each new `rev` of its item,
+  // whether the row was on screen or not, so that a work session whose chat moves every few seconds took the item
+  // screen's reads while John was on an item, with no list in sight. A row that is not on screen is asked for once:
+  // as its item comes, and again after a purge or a read that failed. Its later versions are asked for when the
+  // row is on screen, at the rows' pace, as before.
+  it("aRowThatIsNotOnScreenIsAskedForOnceWhateverItsItemThenChangesTo", async () => {
+    const b = await bench({ rowsAtOnce: true });
+    const asked = (): string[] => sentTo(b.f, "GET", ITEMS).map((request) => request.query);
+    const moved = (by: number): Item => ({ ...sample(POSITRON), rev: sample(POSITRON).rev + by, seq: 2000 + by });
+    b.f.on("GET", ITEMS, { status: 200, json: { items: [fetchedPositron()] } });
+    b.session.setVisible(true);
+    b.session.connectionChanged("live", CONNECTION);
+    await b.session.changed(page(STREAM));
+    await settle();
+    expect(asked()).toEqual(["ids=" + POSITRON]);
+    // The item moves on, again and again, with no row of it on screen: nothing more is asked, at a sync, at the pace or at a tick.
+    for (const by of [1, 2, 3]) {
+      await b.session.changed(frame(moved(by)));
+      await b.clock.advance(ROW_FETCH_PACE_MS);
+      b.session.tick(b.clock.now());
+      await settle();
+    }
+    expect(asked()).toEqual(["ids=" + POSITRON]);
+    // Its row comes on screen: the version it now has is asked for, as a row on screen always was.
+    b.f.on("GET", ITEMS, { status: 200, json: { items: [{ ...fetchedPositron(), rev: moved(3).rev }] } });
+    b.session.rowAppeared(POSITRON);
+    b.session.tick(b.clock.now());
+    await settle();
+    expect(asked()).toEqual(["ids=" + POSITRON, "ids=" + POSITRON]);
+    expect(mergeDisplay(b.session.stored(POSITRON)!, b.session.rowCopies.get().get(POSITRON) ?? null).withheld).toBe(false);
+    // Off screen again, and the item moves on, the pace long past: nothing is asked.
+    b.session.rowDisappeared(POSITRON);
+    await b.clock.advance(ROW_FETCH_PACE_MS);
+    await b.session.changed(frame(moved(4)));
+    await b.clock.advance(ROW_FETCH_PACE_MS);
+    b.session.tick(b.clock.now());
+    await settle();
+    expect(asked()).toHaveLength(2);
+    // A purge takes the text: shown again, the row that is not on screen is asked for once more, and once.
+    b.session.setVisible(false);
+    b.session.setVisible(true);
+    await b.clock.advance(ROW_FETCH_PACE_MS);
+    await b.session.changed(frame(moved(5)));
+    await settle();
+    await b.session.changed(frame(moved(6)));
+    await b.clock.advance(ROW_FETCH_PACE_MS);
+    await settle();
+    expect(asked()).toHaveLength(3);
+  });
+
+  it("aReadOfARowNotOnScreenThatFailedIsAskedAgain", async () => {
+    const b = await bench({ rowsAtOnce: true });
+    b.f.on("GET", ITEMS, { fail: true });
+    b.session.setVisible(true);
+    b.session.connectionChanged("live", CONNECTION);
+    await b.session.changed(page(STREAM));
+    await settle();
+    expect(sentTo(b.f, "GET", ITEMS)).toHaveLength(1);
+    // hera answers again: the next sync asks for the row's text anew, since the first read brought nothing.
+    b.f.on("GET", ITEMS, { status: 200, json: { items: [fetchedPositron()] } });
+    await b.clock.advance(ROW_FETCH_PACE_MS);
+    await b.session.changed(page(STREAM));
+    await settle();
+    expect([sentTo(b.f, "GET", ITEMS).length, b.session.rowCopies.get().has(POSITRON)]).toEqual([2, true]);
+  });
+
   // Section 8: after ten minutes with no key and no pointer the Positron text goes, once, and comes back only after John's next input.
   it("tenIdleMinutesPurgeAndTheTextWaitsForTheNextInput", async () => {
     const b = await following();

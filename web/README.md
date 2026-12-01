@@ -5470,6 +5470,17 @@ offers are this client's.
   `reason.text`, and the client keeps none of them. Each is listed in its
   day, and counted in no part of the day's line (`todayLine` of
   `src/core/history/days.ts`); `session_ended` counts as it did.
+- **A work session's rows say who asks (2026-11-30; C1.6).** hera's sync
+  and its history carry no Positron words, so the page asks for the text
+  of every row it draws as a sync or a page of the History brings the
+  item, with no tick and no row on screen, and holds it in memory alone
+  (`#rowsChanged` of `src/core/app/session.ts`). A row on screen is asked
+  for again at each version of its item, at the rows' pace. A row that is
+  not on screen is asked for once, until a purge takes the text or its
+  read fails (2026-12-01): hera's 30 item reads a minute are shared with
+  the reads by tag and the reads of an item whole, and a work session
+  whose chat moves every few seconds, read again at each version with no
+  list in sight, took the reads of the item's screen John was on.
 - **A form's steps (2026-11-30; C1.2's Form, C8.18).** A call of several
   questions is one item that steps, a router's card or a session's own
   call. Its row and its panel say the step, `Question 1 of 2`, and
