@@ -310,6 +310,8 @@ export class StableStream {
         slot.item = from;
         slot.row = row;
         slot.actions = actions;
+        // The run is a mark of the row's, which takes no room (base.css): it follows hera's word where the row stands.
+        slot.run = runOf(here);
         slot.state = { type: "live" };
       } else if (input.local.queued.has(id) && !slot.queued && sameServedDigest(from, slot.item)) {
         slot.state = { type: "pending", line: input.local.reviewLines.get(id) ?? L.queued };
@@ -348,6 +350,7 @@ export class StableStream {
     slot.item = from;
     slot.row = row;
     slot.actions = actions;
+    slot.run = runOf(item);
   }
 
   // The line of a row whose item has left the stream: why, as hera wrote it;

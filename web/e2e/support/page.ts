@@ -261,10 +261,11 @@ export async function join(page: Page, items: readonly Record<string, unknown>[]
 const NOTICE = "history-read";
 // How far apart the rows' `since` stand, so that the list keeps them in the order they were made.
 const BETWEEN_ROWS_MS = 1_000;
-// The wire sample that a long list's questions are made of, a routine poll; and how far ahead of now the first of
-// them is said to have been asked, so that each stands above whatever the fleet asks during a test.
+// The wire sample that a long list's questions are made of, a routine poll; and how long before now the first of
+// them is said to have been asked, thirty days, so that each stands above whatever the fleet has asked or asks
+// during a run: a section's oldest row stands first (J91).
 const POLL = "c17-poll";
-const AHEAD_MS = 3_600_000;
+const BEFORE_MS = 30 * 86_400_000;
 
 // From now on the page's syncs bring `rows` notices beside hera's own items
 // (`join`), so that the stream's list is as long: each the wire sample
@@ -281,10 +282,10 @@ const AHEAD_MS = 3_600_000;
 //
 // With `questions`, as many polls are joined besides, which stand above
 // every question that the fleet asks (J82: the questions are the list's first
-// section, and a section's newest row stands first): each the wire sample
+// section; J91: a section's oldest row stands first): each the wire sample
 // `c17-poll`, a routine poll of three options, with an id, a tag and a
-// router row of its own and a `since` an hour and more ahead of now, the one
-// asked last first. A test that needs a question of the fleet's own low on
+// router row of its own and a `since` thirty days and less before now, the
+// one asked first first. A test that needs a question of the fleet's own low on
 // the screen, a row's height and more under the list's top, puts them above
 // it. hera holds none of them either.
 export async function longStream(page: Page, rows: number, questions: number = 0): Promise<() => Promise<void>> {
@@ -299,7 +300,7 @@ export async function longStream(page: Page, rows: number, questions: number = 0
     return { ...item, display_digest: await digestOf({ item }) };
   }));
   const asked: unknown = JSON.parse(fixture(POLL));
-  const poll = objectOf(asked), ahead = Date.now() + AHEAD_MS;
+  const poll = objectOf(asked), ahead = Date.now() - BEFORE_MS;
   const polls = await Promise.all(Array.from({ length: questions }, async (_, place) => {
     const number = (place + 1).toString(16), router = number.padStart(12, "f");
     const item = {
@@ -488,6 +489,28 @@ export function question(page: Page, title: string): Locator {
   const named = page.getByTestId("row-title").and(page.getByText(title, { exact: true }));
   return page.locator('[data-testid="row"]:is(' + QUESTION_KINDS.map((kind) => '[data-kind="' + kind + '"]').join(", ") + ")")
     .filter({ has: named }).last();
+}
+
+// The row closed where it stood for the item `id` (J91): the row as it was
+// last drawn live, every control of it off, under the one line that says
+// what became of it (`row-closed-line`). It is no `row` of its item.
+export function closedRowOf(page: Page, id: string): Locator {
+  return page.locator('[data-testid="row-closed"][data-closed="' + id + '"]');
+}
+
+// The section a row of the list stands in: `questions`, `chats`, `notices`,
+// or `new` for one that came while the list was shown (J91).
+export function sectionOf(found: Locator): Promise<string | null> {
+  return found.evaluate((one) => one.closest("section")?.getAttribute("data-section") ?? null);
+}
+
+// John's own Refresh (J91): the list is drawn anew, sorted into its
+// sections, without its closed rows and with nothing under NEW, and stands
+// at its top.
+export async function refreshList(page: Page): Promise<void> {
+  await page.getByTestId("stream-refresh").click();
+  await expect(page.locator('section[data-section="new"]')).toHaveCount(0);
+  await expect(page.getByTestId("row-closed")).toHaveCount(0);
 }
 
 // Where a row's own control is pressed: at its start. Under a pointer that

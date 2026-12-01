@@ -353,7 +353,8 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // centres or rings it again.
   useEffect(() => {
     const tag = link.tag;
-    if (tag === null || list.current === null) return;
+    // A list that has drawn nothing yet has no row to arrive at: the arrival is owed until it has (J91).
+    if (tag === null || list.current === null || !stable.drawn) return;
     const found = rowOfTag(view, tag);
     if (found === null) return;
     if (found.group !== null && !openGroups.value.has(found.group)) {
@@ -378,7 +379,8 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // the row moves, and where no row shown is that item's.
   useEffect(() => {
     const tag = owed.current?.tag ?? null;
-    if (tag === null || owed.current === null || list.current === null) return;
+    // A list that has drawn nothing yet has no row to come back to: the place is owed until it has (J91).
+    if (tag === null || owed.current === null || list.current === null || !stable.drawn) return;
     const step = returnStep(view, tag, openGroups.value);
     if (step.type === "openGroup") {
       openGroups.value = new Set([...openGroups.value, step.group]);

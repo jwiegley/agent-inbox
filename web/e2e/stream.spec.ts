@@ -60,12 +60,12 @@ import {
   ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS, setVisibility, standInClipboard, stopClock, swipe, SWIPE_FINGER, takeCutLines, takeSelectReports, waitedOut, watch,
   WRITE_WAIT_MS,
 } from "./support/page";
+import { closedRowOf, refreshList, sectionOf } from "./support/page";
 import { holdBack, refuse } from "./support/parity";
 
 // In the page: every state of the row of the item `id` from now on, in
-// order, each as `<data-swiping>|<data-departing>|<its line>`, and `gone`
-// while the list holds no row of it. A kept row fades for 300 ms, which a
-// poll may miss.
+// order, each as `<data-swiping>||<its line>`, and `gone` while the list
+// holds no live row of it: one closed where it stood (J91) is no `row`.
 async function recordRow(page: Page, id: string): Promise<() => Promise<string[]>> {
   await page.evaluate((item) => {
     const seen: string[] = [];
@@ -180,8 +180,10 @@ interface Stood {
   noticeHeight: number;
   // How far the list's scroller is scrolled.
   scrolled: number;
-  // Where the top of each row of the list stands in the window, by its item's id; and, under `tools`, the filter's button.
+  // Where the top of each row of the list stands in the window, by its item's id, a row closed where it stood among
+  // them (J91); and, under `tools`, the filter's button. And the ids of the rows that are drawn closed.
   rows: Record<string, number>;
+  closed: string[];
   // The same for the options of the item's screen, by their keys; and, under `panel` and `question`, the item's panel and its question.
   options: Record<string, number>;
   // The list as it is made up: its rows' ids in their order, each with its height.
@@ -204,7 +206,7 @@ async function watchWhatStands(page: Page): Promise<Watching> {
       const scroller = document.querySelector('[data-testid="stream"]')?.closest(".scroll") ?? null;
       const line = strip?.querySelector('[data-testid="strip-line"]') ?? null, undo = strip?.querySelector('[data-testid="strip-undo"]') ?? null;
       const bar = strip?.querySelector("progress") ?? null;
-      const rows: Record<string, number> = {}, options: Record<string, number> = {}, under: string[] = [], reached: string[] = [], made: string[] = [];
+      const rows: Record<string, number> = {}, options: Record<string, number> = {}, under: string[] = [], reached: string[] = [], made: string[] = [], closed: string[] = [];
       const tools = document.querySelector('[data-testid="filter-open"]');
       if (tools !== null) rows["tools"] = tools.getBoundingClientRect().top;
       for (const option of document.querySelectorAll('[data-testid="option"]')) options[option.getAttribute("data-key") ?? ""] = option.getBoundingClientRect().top;
@@ -225,14 +227,23 @@ async function watchWhatStands(page: Page): Promise<Watching> {
         const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
         return hit !== null && control.contains(hit);
       };
-      for (const row of document.querySelectorAll('[data-testid="row"][data-item]')) {
-        const id = row.getAttribute("data-item") ?? "", frame = row.getBoundingClientRect();
+      // A row closed where it stood holds its place and its height, and takes no press: where it stands and how tall it is are read as a live
+      // row's are, under its item's id, and what a press reaches of it is not.
+      for (const row of document.querySelectorAll('[data-testid="row"][data-item], [data-testid="row-closed"][data-closed]')) {
+        const live = row.hasAttribute("data-item");
+        const id = row.getAttribute("data-item") ?? row.getAttribute("data-closed") ?? "", frame = row.getBoundingClientRect();
+        // An item has one live row at the most, and that is the one read under its id where it has a closed row besides.
+        if (!live && id in rows) continue;
+        if (!live && document.querySelector('[data-testid="row"][data-item="' + id + '"]') !== null) continue;
         rows[id] = frame.top;
         made.push(id + " " + String(Math.round(frame.height)));
+        if (!live) closed.push(id);
         for (const cover of over) {
           const whole = reaches(cover, row);
           if (whole === null) continue;
           if (!under.includes(id)) under.push(id);
+          // What a press reaches of a closed row answers nothing: it is no part of what the strip must keep a press from.
+          if (!live) continue;
           if (whole) reached.push(id);
           for (const button of row.querySelectorAll('[data-testid="row-action"]'))
             if (reaches(cover, button) === true) reached.push(id + "/" + (button.getAttribute("data-action") ?? ""));
@@ -243,7 +254,7 @@ async function watchWhatStands(page: Page): Promise<Watching> {
         stripHeight: strip?.getBoundingClientRect().height ?? 0, stripFoot: strip?.getBoundingClientRect().bottom ?? 0,
         footRoom: scroller === null ? 0 : Number.parseFloat(getComputedStyle(scroller).paddingBottom),
         notice: notice?.textContent ?? "", noticeHeight: notice?.getBoundingClientRect().height ?? 0,
-        scrolled: scroller?.scrollTop ?? 0, rows, options, made: made.join(", "), under, reached,
+        scrolled: scroller?.scrollTop ?? 0, rows, closed, options, made: made.join(", "), under, reached,
       };
     };
     let last = "";
@@ -300,6 +311,11 @@ test("theFixtureStreamShowsAfterPairing", async ({ page }) => {
   await expect(menu).toHaveCount(0, { timeout: ROW_WAIT_MS });
   openForm("dev-menu");
   await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+  // J91: it came while the list was shown, so it stands at the list's end, under NEW; John's Refresh sorts the list, and it stands among the questions.
+  expect(await sectionOf(menu), "an arrival stands under NEW").toBe("new");
+  await refreshList(page);
+  await expect(menu).toBeVisible();
+  expect(await sectionOf(menu), "after a Refresh the question stands among the questions").toBe("questions");
   await expect(menu.getByTestId("row-kind")).toHaveText("POLL");
   await expect(menu.getByTestId("row-host")).toContainText("hera");
   await expect(menu).toHaveAttribute("data-run", "blocking");
@@ -311,7 +327,7 @@ test("theFixtureStreamShowsAfterPairing", async ({ page }) => {
   await expect(page.locator('[data-testid="section-questions"] ~ ul > [data-testid="row"]').first()).toBeVisible();
   const drawn = await page.locator("section[data-section]").evaluateAll((all) => all.map((one) => one.getAttribute("data-section") ?? ""));
   expect(drawn, "the sections drawn, each once and in the page's order").toEqual(["questions", "chats", "notices"].filter((section) => drawn.includes(section)));
-  // Each section's rows are of its kinds, the newest first.
+  // Each section's rows are of its kinds, the oldest first (J91).
   const laidOut = await page.locator("section[data-section]").evaluateAll((all) => all.map((one) => ({
     section: one.getAttribute("data-section") ?? "",
     rows: [...one.querySelectorAll(':scope > ul > [data-testid="row"]')].map((row) => ({ kind: row.getAttribute("data-kind") ?? "", at: row.querySelector("time")?.getAttribute("datetime") ?? "" })),
@@ -319,7 +335,7 @@ test("theFixtureStreamShowsAfterPairing", async ({ page }) => {
   for (const { section, rows } of laidOut) {
     for (const row of rows) expect(section === "questions" ? ["poll", "yesno"].includes(row.kind) : section === "chats" ? row.kind === "chat" : !["poll", "yesno", "chat"].includes(row.kind), section + " holds a " + row.kind).toBe(true);
     const times = rows.map((row) => row.at).filter((at) => at !== "");
-    expect(times, section + ": the newest first").toEqual([...times].sort().reverse());
+    expect(times, section + ": the oldest first").toEqual([...times].sort());
   }
   await expect(page.getByTestId("stream-title")).toHaveText(/^Inbox \d+/);
   await expect(page.getByTestId("freshness")).toHaveText(/^Live \u00B7 synced/);
@@ -334,20 +350,24 @@ test("theFixtureStreamShowsAfterPairing", async ({ page }) => {
   await expect(menu.getByTestId("row-dot")).toHaveCount(0);
 });
 
-test("arrivalsWaitBehindThePillWhileAPointerIsDown", async ({ page }, info) => {
+// J91: nothing holds an arrival, and nothing is put above what is drawn. With a pointer down on the list, dev-menu's
+// menu is opened: its row is drawn at the list's end, under NEW, while the pointer is still down, and the list has
+// no pill. (Until J91 the arrival waited behind a pill, S5.7, and was put at the head of its section at the lift.)
+test("anArrivalWhileAPointerIsDownComesAtTheEndAndNothingHoldsIt", async ({ page }, info) => {
   // With dev-menu's question answered, the stream holds no card of it.
   await answerMenuInThePane();
   await openStream(page);
   const menu = question(page, "dev-menu"), pill = page.getByTestId("pill");
   await expect(menu).toHaveCount(0, { timeout: ROW_WAIT_MS });
   const lift = await holdPointer(page, page.locator('[data-testid^="section-"]').first(), info.project.name.endsWith("-phone"));
-  await expect(page.getByTestId("stream")).toHaveAttribute("data-holding", "true");
   openForm("dev-menu");
-  await expect(pill).toHaveText("1 new blocking \u2191", { timeout: ROW_WAIT_MS });
-  await expect(menu).toHaveCount(0);
+  await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(pill).toHaveCount(0);
+  expect(await sectionOf(menu), "the arrival stands under NEW, the pointer still down").toBe("new");
+  expect(await page.locator('[data-testid="row"], [data-testid="row-closed"]').last().getAttribute("data-item"), "the arrival is the list's last row").toBe(await menu.getAttribute("data-item"));
   await lift();
   await expect(menu).toBeVisible();
-  await expect(pill).toHaveCount(0);
+  expect(await sectionOf(menu), "the lift moves nothing").toBe("new");
 });
 
 // How far the list is scrolled from its top for the case below, in CSS pixels: a few rows of it.
@@ -363,58 +383,47 @@ function scrolledFromTop(page: Page, to?: number): Promise<number> {
   }, to ?? null);
 }
 
-// "What fixture mode cannot run", rows 1 and 2, the halves that the case above leaves (FM.1, FM.2, D.34; the
-// whole-branch review's L2): arrivals wait while the list is scrolled away from its top, and the pill's press
-// shows them, with the list back at its top (S5.7; `hold(scroller.scrollTop > 0, "scroll")` and `showHeld` of
-// src/ui/stream/StreamScreen.tsx). A list of thirty rows and more, on a device of the test's own, with dev-menu's
-// question answered. At its top the list holds nothing. It is scrolled from its top, by its scroller's own
-// `scrollTo`, which the page hears as it hears a wheel's or a finger's scroll: it holds its arrivals. dev-menu's
-// menu is opened, a blocking question: the pill counts it, no row of it is drawn, and the list stands where it
-// was scrolled to. The pill is pressed at its middle where it stands, a finger's tap in the phone projects and a
-// mouse's click in the desktop ones, with nothing brought into view for the press, so that what moves the list is
-// the page: the question's row is drawn, in view, the pill is gone, the list is at its top, and it holds no more.
-test("arrivalsWaitWhileTheListIsScrolledAndThePillsPressShowsThemAtTheTop", async ({ fresh }, info) => {
+// J91, for a list scrolled away from its top. A list of thirty rows and more, on a device of the test's own, with
+// dev-menu's question answered, scrolled from its top by its scroller's own `scrollTo`. dev-menu's menu is opened, a
+// blocking question: its row is drawn at the list's end, far below the window, the list stands where it was
+// scrolled to, and there is no pill. John's own Refresh then sorts the list and brings it to its top: the question
+// stands among the questions. (Until J91 the arrival waited behind a pill while the list was scrolled, S5.7.)
+test("anArrivalWhileTheListIsScrolledComesAtTheEndAndTheListStandsWhereItStood", async ({ fresh }) => {
   test.setTimeout(STILLNESS_TEST_MS);
-  const touch = info.project.name.endsWith("-phone");
   // With dev-menu's question answered, the stream holds no card of it.
   await answerMenuInThePane();
   const { page } = await pairIn(fresh, uniqueName("scrolled"));
   const end = await longStream(page, LONG_ROWS);
   try {
     await openStream(page);
-    const list = page.getByTestId("stream"), rows = page.getByTestId("row"), menu = question(page, "dev-menu"), pill = page.getByTestId("pill");
+    const rows = page.getByTestId("row"), menu = question(page, "dev-menu"), pill = page.getByTestId("pill");
     await expect.poll(() => rows.count(), { message: "the rows of the long list", timeout: ROW_WAIT_MS }).toBeGreaterThanOrEqual(LONG_ROWS);
     await expect(menu).toHaveCount(0, { timeout: ROW_WAIT_MS });
     expect(await scrolledFromTop(page), "how far the list stands from its top as it is opened").toBe(0);
-    await expect(list, "a list at its top, with no pointer down on it, holds nothing").not.toHaveAttribute("data-holding");
-
-    // Scrolled from its top, the list holds its arrivals.
     const stood = await scrolledFromTop(page, SCROLLED_PX);
     expect(stood, "how far the list was scrolled from its top").toBe(SCROLLED_PX);
-    await expect(list).toHaveAttribute("data-holding", "true");
 
-    // An arrival: the pill counts it, no row of it is drawn, and the list stands where it stood.
+    // An arrival: its row is drawn at the list's end, under NEW, out of the window, and the list stands where it stood.
     openForm("dev-menu");
-    await expect(pill).toHaveText("1 new blocking \u2191", { timeout: ROW_WAIT_MS });
-    await expect(menu).toHaveCount(0);
-    await expect(list).toHaveAttribute("data-holding", "true");
-    expect(await scrolledFromTop(page), "how far the list stands from its top under the pill").toBe(stood);
-
-    // The pill's press: the arrival shows, at the list's top, where the list now stands, and the list holds no more.
-    const at = await middleOf(pill);
-    if (touch) await page.touchscreen.tap(at.x, at.y);
-    else await page.mouse.click(at.x, at.y);
-    await expect(menu).toBeVisible();
+    await expect(menu).toHaveCount(1, { timeout: ROW_WAIT_MS });
     await expect(pill).toHaveCount(0);
-    await expect.poll(() => scrolledFromTop(page), "how far the list stands from its top after the pill's press").toBe(0);
-    await expect(menu).toBeInViewport();
-    await expect(list).not.toHaveAttribute("data-holding");
+    expect(await sectionOf(menu)).toBe("new");
+    await expect(menu, "the arrival stands below the window").not.toBeInViewport();
+    expect(await scrolledFromTop(page), "how far the list stands from its top once the arrival is drawn").toBe(stood);
+
+    // His own Refresh: the list is sorted and at its top, and the question stands among the questions.
+    await refreshList(page);
+    await expect.poll(() => scrolledFromTop(page), "how far the list stands from its top after a Refresh").toBe(0);
+    await expect(menu).toBeVisible();
+    expect(await sectionOf(menu)).toBe("questions");
   } finally {
     await end();
   }
 });
 
-test("aQuestionAnsweredInThePaneLeavesWithItsReason", async ({ page, profile }, info) => {
+// J91, for a question answered at the terminal while a pointer is down on its row: the row stays where it is,
+// closed, under hera's reason, and takes nothing; a swipe that was under way on it has ended.
+test("aQuestionAnsweredAtTheTerminalUnderAPointerStaysClosedUnderItsReason", async ({ page, profile }, info) => {
   test.setTimeout(240_000);
   const phone = info.project.name.endsWith("-phone");
   openForm("dev-menu");
@@ -425,7 +434,7 @@ test("aQuestionAnsweredInThePaneLeavesWithItsReason", async ({ page, profile }, 
   const id = (await menu.getAttribute("data-item")) ?? "";
   const states = await recordRow(page, id);
   // A pointer down on the row: the mouse; and on a phone a finger that swipes the row a little way, short of any
-  // release that acts, and stays down. That finger lifts on the list, since its row will have gone.
+  // release that acts, and stays down. That finger lifts on the list.
   let lift: () => Promise<void>;
   if (phone) {
     await swipe(menu, 40, 60);
@@ -435,16 +444,19 @@ test("aQuestionAnsweredInThePaneLeavesWithItsReason", async ({ page, profile }, 
     lift = await holdPointer(page, menu.getByTestId("row-open"), false);
   }
   paneKeys("dev-menu", ["1", "Enter"]);
-  // hera finds the pane answered by itself, within 90 s: by its read of the session, or by the loop's next pass.
-  await expect.poll(async () => (await states()).at(-1), { message: "the row of the question answered in the pane goes", timeout: ROW_WAIT_MS + 30_000 }).toBe("gone");
-  // The pointer lifts where the row was: a swipe went with its row, and the lift does nothing.
+  // hera finds the pane answered by itself, within 90 s: by its read of the session, or by the loop's next pass. The item has no live row from then on.
+  await expect.poll(async () => (await states()).at(-1), { message: "the question answered at the terminal has no live row", timeout: ROW_WAIT_MS + 30_000 }).toBe("gone");
+  const closed = closedRowOf(page, id);
+  await expect(closed).toBeVisible();
+  await expect(closed.getByTestId("row-closed-line").last()).toHaveText(/^(?:Answered at the terminal|Question gone)/);
+  // The swipe on it ended as it closed, and the lift does nothing.
+  await expect(closed).not.toHaveAttribute("data-swiping", "true");
   await lift();
-  // The row stayed where it was, reading why its item left as hera said it, then faded, and went; the swipe on it ended as it was kept.
-  const all = await states(), [kept, fading] = all.slice(-3);
+  await expect(closed).toBeVisible();
+  expect(await closed.locator("button:not(:disabled)").count(), "a closed row has no live control").toBe(0);
+  const all = await states();
   expect(all[0], "the row as it stood").toBe("||Which policy should be used for this evaluation?");
   if (phone) expect(all, "the row under the finger's swipe").toContain("true||Which policy should be used for this evaluation?");
-  expect(kept, "the kept row reads its item's reason").toMatch(/^\|\|(?:Answered at the terminal|Question gone)/);
-  expect(fading, "the kept row fades").toBe("|true" + (kept ?? "").slice(1));
   expect(seen.bodies("POST", "/answer"), "nothing was answered from the page").toEqual([]);
 });
 
@@ -1399,7 +1411,8 @@ test("theUndoStripMovesNoRowWhateverBecomesOfIt", async ({ fresh, guard, browser
       await stood.pause(true);
       const before = await scroller.evaluate((one) => one.scrollTop);
       await toTheListsEnd(page);
-      atItsEnd = { foot: await rows.last().evaluate((one) => one.getBoundingClientRect().bottom), strip: await page.getByTestId("strip").evaluate((one) => one.getBoundingClientRect().top) };
+      atItsEnd = { foot: await page.locator('[data-testid="row"], [data-testid="row-closed"]').last().evaluate((one) => one.getBoundingClientRect().bottom),
+        strip: await page.getByTestId("strip").evaluate((one) => one.getBoundingClientRect().top) };
       await scroller.evaluate((one, to) => { one.scrollTop = to; }, before);
       await expect.poll(() => scroller.evaluate((one) => one.scrollTop)).toBe(before);
       await stood.pause(false);
@@ -1414,27 +1427,20 @@ test("theUndoStripMovesNoRowWhateverBecomesOfIt", async ({ fresh, guard, browser
     return { states: await stood.all(), atItsEnd };
   };
 
-  // What the states of one answer must hold: the row of `id` left, which is the one step that moves a row, the
-  // rows under it by one distance, and nothing above it; from then on no row moved, and no option of the item's
-  // screen at any time; the strip went through each of its steps; on a phone it never stood taller than the room
-  // at the scroller's foot; and where it stood over a row, a press there reached neither the row nor a button of
-  // its own. With `over`, it did stand over a row. And the list brought to its end stood clear of the strip: the
-  // scroller keeps that room at its foot always.
+  // What the states of one answer must hold (J91): the row of `id` was closed where it stood, in the box it had,
+  // and no row moved at any state, that one among them, nor an option of the item's screen; the strip went
+  // through each of its steps; on a phone it never stood taller than the room at the scroller's foot; and where
+  // it stood over a row, a press there reached neither the row nor a button of its own. With `over`, it did stand
+  // over a row. And the list brought to its end stood clear of the strip: the scroller keeps that room at its
+  // foot always.
   const held = ({ states, atItsEnd }: { states: readonly Stood[]; atItsEnd: { foot: number; strip: number } | null }, id: string, variant: string, over: boolean): void => {
-    const [first] = states, left = states.findIndex((state) => !(id in state.rows)), gone = states[left];
-    if (first === undefined || gone === undefined || left < 1) throw new Error(variant + ": the row of " + id + " did not leave: " + JSON.stringify(states));
+    const [first] = states, left = states.findIndex((state) => state.closed.includes(id));
+    if (first === undefined || left < 1) throw new Error(variant + ": the row of " + id + " was not closed where it stood: " + JSON.stringify(states));
     const said = variant + ", of " + JSON.stringify(states);
-    const at = first.rows[id] ?? 0, under = (name: string): boolean => name !== "tools" && (first.rows[name] ?? 0) > at;
-    // The row's own leaving: what stood above it stands where it stood, and what stood under it came up by one distance, the height it took out of the list.
-    expect(moved(first.rows, Object.fromEntries(Object.entries(gone.rows).filter(([name]) => !under(name)))), said + ": what stood above the row that left").toEqual([]);
-    const came = Object.entries(gone.rows).filter(([name]) => under(name)).map(([name, top]) => top - (first.rows[name] ?? 0));
-    for (const by of came) {
-      expect(Math.abs(by - (came[0] ?? 0)), said + ": the rows under the row that left came up together").toBeLessThanOrEqual(STILL_PX);
-      expect(by, said + ": the rows under the row that left came up").toBeLessThan(0);
-    }
+    expect(states.filter((state) => state.made !== first.made).map((state) => state.made), said + ": the list was made up of the same rows, each of its height, throughout").toEqual([]);
     states.forEach((state, turn) => {
       const about = said + ": state " + String(turn) + " (" + state.strip + ")";
-      expect(moved(turn < left ? first.rows : gone.rows, state.rows), about + ", its rows").toEqual([]);
+      expect(moved(first.rows, state.rows), about + ", its rows").toEqual([]);
       expect(moved(first.options, state.options), about + ", the item's options").toEqual([]);
       expect(state.reached, about + ", what a press reaches under the strip").toEqual([]);
       if (phone) expect(state.stripHeight, about + ", the strip against the room at the scroller's foot").toBeLessThanOrEqual(state.footRoom + STILL_PX);
@@ -2025,10 +2031,11 @@ test("aRowBroughtIntoViewFromAboveIsClearOfItsSectionHead", async ({ fresh }, in
   }
 });
 
-// On a phone the second press is a second swipe (the rulings Q8, Q8b and Q26; the closing review's n1 and n6). The
-// first row's answer brings the row under it up beneath the thumb, and a swipe there is aimed at the row that stood
-// there a moment before: released inside the list's settle time it sends nothing; begun inside it and lifted after
-// it, it sends nothing either, since a finger's aim is fixed as it comes down; and the row shows no label for
+// On a phone the second press is a second swipe (the rulings Q8, Q8b and Q26; the closing review's n1 and n6), under
+// J91. No row comes up beneath the thumb any more: a row John answered stays where it is, and a swipe where it
+// stands is a swipe on that row, which takes none. The row that has just come to a place is the one that arrives,
+// at the list's end: a swipe on it released inside the list's settle time sends nothing; begun inside it and lifted
+// after it, it sends nothing either, since a finger's aim is fixed as it comes down; and the row shows no label for
 // either, so that the screen says so. A swipe begun once the row has stood for its settle time answers it, once.
 test("aSwipeBegunInsideTheListsSettleTimeSendsNothing", async ({ fresh, guard, browserName }, info) => {
   test.skip(!info.project.name.endsWith("-phone"), "the phone projects: a finger");
@@ -2039,77 +2046,84 @@ test("aSwipeBegunInsideTheListsSettleTimeSendsNothing", async ({ fresh, guard, b
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("swipe"));
   const typed = typedIn("dev-prose");
-  // A routine poll of the test's own beside dev-menu's question, each with an option that a full swipe commits.
-  const asked = "ask:" + declare("dev-prose", ["--ask", "Keep the fixture thumb where it is?", ...KEEP_OR_NOT, "--recommended", "A", "--blocking"]);
-  scan();
   await openStream(page);
   const menu = question(page, "dev-menu");
   await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
-  await expect(rowOf(page, asked)).toBeVisible({ timeout: ROW_WAIT_MS });
   const menuId = (await menu.getAttribute("data-item")) ?? "";
-  // The list is filtered to those two, so that the one stands right above the other, whichever came first: its
-  // polls, of the group the fleet's own sessions are in.
+  // The list is filtered to the polls of the group the fleet's own sessions are in: dev-menu's question is its one row.
   await page.getByTestId("filter-open").click();
   await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
   await page.getByTestId("filter-group").selectOption({ label: "dev-fleet" });
   await page.getByTestId("filter-done").click();
   await expect(page.getByTestId("filter-sheet")).toHaveCount(0);
-  await expect(page.getByTestId("row")).toHaveCount(2);
-  const [upperId = "", lowerId = ""] = await page.getByTestId("row").evaluateAll((all) => all.map((one) => one.getAttribute("data-item") ?? ""));
-  expect([upperId, lowerId].sort(), "the two polls under the filter").toEqual([asked, menuId].sort());
-  const upper = rowOf(page, upperId), lower = rowOf(page, lowerId), label = lower.getByTestId("swipe-label");
-  // The option that a full swipe commits on each row, by its key.
-  const key = (id: string): string => (id === menuId ? "1" : "A");
-  const full = Math.ceil(((await upper.boundingBox())?.width ?? 0) * 0.6) + 8;
+  await expect(page.getByTestId("row")).toHaveCount(1);
+  const full = Math.ceil(((await menu.boundingBox())?.width ?? 0) * 0.6) + 8;
 
-  // The page's clock stands from here on, every row having stood at its place for the list's settle time
-  // (LIST_SETTLE_MS). The first row is answered by a full swipe, and the row under it comes up to its place.
+  // The page's clock stands from here on, the menu's row having stood at its place for the list's settle time
+  // (LIST_SETTLE_MS). A routine poll of the test's own is declared, with an option that a full swipe commits: its
+  // row comes at the list's end, under the menu's, which stays where it is; and it waits, as a row that has just
+  // come to its place.
   await stopClock(page);
   await letPass(page, LIST_SETTLE_MS);
-  // The first row waits no more as the finger comes down. A wait of it that began under the stopped clock, by a
-  // row that the fleet took, brought or wrote anew meanwhile, never ends by itself, and a swipe inside it shows no
-  // label: so the stopped clock is let pass once more for such a wait, twice at the most, and this line says first
-  // where the row still waits.
-  const first = rowButton(upper, "answer:" + key(upperId));
-  for (let turn = 0; turn < 2 && !(await first.isEnabled()); turn += 1) await letPass(page, CHANGED_SETTLE_MS);
-  await expect(first, "the first row waits no more before it is swiped").toBeEnabled();
-  let lift = await swipe(upper, 40, full);
-  await expect(upper.getByTestId("swipe-label")).toBeVisible();
-  await lift();
-  await expect(upper).toHaveCount(0);
-  const one = [write(upperId, "answer")];
-  await expect.poll(() => itemWrites(seen)).toEqual(one);
-  await expect(rowButton(lower, "answer:" + key(lowerId)), "the row that came up waits").toBeDisabled();
+  const asked = "ask:" + declare("dev-prose", ["--ask", "Keep the fixture thumb where it is?", ...KEEP_OR_NOT, "--recommended", "A", "--blocking"]);
+  scan();
+  const poll = rowOf(page, asked), label = poll.getByTestId("swipe-label");
+  await expect.poll(async () => {
+    await letPass(page, FRAMES_MS);
+    return poll.count();
+  }, { message: "the declared poll's row comes", timeout: ROW_WAIT_MS }).toBe(1);
+  expect(await page.locator('[data-testid="row"], [data-testid="row-closed"]').evaluateAll((all) => all.map((one) => one.getAttribute("data-item") ?? one.getAttribute("data-closed") ?? "")),
+    "the arrival stands under the row that was drawn").toEqual([menuId, asked]);
+  await expect(rowButton(poll, "answer:A"), "the row that came waits").toBeDisabled();
+  await expect(rowButton(menu, "answer:1"), "the row that was drawn did not move, and does not wait").toBeEnabled();
 
-  // The same swipe at once on the row that came up, released inside its settle time: nothing.
+  // A swipe at once on the row that came, released inside its settle time: nothing.
   const labels: number[] = [];
-  lift = await swipe(lower, 40, full);
-  await expect(lower).toHaveAttribute("data-swiping", "true");
+  let lift = await swipe(poll, 40, full);
+  await expect(poll).toHaveAttribute("data-swiping", "true");
   labels.push(await label.count());
   await lift();
   await page.waitForTimeout(NOTHING_SENT_MS);
-  expect(itemWrites(seen), "a swipe released inside the settle time sent nothing").toEqual(one);
+  expect(itemWrites(seen), "a swipe released inside the settle time sent nothing").toEqual([]);
   // And again, begun inside the settle time and lifted once the row waits no more: nothing either.
-  lift = await swipe(lower, 40, full);
-  await expect(lower).toHaveAttribute("data-swiping", "true");
+  lift = await swipe(poll, 40, full);
+  await expect(poll).toHaveAttribute("data-swiping", "true");
   labels.push(await label.count());
-  await letPass(page, LIST_SETTLE_MS);
-  await expect(rowButton(lower, "answer:" + key(lowerId)), "the row waits no more").toBeEnabled();
+  await letPass(page, CHANGED_SETTLE_MS);
+  await expect(rowButton(poll, "answer:A"), "the row waits no more").toBeEnabled();
   labels.push(await label.count());
   await lift();
   await page.waitForTimeout(NOTHING_SENT_MS);
-  expect(itemWrites(seen), "a swipe begun inside the settle time and lifted after it sent nothing").toEqual(one);
-  await expect(lower).toBeVisible();
+  expect(itemWrites(seen), "a swipe begun inside the settle time and lifted after it sent nothing").toEqual([]);
+  await expect(poll).toBeVisible();
   // Neither swipe showed the name of an answer that its release would not send.
   expect(labels, "the labels shown by the swipes that began inside the settle time").toEqual([0, 0, 0]);
 
-  // A swipe begun now names what it commits, and answers the row, once.
-  lift = await swipe(lower, 40, full);
+  // A swipe begun now names what it commits, and answers the row, once: the row stays where it is, closed.
+  lift = await swipe(poll, 40, full);
   await expect(label).toBeVisible();
   await lift();
-  await expect.poll(() => itemWrites(seen)).toEqual([...one, write(lowerId, "answer")]);
-  expect(seen.bodies("POST", write(upperId, "answer"))).toEqual([expect.objectContaining({ choice: key(upperId), path: "swipe" })]);
-  expect(seen.bodies("POST", write(lowerId, "answer"))).toEqual([expect.objectContaining({ choice: key(lowerId), path: "swipe" })]);
+  const one = [write(asked, "answer")];
+  await expect.poll(() => itemWrites(seen)).toEqual(one);
+  await expect.poll(async () => {
+    await letPass(page, FRAMES_MS);
+    return closedRowOf(page, asked).count();
+  }, { message: "the answered row is closed where it stood", timeout: WRITE_WAIT_MS }).toBe(1);
+  // The same swipe where the answered row stands is a swipe on that row, which takes none; and the menu's row, which never moved, is answered by a swipe of its own.
+  const dead = closedRowOf(page, asked), control = dead.getByTestId("row-closed-open"), frame = await dead.boundingBox();
+  if (frame === null) throw new Error("the closed row is not drawn");
+  const finger = { pointerId: SWIPE_FINGER, pointerType: "touch", isPrimary: true, clientY: frame.y + frame.height / 2 };
+  for (const [type, x] of [["pointerdown", 40], ["pointermove", 70], ["pointermove", 40 + full]] as const) await control.dispatchEvent(type, { ...finger, clientX: x });
+  await expect(dead).not.toHaveAttribute("data-swiping", "true");
+  await dead.dispatchEvent("pointerup", { ...finger, clientX: 40 + full });
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(itemWrites(seen), "a swipe on the closed row sent nothing").toEqual(one);
+  lift = await swipe(menu, 40, full);
+  await expect(menu.getByTestId("swipe-label")).toBeVisible();
+  await lift();
+  await expect.poll(() => itemWrites(seen)).toEqual([...one, write(menuId, "answer")]);
+  expect(seen.bodies("POST", write(asked, "answer"))).toEqual([expect.objectContaining({ choice: "A", path: "swipe" })]);
+  expect(seen.bodies("POST", write(menuId, "answer"))).toEqual([expect.objectContaining({ choice: "1", path: "swipe" })]);
   await expect.poll(() => seen.responses("POST", "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202, 202]);
 
   // Each session takes its one answer in its pane.
@@ -2443,11 +2457,15 @@ test("theListsHeadingAndItsFreshnessLineKeepToOneLineAndMoveNoRow", async ({ pag
   if (first === undefined) throw new Error("the list was not read");
   const said = "of " + JSON.stringify({ short, long, states });
   // No row, and no control of the list's own, stood anywhere else at any state, each read after a change of the
-  // document: under the longest words, the shortest, or the cover between them. Where nothing moved at all, the
-  // states are the one.
+  // document: under the longest words, the shortest, or the cover between them. A page shown again after it was
+  // hidden draws its list anew (J91), and until hera is heard, or the list's wait for it has had its time, it draws
+  // no row at all: such a state holds none to have moved, and every state that holds rows holds the same ones,
+  // each where it stood.
   expect(first.made, "the list holds its rows, " + said).not.toBe("");
-  expect(states.filter((state) => state.made !== first.made).map((state) => state.made), "the list was made up of the same rows throughout, " + said).toEqual([]);
-  states.forEach((state, turn) => expect(moved(first.rows, state.rows), said + ": the rows at state " + String(turn)).toEqual([]));
+  const withRows = states.filter((state) => state.made !== "");
+  expect(withRows.filter((state) => state.made !== first.made).map((state) => state.made), "the list was made up of the same rows throughout, " + said).toEqual([]);
+  withRows.forEach((state, turn) => expect(moved(first.rows, state.rows), said + ": the rows at state " + String(turn)).toEqual([]));
+  states.forEach((state, turn) => expect(state.rows["tools"], said + ": the Filter's button at state " + String(turn)).toBe(first.rows["tools"]));
   // The longest words were longer than the list is wide, and were cut; and the heading and the line are as tall under them as under the shortest.
   expect(long.titleCut, "the heading's longest words are cut at their end, " + said).toBe(true);
   expect(long.lineCut, "the line's longest words are cut at their end, " + said).toBe(true);
@@ -3200,8 +3218,8 @@ test("theThirtiethRowIsInViewAndSelectedAfterBack", async ({ fresh }, info) => {
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("thirtieth"));
   const notices = await downHostsNotices(LONG_ROWS);
-  // The list's thirtieth row is the notice asked first: a section's newest stands first (J82), and the group's with it.
-  const thirtieth = String(notices[0]?.["id"]);
+  // The list's thirtieth row is the notice asked last: a section's oldest stands first (J91), and the group's with it.
+  const thirtieth = String(notices.at(-1)?.["id"]);
   const end = await join(page, notices, { host: DOWN_HOST, since: new Date(Date.now() - DOWN_FOR_MS).toISOString() });
   const unanswered = (): undefined => undefined;
   await page.route(STREAMS, unanswered);
