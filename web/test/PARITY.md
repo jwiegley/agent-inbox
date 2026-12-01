@@ -109,7 +109,7 @@ Every row of the native runbooks, the tables of `app/README.md` and of `gateway/
 | `D.20` | no | - | no shake (section 8) |
 | `D.21` | no | - | no shake (section 8) |
 | `D.22` | yes | `e2e/parity.spec.ts#aResizeAcrossTheLayoutsKeepsTheScreen` | a resize across the layouts stands for the size-class flip; the narrowed window keeps its screen and its sheet since the parity pass's mend |
-| `D.23` | yes | `e2e/tabs.spec.ts#eachTabHasItsOwnStreamAndItsOwnHolding` | a tab stands for a window (7.8) |
+| `D.23` | yes | `e2e/tabs.spec.ts#eachTabHasItsOwnStreamAndItsOwnList` | a tab stands for a window (7.8) |
 | `D.24` | no | - | no transparency setting in a page; a change of scheme is CSS alone |
 | `D.25` | yes | `e2e/fleet-wide.spec.ts#theInspectorFollowsTheSelectedItem` | with the pane pushed in the detail the inspector draws none, and the reads are one view's |
 | `D.26` | part | `e2e/stream.spec.ts#aRowsButtonsAndMenuWithoutTouch`; `e2e/parity.spec.ts#selectMarksSeveralNoticesReadInOneCall`; `e2e/parity.spec.ts#aResizeAcrossTheLayoutsKeepsTheScreen` | a narrow window, hover, a row's menu and Select's picks are held. Select is checkboxes: there are no shift-click and no Cmd-click picks, and a two-finger pan is the browser's own scroll |
