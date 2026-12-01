@@ -213,6 +213,14 @@ describe("RowContractTests.swift", () => {
     expect(actions(poll()).options).toEqual([shown("1", "File (2) only", true), shown("2", "Both files \u2014 one migration"), shown("3", "Neither: leave caf\u00E9 as is")]);
     for (const count of [1, 2, 3, 4]) expect(actions(poll({ options: numbered(count) })).options, String(count)).toEqual(upTo(count));
     for (const count of [5, 6, 9]) expect(actions(poll({ options: numbered(count) })).options, String(count)).toEqual([...upTo(4), MORE]);
+    // The one option of a form's review submits what its steps chose (C8.18): its button says so, and the row draws it as the item's own
+    // screen does. A review of several options, and a question's step, say no such thing; nor does the swipe's edge.
+    const submit = option("1", "Submit answers");
+    const review = actions(poll({ form: { step: 3, steps: 3, review: true }, options: [submit] }));
+    expect(review.options).toEqual([{ ...shown("1", "Submit answers"), submit: true }]);
+    expect(review.leading.map((action) => "submit" in action)).toEqual([false]);
+    expect(actions(poll({ form: { step: 3, steps: 3, review: true }, options: [submit, option("2", "Cancel")] })).options).toEqual([shown("1", "Submit answers"), shown("2", "Cancel")]);
+    expect(actions(poll({ form: { step: 1, steps: 3, review: false }, options: [submit] })).options).toEqual([shown("1", "Submit answers")]);
     // Four options are four buttons, where the swipe's edge has three and More.
     expect(actions(poll({ options: numbered(4) })).leading.at(-1)).toEqual(MORE);
     // The producer's order, whatever is recommended and whether the full swipe is on: the recommended option keeps its place, and one past the fourth is in the item.

@@ -25,14 +25,17 @@ import type { LocalState } from "./local";
 //
 // - answer: an option of the item, answered from the row. `title` is what
 //   its button shows, on a swipe's edge the option's key and among the row's
-//   option buttons its words, and `label` the option's own words.
+//   option buttons its words, and `label` the option's own words. `submit`
+//   is set, and only then present, on the row's button for the one option
+//   of a form's review, which submits what its steps chose (C8.18): the row
+//   draws it as the item's own screen does, filled.
 // - more: more options than the row shows: opens the item.
 // - open: opens the item. It is all the leading edge offers for a risky or
 //   protected item, or one that a swipe cannot answer.
 // - read: marks a notice or a question read.
 // - doneForNow: a chat's Read: closes it until the agent writes again.
 // - chat, openPane, notAQuestion, copyId.
-export type RowAction = { type: "answer"; key: string; title: string; label: string; recommended: boolean } | { type: "more" } | { type: "open" }
+export type RowAction = { type: "answer"; key: string; title: string; label: string; recommended: boolean; submit?: true } | { type: "more" } | { type: "open" }
   | { type: "read" } | { type: "doneForNow" } | { type: "chat" } | { type: "openPane" } | { type: "notAQuestion" } | { type: "copyId" };
 
 // The action's accessible name (S5.6): `Answer 1: File (2) only, recommended`, `Mark read`, `Copy id`.
@@ -133,9 +136,10 @@ export function rowActions(item: Item, local: LocalState, fullSwipeEnabled: bool
     const options = (item.options ?? []).filter((option) => option.enabled);
     // The row's option buttons keep the producer's order, the order a digit
     // answers in, whatever the full swipe puts first on its edge.
+    const submits = item.form !== null && item.form.review && (item.options ?? []).length === 1;
     shown = options.slice(0, ROW_OPTIONS_MOST).map((option): RowAction => {
       const label = option.label ?? option.key;
-      return { type: "answer", key: option.key, title: label, label, recommended: option.recommended };
+      return { type: "answer", key: option.key, title: label, label, recommended: option.recommended, ...(submits ? { submit: true as const } : {}) };
     });
     if (options.length > ROW_OPTIONS_MOST) shown.push({ type: "more" });
     // Only the full swipe commits the recommended option, so only then does

@@ -187,7 +187,7 @@ function ActionButton({ action, busy, swiped, onAct }: { action: RowAction; busy
   const testid = swiped === true ? "swipe-action" : "row-action";
   if (action.type === "answer") {
     return (
-      <Button variants={action.recommended ? ["primary"] : []} name={rowActionName(action)} testid={testid} data={data} busy={waits} onClick={act}>
+      <Button variants={action.recommended || action.submit === true ? ["primary"] : []} name={rowActionName(action)} testid={testid} data={data} busy={waits} onClick={act}>
         {action.title}
       </Button>
     );

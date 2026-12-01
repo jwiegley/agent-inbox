@@ -5483,7 +5483,8 @@ offers are this client's.
   no tap of John's reads `Changed, show new version` as before, and so
   does one that moves after his Undo or after he went to another item.
   The review's tap leaves the item as any answer does; where it has one
-  option, the bar's button is filled as the step's one act. A step's
+  option, the bar's button is filled as the step's one act, and so is
+  the row's in the stream. A step's
   receipt, `sent` with the code `chosen`, shows its line on the strip as
   a success and is awaited no further, where a steward's `sent` is
   watched for the steward's turn. Through its hold the strip says which

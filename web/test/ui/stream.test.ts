@@ -285,6 +285,11 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
       ["row-action", "answer:1"], ["row-action", "answer:2"], ["row-action", "answer:3"]]);
     expect(holder.children.map((child) => (child as El).props["data-testid"])).toEqual(["row-action", "row-more"]);
     expect(buttons(li).map((button) => button.props["data-action"])).toEqual(["answer:1", "answer:2", "answer:3", "read"]);
+    // The one option of a form's review, which submits, is the look's primary button too, as on the item's own screen, with no word of a recommendation.
+    const review = item("c17-poll", { form: { step: 3, steps: 3, review: true },
+      options: [{ key: "1", label: "Submit answers", description: null, recommended: false, enabled: true, disabled_reason: null }] });
+    const [submits] = expand(Row({ ...PLAIN, row: itemRow([review], POLL), controls: controlsOf(review) })) as [El];
+    expect(buttons(submits).slice(0, 1).map((button) => [button.props.class, textOf(button), button.props["aria-label"]])).toEqual([["btn btn--primary", "Submit answers", "Answer 1: Submit answers"]]);
     // An option is a real button under its option's words, named whole, its words in its name; the recommended one is the look's primary button.
     expect(buttons(li).slice(0, 3).map((button) => [button.tag, button.props.type, button.props.class, textOf(button), button.props["aria-label"]])).toEqual([
       ["button", "button", "btn btn--primary", "File (2) only", "Answer 1: File (2) only, recommended"],
