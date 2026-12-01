@@ -335,7 +335,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
   // answered by a press of its own.
   it("aSecondPressOnTheButtonThatCameUnderThePointerStartsNothing", () => {
     const SECOND = "qna:aaaaaaaaaaaa";
-    const polls = [item("c17-poll"), item("c17-poll", { id: SECOND, tag: "aaaaaaaaaaaaaaaa", since: "2026-11-07T22:09:10.000Z" })];
+    const polls = [item("c17-poll"), item("c17-poll", { id: SECOND, tag: "aaaaaaaaaaaaaaaa", since: "2026-11-07T22:07:10.000Z" })];
     const model = new StreamModel(() => T0), list = new StableStream();
     let local: LocalState = NO_MARKS, now = T0;
     const answered: string[] = [];

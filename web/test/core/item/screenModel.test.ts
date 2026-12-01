@@ -101,11 +101,19 @@ function sentBody(): Record<string, unknown> {
 // How often the item `id` was read whole.
 const readsOf = (id: string): number => f.requests.filter((r) => r.method === "GET" && r.path === wholeOf(id)).length;
 
-// A session over a scripted hera that is heard, whose sync brought `items`. The stream stands oldest first since
-// J91 (stream/model.ts, held by model.test.ts), and every test here names the items of its pass in the order they
-// were asked: the pass walks them in that order.
+// An item asked as long after T0's hour as it was asked before it. The stream
+// stands newest first since J82 (stream/model.ts, held by model.test.ts), and
+// every test here names the items of its pass in the order they were asked,
+// the oldest first: with each `since` mirrored about one moment, the pass
+// walks them in that order still. Nothing here reads an item's age.
+function mirrored(one: Item): Item {
+  const since = parseWireTime(one.since);
+  return since === null ? one : { ...one, since: formatWireTime(2 * T0 - since) };
+}
+
+// A session over a scripted hera that is heard, whose sync brought `items`, each asked at its mirrored moment.
 async function synced(given: Item[]): Promise<void> {
-  const items = given;
+  const items = given.map(mirrored);
   f = new ScriptedFetch();
   clock = new TestClock(T0);
   live = true;
@@ -249,7 +257,7 @@ describe("the item screen's model: the plan's own cases", () => {
 
     // The poll as a form at `form`, asking `ask`, under a digest of its step's own, with the keys of `over` in place of its own.
     function step(form: { step: number; steps: number; review: boolean }, ask: string, over: Partial<Item> = {}): Item {
-      return item("c17-poll", { context: null, rev: form.step, ask, display_digest: String(form.step).repeat(64), form, ...over });
+      return mirrored(item("c17-poll", { context: null, rev: form.step, ask, display_digest: String(form.step).repeat(64), form, ...over }));
     }
     // The app's answer `answerId` on an item, standing at `receipt`.
     function answer(answerId: string, receipt: { state: string; code: string | null; text: string | null }): Item["answer"] {

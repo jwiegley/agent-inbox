@@ -4240,13 +4240,14 @@ What the cases of these waits found of hera and of the fleet:
   budget. The coordinator ruled it a matter of the product, since John
   triaging briskly meets it the same way: the redundant reads went (below,
   "One read of an item for every asker").
-- **The stream's order is by section and then by `since`,** oldest first
-  (J91; J82 had the newest first, and before it the order was by run):
-  the questions, then the chats, then the notices, and in each the item
-  asked first at the top; and what comes while the list is shown stands
-  at the list's end, under `NEW`, until the list is opened anew. A
-  fresh menu or dialog has a `since` of its own, so it stands last among
-  the questions of a list opened then: which item stands first, and so which item a pass moves
+- **The stream's order is by section and then by `since`,** newest first
+  (J82, and again J94 of 2026-12-01; J91 had the oldest first for some
+  hours, and before J82 the order was by run): the questions, then the
+  chats, then the notices, and in each the item asked last at the top;
+  and what comes while the list is shown stands at the list's end, under
+  `NEW`, until the list is opened anew. A fresh menu or dialog has a
+  `since` of its own, so it stands first among the questions of a list
+  opened then: which item stands first, and so which item a pass moves
   on to, depends on what the specs before left open and on what the case
   itself has just opened. A case that acts on the item a pass moves on to
   holds the pass to items of its own by the stream's filter, or asserts
@@ -4919,7 +4920,7 @@ and components, and keeps nothing of its own.
 **The stream** (`src/core/stream`, `src/ui/stream`; the system design's S5;
 laid out anew by J82, below, "The Inbox page since J82").
 Three sections by what an item is, the questions, the chats and the notices,
-each oldest `since` first and then by id (J91), where W2 built two runs,
+each newest `since` first and then by id (J82, J94), where W2 built two runs,
 the blocking and the rest; the items of a host that the
 health marks out of reach gathered in a shut group at the end of their
 section; the filter, whose bar says what it shows
@@ -5425,7 +5426,7 @@ where it was.
 
 - **A fresh open, and nothing else, sorts the list.** At a fresh open the
   list takes the model's rows as they stand: the sections that have a row,
-  in the page's order, each oldest `since` first (below). A fresh open is
+  in the page's order, each newest `since` first (J94; below). A fresh open is
   the stream's screen drawn anew (a load, and each return to the Inbox in
   one column), John's own Refresh (`stream-refresh`, in the list's head,
   which also brings the list to its top), a change of the filter, the page
@@ -5499,13 +5500,15 @@ and can be acted on, laid out by what each item is. The gateway decides
 what is in the stream, as ever; the order on the page and what a row
 offers are this client's.
 
-- **Three sections, oldest first.** The questions (`kind` `poll` or
+- **Three sections, newest first.** The questions (`kind` `poll` or
   `yesno`), then the chats (`chat`), then the notices with every other
-  kind, one this build does not know among them. In each the oldest
+  kind, one this build does not know among them. In each the newest
   `since` stands first, then the lesser id (`arrange` and `sectionOf` of
-  `src/core/stream/model.ts` and `local.ts`): J82 had the newest first,
-  and J91 (above) turned each section round, so that the end of the list
-  is where new things belong. They take the place of the
+  `src/core/stream/model.ts` and `local.ts`): so J82 had it; J91 turned
+  each section round, oldest first, and John's J94 of the same day
+  turned it back: the newest is at the top of a list opened anew, and
+  what comes while the list is shown still stands at its end (above).
+  They take the place of the
   two runs, `BLOCKING n` and `THE REST n`, each oldest first. A section
   with no row draws no header, and the line of an empty stream is as it
   was. The pager, the palette and the questions pinned over a chat walk

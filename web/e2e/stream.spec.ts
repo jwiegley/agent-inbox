@@ -327,7 +327,7 @@ test("theFixtureStreamShowsAfterPairing", async ({ page }) => {
   await expect(page.locator('[data-testid="section-questions"] ~ ul > [data-testid="row"]').first()).toBeVisible();
   const drawn = await page.locator("section[data-section]").evaluateAll((all) => all.map((one) => one.getAttribute("data-section") ?? ""));
   expect(drawn, "the sections drawn, each once and in the page's order").toEqual(["questions", "chats", "notices"].filter((section) => drawn.includes(section)));
-  // Each section's rows are of its kinds, the oldest first (J91).
+  // Each section's rows are of its kinds, the newest first (J82, J94).
   const laidOut = await page.locator("section[data-section]").evaluateAll((all) => all.map((one) => ({
     section: one.getAttribute("data-section") ?? "",
     rows: [...one.querySelectorAll(':scope > ul > [data-testid="row"]')].map((row) => ({ kind: row.getAttribute("data-kind") ?? "", at: row.querySelector("time")?.getAttribute("datetime") ?? "" })),
@@ -335,7 +335,7 @@ test("theFixtureStreamShowsAfterPairing", async ({ page }) => {
   for (const { section, rows } of laidOut) {
     for (const row of rows) expect(section === "questions" ? ["poll", "yesno"].includes(row.kind) : section === "chats" ? row.kind === "chat" : !["poll", "yesno", "chat"].includes(row.kind), section + " holds a " + row.kind).toBe(true);
     const times = rows.map((row) => row.at).filter((at) => at !== "");
-    expect(times, section + ": the oldest first").toEqual([...times].sort());
+    expect(times, section + ": the newest first").toEqual([...times].sort().reverse());
   }
   await expect(page.getByTestId("stream-title")).toHaveText(/^Inbox \d+/);
   await expect(page.getByTestId("freshness")).toHaveText(/^Live \u00B7 synced/);
@@ -3218,8 +3218,8 @@ test("theThirtiethRowIsInViewAndSelectedAfterBack", async ({ fresh }, info) => {
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("thirtieth"));
   const notices = await downHostsNotices(LONG_ROWS);
-  // The list's thirtieth row is the notice asked last: a section's oldest stands first (J91), and the group's with it.
-  const thirtieth = String(notices.at(-1)?.["id"]);
+  // The list's thirtieth row is the notice asked first: a section's newest stands first (J82, J94), and the group's with it.
+  const thirtieth = String(notices[0]?.["id"]);
   const end = await join(page, notices, { host: DOWN_HOST, since: new Date(Date.now() - DOWN_FOR_MS).toISOString() });
   const unanswered = (): undefined => undefined;
   await page.route(STREAMS, unanswered);

@@ -1325,14 +1325,14 @@
   "StreamModelTests.swift": {
     "twoRunsOldestFirstUnreachableLast": {
       "as": [
-        "test/core/stream/model.test.ts#threeSectionsOldestFirstUnreachableLast"
+        "test/core/stream/model.test.ts#threeSectionsNewestFirstUnreachableLast"
       ]
     }
   },
   "StreamModelContractTests.swift": {
     "runsSortBySinceThenIdWhateverTheOrderTheyCameIn": {
       "as": [
-        "test/core/stream/model.test.ts#sectionsSortOldestFirstThenByIdWhateverTheOrderTheyCameIn"
+        "test/core/stream/model.test.ts#sectionsSortNewestFirstThenByIdWhateverTheOrderTheyCameIn"
       ]
     },
     "anItemInARunThisBuildDoesNotKnowShowsInTheRest": {

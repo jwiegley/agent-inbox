@@ -33,11 +33,11 @@ const counts = { unread: 3, blocking: 3, rest: 0, badge: 3, check: 0, unreachabl
 const down = decodeHealth(parseJson('{"hosts":[{"host":"clio","reachable":false,"since":"2026-11-07T21:02:00.000Z","open_items":1,"blocking_items":1}]}'));
 
 // Three routine polls one under the other among the questions, each with the
-// same three options: the first was asked first, since a section's oldest
-// stands first (J91).
+// same three options: the first was asked last, since a section's newest
+// stands first (J82).
 const first = item("c17-poll");
-const second = item("c17-poll", { id: SECOND, tag: "aaaaaaaaaaaaaaaa", since: "2026-11-07T22:09:10.000Z" });
-const third = item("c17-poll", { id: THIRD, tag: "bbbbbbbbbbbbbbbb", since: "2026-11-07T22:10:10.000Z" });
+const second = item("c17-poll", { id: SECOND, tag: "aaaaaaaaaaaaaaaa", since: "2026-11-07T22:07:10.000Z" });
+const third = item("c17-poll", { id: THIRD, tag: "bbbbbbbbbbbbbbbb", since: "2026-11-07T22:06:10.000Z" });
 
 // A press by a pointer on one of the row's own buttons, and the others.
 const CLICK: RowPress = { by: "button", clicks: 1 }, MENU: RowPress = { by: "menu", clicks: 1 }, SWIPED: RowPress = { by: "swipe", clicks: 1 };
@@ -675,8 +675,7 @@ describe("a row whose version changed under John (U2, U17)", () => {
 describe("a row whose writes grow in place (D1)", () => {
   const POSITRON = "qna:7d0e4b1c9a2f";
   // The Positron poll, routine, as a sync serves it, withheld; and the copy a fetch brings, with its text.
-  // Asked before the polls: the list stands oldest first (J91), so its row is the first.
-  const withheld = item("c17-positron", { risk: { ...item("c17-positron").risk, level: "routine" }, since: "2026-11-07T22:00:00.000Z" });
+  const withheld = item("c17-positron", { risk: { ...item("c17-positron").risk, level: "routine" } });
   const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
   const fetched: Item = { ...withheld, withheld: false, ask: text.ask, options: text.options, asker: { ...withheld.asker, title: text.title } };
   const PRESSES = [CLICK, { by: "button", clicks: 0 }, MENU, SWIPED, RELEASE, KEY] as const;
@@ -779,7 +778,7 @@ describe("a row whose writes grow in place (D1)", () => {
     const BUTTON0 = { by: "button", clicks: 0 } as const;
 
     it("theTextThatComesToAPositronRowHoldsEveryRowThatStays", () => {
-      // The Positron row is the oldest and stands first; two polls stand under it.
+      // The Positron row is the newest and stands first; two polls stand under it.
       const list = settled([withheld, first, second]);
       expect(list.model.displayedIds).toEqual([POSITRON, POLL, SECOND]);
       expect([POLL, SECOND].map((id) => [list.waiting(id), list.takes(id, CLICK)])).toEqual([[false, true], [false, true]]);

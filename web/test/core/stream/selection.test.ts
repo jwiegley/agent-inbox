@@ -50,7 +50,7 @@ describe("the stream's selection and its keys (section 8)", () => {
   it("theKeysOfTheStream", () => {
     const { model, byId } = modelOf([item("c17-poll"), item("d3-permission"), item("notice-stall")]);
     const sel = new StreamSelection(), p = { model, openGroups: new Set<string>(), item: (id: string) => byId.get(id) ?? null, local: NO_MARKS, unreachable: () => false, ...onTheRow(sel) };
-    expect(sel.effect({ type: "next" }, p)).toEqual({ type: "select", id: "qna:2b3b5c56de32" });           // the first row: the question asked first (J91)
+    expect(sel.effect({ type: "next" }, p)).toEqual({ type: "select", id: "qna:9f3c0d1e2a4b" });           // the first row: the question asked last (J82)
     sel.selected.set("qna:2b3b5c56de32");
     expect(sel.effect({ type: "choose", index: 1 }, p)).toEqual({ type: "answer", id: "qna:2b3b5c56de32", key: "2" });
     expect(sel.effect({ type: "yes" }, p)).toEqual({ type: "open", id: "qna:2b3b5c56de32" });              // a poll has no yes: the key opens it
@@ -98,15 +98,15 @@ describe("the stream's selection and its keys (section 8)", () => {
   it("theSelectionMovesThroughTheRowsAndStopsAtEitherEnd", () => {
     const { model, byId } = modelOf([item("c17-poll"), item("d3-permission"), item("notice-stall")]);
     const sel = new StreamSelection(), p = { model, openGroups: new Set<string>(), item: (id: string) => byId.get(id) ?? null, local: NO_MARKS, unreachable: () => false, ...onTheRow(sel) };
-    expect(sel.effect({ type: "previous" }, p)).toEqual({ type: "select", id: POLL });                      // with none selected, the first
+    expect(sel.effect({ type: "previous" }, p)).toEqual({ type: "select", id: PERMISSION });                // with none selected, the first
     const walked: (string | null)[] = [];
     for (const type of ["next", "next", "next", "next", "previous", "previous", "previous"] as const) {
       const effect = sel.effect({ type }, p);
       walked.push(effect === null ? null : effect.type === "select" ? effect.id : effect.type);
       if (effect?.type === "select") sel.selected.set(effect.id);
     }
-    expect(walked).toEqual([POLL, PERMISSION, NOTICE, null, PERMISSION, POLL, null]);
-    expect(sel.selected.get()).toBe(POLL);
+    expect(walked).toEqual([PERMISSION, POLL, NOTICE, null, POLL, PERMISSION, null]);
+    expect(sel.selected.get()).toBe(PERMISSION);
     // The effect sets nothing itself: the screen that takes it does.
     sel.selected.set(null);
     sel.effect({ type: "next" }, p);
@@ -150,7 +150,7 @@ describe("the stream's selection and its keys (section 8)", () => {
     sel.selected.set(PERMISSION);
     const unknown = { ...p, item: () => null };
     for (const action of [{ type: "choose", index: 0 }, { type: "no" }, { type: "markReadOrDone" }] as const) expect(sel.effect(action, unknown), action.type).toBeNull();
-    expect(sel.effect({ type: "next" }, unknown)).toEqual({ type: "select", id: NOTICE });
+    expect(sel.effect({ type: "next" }, unknown)).toEqual({ type: "select", id: POLL });
   });
 
   // The fix wave's ruling R1 (the review's S2): on the selected row of Pi's

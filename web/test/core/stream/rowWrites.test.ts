@@ -44,8 +44,8 @@ const down = decodeHealth(parseJson('{"hosts":[{"host":"clio","reachable":false,
 
 // Two routine polls one after the other, the second another session's, each with the same three options.
 const first = item("c17-poll");
-// Asked a minute after the first: the list stands oldest first (J91), so its row is the second.
-const second = item("c17-poll", { id: SECOND, tag: "aaaaaaaaaaaaaaaa", since: "2026-11-07T22:09:10.000Z" });
+// Asked a minute before the first: the list stands newest first (J82, J94), so its row is the second.
+const second = item("c17-poll", { id: SECOND, tag: "aaaaaaaaaaaaaaaa", since: "2026-11-07T22:07:10.000Z" });
 // The first under a newer version: other words under the same keys, with the digest hera serves for them.
 const newer: Item = { ...first, rev: first.rev + 1, ask: "Drop the staging tables too?", display_digest: "a".repeat(64) };
 

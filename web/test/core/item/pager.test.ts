@@ -142,12 +142,12 @@ describe("ItemPagerContractTests.swift", () => {
   it("thePagerWalksTheStreamModelsTrueOrderAsItIsHanded", () => {
     const model = new StreamModel(() => T0);
     model.update([...ITEMS], decodeCounts(BASIC.counts), decodeHealth(BASIC.health), NO_MARKS);
-    const trueOrder = [poll, positron, yesno, permission, ingest, nix, clioPoll, chat, pageChat, notice, clioNotice];
+    const trueOrder = [nix, ingest, permission, yesno, positron, poll, clioPoll, pageChat, chat, notice, clioNotice];
     expect(model.orderedIds).toEqual(trueOrder);
     expect([...trueOrder].sort()).toEqual([...ORDER].sort());
-    const pager = new ItemPager(poll);
+    const pager = new ItemPager(nix);
     const handed = walk(pager, { order: model.orderedIds });
-    expect([handed.order, pager.next(handed), pager.ahead(handed)]).toEqual([trueOrder, poll, positron]);
+    expect([handed.order, pager.next(handed), pager.ahead(handed)]).toEqual([trueOrder, nix, ingest]);
     expect(decodeCounts(BASIC.counts).unreachable).toEqual(UNREACHABLE);
   });
 

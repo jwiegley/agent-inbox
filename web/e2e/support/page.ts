@@ -261,11 +261,11 @@ export async function join(page: Page, items: readonly Record<string, unknown>[]
 const NOTICE = "history-read";
 // How far apart the rows' `since` stand, so that the list keeps them in the order they were made.
 const BETWEEN_ROWS_MS = 1_000;
-// The wire sample that a long list's questions are made of, a routine poll; and how long before now the first of
-// them is said to have been asked, thirty days, so that each stands above whatever the fleet has asked or asks
-// during a run: a section's oldest row stands first (J91).
+// The wire sample that a long list's questions are made of, a routine poll; and how far ahead of now the first of
+// them is said to have been asked, so that each stands above whatever the fleet asks during a test: a section's
+// newest row stands first (J82, J94).
 const POLL = "c17-poll";
-const BEFORE_MS = 30 * 86_400_000;
+const AHEAD_MS = 3_600_000;
 
 // From now on the page's syncs bring `rows` notices beside hera's own items
 // (`join`), so that the stream's list is as long: each the wire sample
@@ -282,10 +282,10 @@ const BEFORE_MS = 30 * 86_400_000;
 //
 // With `questions`, as many polls are joined besides, which stand above
 // every question that the fleet asks (J82: the questions are the list's first
-// section; J91: a section's oldest row stands first): each the wire sample
+// section, and a section's newest row stands first): each the wire sample
 // `c17-poll`, a routine poll of three options, with an id, a tag and a
-// router row of its own and a `since` thirty days and less before now, the
-// one asked first first. A test that needs a question of the fleet's own low on
+// router row of its own and a `since` an hour and more ahead of now, the one
+// asked last first. A test that needs a question of the fleet's own low on
 // the screen, a row's height and more under the list's top, puts them above
 // it. hera holds none of them either.
 export async function longStream(page: Page, rows: number, questions: number = 0): Promise<() => Promise<void>> {
@@ -300,7 +300,7 @@ export async function longStream(page: Page, rows: number, questions: number = 0
     return { ...item, display_digest: await digestOf({ item }) };
   }));
   const asked: unknown = JSON.parse(fixture(POLL));
-  const poll = objectOf(asked), ahead = Date.now() - BEFORE_MS;
+  const poll = objectOf(asked), ahead = Date.now() + AHEAD_MS;
   const polls = await Promise.all(Array.from({ length: questions }, async (_, place) => {
     const number = (place + 1).toString(16), router = number.padStart(12, "f");
     const item = {
@@ -475,20 +475,25 @@ export function row(page: Page, title: string, kinds?: readonly string[]): Locat
   return rows.filter({ has: named }).last();
 }
 
-// The row of the question that the session `title` asks now: the last of
-// that title among the polls and the yes/no rows that are live. Since J91
-// the questions stand oldest first and what comes while the list is shown
-// stands at its end, so the last is the one asked last either way; a row
-// closed where it stood is no `row` and is not among them. A session may
-// have older question rows: a fleet started again as new (`restartFleet` of
+// The row of the question that the session `title` asks now, among the polls
+// and the yes/no rows of that title that are live. A list opened anew stands
+// newest first (J82, J94), so the first of them among the questions is the
+// one asked last; and what comes while the list is shown stands at its end,
+// under NEW (J91), so the last of them there is asked later still: the last
+// under NEW where one stands there, and the first among the questions where
+// none does. A row closed where it stood is no `row` and is not among them.
+// A session may have older question rows: a fleet started again as new (`restartFleet` of
 // fleet.ts) leaves hera the cards of the old fleet's questions, whose router
 // rows went with the old fleet's store, and each stands until it is answered,
 // marked or withdrawn. Such a card is older than anything the new fleet asks,
 // and an answer to it is refused, Not sent, with nothing typed into the pane.
 export function question(page: Page, title: string): Locator {
   const named = page.getByTestId("row-title").and(page.getByText(title, { exact: true }));
-  return page.locator('[data-testid="row"]:is(' + QUESTION_KINDS.map((kind) => '[data-kind="' + kind + '"]').join(", ") + ")")
-    .filter({ has: named }).last();
+  const kinds = ":is(" + QUESTION_KINDS.map((kind) => '[data-kind="' + kind + '"]').join(", ") + ")";
+  const sorted = page.locator('section:not([data-section="new"]) [data-testid="row"]' + kinds).filter({ has: named }).first();
+  const came = page.locator('section[data-section="new"] [data-testid="row"]' + kinds).filter({ has: named });
+  // NEW stands after every section, so the last of the two together is the last under NEW where there is one.
+  return sorted.or(came).last();
 }
 
 // The row closed where it stood for the item `id` (J91): the row as it was

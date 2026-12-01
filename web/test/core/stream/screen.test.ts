@@ -56,9 +56,9 @@ describe("the stream's screen", () => {
     model.update([item("c17-poll"), item("d3-permission"), item("clio-menu"), item("notice-stall"), item("clio-notice")], counts, down, { ...NO_MARKS, notSent: { blocking: 0, rest: 1 } });
     const p = { ...PLAIN, view: model.view.get(), list };
     const screen = streamScreen(p);
-    // J82 and J91: the sections that have a row, in the page's order, each under the gateway's own number; the questions oldest first, headed by the review's one row.
+    // J82 and J91: the sections that have a row, in the page's order, each under the gateway's own number; the questions newest first (J94), headed by the review's one row.
     expect([screen.title, screen.sections.map((r) => [r.section, r.header])]).toEqual(["Inbox 11 \u00B7 2 on clio", [["questions", "QUESTIONS 7"], ["notices", "NOTICES 2"]]]);
-    expect(screen.sections[0]!.rows.map((r) => r.key)).toEqual(["not-sent#1", "qna:2b3b5c56de32#1", "qna:9f3c0d1e2a4b#1", "unreachable-questions-clio"]);
+    expect(screen.sections[0]!.rows.map((r) => r.key)).toEqual(["not-sent#1", "qna:9f3c0d1e2a4b#1", "qna:2b3b5c56de32#1", "unreachable-questions-clio"]);
     expect(screen.sections[0]!.rows[3]).toEqual({ type: "group", key: "unreachable-questions-clio", host: "clio", line: "clio unreachable since 13:02 \u00B7 1 item", open: false, rows: [] });
     expect(screen.sections[0]!.rows[0]).toEqual({ type: "review", key: "not-sent#1", line: "Not sent (1) \u00B7 Review", closed: false });
     expect(screen.sections[1]!.rows.map((r) => r.key)).toEqual(["page:0123456789abcdef0123456789abcdef#1", "unreachable-notices-clio"]);

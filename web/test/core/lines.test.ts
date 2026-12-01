@@ -383,8 +383,8 @@ describe("the lines this client composes", () => {
   // the acknowledged alarms' order, which Task 47 wrote after the four were
   // counted. No file of core but this one's compares two texts by hand.
   it("everyTieBreakByAnIdTakesTheOneComparison", () => {
-    // The stream's rows stand oldest first since J91, and a tie is still the one comparison's.
-    expect(readText("src/core/stream/model.ts")).toContain("  if (a.since !== b.since) return a.since < b.since ? -1 : 1;\n  return L.byCodeUnit(a.id, b.id);\n}");
+    // The stream's rows stand newest first since J82, and a tie is still the one comparison's.
+    expect(readText("src/core/stream/model.ts")).toContain("  if (a.since !== b.since) return a.since < b.since ? 1 : -1;\n  return L.byCodeUnit(a.id, b.id);\n}");
     expect(readText("src/core/chat/entries.ts")).toContain("  if (a.message.seq !== b.message.seq) return a.message.seq - b.message.seq;\n"
       + "  return L.byCodeUnit(a.message.message_id, b.message.message_id);\n}");
     expect(readText("src/core/history/days.ts")).toContain("    return bMs - aMs;\n  }\n  return L.byCodeUnit(b.id, a.id);\n}");
