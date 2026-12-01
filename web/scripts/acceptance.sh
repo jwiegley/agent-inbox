@@ -103,13 +103,18 @@ step ha from "$root" gateway/.venv/bin/python -I -m unittest discover -s homeass
 step e2e env INBOX_ACCEPTANCE_OUT="$out" PLAYWRIGHT_JSON_OUTPUT_NAME="$out/report.json" npm run e2e -- --reporter=list,json
 
 # What the run left behind. The process ids are the ones its teardown was
-# about to stop; a member that is null names no process, and `ps` shows none
-# for 0.
+# about to stop; a member that is null names no process, and neither does 0,
+# which is asked of nothing: signal 0 to process 0 would be sent to this
+# script's own group, and say that it is there. A process is there where the
+# shell can send it signal 0, which sends nothing and ends nothing, or else
+# where `ps` shows it: the shell is asked first, since inside a Nix build
+# /bin/ps cannot be run at all (`Operation not permitted`, status 126), and
+# `ps` second, for a process of another user, which the shell may not signal.
 : > "$out/left"
 if [ -f "$out/run.json" ]; then
   for name in servePid loopPid pushPid haPid; do
     pid=$(sed -n 's/.*"'"$name"'": *\([0-9][0-9]*\).*/\1/p' "$out/run.json" | head -n 1)
-    if [ -n "$pid" ] && /bin/ps -p "$pid" > /dev/null 2>&1; then echo "$name $pid" >> "$out/left"; fi
+    if [ -n "$pid" ] && [ "$pid" -gt 0 ] && { kill -0 "$pid" 2>/dev/null || /bin/ps -p "$pid" > /dev/null 2>&1; }; then echo "$name $pid" >> "$out/left"; fi
   done
 fi
 for directory in /tmp/aiw-*; do
