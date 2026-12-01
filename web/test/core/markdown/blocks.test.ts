@@ -291,6 +291,20 @@ describe("ItemTextContractTests.swift: fenced code", () => {
     ]);
   });
 
+  // What hera serves as the context of a session's own question (C8.16, C8.18), read as the item's screen reads it: an
+  // option's preview is a fenced block under its number and label, its fence longer than any run of backticks in it;
+  // and a call of several questions lists them under `All n questions`, each answer in bold or its note in italics.
+  it("theServedPreviewsAndAFormsListOfItsQuestionsAreRead", () => {
+    expectBlocks([
+      ["Layout\n\nPreviews\n\n**1. Dense table**\n\n````text\n| id | title |\n```inner```\n````\n\n**2. Cards**\n\n```text\n+------+\n| card |\n+------+\n```",
+        [paragraph("Layout"), paragraph("Previews"), paragraph("**1. Dense table**"), code("| id | title |\n```inner```"), paragraph("**2. Cards**"),
+          code("+------+\n| card |\n+------+")]],
+      ["Lanes\n\n**All 3 questions**\n\n1. Which lanes? **All lanes**\n2. Which records? *this question*\n3. Which run? *answered at the terminal*",
+        [paragraph("Lanes"), paragraph("**All 3 questions**"), { type: "bullet", text: "1. Which lanes? **All lanes**" }, { type: "bullet", text: "2. Which records? *this question*" },
+          { type: "bullet", text: "3. Which run? *answered at the terminal*" }]],
+    ]);
+  });
+
   it("noLineOfCodeIsReadAsMarkdown", () => {
     const inside = "# not a heading\n- not a bullet\n1. not a number\n> not a quote\n---\n***\n\nblank above\n**bold** `x`";
     expectBlocks([
