@@ -5485,7 +5485,12 @@ offers are this client's.
   option, the bar's button is filled as the step's one act. A step's
   receipt, `sent` with the code `chosen`, shows its line on the strip as
   a success and is awaited no further, where a steward's `sent` is
-  watched for the steward's turn. A form pinned over a chat's composer
+  watched for the steward's turn. Through its hold the strip says which
+  step the tap was, in the device's own words, which hera's held line
+  does not replace: `Chosen 2 \u00B7 question 1 of 2 \u00B7 <title>` for a
+  question, and `Submitting answers \u00B7 <title>` for a review of one
+  option (`chosenStep`, `submittingAnswers`); a review of several
+  options reads hera's `Answered` line as any answer does. A form pinned over a chat's composer
   is not changed by this: it steps as it did.
 - **Previews (C8.16).** An option's preview comes in the context as a
   fenced block, which keeps its lines and scrolls sideways in itself, so

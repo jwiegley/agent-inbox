@@ -1529,6 +1529,35 @@ describe("SettledAnswerContractTests.swift", () => {
     return { w, read, id: firstAnswerId(w.f) };
   }
 
+  // John's word of 2026-11-30: the strip after a form's tap read `Answered
+  // 2`, as for a final answer. A question's step says what it is, the choice
+  // and which question of how many, and the review of one option that it
+  // submits; each is the device's own line and stands through the hold,
+  // hera's held line, which knows no step, not taking its place. A review
+  // of several options, as a router's form has, and an item that is no
+  // form read hera's line as before.
+  it("aFormsTapSaysOnTheStripWhichStepItIs", async () => {
+    const heras = heldReceipt("Answered 2 \u00B7 ares-pipeline (hera) \u00B7 Undo");
+    const stripOf = async (read: Item, key: string): Promise<(string | boolean | undefined)[]> => {
+      const w = await world();
+      w.f.on("POST", ANSWER, accepted(H, { receipt: heras }));
+      const answering = w.flow.answer(show(read), key, null, "screen");
+      const atTheTap = w.flow.strip.get()?.text;
+      expect(held(await answering)).toBe(true);
+      return [atTheTap, w.flow.strip.get()?.text, w.flow.strip.get()?.undoable, [...w.flow.marks.get().sendingLines].join()];
+    };
+    const title = stripTitle(from(FLEET, POLL));
+    const chosen = "Chosen 2 \u00B7 question 1 of 2 \u00B7 " + title + " \u00B7 Undo", submitting = "Submitting answers \u00B7 " + title + " \u00B7 Undo";
+    expect(await stripOf(from(FLEET, POLL, { form: { step: 1, steps: 3, review: false } }), "2")).toEqual([chosen, chosen, true, POLL + ",Sending 2"]);
+    const submit = { key: "1", label: "Submit answers", description: null, recommended: false, enabled: true, disabled_reason: null };
+    expect(await stripOf(from(FLEET, POLL, { form: { step: 3, steps: 3, review: true }, options: [submit] }), "1")).toEqual([submitting, submitting, true, POLL + ",Sending 1"]);
+    // hera's line, as ever, for a review of several options and for an item that is no form.
+    const answered = "Answered 2 \u00B7 " + title + " \u00B7 Undo";
+    expect(await stripOf(from(FLEET, POLL, { form: { step: 3, steps: 3, review: true }, options: [submit, { ...submit, key: "2", label: "Cancel" }] }), "2"))
+      .toEqual([answered, heras.text, true, POLL + ",Sending 2"]);
+    expect(await stripOf(from(FLEET, POLL), "2")).toEqual([answered, heras.text, true, POLL + ",Sending 2"]);
+  });
+
   // C8.18: one question of a session's own call of several, chosen in its
   // dialog. The receipt is `sent` with the code `chosen`, and the item is
   // `open` again in its run at the next step, under another digest. Its

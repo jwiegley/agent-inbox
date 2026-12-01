@@ -412,6 +412,9 @@ describe("the lines this client composes", () => {
 
   it("the strip's lines", () => {
     expect(L.answered("1", "ares-pipeline")).toBe("Answered 1 \u00B7 ares-pipeline \u00B7 Undo");
+    // A form's steps in their hold (C8.18; John's word of 2026-11-30): a question's choice says which question it is of, and the review that it submits.
+    expect([L.chosenStep("2", 1, 2, "ares-pipeline"), L.submittingAnswers("ares-pipeline")])
+      .toEqual(["Chosen 2 \u00B7 question 1 of 2 \u00B7 ares-pipeline \u00B7 Undo", "Submitting answers \u00B7 ares-pipeline \u00B7 Undo"]);
     expect([L.sending("1"), L.sending(null), L.sendingOffline("1", "14:02")]).toEqual(["Sending 1", "Sending", "Sending 1, given 14:02 offline"]);
     expect([L.replied("dev-menu"), L.replied(null), L.chatHeld(null), L.noThenChatHeld("dev-permission")])
       .toEqual(["Replied \u00B7 dev-menu \u00B7 Undo", "Replied \u00B7 Undo", "Chat \u00B7 Undo", "No, then chat \u00B7 dev-permission \u00B7 Undo"]);
