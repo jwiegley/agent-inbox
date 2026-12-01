@@ -190,12 +190,25 @@ describe("what scrolls: the header, the context and the Options block (S6.2)", (
   // terminal's raw capture last, behind a label, shut until it is pressed.
   // The owner's word of 2026-11-30: a tall panel left what scrolls a sliver under the undo strip. The panel is capped, by a height that counts the
   // strip's room whether the strip stands or not, so that the strip's coming changes nothing of the panel; past the cap it scrolls in itself.
-  it("thePanelIsCappedSoThatWhatScrollsKeepsARoomWhetherTheStripStandsOrNot", () => {
-    const sheet = rules(readText("src/styles/item.css"));
-    expect(sheet.find((rule) => rule.selector === '.item:not([data-context-behind="true"]) > .panel' && rule.media === null)?.decls).toEqual({
-      "max-height": "calc(100% - 3rem - 2.75rem - (3 * var(--s-3) + 2.75rem + 0.25rem) - 7rem)", "overflow-y": "auto", "overscroll-behavior": "contain" });
-    // The strip's room in that sum is the room the item's grid keeps for it where the context is behind the panel.
-    expect(sheet.find((rule) => rule.selector === '.item[data-context-behind="true"]')?.decls["grid-template-rows"]).toContain("calc(3 * var(--s-3) + 2.75rem + 0.25rem)");
+  // John's word of 2026-11-30: an item that does not fit its pane is one page, read from its top to its end. The screen says
+  // so of itself (`data-flow`, by core's rule of the heights it reads), and the sheet then lays it out: the panel stands in
+  // what scrolls, after the context, as a part of the page with no ground of its own and no scroll of its own; the undo strip
+  // is laid over the pane's foot, as over a list's, and what scrolls keeps the strip's room at its end, with a strip or
+  // without, so that the strip's coming and going moves nothing and the page's last control can be scrolled clear of it.
+  it("anItemThatDoesNotFitIsLaidOutAsOnePageWithTheStripOverItsFoot", () => {
+    const sheet = rules(readText("src/styles/item.css")), declsOf = (selector: string): Record<string, string> | undefined => sheet.find((rule) => rule.selector === selector && rule.media === null)?.decls;
+    const room = "calc(var(--inset-b) + 3 * var(--s-3) + 2.75rem + 0.25rem)";
+    expect(declsOf('.item[data-flow="true"]')).toEqual({ "position": "relative" });
+    expect(declsOf('.item[data-flow="true"] > .strip')).toEqual({ "position": "absolute", "inset-inline": "0", "bottom": "0" });
+    expect(declsOf('.item[data-flow="true"] > .item-scroll')).toEqual({ "padding-bottom": room, "scroll-padding-bottom": room });
+    expect(declsOf(".item-scroll > .panel")).toEqual({ "padding": "var(--s-5) 0 0", "border-top": "1px solid var(--line)", "background-color": "var(--bg)" });
+    for (const scrolls of ["overflow", "overflow-y", "max-height", "height"]) expect(declsOf(".item-scroll > .panel")?.[scrolls], scrolls).toBeUndefined();
+    // The pinned panel is never taller than the pane under the bar, the freshness line's room and the strip's: a ceiling for
+    // the drawing before the heights are read, which an item that fits never meets. The strip's room in that sum is the
+    // room the item's grid keeps for it where the context is behind the panel.
+    expect(declsOf('.item:not([data-context-behind="true"]) > .panel')).toEqual({
+      "max-height": "calc(100% - 3rem - 2.75rem - (3 * var(--s-3) + 2.75rem + 0.25rem))", "overflow-y": "auto", "overscroll-behavior": "contain" });
+    expect(declsOf('.item[data-context-behind="true"]')?.["grid-template-rows"]).toContain("calc(3 * var(--s-3) + 2.75rem + 0.25rem)");
   });
 
   it("theScreenIsTheQuestionItsContextItsOptionsAndATerminalsCaptureShutUnderThem", () => {
@@ -1271,8 +1284,11 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     const text = readText("src/ui/item/ItemScreen.tsx");
     // No layout effect of the screen's moves the focus to an armed answer, as one did. The screen has one layout effect, which tells the page what is in front
     // as its drawing is committed (the fix wave's Task 54, held by keys.test.ts) and holds no focus: it is the whole of what the file says of such effects.
-    // The file names the hook twice, where it is imported and in that one effect, which is held here whole.
-    expect(text.match(/useLayoutEffect/g)).toHaveLength(2);
+    // The file names the hook where it is imported, in that one effect, which is held here whole, and in the one that reads the screen's heights for its layout as
+    // one page (itemFit.ts; John's word of 2026-11-30), which reads and moves no focus either.
+    expect(text.match(/useLayoutEffect/g)).toHaveLength(3);
+    expect(text).toContain("  useLayoutEffect(fit);\n");
+    expect(readText("src/ui/item/itemFit.ts")).not.toMatch(/focus|scrollTo\(|scrollTop\s*=/);
     expect(text).toContain('import { useEffect, useLayoutEffect, useMemo, useRef } from "preact/hooks";');
     expect(text).toContain("  useLayoutEffect(() => {\n"
       + "    page.current.onShows(current === null ? null : { id: shownId, tag: shownId === null ? null : session.stored(shownId)?.tag ?? null, positron });\n"

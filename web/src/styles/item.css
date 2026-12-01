@@ -37,17 +37,49 @@
   z-index: var(--z-sticky);
 }
 
-/* The panel leaves what scrolls a workable room (the owner's word of
-   2026-11-30: under the undo strip, a risky item of two long options left
-   the next item's header and question a sliver of some 50 px on a phone).
-   The panel is at most the item's height less the bar, the freshness
-   line's room, the strip's room and seven rems for what scrolls, and
-   scrolls in itself past that. The strip's room is counted whether the
-   strip stands or not, so that its coming and going changes the panel's
-   size by nothing, and moves no option under a finger. Where the context
-   is behind the panel (below), the panel has the pane and its own rule. */
+/* An item that does not fit its pane is one page (the owner's words of
+   2026-11-30: under the undo strip a risky item of two long options left
+   the next item's header and question a sliver; and a question of six
+   lines over three long options was cut above a panel that scrolled in
+   itself). The screen reads the heights and says so of itself, `data-flow`
+   (core/item/layout.ts): the panel is then drawn in what scrolls, after
+   the context, a part of the page with a rule over it, on the page's own
+   ground, and with no scroll of its own. The undo strip is laid over the
+   pane's foot, as over a list's (base.css), and what scrolls keeps the
+   strip's room at its end, with a strip or without: the strip's coming
+   and going changes no box, and the page's last control can be scrolled
+   clear of it. */
+.item[data-flow="true"] {
+  position: relative;
+}
+
+.item[data-flow="true"] > .strip {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+}
+
+.item[data-flow="true"] > .item-scroll {
+  padding-bottom: calc(var(--inset-b) + 3 * var(--s-3) + 2.75rem + 0.25rem);
+  scroll-padding-bottom: calc(var(--inset-b) + 3 * var(--s-3) + 2.75rem + 0.25rem);
+}
+
+.item-scroll > .panel {
+  padding: var(--s-5) 0 0;
+  border-top: 1px solid var(--line);
+  background-color: var(--bg);
+}
+
+/* An item that fits keeps its panel pinned under what scrolls. The pinned
+   panel is never taller than the pane under the bar, the freshness line's
+   room and the strip's room, a ceiling for the drawing before the heights
+   are read, which an item that fits never meets. The strip's room is
+   counted whether the strip stands or not, here and in the screen's own
+   sum, so that its coming and going changes the panel's size by nothing,
+   and moves no option under a finger. Where the context is behind the
+   panel (below), the panel has the pane and its own rule. */
 .item:not([data-context-behind="true"]) > .panel {
-  max-height: calc(100% - 3rem - 2.75rem - (3 * var(--s-3) + 2.75rem + 0.25rem) - 7rem);
+  max-height: calc(100% - 3rem - 2.75rem - (3 * var(--s-3) + 2.75rem + 0.25rem));
   overflow-y: auto;
   overscroll-behavior: contain;
 }

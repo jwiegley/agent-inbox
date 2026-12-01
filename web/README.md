@@ -3622,6 +3622,7 @@ for each project.
 | `hostileTextInAnAskALabelATitleAndACommandIsDrawnAsText` | hostile | P1: markup as `dev-menu`'s question, its first option's label and its session's title, and as the command of `dev-permission`'s dialog, is drawn as its characters; the page's title stays the Inbox's; and a tap on that version is refused 409 `item_changed` by hera, which holds other words | all four |
 | `aFormShowsItsStep` | states | S6.11: the sample `c17-poll` as the first of three steps reads `Question 1 of 2` over its options | all four |
 | `aFormsReviewListsTheAnswersOverOneSubmit` | states | C8.18's review: the sample as the last of three steps, asking `Submit these answers?` with one option and the answers as its context: the row's first mark reads `Review`; the screen says the question, lists each question with its answer, and under `Review` offers the one button, filled; nothing is pressed | all four |
+| `aLongItemReadsAsOnePageFromItsQuestionToItsOptions` | states | an item that does not fit, come to as the next of a pass with the undo strip standing, at 390 by 664: a question of six lines over three options of long descriptions is one page, `data-flow`, the panel in what scrolls with no scroll of its own; the header and the whole question read from the top; the strip stands at the pane's foot and takes no room over the item; at the page's end the last option, Reply and Chat are clear of the strip, and the options take a press; before it, the poll of three short options is pinned at 844 tall and becomes a page as the window shrinks to 664 | the phones |
 | `anOptionsPreviewsScrollInThemselvesAndLeaveTheOptionsInReach` | states | C8.16's previews: the sample with a context of two fenced previews, the first of 60 wide lines, at 390 by 664: neither the page nor what scrolls is wider than the window, the preview keeps its lines and scrolls sideways in itself, and both options stand whole on the screen and take a press, with the context scrolled to its end too | the phones |
 | `pastFourOptionsTheBarShowsFourAndTheSheetAll` | states | S6.4: `c17-poll` with six options, the fifth recommended: the bar shows 1, 2, 3 and 5, and More options the sheet of all six; and on a protected copy of the item the key 6 arms its option, which then stands fifth on the bar, and Escape lets it go | all four; the key in the desktop projects |
 | `moreOptionsOpensOnItsCloseControlAndReturnThereSendsNothing` | states | S6.4, case 14 of the reviews' list, its focus half: on `c17-poll` with six options, a routine poll, More options opened by Return opens with the focus on its close control, and Return there closes the sheet and answers nothing | desktop |
@@ -5487,9 +5488,31 @@ offers are this client's.
   watched for the steward's turn. A form pinned over a chat's composer
   is not changed by this: it steps as it did.
 - **Previews (C8.16).** An option's preview comes in the context as a
-  fenced block, which keeps its lines and scrolls sideways in itself;
-  the context scrolls above the panel, which is capped, so no length of
-  it takes the options off the screen.
+  fenced block, which keeps its lines and scrolls sideways in itself, so
+  that the page is never wider than the window.
+- **An item that does not fit is one page (2026-11-30).** An item that
+  fits its pane keeps the panel pinned under what scrolls, and so does
+  one whose context alone is long under a short panel: a panel of no
+  more than half the room that leaves the header and the whole question
+  in view over it, so that the options stay in reach while the context,
+  an option's previews among it, scrolls above them. Any other, a long
+  question over options whose descriptions run to several lines, is
+  laid out as one page that scrolls: the
+  header, the whole question, the context, and then the panel as the
+  page's last part, with no scroll of its own, so that it reads from its
+  top to its end. The screen reads the heights of its own parts after
+  each drawing and when its pane changes (`src/ui/item/itemFit.ts`) and
+  says so of itself, `data-flow`, by core's rule
+  (`src/core/item/layout.ts`); the sheet lays it out (`item.css`). The
+  undo strip's room is in the sum whether a strip stands or not, so a
+  strip never changes the layout. On such a page the strip is laid over
+  the pane's foot, as over a list's, and what scrolls keeps the strip's
+  room at its end, so that the strip's coming and going moves nothing
+  and the last control can be scrolled clear of it. The settle time is
+  the model's as before. Where the context stands behind its button, a
+  short window or large type, the pane's layout is as it was. This
+  replaces the cap of the same day that let a tall panel scroll in
+  itself under a room of seven rems.
 
 ## W3: what is built
 

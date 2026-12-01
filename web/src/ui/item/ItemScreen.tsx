@@ -131,6 +131,7 @@ import { ConditionSheet } from "./ConditionSheet";
 import { Context } from "./Context";
 import { DropConfirm } from "./DropConfirm";
 import { ItemBar, itemMenu } from "./ItemBar";
+import { flowsNow, watchFit } from "./itemFit";
 import type { MenuAct } from "./ItemBar";
 import { MoreOptionsSheet } from "./MoreOptionsSheet";
 import { Panel } from "./Panel";
@@ -294,6 +295,17 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // reader of it here takes.
   const covering = sideScreenOf(props.state);
   const covered = covering !== null;
+  // Whether the item is laid out as one page, the panel in what scrolls: it
+  // does not fit its pane (core/item/layout.ts). Read of the screen's own
+  // parts after each drawing, before it is painted, and whenever the pane's
+  // height or the type changes with no drawing (itemFit.ts).
+  const flow = useSignal(false);
+  const fit = (): void => {
+    const pane = root.current, box = scroller.current;
+    flow.value = pane !== null && box !== null && flowsNow(pane, box, flow.peek());
+  };
+  useLayoutEffect(fit);
+  useEffect(() => (root.current === null ? undefined : watchFit(root.current, fit)), [current, covered]);
 
   // The page is told what is in front, and that it is none once the screen
   // has gone: what no drawing of the page can know, the item this screen's
@@ -734,15 +746,22 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   const offered = screen !== null && offersContext(screen.bar, short.value);
   const front = offered && contextFront.value;
   const endLine = view?.endLine ?? null;
+  // The panel, pinned under what scrolls or, where the item is one page, the last part of it. The context behind or in
+  // front of its button has the pane's own layout, and no page.
+  const paged = flow.value && !offered;
+  const panel = screen === null ? null
+    : <Panel screen={screen} armedKey={view?.armedKey ?? null} contextOffered={offered} contextFront={front} busy={holds} collapsed={null} actions={actions} headed />;
   return (
     <div class="item" data-testid="item" data-item={shownId ?? undefined} data-bar={screen?.bar.type} data-positron={flag(positron)}
-      data-context-behind={flag(offered && !front)} data-context-front={flag(front)} ref={root} onPointerDown={touched}>
+      data-context-behind={flag(offered && !front)} data-context-front={flag(front)} data-flow={flag(paged)} ref={root} onPointerDown={touched}>
       <ItemBar position={view?.position ?? null} onBack={back} onPane={pane} onPrevious={() => current?.previous()} onNext={shownId === null ? null : () => current?.skip()}
         menu={screen === null ? [] : itemMenu(screen.item)} menuOpen={menuShown} onMenu={toggleMenu} busy={holds} onAct={act} inspector={props.inspector} />
       {props.pinned}
       <div key={shownId ?? "none"} class={screen === null ? "scroll scroll--last item-scroll" : "scroll item-scroll"} ref={scroller} onScroll={scrolled}>
         {screen !== null && <Context screen={screen} timeZone={timeZone} origin={location.origin} onSession={asker} captureOpen={shownId !== null && captureOf.value === shownId}
           onCapture={() => { captureOf.value = captureOf.value === shownId ? null : shownId; }} />}
+        {/* One page: the panel after the context, in what scrolls. */}
+        {screen !== null && paged && panel}
         {screen === null && endLine !== null && (
           <div class="item-end">
             <p class="empty" data-testid="end-line">{endLine}</p>
@@ -750,9 +769,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
           </div>
         )}
       </div>
-      {screen !== null && (
-        <Panel screen={screen} armedKey={view?.armedKey ?? null} contextOffered={offered} contextFront={front} busy={holds} collapsed={null} actions={actions} headed />
-      )}
+      {screen !== null && !paged && panel}
       {drawSheet()}
     </div>
   );

@@ -411,41 +411,100 @@ test("aTerminalsQuestionIsSaidOnceWithItsOptionsListedAndItsCaptureShut", async 
   await pictured("item-open");
 });
 
-// The owner's word of 2026-11-30: on a phone, a risky item of two long options had a panel so tall that, with the
-// undo strip over it, its header and question were a sliver of some 50 px. A window of a phone with its browser's
-// bars, 390 by 664, and a protected poll of two options whose descriptions run long. The panel is capped and scrolls
-// in itself; what scrolls keeps a room that holds the strip's and seven rems more, so that under the strip the header
-// and the question still read; and the question's heading stands in view. With INBOX_E2E_SHOTS it is pictured.
-test("aTallPanelLeavesWhatScrollsARoomUnderTheStrip", async ({ fresh, guard }, info) => {
+// John's word of 2026-11-30, as he met it on a phone, 390 by 664: a question of six lines over three options whose
+// descriptions run to seven lines each. The scrolling part showed the header and four lines of the question, cut,
+// over a panel that scrolled in itself. Such an item is one page: the header, the whole question, and then the
+// options as buttons in the flow, one scroller for all of it, the panel a part of the page with no scroll of its
+// own. It is come to here as the next item of a pass, with the undo strip standing: the strip is laid over the
+// pane's foot and takes no room over the item, so that its going moves nothing; the question reads whole from the
+// top; and at the page's end the last option and what stands under it are clear of the strip, and take a press once
+// the item has stood. An item that fits keeps its panel pinned, as the poll before it does in a taller window, and
+// the screen follows the window as it changes. With INBOX_E2E_SHOTS the page is pictured at its top and at its end,
+// for a reader to look at.
+test("aLongItemReadsAsOnePageFromItsQuestionToItsOptions", async ({ fresh, guard, browserName }, info) => {
   test.skip(!info.project.name.endsWith("-phone"), "the phone projects: one column");
-  const page = await paired(fresh, "tall");
-  await page.setViewportSize({ width: 390, height: 664 });
+  const page = await paired(fresh, "page");
   const poll = sample("c17-poll");
-  const long = (key: string, label: string, description: string) => ({ key, label, description, recommended: false, enabled: true, disabled_reason: null });
-  await join(page, [await digested({ ...poll, ask: "May I diagnose the pager mismatch against unmodified upstream before anything is published?",
-    risk: { level: "protected", rule: null, context_word: null },
-    options: [long("1", "Diagnose and verify", "Compare upstream and candidate under the same environment. Keep the assertion intact; publish only after the full check passes."),
-      long("2", "Leave paused", "Keep the staged candidate; do not publish. The session stays where it is until you say otherwise at its terminal.")] })]);
+  const ask = "Question 1 of 7. The target is one user's generation after the 18,000-token headline prompt: 104 tok/s, confirmed today at 83.8, the newest stack about 86 to 88. "
+    + "Which measure should the gain be counted on before anything more is built?";
+  const long = (key: string, label: string, description: string) => ({ key, label, description, recommended: key === "1", enabled: true, disabled_reason: null });
+  const options = [
+    long("1", "Only with agent turns", "The gain counts only as measured on recorded coding-agent turns; the headline prompt's copy figure is reported beside it, labelled "
+      + "text-dependent. Trade-off: on agent turns the lever is priced at +4 % to +10 %, so this route alone will not reach 104; it also needs your rule for crash reports."),
+    long("2", "Count it on the headline", "The target is read literally: whatever a sealed timed series on the headline prompt shows, counts. I build that series next. "
+      + "Trade-off: the report's figure would rest on one unusually repetitive text, and two outside reviewers called this benchmark gaming."),
+    long("3", "Both, reported apart", "Each figure is measured and reported under its own name, and neither is called the result. Trade-off: the series takes twice the "
+      + "machine time, the report is longer, and the question of which one decides the next lever stays open until you rule on it."),
+  ];
+  const next = sample("c17-poll", { id: SECOND.id, tag: SECOND.tag, ask, context: null, since: "2026-11-07T22:08:09.000Z", native: { ...objectOf(poll["native"]), router_id: SECOND.router }, options });
+  await join(page, [await digested(poll), await digested(next)]);
+  // hera's answer to the first poll's answer: held, for thirty seconds from now, so that the strip stands.
+  await page.route((url) => url.pathname === "/v1/items/" + POLL + "/answer", (route) => route.fulfill({ status: 202, contentType: "application/json",
+    body: JSON.stringify({ hold_id: "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", due_at: new Date(Date.now() + 30_000).toISOString().replace(/\.\d+Z$/, ".000Z"), op: "answer", target: POLL,
+      answer_id: null, message_id: null, replayed: false, receipt: null }) }));
   await openStream(page);
   const row = rowOf(page, POLL);
   await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
+  // The pass is held to the two polls by the stream's filter, their group, so that the item it comes to is the test's own whatever the fleet asks.
+  await page.getByTestId("filter-open").click();
+  await page.getByTestId("filter-group").selectOption({ label: "my-sessions" });
+  await page.getByTestId("filter-done").click();
+  await expect(page.getByTestId("row")).toHaveCount(2);
+  await takeSelectReports(guard, browserName, 1);
   await open(page, row, "options");
   const item = page.getByTestId("item");
-  await expect(item.getByTestId("option")).toHaveCount(2);
+  // In the project's own window, 844 tall, the poll of three short options fits: its panel is pinned under what scrolls.
+  await expect(item).not.toHaveAttribute("data-flow", "true");
+  expect(await item.evaluate((root) => root.querySelector(":scope > .panel") !== null), "an item that fits keeps its panel pinned").toBe(true);
+  // A phone's window with its browser's bars, 664 tall: the same poll fits no longer, and the screen follows the window by itself.
+  await page.setViewportSize({ width: 390, height: 664 });
+  await expect(item).toHaveAttribute("data-flow", "true");
+  await page.waitForTimeout(HAND_MS);
+  await item.locator('[data-testid="option"][data-key="2"]').tap();
+  await expect(page.getByTestId("strip-undo")).toBeVisible({ timeout: ACT_WAIT_MS });
+  await expect(item).toHaveAttribute("data-item", SECOND.id, { timeout: ACT_WAIT_MS });
+  await expect(item.getByTestId("panel-question")).toHaveText(ask);
+  // The long item is one page.
+  await expect(item).toHaveAttribute("data-flow", "true");
+  await expect(item.getByTestId("option")).toHaveCount(3);
   const rem = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
-  const sizes = await item.evaluate((root) => {
-    const scroller = root.querySelector(".item-scroll"), panel = root.querySelector('[data-testid="panel"]'), ask = root.querySelector('[data-testid="panel-question"]');
-    if (scroller === null || panel === null || ask === null) throw new Error("the item's screen lacks a part");
-    const box = scroller.getBoundingClientRect(), asked = ask.getBoundingClientRect();
-    return { scroller: box.height, panel: panel.clientHeight, panelWhole: panel.scrollHeight, askInView: asked.top >= box.top && asked.top < box.bottom };
+  const read = (): Promise<{ inPage: boolean; panelScrolls: boolean; pageScrolls: boolean; lines: number; headWhole: boolean; askWhole: boolean; order: number[]; scrollerTop: number;
+    roomTop: number; stripAtFoot: boolean; wide: boolean; lastClear: boolean; escapesClear: boolean }> => item.evaluate((root) => {
+    const part = (id: string): Element => {
+      const found = root.querySelector(id);
+      if (found === null) throw new Error("the item's screen lacks " + id);
+      return found;
+    };
+    const scroller = part(".item-scroll"), panel = part('[data-testid="panel"]'), head = part('[data-testid="item-header"]').getBoundingClientRect();
+    const asked = part('[data-testid="panel-question"]'), strip = part('[data-testid="strip"]').getBoundingClientRect(), box = scroller.getBoundingClientRect();
+    const all = [...root.querySelectorAll('[data-testid="option"]')].map((option) => option.getBoundingClientRect()), last = all[all.length - 1];
+    const escapes = part(".item-escapes").getBoundingClientRect(), ask = asked.getBoundingClientRect(), pane = root.getBoundingClientRect();
+    const room = root.querySelector(":scope > .freshness-room")?.getBoundingClientRect().bottom ?? root.querySelector(":scope > .bar")?.getBoundingClientRect().bottom ?? -1;
+    return { inPage: panel.parentElement === scroller, panelScrolls: panel.scrollHeight > panel.clientHeight + 1 || ["auto", "scroll"].includes(getComputedStyle(panel).overflowY),
+      pageScrolls: scroller.scrollHeight > scroller.clientHeight, lines: Math.round(ask.height / parseFloat(getComputedStyle(asked).lineHeight)),
+      headWhole: head.top >= box.top && head.bottom <= box.bottom, askWhole: ask.top >= box.top && ask.bottom <= Math.min(box.bottom, strip.top),
+      order: [head.top, ask.top, ...all.map((one) => one.top), escapes.top].map(Math.round), scrollerTop: Math.round(box.top), roomTop: Math.round(room),
+      stripAtFoot: Math.abs(strip.bottom - pane.bottom) <= 1 && strip.height > 0, wide: document.documentElement.scrollWidth > window.innerWidth || scroller.scrollWidth > scroller.clientWidth,
+      lastClear: last !== undefined && last.bottom <= strip.top + 1 && last.top >= box.top, escapesClear: escapes.bottom <= strip.top + 1 };
   });
-  // The strip's room, 3 * 0.375 + 2.75 + 0.25 rem, and seven rems more, less a pixel for the rounding.
-  expect(sizes.scroller, "what scrolls keeps the strip's room and seven rems: " + JSON.stringify(sizes)).toBeGreaterThanOrEqual((4.125 + 7) * rem - 1);
-  expect(sizes.askInView, "the question's heading stands in view").toBe(true);
-  expect(sizes.panelWhole, "the panel is taller than its cap, and scrolls in itself").toBeGreaterThan(sizes.panel);
+  const top = await read();
+  expect([top.inPage, top.panelScrolls, top.pageScrolls, top.wide], "one scroller holds the panel, which scrolls in nothing of its own: " + JSON.stringify(top)).toEqual([true, false, true, false]);
+  expect(top.lines, "the question runs to six lines or so").toBeGreaterThanOrEqual(5);
+  expect([top.headWhole, top.askWhole], "the header and the whole question read from the top, over the strip: " + JSON.stringify(top)).toEqual([true, true]);
+  expect(top.order, "the header, the question, each option and what is under them, one under another").toEqual([...top.order].sort((a, b) => a - b));
+  // The strip takes no room over the item: what scrolls begins right under the freshness line's room, with the strip standing at the pane's foot.
+  expect([top.stripAtFoot, Math.abs(top.scrollerTop - top.roomTop) <= 1], "the strip is laid over the pane's foot: " + JSON.stringify(top)).toEqual([true, true]);
+  expect(rem).toBeGreaterThan(0);
   const shots = process.env["INBOX_E2E_SHOTS"] ?? "";
+  if (shots !== "") await page.screenshot({ path: shots + "/" + info.project.name + "-one-page-top.png", caret: "initial" });
+  // At the page's end the last option, and Reply and Chat under it, are clear of the strip; and the options take a press once the item has stood.
+  await item.locator(".item-scroll").evaluate((scroller) => scroller.scrollTo(0, scroller.scrollHeight));
+  const end = await read();
+  expect([end.lastClear, end.escapesClear], "the page's last controls are clear of the strip: " + JSON.stringify(end)).toEqual([true, true]);
+  await expect(item.getByTestId("option").last()).toBeEnabled();
+  await expect(item.getByTestId("option").last()).toBeInViewport({ ratio: 1 });
   if (shots !== "") {
-    await page.screenshot({ path: shots + "/" + info.project.name + "-tall-panel.png", caret: "initial" });
+    await page.screenshot({ path: shots + "/" + info.project.name + "-one-page-end.png", caret: "initial" });
     for (const lines of [guard.violations, guard.console])
       lines.splice(0, lines.length, ...lines.filter((line) => line !== "style-src-elem inline" && !/^Refused to apply a stylesheet\b/.test(line)));
   }
