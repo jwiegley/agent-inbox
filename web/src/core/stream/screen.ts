@@ -1,28 +1,29 @@
-// The stream's screen as one value (S5.1 to S5.3, S5.7; the design, 7.4 and
-// section 8): what StreamScreen.tsx draws, row for row, in the words it
-// shows. The model says which rows there are (model.ts), the drawn stream
-// under which identity each is drawn and which are kept after their items
-// left (drawn.ts), and the row what an item's row reads (row.ts); this file
-// puts them together and composes nothing of its own but through lines.ts.
+// The stream's screen as one value (S5.1 to S5.3, S5.7; J91; the design,
+// 7.4 and section 8): what StreamScreen.tsx draws, row for row, in the words
+// it shows. The model says which items are in the stream (model.ts), and
+// the list as it stands while it is shown says which rows are drawn, where,
+// and of what (stable.ts): each row at the place it was first drawn, a
+// closed one in the words it was last drawn live with, and what came since
+// after everything else. This file puts them together and composes nothing
+// of its own but through lines.ts.
 //
 // A row presents the copy mergeDisplay picks of the stored snapshot and the
-// copy in memory, so a Positron item's row reads `Positron item` until its
-// copy comes, and again once the snapshot has moved past the copy (C1.6).
-// That choice is made once, here: an item's row carries the item it was
-// drawn from, and the stream's screen makes a row's answer on that item and
-// on no other (7.6 item 4), whatever the session holds by the press.
+// copy in memory (C1.6), a choice the list makes once, as it draws the row
+// (stable.ts's `shown`): an item's row carries the item it was drawn from,
+// and the stream's screen makes a row's answer on that item and on no other
+// (7.6 item 4), whatever the session holds by the press.
 import type { Layout } from "../app/layout";
-import { hm, hms, inbox, notSentReview, rowState, streamClear, unreachableSince } from "../lines";
+import { hm, hms, inbox, newRows, notSentReview, rowState, streamClear, unreachableSince } from "../lines";
 import { mergeDisplay } from "../positron/merge";
 import type { Item } from "../wire/item";
 import { parseWireTime } from "../wire/time";
-import type { DrawnRow, DrawnStream } from "./drawn";
-import { runOf, SECTIONS } from "./local";
+import { SECTIONS } from "./local";
 import type { LocalState, Run, Section } from "./local";
 import { rowId } from "./model";
 import type { StreamView } from "./model";
-import { presentRow } from "./row";
 import type { RowPresentation } from "./row";
+import type { RowActions } from "./rowActions";
+import type { ItemSlot, Slot, StableStream } from "./stable";
 
 // A row as the screen draws it. `key` is its identity in the list (drawn.ts).
 //
@@ -31,25 +32,35 @@ import type { RowPresentation } from "./row";
 //   is the item the row was drawn from, the one its words are of, and
 //   `grouped` says that the row stands in its unreachable host's group, whose
 //   items no one can answer. `run` is the run hera puts the item in, by
-//   which a blocking one is told from the others of its section.
-// - departing: a row kept where it was after its item left the stream while a
-//   finger was down. `reason` is the item's `reason.text` as hera sent it,
-//   and empty where the item left with none; `run` is the run its item was
-//   in as its row was last drawn.
+//   which a blocking one is told from the others of its section. `actions`
+//   are what the row offers, as the list drew them with the row (stable.ts).
+// - closed: a row that takes nothing any more, where it stood and of the
+//   size it had (J91): its item left the stream or changed, or a write of
+//   this device's has it (`pending`, which alone may be live again). It is
+//   drawn of the words and the actions it was last drawn live with, inert,
+//   under `line`, the one line that says what became of it. `kind` and
+//   `since` are its item's as it was drawn, which the store may no longer
+//   hold.
 // - group: an unreachable host's row at the end of its section. `rows` are
 //   its items' rows while the group is open, and none while it is shut.
-// - review: the outbox's answers too old to go by themselves.
+// - review: the outbox's answers too old to go by themselves; `closed` once
+//   there are none, when the row stays as it was drawn and takes nothing.
 export type ScreenRow =
-  | { type: "item"; key: string; itemId: string; row: RowPresentation; state: string | null; positron: boolean; item: Item; grouped: boolean; run: Run }
-  | { type: "departing"; key: string; itemId: string; row: RowPresentation; reason: string; run: Run }
+  | { type: "item"; key: string; itemId: string; row: RowPresentation; state: string | null; positron: boolean; item: Item; grouped: boolean; run: Run; actions: RowActions }
+  | { type: "closed"; key: string; itemId: string; row: RowPresentation; positron: boolean; grouped: boolean; run: Run; actions: RowActions; line: string;
+    pending: boolean; kind: string; since: string }
   | { type: "group"; key: string; host: string; line: string; open: boolean; rows: ScreenRow[] }
-  | { type: "review"; key: string; line: string };
+  | { type: "review"; key: string; line: string; closed: boolean };
 
-// The screen. The three sections are always there, in the page's order
-// (J82): the questions, the chats, the notices, each with its header's line
-// and its rows; the screen draws no header over a section with no row.
-// `clear` is the line of an empty stream, or null.
-export interface StreamScreenModel { title: string; sections: { section: Section; header: string; rows: ScreenRow[] }[]; pill: string | null; filterBar: string | null; clear: string | null }
+// The screen. The sections that had a row at the list's fresh open, in the
+// page's order (J82): the questions, the chats, the notices, each with its
+// header's line and its rows; and after them `new`, under its own head,
+// the rows that came while the list was shown (J91), where there are any.
+// `clear` is the line of an empty stream, or null; `gathering` says that
+// the list has drawn nothing yet, while it waits for what its first
+// drawing shows.
+export interface StreamScreenModel { title: string; sections: { section: Section | "new"; header: string; rows: ScreenRow[] }[]; filterBar: string | null;
+  clear: string | null; gathering: boolean }
 
 // How long the row a link arrived at keeps its ring (the look-and-feel addendum, section 6).
 export const ARRIVED_FOR_MS = 4_000;
@@ -160,48 +171,60 @@ export function returnStep(view: StreamView, tag: string, openGroups: ReadonlySe
   return { type: "arrive", itemId: found.itemId };
 }
 
-// The screen of `view`, the model's, as `drawn` draws its rows, at `nowMs`
-// with clock times in `timeZone`. `local` is the device's own marks,
-// `rowCopies` the Positron copies with their text by item id, and
-// `openGroups` the ids of the unreachable hosts' rows John has opened.
+// The screen of `view`, the model's, with the rows `list` draws of it, the
+// list as it stands while it is shown, which is taken here (StableStream's
+// take), at `nowMs` with clock times in `timeZone`. `local` is the device's
+// own marks, `rowCopies` the Positron copies with their text by item id,
+// and `openGroups` the keys of the unreachable hosts' rows John has opened.
+// What the list is told besides, each with what it is where a caller says
+// nothing: `fullSwipe`, the session's full-swipe rule, on; `settled`, that
+// hera has been heard since the page opened or is not being asked, true;
+// `ready`, whether an item's row is whole, every one; and `stored`, the
+// store's snapshot of an item that has left the stream, none.
 //
 // `clear` is `Stream clear` with the second of the last sync, and only when
 // nothing is left: a sync has ended on what the stream shows (`synced`), at a
-// time the page knows; no section has a row, a kept one and the outbox's
-// among them; no arrival waits behind the pill; and no filter is on, since a
-// filter that hides every row hides rows. Before the first sync it is always
-// null: a stream never synced is not known to be clear (7.4).
-export function streamScreen(p: { view: StreamView; drawn: DrawnStream; local: LocalState; rowCopies: ReadonlyMap<string, Item>; openGroups: ReadonlySet<string>;
-  synced: boolean; lastSyncedMs: number | null; nowMs: number; timeZone: string }): StreamScreenModel {
-  // The item a row is drawn from: the newer of the snapshot and the copy with its text.
-  const shown = (item: Item): Item => mergeDisplay(item, p.rowCopies.get(item.id) ?? null);
-  const present = (item: Item): RowPresentation => presentRow(shown(item), p.local, p.nowMs, p.timeZone);
-  const itemRow = (item: Item, grouped: boolean): ScreenRow => {
-    const from = shown(item), row = presentRow(from, p.local, p.nowMs, p.timeZone);
-    return { type: "item", key: p.drawn.keyOf(item.id), itemId: item.id, row, state: rowState(row.dimmed, row.unopened), positron: item.positron, item: from, grouped,
-      run: runOf(item) };
+// time the page knows; the list is drawn and has no row, a closed one and
+// the outbox's among them; and no filter is on, since a filter that hides
+// every row hides rows. Before the first sync it is always null: a stream
+// never synced is not known to be clear (7.4).
+export function streamScreen(p: { view: StreamView; list: StableStream; local: LocalState; rowCopies: ReadonlyMap<string, Item>; openGroups: ReadonlySet<string>;
+  synced: boolean; lastSyncedMs: number | null; nowMs: number; timeZone: string; fullSwipe?: boolean; settled?: boolean; ready?: (item: Item) => boolean;
+  stored?: (id: string) => Item | null }): StreamScreenModel {
+  const stable = p.list.take({
+    sections: p.view.sections, local: p.local, fullSwipe: p.fullSwipe ?? true, nowMs: p.nowMs, timeZone: p.timeZone, settled: p.settled ?? true,
+    // The item a row is drawn from: the newer of the snapshot and the copy with its text.
+    shown: (item) => mergeDisplay(item, p.rowCopies.get(item.id) ?? null), ready: p.ready ?? ((): boolean => true), stored: p.stored ?? ((): null => null),
+  });
+  const itemRow = (slot: ItemSlot): ScreenRow => {
+    if (slot.state.type === "live") {
+      return { type: "item", key: slot.key, itemId: slot.id, row: slot.row, state: rowState(slot.row.dimmed, slot.row.unopened), positron: slot.item.positron,
+        item: slot.item, grouped: slot.grouped, run: slot.run, actions: slot.actions };
+    }
+    return { type: "closed", key: slot.key, itemId: slot.id, row: slot.row, positron: slot.item.positron, grouped: slot.grouped, run: slot.run,
+      actions: slot.actions, line: slot.state.line, pending: slot.state.type === "pending", kind: slot.item.kind, since: slot.item.since };
   };
-  const screenRow = ({ id, content }: DrawnRow): ScreenRow => {
-    switch (content.type) {
-      case "item": return itemRow(content.item, false);
-      case "departing": return { type: "departing", key: id, itemId: content.item.id, row: present(content.item), reason: content.item.reason?.text ?? "", run: content.run };
-      case "unreachable": {
-        const since = content.since === null ? null : parseWireTime(content.since);
-        const open = p.openGroups.has(id);
-        return { type: "group", key: id, host: content.host, line: unreachableSince(content.host, since === null ? null : hm(since, p.timeZone), content.items.length),
-          open, rows: open ? content.items.map((item) => itemRow(item, true)) : [] };
+  const screenRow = (slot: Slot): ScreenRow => {
+    switch (slot.type) {
+      case "item": return itemRow(slot);
+      case "group": {
+        const since = slot.since === null ? null : parseWireTime(slot.since);
+        const open = p.openGroups.has(slot.key);
+        return { type: "group", key: slot.key, host: slot.host, line: unreachableSince(slot.host, since === null ? null : hm(since, p.timeZone), slot.items.length),
+          open, rows: open ? slot.items.map(itemRow) : [] };
       }
-      case "notSent": return { type: "review", key: id, line: notSentReview(content.count) };
+      case "review": return { type: "review", key: slot.key, line: notSentReview(slot.drawn), closed: slot.count === 0 };
     }
   };
-  const sections = SECTIONS.map((section) => ({ section, header: p.view.headers[section], rows: p.drawn.rows(section, p.view.sections[section]).map(screenRow) }));
-  const nothingLeft = sections.every((one) => one.rows.length === 0) && p.view.pill === null && p.view.filter === null && !p.drawn.isKeeping;
+  const sections: StreamScreenModel["sections"] = stable.sections.map(({ section, slots }) => ({ section, header: p.view.headers[section], rows: slots.map(screenRow) }));
+  if (stable.appended.length > 0) sections.push({ section: "new", header: newRows, rows: stable.appended.map(screenRow) });
+  const nothingLeft = !stable.gathering && sections.length === 0 && p.view.filter === null;
   return {
     title: p.view.title,
     sections,
-    pill: p.view.pill,
     filterBar: p.view.filterBar,
     clear: p.synced && p.lastSyncedMs !== null && nothingLeft ? streamClear(hms(p.lastSyncedMs, p.timeZone)) : null,
+    gathering: stable.gathering,
   };
 }
 

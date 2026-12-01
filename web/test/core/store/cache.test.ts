@@ -489,7 +489,7 @@ describe("a resync, a search by tag, and the seven days", () => {
     const model = new StreamModel(() => T0);
     model.update(kept, null, null, NO_MARKS);
     const shown = model.view.get();
-    expect([...shown.sections.questions, ...shown.sections.chats, ...shown.sections.notices].map(rowId)).toEqual([b, d, c, e, a].map((one) => one.id));
+    expect([...shown.sections.questions, ...shown.sections.chats, ...shown.sections.notices].map(rowId)).toEqual([a, e, c, b, d].map((one) => one.id));
     for (const one of gone) expect(await cache.item(one.id), one.id).toBeNull();
     expect([await cache.item("qna:999999999999"), await cache.itemByTag("9999999999999999")]).toEqual([null, null]);
   });

@@ -154,6 +154,14 @@ export class PositronRowFetch {
     });
   }
 
+  // Whether the text of `row` is still to come: a Positron row shown
+  // withheld that no reply has settled at its rev, its read out or yet to
+  // go. The list draws no such row until it is whole (J91; stream/stable.ts).
+  awaits(row: Item, copies: ReadonlyMap<string, Item>): boolean {
+    const shown = mergeDisplay(row, copies.get(row.id) ?? null);
+    return shown.positron && shown.withheld && this.#settled.get(row.id) !== row.rev;
+  }
+
   isCurrent(request: FetchRequest): boolean {
     return request.visit === this.#visit;
   }

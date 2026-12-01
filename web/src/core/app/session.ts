@@ -1131,6 +1131,29 @@ export class InboxSession {
     this.#rows.disappeared(id);
   }
 
+  // Whether the text of the row of `item` is on its way (J91): a Positron
+  // item shown withheld, while the page may hold its text, hera is heard or
+  // being reached, the rows ask for theirs as their items come, and no reply
+  // has settled it at its rev. The list keeps such a row off the screen
+  // until it is whole, so that no row grows where it stands
+  // (stream/stable.ts). While hera is not reached, in a backoff, no text is
+  // coming, and the row is whole as it is, withheld.
+  rowTextComing(item: Item): boolean {
+    return this.#rowsAtOnce && this.reaching && this.#mayHoldText() && this.#rows.awaits(item, this.rowCopies.get());
+  }
+
+  // Whether hera is heard, or is being asked now: the engine is live, or on
+  // its way there. False in a backoff, where what the store holds is all
+  // there is to draw for now, and for a device that is not paired.
+  get reaching(): boolean {
+    return this.#state === "live" || this.#state === "syncing" || this.#state === "resyncing" || this.#state === "connecting";
+  }
+
+  // Whether hera has been heard and the stream stands at its head: the engine is live.
+  get heard(): boolean {
+    return this.#state === "live";
+  }
+
   // Answers the version `shown` with `key` from a swipe, through the flow, by
   // the path `swipe` and under an answer id made here. Unless the flow
   // refused it, or the session closed meanwhile, the answer is written to the

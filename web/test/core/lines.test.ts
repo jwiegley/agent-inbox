@@ -284,6 +284,14 @@ const constants: [string, string][] = [
   ["pairAgain", "Pair this browser again."],
   // John's own word (J58, for his J50): the heading of Health's list of the alarms he acknowledged. Entered in C11.7 at W7's close.
   ["acknowledgedAlarms", "Acknowledged in the last 30 days"],
+  // J91 (2026-12-01): the lines of the list that stands still. A row closed where it stands says what became of it; what came since stands under its own
+  // head at the end; and the list has its own Refresh. The words are this client's, to be entered in C11.7 with the ruling.
+  ["rowChanged", "Changed: the new version is at the end of the list"],
+  ["rowTextAtEnd", "Its text has come: the row is at the end of the list"],
+  ["rowClosed", "Closed"],
+  ["newRows", "NEW"],
+  ["refreshList", "Refresh"],
+  ["gatheringList", "Loading"],
 ];
 
 describe("the lines this client composes", () => {
@@ -375,8 +383,8 @@ describe("the lines this client composes", () => {
   // the acknowledged alarms' order, which Task 47 wrote after the four were
   // counted. No file of core but this one's compares two texts by hand.
   it("everyTieBreakByAnIdTakesTheOneComparison", () => {
-    // The stream's rows stand newest first since J82, and a tie is still the one comparison's.
-    expect(readText("src/core/stream/model.ts")).toContain("  if (a.since !== b.since) return a.since < b.since ? 1 : -1;\n  return L.byCodeUnit(a.id, b.id);\n}");
+    // The stream's rows stand oldest first since J91, and a tie is still the one comparison's.
+    expect(readText("src/core/stream/model.ts")).toContain("  if (a.since !== b.since) return a.since < b.since ? -1 : 1;\n  return L.byCodeUnit(a.id, b.id);\n}");
     expect(readText("src/core/chat/entries.ts")).toContain("  if (a.message.seq !== b.message.seq) return a.message.seq - b.message.seq;\n"
       + "  return L.byCodeUnit(a.message.message_id, b.message.message_id);\n}");
     expect(readText("src/core/history/days.ts")).toContain("    return bMs - aMs;\n  }\n  return L.byCodeUnit(b.id, a.id);\n}");

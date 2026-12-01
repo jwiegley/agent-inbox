@@ -38,12 +38,11 @@ import type { AnswerPath } from "../net/endpoints";
 import { Cell } from "../observe";
 import { isChatId } from "../wire/item";
 import type { Item } from "../wire/item";
-import type { LocalState } from "./local";
-import { offeredWrites, rowActions, rowButtons } from "./rowActions";
-import type { RowAction, RowActions } from "./rowActions";
+import { offeredWrites, rowButtons } from "./rowActions";
+import type { RowAction } from "./rowActions";
 import type { ScreenRow, StreamScreenModel } from "./screen";
 import type { StreamKeyEffect, StreamKeyParams, StreamSelection } from "./selection";
-import { blocksOf, placesIn, placesOf, RowStillness } from "./stillness";
+import { blocksOf, closedIn, placesIn, placesOf, RowStillness } from "./stillness";
 import type { RowPress } from "./stillness";
 
 // The version of a row drawn from `item`, for one press: a copy of its own,
@@ -81,18 +80,17 @@ export class RowWrites {
     this.#now = now;
   }
 
-  // The screen drew `screen`: the item each row was drawn from is kept for
-  // the presses that follow, and the list's stillness is told which place
-  // each row stands at, how many places the list has in all, by `movesOf`
-  // (the drawn stream's digestMovesOf) which version it shows, which
+  // The screen drew `screen`: the item each live row was drawn from is kept
+  // for the presses that follow, and the list's stillness is told which
+  // place each row stands at, how many places the list has in all, by
+  // `movesOf` (the stable list's nthOf) which row of its item it is, which
   // writes it offers, and which blocks it is drawn of, its option buttons
-  // among them: what rowActions
-  // gives of the item it is drawn from under `offers`, the device's marks and
-  // the session's full-swipe rule, by which the screen makes the row's
-  // controls too (the row's `rowControls`). The screen calls it in the
-  // drawing itself, so that no drawing has a live control on a row these
-  // have not judged.
-  drew(screen: StreamScreenModel, movesOf: (id: string) => number, offers: { local: LocalState; fullSwipe: boolean }): void {
+  // among them: the actions the list drew the row with (the row's
+  // `actions`), by which the screen makes the row's controls too (the row's
+  // `rowControls`). A closed row is no row of its item's here: it holds a
+  // place, and takes nothing. The screen calls it in the drawing itself, so
+  // that no drawing has a live control on a row these have not judged.
+  drew(screen: StreamScreenModel, movesOf: (id: string) => number): void {
     const rows = new Map<string, DrawnRow>();
     const walk = (drawn: readonly ScreenRow[]): void => {
       for (const row of drawn) {
@@ -102,8 +100,8 @@ export class RowWrites {
     };
     for (const section of screen.sections) walk(section.rows);
     this.#rows = rows;
-    const offered = (row: Extract<ScreenRow, { type: "item" }>): RowActions => rowActions(row.item, offers.local, offers.fullSwipe, row.grouped);
-    this.still.note(placesOf(screen, movesOf, (row) => offeredWrites(offered(row)), (row) => blocksOf(row, rowButtons(offered(row)).options)), this.#now(), placesIn(screen));
+    this.still.note(placesOf(screen, movesOf, (row) => offeredWrites(row.actions), (row) => blocksOf(row, rowButtons(row.actions).options)), this.#now(), placesIn(screen),
+      closedIn(screen));
   }
 
   // The item the row of `id` was last drawn from; null for an item with no

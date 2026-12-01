@@ -1,29 +1,11 @@
 /* The stream's own sheet (S5.1, S5.2; the look-and-feel addendum, 4.3 and
    12.2): where the parts of the stream's screen stand. How a row, a tag, a
-   mark, a run heading, the pill and the empty line look is base.css's, on the
+   mark, a run heading, a closed row and the empty line look is base.css's, on the
    tokens; nothing here names a colour, a size of type or a corner, and
    nothing is fetched. A row's least height of 4rem, its touch action, the two
    lines its line is cut to and the least size of a control are base.css's
    too (.row, .row-line, .btn), and so is a run heading's keeping to the top
    of its scroller (.run-head). */
-
-/* The pill's place: at the top of what scrolls, and it stays there. It takes
-   no room, so that the pill's coming moves no row under a finger. */
-.stream-pill {
-  position: sticky;
-  top: 0;
-  height: 0;
-  z-index: var(--z-pill);
-}
-
-/* The pill hangs under its place, at the middle of the list, over the rows. */
-.stream-pill > .pill {
-  top: var(--s-4);
-  bottom: auto;
-  inset-inline-end: 50%;
-  translate: 50% 0;
-  white-space: nowrap;
-}
 
 /* An unreachable host's row and the outbox's: a row of the list, with the rule under it. */
 .stream-group {

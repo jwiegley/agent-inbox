@@ -1651,10 +1651,35 @@ time {
   color: var(--text-muted);
 }
 
-/* A row that leaves fades out. */
-.row[data-departing="true"] {
-  opacity: 0;
-  transition: opacity var(--t-2) var(--ease);
+/* A closed row (J91): the row as it was last drawn, in the box it had, with
+   every control of it off. Its parts stand back, it takes no pointer, so
+   that its own buttons at its end stay unseen, and one line laid over its
+   foot says what became of it: the line takes no room, so that the row is
+   no taller for it. */
+.row[aria-disabled="true"] {
+  pointer-events: none;
+}
+
+.row[aria-disabled="true"] > .btn--row,
+.row[aria-disabled="true"] > .row-options,
+.row[aria-disabled="true"] > .row-listed,
+.row[aria-disabled="true"] > .stream-pick {
+  opacity: 0.4;
+}
+
+.row-closed-line {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  margin: 0;
+  padding: var(--s-2) var(--s-5);
+  border-top: 1px solid var(--line);
+  background-color: var(--surface);
+  color: var(--text);
+  font-size: var(--fs-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* The row a link arrived at (6): a ring inside its edge, for four seconds. */
@@ -2053,10 +2078,6 @@ kbd {
 
   .strip progress {
     display: none;
-  }
-
-  .row[data-departing="true"] {
-    transition: opacity var(--t-1) var(--ease);
   }
 
   .row[data-swiping="true"] {

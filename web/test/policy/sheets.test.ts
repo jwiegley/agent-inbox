@@ -1101,7 +1101,12 @@ describe("base.css", () => {
     expectDecls(base, '.row[data-run="blocking"]', { "border-inline-start": "3px solid var(--attention)" });
     expectDecls(base, '.row[data-selected="true"]', { "background-color": "var(--accent-soft)" });
     expectDecls(base, '.row[data-dimmed="true"] *', { "color": "var(--text-muted)" });
-    expectDecls(base, '.row[data-departing="true"]', { "opacity": "0", "transition": "opacity var(--t-2) var(--ease)" });
+    // A closed row (J91) keeps its box: its parts stand back, it takes no pointer, and its one line is laid over its foot and takes no room.
+    expectDecls(base, '.row[aria-disabled="true"]', { "pointer-events": "none" });
+    for (const part of [".btn--row", ".row-options", ".row-listed", ".stream-pick"]) expectDecls(base, '.row[aria-disabled="true"] > ' + part, { "opacity": "0.4" });
+    expectDecls(base, ".row-closed-line", {
+      "position": "absolute", "inset-inline": "0", "bottom": "0", "margin": "0", "white-space": "nowrap", "overflow": "hidden", "text-overflow": "ellipsis",
+    });
     expectDecls(base, '.row[data-arrived="true"]', { "outline": "2px solid var(--accent)", "outline-offset": "-2px" });
     expectDecls(base, '.row[data-swiping="true"]', { "translate": "var(--swipe, 0px) 0" });
     expectDecls(base, ".row-name", {
@@ -1191,12 +1196,12 @@ describe("base.css", () => {
     const at = (selector: string, media: string | null = null): number => all.findIndex((rule) => rule.selector === selector && rule.media === media);
 
     // The row being swiped moves by the root's --swipe; for a reader who asked
-    // for less motion it does not slide, and a row that leaves is a cross-fade.
+    // for less motion it does not slide.
     expectDecls(base, '.row[data-swiping="true"]', { "translate": "none" }, REDUCED);
-    expectDecls(base, '.row[data-departing="true"]', { "transition": "opacity var(--t-1) var(--ease)" }, REDUCED);
     // Every rule that gives something a transition says in that block what the transition becomes.
     const moving = all.filter((rule) => rule.media !== REDUCED && Object.keys(rule.decls).some((property) => property.startsWith("transition")));
-    expect(moving.map((rule) => rule.selector)).toEqual(['.row[data-departing="true"]']);
+    // Since J91 no row leaves while the list is shown, and nothing of the sheet moves by a transition.
+    expect(moving.map((rule) => rule.selector)).toEqual([]);
     for (const rule of moving) expect(at(rule.selector, REDUCED), rule.selector).toBeGreaterThan(-1);
     expect(motionFaults(base)).toEqual([]);
 
