@@ -464,3 +464,164 @@ def test_pi_idle_send_is_send_unless_gateway_toml_says_hold(tmp_path):
         (tmp_path / "gateway.toml").write_text(base + f"pi_idle_send = {bad}\n")
         with pytest.raises(ValueError, match='pi_idle_send must be "send" or "hold"'):
             load_config("prod", state_dir=tmp_path)
+
+
+# The reply, from the session's own record first (the live fault of 2026-11-30: the gateway under launchd has no
+# CLAUDE_CONFIG_DIR, agent-deck's `session output` then finds no transcript and answers with the pane's last line
+# and no time, and a send that was delivered and answered at once stayed `Sent; no reply matched yet`).
+
+def tool_use(mid="msg_2"):
+    return asst({"type": "tool_use", "id": "toolu_a", "name": "Bash", "input": {"command": "ls"}}, mid,
+                stop="tool_use")
+
+
+def tool_result():
+    return {"parentUuid": "p", "isSidechain": False, "type": "user", "sessionId": CLAUDE_ID, "uuid": "u",
+            "message": {"role": "user", "content": [{"tool_use_id": "toolu_a", "type": "tool_result",
+                                                     "content": "a b"}]}, "timestamp": "2026-11-30T02:11:00.000Z"}
+
+
+def mark(*entries):
+    """The mark of a record that ends with `entries`' last, as the send keeps it: its last line's digest."""
+    return conductor.record_mark([json.dumps(one, separators=(",", ":")).encode() for one in entries])
+
+
+def claude_lines(*entries):
+    return [json.dumps(one, separators=(",", ":")).encode() for one in entries]
+
+
+def test_a_claude_transcripts_reply_is_the_turns_last_words_once_the_turn_has_ended():
+    from agent_inbox.executors.conductor import reply_of
+    before = [prompt("Earlier."), asst(said_block("Done."), "msg_0", stop="end_turn")]
+    after = mark(*before)
+    asked = prompt("Status?")
+    said = lambda *more: reply_of(claude_lines(*before, *more), "claude", "Status?", after)
+    assert said() is None and said(prompt("Something else.")) is None  # no prompt of these words yet
+    assert said(asked) == (None, False)
+    assert said(asked, {"type": "api-request"}, asst({"type": "thinking", "thinking": ""}, "msg_1")) == (None, None)
+    working = [asked, asst(said_block("I will look."), "msg_2", stop="tool_use"), tool_use(), tool_result()]
+    assert said(*working[:2]) == ("I will look.", False) == said(*working)
+    done = [*working, asst(said_block("All quiet: "), "msg_3", stop="end_turn"),
+            asst(said_block("1 open."), "msg_3", stop="end_turn")]
+    assert said(*done) == ("All quiet: 1 open.", True)               # one message's blocks, a line each
+    assert said(*done, {"type": "system", "subtype": "turn_duration"}, {"type": "last-prompt"}) == (
+        "All quiet: 1 open.", True)
+    # words with no word on how their message stopped: the turn is not known to be over
+    assert said(asked, asst(said_block("Half of it"), "msg_4")) == ("Half of it", None)
+    assert said(asked, asst(said_block("All of it."), "msg_4"),
+                {"type": "system", "subtype": "turn_duration"}) == ("All of it.", True)
+    # the next prompt ends the turn, and nothing after it is this send's
+    later = [prompt("And now?"), asst(said_block("Now this."), "msg_5", stop="end_turn")]
+    assert said(*working, *later) == ("I will look.", True)
+    assert said(asked, *later) == (None, True)
+    # a sidechain's lines, a tool's result and a line out of form are no words of the turn
+    mixed = claude_lines(*before, asked, asst(said_block("An agent's."), "msg_6", sidechain=True, stop="end_turn"))
+    mixed += [b"{not json", b"7", *claude_lines(asst(said_block("Mine."), "msg_7", stop="end_turn"))]
+    assert reply_of(mixed, "claude", "Status?", after) == ("Mine.", True)
+    assert reply_of([line.decode() for line in mixed], "claude", " Status?\n", after) == ("Mine.", True)
+
+
+def test_the_reply_follows_the_prompt_after_the_sends_mark_and_no_earlier_one_of_the_same_words():
+    from agent_inbox.executors.conductor import reply_of
+    first = [prompt("Status?"), asst(said_block("Old answer."), "msg_0", stop="end_turn")]
+    after = mark(*first)
+    assert reply_of(claude_lines(*first), "claude", "Status?", after) is None
+    again = [*first, prompt("Status?"), asst(said_block("New answer."), "msg_1", stop="end_turn")]
+    assert reply_of(claude_lines(*again), "claude", "Status?", after) == ("New answer.", True)
+    # the marked line no longer in what is read of the record: every line read is after it
+    assert reply_of(claude_lines(*again[2:]), "claude", "Status?", after) == ("New answer.", True)
+    assert reply_of(claude_lines(*again), "claude", "Status?", None) == ("Old answer.", True)  # a record with no mark
+    assert conductor.record_mark([]) is None and conductor.record_mark([b"", b" "]) is None
+    marked = conductor.record_mark
+    assert marked(["a", "b"]) == marked([b"a", b"b", b""]) != marked(["a"])
+
+
+def test_a_pi_files_reply_is_the_assistants_words_once_its_turn_has_stopped():
+    from agent_inbox.executors.conductor import reply_of
+    said_pi = lambda words, stop: entry({"role": "assistant", "stopReason": stop,
+                                         "content": [{"type": "thinking", "thinking": "x"},
+                                                     {"type": "text", "text": words}]})
+    before = [header(), assistant(stop="stop")]
+    after = conductor.record_mark([json.dumps(one) for one in before])
+    asked = entry({"role": "user", "content": [{"type": "text", "text": "Status?"}]})
+    said = lambda *more: reply_of([json.dumps(one) for one in (*before, *more)], "pi", "Status?", after)
+    assert said() is None and said(asked) == (None, False)
+    assert said(asked, said_pi("I will look.", "toolUse")) == ("I will look.", False)
+    result = entry({"role": "toolResult", "toolCallId": "c", "content": "a b"})
+    assert said(asked, said_pi("I will look.", "toolUse"), result) == ("I will look.", False)
+    assert said(asked, said_pi("I will look.", "toolUse"), result, said_pi("All quiet.", "stop")) == (
+        "All quiet.", True)
+    assert said(asked, said_pi("Cut short", "aborted")) == ("Cut short", True)
+    assert said(asked, said_pi("All quiet.", "stop"), entry({"role": "user", "content": "Next."}),
+                said_pi("Next answer.", "stop")) == ("All quiet.", True)
+    assert said(asked, {"type": "custom", "message": {"role": "assistant", "content": "x"}}) == (None, False)
+
+
+@pytest.mark.parametrize("tool", ["claude", "pi"])
+def test_a_reply_in_the_sessions_own_record_is_matched_at_the_next_poll_with_no_call_of_session_output(
+        tmp_path, tool):
+    ctx, session, record = pi_ctx(tmp_path, tool=tool)
+    if tool == "claude":
+        asked = prompt("Status?")
+        working = [asst(said_block("I will look."), "msg_2", stop="tool_use"), tool_use(), tool_result()]
+        done = asst(said_block("All quiet."), "msg_3", stop="end_turn")
+    else:
+        asked = entry({"role": "user", "content": "Status?"})
+        working = [entry({"role": "assistant", "stopReason": "toolUse", "content": [{"type": "text",
+                                                                                     "text": "I will look."}]})]
+        done = entry({"role": "assistant", "stopReason": "stop", "content": [{"type": "text", "text": "All quiet."}]})
+    # agent-deck's `session output` as the gateway under launchd gets it: the pane's last line, no time, no version
+    garbage = {"content": "\u2500" * 40, "role": "assistant", "session_id": PI_SID, "success": True, "timestamp": "",
+               "tool": tool}
+
+    async def runner(argv, *, stdin=None, timeout, env=None, max_stdout=None):
+        ctx.calls.append((list(argv), stdin))
+        if argv[1:3] == ["session", "send"]:
+            record(asked)
+            return RunResult(0, {**SENT, "session_id": PI_SID}, 1, "", False)
+        return RunResult(0, garbage, 1, "", False)
+    ctx.run = runner
+    ctx.pane = Pane()
+    ctx.run_text = ctx.pane.run_text
+    chat = f"chat:{PI_SID}"
+    assert run(send(ctx, session, "Status?", chat_id=chat, op="message"))["state"] == "sent"
+    (row,) = rows(ctx)
+    state = json.loads(row["baseline"])["state"]
+    assert json.loads(row["baseline"])["own_way"] is True and isinstance(state["after"], str)
+    assert run(match_replies(ctx, NOW + 5)) == 0                     # the prompt alone
+    record(asked, *working)
+    assert run(match_replies(ctx, NOW + 10)) == 0                    # at work: words, and the turn not over
+    record(asked, *working, done)
+    assert run(match_replies(ctx, NOW + 15)) == 1                    # the turn's end: the reply, at this poll
+    (row,) = rows(ctx)
+    assert row["state"] == "replied"
+    (reply,) = [message for message in messages(ctx, chat) if message["from"] == "agent"]
+    assert reply["text"] == "All quiet."
+    assert [argv[1:3] for argv, _ in ctx.calls] == [["session", "send"]]   # the record alone was read
+
+
+def test_a_record_that_cannot_be_read_at_a_poll_is_read_again_and_never_the_panes_last_line(tmp_path):
+    ctx, session, record = pi_ctx(tmp_path, tool="claude")
+    typing(ctx, record, {**SENT, "session_id": PI_SID}, prompt("Status?"))
+    assert run(send(ctx, session, "Status?", chat_id=f"chat:{PI_SID}", op="message"))["state"] == "sent"
+    calls = len(ctx.calls)
+    record().unlink()                                                # the transcript gone for a moment
+    assert run(match_replies(ctx, NOW + 5)) == 0 and rows(ctx)[0]["state"] == "sent"
+    assert len(ctx.calls) == calls                                   # and agent-deck is not asked in its place
+    conductor._POLL_FAILED.clear()
+    record(prompt("Status?"), asst(said_block("All quiet."), "msg_3", stop="end_turn"))
+    assert run(match_replies(ctx, NOW + 70)) == 1
+
+
+def test_words_whose_turn_the_record_cannot_say_is_over_wait_for_the_listing_to_show_the_session_at_rest(tmp_path):
+    ctx, session, record = pi_ctx(tmp_path, tool="claude")
+    typing(ctx, record, {**SENT, "session_id": PI_SID}, prompt("Status?"))
+    assert run(send(ctx, session, "Status?", chat_id=f"chat:{PI_SID}", op="message"))["state"] == "sent"
+    record(prompt("Status?"), asst(said_block("All quiet."), "msg_3"))   # no word on how the message stopped
+    ctx.clock.t = NOW + 5
+    assert run(match_replies(ctx, NOW + 5)) == 0                     # seen once
+    ctx.clock.t = NOW + 10
+    assert run(match_replies(ctx, NOW + 10)) == 0                    # the same, but no listing since
+    ctx.catalog.hosts = lambda: {"hera": HostState(True, 0.0, float(NOW + 12))}
+    ctx.clock.t = NOW + 15
+    assert run(match_replies(ctx, NOW + 15)) == 1

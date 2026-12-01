@@ -151,6 +151,7 @@ session), and when the chat is not stored, which the gateway can then not tell.
 """
 import asyncio
 import copy
+import hashlib
 import json
 import sqlite3
 from collections.abc import Awaitable, Callable, Iterable
@@ -455,10 +456,13 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     In this order, each a refusal with nothing typed: the session's own question is open, by the reading that the
     gateway keeps of a Pi or a Claude session (`menu`: text typed then would go into the question's box); a Pi
     session is working (`working`); a writer of the discussion route stands before the send (`_other_writer`); the
-    session's last response cannot be read (`session_changed`), since the reply is known by its being another
-    (`_own_poll`); the write is no longer wanted, or the kill switch or the breaker is set (`_baselined`). The
-    baseline kept is that last response's time and version, marked `own_way`, with the Claude conversation that
-    the catalog names, for the fresh-context divider.
+    session keeps no record that the gateway reads and its last response cannot be read (`session_changed`),
+    since the reply is known by its being another (`_own_poll`); the write is no longer wanted, or the kill switch
+    or the breaker is set (`_baselined`). The baseline kept is marked `own_way`, with the Claude conversation that
+    the catalog names, for the fresh-context divider, and says where the reply will be looked for: for a session
+    whose own record the gateway reads, a Pi session's file or a Claude session's transcript, the mark of the
+    line that the record ended with (`record_mark`), and agent-deck's `session output` is not called at all; for
+    any other, that last response's time and version.
 
     Then agent-deck's send, once, and its answer read as ever (`_outcome`). A Pi session's is sent without
     agent-deck's guard of the input prompt (`send_argv`), and agent-deck cannot say that a Pi session took its
@@ -480,11 +484,18 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     if writer is not None:
         log_event("conductor.one_writer", send=send_id, op=attempt.op, cause=writer)
         return _settle(ctx, send_id, attempt, "refused", _ONE_WRITER, ctx.clock.now())
-    said = await read_output(ctx.cfg, ctx.run, current, None)
-    if said.outcome != "read":
-        log_event("conductor.no_baseline", session=attempt.session_id, op=attempt.op, way="own")
-        return _settle(ctx, send_id, attempt, "refused", "session_changed", ctx.clock.now())
-    typed = await _prompts(ctx, current, text)
+    # The session's own record first: where the gateway reads it, the reply is known from it (`_own_poll`), by the
+    # line that it ended with before the send. Else agent-deck's reading of the last response, as before.
+    recorded = await _record_lines(ctx, current)
+    if recorded is None:
+        said = await read_output(ctx.cfg, ctx.run, current, None)
+        if said.outcome != "read":
+            log_event("conductor.no_baseline", session=attempt.session_id, op=attempt.op, way="own")
+            return _settle(ctx, send_id, attempt, "refused", "session_changed", ctx.clock.now())
+        typed, stood = None, {"at": said.timestamp, "version": said.version}
+    else:
+        typed = await asyncio.to_thread(prompts_of, recorded, current.tool, text)
+        stood = {"at": None, "version": None, _AFTER: record_mark(recorded)}
     terminal, idle = _pi_terminal(ctx, current), None
     if terminal is not None:
         # A Pi session's pane, looked at before a key: its idle dialog standing already takes letters as its own
@@ -494,7 +505,7 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
         if idle:
             return _settle(ctx, send_id, attempt, "refused", "menu", ctx.clock.now())
     baseline = {_OWN_WAY: True, "identity": {"thread": current.claude_session_id},
-                "state": {"at": said.timestamp, "version": said.version}, **_OWN_WRITE_MARK[own_write]}
+                "state": stood, **_OWN_WRITE_MARK[own_write]}
     refused = _baselined(ctx, send_id, attempt, baseline, wanted, own_way=True)
     if refused is not None:
         return _settle(ctx, send_id, attempt, "refused", refused, ctx.clock.now())
@@ -554,6 +565,97 @@ async def _idle_enter(terminal: "Terminal", send_id: str) -> bool:
     return False
 
 
+_AFTER = "after"  # the key of an own way's baseline state that holds the record's mark (`record_mark`)
+# How a Claude message says that it ended (`stop_reason`): the turn's last, and one that a tool's result follows.
+_CLAUDE_ENDED = ("end_turn", "stop_sequence", "max_tokens", "refusal")
+_CLAUDE_GOES_ON = ("tool_use", "pause_turn")
+MARK_HEX = 32
+
+
+def _line_mark(line: bytes | str) -> str:
+    raw = line if isinstance(line, bytes) else line.encode("utf-8", "replace")
+    return hashlib.sha256(raw.strip()).hexdigest()[:MARK_HEX]
+
+
+def record_mark(lines: list) -> str | None:
+    """The mark of where a session's own record ends: a digest of its last line that holds anything; None for a
+    record with no such line. A send keeps it, and what the record holds after that line is what came of the
+    send (`reply_of`)."""
+    for line in reversed(lines):
+        if line.strip():
+            return _line_mark(line)
+    return None
+
+
+def _said(content: object) -> str:
+    """The words of a message's content: itself where it is text, and else its `text` blocks, one after another."""
+    if isinstance(content, str):
+        return content
+    return "".join(block["text"] for block in content if isinstance(block, dict) and block.get("type") == "text"
+                   and isinstance(block.get("text"), str)) if isinstance(content, list) else ""
+
+
+def reply_of(lines: list, tool: str | None, text: str, after: str | None) -> tuple[str | None, bool | None] | None:
+    """What a session's own record says in answer to John's `text`, from the lines of its end (`_record_lines`).
+
+    The answer is looked for after the first prompt of exactly `text` (`prompts_of`) that follows the line marked
+    `after`, the line that the record ended with before the send (`record_mark`); where that line is no longer
+    among those read, every line read is after it, and so with no mark. None while there is no such prompt. Else
+    `(said, over)`: `said`, the words of the last message of the assistant's that says anything between that
+    prompt and the next prompt, None while there is none; and `over`, whether the turn has ended: True once
+    another prompt follows, once the assistant's last message says that it stopped, and no tool's result follows
+    it (a Pi message's `stopReason` other than `toolUse`; a Claude message's `stop_reason` of `_CLAUDE_ENDED`),
+    or once Claude Code wrote the turn's duration; False while the last message asks for a tool or a tool's
+    result is the last line; and None where the last message gives no word on how it stopped, so that the record
+    cannot say.
+
+    A Claude message's blocks are a line each under one `message.id`: their words are one message's. A
+    sidechain's lines, and every line that is neither a prompt, a message of the assistant's nor a tool's
+    result, say nothing; a line that is no JSON is passed over."""
+    wanted = text.strip()
+    marks = [_line_mark(line) for line in lines] if after is not None else []
+    start = max((index + 1 for index, mark in enumerate(marks) if mark == after), default=0)
+    asked, said, over, last_id = False, None, False, None
+    for line in lines[start:]:
+        try:
+            entry = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(entry, dict):
+            continue
+        kind = entry.get("type")
+        if asked and tool == "claude" and kind == "system" and entry.get("subtype") == "turn_duration":
+            over = True
+            continue
+        message = entry.get("message")
+        if not isinstance(message, dict) or kind != ("message" if tool == "pi" else message.get("role")) \
+                or (tool == "claude" and (entry.get("isSidechain") is True or entry.get("isMeta") is True)):
+            continue
+        role, content = message.get("role"), message.get("content")
+        result = role == "toolResult" or (role == "user" and isinstance(content, list) and any(
+            isinstance(block, dict) and block.get("type") == "tool_result" for block in content))
+        if role == "user" and not result:
+            if asked:
+                return said, True  # the next prompt: the turn that answered this one is over
+            asked = _said(content).strip() == wanted
+        elif not asked:
+            continue
+        elif result:
+            over = False
+        elif role == "assistant":
+            words = _said(content)
+            if words.strip():
+                same = tool == "claude" and last_id is not None and message.get("id") == last_id
+                said = (said or "") + words if same and said is not None else words
+            last_id = message.get("id") if tool == "claude" and words.strip() else last_id
+            stopped = message.get("stopReason" if tool == "pi" else "stop_reason")
+            if tool == "pi":
+                over = None if not isinstance(stopped, str) else stopped != "toolUse"
+            else:
+                over = True if stopped in _CLAUDE_ENDED else False if stopped in _CLAUDE_GOES_ON else None
+    return (said, over) if asked else None
+
+
 def prompts_of(lines: list, tool: str | None, text: str) -> int:
     """How many prompts of exactly `text`, the white space at its ends apart, the lines of a session's own record
     hold: a Pi session file's `message` entries of the role `user`, by the text of their content; a Claude
@@ -580,10 +682,10 @@ def prompts_of(lines: list, tool: str | None, text: str) -> int:
     return found
 
 
-async def _prompts(ctx: Context, session: Session, text: str) -> int | None:
-    """How many prompts of `text` the session's own record holds now (`prompts_of`), read afresh as the gateway's
-    answer to a session's question reads it (`executors.native.read_now`); None for a session of a tool that keeps
-    none that the gateway reads, and where no line of it could be read."""
+async def _record_lines(ctx: Context, session: Session) -> list | None:
+    """The lines of the end of the session's own record, read afresh as the gateway's answer to a session's
+    question reads it (`executors.native.read_now`): a Pi session's file, a Claude session's transcript; None for
+    a session of a tool that keeps none that the gateway reads, and where no line of it could be read."""
     from agent_inbox.executors.native import read_now  # the executor of a session's own question
     if session.tool not in _RECORDED:
         return None
@@ -595,7 +697,14 @@ async def _prompts(ctx: Context, session: Session, text: str) -> int | None:
     reading, lines = await read_now(ctx, session, destination)
     if not lines and reading.state == "unknown":
         return None
-    return await asyncio.to_thread(prompts_of, lines, session.tool, text)
+    return lines
+
+
+async def _prompts(ctx: Context, session: Session, text: str) -> int | None:
+    """How many prompts of `text` the session's own record holds now (`prompts_of`, `_record_lines`); None where
+    no line of it could be read."""
+    lines = await _record_lines(ctx, session)
+    return None if lines is None else await asyncio.to_thread(prompts_of, lines, session.tool, text)
 
 
 async def _typed_since(ctx: Context, session: Session, text: str, before: int) -> bool:
@@ -624,34 +733,56 @@ def _own(row: sqlite3.Row) -> bool:
 
 
 async def _own_poll(ctx: Context, row: sqlite3.Row) -> dict:
-    """One poll of a send made by the gateway's own way, in the form that the copy's poll answers in (`_match`): the
-    session's last response, read by agent-deck (`sources.read_output`).
+    """One poll of a send made by the gateway's own way, in the form that the copy's poll answers in (`_match`).
 
-    The reply is a response other than the one that stood before the send, by its time, that says something,
-    once the session's turn is over: the catalog lists the session, not `running`, by a listing of its host got
-    after this response was first seen, and the response is still that one. Until then the poll is pending, and
-    keeps what it saw; a read that fails is a poll that failed, made again later (`LAUNCHER_FAILED`). What stood
-    before the send and has not changed says nothing: a session that answers nothing is held after its hour, as
-    any send is."""
+    **The session's own record first.** A send whose baseline holds the record's mark (`_own_way`) is answered
+    from that record alone, read afresh (`_record_lines`): the words that follow John's prompt there
+    (`reply_of`) are the reply as soon as the record says that the turn has ended, which is the poll after the
+    session stops. While the record holds no words yet, or the turn goes on, the poll is pending. Where the
+    record cannot say whether the turn is over, the words are the reply once a later poll finds them unchanged
+    and the catalog lists the session, not `running`, by a listing of its host got after they were first seen.
+    A record that cannot be read is a poll that failed, made again later (`LAUNCHER_FAILED`): agent-deck's
+    `session output` is never asked in its place, since where it finds no transcript it answers with the pane's
+    last line and no time (the gateway under launchd has no `CLAUDE_CONFIG_DIR`), which is no reply.
+
+    **Else the session's last response, read by agent-deck** (`sources.read_output`), for a session of a tool
+    that keeps no record the gateway reads. The reply is a response other than the one that stood before the
+    send, by its time, that says something, once the session's turn is over by the same listing rule. Until
+    then the poll is pending, and keeps what it saw; a read that fails is a poll that failed. What stood before
+    the send and has not changed says nothing: a session that answers nothing is held after its hour, as any
+    send is."""
     baseline = json.loads(row["baseline"])
     state = baseline["state"]
     session = None if ctx.catalog is None else ctx.catalog.session(row["session_id"])
     if session is None:
         return dict(LAUNCHER_FAILED)
-    said = await read_output(ctx.cfg, ctx.run, session, None)
-    if said.outcome != "read":
-        return dict(LAUNCHER_FAILED)
-    if said.timestamp is None or said.timestamp == state.get("at") or not (said.content or "").strip():
-        return {"outcome": "pending", "state": {**state, "seen": None}}
+    if _AFTER in state:
+        lines = await _record_lines(ctx, session)
+        if lines is None:
+            return dict(LAUNCHER_FAILED)
+        found = await asyncio.to_thread(reply_of, lines, session.tool, row["prompt"], state[_AFTER])
+        content, over = (None, False) if found is None else found
+        if not (content or "").strip() or over is False:
+            return {"outcome": "pending", "state": {**state, "seen": None}}
+        if over:
+            return {"outcome": "completed", "content": content}
+        version, timestamp = hashlib.sha256(content.encode("utf-8", "replace")).hexdigest()[:MARK_HEX], None
+    else:
+        said = await read_output(ctx.cfg, ctx.run, session, None)
+        if said.outcome != "read":
+            return dict(LAUNCHER_FAILED)
+        if said.timestamp is None or said.timestamp == state.get("at") or not (said.content or "").strip():
+            return {"outcome": "pending", "state": {**state, "seen": None}}
+        content, version, timestamp = said.content, said.version, said.timestamp
     now, seen = ctx.clock.now(), state.get("seen")
-    if not (isinstance(seen, list) and len(seen) == 3 and seen[:2] == [said.version, said.timestamp]):
-        return {"outcome": "pending", "state": {**state, "seen": [said.version, said.timestamp, now]}}
+    if not (isinstance(seen, list) and len(seen) == 3 and seen[:2] == [version, timestamp]):
+        return {"outcome": "pending", "state": {**state, "seen": [version, timestamp, now]}}
     listed = ctx.catalog.hosts().get(session.host)
     over = (session.status != "running" and listed is not None and listed.listed_at is not None
             and listed.listed_at > seen[2])
     if not over:
         return {"outcome": "pending", "state": state}
-    return {"outcome": "completed", "content": said.content}
+    return {"outcome": "completed", "content": content}
 
 
 async def _other_writer(ctx: Context, session_id: str) -> str | None:
