@@ -526,6 +526,11 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     expect([withId(drawn, "escape-reason").length, textOf(why), why.props.class]).toEqual([1, "Needs the pane for now", "option-reason item-escapes-reason"]);
     expect(["escape-reply", "escape-chat"].map((id) => byTestId(drawn, id).props["aria-describedby"])).toEqual([why.props.id, why.props.id]);
     expect((all(drawn, (el) => el.props.class === "item-escapes")[0]!.children as El[]).at(-1)).toBe(why);
+    // A live Reply for a typed answer stands alone: the Chat hera greys there, and its reason, are not drawn (John's word of 2026-11-30).
+    const typed = barOf(screenOf({ ...two, escapes: { ...two.escapes, reply: { enabled: true, via: "native-text", reason: null },
+      chat: { enabled: false, via: null, reason: "A typed answer: answer at the terminal" } } }), actions);
+    expect([byTestId(typed, "escape-reply").props.disabled, withId(typed, "escape-chat").length, withId(typed, "escape-reason").length,
+      all(typed, (el) => el.props.class === "option-reason").length]).toEqual([undefined, 0, 0, 0]);
     // Two reasons that differ stand each under its own escape, as one alone does.
     const esc = (reason: string) => ({ title: "x", enabled: false, reason });
     expect([sharedEscapeReason([esc("a"), esc("b"), null]), sharedEscapeReason([esc("a"), null, null]), sharedEscapeReason([null, esc("a"), esc("a")])]).toEqual([null, null, "a"]);

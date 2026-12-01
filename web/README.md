@@ -5507,7 +5507,10 @@ offers are this client's.
   `placeholder_text` and the rest) keep the sheet open on the text with
   their line and bind nothing; a receipt `refused` puts the text back
   for another try, and `uncertain` does not. Where Reply is not enabled,
-  the greyed Reply and its one reason line stay as they were.
+  the greyed Reply and its one reason line stay as they were. Where it
+  is live, the Chat that hera greys on such an item is left out of the
+  bar with its reason (`answerBar`): under the two buttons the line `A
+  typed answer: answer at the terminal` read as if typing were off.
 - **Previews (C8.16).** An option's preview comes in the context as a
   fenced block, which keeps its lines and scrolls sideways in itself, so
   that the page is never wider than the window.

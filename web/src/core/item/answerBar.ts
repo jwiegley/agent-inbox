@@ -12,6 +12,7 @@ import { hasUnknownValues } from "../wire/item";
 import type { Answer, Escape, Item, ItemOption } from "../wire/item";
 import { deviceCanAct, isRefusing } from "./canAct";
 import { chatAction, replyAction } from "./escapeAction";
+import { isTypedAnswer } from "./replyText";
 
 // One option as a button: on the answer bar, in its "More options" sheet, and
 // in the scrolling Options block (S6.2 to S6.4).
@@ -220,7 +221,9 @@ function settledLine(item: Item): string {
 //    exactly when replyAction gives it an action: a steward's condition or
 //    the router's free text (C1.2). Chat is enabled exactly when chatAction
 //    gives it one: the conductor or a discussion, Chat about this or No, then
-//    chat (C1.2, C3.3). More is enabled only when the gateway enables it and
+//    chat (C1.2, C3.3). Beside a live Reply for a typed answer (C8.19) a
+//    disabled Chat is left out, its reason with it, so that the one live
+//    control stands alone. More is enabled only when the gateway enables it and
 //    its `via` is the conductor. An enabled escape the app does not carry
 //    out, a `via` the contracts list for it or none, shows disabled with
 //    `Needs the pane for now`; a disabled one keeps the gateway's reason. A
@@ -250,7 +253,11 @@ export function answerBar(item: Item, shownVersion: Item | null, size: TypeSize,
     return { type: "stewardNotReady", reason: first.disabled_reason ?? L.answerInThePane, buttons, more, style: styleOf(buttons, size) };
   if (local.queued.has(item.id)) return { type: "settled", line: local.reviewLines.get(item.id) ?? L.queued };
   const submits = item.form !== null && item.form.review && options.length === 1;
-  return { type: "options", buttons, moreSheet: options.length > 4 ? options.map(barButton) : null, reply: replyButton(item), chat: chatButton(item),
+  // Where a typed answer's Reply is live (C8.19), a Chat that is disabled is left out with its reason: under the two
+  // buttons hera's line for the greyed Chat, `A typed answer: answer at the terminal`, read as if typing were off.
+  const reply = replyButton(item), chat = chatButton(item);
+  const chatShown = reply !== null && reply.enabled && isTypedAnswer(item) && chat !== null && !chat.enabled ? null : chat;
+  return { type: "options", buttons, moreSheet: options.length > 4 ? options.map(barButton) : null, reply, chat: chatShown,
     more, style: styleOf(buttons, size), armed: isRiskyOrProtected(item), ...(submits ? { submit: true as const } : {}) };
 }
 

@@ -519,7 +519,8 @@ test("aTypedAnswerGoesFromTheReplySheetAsOneLine", async ({ fresh, guard }) => {
   const seen = watch(fresh);
   const page = await paired(fresh, "typed");
   const poll = sample("c17-poll");
-  await join(page, [await digested({ ...poll, escapes: { ...objectOf(poll["escapes"]), reply: { enabled: true, via: "native-text", reason: null } } })]);
+  await join(page, [await digested({ ...poll, escapes: { ...objectOf(poll["escapes"]), reply: { enabled: true, via: "native-text", reason: null },
+    chat: { enabled: false, via: null, reason: "A typed answer: answer at the terminal" } } })]);
   const secret = "Not sent: the answer looks like it holds a secret; type it at the terminal";
   const answers: { status: number; body: Record<string, unknown> }[] = [
     { status: 422, body: { error: { code: "secret_text", reason: secret, args: {}, retry_after_s: null } } },
@@ -537,6 +538,9 @@ test("aTypedAnswerGoesFromTheReplySheetAsOneLine", async ({ fresh, guard }) => {
   await open(page, rowOf(page, POLL), "options");
   const reply = page.getByTestId("escape-reply"), field = page.getByTestId("sheet-text"), line = page.getByTestId("sheet-line"), send = page.getByTestId("sheet-send");
   await expect(reply).toBeEnabled();
+  // The live Reply stands alone: the Chat hera greys on such an item, and its reason, are not drawn under it.
+  await expect(page.getByTestId("escape-chat")).toHaveCount(0);
+  await expect(page.getByTestId("item").locator(".option-reason")).toHaveCount(0);
   await reply.click();
   await expect(page.getByTestId("sheet-hint")).toHaveText("One line, at most 500 characters");
   // Two lines: refused on the device, the text kept, nothing sent.

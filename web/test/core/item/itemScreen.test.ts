@@ -738,6 +738,24 @@ describe("ItemScreenContractTests.swift", () => {
     expect(L.needsThePaneForNow).toBe(NOT_CARRIED);
   });
 
+  // John's word of 2026-11-30, from the live page: on an item whose Reply is live for a typed answer (C8.19), hera's
+  // reason for the greyed Chat, `A typed answer: answer at the terminal`, stood under the Reply and Chat buttons and
+  // read as if typing were off. Where a typed answer's Reply is live, a Chat that hera disables is left out of the
+  // bar, its reason with it: the one live control stands alone. A Chat that is enabled stays, and where Reply is
+  // greyed too the two stand with their one reason as before.
+  it("aLiveTypedReplyStandsWithoutAGreyedChatAndItsReason", () => {
+    const typedAnswer = "A typed answer: answer at the terminal";
+    const live = panel(bar(escaping(poll(), { reply: escape(true, "native-text"), chat: escape(false, null, typedAnswer) })));
+    expect([live?.reply, live?.chat]).toEqual([escapeButton("Reply", true, null), null]);
+    const both = panel(bar(escaping(poll(), { reply: escape(false, null, typedAnswer), chat: escape(false, null, typedAnswer) })));
+    expect([both?.reply, both?.chat]).toEqual([escapeButton("Reply", false, typedAnswer), escapeButton("Chat", false, typedAnswer)]);
+    const chatToo = panel(bar(escaping(poll(), { reply: escape(true, "native-text"), chat: escape(true, "router-chat") })));
+    expect([chatToo?.reply?.enabled, chatToo?.chat?.enabled]).toEqual([true, true]);
+    // The router's Reply beside a greyed Chat is as it was.
+    const router = panel(bar(escaping(poll(), { reply: escape(true, "router-text"), chat: escape(false, null, "Needs the pane for now") })));
+    expect([router?.reply?.enabled, router?.chat]).toEqual([true, escapeButton("Chat", false, "Needs the pane for now")]);
+  });
+
   it("chatIsEnabledWhereTheAppCarriesIt", () => {
     const table: [Escape | null, EscapeButton | null][] = [
       [null, null],
