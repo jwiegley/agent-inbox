@@ -985,3 +985,76 @@ def test_one_command_names_no_more_sessions_than_its_output_bound_has_room_for(t
 
 def test_no_shell_is_missing_here():
     assert SHELLS and sys.platform
+
+
+# A Code Mode session (C8.20): the call is made from a script, and the transcript holds no `AskUserQuestion` line
+# until after the answer. What it holds, as a real one had it: an assistant's `REPL` call whose code calls
+# `tools.AskUserQuestion`, its result `asyncDispatched`, a `Poll`; and after the answer a virtual pair.
+
+CODE = ("const r8 = await tools.AskUserQuestion({questions: [\n  {question: 'Which store?', header: 'Store', "
+        "multiSelect: false, options: [\n    {label: 'SQLite', description: 'One file.'},\n    {label: 'Postgres'},"
+        "\n  ]},\n]});\nr8.answers")
+
+
+def repl(call_id="toolu_r", code=CODE, mid="msg_r", **more):
+    return asst({"type": "tool_use", "id": call_id, "name": "REPL", "input": {"code": code, "description": "Ask"}},
+                mid, stop="tool_use", **more)
+
+
+def dispatched(call_id="toolu_r", code=CODE, *, is_async=True):
+    made = {"code": code, "result": "(dispatched #8)", "stdout": "", "stderr": "", "evalId": 8,
+            "asyncDispatched": is_async}
+    return {"parentUuid": "p", "isSidechain": False, "type": "user", "sessionId": CLAUDE_ID, "uuid": "u",
+            "timestamp": AT, "toolUseResult": made,
+            "message": {"role": "user", "content": [{"tool_use_id": call_id, "type": "tool_result",
+                                                     "content": "(dispatched #8)", "is_error": False}]}}
+
+
+def poll(mid="msg_r"):
+    return asst({"type": "tool_use", "id": "toolu_p", "name": "Poll", "input": {}}, mid, stop="tool_use")
+
+
+def virtual(answers=None, call_id="repl_0814"):
+    """The pair that the transcript gains once the dialog is answered: the call, and its result."""
+    questions = [{"question": "Which store?", "header": "Store", "multiSelect": False,
+                  "options": [{"label": "SQLite", "description": "One file."}, {"label": "Postgres"}]}]
+    called = asst({"type": "tool_use", "id": call_id, "name": "AskUserQuestion", "input": {"questions": questions}},
+                  "msg_v", stop="stop_sequence", isVirtual=True)
+    result = {"parentUuid": "p", "isSidechain": False, "type": "user", "sessionId": CLAUDE_ID, "uuid": "u",
+              "timestamp": AT, "isVirtual": True,
+              "toolUseResult": {"questions": questions, "answers": answers or {"Which store?": "SQLite"},
+                                "annotations": {}},
+              "message": {"role": "user", "content": [{"tool_use_id": call_id, "type": "tool_result",
+                                                       "content": "answered"}]}}
+    return [called, result]
+
+
+def test_a_script_that_asks_is_no_pending_call_but_is_known_as_a_dispatch():
+    from agent_inbox.readers.claudenative import Dispatch
+    reading = judged(prompt(), repl(), dispatched(), poll())
+    assert reading.state != "pending" and reading.asked is None      # no `AskUserQuestion` line to read
+    assert reading.dispatch == Dispatch("toolu_r", 1796004600.0, CODE, 0)
+    assert judged(prompt(), repl()).dispatch is None                 # not known to have been dispatched yet
+    assert judged(prompt(), repl(), dispatched(is_async=False)).dispatch is None   # it ran, and returned
+    assert judged(prompt(), repl(code="const a = 1;"), dispatched(code="const a = 1;")).dispatch is None
+    assert judged(prompt(), asst(ask())).dispatch is None and judged(prompt()).dispatch is None
+
+
+def test_the_dispatch_counts_the_answers_that_the_transcript_has_gained_and_ends_with_its_turn():
+    asked = [prompt(), repl(), dispatched(), poll()]
+    assert judged(*asked, *virtual()).dispatch.answered == 1         # one dialog answered: the script may ask again
+    assert judged(*asked, *virtual(), *virtual(call_id="repl_2")).dispatch.answered == 2
+    assert judged(*asked, *virtual()).state != "pending"             # the virtual call is answered by its result
+    over = judged(*asked, *virtual(), asst(text("Done."), "msg_e", stop="end_turn"))
+    assert over.dispatch is None and over.state == "none"
+    assert judged(*asked, prompt("Never mind.")).dispatch is None    # a prompt ends it too
+    again = judged(*asked, *virtual(), repl("toolu_r2", mid="msg_r2"), dispatched("toolu_r2"))
+    assert (again.dispatch.call_id, again.dispatch.answered) == ("toolu_r2", 0)   # the newest script that asks
+    assert judged(*asked, repl("toolu_s", mid="msg_s", sidechain=True)).dispatch.call_id == "toolu_r"
+
+
+def test_a_dispatch_is_read_from_a_tail_and_never_from_code_too_long_to_hold():
+    from agent_inbox.readers.claudenative import CODE_MOST
+    assert judged(repl(), dispatched(), poll(), whole=False).dispatch.call_id == "toolu_r"
+    long = CODE + " " * CODE_MOST
+    assert judged(prompt(), repl(code=long), dispatched(code=long)).dispatch is None

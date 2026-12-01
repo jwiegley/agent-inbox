@@ -39,6 +39,10 @@ while the call's item or a card stands, and does not come back with the question
 at the step that the store keeps for it (`formsteps`): the reading says only that the call is pending, and the
 executor, which alone looks at the screen, keeps where the dialog stands.
 
+**A Code Mode session's question** (C8.20) comes to this mixin as any pending call does: the reader has read its
+dialog from the terminal's screen, under the transcript's word that a script which asks is running, and gives it as
+a reading `pending` whose call is marked so (`readers.pinative.PiNative._screened`). Nothing here looks at a screen.
+
 **What withdraws it** (rule 13). A reading that shows the item's call pending no more, `none`, or `pending` with
 another call, closes it `Answered at the terminal`: the call's result is in the file, an answer or a cancel, or the
 session has gone on. A reading of `unknown`, and none, close nothing. An item that left so comes back when a later

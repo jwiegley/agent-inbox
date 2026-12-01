@@ -21,6 +21,9 @@ from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.vocab import ANSWER_IN_PANE, NO_TERMINAL, SEVERAL_CHOICES, SEVERAL_QUESTIONS
 
 MULTIPLE = "More than one option may be chosen."  # said of a question whose `multiSelect` is true
+# The first line of the context of an item whose question was read from the terminal's screen (C8.20), so that John
+# knows which kind he is tapping: its words are what the dialog drew, and no transcript line said them.
+READ_FROM_SCREEN = "Read from the terminal's screen"
 
 
 def _listed(questions: tuple[Question, ...]) -> str:
@@ -131,7 +134,9 @@ def shape_claude_ask(session: Session, asked: Asked, *, positron_hosts: tuple[st
     no options of its own. A call whose input gave no question still says that one is open (NO_QUESTION). The
     previews of a single question's options are served in its context, under its header (`_previewed`): the
     dialog in the pane shows one beside the list, and the page has the context to show them all. Whether a tap
-    answers the item, and why not, is `answerable`'s to say. A call of several that the inbox answers a question
+    answers the item, and why not, is `answerable`'s to say. A question read from the terminal's screen, a Code
+    Mode session's (C8.20), says so as the first line of its context (READ_FROM_SCREEN), and takes no typed
+    answer. A call of several that the inbox answers a question
     at a time (`as_form`) is a form, at the step that `progress` says (`shape.piask.shape_form`; C8.18): each
     step's own context is its question's header and its options' previews."""
     if as_form(asked):
@@ -142,13 +147,14 @@ def shape_claude_ask(session: Session, asked: Asked, *, positron_hosts: tuple[st
     if len(asked.questions) == 1:
         only = asked.questions[0]
         ask, titled = _served(only.question), _titled(only.options)
-        context = "\n\n".join(filter(None, (_served(only.header), MULTIPLE if only.multiple else None,
+        context = "\n\n".join(filter(None, (f"*{READ_FROM_SCREEN}*" if asked.screen else None,
+                                            _served(only.header), MULTIPLE if only.multiple else None,
                                             _previewed(only)))) or None
     elif asked.questions:
         ask, context, titled = _served(asked.questions[0].question), _listed(asked.questions), []
     else:
         ask, context, titled = None, None, []
     # The dialog of one question has the row of a typed answer; the dialog with previews has none (C8.19).
-    typed = len(asked.questions) == 1 and not asked.questions[0].previews
+    typed = len(asked.questions) == 1 and not asked.questions[0].previews and not asked.screen
     return shape_native(session, asked.call_id, asked.asked_at, ask, context, titled, positron_hosts=positron_hosts,
                         first_seen=first_seen, needs=answerable(session, asked), typed=typed)

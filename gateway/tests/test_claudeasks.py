@@ -348,3 +348,21 @@ def test_a_question_whose_options_have_previews_takes_no_typed_answer_since_its_
     item = shaped(asked=Asked("toolu_q", None, (previewed,)))
     assert item["marks"]["needs_pane"] is None and all(option["enabled"] for option in item["options"])
     assert item["escapes"]["reply"] == {"enabled": False, "via": None, "reason": TYPED_ANSWER}
+
+
+# A question read from the terminal's screen (C8.20): a Code Mode session's, whose transcript holds no call.
+
+def test_an_item_read_from_the_screen_says_so_on_its_face_and_takes_no_typed_answer():
+    from agent_inbox.shape.claudeask import READ_FROM_SCREEN
+    seen = Asked("toolu_r#1", T0 - 30, (STORE,), screen=True)
+    item = shaped(asked=seen)
+    assert item["id"] == native_id(SID, "toolu_r#1") and item["native"]["tool_use_id"] == "toolu_r#1"
+    assert item["ask"] == "Which store?" and item["marks"]["needs_pane"] is None
+    assert [(one["label"], one["enabled"]) for one in item["options"]] == [("SQLite", True), ("Postgres", True)]
+    assert READ_FROM_SCREEN == "Read from the terminal's screen"
+    assert item["context"] == f"*{READ_FROM_SCREEN}*\n\nStore" and item["context_format"] == "markdown"
+    assert item["escapes"]["reply"] == {"enabled": False, "via": None, "reason": TYPED_ANSWER}
+    assert is_native(item) and shaped()["context"] == "Store"        # a call read from the transcript has no mark
+    # what the inbox does not answer when it is read from a screen is not shown from a screen at all
+    for questions in ((DAYS,), (STORE, STORE)):
+        assert answerable(CLAUDE, Asked("toolu_r#1", None, questions, screen=True)) is not None

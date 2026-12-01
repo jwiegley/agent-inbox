@@ -59,6 +59,9 @@ two tools is held in one place (`_Way`).
 `executors.nativetext`, with this module's terminal, which types them as one literal argument and never through a
 shell (`type_argv`, `REMOTE_TYPE`), and its write: `_send` hands it every answer that carries a text.
 
+**A Code Mode session's question** (C8.20), whose item was read from the terminal's screen, is answered by
+`executors.nativescreen`: the same arrows and Enter, under the transcript's word that its script still asks.
+
 **A call of several questions** (C8.18) is answered a question a tap by `executors.nativeform`, with this
 module's terminal, its keys, its record reads and its write: `_send` hands it every answer to an item that is a
 form.
@@ -543,6 +546,10 @@ async def _send(ctx: Context, item: dict, answer: dict) -> dict:
     except _Stop as stop:
         log_event("native.not_sent", target=item["id"], answer=answer["answer_id"], cause=stop.why)
         return _write(ctx, item["id"], answer, stop.outcome, ctx.clock.now(), why=stop.why)
+    if session.tool == "claude" and claudenative.SCREEN_MARK in item["native"]["tool_use_id"] \
+            and answer.get("text") is None:  # a Code Mode session's question, read from its screen (C8.20)
+        from agent_inbox.executors import nativescreen  # which builds on this module
+        return await nativescreen.send_choice(ctx, item, answer, session, terminal, destination)
     if answer.get("text") is not None:  # John's own words, typed into the question's box (C8.19)
         from agent_inbox.executors import nativetext  # which builds on this module
         return await nativetext.send_text(ctx, item, answer, session, terminal, destination)

@@ -117,6 +117,25 @@ class Question:
     unlisted: bool = False  # whether its input holds an option that is not listed here, one in no form of its own
 
 
+SCREEN_MARK = "#"  # between a script's call id and the number of its dialog, in the id of a call read from a screen
+REPL_TOOL = "REPL"  # the tool by which a Code Mode session runs a script
+REPL_ASK = "tools.AskUserQuestion("  # what a script that asks holds
+CODE_MOST = 64 * 1024  # the most characters of a script that is kept: a longer one is no dispatch that is read
+
+
+@dataclass(frozen=True)
+class Dispatch:
+    """A Code Mode session's script that asks (C8.20): the `REPL` call whose code calls `tools.AskUserQuestion`,
+    dispatched to run beside the conversation, in a turn that has not ended. The transcript holds no
+    `AskUserQuestion` line for its dialog until the dialog is answered. `call_id` is the `REPL` call's id,
+    `asked_at` the time of its line, `code` the script, and `answered` the answers that the transcript has gained
+    since, a virtual `AskUserQuestion` result each: the dialog that may be open now is the one after them."""
+    call_id: str
+    asked_at: float | None
+    code: str
+    answered: int
+
+
 @dataclass(frozen=True)
 class Asked:
     """One open `AskUserQuestion` call: its id, the time of its line where that can be read, and its questions,
@@ -125,6 +144,9 @@ class Asked:
     call_id: str
     asked_at: float | None
     questions: tuple[Question, ...]
+    # Whether the question was read from the terminal's screen, a Code Mode session's (C8.20): its words are then
+    # what the dialog drew, and its `call_id` the script's call with the dialog's number in it, `<id>#<n>`.
+    screen: bool = False
 
 
 def roots_of(cfg: "Config") -> tuple[Path, ...]:
@@ -171,6 +193,7 @@ def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
     doubt = False
     since_bad = 0  # the assistant's lines read since the line that could not be
     left = False
+    script: list | None = None  # the newest script that asks: [call id, time, code, dispatched, answers since]
     for line in lines:
         if len(line) <= LINE_MOST and _SPOKEN[bytes if isinstance(line, bytes) else str].search(line) is None:
             continue
@@ -189,10 +212,14 @@ def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
         content = message.get("content") if isinstance(message, dict) else None
         if kind == "user":
             if isinstance(content, list):
-                results.update(block["tool_use_id"] for block in content if isinstance(block, dict)
-                               and block.get("type") == "tool_result" and isinstance(block.get("tool_use_id"), str))
+                named = [block["tool_use_id"] for block in content if isinstance(block, dict)
+                         and block.get("type") == "tool_result" and isinstance(block.get("tool_use_id"), str)]
+                results.update(named)
+                script = _script_after(script, entry, named)
             elif not isinstance(content, str):
                 doubt, since_bad = True, 0
+            else:
+                script = None  # a prompt: the turn of the script that asked is over
             continue
         turn_id = message.get("id") if isinstance(message, dict) else None
         if not (isinstance(turn_id, str) and turn_id) or not isinstance(content, list):
@@ -205,14 +232,51 @@ def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
         seen = True
         since_bad += 1
         asked.update(_asked(entry, content))
+        script = _script_of(entry, content) or script
         if message.get("stop_reason") == "end_turn":
-            shown, doubt = True, False
+            shown, doubt, script = True, False, None
+    dispatch = Dispatch(script[0], script[1], script[2], script[4]) if script is not None and script[3] \
+        and not left else None
     if doubt:
-        return unknown("bad-line")
+        return Reading("unknown", None, "bad-line", dispatch)
     live = [one for call_id, one in asked.items() if call_id not in results]
     if live:
         return Reading("pending", live[0])
-    return NONE if left or shown else unknown("no-turn-start")
+    reading = NONE if left or shown else unknown("no-turn-start")
+    return reading if dispatch is None else Reading(reading.state, None, reading.cause, dispatch)
+
+
+def _script_of(entry: dict, content: list) -> list | None:
+    """The script that asks which an assistant's line calls, as `judge` keeps one: a `REPL` call whose code calls
+    `tools.AskUserQuestion`, not yet known to be dispatched; None where the line calls none. A virtual line calls
+    none: it is the transcript's own record of an answer."""
+    if entry.get("isVirtual") is True:
+        return None
+    at = entry.get("timestamp")
+    for block in content:
+        given = block.get("input") if isinstance(block, dict) and block.get("type") == "tool_use" \
+            and block.get("name") == REPL_TOOL and isinstance(block.get("id"), str) and block["id"] else None
+        code = given.get("code") if isinstance(given, dict) else None
+        if isinstance(code, str) and REPL_ASK in code and len(code) <= CODE_MOST:
+            return [block["id"], zoned_seconds(at) if isinstance(at, str) else None, code, False, 0]
+    return None
+
+
+def _script_after(script: list | None, entry: dict, named: list[str]) -> list | None:
+    """`script`, the script that asks as `judge` keeps it, after a `user` line that names the results `named`:
+    dispatched, where the line is the result of its call and says `asyncDispatched`; over, None, where that
+    result says anything else, the script having run and returned; and with one more answer where the line is
+    the virtual result of an `AskUserQuestion` call, which the transcript gains when a dialog is answered."""
+    if script is None:
+        return None
+    result = entry.get("toolUseResult")
+    if script[0] in named:
+        ran_beside = isinstance(result, dict) and result.get("asyncDispatched") is True
+        return [*script[:3], True, script[4]] if ran_beside else None
+    if script[3] and entry.get("isVirtual") is True and isinstance(result, dict) \
+            and isinstance(result.get("answers"), dict):
+        return [*script[:4], script[4] + 1]
+    return script
 
 
 def _asked(entry: dict, content: list) -> dict[str, Asked]:
@@ -492,6 +556,40 @@ def result_of(lines: Sequence[bytes] | Sequence[str], call_id: str) -> dict | No
                                                   for key, value in answers.items())):
             answers = None
         found = {"answers": answers, "error": block.get("is_error") is True}
+    return found
+
+
+def witnessed(code: str, question: Question) -> bool:
+    """Whether the script `code` holds the words of `question`, a question read from a screen (C8.20): its
+    question, its header and each option's label, verbatim, a quote that the script escapes read as the quote.
+    The script is not parsed: this is a second witness of words that a terminal drew, and no reading of them."""
+    plain = code.replace("\\'", "'").replace('\\"', '"')
+    words = (question.question, question.header, *(label for label, _ in question.options))
+    return bool(question.options) and all(isinstance(word, str) and word.strip() and word in plain
+                                          for word in words)
+
+
+def virtual_answers(lines: Sequence[bytes] | Sequence[str], call_id: str) -> list[dict]:
+    """The answers that the transcript has gained since the script's call `call_id`, a `REPL` call that asks
+    (C8.20), oldest first: the `toolUseResult` of each virtual `user` line after that call's line which holds
+    `questions` and `answers` in their form, as Claude Code writes one when a dialog of the script's is answered."""
+    found, after = [], False
+    for line in lines:
+        if len(line) <= LINE_MOST and _SPOKEN[bytes if isinstance(line, bytes) else str].search(line) is None:
+            continue
+        entry = _entry_of(line, LINE_MOST)
+        if entry is None or entry.get("isSidechain") is True:
+            continue
+        message = entry.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        if entry.get("type") == "assistant" and isinstance(content, list) and any(
+                isinstance(block, dict) and block.get("type") == "tool_use" and block.get("id") == call_id
+                for block in content):
+            found, after = [], True
+        result = entry.get("toolUseResult")
+        if after and entry.get("type") == "user" and entry.get("isVirtual") is True and isinstance(result, dict) \
+                and isinstance(result.get("answers"), dict) and isinstance(result.get("questions"), list):
+            found.append(result)
     return found
 
 

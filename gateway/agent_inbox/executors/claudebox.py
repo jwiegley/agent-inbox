@@ -65,6 +65,10 @@ class Row:
     number: int
     text: str
     selected: bool
+    # The row's own words as the dialog draws them, for a reader with no call to take them from (C8.20): the
+    # row's line, and under it its later lines, each joined by a space. They take no part in a comparison.
+    label: str = dataclasses.field(default="", compare=False)
+    description: str | None = dataclasses.field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -85,6 +89,9 @@ class Box:
     # The words that the typed answer's row holds, squeezed, its later lines with its first; None while it shows
     # its placeholder, FREEFORM, and for a dialog with no such row (C8.19).
     typed_text: str | None = None
+    # The header's and the question's own words as drawn, wrapped lines joined by a space (C8.20).
+    title: str = dataclasses.field(default="", compare=False)
+    question: str = dataclasses.field(default="", compare=False)
 
     def highlighted(self) -> int | None:
         """The number of the row that the pointer is on, an option's or one of the two after them; None where it
@@ -102,7 +109,8 @@ def read_box(screen: list[str]) -> Box | None:
     if not heads:
         return None
     at = heads[-1]
-    return _dialog(squeezed(_HEADER.fullmatch(screen[at])[1]), screen[at + 1:])
+    box = _dialog(squeezed(_HEADER.fullmatch(screen[at])[1]), screen[at + 1:])
+    return None if box is None else dataclasses.replace(box, title=_HEADER.fullmatch(screen[at])[1].strip())
 
 
 def _dialog(header: str, under: list[str]) -> Box | None:
@@ -122,18 +130,20 @@ def _dialog(header: str, under: list[str]) -> Box | None:
     if not asked or (any(barred) and not all(barred)) or (not any(barred) and (len(asked) != 1 or asked[0][0] == " ")):
         return None
     prompt = squeezed("".join(line[len(BAR):] if line.startswith(BAR) else line for line in asked))
+    words = " ".join((line[len(BAR):] if line.startswith(BAR) else line).strip() for line in asked)
     rest = list(lines)
     if rest and BOX_TOP in rest[0]:
         return _with_previews(header, prompt, rest)
     lines = iter(rest)
-    found: list[list] = []  # each [number, squeezed text, selected, the row's own words]
+    found: list[list] = []  # each [number, squeezed text, selected, the row's own words, its later lines]
     for line in lines:  # the rows, to the rule after them
         if _RULE.fullmatch(line):
             break
         if (row := _ROW.fullmatch(line)) is not None:
-            found.append([int(row[2]), squeezed(row[3]), row[1] == POINTER, row[3]])
+            found.append([int(row[2]), squeezed(row[3]), row[1] == POINTER, row[3], []])
         elif (more := _MORE.fullmatch(line)) is not None and found:
             found[-1][1] += squeezed(more[1])
+            found[-1][4].append(more[1].strip())
         else:
             return None
     else:
@@ -150,9 +160,10 @@ def _dialog(header: str, under: list[str]) -> Box | None:
     if last[3] != CHAT or int(last[2]) != typed[0] + 1:
         return None
     pointed = [row[0] for row in (*found, typed) if row[2]] + ([int(last[2])] if last[1] == POINTER else [])
-    words = None if typed[3] == FREEFORM and typed[1] == squeezed(FREEFORM) else typed[1]
-    return Box(header, prompt, tuple(Row(number, text, selected) for number, text, selected, _ in found), typed[0],
-               int(last[2]), tuple(pointed), typed_text=words)
+    held = None if typed[3] == FREEFORM and typed[1] == squeezed(FREEFORM) else typed[1]
+    rows = tuple(Row(number, text, selected, own.strip(), " ".join(later) or None)
+                 for number, text, selected, own, later in found)
+    return Box(header, prompt, rows, typed[0], int(last[2]), tuple(pointed), typed_text=held, question=words)
 
 
 def _with_previews(header: str, prompt: str, lines: list[str]) -> Box | None:
@@ -306,6 +317,19 @@ def reviewed(tabs: Tabs, questions: tuple[Question, ...]) -> tuple[str, ...] | N
             return None
         answers.append(labels[0])
     return tuple(answers)
+
+
+def asked_on(box: Box | None) -> Question | None:
+    """The question that the dialog `box` asks, by its own words as it draws them, for a session whose transcript
+    holds no call to read them from (C8.20): its question, its header, and each option's label, the row's own
+    line, with its description, the lines under it. None for no dialog, for one with previews, whose rows hold
+    no description and whose other previews no screen shows, and for one whose typed answer's row holds words.
+    A label long enough to wrap cannot be told from a description here: whoever uses the question holds it to
+    another witness of its words."""
+    if box is None or box.preview or box.typed is None or box.typed_text is not None or not box.rows \
+            or not box.title or not box.question:
+        return None
+    return Question(box.question, box.title, tuple((row.label, row.description) for row in box.rows), False)
 
 
 def fits(box: Box, question: Question) -> str | None:

@@ -51,7 +51,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from agent_inbox.clock import zoned_seconds
-from agent_inbox.ids import SESSION_ID
+from agent_inbox.ids import SESSION_ID, TMUX_NAME
 from agent_inbox.logrule import log_event
 from agent_inbox.readers.catalog import LOCAL_PERIOD_S, REMOTE_TIMEOUT_S, Session
 from agent_inbox.readers.run import RunResult
@@ -106,10 +106,13 @@ class Asked:
 
 @dataclass(frozen=True)
 class Reading:
-    """What one read of a session's file says: `pending` with the call, `none`, or `unknown` with why."""
+    """What one read of a session's file says: `pending` with the call, `none`, or `unknown` with why. `dispatch`
+    is a Claude transcript's alone: the script of a Code Mode session that asks, where one stands unfinished
+    (`readers.claudenative.Dispatch`; C8.20), whatever the state, which is of the transcript's own calls."""
     state: str
     asked: Asked | None = None
     cause: str | None = None
+    dispatch: object | None = None
 
 
 UNKNOWN = Reading("unknown")
@@ -768,6 +771,11 @@ class PiNative:
         self._local: dict[str, tuple] = {}  # by session id: the identity of the file last read
         self._far: dict[str, tuple[str, int, Reading]] = {}  # by session id: the file last read, its size, its reading
         self._failing: dict[str, float] = {}  # by remote: when the run of failed rounds that it is in began
+        # By session id, for a Code Mode session whose script asks (C8.20): its transcript's own reading, which
+        # the screen's is published in place of; and the dialog that the last look showed, with the script's call
+        # and the answers it had gained, by which the next look is held to the same.
+        self._scripted: dict[str, Reading] = {}
+        self._screens: dict[str, tuple] = {}
 
     def readings(self) -> dict[str, tuple[Reading, float]]:
         return {session_id: (reading, self._at[session_id]) for session_id, reading in self._readings.items()}
@@ -802,7 +810,7 @@ class PiNative:
     def _forget(self, listed: dict[str, list[Session]]) -> None:
         """Drop what is kept of every session that is no longer one to read."""
         named = {session.id for sessions in listed.values() for session in sessions}
-        for kept in (self._readings, self._at, self._local, self._far):
+        for kept in (self._readings, self._at, self._local, self._far, self._scripted, self._screens):
             for gone in kept.keys() - named:
                 del kept[gone]
 
@@ -825,17 +833,19 @@ class PiNative:
             try:
                 identity = await asyncio.to_thread(*identify)
                 identity = None if identity is None else identity + listed_as
-                before = self._readings.get(session.id)
+                before = self._scripted.get(session.id) or self._readings.get(session.id)
                 if identity is not None and self._local.get(session.id) == identity and before is not None \
                         and before.state != "unknown":
                     self._at[session.id] = at
+                    if session.id in self._scripted:  # the file as it was: the screen is looked at again
+                        self._readings[session.id] = await self._screened(session, before)
                     continue
                 reading, identity = await asyncio.to_thread(*read)
                 identity = None if identity is None else identity + listed_as
             except Exception as error:  # one session that cannot be read is not the others'
                 log_event("pinative.read_failed", session=session.id, error=type(error).__name__.lower())
                 reading, identity = unknown("read-failed"), None
-            self._readings[session.id], self._at[session.id] = reading, at
+            self._readings[session.id], self._at[session.id] = await self._screened(session, reading), at
             if identity is None:
                 self._local.pop(session.id, None)
             else:
@@ -935,12 +945,85 @@ class PiNative:
             failure = {"code": None, "timed_out": False, "error": type(error).__name__.lower()}
             found = {session_id: (None, None, unknown("remote-failed")) for session_id in known}
         self._note_round(host, at, failure)
+        listed = {session.id: session for session in sessions}
         for session_id, (name, size, reading) in found.items():
-            self._readings[session_id], self._at[session_id] = reading, at
+            shown = reading if session_id not in listed else await self._screened(listed[session_id], reading)
+            self._readings[session_id], self._at[session_id] = shown, at
             if name is None or size is None or reading.state == "unknown":
                 self._far.pop(session_id, None)
             else:
                 self._far[session_id] = (name, size, reading)
+
+    # A Code Mode session's question, read from its terminal's screen (C8.20).
+
+    async def _screened(self, session: Session, reading: Reading) -> Reading:
+        """The reading to keep for `session` in place of `reading`, its transcript's own: `reading` itself, but
+        for a Claude session whose transcript shows a script that asks, unfinished, and no call of its own
+        pending (`readers.claudenative.Dispatch`). Its dialog's `AskUserQuestion` line is written only after
+        the answer, so the pane is looked at, once a round, by one command that sends no key
+        (`executors.native.Terminal.look`):
+
+        - no dialog there: `none`;
+        - a look that failed, a pane in a mode of tmux's own, a tmux name out of its form: `unknown`,
+          `screen-unread`;
+        - a dialog that is none of one question with a typed answer's row that holds nothing, tabs among them:
+          `unknown`, `screen-unfit`, and the question is left to the director's card;
+        - a dialog whose question, header or a label the script's code does not hold verbatim: `unknown`,
+          `screen-unwitnessed`;
+        - a dialog seen so for the first time, or another than the last look showed: `unknown`, `screen-once`;
+        - the same dialog as the look before, under the same script and count of answers: `pending`, with the
+          question as the screen draws it (`executors.claudebox.asked_on`), marked as read from the screen, its
+          call's id the script's call and the dialog's number in it.
+
+        `unknown` opens nothing and closes nothing."""
+        from agent_inbox.readers import claudenative  # which imports this module
+        dispatch = reading.dispatch if session.tool == "claude" else None
+        if dispatch is None or reading.state == "pending":
+            self._scripted.pop(session.id, None)
+            self._screens.pop(session.id, None)
+            return reading
+        self._scripted[session.id] = reading
+        try:
+            question, said = await self._on_screen(session, dispatch)
+        except Exception as error:
+            log_event("pinative.look_failed", session=session.id, error=type(error).__name__.lower())
+            question, said = None, unknown("screen-unread")
+        if question is None:
+            self._screens.pop(session.id, None)
+            return said
+        seen = (dispatch.call_id, dispatch.answered, question)
+        if self._screens.get(session.id) != seen:
+            self._screens[session.id] = seen
+            return unknown("screen-once")
+        asked = claudenative.Asked(f"{dispatch.call_id}{claudenative.SCREEN_MARK}{dispatch.answered + 1}",
+                                   dispatch.asked_at, (question,), screen=True)
+        return Reading("pending", asked)
+
+    async def _on_screen(self, session: Session, dispatch: object) -> tuple[object | None, Reading]:
+        """The question that the session's pane shows now, read as Claude Code draws the dialog of one question
+        and witnessed by the script's code; or None with the reading that says why there is none (`_screened`)."""
+        from agent_inbox.executors import claudebox, native  # which import this module
+        from agent_inbox.readers import claudenative
+        if not isinstance(session.tmux_session, str) or TMUX_NAME.fullmatch(session.tmux_session) is None:
+            return None, unknown("screen-unread")
+        destination = None
+        if session.host != HERA:
+            destination = self._ctx.catalog.destination(session.host)
+            if destination is None or DESTINATION.fullmatch(destination) is None:
+                return None, unknown("screen-unread")
+        screen = await native.Terminal(self._ctx, session, destination).look()
+        box, why = native.box_on(screen, claudebox.read_box)
+        if box is None and why != "no_box":
+            return None, unknown("screen-unread")
+        if box is None:
+            tabs = claudebox.read_tabs([line.rstrip() for line in screen[1:]])
+            return None, NONE if tabs is None else unknown("screen-unfit")
+        question = claudebox.asked_on(box)
+        if question is None or box.highlighted() is None:
+            return None, unknown("screen-unfit")
+        if not claudenative.witnessed(dispatch.code, question):
+            return None, unknown("screen-unwitnessed")
+        return question, NONE
 
     async def run(self, stop: asyncio.Event) -> None:
         """Read until `stop` is set, or this is cancelled: hera's sessions every LOCAL_PERIOD_S, the catalog's own

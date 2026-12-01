@@ -364,3 +364,21 @@ def test_the_drawing_of_the_typed_answers_row_is_the_real_one_line_for_line(name
     start = max(index for index, line in enumerate(real) if line == drawn[1]) - 1
     assert real[start:start + len(drawn)] == drawn
     assert read_box(drawn) == read_box(real)
+
+
+# The dialog's own words (C8.20): for a Code Mode session, whose transcript holds no call to read them from.
+
+@pytest.mark.parametrize("name,question", [("short-1", COLOUR), ("short-3", COLOUR), ("long-1", BANNER),
+                                           ("long-4", BANNER)])
+def test_the_dialogs_words_are_read_as_the_question_that_was_asked(name, question):
+    from agent_inbox.executors.claudebox import asked_on
+    box = read_box(screen(name))
+    assert asked_on(box) == question                                 # header, question, labels and descriptions
+    assert fits(box, asked_on(box)) is None
+
+
+def test_no_question_is_read_from_a_dialog_with_previews_or_one_whose_typed_row_holds_words():
+    from agent_inbox.executors.claudebox import asked_on
+    assert asked_on(read_box(screen("preview-1"))) is None
+    assert asked_on(read_box(screen("typed-short"))) is None
+    assert asked_on(None) is None
