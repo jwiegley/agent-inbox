@@ -611,6 +611,22 @@ export function answersOf(row: Locator): Locator {
   return row.locator('[data-testid="row-action"][data-action^="answer:"]');
 }
 
+// The row of the item `id` says that its answer waits in the outbox, and
+// offers no answer (S9.5; J91). A list opened after the answer was given
+// draws the row under its mark `queued`, without its options: so in one
+// column, where the list is drawn anew at each return from the item. A list
+// that stood while the answer was given, as beside the item from 700, leaves
+// the row where it stands, every control of it off, under the line
+// `Queued: sends when hera answers`, or under `line`, as an answer that
+// waits for John's review reads (`Answer 1, given 14:02 offline`).
+export async function answerWaits(page: Page, id: string, line: string | RegExp = "Queued: sends when hera answers"): Promise<void> {
+  const marked = queuedMark(rowOf(page, id));
+  const pending = page.locator('[data-testid="row-closed"][data-closed="' + id + '"][data-pending="true"]')
+    .filter({ has: page.getByTestId("row-closed-line").and(page.getByText(line, { exact: true })) });
+  await expect(marked.or(pending), "the row of " + id + " says that its answer waits").toHaveCount(1);
+  await expect(answersOf(rowOf(page, id)), "the answers the row of " + id + " offers").toHaveCount(0);
+}
+
 // Back to the stream by the screen's own way back, from whichever of the
 // two screens a pass stands on: an item's (`item`, `item-back`), or a
 // chat's, which has a screen of its own with its own way back since W3

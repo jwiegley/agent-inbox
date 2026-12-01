@@ -33,7 +33,7 @@ import { readEnv } from "./support/env";
 import { declare, MENU_OPEN, openForm, paneHolds, paneText, scan, STRICT_TAKEN, times, typedIn, typedOnce } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
-  answeredLongAgo, answersOf, arrived, backToTheStream, goOffline, goOnline, letPass, loseAnswerOnce, member, middleOf, open, openItem, openStream, option, outbox,
+  answeredLongAgo, answersOf, answerWaits, arrived, backToTheStream, goOffline, goOnline, letPass, loseAnswerOnce, member, middleOf, open, openItem, openStream, option, outbox,
   question, queuedMark, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, SETTLE_MS, stopClock, takeCutLines, takeSelectReports, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import { holdBack } from "./support/parity";
@@ -165,8 +165,7 @@ test("aRoutineAnswerGivenOfflineGoesWhenHeraAnswers", async ({ page, profile, gu
   expect(given, "the tap's time").toBeLessThanOrEqual(until + CLOCK_SLACK_MS);
   // Back on the stream the row says that its answer waits, and offers none.
   await backToTheStream(page);
-  await expect(queuedMark(menu)).toHaveCount(1);
-  await expect(answersOf(menu)).toHaveCount(0);
+  await answerWaits(page, id);
   expect(seen.bodies("POST", "/answer"), "nothing is sent while hera cannot be reached").toEqual([]);
 
   // hera answers again: the answer goes, once, as the outbox kept it.
@@ -276,15 +275,14 @@ test("aQueuedAnswerSurvivesAReloadAndGoesOnce", async ({ page, profile, guard })
   await option(page, "1").click();
   const entry = await waiting(page);
   await backToTheStream(page);
-  await expect(queuedMark(menu)).toHaveCount(1);
+  await answerWaits(page, id);
 
   // The page is loaded again, still offline: its files load, since only the calls to hera are cut.
   await paced(page);
   await page.reload();
   await expect(menu).toBeVisible({ timeout: LIVE_WAIT_MS });
   await expect(menu).toHaveAttribute("data-item", id);
-  await expect(queuedMark(menu)).toHaveCount(1);
-  await expect(answersOf(menu)).toHaveCount(0);
+  await answerWaits(page, id);
   expect(await outbox(page)).toEqual([entry]);
   expect(seen.bodies("POST", "/answer")).toEqual([]);
 
@@ -346,7 +344,7 @@ test("anAnswerOlderThanTenMinutesWaitsForJohn", async ({ fresh, guard }) => {
   await backToTheStream(page);
   await goOnline(page);
   await expect(review).toHaveText("Not sent (1) \u00B7 Review");
-  await expect(queuedMark(next)).toHaveCount(1);
+  await answerWaits(page, second, NOT_SENT_ANSWER);
   await review.click();
   await expect(entries).toHaveCount(1);
   await expect(entries.locator(".row-line")).toHaveText(NOT_SENT_ANSWER);
@@ -487,24 +485,24 @@ test("aDoubleTapOnDiscardAndOnSendTakesOneEach", async ({ fresh, guard }, info) 
     return { aimed, other };
   };
 
-  // dev-menu's answer first, then the poll's: the review lists them in that order, the oldest first.
+  // dev-menu's answer first, then the poll's: the review lists the newest first (J94), the poll's and then dev-menu's.
   const menus = await givenLongAgo(menu, "1");
   const polls = await givenLongAgo(poll, "A");
 
   // A double tap on Discard: one answer remains, and nothing was sent.
   const discarded = await twice("review-discard", WRITE_WAIT_MS);
-  expect([discarded.aimed, discarded.other], "the answer aimed at, and its neighbour").toEqual(finger ? [polls, menus] : [menus, polls]);
+  expect([discarded.aimed, discarded.other], "the answer aimed at, and its neighbour").toEqual(finger ? [menus, polls] : [polls, menus]);
   expect(seen.bodies("POST", "/answer"), "a Discard sends nothing").toEqual([]);
   await sheet.getByTestId("review-done").click();
   await expect(sheet).toHaveCount(0);
   await expect(review).toHaveText("Not sent (1) \u00B7 Review");
 
   // The discarded answer's question offers its answers again, and is answered again, long ago: two answers wait once more.
-  const again = finger ? await givenLongAgo(poll, "A") : await givenLongAgo(menu, "1");
+  const again = finger ? await givenLongAgo(menu, "1") : await givenLongAgo(poll, "A");
 
   // A double tap on Send: one POST, the poll's answer, which hera takes; and one answer remains, dev-menu's.
   const sent = await twice("review-send", WRITE_WAIT_MS);
-  expect([sent.aimed, sent.other], "the answer aimed at, and its neighbour").toEqual(finger ? [again, menus] : [polls, again]);
+  expect([sent.aimed, sent.other], "the answer aimed at, and its neighbour").toEqual(finger ? [polls, again] : [again, menus]);
   await expect.poll(() => seen.responses("POST", answerPath(asked)).map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
   expect(seen.bodies("POST", "/answer"), "hera was sent one POST: the second tap sent nothing").toEqual([
     expect.objectContaining({ answer_id: sent.aimed, choice: "A", outbox: true }),
