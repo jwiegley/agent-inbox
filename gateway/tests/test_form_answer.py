@@ -195,6 +195,28 @@ def test_each_tap_chooses_one_option_and_the_item_comes_back_at_the_next_step_un
     assert "Green" not in json.dumps(records(ctx))                   # never a word of an option
 
 
+def test_a_form_whose_question_has_several_paragraphs_is_stepped_and_its_review_submitted(tmp_path):
+    # Seen on 2026-12-01: the dialog draws the bar alone between two paragraphs of a question, on its tab, and on
+    # the review puts each line of such a question behind a bar of the review's own.
+    store = {"question": "The index has outgrown its flat files, and two stores were tried on the bench.\n\n"
+                         "SQLite kept every query under a second. Postgres did too, with a server to keep.\n\n"
+                         "Which store shall the index use?", "header": "Store", "multiSelect": False,
+             "options": [{"label": "SQLite", "description": "One file."},
+                         {"label": "Postgres", "description": "A server."}]}
+    ctx, pane = made(tmp_path, questions=(store, SIZE))
+    assert sum(line == "\u2502" for line in pane.shown()) == 2
+    assert tap(ctx, "2") == 202 and pane.keys == ["Down", "Enter"] and pane.ticked == [True, False]
+    chosen(ctx, 1, 2)
+    assert tap(ctx, "1") == 202
+    chosen(ctx, 2, 2)
+    assert shape(ctx)[2] == {"step": 3, "steps": 3, "review": True}
+    assert sum(line == " \u2502" for line in pane.shown()) == 2      # the review, as its capture has it
+    assert tap(ctx, "1") == 202 and not pane.open and receipt(ctx)["state"] == "recorded"
+    assert pane.entries[-1]["toolUseResult"]["answers"] == {store["question"]: "Postgres", SIZE["question"]: "Small"}
+    assert [(one["status"], one.get("step")) for one in records(ctx)] == [
+        ("calling", None), ("chosen", 1), ("calling", None), ("chosen", 2), ("calling", None), ("answered", 3)]
+
+
 def test_a_session_of_another_host_is_answered_a_question_at_a_time_by_ssh_steps(tmp_path):
     ctx, pane = made(tmp_path, far=True)
     for choice in ("3", "2", "1"):

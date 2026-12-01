@@ -51,6 +51,20 @@ PARAGRAPHS = Question(
      ("Stop the bench here", "Run nothing more today. The four runs' results stand as they are, and the fifth run "
                              "waits for another day and another decision.")), False)
 BARE = BAR.rstrip()  # the bar alone: the blank line between two paragraphs of a question
+# Real captures of 2026-12-01, a scratch session's at 200 columns: `paras-1`, a dialog of one question of three
+# paragraphs, the first long enough to wrap; and `paras-tab-1` and `paras-review`, the first tab and the review of
+# a dialog of two questions whose first has three paragraphs.
+PARAS = Question(
+    "\n\n".join((PARAGRAPHS.question.split("\n\n")[0], "Changing the colour costs a new run of the whole bench, "
+                 "about ten minutes.", "Which colour should the fifth run of the self-test use?")),
+    "Banner colour", (("Green, for every theme", "Use green in all of them."),
+                      ("Keep red everywhere", "Change nothing.")), False)
+STORE = Question("The index has outgrown its flat files, and two stores were tried on the bench.\n\nSQLite kept every "
+                 "query under a second. Postgres did too, with a server to keep.\n\nWhich store shall the index use?",
+                 "Store", (("SQLite", "One file."), ("Postgres", "A server.")), False)
+SMALL = Question("Which size for the self-test?", "Size",
+                 (("Small", "Use the small size."), ("Large", "Use the large size.")), False)
+REVIEW_BARE = " " + BARE  # in the review, the bar alone between two paragraphs of a question
 ONE_LINE = " ".join(PARAGRAPHS.question.split())  # the question's words, each break a space
 
 
@@ -487,8 +501,68 @@ def test_the_drawing_of_a_question_of_several_paragraphs_is_the_fixtures_line_fo
     assert read_box(drawn) == read_box(real)
 
 
-# Drawn, not captured: no screen was kept of a tab, or of a dialog with previews, whose question has several
-# paragraphs. Both draw their question as the dialog of one question does, and are read by the same lines of it.
+def test_a_real_dialog_of_a_question_of_several_paragraphs_is_read_and_drawn_line_for_line():
+    from tests.claudeboxes import dialog
+    real = screen("paras-1")
+    box = read_box(real)
+    assert isinstance(box, Box) and (box.title, len(box.rows), box.typed, box.chat) == ("Banner colour", 2, 3, 4)
+    assert box.prompt == squeezed(PARAS.question) and box.highlighted() == 1 and fits(box, PARAS) is None
+    assert box.question == " ".join(PARAS.question.split())
+    drawn = dialog(PARAS.question, PARAS.header, list(PARAS.options), pointer=1)
+    start = max(index for index, line in enumerate(real) if line == drawn[1]) - 1
+    assert real[start:start + len(drawn)] == drawn and sum(line == BARE for line in drawn) == 2
+
+
+def test_a_real_tab_whose_question_has_several_paragraphs_is_read_and_known_by_its_question():
+    from tests.claudeboxes import tabbed
+    real = screen("paras-tab-1")
+    tabs = read_tabs(real)
+    assert isinstance(tabs, Tabs) and tabs.headers == (("Store", False), ("Size", False)) and tabs.review is None
+    assert tabs.box.prompt == squeezed(STORE.question) and tabs.box.highlighted() == 1
+    assert shown_tab(tabs, (STORE, SMALL)) == 0 and read_box(real) is None
+    drawn = tabbed([(one.question, one.header, list(one.options), []) for one in (STORE, SMALL)], [False, False], 0)
+    start = max(index for index, line in enumerate(real) if line == drawn[1]) - 1
+    assert real[start:start + len(drawn)] == drawn
+
+
+def test_a_real_review_of_a_question_of_several_paragraphs_is_read_with_each_answer():
+    from tests.claudeboxes import review
+    real = screen("paras-review")
+    assert sum(line == REVIEW_BARE for line in real) == 2            # behind a bar of its own, a space before it
+    tabs = read_tabs(real)
+    assert isinstance(tabs, Tabs) and tabs.box is None and tabs.headers == (("Store", True), ("Size", True))
+    assert tabs.review == ((squeezed(STORE.question), "SQLite"), (squeezed(SMALL.question), "Small"))
+    assert tabs.submit == 1 and reviewed(tabs, (STORE, SMALL)) == ("SQLite", "Small")
+    assert reviewed(tabs, (dataclasses.replace(STORE, question="Another " + STORE.question), SMALL)) is None
+    drawn = review([(one.question, one.header, list(one.options), []) for one in (STORE, SMALL)], [True, True],
+                   ["SQLite", "Small"])
+    start = max(index for index, line in enumerate(real) if line == drawn[1]) - 1
+    assert real[start:start + len(drawn) - 3] == drawn[:-3]
+
+
+@pytest.mark.parametrize("change", ["an answer behind the bar", "a bar alone under a question with none",
+                                    "a later line with no bar", "a bar alone after the answer",
+                                    "a later line behind a bar under a question with none"])
+def test_a_review_whose_bars_are_out_of_their_form_is_not_read(change):
+    lines = screen("paras-review")
+    answer, plain = lines.index("   \u2192 SQLite"), lines.index(" \u25cf Which size for the self-test?")
+    if change == "an answer behind the bar":
+        lines[answer] = " \u2502" + lines[answer][2:]
+    elif change == "a bar alone under a question with none":
+        lines.insert(plain + 1, REVIEW_BARE)
+    elif change == "a later line with no bar":
+        lines[answer - 1] = "  " + lines[answer - 1][2:]
+    elif change == "a bar alone after the answer":
+        lines.insert(answer + 1, REVIEW_BARE)
+    else:
+        lines.insert(plain + 1, REVIEW_BARE + "   and more")
+    tabs = read_tabs(lines)
+    assert isinstance(tabs, Tabs) and (tabs.review, tabs.submit) == (None, None)
+
+
+# Drawn, not captured: no screen was kept of a dialog with previews whose question has several paragraphs, nor of a
+# tab at a width where such a question wraps. Both draw their question as the dialog of one question does, and are
+# read by the same lines of it.
 
 def test_a_tab_whose_question_has_several_paragraphs_is_read_and_known_by_its_question():
     from tests.claudeboxes import tabbed

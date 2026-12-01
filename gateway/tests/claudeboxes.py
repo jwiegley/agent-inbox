@@ -113,9 +113,17 @@ def tabbed(questions: list[tuple[str, str, list[tuple[str, str | None]], list[st
 
 def review(questions: list[tuple], ticked: list[bool], answers: list[str], *, pointer: int = 1,
            width: int = 200) -> list[str]:
-    """The review that the `Submit` tab shows: each question with its answer, and the two rows."""
+    """The review that the `Submit` tab shows: each question with its answer, and the two rows. A question of
+    several paragraphs is drawn as a capture of 2026-12-01 has it, at a width where no paragraph wraps."""
     lines = [RULE * width, tabs_line([one[1] for one in questions], ticked), "", "Review your answers", ""]
     for (question, *_), answer in zip(questions, answers):
-        lines += [f" \u25cf {question}", f"   \u2192 {answer}"]
+        first, *later = question.split("\n\n")
+        if later:  # several paragraphs: each line behind a bar of the review's own, the bar alone between two
+            lines.append(f" {BAR}\u25cf {first}")
+            for paragraph in later:
+                lines += [f" {BAR.rstrip()}", f" {BAR}  {paragraph}"]
+        else:
+            lines.append(f" \u25cf {question}")
+        lines.append(f"   \u2192 {answer}")
     return [*lines, "", f"{POINTER if pointer == 1 else ' '} 1. Submit answers",
             f"{POINTER if pointer == 2 else ' '} 2. Cancel", "", "", ""]

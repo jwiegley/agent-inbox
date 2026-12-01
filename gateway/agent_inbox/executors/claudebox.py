@@ -225,6 +225,9 @@ REVIEW = "Review your answers"
 _ASKED = re.compile(r" \u25cf (\S.*)")  # a question of the review
 _ASKED_MORE = re.compile(r" {3}(?!\u2192 )(\S.*)")  # its later line
 _GIVEN = re.compile(r" {3}\u2192 (\S.*)")  # and the answer under it
+# What each line of a question of several paragraphs stands behind in the review, the bar alone between two of
+# them (a capture of 2026-12-01, the screen's `paras-review`): what follows it is the line as any question's.
+REVIEW_BAR = " " + BARE
 SUBMIT, CANCEL = "Submit answers", "Cancel"  # the review's two rows, 1 and 2
 
 
@@ -266,19 +269,27 @@ def read_tabs(screen: list[str]) -> Tabs | None:
 def _review(lines: list[str]) -> tuple[tuple[tuple[str, str], ...] | None, int | None]:
     """The review's questions with their answers, and the row that its pointer is on; (None, None) where it
     cannot be read: a blank line, each question on a line of its own and any later lines of it, its answer under
-    it, a blank line, and the two rows, `1. Submit answers` and `2. Cancel`."""
+    it, a blank line, and the two rows, `1. Submit answers` and `2. Cancel`. A question of several paragraphs has
+    every line of its own behind a bar (`REVIEW_BAR`), the bar alone between two paragraphs, and its answer behind
+    none; a question's lines are all behind the bar or none of them is."""
     rest = iter(lines)
     if next(rest, None) != "":
         return None, None
-    found: list[list[str]] = []
+    found: list[list] = []  # each [the question, squeezed, its answer, whether its lines stand behind the bar]
     for line in rest:
         if line == "":
             break
+        behind = line == REVIEW_BAR or line.startswith(REVIEW_BAR + " ")
+        if behind:
+            line = line[len(REVIEW_BAR):]
+        asking = bool(found) and not found[-1][1]  # under a question that has no answer yet
         if (asked := _ASKED.fullmatch(line)) is not None:
-            found.append([squeezed(asked[1]), ""])
-        elif (given := _GIVEN.fullmatch(line)) is not None and found and not found[-1][1]:
+            found.append([squeezed(asked[1]), "", behind])
+        elif behind and not line.strip() and asking and found[-1][2]:
+            continue  # the bar alone: the blank line between two paragraphs
+        elif not behind and (given := _GIVEN.fullmatch(line)) is not None and asking:
             found[-1][1] = squeezed(given[1])
-        elif (more := _ASKED_MORE.fullmatch(line)) is not None and found and not found[-1][1]:
+        elif (more := _ASKED_MORE.fullmatch(line)) is not None and asking and found[-1][2] == behind:
             found[-1][0] += squeezed(more[1])
         else:
             return None, None
@@ -286,10 +297,10 @@ def _review(lines: list[str]) -> tuple[tuple[tuple[str, str], ...] | None, int |
         return None, None
     rows = [_ROW.fullmatch(next(rest, None) or ""), _ROW.fullmatch(next(rest, None) or "")]
     if None in rows or [(row[2], row[3]) for row in rows] != [("1", SUBMIT), ("2", CANCEL)] \
-            or not found or not all(answer for _, answer in found):
+            or not found or not all(answer for _, answer, _ in found):
         return None, None
     pointed = [int(row[2]) for row in rows if row[1] == POINTER]
-    return tuple((asked, answer) for asked, answer in found), pointed[0] if len(pointed) == 1 else None
+    return tuple((asked, answer) for asked, answer, _ in found), pointed[0] if len(pointed) == 1 else None
 
 
 def headed(tabs: Tabs, questions: tuple[Question, ...]) -> bool:
