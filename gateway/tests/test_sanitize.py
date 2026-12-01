@@ -1267,8 +1267,8 @@ def refused(text):
 def test_a_typed_answers_line_is_johns_own_with_only_its_spaces_normalised():
     from agent_inbox.sanitize import NATIVE_TEXT_MOST, exact_line
     assert exact_line("  Use teal,   at 50%  ") == "Use teal, at 50%"
-    assert exact_line("café — `x` 'y' \"z\" $HOME ~ * ? [a] {b} <c> | & ; back\\slash") == (
-        "café — `x` 'y' \"z\" $HOME ~ * ? [a] {b} <c> | & ; back\\slash")
+    assert exact_line("caf\u00e9 \u2014 `x` 'y' \"z\" $HOME ~ * ? [a] {b} <c> | & ; back\\slash") == (
+        "caf\u00e9 \u2014 `x` 'y' \"z\" $HOME ~ * ? [a] {b} <c> | & ; back\\slash")
     assert NATIVE_TEXT_MOST == 500 and exact_line("a" * 500) == "a" * 500
     assert refused("a" * 501) == "text_too_long" and refused("   ") == "empty_text"
     assert refused("two\nlines") == "one_line" and refused("a\tb") == "one_line" and refused("a\x1bb") == "one_line"
@@ -1281,7 +1281,7 @@ def test_a_line_that_the_sanitizer_would_mask_is_refused_and_never_typed_masked(
     assert refused(text) == "secret_text"
 
 
-@pytest.mark.parametrize("text", ["zero​width", "soft­hyphen", "right‮to left", "a﻿b"])
+@pytest.mark.parametrize("text", ["zero\u200bwidth", "soft\u00adhyphen", "right\u202eto left", "a\ufeffb"])
 def test_a_line_with_a_character_that_cannot_be_shown_is_refused_and_never_typed_without_it(text):
     assert refused(text) == "unseen_text"
 
