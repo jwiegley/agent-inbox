@@ -1006,6 +1006,10 @@ test("aQuestionChangedUnderAPointerTakesNothingForItsSettleTimeAndIsThenAnswered
   await live(page);
   await expect(row.getByTestId("row-menu")).toBeVisible();
   await expect(row).toHaveAttribute("data-selected", "true");
+  // A Positron row that another case left in the list loses its text as the page is hidden and has it back as the
+  // page is shown, taller by its line and its options: every row is then held for the list's settle time (J82), as
+  // one that has just come to its place, its menu and the selection untouched. That wait is no part of this case.
+  await waitedOut(page, LIST_SETTLE_MS);
   expect(await buttonAt(row, point)).toEqual({ action: "answer:1", ...LIVE });
 
   // The page's clock stands. Hidden and shown once more, the page's sync now brings the changed version, and the
