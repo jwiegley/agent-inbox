@@ -98,15 +98,25 @@ def read_box(screen: list[str]) -> Box | None:
     tops = [index for index, line in enumerate(screen) if line.startswith(TOP) and line.endswith(TOP_END)]
     if not tops:
         return None
+    body = _framed(screen[tops[-1] + 1:])
+    return None if body is None else _box(body)
+
+
+def _framed(under: list[str]) -> list[str] | None:
+    """The body of the frame whose top line `under` follows, each line without the frame's sides; None for a line
+    out of the frame, and for a frame with no bottom line, which runs off the screen."""
     body = []
-    for line in screen[tops[-1] + 1:]:
+    for line in under:
         if line.startswith(BOTTOM) and line.endswith(BOTTOM_END):
-            break
+            return body
         if not (line.startswith(LEFT) and line.endswith(RIGHT) and len(line) >= len(LEFT) + len(RIGHT)):
             return None
         body.append(line[len(LEFT):-len(RIGHT)])
-    else:
-        return None  # no bottom line: the box runs off the screen
+    return None
+
+
+def _box(body: list[str]) -> Box | None:
+    """The single-select box that a frame's `body` holds (`read_box`); None where it is none."""
     filters = [index for index, line in enumerate(body) if line.startswith(FILTER)]
     if len(filters) != 1:
         return None
@@ -173,6 +183,104 @@ def _rows(lines: list[str], column: int | None) -> tuple[list[Row], bool | None,
         else:
             return None
     return [Row(number, text, selected) for number, text, selected, _ in found], comment, freeform, window
+
+
+# A batch of questions (C8.18): pi-ask-user's `BatchAskComponent`, read from its source and from real captures.
+
+# The frame's top line of a batch: its title, `ask_user`, a heading after a dot where the call gave one, a mark for
+# each question, its number, ticked once answered and in brackets while its page is shown, and `review`, in
+# brackets while the review is shown (`updateChrome`).
+_BATCH_TOP = re.compile(r"\u256d\u2500 ask_user(?: \u00b7 .*?)? ((?:\[?[1-9]\u2713?\]? )+)\u00b7 (\[review\]|review) "
+                        r"\u2500*\u256e")
+_PAGE = re.compile(r"(\[)?([1-9])(\u2713)?(\])?")
+REVIEW = "Review answers"
+_REVIEWED = re.compile(r"(\u2713|\u25cb) ([1-9])\. (\S.*)")  # a question of the review, answered or not
+_ANSWER = re.compile(r" {3}\u2192 (\S.*)")  # and its answer under it
+REVIEW_HINT = "enter submit \u2022"  # how the review's line of keys begins while every question is answered
+
+
+@dataclass(frozen=True)
+class Batch:
+    """A batch's prompt on a screen: `answered`, whether each question is, in order; `page`, the question whose
+    page is shown, from 0, with `box`, that page's box, None where it cannot be read as a single-select one; or,
+    `page` None, the review: `review`, each question's number, its words and its answer's, squeezed, None for a
+    review that cannot be read, that shows a question unanswered, or whose line of keys is not the one of a
+    review with every question answered."""
+    answered: tuple[bool, ...]
+    page: int | None
+    box: Box | None
+    review: tuple[tuple[int, str, str], ...] | None
+
+
+def read_batch(screen: list[str]) -> Batch | None:
+    """The batch that `screen` shows: the last frame on it whose top line is a batch's, whole on the screen. None
+    where there is none, where its title marks no page as shown or more than one, the review among them, and
+    where the frame runs off the screen."""
+    tops = [index for index, line in enumerate(screen) if _BATCH_TOP.fullmatch(line)]
+    if not tops:
+        return None
+    title = _BATCH_TOP.fullmatch(screen[tops[-1]])
+    marks = [_PAGE.fullmatch(word) for word in title[1].split()]
+    if None in marks or any((mark[1] is None) != (mark[4] is None) for mark in marks) \
+            or [int(mark[2]) for mark in marks] != list(range(1, len(marks) + 1)):
+        return None
+    shown = [index for index, mark in enumerate(marks) if mark[1] is not None]
+    on_review = title[2] == "[review]"
+    if len(shown) + on_review != 1:
+        return None
+    body = _framed(screen[tops[-1] + 1:])
+    if body is None:
+        return None
+    answered = tuple(mark[3] is not None for mark in marks)
+    if on_review:
+        return Batch(answered, None, None, _review(body))
+    return Batch(answered, shown[0], _box(body), None)
+
+
+def _review(body: list[str]) -> tuple[tuple[int, str, str], ...] | None:
+    """The review's questions with their answers, from the frame's body: the line `Review answers`, any heading,
+    a blank line, each question on a line of its own with any later lines of it and its answer under it, a blank
+    line, and the line of keys of a review with every question answered. None for anything else."""
+    lines = [line.rstrip() for line in body]
+    if not lines or lines[0] != REVIEW or "" not in lines:
+        return None
+    rest = iter(lines[lines.index("") + 1:])
+    found: list[list] = []
+    for line in rest:
+        if line == "":
+            break
+        if (asked := _REVIEWED.fullmatch(line)) is not None:
+            if asked[1] != "\u2713":
+                return None
+            found.append([int(asked[2]), squeezed(asked[3]), ""])
+        elif (given := _ANSWER.fullmatch(line)) is not None and found and not found[-1][2]:
+            found[-1][2] = squeezed(given[1])
+        elif found and not found[-1][2] and not line.startswith(" "):
+            found[-1][1] += squeezed(line)  # the question's later line
+        else:
+            return None
+    else:
+        return None
+    if not (next(rest, "") or "").startswith(REVIEW_HINT) or not found or not all(answer for _, _, answer in found):
+        return None
+    return tuple((number, asked, answer) for number, asked, answer in found)
+
+
+def reviewed(batch: Batch, questions: tuple) -> tuple[str, ...] | None:
+    """The answers that the batch's review shows, the title of an option of each of the call's `questions`
+    (`Asked.batch`) in their order; None where the screen shows no review that can be read, where its questions
+    are not the call's, each under its number by its opening words, or where an answer is not the title of
+    exactly one of its question's options, as a typed answer and an answer with a comment are not."""
+    if batch.review is None or len(batch.review) != len(questions) or len(batch.answered) != len(questions):
+        return None
+    answers = []
+    for index, ((number, asked, answer), (question, _, options)) in enumerate(zip(batch.review, questions), 1):
+        words = squeezed(question or "")
+        titles = [title for title, _ in options if squeezed(title) == answer]
+        if number != index or not words or not asked.startswith(words[:OPENING_MOST]) or len(titles) != 1:
+            return None
+        answers.append(titles[0])
+    return tuple(answers)
 
 
 def idle_prompt(screen: list[str]) -> bool:

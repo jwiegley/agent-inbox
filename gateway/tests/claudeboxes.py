@@ -73,3 +73,40 @@ def screen(drawn: list[str], *, above: tuple[str, ...] = ("", f"{POINTER} Ask me
            width: int = 200) -> list[str]:
     """A pane that shows `drawn` under the conversation's last lines, with the rule that ends the pane."""
     return [*above, *drawn, RULE * width]
+
+
+# A dialog of several questions (C8.18).
+
+TICKED = "\u2612"
+TAB_FOOT = "Enter to select \u00b7 Tab/Arrow keys to navigate \u00b7 Esc to cancel"
+TAB_FOOT_NOTES = ("Enter to select \u00b7 \u2191/\u2193 to navigate \u00b7 n to add notes \u00b7 "
+                  "Tab to switch questions \u00b7 Esc to cancel")
+
+
+def tabs_line(headers: list[str], ticked: list[bool]) -> str:
+    """The line of tabs: each question's header, ticked once answered, and `Submit`."""
+    return ("\u2190  " + "".join(f"{TICKED if done else BALLOT} {header}  " for header, done in zip(headers, ticked))
+            + "\u2714 Submit  \u2192")
+
+
+def tabbed(questions: list[tuple[str, str, list[tuple[str, str | None]], list[str | None]]], ticked: list[bool],
+           shown: int, *, pointer: int = 1, width: int = 200) -> list[str]:
+    """The dialog of several questions with the tab of the question `shown`, from 0, in view: `questions` each
+    its words, its header, its options and their previews, an empty list for none. Under the line of tabs it is
+    the dialog of that one question (`dialog`, `preview_dialog`), with the foot of a dialog of several."""
+    question, header, options, previews = questions[shown]
+    if any(previews):
+        body, foot = preview_dialog(question, header, options, previews, pointer=pointer, width=width), TAB_FOOT_NOTES
+    else:
+        body, foot = dialog(question, header, options, pointer=pointer, width=width), TAB_FOOT
+    return [body[0], tabs_line([one[1] for one in questions], ticked), *body[2:-1], foot]
+
+
+def review(questions: list[tuple], ticked: list[bool], answers: list[str], *, pointer: int = 1,
+           width: int = 200) -> list[str]:
+    """The review that the `Submit` tab shows: each question with its answer, and the two rows."""
+    lines = [RULE * width, tabs_line([one[1] for one in questions], ticked), "", "Review your answers", ""]
+    for (question, *_), answer in zip(questions, answers):
+        lines += [f" \u25cf {question}", f"   \u2192 {answer}"]
+    return [*lines, "", f"{POINTER if pointer == 1 else ' '} 1. Submit answers",
+            f"{POINTER if pointer == 2 else ' '} 2. Cancel", "", "", ""]

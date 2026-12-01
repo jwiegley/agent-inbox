@@ -95,3 +95,41 @@ def box(question, options, *, selected=0, width=80, split=None, query="", commen
 def screen(lines, *, above=("pi 1.6  ~/work", "", "> Pick a store for me."), below=("", " ctx 12%  model m")):
     """A pane that shows `lines` between what Pi draws above its prompt and below it."""
     return [*above, *lines, *below]
+
+
+# A batch of questions (C8.18): pi-ask-user's `BatchAskComponent`, as real captures of 0.17.2 show it.
+
+TICK = "\u2713"
+REVIEW_KEYS = "enter submit \u2022 1-{n} edit \u2022 tab/shift+tab questions \u2022 escape/ctrl+c cancel"
+
+
+def batch_title(answered, page):
+    """The frame's title of a batch: a mark a question, ticked once answered, in brackets while its page is
+    shown, `page` from 0, and `review`, in brackets where `page` is None."""
+    marks = []
+    for number, done in enumerate(answered, 1):
+        mark = f"{number}{TICK if done else ''}"
+        marks.append(f"[{mark}]" if page == number - 1 else mark)
+    return "ask_user " + " ".join(marks) + " \u00b7 " + ("[review]" if page is None else "review")
+
+
+def batch_page(questions, answered, page, *, selected=0, width=80, **drawn):
+    """The page of the question `page`, from 0, of a batch: `questions` each its words and its options; the page
+    is the box of that one question (`box`) under the batch's title."""
+    question, options = questions[page]
+    return box(question, options, selected=selected, width=width, title=batch_title(answered, page), **drawn)
+
+
+def batch_review(questions, answered, answers, *, width=80):
+    """The review of a batch: each question under its number with its answer, `answers` None for one skipped."""
+    inner = width - 4
+    body = ["Review answers", ""]
+    for number, ((question, _), answer) in enumerate(zip(questions, answers), 1):
+        body += [f"{TICK if answer is not None else '\u25cb'} {number}. {question}",
+                 f"   \u2192 {answer}" if answer is not None else "   unanswered"]
+    keys = REVIEW_KEYS.format(n=len(questions))
+    body += ["", keys if all(answer is not None for answer in answers) else keys.replace(
+        "enter submit", "enter submit with skips")]
+    label = f" {batch_title(answered, None)} "
+    top = f"\u256d{RULE}{label}{RULE * max(0, width - 2 - 1 - len(label))}\u256e"
+    return [top, *(f"{BAR} {line:<{inner}} {BAR}" for line in body), f"\u2570{RULE * (width - 2)}\u256f"]

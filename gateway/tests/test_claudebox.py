@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_inbox.executors.claudebox import POINTER, Box, fits, read_box
+from agent_inbox.executors.claudebox import POINTER, Box, Tabs, fits, read_box, read_tabs, reviewed, shown_tab
 from agent_inbox.readers.claudenative import Question
 
 SCREENS = json.loads((Path(__file__).parent / "fixtures" / "claude_boxes.json").read_text())
@@ -147,8 +147,9 @@ def test_the_drawing_that_the_executors_tests_move_is_the_real_dialog_line_for_l
 def asked(call: dict) -> Question:
     """A captured call's one question, as the reader makes it of the call's input."""
     options = call["options"]
+    previews = tuple(one.get("preview") for one in options)
     return Question(call["question"], call["header"], tuple((one["label"], one["description"]) for one in options),
-                    False, previews=tuple(one.get("preview") for one in options))
+                    False, previews=previews if any(previews) else ())
 
 
 LAYOUT, NARROW = (asked(call) for call in SCREENS["preview-calls"])
@@ -222,3 +223,101 @@ def test_the_drawing_of_a_dialog_with_previews_is_the_real_one_line_for_line(nam
     start = max(index for index, line in enumerate(real) if line == drawn[1]) - 1
     assert real[start:start + len(drawn)] == drawn
     assert read_box(drawn) == read_box(real)
+
+
+# A call of several questions (C8.18): a tab for each and a last one to submit, and the review of the answers.
+
+SIZE = Question("Which size for the self-test?", "Size",
+                (("Small", "Use the small size for the self-test."), ("Large", "Use the large size for the self-test.")),
+                False)
+TWO = (COLOUR, SIZE)
+PV_TWO = tuple(asked(call) for call in SCREENS["tabs-call"])
+
+
+@pytest.mark.parametrize("name,questions,ticks,tab,pointer", [
+    ("two-1", TWO, (False, False), 0, 1), ("two-2", TWO, (True, False), 1, 1),
+    ("tabs-pv-1", PV_TWO, (False, False), 0, 1), ("tabs-pv-1b", PV_TWO, (False, False), 0, 2),
+    ("tabs-pv-2", PV_TWO, (True, False), 1, 1)])
+def test_a_tab_of_a_dialog_of_several_questions_is_read_with_its_ticks_and_known_by_its_question(name, questions,
+                                                                                                ticks, tab, pointer):
+    tabs = read_tabs(screen(name))
+    assert isinstance(tabs, Tabs) and tabs.review is None
+    assert tabs.headers == tuple((question.header, ticked) for question, ticked in zip(questions, ticks))
+    assert shown_tab(tabs, questions) == tab and tabs.box.highlighted() == pointer
+    assert tabs.box.preview is bool(questions[tab].previews)
+    assert read_box(screen(name)) is None                            # no dialog of one question
+
+
+@pytest.mark.parametrize("name,questions,answers", [
+    ("two-review", TWO, ("Red", "Small")), ("tabs-pv-review", PV_TWO, ("Columns", "Small"))])
+def test_the_review_is_read_with_each_questions_answer_and_its_pointer(name, questions, answers):
+    tabs = read_tabs(screen(name))
+    assert tabs.box is None and tabs.headers == tuple((question.header, True) for question in questions)
+    assert tabs.submit == 1 and shown_tab(tabs, questions) is None
+    assert reviewed(tabs, questions) == answers
+
+
+def test_the_review_fits_only_the_calls_questions_each_with_one_of_its_own_labels():
+    tabs = read_tabs(screen("two-review"))
+    assert reviewed(tabs, (COLOUR,)) is None and reviewed(tabs, (SIZE, COLOUR)) is None
+    assert reviewed(tabs, (COLOUR, Question(SIZE.question, "Size", (("Big", None), ("Large", None)), False))) is None
+    typed = read_tabs(changed("two-review", "   \u2192 Red", "   \u2192 Crimson, please"))   # a typed answer
+    assert typed is not None and reviewed(typed, TWO) is None
+    assert reviewed(read_tabs(screen("two-1")), TWO) is None         # a tab is no review
+    on_cancel = read_tabs([line.replace("\u276f 1. Submit answers", "  1. Submit answers")
+                           .replace("  2. Cancel", "\u276f 2. Cancel") for line in screen("two-review")])
+    assert on_cancel.submit == 2 and reviewed(on_cancel, TWO) == ("Red", "Small")
+
+
+def test_a_tab_is_known_only_where_every_header_is_the_calls_and_one_question_alone_fits():
+    tabs = read_tabs(screen("two-1"))
+    assert shown_tab(tabs, (SIZE, COLOUR)) is None                   # the headers in another order
+    assert shown_tab(tabs, (COLOUR,)) is None and shown_tab(tabs, (*TWO, COLOUR)) is None
+    assert shown_tab(tabs, (COLOUR, Question(COLOUR.question, "Size", COLOUR.options, False))) is None  # two fit
+    assert shown_tab(tabs, (Question("Which shade?", "Colour", COLOUR.options, False), SIZE)) is None
+
+
+@pytest.mark.parametrize("name", ["multi-1", "multi-ticked", "multi-submit", "short-1", "preview-1", "idle"])
+def test_a_multi_select_and_a_dialog_of_one_question_are_no_tabs_that_are_read(name):
+    tabs = read_tabs(screen(name))
+    assert tabs is None or (tabs.box is None and tabs.review is None)
+
+
+@pytest.mark.parametrize("old,new", [
+    ("\u2190  \u2610 Colour  \u2610 Size  \u2714 Submit  \u2192", "\u2190  \u2610 Colour  \u2610 Size  \u2192"),
+    ("\u2190  \u2610 Colour", "\u2190 \u2610 Colour"),
+    ("Enter to select", "Enter to choose"),
+    ("  4. Type something.", "  4. Type something"),
+])
+def test_tabs_out_of_their_form_are_not_read(old, new):
+    tabs = read_tabs(changed("two-1", old, new))
+    assert tabs is None or tabs.box is None
+
+
+def drawable(questions):
+    return [(one.question, one.header, list(one.options), list(one.previews)) for one in questions]
+
+
+@pytest.mark.parametrize("name,questions,ticks,tab,pointer,width", [
+    ("two-1", TWO, [False, False], 0, 1, 200), ("two-2", TWO, [True, False], 1, 1, 200),
+    ("tabs-pv-1", PV_TWO, [False, False], 0, 1, 200), ("tabs-pv-1b", PV_TWO, [False, False], 0, 2, 200),
+    ("tabs-pv-2", PV_TWO, [True, False], 1, 1, 200)])
+def test_the_drawing_of_a_tab_is_the_real_one_line_for_line(name, questions, ticks, tab, pointer, width):
+    from tests.claudeboxes import tabbed
+    real = screen(name)
+    drawn = tabbed(drawable(questions), ticks, tab, pointer=pointer, width=width)
+    start = max(index for index, line in enumerate(real) if line == drawn[1]) - 1
+    assert real[start:start + len(drawn)] == drawn
+    assert read_tabs(drawn) == read_tabs(real)
+
+
+@pytest.mark.parametrize("name,questions,answers,width", [
+    ("two-review", TWO, ["Red", "Small"], 200), ("tabs-pv-review", PV_TWO, ["Columns", "Small"], 200)])
+def test_the_drawing_of_the_review_is_the_real_one_line_for_line(name, questions, answers, width):
+    from tests.claudeboxes import review
+    real = screen(name)
+    drawn = review(drawable(questions), [True] * len(questions), answers, width=width)
+    start = max(index for index, line in enumerate(real) if line == drawn[1]) - 1
+    assert real[start:start + len(drawn)] == drawn
+    assert read_tabs(drawn) == read_tabs(real)
+    assert read_tabs(review(drawable(questions), [True, True], answers, pointer=2)).submit == 2

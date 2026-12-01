@@ -33,6 +33,7 @@ moves the pointer could be told from one that answers. The pointer is moved with
 Every comparison of words is made with all white space taken out of both sides, since the dialog wraps what it
 shows at the width it has (`pibox.squeezed`).
 """
+import dataclasses
 import re
 from dataclasses import dataclass
 
@@ -97,7 +98,13 @@ def read_box(screen: list[str]) -> Box | None:
     if not heads:
         return None
     at = heads[-1]
-    lines = iter(screen[at + 1:])
+    return _dialog(squeezed(_HEADER.fullmatch(screen[at])[1]), screen[at + 1:])
+
+
+def _dialog(header: str, under: list[str]) -> Box | None:
+    """The dialog of one question from `under`, the screen's lines under its header's line, or under the line of
+    tabs of a dialog of several: the blank line, the question, the rows, to the foot (`read_box`)."""
+    lines = iter(under)
     if next(lines, None) != "":
         return None
     asked = []
@@ -111,7 +118,6 @@ def read_box(screen: list[str]) -> Box | None:
     if not asked or (any(barred) and not all(barred)) or (not any(barred) and (len(asked) != 1 or asked[0][0] == " ")):
         return None
     prompt = squeezed("".join(line[len(BAR):] if line.startswith(BAR) else line for line in asked))
-    header = squeezed(_HEADER.fullmatch(screen[at])[1])
     rest = list(lines)
     if rest and BOX_TOP in rest[0]:
         return _with_previews(header, prompt, rest)
@@ -185,6 +191,118 @@ def _with_previews(header: str, prompt: str, lines: list[str]) -> Box | None:
     pointed = (chat,) if last[1] == POINTER else tuple(number for number, _, selected in found if selected)
     return Box(header, prompt, tuple(Row(number, text, selected and last[1] != POINTER)
                                      for number, text, selected in found), None, chat, pointed, preview=True)
+
+
+# A dialog of several questions (C8.18).
+
+TABS = re.compile(r"\u2190  ((?:[\u2610\u2612] \S.*?  )+)\u2714 Submit  \u2192")
+_TAB = re.compile(r"([\u2610\u2612]) (\S.*?)  (?=[\u2610\u2612]|$)")
+TICKED = "\u2612"
+REVIEW = "Review your answers"
+_ASKED = re.compile(r" \u25cf (\S.*)")  # a question of the review
+_ASKED_MORE = re.compile(r" {3}(?!\u2192 )(\S.*)")  # its later line
+_GIVEN = re.compile(r" {3}\u2192 (\S.*)")  # and the answer under it
+SUBMIT, CANCEL = "Submit answers", "Cancel"  # the review's two rows, 1 and 2
+
+
+@dataclass(frozen=True)
+class Tabs:
+    """The dialog of several questions on a screen: `headers`, each tab's header as the line of tabs shows it, with
+    whether it is ticked, answered; and then one of two. `box`, the tab that is shown, read as the dialog of one
+    question is, its own header not known from the screen, since the line of tabs marks the tab that is shown
+    by its colour alone (`shown_tab` knows it by its question). Or `review`, the review of the answers, each
+    question's words with its answer's, squeezed, and `submit`, the row that the pointer is on there, 1 for
+    `Submit answers` and 2 for `Cancel`, None for neither or both. Both None for a screen that shows the line
+    of tabs over anything else, a question that takes several choices among it."""
+    headers: tuple[tuple[str, bool], ...]
+    box: Box | None
+    review: tuple[tuple[str, str], ...] | None
+    submit: int | None
+
+
+def read_tabs(screen: list[str]) -> Tabs | None:
+    """The dialog of several questions that `screen` shows: the last line of tabs on the screen that stands under
+    a rule, and what stands under it. None where there is no such line."""
+    heads = [index for index, line in enumerate(screen)
+             if index and TABS.fullmatch(line) and _RULE.fullmatch(screen[index - 1])]
+    if not heads:
+        return None
+    at = heads[-1]
+    listed = TABS.fullmatch(screen[at])[1]
+    headers = tuple((tab[2], tab[1] == TICKED) for tab in _TAB.finditer(listed))
+    if "".join(f"{mark} {name}  " for mark, name in ((TICKED if ticked else "\u2610", name)
+                                                      for name, ticked in headers)) != listed:
+        return None
+    under = screen[at + 1:]
+    if len(under) > 1 and under[0] == "" and under[1] == REVIEW:
+        review, submit = _review(under[2:])
+        return Tabs(headers, None, review, submit)
+    return Tabs(headers, _dialog("", under), None, None)
+
+
+def _review(lines: list[str]) -> tuple[tuple[tuple[str, str], ...] | None, int | None]:
+    """The review's questions with their answers, and the row that its pointer is on; (None, None) where it
+    cannot be read: a blank line, each question on a line of its own and any later lines of it, its answer under
+    it, a blank line, and the two rows, `1. Submit answers` and `2. Cancel`."""
+    rest = iter(lines)
+    if next(rest, None) != "":
+        return None, None
+    found: list[list[str]] = []
+    for line in rest:
+        if line == "":
+            break
+        if (asked := _ASKED.fullmatch(line)) is not None:
+            found.append([squeezed(asked[1]), ""])
+        elif (given := _GIVEN.fullmatch(line)) is not None and found and not found[-1][1]:
+            found[-1][1] = squeezed(given[1])
+        elif (more := _ASKED_MORE.fullmatch(line)) is not None and found and not found[-1][1]:
+            found[-1][0] += squeezed(more[1])
+        else:
+            return None, None
+    else:
+        return None, None
+    rows = [_ROW.fullmatch(next(rest, None) or ""), _ROW.fullmatch(next(rest, None) or "")]
+    if None in rows or [(row[2], row[3]) for row in rows] != [("1", SUBMIT), ("2", CANCEL)] \
+            or not found or not all(answer for _, answer in found):
+        return None, None
+    pointed = [int(row[2]) for row in rows if row[1] == POINTER]
+    return tuple((asked, answer) for asked, answer in found), pointed[0] if len(pointed) == 1 else None
+
+
+def headed(tabs: Tabs, questions: tuple[Question, ...]) -> bool:
+    """Whether the tabs are the call's questions' own: as many, each header the question's, in order."""
+    return len(tabs.headers) == len(questions) and all(
+        squeezed(name) == squeezed(question.header or "") and squeezed(name)
+        for (name, _), question in zip(tabs.headers, questions))
+
+
+def shown_tab(tabs: Tabs, questions: tuple[Question, ...]) -> int | None:
+    """Which of the call's `questions` the dialog shows, from 0; None where it shows the review or cannot be
+    read, where its tabs are not the call's questions' own, and where the question shown is not exactly one of
+    them, by its words and its options (`fits`, the pointer apart)."""
+    if tabs.box is None or not headed(tabs, questions):
+        return None
+    fitting = [index for index, question in enumerate(questions)
+               if fits(dataclasses.replace(tabs.box, header=squeezed(question.header or "")), question)
+               in (None, "pointer")]
+    return fitting[0] if len(fitting) == 1 else None
+
+
+def reviewed(tabs: Tabs, questions: tuple[Question, ...]) -> tuple[str, ...] | None:
+    """The answers that the review shows, the label of an option of each of the call's `questions` in their
+    order; None where the dialog shows no review that can be read, where its tabs or its questions are not the
+    call's, each question in its place by its opening words, or where an answer is not the label of exactly one
+    of its question's options, as a typed answer is not."""
+    if tabs.review is None or not headed(tabs, questions) or len(tabs.review) != len(questions):
+        return None
+    answers = []
+    for (asked, answer), question in zip(tabs.review, questions):
+        words = squeezed(question.question or "")
+        labels = [label for label, _ in question.options if squeezed(label) == answer]
+        if not words or not asked.startswith(words[:OPENING_MOST]) or len(labels) != 1:
+            return None
+        answers.append(labels[0])
+    return tuple(answers)
 
 
 def fits(box: Box, question: Question) -> str | None:

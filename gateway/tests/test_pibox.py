@@ -139,3 +139,98 @@ def test_a_title_of_any_words_is_compared_as_words_and_never_run(title):
     asked = dataclasses.replace(ASKED, options=options)
     got = read_box(screen(box(QUESTION, list(options), selected=1)))
     assert fits(got, asked) is None and got.highlighted() == 2
+
+
+# A batch of questions (C8.18): a page for each and a review, the frame's title saying which is shown. Read from
+# real captures of pi-ask-user 0.17.2 (`fixtures/pi_batch.json`, a scratch session's, 200 columns).
+
+import json
+from pathlib import Path
+
+from agent_inbox.executors.pibox import Batch, read_batch, reviewed
+from agent_inbox.readers.pinative import _call
+
+BATCHES = json.loads((Path(__file__).parent / "fixtures" / "pi_batch.json").read_text())
+CALL = _call("call_b", None, BATCHES["call"])
+COLOUR = Asked("call_b", None, *CALL.batch[0])
+SIZE = Asked("call_b", None, *CALL.batch[1])
+
+
+def batch_screen(name):
+    return [line.rstrip() for line in BATCHES[name]]
+
+
+@pytest.mark.parametrize("name,page,answered,asked,pointer", [
+    ("pib-1", 0, (False, False), COLOUR, 1), ("pib-1-on2", 0, (False, False), COLOUR, 2),
+    ("pib-2", 1, (True, False), SIZE, 1)])
+def test_a_page_of_a_batch_is_read_as_a_box_with_the_titles_word_of_which_it_is(name, page, answered, asked, pointer):
+    batch = read_batch(batch_screen(name))
+    assert isinstance(batch, Batch) and (batch.page, batch.answered, batch.review) == (page, answered, None)
+    assert fits(batch.box, asked) is None and batch.box.highlighted() == pointer
+    assert read_box(batch_screen(name)) is None                      # no box of one question
+
+
+def test_the_review_of_a_batch_is_read_with_each_questions_answer():
+    batch = read_batch(batch_screen("pib-review"))
+    assert (batch.page, batch.answered, batch.box) == (None, (True, True), None)
+    assert batch.review == ((1, squeezed(COLOUR.question), "Green"), (2, squeezed(SIZE.question), "Small"))
+    assert reviewed(batch, CALL.batch) == ("Green", "Small")
+    assert reviewed(batch, CALL.batch[::-1]) is None and reviewed(batch, CALL.batch[:1]) is None
+    assert reviewed(read_batch(batch_screen("pib-2")), CALL.batch) is None
+
+
+@pytest.mark.parametrize("old,new", [
+    ("\u2192 Green", "\u2192 Greenish, I think"),                  # a typed answer: no option's title
+    ("\u2713 1. Which colour", "\u25cb 1. Which colour"),          # a question left unanswered
+    ("   \u2192 Green", "   unanswered"),
+    ("enter submit \u2022", "enter submit with skips \u2022"),
+])
+def test_a_review_that_does_not_show_an_option_of_each_question_is_not_one_to_submit(old, new):
+    lines = [line.replace(old, new) for line in batch_screen("pib-review")]
+    assert any(new in line for line in lines)
+    batch = read_batch(lines)
+    assert batch is None or reviewed(batch, CALL.batch) is None
+
+
+@pytest.mark.parametrize("title", [
+    "ask_user [1] 2 \u00b7 review", "ask_user 1\u2713 [2] \u00b7 review", "ask_user 1\u2713 2\u2713 \u00b7 [review]",
+    "ask_user [1\u2713] 2 \u00b7 review", "ask_user \u00b7 Two things to settle [1] 2 3 \u00b7 review"])
+def test_the_frames_title_says_which_page_is_shown_and_which_are_answered(title):
+    lines = [line.replace("ask_user [1] 2 \u00b7 review", title) if line.startswith("\u256d") else line
+             for line in batch_screen("pib-1")]
+    batch = read_batch(lines)
+    marks = [word for word in title.replace("ask_user", "").split() if word[0] in "[123456789" and word != "[review]"]
+    assert batch.answered == tuple("\u2713" in word for word in marks)
+    assert batch.page == next((index for index, word in enumerate(marks) if word.startswith("[")), None)
+
+
+@pytest.mark.parametrize("title", ["ask_user", "ask_user [1] [2] \u00b7 review", "ask_user 1 2 \u00b7 review",
+                                   "ask_user [1] 2", "ask_user [1] 2 \u00b7 [review]", "ask_me [1] 2 \u00b7 review"])
+def test_a_title_that_names_no_page_or_more_than_one_is_no_batch(title):
+    lines = [line.replace("ask_user [1] 2 \u00b7 review", title) if line.startswith("\u256d") else line
+             for line in batch_screen("pib-1")]
+    assert read_batch(lines) is None
+
+
+def batch_drawable():
+    return [(question, list(options)) for question, _, options in CALL.batch]
+
+
+@pytest.mark.parametrize("name,page,answered,selected", [
+    ("pib-1", 0, (False, False), 0), ("pib-1-on2", 0, (False, False), 1), ("pib-2", 1, (True, False), 0)])
+def test_the_drawing_of_a_batchs_page_reads_as_the_real_one_does(name, page, answered, selected):
+    from tests.piboxes import batch_page
+    real = read_batch(batch_screen(name))
+    assert read_batch(batch_page(batch_drawable(), answered, page, selected=selected, width=154)) == real
+    narrow = read_batch(batch_page(batch_drawable(), answered, page, selected=selected, width=80))  # one column
+    assert (narrow.page, narrow.answered, narrow.review) == (real.page, real.answered, None)
+    asked = (COLOUR, SIZE)[page]
+    assert fits(narrow.box, asked) is None and narrow.box.highlighted() == real.box.highlighted() == selected + 1
+
+
+def test_the_drawing_of_a_batchs_review_reads_as_the_real_one_does():
+    from tests.piboxes import batch_review
+    drawn = batch_review(batch_drawable(), (True, True), ["Green", "Small"])
+    assert read_batch(drawn) == read_batch(batch_screen("pib-review"))
+    skipped = read_batch(batch_review(batch_drawable(), (True, False), ["Green", None]))
+    assert skipped.review is None and skipped.page is None           # a review with a question skipped
