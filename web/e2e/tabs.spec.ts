@@ -7,8 +7,8 @@
 // two tabs were open; and presence, in which the device speaks with one
 // voice, in front while any tab is visible, by the lock `front` and the
 // channel `inbox`. And what 7.8 states as a limit, so that nobody takes it
-// for a fault: every tab holds its own stream, and the holding of arrivals
-// is each tab's own. And two rules of an Undo beside another window's flush
+// for a fault: every tab holds its own stream, and the list that stands
+// still while it is shown (J91) is each tab's own. And two rules of an Undo beside another window's flush
 // (cases 42 and 43 of the reviews' list; web/README.md, "The cases the
 // reviews' fixes owe, by number"): an answer that waited and whose send by
 // another window was lost on its way back may be with hera, so its Undo is
@@ -32,8 +32,8 @@ import { readEnv } from "./support/env";
 import { answerMenuInThePane, declare, MENU_OPEN, openForm, paneHolds, paneText, scan, STRICT_TAKEN, times, typedIn, typedOnce } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
-  answersOf, backToTheStream, goOffline, goOnline, HOLD_S, holdPointer, live, member, open, openStream, option, outbox, question, queuedMark,
-  RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, setVisibility, stopClock, takeCutLines, watch, WRITE_WAIT_MS,
+  answersOf, backToTheStream, closedRowOf, goOffline, goOnline, HOLD_S, holdPointer, live, member, open, openStream, option, outbox, question,
+  queuedMark, RECORDED_WAIT_MS, refreshList, ROW_WAIT_MS, rowOf, sectionOf, setVisibility, stopClock, takeCutLines, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import { holdBack, lose } from "./support/parity";
 
@@ -54,6 +54,9 @@ const test = paired.extend<{ second: Page }>({
 const SECOND_TAB_MS = 5_000;
 // How long both pages are watched for a second request of the one answer.
 const QUIET_MS = 5_000;
+// How long hera has to say a question just asked a second time: its card comes, goes and comes again within seconds,
+// in the runs seen within some ten of the menu's opening.
+const SECOND_WORD_MS = 12_000;
 
 // The lock that every visible tab holds, shared (src/core/ports.ts, LOCK_FRONT).
 const FRONT = "front";
@@ -146,6 +149,9 @@ test("theGatewayTakesOneRequestForAnAnswerQueuedInTwoTabs", async ({ page, secon
   const mine = question(page, "dev-menu"), others = question(second, "dev-menu");
   await expect(mine).toBeVisible({ timeout: ROW_WAIT_MS });
   await expect(others).toBeVisible({ timeout: ROW_WAIT_MS });
+  // The card is made twice (the gateway's own), and a row whose question hera words again is closed where it stood,
+  // its new version at the list's end (J91): the row that is followed is the one that stands once that is over.
+  await page.waitForTimeout(SECOND_WORD_MS);
 
   // Both tabs lose hera: the cut is the context's, and each page's open stream ends.
   await goOffline(page);
@@ -159,9 +165,13 @@ test("theGatewayTakesOneRequestForAnAnswerQueuedInTwoTabs", async ({ page, secon
   expect(entry).toMatchObject({ kind: "answer", target: id, key: "1" });
   await backToTheStream(page);
   await expect(queuedMark(mine)).toHaveCount(1);
-  // The second tab reads the one database: its row says that the answer waits, and offers none.
-  await expect(queuedMark(others), "the second tab's row of the question").toHaveCount(1, { timeout: SECOND_TAB_MS });
-  await expect(answersOf(others)).toHaveCount(0);
+  // The second tab reads the one database. Its row stands where it stood (J91), every control of it off, under the
+  // line that says the answer waits: it offers none.
+  const waiting = closedRowOf(second, id);
+  await expect(waiting, "the second tab's row of the question").toHaveAttribute("data-pending", "true", { timeout: SECOND_TAB_MS });
+  await expect(waiting.getByTestId("row-closed-line")).toHaveText(QUEUED);
+  await expect(waiting.locator("button:not([disabled])"), "the controls the second tab's row offers").toHaveCount(0);
+  await expect(others).toHaveCount(0);
   expect(await outbox(second), "the second tab's outbox is the first's").toEqual([entry]);
   expect(seen.bodies("POST", "/answer"), "nothing is sent while hera cannot be reached").toEqual([]);
 
@@ -171,9 +181,18 @@ test("theGatewayTakesOneRequestForAnAnswerQueuedInTwoTabs", async ({ page, secon
   expect(seen.bodies("POST", "/answer")).toEqual([
     expect.objectContaining({ answer_id: member(entry, "id"), choice: "1", given_at: member(entry, "given_at"), outbox: true }),
   ]);
-  // Both pages lose the row, and neither keeps the answer.
+  // Neither page offers the question any more, and neither keeps the answer: in each the row is closed where it
+  // stood, and waits for nothing. The first tab drew its row anew, marked `queued`, when John came back to the
+  // list: where that mark went before hera's word of the answer came, the row is closed as changed, and the
+  // question's row stood at the list's end for that moment, which is closed there in its turn.
   await expect(mine).toHaveCount(0, { timeout: RECORDED_WAIT_MS });
   await expect(others).toHaveCount(0, { timeout: RECORDED_WAIT_MS });
+  for (const tab of [page, second]) {
+    await expect(closedRowOf(tab, id).last()).toBeVisible();
+    await expect(tab.locator('[data-testid="row-closed"][data-closed="' + id + '"][data-pending="true"]'), "the rows of the question that wait still")
+      .toHaveCount(0, { timeout: RECORDED_WAIT_MS });
+  }
+  await expect(waiting, "the second tab's row, the one it ever drew of the question").toHaveCount(1);
   await expect.poll(() => outbox(page), "the outbox once the answer has gone").toEqual([]);
   // The pane took the answer once: its menu is answered, and nothing was typed after it.
   await paneHolds("dev-menu", STRICT_TAKEN);
@@ -241,7 +260,7 @@ test("theDeviceIsInFrontWhileAnyTabIsVisible", async ({ page, second, profile })
   await expect.poll(() => seen.responses("POST", "/v1/presence").map((answer) => answer.status), "hera's answer to each report").toEqual([204, 204, 204, 204]);
 });
 
-test("eachTabHasItsOwnStreamAndItsOwnHolding", async ({ page, second }, info) => {
+test("eachTabHasItsOwnStreamAndItsOwnList", async ({ page, second }, info) => {
   test.setTimeout(TWO_PAGES_MS);
   // With dev-menu's question answered, the stream holds no card of it.
   await answerMenuInThePane();
@@ -254,23 +273,31 @@ test("eachTabHasItsOwnStreamAndItsOwnHolding", async ({ page, second }, info) =>
   expect(mine().length, "the streams that the first tab opened").toBeGreaterThanOrEqual(1);
   expect(others().length, "the streams that the second tab opened").toBeGreaterThanOrEqual(1);
 
-  const held = question(page, "dev-menu"), shown = question(second, "dev-menu"), pill = page.getByTestId("pill");
-  await expect(held).toHaveCount(0, { timeout: ROW_WAIT_MS });
-  await expect(shown).toHaveCount(0, { timeout: ROW_WAIT_MS });
-  // A pointer comes down in the first tab and stays down: that tab holds its arrivals, and the other does not.
+  const first = question(page, "dev-menu"), other = question(second, "dev-menu");
+  await expect(first).toHaveCount(0, { timeout: ROW_WAIT_MS });
+  await expect(other).toHaveCount(0, { timeout: ROW_WAIT_MS });
+  // A pointer comes down in the first tab and stays down. Since J91 no tab holds an arrival back: the question
+  // comes at the end of each tab's list, under NEW, pointer or none, and neither tab draws a pill.
   const lift = await holdPointer(page, page.locator('[data-testid^="section-"]').first(), info.project.name.endsWith("-phone"));
-  await expect(page.getByTestId("stream")).toHaveAttribute("data-holding", "true");
-  await expect(second.getByTestId("stream")).not.toHaveAttribute("data-holding");
-  openForm("dev-menu");
-  // The second shows the new row at once; the first keeps it behind its pill.
-  await expect(shown).toBeVisible({ timeout: ROW_WAIT_MS });
-  await expect(second.getByTestId("pill")).toHaveCount(0);
-  await expect(pill).toHaveText("1 new blocking \u2191", { timeout: ROW_WAIT_MS });
-  await expect(held).toHaveCount(0);
-  await lift();
-  await expect(held).toBeVisible();
-  await expect(pill).toHaveCount(0);
-  await expect(held).toHaveAttribute("data-item", (await shown.getAttribute("data-item")) ?? "");
+  try {
+    openForm("dev-menu");
+    await expect(other).toBeVisible({ timeout: ROW_WAIT_MS });
+    await expect(first).toBeVisible({ timeout: ROW_WAIT_MS });
+    for (const tab of [page, second]) {
+      expect(await sectionOf(question(tab, "dev-menu")), "the section the arrival stands in").toBe("new");
+      await expect(tab.getByTestId("pill")).toHaveCount(0);
+      await expect(tab.getByTestId("stream")).not.toHaveAttribute("data-holding");
+    }
+  } finally {
+    await lift();
+  }
+  // The card is made twice (the gateway's own), so the row that is followed is the one that stands once that is over.
+  await page.waitForTimeout(SECOND_WORD_MS);
+  await expect(first).toHaveAttribute("data-item", (await other.getAttribute("data-item")) ?? "");
+  // The list is each tab's own: the first tab's Refresh sorts the first tab's list, and the second's stands as it stood.
+  await refreshList(page);
+  expect(await sectionOf(first), "the question's section in the tab that was refreshed").toBe("questions");
+  expect(await sectionOf(other), "the question's section in the tab that was not").toBe("new");
 });
 
 // Case 42 of the reviews' list (the design, 7.5 and 7.8; `take` of src/core/store/outbox.ts, `undo` and

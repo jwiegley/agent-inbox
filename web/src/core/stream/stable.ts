@@ -123,6 +123,11 @@ export function shapeOf(row: RowPresentation, actions: RowActions): string {
     own.options.map((action) => (action.type === "answer" ? action.title : action.type)), listed]);
 }
 
+// How long after a row closed with no reason of hera's its reason is still looked for, and how often the list is taken again while a row waits for
+// one or for a hold's end.
+export const REASON_WAIT_MS = 60_000;
+export const LOOK_AGAIN_MS = 1_000;
+
 const NOTHING: StableRows = { gathering: true, sections: [], appended: [] };
 
 export class StableStream {
@@ -132,6 +137,15 @@ export class StableStream {
   #askedAt: number | null = null;
   // When each item that is not whole was first seen, by its id.
   readonly #firstSeen = new Map<string, number>();
+  // The rows closed before hera's reason for it was in hand, which read
+  // `Closed` until it is: a row this device's own answer closed is closed at
+  // hera's receipt, and the reason follows in the item's last version.
+  // Each with the time it was closed at: it is looked at again for REASON_WAIT_MS.
+  readonly #unreasoned = new Map<ItemSlot, number>();
+  // The rows that are pending though their item has left the stream, since
+  // hera holds the write that took it and an Undo can still bring it back:
+  // looked at again until it cannot.
+  readonly #held = new Set<ItemSlot>();
   // How many rows were made for each item, by its id.
   readonly #made = new Map<string, number>();
   // How many fresh opens there were: the review's row is drawn anew at each.
@@ -143,6 +157,8 @@ export class StableStream {
     this.#frozen = null;
     this.#askedAt = null;
     this.#firstSeen.clear();
+    this.#unreasoned.clear();
+    this.#held.clear();
   }
 
   // Whether the list is frozen: false from a reopen until a taking has drawn it.
@@ -175,6 +191,8 @@ export class StableStream {
     const waits: number[] = [];
     if (this.#frozen === null && this.#askedAt !== null) waits.push(this.#askedAt + GATHER_MS - nowMs);
     for (const seen of this.#firstSeen.values()) waits.push(seen + READY_WAIT_MS - nowMs);
+    // A hold's end and a reason's coming move nothing of the model's that the screen draws by: the list is taken again to see them.
+    if (this.#held.size > 0 || this.#unreasoned.size > 0) waits.push(LOOK_AGAIN_MS);
     if (waits.length === 0) return null;
     return Math.max(1, Math.min(...waits));
   }
@@ -285,9 +303,22 @@ export class StableStream {
     for (const slot of this.#all()) if (slot.type === "group") for (const inner of slot.items) groupOf.set(inner, slot);
 
     for (const slot of this.#items()) {
-      if (slot.state.type === "closed") continue;
       const id = slot.id, sending = input.local.sending.has(id), within = groupOf.get(slot);
       const here = plain.get(id), away = grouped.get(id);
+      if (slot.state.type === "closed") {
+        // Its one line takes hera's reason once that is in hand: other words in the same place. An item that is back in the stream has another row,
+        // and what closes that one is not this row's reason.
+        const closedAt = this.#unreasoned.get(slot);
+        if (here !== undefined || away !== undefined || (closedAt !== undefined && input.nowMs - closedAt >= REASON_WAIT_MS)) this.#unreasoned.delete(slot);
+        else if (closedAt !== undefined) {
+          const reason = input.stored(id)?.reason?.text ?? "";
+          if (reason !== "") {
+            slot.state = { type: "closed", line: reason };
+            this.#unreasoned.delete(slot);
+          }
+        }
+        continue;
+      }
       if (within !== undefined) {
         // A row inside its unreachable host's group stands while its item is on that host, unreachable still.
         if (away !== undefined && away.host === within.host) this.#redraw(slot, away.item, input);
@@ -298,9 +329,16 @@ export class StableStream {
       if (here === undefined) {
         if (away !== undefined) slot.state = { type: "closed", line: L.rowUnreachable(away.host) };
         else if (sending) slot.state = { type: "pending", line: input.local.sendingLines.get(id) ?? L.sending(null) };
-        else slot.state = { type: "closed", line: this.#gone(slot, false, input) };
+        else if (heldOut(input.stored(id))) {
+          // hera has the write and holds it, the item out of the stream: the row waits on under the write's own line, and is live again where it
+          // stands if the write is undone.
+          slot.state = { type: "pending", line: slot.state.type === "pending" ? slot.state.line : L.rowHeld };
+          this.#held.add(slot);
+        } else slot.state = { type: "closed", line: this.#gone(slot, false, input) };
+        if (slot.state.type !== "pending") this.#held.delete(slot);
         continue;
       }
+      this.#held.delete(slot);
       const from = input.shown(here);
       // The item's text is on its way again, as after each revision of a Positron item: the row stands as it was drawn until the text is in hand,
       // and what it then shows says whether it changed.
@@ -359,8 +397,16 @@ export class StableStream {
     if (sending) return input.local.sendingLines.get(slot.id) ?? L.sending(null);
     const reason = input.stored(slot.id)?.reason?.text ?? "";
     if (reason !== "") return reason;
-    return slot.state.type === "pending" ? slot.state.line : L.rowClosed;
+    this.#unreasoned.set(slot, input.nowMs);
+    // The line of the write that took it says what became of it; the line of a hold that waits says so no more.
+    return slot.state.type === "pending" && slot.state.line !== L.rowHeld ? slot.state.line : L.rowClosed;
   }
+}
+
+// Whether `left`, the newest snapshot of an item that is out of the stream, says that hera holds the write which took it: the write is not applied
+// yet, and an Undo brings the item back as it was (the model's `awaitingReturn` reads the same two states).
+function heldOut(left: Item | null): boolean {
+  return left !== null && left.stream === null && (left.state === "held" || left.state === "sending");
 }
 
 // The items the model's rows give a row of their own at the list's level, in order: those in no unreachable host's group.

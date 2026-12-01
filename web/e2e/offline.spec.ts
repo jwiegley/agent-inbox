@@ -36,8 +36,8 @@ import { recordLines } from "./support/chat";
 import { readEnv } from "./support/env";
 import { openForm, paneHolds, STRICT_TAKEN } from "./support/fleet";
 import {
-  ACT_WAIT_MS, answersOf, backToTheStream, dump, goOnline, HAND_MS, live, member, open, openStream, option, outbox, question, queuedMark, ROW_WAIT_MS, rowOf, setVisibility,
-  watch, WRITE_WAIT_MS,
+  ACT_WAIT_MS, answersOf, backToTheStream, dump, goOnline, HAND_MS, live, member, open, openStream, option, outbox, question, queuedMark, refreshList, ROW_WAIT_MS, rowOf,
+  setVisibility, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import { takeOfflineLines, untilControlled, wholeOffline, workerState } from "./support/worker";
 
@@ -70,6 +70,9 @@ const WORD = "zebra";
 const NO_HOLD = 0;
 // A test pairs a browser, waits for the fleet and for a page that finds hera again, and the first ends once a pane holds its answer.
 const OFFLINE_TEST_MS = 300_000;
+// How long hera has to say a question just asked a second time: its card comes, goes and comes again within seconds,
+// in the runs seen within some ten of the menu's opening.
+const SECOND_WORD_MS = 12_000;
 // How long hera has to answer the review's read, which runs git (the time e2e/review.spec.ts gives it).
 const REVIEW_WAIT_MS = 30_000;
 
@@ -169,14 +172,19 @@ test("theShellLoadsOfflineAndTheStreamDrawsFromTheDatabase", async ({ fresh, gua
   const { page } = await ownDevice(fresh);
   const menu = question(page, MENU);
   await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+  // The card is made twice (the gateway's own), and while the list is shown what comes or changes stands at its
+  // end (J91). Once that is over John's own Refresh sorts the list, as a load from the database will draw it.
+  await page.waitForTimeout(SECOND_WORD_MS);
+  await refreshList(page);
   await expect(answersOf(menu), "the row of a routine question offers its answers").not.toHaveCount(0);
   const id = (await menu.getAttribute("data-item")) ?? "";
+  const rows = await drawn(page);
+  expect(rows, "the rows of the stream as the page is put away").toContain(id);
 
-  // The page is put away, as a phone is: its stream ends, and nothing changes its rows or its database from here.
+  // The page is put away, as a phone is: its stream ends, and nothing changes its database from here. Its list is
+  // one the page opens anew when it is shown again (J91), and is read of the page no more until then.
   await setVisibility(page, "hidden");
   await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "hidden");
-  const rows = await drawn(page);
-  expect(rows, "the rows of the stream as the page was put away").toContain(id);
 
   await wholeOffline(fresh, true);
   try {
