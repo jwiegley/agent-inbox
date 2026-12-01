@@ -1098,7 +1098,9 @@ describe("base.css", () => {
     expectDecls(base, ".row", {
       "position": "relative", "min-height": "4rem", "padding": "var(--s-4) var(--s-5)", "border-bottom": "1px solid var(--line)", "touch-action": "pan-y",
     });
-    expectDecls(base, '.row[data-run="blocking"]', { "border-inline-start": "3px solid var(--attention)" });
+    // The bar of a blocking row is drawn inside its edge and takes no room (J91): a row whose run changes where it stands keeps its box.
+    expectDecls(base, '.row[data-run="blocking"]', { "box-shadow": "inset 3px 0 0 var(--attention)" });
+    expect(decl(base, '.row[data-run="blocking"]', "border-inline-start")).toBeNull();
     expectDecls(base, '.row[data-selected="true"]', { "background-color": "var(--accent-soft)" });
     expectDecls(base, '.row[data-dimmed="true"] *', { "color": "var(--text-muted)" });
     // A closed row (J91) keeps its box: its parts stand back, it takes no pointer, and its one line is laid over its foot and takes no room.
@@ -1287,7 +1289,7 @@ describe("base.css", () => {
   // its fill; and a tone, which is a colour, changes nothing else.
   it("everyStateRuleHasASignBesidesColour", () => {
     const SIGNS: [string, string][] = [['.btn[aria-pressed="true"]', "box-shadow"], ['.nav-entry[aria-current="page"]', "box-shadow"], ['.seg > .btn[aria-pressed="true"]', "font-weight"],
-      [".btn:disabled", "opacity"], [".field:disabled", "opacity"], ['.row[data-run="blocking"]', "border-inline-start"], ['.row[data-arrived="true"]', "outline"],
+      [".btn:disabled", "opacity"], [".field:disabled", "opacity"], ['.row[data-run="blocking"]', "box-shadow"], ['.row[data-arrived="true"]', "outline"],
       ['.tag[data-dot="idle"] .tag-dot', "background-color"], ['.freshness[data-state="live"] .freshness-dot', "background-color"], ['.table th[aria-sort="none"] .icon', "opacity"]];
     for (const [selector, property] of SIGNS) expect(decl(base, selector, property), selector).not.toBeNull();
     expect(decl(base, '.tag[data-dot="idle"] .tag-dot', "background-color")).toBe("transparent");          // a ring where the others are solid

@@ -208,6 +208,10 @@ describe("the list while it is shown (J91)", () => {
     const row = slotOf(after, poll + "#1");
     expect([row.state, row.item.display_digest, row.row]).toEqual([{ type: "live" }, "cd".repeat(32), slotOf(before, poll + "#1").row]);
     expect(bench.list.nthOf(poll)).toBe(1);
+    // The run hera puts the item in is a mark of the row's, which takes no room: it follows where the row stands.
+    const run = row.run === "blocking" ? "rest" : "blocking";
+    bench.alter(poll, (item) => ({ ...item, rev: item.rev + 1, stream: run }));
+    expect([slotOf(bench.take(), poll + "#1").run, bench.list.nthOf(poll)]).toEqual([run, 1]);
   });
 
   it("aRowThisDevicesWriteTookIsPendingAndIsLiveAgainWhereTheWriteIsUndone", () => {

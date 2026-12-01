@@ -156,12 +156,15 @@ describe("the parity table (W7, Task 42)", () => {
       if (found === undefined) throw new Error("no row " + id);
       return found;
     };
-    // L2: arrivals held while the list is scrolled away, and the pill's press, have a case of their own, beside the pointer's.
-    const pointer = "e2e/stream.spec.ts#arrivalsWaitBehindThePillWhileAPointerIsDown";
-    const scrolled = "e2e/stream.spec.ts#arrivalsWaitWhileTheListIsScrolledAndThePillsPressShowsThemAtTheTop";
-    expect([row("FM.1").applies, row("FM.1").held], "FM.1").toEqual(["yes", [pointer, scrolled]]);
-    // The pill's form without `blocking` is read in no browser: its unit test is named for it.
-    expect([row("FM.2").applies, row("FM.2").held], "FM.2").toEqual(["yes", [pointer, scrolled, "test/core/stream/model.test.ts#arrivalsInTheRestAloneReadNew"]]);
+    // L2, under J91 (2026-12-01): the web client's list holds no arrival and has no pill, so the two rows do not apply to it; an arrival under a
+    // pointer, and one while the list is scrolled away, each has a case of its own, which holds that it comes at the list's end.
+    const pointer = "e2e/stream.spec.ts#anArrivalWhileAPointerIsDownComesAtTheEndAndNothingHoldsIt";
+    const scrolled = "e2e/stream.spec.ts#anArrivalWhileTheListIsScrolledComesAtTheEndAndTheListStandsWhereItStood";
+    expect([row("FM.1").applies, row("FM.1").held], "FM.1").toEqual(["no", [pointer, scrolled]]);
+    expect([row("FM.2").applies, row("FM.2").held], "FM.2").toEqual(["no", [pointer, scrolled]]);
+    for (const id of ["FM.1", "FM.2"]) expect(row(id).note, id).toContain("J91");
+    // A row whose item leaves under a pointer stays and reads its reason; it does not fade and go.
+    expect([row("FM.3").applies, row("FM.3").note.includes("does not fade")], "FM.3").toEqual(["part", true]);
     expect(row("D.34").held.slice(0, 2), "D.34").toEqual([pointer, scrolled]);
     // L4: a row narrower than the native one reads `part`, and its note names what no browser does.
     expect([row("D.36").applies, row("D.36").held], "D.36").toEqual(["part", ["e2e/parity.spec.ts#aLinkIsUnderlined"]]);

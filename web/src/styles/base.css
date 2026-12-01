@@ -1634,9 +1634,12 @@ time {
   visibility: hidden;
 }
 
-/* A row of the blocking run: a bar at its start, besides the run's heading. */
+/* A row of the blocking run: a bar at its start, besides the run's heading.
+   The bar is drawn inside the row's edge and takes no room, so that a row
+   whose run changes where it stands is of the same box, and nothing in it
+   moves (J91). */
 .row[data-run="blocking"] {
-  border-inline-start: 3px solid var(--attention);
+  box-shadow: inset 3px 0 0 var(--attention);
 }
 
 /* The selected row: the soft fill; its control says that it is the current one. */
