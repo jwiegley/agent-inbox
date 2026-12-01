@@ -161,7 +161,7 @@ describe("the Fleet's list (S10.1)", () => {
     expect(withId(drawn, "host-line").map(textOf)).toEqual(["2 archived", "unreachable since 12:14"]);
     expect(withId(drawn, "topics-cut")).toEqual([]);
     // The rows: every session once but those under two headings, in the table's order.
-    expect(withId(drawn, "session-row").map((row) => row.props["data-session"])).toEqual([IDS.ares, IDS.steward, IDS.positron, IDS.andoria, IDS.clio]);
+    expect(withId(drawn, "session-row").map((row) => row.props["data-session"])).toEqual([IDS.steward, IDS.ares, IDS.positron, IDS.andoria, IDS.clio]);
     expect(withId(drawn, "conductor-row").map((row) => row.props["data-conductor"])).toEqual(["director", "nix-steward"]);
     expect(withId(drawn, "topic-row").map((row) => row.props["data-topic"])).toEqual(["fleet", "nix-config"]);
     // The list holds no control that starts a write (the ruling E17): no Digest on a steward's row.
@@ -188,7 +188,7 @@ describe("the Fleet's list (S10.1)", () => {
   });
 
   it("aSessionsRowDrawsEachPartAsCoreMadeIt", async () => {
-    const { screen } = await fleetOf("fleet-full", [IDS.ares, IDS.steward, IDS.positron, IDS.andoria, IDS.clio]);
+    const { screen } = await fleetOf("fleet-full", [IDS.steward, IDS.ares, IDS.positron, IDS.andoria, IDS.clio]);
     const asked: Asked = { done: [] };
     const drawn = list(screen(), asked);
     const ares = sessionRow(drawn, IDS.ares);
@@ -207,7 +207,7 @@ describe("the Fleet's list (S10.1)", () => {
     // The row's control carries the row as a reader of the page hears it, and the row element none.
     const open = byTestId([ares], "row-open");
     expect([open.tag, open.props.type, open.props["aria-current"], ares.props["aria-label"]]).toEqual(["button", "button", undefined, undefined]);
-    expect(open.props["aria-label"]).toBe(screen().sections.flatMap((section) => (section.type === "needs" ? section.rows : []))[0]!.accessibilityLabel);
+    expect(open.props["aria-label"]).toBe(screen().sections.flatMap((section) => (section.type === "needs" ? section.rows : []))[1]!.accessibilityLabel);
     expect(String(open.props["aria-label"])).toContain("Needs you, ares-pipeline, on hera");
     press(open);
     expect(asked.done).toEqual(["open:" + JSON.stringify({ type: "session", id: IDS.ares })]);

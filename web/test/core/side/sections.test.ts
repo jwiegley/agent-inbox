@@ -39,7 +39,7 @@ describe("FleetSectionsTests.swift", () => {
   // snapshot decodes here, so its lists are emptied in a snapshot that did.
   it("theSectionsAreC37s", () => {
     const s = makeSections(fleetFull());
-    expect(s.needsYou.map((x) => x.id)).toEqual([IDS.ares, IDS.steward]);                 // 14:08 before 14:11
+    expect(s.needsYou.map((x) => x.id)).toEqual([IDS.steward, IDS.ares]);                 // 14:11 before 14:08: the newest activity first (J94)
     expect(s.conductors.map((c) => c.name)).toEqual(["director", "nix-steward"]);
     expect(s.topics.map((t) => t.channel)).toEqual(["fleet", "nix-config"]);
     expect(s.hosts.map((h) => [h.name, h.sessions.map((x) => x.id), h.stopped.length]))
@@ -72,7 +72,7 @@ describe("FleetSectionsTests.swift", () => {
     expect(ids(others(apart))).toEqual([IDS.positron, IDS.andoria, IDS.clio]);
     expect(ids(run(apart, "lastActivity")!)).toEqual([IDS.andoria, IDS.positron, IDS.clio]);
     expect(ids(run(apart, "status")!)).toEqual([IDS.clio, IDS.positron, IDS.andoria]);
-    expect(sessionsDrawn(s, "host").map((x) => x.id)).toEqual([IDS.ares, IDS.steward, IDS.positron, IDS.andoria, IDS.clio]);
+    expect(sessionsDrawn(s, "host").map((x) => x.id)).toEqual([IDS.steward, IDS.ares, IDS.positron, IDS.andoria, IDS.clio]);
     const nix = matching(s, "  NIX ");
     expect([nix.needsYou.map((x) => x.id), nix.conductors.map((c) => c.name), nix.topics.map((t) => t.channel), nix.hosts]).toEqual([[IDS.steward], ["nix-steward"], ["nix-config"], []]);
     const working = matching(s, "working");                                               // by the word, and by no reason
@@ -102,7 +102,7 @@ describe("FleetSectionsTests.swift", () => {
     expect(fleetFull().sessions.filter((x) => x.reason.text.includes("waiting"))).toHaveLength(2);
     expect(matching(full, "waiting")).toEqual(NOTHING);
     // The word is read: `Needs you` keeps both rows that `1 waiting on you` did not.
-    expect(ids(matching(full, "needs you").needsYou)).toEqual([IDS.ares, IDS.steward]);
+    expect(ids(matching(full, "needs you").needsYou)).toEqual([IDS.steward, IDS.ares]);
   });
 
   // A host with no session, a blank query, a search by host and among the
@@ -119,7 +119,7 @@ describe("FleetSectionsTests.swift", () => {
     expect(matching(s, " clio ").hosts.map((h) => h.name)).toEqual(["clio"]);
     expect(ids(others(matching(s, "9B8A7C6D")))).toEqual([IDS.positron]);
     const hera = matching(s, "HERA");
-    expect([ids(hera.needsYou), hera.hosts.map((h) => h.name)]).toEqual([[IDS.ares, IDS.steward], ["hera"]]);
+    expect([ids(hera.needsYou), hera.hosts.map((h) => h.name)]).toEqual([[IDS.steward, IDS.ares], ["hera"]]);
     expect([hera.conductors, hera.topics]).toEqual([[], []]);       // a conductor by its name and topic, a topic by its channel
     const stopped = matching(makeSections(fleetWords()), "queued");
     expect(stopped.hosts.map((h) => [titles(h.sessions), titles(h.stopped)])).toEqual([[[], ["w-queued"]]]);
@@ -143,7 +143,7 @@ describe("FleetSectionsTests.swift", () => {
     expect(s.hosts.map((h) => [h.name, h.host?.host ?? null])).toEqual([["hera", "hera"], ["clio", "clio"], ["andoria-08", null]]);
     expect([ids(s.hosts[2]!.sessions), s.hosts[2]!.stopped]).toEqual([[IDS.andoria], []]);
     expect(ids(others(s))).toEqual([IDS.positron, IDS.clio, IDS.andoria]);
-    expect(ids(sessionsDrawn(s, "host"))).toEqual([IDS.ares, IDS.steward, IDS.positron, IDS.clio, IDS.andoria]);
+    expect(ids(sessionsDrawn(s, "host"))).toEqual([IDS.steward, IDS.ares, IDS.positron, IDS.clio, IDS.andoria]);
     expect(ids(run(s, "status")!)).toEqual([IDS.clio, IDS.positron, IDS.andoria]);
     expect(matching(s, "andoria").hosts.map((h) => h.name)).toEqual(["andoria-08"]);
     expect(ids(others(matching(s, "ledger")))).toEqual([IDS.andoria]);
@@ -207,10 +207,10 @@ describe("FleetTableTests.swift", () => {
     expect(ids(run(full, "lastActivity")!)).toEqual([IDS.positron, IDS.andoria, IDS.clio]);
     // The same with the sample's orders set apart: what is drawn by last activity is the run in that order, under Needs you.
     const apart = makeSections(fleetFullApart());
-    expect(ids(sessionsDrawn(apart, "lastActivity"))).toEqual([IDS.ares, IDS.steward, IDS.andoria, IDS.positron, IDS.clio]);
-    expect(ids(sessionsDrawn(apart, "host"))).toEqual([IDS.ares, IDS.steward, IDS.positron, IDS.andoria, IDS.clio]);
-    expect(ids(sessionsDrawn(full, "host"))).toEqual([IDS.ares, IDS.steward, IDS.positron, IDS.andoria, IDS.clio]);
-    expect(ids(sessionsDrawn(full, "status"))).toEqual([IDS.ares, IDS.steward, IDS.clio, IDS.positron, IDS.andoria]);
+    expect(ids(sessionsDrawn(apart, "lastActivity"))).toEqual([IDS.steward, IDS.ares, IDS.andoria, IDS.positron, IDS.clio]);
+    expect(ids(sessionsDrawn(apart, "host"))).toEqual([IDS.steward, IDS.ares, IDS.positron, IDS.andoria, IDS.clio]);
+    expect(ids(sessionsDrawn(full, "host"))).toEqual([IDS.steward, IDS.ares, IDS.positron, IDS.andoria, IDS.clio]);
+    expect(ids(sessionsDrawn(full, "status"))).toEqual([IDS.steward, IDS.ares, IDS.clio, IDS.positron, IDS.andoria]);
     const w = makeSections(fleetWords());
     expect(titles(run(w, "status")!))
       .toEqual(["w-far", "w-error", "w-limited", "w-paused", "w-stale", "w-working", "w-idle", "w-ops", "w-new", "w-stopped", "w-queued"]);
@@ -223,7 +223,7 @@ describe("FleetTableTests.swift", () => {
   // sorted run. The plan's lines, then the Swift's.
   it("theKeysMoveOverTheRowsDrawn", () => {
     const rows = keyRows(makeSections(fleetFull()), "host", new Set());
-    expect(rows).toEqual([{ type: "session", id: IDS.ares }, { type: "session", id: IDS.steward }, { type: "session", id: IDS.director },
+    expect(rows).toEqual([{ type: "session", id: IDS.steward }, { type: "session", id: IDS.ares }, { type: "session", id: IDS.director },
       { type: "steward", name: "nix-steward" }, { type: "topic", channel: "fleet" }, { type: "topic", channel: "nix-config" },
       { type: "session", id: IDS.positron }, { type: "session", id: IDS.andoria }, { type: "session", id: IDS.clio }]);
     expect(keyRowTarget(rows, "next", null)).toEqual(rows[0]);
@@ -260,7 +260,7 @@ describe("FleetTableTests.swift", () => {
     const rows = keyRows(makeSections(fleet), "host", new Set());
     expect(rows.filter((row) => sameTarget(row, session(IDS.director)))).toHaveLength(1);
     expect(new Set(rows.map(shownKey)).size).toBe(rows.length);
-    expect(rows.slice(0, 4)).toEqual([ARES, STEWARD, session(IDS.director), NIX]);       // the director's, 14:19, at its first place and not again
+    expect(rows.slice(0, 4)).toEqual([session(IDS.director), STEWARD, ARES, NIX]);       // the director's, 14:19, the newest (J94), at its first place and not again
     // The walk is bounded: a J that wrapped at the last row would otherwise never end.
     let selected: FleetRowTarget | null = null;
     const walked: FleetRowTarget[] = [];
@@ -279,11 +279,11 @@ describe("FleetTableTests.swift", () => {
   // line on any other key has no counterpart: a key here is one of the three.
   it("jAndKStepTheSelectionAndOOpensIt", () => {
     const rows = keyRows(makeSections(fleetFull()), "host", new Set());
-    expect([keyRowTarget(rows, "next", null), keyRowTarget(rows, "previous", null), keyRowTarget(rows, "open", null)]).toEqual([ARES, ARES, ARES]);
-    expect([keyRowTarget(rows, "next", ARES), keyRowTarget(rows, "previous", STEWARD)]).toEqual([STEWARD, ARES]);
-    expect(keyRowTarget(rows, "open", STEWARD)).toEqual(STEWARD);
-    expect([keyRowTarget(rows, "previous", ARES), keyRowTarget(rows, "next", session(IDS.clio))]).toEqual([null, null]);
-    expect([keyRowTarget(rows, "next", session("gone")), keyRowTarget(rows, "open", { type: "topic", channel: "gone" })]).toEqual([ARES, ARES]);
+    expect([keyRowTarget(rows, "next", null), keyRowTarget(rows, "previous", null), keyRowTarget(rows, "open", null)]).toEqual([STEWARD, STEWARD, STEWARD]);
+    expect([keyRowTarget(rows, "next", STEWARD), keyRowTarget(rows, "previous", ARES)]).toEqual([ARES, STEWARD]);
+    expect(keyRowTarget(rows, "open", ARES)).toEqual(ARES);
+    expect([keyRowTarget(rows, "previous", STEWARD), keyRowTarget(rows, "next", session(IDS.clio))]).toEqual([null, null]);
+    expect([keyRowTarget(rows, "next", session("gone")), keyRowTarget(rows, "open", { type: "topic", channel: "gone" })]).toEqual([STEWARD, STEWARD]);
     const none = keyRows(matching(makeSections(fleetFull()), "no such row"), "host", new Set());
     expect(none).toEqual([]);
     expect([keyRowTarget(none, "next", null), keyRowTarget(none, "open", ARES)]).toEqual([null, null]);
@@ -408,7 +408,7 @@ describe("the plan's own cases", () => {
   it("aRowIsTheSameByItsKindAndItsIdentifier", () => {
     expect(sameTarget(null, null)).toBe(true);
     expect([sameTarget(ARES, null), sameTarget(null, ARES)]).toEqual([false, false]);
-    expect([sameTarget(ARES, session(IDS.ares)), sameTarget(ARES, STEWARD)]).toEqual([true, false]);
+    expect([sameTarget(ARES, session(IDS.ares)), sameTarget(STEWARD, ARES)]).toEqual([true, false]);
     expect(sameTarget(NIX, { type: "steward", name: "nix-steward" })).toBe(true);
     expect([sameTarget(NIX, { type: "topic", channel: "nix-steward" }), sameTarget(NIX, session("nix-steward"))]).toEqual([false, false]);
     expect(sameTarget({ type: "topic", channel: "fleet" }, { type: "topic", channel: "fleet" })).toBe(true);
@@ -435,7 +435,7 @@ describe("the plan's own cases", () => {
     const s = makeSections(fleet);
     // The director's session is then no Conductor's, and stands under its host.
     expect(ids(s.hosts[0]!.sessions)).toEqual([IDS.positron, IDS.director]);
-    expect(keyRows(s, "host", new Set())).toEqual([ARES, STEWARD, NIX, { type: "topic", channel: "fleet" }, { type: "topic", channel: "nix-config" },
+    expect(keyRows(s, "host", new Set())).toEqual([STEWARD, ARES, NIX, { type: "topic", channel: "fleet" }, { type: "topic", channel: "nix-config" },
       session(IDS.positron), session(IDS.director), session(IDS.andoria), session(IDS.clio)]);
     expect(keyRows(matching(s, "nix"), "status", new Set())).toEqual([STEWARD, NIX, { type: "topic", channel: "nix-config" }]);
   });

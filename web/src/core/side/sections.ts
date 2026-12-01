@@ -44,8 +44,8 @@ export interface HostSection {
 // The snapshot as the Fleet's sections (S10.1): Needs you, Stewards and conductors, Topics, and the sessions by host.
 export interface FleetSections {
   // Every session whose status is `needs_you`, a conductor's own included,
-  // the one longest without activity first and those whose listing gives no
-  // activity last.
+  // the one with the newest activity first (J94; until then the one longest
+  // without activity) and those whose listing gives no activity last.
   needsYou: FleetSession[];
   // The Conductors in the snapshot's order.
   conductors: Conductor[];
@@ -73,14 +73,12 @@ function inOrder<K>(sessions: readonly FleetSession[], keyOf: (session: FleetSes
     .map((one) => one.session);
 }
 
-// The comparison of two moments of last activity, the newest first or the
-// oldest: a tie for the same moment and for two that have none, and a session
-// with none after one that has it, in either order.
-function byActivity(newestFirst: boolean): (a: number | null, b: number | null) => number {
-  return (a, b) => {
-    if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;
-    return newestFirst ? b - a : a - b;
-  };
+// The comparison of two moments of last activity, the newest first (J94): a
+// tie for the same moment and for two that have none, and a session with
+// none after one that has it.
+function newestActivityFirst(a: number | null, b: number | null): number {
+  if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;
+  return b - a;
 }
 
 // The sections of `snapshot` (C3.7's sections).
@@ -113,7 +111,7 @@ export function makeSections(snapshot: FleetSnapshot): FleetSections {
     unlisted.push(session.host);
   }
   return {
-    needsYou: inOrder(snapshot.sessions.filter((session) => session.status === NEEDS_YOU), activityOf, byActivity(false)),
+    needsYou: inOrder(snapshot.sessions.filter((session) => session.status === NEEDS_YOU), activityOf, newestActivityFirst),
     conductors: [...snapshot.conductors],
     topics: [...snapshot.topics],
     hosts: [...snapshot.hosts.map((host) => section(host.host, host)), ...unlisted.map((name) => section(name, null))],
@@ -196,7 +194,7 @@ export function sorted(sort: FleetSort, sessions: readonly FleetSession[]): Flee
   switch (sort) {
     case "host": return [...sessions];
     case "status": return inOrder(sessions, (session) => rank(session.status), (a, b) => a - b);
-    case "lastActivity": return inOrder(sessions, activityOf, byActivity(true));
+    case "lastActivity": return inOrder(sessions, activityOf, newestActivityFirst);
   }
 }
 

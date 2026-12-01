@@ -429,7 +429,8 @@ export function topicShown(fleet: FleetModel, channel: string, nowMs: number, ti
 
 // The ids of the open items the detail `what` lists (C3.7): a session's
 // `open_items` and a steward's `open_questions`, as the held snapshot lists
-// them.
+// them, turned round: hera lists them oldest first, and the detail draws the
+// newest first (J94).
 //
 // Null while the model cannot say: no snapshot is held, as from every purge
 // until the fleet is read again. A detail then keeps the panels it drew.
@@ -441,9 +442,9 @@ export function openItemsOf(fleet: FleetModel, what: FleetShown): string[] | nul
   if (fleet.state.get().snapshot === null) return null;
   switch (what.type) {
     case "session":
-      return fleet.session(what.id)?.open_items ?? [];
+      return [...fleet.session(what.id)?.open_items ?? []].reverse();
     case "steward":
-      return fleet.conductor(what.name)?.steward?.open_questions ?? [];
+      return [...fleet.conductor(what.name)?.steward?.open_questions ?? []].reverse();
     case "fleet":
     case "topic":
       return [];

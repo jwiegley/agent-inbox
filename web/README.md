@@ -5533,6 +5533,19 @@ offers are this client's.
   with no row draws no header, and the line of an empty stream is as it
   was. The pager, the palette and the questions pinned over a chat walk
   the stream's order as it is handed them, so they follow it.
+- **Every list of entries from different times stands newest first (J94).**
+  Beside the Inbox's sections: the Fleet's Needs you, by the newest
+  activity (`makeSections` of `src/core/side/sections.ts`; until J94 the
+  session longest without activity stood first), as its sort by last
+  activity already was; Health's alarms that stand, the latest raised
+  first (`standing` of `src/core/security/state.ts`), as the acknowledged
+  ones already were by their acknowledgement; the review of the answers
+  not sent, the newest given first (`src/core/stream/review.ts`), while the
+  outbox still keeps and sends them oldest first; and a detail's open
+  items, hera's list turned round (`openItemsOf` of
+  `src/core/side/detailScreens.ts`). The History was newest first
+  already. A chat's thread is no such list: it stays in reading order, the
+  oldest message at the top and the newest by the composer.
 - **The headers' numbers are the gateway's.** A sync's `counts`, and a
   stream's `counts` frame, gain three integers, `questions`, `chats` and
   `notices` (`decodeCounts` of `src/core/wire/sync.ts`), and the headers
