@@ -289,6 +289,7 @@ const constants: [string, string][] = [
   ["rowChanged", "Changed: the new version is at the end of the list"],
   ["rowTextAtEnd", "Its text has come: the row is at the end of the list"],
   ["rowClosed", "Closed"],
+  ["rowHeld", "Taken: it can still be undone"],
   ["newRows", "NEW"],
   ["refreshList", "Refresh"],
   ["gatheringList", "Loading"],

@@ -265,6 +265,7 @@ export const rowTextAtEnd = "Its text has come: the row is at the end of the lis
 
 // J91. The one line of a row whose item left the stream with no reason given.
 export const rowClosed = "Closed";
+export const rowHeld = "Taken: it can still be undone";
 
 // J91. The one line of a row whose host hera can no longer reach.
 export function rowUnreachable(host: string): string {
