@@ -251,9 +251,10 @@ HELD_UNTITLED: dict[str | None, str] = {
 
 # C1.5, each code's texts in the table's order, chosen by the index a caller passes. `answered` 1 is a
 # notification's line; `answered_chat` 1 is a No, then chat's; `answered_in_pane` 0 is a chat's and 1 carries the key;
-# `cleared` 0 is a stall page's, 1 an error page's, 2 a stale steward page's and 3 a held page's, whose hold ended
-# (C8.10). `moved_on`, `nothing_asked` and `expired` are those of an item that is no longer current (C1.8's rules 9
-# to 12; John's decision of 2026-11-29, J82), with `session_ended`, which the first of those rules shares.
+# `cleared` 0 was a stall page's, which nothing writes since J92 (a stall is no item), 1 is an error page's, 2 a stale
+# steward page's and 3 a held page's, whose hold ended (C8.10). `moved_on`, `nothing_asked` and `expired` are those of
+# an item that is no longer current (C1.8's rules 9 to 12; John's decision of 2026-11-29, J82), with `session_ended`,
+# which the first of those rules shares.
 REASONS: dict[str, tuple[str, ...]] = {
     "answered": ("Answered {key} · {secs} s", "Answered {key} from the {via}"),
     "answered_text": ("Answered (text)",),

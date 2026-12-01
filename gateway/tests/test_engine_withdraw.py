@@ -586,15 +586,31 @@ def notices(tmp_path):
     run(engine.tick())
     return ctx, engine
 
-def test_a_stall_page_clears_once_its_pane_moves_past_its_since(tmp_path):
+def test_a_stall_is_never_an_item_and_asks_for_nothing(tmp_path):
+    # John's ruling of 2026-12-01 (J92): "Do not ever report a notice to me that just says 'No meaningful pane
+    # progress for the policy threshold.'" The scanner's pass lists the stall; the gateway makes nothing of it.
+    assert any(page.kind == "stall" and page.item_id == STALL for page in parse_pass(RAW, TZ).pages)
     ctx, engine = notices(tmp_path)
-    for progress, state in ((T0 - 10, "open"), (T0 + 20, "cleared")):  # the page was first seen at T0
-        engine.sources = snap([], changed=False, now=T0 + 25)
-        engine.sources.state = StateView(2, parse_pass(RAW, TZ), {}, {"local/ares-pipeline": progress})
+    assert get_item(ctx.db, STALL) is None
+    assert STALL not in [event["data"]["id"] for event in events_after(ctx.db, 0, 500) if event["type"] == "item"]
+    assert get_item(ctx.db, ERROR)["state"] == "open"                # every other page as before
+    for dt in (5, 65):
+        engine.sources = snap([], raw={**RAW, **LATER}, changed=True, now=T0 + dt)
         run(engine.tick())
-        assert get_item(ctx.db, STALL)["state"] == state
+    assert get_item(ctx.db, STALL) is None
+
+
+def test_a_stall_page_that_stood_before_the_rule_is_closed_and_never_comes_back(tmp_path):
+    from tests.helpers import session_item
+    ctx = make_ctx(tmp_path)
+    session_item(ctx, STALL, "notice", "page", "0a1b2c3d-1794000000", ts(T0 - 3600), stream="rest", native_kind="stall")
+    engine = Engine(ctx, snap([], changed=True))
+    run(engine.tick())                                               # the first tick under the rule
     page = get_item(ctx.db, STALL)
-    assert (page["state"], page["stream"], page["reason"]["text"]) == ("cleared", None, "Progress resumed 14:20")
+    assert (page["state"], page["stream"], page["reason"]["code"]) == ("cleared", None, "expired")
+    engine.sources = snap([], raw={**RAW, **LATER}, changed=True, now=T0 + 65)
+    run(engine.tick())                                               # a later pass that lists the stall still
+    assert get_item(ctx.db, STALL)["stream"] is None and get_item(ctx.db, STALL)["rev"] == page["rev"]
 
 @pytest.mark.parametrize("errors,state", [([], "cleared"), ([{"where": "clio/list", "error": "refused"}], "open")])
 def test_an_error_page_clears_on_a_pass_whose_host_is_clean(tmp_path, errors, state):
@@ -671,6 +687,22 @@ def test_no_return_when_its_card_closed_or_it_was_noise(tmp_path, rows, noise):
     run(engine.tick())
     item = get_item(ctx.db, "qna:2b3b5c56de32")
     assert (item["state"], due_returns(ctx.db, at + 1)) == ("marked_read", [])
+
+def test_a_stall_page_that_was_marked_read_never_comes_back_though_the_pass_lists_its_stall(tmp_path):
+    # J92: a stall's page of a store written before the rule, marked read with a return kept. The pass lists the
+    # stall still, which brought such a page back once; now nothing of a stall is shown again, and an error's page
+    # in the same place comes back as before.
+    ctx = make_ctx(tmp_path)
+    for item_id in (STALL, ERROR):
+        read, _ = mark_read(fixture_page(item_id), T0 + 5, TZ, noise=False)
+        put_item(ctx.db, read, T0 + 5, ctx.tag_key)
+        set_return_at(ctx.db, item_id, T0 + 60)
+    assert get_item(ctx.db, STALL)["native"]["kind"] == "stall"
+    engine = Engine(ctx, snap([], changed=True, now=T0 + 61))
+    run(engine.tick())
+    assert (get_item(ctx.db, ERROR)["state"], get_item(ctx.db, ERROR)["stream"]) == ("open", "rest")
+    assert (get_item(ctx.db, STALL)["state"], get_item(ctx.db, STALL)["stream"]) == ("marked_read", None)
+    assert due_returns(ctx.db, T0 + 3600) == []
 
 def test_a_return_waits_while_its_card_cannot_be_read(tmp_path):
     ctx, engine, at = marked(tmp_path)
@@ -1089,7 +1121,7 @@ def test_an_open_item_whose_kind_cannot_be_read_stops_no_rule_of_another_item(tm
     ctx = make_ctx(tmp_path)
     engine = Engine(ctx, snap([ROW]))
     run(engine.tick())
-    put_item(ctx.db, before_native_kind({**get_item(ctx.db, STALL), "id": BROKEN}), T0 + 1, ctx.tag_key)
+    put_item(ctx.db, before_native_kind({**get_item(ctx.db, STALE), "id": BROKEN}), T0 + 1, ctx.tag_key)
     engine.sources = snap([{**ROW, "status": "recorded", "reply": "1435990000000000000"}],
                           raw={**RAW, **LATER, "errors": []}, now=T0 + 90)
     run(engine.tick())

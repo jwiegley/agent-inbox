@@ -5,8 +5,9 @@ A page is an entry of the scanner's pass result that neither the router nor the 
 (`readers.scanstate.Page`). `shape_page` makes it a `page:` item named by the first 32 hex of the scanner's key, which
 goes whole into `native.dedupe_key` beside the page's location and its kind, which withdrawal reads from `native.kind`
 (the coordinator's ruling on Task 26). A question is a permission dialog the router could not verify, a menu it could
-not drive, or prose; the rest of what the scanner pages (a stall, an error, a stale steward STATUS, a key it withheld)
-asks John nothing and is a notice. `shape_pipe` makes the gateway's own health notices, `pipe:<check>:<n>`, and
+not drive, or prose; the rest of what the scanner pages (an error, a stale steward STATUS, a key it withheld)
+asks John nothing and is a notice. A stall's page is given to no shaper here: it is no item (J92; the engine's
+`_register_pages`). `shape_pipe` makes the gateway's own health notices, `pipe:<check>:<n>`, and
 `missed_menus` and `shape_missed_menu` the `menu:` items for a menu that stayed open unseen (row 19). `stale_steward`
 names the steward of a stale STATUS page, whose conductor session the engine looks up for it.
 

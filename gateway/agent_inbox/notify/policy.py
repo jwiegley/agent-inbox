@@ -764,6 +764,12 @@ def left_by_his_reply(db: sqlite3.Connection, item: dict) -> bool:
         and parse_ts(newest) >= card["last_at"]
 
 
+def a_stall(item: dict) -> bool:
+    """Whether `item` is the page of a stall, the scanner's `No meaningful pane progress for the policy threshold.`:
+    a `page:` item whose `native.kind` is `stall`, which only a store written before J92 holds."""
+    return item["id"].startswith("page:") and (item.get("native") or {}).get("kind") == "stall"
+
+
 def note_returns(db: sqlite3.Connection) -> None:
     """Each step, after the changed item: each row of `ha_arrivals` that holds a `closed_at` while its item is back in
     the unread stream has it set null, so that the item's next close is dealt with as its first was (C7.9). Nothing
@@ -787,7 +793,9 @@ def withdraw(ctx: Context, now: float) -> None:
 
     A chat that John's own reply took out of the stream (`left_by_his_reply`; C1.8's rule 10) sends the clear and
     no line: he answered it, in the app or on Discord, and a card that then read `Session moved on` would tell him
-    of his own act as if it were the session's.
+    of his own act as if it were the session's. So does a stall's page (`a_stall`): a stall is no item and asks for
+    nothing (John's ruling of 2026-12-01, J92), and the close of one that stood before that ruling, its card on the
+    phone, is no news either.
 
     A clear that still waits in the queue for the tag, an earlier withdrawal's that Home Assistant never took, is
     dropped first: the queue keeps one clear a tag, and this one's place is after this line. A `notifications` row
@@ -809,7 +817,7 @@ def withdraw(ctx: Context, now: float) -> None:
             db.execute("UPDATE ha_arrivals SET closed_at = ? WHERE item_id = ?", (now, item["id"]))
             if result in _CARD_MAY_STAND and not own:
                 sender.drop(tag=item["tag"], what="clear")
-                if not left_by_his_reply(db, item):
+                if not left_by_his_reply(db, item) and not a_stall(item):
                     ctx.notifier.send_line(item["tag"], "withdrawn", now)
                 sender.enqueue(item["tag"], "clear", now)
 

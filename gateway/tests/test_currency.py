@@ -61,7 +61,7 @@ def card(ctx, item_id="qna:00000000aaaa", session=GONE, **more):
 def test_an_item_whose_session_two_clean_listings_lack_leaves_once_it_was_missed_long_enough(tmp_path):
     ctx, engine = engine_of(tmp_path)
     card(ctx)
-    session_item(ctx, "page:" + "1" * 32, "notice", "page", GONE, SINCE, stream="rest", native_kind="stall")
+    session_item(ctx, "page:" + "1" * 32, "notice", "page", GONE, SINCE, stream="rest", native_kind="error")
     card(ctx, "qna:00000000bbbb", session=ARES)  # a session that the listing names stays, whatever the time
     ticks(engine, listing(T0))
     assert state_of(ctx, "qna:00000000aaaa") == ("open", "blocking", None)   # one listing lacks it
@@ -786,14 +786,15 @@ def pages(tmp_path):
     ctx = make_ctx(tmp_path)
     engine = Engine(ctx, W.snap([], changed=True))
     ticks(engine, W.snap([], changed=True))
-    assert [state_of(ctx, page)[0] for page in (W.STALL, W.ERROR, W.STALE)] == ["open", "open", "open"]
+    assert [state_of(ctx, page)[0] for page in (W.ERROR, W.STALE)] == ["open", "open"]
+    assert get_item(ctx.db, W.STALL) is None                           # the pass's stall is no item (J92)
     return ctx, engine
 
 
 def test_a_page_whose_condition_the_passes_still_report_stays_however_old_it_is(tmp_path):
     ctx, engine = pages(tmp_path)
     ticks(engine, passed(W.T0 + 3 * DAY, {**W.RAW, **W.LATER}))        # the pass lists each of them still
-    assert [state_of(ctx, page)[0] for page in (W.STALL, W.ERROR, W.STALE)] == ["open", "open", "open"]
+    assert [state_of(ctx, page)[0] for page in (W.ERROR, W.STALE)] == ["open", "open"]
 
 
 def unseen(now, raw):
@@ -806,14 +807,13 @@ def unseen(now, raw):
 
 def test_a_page_that_a_clean_pass_no_longer_lists_expires_after_a_day_where_rule_6_did_not_clear_it(tmp_path):
     # The pass read both places cleanly and lists neither the error nor the stale STATUS, and rule 6 never saw it
-    # as a new pass: the scanner no longer reports them, and a day on they leave. A stall stands until its pane moves.
+    # as a new pass: the scanner no longer reports them, and a day on they leave.
     ctx, engine = pages(tmp_path)
     gone = {**W.RAW, **W.LATER, "steward_alerts": [], "stalled_sessions": [], "errors": []}
     ticks(engine, unseen(W.T0 + 90, gone))
-    assert [state_of(ctx, page)[0] for page in (W.STALL, W.ERROR, W.STALE)] == ["open", "open", "open"]
+    assert [state_of(ctx, page)[0] for page in (W.ERROR, W.STALE)] == ["open", "open"]
     ticks(engine, unseen(W.T0 + DAY + 90, gone))
     assert state_of(ctx, W.ERROR) == state_of(ctx, W.STALE) == ("cleared", None, "expired")
-    assert state_of(ctx, W.STALL) == ("open", "rest", None)
 
 
 def test_a_page_never_expires_on_a_pass_that_could_not_read_its_place_and_stands_when_it_is_listed_again(tmp_path):
@@ -824,10 +824,10 @@ def test_a_page_never_expires_on_a_pass_that_could_not_read_its_place_and_stands
     gone = {**W.RAW, **W.LATER, "steward_alerts": [], "stalled_sessions": [], "errors": unclean}
     for sources in (passed(W.T0 + 3 * DAY, gone), unseen(W.T0 + 3 * DAY + 5, gone), unseen(W.T0 + 9 * DAY, gone)):
         ticks(engine, sources)
-        assert [state_of(ctx, page)[0] for page in (W.STALL, W.ERROR, W.STALE)] == ["open", "open", "open"]
+        assert [state_of(ctx, page)[0] for page in (W.ERROR, W.STALE)] == ["open", "open"]
     ticks(engine, passed(W.T0 + 9 * DAY + 60, {**W.RAW, "timestamp": "2026-11-16T14:22:00",
                                                "completed_at": "2026-11-16T14:22:30"}))
-    assert [state_of(ctx, page)[0] for page in (W.STALL, W.ERROR, W.STALE)] == ["open", "open", "open"]
+    assert [state_of(ctx, page)[0] for page in (W.ERROR, W.STALE)] == ["open", "open"]
 
 
 @pytest.mark.parametrize("errors,kept,left", [
@@ -847,7 +847,7 @@ def test_with_no_pass_read_no_page_expires(tmp_path):
     sources = W.snap([], changed=False, now=W.T0 + 3 * DAY)
     sources.state = None
     ticks(engine, sources)
-    assert [state_of(ctx, page)[0] for page in (W.STALL, W.ERROR, W.STALE)] == ["open", "open", "open"]
+    assert [state_of(ctx, page)[0] for page in (W.ERROR, W.STALE)] == ["open", "open"]
 
 
 # Across the rules: an answer in flight, and the first tick after the upgrade.
@@ -920,6 +920,33 @@ def test_the_first_tick_after_the_upgrade_closes_dozens_at_once_and_notifies_for
     assert len(lines) == 2 and all(line.startswith("Session ended \u00b7 ") for line in lines)
     assert len(posts) == 4 and sorted(post["op"] for post in posts) == ["clear", "clear", "notify", "notify"]
     assert ctx.db.execute("SELECT count(*) FROM notifications").fetchone()[0] == 2
+
+
+def test_a_stall_page_that_had_a_card_on_the_phone_is_closed_with_its_clear_and_no_line(tmp_path):
+    # J92 (John, 2026-12-01): nothing of a stall may ask for his attention, and the close of one that stood before
+    # the rule is no news either. Its card, where one stands, is cleared; the line that says how an item closed is
+    # not sent for it. An error's page beside it, closed the same way, has its line as before.
+    ctx, posts = ha_ctx(tmp_path)
+    pages = {}
+    for kind, digit in (("stall", "1"), ("error", "2")):
+        item = session_item(ctx, "page:" + digit * 32, "notice", "page", GONE, SINCE, stream="time_sensitive",
+                            native_kind=kind)
+        item["time_sensitive"] = {"value": True, "how": "model"}
+        item["native"]["location"] = "local/gone"
+        pages[kind] = put_item(ctx.db, item, ctx.clock.now(), ctx.tag_key)
+    ha_due(ctx)
+    assert sorted(post["tag"] for post in posts if post["op"] == "notify") == sorted(p["tag"] for p in pages.values())
+    del posts[:]
+    now = ctx.clock.now()
+    engine = Engine(ctx, listing(now))
+    ticks(engine, listing(now), listing(now + 10), listing(now + AFTER))
+    assert state_of(ctx, pages["stall"]["id"]) == ("cleared", None, "expired")
+    assert state_of(ctx, pages["error"]["id"]) == ("cleared", None, "session_ended")
+    ha_step(ctx, AFTER)
+    ha_step(ctx, 20)
+    assert [(post["op"], post["tag"]) for post in posts if post["tag"] == pages["stall"]["tag"]] == [
+        ("clear", pages["stall"]["tag"])]
+    assert sorted(post["op"] for post in posts if post["tag"] == pages["error"]["tag"]) == ["clear", "notify"]
 
 
 # The coordinator's ruling 11: the reply to a message that John himself sent from the app always brings the chat

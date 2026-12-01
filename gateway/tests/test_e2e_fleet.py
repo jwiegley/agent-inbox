@@ -138,7 +138,7 @@ def test_the_whole_snapshot_and_each_detail(tmp_path):
                                     rows["dev-stalled"]["reason"]["text"])
                 assert re.fullmatch(r"paused since [0-2][0-9]:[0-5][0-9]Z",
                                     rows["conductor-dev-quiet-steward"]["reason"]["text"])
-                assert rows["dev-stalled"]["open_items"][0].startswith("page:")
+                assert rows["dev-stalled"]["open_items"] == []                  # stale by the pass: a stall is no item (J92)
                 assert rows["dev-menu"]["open_items"][0].startswith("qna:")
                 assert rows["conductor-dev-steward"]["open_items"] == ["stq:dev-steward:dev-1"]
                 assert not any(key in json.dumps(body) for key in ('"said"', '"doing"', '"last_response"'))

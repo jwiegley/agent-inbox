@@ -48,10 +48,10 @@ and a chat out of the stream waits there.
 Rule 12, a notice past its day (`Currency._expired`): a notice stays only while what it reports is still true,
 and an event's notice, which nothing ever clears, for no longer than NOTICE_DAY_S. It leaves as `cleared`,
 `expired`. A notice whose condition is still open never expires, however old: a gateway's own notice whose
-episode is open, a page that the latest pass still lists, a held key whose hold the pass still carries, and a
-stall, which stands until its pane moves (withdrawal's rule 6). Nor does a security notice (SECURITY_CHECKS; the
-coordinator's ruling 5), open, settled or an event's, nor the notice of an answer of John's that was not applied
-(NEVER_EXPIRE).
+episode is open, a page that the latest pass still lists, and a held key whose hold the pass still carries. (A
+stall is no item, and one stored before J92 leaves by withdrawal's rule 6.) Nor does a security notice
+(SECURITY_CHECKS; the coordinator's ruling 5), open, settled or an event's, nor the notice of an answer of John's
+that was not applied (NEVER_EXPIRE).
 
 Nothing enters the stream to leave it at once (the coordinator's ruling 10): a chat that one of these rules keeps
 out (`Currency._kept_out`) is stored closed when it is new, and neither an agent's new message nor the direct
@@ -491,9 +491,9 @@ class Currency:
 
     def _page_stands(self, page: dict, snap: Snapshot) -> bool | None:
         """Whether the condition of `page`, a `page:` notice, still stands by what the scanner last said, or None
-        where that cannot be told: a stall stands until its pane moves, which rule 6 reads; any other stands while
-        the latest pass lists its page, and a held key's while that pass's `recovery_holds` carry its hold, None
-        while they are out of their form (C8.10); with no pass read, None. A pass that does not list the page says
+        where that cannot be told: it stands while the latest pass lists its page, and a held key's while that
+        pass's `recovery_holds` carry its hold, None while they are out of their form (C8.10); with no pass read,
+        None. A pass that does not list the page says
         that its condition is gone only where it read the page's place: None where it did not read the page's
         location cleanly (`location_clean`, as rule 6 asks it, by the location as the item holds it), its host
         not listed or an error at the place itself, and for a stale steward's page where the pass's check of the
@@ -501,8 +501,6 @@ class Currency:
         it again."""
         from agent_inbox.withdrawal import _STEWARD_CHECK, _as_served  # which imports this module
         kind = page["native"]["kind"]
-        if kind == "stall":
-            return True
         p = None if snap.state is None else snap.state.pass_result
         if p is None:
             return None

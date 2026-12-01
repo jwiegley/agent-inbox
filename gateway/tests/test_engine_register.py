@@ -80,7 +80,8 @@ def test_permission_waits_for_its_pass(tmp_path):
 def test_pages_become_items(tmp_path):
     ctx = make_ctx(tmp_path)
     run(Engine(ctx, sources([], state_changed=True)).tick())
-    assert get_item(ctx.db, "page:43d7c292c192d038f8dc63e7bc0d86d9")["kind"] == "notice"
+    assert get_item(ctx.db, "page:78e37fae28ad5fe631e18a68288d7f83")["kind"] == "notice"   # the pass's error
+    assert get_item(ctx.db, "page:43d7c292c192d038f8dc63e7bc0d86d9") is None               # its stall is no item (J92)
     assert get_item(ctx.db, "stq:nix-steward:nix-4")["options"][1]["label"] == "follow unstable"
     assert get_item(ctx.db, "page:" + "f6ada6777b195f3ed973acc30ef07cbe") is None
 
@@ -527,7 +528,8 @@ def test_pages_are_read_from_a_new_pass_only_and_one_in_a_discussion_is_its_chat
     fake.state_changed = True
     run(Engine(ctx, fake).tick())
     locations = {item["native"]["location"] for item in open_items(ctx.db)}
-    assert "local/ingest-worker-3" not in locations and len(locations) == 4
+    assert "local/ingest-worker-3" not in locations and len(locations) == 3   # nor the stall of local/ares-pipeline (J92)
+    assert "local/ares-pipeline" not in locations
 
 # Chats (§7).
 
@@ -946,7 +948,7 @@ def test_a_shaper_that_raises_loses_only_its_own_item(tmp_path, caplog, monkeypa
     caplog.set_level(logging.INFO, logger="agent_inbox")
     real = engine_module.shape_page
     def failing(page, **kw):
-        if page.kind == "stall":
+        if page.kind == "error":
             raise RuntimeError("one page no shaper reads")
         return real(page, **kw)
     monkeypatch.setattr(engine_module, "shape_page", failing)
@@ -954,11 +956,11 @@ def test_a_shaper_that_raises_loses_only_its_own_item(tmp_path, caplog, monkeypa
     fake = sources([router_row()], state_changed=True)
     fake.hosts = LISTED_HOSTS
     report = run(Engine(ctx, fake).tick())
-    stall = "page:43d7c292c192d038f8dc63e7bc0d86d9"
-    assert get_item(ctx.db, stall) is None and get_item(ctx.db, "page:78e37fae28ad5fe631e18a68288d7f83") is not None
-    assert report.created == len(open_items(ctx.db)) >= 5
+    failed = "page:78e37fae28ad5fe631e18a68288d7f83"
+    assert get_item(ctx.db, failed) is None and get_item(ctx.db, "page:f3a6b69950122a7b95b648ffb8ad7214") is not None
+    assert report.created == len(open_items(ctx.db)) >= 4
     assert [(e["item"], e["error"]) for e in events(caplog) if e["event"] == "shape.failed"] == [
-        (stall, "runtimeerror")]
+        (failed, "runtimeerror")]
 
 def test_the_first_start_ends_a_minute_after_its_first_tick_with_a_source_never_read(tmp_path, caplog):
     caplog.set_level(logging.INFO, logger="agent_inbox")
@@ -1936,11 +1938,12 @@ def test_a_prose_question_joins_the_chat_a_session_already_has(tmp_path):
 
 def test_a_listed_sessions_notice_offers_its_chat(tmp_path):
     fleet = ProseFleet(tmp_path)
-    stall = {**RAW, "stalled_sessions": [{"unchanged_seconds": 1900, "where": "local/dev-prose"}], "questions": [],
-             "steward_alerts": [], "errors": [], "session_ids": {"local/dev-prose": PROSE_SESSION}}
+    failed = {**RAW, "stalled_sessions": [], "questions": [], "steward_alerts": [],
+              "errors": [{"where": "local/dev-prose", "error": "session status is error"}],
+              "session_ids": {"local/dev-prose": PROSE_SESSION}}
     fleet.minute += 1
     fleet.engine.sources = FakeSources(now=fleet.now, router_rows=[], stewards={}, sessions=fleet.sessions,
-                                       state=StateView(fleet.minute, parse_pass(stall, PROSE_TZ), {}, {}),
+                                       state=StateView(fleet.minute, parse_pass(failed, PROSE_TZ), {}, {}),
                                        state_changed=True)
     run(fleet.engine.tick())
     (item_id,) = open_ids(fleet.ctx)

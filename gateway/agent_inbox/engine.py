@@ -959,13 +959,20 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         (`NativeAsks._calls_page`; C8.13, "One row, not two"). The pass's pages
         are read against the clean passes before it (`_clean_passes`), and then the pass is noted among them. A prose
         question left unfolded for want of its host's first listing (`_fold_prose`) has the pass read again at the
-        next tick (`_pages_wait`)."""
+        next tick (`_pages_wait`).
+
+        A stall, the scanner's `No meaningful pane progress for the policy threshold.`, is no page of the gateway's at
+        all (John's ruling of 2026-12-01, J92): it makes no item, so it is in no stream, on no card and in no count,
+        and the Fleet's word for its session is read from the pass itself (`fleet.stalled`; C3.8's row 6). A stall
+        item stored before that ruling leaves at the next tick, with no word to anyone (rule 6)."""
         p = snap.state.pass_result
         clean = _clean_passes(self.ctx.db)
         self._pages_wait = False
         listed: set[tuple[str, str]] = set()  # the pass's pages of a named session, as session and key
         for page in p.pages:
             try:
+                if page.kind == "stall":  # J92: never an item
+                    continue
                 if page.question_id or page.discussion_id or _steward_question_page(page) is not None:
                     continue
                 stored = get_item(self.ctx.db, page.item_id)

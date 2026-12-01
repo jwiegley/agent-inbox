@@ -19,9 +19,9 @@ from agent_inbox.readers import agentmail
 from agent_inbox.readers import catalog as catalog_reader
 from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.run import TextResult
-from agent_inbox.readers.scanstate import StateView
+from agent_inbox.readers.scanstate import Page, PassResult, StateView, parse_pass
 from agent_inbox.sources import Snapshot
-from agent_inbox.store import get_item, put_item
+from agent_inbox.store import get_item, open_items, put_item
 from tests.fakes import FIXTURES, FakeSources
 from tests.helpers import (ARES, CHANNELS_TEXT, CONTRACTS, CTX_NOW, DIRECTOR, LEDGER, NIX, PI, POSITRON, client_for,
                            contract_blocks, enrol, example_fleet, fake_runner, fake_text_runner, feed, make_ctx,
@@ -268,7 +268,8 @@ def test_the_snapshot_holds_no_said_doing_or_response_and_a_positron_title_whole
 def test_open_items_are_the_open_ones_oldest_first_and_a_notice_never_asks(tmp_path):
     ex = example_fleet(tmp_path); ctx = ex.ctx
     session_item(ctx, "page:" + "a" * 32, "notice", "page", POSITRON, "2026-11-12T22:10:00.000Z", stream="rest",
-                 native_kind="stall")
+                 native_kind="error")
+    feed(ctx, StateView(0, stall_pass(ctx.clock.now()), {}, {}, {}))            # the scanner's pass lists its stall (J92: no item)
     session_item(ctx, "qna:bbbbbbbbbbbb", "poll", "menu", ARES, "2026-11-12T22:01:00.000Z", state="sending")
     session_item(ctx, "qna:cccccccccccc", "poll", "menu", ARES, "2026-11-12T22:00:00.000Z", state="answered")
     rows = {row["id"]: row for row in body_of(ctx)["sessions"]}
@@ -278,7 +279,8 @@ def test_open_items_are_the_open_ones_oldest_first_and_a_notice_never_asks(tmp_p
         "stale", "no pane progress for 30 min", ["page:" + "a" * 32])
     assert rows[ARES]["chat_id"] is None and rows[DIRECTOR]["chat_id"] == "chat:" + DIRECTOR
     session_item(ctx, "qna:aaaaaaaaaaaa", "poll", "menu", ARES, "2026-11-12T22:01:00.000Z", stream="rest")
-    feed(ctx, StateView(0, None, {}, {"local/positron-eval-harness": parse_ts("2026-11-12T21:50:00.000Z")}, {}))
+    feed(ctx, StateView(0, stall_pass(ctx.clock.now()), {},
+                        {"local/positron-eval-harness": parse_ts("2026-11-12T21:50:00.000Z")}, {}))
     rows = {row["id"]: row for row in body_of(ctx)["sessions"]}
     assert rows[ARES]["open_items"] == ["qna:aaaaaaaaaaaa", "qna:bbbbbbbbbbbb", "qna:2b3b5c56de32"]   # a tie goes by the id
     assert rows[ARES]["reason"]["text"] == "2 waiting on you"
@@ -329,18 +331,44 @@ def test_only_a_card_of_the_session_closed_after_its_listing_passes_the_menu_ove
     put_item(ctx.db, mark_read(get_item(ctx.db, "qna:dddddddddddd"), listed + 3, ctx.cfg.tz, noise=False)[0], listed + 3, ctx.tag_key)
     assert reads(ctx, ARES) == MENU_OPEN                                        # marked read is no close: its menu stands in the pane
 
-@pytest.mark.parametrize("item_id,native_kind,reads", [
-    ("page:" + "a" * 32, "stall", ("stale", "no_progress")),                    # row 6's own condition: a `page:` item of kind `stall`
-    ("page:" + "a" * 32, "error", ("working", "turn_running")), ("page:" + "a" * 32, "steward", ("working", "turn_running")),
-    ("page:" + "a" * 32, "question", ("working", "turn_running")), ("page:" + "a" * 32, None, ("working", "turn_running")),
-    ("menu:" + "a" * 32, "stall", ("working", "turn_running"))])                # and no other item, whatever its native kind
-def test_only_a_stall_notice_reads_stale_and_any_other_page_leaves_the_word(tmp_path, item_id, native_kind, reads):   # C3.8 row 6; F4
+def stall_pass(at, *, where="local/positron-eval-harness", owner=POSITRON, kind="stall", session_ids=None):
+    """The scanner's last pass, ended at `at`, whose one page is a `kind` at `where`, its owner `owner`."""
+    page = Page("5" * 64, "page:" + "5" * 32, where, "hera", kind, "No meaningful pane progress for the policy threshold.",
+                owner, None, None, owner)
+    ids = {where: owner} if session_ids is None and owner else (session_ids or {})
+    return PassResult(at - 30, at, (page,), frozenset(), frozenset(), frozenset(), ids)
+
+@pytest.mark.parametrize("item_id,native_kind", [
+    ("page:" + "a" * 32, "stall"),                                              # J92: not even an item of kind `stall`, were one stored
+    ("page:" + "a" * 32, "error"), ("page:" + "a" * 32, "steward"), ("page:" + "a" * 32, "question"),
+    ("page:" + "a" * 32, None), ("menu:" + "a" * 32, "stall")])
+def test_no_item_reads_stale_whatever_its_native_kind(tmp_path, item_id, native_kind):   # C3.8 row 6; F4
     ex = example_fleet(tmp_path); ctx = ex.ctx
     before = session_of(body_of(ctx), POSITRON)
     assert (before["status"], before["reason"]["code"]) == ("working", "turn_running")   # a session no higher row reads
     session_item(ctx, item_id, "notice", "page", POSITRON, "2026-11-12T22:10:00.000Z", stream="rest", native_kind=native_kind)
     row = session_of(body_of(ctx), POSITRON)
-    assert (row["status"], row["reason"]["code"]) == reads and row["open_items"] == [item_id]
+    assert (row["status"], row["reason"]["code"]) == ("working", "turn_running") and row["open_items"] == [item_id]
+
+def test_a_stall_of_the_scanners_last_pass_reads_stale_with_no_item_at_all(tmp_path):   # C3.8 row 6; J92
+    ex = example_fleet(tmp_path); ctx = ex.ctx; now = ctx.clock.now()
+    def read(state):
+        feed(ctx, state); row = session_of(body_of(ctx), POSITRON)
+        return row["status"], row["reason"]["code"], row["open_items"]
+    assert read(StateView(0, stall_pass(now), {}, {}, {})) == ("stale", "no_progress", [])
+    assert read(StateView(0, stall_pass(now), {}, {POSITRON_WHERE: now - 1800}, {})) == ("stale", "no_progress", [])
+    assert read(StateView(0, stall_pass(now), {}, {POSITRON_WHERE: now + 1}, {}))[:2] == ("working", "turn_running")   # its pane moved since
+    assert read(StateView(0, stall_pass(now, kind="error"), {}, {}, {}))[:2] == ("working", "turn_running")           # any other page
+    assert read(StateView(0, stall_pass(now, owner=ARES, where="local/ares-pipeline"), {}, {}, {}))[:2] == ("working", "turn_running")
+    assert read(StateView(0, stall_pass(now, owner="", session_ids={}), {}, {}, {}))[:2] == ("stale", "no_progress")   # by its place alone
+    assert read(StateView(0, None, {}, {}, {}))[:2] == ("working", "turn_running")                                    # with no pass, no stall
+    fixture = json.loads((Path(__file__).parent / "fixtures" / "state_pass.json").read_text())["last_full_monitor_pass"]
+    raw = {**fixture, "questions": [], "errors": [], "steward_alerts": [],
+           "stalled_sessions": [{"where": POSITRON_WHERE, "unchanged_seconds": 1900}],
+           "session_ids": {POSITRON_WHERE: POSITRON, "local/ares-pipeline": ARES}}
+    assert read(StateView(0, parse_pass(raw, "America/Los_Angeles"), {}, {}, {}))[:2] == ("stale", "no_progress")       # as the scanner writes it
+    assert session_of(body_of(ctx), ARES)["status"] != "stale"
+    assert not any(item["id"].startswith("page:") for item in open_items(ctx.db))                                     # and nothing was stored
 
 def test_a_stewards_session_reads_its_conductors_steward_fields(tmp_path):      # C3.8 rows 5 and 6
     ex = example_fleet(tmp_path); ctx = ex.ctx; nix = ctx.cfg.conductor_dir / "nix-steward"
@@ -389,7 +417,7 @@ def _answered(ex):                                                              
     put_item(ex.ctx.db, {**get_item(ex.ctx.db, "stq:nix-steward:nix-4"), "stream": None, "state": "answered"},
              ex.ctx.clock.now(), ex.ctx.tag_key)
 def _stalled(ex):
-    session_item(ex.ctx, STALL, "notice", "page", POSITRON, "2026-11-12T22:10:00.000Z", stream="rest", native_kind="stall")
+    feed(ex.ctx, StateView(0, stall_pass(parse_ts("2026-11-12T22:10:00.000Z")), {}, {}, {}))
 def _limited(ex):
     relist(ex, POSITRON, status="waiting", substate="usage-limit")
 def _steward(body):
@@ -415,7 +443,8 @@ PLACES = {
         lambda body: (_steward(body).update(paused_since=None),                             # no pause is known: not Paused
                       session_of(body, NIX).update(status="idle", reason={"code": "at_prompt", "text": "at its prompt"}))),
     "state.json's last_change_epoch": (
-        _stalled, "2026-11-12T22:00:00.000Z", lambda ex, t: feed(ex.ctx, StateView(0, None, {}, {POSITRON_WHERE: t}, {})),
+        _stalled, "2026-11-12T22:00:00.000Z",
+        lambda ex, t: feed(ex.ctx, StateView(0, stall_pass(parse_ts("2026-11-12T22:10:00.000Z")), {}, {POSITRON_WHERE: t}, {})),
         lambda body: session_of(body, POSITRON).update(                                     # row 6's second line (M25)
             reason={"code": "no_progress", "text": "no pane progress for 30 min"})),
     "state.json's scheduled_for": (

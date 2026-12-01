@@ -928,13 +928,13 @@ def test_the_engine_reads_the_fleet_the_conductor_s_own_copy_made(tmp_path):
             run(go())
             # amended for Task 13 of the dialog plan: register is one scan, which pages the permission dialog too,
             # under a router row of its own where the copy registers one (R8's parse), else as a page
-            # amended for Task 12a of the dashboard plan: the stall of dev-stalled is a page of its own, taken out
-            # with the three known ids
-            (stall,) = [i for i in open_ids(ctx) if i.startswith("page:") and json.loads(ctx.db.execute(
+            # amended for J92 (John, 2026-12-01): the stall of dev-stalled is a page of the pass and no item at all
+            assert [entry["where"] for entry in fleet.stalls(cfg)] == ["local/dev-stalled"]   # which the scan paged
+            assert not [i for i in open_ids(ctx) if i.startswith("page:") and json.loads(ctx.db.execute(
                 "SELECT data FROM items WHERE id = ?", (i,)).fetchone()[0])["native"]["location"] == "local/dev-stalled"]
-            (permission,) = set(open_ids(ctx)) - {f"qna:{row_id}", "stq:dev-steward:dev-1", f"chat:{PROSE_ID}", stall}
+            (permission,) = set(open_ids(ctx)) - {f"qna:{row_id}", "stq:dev-steward:dev-1", f"chat:{PROSE_ID}"}
             assert sorted(open_ids(ctx)) == sorted([f"qna:{row_id}", "stq:dev-steward:dev-1", f"chat:{PROSE_ID}",
-                                                    permission, stall])
+                                                    permission])
             found = ctx.db.execute("SELECT data FROM items WHERE id = ?", (permission,)).fetchone()[0]
             assert json.loads(found)["native"]["location"] == "local/dev-permission"
             # the card joined through the copy's own transcript read, whose validate compares the runtime that the
@@ -2183,7 +2183,7 @@ from agent_inbox.readers.questionrecords import failure
 from agent_inbox.store import get_item
 from tests.fakes import FakeSources
 from agent_inbox.readers.stewards import Member, read_digest, stale
-from agent_inbox.shape.fleet import Around, doing_line, word_of
+from agent_inbox.shape.fleet import Around, doing_line, stalled, word_of
 from tests.helpers import dev_state
 
 WORDS = {  # title: (status, reason code, doing), by its row alone
@@ -2196,7 +2196,7 @@ WORDS = {  # title: (status, reason code, doing), by its row alone
     "dev-limited": ("limited", "usage_limit", None), "dev-auth": ("error", "auth_failed", None),
     "dev-exited": ("error", "process_exited", None), "dev-stopped": ("stopped", "stopped", None),
     "dev-queued": ("stopped", "queued", None), "dev-hooklag": ("working", "turn_running", None),
-    "dev-stalled": ("working", "turn_running", None),                 # Stale once its page is an item (Task 14)
+    "dev-stalled": ("working", "turn_running", None),                 # Stale once a pass lists its stall (J92)
     "conductor-dev-director": ("idle", "at_prompt", None), "conductor-dev-ops": ("idle", "at_prompt", None),
     "conductor-dev-quiet-steward": ("idle", "at_prompt", None),       # Paused by its files (below)
     "dev-remote-workflow": ("working", "background_workflow", "workflow ledger-check 3/5 · 6m12s"),
@@ -3463,6 +3463,10 @@ def test_a_set_hold_is_in_each_pass_of_the_stand_in_as_the_scanner_writes_one_un
         fleet.set_words(cfg, ["dev-limited", "hold=none"])
         assert fleet.scan(cfg) == [None]
         assert passed().holds == frozenset() and [p.kind for p in passed().pages] == ["stall"]
+        # J92: that stall is no item, and the Fleet's word for dev-stalled, Stale, is read from this pass itself
+        view = parse_view(json.loads((data_dir(cfg) / "state.json").read_text()), 0, cfg.tz)
+        sessions = {title: parse_session(listed(tmp_path, title), "hera", None) for title in ("dev-stalled", "dev-limited")}
+        assert stalled(sessions["dev-stalled"], view) and not stalled(sessions["dev-limited"], view)
     finally:
         fleet.down(cfg)
 
