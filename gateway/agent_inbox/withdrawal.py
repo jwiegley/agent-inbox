@@ -17,8 +17,8 @@ are private methods of the engine, each named for its row of §4.8, given the sn
    carries the marker `handover` (C8.3, C8.9); and then `_declared_evidence`, the engine's other mixin's
    (`declared.Declared`): a declared question whose session has moved on, ended or asked again, or that John
    answered in his own words (C8.12).
-6. `_notices_clear`: a stall, an error or a stale steward STATUS that cleared, a held key whose hold ended (C8.10),
-   and a missed menu that left (§8.3).
+6. `_notices_clear`: an error or a stale steward STATUS that cleared, a held key whose hold ended (C8.10), a missed
+   menu that left (§8.3), and a stall's page of a store written before J92, which leaves at once.
 7. `_transcript_watch`: a Claude card whose call a `question` read of its session no longer shows pending, while its
    router row still holds the question open: answered in its pane (C1.8's rule 7; G-15).
 8. `_returns`: Mark read's return, once (§4.7).
@@ -625,9 +625,9 @@ class Withdrawal:
     # Rule 6 (§8.3, §4.3 row 19).
 
     def _notices_clear(self, snap: Snapshot) -> list[dict]:
-        """Each notice whose condition cleared, `cleared` with its own line: a stall page once `progress[where]` moves
-        past its `since` (`Progress resumed`); on a new pass, an error page that the pass no longer lists, its location
-        read cleanly, its host's listing with it, so that a session that fails again with another text keeps its page
+        """Each notice whose condition cleared, `cleared` with its own line: on a new pass, an error page that the pass
+        no longer lists, its location read cleanly, its host's listing with it, so that a session that fails again with
+        another text keeps its page
         (`Running again`; the coordinator's ruling on Task 26), and a stale steward page that the pass no longer lists,
         its check of the stewards clean (`STATUS fresh again`); and a held key's page once a new pass that read its
         location cleanly carries its hold no more: the pass does not list the page, and none of its `recovery_holds`
@@ -637,13 +637,16 @@ class Withdrawal:
         nothing of any hold, clears none (`Hold ended`; C8.10). And a missed menu leaves as gone once another open
         item asks its session's question (`asked_sessions`: a notice of the session's asks none, nor does an item
         that cannot be read), or once a current listing of its host shows the session out of its menu, or not at all
-        (`_menu_left`)."""
+        (`_menu_left`).
+
+        A stall page is no item any more (John's ruling of 2026-12-01, J92; `Engine._register_pages`): one stored
+        before that ruling is closed here at the first tick that meets it, `cleared` as `expired`, whatever its pane
+        did, and the notifier says nothing of that close (`notify.policy.withdraw`)."""
         state = snap.state
         p = None if state is None else state.pass_result
         new = snap.state_changed and p is not None
         listed = set() if p is None else {page.item_id for page in p.pages}
         served = None if p is None else _as_served(p)
-        progress = {} if state is None else _served_progress(state.progress)
         items = open_items(self.ctx.db)
         asked = asked_sessions([item for item in items if not item["id"].startswith("menu:")], "withdraw.failed")
         written = []
@@ -656,9 +659,9 @@ class Withdrawal:
                     continue
                 kind = _page_kind(item) if item["id"].startswith("page:") else None
                 if kind == "stall":
-                    moved = progress.get(item["native"]["location"])
-                    variant = 0 if moved is not None and moved > parse_ts(item["since"]) else None
-                elif (kind == "error" and new and item["id"] not in listed
+                    written.append(self._close(item, "cleared", "expired", snap.now, None))
+                    continue
+                if (kind == "error" and new and item["id"] not in listed
                       and location_clean(served, item["native"]["location"])):
                     variant = 1
                 elif (kind == "steward" and new and item["id"] not in listed
@@ -803,13 +806,13 @@ class Withdrawal:
         """Whether the source of a marked-read item still holds its question open, or None while it cannot tell: a
         card's row still `pending` or `publishing`; a steward question that its steward's files close nothing of, its
         ledger read; the item of a Pi session's `ask_user` call while the reading of its session's file shows that
-        call pending, None while the reading proves nothing (C8.13); a page that the latest pass still lists, and a
-        held key's page that it does not list whose hold its `recovery_holds` still carries, None while that pass's
-        `recovery_holds` is out of its form (C8.10); a missed menu whose session a current listing shows in its
-        menu; and a declared question's `ask:`
-        item while its declaration stands, no read having shown its session moved on (rule 5 has judged it in this
-        tick already), and hera's listing holds the session, not `stopped`, None while hera's last listing failed
-        (C8.12). A row the read lacks has left the router's window, and holds nothing open. Nothing else returns."""
+        call pending, None while the reading proves nothing (C8.13); a page that the latest pass still lists, never a
+        stall's (J92), and a held key's page that it does not list whose hold its `recovery_holds` still carries,
+        None while that pass's `recovery_holds` is out of its form (C8.10); a missed menu whose session a current
+        listing shows in its menu; and a declared question's `ask:` item while its declaration stands, no read
+        having shown its session moved on (rule 5 has judged it in this tick already), and hera's listing holds the
+        session, not `stopped`, None while hera's last listing failed (C8.12). A row the read lacks has left the
+        router's window, and holds nothing open. Nothing else returns."""
         kind = item["id"].partition(":")[0]
         if kind == "qna":
             if snap.router_rows is None:
@@ -826,6 +829,8 @@ class Withdrawal:
         if kind == "page" and is_native(item):  # a Pi session's `ask_user` call: by its session's own file (C8.13)
             return self._native_held(item)
         if kind == "page":
+            if _page_kind(item) == "stall":  # J92: nothing of a stall is shown again, whatever the pass lists
+                return False
             p = None if snap.state is None else snap.state.pass_result
             if p is None:
                 return None
@@ -939,15 +944,6 @@ def _as_served(p: PassResult) -> PassResult:
     are carried as they stand: they are keys, which an item's `native.dedupe_key` holds as the scanner made them."""
     return dataclasses.replace(p, failed_locations=frozenset(map(sanitize, p.failed_locations)),
                                question_locations=frozenset(map(sanitize, p.question_locations)))
-
-
-def _served_progress(progress: dict[str, float]) -> dict[str, float]:
-    """`progress_watch`'s times by sanitized location; of two places that sanitize alike, the earlier time stands."""
-    served: dict[str, float] = {}
-    for where, at in progress.items():
-        key = sanitize(where)
-        served[key] = min(at, served.get(key, at))
-    return served
 
 
 def _waiting_since(item: dict, rows: dict[str, RouterRow] | None) -> float | None:

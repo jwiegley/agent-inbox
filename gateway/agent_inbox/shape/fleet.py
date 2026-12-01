@@ -26,7 +26,7 @@ and sanitized before it is cut to its cap of CC-24: once, by the said read, whic
 import re
 from dataclasses import dataclass
 
-from agent_inbox.clock import ts, utc_hhmm
+from agent_inbox.clock import carried, ts, utc_hhmm
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.said import Said
 from agent_inbox.readers.scanstate import StateView
@@ -160,7 +160,7 @@ class Around:
     asked: int = 0  # its asked items: those in the unread stream of kind `poll`, `yesno` or `chat`
     asking_open: bool = False  # one of its `open_items` is of those kinds
     card_closed: bool = False  # one of its cards closed, answered or in its pane, at or after its host's last listing
-    stalled: bool = False  # a `page:` item whose `native.kind` is `stall` is among its `open_items`
+    stalled: bool = False  # the scanner's last pass lists a stall of it, its pane unmoved since (`stalled`)
     steward: bool = False  # its `role` is `steward`
     waiting_john: int = 0  # its STATUS's `waiting-john`
     paused_since: float | None = None  # steward-state.json's `paused` (S4); None while the key is absent
@@ -250,6 +250,23 @@ def location(session: Session, state: StateView | None) -> str | None:
     if not session.title:
         return None
     return f"{session.remote or 'local'}/{session.title}"
+
+
+def stalled(session: Session, state: StateView | None) -> bool:
+    """Whether the session is stalled, by the scanner's own word (C3.8's row 6, `no_progress`): the last pass lists a
+    stall whose owner is the session (`Page.owner`), or one with no owner at the session's own location, and
+    `progress_watch` has no change of that place after the pass ended. A stall is no item (John's ruling of
+    2026-12-01, J92), so the pass is the one place that says it; with no pass read, no session is stalled."""
+    p = None if state is None else state.pass_result
+    if p is None:
+        return False
+    where = location(session, state)
+    for page in p.pages:
+        if page.kind == "stall" and (page.owner == session.id or (not page.owner and page.where == where)):
+            moved = carried(state.progress.get(page.where))  # a time that cannot be carried says nothing
+            if moved is None or moved <= p.completed_at:
+                return True
+    return False
 
 
 def limit_at(state: StateView | None, where: str | None, now: float) -> float | None:

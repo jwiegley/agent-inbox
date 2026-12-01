@@ -49,7 +49,7 @@ from agent_inbox.readers.said import SaidReader
 from agent_inbox.readers.scanstate import HERA, StateView
 from agent_inbox.readers.stewards import Decision, StewardFiles, StewardStatus, read_digest, ready, stale
 from agent_inbox.sanitize import cut, cut_bytes, sanitize
-from agent_inbox.shape.fleet import Around, limit_at, location, word_of
+from agent_inbox.shape.fleet import Around, limit_at, location, stalled, word_of
 from agent_inbox.sources import Snapshot
 from agent_inbox.store import open_items
 
@@ -340,7 +340,8 @@ class FleetCollector:
         Its word and reason are `word_of`'s, given what stands around the row (C3.8): its host's reach; its asked
         items, those in the stream that ask (`_ASKING`); whether one of its cards closed at or after its host's last
         listing, as C0.3 carries the two times, so that the menu which that listing shows is taken as that card's
-        until the host is listed again (C3.8's `menu_open`); whether a stall notice is among its items; its Conductor's
+        until the host is listed again (C3.8's `menu_open`); whether the scanner's last pass lists a stall of it
+        (`shape.fleet.stalled`: a stall is no item, J92); its Conductor's
         steward values when it is a steward's; and, of the scanner's state held, when its limit resets and when its
         pane last changed, by its location. Each time among them is one that C0.3 can carry, or none (`_status`,
         `clock.carried`), so that the word's lines can print it."""
@@ -358,7 +359,7 @@ class FleetCollector:
             reachable=host.reachable, since=host.since,
             asked=sum(1 for item in asking if item["stream"] is not None), asking_open=bool(asking),
             card_closed=closed is not None and listed is not None and closed >= parse_ts(listed),
-            stalled=any(item["id"].startswith("page:") and item["native"].get("kind") == "stall" for item in items),
+            stalled=stalled(session, self._state),
             steward=role == "steward", waiting_john=0 if status is None else status.waiting_john,
             paused_since=None if files is None else carried(files.state.paused_since), stale=stale(status, now),
             status_at=None if status is None else status.stamp, limit_at=carried(limit_at(self._state, where, now)),
