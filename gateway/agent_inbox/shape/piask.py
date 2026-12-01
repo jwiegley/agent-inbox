@@ -14,7 +14,8 @@ no rule that reads a pass judges it and the day's reconciliation does not count 
 that one choice answers has its options enabled, each under the number that the box gives it, and no mark: a tap
 answers it. `answerable` says which calls those are, and for every other why not, in words that say what to do:
 the reason is the item's `marks.needs_pane`, and that of each of its options, all listed and disabled. An option
-after the ninth is disabled alone, since the box takes a digit for the first nine. The typed answer is never the
+after the ninth is disabled alone, since the box takes a digit for the first nine. A batch of several such
+questions is answered a question at a time, as a form (`as_form`, `shape_form`; C8.18). The typed answer is never the
 inbox's: the item's Reply and Chat are present and disabled, and say so.
 
 Every text is the session's, so each is cleaned as pane text is, its escape sequences stripped and then C0.4's
@@ -24,12 +25,14 @@ pushed or listed (C1.6). The shaper reads no stored state: the engine keeps the 
 from agent_inbox.clock import ts
 from agent_inbox.ids import TMUX_NAME
 from agent_inbox.model import blank_item, option
+from agent_inbox.formsteps import QUESTIONS_MOST, Progress, fit
 from agent_inbox.readers.catalog import Session, is_positron
 from agent_inbox.readers.pinative import Asked, call_key
 from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.shape.common import asker_block
 from agent_inbox.shape.risk import assess
-from agent_inbox.vocab import ANSWER_IN_PANE, NO_TERMINAL, SEVERAL_CHOICES, SEVERAL_QUESTIONS, TYPED_ANSWER
+from agent_inbox.vocab import (ANSWER_IN_PANE, NO_TERMINAL, REVIEW_ASK, SEVERAL_CHOICES, SEVERAL_QUESTIONS,
+                               SUBMIT_ANSWERS, TYPED_ANSWER)
 
 NO_QUESTION = "A question is open at the terminal"  # the ask of a call that names no question of its own
 OPTIONS_MOST = 99  # an option's key is its number, and C0.5's key of a number has two digits
@@ -52,7 +55,8 @@ served = _served  # for the executor, which compares what the record holds with 
 
 def answerable(session: Session, asked: Asked) -> str | None:
     """Why the inbox does not answer the call `asked` of `session`, as the item says it; None where it does, by a
-    choice of one of its options (C8.15). In order: the call asks several questions together (SEVERAL_QUESTIONS);
+    choice of one of its options (C8.15). In order: the call asks several questions together and is not one that
+    the inbox answers a question at a time (SEVERAL_QUESTIONS; `as_form`, C8.18);
     its question takes several choices (SEVERAL_CHOICES); it has no option, so that only words of John's own
     answer it (TYPED_ANSWER); it has no question, an option of which nothing is left once it is cleaned, or more
     options than the item numbers, so that the item's numbers are not the box's; or one option alone, to which the
@@ -60,17 +64,32 @@ def answerable(session: Session, asked: Asked) -> str | None:
     the gateway does not read (ANSWER_IN_PANE, each); or its session
     has no tmux session's name that the gateway may give to tmux (NO_TERMINAL, `ids.TMUX_NAME`)."""
     if asked.batch:
-        return SEVERAL_QUESTIONS
-    if asked.multiple:
+        if not as_form(asked):
+            return SEVERAL_QUESTIONS
+    elif asked.multiple:
         return SEVERAL_CHOICES
-    if not asked.options:
+    elif not asked.options:
         return TYPED_ANSWER
-    if _served(asked.question) is None or not 2 <= len(asked.options) <= OPTIONS_MOST or asked.overlay \
+    elif _served(asked.question) is None or not 2 <= len(asked.options) <= OPTIONS_MOST or asked.overlay \
             or any(_served(title) is None for title, _ in asked.options):
         return ANSWER_IN_PANE
     if not isinstance(session.tmux_session, str) or TMUX_NAME.fullmatch(session.tmux_session) is None:
         return NO_TERMINAL
     return None
+
+
+def as_form(asked: Asked) -> bool:
+    """Whether `asked`, a call that asks several questions together, is one that the inbox answers a question at
+    a time (C8.18): two to QUESTIONS_MOST questions, which its box numbers by one digit each, no two with the same
+    words; each with its words left once cleaned, at least two options and no more than the item numbers, every
+    option's title left once cleaned, and one choice for its answer, by the call's own word of each (`batch_multiple`);
+    and no overlay asked for."""
+    batch = asked.batch
+    return (2 <= len(batch) <= QUESTIONS_MOST and not asked.overlay
+            and len(asked.batch_multiple) == len(batch) and not any(asked.batch_multiple)
+            and all(_served(question) is not None and 2 <= len(options) <= OPTIONS_MOST
+                    and all(_served(title) is not None for title, _ in options) for question, _, options in batch)
+            and len({_served(question) for question, _, _ in batch}) == len(batch))
 
 
 def _titled(options: tuple[tuple[str, str | None], ...]) -> list[tuple[str, str | None]]:
@@ -128,7 +147,8 @@ def shape_native(session: Session, call_id: str, asked_at: float | None, ask: st
     return item
 
 
-def shape_pi_ask(session: Session, asked: Asked, *, positron_hosts: tuple[str, ...], first_seen: float) -> dict:
+def shape_pi_ask(session: Session, asked: Asked, *, positron_hosts: tuple[str, ...], first_seen: float,
+                 progress: Progress | None = None) -> dict:
     """The item of `asked`, a pending `ask_user` call of `session`: all of it but `seq`, `rev`, `display_digest` and
     `tag`, which the store fills.
 
@@ -137,11 +157,18 @@ def shape_pi_ask(session: Session, asked: Asked, *, positron_hosts: tuple[str, .
     enabled where the inbox answers the call and else disabled with why (`answerable`). A call that asks several
     questions together (pi-ask-user's `questions`) has as its ask the question given beside them, which is their
     heading there, or the first of them where none is; all of them, each with its context and its options, are its
-    context (`_batch`), after the call's own; and it has no options of its own. A call that names no question at all
+    context (`_batch`), after the call's own; and it has no options of its own; but a batch that the inbox answers
+    a question at a time (`as_form`) is a form, at the step that `progress` says (`shape_form`; C8.18), its heading
+    the call's own question and context. A call that names no question at all
     still says that one is open (NO_QUESTION). Its risk is `assess` over the ask and the options, with the context
     as context. Its `since` is the time of the call's own entry, where it gives one that is not after `first_seen`,
     when the gateway first saw the call, and else `first_seen`: a far host's clock never puts an item ahead of
     hera's."""
+    if asked.batch and as_form(asked):
+        heading = "\n\n".join(filter(None, (_served(asked.question), _served(asked.context)))) or None
+        steps = [(_served(question), _served(context), _titled(options)) for question, context, options in asked.batch]
+        return shape_form(session, asked.call_id, asked.asked_at, heading, steps, progress,
+                          positron_hosts=positron_hosts, first_seen=first_seen, needs=answerable(session, asked))
     if asked.batch:
         ask = _served(asked.question) or _served(asked.batch[0][0])
         context, titled = "\n\n".join(filter(None, (_served(asked.context), _batch(asked)))), []
@@ -149,3 +176,45 @@ def shape_pi_ask(session: Session, asked: Asked, *, positron_hosts: tuple[str, .
         ask, context, titled = _served(asked.question), _served(asked.context), _titled(asked.options)
     return shape_native(session, asked.call_id, asked.asked_at, ask, context, titled, positron_hosts=positron_hosts,
                         first_seen=first_seen, needs=answerable(session, asked))
+
+
+# A call of several questions, answered a question at a time (C8.18).
+
+ALL_QUESTIONS = "**All {n} questions**"  # the line over the list of a form's questions, in its context
+THIS_QUESTION = "*this question*"  # said in that list of the question that the item now asks
+AT_TERMINAL = "*answered at the terminal*"  # and of one behind it whose answer the gateway never saw chosen
+
+
+def _listing(questions: list[str | None], progress: Progress) -> str:
+    """A form's questions as Markdown, for its context: under ALL_QUESTIONS a numbered list, each question with
+    the answer chosen for it in bold, THIS_QUESTION for the one that the item asks, AT_TERMINAL for one behind
+    it, or at the review, with no answer that the gateway saw, and nothing for one still to come."""
+    lines = []
+    for number, question in enumerate(questions, 1):
+        answer = _served(progress.answers[number - 1])
+        said = (THIS_QUESTION if number == progress.step else f"**{answer}**" if answer is not None
+                else AT_TERMINAL if number < progress.step else None)
+        lines.append(f"{number}. {question or NO_QUESTION}" + ("" if said is None else f" {said}"))
+    return ALL_QUESTIONS.format(n=len(questions)) + "\n\n" + "\n".join(lines)
+
+
+def shape_form(session: Session, call_id: str, asked_at: float | None, heading: str | None,
+               steps: list[tuple[str | None, str | None, list[tuple[str, str | None]]]], progress: Progress | None,
+               *, positron_hosts: tuple[str, ...], first_seen: float, needs: str | None) -> dict:
+    """The item of a call of several questions that the inbox answers a question at a time, whichever tool's
+    (`shape_native`; C8.18): C1.2's Form, at the step that `progress` says, the first where it says none or is
+    not of as many questions (`formsteps.fit`). `steps` are the call's questions, each its words, its own
+    context and its options, as they are served. At a question's step the item's ask and options are that
+    question's; at the last, the review, its ask is REVIEW_ASK and its one option SUBMIT_ANSWERS. Its context is
+    `heading`, the call's own words over them all, then the step's own context, then every question with the
+    answer chosen so far (`_listing`). `form` is `{step, steps, review}`, the steps one more than the questions,
+    and `native.question_index` the step from 0, as a card's of a form has them."""
+    progress = fit(progress, len(steps))
+    review = progress.step > len(steps)
+    ask, own, titled = (REVIEW_ASK, None, [(SUBMIT_ANSWERS, None)]) if review else steps[progress.step - 1]
+    context = "\n\n".join(filter(None, (heading, own, _listing([step[0] for step in steps], progress))))
+    item = shape_native(session, call_id, asked_at, ask, context, titled, positron_hosts=positron_hosts,
+                        first_seen=first_seen, needs=needs)
+    item["form"] = {"step": progress.step, "steps": len(steps) + 1, "review": review}
+    item["native"]["question_index"] = progress.step - 1
+    return item

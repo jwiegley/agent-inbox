@@ -98,6 +98,8 @@ class Asked:
     batch: tuple[tuple[str, str | None, tuple[tuple[str, str | None], ...]], ...] = ()
     multiple: bool = False
     overlay: bool = False  # the call asks for its box as an overlay (`displayMode`), which the gateway does not read
+    # For each question of `batch`, in its order, whether it takes several choices (its own `allowMultiple`).
+    batch_multiple: tuple[bool, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -231,12 +233,14 @@ def _call(call_id: str, asked_at: float | None, arguments: object) -> Asked:
     which say how it is drawn and how long it waits: what the box shows is read from the terminal before a key is
     sent (`executors.native`)."""
     args = arguments if isinstance(arguments, dict) else {}
+    entries = [asked for asked in args.get("questions") or () if isinstance(asked, dict)
+               and _text(asked.get("question")) is not None] if isinstance(args.get("questions"), list) else []
     batch = tuple((asked["question"], _text(asked.get("context")), _options(asked.get("options")))
-                  for asked in args.get("questions") or () if isinstance(asked, dict)
-                  and _text(asked.get("question")) is not None) if isinstance(args.get("questions"), list) else ()
+                  for asked in entries)
     return Asked(call_id, asked_at, _text(args.get("question")), _text(args.get("context")),
                  _options(args.get("options")), batch, args.get("allowMultiple") is True,
-                 args.get("displayMode") == "overlay")
+                 args.get("displayMode") == "overlay",
+                 batch_multiple=tuple(asked.get("allowMultiple") is True for asked in entries))
 
 
 def _text(value: object) -> str | None:
@@ -273,28 +277,64 @@ def result_of(lines: Sequence[bytes] | Sequence[str], call_id: str) -> dict | No
     <the answer>` or `User cancelled the question`; and from its `details`, where they are in their form:
     `cancelled`; `kind`, the response's, `selection` or `freeform`; `selections`, the titles chosen; and `comment`.
     Each is None where the result does not give it in its form. None where no result names the call."""
+    message = _result_message(lines, call_id)
+    if message is None:
+        return None
+    content, details = message.get("content"), message.get("details")
+    text = content if isinstance(content, str) else "".join(
+        block["text"] for block in content if isinstance(block, dict) and isinstance(block.get("text"), str)
+    ) if isinstance(content, list) else ""
+    details = details if isinstance(details, dict) else {}
+    response = details.get("response") if isinstance(details.get("response"), dict) else {}
+    return {"text": text, "selections": _selections(response),
+            "comment": response.get("comment") if isinstance(response.get("comment"), str) else None,
+            "cancelled": details.get("cancelled") if isinstance(details.get("cancelled"), bool) else None,
+            "kind": response.get("kind") if isinstance(response.get("kind"), str) else None}
+
+
+def _result_message(lines: Sequence[bytes] | Sequence[str], call_id: str) -> dict | None:
+    """The newest `toolResult` message among `lines` whose `toolCallId` is `call_id`; None where there is none."""
     found = None
     for line in lines:
         entry = _entry(line)
         message = entry.get("message") if entry is not None and entry.get("type") == "message" else None
-        if not isinstance(message, dict) or message.get("role") != "toolResult" \
-                or message.get("toolCallId") != call_id:
-            continue
-        content, details = message.get("content"), message.get("details")
-        text = content if isinstance(content, str) else "".join(
-            block["text"] for block in content if isinstance(block, dict) and isinstance(block.get("text"), str)
-        ) if isinstance(content, list) else ""
-        details = details if isinstance(details, dict) else {}
-        response = details.get("response") if isinstance(details.get("response"), dict) else {}
-        selections = response.get("selections")
-        found = {
-            "text": text,
-            "selections": tuple(selections) if isinstance(selections, list) and all(
-                isinstance(one, str) for one in selections) else None,
-            "comment": response.get("comment") if isinstance(response.get("comment"), str) else None,
-            "cancelled": details.get("cancelled") if isinstance(details.get("cancelled"), bool) else None,
-            "kind": response.get("kind") if isinstance(response.get("kind"), str) else None}
+        if isinstance(message, dict) and message.get("role") == "toolResult" \
+                and message.get("toolCallId") == call_id:
+            found = message
     return found
+
+
+def _selections(response: dict) -> tuple[str, ...] | None:
+    """The titles that a response names as chosen (`selections`); None where it gives none in their form."""
+    selections = response.get("selections")
+    return tuple(selections) if isinstance(selections, list) and all(
+        isinstance(one, str) for one in selections) else None
+
+
+def batch_result_of(lines: Sequence[bytes] | Sequence[str], call_id: str) -> dict | None:
+    """What the session's file says came of the call `call_id`, a call of several questions (`result_of`), as
+    pi-ask-user writes a batch's result (its `runBatch`: `details` `{kind: "batch", questions, answers,
+    cancelled}`): `cancelled`, and `answers`, for each entry of `details.answers`, a question each in the
+    questions' order, the titles chosen, where the entry is `answered` by a `selection` and nothing else, and
+    None in its place for any other: skipped, typed, or chosen with a comment. `answers` is None where the result
+    is no batch's or gives them in no form. None where no result names the call."""
+    message = _result_message(lines, call_id)
+    if message is None:
+        return None
+    details = message.get("details") if isinstance(message.get("details"), dict) else {}
+    given = details.get("answers") if details.get("kind") == "batch" else None
+    answers = None
+    if isinstance(given, list):
+        answers = tuple(_batch_answer(one) for one in given)
+    return {"answers": answers,
+            "cancelled": details.get("cancelled") if isinstance(details.get("cancelled"), bool) else None}
+
+
+def _batch_answer(entry: object) -> tuple[str, ...] | None:
+    response = entry.get("response") if isinstance(entry, dict) and entry.get("status") == "answered" else None
+    if not isinstance(response, dict) or response.get("kind") != "selection" or "comment" in response:
+        return None
+    return _selections(response)
 
 
 # A session of this host.

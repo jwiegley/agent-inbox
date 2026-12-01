@@ -982,3 +982,50 @@ def test_a_remote_session_is_read_afresh_with_its_lines():
                 answered({SID: part(assistant(ask()), head={"type": "x"})})):
         reading, tail = remote_record(bad, SID)
         assert reading.state == "unknown" and tail == []
+
+
+# A call of several questions, answered a question at a time (C8.18).
+
+def batch_result(call_id="call_1", answers=(("Green",), ("Small",)), *, cancelled=False, kind="batch"):
+    """The result of a batch as pi-ask-user 0.17.2 wrote a real one: `details.answers`, an entry a question, in
+    the questions' order; `answers` here gives each as its titles, or as the entry itself."""
+    entries = [{"status": "answered", "response": {"kind": "selection", "selections": list(one)}}
+               if isinstance(one, tuple) else one for one in answers]
+    return entry({"role": "toolResult", "toolCallId": call_id, "toolName": "ask_user", "isError": False,
+                  "content": [{"type": "text", "text": "User answered 2 of 2 questions:\n1. Colour? \u2192 Green"}],
+                  "details": {"kind": kind, "questions": [], "answers": entries, "cancelled": cancelled}})
+
+
+def test_a_batch_says_which_of_its_questions_take_several_choices():
+    batch = [{"question": "Which store?", "options": ["SQLite", "Postgres"]},
+             {"question": "Which hosts?", "options": ["a", "b"], "allowMultiple": True},
+             {"question": "Ship today?", "options": ["y", "n"], "allowMultiple": "yes"}, {"context": "no question"}]
+    asked = judged(assistant(ask(questions=batch))).asked
+    assert [question for question, _, _ in asked.batch] == ["Which store?", "Which hosts?", "Ship today?"]
+    assert asked.batch_multiple == (False, True, False)              # an entry a question, as `batch` has them
+    assert judged(assistant(ask(question="Go?", options=["a"]))).asked.batch_multiple == ()
+
+
+def test_the_result_of_a_batch_gives_each_questions_chosen_titles_in_order():
+    from agent_inbox.readers.pinative import batch_result_of
+    tail = lines(assistant(ask()), batch_result("call_0", (("Red",), ("Large",))), batch_result(), user("Next."))
+    assert batch_result_of(tail, "call_1") == {"answers": (("Green",), ("Small",)), "cancelled": False}
+    assert batch_result_of(tail, "call_0")["answers"] == (("Red",), ("Large",))
+    assert batch_result_of(tail, "call_9") is None and batch_result_of([], "call_1") is None
+    # an answer that is not a selection alone is None in its place: skipped, typed, or with a comment
+    skipped = batch_result(answers=(("Green",), {"status": "skipped"}))
+    assert batch_result_of(lines(skipped), "call_1")["answers"] == (("Green",), None)
+    typed = {"status": "answered", "response": {"kind": "freeform", "text": "x"}}
+    noted = {"status": "answered", "response": {"kind": "selection", "selections": ["Small"], "comment": "why"}}
+    assert batch_result_of(lines(batch_result(answers=(typed, noted, "x", {"status": "answered"}))),
+                           "call_1")["answers"] == (None, None, None, None)
+    many = {"status": "answered", "response": {"kind": "selection", "selections": ["a", "b"]}}
+    assert batch_result_of(lines(batch_result(answers=(many,))), "call_1")["answers"] == (("a", "b"),)
+    # a result that is no batch's, or whose answers are in no form, gives none; a cancel says so
+    assert batch_result_of(lines(chosen()), "call_1") == {"answers": None, "cancelled": False}
+    assert batch_result_of(lines(batch_result(kind="single")), "call_1")["answers"] is None
+    assert batch_result_of(lines(batch_result(answers=(), cancelled=True)), "call_1") == {
+        "answers": (), "cancelled": True}
+    odd = entry({"role": "toolResult", "toolCallId": "call_1", "content": "x",
+                 "details": {"kind": "batch", "answers": "all", "cancelled": "no"}})
+    assert batch_result_of(lines(odd), "call_1") == {"answers": None, "cancelled": None}

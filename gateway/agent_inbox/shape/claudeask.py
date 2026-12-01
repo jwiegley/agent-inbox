@@ -5,8 +5,9 @@ The item is the one that a Pi session's `ask_user` call has (`shape.piask`, C8.1
 (`shape.piask.shape_native`): a `poll` of source `menu` in the blocking run, its id C0.5's `page:` and the first 32
 hex of the call's key over the session's id and the call's id, `native.kind` `question` and `native.tool_use_id`
 the call's id. A call of one question that one choice answers is answered from the inbox, by its options
-(`answerable`; C8.16); any other is answered at the terminal, its options shown and disabled, each with the reason
-that the item's mark gives. What differs is what a call holds:
+(`answerable`; C8.16), and a call of several such questions a question at a time, as a form (`as_form`; C8.18); any
+other is answered at the terminal, its options shown and disabled, each with the reason that the item's mark
+gives. What differs is what a call holds:
 one to four questions, each with a short `header`, its options, and whether it takes several of them.
 
 Every text is the session's, cleaned as the Pi call's is, and the item is Positron's as its session is.
@@ -14,7 +15,8 @@ Every text is the session's, cleaned as the Pi call's is, and the item is Positr
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.claudenative import Asked, Question
 from agent_inbox.ids import TMUX_NAME
-from agent_inbox.shape.piask import NO_QUESTION, OPTIONS_MOST, _served, _titled, shape_native
+from agent_inbox.formsteps import Progress
+from agent_inbox.shape.piask import NO_QUESTION, OPTIONS_MOST, _served, _titled, shape_form, shape_native
 from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.vocab import ANSWER_IN_PANE, NO_TERMINAL, SEVERAL_CHOICES, SEVERAL_QUESTIONS
 
@@ -74,31 +76,52 @@ def _ticks(line: str) -> list[str]:
     return [*runs, run] if run else runs
 
 
+QUESTIONS_MOST = 4  # the questions of one call, as the tool takes them
+
+
+def _one(question: Question) -> str | None:
+    """Why the inbox does not answer `question` in its dialog; None where it does, by a choice of one option. It
+    takes several choices (SEVERAL_CHOICES); or it has no words, no header, fewer than two options or more than
+    the item numbers, or an option of which nothing is left once it is cleaned or that the item does not list,
+    so that the item's rows are not the dialog's (ANSWER_IN_PANE)."""
+    if question.multiple:
+        return SEVERAL_CHOICES
+    if _served(question.question) is None or _served(question.header) is None or question.unlisted \
+            or not 2 <= len(question.options) <= OPTIONS_MOST \
+            or any(_served(label) is None for label, _ in question.options):
+        return ANSWER_IN_PANE
+    return None
+
+
+def as_form(asked: Asked) -> bool:
+    """Whether `asked` is a call of several questions that the inbox answers a question at a time (C8.18): two to
+    QUESTIONS_MOST of them, each one that a choice of one option answers (`_one`), and no two with the same
+    words, by which a screen's question is told from the others."""
+    return (2 <= len(asked.questions) <= QUESTIONS_MOST and all(_one(question) is None for question in asked.questions)
+            and len({_served(question.question) for question in asked.questions}) == len(asked.questions))
+
+
 def answerable(session: Session, asked: Asked) -> str | None:
     """Why the inbox does not answer the call `asked` of `session`, as the item says it; None where it does, by a
     choice of one of its options (C8.16). In order: the call asks several questions together, which its dialog
-    asks on tabs and ends with a review (SEVERAL_QUESTIONS); its question takes several choices
-    (SEVERAL_CHOICES); it has no question at all, no header, fewer
-    than two options or more than the item numbers, or an option of which nothing is left once it is cleaned or
-    that the item does not list, so that the item's rows are not the dialog's
-    (ANSWER_IN_PANE, each); or its session has no tmux session's name that the gateway may give to tmux
-    (NO_TERMINAL, `ids.TMUX_NAME`)."""
+    asks on tabs and ends with a review, and is not one that the inbox answers a question at a time
+    (SEVERAL_QUESTIONS; `as_form`, C8.18); it has no question at all (ANSWER_IN_PANE); its one question is not
+    one that a choice of one option answers (`_one`); or its session has no tmux session's name that the gateway
+    may give to tmux (NO_TERMINAL, `ids.TMUX_NAME`)."""
     if len(asked.questions) > 1:
-        return SEVERAL_QUESTIONS
-    if not asked.questions:
+        if not as_form(asked):
+            return SEVERAL_QUESTIONS
+    elif not asked.questions:
         return ANSWER_IN_PANE
-    only = asked.questions[0]
-    if only.multiple:
-        return SEVERAL_CHOICES
-    if _served(only.question) is None or _served(only.header) is None or only.unlisted \
-            or not 2 <= len(only.options) <= OPTIONS_MOST or any(_served(label) is None for label, _ in only.options):
-        return ANSWER_IN_PANE
+    elif _one(asked.questions[0]) is not None:
+        return _one(asked.questions[0])
     if not isinstance(session.tmux_session, str) or TMUX_NAME.fullmatch(session.tmux_session) is None:
         return NO_TERMINAL
     return None
 
 
-def shape_claude_ask(session: Session, asked: Asked, *, positron_hosts: tuple[str, ...], first_seen: float) -> dict:
+def shape_claude_ask(session: Session, asked: Asked, *, positron_hosts: tuple[str, ...], first_seen: float,
+                     progress: Progress | None = None) -> dict:
     """The item of `asked`, an open `AskUserQuestion` call of `session` (`shape.piask.shape_native`).
 
     A call of one question has that question as its ask and its options as its own, in order, each with its
@@ -108,7 +131,14 @@ def shape_claude_ask(session: Session, asked: Asked, *, positron_hosts: tuple[st
     no options of its own. A call whose input gave no question still says that one is open (NO_QUESTION). The
     previews of a single question's options are served in its context, under its header (`_previewed`): the
     dialog in the pane shows one beside the list, and the page has the context to show them all. Whether a tap
-    answers the item, and why not, is `answerable`'s to say."""
+    answers the item, and why not, is `answerable`'s to say. A call of several that the inbox answers a question
+    at a time (`as_form`) is a form, at the step that `progress` says (`shape.piask.shape_form`; C8.18): each
+    step's own context is its question's header and its options' previews."""
+    if as_form(asked):
+        steps = [(_served(one.question), "\n\n".join(filter(None, (_served(one.header), _previewed(one)))) or None,
+                  _titled(one.options)) for one in asked.questions]
+        return shape_form(session, asked.call_id, asked.asked_at, None, steps, progress,
+                          positron_hosts=positron_hosts, first_seen=first_seen, needs=answerable(session, asked))
     if len(asked.questions) == 1:
         only = asked.questions[0]
         ask, titled = _served(only.question), _titled(only.options)

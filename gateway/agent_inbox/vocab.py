@@ -143,7 +143,13 @@ NATIVE_NOT_SENT = {
     "arrow_moved": "Not sent: an arrow was sent; the pointer was last seen on row {n}",
     "unbegun": "Not sent: stopped before any key was sent",
     "at_terminal": "Not sent: answer at the terminal",
+    # a call of several questions (C8.18): the dialog shows another question than the item did, or its review, or
+    # other answers than the item's review showed; nothing was sent, and the item is put where the dialog is
+    "other_step": "Not sent: the dialog is at another step, which is shown here now",
 }
+# C8.18, C11.14: the last step of the item of a call of several questions, its review: what it asks, and its one option.
+REVIEW_ASK = "Submit these answers?"
+SUBMIT_ANSWERS = "Submit answers"
 
 # C11.1's six lines of `already_answered`, by the winner's `by` (C1.2). The pane's is the row's first line, and a
 # worker's or an unknown winner's takes it too (C11.2).
@@ -171,6 +177,8 @@ RECEIPTS: dict[tuple[str, str | None], str] = {
     ("sending", "outbox"): "Sending {key}, given {time} offline",
     ("recorded", None): "✓ Recorded",
     ("sent", None): "Sent · the steward applies it at its next turn",
+    # one question of a session's own call of several, chosen in its dialog: the item is open again at the next (C8.18)
+    ("sent", "chosen"): "✓ Chosen {n} of {m}",
     ("applied", None): "✓ Applied",
     ("awaiting_confirmation", None): "Sent; the display has not caught up",
     ("unconfirmed", None): "⚠ Unconfirmed: check the terminal",

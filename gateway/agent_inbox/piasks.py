@@ -20,9 +20,9 @@ the director's scanner read it. One of the two is the row (`_card_is_row`):
   gives way, `superseded`, for as long as the call's item stands, in the stream or with John's answer on its way.
   It gives way too where neither can be answered, the card for want of an approved router and the call for what it
   asks: the call's item says the whole question and says why.
-- **The card**, where it can be answered and the call's item cannot (several questions, which the router drives and
-  the gateway does not, of either tool); and where John's answer to the card is on its way, whatever the call's
-  item could do. While the card is the row no
+- **The card**, where it can be answered and the call's item cannot (a call of several questions that the gateway
+  does not answer a question at a time, C8.18, or one that takes several choices); and where John's answer to the
+  card is on its way, whatever the call's item could do. While the card is the row no
   item is made for the call, and one that stands already closes `superseded`. When the card has gone and a read of the
   session's file that began after the gateway saw it gone still finds the call pending, the call's item is made, or
   comes back; a reading older than that may be of the box that the card's own answer has since closed, and brings
@@ -34,6 +34,10 @@ engine would fold into the session's chat (CC-9), the page is folded nowhere whi
 session pending, nor after it while the passes go on listing that page (`_calls_page`); and a chat that took such a question before the call was read leaves `superseded`
 while the call's item or a card stands, and does not come back with the question's going
 (`currency.Currency._under_question`).
+
+**A call of several questions** that the inbox answers a question at a time (C8.18) is one item, a form, shaped
+at the step that the store keeps for it (`formsteps`): the reading says only that the call is pending, and the
+executor, which alone looks at the screen, keeps where the dialog stands.
 
 **What withdraws it** (rule 13). A reading that shows the item's call pending no more, `none`, or `pending` with
 another call, closes it `Answered at the terminal`: the call's result is in the file, an answer or a cancel, or the
@@ -62,6 +66,7 @@ import json
 
 from agent_inbox.lifecycle import reopen
 from agent_inbox.logrule import log_event
+from agent_inbox.formsteps import Progress, read_forms
 from agent_inbox.readers import claudenative
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.pinative import Reading
@@ -87,11 +92,16 @@ def is_native(item: dict) -> bool:
     return item["id"].startswith("page:") and item["native"].get("tool_use_id") is not None
 
 
-def _shaped(session: Session, asked: object, *, positron_hosts: tuple[str, ...], first_seen: float) -> dict:
+def _shaped(session: Session, asked: object, *, positron_hosts: tuple[str, ...], first_seen: float,
+            progress: Progress | None = None) -> dict:
     """The item of the call `asked` of `session`: a Claude session's `AskUserQuestion` call by its own shaper
-    (C8.14), a Pi session's `ask_user` call by its own (C8.13)."""
+    (C8.14), a Pi session's `ask_user` call by its own (C8.13); a call of several questions at the step that
+    `progress` says (C8.18)."""
     shape = shape_claude_ask if isinstance(asked, claudenative.Asked) else shape_pi_ask
-    return shape(session, asked, positron_hosts=positron_hosts, first_seen=first_seen)
+    return shape(session, asked, positron_hosts=positron_hosts, first_seen=first_seen, progress=progress)
+
+
+shaped = _shaped  # for the executor, which shapes a form anew at the step that its answer left it at
 
 
 def _cards(items: list[dict]) -> dict[str, list[dict]]:
@@ -215,13 +225,16 @@ class NativeAsks:
         items = open_items(self.ctx.db)
         cards = _cards(items)
         shaped: dict[str, dict] = {}
+        forms = None  # where each form stands (C8.18), read once, and only where a call is pending
         for session_id, (reading, _) in self._native.items():
             session = snap.sessions.get(session_id)
             if session is None or reading.state != "pending":
                 continue
             try:
+                forms = read_forms(self.ctx.db) if forms is None else forms
                 shaped[session_id] = _shaped(session, reading.asked, positron_hosts=self.ctx.cfg.positron_hosts,
-                                             first_seen=snap.now)
+                                             first_seen=snap.now,
+                                             progress=forms.get(native_id(session_id, reading.asked.call_id)))
             except Exception as error:
                 log_event("shape.failed", item=f"pi-ask:{session_id}", error=type(error).__name__.lower())
         # The sessions whose box has a card for its row: those with a card and no call's item to stand before it.

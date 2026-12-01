@@ -55,6 +55,10 @@ line, which must hold the question with the option's label and nothing else. A s
 was sent, and which row the pointer was left on where that is not the row it stood on. What differs between the
 two tools is held in one place (`_Way`).
 
+**A call of several questions** (C8.18) is answered a question a tap by `executors.nativeform`, with this
+module's terminal, its keys, its record reads and its write: `_send` hands it every answer to an item that is a
+form.
+
 **The outcome** is written in one transaction, on the item while it still holds the answer in `sending`, on the
 answer's row of `answers` while that is unsettled, and as the audit's record:
 
@@ -63,6 +67,7 @@ answer's row of `answers` while that is unsettled, and as the audit's record:
 | the result names the option | `recorded` | `answered`, C1.5's line of an answer from the app |
 | the call was pending no more, no key sent | `refused`, `changed` | `resolved_elsewhere`, `Answered at the terminal` |
 | nothing was sent, or a digit alone | `refused`, `not_sent`, and why (`vocab.NATIVE_NOT_SENT`) | back `open` |
+| one question of several was chosen, and seen ticked (C8.18) | `sent`, `chosen` | back `open`, at its next step |
 | Enter was sent and the result does not confirm it | `uncertain` | `uncertain` |
 
 **The audit** has two records of each answer that reaches the terminal, `native-answer`, never with text: one
@@ -87,6 +92,7 @@ from agent_inbox.executors import claudebox, pibox
 from agent_inbox.launch import development_env
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
+from agent_inbox.formsteps import Progress, write_form
 from agent_inbox.readers import claudenative, pinative
 from agent_inbox.readers.catalog import REMOTE_TIMEOUT_S, Session
 from agent_inbox.readers.pinative import Asked
@@ -177,6 +183,7 @@ printf '""]}\n'
 _SENDING: dict[tuple[str, str], float] = {}
 
 _ANSWERED, _GONE, _NOT_SENT, _UNCERTAIN = "answered", "gone", "not_sent", "uncertain"
+_CHOSEN = "chosen"  # one question of a call of several, chosen in its dialog and seen ticked there (C8.18)
 
 
 class _Stop(Exception):
@@ -412,6 +419,9 @@ async def _send(ctx: Context, item: dict, answer: dict) -> dict:
     except _Stop as stop:
         log_event("native.not_sent", target=item["id"], answer=answer["answer_id"], cause=stop.why)
         return _write(ctx, item["id"], answer, stop.outcome, ctx.clock.now(), why=stop.why)
+    if item["form"] is not None:  # a call of several questions, a question a tap (C8.18)
+        from agent_inbox.executors import nativeform  # which builds on this module
+        return await nativeform.send_step(ctx, item, answer, session, terminal, destination)
     way = _CLAUDE if session.tool == "claude" else _PI
     called, stood, wanted = False, None, None
     try:
@@ -516,17 +526,19 @@ def _pi_said(lines: list, asked: Asked, wanted: int) -> bool | None:
     return None if result is None else names(result, asked.options[wanted - 1][0])
 
 
-async def _choose(terminal: Terminal, asked: Asked, wanted: int, stood: int | None) -> None:
+async def _choose(terminal: Terminal, asked: Asked, wanted: int, stood: int | None, read=pibox.read_box) -> None:
     """Bring the pointer to the option `wanted` and see it MOVE there, so that the box is known to be live before
     Enter may follow (the module's step 3). `stood` is the option that the pointer was on at the first look, None
     for none: where it is `wanted` already, another option's digit is sent first, the next one's, or the one
-    before for the last that a digit reaches, and the pointer seen on it. Or stop `not_sent` (`_point`)."""
+    before for the last that a digit reaches, and the pointer seen on it. Or stop `not_sent` (`_point`). `read`
+    reads the question's box of a screen's lines: a box of one question, or the page of a batch (C8.18)."""
     if stood == wanted:
-        await _point(terminal, asked, wanted + 1 if wanted < min(len(asked.options), len(DIGITS)) else wanted - 1)
-    await _point(terminal, asked, wanted)
+        await _point(terminal, asked, wanted + 1 if wanted < min(len(asked.options), len(DIGITS)) else wanted - 1,
+                     read)
+    await _point(terminal, asked, wanted, read)
 
 
-async def _point(terminal: Terminal, asked: Asked, number: int) -> None:
+async def _point(terminal: Terminal, asked: Asked, number: int, read=pibox.read_box) -> None:
     """Send the digit of the option `number`, and see the pointer on it in this question's box, within LOOKS_MOST
     looks SETTLE_S apart; or stop `not_sent`, having taken the digit out of a filter that shows it alone:
     `wrong_row` where the box is this question's still and its pointer is elsewhere, and `digit_typed` where the
@@ -538,7 +550,7 @@ async def _point(terminal: Terminal, asked: Asked, number: int) -> None:
         if look:
             await asyncio.sleep(SETTLE_S)
             screen = await terminal.look()
-        box, _ = box_on(screen)
+        box, _ = box_on(screen, read)
         if box is not None and pibox.fits(box, asked) is None:
             terminal.pointer = box.highlighted()
             if terminal.pointer == number:
@@ -592,17 +604,23 @@ async def _walk(terminal: Terminal, asked: claudenative.Asked, wanted: int, stoo
     on `wanted` already, Down is sent first and the pointer seen on the row after it, which every dialog has, the
     typed answer's at the least, and then Up. No digit is ever sent: in this dialog a digit chooses its option
     and submits at once. Or stop `not_sent` (`_step`)."""
-    question = asked.questions[0]
+    await walk(terminal, asked.questions[0], wanted, stood, claudebox.read_box)
+
+
+async def walk(terminal: Terminal, question: claudenative.Question, wanted: int, stood: int | None, read) -> None:
+    """`_walk` for the dialog of `question`, which `read` reads of a screen's lines: the dialog of one question,
+    or the tab of a dialog of several (C8.18)."""
     if stood is None:
         raise _Stop(_NOT_SENT, "other_box")
     at = stood
     if at == wanted:
-        at = await _step(terminal, question, "Down", at + 1)
+        at = await _step(terminal, question, "Down", at + 1, read)
     while at != wanted:
-        at = await _step(terminal, question, *(("Down", at + 1) if at < wanted else ("Up", at - 1)))
+        at = await _step(terminal, question, *(("Down", at + 1) if at < wanted else ("Up", at - 1)), read)
 
 
-async def _step(terminal: Terminal, question: claudenative.Question, key: str, to: int) -> int:
+async def _step(terminal: Terminal, question: claudenative.Question, key: str, to: int,
+                read=claudebox.read_box) -> int:
     """Send the arrow `key`, and see the pointer on the row `to` of this question's dialog, within LOOKS_MOST
     looks SETTLE_S apart; or stop `not_sent`: `arrow_stuck` where the dialog is this question's still and its
     pointer is elsewhere, and `arrow_sent` where the dialog is another, is gone, or could not be looked at, so
@@ -615,7 +633,7 @@ async def _step(terminal: Terminal, question: claudenative.Question, key: str, t
         if look:
             await asyncio.sleep(SETTLE_S)
             screen = await terminal.look()
-        box, _ = box_on(screen, claudebox.read_box)
+        box, _ = box_on(screen, read)
         fits = box is not None and claudebox.fits(box, question) is None
         if fits:
             terminal.pointer = box.highlighted()
@@ -689,11 +707,15 @@ def _kept(db: sqlite3.Connection, device_id: str, answer_id: str) -> dict | None
     return None if row is None else json.loads(row["receipt"])
 
 
-def _receipt(ctx: Context, outcome: str, why: str | None, now: float, pointer: int | None = None) -> dict:
-    """C11.2's receipt of `outcome` (the module's table); `pointer` is the option that `moved`'s line names."""
+def _receipt(ctx: Context, outcome: str, why: str | None, now: float, pointer: int | None = None,
+             step: tuple[int, int] | None = None) -> dict:
+    """C11.2's receipt of `outcome` (the module's table); `pointer` is the option that `moved`'s line names, and
+    `step` the question chosen and how many the call asks, for `chosen`'s line (C8.18)."""
     tz = ctx.cfg.tz
     if outcome == _ANSWERED:
         return line_receipt("recorded", None, now, tz)
+    if outcome == _CHOSEN:
+        return line_receipt("sent", "chosen", now, tz, n=step[0], m=step[1])
     if outcome == _GONE:
         return line_receipt("refused", "changed", now, tz)
     if outcome == _NOT_SENT:
@@ -702,29 +724,42 @@ def _receipt(ctx: Context, outcome: str, why: str | None, now: float, pointer: i
 
 
 def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *, why: str | None = None,
-           digits: int | None = None, pointer: int | None = None, arrows: int | None = None) -> dict:
+           digits: int | None = None, pointer: int | None = None, arrows: int | None = None,
+           step: tuple[int, int] | None = None, shaped: Callable[[], dict] | None = None,
+           progress: Progress | None = None) -> dict:
     """In one transaction: the receipt of `outcome` on the answer's row of `answers`, while that is unsettled, and
     on the item, moved as the outcome moves it (`_moved`), while the item still holds the answer in `sending`; and,
     for an answer whose `calling` record was written, the outcome's record, with `digits`, the digits that were
     sent, or -1 where that is not known, an executor cut off; None for an answer with no `calling` record;
     and with `arrows`, the arrows that were sent to a Claude session's dialog, where given. The
     receipt that the answer's row then holds is returned, the outcome's own for an answer the store has no row
-    of."""
+    of.
+
+    For a step of a call of several questions (C8.18): `step` is the step answered and the number of the call's
+    questions, kept in the record and, for `chosen`, said by the receipt; `progress`, where the dialog was seen to
+    stand, is kept in the same transaction (`formsteps.write_form`), and the item is written as `shaped` shapes
+    it there, so that it never shows a step that the store does not keep."""
     device_id, answer_id, db = answer["device_id"], answer["answer_id"], ctx.db
-    receipt = _receipt(ctx, outcome, why, now, pointer)
+    receipt = _receipt(ctx, outcome, why, now, pointer, step)
     with txn(db):
         stored = get_item(db, item_id)
+        if progress is not None:
+            write_form(db, item_id, progress)
         if stored is not None and stored["state"] == "sending" and holds_answer(stored, device_id, answer_id):
             reach = escapes.reach(db, ctx.catalog, stored["asker"]["session_id"])
-            put_item(db, with_receipt(_moved(stored, outcome, answer, now, ctx.cfg.tz, reach), device_id,
-                                      answer_id, receipt), now, ctx.tag_key)
+            moved = _moved(stored, outcome, answer, now, ctx.cfg.tz, reach)
+            if shaped is not None and moved["state"] == "open":
+                from agent_inbox.engine import merge  # the engine's module, which reads this one
+                moved = merge(moved, shaped())
+            put_item(db, with_receipt(moved, device_id, answer_id, receipt), now, ctx.tag_key)
         elif stored is not None:
             log_event("native.settled_elsewhere", target=item_id, answer=answer_id)
         record_receipt(db, device_id, answer_id, receipt, unsettled_only=True)
         if digits is not None:
             append_audit(db, audit_body(AUDIT_OP, now, device_id=device_id, answer_id=answer_id, target=item_id,
                                         status=outcome, reason=why, digits=digits, pointer=pointer,
-                                        **({} if arrows is None else {"arrows": arrows})), now)
+                                        **({} if arrows is None else {"arrows": arrows}),
+                                        **({} if step is None else {"step": step[0]})), now)
         kept = _kept(db, device_id, answer_id)
     ctx.bus.notify()
     return receipt if kept is None else kept
@@ -738,7 +773,7 @@ def _moved(item: dict, outcome: str, answer: dict, now: float, tz: str, reach: d
         return close(item, "answered", "answered", now, tz, key=answer["choice"], secs=secs, reach=reach)
     if outcome == _GONE:
         return close(item, "resolved_elsewhere", "answered_in_pane", now, tz, reach=reach)
-    if outcome == _NOT_SENT:
+    if outcome in (_NOT_SENT, _CHOSEN):  # back in its run: to be answered again, or at its next step (C8.18)
         return reopen(item, returned=item["marks"]["returned"])
     return close(item, "uncertain", "uncertain", now, tz, reach=reach)
 
