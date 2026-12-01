@@ -472,9 +472,9 @@ export function position(place: number, total: number): string {
   return place + " of " + total;
 }
 
-// S6.11; Lines.swift. A multi-question form's step. `step` counts from 1, and `steps` counts the questions and the review.
-export function formStep(step: number, steps: number): string {
-  return step + " of " + steps;
+// S6.11; in place of Lines.swift's `{step} of {steps}` since 2026-11-30, when a session's own call of several questions became a form too (C8.18). A multi-question form's step: a question's among the questions, and the review as itself. `step` counts from 1, `steps` counts the questions and the review, and `review` says that the step is the review.
+export function formStep(step: number, steps: number, review: boolean): string {
+  return review ? "Review" : "Question " + step + " of " + (steps - 1);
 }
 
 // The owner's ruling of 2026-11-30 on the client's own words: nothing the

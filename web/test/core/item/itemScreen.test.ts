@@ -381,10 +381,24 @@ describe("ItemScreenContractTests.swift", () => {
   });
 
   it("aFormShowsItsStep", () => {
-    expect(screen(poll({ form: { step: 2, steps: 3, review: false } })).step).toBe("2 of 3");
-    expect(screen(poll({ form: { step: 4, steps: 4, review: true } })).step).toBe("4 of 4");
+    // The steps count the questions and the review (C1.2): a question's step is said among the questions, and the review as itself.
+    expect(screen(poll({ form: { step: 2, steps: 3, review: false } })).step).toBe("Question 2 of 2");
+    expect(screen(poll({ form: { step: 1, steps: 4, review: false } })).step).toBe("Question 1 of 3");
+    expect(screen(poll({ form: { step: 4, steps: 4, review: true } })).step).toBe("Review");
     expect(screen(poll()).step).toBeNull();
-    expect(L.formStep(1, 3)).toBe("1 of 3");
+    expect(L.formStep(1, 3, false)).toBe("Question 1 of 2");
+  });
+
+  // C8.18: the review of a call of several questions asks `Submit these answers?` with one option, `Submit answers`. Its
+  // bar says that the one button submits, so that the screen draws it as the step's one clear act; a review of two
+  // options, as the router's own form has, and a question's step say no such thing.
+  it("aReviewOfOneOptionIsABarThatSubmits", () => {
+    const submit = { key: "1", label: "Submit answers", description: null, recommended: false, enabled: true, disabled_reason: null };
+    const review = options(bar(poll({ ask: "Submit these answers?", form: { step: 3, steps: 3, review: true }, options: [submit] })));
+    expect([review.submit, review.buttons.map((button) => [button.key, button.label, button.enabled]), review.style]).toEqual([true, [["1", "Submit answers", true]], "stacked"]);
+    expect(options(bar(poll({ form: { step: 3, steps: 3, review: true }, options: [submit, { ...submit, key: "2", label: "Cancel" }] }))).submit).toBeUndefined();
+    expect(options(bar(poll({ form: { step: 1, steps: 3, review: false }, options: [submit] }))).submit).toBeUndefined();
+    expect(options(bar(poll({ options: [submit] }))).submit).toBeUndefined();
   });
 
   it("theContextAndItsFormatPassThroughWhateverTheBar", () => {

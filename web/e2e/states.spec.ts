@@ -118,7 +118,7 @@ test("aFormShowsItsStep", async ({ fresh }) => {
   await join(page, [await digested(sample("c17-poll", { form: { step: 1, steps: 3, review: false } }))]);
   await openStream(page);
   await open(page, rowOf(page, POLL));
-  await expect(page.getByTestId("panel-step")).toHaveText("1 of 3");
+  await expect(page.getByTestId("panel-step")).toHaveText("Question 1 of 2");
   await expect(page.getByTestId("option")).toHaveCount(3);
 });
 
@@ -446,6 +446,91 @@ test("aTallPanelLeavesWhatScrollsARoomUnderTheStrip", async ({ fresh, guard }, i
   const shots = process.env["INBOX_E2E_SHOTS"] ?? "";
   if (shots !== "") {
     await page.screenshot({ path: shots + "/" + info.project.name + "-tall-panel.png", caret: "initial" });
+    for (const lines of [guard.violations, guard.console])
+      lines.splice(0, lines.length, ...lines.filter((line) => line !== "style-src-elem inline" && !/^Refused to apply a stylesheet\b/.test(line)));
+  }
+});
+
+// C8.18's review (John's word of 2026-11-30): the last step of a session's own call of several questions asks
+// `Submit these answers?` with one option. Its row says that it is the review; its screen says the question once,
+// lists every question with its answer under it, plainly, and offers the one button that submits, filled, under
+// the word `Review`. hera holds no such item, so nothing is pressed. With INBOX_E2E_SHOTS it is pictured.
+test("aFormsReviewListsTheAnswersOverOneSubmit", async ({ fresh, guard }, info) => {
+  const page = await paired(fresh, "review");
+  const poll = sample("c17-poll");
+  const context = ["**All 2 questions**", "1. Which lanes should the evaluation cover? **All lanes**\n2. Which records should the evaluation keep? **Failures only**"].join("\n\n");
+  await join(page, [await digested({ ...poll, ask: "Submit these answers?", context, context_format: "markdown", form: { step: 3, steps: 3, review: true },
+    options: [{ key: "1", label: "Submit answers", description: null, recommended: false, enabled: true, disabled_reason: null }] })]);
+  await openStream(page);
+  const row = rowOf(page, POLL);
+  await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(row.getByTestId("row-mark").first()).toHaveText("Review");
+  await open(page, row, "options");
+  const item = page.getByTestId("item");
+  await expect(item.getByTestId("panel-question")).toHaveText("Submit these answers?");
+  await expect(item.getByTestId("panel-step")).toHaveText("Review");
+  await expect(item.getByTestId("item-context").locator("li")).toHaveText(["1. Which lanes should the evaluation cover? All lanes", "2. Which records should the evaluation keep? Failures only"]);
+  await expect(item.getByTestId("item-context").locator("strong")).toHaveText(["All 2 questions", "All lanes", "Failures only"]);
+  const submit = item.getByTestId("option");
+  await expect(submit).toHaveCount(1);
+  await expect(submit).toHaveText(/Submit answers/);
+  await expect(submit).toHaveClass(/btn--primary/);
+  await expect(submit).toBeEnabled();
+  // The answers stand over the button, each in view.
+  const tops = await item.evaluate((root) => ["panel-question", "item-context", "panel-step", "option"]
+    .map((id) => Math.round(root.querySelector('[data-testid="' + id + '"]')?.getBoundingClientRect().top ?? -1)));
+  expect([tops.every((top) => top >= 0), tops], "the question, the answers, the step and the button, one under another").toEqual([true, [...tops].sort((a, b) => a - b)]);
+  const shots = process.env["INBOX_E2E_SHOTS"] ?? "";
+  if (shots !== "") {
+    await page.screenshot({ path: shots + "/" + info.project.name + "-review.png", caret: "initial" });
+    for (const lines of [guard.violations, guard.console])
+      lines.splice(0, lines.length, ...lines.filter((line) => line !== "style-src-elem inline" && !/^Refused to apply a stylesheet\b/.test(line)));
+  }
+});
+
+// C8.16's previews (John's word of 2026-11-30): a question whose options have previews serves them in its context,
+// each a fenced block under its option's number and label, up to 60 lines. On a phone a preview keeps its lines and
+// scrolls sideways in itself, so that neither the page nor what scrolls is wider than the window; and however long
+// the context is, it scrolls above the panel, whose options stay on the screen and take a press. With
+// INBOX_E2E_SHOTS it is pictured.
+test("anOptionsPreviewsScrollInThemselvesAndLeaveTheOptionsInReach", async ({ fresh, guard }, info) => {
+  test.skip(!info.project.name.endsWith("-phone"), "the phone projects: one column");
+  const page = await paired(fresh, "previews");
+  await page.setViewportSize({ width: 390, height: 664 });
+  const poll = sample("c17-poll");
+  const wide = "| id   | title                                                          | owner       | updated          | state     |";
+  const preview = (rows: number): string => Array.from({ length: rows }, (_, at) => (at === 0 ? wide : wide.replace("id  ", String(at).padStart(4, "0")))).join("\n");
+  const context = ["Layout", "Previews", "**1. Dense table**", "```text\n" + preview(60) + "\n```", "**2. Cards**", "```text\n+--------+\n| a card |\n+--------+\n```"].join("\n\n");
+  const plain = (key: string, label: string) => ({ key, label, description: null, recommended: false, enabled: true, disabled_reason: null });
+  await join(page, [await digested({ ...poll, ask: "Which layout should the list use?", context, context_format: "markdown",
+    options: [plain("1", "Dense table"), plain("2", "Cards")] })]);
+  await openStream(page);
+  const row = rowOf(page, POLL);
+  await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
+  await open(page, row, "options");
+  const item = page.getByTestId("item");
+  await expect(item.getByTestId("item-context").locator("pre")).toHaveCount(2);
+  const sizes = await item.evaluate((root) => {
+    const scroller = root.querySelector(".item-scroll"), first = root.querySelector('[data-testid="item-context"] pre');
+    if (scroller === null || first === null) throw new Error("the item's screen lacks a part");
+    const style = getComputedStyle(first), inWindow = (box: DOMRect): boolean => box.top >= 0 && box.bottom <= window.innerHeight && box.left >= 0 && box.right <= window.innerWidth;
+    return { page: [document.documentElement.scrollWidth, window.innerWidth], scroller: [scroller.scrollWidth, scroller.clientWidth],
+      scrolls: scroller.scrollHeight > scroller.clientHeight, pre: [first.scrollWidth, first.clientWidth], preWithin: first.getBoundingClientRect().right <= window.innerWidth,
+      sideways: style.overflowX, lines: style.whiteSpace,
+      options: [...root.querySelectorAll('[data-testid="option"]')].map((option) => inWindow(option.getBoundingClientRect())) };
+  });
+  expect(sizes.page[0], "the page is no wider than the window: " + JSON.stringify(sizes)).toBeLessThanOrEqual(sizes.page[1] ?? 0);
+  expect(sizes.scroller[0], "what scrolls is no wider than its box").toBeLessThanOrEqual(sizes.scroller[1] ?? 0);
+  expect([sizes.preWithin, (sizes.pre[0] ?? 0) > (sizes.pre[1] ?? 0), sizes.sideways, sizes.lines], "a preview keeps its lines and scrolls in itself").toEqual([true, true, "auto", "pre"]);
+  expect([sizes.scrolls, sizes.options], "the context scrolls, and both options stand whole on the screen").toEqual([true, [true, true]]);
+  // The context scrolled to its end, the options are where they were, and take a press.
+  await item.locator(".item-scroll").evaluate((scroller) => scroller.scrollTo(0, scroller.scrollHeight));
+  await expect(item.getByTestId("option").first()).toBeInViewport({ ratio: 1 });
+  await expect(item.getByTestId("option").first()).toBeEnabled();
+  const shots = process.env["INBOX_E2E_SHOTS"] ?? "";
+  if (shots !== "") {
+    await item.locator(".item-scroll").evaluate((scroller) => scroller.scrollTo(0, 0));
+    await page.screenshot({ path: shots + "/" + info.project.name + "-previews.png", caret: "initial" });
     for (const lines of [guard.violations, guard.console])
       lines.splice(0, lines.length, ...lines.filter((line) => line !== "style-src-elem inline" && !/^Refused to apply a stylesheet\b/.test(line)));
   }

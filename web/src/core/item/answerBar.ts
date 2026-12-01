@@ -61,7 +61,9 @@ export function typeSizeFor(rootFontPx: number): TypeSize {
 //   lists every option when there are more than four and the bar shows four
 //   of them; `more` is a steward's More. `armed` is set for a risky or
 //   protected item, on which a key arms an answer and Return confirms it
-//   (S6.7).
+//   (S6.7). `submit` is set, and only then present, for the review of a form
+//   that has one option, which submits what the steps chose (C8.18): the
+//   bar's one button is the step's one act, and is drawn as that.
 // - stewardNotReady: a steward question whose steward has not read S2 and S3:
 //   its options disabled under `reason`, laid out in `style` as the options'
 //   bar would lay them out, with More, which answers nothing (S6.4, C1.2).
@@ -80,7 +82,7 @@ export function typeSizeFor(rootFontPx: number): TypeSize {
 //   can be answered from what the device holds.
 export type AnswerBar =
   | { type: "options"; buttons: OptionButton[]; moreSheet: OptionButton[] | null; reply: EscapeButton | null; chat: EscapeButton | null;
-      more: EscapeButton | null; style: PanelStyle; armed: boolean }
+      more: EscapeButton | null; style: PanelStyle; armed: boolean; submit?: true }
   | { type: "stewardNotReady"; reason: string; buttons: OptionButton[]; more: EscapeButton | null; style: PanelStyle }
   | { type: "needsPane"; reason: string } | { type: "notice"; chat: EscapeButton | null } | { type: "settled"; line: string }
   | { type: "resolved"; line: string } | { type: "changed" } | { type: "loading" };
@@ -247,8 +249,9 @@ export function answerBar(item: Item, shownVersion: Item | null, size: TypeSize,
   if (isSteward && first !== undefined && options.every((option) => !option.enabled))
     return { type: "stewardNotReady", reason: first.disabled_reason ?? L.answerInThePane, buttons, more, style: styleOf(buttons, size) };
   if (local.queued.has(item.id)) return { type: "settled", line: local.reviewLines.get(item.id) ?? L.queued };
+  const submits = item.form !== null && item.form.review && options.length === 1;
   return { type: "options", buttons, moreSheet: options.length > 4 ? options.map(barButton) : null, reply: replyButton(item), chat: chatButton(item),
-    more, style: styleOf(buttons, size), armed: isRiskyOrProtected(item) };
+    more, style: styleOf(buttons, size), armed: isRiskyOrProtected(item), ...(submits ? { submit: true as const } : {}) };
 }
 
 // The line above `bar`'s options for `item` while hera cannot be reached,
