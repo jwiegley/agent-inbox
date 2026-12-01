@@ -486,6 +486,9 @@ export function question(page: Page, title: string): Locator {
 // the question that the fleet asks once.
 export const ROW_START = { x: 20, y: 20 };
 
+// How long one press of the pill, and one look for the row after it, is given (arrived).
+const PILL_PRESS_MS = 2_000;
+
 // The row `found` of an item that arrives while the list is on screen, once
 // it is in the list. The list holds its arrivals behind the pill while it
 // stands away from its top (S5.7), and it stands so wherever its rows are
@@ -494,12 +497,17 @@ export const ROW_START = { x: 20, y: 20 };
 // since 2026-11-30, when a risky row began to list its options. So where
 // the pill shows before the row does, it is pressed, as John presses it:
 // the held arrivals show and the list goes to its top, where a later
-// arrival comes straight in.
+// arrival comes straight in. The pill can go as it is pressed, the list
+// having come to its top and let its arrivals in by itself (WebKit's phone,
+// 2026-12-01): a press that finds no pill is no failure, and the row is
+// looked for again.
 export async function arrived(page: Page, found: Locator): Promise<void> {
   const pill = page.getByTestId("pill");
-  await expect(found.or(pill).first(), "the row, or the pill that holds it back").toBeVisible({ timeout: ROW_WAIT_MS });
-  if (!(await found.isVisible())) await pill.click();
-  await expect(found).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(async () => {
+    if (await found.isVisible()) return;
+    if (await pill.isVisible()) await pill.click({ timeout: PILL_PRESS_MS }).catch(() => undefined);
+    await expect(found).toBeVisible({ timeout: PILL_PRESS_MS });
+  }, "the row, let in by the pill where the list held it back").toPass({ timeout: ROW_WAIT_MS });
 }
 
 // The row `found` opened by its own control, once it is there, and awaited
