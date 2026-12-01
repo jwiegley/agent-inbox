@@ -17,13 +17,20 @@
 //   (`appended`), never into the section it would sort into.
 // - A row whose item left the stream stays where it is, closed: drawn as it
 //   was last drawn, inert, with one line that says what became of it. So
-//   does a row whose item changed, by its served digest or by anything that
-//   changes the row's box (shapeOf), and the new version is put at the end
-//   as a row of its own. A closed row never opens again.
+//   does a row whose item changed in anything the row shows (shapeOf: its
+//   title, the words of its line, its marks' line and its options), and
+//   the new version is put at the end as a row of its own. A
+//   closed row never opens again. A version that differs in nothing the row
+//   shows, as hera's second word on a question it has just read, is taken
+//   where the row stands: the row reads to the letter what it read, and an
+//   answer from it is made on the version hera holds.
 // - A row whose item this device's own write took, on its way or queued, is
 //   pending: drawn as it was, inert, under the write's line. It is live
 //   again in place if the write is undone or refused and the item stands as
-//   it was drawn, and closed once the item has left for good.
+//   it was drawn, and closed once the item has left for good. So is a row
+//   whose item hera reads again or an agent holds, which takes no answer
+//   meanwhile and reads why (the row's `dimmed`): what becomes of it then
+//   closes it, or leaves it as it was.
 // - `reopen` is the fresh open: John's own Refresh, his own filter, the page
 //   shown again after it was hidden, and the purge. The next taking sorts
 //   the list anew, without the closed rows.
@@ -99,16 +106,21 @@ export interface StableInput {
   stored: (id: string) => Item | null;
 }
 
-// What the box of an item's row is made by: the words of its line, whether
-// it has the line of its marks, its option buttons each by what it shows,
-// the options it lists in words, and the buttons at its end. Two drawings
-// of a row under one shape are of one height; under two, the row would be
-// taller or shorter, or have other things to press in the same places.
+// What an item's row shows that John reads and presses, and so what its box
+// is made by: its title, the words of its line, whether it has the line of
+// its marks, its option buttons each by what it shows, and the options it
+// lists in words. Two drawings of a row under one shape are of one height
+// and offer the same things in the same places; under two, the row would be
+// taller or shorter, or read or offer otherwise. The buttons at a row's end
+// are no part of it: they take no room, are unseen until a pointer hovers,
+// and take no touch (base.css, `.row-actions`), and one that comes there, as
+// Chat does once hera has read what a session can do, is held by the list's
+// stillness as a write that grew where the row stands (stillness.ts).
 export function shapeOf(row: RowPresentation, actions: RowActions): string {
   const own = rowButtons(actions);
   const listed = actions.listed === null ? null : [actions.listed.labels, actions.listed.more, actions.listed.reason];
   return JSON.stringify([row.title, row.line, row.marks.length > 0 || row.dimmed !== null,
-    own.options.map((action) => (action.type === "answer" ? action.title : action.type)), listed, own.actions.map((action) => action.type)]);
+    own.options.map((action) => (action.type === "answer" ? action.title : action.type)), listed]);
 }
 
 const NOTHING: StableRows = { gathering: true, sections: [], appended: [] };
@@ -290,16 +302,21 @@ export class StableStream {
         continue;
       }
       const from = input.shown(here);
-      // The item's text is on its way again, as after a revision that changed nothing an answer touches: the row stands as it was drawn.
-      if (!input.ready(here) && sameServedDigest(from, slot.item)) continue;
+      // The item's text is on its way again, as after each revision of a Positron item: the row stands as it was drawn until the text is in hand,
+      // and what it then shows says whether it changed.
+      if (!input.ready(here)) continue;
       const row = presentRow(from, input.local, input.nowMs, input.timeZone), actions = rowActions(from, input.local, input.fullSwipe, false);
-      if (shapeOf(row, actions) === slot.shape && sameServedDigest(from, slot.item)) {
+      if (shapeOf(row, actions) === slot.shape) {
         slot.item = from;
         slot.row = row;
         slot.actions = actions;
         slot.state = { type: "live" };
       } else if (input.local.queued.has(id) && !slot.queued && sameServedDigest(from, slot.item)) {
         slot.state = { type: "pending", line: input.local.reviewLines.get(id) ?? L.queued };
+      } else if (row.dimmed !== null && slot.row.dimmed === null) {
+        // The item is in a state that takes no answer and that hera will end, as one being read again after its
+        // terminal changed: the row waits where it stands, under that state's own words, for what becomes of it.
+        slot.state = { type: "pending", line: row.dimmed };
       } else {
         slot.state = { type: "closed", line: sameServedDigest(from, slot.item) && slot.item.withheld && !from.withheld ? L.rowTextAtEnd : L.rowChanged };
       }
@@ -324,7 +341,7 @@ export class StableStream {
   #redraw(slot: ItemSlot, item: Item, input: StableInput): void {
     const from = input.shown(item);
     const row = presentRow(from, input.local, input.nowMs, input.timeZone), actions = rowActions(from, input.local, input.fullSwipe, true);
-    if (shapeOf(row, actions) !== slot.shape || !sameServedDigest(from, slot.item)) {
+    if (shapeOf(row, actions) !== slot.shape) {
       slot.state = { type: "closed", line: L.rowChanged };
       return;
     }

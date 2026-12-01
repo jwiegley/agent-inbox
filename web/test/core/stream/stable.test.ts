@@ -197,6 +197,19 @@ describe("the list while it is shown (J91)", () => {
     expect(row.item.rev).toBe(slotOf(before, poll + "#1").item.rev + 1);
   });
 
+  // hera says a question it has just read a second time, under another digest and in the same words: the row reads to the letter what it read, so
+  // it stays as it is, and an answer from it is made on the version hera holds.
+  it("aVersionThatDiffersInNothingTheRowShowsIsTakenWhereTheRowStands", () => {
+    const bench = new Bench();
+    const before = bench.take();
+    bench.alter(poll, (item) => ({ ...item, rev: item.rev + 1, display_digest: "cd".repeat(32) }));
+    const after = bench.take();
+    expect([keys(after), after.appended]).toEqual([keys(before), []]);
+    const row = slotOf(after, poll + "#1");
+    expect([row.state, row.item.display_digest, row.row]).toEqual([{ type: "live" }, "cd".repeat(32), slotOf(before, poll + "#1").row]);
+    expect(bench.list.nthOf(poll)).toBe(1);
+  });
+
   it("aRowThisDevicesWriteTookIsPendingAndIsLiveAgainWhereTheWriteIsUndone", () => {
     const bench = new Bench();
     const before = bench.take();
@@ -219,6 +232,31 @@ describe("the list while it is shown (J91)", () => {
     bench.leave(poll, "Answered 2 from this device");
     bench.local = NO_MARKS;
     expect(slotOf(bench.take(), poll + "#1").state).toEqual({ type: "closed", line: "Answered 2 from this device" });
+  });
+
+  // A question answered at the terminal is first read again by hera, and then leaves: its row waits where it stands under the one state's words, and is
+  // closed under the other's. No second row is made for the state between.
+  it("aRowWhoseItemHeraReadsAgainWaitsInPlaceAndIsThenClosedOrLiveAgain", () => {
+    const bench = new Bench();
+    const before = bench.take();
+    const was = slotOf(before, poll + "#1");
+    bench.alter(poll, (item) => ({ ...item, rev: item.rev + 1, marks: { ...item.marks, rereading: true } }));
+    const reading = bench.take();
+    expect(keys(reading)).toEqual(keys(before));
+    expect(slotOf(reading, poll + "#1").state).toEqual({ type: "pending", line: L.changedInThePane });
+    expect([slotOf(reading, poll + "#1").row, reading.appended]).toEqual([was.row, []]);
+    // It stood as it was: live again, where it stands.
+    const stood = new Bench();
+    stood.take();
+    stood.alter(poll, (item) => ({ ...item, rev: item.rev + 1, marks: { ...item.marks, rereading: true } }));
+    stood.take();
+    stood.alter(poll, (item) => ({ ...item, rev: item.rev + 1, marks: { ...item.marks, rereading: false } }));
+    const again = stood.take();
+    expect([slotOf(again, poll + "#1").state, again.appended]).toEqual([{ type: "live" }, []]);
+    // It was answered there: closed, under hera's reason, and nothing comes at the end.
+    bench.leave(poll, "Answered at the terminal: 2");
+    const gone = bench.take();
+    expect([slotOf(gone, poll + "#1").state, gone.appended]).toEqual([{ type: "closed", line: "Answered at the terminal: 2" }, []]);
   });
 
   it("anAnswerQueuedWithNoNetworkLeavesItsRowAsItWasDrawnPending", () => {
@@ -308,7 +346,7 @@ describe("the list while it is shown (J91)", () => {
     const bench = new Bench();
     const before = bench.take();
     const was = slotOf(before, poll + "#1");
-    // A revision that changed nothing an answer touches: the copy is behind the snapshot, and the text is asked for again.
+    // A revision of the item: the copy is behind the snapshot, and the text is asked for again.
     bench.alter(poll, (item) => ({ ...item, rev: item.rev + 1, positron: true, withheld: true, ask: null, options: null }));
     bench.coming = new Set([poll]);
     const meanwhile = bench.take();
