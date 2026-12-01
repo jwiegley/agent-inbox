@@ -47,6 +47,7 @@
 // dev-menu at its prompt with no card, no hold on dev-limited, the steward's
 // question open and unanswered, and no declared question standing.
 import type { BrowserContext, Locator, Page } from "@playwright/test";
+import { firstLine } from "../src/core/stream/row";
 import { expect, LIVE_WAIT_MS, pairIn, test } from "./fixtures";
 import { openHistory, openSettings, syncNow, takeSettingsReports, toTheStream } from "./support/appPage";
 import { agentIds, chatRow, openChat, ownDevice, say } from "./support/chat";
@@ -185,9 +186,11 @@ function deadlineMark(row: Locator): Locator {
   return row.locator('[data-testid="row-mark"][data-tone="attention"]');
 }
 
-// One option of the scrolling Options block, by its key.
-function listedOption(page: Page, key: string): Locator {
-  return page.getByTestId("item-options").locator('li[data-key="' + key + '"]');
+// The Options block of what scrolls. Since 2026-11-30 an item whose panel holds its options' buttons lists them
+// nowhere else: each button says its option, with the first line of its consequence, and the block is not drawn
+// (the owner's word: an item the inbox can answer showed each option twice).
+function optionsBlock(page: Page): Locator {
+  return page.getByTestId("item-options");
 }
 
 // The answers that the context's pages sent so far, each as its option and its path.
@@ -372,18 +375,16 @@ test("row1ADeclaredProtectedPollWithADeadlineAndADefault", async ({ page }, info
   await expect(page.getByTestId("panel-default")).toHaveText(defaultLine(by, HOLD, "1 h \\d{1,2} min"));
   await expect(page.getByTestId("panel-default")).toHaveAttribute("data-tone", "attention");
 
-  // The star on A, each option with its consequence, Chat and no Reply.
+  // The star on A, each option with its consequence on its own button, said once; Chat and no Reply.
   await expect(option(page, "A")).toHaveAttribute("data-recommended", "true");
   await expect(option(page, "A").locator(".item-option-mark")).toHaveText("\u2605");
   await expect(option(page, "B")).toHaveAttribute("data-recommended", "false");
   await expect(option(page, "B").locator(".item-option-mark")).toHaveCount(0);
   for (const [key, label, means] of [["A", SHIP, SHIP_MEANS], ["B", HOLD, HOLD_MEANS]] as const) {
     await expect(option(page, key).locator(".item-option-label")).toHaveText(label);
-    await expect(listedOption(page, key).locator(".item-option-label")).toHaveText(label);
-    await expect(listedOption(page, key).locator(".item-option-detail")).toHaveText(means);
+    await expect(option(page, key).locator(".item-option-detail")).toHaveText(means);
   }
-  await expect(listedOption(page, "A").locator(".item-option-mark")).toHaveCount(1);
-  await expect(listedOption(page, "B").locator(".item-option-mark")).toHaveCount(0);
+  await expect(optionsBlock(page), "the options are said once, on their buttons").toHaveCount(0);
   await expect(page.getByTestId("escape-chat")).toHaveText("Chat");
   await expect(page.getByTestId("escape-chat")).toBeEnabled();
   await expect(page.getByTestId("escape-reply")).toHaveCount(0);
@@ -772,7 +773,7 @@ test("row12TheStewardsQuestion", async ({ page, profile }) => {
   expect(await openItem(page, STEWARD)).toBe(STEWARD_QUESTION);
   await expect(page.getByTestId("item-status")).toHaveText(STEWARD_STATUS);
 
-  // The star on A, and each option's consequence whole in the Options block, as hera served the item.
+  // The star on A, and each option's consequence on its own button, its first line, as hera served the item.
   await expect(option(page, "A")).toHaveAttribute("data-recommended", "true");
   await expect(option(page, "A").locator(".item-option-mark")).toHaveText("\u2605");
   await expect.poll(() => seen.responses("GET", "/v1/items/" + STEWARD_QUESTION).length, { message: "the question was read whole", timeout: ACT_WAIT_MS }).toBeGreaterThan(0);
@@ -783,10 +784,10 @@ test("row12TheStewardsQuestion", async ({ page, profile }) => {
     const key = String(member(one, "key")), label = String(member(one, "label")), means = member(one, "description");
     expect(typeof means === "string" && means !== "", "option " + key + " has a consequence").toBe(true);
     await expect(option(page, key).locator(".item-option-label")).toHaveText(label);
-    await expect(listedOption(page, key).locator(".item-option-label")).toHaveText(label);
-    await expect(listedOption(page, key).locator(".item-option-detail")).toHaveText(String(means));
+    await expect(option(page, key).locator(".item-option-detail")).toHaveText(firstLine(String(means)));
     await expect(option(page, key)).toHaveAttribute("data-recommended", key === "A" ? "true" : "false");
   }
+  await expect(optionsBlock(page), "the options are said once, on their buttons").toHaveCount(0);
   // Nothing is answered here: the question is asked once for a fleet.
   expect(itemWrites(seen), "nothing was written to any item").toEqual([]);
 });
@@ -850,8 +851,8 @@ test("row15NothingOfThePositronPollIsInAnyStore", async ({ fresh }) => {
   await open(page, row);
   await expect(page.getByTestId("panel-question")).toHaveText(POSITRON_ASK);
   for (const [key, label, means] of [["A", RETRY, RETRY_MEANS], ["B", SKIP, SKIP_MEANS]] as const) {
-    await expect(listedOption(page, key).locator(".item-option-label")).toHaveText(label);
-    await expect(listedOption(page, key).locator(".item-option-detail")).toHaveText(means);
+    await expect(option(page, key).locator(".item-option-label")).toHaveText(label);
+    await expect(option(page, key).locator(".item-option-detail")).toHaveText(means);
   }
   await hiddenAndShownAgain(page, seen, id);
 
