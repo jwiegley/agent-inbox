@@ -59,6 +59,12 @@ describe("EscapeActionContractTests.swift", () => {
     const steward = item("steward-ready");
     expect([replyAction(steward), chatAction(steward)]).toEqual(["letterSheet", "openChat"]);
     expect(chatAction(item("prose-chat"))).toBe("ownChat");
+    // C8.19: a typed answer into a session's own question is a Reply via `native-text`, by the same one-line sheet; disabled, it is none.
+    const typed = (enabled: boolean): ReturnType<typeof item> => {
+      const of = item("c17-poll-r6");
+      return { ...of, escapes: { ...of.escapes, reply: { enabled, via: enabled ? "native-text" : null, reason: enabled ? null : "A typed answer: answer at the terminal" } } };
+    };
+    expect([replyAction(typed(true)), replyAction(typed(false))]).toEqual(["textSheet", "none"]);
   });
 
   // Chat via `discussion` opens the chat as `conductor` does, and an item with

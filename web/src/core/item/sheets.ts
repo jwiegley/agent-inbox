@@ -57,12 +57,13 @@
 // null, where the version handed it is not the one on screen: the sheet then
 // stays as it is.
 import { sameServedDigest } from "../digest";
+import { oneLineHint, oneLineHintTyped } from "../lines";
 import { Cell } from "../observe";
 import type { DraftStore } from "../store/drafts";
 import type { Item } from "../wire/item";
 import type { AnswerFlow, FlowResult } from "./answerFlow";
 import type { Shown } from "./copies";
-import { conditionRefusal, replyRefusal } from "./replyText";
+import { conditionRefusal, isTypedAnswer, replyRefusal, typedRefusal } from "./replyText";
 import type { SheetDraft, SheetForm } from "./sheetDraft";
 
 // Half of a surrogate pair by itself. Under the u flag a pair is one character, which the class does not match.
@@ -128,7 +129,7 @@ export class TextSheet {
     const taken = withoutLoneSurrogates(text);
     if (taken === state.text) return;
     this.#stopWaitingForADraft();
-    const line = state.line !== null && !state.asksCommand && replyRefusal(taken) === state.line ? state.line : null;
+    const line = state.line !== null && !state.asksCommand && this.#refusal(taken) === state.line ? state.line : null;
     const shown = this.#shown();
     if (shown !== null) {
       this.#flow.keepTyping(taken, shown.item, this.#form);
@@ -156,6 +157,22 @@ export class TextSheet {
   // The sheet has gone from the screen: it awaits no draft any more.
   end(): void {
     this.#stopWaitingForADraft();
+  }
+
+  // Whether the sheet is a typed answer's into a session's own question: a Reply via `native-text` (C8.19), by the version on screen now.
+  #typed(): boolean {
+    const item = this.#version()?.item ?? null;
+    return this.#form === "reply" && item !== null && isTypedAnswer(item);
+  }
+
+  // The line under the field, which says the text's limit: a typed answer's 500, else a Reply's 2,000 (C11.7).
+  get hint(): string {
+    return this.#typed() ? oneLineHintTyped : oneLineHint;
+  }
+
+  // Why the device would refuse `text` at Send, as the flow judges it, or null.
+  #refusal(text: string): string | null {
+    return this.#typed() ? typedRefusal(text) : replyRefusal(text);
   }
 
   // The version on screen now, while it is of the item the sheet opened on; else null.

@@ -3621,6 +3621,7 @@ for each project.
 | `aHostileContextDrawsOnlyTheElementsTheParserNames` | hostile | P3 on `dev-menu`'s item, read whole with a Markdown context of markup, a script, a link that would run code, a link to the page's own origin, three addresses that may be links, two links with nothing to read (case 47 of the reviews' list, by the parity pass's Task 33: `[](<https://a.example>)`, and a label that is a zero-width space alone), a table and a fenced block: only the parser's elements are drawn; the two links with nothing to read are their characters; exactly three anchors, each opened apart from the page (`target="_blank"`, `rel="noopener noreferrer"`) with its host in the span after it; no handler on any element; nothing ran; and the guard's lists are empty, so nothing was asked of another origin, the picture least of all | all four |
 | `hostileTextInAnAskALabelATitleAndACommandIsDrawnAsText` | hostile | P1: markup as `dev-menu`'s question, its first option's label and its session's title, and as the command of `dev-permission`'s dialog, is drawn as its characters; the page's title stays the Inbox's; and a tap on that version is refused 409 `item_changed` by hera, which holds other words | all four |
 | `aFormShowsItsStep` | states | S6.11: the sample `c17-poll` as the first of three steps reads `Question 1 of 2` over its options | all four |
+| `aTypedAnswerGoesFromTheReplySheetAsOneLine` | states | C8.19's typed answer: the sample served with Reply enabled via `native-text`, hera's answers to its Reply the test's own, in hera's words: Reply opens the one-line sheet, whose hint reads `One line, at most 500 characters`; two lines, and 501 characters, are each refused at Send with the device's line, the text kept and nothing sent; one line that hera refuses with 422 `secret_text` keeps the sheet open on the text with hera's line; sent again it goes under the same message id, the Reply's own body, and is held with its Undo | all four |
 | `aFormsReviewListsTheAnswersOverOneSubmit` | states | C8.18's review: the sample as the last of three steps, asking `Submit these answers?` with one option and the answers as its context: the row's first mark reads `Review`; the screen says the question, lists each question with its answer, and under `Review` offers the one button, filled; nothing is pressed | all four |
 | `aLongItemReadsAsOnePageFromItsQuestionToItsOptions` | states | an item that does not fit, come to as the next of a pass with the undo strip standing, at 390 by 664: a question of six lines over three options of long descriptions is one page, `data-flow`, the panel in what scrolls with no scroll of its own; the header and the whole question read from the top; the strip stands at the pane's foot and takes no room over the item; at the page's end the last option, Reply and Chat are clear of the strip, and the options take a press; before it, the poll of three short options is pinned at 844 tall and becomes a page as the window shrinks to 664 | the phones |
 | `anOptionsPreviewsScrollInThemselvesAndLeaveTheOptionsInReach` | states | C8.16's previews: the sample with a context of two fenced previews, the first of 60 wide lines, at 390 by 664: neither the page nor what scrolls is wider than the window, the preview keeps its lines and scrolls sideways in itself, and both options stand whole on the screen and take a press, with the context scrolled to its end too | the phones |
@@ -5492,6 +5493,20 @@ offers are this client's.
   option (`chosenStep`, `submittingAnswers`); a review of several
   options reads hera's `Answered` line as any answer does. A form pinned over a chat's composer
   is not changed by this: it steps as it did.
+- **A typed answer (2026-11-30; C8.19, C3.3).** An item whose Reply hera
+  enables via `native-text` takes John's own answer, typed by the gateway
+  into the session's question. It is the Reply's own sheet, call and
+  body, held, undoable and signed, and nothing new on the wire but the
+  `via`. Its text is one line of 1 to 500 characters (`typedRefusal` of
+  `src/core/item/replyText.ts`), and the sheet says that limit under its
+  field. A line break typed in the sheet is refused at Send with `One
+  line only: no line break or tab.` and the text kept, as a Reply's is,
+  and never made a space: hera types the text as John wrote it or not at
+  all. hera's own refusals (`secret_text`, `unseen_text`,
+  `placeholder_text` and the rest) keep the sheet open on the text with
+  their line and bind nothing; a receipt `refused` puts the text back
+  for another try, and `uncertain` does not. Where Reply is not enabled,
+  the greyed Reply and its one reason line stay as they were.
 - **Previews (C8.16).** An option's preview comes in the context as a
   fenced block, which keeps its lines and scrolls sideways in itself, so
   that the page is never wider than the window.

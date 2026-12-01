@@ -479,7 +479,7 @@ export function decodeItem(raw: JsonValue, path: string = ""): Item {
 }
 
 // The via values the contracts list for each escape (C1.2).
-const REPLY_VIAS: ReadonlySet<string> = new Set(["router-text", "discussion", "steward-condition"]);
+const REPLY_VIAS: ReadonlySet<string> = new Set(["router-text", "discussion", "steward-condition", "native-text"]);
 const CHAT_VIAS: ReadonlySet<string> = new Set(["router-chat", "discussion", "conductor", "no-then-chat"]);
 const MORE_AND_DROP_VIAS: ReadonlySet<string> = new Set(["conductor"]);
 

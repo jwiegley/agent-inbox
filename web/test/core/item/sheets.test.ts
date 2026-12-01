@@ -267,6 +267,27 @@ describe("the sheets: this client's own cases", () => {
 
   // The line under the field stays only while the text still earns it: the
   // device's own judgement of the text as it now reads.
+  // C8.19: a typed answer's sheet, a Reply via `native-text`. It says its own limit under the field, judges the text
+  // against it at Send, and a line stays only while the text still earns it by that limit.
+  it("aTypedAnswersSheetHoldsToFiveHundredAndSaysSo", async () => {
+    const { flow } = await world();
+    const of = item("c17-poll-r6");
+    const typed = show({ ...of, escapes: { ...of.escapes, reply: { enabled: true, via: "native-text", reason: null } } });
+    const sheet = new TextSheet(flow, "reply", () => typed);
+    expect([sheet.hint, new TextSheet(flow, "reply", () => version).hint, new TextSheet(flow, "noThenChat", () => typed).hint])
+      .toEqual(["One line, at most 500 characters", "One line, at most 2,000 characters", "One line, at most 2,000 characters"]);
+    sheet.type("x".repeat(501));
+    await sheet.send();
+    expect(sheet.state.get().line).toBe("Too long: at most 500 characters.");
+    sheet.type("x".repeat(502));
+    expect(sheet.state.get().line).toBe("Too long: at most 500 characters.");
+    sheet.type("x".repeat(500));
+    expect(sheet.state.get().line).toBeNull();
+    sheet.type("first\nsecond");
+    await sheet.send();
+    expect([sheet.state.get().line, sheet.state.get().text]).toEqual([ONE_LINE, "first\nsecond"]);
+  });
+
   it("aLineStaysOnlyWhileTheTextStillEarnsIt", async () => {
     const { flow } = await world();
     const sheet = new TextSheet(flow, "reply", () => version);

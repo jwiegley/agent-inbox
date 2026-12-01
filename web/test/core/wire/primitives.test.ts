@@ -102,7 +102,7 @@ describe("WirePrimitivesContractTests.swift", () => {
       streamRun: ["blocking", "rest"],
       riskLevel: ["routine", "risky", "protected"],
       contextFormat: ["markdown", "pane", "plain"],
-      escapeVia: ["router-text", "discussion", "steward-condition", "router-chat", "conductor", "no-then-chat"],
+      escapeVia: ["router-text", "discussion", "steward-condition", "native-text", "router-chat", "conductor", "no-then-chat"],
       chatRoute: ["discussion", "conductor", "pane"],
       chatTurn: ["agent", "john"],
       answerBy: ["app", "ha", "discord", "pane", "policy", "steward-default", "worker", "unknown"],

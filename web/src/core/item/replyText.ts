@@ -7,7 +7,8 @@
 //
 // Every length is counted in code points (`for (const c of text)`), as hera
 // counts, never in UTF-16 units.
-import { conditionTooLong, nothingToSend, oneLine, replyTooLong } from "../lines";
+import { conditionTooLong, nothingToSend, oneLine, replyTooLong, typedTooLong } from "../lines";
+import type { Item } from "../wire/item";
 
 // The most a Reply's or a No, then chat's text holds, in code points (C3.3).
 export const REPLY_LIMIT = 2000;
@@ -15,6 +16,10 @@ export const REPLY_LIMIT = 2000;
 // The most code points a text may have as typed, before anything is taken
 // out of it (hera's `_RAW_LIMIT`).
 export const REPLY_RAW_LIMIT = 16_000;
+
+// The most a typed answer into a session's own question holds, a Reply via
+// `native-text`, in code points (C3.3, C8.19).
+export const TYPED_LIMIT = 500;
 
 // The most a steward's condition holds, in code points (C3.3).
 export const CONDITION_LIMIT = 300;
@@ -91,6 +96,25 @@ function refusal(text: string, limit: number, tooLong: string): string | null {
 // characters.`
 export function replyRefusal(text: string): string | null {
   return refusal(text, REPLY_LIMIT, replyTooLong);
+}
+
+// Why a typed answer into a session's own question cannot be sent, or null
+// when it can: `refusal` against 500, its too-long line `Too long: at most
+// 500 characters.` It is one line as a Reply's is, and a line break typed is
+// refused with the text kept, never made a space: hera types the text as
+// John wrote it or not at all (C8.19), and so does the device send it.
+export function typedRefusal(text: string): string | null {
+  return refusal(text, TYPED_LIMIT, typedTooLong);
+}
+
+// Whether a Reply to `item` is a typed answer into a session's own question: its Reply goes via `native-text` (C8.19).
+export function isTypedAnswer(item: Item): boolean {
+  return item.escapes.reply?.via === "native-text";
+}
+
+// Why `text` cannot be sent as a Reply to `item`, or null when it can: a typed answer's rule where it is one, else a Reply's.
+export function replyRefusalOn(item: Item, text: string): string | null {
+  return isTypedAnswer(item) ? typedRefusal(text) : replyRefusal(text);
 }
 
 // Why a steward's condition cannot be sent, or null when it can: `refusal`

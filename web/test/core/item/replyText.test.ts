@@ -12,7 +12,7 @@
 // escape.
 import { describe, expect, it } from "vitest";
 import {
-  CONDITION_LIMIT, REPLY_LIMIT, REPLY_RAW_LIMIT, conditionRefusal, isRemoved, looksLikeCommand, replyRefusal, sanitized,
+  CONDITION_LIMIT, REPLY_LIMIT, REPLY_RAW_LIMIT, TYPED_LIMIT, conditionRefusal, isRemoved, looksLikeCommand, replyRefusal, sanitized, typedRefusal,
 } from "../../../src/core/item/replyText";
 import { readText, repoRoot } from "../../support/node";
 
@@ -33,6 +33,19 @@ describe("a Reply's text, judged at the tap", () => {
       expect(replyRefusal(broken), JSON.stringify(broken)).toBe("One line only: no line break or tab.");
     expect(conditionRefusal("y".repeat(301))).toBe("Too long: at most 300 characters.");
     expect(conditionRefusal("only on the staging lock")).toBeNull();
+  });
+
+  // C8.19 and C3.3 (John's word of 2026-11-30): a typed answer into a session's own question, a Reply via
+  // `native-text`, is one line of 1 to 500 characters. It is judged as a Reply's text is, against that limit and with
+  // its own line: a line break typed in the sheet is refused, with the text kept, and never made a space.
+  it("a typed answer is one line of five hundred characters at the most", () => {
+    expect(TYPED_LIMIT).toBe(500);
+    expect([typedRefusal("Use the staging lock."), typedRefusal("x"), typedRefusal("x".repeat(500)), typedRefusal("\u{1F642}".repeat(500))]).toEqual([null, null, null, null]);
+    expect([typedRefusal("x".repeat(501)), typedRefusal("x".repeat(2000)), typedRefusal("x".repeat(16_001))]).toEqual(Array.from({ length: 3 }, () => "Too long: at most 500 characters."));
+    for (const empty of ["", "   ", "\u200B\u00AD"]) expect(typedRefusal(empty), JSON.stringify(empty)).toBe(NOTHING);
+    for (const broken of ["a\nb", "a\rb", "a\tb", "a\u2028b", "first line\nsecond line"]) expect(typedRefusal(broken), JSON.stringify(broken)).toBe(ONE_LINE);
+    // A Reply by the router keeps its own limit.
+    expect([replyRefusal("x".repeat(501)), replyRefusal("x".repeat(2001))]).toEqual([null, TOO_LONG]);
   });
 
   it("a command is read by its first character that is not white space", () => {

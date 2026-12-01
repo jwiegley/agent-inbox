@@ -510,6 +510,67 @@ test("aLongItemReadsAsOnePageFromItsQuestionToItsOptions", async ({ fresh, guard
   }
 });
 
+// C8.19's typed answer (John's word of 2026-11-30): an item whose Reply hera enables via `native-text` takes John's
+// own answer, typed into the session's question. The sample is served so; hera holds no such item, so its answers
+// to the Reply are the test's own, in hera's words. Reply opens the one-line sheet, which says the limit of 500; a
+// line break typed there is refused at Send with the text kept, and nothing is sent; hera's 422 keeps the sheet open
+// with the text and its line; and the text sent again is held, the same call and body as any Reply's, with its Undo.
+test("aTypedAnswerGoesFromTheReplySheetAsOneLine", async ({ fresh, guard }) => {
+  const seen = watch(fresh);
+  const page = await paired(fresh, "typed");
+  const poll = sample("c17-poll");
+  await join(page, [await digested({ ...poll, escapes: { ...objectOf(poll["escapes"]), reply: { enabled: true, via: "native-text", reason: null } } })]);
+  const secret = "Not sent: the answer looks like it holds a secret; type it at the terminal";
+  const answers: { status: number; body: Record<string, unknown> }[] = [
+    { status: 422, body: { error: { code: "secret_text", reason: secret, args: {}, retry_after_s: null } } },
+  ];
+  const sent: Record<string, unknown>[] = [];
+  await page.route((url) => url.pathname === "/v1/items/" + POLL + "/reply", async (route) => {
+    const body = objectOf(route.request().postDataJSON() as unknown);
+    sent.push(body);
+    const next = answers.shift() ?? { status: 202, body: { hold_id: "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", due_at: new Date(Date.now() + 30_000).toISOString().replace(/\.\d+Z$/, ".000Z"),
+      op: "reply", target: POLL, answer_id: null, message_id: body["message_id"], replayed: false,
+      receipt: { state: "held", code: null, text: "Replied \u00B7 ares-pipeline \u00B7 Undo", at: null } } };
+    await route.fulfill({ status: next.status, contentType: "application/json", body: JSON.stringify(next.body) });
+  });
+  await openStream(page);
+  await open(page, rowOf(page, POLL), "options");
+  const reply = page.getByTestId("escape-reply"), field = page.getByTestId("sheet-text"), line = page.getByTestId("sheet-line"), send = page.getByTestId("sheet-send");
+  await expect(reply).toBeEnabled();
+  await reply.click();
+  await expect(page.getByTestId("sheet-hint")).toHaveText("One line, at most 500 characters");
+  // Two lines: refused on the device, the text kept, nothing sent.
+  await field.fill("Use the staging lock\nand keep the index");
+  await send.click();
+  await expect(line).toHaveText("One line only: no line break or tab.");
+  await expect(field).toHaveValue("Use the staging lock\nand keep the index");
+  // More than five hundred: the same.
+  await field.fill("x".repeat(501));
+  await send.click();
+  await expect(line).toHaveText("Too long: at most 500 characters.");
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(sent).toHaveLength(0);
+  // One line: hera refuses it for what it holds, and the sheet stays open on the text with hera's line.
+  const said = "Use the staging lock, and keep the index.";
+  await field.fill(said);
+  await expect(line).toHaveCount(0);
+  await send.click();
+  await expect(line).toHaveText(secret);
+  await expect(field).toHaveValue(said);
+  // Sent again, hera takes it: the Reply's own call and body, held, with its Undo.
+  await send.click();
+  await expect(page.getByTestId("sheet")).toHaveCount(0);
+  await expect(page.getByTestId("strip-undo")).toBeVisible({ timeout: ACT_WAIT_MS });
+  await expect(page.getByTestId("strip-line")).toContainText("Replied");
+  expect(sent.map((body) => [Object.keys(body).sort().join(), body["text"]])).toEqual([["display_digest,hold_ms,message_id,text", said], ["display_digest,hold_ms,message_id,text", said]]);
+  expect(sent[0]?.["message_id"], "the refusal bound nothing: the text went again under its id").toBe(sent[1]?.["message_id"]);
+  expect(seen.responses("POST", "/reply").map((answer) => answer.status)).toEqual([422, 202]);
+  // The browser's own line for hera's 422 is the test's doing.
+  const unprocessable = guard.console.filter((written) => /status of 422/.test(written)).length;
+  expect(unprocessable).toBeLessThanOrEqual(1);
+  guard.console.splice(0, guard.console.length, ...guard.console.filter((written) => !/status of 422/.test(written)));
+});
+
 // C8.18's review (John's word of 2026-11-30): the last step of a session's own call of several questions asks
 // `Submit these answers?` with one option. Its row says that it is the review; its screen says the question once,
 // lists every question with its answer under it, plainly, and offers the one button that submits, filled, under

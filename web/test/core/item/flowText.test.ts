@@ -467,6 +467,104 @@ describe("ReplyFlowContractTests.swift", () => {
     expect([sending(w), await w.drafts.get(POLL)]).toEqual([[], "Both, one migration."]);
   });
 
+  // C8.19 and C3.3 (John's word of 2026-11-30): the gateway types John's own answer into a session's question. Its
+  // item serves Reply enabled via `native-text`, and the Reply is the same call with the same body, held, undoable and
+  // signed. The text is held to one line of 1 to 500 characters at the tap, a line break refused with the text kept;
+  // hera's own refusals keep the text in the sheet with their line and bind nothing; and a receipt that says nothing
+  // was sent puts the text back for another try.
+  describe("a typed answer into a session's own question", () => {
+    const typed = (overrides: Partial<Item> = {}): Item => {
+      const of = dialog(POLL, overrides);
+      return { ...of, escapes: { ...of.escapes, reply: { enabled: true, via: "native-text", reason: null } } };
+    };
+    const TOO_LONG_TYPED = "Too long: at most 500 characters.";
+
+    it("isAReplyByTheSameCallHeldAndRecorded", async () => {
+      const w = await world(), said = "Use the staging lock, and keep the index.";
+      w.f.on("POST", replyOf(POLL), takes("reply", POLL, H, REPLIED));
+      expect(await w.flow.reply(show(typed()), said)).toEqual({ type: "held", holdId: H });
+      expect(w.flow.strip.get()).toMatchObject({ text: REPLIED, undoable: true, holdId: H });
+      const sent = bodyOf(w.f, 0);
+      expect(Object.keys(sent).sort()).toEqual(["display_digest", "hold_ms", "message_id", "text"]);
+      expect([sent.text, sent.hold_ms, isUuid(String(sent.message_id))]).toEqual([said, 3000, true]);
+      await w.clock.advance(3000);
+      // `recorded`, and the item answered by its text.
+      const done = typed({ stream: null, state: "answered", reason: { code: "answered_text", text: "Answered (text)", at: "2026-11-07T22:20:09.000Z" } });
+      w.flow.itemsChanged([answered(String(sent.message_id), said, "recorded", { line: RECORDED, on: done })], null);
+      expect([sending(w), w.flow.strip.get()?.text, draftOf(w, POLL)]).toEqual([[], RECORDED, null]);
+    });
+
+    it("isHeldToOneLineOfFiveHundredAtTheTap", async () => {
+      const w = await world();
+      expect(await w.flow.reply(show(typed()), "x".repeat(501))).toEqual(refusedWith(TOO_LONG_TYPED));
+      expect(draftOf(w, POLL)).toMatchObject({ text: "x".repeat(501), line: TOO_LONG_TYPED });
+      for (const said of ["first line\nsecond line", "a\tb", "a\u2028b"]) {
+        expect(await w.flow.reply(show(typed()), said), JSON.stringify(said)).toEqual(refusedWith(ONE_LINE));
+        expect(draftOf(w, POLL), JSON.stringify(said)).toMatchObject({ text: said, line: ONE_LINE });
+      }
+      expect(await w.flow.reply(show(typed()), "  ")).toEqual(refusedWith("Nothing to send."));
+      expect(w.f.requests).toEqual([]);
+      // Five hundred go; and the router's Reply keeps its two thousand.
+      w.f.on("POST", replyOf(POLL), takes("reply", POLL, H, REPLIED));
+      expect(heldId(await w.flow.reply(show(typed()), "x".repeat(500)))).toBe(H);
+      const r = await world();
+      r.f.on("POST", replyOf(POLL), takes("reply", POLL, H, REPLIED));
+      expect(heldId(await r.flow.reply(show(dialog(POLL)), "x".repeat(501)))).toBe(H);
+    });
+
+    it("keepsTheTextUnderEachOfHerasRefusals", async () => {
+      for (const [code, line] of [
+        ["secret_text", "Not sent: the answer looks like it holds a secret; type it at the terminal"],
+        ["unseen_text", "Not sent: the answer holds characters that cannot be shown; type it again"],
+        ["placeholder_text", "That is the field's own placeholder: word it differently."],
+        ["one_line", ONE_LINE], ["text_too_long", TOO_LONG_TYPED], ["empty_text", "Nothing to send."],
+      ] as const) {
+        const w = await world();
+        w.f.on("POST", replyOf(POLL), refuses(422, code, line));
+        expect(await w.flow.reply(show(typed()), "Type something."), code).toEqual(refusedWith(line));
+        const kept = keptDraft(w, POLL);
+        // hera's line is the sheet's, with the text, and the strip says it too, as of any Reply hera refuses.
+        expect([kept.text, kept.line, sending(w), w.flow.strip.get()?.text, w.flow.strip.get()?.undoable], code).toEqual(["Type something.", line, [], line, false]);
+        // The refusal bound nothing: the text goes again under the same id once John has changed nothing.
+        w.f.on("POST", replyOf(POLL), takes("reply", POLL, H, REPLIED));
+        expect(heldId(await w.flow.reply(show(typed()), "Type something."))).toBe(H);
+        expect(idsTo(w.f, replyOf(POLL))).toEqual([kept.messageId, kept.messageId]);
+      }
+    });
+
+    it("aReceiptThatSaysNothingWasSentPutsTheTextBackAndAnUncertainOneDoesNot", async () => {
+      for (const [code, line] of [
+        ["draft_mismatch", MISMATCH],
+        ["not_sent", "Not sent: text may stand in the question's box at the terminal"],
+        ["not_sent", "Not sent: the box did not open its editor for a typed answer"],
+      ] as const) {
+        const w = await world();
+        w.f.on("POST", replyOf(POLL), takes("reply", POLL, H, REPLIED));
+        expect(heldId(await w.flow.reply(show(typed()), "Use the staging lock."))).toBe(H);
+        const first = idsTo(w.f, replyOf(POLL))[0]!;
+        await w.clock.advance(3000);
+        w.flow.itemsChanged([answered(first, "Use the staging lock.", "refused", { code, line, on: typed() })], null);
+        expect([w.flow.strip.get()?.text, sending(w)], line).toEqual([line, []]);
+        const back = keptDraft(w, POLL);
+        expect([back.text, back.line, back.form, back.messageId === first], line).toEqual(["Use the staging lock.", line, "reply", false]);
+      }
+      const u = await world();
+      u.f.on("POST", replyOf(POLL), takes("reply", POLL, H, REPLIED));
+      expect(heldId(await u.flow.reply(show(typed()), "Use the staging lock."))).toBe(H);
+      await u.clock.advance(3000);
+      u.flow.itemsChanged([answered(idsTo(u.f, replyOf(POLL))[0]!, "Use the staging lock.", "uncertain", { line: "Uncertain: check the session", on: typed() })], null);
+      expect([u.flow.strip.get()?.text, draftOf(u, POLL)]).toEqual(["Uncertain: check the session", null]);
+    });
+
+    it("aReplyThatIsNotEnabledIsRefusedWithItsReason", async () => {
+      const w = await world(), reason = "A typed answer: answer at the terminal";
+      const off = dialog(POLL);
+      const greyed = { ...off, escapes: { ...off.escapes, reply: { enabled: false, via: null, reason } } };
+      expect(await w.flow.reply(show(greyed), "Use the staging lock.")).toEqual(refusedWith(reason));
+      expect(w.f.requests).toEqual([]);
+    });
+  });
+
   // Refused at the tap
 
   // Review Focus 1. The lines of the Swift test on `ReplyText.refusal` alone

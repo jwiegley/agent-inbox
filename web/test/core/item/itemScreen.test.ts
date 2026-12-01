@@ -716,6 +716,9 @@ describe("ItemScreenContractTests.swift", () => {
       [escape(true, "steward-condition"), escapeButton("Reply (letter, condition)", true, null)],
       [escape(true, "steward-condition", "stale"), escapeButton("Reply (letter, condition)", true, null)],
       [escape(true, "router-text"), escapeButton("Reply", true, null)],
+      // C8.19: a typed answer into a session's own question; and greyed with hera's one reason where its box has no typed row.
+      [escape(true, "native-text"), escapeButton("Reply", true, null)],
+      [escape(false, null, "A typed answer: answer at the terminal"), escapeButton("Reply", false, "A typed answer: answer at the terminal")],
       [escape(true, "discussion"), escapeButton("Reply", false, NOT_CARRIED)],
       [escape(true, null), escapeButton("Reply", false, NOT_CARRIED)],
       [escape(false, "steward-condition", NOT_READY_LINE), escapeButton("Reply (letter, condition)", false, NOT_READY_LINE)],

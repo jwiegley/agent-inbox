@@ -23,7 +23,7 @@ export const KNOWN = {
   // How a context or a chat message's text is written: an item's context_format (C1.1) and a message's format (C2.2).
   contextFormat: known("markdown", "pane", "plain"),
   // How an escape is carried out, escapes.<name>.via (C1.2).
-  escapeVia: known("router-text", "discussion", "steward-condition", "router-chat", "conductor", "no-then-chat"),
+  escapeVia: known("router-text", "discussion", "steward-condition", "native-text", "router-chat", "conductor", "no-then-chat"),
   // Where a chat's messages go, chat.route (C1.2).
   chatRoute: known("discussion", "conductor", "pane"),
   // Whose turn it is in a chat, chat.turn (C1.2).

@@ -12,8 +12,9 @@ import type { UndoOutcome } from "./answerFlow";
 
 // - letterSheet: a steward's Reply, via `steward-condition`: the sheet of its
 //   letters and a condition.
-// - textSheet: a Reply via `router-text`: the one-line text sheet, sent as a
-//   held Reply (C3.3).
+// - textSheet: a Reply via `router-text`, or via `native-text`, a typed
+//   answer into a session's own question (C8.19): the one-line text sheet,
+//   sent as a held Reply (C3.3).
 // - openChat: a Chat via `conductor` or `discussion`: the session's chat,
 //   opened by an unheld Chat (C3.4).
 // - heldChat: Chat about this, via `router-chat`: a held Chat (C3.3).
@@ -30,13 +31,14 @@ function carried(escape: Escape | null, item: Item): Escape | null {
 }
 
 // What Reply does on `item`: `letterSheet` via `steward-condition`,
-// `textSheet` via `router-text`, and `none` for a null or disabled escape, an
+// `textSheet` via `router-text` or `native-text`, and `none` for a null or disabled escape, an
 // item that holds an unknown value, and any other `via`, `discussion` among
 // them, which no item carries (C1.2).
 export function replyAction(item: Item): EscapeAction {
   switch (carried(item.escapes.reply, item)?.via) {
     case "steward-condition": return "letterSheet";
-    case "router-text": return "textSheet";
+    case "router-text":
+    case "native-text": return "textSheet";
     default: return "none";
   }
 }

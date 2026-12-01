@@ -144,6 +144,8 @@ const constants: [string, string][] = [
   ["tooLateToUndo", "Too late to undo: already sent."],
   ["noThenChatPrompt", "What should the agent do instead?"],
   ["oneLineHint", "One line, at most 2,000 characters"],
+  ["oneLineHintTyped", "One line, at most 500 characters"],
+  ["typedTooLong", "Too long: at most 500 characters."],
   ["answersPaused", "Answers paused on hera"],
   ["answersPausedBreaker", "Answers paused: too many in a short time. Reset it at hera's terminal: agent-inbox breaker reset."],
   ["updateReady", "Update ready"],

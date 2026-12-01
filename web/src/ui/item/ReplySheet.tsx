@@ -81,7 +81,7 @@ export function ReplySheet({ kind, sheet, question, opener, onSend, onCommand, o
           {chat && <label class="field-label" for={fieldId} data-testid="sheet-prompt">{L.noThenChatPrompt}</label>}
           <textarea class="field" id={fieldId} data-testid="sheet-text" autocomplete="off" rows={3} value={state.text} readOnly={state.sending} aria-label={name} aria-describedby={hintId}
             aria-invalid={refused ? "true" : undefined} aria-busy={state.sending ? "true" : undefined} onInput={typed} />
-          <p class="field-label" id={hintId} data-testid="sheet-hint">{L.oneLineHint}</p>
+          <p class="field-label" id={hintId} data-testid="sheet-hint">{sheet.hint}</p>
           {refused && <p class="field-status" data-tone="danger" role="status" data-testid="sheet-line">{state.line}</p>}
         </div>
         {state.asksCommand && (

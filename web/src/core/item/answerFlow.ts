@@ -198,7 +198,7 @@ import type { HoldAccepted } from "../wire/writes";
 import { deviceCanAct } from "./canAct";
 import type { Shown } from "./copies";
 import { chatAction, replyAction } from "./escapeAction";
-import { conditionRefusal, looksLikeCommand, replyRefusal } from "./replyText";
+import { conditionRefusal, looksLikeCommand, replyRefusal, replyRefusalOn } from "./replyText";
 import type { SheetDraft, SheetForm } from "./sheetDraft";
 import { OUTCOME_MS, withoutUndo } from "./strip";
 import type { Strip, StripTone } from "./strip";
@@ -445,9 +445,9 @@ function answerPathOf(form: SheetForm): string {
   return form === "reply" ? "text" : "chat";
 }
 
-// The sheet `item` takes text in: a Reply's via `router-text`, else a No, then chat's; null for neither.
+// The sheet `item` takes text in: a Reply's via `router-text` or `native-text`, else a No, then chat's; null for neither.
 function textFormOf(item: Item): SheetForm | null {
-  if (item.escapes.reply?.via === "router-text") return "reply";
+  if (item.escapes.reply?.via === "router-text" || item.escapes.reply?.via === "native-text") return "reply";
   return item.escapes.chat?.via === "no-then-chat" ? "noThenChat" : null;
 }
 
@@ -1038,11 +1038,12 @@ export class AnswerFlow {
   // The device refuses, before anything is sent and in this order: a closed
   // flow (`This device was revoked.`); an item that holds a value this build
   // does not know (`Answer in the pane.`); an item whose Reply is not enabled
-  // via `router-text`, with the escape's `reason` when hera disabled it with
+  // via `router-text` or `native-text`, with the escape's `reason` when hera disabled it with
   // one, else `Needs the pane for now`, so that a steward's letter, whose
   // condition travels on the answer call, never goes by this one; an item
   // the device cannot act on or digest (`Answer in the pane.`); a text
-  // `replyRefusal` refuses; an item whose answer waits in the outbox, or that
+  // `replyRefusalOn` refuses, a typed answer into a session's own question
+  // by its own limit of 500 (C8.19), any other by a Reply's 2,000; an item whose answer waits in the outbox, or that
   // has a write on its way, with that write's line; and, while hera cannot
   // be reached, `Not sent \u00B7 Send`. Every refusal but the first keeps the
   // text in `sheetDrafts` with its line, and none shows on the strip: the
@@ -1079,7 +1080,7 @@ export class AnswerFlow {
     const item = shown.item;
     const kept = { text, form: "reply" } as const;
     const escape = replyAction(item) === "textSheet" ? null : notCarried(item.escapes.reply);
-    const tap = this.#changing(() => this.#dialogTap(item, "reply", kept, text, escape, (of) => L.replied(shownTitle(of))));
+    const tap = this.#changing(() => this.#dialogTap(item, "reply", kept, text, escape, (of) => L.replied(shownTitle(of)), replyRefusalOn(item, text)));
     if (tap.type === "done") return tap.result;
     const { write, covered, holdMs } = tap;
     const digest = await this.#digest(covered);
@@ -2629,11 +2630,14 @@ export class AnswerFlow {
   // item's escape is not this call's, null when it is; `line` words the
   // write's line on the strip for the item it is given. The write begun is of
   // op `op`, with no message id yet: the digest it goes with decides it.
+  // `unfit` is what the text's own rule says of it where that is not a
+  // Reply's of 2,000, as a typed answer's is not; left out, `judged` is
+  // judged by `replyRefusal`.
   #dialogTap(item: Item, op: "reply" | "chat", kept: { text: string; form: SheetForm } | null, judged: string | null, escape: string | null,
-    line: (of: Item) => string): DialogTap {
+    line: (of: Item) => string, unfit: string | null = judged === null ? null : replyRefusal(judged)): DialogTap {
     if (this.#closed) return { type: "done", result: refused(L.deviceRevoked) };
     const covered = digestDocument(item);
-    const why = this.#dialogRefusal(item, escape, judged) ?? (covered === null ? L.answerInThePane : null);
+    const why = this.#dialogRefusal(item, escape, unfit) ?? (covered === null ? L.answerInThePane : null);
     if (why !== null || covered === null) {
       const refusal = why ?? L.answerInThePane;
       return { type: "done", result: kept === null ? refused(refusal) : this.#keepRefused(kept.text, item, kept.form, refusal) };
@@ -2649,13 +2653,13 @@ export class AnswerFlow {
   // The line the device refuses a Reply or a held Chat on `item` with before
   // anything is sent, in their order, null when it may go: `escape`, the
   // item's escape's refusal, comes after an unknown value and before the
-  // item's own checks, and `text`, null for Chat about this, which takes
-  // none, is judged by `replyRefusal` after them.
-  #dialogRefusal(item: Item, escape: string | null, text: string | null): string | null {
+  // item's own checks, and `unfit`, what the text's rule says of the text,
+  // null for a text that may go and for Chat about this, which takes none,
+  // after them.
+  #dialogRefusal(item: Item, escape: string | null, unfit: string | null): string | null {
     if (hasUnknownValues(item)) return L.answerInThePane;
     if (escape !== null) return escape;
     if (!deviceCanAct(item)) return L.answerInThePane;
-    const unfit = text === null ? null : replyRefusal(text);
     if (unfit !== null) return unfit;
     const waits = this.#queuedLine(item.id);
     if (waits !== null) return waits;

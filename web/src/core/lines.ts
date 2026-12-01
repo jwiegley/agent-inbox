@@ -695,6 +695,9 @@ export function confirmControl(effect: string): string {
 // C11.1 (`text_too_long`, with C11.0's 2000): a Reply's text and a No, then chat's.
 export const replyTooLong = "Too long: at most 2000 characters.";
 
+// C11.1 (`text_too_long`, with C8.19's 500): a typed answer into a session's own question, a Reply via `native-text`.
+export const typedTooLong = "Too long: at most 500 characters.";
+
 // C11.1 (`text_too_long`, with C11.0's 300): a steward question's condition.
 export const conditionTooLong = "Too long: at most 300 characters.";
 
@@ -814,6 +817,9 @@ export const noThenChatPrompt = "What should the agent do instead?";
 
 // C11.7: under the field of the Reply sheet and of the No, then chat sheet.
 export const oneLineHint = "One line, at most 2,000 characters";
+
+// C11.7's hint, with C8.19's 500: under the field of the Reply sheet of a typed answer into a session's own question.
+export const oneLineHintTyped = "One line, at most 500 characters";
 
 // The chat (S7)
 
