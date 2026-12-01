@@ -18,11 +18,11 @@ from agent_inbox.readers import claudenative, pinative
 from agent_inbox.readers.pinative import judge
 from agent_inbox.readers.run import TextResult, run_json
 from agent_inbox.shape.piask import native_id
-from agent_inbox.store import get_item
+from agent_inbox.store import get_item, open_items
 from agent_inbox.vocab import NATIVE_NOT_SENT, RECEIPTS, REFUSALS
 from tests.claudeboxes import dialog, screen
 from tests.fakes import FakeSources
-from tests.helpers import CTX_NOW, client_for, enrol, make_ctx, run, settled, signed
+from tests.helpers import CTX_NOW, client_for, enrol, kept_as, make_ctx, run, settled, signed
 from tests.piboxes import editor
 from tests.piboxes import screen as pi_screen
 from tests.test_claude_answer import FAR_PATH, NAME, QUESTION, Dialog, Reader, said
@@ -180,7 +180,7 @@ def state(ctx, item_id=ID):
 
 
 def not_sent(ctx, why):
-    assert receipt(ctx) == {**receipt(ctx), "state": "refused", "code": "not_sent", "text": NATIVE_NOT_SENT[why]}
+    kept_as(receipt(ctx), why)  # kept for another try, or its tries ended: never to be answered again (C8.21)
 
 
 def records(ctx, op="native-answer"):
@@ -256,7 +256,7 @@ def test_a_row_that_already_holds_words_gets_no_key(tmp_path):
     assert reply(ctx, TEXT)[0] == 202
     assert pane.keys == [] and pane.typed == "left here"
     not_sent(ctx, "typed_into")
-    assert state(ctx) == ("open", "blocking", None) and records(ctx) == []
+    assert state(ctx) == ("delivering", None, None) and records(ctx) == []
 
 
 def test_an_option_is_not_chosen_while_the_typed_row_holds_words(tmp_path):
@@ -316,9 +316,12 @@ def test_text_that_the_row_does_not_show_as_typed_is_erased_and_never_entered(tm
     assert reply(ctx, TEXT)[0] == 202
     assert pane.keys[:4] == ["Down", "Down", "Down", ("type", TEXT)] and "Enter" not in pane.keys
     assert pane.keys.count("BSpace") == len(TEXT) and pane.typed == "" and pane.open
-    assert receipt(ctx) == {**receipt(ctx), "state": "refused", "code": "draft_mismatch", "text": MISMATCH}
+    # Never typed again unseen: its tries end at once, and its notice says so (C8.21)
+    assert state(ctx) == kept_as(receipt(ctx), "draft_mismatch") == ("undelivered", None, "not_delivered")
+    assert receipt(ctx)["text"] == "Not delivered: the typed text did not match; nothing was entered"
     assert MISMATCH == "Not sent: the typed text did not match; nothing entered"
-    assert state(ctx) == ("open", "blocking", None)
+    [notice] = [one for one in open_items(ctx.db) if one["id"].startswith("pipe:not-delivered:")]
+    assert notice["ask"].startswith("Your answer (text) to ") and notice["notice_action"] == "undelivered"
     assert [(one["status"], one.get("typed"), one.get("erased")) for one in records(ctx)] == [
         ("calling", None, None), ("draft_mismatch", len(TEXT), len(TEXT))]
 
@@ -376,7 +379,7 @@ def test_a_record_that_no_longer_shows_the_call_before_enter_gets_the_text_erase
     pane.on_key = answered_meanwhile
     assert reply(ctx, TEXT)[0] == 202
     assert "Enter" not in pane.keys and pane.typed == "" and pane.keys.count("BSpace") == len(TEXT)
-    assert (receipt(ctx)["state"], receipt(ctx)["code"]) == ("refused", "not_sent")
+    assert (receipt(ctx)["state"], receipt(ctx)["code"]) == ("retrying", "arrow_moved")  # the next try finds it gone
 
 
 @pytest.mark.parametrize("written", [
@@ -543,8 +546,7 @@ def test_text_that_the_editor_does_not_show_as_typed_is_erased_and_never_entered
     assert reply(ctx, TEXT, PI_ID)[0] == 202
     assert pane.keys.count("BSpace") == len(TEXT) and pane.text == "" and pane.open and pane.editing
     assert pane.keys[-1] == "BSpace"                                 # and no Enter on the empty editor: it cancels
-    assert receipt(ctx) == {**receipt(ctx), "state": "refused", "code": "draft_mismatch", "text": MISMATCH}
-    assert state(ctx, PI_ID) == ("open", "blocking", None)
+    assert state(ctx, PI_ID) == kept_as(receipt(ctx), "draft_mismatch") == ("undelivered", None, "not_delivered")
 
 
 def test_an_option_tapped_while_the_editor_stands_open_gets_no_key(tmp_path):

@@ -107,7 +107,7 @@ import sqlite3
 
 from aiohttp import web
 
-from agent_inbox import ids
+from agent_inbox import ids, redelivery
 from agent_inbox.api.app import BODY, DEVICE, _refusal_recorded, json_body, json_response, request_sig
 from agent_inbox.appliers import HOLD_APPLIERS, NOT_SENT, Applier, NotSent
 from agent_inbox.audit import append_audit, audit_body, write_named
@@ -151,7 +151,7 @@ _IN_FLIGHT = ("held", "sending")  # an item, a chat too, whose hold or send is i
 # an item one of them holds names it as the winner (`_write_holding`).
 _HOLDING_WRITES = ("read", "read-batch", "done")
 # C1.4's states in which an answer the item holds is under way, or has decided it: that answer is the winner.
-_OWN_ANSWER = ("held", "sending", "answered", "awaiting_confirmation", "uncertain")
+_OWN_ANSWER = ("held", "sending", "answered", "awaiting_confirmation", "uncertain", "delivering", "undelivered")
 # C1.4's states of an item that another than its own answer decided, whom its source names: a card's router row, or a
 # steward's DECISIONS.md.
 _DECIDED_ELSEWHERE = ("not_applied", "resolved_elsewhere", "answered_on_discord", "defaulted", "policy")
@@ -308,7 +308,34 @@ def routes(ctx: Context) -> list[web.RouteDef]:
             accepted = await _drop(ctx, request, device_id, item_id, body)
         return json_response(accepted, 202)
 
+    def act_on_notice(act: str):
+        async def acted(request: web.Request) -> web.Response:
+            """C3.3, C8.21: one of the two acts of the notice of an answer that was not delivered, John's own,
+            unheld, since it types nothing by itself: `redeliver`, the same answer tried again for another ten
+            minutes, and `reanswer`, the question open again in its run. The body is `{"write_id"}` and nothing
+            else (`signed_write`); 200 with `{"item_id", "state"}`, the question's id and its new state. 404
+            `not_found` for an id that is no such notice's, and 409 `item_changed` where its question is
+            `undelivered` no more. The kill switch and the breaker refuse it as every write. Each is recorded as
+            `answer-redeliver`, with the device, the write's id and the notice, each where the request names one
+            in its form; an accepted one names the question as its target and the act as its verdict."""
+            device_id, item_id = request[DEVICE]["device_id"], request.match_info["item_id"]
+            named = {"device_id": device_id, "write_id": None, "target": _named_item(item_id)}
+            with _refusal_recorded(ctx, request, redelivery.AUDIT_ACT, **named):
+                body = json_body(request)
+            named["write_id"] = named_write(body.get("write_id"))
+            with _refusal_recorded(ctx, request, redelivery.AUDIT_ACT, **named):
+                sig = signed_write(ctx, request, body.get("write_id"))
+                if set(body) != {"write_id"}:
+                    raise GatewayError("malformed")
+                now = ctx.clock.now()
+                ctx.switches.check_writes(now)
+                done = (redelivery.redeliver if act == "redeliver" else redelivery.reanswer)(ctx, item_id, sig, now)
+            return json_response(done)
+        return acted
+
     return [web.post("/v1/items/{item_id}/answer", answer), web.delete("/v1/holds/{hold_id}", cancel),
+            web.post("/v1/items/{item_id}/redeliver", act_on_notice("redeliver")),
+            web.post("/v1/items/{item_id}/reanswer", act_on_notice("reanswer")),
             web.post("/v1/items/{item_id}/read", read), web.post("/v1/items/read", read_batch),
             web.post("/v1/items/{item_id}/reply", reply), web.post("/v1/items/{item_id}/chat", chat),
             web.post("/v1/items/{item_id}/more", more), web.post("/v1/items/{item_id}/drop", drop)]
@@ -779,7 +806,7 @@ _EXECUTORS = {"qna": send_router_answer, "stq": send_steward_answer, "ask": send
 _APP_EXECUTORS = {"page": send_native_answer}
 
 
-async def _apply_answer(ctx: Context, hold: dict) -> NotSent | None:
+async def _apply_answer(ctx: Context, hold: dict, *, state: str = "held") -> NotSent | None:
     """`HOLD_APPLIERS["answer"]`: the held answer carried to the item's owner once its hold falls due (§12.4 A step 5,
     §12.4 B step 3). Before anything is awaited, in one transaction, the item that still holds the answer in its hold
     is set `sending`, with C11.2's `Sending {key}` receipt on the item and on the answer's row, `Sending {key}, given
@@ -791,7 +818,11 @@ async def _apply_answer(ctx: Context, hold: dict) -> NotSent | None:
     nothing, which the applier returns (`NOT_SENT`): the hold manager drops its hold `not_sent`, the answer's receipt
     `dropped`, `Not sent`, and an item it still holds in its hold back in its run (`Holds._unsent`; the coordinator's
     ruling on Tasks 30c and 31, in 35c). An answer to a session whose answers were paused after the router refused
-    them while the hold waited (§13.9) is sent nothing too, its drop's line the pause's (`_paused_line`)."""
+    them while the hold waited (§13.9) is sent nothing too, and is kept for another try (`redelivery.keep`; C8.21),
+    its cause `target_paused`.
+
+    `state` is the state that the item holds the answer in: `held` for a hold's, and `delivering` for an answer
+    that was kept and is tried again (`_send_again`), which takes this same path."""
     db, now = ctx.db, ctx.clock.now()
     device_id, answer_id = hold["device_id"], hold["answer_id"]
     owner = hold["target"].partition(":")[0]
@@ -801,7 +832,7 @@ async def _apply_answer(ctx: Context, hold: dict) -> NotSent | None:
                             (device_id, answer_id)).fetchone()
         given = json.loads(stored["payload"])
         item = get_item(db, hold["target"])
-        held = item is not None and item["state"] == "held" and holds_answer(item, device_id, answer_id)
+        held = item is not None and item["state"] == state and holds_answer(item, device_id, answer_id)
         if send is None or not held:
             log_event("answer.not_sent", target=hold["target"], answer=answer_id,
                       cause="not_held" if not held else "no_executor")
@@ -809,7 +840,10 @@ async def _apply_answer(ctx: Context, hold: dict) -> NotSent | None:
         session_id = item["asker"]["session_id"]
         if session_id is not None and ctx.switches.target_paused(session_id, now):
             log_event("answer.not_sent", target=hold["target"], answer=answer_id, cause="target_paused")
-            return NotSent(_paused_line(ctx, item, session_id))
+            redelivery.keep(ctx, item, {"device_id": device_id, "answer_id": answer_id, "hold_id": hold["hold_id"]},
+                            "target_paused", now)
+            ctx.bus.notify()
+            return None
         receipt = _sending_receipt(given, now, ctx.cfg.tz)
         item = put_item(db, _sending(item, receipt), now, ctx.tag_key)
         record_receipt(db, device_id, answer_id, receipt)
@@ -819,6 +853,22 @@ async def _apply_answer(ctx: Context, hold: dict) -> NotSent | None:
                            "outbox": given["outbox"], "hold_id": hold["hold_id"],
                            "signature": json.loads(stored["signature"])})
     return None
+
+
+async def _send_again(ctx: Context, wait: dict) -> None:
+    """`redelivery.SENDERS["answer"]`: an answer that was kept, tried again by its applier's own path, from
+    `delivering` (C8.21). While the kill switch or the breaker stands nothing is called, and it is kept on."""
+    try:
+        ctx.switches.check_writes(ctx.clock.now())
+    except GatewayError as refusal:
+        with txn(ctx.db):
+            item = get_item(ctx.db, wait["target"])
+            if item is not None and item["state"] == "delivering" \
+                    and holds_answer(item, wait["device_id"], wait["answer_id"]):
+                redelivery.keep(ctx, item, wait, refusal.code, ctx.clock.now())
+        ctx.bus.notify()
+        return
+    await _apply_answer(ctx, wait, state="delivering")
 
 
 def _paused_line(ctx: Context, item: dict, session_id: str) -> str:
@@ -1208,6 +1258,7 @@ def _json(doc: dict) -> str:
 
 
 HOLD_APPLIERS["answer"] = Applier(_apply_answer)
+redelivery.SENDERS["answer"] = _send_again
 HOLD_APPLIERS["read"] = Applier(_apply_read)
 HOLD_APPLIERS["read-batch"] = Applier(_apply_read_batch, drop_when_resolved=False)
 # An unread leaves its item marked read while held, and More and Drop change no item: none of their holds holds an item

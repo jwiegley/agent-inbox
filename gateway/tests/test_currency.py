@@ -759,7 +759,8 @@ def test_a_security_notice_never_expires_open_settled_or_an_events(tmp_path, che
 
 def test_the_notice_of_an_answer_that_was_not_applied_never_expires(tmp_path):
     # The coordinator's ruling on the review of 8c4abc88: John's answer did not take, and he must come to know it.
-    assert "not-applied" in NEVER_EXPIRE and NEVER_EXPIRE == (*SECURITY_CHECKS, "not-applied")
+    # and so must he of an answer that was not delivered (C8.21; J90)
+    assert "not-applied" in NEVER_EXPIRE and NEVER_EXPIRE == (*SECURITY_CHECKS, "not-applied", "not-delivered")
     ctx, engine, notices = noticed(tmp_path)
     notice = notices.once("not-applied", T0, q_id="nix-4", key="B")
     ticks(engine, listing(T0 + 5), listing(T0 + DAY + 5), listing(T0 + 9 * DAY))

@@ -18,7 +18,7 @@ from agent_inbox.store import get_item
 from agent_inbox.vocab import NATIVE_NOT_SENT, REVIEW_ASK, SUBMIT_ANSWERS
 from tests.claudeboxes import dialog, review, screen, tabbed
 from tests.fakes import FakeSources
-from tests.helpers import CTX_NOW, enrol, make_ctx, run
+from tests.helpers import CTX_NOW, enrol, kept_as, make_ctx, run
 from tests.piboxes import batch_page, batch_review
 from tests.piboxes import screen as pi_screen
 from tests.test_claude_answer import FAR_PATH, NAME, Dialog, Reader, said
@@ -143,8 +143,11 @@ def chosen(ctx, n, m):
 
 
 def not_sent(ctx, why, n=None):
-    assert receipt(ctx) == {**receipt(ctx), "state": "refused", "code": "not_sent",
-                            "text": NATIVE_NOT_SENT[why].format(n=n)}
+    if why == "other_step":  # the dialog is at another question, which the item now shows: nothing is kept
+        assert receipt(ctx) == {**receipt(ctx), "state": "refused", "code": "not_sent",
+                                "text": NATIVE_NOT_SENT[why].format(n=n)}
+    else:  # kept for another try, or its tries ended: never back to be answered again (C8.21)
+        kept_as(receipt(ctx), why, n)
 
 
 def records(ctx):
@@ -293,7 +296,7 @@ def test_a_screen_that_does_not_show_this_calls_dialog_gets_no_key(tmp_path, dra
     assert tap(ctx, "2") == 202
     assert pane.keys == []
     not_sent(ctx, why)
-    assert shape(ctx)[:3] == ("open", "blocking", {"step": 1, "steps": 3, "review": False})
+    assert shape(ctx)[:3] == ("delivering", None, {"step": 1, "steps": 3, "review": False})  # kept at its step
 
 
 def test_a_call_that_is_pending_no_more_ends_the_step_as_changed(tmp_path):

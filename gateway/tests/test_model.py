@@ -40,7 +40,7 @@ def test_tag_vector():
 
 def test_blank_item_emits_every_key():
     item = blank_item("chat:48d63b54-1793914207", "chat", "discussion")
-    assert tuple(item) == ITEM_KEYS and len(ITEM_KEYS) == 34
+    assert tuple(item) == ITEM_KEYS and len(ITEM_KEYS) == 35  # J90: `about`
     assert item["escapes"] == {"reply": None, "chat": None, "more": None, "drop": None}
     assert item["risk"] == {"level": "routine", "rule": None, "context_word": None}
     assert item["native"]["discussion_ids"] == [] and item["state"] == "open"
@@ -97,7 +97,7 @@ def test_pipe_checks_are_the_seventeen_checks_of_c05():
     assert ids.PIPE_CHECKS == ("scanner-silent", "host-<host>", "router-drift", "router-changed", "refresh-failed",
                                "build-unapproved", "reconcile", "answer-unsigned", "not-applied", "breaker",
                                "roster-unseen", "ha-down", "ha-limit", "ha-refused", "ha-unsent", "push-down",
-                               "pi-unread-<host>")
+                               "pi-unread-<host>", "not-delivered")
     for check in ids.PIPE_CHECKS:  # each, with a host named, makes an id C0.5 accepts
         assert ids.ITEM_ID.fullmatch("pipe:" + check.replace("<host>", "andoria-08") + ":1"), check
 

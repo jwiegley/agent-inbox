@@ -19,7 +19,7 @@ from agent_inbox.store import get_item, open_items
 from agent_inbox.vocab import NATIVE_NOT_SENT
 from tests.claudeboxes import dialog, screen, tabbed
 from tests.fakes import FakeSources
-from tests.helpers import CTX_NOW, enrol, make_ctx, run
+from tests.helpers import CTX_NOW, enrol, kept_as, make_ctx, run
 from tests.test_claude_answer import FAR_PATH, NAME, QUESTION, Dialog
 from tests.test_claudenative import BASE, CLAUDE_ID, SID, asst, dispatched, poll, prompt, repl, text
 from tests.test_claudenative import part as far_part
@@ -222,8 +222,11 @@ def test_a_remotes_dialog_is_answered_by_ssh_steps(tmp_path):
 
 
 def not_sent(ctx, why, n=None):
-    assert receipt(ctx) == {**receipt(ctx), "state": "refused", "code": "not_sent",
-                            "text": NATIVE_NOT_SENT[why].format(n=n)}
+    if why == "other_step":  # the dialog is at another question, which the item now shows: nothing is kept
+        assert receipt(ctx) == {**receipt(ctx), "state": "refused", "code": "not_sent",
+                                "text": NATIVE_NOT_SENT[why].format(n=n)}
+    else:  # kept for another try, or its tries ended: never back to be answered again (C8.21)
+        kept_as(receipt(ctx), why, n)
 
 
 def test_a_script_that_is_over_before_the_tap_ends_it_as_changed(tmp_path):

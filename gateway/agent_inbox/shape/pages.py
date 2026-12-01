@@ -42,7 +42,7 @@ GATEWAY_TITLE = "agent-inbox"  # the asker of the gateway's own notices
 PI_UNREAD = "pi-unread-"  # the head of the check of a remote whose Pi sessions' files cannot be read (C8.13)
 _MENU_SUBSTATE = "interactive-menu"  # agent-deck's substate of a session whose pane shows a menu
 _MENU_ASK = "Menu open {minutes} min, not read by the scanner"  # §4.3 row 19
-_NOTICE_ACTIONS = ("review-router", "review-builds")  # C1.1's `notice_action`
+_NOTICE_ACTIONS = ("review-router", "review-builds", "undelivered")  # C1.1's `notice_action`
 # The detail of a stale steward STATUS, `conductor-<steward> STATUS unchanged since <stamp> (...)` (the scanner's
 # `steward_status_alert`): only that line, from its start, names the steward that went quiet.
 _STALE_STEWARD = re.compile(r"conductor-(\S+) STATUS unchanged since ")

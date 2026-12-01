@@ -384,17 +384,19 @@ def test_the_applier_sets_the_item_sending_before_it_calls_the_router(tmp_path):
     assert seen == [("sending", "Sending", None)]
 
 
-def test_a_draft_mismatch_returns_the_item_to_its_run(tmp_path):
+def test_a_draft_mismatch_ends_the_replys_tries_at_once_and_it_is_never_typed_again(tmp_path):
+    # A draft that did not verify is never typed again unseen: its item is `undelivered`, its notice raised, and
+    # the question does not come back by itself (C8.21; J90).
     ctx, d = menu_ctx(tmp_path, router={**RECORDED, "status": "refused", "reason": "draft_mismatch"})
     async def go():
         async with client_for(build_app(ctx)) as c:
             assert (await reply(c, d, body_for(ctx, hold_ms=0))).status == 202
-            await until(lambda: get_item(ctx.db, MENU_ID)["state"] == "open")
+            await until(lambda: get_item(ctx.db, MENU_ID)["state"] == "undelivered")
             return await answered(await reply(c, d, body_for(ctx, hold_ms=0)))
     status, replayed = run(go())
     item = get_item(ctx.db, MENU_ID)
-    assert (item["state"], item["stream"] is not None, item["reason"]) == ("open", True, None)
-    assert (replayed["receipt"]["state"], replayed["receipt"]["code"]) == ("refused", "draft_mismatch")
+    assert (item["state"], item["stream"], item["reason"]["code"]) == ("undelivered", None, "not_delivered")
+    assert (replayed["receipt"]["state"], replayed["receipt"]["code"]) == ("undelivered", "draft_mismatch")
     assert len(router_payloads(ctx)) == 1  # never typed again
 
 

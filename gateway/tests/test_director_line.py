@@ -28,7 +28,7 @@ from agent_inbox.store import get_item, get_messages
 from agent_inbox.vocab import DELIVERY, RECEIPTS
 from tests import test_session_chats as chats
 from tests.fakes import FakeSources
-from tests.helpers import DIALOG_COMMIT_ENV, contract_section, discussion_store_of, make_ctx, run
+from tests.helpers import DIALOG_COMMIT_ENV, contract_section, discussion_store_of, kept_as, make_ctx, run
 from tests.test_handover import SHOWN_BAD, SHOWN_GOOD
 from tests.test_router_executor import (ANSWER, ITEM, T0, answered, answers_row, events, op_ctx, r1, recording,
                                         router_calls, write)
@@ -135,11 +135,12 @@ def test_an_answer_refused_under_an_open_box_is_not_sent_by_its_own_line_and_its
     ctx.run = recording([box_open()], calls)
     got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
     item = get_item(ctx.db, ITEM)
+    # nothing was claimed and the row is `pending` as it was: the answer is John's still, kept and tried again by
+    # the gateway once the box is answered, and its question does not come back to be answered again (C8.21; J90)
     assert got == item["answer"]["receipt"] == {
-        "state": "refused", "code": "box_open", "text": "Not sent: a box is open in the session; answer it there first",
-        "at": ts(T0)}
-    # nothing was claimed and the row is `pending` as it was: the question is open again in its run, with no reason
-    assert (item["state"], item["stream"], item["reason"]) == ("open", "blocking", None)
+        "state": "retrying", "code": "box_open", "at": ts(T0),
+        "text": "Answered 1, not delivered yet: a box is open in the session; trying again"}
+    assert (item["state"], item["stream"], item["reason"]) == ("delivering", None, None)
     assert (item["marks"]["needs_pane"], item["marks"]["rereading"]) == (None, False)
     assert len(calls) == 1  # never called again
     # the refusal is one the gateway knows: no `router.bug`, and nothing of the director's sentence in the log
@@ -162,6 +163,10 @@ def test_a_reply_or_a_held_chat_refused_under_an_open_box_goes_back_open_too(tmp
     ctx, item = op_ctx(tmp_path, op, [box_open(op=op, body_typed=False if op == "no-then-chat" else None)], [])
     result = run(send_router_op(ctx, item, write(op)))
     stored = get_item(ctx.db, item["id"])
+    if op == "text":  # John's own words for the question are kept as an answer is (C8.21); a Chat goes back open
+        assert (stored["state"], stored["stream"], stored["reason"]) == kept_as(result.receipt, "box_open")
+        assert result.status == "refused"
+        return
     assert (result.receipt["state"], result.receipt["code"], result.receipt["text"]) == (
         "refused", "box_open", RECEIPTS[("refused", "box_open")])
     assert (stored["state"], stored["stream"], stored["reason"], result.status) == ("open", "blocking", None, "refused")
@@ -204,11 +209,10 @@ def test_an_answer_refused_before_any_claim_is_not_sent_and_its_question_stays_o
     ctx.read_row = lambda qid: reads.append(qid)
     got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
     item = get_item(ctx.db, ITEM)
-    assert got == item["answer"]["receipt"] == answers_row(ctx) == {
-        "state": "refused", "code": code, "text": text, "at": ts(T0)}
-    # nothing was claimed and the row is `pending` as R1 left it: the question is open again in its run, with no
-    # reason, to be answered again; the gateway settles nothing from the row, and reads it for nothing
-    assert (item["state"], item["stream"], item["reason"]) == ("open", "blocking", None)
+    # nothing was claimed and the row is `pending` as R1 left it: the answer is kept and tried again (C8.21; J90),
+    # its cause R1's own reason; the gateway settles nothing from the row, and reads it for nothing
+    assert got == item["answer"]["receipt"] == answers_row(ctx)
+    assert (item["state"], item["stream"], item["reason"]) == kept_as(got, reason) == ("delivering", None, None)
     assert (item["marks"]["needs_pane"], item["marks"]["rereading"]) == (None, False)
     assert len(calls) == 1 and reads == []                                  # never called again
     assert [(body["status"], body["reason"]) for body in router_calls(ctx)] == [("calling", None), ("refused", reason)]
@@ -222,9 +226,12 @@ def test_a_refusal_before_any_claim_never_pauses_the_sessions_answers(tmp_path, 
     # the box and the pane's mode are the session's own state, and R1 typed nothing: no count toward `target_paused`
     ctx = make_ctx(tmp_path); answered(ctx)
     ctx.run = recording([unclaimed(reason)] * 3, [])
-    for _ in range(3):
-        run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
-    assert get_item(ctx.db, ITEM)["state"] == "open"
+    for _ in range(3):  # three tries of the kept answer, each refused so
+        stored = get_item(ctx.db, ITEM)
+        run(send_router_answer(ctx, {**stored, "state": "sending"} if stored["state"] == "delivering" else stored,
+                               ANSWER))
+        ctx.db.execute("UPDATE items SET state = 'sending', data = json_set(data, '$.state', 'sending') WHERE id = ?",
+                       (ITEM,))
     assert ctx.switches.target_paused(get_item(ctx.db, ITEM)["asker"]["session_id"], T0) is False
 
 
@@ -235,9 +242,13 @@ def test_a_reply_or_a_held_chat_refused_before_any_claim_goes_back_open_too(tmp_
     ctx, item = op_ctx(tmp_path, op, [unclaimed(reason, op=op, body_typed=False if op == "no-then-chat" else None)], [])
     result = run(send_router_op(ctx, item, write(op)))
     stored = get_item(ctx.db, item["id"])
+    assert ctx.switches.target_paused(item["asker"]["session_id"], T0) is False
+    if op == "text":  # John's own words for the question are kept as an answer is (C8.21); a Chat goes back open
+        assert (stored["state"], stored["stream"], stored["reason"]) == kept_as(result.receipt, reason)
+        assert result.status == "refused"
+        return
     assert (result.receipt["state"], result.receipt["code"], result.receipt["text"]) == ("refused", code, text)
     assert (stored["state"], stored["stream"], stored["reason"], result.status) == ("open", "blocking", None, "refused")
-    assert ctx.switches.target_paused(item["asker"]["session_id"], T0) is False
     assert [e for e in events(caplog) if e["event"] == "router.bug"] == []
 
 
@@ -249,8 +260,9 @@ def test_a_refusal_that_the_table_does_not_know_still_falls_to_the_bug_line(tmp_
     ctx.run = recording([unclaimed("box_gone")], [])
     got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
     item = get_item(ctx.db, ITEM)
-    assert got == {"state": "refused", "code": "not_sent", "text": "Not sent", "at": ts(T0)}
-    assert (item["state"], item["stream"]) == ("refused", "blocking")
+    # nothing was sent: kept, and tried again, by the plain line of a cause that has none of its own (C8.21)
+    assert (item["state"], item["stream"], item["reason"]) == kept_as(got, "box_gone")
+    assert got["text"] == "Answered 1, not delivered yet: nothing was sent; trying again"
     assert [(e["target"], e["reason"]) for e in events(caplog) if e["event"] == "router.bug"] == [(ITEM, "box_gone")]
 
 

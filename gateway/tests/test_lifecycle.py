@@ -124,6 +124,8 @@ TEXTS = [
     ("cleared", 3, "cleared", {}, "Hold ended 14:20"),  # amended for phase 2D: a held page's (C8.10)
     ("expired", 0, "cleared", {}, "Expired 14:20"),  # J82: a notice past its day
     ("not_sent_restart", 0, "open", {}, "Not sent: gateway restarted"),
+    ("not_delivered", 0, "undelivered", {"reason": "the question is not on the session's screen"},
+     "Not delivered: the question is not on the session's screen"),  # J90 (C8.21)
     ("uncertain", 0, "uncertain", {}, "Uncertain: check the session"),
     ("refused", 0, "refused", {}, "Changed or answered at the terminal; nothing sent"),
     ("not_applied", 0, "not_applied", {"default": "hold", "hhmm": "17:00", "key": "B"},

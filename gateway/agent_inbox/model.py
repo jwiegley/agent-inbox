@@ -11,12 +11,12 @@ import hmac
 
 from agent_inbox.canonical import canonical_json, sha256_hex
 
-# C1.1's 34 fields in its order, which is the order C1.7 prints them and `blank_item` builds them.
+# C1.1's 35 fields in its order, which is the order C1.7 prints them and `blank_item` builds them.
 ITEM_KEYS = (
     "id", "seq", "rev", "kind", "source", "shape", "positron", "withheld", "asker", "since", "ask", "context",
     "context_format", "options", "escapes", "blocking", "time_sensitive", "deadline", "default", "risk", "command",
     "fingerprint", "display_digest", "native", "form", "chat", "state", "stream", "reason", "answer", "marks",
-    "notice_action", "tag", "notified",
+    "notice_action", "about", "tag", "notified",
 )
 
 # C1.4's closed states: the ones an item is done with. Compaction (C2.5) keeps the latest event of every item that
@@ -47,7 +47,7 @@ def blank_item(item_id: str, kind: str, source: str, host: str = "hera") -> dict
                    "dedupe_key": None, "location": None, "kind": None},
         "form": None, "chat": None, "state": "open", "stream": None, "reason": None, "answer": None,
         "marks": {"needs_pane": None, "still_open": False, "reread_at": None, "rereading": False, "returned": False},
-        "notice_action": None, "tag": "", "notified": None,
+        "notice_action": None, "about": None, "tag": "", "notified": None,
     }
 
 

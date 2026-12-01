@@ -18,11 +18,12 @@ from agent_inbox.vocab import POSITRON_REASONS, REASONS, line, positron_line
 # while its question is open (`stream_of`).
 _STATES = frozenset({"open", "held", "sending", "answered", "awaiting_confirmation", "uncertain", "refused",
                      "not_applied", "resolved_elsewhere", "answered_on_discord", "defaulted", "policy", "marked_read",
-                     "done_for_now", "cleared"})
+                     "done_for_now", "cleared", "delivering", "undelivered"})
 RUN_STATES = frozenset({"open", "uncertain", "not_applied"})
 # The states in which an item keeps the escapes it has (C1.2): in its run, its question open, or with an answer in
 # flight. `close` gives an item in any other state the escapes of a closed item (`escapes.closed_escapes`).
-ESCAPES_KEPT = frozenset({"open", "refused", "uncertain", "held", "sending", "awaiting_confirmation"})
+ESCAPES_KEPT = frozenset({"open", "refused", "uncertain", "held", "sending", "awaiting_confirmation", "delivering",
+                          "undelivered"})
 
 # §4.7: a question or a prose chat that John marks read comes back to the stream once, 4 hours on, the stewards' own
 # re-page rhythm; a notice never does.
@@ -82,6 +83,17 @@ def close(item: dict, state: str, code: str, now: float, tz: str, *, variant: in
     out["reason"] = {"code": code, "text": text, "at": ts(now)}
     if state not in ESCAPES_KEPT:
         out["escapes"] = closed_escapes(out, **(reach or {"listed": False, "bound": False}))
+    return out
+
+
+def delivering(item: dict) -> dict:
+    """`item` while an answer of John's that was not delivered is kept for another try (C1.4, C8.21), as a copy:
+    `delivering`, out of the stream, with no reason and no hold; its escapes its own."""
+    out = copy.deepcopy(item)
+    out.update(state="delivering", reason=None)
+    if out["answer"] is not None:
+        out["answer"].update(hold_id=None, due_at=None)
+    out["stream"] = stream_of(out)
     return out
 
 

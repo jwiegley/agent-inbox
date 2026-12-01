@@ -518,6 +518,17 @@ A Claude session in Code Mode (the Positron profile's default on hera) asks from
 - **What is refused**, and left to the director's card: several questions, several choices, a dialog with previews, a question or label that the script builds from variables, and a dialog that changed between two looks.
 - **What is weaker.** A wrapped line's spacing is inferred, and a label long enough to wrap cannot be told from a description. There is no call id before the answer, so a dialog is known by its script and its place in it. The item appears a round after the dialog and leaves a round after it.
 
+## An answer that could not be delivered
+
+John answers a question once (his decision of 2026-12-01, J90; the contracts' C8.21). An answer that cannot be delivered, nothing entered, used to put its question back in the inbox with `Not sent: ...`, to be answered again. It no longer does: the answer is kept as his, and the gateway tries again by itself.
+
+- **While it waits.** The item is `delivering`, out of the stream, and its answer reads `Answered 2, not delivered yet: the question is not on the session's screen; trying again`. Tries follow 5 s, 15 s and 30 s after the first failures and every 30 s after, for ten minutes from the first. Each is the whole first-try path: the switches, the record read anew, the screen looked at, the box read, the pointer seen. Nothing is typed into a box that was not read.
+- **What ends it early.** The answer landing; the try finding the question answered at the terminal or gone, which closes the item as before; the engine closing the item on its own evidence.
+- **After ten minutes**, or at once where no waiting helps (a typed answer that did not verify, labels that differ, a question that must be answered at the terminal): the item is `undelivered`, and one notice says `Your answer 2 to <session> was not delivered: <reason>`. It has two acts: Try again, the same answer for another ten minutes, and Answer differently, which opens the question again. The question never comes back by itself.
+- **A restart** no longer ends a held answer `Not sent: gateway restarted`: the answer is queued again, with that as its cause. So is an answer whose hold falls due under the kill switch, the breaker or a session's pause.
+- **Where to look.** `gateway.log` has `answer.retry` for each failed try, by its cause and count, `answer.undelivered` at the end, and the executor's own lines of each try (`native.stopped`, `router.bug`). The audit has `answer-wait`, `answer-undelivered` and `answer-redeliver`. What is kept between tries is the store's `meta` row `answer_waits`.
+- **Not covered**: a steward's question, a declared question, the held Chat, and an answer from a notification. A router card whose question changed (`changed`, `session_changed`) stays in the stream as the changed question, re-read.
+
 ## A chat message, carried by the gateway itself
 
 A message that John types in a chat used to wait on the director's router copy: with no copy approved, or its path paused, every message was refused, `Answers paused on conductor until you approve the refresh`. It no longer is (the contracts' C8.17). While the copy does not allow the write, the gateway carries his message itself by agent-deck's own send, with nothing of the director's. The kill switch and the breaker still refuse it, and every other write of that path, a steward's answer and its calls, still waits on the copy.

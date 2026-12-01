@@ -1460,3 +1460,20 @@ def recorded(python: Path | str, code: Path, data: Path, sub: str, payload: dict
                              env={**(os.environ if env is None else env), "HOME": str(home)})
         events = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
     return out, events
+
+
+def kept_as(receipt: dict, why: str, n: int | None = None) -> tuple:
+    """Checks that `receipt` is that of an answer of John's that was not delivered for `why` (C8.21; J90): kept for
+    another try, `retrying`, or, for a cause that no waiting mends, its tries ended, `undelivered`; its code the
+    cause and its text the cause's line, `n` the row that the line names. Returns the state, the stream and the
+    reason's code that the answer's item then has: out of the stream either way, never back to be answered again."""
+    from agent_inbox.redelivery import reason_of
+    from agent_inbox.vocab import NOT_DELIVERED_FINAL
+    reason = reason_of(why, n)
+    assert receipt["code"] == why, receipt
+    if why in NOT_DELIVERED_FINAL:
+        assert (receipt["state"], receipt["text"]) == ("undelivered", f"Not delivered: {reason}"), receipt
+        return "undelivered", None, "not_delivered"
+    assert receipt["state"] == "retrying" and receipt["text"].startswith("Answered ") \
+        and receipt["text"].endswith(f", not delivered yet: {reason}; trying again"), receipt
+    return "delivering", None, None

@@ -6,7 +6,7 @@ from agent_inbox.api.app import build_app
 from agent_inbox.model import blank_item
 from agent_inbox.store import put_item, get_item, events_after
 from agent_inbox.vocab import GatewayError
-from tests.helpers import run, client_for, signed, make_ctx, enrol
+from tests.helpers import run, client_for, signed, make_ctx, enrol, kept_as
 
 import asyncio
 import json
@@ -328,12 +328,12 @@ def test_a_restart_drops_every_pending_hold_whatever_its_due_time_and_applies_no
     ctx.holds.cancel(undone["hold_id"], DEVICE, T0)
     assert ctx.holds.drop_pending_at_start(T0 + 600) == 2
     reason = {"code": "restart", "text": "Not sent: gateway restarted", "at": ts(T0 + 600)}
-    for hold in (pending, overdue):
+    for hold in (pending, overdue):  # an answer's hold: its answer is kept, and tried again (C8.21; J90)
         item = get_item(ctx.db, hold["target"])
-        assert (item["state"], item["stream"], item["reason"]) == ("open", "rest", {
-            "code": "not_sent_restart", "text": "Not sent: gateway restarted", "at": ts(T0 + 600)})
-        assert item["answer"]["receipt"] == {"state": "dropped", **reason}
-    assert receipt_of(ctx) == {"state": "dropped", **reason}
+        assert (item["state"], item["stream"], item["reason"]) == kept_as(item["answer"]["receipt"], "restart")
+        assert item["state"] == "delivering" and item["answer"]["hold_id"] is None
+    assert kept_as(receipt_of(ctx), "restart")[0] == "delivering"
+    assert [event["reason"] for event in hold_events(ctx)[-2:]] == [reason, reason]  # the holds themselves are dropped
     assert [(event["hold_id"], event["reason"]) for event in hold_events(ctx)[-2:]] == [
         (overdue["hold_id"], reason), (pending["hold_id"], reason)]
     assert ctx.holds.drop_pending_at_start(T0 + 601) == 0
@@ -596,7 +596,9 @@ def test_a_hold_that_falls_due_while_writes_are_refused_is_dropped_not_sent_and_
     assert run(ctx.holds.tick(T0 + 3)) == [] and calls == []
     reason = {"code": "not_sent", "text": "Not sent", "at": ts(T0 + 3)}
     assert hold_events(ctx)[-1] == {**hold, "state": "dropped", "reason": reason}
-    assert (get_item(ctx.db, ITEM)["state"], receipt_of(ctx)) == ("open", {"state": "dropped", **reason})
+    # The hold is dropped, never applied; its answer is kept until the switch is lifted (C8.21; J90)
+    cause = "writes_disabled" if stand == "kill_switch" else "breaker_tripped"
+    assert (get_item(ctx.db, ITEM)["state"], None, None) == kept_as(receipt_of(ctx), cause)
     assert [record["code"] for record in records(ctx, "hold-drop")] == ["not_sent"]
 
 def test_a_failed_applier_leaves_a_record_of_its_class(tmp_path, monkeypatch):
@@ -646,8 +648,9 @@ def test_a_restart_drops_each_hold_alone_and_a_malformed_item_loses_only_its_own
     ctx.db.execute("UPDATE items SET data = '{' WHERE id = 'qna:000000000002'")  # a row the store cannot read back
     assert ctx.holds.drop_pending_at_start(T0 + 600) == 2
     assert holds_of(ctx) == {good["hold_id"]: "dropped", bad["hold_id"]: "dropped"}
-    assert get_item(ctx.db, "qna:000000000001")["reason"]["text"] == "Not sent: gateway restarted"
-    assert [(e["event"], e["hold"], e["error"]) for e in logged(caplog)] == [
+    kept = get_item(ctx.db, "qna:000000000001")                      # the one that can be read: its answer kept
+    assert (kept["state"], kept["stream"], kept["reason"]) == kept_as(kept["answer"]["receipt"], "restart")
+    assert [(e["event"], e["hold"], e["error"]) for e in logged(caplog) if e["event"].startswith("holds.")] == [
         ("holds.restart_failed", bad["hold_id"], "jsondecodeerror")]
     assert [event["hold_id"] for event in hold_events(ctx)[-2:]] == [good["hold_id"], bad["hold_id"]]
     assert run(ctx.holds.tick(T0 + 601)) == []
@@ -800,7 +803,9 @@ def test_an_item_back_in_its_run_after_its_hold_keeps_its_returns_mark(tmp_path,
     else:
         ctx.holds.drop_pending_at_start(T0 + 1)
     back = get_item(ctx.db, ITEM)
-    assert (back["state"], back["stream"], back["marks"]["returned"]) == ("open", "rest", True)
+    # An answer's hold that a start drops gives its item back to no one: the answer is kept (C8.21; J90)
+    assert (back["state"], back["stream"], back["marks"]["returned"]) == (
+        ("delivering", None, True) if end == "restart" else ("open", "rest", True))
     assert holds_of(ctx) == {hold["hold_id"]: "cancelled" if end == "cancel" else "dropped"}
 
 def test_a_hold_whose_applier_passes_over_what_left_it_is_not_dropped_when_its_target_resolves(tmp_path, monkeypatch):
@@ -1119,10 +1124,9 @@ def test_at_a_start_an_item_still_held_under_an_applied_hold_comes_back_not_sent
     hold = answer_held(ctx)
     ctx.db.execute("UPDATE holds SET state = 'applied' WHERE hold_id = ?", (hold["hold_id"],))
     assert ctx.holds.settle_cut_off(T0 + 60) == 1
-    reason = {"code": "restart", "text": "Not sent: gateway restarted", "at": ts(T0 + 60)}
-    item = get_item(ctx.db, ITEM)
-    assert (item["state"], item["reason"]["code"], item["answer"]["receipt"], receipt_of(ctx)) == (
-        "open", "not_sent_restart", {"state": "dropped", **reason}, {"state": "dropped", **reason})
+    item = get_item(ctx.db, ITEM)                                    # nothing was written of it: kept, and tried again
+    assert (item["state"], item["stream"], item["reason"]) == kept_as(receipt_of(ctx), "restart")
+    assert item["answer"]["receipt"] == receipt_of(ctx) and item["state"] == "delivering"
     assert holds_of(ctx) == {hold["hold_id"]: "dropped"} and records(ctx, "hold-uncertain") == []
     assert [r["code"] for r in records(ctx, "hold-drop")] == ["restart"]
 

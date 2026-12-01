@@ -63,6 +63,7 @@ import json
 import sqlite3
 from typing import TYPE_CHECKING
 
+from agent_inbox import redelivery
 from agent_inbox.appliers import HOLD_APPLIERS, NotSent, apply_hold, holds_target, on_drop
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
@@ -347,7 +348,10 @@ class Holds:
             if row is None or row["state"] != "held":
                 return None
             if (void := self._void(row, now)) is not None:
-                self._drop(hold_id, void, _DROPPED[void], now)
+                # An answer that falls due while the kill switch or the breaker stands is kept for another try
+                # (C8.21): the switch's own code is its cause.
+                self._drop(hold_id, void, _DROPPED[void], now, kept=self._switched_off(now) if void == "not_sent"
+                           else None)
                 hold = None
             elif not self._take(hold_id, "applied"):
                 return None
@@ -375,6 +379,15 @@ class Holds:
         if row["op"] not in HOLD_APPLIERS:
             log_event("holds.no_applier", hold=row["hold_id"], op=row["op"])
             return "not_sent"
+        return None
+
+    def _switched_off(self, now: float) -> str | None:
+        """The code under which every write is refused at `now`, the kill switch's or the breaker's (§13.10); None
+        while neither stands."""
+        try:
+            self.ctx.switches.check_writes(now)
+        except GatewayError as refusal:
+            return refusal.code
         return None
 
     async def _apply(self, hold: dict) -> None:
@@ -585,7 +598,7 @@ class Holds:
         return moved
 
     def _drop(self, hold_id: str, code: str, text: str, now: float, *, restart: bool = False,
-              release: bool = True, moving: str = "held") -> dict | None:
+              release: bool = True, moving: str = "held", kept: str | None = None) -> dict | None:
         """Drop the hold `hold_id`, if it is still pending, or with `moving` `applied` if it is applied, in the
         caller's transaction, and return it as dropped, its reason `{code, text, at}`: its items and its answer as
         `_release` leaves them, the answer's receipt `dropped` with the same code and text; with `release` false, the
@@ -596,7 +609,8 @@ class Holds:
             return None
         row = self._row(hold_id)
         if release:
-            self._release(row, new_receipt("dropped", code, text, now), now, restart=restart)
+            self._release(row, new_receipt("dropped", code, text, now), now, restart=restart,
+                          kept="restart" if restart else kept)
         else:
             self._told(row)
         hold = self._announce(row, now)
@@ -614,7 +628,8 @@ class Holds:
         except Exception as error:
             log_event("holds.on_drop_failed", hold=row["hold_id"], error=type(error).__name__.lower())
 
-    def _release(self, row: sqlite3.Row, receipt: dict, now: float, *, restart: bool = False) -> None:
+    def _release(self, row: sqlite3.Row, receipt: dict, now: float, *, restart: bool = False,
+                 kept: str | None = None) -> None:
         """After a cancel or a drop, in the caller's transaction: each item that the hold in `row` names back in its run
         of the stream while the hold holds it, still `held` (`_holds`), in the state and with the reason it had when the
         write took it, as the hold records them (`prior_state`), so that a Mark read of an uncertain, a not applied or a
@@ -627,11 +642,23 @@ class Holds:
         and `due_at` None as an applied answer's are (C1.2: "while held"; M10 and M13 of phase 2D's whole-branch
         review), whatever state the item is in by then, one that the engine closed during the hold included; and the
         op's `on_drop` hook told of the hold as it now is, with the `answer_id` it was placed under
-        (`appliers.on_drop`)."""
+        (`appliers.on_drop`).
+
+        With `kept`, the cause of a drop that took no word of John's back, a start's (`restart`) or a switch's, the
+        hold of an answer, or of his own words for a question's box (`redelivery.OPS`), gives its item back to no
+        one: the answer is kept, and tried again by the gateway itself (`redelivery.keep`; C8.21, J90), the item
+        `delivering` and the answer's receipt `retrying` with that cause, never `Not sent: gateway restarted`."""
         db = self.ctx.db
         prior = {} if row["prior_state"] is None else json.loads(row["prior_state"])
+        answer_kept = False
         for item in items_by_ids(db, [row["target"], *(_targets(row) or ())]):
             out = item
+            if kept is not None and row["op"] in redelivery.OPS and item["state"] == "held" \
+                    and self._holds(row, item) and holds_answer(item, row["device_id"], row["answer_id"]):
+                redelivery.keep(self.ctx, item, {"device_id": row["device_id"], "answer_id": row["answer_id"],
+                                                 "hold_id": row["hold_id"]}, kept, now)
+                answer_kept = True
+                continue
             if item["state"] == "held" and self._holds(row, item):
                 had = prior.get(item["id"])
                 if had is not None and had["state"] != "open":
@@ -646,7 +673,8 @@ class Holds:
             out = answered
             if out is not item:
                 put_item(db, out, now, self.ctx.tag_key)
-        record_receipt(db, row["device_id"], row["answer_id"], receipt)
+        if not answer_kept:
+            record_receipt(db, row["device_id"], row["answer_id"], receipt)
         on_drop(self.ctx, _as_given(row))
 
     def _reach(self, item: dict) -> dict:

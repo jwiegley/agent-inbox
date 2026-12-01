@@ -105,6 +105,7 @@ from agent_inbox.readers import claudenative, pinative
 from agent_inbox.readers.catalog import REMOTE_TIMEOUT_S, Session
 from agent_inbox.readers.pinative import Asked
 from agent_inbox.readers.scanstate import HERA
+from agent_inbox import redelivery
 from agent_inbox.receipts import as_write, holds_answer, line_receipt, new_receipt, record_receipt, with_receipt
 from agent_inbox.sanitize import NATIVE_TEXT_MOST
 from agent_inbox.shape import claudeask, escapes
@@ -887,12 +888,17 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *
         if progress is not None:
             write_form(db, item_id, progress)
         if stored is not None and stored["state"] == "sending" and holds_answer(stored, device_id, answer_id):
-            reach = escapes.reach(db, ctx.catalog, stored["asker"]["session_id"])
-            moved = _moved(stored, outcome, answer, now, ctx.cfg.tz, reach)
-            if shaped is not None and moved["state"] == "open":
-                from agent_inbox.engine import merge  # the engine's module, which reads this one
-                moved = merge(moved, shaped())
-            put_item(db, with_receipt(moved, device_id, answer_id, receipt), now, ctx.tag_key)
+            if _kept_for_another_try(outcome, why):
+                # Nothing was entered: the answer is John's still, and is tried again (C8.21)
+                receipt = redelivery.keep(ctx, stored, answer, _MISMATCH if outcome == _MISMATCH else why or "unbegun",
+                                          now, n=pointer)
+            else:
+                reach = escapes.reach(db, ctx.catalog, stored["asker"]["session_id"])
+                moved = _moved(stored, outcome, answer, now, ctx.cfg.tz, reach)
+                if shaped is not None and moved["state"] == "open":
+                    from agent_inbox.engine import merge  # the engine's module, which reads this one
+                    moved = merge(moved, shaped())
+                put_item(db, with_receipt(moved, device_id, answer_id, receipt), now, ctx.tag_key)
         elif stored is not None:
             log_event("native.settled_elsewhere", target=item_id, answer=answer_id)
         record_receipt(db, device_id, answer_id, receipt, unsettled_only=True)
@@ -904,6 +910,13 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *
         kept = _kept(db, device_id, answer_id)
     ctx.bus.notify()
     return receipt if kept is None else kept
+
+
+def _kept_for_another_try(outcome: str, why: str | None) -> bool:
+    """Whether an answer that ended `outcome`, for `why`, is kept and tried again (C8.21; `redelivery.keep`):
+    nothing was entered, and the question is the one that was answered. Not a step of a call of several whose
+    dialog stands at another question (`other_step`): the item is put there, and that is another question."""
+    return outcome == _MISMATCH or (outcome == _NOT_SENT and why != "other_step")
 
 
 def _moved(item: dict, outcome: str, answer: dict, now: float, tz: str, reach: dict) -> dict:

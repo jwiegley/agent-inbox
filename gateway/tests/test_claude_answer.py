@@ -18,7 +18,7 @@ from agent_inbox.store import get_item
 from agent_inbox.vocab import NATIVE_NOT_SENT
 from tests.claudeboxes import dialog, preview_dialog, screen
 from tests.fakes import FakeSources
-from tests.helpers import CTX_NOW, enrol, make_ctx, run
+from tests.helpers import CTX_NOW, enrol, kept_as, make_ctx, run
 from tests.test_claudenative import BASE, CLAUDE_ID, SID, ask, asst, lines, prompt
 from tests.test_claudenative import part as far_part
 from tests.test_claudenative import write as write_file
@@ -188,9 +188,8 @@ def state(ctx):
 
 def stopped(ctx, pane, why, keys=(), n=None):
     assert pane.keys == list(keys)
-    assert receipt(ctx) == {**receipt(ctx), "state": "refused", "code": "not_sent",
-                            "text": NATIVE_NOT_SENT[why].format(n=n)}
-    assert state(ctx) == ("open", "blocking", None)                  # back in its run, to be answered again
+    # Kept as John's answer and tried again by the gateway: never back in its run to be answered again (C8.21)
+    assert state(ctx) == kept_as(receipt(ctx), why, n)
 
 
 # The whole path.
@@ -364,7 +363,8 @@ def test_a_stop_after_an_arrow_says_which_row_it_left_the_pointer_on(tmp_path):
     pane.on_key = lambda key: key == "Up"                            # Down leaves row 1, and Up does not bring it back
     answer(ctx, item, "1")
     stopped(ctx, pane, "arrow_moved", ["Down", "Up"], n=2)
-    assert receipt(ctx)["text"] == "Not sent: an arrow was sent; the pointer was last seen on row 2"
+    assert receipt(ctx)["text"] == ("Answered 1, not delivered yet: an arrow was sent; the pointer was last seen on "
+                                    "row 2; trying again")
     assert [(one["status"], one.get("reason"), one.get("arrows"), one.get("pointer")) for one in records(ctx)][-1] == (
         "not_sent", "arrow_moved", 2, 2)
     assert "Enter" not in pane.keys and pane.pointer == 2            # no third arrow is sent to put it back

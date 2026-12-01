@@ -6,7 +6,8 @@ from agent_inbox.executors.router import r1_payload, send_router_answer
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.run import RunResult
 from agent_inbox.store import put_item, get_item
-from tests.helpers import run, make_ctx, fake_runner, router_row
+from agent_inbox import redelivery
+from tests.helpers import run, make_ctx, fake_runner, kept_as, router_row
 
 FIX = Path(__file__).parent / "fixtures"
 SIG = {"keyid": "7c1e2b9a40d3.sig", "signature_input": "inbox=(...)", "signature": "inbox=:x:", "content_digest": "sha-256=:y:"}
@@ -238,6 +239,15 @@ def test_a_forms_step_is_answered_under_its_current_tab_and_a_choice_it_lacks_is
     assert (got["state"], got["code"], calls) == ("refused", "not_sent", [])
     assert [(e["target"], e["reason"]) for e in events(caplog) if e["event"] == "router.bug"] == [(ITEM, "payload")]
 
+def kept(ctx, why, got=None):
+    """The answer of the card was not delivered for `why`, nothing sent, and is John's still (C8.21; J90): kept for
+    another try, or, for a cause that no waiting mends, its tries ended; its item out of the stream either way, and
+    `got`, where given, the receipt that the executor returned."""
+    item, row = get_item(ctx.db, ITEM), answers_row(ctx)
+    assert (item["state"], item["stream"], (item["reason"] or {}).get("code")) == kept_as(row, why)
+    assert item["answer"]["receipt"] == row and got in (None, row)
+
+
 # The executor: R1's reply, the receipt and the item.
 
 @pytest.mark.parametrize("status,reason,receipt,code,text", [
@@ -245,7 +255,6 @@ def test_a_forms_step_is_answered_under_its_current_tab_and_a_choice_it_lacks_is
     ("awaiting_confirmation", None, "awaiting_confirmation", None, "Sent; the display has not caught up"),
     ("unconfirmed", None, "unconfirmed", None, "⚠ Unconfirmed: check the terminal"),
     ("refused", "changed", "refused", "changed", "That question changed or was answered locally. No input sent."),
-    ("refused", "label_mismatch", "refused", "label_mismatch", "Labels differ: answer at the terminal"),
     ("refused", "session_changed", "refused", "session_changed", "Changed at the terminal: re-reading"),
     ("refused", "claimed", "refused", "claimed", "Already answered at the terminal"),
     ("refused", "not_pending", "refused", "not_pending", "Already answered at the terminal"),
@@ -265,15 +274,24 @@ def test_a_recorded_answer_is_answered_counted_from_the_tap_and_leaves_the_strea
     item = get_item(ctx.db, ITEM)
     assert (item["state"], item["stream"], item["reason"]["text"]) == ("answered", None, "Answered 1 · 7 s")
 
-@pytest.mark.parametrize("reason", ["changed", "label_mismatch", "session_changed"])
-def test_a_refused_answer_puts_its_open_question_back_in_its_run(tmp_path, reason):
+@pytest.mark.parametrize("reason", ["changed", "session_changed"])
+def test_an_answer_refused_because_its_question_changed_leaves_the_changed_question_in_its_run(tmp_path, reason):
     ctx = make_ctx(tmp_path); answered(ctx)
     ctx.run = recording([r1("refused", reason)], [])
     run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
     item = get_item(ctx.db, ITEM)
     assert (item["state"], item["stream"], item["reason"]["code"]) == ("refused", "blocking", "refused")
-    assert (item["marks"]["needs_pane"], item["marks"]["rereading"]) == (
-        "Labels differ: answer at the terminal" if reason == "label_mismatch" else None, reason == "session_changed")
+    assert (item["marks"]["needs_pane"], item["marks"]["rereading"]) == (None, reason == "session_changed")
+    assert redelivery.read_waits(ctx.db) == {}                       # that answer is not kept: it fits no question now
+
+def test_an_answer_whose_labels_differ_is_not_tried_again_and_its_notice_is_raised(tmp_path):
+    ctx = make_ctx(tmp_path); answered(ctx)
+    ctx.run = recording([r1("refused", "label_mismatch")], [])
+    got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    kept(ctx, "label_mismatch", got)
+    item = get_item(ctx.db, ITEM)
+    assert item["state"] == "undelivered" and item["marks"]["needs_pane"] == "Labels differ: answer at the terminal"
+    assert got["text"] == "Not delivered: the labels differ; answer at the terminal"
 
 @pytest.mark.parametrize("reason", ["claimed", "not_pending"])
 def test_an_answer_that_another_won_leaves_the_item_to_follow_the_row(tmp_path, reason):
@@ -321,10 +339,8 @@ def test_a_refusal_that_means_a_bug_is_not_sent_and_named_only_in_the_log(tmp_pa
     ctx = make_ctx(tmp_path); answered(ctx)
     ctx.run = recording([r1("refused", reason)], [])
     got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
-    item = get_item(ctx.db, ITEM)
-    assert got == item["answer"]["receipt"] == {"state": "refused", "code": "not_sent", "text": "Not sent",
-                                                "at": ts(T0)}
-    assert (item["state"], item["stream"]) == ("refused", "blocking")
+    kept(ctx, reason, got)                                           # nothing was sent: kept, and tried again
+    assert get_item(ctx.db, ITEM)["state"] == "delivering"
     assert [(e["target"], e["question"], e["reason"]) for e in events(caplog) if e["event"] == "router.bug"] == [
         (ITEM, "2b3b5c56de32", reason)]
 
@@ -358,17 +374,16 @@ def breaker(ctx):
     (lambda ctx: setattr(ctx, "copy", None), "router_drift"),
     # a store drifted, or not read against the copy: the path held while the files match (rulings on Tasks 18, 20c)
     (lambda ctx: ctx.switches.pause_path("router", "router_drift", T0), "router_drift"),
-    (kill_switch, "not_sent"),
-    (breaker, "not_sent"),
+    (kill_switch, "writes_disabled"),
+    (breaker, "breaker_tripped"),
 ])
 def test_a_write_the_copy_or_the_switches_refuse_calls_nothing(tmp_path, stand, code):
     ctx = make_ctx(tmp_path); answered(ctx); calls = []
     ctx.run = recording([], calls)
     stand(ctx)
     got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
-    text = {"router_drift": "Answers paused on router until you approve the refresh", "not_sent": "Not sent"}[code]
-    assert (got, calls) == ({"state": "refused", "code": code, "text": text, "at": ts(T0)}, [])
-    assert (get_item(ctx.db, ITEM)["state"], answers_row(ctx)["code"]) == ("refused", code)
+    assert calls == [] and got["state"] == "retrying" and got["code"] == code
+    kept(ctx, got["code"], got)                                      # kept until the pause or the switch is lifted
     assert router_calls(ctx) == []
 
 # The executor: `publishing`, the one case that is called twice.
@@ -391,8 +406,8 @@ def test_a_wait_spent_on_a_card_still_publishing_is_not_sent_and_called_once(tmp
     ctx.run = recording([r1("refused", "publishing")], calls)
     short_wait(monkeypatch, ctx, lambda qid: reads.append(qid) or RouterRow(**router_row(status="publishing")))
     got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
-    assert (got["code"], got["text"], len(calls), get_item(ctx.db, ITEM)["state"]) == ("not_sent", "Not sent", 1,
-                                                                                       "refused")
+    assert (got["code"], len(calls), get_item(ctx.db, ITEM)["state"]) == ("not_sent", 1, "delivering")
+    kept(ctx, "not_sent", got)
     assert reads == ["2b3b5c56de32"] * 2  # read at once, and again until the 60 s are spent
 
 def test_a_row_that_cannot_be_read_through_the_wait_is_not_sent(tmp_path, monkeypatch):
@@ -403,7 +418,7 @@ def test_a_row_that_cannot_be_read_through_the_wait_is_not_sent(tmp_path, monkey
         raise RouterUnavailable("locked")
     short_wait(monkeypatch, ctx, locked)
     got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
-    assert (got["code"], len(calls), get_item(ctx.db, ITEM)["state"]) == ("not_sent", 1, "refused")
+    assert (got["code"], len(calls), get_item(ctx.db, ITEM)["state"]) == ("not_sent", 1, "delivering")
     assert len(reads) == 2  # a read that fails is no answer: the wait goes on to its end
 
 def test_a_card_answered_elsewhere_during_the_wait_is_not_sent_and_follows_its_row(tmp_path):
@@ -419,7 +434,7 @@ def test_publishing_refused_again_is_not_sent_and_never_a_third_call(tmp_path, c
     ctx.run = recording([r1("refused", "publishing"), r1("refused", "publishing")], calls)
     ctx.read_row = lambda qid: RouterRow(**router_row(status="pending"))
     got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
-    assert (got["code"], len(calls), get_item(ctx.db, ITEM)["state"]) == ("not_sent", 2, "refused")
+    assert (got["code"], len(calls), get_item(ctx.db, ITEM)["state"]) == ("publishing", 2, "delivering")
     assert not any(e["event"] == "router.bug" for e in events(caplog))
 
 def test_the_second_call_is_checked_against_the_copy_again(tmp_path):
@@ -468,7 +483,7 @@ def test_an_error_after_the_calls_90_s_with_the_row_claimed_is_uncertain(tmp_pat
     (router_row(status="recorded", reply=OTHER, choice=2), "refused", "not_pending", "sending"),
     (router_row(status="submitting", reply=OTHER), "refused", "not_pending", "sending"),
     (router_row(status="recorded", reply="1435990000000000000", choice=2), "refused", "not_pending", "sending"),
-    (router_row(status="publishing"), "refused", "not_sent", "refused"),  # never claimed, still open
+    (router_row(status="publishing"), "retrying", "not_sent", "delivering"),  # never claimed, still open: kept
     # gone with no answer: changed, as R1 refuses it, the item following the row (the ruling on Task 30, N3)
     (router_row(status="resolved_elsewhere"), "refused", "changed", "sending"),
     (router_row(status="awaiting_confirmation", reply=APP), "awaiting_confirmation", None, "awaiting_confirmation"),
@@ -831,8 +846,8 @@ def test_a_stop_in_the_sessions_lock_wait_leaves_no_record_and_the_start_settles
     ctx.read_row = lambda qid: RouterRow(**router_row(status="pending"))
     assert run(settle_cut_off(ctx, get_item(ctx.db, ITEM), T0 + 5)) is True
     settled = get_item(ctx.db, ITEM)
-    assert (settled["state"], settled["stream"], settled["answer"]["receipt"], answers_row(ctx)) == (
-        "refused", "blocking", NOT_SENT_AT, NOT_SENT_AT)  # Not sent exactly: never uncertain, nothing in flight
+    kept(ctx, "not_sent")                                            # never uncertain: nothing was in flight
+    assert settled["state"] == "delivering"
     assert router_calls(ctx) == []
 
 def test_a_stop_in_the_publishing_wait_leaves_one_outcome_record_and_the_start_settles_the_answer_not_sent(tmp_path):
@@ -848,7 +863,8 @@ def test_a_stop_in_the_publishing_wait_leaves_one_outcome_record_and_the_start_s
     ctx.read_row = lambda qid: RouterRow(**router_row(status="pending"))  # posted since: no second call was made
     assert run(settle_cut_off(ctx, get_item(ctx.db, ITEM), T0 + 5)) is True
     settled = get_item(ctx.db, ITEM)
-    assert (settled["state"], settled["answer"]["receipt"], answers_row(ctx)) == ("refused", NOT_SENT_AT, NOT_SENT_AT)
+    kept(ctx, "not_sent")
+    assert settled["state"] == "delivering"
     assert calls_of(ctx) == [("calling", None), ("refused", "publishing")]  # one call, one outcome: no false cut_off
 
 def test_a_stop_during_the_second_call_writes_its_cut_off_and_the_start_settles_the_card_from_the_row(tmp_path):
@@ -888,8 +904,8 @@ def test_a_call_whose_calling_record_cannot_be_written_is_not_made_and_its_answe
         return real(db, body, now)
     monkeypatch.setattr(router_module, "append_audit", broken)
     got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
-    assert (got["state"], got["code"], got["text"], len(calls)) == ("refused", "not_sent", "Not sent", typed)
-    assert get_item(ctx.db, ITEM)["state"] == "refused"  # back in its run: John may answer again
+    assert (got["state"], got["code"], len(calls)) == ("retrying", "not_sent", typed)
+    kept(ctx, "not_sent", got)                                       # nothing typed: kept, and tried again
     assert calls_of(ctx) == ([] if typed == 0 else [("calling", None), ("refused", "publishing")])
     assert [(e["target"], e["error"]) for e in events(caplog) if e["event"] == "router.calling_unrecorded"] == [
         (ITEM, "operationalerror")]
@@ -961,9 +977,8 @@ def test_an_answer_that_a_copy_without_r1_did_not_handle_is_refused_not_sent_wit
     ctx.read_row = unread
     got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
     item = get_item(ctx.db, ITEM)
-    assert got == item["answer"]["receipt"] == answers_row(ctx) == {
-        "state": "refused", "code": "not_sent", "text": "Answer at the terminal", "at": ts(T0)}
-    assert (item["state"], item["stream"] is not None, len(calls)) == ("refused", True, 1)  # in its run, called once
+    kept(ctx, "copy_lacks_r1", got)                                  # no waiting mends it: its notice is raised
+    assert (item["state"], len(calls)) == ("undelivered", 1)         # called once
     assert [(e["target"], e["question"]) for e in events(caplog) if e["event"] == "router.copy_lacks_r1"] == [
         (ITEM, "2b3b5c56de32")]
 
@@ -1080,9 +1095,14 @@ def test_an_op_the_copy_lacks_calls_nothing(tmp_path, op, caps):
     calls = []
     ctx, item = op_ctx(tmp_path, op, [], calls, caps=caps)
     result = run(send_router_op(ctx, item, write(op)))
-    assert (calls, result) == ([], OpResult({"state": "refused", "code": "not_sent", "text": "Not sent", "at": ts(T0)},
-                                            None, None))
-    assert get_item(ctx.db, ITEM)["state"] == "refused" and router_calls(ctx) == []
+    assert calls == [] and (result.status, result.body_typed) == (None, None) and router_calls(ctx) == []
+    if op == "text":  # John's own words for the question: kept, as an answer is (C8.21)
+        stored = get_item(ctx.db, ITEM)
+        assert (stored["state"], stored["stream"], None) == kept_as(result.receipt, "not_sent")
+        assert stored["answer"]["receipt"] == result.receipt
+    else:
+        assert result.receipt == {"state": "refused", "code": "not_sent", "text": "Not sent", "at": ts(T0)}
+        assert get_item(ctx.db, ITEM)["state"] == "refused"
 
 def test_a_row_that_cannot_be_read_at_apply_time_calls_nothing(tmp_path):
     calls = []
@@ -1091,7 +1111,7 @@ def test_a_row_that_cannot_be_read_at_apply_time_calls_nothing(tmp_path):
         raise RouterUnavailable("locked")
     ctx.read_row = unread
     result = run(send_router_op(ctx, item, write("text")))
-    assert (calls, result.receipt["code"], get_item(ctx.db, ITEM)["state"]) == ([], "not_sent", "refused")
+    assert (calls, result.receipt["code"], get_item(ctx.db, ITEM)["state"]) == ([], "not_sent", "delivering")
 
 def test_the_payload_is_made_from_the_row_read_now_never_from_the_item(tmp_path):
     calls = []
@@ -1114,7 +1134,9 @@ def test_the_payload_is_made_from_the_row_read_now_never_from_the_item(tmp_path)
      ("answered_chat", "Answered 3, then chat")),
     ({"status": "refused", "reason": "no_text_path", "op": "text"}, ("refused", "changed"), "refused",
      ("refused", ANY)),
-    ({"status": "refused", "reason": "draft_mismatch", "op": "text"}, ("refused", "draft_mismatch"), "open", None),
+    # a draft that did not verify is never typed again unseen: its tries end at once (C8.21)
+    ({"status": "refused", "reason": "draft_mismatch", "op": "text"}, ("undelivered", "draft_mismatch"), "undelivered",
+     ("not_delivered", ANY)),
     ({"status": "unconfirmed", "reason": "draft_mismatch", "op": "text"}, ("unconfirmed", None), "uncertain",
      ("uncertain", ANY)),
     ({"status": "refused", "reason": "always_allow", "op": "no-then-chat"}, ("refused", "not_sent"), "refused",
@@ -1134,8 +1156,8 @@ def test_r6_and_r8_outcomes(tmp_path, caplog, stdout, receipt, state, reason):
     assert stored["marks"]["rereading"] is (stdout["reason"] == "no_text_path")
     bugs = [e["reason"] for e in events(caplog) if e["event"] == "router.bug"]
     assert bugs == ([stdout["reason"]] if stdout["reason"] in ("no_text_path", "always_allow") else [])
-    if stdout["reason"] == "draft_mismatch":
-        assert stored["stream"] == "blocking"  # back in its run
+    if stdout["reason"] == "draft_mismatch":  # uncertain in its run; a refused draft is out of it, its tries ended
+        assert stored["stream"] == ("blocking" if stdout["status"] == "unconfirmed" else None)
     # none of the new reasons counts toward pausing the session's answers (§13.9)
     assert ctx.switches.target_paused(item["asker"]["session_id"], T0) is False
 
@@ -1165,8 +1187,8 @@ def test_a_no_then_chat_with_no_key_known_reads_continued_in_the_chat():
 def test_the_draft_mismatch_receipt_is_c11_2s_line(tmp_path):
     ctx, item = op_ctx(tmp_path, "text", [r1("refused", "draft_mismatch", op="text")], [])
     result = run(send_router_op(ctx, item, write("text")))
-    assert result.receipt == {"state": "refused", "code": "draft_mismatch",
-                              "text": "Not sent: the typed text did not match; nothing entered", "at": ts(T0)}
+    assert result.receipt == {"state": "undelivered", "code": "draft_mismatch",
+                              "text": "Not delivered: the typed text did not match; nothing was entered", "at": ts(T0)}
 
 def test_three_new_refusals_never_pause_the_session(tmp_path):
     ctx, item = op_ctx(tmp_path, "text", [r1("refused", "no_text_path", op="text"),

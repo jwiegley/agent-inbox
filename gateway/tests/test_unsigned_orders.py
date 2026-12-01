@@ -182,7 +182,8 @@ def test_a_reply_naming_an_answer_applied_and_then_dropped_unsent_raises_a_notic
     ctx.switches.target_paused = lambda session_id, at: True  # its session's answers paused: nothing is sent
     ctx.clock.advance(3)
     run(ctx.holds.tick(ctx.clock.now()))
-    assert hold_of(ctx)[0] == "dropped" and ctx.calls == []
+    # Kept for another try with nothing sent (C8.21): its hold applied, and no call of R1 made in its name
+    assert hold_of(ctx)[0] == "applied" and ctx.calls == [] and get_item(ctx.db, CARD)["state"] == "delivering"
     ctx.clock.advance(1)
     row_reads(ctx, engine, f"app:{device}:screen:{ANSWER}", 2)
     assert unsigned(ctx) == ["pipe:answer-unsigned:1"]

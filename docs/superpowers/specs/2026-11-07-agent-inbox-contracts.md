@@ -90,7 +90,7 @@ option key     [1-9][0-9]? for a router card's numbers; [A-Z] for a steward's le
 
 - A lowercase UUID is required: Swift's `UUID().uuidString` is uppercase, and the app must lowercase it. The gateway refuses an uppercase one with 400, so that one answer never has two spellings.
 - Ids appear in URL paths without percent-encoding: every id alphabet above is legal in a path segment as it stands.
-- **The gateway's notice checks** (`pipe:<check>:<episode>`, §8.1): `scanner-silent`, `host-<host>`, `router-drift`, `router-changed`, `refresh-failed`, `build-unapproved`, `reconcile`, `answer-unsigned`, `not-applied`, `breaker`, `roster-unseen`, `ha-down`, `ha-limit`, `ha-refused`, `ha-unsent`, `push-down` and `pi-unread-<host>`. The episode counts up from 1 for each check each time its condition newly arises.
+- **The gateway's notice checks** (`pipe:<check>:<episode>`, §8.1): `scanner-silent`, `host-<host>`, `router-drift`, `router-changed`, `refresh-failed`, `build-unapproved`, `reconcile`, `answer-unsigned`, `not-applied`, `breaker`, `roster-unseen`, `ha-down`, `ha-limit`, `ha-refused`, `ha-unsent`, `push-down`, `pi-unread-<host>` and `not-delivered`. The episode counts up from 1 for each check each time its condition newly arises.
 - **The pseudo device `ha`** stands where a device id would for an answer from a notification (C7.7). It is outside the device id's alphabet, so it is never a device of the roster, and no key id names it.
 
 ### 0.6 Errors (§12.7; CC-7)
@@ -220,7 +220,8 @@ What this does not stop: a process on hera. It connects to the loopback listener
 | `reason` | Reason | yes | why it left the unread stream, C1.5 | 4.7 |
 | `answer` | Answer | yes | the latest answer given in the app or from a notification (C7.3), with its receipt, kept when another surface then decides the item; `null` when none was given in either. It never carries the winner of an item decided elsewhere, which travels in `reason` and in C3.1's 409 | 4.2, 12.5 |
 | `marks` | Marks | no | C1.2 | 5.2 |
-| `notice_action` | string | yes | `review-router` or `review-builds` on the notices of §12.1 and §14.3 | 12.1 |
+| `notice_action` | string | yes | `review-router` or `review-builds` on the notices of §12.1 and §14.3; `undelivered` on the notice of an answer that was not delivered, whose two acts are `redeliver` and `reanswer` (C8.21) | 12.1 |
+| `about` | About | yes | on the notice of an answer that was not delivered, the question it is about and the answer's key, `{"item_id", "key"}` (C8.21): `item_id` the id of the item that was answered, by which the app reads the question's own words and the chosen option's label under that item's own rules (C1.6), and `key` the option's key, or `(text)` for John's own words; `null` on every other item | 4.2 |
 | `tag` | string | no | C7.1 | 4.9 |
 | `notified` | Notified | yes | the item's notification, through Home Assistant or by web push (C1.2, C7.5); `null` until one is sent for it or it joins the summary (C7.8) | 4.2, 9 |
 
@@ -379,6 +380,8 @@ An escape that the form offers and no route carries is present and disabled, wit
 | `marked_read` | `null` | Mark read or Not a question |
 | `done_for_now` | `null` until the agent writes again, and asks where rule 11 judges the chat (C1.8) | a chat closed by John; `chat.parked` while his turn is unfinished |
 | `cleared` | `null` | a notice's condition cleared; or its session ended, or it expired (C1.8, "Currency") |
+| `delivering` | `null` | an answer of John's could not be delivered, and nothing irreversible was sent: it is kept, and the gateway tries again by itself (C8.21) |
+| `undelivered` | `null` | the tries of such an answer ended: its notice says so, and the question does not come back by itself (C8.21) |
 
 ### 1.5 Reasons (§4.7; CC-10)
 
@@ -406,6 +409,7 @@ An escape that the form offers and no route carries is present and disabled, wit
 | `cleared` | `Progress resumed {time}`, `Running again {time}`, `STATUS fresh again {time}`, `Hold ended {time}` |
 | `expired` | `Expired {time}` |
 | `not_sent_restart` | `Not sent: gateway restarted` |
+| `not_delivered` | `Not delivered: {reason}` |
 | `uncertain` | `Uncertain: check the session` |
 | `refused` | `Changed or answered at the terminal; nothing sent` |
 | `not_applied` | `Default applied {HH:MM}Z: {default}; your {key} was not applied` |
@@ -470,7 +474,7 @@ An open Claude poll, as `GET /v1/items/qna:2b3b5c56de32` returns it while the ap
   "form": null, "chat": null,
   "state": "open", "stream": "blocking", "reason": null, "answer": null,
   "marks": {"needs_pane": null, "still_open": false, "reread_at": null, "rereading": false, "returned": false},
-  "notice_action": null, "tag": "2805c8d5d9dfcc11", "notified": null
+  "notice_action": null, "about": null, "tag": "2805c8d5d9dfcc11", "notified": null
 }
 ```
 
@@ -501,7 +505,7 @@ A Positron poll's snapshot, as it travels in an event, from a copy that lacks R6
   "form": null, "chat": null,
   "state": "open", "stream": "blocking", "reason": null, "answer": null,
   "marks": {"needs_pane": null, "still_open": false, "reread_at": null, "rereading": false, "returned": false},
-  "notice_action": null, "tag": "6a1d9e3f0b7c2e45", "notified": null
+  "notice_action": null, "about": null, "tag": "6a1d9e3f0b7c2e45", "notified": null
 }
 ```
 
@@ -807,7 +811,7 @@ data: {"fleet_rev":13,"at":"2026-11-07T22:10:10.000Z"}
   - A hold of 0 takes effect at once, and its id still comes back.
   - A replay (below) whose hold is no longer stored, as one pruned after it was applied, carries `due_at` `null`. The app then shows no Undo and no countdown: an answer settles by its receipt, and any other write ends there.
   - Only the device that placed a hold can cancel it; to any other, it is unknown.
-  - Holds are persisted with their due times. A gateway restart drops every hold still pending, as `dropped` with `Not sent: gateway restarted`, and the item returns to the stream (UX-16).
+  - Holds are persisted with their due times. A gateway restart drops every hold still pending, as `dropped` with `Not sent: gateway restarted`, and the item returns to the stream (UX-16). Since J90 the hold of an answer, and of a Reply, is the exception: the hold is dropped so, but its answer is kept, the item `delivering` and the receipt `retrying` with the cause `restart`, and the gateway tries again by itself; the item does not return to be answered (C8.21).
   - If the item resolves during the hold, the hold is dropped, and the receipt and the strip say why (§6.8).
 - **Idempotency** (§4.9; CC-18).
   - `answer_id`, `message_id` and `resend_id` are keyed by device and id.
@@ -3037,6 +3041,29 @@ A Claude session in Code Mode, the Positron profile's default on hera, asks from
 
 Seen on Claude Code 2.1.329 on 2026-11-30, on a scratch session in Code Mode: the transcript's lines as above, the dialog read at two looks, option 3 chosen by two arrows and Enter, and the virtual result `{"Which colour for the self-test?": "Blue"}`.
 
+### 8.21 An answer that could not be delivered is kept, and tried again (John's decision of 2026-12-01, J90; CC-106)
+
+John: "I only want to ever answer a question on my phone once. I do not want an answered question to come back to me to be answered again." Until this, an answer that could not be delivered, nothing irreversible sent, put its item back in its run with a refused receipt, to be answered again. That is ended: **an answer John gave is kept as his answer.**
+
+**Kept.** Where an answer's delivery fails before anything was entered, its item is `delivering` (C1.4): out of the stream, counted as open, with no reason, its `answer` his, with the receipt `retrying`, whose `code` is the cause and whose line is C11.2's, `Answered {key}, not delivered yet: {reason}; trying again`. The gateway tries again by itself: 5 s, 15 s and 30 s after the first three failed tries and 30 s after each later one, while the next try would begin within 600 s of the first failure. Each try is the whole path of a first one, under the same checks and no fewer: the switches, the session's pause, the record read anew, the same call, the screen looked at, the box read, the pointer seen, the record read again before Enter (C8.15 to C8.20), or R1's own checks (C8.2, C8.8). During a try the item is `sending`, as at a first one. What is kept is in the gateway's store, ids, codes and the cause's line, so a restart goes on with it; a start that finds a kept answer past its 600 s gives it one try more.
+
+**What is kept so**: a tap on a session's own question, Pi's or Claude's (C8.15, C8.16), a step of a call of several (C8.18), John's own words for a question's box (C8.19), a Code Mode session's question (C8.20), each for every cause that ended `Not sent`; an answer or a Reply to a router card that R1 refused with nothing sent, or that was never called (`not_found`, `publishing`, `box_open`, `box_card`, `pane_in_mode`, `router_drift`, the kill switch, the breaker, a `calling` record that could not be written, and R1's refusals that only a bug explains); an answer to a session whose answers are paused when its hold falls due (`target_paused`); a hold that falls due while the kill switch or the breaker stands; and a hold that a start finds pending, or an answer whose executor a stop cut off before any key, cause `restart`: none of these reads `Not sent: gateway restarted` any more, nor is its item given back to be answered (C3.1, UX-16, as amended here).
+
+**The tries end early**, with no word from John, when the answer lands (`recorded`); when the try finds the call answered at the terminal or gone, and closes the item as it always did (`Answered at the terminal`; a card by its row); and when the engine's own rules close the item meanwhile (C1.8), in which case the answer's receipt becomes `undelivered`, `resolved`, `Not delivered: the question was answered or changed; your answer {key} was not applied`. A question that changed is another question: R1's `changed` and `session_changed` leave their card `refused` in its run as before, re-read, with its line; a step of a call of several whose dialog stands at another question puts the item at that question, with `Not sent: the dialog is at another step, which is shown here now` (C8.18). Neither answer is kept.
+
+**No waiting mends** `at_terminal`, a typed answer that the box did not show as typed or that may still stand in it (`draft_mismatch`, `text_left`), a card whose labels differ (`label_mismatch`), a copy without R1, and R8's `always_allow` and R6's `no_text_path`: such an answer is not tried again, and nothing is typed again unseen. Its tries end at once.
+
+**When the tries end**, by the 600 s or at once, the item is `undelivered` (C1.4): out of the stream, its reason `not_delivered`, `Not delivered: {reason}` (C1.5), its answer's receipt `undelivered` with the cause's code and the same line. And ONE notice is raised, `pipe:not-delivered:<n>` (C0.5, C11.8), an event's notice, which never expires: `Your answer {key} to {title} was not delivered: {reason}`, with no title for a session whose title is not shown. It names the answer by its key, `(text)` for John's own words, and holds no word of the question. Its `notice_action` is `undelivered` (C1.1), and it has two acts, each John's own, a signed write on the notice's own id with the body `{"write_id"}` and nothing else, unheld, since neither types anything by itself (C3.3):
+
+- **`POST /v1/items/{notice_id}/redeliver`**: 200 `{"item_id", "state": "delivering"}`, the question's id. The same answer is kept again, its first try at once and its 600 s begun anew.
+- **`POST /v1/items/{notice_id}/reanswer`**: 200 `{"item_id", "state": "open"}`. The question is open again in its run, by his act, to be answered differently; the earlier answer's receipt stands.
+
+Either clears the notice. 404 `not_found` for an id that is no such notice's; 409 `item_changed` where its question is `undelivered` no more; the kill switch and the breaker refuse either as every write. The question does not come back by itself. While it is `undelivered` the engine still watches it: once its call is answered at the terminal, or goes, the item closes as any does, and the notice is cleared, `Running again {time}`, as a gateway notice's condition clears.
+
+**Unchanged.** An Undo inside the hold takes the answer back. An outcome that is uncertain, Enter sent and nothing confirmed, is never sent again. Nothing is typed into a box that was not read. A notification's answer is not held, and is not kept either: one that R1 refuses leaves its card as before, and its notifier sends its outcome's line (C7.9). A choice in a call of several, `chosen`, opens the item at its next question. A steward's question (`stq:`), a declared question (`ask:`) and the held Chat are as they were.
+
+**The audit and the log.** Each failed try that is kept is one `answer-wait` record, `{target, device_id, answer_id, reason, tries}`, the reason the cause's code, beside the executor's own records of the try (C8.2, C8.15); the end of the tries is `answer-undelivered`, of the same form; each of the notice's acts is `answer-redeliver`, with the request's signature, the question as its target and `redeliver` or `reanswer` as its verdict. The log has `answer.retry` and `answer.undelivered`, with the cause and the count, and `answer.wait_ended` for an answer let go. No record and no line holds a word of a question or of an answer.
+
 ## 9. Refresh and builds (§14.3, §14.4; CC-41, CC-42)
 
 The gateway listens only on the LAN and WireGuard addresses, and the refresh script runs on hera, so they talk through files in `~/.local/share/agent-inbox/` (CC-41). Every file is written to a temporary name and renamed into place, mode 0600.
@@ -3299,13 +3326,16 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `refused` | `box_open` (AR1's guard: pi-ask-user's box or Pi's input form is open in the session, over the question, C8.2; and R1's `box_card`, the question being a box's own card whose box is not drawn in the pane, C8.2) | `Not sent: a box is open in the session; answer it there first` |
 | `refused` | `closed` (S2's line) | `Already decided: {decision}` |
 | `refused` | `item_changed` | `Not sent: item changed` |
-| `refused` | `not_sent` (C8.2: the spent `publishing` wait; an `error` or a timeout settled to `pending`; `invalid_choice`, `custom_choice`, `bad_request` and `not_found`, whose reason goes only to the gateway's `router.bug` log; an `expired` answer, whose dialog's own timer left no time for a key; C8.8's `always_allow`; and R1's `pane_in_mode`, the pane in a tmux mode at the answer's read, after which the item is `open` again and can be answered once the pane is out of the mode) | `Not sent` |
+| `refused` | `not_sent` (since J90 an answer or a Reply that ends so is kept and reads `retrying`, or `undelivered`, in its place, C8.21; the line stays that of a Chat and of a step whose dialog stands elsewhere. C8.2: the spent `publishing` wait; an `error` or a timeout settled to `pending`; `invalid_choice`, `custom_choice`, `bad_request` and `not_found`, whose reason goes only to the gateway's `router.bug` log; an `expired` answer, whose dialog's own timer left no time for a key; C8.8's `always_allow`; and R1's `pane_in_mode`, the pane in a tmux mode at the answer's read, after which the item is `open` again and can be answered once the pane is out of the mode) | `Not sent` |
 | `refused` | `router_drift` (C11.1's line) | `Answers paused on router until you approve the refresh` |
 | `not_applied` | | `Default applied {HH:MM}Z: {default}; your {key} was not applied` |
 | `dropped` | `resolved` (the hold of an item that resolved on outside evidence while it waited: `Not sent: ` and C11.1's line for the winner, its first letter lowered and its closing period dropped, as `Not sent: already answered on Discord: {key}`; `Not sent` alone when no winner is known) | `Not sent: already answered at the terminal ({key})` |
-| `dropped` | `restart` (a hold that a start drops; a chat message whose hold a start drops shows the line as its delivery's, C11.4) | `Not sent: gateway restarted` |
+| `dropped` | `restart` (a hold that a start drops, but an answer's or a Reply's, whose answer is kept and reads `retrying`, C8.21; a chat message whose hold a start drops shows the line as its delivery's, C11.4) | `Not sent: gateway restarted` |
 | `dropped` | `revoked` (the hold of a device that the roster no longer holds active when the hold falls due: a revocation voids the device's writes, C3.6) | `Not sent` |
 | `dropped` | `not_sent` (a hold that falls due while the kill switch or the breaker stands, or whose op has no applier; and one whose applier sent nothing, as for an answer its item no longer holds, which leaves `applied` for `dropped`, C2.3; an answer to a session whose answers were paused while its hold waited takes C11.1's `target_paused` line without its period) | `Not sent` |
+| `retrying` | (the code is the cause's, C8.21: an answer of John's that was not delivered is kept, and the gateway tries again by itself; `{reason}` is the cause's line, and `{key}` reads `(text)` for a typed answer) | `Answered {key}, not delivered yet: {reason}; trying again` |
+| `undelivered` | (the code is the cause's: the tries ended, and the answer's notice was raised, C8.21) | `Not delivered: {reason}` |
+| `undelivered` | `resolved` (the question was answered at the terminal, went or changed while the answer waited: the item closes with its own reason, as it would have) | `Not delivered: the question was answered or changed; your answer {key} was not applied` |
 | `cancelled` | | (the strip closes) |
 
 While the strip offers Undo for a held write, the app may draw the line's trailing ` · Undo` segment as the Undo button: it drops exactly that segment, from `receipt.text` as from its own templates, and trims nothing else of any line the gateway composes.
@@ -3456,6 +3486,7 @@ The item's `ask`, by check:
 | `ha-unsent` | `Gateway restarted with {n} unsent notifications`; for one, `Gateway restarted with 1 unsent notification` |
 | `push-down` | `Web push down since {time}` |
 | `pi-unread-<host>` | `Pi and Claude sessions on {host} unread since {time}: ssh failed` (not time-sensitive) |
+| `not-delivered` | `Your answer {key} to {title} was not delivered: {reason}`; for a session whose title is not shown, `Your answer {key} was not delivered: {reason}` (C8.21; its `notice_action` is `undelivered`) |
 
 The four `ha-` notices' episodes (CC-60): `ha-down` is open while C7.9's condition holds, its `{time}` the failure that opened it; `ha-limit` is one episode a UTC day, opened by a report that names the rate limit, its `{n}` the day's count then (C7.4); `ha-refused` is one episode while refusals for the secret, the host or the user come, ended after 24 hours without one, its `{secret, host or user}` one of the words `secret`, `host` and `user` (C7.4); and `ha-unsent` is one event at a start, its `{n}` the notifications found unsent (C7.9). How each ends: `ha-down` is cleared when its condition ends, with C1.5's `Running again {time}`; `ha-limit` at midnight UTC and `ha-refused` after its 24 hours are settled, not cleared, each notice left in the stream until John reads it, as an event's is; and `ha-unsent`, an event, stays until he reads it. An event's notice, and a settled one from its settling, stays a day at most, but for `ha-refused`, which never expires (C1.8's rule 12). All four are time-sensitive; `ha-down` alone is never sent to Home Assistant (C7.8).
 
@@ -3862,3 +3893,4 @@ Each of these settles a shape the design left to the builder (§18). Each sectio
 - **CC-103.** The gateway answers a session's own call of several questions a question at a time (C8.18; John's word of 2026-11-30): a Claude call of two to four questions and a Pi batch, each question one that one choice answers, is one item and a Form, its step kept in `meta.native_forms`; a question's tap chooses one option and is proved on the screen (`sent`, `chosen`, `✓ Chosen {n} of {m}`, the item back open at the next step); a dialog that stands elsewhere than the item gets no key, and the item is put there (`other_step`); the last tap submits from the review, which the session's record alone confirms; never a digit to Claude Code, Tab, Escape, Cancel, or a submit with a question skipped.
 - **CC-104.** The gateway types John's own answer into a session's question (C8.19, C3.3; John's word of 2026-11-30): the Reply of the item of a call of one question that the inbox answers and whose box has the row `Type something.` is enabled via `native-text`; one line of 1 to 500 characters, typed as John wrote it or refused (`unseen_text`, `secret_text`), never through a shell; the row is reached by keys that submit nothing, the text must be seen there before Enter, and is erased or said to stand where it is not; the record confirms it with the text exactly; Escape is never sent.
 - **CC-105.** A Code Mode Claude session's question is read from the terminal's screen (C8.20, C8.14; John's word of 2026-11-30): the transcript's reading carries the dispatch, a `REPL` call that asks, unfinished; the reader looks at such a session's pane once a round, with no key, and keeps the dialog as the pending question only at the second look that shows the same one, and only where the script's code holds its question, header and labels verbatim; the item says `Read from the terminal's screen`, takes no typed answer, and is answered by C8.16's arrows and Enter, the transcript's virtual result the only confirmation; several questions, several choices, previews and words built from variables are refused and left to the director's card.
+- **CC-106.** An answer that could not be delivered is kept, and tried again (C8.21, C1.4, C11.2; John's decision of 2026-12-01, J90): the item `delivering`, the receipt `retrying`, the gateway's own tries for 600 s, then `undelivered` and one notice, `not-delivered`, with two acts, `redeliver` and `reanswer`. It replaces the return of a refused answer's item to its run (C8.2, C8.15 to C8.20) and the drop `Not sent: gateway restarted` of an answer's hold at a start (C3.1, UX-16).

@@ -14,7 +14,7 @@ from agent_inbox.engine import Engine
 from agent_inbox.shape.cards import join_claude, shape_card
 from agent_inbox.shape.steward import shape_steward_question
 from tests.fakes import FakeSources
-from tests.helpers import run, client_for, signed, make_ctx, enrol, fake_runner, real_launcher, router_row
+from tests.helpers import run, client_for, signed, make_ctx, enrol, fake_runner, real_launcher, router_row, kept_as
 
 FIX = Path(__file__).parent / "fixtures"
 NOW = 1794090010
@@ -775,13 +775,13 @@ def test_an_answer_whose_target_is_paused_when_its_hold_falls_due_is_sent_nothin
                 ctx.switches.note_refusal("0a1b2c3d-1794000000", NOW)
             await ctx.holds.tick(NOW + 4)
     run(go())
-    line = "Answers to ares-pipeline paused after a refusal: check the terminal"
-    not_sent = {"state": "dropped", "code": "not_sent", "text": line, "at": ts(NOW)}
+    # Sent nothing, and kept as his answer until the pause ends (C8.21; J90): never back to be answered again
     item = stored(ctx)
-    assert routed(ctx) == [] and (item["state"], item["stream"], item["answer"]["receipt"]) == (
-        "open", "blocking", not_sent)
-    assert json.loads(answers(ctx)[0]["receipt"]) == not_sent
-    assert ctx.db.execute("SELECT state FROM holds").fetchone()["state"] == "dropped"
+    kept = json.loads(answers(ctx)[0]["receipt"])
+    assert routed(ctx) == [] and item["answer"]["receipt"] == kept
+    assert (item["state"], item["stream"], item["reason"]) == kept_as(kept, "target_paused")
+    assert kept["text"] == "Answered 1, not delivered yet: answers to this session are paused; trying again"
+    assert ctx.db.execute("SELECT state FROM holds").fetchone()["state"] == "applied"  # its hold took effect: kept
 
 def test_the_first_accepted_answers_record_says_it_is_no_replay(tmp_path):
     ctx, d, _ = setup(tmp_path)
@@ -826,7 +826,9 @@ def test_a_condition_that_ends_with_a_unicode_line_end_is_malformed(tmp_path, en
 
 @pytest.mark.parametrize("end,receipt", [
     ("undo", {"state": "cancelled", "code": None, "text": None}),
-    ("restart", {"state": "dropped", "code": "restart", "text": "Not sent: gateway restarted"})])
+    # a start drops the hold, and the answer is kept and tried again (C8.21; J90)
+    ("restart", {"state": "retrying", "code": "restart",
+                 "text": "Answered 1, not delivered yet: the gateway restarted; trying again"})])
 def test_an_answer_undone_or_dropped_at_a_restart_replays_through_the_call_with_that_receipt(tmp_path, end, receipt):
     ctx, d, _ = setup(tmp_path)
     async def go():

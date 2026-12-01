@@ -77,7 +77,7 @@ from agent_inbox.routercopy import CopyGuard
 from agent_inbox.sources import LiveSources
 from agent_inbox.store import get_messages, put_message
 from agent_inbox.tlsid import ensure_tls, leaf_pin, server_context
-from tests.helpers import (CTX_NOW, b64url, enrol, fake_runner, fixture_sources, make_router_db, point_of,
+from tests.helpers import (CTX_NOW, b64url, enrol, fake_runner, fixture_sources, kept_as, make_router_db, point_of,
                            router_store_of, sign_headers)
 from tests.test_discussion_chat import CHAT, DISC, chat
 from tests.test_steward_answers import STQ, cut_off_send, in_flight
@@ -358,11 +358,11 @@ def test_a_held_item_that_no_pending_hold_names_is_uncertain_and_one_a_hold_name
     applied = ctx.holds.place(DEVICE, "answer", CARD, 0, T0, answer_id=ANSWER_ID)
     ctx.db.execute("UPDATE holds SET state = 'applied' WHERE hold_id = ?", (applied["hold_id"],))
     assert run(startup(ctx))["holds_dropped"] == 1
-    assert get_item(ctx.db, "qna:000000000001")["reason"]["code"] == "not_sent_restart"
+    assert get_item(ctx.db, "qna:000000000001")["reason"]["code"] == "not_sent_restart"  # a hold that names no answer
+    # The card's hold held an answer of John's: the item does not come back, and the answer is kept (C8.21; J90)
     item = get_item(ctx.db, CARD)
-    restarted = {"state": "dropped", "code": "restart", "text": "Not sent: gateway restarted", "at": ts(T0)}
-    assert (item["state"], item["stream"], item["reason"]["code"], item["answer"]["receipt"], receipt_of(ctx)) == (
-        "open", "blocking", "not_sent_restart", restarted, restarted)
+    assert (item["state"], item["stream"], item["reason"]) == kept_as(receipt_of(ctx), "restart")
+    assert item["answer"]["receipt"] == receipt_of(ctx) and item["state"] == "delivering"
     assert records(ctx, "hold-uncertain") == []
     record = records(ctx, "hold-drop")[-1]  # §12.9: the answer's trail goes on past its hold-apply
     assert (record["hold_id"], record["hold_op"], record["target"], record["answer_id"], record["code"]) == (
@@ -1083,7 +1083,9 @@ def test_the_wind_down_runs_though_the_runners_cleanup_fails(tmp_path, monkeypat
     # amended for M21, M28 and M43 of the whole-branch review: the engine's tick settles the messages left `sending`,
     # so the one-shot loop that did so once is gone; and for M25 and M69: the listeners' retry is a loop of its own;
     # and for the dashboard's Task 9: the fleet collector's loop, agent-mail's two reads
-    assert wound == [dict.fromkeys(("engine", "catalog", "fleet", "holds", "minute", "hour", "listeners"), False)]  # each ended
+    # and for J90: the loop of the tries of the answers that were not delivered (C8.21)
+    assert wound == [dict.fromkeys(("engine", "catalog", "fleet", "holds", "redelivery", "minute", "hour", "listeners"),
+                                   False)]  # each ended
 
 
 # M7 of the notifier's whole-branch review: the tasks that carry the answers and the replies accepted from a
@@ -1450,8 +1452,12 @@ def test_a_card_with_no_call_in_flight_at_the_stop_is_not_sent_exactly_and_takes
     before = records(ctx, "router-call")
     run(startup(ctx))
     item = get_item(ctx.db, CARD)
-    not_sent = {"state": "refused", "code": "not_sent", "text": "Not sent", "at": ts(T0)}
-    assert (item["state"], item["answer"]["receipt"], receipt_of(ctx)) == (state, not_sent, not_sent)  # or follows
+    if state == "refused":  # nothing was sent, and the row is still open: the answer is kept (C8.21; J90)
+        assert (item["state"], item["stream"], item["reason"]) == kept_as(receipt_of(ctx), "not_sent")
+        assert item["answer"]["receipt"] == receipt_of(ctx) and item["state"] == "delivering"
+    else:  # the row went on without the answer: Not sent, and the item follows its row
+        not_sent = {"state": "refused", "code": "not_sent", "text": "Not sent", "at": ts(T0)}
+        assert (item["state"], item["answer"]["receipt"], receipt_of(ctx)) == (state, not_sent, not_sent)
     assert records(ctx, "router-call") == before  # no call was cut off, so none is recorded as one
 
 

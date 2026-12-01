@@ -22,10 +22,12 @@ from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.pinative import Reading, judge
 from agent_inbox.readers.run import RunResult, TextResult, run_json
 from agent_inbox.shape.piask import native_id
-from agent_inbox.store import get_item
+from agent_inbox import redelivery
+from agent_inbox.lifecycle import reopen
+from agent_inbox.store import get_item, meta_set, put_item, txn
 from agent_inbox.vocab import NATIVE_NOT_SENT
 from tests.fakes import FakeSources
-from tests.helpers import CTX_NOW, client_for, enrol, make_ctx, run, settled, signed
+from tests.helpers import CTX_NOW, client_for, enrol, kept_as, make_ctx, run, settled, signed
 from tests.piboxes import box, screen
 from tests.test_pinative import PI_UUID, assistant, ask, chosen, entry, header, lines
 from tests.test_pinative import write as write_file
@@ -188,9 +190,26 @@ def made(tmp_path, session=PI, **pane):
     return ctx, scripted, get_item(ctx.db, ID)
 
 
-def answer(ctx, item, choice, *, hold_ms=0, settle=True, **over):
+def given_back(ctx, item):
+    """`item` as the store holds it, open again where an earlier answer to it is kept or was not delivered (C8.21):
+    as the notice's `Answer differently` gives a question back, without the notice and its ten minutes, for a test
+    that answers one question more than once."""
+    stored = get_item(ctx.db, item["id"])
+    if stored is None or stored["state"] not in ("delivering", "undelivered"):
+        return item
+    with txn(ctx.db):
+        waits = redelivery.read_waits(ctx.db)
+        waits.pop(item["id"], None)
+        meta_set(ctx.db, redelivery.WAITS, json.dumps(waits))
+        return put_item(ctx.db, reopen(stored, returned=stored["marks"]["returned"]), ctx.clock.now(), ctx.tag_key)
+
+
+def answer(ctx, item, choice, *, hold_ms=0, settle=True, again=True, **over):
     """The item answered through the signed API by `ctx.device`: `(status, body)`; for a 202 the answer's outcome
-    is waited for unless `settle` is false."""
+    is waited for unless `settle` is false. With `again`, a question whose earlier answer is kept is first given
+    back to be answered (`given_back`)."""
+    if again:
+        item = given_back(ctx, item)
     ctx.answer_id = str(uuid.uuid4())
     body = {"answer_id": ctx.answer_id, "choice": choice, "condition": None, "display_digest": item["display_digest"],
             "given_at": ts(ctx.clock.now()), "hold_ms": hold_ms, "outbox": False, "path": "screen", **over}
@@ -283,8 +302,8 @@ def test_a_session_of_another_host_is_answered_by_one_ssh_command_a_step(tmp_pat
 
 def stopped(ctx, pane, why, keys=()):
     assert pane.keys == list(keys)
-    assert receipt(ctx) == {**receipt(ctx), "state": "refused", "code": "not_sent", "text": NATIVE_NOT_SENT[why]}
-    assert state(ctx) == ("open", "blocking", None)                  # back in its run, to be answered again
+    # Kept as John's answer and tried again by the gateway: never back in its run to be answered again (C8.21)
+    assert state(ctx) == kept_as(receipt(ctx), why)
 
 
 def test_a_call_that_is_pending_no_more_ends_the_answer_as_changed_and_the_item_as_answered_in_the_pane(tmp_path):
@@ -538,9 +557,9 @@ def test_a_stop_after_the_proving_digit_says_where_it_left_the_pointer(tmp_path)
     pane.press = second_dropped
     answer(ctx, item, "1")
     assert pane.keys == ["2", "1"] and pane.selected == 1
-    text = "Not sent: a digit was typed; the pointer was last seen on option 2"
-    assert (receipt(ctx)["code"], receipt(ctx)["text"]) == ("not_sent", text) and len(text) <= 72
-    assert state(ctx) == ("open", "blocking", None)
+    text = "Answered 1, not delivered yet: a digit was typed; the pointer was last seen on option 2; trying again"
+    assert (receipt(ctx)["code"], receipt(ctx)["text"]) == ("moved", text)
+    assert state(ctx) == ("delivering", None, None)                  # kept, and tried again (C8.21)
     assert [(one["status"], one["reason"], one.get("pointer"), one.get("digits")) for one in records(ctx)[1:]] == [
         ("not_sent", "moved", 2, 2)]
     # And the same where the looks after the second digit fail: option 2 is where it was last seen.
@@ -790,7 +809,8 @@ def test_a_breaker_that_trips_while_the_answer_is_held_drops_it_untyped(tmp_path
     ctx.switches._trip("test", ctx.clock.now())
     ctx.clock.advance(6)
     run(ctx.holds.tick(ctx.clock.now()))
-    assert pane.calls == [] and receipt(ctx)["state"] == "dropped" and state(ctx) == ("open", "blocking", None)
+    # dropped untyped, and kept as his answer until the breaker is cleared (C8.21; J90)
+    assert pane.calls == [] and state(ctx) == kept_as(receipt(ctx), "breaker_tripped")
 
 
 def test_the_device_rate_bounds_it_as_every_typed_answer(tmp_path):
@@ -919,10 +939,10 @@ def test_an_answer_cut_off_before_a_key_is_not_sent_and_one_cut_off_after_is_unc
     run(cut(lambda argv: argv[2] == "display-message"))              # at the first look: nothing was typed
     stuck = get_item(ctx.db, ID)
     assert stuck["state"] == "sending" and not native._SENDING
-    assert settle_cut_off(ctx, stuck, ctx.clock.now()) == "refused"
-    assert state(ctx) == ("open", "blocking", None) and receipt(ctx)["code"] == "not_sent" and pane.keys == []
-    assert receipt(ctx)["text"] == NATIVE_NOT_SENT["unbegun"]
+    assert settle_cut_off(ctx, stuck, ctx.clock.now()) == "retrying"     # nothing was typed: kept for another try
+    assert state(ctx) == kept_as(receipt(ctx), "unbegun") and pane.keys == []
     pane.targets = []
+    given_back(ctx, get_item(ctx.db, ID))                            # answered anew, by John's own act
     run(cut(lambda argv: argv[-1] == "Enter"))                       # at Enter: the digit went, and who knows more
     stuck = get_item(ctx.db, ID)
     assert stuck["state"] == "sending" and pane.keys == ["2"]
@@ -963,7 +983,7 @@ def test_the_engines_tick_settles_an_answer_that_was_cut_off(tmp_path):
     told = []
     ctx.engine.listeners.append(lambda item_id, winner: told.append(item_id))
     run(ctx.engine.tick())
-    assert state(ctx) == ("open", "blocking", None) and receipt(ctx)["code"] == "not_sent" and told == [ID]
+    assert state(ctx) == kept_as(receipt(ctx), "unbegun") and told == [ID]
     assert pane.keys == []
 
 
@@ -972,7 +992,7 @@ def test_a_start_settles_an_answer_that_a_stop_cut_off(tmp_path):
     ctx, pane, item = made(tmp_path)
     cut_at_first_look(ctx, pane)
     server._settle_native_answers(ctx, ctx.clock.now())
-    assert state(ctx) == ("open", "blocking", None) and receipt(ctx)["code"] == "not_sent" and pane.keys == []
+    assert state(ctx) == kept_as(receipt(ctx), "unbegun") and pane.keys == []
 
 
 def test_an_answer_that_its_executor_still_holds_is_left_to_it(tmp_path):
@@ -983,6 +1003,6 @@ def test_an_answer_that_its_executor_still_holds_is_left_to_it(tmp_path):
     try:
         assert settle_cut_off(ctx, stuck, ctx.clock.now()) is None and state(ctx)[0] == "sending"
         ctx.clock.advance(native.SENDING_BOUND_S + 1)                # but not for ever
-        assert settle_cut_off(ctx, stuck, ctx.clock.now()) == "refused"
+        assert settle_cut_off(ctx, stuck, ctx.clock.now()) == "retrying"
     finally:
         native._SENDING.clear()

@@ -142,7 +142,8 @@ _LEAVING = ("held", "sending")  # the states that a form's later tab takes an it
 _MENU_SUBSTATE = "interactive-menu"  # agent-deck's substate of a session whose pane shows a menu (§4.3 row 19)
 _REDETECTED = "resolved_elsewhere"  # the state of a missed menu that closed; a new one in its session reopens it
 _STEWARD_PANE = re.compile(rf"local/conductor-({STEWARD.pattern})")  # a steward's own conductor session (UX-7, SEC-5)
-_IN_FLIGHT = ("held", "sending", "awaiting_confirmation")  # an answer on its way: the item keeps its escapes (C1.2)
+# An answer on its way, kept for another try among them, or not delivered (C8.21): the item keeps its escapes (C1.2)
+_IN_FLIGHT = ("held", "sending", "awaiting_confirmation", "delivering", "undelivered")
 # The statuses of a row under the policy's reply that the history takes no approval from (C8.1): `expired`, no Enter
 # sent, and `submitting`, the router still at its walk, which may yet end `expired`
 _UNAPPROVED = (EXPIRED, "submitting")

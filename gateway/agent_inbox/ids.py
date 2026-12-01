@@ -51,7 +51,7 @@ PATTERNS = (ITEM_ID, SESSION_ID, STEWARD, CHANNEL, QID, UUID4, DEVICE_ID, KEY_ID
 # a remote (C8.13).
 PIPE_CHECKS = ("scanner-silent", "host-<host>", "router-drift", "router-changed", "refresh-failed", "build-unapproved",
                "reconcile", "answer-unsigned", "not-applied", "breaker", "roster-unseen", "ha-down", "ha-limit",
-               "ha-refused", "ha-unsent", "push-down", "pi-unread-<host>")
+               "ha-refused", "ha-unsent", "push-down", "pi-unread-<host>", "not-delivered")
 
 
 def new_uuid() -> str:

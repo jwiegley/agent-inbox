@@ -87,7 +87,10 @@ ENDED_MOST = 500  # and no more of them than this: the oldest are dropped
 # that took its place has gone, and a read that said `none` wrongly, as where the directory's newest file was for a
 # moment another Pi process's while the box stood open, is followed by one that shows the same call pending again.
 _BACK_FROM = ("superseded", "answered_in_pane")
-_ON_ITS_WAY = ("held", "sending")  # the states of a call's item while John's answer to it is on its way (C8.15)
+# The states of a call's item while John's answer to it is on its way (C8.15), kept for another try among them, and
+# once its tries have ended (C8.21): it is still the row of the session's box.
+_ON_ITS_WAY = ("held", "sending", "delivering", "undelivered")
+_KEPT = ("delivering", "undelivered")  # of those, the two that the session's own record may still close (rule 13)
 
 
 def is_native(item: dict) -> bool:
@@ -323,7 +326,8 @@ class NativeAsks:
             and not _card_is_row(item, [card]) for item in open_items(self.ctx.db))
 
     def _native_evidence(self, snap: Snapshot) -> list[dict]:
-        """Rule 13: each call's item that is `open` in the stream, closed `Answered at the terminal`, with the pane as
+        """Rule 13: each call's item that is `open` in the stream, or whose answer is kept for another try or
+        was not delivered (`delivering`, `undelivered`; C8.21), closed `Answered at the terminal`, with the pane as
         its winner, once this tick's reading of its session shows its call pending no more; closed `superseded`
         while its call is pending and a router card is the row of its session's box (`_card_is_row`); and closed
         `Session ended`, whatever
@@ -335,7 +339,8 @@ class NativeAsks:
         cards = _cards(items)
         for item in items:
             try:
-                if not is_native(item) or item["state"] != "open" or item["stream"] is None:
+                if not is_native(item) or not ((item["state"] == "open" and item["stream"] is not None)
+                                               or item["state"] in _KEPT):
                     continue
                 session_id = item["asker"]["session_id"]
                 if self._over(item["id"]):  # the process that held the box ended (`_note_halted`)

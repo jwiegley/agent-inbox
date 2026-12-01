@@ -38,8 +38,8 @@ from agent_inbox.server import startup
 from agent_inbox.shape.escapes import card_escapes
 from agent_inbox.store import events_after, get_item, put_item, put_message, txn
 from tests.fakes import FakeSources
-from tests.helpers import (CTX_NOW, client_for, enrol, make_ctx, open_ids, router_row, run, set_capabilities, signed,
-                           until)
+from tests.helpers import (CTX_NOW, client_for, enrol, kept_as, make_ctx, open_ids, router_row, run,
+                           set_capabilities, signed, until)
 
 NOW = int(CTX_NOW)
 WORKER = "0a1b2c3d-1794000000"  # hera's ares-pipeline, a session of no conductor's, which the fixture fleet lists
@@ -644,10 +644,15 @@ def test_a_write_whose_session_is_paused_when_its_hold_falls_due_is_sent_nothing
     for _ in range(3):
         ctx.switches.note_refusal(WORKER, CTX_NOW)
     run(ctx.holds.tick(CTX_NOW + 4))
-    not_sent = {"state": "dropped", "code": "not_sent", "text": PAUSED, "at": ts(CTX_NOW)}
     item = get_item(ctx.db, MENU_ID)
+    assert ctx.programs.calls == []
+    if op == "reply":  # John's own words for the question are kept as an answer is (C8.21; J90)
+        assert (item["state"], item["stream"], item["reason"]) == kept_as(item["answer"]["receipt"], "target_paused")
+        assert answers_receipt(ctx, d) == (op, item["answer"]["receipt"])
+        return
+    not_sent = {"state": "dropped", "code": "not_sent", "text": PAUSED, "at": ts(CTX_NOW)}
     assert (item["state"], item["stream"] is not None, item["answer"]["receipt"]) == ("open", True, not_sent)
-    assert answers_receipt(ctx, d) == (op, not_sent) and ctx.programs.calls == []
+    assert answers_receipt(ctx, d) == (op, not_sent)
     assert holds(ctx) == [{"op": op, "target": MENU_ID, "state": "dropped"}]
 
 

@@ -206,7 +206,39 @@ RECEIPTS: dict[tuple[str, str | None], str] = {
     ("dropped", "restart"): "Not sent: gateway restarted",
     ("dropped", "revoked"): "Not sent",  # C11.2: the hold of a device revoked meanwhile
     ("dropped", "not_sent"): "Not sent",  # C11.2: an applier that sent nothing (the coordinator's ruling on Task 33, in 35c)
+    # An answer of John's that could not be delivered is kept, and the gateway tries again by itself (C8.21; John's
+    # decision of 2026-12-01, J90): its receipt while it waits, the code its cause's (`NOT_DELIVERED`); once the
+    # tries have ended, with the same code; and once the question was answered or changed meanwhile.
+    ("retrying", None): "Answered {key}, not delivered yet: {reason}; trying again",
+    ("undelivered", None): "Not delivered: {reason}",
+    ("undelivered", "resolved"): "Not delivered: the question was answered or changed; your answer {key} was not applied",
 }
+# C8.21, C11.2: why an answer was not delivered, by its cause, the code that its receipt and its records carry: the
+# native executors' own (NATIVE_NOT_SENT's lines without their head), the router's refusals that sent nothing, a
+# pause, and a restart. `{n}` is the row that the pointer was last seen on. A cause that has no line here takes
+# NOT_DELIVERED_PLAIN.
+NOT_DELIVERED: dict[str, str] = {
+    **{cause: text.removeprefix("Not sent: ") for cause, text in NATIVE_NOT_SENT.items()},
+    "restart": "the gateway restarted",
+    "target_paused": "answers to this session are paused",
+    "writes_disabled": "answers are switched off",
+    "breaker_tripped": "answers are paused: the breaker tripped",
+    "host_unreachable": "the session's host cannot be reached",
+    "not_found": "the router does not hold this question",
+    "publishing": "the question is still being posted",
+    "box_open": "a box is open in the session",
+    "box_card": "a box is open in the session",
+    "pane_in_mode": "the session's terminal is scrolled back",
+    "router_drift": "answers are paused on the router until you approve the refresh",
+    "label_mismatch": "the labels differ; answer at the terminal",
+    "draft_mismatch": "the typed text did not match; nothing was entered",
+    "copy_lacks_r1": "the router cannot answer this; answer at the terminal",
+}
+NOT_DELIVERED_PLAIN = "nothing was sent"
+# C8.21: the causes that no waiting mends, or under which nothing is typed again unseen: the answer is not tried
+# again, and its notice is raised at once.
+NOT_DELIVERED_FINAL = frozenset({"at_terminal", "draft_mismatch", "text_left", "label_mismatch", "copy_lacks_r1",
+                                 "always_allow", "no_text_path"})
 # C11.0's `held` lines without their title, keyed by the held receipt's code as RECEIPTS is: a strip for a Positron
 # item, whose title no stored or pushed form carries (C1.6; the ruling self3140-5), and for an item whose asker has
 # none to show.
@@ -243,6 +275,7 @@ REASONS: dict[str, tuple[str, ...]] = {
     "cleared": ("Progress resumed {time}", "Running again {time}", "STATUS fresh again {time}", "Hold ended {time}"),
     "expired": ("Expired {time}",),
     "not_sent_restart": ("Not sent: gateway restarted",),
+    "not_delivered": ("Not delivered: {reason}",),  # C8.21: the tries of an answer of John's ended (J90)
     "uncertain": ("Uncertain: check the session",),
     "refused": ("Changed or answered at the terminal; nothing sent",),
     "not_applied": ("Default applied {hhmm}Z: {default}; your {key} was not applied",),
@@ -309,6 +342,7 @@ NOTICE_ASKS: dict[str, str] = {
     "reconcile": "Reconciliation: {n} pages reached Discord but not the app",
     "answer-unsigned": "An answer was recorded in your {name}'s name that it did not send",
     "not-applied": "Default applied after your answer: {q_id}, your {key} was not applied",
+    "not-delivered": "Your answer {key} to {title} was not delivered: {reason}",  # C8.21 (J90)
     "breaker": "Answers paused: the breaker tripped ({cause})",
     "roster-unseen": "A device you did not approve is enrolled: {name}",
     "ha-down": "Notifications down: Home Assistant unreachable since {time}",
@@ -320,6 +354,10 @@ NOTICE_ASKS: dict[str, str] = {
     # remote; keyed for `pi-unread-<host>`, the check's name from when it read Pi's alone
     "pi-unread": "Pi and Claude sessions on {host} unread since {time}: ssh failed",
 }
+# C11.8, C8.21: `not-delivered`'s ask for an answer to a session whose title is not shown, a Positron session's.
+NOT_DELIVERED_UNTITLED = "Your answer {key} was not delivered: {reason}"
+# C8.21: what stands for `{key}` in the lines of a typed answer that was not delivered, as C1.5's `Answered (text)`.
+TEXT_KEY = "(text)"
 # C11.8: the ask of a notice whose `{n}` is 1, for each check whose row gives that form.
 NOTICE_ASKS_ONE: dict[str, str] = {
     "ha-unsent": "Gateway restarted with 1 unsent notification",

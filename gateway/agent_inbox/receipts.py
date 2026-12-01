@@ -17,7 +17,9 @@ import sqlite3
 from agent_inbox.clock import ts
 from agent_inbox.vocab import RECEIPTS, line
 
-_UNSETTLED = ("held", "sending")  # the receipts of an answer still on its way, which `record_receipt` may be kept to
+# The receipts of an answer still on its way, which `record_receipt` may be kept to: `retrying` is that of one kept
+# for another try (C8.21).
+_UNSETTLED = ("held", "sending", "retrying")
 
 # The pseudo device (C0.5, C7.7): the `device_id` under which `answers` keeps an answer or a reply that John gave from
 # a notification, which no enrolled device signed. It is never a row of `devices`.

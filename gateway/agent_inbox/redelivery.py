@@ -1,0 +1,317 @@
+"""An answer of John's that could not be delivered is kept, and tried again (the contracts' C8.21; John's decision
+of 2026-12-01, J90: "I only want to ever answer a question on my phone once").
+
+Until this, an answer that its executor could not deliver, nothing irreversible sent, put its item back in the
+stream to be answered again. Now the answer is kept as his: the item is `delivering`, out of the stream, its
+answer's receipt `retrying` with the cause's code, and the gateway tries again by itself, each try the whole path
+of a first one, under the same checks: the record read anew, the same call, the box read, the pointer seen.
+
+- **`keep`** is what an executor, an applier or the hold manager calls where it would have put the item back: it
+  keeps the answer for another try, DELAYS_S after each of the first failures and EVERY_S after each later one,
+  while the next try would begin within WINDOW_S of the first failure. Past that, and at once for a cause that no
+  waiting mends (`vocab.NOT_DELIVERED_FINAL`), the tries end: the item is `undelivered`, with the reason
+  `not_delivered`, and ONE notice is raised, `pipe:not-delivered:<n>`, whose `notice_action` is `undelivered`.
+- **`Redelivery.tick`** begins each try that is due, by the sender of the answer's op (`SENDERS`, which the
+  writes register, as the hold manager's appliers are registered), and lets go of each answer whose item has
+  left `delivering` and `undelivered` by any other hand: delivered, answered at the terminal, gone, superseded.
+  Such an answer's receipt, while it still reads `retrying` or `undelivered`, says that the question was answered
+  or changed and the answer not applied, and its notice is cleared.
+- **`redeliver`** and **`reanswer`** are the notice's two acts, John's own: the same answer tried again for
+  another WINDOW_S, the first try at once; or the question open again in its run, to be answered differently.
+
+What is kept is in the store's `meta` (WAITS), by the item's id, ids and codes and the cause's line, never a word
+of a question or of an answer, so that a restart goes on with it. A wait that a start finds past its window is
+given one try more before it ends. Each failed try is one `answer-wait` record and one `answer.retry` line of the
+log, by its cause; the end of the tries is `answer-undelivered` and `answer.undelivered`.
+
+Unchanged: an Undo inside the hold takes the answer back; an outcome that is uncertain, Enter sent and nothing
+confirmed, is never sent again; nothing is typed into a box that was not read; and a question that was answered
+at the terminal, or that changed, closes as it did, by the try that finds it so or by the engine's own rules.
+"""
+import asyncio
+import json
+import sqlite3
+from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING
+
+from agent_inbox.audit import append_audit, audit_body
+from agent_inbox.lifecycle import close, delivering, reopen, stream_of
+from agent_inbox.logrule import log_event
+from agent_inbox.receipts import holds_answer, new_receipt, record_receipt, with_receipt
+from agent_inbox.shape import escapes
+from agent_inbox.shape.pages import shape_pipe
+from agent_inbox.store import get_item, meta_get, meta_set, put_item, txn
+from agent_inbox.vocab import (NOT_DELIVERED, NOT_DELIVERED_FINAL, NOT_DELIVERED_PLAIN, NOT_DELIVERED_UNTITLED,
+                               NOTICE_ASKS, RECEIPTS, TEXT_KEY, GatewayError, line)
+
+if TYPE_CHECKING:  # the context's own module needs nothing of this one
+    from agent_inbox.context import Context
+
+WAITS = "answer_waits"  # meta's key: by item id, what `_wait` makes, oldest first
+DELAYS_S = (5.0, 15.0, 30.0)  # how long after each of the first failed tries the next one begins
+EVERY_S = 30.0  # and after each later one
+WINDOW_S = 600.0  # no try begins later than this after the first failure
+POLL_S = 1.0  # `run` looks for tries due this often
+CHECK = "not-delivered"  # the notice's check (C0.5, C11.8)
+ACTION = "undelivered"  # and its `notice_action` (C1.1)
+AUDIT_WAIT, AUDIT_END, AUDIT_ACT = "answer-wait", "answer-undelivered", "answer-redeliver"
+OPS = ("answer", "reply")  # the ops whose answer is kept: a tap, and John's own words typed into a question's box
+_KEPT = ("delivering", "undelivered")  # the states of an item while its answer is kept here
+
+# How an op's answer is sent again: `SENDERS[op](ctx, wait)`, a coroutine function that takes the item out of
+# `delivering` and awaits its executor, as the op's applier does for a hold (`appliers.HOLD_APPLIERS`). The
+# writes register them, so that this module imports no part of the web layer.
+SENDERS: dict[str, Callable[["Context", dict], Awaitable[object]]] = {}
+
+
+def read_waits(db: sqlite3.Connection) -> dict[str, dict]:
+    """Every answer that is kept, by its item's id, oldest first. A value out of its form keeps none."""
+    try:
+        kept = json.loads(meta_get(db, WAITS) or "{}")
+    except ValueError:
+        return {}
+    return {key: one for key, one in kept.items() if isinstance(one, dict)} if isinstance(kept, dict) else {}
+
+
+def _save(db: sqlite3.Connection, waits: dict[str, dict]) -> None:
+    meta_set(db, WAITS, json.dumps(waits, sort_keys=True))
+
+
+def reason_of(cause: str, n: int | None = None) -> str:
+    """The line of `cause` (`vocab.NOT_DELIVERED`), `n` the row that the pointer was last seen on where the line
+    names one."""
+    return NOT_DELIVERED.get(cause, NOT_DELIVERED_PLAIN).format(n=n)
+
+
+def _key(item: dict) -> str:
+    """What the lines call the item's answer: its option's key, or `(text)` for John's own words."""
+    answer = item["answer"] or {}
+    return TEXT_KEY if answer.get("text") is not None or answer.get("choice") is None else str(answer["choice"])
+
+
+def _op(item: dict) -> str:
+    return "reply" if (item["answer"] or {}).get("text") is not None else "answer"
+
+
+def keep(ctx: "Context", item: dict, answer: dict, cause: str, now: float, *, n: int | None = None) -> dict:
+    """Keep `answer`, the write of the answer that `item` holds (its `device_id`, `answer_id` and, where it has
+    one, its `hold_id`), which was not delivered for `cause`, for another try, or end its tries (the module's
+    docstring): the item written `delivering` or `undelivered`, the receipt on the item and on the answer's row,
+    and the record. In the caller's transaction. The receipt is returned."""
+    db, tz = ctx.db, ctx.cfg.tz
+    device_id, answer_id = answer["device_id"], answer["answer_id"]
+    waits = read_waits(db)
+    kept = waits.pop(item["id"], None)
+    if kept is not None and (kept["device_id"], kept["answer_id"]) != (device_id, answer_id):
+        kept = None
+    first = now if kept is None else kept["first_at"]
+    tries = 1 if kept is None else kept["tries"] + 1
+    delay = DELAYS_S[tries - 1] if tries <= len(DELAYS_S) else EVERY_S
+    reason, key = reason_of(cause, n), _key(item)
+    wait = {"device_id": device_id, "answer_id": answer_id, "hold_id": answer.get("hold_id"), "op": _op(item),
+            "tries": tries, "first_at": first, "next_at": now + delay, "cause": cause, "reason": reason,
+            "notice": None}
+    ended = cause in NOT_DELIVERED_FINAL or now + delay > first + WINDOW_S
+    if ended:
+        out = close(item, "undelivered", "not_delivered", now, tz, reason=reason)
+        out["answer"].update(hold_id=None, due_at=None)
+        receipt = new_receipt("undelivered", cause, line(RECEIPTS[("undelivered", None)], tz, reason=reason), now)
+        wait.update(next_at=None, notice=_raise(ctx, item, key, reason, now))
+    else:
+        out = delivering(item)
+        receipt = new_receipt("retrying", cause,
+                              line(RECEIPTS[("retrying", None)], tz, key=key, reason=reason), now)
+    waits[item["id"]] = wait
+    _save(db, waits)
+    put_item(db, with_receipt(out, device_id, answer_id, receipt), now, ctx.tag_key)
+    record_receipt(db, device_id, answer_id, receipt)
+    append_audit(db, audit_body(AUDIT_END if ended else AUDIT_WAIT, now, device_id=device_id, answer_id=answer_id,
+                                target=item["id"], reason=cause, tries=tries), now)
+    log_event("answer.undelivered" if ended else "answer.retry", target=item["id"], answer=answer_id, cause=cause,
+              tries=tries)
+    return receipt
+
+
+def _raise(ctx: "Context", item: dict, key: str, reason: str, now: float) -> str:
+    """The notice of an answer whose tries ended, raised in the caller's transaction as an event's notice is
+    (`health.Notices.once`): a new episode of CHECK, which ends as it begins. Its id is returned. It names the
+    answer by its key and the session by its title, where the item shows one; never a word of the question."""
+    db = ctx.db
+    title = None if item["positron"] else item["asker"]["title"]
+    ask = (line(NOT_DELIVERED_UNTITLED, ctx.cfg.tz, key=key, reason=reason) if not title
+           else line(NOTICE_ASKS[CHECK], ctx.cfg.tz, key=key, title=title, reason=reason))
+    row = db.execute("SELECT episode FROM checks WHERE name = ?", (CHECK,)).fetchone()
+    episode = 1 if row is None else row["episode"] + 1
+    notice = shape_pipe(CHECK, episode, ask, now, ctx.cfg.name, ACTION)
+    # The question that the notice is about and the answer's key (C1.1's `about`): ids, never a word of either
+    notice["about"] = {"item_id": item["id"], "key": key}
+    notice["stream"] = stream_of(notice)
+    put_item(db, notice, now, ctx.tag_key)
+    db.execute("INSERT INTO checks (name, episode, open, opened_at, cleared_at) VALUES (?, ?, 0, ?, ?) "
+               "ON CONFLICT (name) DO UPDATE SET episode = excluded.episode, open = 0, "
+               "opened_at = excluded.opened_at, cleared_at = excluded.cleared_at", (CHECK, episode, now, now))
+    return notice["id"]
+
+
+def _clear(ctx: "Context", notice_id: str | None, now: float) -> None:
+    """The notice `notice_id`, while it is still in the stream, closed `cleared` as a gateway notice's condition
+    clears (`health.Notices.clear`); in the caller's transaction. One that John marked read keeps its reason."""
+    notice = None if notice_id is None else get_item(ctx.db, notice_id)
+    if notice is not None and notice["stream"] is not None:
+        put_item(ctx.db, close(notice, "cleared", "cleared", now, ctx.cfg.tz, variant=1,
+                               reach=escapes.reach(ctx.db, ctx.catalog, None)), now, ctx.tag_key)
+
+
+def _let_go(ctx: "Context", item_id: str, wait: dict, item: dict | None, now: float) -> None:
+    """An answer whose item is kept here no more: its wait dropped, its notice cleared, and its receipt, while it
+    still says that the answer waits or was not delivered, the line of a question answered or changed meanwhile."""
+    db = ctx.db
+    with txn(db):
+        waits = read_waits(db)
+        if waits.pop(item_id, None) is None:
+            return
+        _save(db, waits)
+        _clear(ctx, wait.get("notice"), now)
+        device_id, answer_id = wait["device_id"], wait["answer_id"]
+        receipt = None if item is None or not holds_answer(item, device_id, answer_id) else item["answer"]["receipt"]
+        if receipt is not None and receipt.get("state") in ("retrying", "undelivered") and item["state"] != "open":
+            told = new_receipt("undelivered", "resolved",
+                               line(RECEIPTS[("undelivered", "resolved")], ctx.cfg.tz, key=_key(item)), now)
+            put_item(db, with_receipt(item, device_id, answer_id, told), now, ctx.tag_key)
+            record_receipt(db, device_id, answer_id, told)
+    log_event("answer.wait_ended", target=item_id, answer=wait["answer_id"],
+              state=None if item is None else item["state"])
+    ctx.bus.notify()
+
+
+def _of_notice(ctx: "Context", notice_id: str) -> tuple[str, dict, dict]:
+    """The item, its wait and the item's id that the notice `notice_id` is of: `not_found` for an id that is no
+    such notice's, `item_changed` where its question is `undelivered` no more."""
+    notice = get_item(ctx.db, notice_id)
+    if notice is None or notice["notice_action"] != ACTION:
+        raise GatewayError("not_found")
+    for item_id, wait in read_waits(ctx.db).items():
+        if wait.get("notice") == notice_id:
+            item = get_item(ctx.db, item_id)
+            if item is not None and item["state"] == "undelivered" \
+                    and holds_answer(item, wait["device_id"], wait["answer_id"]):
+                return item_id, wait, item
+    raise GatewayError("item_changed")
+
+
+def redeliver(ctx: "Context", notice_id: str, sig: dict, now: float) -> dict:
+    """The notice's first act (the module's docstring), for the request whose record keeps `sig`: the answer
+    kept again, its first try due at once and its window begun anew, the notice cleared.
+    `{"item_id", "state": "delivering"}`."""
+    with txn(ctx.db):
+        item_id, wait, item = _of_notice(ctx, notice_id)
+        device_id, answer_id = wait["device_id"], wait["answer_id"]
+        waits = read_waits(ctx.db)
+        waits[item_id] = {**wait, "tries": 0, "first_at": now, "next_at": now, "notice": None}
+        _save(ctx.db, waits)
+        _clear(ctx, notice_id, now)
+        receipt = new_receipt("retrying", wait["cause"], line(RECEIPTS[("retrying", None)], ctx.cfg.tz,
+                                                              key=_key(item), reason=wait["reason"]), now)
+        put_item(ctx.db, with_receipt(delivering(item), device_id, answer_id, receipt), now, ctx.tag_key)
+        record_receipt(ctx.db, device_id, answer_id, receipt)
+        append_audit(ctx.db, audit_body(AUDIT_ACT, now, request_sig=sig, device_id=sig["device_id"], target=item_id,
+                                        answer_id=answer_id, verdict="redeliver"), now)
+    ctx.bus.notify()
+    return {"item_id": item_id, "state": "delivering"}
+
+
+def reanswer(ctx: "Context", notice_id: str, sig: dict, now: float) -> dict:
+    """The notice's second act: the question open again in its run, by John's own act, its earlier answer's
+    receipt left to say that it was not delivered, the wait dropped and the notice cleared.
+    `{"item_id", "state": "open"}`."""
+    with txn(ctx.db):
+        item_id, wait, item = _of_notice(ctx, notice_id)
+        waits = read_waits(ctx.db)
+        waits.pop(item_id, None)
+        _save(ctx.db, waits)
+        _clear(ctx, notice_id, now)
+        put_item(ctx.db, reopen(item, returned=item["marks"]["returned"]), now, ctx.tag_key)
+        append_audit(ctx.db, audit_body(AUDIT_ACT, now, request_sig=sig, device_id=sig["device_id"], target=item_id,
+                                        answer_id=wait["answer_id"], verdict="reanswer"), now)
+    ctx.bus.notify()
+    return {"item_id": item_id, "state": "open"}
+
+
+class Redelivery:
+    """The tries of the answers that are kept (`tick`, `run`): one at a time for each item, begun when due."""
+
+    def __init__(self, ctx: "Context") -> None:
+        self.ctx = ctx
+        self._trying: dict[str, asyncio.Task] = {}  # by item id: the try at work
+        self._begun = False  # whether a tick of this process has run: its first gives each ended window one try
+
+    async def tick(self) -> list[str]:
+        """Let go of each answer whose item is kept no more, and begin each try that is due: the ids of the items
+        whose try was begun. A wait whose item is `sending` is its executor's, or the settle's of one cut off."""
+        db, now = self.ctx.db, self.ctx.clock.now()
+        first, self._begun = not self._begun, True
+        begun = []
+        for item_id, wait in read_waits(db).items():
+            try:
+                item = get_item(db, item_id)
+                held = item is not None and holds_answer(item, wait["device_id"], wait["answer_id"])
+                if not held or item["state"] not in (*_KEPT, "sending"):
+                    _let_go(self.ctx, item_id, wait, item, now)
+                    continue
+                if first and item["state"] == "delivering" and wait["next_at"] is not None \
+                        and now > wait["first_at"] + WINDOW_S:
+                    wait = {**wait, "first_at": now - WINDOW_S + EVERY_S}  # a start past its window: one try more
+                    with txn(db):
+                        waits = read_waits(db)
+                        waits[item_id] = wait
+                        _save(db, waits)
+                if item["state"] != "delivering" or wait["next_at"] is None or wait["next_at"] > now \
+                        or item_id in self._trying or wait["op"] not in SENDERS:
+                    continue
+                task = asyncio.ensure_future(self._try(item_id, wait))
+                self._trying[item_id] = task
+                task.add_done_callback(lambda done, item_id=item_id: self._trying.pop(item_id, None))
+                begun.append(item_id)
+            except Exception as error:  # one answer that cannot be read is not the others'
+                log_event("answer.retry_failed", target=item_id, error=type(error).__name__.lower())
+        return begun
+
+    async def _try(self, item_id: str, wait: dict) -> None:
+        try:
+            await SENDERS[wait["op"]](self.ctx, {"op": wait["op"], "target": item_id, "hold_id": wait["hold_id"],
+                                                 "device_id": wait["device_id"], "answer_id": wait["answer_id"]})
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:  # what it left `sending` is the settle's (`executors.*.settle_cut_off`)
+            log_event("answer.retry_failed", target=item_id, error=type(error).__name__.lower())
+            self._failed(item_id, wait)
+
+    def _failed(self, item_id: str, wait: dict) -> None:
+        """A try that failed before it took its item out of `delivering` counts as one that sent nothing, so that
+        the tries of an answer that cannot even be begun still end, and none is begun again at once."""
+        try:
+            with txn(self.ctx.db):
+                item = get_item(self.ctx.db, item_id)
+                if item is not None and item["state"] == "delivering" \
+                        and holds_answer(item, wait["device_id"], wait["answer_id"]):
+                    keep(self.ctx, item, wait, "not_sent", self.ctx.clock.now())
+            self.ctx.bus.notify()
+        except Exception as error:
+            log_event("answer.retry_failed", target=item_id, error=type(error).__name__.lower())
+
+    async def settled(self) -> None:
+        """Wait for the tries at work to end: for the tests, and for the wind-down."""
+        while self._trying:
+            await asyncio.gather(*list(self._trying.values()), return_exceptions=True)
+
+    async def run(self, stop: asyncio.Event) -> None:
+        """`tick` every POLL_S until `stop` is set; a tick that fails is logged, and the next looks again."""
+        while not stop.is_set():
+            try:
+                await self.tick()
+            except Exception as error:
+                log_event("answer.retry_failed", error=type(error).__name__.lower())
+            try:
+                await asyncio.wait_for(stop.wait(), POLL_S)
+            except TimeoutError:
+                pass

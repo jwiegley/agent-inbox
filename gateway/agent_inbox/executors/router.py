@@ -62,7 +62,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from agent_inbox import copycaps, routercopy
+from agent_inbox import copycaps, redelivery, routercopy
 from agent_inbox.audit import CALLING, Call, append_audit, audit_body, last_call
 from agent_inbox.clock import parse_ts, ts
 from agent_inbox.context import Context
@@ -168,6 +168,7 @@ class _Outcome:
     rereading: bool = False  # the item marked re-reading (UX-15): `session_changed`, `no_text_path`
     status: str | None = None  # R1's status when its own reply settled the outcome; None for anything else
     body_typed: bool | None = None  # a No, then chat's text typed by R8, as its reply or its row says; None unknown
+    cause: str | None = None  # why nothing was sent, where the receipt's code does not say: R1's own reason (C8.21)
 
 
 @dataclass(frozen=True)
@@ -184,7 +185,7 @@ _NOT_SENT = _Outcome("refused", "not_sent", "refused")  # nothing was sent, and 
 # A copy approved before R1 landed handled nothing (`_LACKS_R1`): Not sent, with C11.1's `needs_pane` line, as an item's
 # own fields carry it, so that John answers in the pane until a copy with R1 is approved (the residual round's ruling on
 # F1's runtime diagnostics).
-_COPY_LACKS_R1 = _Outcome("refused", "not_sent", "refused", text=ANSWER_IN_PANE)
+_COPY_LACKS_R1 = _Outcome("refused", "not_sent", "refused", text=ANSWER_IN_PANE, cause="copy_lacks_r1")
 _LEFT = _Outcome("refused", "not_sent", None)  # nothing was sent, and the row went on without the answer: it follows
 _CHANGED = _Outcome("refused", "changed", None)  # the row went on with no reply after a call that told nothing
 _ROW_SETTLES = _Outcome(None, None, None)  # in flight: neither the receipt nor the item moves until the row settles
@@ -416,7 +417,8 @@ async def _carry(ctx: Context, item: dict, write: dict, payload: dict) -> _Outco
             if reply is None:
                 return _NOT_SENT
     except GatewayError as refusal:  # not allowed through the copy: R1 not called, or not called again after publishing
-        return _Outcome("refused", "router_drift" if refusal.code == "router_drift" else "not_sent", "refused")
+        return _Outcome("refused", "router_drift" if refusal.code == "router_drift" else "not_sent", "refused",
+                        cause=refusal.code)
     return await _outcome(ctx, item, reply, message, op)
 
 
@@ -555,7 +557,7 @@ async def _outcome(ctx: Context, item: dict, reply: _Reply, message: str, op: st
         if reason in _BUGS:
             log_event("router.bug", target=item["id"], question=item["native"]["router_id"], reason=reason)
         return _Outcome(receipt, _RECEIPT_CODES.get((status, reason), reason), state, counted=reason in _COUNTED,
-                        rereading=reason in _REREAD, status=status, body_typed=reply.body_typed)
+                        rereading=reason in _REREAD, status=status, body_typed=reply.body_typed, cause=reason)
     if status == "refused":
         if reason in _FOLLOWED:
             row = await read_router_row(ctx, item["native"]["router_id"])
@@ -567,7 +569,7 @@ async def _outcome(ctx: Context, item: dict, reply: _Reply, message: str, op: st
             return _taken(ctx, reason, winner, counted=True, status=status)
         if reason != "publishing":
             log_event("router.bug", target=item["id"], question=item["native"]["router_id"], reason=reason)
-        return _Outcome("refused", "not_sent", "refused", status=status)
+        return _Outcome("refused", "not_sent", "refused", status=status, cause=reason)
     if status == "submitting":
         return _ROW_SETTLES
     row = await read_router_row(ctx, item["native"]["router_id"])
@@ -663,6 +665,14 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: _Outcome, now: flo
     db = ctx.db
     with txn(db):
         stored = get_item(db, item_id)
+        cause = _kept_cause(outcome, answer)
+        if cause is not None and stored is not None and stored["state"] == "sending" \
+                and holds_answer(stored, device_id, answer_id):
+            # Nothing was sent, and the question is the one that was answered: the answer is John's still, and is
+            # tried again (C8.21)
+            if outcome.code == "label_mismatch":  # as the refused card had it: its labels differ (C8.2)
+                stored = {**stored, "marks": {**stored["marks"], "needs_pane": _LABELS_DIFFER}}
+            return redelivery.keep(ctx, stored, answer, cause, now)
         if stored is not None:
             out = stored
             if outcome.state is not None and stored["state"] == "sending":
@@ -679,6 +689,22 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: _Outcome, now: flo
             return kept
         record_receipt(db, device_id, answer_id, receipt)
     return receipt
+
+
+_NOT_KEPT = ("changed", "session_changed")  # R1's refusals of a question that is no longer the one that was answered
+
+
+def _kept_cause(outcome: _Outcome, write: dict) -> str | None:
+    """The cause under which the write of `outcome` is kept and tried again (C8.21; `redelivery.keep`), or None:
+    an answer or John's own words (R6's `text`), refused with nothing sent, its item back to be answered or
+    refused in its run. Not a question that changed (`_NOT_KEPT`), whose card is re-read as it was; nor a write
+    whose item follows its row; nor a Chat's; nor an answer from a notification, which is not held and whose own
+    outcome line its notifier sends (C7.9)."""
+    if write.get("op", "answer") not in ("answer", "text") or outcome.receipt != "refused" \
+            or outcome.state not in ("refused", "open") or write.get("device_id") == HA_DEVICE:
+        return None
+    cause = outcome.cause or outcome.code or "not_sent"
+    return None if cause in _NOT_KEPT or outcome.code in _NOT_KEPT else cause
 
 
 def _behind(kept: dict | None, receipt: dict) -> bool:

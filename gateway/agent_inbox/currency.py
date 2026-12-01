@@ -88,7 +88,7 @@ NOTICE_DAY_S = 86400.0  # rule 12: an event's notice, and one whose condition is
 SECURITY_CHECKS = ("answer-unsigned", "roster-unseen", "build-unapproved", "breaker", "router-drift", "ha-refused")
 # Every notice of the gateway's that never expires: the six, and `not-applied`, which says that an answer of John's
 # own did not take (the coordinator's ruling on the review of 8c4abc88): he must come to know it, however late.
-NEVER_EXPIRE = (*SECURITY_CHECKS, "not-applied")
+NEVER_EXPIRE = (*SECURITY_CHECKS, "not-applied", "not-delivered")
 _SEND_REPLY = "reply:send:"  # the source key's head of a reply to a send of the direct route's (`SEND_REPLY_KEY`)
 _APP_TURN_REPLY = "reply:app:"  # and of the reply to a discussion's turn whose event is the app's (C8.4)
 _APP_TURN = "turn:app:"  # and of such a turn's own message, John's (`executors.discussion.turn_key`)

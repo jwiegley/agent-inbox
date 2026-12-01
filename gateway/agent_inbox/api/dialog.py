@@ -63,7 +63,7 @@ import sqlite3
 
 from aiohttp import web
 
-from agent_inbox import ids
+from agent_inbox import ids, redelivery
 from agent_inbox.api.app import request_sig
 from agent_inbox.api.writes import (_DIGEST, _already_answered, _check_switches, _evidence, _hold_body, _hold_ms,
                                     _paused_line, _row_of, _sending, _taken, bind_write, binding_sha256,
@@ -295,7 +295,7 @@ def _held(item: dict, device_id: str, message_id: str, path: str, text: str | No
     return out
 
 
-async def _apply_reply(ctx: Context, hold: dict) -> NotSent | None:
+async def _apply_reply(ctx: Context, hold: dict, *, state: str = "held") -> NotSent | None:
     """`HOLD_APPLIERS["reply"]`: the Reply carried to R6 once its hold falls due (C3.3, C8.8). Before anything is
     awaited, in one transaction, the item that still holds the Reply in its hold is set `sending`, with C11.4's
     `Sending` on the item and on the Reply's row, and the event streams are woken; then the router is called with op
@@ -303,8 +303,8 @@ async def _apply_reply(ctx: Context, hold: dict) -> NotSent | None:
     longer holds it, as when the engine closed the item before a hold of 0 took effect, is sent nothing (`NOT_SENT`),
     as is one to a session whose answers were paused after the router refused them while the hold waited (§13.9),
     its drop's line the pause's."""
-    taken = _set_sending(ctx, hold, "reply")
-    if isinstance(taken, NotSent):
+    taken = _set_sending(ctx, hold, "reply", state=state)
+    if taken is None or isinstance(taken, NotSent):
         return taken
     item, write = taken
     if is_native(item):  # a session's own question: the gateway types the line into its box itself (C8.19)
@@ -316,7 +316,7 @@ async def _apply_reply(ctx: Context, hold: dict) -> NotSent | None:
     return None
 
 
-def _set_sending(ctx: Context, hold: dict, event: str) -> tuple[dict, dict] | NotSent:
+def _set_sending(ctx: Context, hold: dict, event: str, *, state: str = "held") -> tuple[dict, dict] | NotSent | None:
     """The first step of a Reply's or a held Chat's applier, in one transaction, before anything is awaited: the item
     that still holds the write in its hold set `sending`, with C11.4's `Sending` on the item and on the write's row of
     `answers`, and the event streams woken; and the item so written with what the router's call carries of the write
@@ -329,13 +329,19 @@ def _set_sending(ctx: Context, hold: dict, event: str) -> tuple[dict, dict] | No
         stored = db.execute("SELECT signature FROM answers WHERE device_id = ? AND answer_id = ?",
                             (device_id, message_id)).fetchone()
         item = get_item(db, hold["target"])
-        if stored is None or item is None or item["state"] != "held" or not holds_answer(item, device_id, message_id):
+        if stored is None or item is None or item["state"] != state or not holds_answer(item, device_id, message_id):
             log_event(f"{event}.not_sent", target=hold["target"], message=message_id, cause="not_held")
             return NOT_SENT
         session_id = item["asker"]["session_id"]
         if session_id is not None and ctx.switches.target_paused(session_id, now):
             log_event(f"{event}.not_sent", target=hold["target"], message=message_id, cause="target_paused")
-            return NotSent(_paused_line(ctx, item, session_id))
+            if event != "reply":
+                return NotSent(_paused_line(ctx, item, session_id))
+            # John's own words for a question's box are kept for another try, as an answer is (C8.21)
+            redelivery.keep(ctx, item, {"device_id": device_id, "answer_id": message_id,
+                                        "hold_id": hold["hold_id"]}, "target_paused", now)
+            ctx.bus.notify()
+            return None
         receipt = new_receipt("sending", None, SENDING_LINE, now)
         item = put_item(db, _sending(item, receipt), now, ctx.tag_key)
         record_receipt(db, device_id, message_id, receipt)
@@ -708,4 +714,23 @@ async def _send_after(ctx: Context, item: dict) -> None:
 
 
 HOLD_APPLIERS["reply"] = Applier(_apply_reply)
+
+
+async def _reply_again(ctx: Context, wait: dict) -> None:
+    """`redelivery.SENDERS["reply"]`: John's own words for a question's box, kept and tried again by the Reply's
+    own path, from `delivering` (C8.21); nothing is called while the kill switch or the breaker stands."""
+    try:
+        ctx.switches.check_writes(ctx.clock.now())
+    except GatewayError as refusal:
+        with txn(ctx.db):
+            item = get_item(ctx.db, wait["target"])
+            if item is not None and item["state"] == "delivering" \
+                    and holds_answer(item, wait["device_id"], wait["answer_id"]):
+                redelivery.keep(ctx, item, wait, refusal.code, ctx.clock.now())
+        ctx.bus.notify()
+        return
+    await _apply_reply(ctx, wait, state="delivering")
+
+
+redelivery.SENDERS["reply"] = _reply_again
 HOLD_APPLIERS["chat"] = Applier(_apply_chat)

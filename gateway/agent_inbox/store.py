@@ -200,7 +200,9 @@ EVENT_TYPES = frozenset({"item", "message", "hold", "roster"})  # C2.1
 
 # C1.4's states with a null `stream` whose answer is still on its way: the item is out of the stream but not done
 # with, so it counts as open and is never pruned.
-IN_FLIGHT_STATES = ("held", "sending", "awaiting_confirmation")
+# `delivering` and `undelivered` are those of an answer of John's that was not delivered (C8.21): kept for another
+# try, and, once the tries ended, until he says what becomes of it or the question goes.
+IN_FLIGHT_STATES = ("held", "sending", "awaiting_confirmation", "delivering", "undelivered")
 
 DAY = 86400.0
 EVENTS_KEPT_S = 30 * DAY  # C2.5

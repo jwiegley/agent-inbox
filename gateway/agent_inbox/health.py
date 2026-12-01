@@ -90,6 +90,8 @@ RECONCILED_DAY = "reconcile_day"  # meta: the local day the reconciliation is on
 RECONCILE_DAYS = 7  # the reconciliation's window: the ended days a check reconciles at most, those before today
 CHECKED_KEY = "unsigned_checked"  # meta: the router rows' `app:` replies checked, as `[row, reply]` pairs
 _UNDONE_OPS = ("hold-cancel", "hold-drop")  # the records that end an answer's hold untaken (`_judged`)
+# The records of an answer kept for another try, or whose tries ended, with nothing sent (`redelivery`; C8.21)
+_KEPT_OPS = ("answer-wait", "answer-undelivered")
 # The records of an answer that the gateway applied (`_judged`): its hold's `hold-apply`, and its call of R1 begun,
 # `router-call` with the status `calling`, which only an applied hold's applier makes; and, of the call, its outcome's
 # record, `router-call` with R1's status and `replayed`.
@@ -868,6 +870,9 @@ def _judged(db: sqlite3.Connection, keys: dict[tuple[str, str], int | None],
     Not sent, after which R1 was never called for it, an applied hold's included. Once undone an answer stays so, a
     replay's record after the undo included, since a replay places no hold again.
 
+    An answer that was kept for another try with nothing sent (C8.21), an `answer-wait` or `answer-undelivered`
+    record of it with no call of R1 begun after it, signs nothing either: the gateway wrote no reply in its name.
+
     A pair that none of these refuses is judged again later, and not signed yet, while its row has keyed no option, as
     while R1 is at work, or once it failed before it keyed one, or while its answer's newest call of R1 has no outcome
     recorded, or no call was made: what keys the row, and the call's `replayed`, may yet refuse it."""
@@ -895,6 +900,13 @@ def _judged(db: sqlite3.Connection, keys: dict[tuple[str, str], int | None],
         "SELECT device_id, answer_id, MAX(seq) AS seq FROM audit WHERE op IN (SELECT value FROM json_each(?)) "
         "AND answer_id IN (SELECT value FROM json_each(?)) GROUP BY device_id, answer_id",
         (json.dumps(_UNDONE_OPS), ids))}
+    # An answer that was kept for another try with nothing sent (C8.21): the seq of its newest such record. While no
+    # call of R1 was begun after it, no call of the gateway's wrote a reply in its name, as after a `hold-drop`.
+    kept = {(row["device_id"], row["answer_id"]): row["seq"] for row in db.execute(
+        "SELECT device_id, answer_id, MAX(seq) AS seq FROM audit WHERE op IN (SELECT value FROM json_each(?)) "
+        "AND answer_id IN (SELECT value FROM json_each(?)) GROUP BY device_id, answer_id",
+        (json.dumps(_KEPT_OPS), ids))}
+    called: dict[tuple[str, str], int] = {}  # the seq of the answer's newest call of R1 begun
     applied: dict[tuple[str, str], int] = {}
     replayed: set[tuple[str, str]] = set()
     heard: dict[tuple[str, str], bool] = {}  # whether the answer's newest call of R1 has its outcome recorded
@@ -908,6 +920,8 @@ def _judged(db: sqlite3.Connection, keys: dict[tuple[str, str], int | None],
             applied[answer] = max(row["seq"], applied.get(answer, 0))
         if row["op"] == "router-call":
             heard[answer] = row["status"] != CALLING
+            if row["status"] == CALLING:
+                called[answer] = row["seq"]
             if row["replayed"] == 1:
                 replayed.add(answer)
     chosen = {(row["device_id"], row["answer_id"], row["op"]): row["choice"] for row in db.execute(
@@ -920,7 +934,7 @@ def _judged(db: sqlite3.Connection, keys: dict[tuple[str, str], int | None],
         keyed, own = keys[key], chosen.get((*answer, op))
         other_row = keyed is not None and own != str(keyed) and not (op != "answer" and own is None)
         if (not records or not undone.get(answer, 0) < min(records) < applied.get(answer, 0)
-                or answer in replayed or other_row):
+                or answer in replayed or other_row or kept.get(answer, 0) > called.get(answer, 0)):
             continue
         if keyed is None or not heard.get(answer, False):
             unjudged.add(key)

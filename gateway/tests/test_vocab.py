@@ -151,7 +151,7 @@ def test_already_answered_lines_are_the_six_of_c11_1(by, n):
 
 def test_reasons_are_c1_5():
     rows = contract_table("1.5")
-    assert len(rows) == 24  # phase 2A: answered_chat; J82: moved_on, nothing_asked and expired
+    assert len(rows) == 25  # phase 2A: answered_chat; J82: moved_on, nothing_asked and expired; J90: not_delivered
     assert REASONS == {quoted(code)[0]: tuple(quoted(text)) for code, text in rows}
     assert REASONS["cleared"][3] == "Hold ended {time}"  # phase 2D: a held page's, the row's fourth text (C8.10)
 
@@ -526,7 +526,7 @@ def test_phase_2a_receipts_reasons_and_lines():
     assert RECEIPTS[("held", "no_then_chat")] == "No, then chat · {title} · Undo"
     assert RECEIPTS[("refused", "draft_mismatch")] == "Not sent: the typed text did not match; nothing entered"
     assert REASONS["answered_chat"] == ("Continued in the chat", "Answered {key}, then chat")
-    assert len(contract_table("1.5")) == 24  # J82 adds three: moved_on, nothing_asked and expired
+    assert len(contract_table("1.5")) == 25  # J82 adds three: moved_on, nothing_asked and expired; J90 not_delivered
     assert DELIVERY[("sent", "queued")] == "Queued; the session is working"
     assert DELIVERY[("held_unsent", "working")] == "Not sent: the session is working"
     assert DELIVERY[("held_unsent", "menu")] == "Not sent: a menu or a draft is open in the session"
@@ -619,8 +619,8 @@ def test_pipe_checks_are_c0_5s_seventeen():
     text = CONTRACTS.read_text(encoding="utf-8")
     listed = next(line for line in text.split("\n") if line.startswith("- **The gateway's notice checks**"))
     assert tuple(re.findall(r"`([a-z<>-]+)`", listed.split("):", 1)[1].split(". The episode")[0])) == PIPE_CHECKS
-    assert (PIPE_CHECKS[-6:] == ("ha-down", "ha-limit", "ha-refused", "ha-unsent", "push-down", "pi-unread-<host>")
-            and len(PIPE_CHECKS) == 17)
+    assert (PIPE_CHECKS[-7:] == ("ha-down", "ha-limit", "ha-refused", "ha-unsent", "push-down", "pi-unread-<host>",
+                                 "not-delivered") and len(PIPE_CHECKS) == 18)  # J90: `not-delivered`
 
 
 def test_ha_unsent_counts_one_notification_in_the_singular():
@@ -697,7 +697,7 @@ def test_web_pushs_three_refusals_its_notice_and_its_tests_line():
     codes = list(REFUSALS)
     assert codes[codes.index("nonce_expired") + 1] == "push_off"
     assert codes[codes.index("invalid_hold") + 1:][:2] == ["push_host_refused", "no_subscription"]
-    assert PIPE_CHECKS[-2] == "push-down" and NOTICE_ASKS["push-down"] == "Web push down since {time}"
+    assert PIPE_CHECKS[-3] == "push-down" and NOTICE_ASKS["push-down"] == "Web push down since {time}"
     assert line(NOTICE_ASKS["push-down"], TZ, time="2026-11-07T22:02:00.000Z") == "Web push down since 14:02"
     notice = shape_pipe("push-down", 1, "Web push down since 14:02", 1794090010.0, "hera", None)
     assert notice["id"] == "pipe:push-down:1" and notice["time_sensitive"]["value"] is True

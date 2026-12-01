@@ -96,6 +96,7 @@ from agent_inbox.executors.discussion import delivery
 from agent_inbox.fleet import FleetCollector
 from agent_inbox.health import Health, Notices
 from agent_inbox.holds import Holds
+from agent_inbox.redelivery import Redelivery
 from agent_inbox.launch import data_dir
 from agent_inbox.limits import AddressLimiter, Switches
 from agent_inbox.logrule import log_event, setup_logging
@@ -726,6 +727,8 @@ def _loops(ctx: Context, stop: asyncio.Event, listeners: Listeners) -> dict[str,
 
     loops = {"engine": ctx.engine.run(stop), "catalog": ctx.catalog.run(stop), "fleet": ctx.fleet.run(stop),
             "holds": ctx.holds.run(stop),
+            # the tries of the answers of John's that were not delivered, each when it is due (C8.21)
+            "redelivery": Redelivery(ctx).run(stop),
              "minute": _every(stop, RESULTS_S, ctx.clock, {"read_results": results, "expire_pending": expire}),
              "hour": _every(stop, MAINTENANCE_S, ctx.clock, {"compact": compacted, "prune": pruned}),
              "listeners": _rebind(stop, listeners)}
