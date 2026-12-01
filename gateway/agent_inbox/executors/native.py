@@ -55,6 +55,10 @@ line, which must hold the question with the option's label and nothing else. A s
 was sent, and which row the pointer was left on where that is not the row it stood on. What differs between the
 two tools is held in one place (`_Way`).
 
+**John's own words** (C8.19), the item's Reply, are typed into the box's row for a typed answer by
+`executors.nativetext`, with this module's terminal, which types them as one literal argument and never through a
+shell (`type_argv`, `REMOTE_TYPE`), and its write: `_send` hands it every answer that carries a text.
+
 **A call of several questions** (C8.18) is answered a question a tap by `executors.nativeform`, with this
 module's terminal, its keys, its record reads and its write: `_send` hands it every answer to an item that is a
 form.
@@ -81,6 +85,7 @@ import asyncio
 import json
 import re
 import sqlite3
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -98,8 +103,9 @@ from agent_inbox.readers.catalog import REMOTE_TIMEOUT_S, Session
 from agent_inbox.readers.pinative import Asked
 from agent_inbox.readers.scanstate import HERA
 from agent_inbox.receipts import as_write, holds_answer, line_receipt, new_receipt, record_receipt, with_receipt
+from agent_inbox.sanitize import NATIVE_TEXT_MOST
 from agent_inbox.shape import claudeask, escapes
-from agent_inbox.shape.piask import answerable, native_id, served
+from agent_inbox.shape.piask import NATIVE_TEXT, answerable, native_id, served
 from agent_inbox.store import get_item, put_item, txn
 from agent_inbox.vocab import NATIVE_NOT_SENT
 
@@ -122,9 +128,11 @@ SENDING_BOUND_S = 180.0  # how long an executor of this process may hold an answ
 DIGITS = "123456789"  # the options that a digit reaches (the module's step 3)
 ARROWS = ("Down", "Up")  # the keys that move the pointer of Claude Code's dialog, by tmux's names of them
 ARROWS_MOST = 12  # the arrows of one answer at the most: its nine options, the two rows after them, and the proof
+TYPED_MOST = NATIVE_TEXT_MOST  # the characters of a typed answer at the most, and of the Backspaces that erase one
 
 # The script of one step on another host, given to `sh -s` on its standard input: `<step> <tmux session> <pane>
-# [<digit>]`, the step one of `look`, `digit`, `enter`, `erase`, `down` and `up`; `<pane>` the pane's id that a first look gave,
+# [<digit>]`, the step one of `look`, `digit`, `enter`, `erase`, `down`, `up` and `wipe`, which takes a count of
+# Backspaces from 1 to 500 where a digit would stand; `<pane>` the pane's id that a first look gave,
 # or `-` for that first look, which alone is aimed at the session by its name. It holds the name, the pane and the
 # digit to their forms whatever it is given, sends at most one key, and prints one JSON object: `{"state":
 # "refused"}` for arguments out of their form; `{"state": "no-tmux"}`; `{"state": "failed"}` for a tmux command that
@@ -142,6 +150,8 @@ if [ "${#pane}" -gt 10 ]; then say refused; fi
 case "$step" in
   look) if [ "$#" -ne 3 ]; then say refused; fi ;;
   erase|enter|down|up) if [ "$#" -ne 3 ] || [ "$pane" = - ]; then say refused; fi ;;
+  wipe) case "$key" in ''|0*|*[!0-9]*) say refused ;; esac
+    if [ "$#" -ne 4 ] || [ "$pane" = - ] || [ "${#key}" -gt 3 ] || [ "$key" -gt 500 ]; then say refused; fi ;;
   digit) case "$key" in [1-9]) ;; *) say refused ;; esac
     if [ "$#" -ne 4 ] || [ "$pane" = - ]; then say refused; fi ;;
   *) say refused ;;
@@ -161,6 +171,11 @@ case "$step" in
   erase)
     "$t" -u send-keys -t "$target" BSpace >/dev/null 2>&1 || say failed
     sleep 0.3 ;;
+  wipe)
+    i=0; set --
+    while [ "$i" -lt "$key" ]; do set -- "$@" BSpace; i=$((i + 1)); done
+    "$t" -u send-keys -t "$target" "$@" >/dev/null 2>&1 || say failed
+    sleep 0.3 ;;
   down)
     "$t" -u send-keys -t "$target" Down >/dev/null 2>&1 || say failed
     sleep 0.3 ;;
@@ -178,12 +193,53 @@ printf '%s\n' "$shown" | quote
 printf '""]}\n'
 """
 
+# The script of the one step that types John's own words on another host (C8.19), given to `sh -s` on its standard
+# input with the words in it: `type <tmux session> <pane>`. The words are no argument of ssh's and no word of the
+# script's: they stand in a here-document whose delimiter is quoted, which no shell expands, are read from it by
+# `read -r` as they are, and are given to tmux as one quoted argument after `--`. A last `;` is kept from tmux,
+# which would end its command there (`type_argv`). It prints what REMOTE_STEP prints, the pane's lines after the
+# keys among it. The text's one line is put between REMOTE_TYPE and REMOTE_TYPE_END (`remote_type_stdin`).
+REMOTE_TYPE_MARK = "AGENT_INBOX_TYPED_TEXT"
+REMOTE_TYPE = r"""LC_ALL=C; export LC_ALL
+quote() { tr -d '\000-\011\013-\037' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/.*/"&",/'; }
+say() { printf '{"state":"%s"}\n' "$1"; exit 0; }
+main() {
+step=$1; name=$2; pane=$3
+if [ "$#" -ne 3 ] || [ "$step" != type ]; then say refused; fi
+case "$name" in ''|-*|.*|*[!A-Za-z0-9_.+@-]*) say refused ;; esac
+if [ "${#name}" -gt 128 ]; then say refused; fi
+case "$pane" in %*) ;; *) say refused ;; esac
+case "${pane#%}" in ''|*[!0-9]*) say refused ;; esac
+if [ "${#pane}" -gt 10 ]; then say refused; fi
+if [ -z "$text" ] || [ "${#text}" -gt 2000 ]; then say refused; fi
+t=$(command -v tmux 2>/dev/null) || t=''
+if [ -z "$t" ]; then
+  for c in /run/current-system/sw/bin/tmux "$HOME/.nix-profile/bin/tmux" /opt/homebrew/bin/tmux \
+      /usr/local/bin/tmux /usr/bin/tmux; do
+    if [ -x "$c" ]; then t=$c; break; fi
+  done
+fi
+if [ -z "$t" ]; then say no-tmux; fi
+case "$text" in *\;) text="${text%;}\\;" ;; esac
+"$t" -u send-keys -l -t "$pane" -- "$text" >/dev/null 2>&1 || say failed
+sleep 0.3
+shown=$("$t" -u display-message -p -t "$pane" '#{pane_in_mode} #{pane_dead} #{pane_id}' \; \
+  capture-pane -p -t "$pane" 2>/dev/null) || say failed
+printf '{"state":"seen","screen":['
+printf '%s\n' "$shown" | quote
+printf '""]}\n'
+}
+IFS= read -r text <<'AGENT_INBOX_TYPED_TEXT'
+"""
+REMOTE_TYPE_END = "\n" + REMOTE_TYPE_MARK + "\nmain \"$@\"\n"
+
 # The answers that an executor of this process is sending, by device and answer id, each with when it began on the
 # monotonic clock: the settle of a cut-off answer passes them over for SENDING_BOUND_S. None outlives the process.
 _SENDING: dict[tuple[str, str], float] = {}
 
 _ANSWERED, _GONE, _NOT_SENT, _UNCERTAIN = "answered", "gone", "not_sent", "uncertain"
 _CHOSEN = "chosen"  # one question of a call of several, chosen in its dialog and seen ticked there (C8.18)
+_MISMATCH = "draft_mismatch"  # a typed answer that the box did not show as typed, erased and never entered (C8.19)
 
 
 class _Stop(Exception):
@@ -227,6 +283,40 @@ def key_argv(target: str, key: str) -> list[str]:
     raise ValueError("no key that the native executor sends")
 
 
+def _typeable(text: str) -> str:
+    """`text`, where it is one line that this module types: something, no more than TYPED_MOST characters, no
+    control character and no line of its own that would end the remote's here-document. Else a ValueError."""
+    if not text or len(text) > TYPED_MOST or text == REMOTE_TYPE_MARK \
+            or any(unicodedata.category(char) == "Cc" or char in "\u2028\u2029" for char in text):
+        raise ValueError("no text that the native executor types")
+    return text
+
+
+def type_argv(target: str, text: str) -> list[str]:
+    """The command that types `text`, John's own words (C8.19), into the pane `target`: one literal argument
+    after `--`, of a command aimed at the pane's own id and never at a session's name. tmux ends a command at an
+    argument's last `;` and takes that `;` out, unless a backslash stands before it, which it takes out instead:
+    so a text that ends in `;` is given with a backslash before that `;`, and tmux types the text as it was."""
+    if PANE_ID.fullmatch(target) is None:
+        raise ValueError("no pane that the native executor types into")
+    text = _typeable(text)
+    return [TMUX, "-u", "send-keys", "-l", "-t", target, "--", text[:-1] + "\\;" if text.endswith(";") else text]
+
+
+def wipe_argv(target: str, count: int) -> list[str]:
+    """The command that sends `count` Backspaces to the pane `target`, 1 to TYPED_MOST of them, each by tmux's
+    name of the key."""
+    if PANE_ID.fullmatch(target) is None or not 1 <= count <= TYPED_MOST:
+        raise ValueError("no Backspaces that the native executor sends")
+    return [TMUX, "-u", "send-keys", "-t", target, *(["BSpace"] * count)]
+
+
+def remote_type_stdin(text: str) -> str:
+    """What the remote's type step is given on its standard input: REMOTE_TYPE, the text's one line, and
+    REMOTE_TYPE_END."""
+    return REMOTE_TYPE + _typeable(text) + REMOTE_TYPE_END
+
+
 def remote_step_argv(destination: str, step: str, name: str, pane: str, key: str | None = None) -> list[str]:
     """The ssh command of one step on another host: the reader's own ssh and options, and REMOTE_STEP's
     arguments; `pane` is the pane's id, or `-` for the first look."""
@@ -246,6 +336,8 @@ class Terminal:
         self._pane: str | None = None
         self.digits = 0
         self.arrows = 0
+        self.typed = 0  # the characters of John's own words that were typed (C8.19)
+        self.erased = 0  # and the Backspaces sent to take them out again
         self.pointer: int | None = None  # the option that the pointer was last seen on, in this question's box
 
     def _seen(self, screen: list[str] | None) -> list[str] | None:
@@ -289,6 +381,34 @@ class Terminal:
         await asyncio.sleep(SETTLE_S)
         return await self.look()
 
+    async def type(self, text: str) -> list[str] | None:
+        """Type `text`, John's own words, into the pane, and look once the box has had SETTLE_S to draw itself;
+        None where either failed, which leaves it unknown whether the text stands there."""
+        if self._pane is None:
+            return None
+        self.typed += len(text)
+        if self._destination is not None:
+            argv = remote_step_argv(self._destination, "type", self._name, self._pane)
+            result = await self._ctx.run(argv, stdin=remote_type_stdin(text), timeout=REMOTE_TIMEOUT_S,
+                                         max_stdout=SCREEN_MOST)
+            return self._seen(self._screen_of(result.data if result.code == 0 and not result.timed_out else None))
+        if await self._local(type_argv(self._pane, text)) is None:
+            return None
+        await asyncio.sleep(SETTLE_S)
+        return await self.look()
+
+    async def wipe(self, count: int) -> list[str] | None:
+        """Send `count` Backspaces, and look; None where either failed."""
+        if self._pane is None or not 1 <= count <= TYPED_MOST:
+            return None
+        self.erased += count
+        if self._destination is not None:
+            return self._seen(await self._step("wipe", str(count)))
+        if await self._local(wipe_argv(self._pane, count)) is None:
+            return None
+        await asyncio.sleep(SETTLE_S)
+        return await self.look()
+
     async def erase(self) -> None:
         """Send one Backspace."""
         if self._pane is None:
@@ -320,7 +440,11 @@ class Terminal:
         return result.data if result.code == 0 and not result.timed_out else None
 
     async def _step(self, step: str, key: str | None = None) -> list[str] | None:
-        data = await self._remote(step, key)
+        return self._screen_of(await self._remote(step, key))
+
+    @staticmethod
+    def _screen_of(data: object) -> list[str] | None:
+        """The pane's lines that a remote step's answer holds; None for an answer that holds none."""
         screen = data.get("screen") if isinstance(data, dict) and data.get("state") == "seen" else None
         if not isinstance(screen, list) or not screen or screen[-1] != "" \
                 or not all(isinstance(line, str) for line in screen):
@@ -419,6 +543,9 @@ async def _send(ctx: Context, item: dict, answer: dict) -> dict:
     except _Stop as stop:
         log_event("native.not_sent", target=item["id"], answer=answer["answer_id"], cause=stop.why)
         return _write(ctx, item["id"], answer, stop.outcome, ctx.clock.now(), why=stop.why)
+    if answer.get("text") is not None:  # John's own words, typed into the question's box (C8.19)
+        from agent_inbox.executors import nativetext  # which builds on this module
+        return await nativetext.send_text(ctx, item, answer, session, terminal, destination)
     if item["form"] is not None:  # a call of several questions, a question a tap (C8.18)
         from agent_inbox.executors import nativeform  # which builds on this module
         return await nativeform.send_step(ctx, item, answer, session, terminal, destination)
@@ -473,9 +600,12 @@ def _terminal(ctx: Context, item: dict, session: Session | None, answer: dict) -
     catalog lacks, or with no tmux session's name in its form, or on a host with no destination in its form."""
     choice = answer["choice"]
     chosen = next((option for option in item["options"] or () if option["key"] == choice), None)
+    reply = item["escapes"]["reply"] or {}
+    asked = (reply.get("enabled") is True and reply.get("via") == NATIVE_TEXT and item["form"] is None
+             if answer.get("text") is not None  # a typed answer goes by the item's Reply (C8.19), and by no option
+             else chosen is not None and chosen["enabled"] and len(choice) == 1 and choice in DIGITS)
     if (not item["id"].startswith("page:") or item["native"].get("tool_use_id") is None
-            or item["marks"]["needs_pane"] is not None
-            or chosen is None or not chosen["enabled"] or len(choice) != 1 or choice not in DIGITS):
+            or item["marks"]["needs_pane"] is not None or not asked):
         raise _Stop(_NOT_SENT, "at_terminal")
     if session is None or session.tool not in pinative.TOOLS or not isinstance(session.tmux_session, str) \
             or TMUX_NAME.fullmatch(session.tmux_session) is None:
@@ -595,7 +725,8 @@ def _claude_shown(item: dict, session: Session, asked: object, number: int) -> b
 
 def _claude_unfit(box: claudebox.Box, asked: claudenative.Asked) -> str | None:
     """Why `box` is not the dialog of `asked` to send a key to, as the answer's line says it; None where it is."""
-    return None if claudebox.fits(box, asked.questions[0]) is None else "other_box"
+    unfit = claudebox.fits(box, asked.questions[0])
+    return None if unfit is None else "typed_into" if unfit == "typed" else "other_box"
 
 
 async def _walk(terminal: Terminal, asked: claudenative.Asked, wanted: int, stood: int | None) -> None:
@@ -716,6 +847,8 @@ def _receipt(ctx: Context, outcome: str, why: str | None, now: float, pointer: i
         return line_receipt("recorded", None, now, tz)
     if outcome == _CHOSEN:
         return line_receipt("sent", "chosen", now, tz, n=step[0], m=step[1])
+    if outcome == _MISMATCH:
+        return line_receipt("refused", "draft_mismatch", now, tz)
     if outcome == _GONE:
         return line_receipt("refused", "changed", now, tz)
     if outcome == _NOT_SENT:
@@ -726,7 +859,7 @@ def _receipt(ctx: Context, outcome: str, why: str | None, now: float, pointer: i
 def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *, why: str | None = None,
            digits: int | None = None, pointer: int | None = None, arrows: int | None = None,
            step: tuple[int, int] | None = None, shaped: Callable[[], dict] | None = None,
-           progress: Progress | None = None) -> dict:
+           progress: Progress | None = None, more: dict | None = None) -> dict:
     """In one transaction: the receipt of `outcome` on the answer's row of `answers`, while that is unsettled, and
     on the item, moved as the outcome moves it (`_moved`), while the item still holds the answer in `sending`; and,
     for an answer whose `calling` record was written, the outcome's record, with `digits`, the digits that were
@@ -738,7 +871,8 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *
     For a step of a call of several questions (C8.18): `step` is the step answered and the number of the call's
     questions, kept in the record and, for `chosen`, said by the receipt; `progress`, where the dialog was seen to
     stand, is kept in the same transaction (`formsteps.write_form`), and the item is written as `shaped` shapes
-    it there, so that it never shows a step that the store does not keep."""
+    it there, so that it never shows a step that the store does not keep. `more` is what else the outcome's
+    record keeps, counts and never words: of a typed answer (C8.19), the characters typed and the Backspaces."""
     device_id, answer_id, db = answer["device_id"], answer["answer_id"], ctx.db
     receipt = _receipt(ctx, outcome, why, now, pointer, step)
     with txn(db):
@@ -759,7 +893,7 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *
             append_audit(db, audit_body(AUDIT_OP, now, device_id=device_id, answer_id=answer_id, target=item_id,
                                         status=outcome, reason=why, digits=digits, pointer=pointer,
                                         **({} if arrows is None else {"arrows": arrows}),
-                                        **({} if step is None else {"step": step[0]})), now)
+                                        **({} if step is None else {"step": step[0]}), **(more or {})), now)
         kept = _kept(db, device_id, answer_id)
     ctx.bus.notify()
     return receipt if kept is None else kept
@@ -767,13 +901,15 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *
 
 def _moved(item: dict, outcome: str, answer: dict, now: float, tz: str, reach: dict) -> dict:
     """`item`, `sending`, as `outcome` leaves it, as a copy (the module's table)."""
+    if outcome == _ANSWERED and answer.get("text") is not None:  # John's own words (C8.19): C1.5's `Answered (text)`
+        return close(item, "answered", "answered_text", now, tz, reach=reach)
     if outcome == _ANSWERED:
         given = answer.get("given_at")
         secs = 0 if given is None else max(0, round(now - parse_ts(given)))
         return close(item, "answered", "answered", now, tz, key=answer["choice"], secs=secs, reach=reach)
     if outcome == _GONE:
         return close(item, "resolved_elsewhere", "answered_in_pane", now, tz, reach=reach)
-    if outcome in (_NOT_SENT, _CHOSEN):  # back in its run: to be answered again, or at its next step (C8.18)
+    if outcome in (_NOT_SENT, _CHOSEN, _MISMATCH):  # back in its run: to be answered again, or at its next step
         return reopen(item, returned=item["marks"]["returned"])
     return close(item, "uncertain", "uncertain", now, tz, reach=reach)
 

@@ -76,6 +76,9 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "empty_text": (422, "Nothing to send."),
     "one_line": (422, "One line only: no line break or tab."),
     "placeholder_text": (422, "That is the field's own placeholder: word it differently."),
+    # a typed answer to a session's own question (C8.19): the line is typed as John wrote it, or not at all
+    "secret_text": (422, "Not sent: the answer looks like it holds a secret; type it at the terminal"),
+    "unseen_text": (422, "Not sent: the answer holds characters that cannot be shown; type it again"),
     "use_done": (422, "A chat leaves with Done for now."),
     "notices_only": (422, "Only notices can be marked read together."),
     "chat_unavailable": (422, "Chat with this session at its terminal for now."),
@@ -146,6 +149,10 @@ NATIVE_NOT_SENT = {
     # a call of several questions (C8.18): the dialog shows another question than the item did, or its review, or
     # other answers than the item's review showed; nothing was sent, and the item is put where the dialog is
     "other_step": "Not sent: the dialog is at another step, which is shown here now",
+    # a typed answer (C8.19): its text was typed and could not be seen as typed, nor seen erased, so it may stand
+    # in the box; and pi-ask-user's editor did not open on Enter at the typed answer's row
+    "text_left": "Not sent: text may stand in the question's box at the terminal",
+    "no_editor": "Not sent: the box did not open its editor for a typed answer",
 }
 # C8.18, C11.14: the last step of the item of a call of several questions, its review: what it asks, and its one option.
 REVIEW_ASK = "Submit these answers?"

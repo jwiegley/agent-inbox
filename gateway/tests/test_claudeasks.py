@@ -53,8 +53,9 @@ def test_a_call_of_one_question_is_a_poll_in_the_blocking_run_with_that_question
          "disabled_reason": None}]
     assert item["blocking"] == {"value": True, "how": "modal", "blocks": None}
     assert item["marks"]["needs_pane"] is None
-    assert item["escapes"]["reply"] == item["escapes"]["chat"] == {"enabled": False, "via": None,
-                                                                   "reason": TYPED_ANSWER}
+    # and John may type his own answer into its `Type something.` row (C8.19); Chat is not the inbox's
+    assert item["escapes"]["reply"] == {"enabled": True, "via": "native-text", "reason": None}
+    assert item["escapes"]["chat"] == {"enabled": False, "via": None, "reason": TYPED_ANSWER}
     assert item["native"] == {"router_id": None, "router_status": None, "question_index": None,
                               "tool_use_id": "toolu_q", "steward": None, "q_id": None, "discussion_ids": [],
                               "request_id": None, "dedupe_key": None, "location": None, "kind": "question"}
@@ -87,7 +88,10 @@ def test_only_a_call_of_one_question_that_one_choice_answers_is_answered_from_th
     item = shaped(session, asked)
     assert item["marks"]["needs_pane"] == why
     assert all(option["enabled"] is (why is None) and option["disabled_reason"] == why for option in item["options"])
-    assert item["escapes"]["reply"]["reason"] == (why or TYPED_ANSWER)
+    typed = why is None and not asked.questions[0].previews          # the dialog with previews has no typed row
+    assert item["escapes"]["reply"] == ({"enabled": True, "via": "native-text", "reason": None} if typed
+                                        else {"enabled": False, "via": None, "reason": why or TYPED_ANSWER})
+    assert item["escapes"]["chat"] == {"enabled": False, "via": None, "reason": why or TYPED_ANSWER}
 
 
 def test_an_option_after_the_ninth_is_not_answered_from_the_inbox():
@@ -337,3 +341,10 @@ def test_a_pi_sessions_call_and_a_claude_sessions_are_each_shaped_as_their_own(t
     run(engine.tick())
     assert get_item(ctx.db, ID)["context"] == "Store"
     assert get_item(ctx.db, native_id(other, "call_1"))["context"] == "Two would do."
+
+
+def test_a_question_whose_options_have_previews_takes_no_typed_answer_since_its_dialog_has_no_such_row():
+    previewed = dataclasses.replace(STORE, previews=("+--+", None))
+    item = shaped(asked=Asked("toolu_q", None, (previewed,)))
+    assert item["marks"]["needs_pane"] is None and all(option["enabled"] for option in item["options"])
+    assert item["escapes"]["reply"] == {"enabled": False, "via": None, "reason": TYPED_ANSWER}

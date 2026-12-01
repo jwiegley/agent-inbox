@@ -1,0 +1,309 @@
+"""The native executor for a typed answer (the contracts' C8.19; John's word of 2026-11-30): John's own words as
+the answer to a session's own question of one, typed into the question's box by the gateway itself.
+
+The item's Reply is enabled, via `native-text`, where the inbox answers the call and its box has the row of a typed
+answer (`shape.piask.shape_native`): Claude Code's dialog of one question, `Type something.`, the row after the last
+option, and pi-ask-user's box with options, whose last row it is. The dialog of a question whose options have
+previews has no such row. The Reply is C3.3's own call, held, signed and undone as any; its text is the line as John
+wrote it, or it is refused there (`sanitize.exact_line`). When its hold falls due, under the session's lock, the
+steps are the native executor's (`executors.native`), with these for the text:
+
+1. **The record is read afresh**, and the item must be what it shapes now, its Reply enabled.
+2. **The terminal is looked at.** The box must be this question's, and its typed answer's row must hold nothing:
+   a row, or an editor, that already holds words gets no key at all (`typed_into`).
+3. **The typed answer's row is reached by keys that submit nothing, and seen.** In Claude Code's dialog the
+   pointer is walked there by Down, a row a key, as to an option; where it stands there already, Down and Up, so
+   that it is seen to move. In pi-ask-user's box the pointer is put on option 1 by its digit, as an option is
+   chosen, and one Up, which wraps to the list's last row, is seen to bring it to `Type something.`; Enter there
+   opens the `Custom response` editor and submits nothing, and the editor must be seen open and empty
+   (`no_editor` where it is not, and `uncertain` where the record then holds a result of the call). An editor that
+   stands open and empty already, as an earlier Reply left it, is used as it is.
+4. **The text is typed as one literal argument** of a fixed tmux command aimed at the pane's own id, and on
+   another host as a line of the step's standard input that no shell expands (`native.type_argv`, `REMOTE_TYPE`).
+   Then the screen must show it: the row, under the pointer, or the editor, holding exactly the text, compared
+   with white space taken out, since both wrap it at spaces.
+5. **What is not seen as typed is never entered.** Where the row or editor shows a part of the text, or nothing,
+   as many Backspaces as the text has characters are sent at once, straight after the typing, while the cursor
+   still stands at the text's end, and the row or editor must then be seen empty: `refused`, `draft_mismatch`,
+   C11.2's `Not sent: the typed text did not match; nothing entered`. Where it shows other words, cannot be read,
+   or is not seen empty after the Backspaces, nothing more is sent, and the answer says that text may stand in
+   the box (`text_left`). The pointer never leaves Claude Code's typed row between the typing and Enter: once it
+   has, the cursor there stands at the text's start, and neither Backspace nor more text does what it should.
+6. **The record is read again before Enter**; where it no longer shows the call, the text is erased as above and
+   no Enter is sent. Then Enter.
+7. **The record confirms it, not the screen**, with the text exactly: Claude Code's `toolUseResult.answers` holding
+   the question with the text and nothing else; pi-ask-user's result of the kind `freeform`, not cancelled, its
+   text `User answered: <text>`. That is `recorded`, the item `answered`, C1.5's `Answered (text)`. Any other
+   result, or none in time, is `uncertain`.
+
+Escape is never sent, so a pi-ask-user editor that a stopped Reply left open stays open, empty: the next Reply
+uses it, and an option tapped meanwhile is told that the question is not on the screen. The audit's records are
+the native executor's, with the count of characters typed and of Backspaces sent, and never a word of the text.
+"""
+import asyncio
+import dataclasses
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from agent_inbox import piasks
+from agent_inbox.context import Context
+from agent_inbox.executors import claudebox, native, pibox
+from agent_inbox.executors.native import (_GONE, _MISMATCH, _NOT_SENT, _UNCERTAIN, LOOKS_MOST, Terminal, _Stop,
+                                          box_on, read_now)
+from agent_inbox.executors.pibox import OPENING_MOST, squeezed
+from agent_inbox.logrule import log_event
+from agent_inbox.readers import claudenative, pinative
+from agent_inbox.readers.catalog import Session
+from agent_inbox.shape import claudeask, piask
+from agent_inbox.shape.piask import NATIVE_TEXT, native_id
+
+_WALKED = ("arrow_stuck", "arrow_sent", "wrong_row", "digit_typed")  # the stops that a key of the walk may name
+
+
+class _Done(Exception):
+    """The answer ends here with an outcome that is no stop of the walk's: `outcome`."""
+
+    def __init__(self, outcome: str) -> None:
+        super().__init__(outcome)
+        self.outcome = outcome
+
+
+# Claude Code's dialog.
+
+def _claude_box(screen: list[str] | None, asked: claudenative.Asked) -> tuple[claudebox.Box | None, str | None]:
+    """The dialog of the call's one question on `screen`, whatever its typed answer's row holds; or why there is
+    none to type into."""
+    box, why = box_on(screen, claudebox.read_box)
+    if box is None:
+        return None, why
+    unfit = claudebox.fits(dataclasses.replace(box, typed_text=None), asked.questions[0])
+    return (box, None) if unfit is None else (None, "other_box")
+
+
+async def _claude_reach(terminal: Terminal, asked: claudenative.Asked, screen: list[str] | None) -> int | None:
+    """Bring the pointer to the typed answer's row of the dialog that `screen` shows, empty, and see it there
+    (`native.walk`); the row that the pointer stood on is returned. Or stop `not_sent`, with nothing typed."""
+    box, why = _claude_box(screen, asked)
+    if box is None:
+        raise _Stop(_NOT_SENT, why)
+    if box.typed is None:
+        raise _Stop(_NOT_SENT, "at_terminal")
+    if box.typed_text is not None:
+        raise _Stop(_NOT_SENT, "typed_into")
+    await native.walk(terminal, asked.questions[0], box.typed, box.highlighted(), claudebox.read_box)
+    return box.highlighted()
+
+
+def _claude_holds(screen: list[str] | None, asked: claudenative.Asked) -> str | None:
+    """The words that the typed answer's row shows, squeezed, the pointer on it, in this question's dialog: the
+    empty text for its placeholder; None where the screen shows no such row to read."""
+    box, _ = _claude_box(screen, asked)
+    if box is None or box.typed is None or box.highlighted() != box.typed:
+        return None
+    return box.typed_text or ""
+
+
+def _claude_said(lines: list, asked: claudenative.Asked, text: str) -> bool | None:
+    result = claudenative.result_of(lines, asked.call_id)
+    if result is None:
+        return None
+    return result["answers"] == {asked.questions[0].question: text} and not result["error"]
+
+
+# pi-ask-user's box and its editor.
+
+def _pi_editor(screen: list[str] | None, asked: pinative.Asked) -> str | None:
+    """The words that the editor of a typed answer shows, squeezed, where `screen` shows this question's editor;
+    None where it shows none."""
+    editor, _ = box_on(screen, pibox.read_editor)
+    opening = squeezed(asked.question or "")[:OPENING_MOST]
+    return editor.text if editor is not None and opening and editor.prompt.startswith(opening) else None
+
+
+async def _pi_reach(ctx: Context, session: Session, destination: str | None, terminal: Terminal,
+                    asked: pinative.Asked, screen: list[str] | None) -> int | None:
+    """Open the editor of a typed answer, empty, from the box that `screen` shows, and see it open (the module's
+    step 3); nothing is sent where it stands open and empty already. The option that the pointer stood on is
+    returned. Or stop `not_sent`, with nothing typed."""
+    held = _pi_editor(screen, asked)
+    if held is not None:
+        if held:
+            raise _Stop(_NOT_SENT, "typed_into")
+        return None
+    box, why = box_on(screen, pibox.read_box)
+    if box is None:
+        raise _Stop(_NOT_SENT, why)
+    unfit = native._pi_unfit(box, asked)
+    if unfit is not None:
+        raise _Stop(_NOT_SENT, unfit)
+    if not box.freeform:
+        raise _Stop(_NOT_SENT, "at_terminal")
+    stood = box.highlighted()
+    await native._choose(terminal, asked, 1, stood)
+    screen = await terminal.arrow("Up")
+    fits = False
+    for look in range(LOOKS_MOST):
+        if look:
+            await asyncio.sleep(native.SETTLE_S)
+            screen = await terminal.look()
+        box, _ = box_on(screen, pibox.read_box)
+        fits = box is not None and native._pi_unfit(box, asked) is None
+        if fits and pibox.on_freeform(box):
+            break
+    else:
+        raise _Stop(_NOT_SENT, "arrow_stuck" if fits else "arrow_sent")
+    await terminal.enter()  # on the typed answer's row, seen: it opens the editor and submits nothing
+    for _ in range(LOOKS_MOST):
+        await asyncio.sleep(native.SETTLE_S)
+        if _pi_editor(await terminal.look(), asked) == "":
+            return stood
+    _, lines = await read_now(ctx, session, destination)
+    if pinative.result_of(lines, asked.call_id) is not None:
+        raise _Done(_UNCERTAIN)  # the Enter answered something after all: never a `not sent`
+    raise _Stop(_NOT_SENT, "no_editor")
+
+
+def _pi_said(lines: list, asked: pinative.Asked, text: str) -> bool | None:
+    result = pinative.result_of(lines, asked.call_id)
+    if result is None:
+        return None
+    return (result["kind"] == "freeform" and result["cancelled"] is False and result["comment"] is None
+            and result["text"] == f"User answered: {text}")
+
+
+@dataclass(frozen=True)
+class _Text:
+    """How one tool's box takes a typed answer: `kind`, the type of its calls; `answerable`, why the inbox does
+    not answer a call; `holds`, the words that a screen shows in the typed answer's row or editor; `said`, what
+    the record says came of the call; and `way`, the tool's lines of a stop (`native._Way`)."""
+    kind: type
+    answerable: Callable
+    holds: Callable
+    said: Callable
+    way: native._Way
+
+
+_CLAUDE = _Text(claudenative.Asked, claudeask.answerable, _claude_holds, _claude_said, native._CLAUDE)
+_PI = _Text(pinative.Asked, piask.answerable, _pi_editor, _pi_said, native._PI)
+
+
+# The answer.
+
+async def _standing(ctx: Context, item: dict, session: Session, destination: str | None, tool: _Text) -> object:
+    """The item's call as the session's record now holds it, pending; or the stop: `gone` where the record shows
+    it pending no more, and `not_sent` where the record cannot be read, or the item is not what the call shapes
+    now, a call of one question that the inbox answers, with its Reply enabled for a typed answer."""
+    reading, _ = await read_now(ctx, session, destination)
+    if reading.state == "unknown":
+        raise _Stop(_NOT_SENT, "no_record")
+    if reading.state != "pending" or native_id(session.id, reading.asked.call_id) != item["id"]:
+        raise _Stop(_GONE)
+    asked = reading.asked
+    if not isinstance(asked, tool.kind) or tool.answerable(session, asked) is not None:
+        raise _Stop(_NOT_SENT, "changed")
+    shaped = piasks.shaped(session, asked, positron_hosts=ctx.cfg.positron_hosts, first_seen=ctx.clock.now())
+    reply = shaped["escapes"]["reply"]
+    labels = [option["label"] for option in shaped["options"]]
+    if (shaped["form"] is not None or not reply["enabled"] or reply["via"] != NATIVE_TEXT
+            or (item["ask"], [option["label"] for option in item["options"]]) != (shaped["ask"], labels)):
+        raise _Stop(_NOT_SENT, "changed")
+    return asked
+
+
+async def _erased(terminal: Terminal, tool: _Text, asked: object, text: str, shown: str | None) -> bool:
+    """Take the gateway's own text out again, straight after it typed it: where the row or editor shows a part of
+    it, as many Backspaces as it has characters, and whether the row or editor was then seen empty; true at once
+    where it shows nothing, and false, with no key sent, where it shows other words or cannot be read."""
+    if shown == "":
+        return True
+    if shown is None or not squeezed(text).startswith(shown):
+        return False
+    screen = await terminal.wipe(len(text))
+    for look in range(LOOKS_MOST):
+        if look:
+            await asyncio.sleep(native.SETTLE_S)
+            screen = await terminal.look()
+        if tool.holds(screen, asked) == "":
+            return True
+    return False
+
+
+async def _typed(terminal: Terminal, tool: _Text, asked: object, text: str) -> None:
+    """Type `text` and see the row or editor hold exactly it, within LOOKS_MOST looks SETTLE_S apart (the module's
+    steps 4 and 5); or end the answer with nothing entered: `draft_mismatch` where the text was seen taken out
+    again, and `not_sent`, `text_left`, where it may stand in the box."""
+    screen = await terminal.type(text)
+    shown = None
+    for look in range(LOOKS_MOST):
+        if look:
+            await asyncio.sleep(native.SETTLE_S)
+            screen = await terminal.look()
+        shown = tool.holds(screen, asked)
+        if shown == squeezed(text):
+            return
+    if await _erased(terminal, tool, asked, text, shown):
+        raise _Done(_MISMATCH)
+    raise _Stop(_NOT_SENT, "text_left")
+
+
+async def send_text(ctx: Context, item: dict, answer: dict, session: Session, terminal: Terminal,
+                    destination: str | None) -> dict:
+    """Carry `answer`, John's Reply to the item of a session's own question, whose `text` is the line to type,
+    to the question's box (the module's docstring), and return the receipt that the Reply then has. `terminal`
+    and `destination` are the native executor's, which checked the item, its Reply and the session before it
+    handed the answer over."""
+    tool = _CLAUDE if session.tool == "claude" else _PI
+    way, item_id, text = tool.way, item["id"], answer["text"]
+    called, stood, asked = False, None, None
+    try:
+        async with ctx.locks.lock(session.id):
+            if not native._unsettled(ctx.db, item_id, answer):
+                log_event("native.settled_elsewhere", target=item_id, answer=answer["answer_id"])
+                return native._kept(ctx.db, answer["device_id"], answer["answer_id"])
+            asked = await _standing(ctx, item, session, destination, tool)
+            screen = await terminal.look()
+            # Before any key: a box that is not this question's, or that holds words already, gets none.
+            if tool is _CLAUDE:
+                box, why = _claude_box(screen, asked)
+                unready = why if box is None else "at_terminal" if box.typed is None \
+                    else "typed_into" if box.typed_text is not None else None
+            else:
+                held = _pi_editor(screen, asked)
+                box, why = (None, None) if held is not None else box_on(screen, pibox.read_box)
+                unready = ("typed_into" if held else None) if held is not None else why if box is None \
+                    else native._pi_unfit(box, asked) or (None if box.freeform else "at_terminal")
+            if unready is not None:
+                raise _Stop(_NOT_SENT, unready)
+            if not native._unsettled(ctx.db, item_id, answer):
+                log_event("native.settled_elsewhere", target=item_id, answer=answer["answer_id"])
+                return native._kept(ctx.db, answer["device_id"], answer["answer_id"])
+            if not native._calling(ctx, item_id, answer):
+                raise _Stop(_NOT_SENT, "unbegun")
+            called = True
+            if tool is _CLAUDE:
+                stood = await _claude_reach(terminal, asked, screen)
+            else:
+                stood = await _pi_reach(ctx, session, destination, terminal, asked, screen)
+            await _typed(terminal, tool, asked, text)
+            # The screen cannot tell this call's box from the same question asked again: the record can.
+            reading, _ = await read_now(ctx, session, destination)
+            if reading.state != "pending" or reading.asked.call_id != asked.call_id:
+                gone = await _erased(terminal, tool, asked, text, squeezed(text))
+                raise _Stop(_NOT_SENT, way.blind if gone else "text_left")
+            await terminal.enter()
+            outcome = await native._confirmed(ctx, session, destination, asked, text, tool)
+    except _Done as done:
+        outcome = done.outcome
+    except _Stop as stop:
+        why, pointer = stop.why, None
+        # A key of the walk that left the pointer on another row than it stood on: the answer names the row.
+        if stop.why in _WALKED and terminal.digits + terminal.arrows and stop.outcome == _NOT_SENT \
+                and terminal.pointer not in way.unnamed(stood, stood):
+            why, pointer = way.moved, terminal.pointer
+        log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=stop.outcome, cause=why,
+                  digits=terminal.digits, arrows=terminal.arrows, typed=terminal.typed, erased=terminal.erased)
+        return native._write(ctx, item_id, answer, stop.outcome, ctx.clock.now(), why=why, pointer=pointer,
+                             digits=terminal.digits if called else None, arrows=terminal.arrows,
+                             more={"typed": terminal.typed, "erased": terminal.erased})
+    return native._write(ctx, item_id, answer, outcome, ctx.clock.now(), digits=terminal.digits,
+                         arrows=terminal.arrows, more={"typed": terminal.typed, "erased": terminal.erased})

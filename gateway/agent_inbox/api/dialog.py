@@ -7,7 +7,8 @@ answer's (`writes._check_switches`); idempotency, by the device and the `message
 digest (C3.1, CC-18), a replay answering 202 with its current receipt; the item, `not_found`, and one held, claimed or
 decided, `already_answered` with the winner; its `escapes.reply`, `not_answerable` for one that is null or disabled,
 whatever its via, then `use_answer_bar` for one enabled via `steward-condition`, since a steward's condition travels
-on the answer call (CC-19), and `not_answerable` for any other via but `router-text`;
+on the answer call (CC-19), and `not_answerable` for any other via but `router-text` and, on the item of a
+session's own question, `native-text` (C8.19);
 the display digest, `item_changed`, which counts toward the breaker (§13.9); the text, one line of 1 to 2,000
 characters and not the field's own placeholder (`_line`: `empty_text`, `text_too_long`, `one_line`,
 `placeholder_text`), and for a card of a steward's own
@@ -24,7 +25,9 @@ Reply's row of `answers`, bound to its tuple, with its receipt and the request's
 which holds ids and never the text (§12.9).
 
 The Reply's applier (`HOLD_APPLIERS["reply"]`) sets the item `sending`, C11.4's `Sending`, before anything is awaited,
-and then carries the text to the router as R6's op `text` (`executors.router.send_router_op`), which writes the outcome
+and then carries the text to the router as R6's op `text` (`executors.router.send_router_op`), or, for a Reply via
+`native-text`, types it into the question's box itself (`executors.native.send_native_answer`; C8.19), which writes
+the outcome
 (C8.8): `recorded` closes the item `answered`, `Answered (text)`, and a draft that did not verify puts it back `open` in
 its run. A Reply whose item no longer holds it is sent nothing (`NOT_SENT`), as an answer's applier does.
 
@@ -72,6 +75,7 @@ from agent_inbox.context import Context
 from agent_inbox.executors.conductor import (_identity, _turn_of, _with_reply, add_continuation, conductor_of,
                                              delivery_of, send_message, session_chat)
 from agent_inbox.executors.discussion import app_event, delivery, stored_message, turn_key
+from agent_inbox.executors.native import send_native_answer
 from agent_inbox.executors.router import (body_typed_of_row, call_age, read_router_row, reply_of, send_router_op,
                                           writable_copy)
 from agent_inbox.grammar import check_steward_text
@@ -81,7 +85,9 @@ from agent_inbox.model import blank_message
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.transcripts import Transcripts
 from agent_inbox.receipts import holds_answer, line_receipt, new_receipt, record_receipt, writer_of
-from agent_inbox.sanitize import looks_like_command, one_line, reads_as_empty
+from agent_inbox.piasks import is_native
+from agent_inbox.sanitize import exact_line, looks_like_command, one_line, reads_as_empty
+from agent_inbox.shape.piask import NATIVE_TEXT
 from agent_inbox.store import IN_FLIGHT_STATES, get_item, put_item, put_message, txn
 from agent_inbox.vocab import DELIVERY, HELD_UNTITLED, SENDING_LINE, GatewayError, line
 
@@ -130,14 +136,17 @@ async def accept_reply(ctx: Context, request: web.Request, device_id: str, item_
         raise GatewayError("not_answerable")
     if escape.get("via") == "steward-condition":
         raise GatewayError("use_answer_bar")
-    if escape.get("via") != "router-text":
+    own = escape.get("via") == NATIVE_TEXT and is_native(item)  # typed by the gateway itself (C8.19)
+    if escape.get("via") != "router-text" and not own:
         raise GatewayError("not_answerable")
     if digest != item["display_digest"]:
         ctx.switches.note_digest_mismatch(now)
         raise GatewayError("item_changed")
-    sent = _line("text", text)
+    sent = _own_line(text) if own else _line("text", text)
     _check_steward(ctx, item, None, sent)
-    choice = _marked_choice(item, marked)
+    # The row that the text goes into: for a card, the one that the router row's snapshot marks now; for a
+    # session's own question, the row after its last option, which its box is read for before a key (C8.19).
+    choice = str(len(item["options"]) + 1) if own else _marked_choice(item, marked)
     if choice is None:
         raise GatewayError("item_changed")
     ctx.switches.take_typed(device_id, False, now)
@@ -150,6 +159,18 @@ def _line(op: str, text: str) -> str:
     (`sanitize.reads_as_empty`), which the router could not tell from an empty field (C8.8)."""
     line = one_line(text)
     if reads_as_empty(op, line):
+        raise GatewayError("placeholder_text")
+    return line
+
+
+def _own_line(text: str) -> str:
+    """The one line of a Reply that the gateway itself types into a session's own question (C8.19): `text` as John
+    wrote it, 1 to 500 characters, or its refusal (`sanitize.exact_line`: `empty_text`, `text_too_long`,
+    `one_line`, and `unseen_text` or `secret_text` for a text that the sanitizer would alter, which is never
+    typed altered); and `placeholder_text` for the row's own placeholder, which a look could not tell from an
+    empty row."""
+    line = exact_line(text)
+    if reads_as_empty("text", line):
         raise GatewayError("placeholder_text")
     return line
 
@@ -286,6 +307,11 @@ async def _apply_reply(ctx: Context, hold: dict) -> NotSent | None:
     if isinstance(taken, NotSent):
         return taken
     item, write = taken
+    if is_native(item):  # a session's own question: the gateway types the line into its box itself (C8.19)
+        await send_native_answer(ctx, item, {"device_id": write["device_id"], "answer_id": write["answer_id"],
+                                             "choice": write["choice"], "text": write["body"],
+                                             "given_at": item["answer"]["given_at"]})
+        return None
     await send_router_op(ctx, item, {**write, "op": "text", "path": "text"})
     return None
 

@@ -148,5 +148,7 @@ def shape_claude_ask(session: Session, asked: Asked, *, positron_hosts: tuple[st
         ask, context, titled = _served(asked.questions[0].question), _listed(asked.questions), []
     else:
         ask, context, titled = None, None, []
+    # The dialog of one question has the row of a typed answer; the dialog with previews has none (C8.19).
+    typed = len(asked.questions) == 1 and not asked.questions[0].previews
     return shape_native(session, asked.call_id, asked.asked_at, ask, context, titled, positron_hosts=positron_hosts,
-                        first_seen=first_seen, needs=answerable(session, asked))
+                        first_seen=first_seen, needs=answerable(session, asked), typed=typed)

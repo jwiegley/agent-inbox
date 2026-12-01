@@ -406,6 +406,25 @@ def one_line(text: str, limit: int = REPLY_MOST) -> str:
     return _SPACES.sub(" ", clean.strip())
 
 
+NATIVE_TEXT_MOST = 500  # the most characters of a typed answer to a session's own question (C8.19, C3.3)
+
+
+def exact_line(text: str, limit: int = NATIVE_TEXT_MOST) -> str:
+    """The one line of a typed answer that the gateway itself types into a session's own question (C8.19): `text`
+    as John wrote it, its ends trimmed and each run of spaces made one, and nothing else changed. `one_line`'s
+    refusals first, in its order (`empty_text`, `text_too_long` with `limit`, `one_line`). Then, since an answer
+    is typed as it was written or not at all: `unseen_text` where the sanitizer would take a code point out of
+    it, one that no screen shows, and `secret_text` where it would mask a credential in it. What is returned is
+    therefore the text itself, which the sanitizer leaves whole."""
+    line = one_line(text, limit)
+    plain = _SPACES.sub(" ", text.strip())
+    if plain.translate(_CLEAN) != plain:
+        raise GatewayError("unseen_text")
+    if line != plain:
+        raise GatewayError("secret_text")
+    return line
+
+
 def reads_as_empty(op: str, line: str) -> bool:
     """Whether `line`, a Reply's (`op` `text`) or a No, then chat's (`no-then-chat`) as `one_line` returned it, is
     exactly its field's own placeholder (`_PLACEHOLDERS`): typed there, the draft could not be told from an empty

@@ -1253,3 +1253,42 @@ def test_a_joined_lines_first_pass_stands():
     key = "-----BEGIN OPENSSH PRIVATE KEY-----\n" + "b3BlbnNzaC1rZXktdjEAAAAA\n" * 3 + "-----END OPENSSH PRIVATE KEY-----"
     line = joined_line("key:\n" + key, 200)
     assert "b3BlbnNzaC1rZXktdjEAAAAA" not in line and line == " ".join(sanitize("key:\n" + key).split())
+
+
+# A typed answer's text (C8.19): the line as John wrote it, or no line at all.
+
+def refused(text):
+    from agent_inbox.sanitize import exact_line
+    with pytest.raises(GatewayError) as exc:
+        exact_line(text)
+    return exc.value.code
+
+
+def test_a_typed_answers_line_is_johns_own_with_only_its_spaces_normalised():
+    from agent_inbox.sanitize import NATIVE_TEXT_MOST, exact_line
+    assert exact_line("  Use teal,   at 50%  ") == "Use teal, at 50%"
+    assert exact_line("café — `x` 'y' \"z\" $HOME ~ * ? [a] {b} <c> | & ; back\\slash") == (
+        "café — `x` 'y' \"z\" $HOME ~ * ? [a] {b} <c> | & ; back\\slash")
+    assert NATIVE_TEXT_MOST == 500 and exact_line("a" * 500) == "a" * 500
+    assert refused("a" * 501) == "text_too_long" and refused("   ") == "empty_text"
+    assert refused("two\nlines") == "one_line" and refused("a\tb") == "one_line" and refused("a\x1bb") == "one_line"
+
+
+@pytest.mark.parametrize("text", [
+    "use ghp_" + "a" * 36 + " for it", "password: hunter2hunter2", "AKIA" + "A" * 16])
+def test_a_line_that_the_sanitizer_would_mask_is_refused_and_never_typed_masked(text):
+    assert sanitize(text) != text                                    # the sanitizer would alter it
+    assert refused(text) == "secret_text"
+
+
+@pytest.mark.parametrize("text", ["zero​width", "soft­hyphen", "right‮to left", "a﻿b"])
+def test_a_line_with_a_character_that_cannot_be_shown_is_refused_and_never_typed_without_it(text):
+    assert refused(text) == "unseen_text"
+
+
+def test_the_two_refusals_say_why():
+    from agent_inbox.vocab import REFUSALS
+    assert REFUSALS["secret_text"] == (
+        422, "Not sent: the answer looks like it holds a secret; type it at the terminal")
+    assert REFUSALS["unseen_text"] == (
+        422, "Not sent: the answer holds characters that cannot be shown; type it again")

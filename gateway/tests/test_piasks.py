@@ -60,7 +60,11 @@ def test_a_pending_call_of_one_question_is_a_poll_in_the_blocking_run_whose_opti
     assert item["blocking"] == {"value": True, "how": "modal", "blocks": None}
     assert item["marks"]["needs_pane"] is None                       # the gateway itself answers its box (C8.15)
     typed = {"enabled": False, "via": None, "reason": "A typed answer: answer at the terminal"}
-    assert item["escapes"]["reply"] == typed == item["escapes"]["chat"] and TYPED_ANSWER == typed["reason"]
+    assert item["escapes"]["chat"] == typed and TYPED_ANSWER == typed["reason"]
+    # John may type his own answer through the box's `Type something.` row (C8.19)
+    assert item["escapes"]["reply"] == {"enabled": True, "via": "native-text", "reason": None}
+    closed = shaped(asked=dataclasses.replace(ASKED, freeform=False))  # a call that allows no typed answer
+    assert closed["escapes"]["reply"] == typed and closed["marks"]["needs_pane"] is None
     assert item["native"] == {"router_id": None, "router_status": None, "question_index": None,
                               "tool_use_id": "call_1", "steward": None, "q_id": None, "discussion_ids": [],
                               "request_id": None, "dedupe_key": None, "location": None, "kind": "question"}

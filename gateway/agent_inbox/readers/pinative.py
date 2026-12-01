@@ -100,6 +100,8 @@ class Asked:
     overlay: bool = False  # the call asks for its box as an overlay (`displayMode`), which the gateway does not read
     # For each question of `batch`, in its order, whether it takes several choices (its own `allowMultiple`).
     batch_multiple: tuple[bool, ...] = ()
+    # Whether the box has the row of a typed answer, `Type something.`: unless the call says `allowFreeform` false.
+    freeform: bool = True
 
 
 @dataclass(frozen=True)
@@ -228,8 +230,9 @@ def _call(call_id: str, asked_at: float | None, arguments: object) -> Asked:
     """The call as its arguments give it (pi-ask-user's `AskParams`): `question`, `context`, `options`,
     `allowMultiple`, which says whether a choice of one option answers it, and `displayMode`, read only for
     whether the call itself asks for an overlay; and for a batch `questions`, each with the first three. An
-    argument of another type than its own reads as absent. The others are not read: `allowFreeform` and
-    `allowComment`, which add rows to the box that the gateway never chooses, and `singleSelectLayout`, `contextExpanded`, `overlayToggleKey`, `commentToggleKey` and `timeout`,
+    argument of another type than its own reads as absent; and `allowFreeform`, which gives the box the row of a
+    typed answer unless it is false (C8.19). The others are not read: `allowComment`, which adds a row to the box
+    that the gateway never chooses, and `singleSelectLayout`, `contextExpanded`, `overlayToggleKey`, `commentToggleKey` and `timeout`,
     which say how it is drawn and how long it waits: what the box shows is read from the terminal before a key is
     sent (`executors.native`)."""
     args = arguments if isinstance(arguments, dict) else {}
@@ -240,7 +243,8 @@ def _call(call_id: str, asked_at: float | None, arguments: object) -> Asked:
     return Asked(call_id, asked_at, _text(args.get("question")), _text(args.get("context")),
                  _options(args.get("options")), batch, args.get("allowMultiple") is True,
                  args.get("displayMode") == "overlay",
-                 batch_multiple=tuple(asked.get("allowMultiple") is True for asked in entries))
+                 batch_multiple=tuple(asked.get("allowMultiple") is True for asked in entries),
+                 freeform=args.get("allowFreeform") is not False)
 
 
 def _text(value: object) -> str | None:

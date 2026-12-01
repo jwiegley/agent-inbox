@@ -102,7 +102,7 @@ def test_a_call_that_asks_several_questions_gives_each_with_its_own_options():
 
 def test_arguments_of_another_type_read_as_absent_and_the_others_are_not_read():
     asked = judged(assistant(ask(question=3, context=["x"], options="a", allowMultiple="yes", questions={},
-                                 displayMode="inline", timeout=5, allowFreeform=False, allowComment=True))).asked
+                                 displayMode="inline", timeout=5, allowFreeform="no", allowComment=True))).asked
     assert asked == Asked("call_1", 1796004600.0, None, None, ())
     assert judged(assistant({"type": "toolCall", "id": "c", "name": "ask_user", "arguments": "x"})).asked == Asked(
         "c", 1796004600.0, None, None, ())
@@ -1029,3 +1029,9 @@ def test_the_result_of_a_batch_gives_each_questions_chosen_titles_in_order():
     odd = entry({"role": "toolResult", "toolCallId": "call_1", "content": "x",
                  "details": {"kind": "batch", "answers": "all", "cancelled": "no"}})
     assert batch_result_of(lines(odd), "call_1") == {"answers": None, "cancelled": None}
+
+
+def test_a_call_says_whether_its_box_has_the_typed_answers_row():
+    assert judged(assistant(ask(question="Go?", options=["a", "b"]))).asked.freeform is True   # the default
+    assert judged(assistant(ask(question="Go?", options=["a", "b"], allowFreeform=False))).asked.freeform is False
+    assert judged(assistant(ask(question="Go?", options=["a", "b"], allowFreeform="no"))).asked.freeform is True

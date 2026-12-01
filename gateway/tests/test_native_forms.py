@@ -92,7 +92,7 @@ def test_a_claude_call_of_several_questions_is_a_form_whose_first_step_is_its_fi
     assert options(item) == [("1", "Red", "Warm.", True), ("2", "Green", None, True), ("3", "Blue", "Cool.", True)]
     assert item["context_format"] == "markdown" and item["context"] == (
         "Colour\n\n**All 2 questions**\n\n1. Which colour? *this question*\n2. Which size?")
-    assert item["escapes"]["reply"] == {"enabled": False, "via": None, "reason": TYPED_ANSWER}
+    assert item["escapes"]["reply"] == {"enabled": False, "via": None, "reason": TYPED_ANSWER}  # no typed step yet
     assert item["blocking"] == {"value": True, "how": "modal", "blocks": None}
 
 

@@ -495,6 +495,18 @@ A session may ask several questions in one call: Claude's `AskUserQuestion` take
 - **Where the dialog stands is the gateway's own note.** The session's record says only that the call is pending, and the gateway looks at a screen only when John answers. It keeps the step and the chosen labels in its store (`meta.native_forms`); to lose them costs one tap.
 - **Never sent:** a digit to Claude Code's dialog, Tab or an arrow between tabs, Escape, Ctrl-C, Enter on `Cancel`, or a submit with a question skipped. A dialog half answered and then left waits as it would at the terminal.
 
+## A typed answer to a session's question
+
+A question box takes words of John's own beside its options. The item's **Reply** carries them (the contracts' C8.19): the gateway types the line into the box's own row for a typed answer, Claude Code's `Type something.` row or pi-ask-user's `Custom response` editor, and presses Enter.
+
+- **Where Reply is on.** On the item of a call of one question that the inbox answers and whose box has that row: `escapes.reply` is enabled, via `native-text`. Not on a Claude question whose options have previews (its dialog has no such row), not on a call of several questions, not on a Pi call with no options or with `allowFreeform` false.
+- **The text** is one line of 1 to 500 characters, typed as John wrote it or not at all: its ends are trimmed and runs of spaces made one, and nothing else. A text that the sanitizer would change is refused before anything is typed: `Not sent: the answer looks like it holds a secret; type it at the terminal`, or `Not sent: the answer holds characters that cannot be shown; type it again`.
+- **Never through a shell.** The text is one argument of a fixed `tmux send-keys -l` command aimed at the pane's own id. On another host it travels on the ssh command's standard input, as a line that no shell expands, and is no argument of ssh's.
+- **Each step is seen on the screen.** The row is reached by keys that submit nothing (Down in Claude Code's dialog; in pi-ask-user's box the digit 1, Up, which wraps to the row, and Enter, which opens the editor). The text is typed, and the row or editor must then show exactly it before Enter is sent. The session's own record confirms the answer with the text exactly: `✓ Recorded`, the item `Answered (text)`; else `Uncertain: check the session`.
+- **When the screen does not show the text as typed**, Enter is not sent. Where a part of it shows, the gateway takes its own text out again with Backspaces and must see the row or editor empty: `Not sent: the typed text did not match; nothing entered`. Where the box cannot be read after the typing, as in a pane too small to show it whole, nothing more is sent: `Not sent: text may stand in the question's box at the terminal`, and it may indeed stand there.
+- **A box that already holds words gets no key**, for a Reply or for an option's tap. Escape is never sent, so a pi-ask-user editor that a stopped Reply left open stays open and empty; the next Reply uses it.
+- **The audit never holds the text**: only how many characters were typed and how many Backspaces were sent.
+
 ## A chat message, carried by the gateway itself
 
 A message that John types in a chat used to wait on the director's router copy: with no copy approved, or its path paused, every message was refused, `Answers paused on conductor until you approve the refresh`. It no longer is (the contracts' C8.17). While the copy does not allow the write, the gateway carries his message itself by agent-deck's own send, with nothing of the director's. The kill switch and the breaker still refuse it, and every other write of that path, a steward's answer and its calls, still waits on the copy.
