@@ -19,7 +19,8 @@ The forms here are pi-ask-user 0.17's own (its `index.ts` and `single-select-lay
   highlighted one's neighbours alone and a last line `(<row>/<rows>)`. A wide box shows the list at the left of a
   line down the middle (`SPLIT`) and the highlighted option's description at its right, which is not read.
 
-A multi-select list and the editor of a typed answer have no `Filter: ` line, and are not read either.
+A multi-select list has no `Filter: ` line, and is not read. The editor of a typed answer has none either, and
+is read by itself (`read_editor`; C8.19).
 
 Every comparison of words is made with all white space taken out of both sides, since the box wraps what it shows
 at the width it has (`squeezed`).
@@ -183,6 +184,55 @@ def _rows(lines: list[str], column: int | None) -> tuple[list[Row], bool | None,
         else:
             return None
     return [Row(number, text, selected) for number, text, selected, _ in found], comment, freeform, window
+
+
+def on_freeform(box: Box) -> bool:
+    """Whether the pointer of `box` is on the typed answer's row, and on that row alone: the list's last row,
+    after the options and the comment's row, where the box has one (C8.19)."""
+    marked = [index for index, row in enumerate(box.rows) if row.selected]
+    return box.freeform and marked == [len(box.rows) - 1] and box.rows[-1].number is None \
+        and box.window is None
+
+
+# The editor of a typed answer (C8.19): pi-ask-user's freeform mode (`showFreeformMode`), read from its source and
+# from real captures. In the same frame, under the prompt: the line `Custom response`, a blank line, a rule, the
+# editor's lines, a rule, a blank line, and the line of keys, which begins `enter submit` and a dot, and which a
+# narrow box wraps onto a second line (seen at 64 columns).
+
+EDITOR = "Custom response"
+EDITOR_KEYS = "enter submit \u2022 "
+_EDITOR_RULE = re.compile(r"\u2500{8,}")
+
+
+@dataclass(frozen=True)
+class Editor:
+    """The editor of a typed answer on a screen: `prompt`, the words above it, squeezed, which begin with its
+    question's; and `text`, the words that it holds, squeezed, its lines one text; empty while it holds none."""
+    prompt: str
+    text: str
+
+
+def read_editor(screen: list[str]) -> Editor | None:
+    """The editor of a typed answer that `screen` shows: the last frame titled `ask_user` that begins its line
+    and is whole on the screen, where its body is the editor's (above). None where there is none, and for the
+    editor of a comment, whose title and keys are others."""
+    tops = [index for index, line in enumerate(screen) if line.startswith(TOP) and line.endswith(TOP_END)]
+    if not tops:
+        return None
+    body = _framed(screen[tops[-1] + 1:])
+    if body is None:
+        return None
+    lines = [line.rstrip() for line in body]
+    titles = [index for index, line in enumerate(lines) if line == " " + EDITOR]
+    rules = [index for index, line in enumerate(lines) if _EDITOR_RULE.fullmatch(line)]
+    if len(titles) != 1 or len(rules) != 2:
+        return None
+    title, (first, second) = titles[0], rules
+    under = [line for line in lines[second + 1:] if line]  # the line of keys, which a narrow box wraps onto more
+    if first != title + 2 or lines[title + 1] or not under or not under[0].lstrip().startswith(EDITOR_KEYS) \
+            or lines[second + 1] or len(under) > 3:
+        return None
+    return Editor(squeezed("".join(lines[:title])), squeezed("".join(lines[first + 1:second])))
 
 
 # A batch of questions (C8.18): pi-ask-user's `BatchAskComponent`, read from its source and from real captures.

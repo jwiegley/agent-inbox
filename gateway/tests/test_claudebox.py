@@ -1,6 +1,7 @@
 """Claude Code's `AskUserQuestion` dialog as a terminal shows it (`executors.claudebox`; the contracts' C8.16): read
 from screens that tmux captured of a real dialog (Claude Code 2.1.329, a scratch session's, 200 columns), kept in
 `fixtures/claude_boxes.json` as they were but for the id of the session that asked."""
+import dataclasses
 import json
 from pathlib import Path
 
@@ -70,7 +71,7 @@ def test_the_prompts_of_the_conversation_above_the_dialog_are_no_rows_of_it():
 @pytest.mark.parametrize("old,new,why", [
     (" \u2610 Colour", "\u2610 Colour", None),                       # the header out of its place
     (" \u2610 Colour", " \u2612 Colour", None),                      # a question already answered: a tab's mark
-    ("  4. Type something.", "  4. Type something", None),           # no typed answer's row in its form
+    ("  4. Type something.", "  4. Type something", "typed"),        # words in the typed answer's row (C8.19)
     ("  4. Type something.", "  5. Type something.", None),          # a number out of its order
     ("  5. Chat about this", "  5. Chat", None),
     ("  5. Chat about this", "  4. Chat about this", None),
@@ -287,11 +288,15 @@ def test_a_multi_select_and_a_dialog_of_one_question_are_no_tabs_that_are_read(n
     ("\u2190  \u2610 Colour  \u2610 Size  \u2714 Submit  \u2192", "\u2190  \u2610 Colour  \u2610 Size  \u2192"),
     ("\u2190  \u2610 Colour", "\u2190 \u2610 Colour"),
     ("Enter to select", "Enter to choose"),
-    ("  4. Type something.", "  4. Type something"),
 ])
 def test_tabs_out_of_their_form_are_not_read(old, new):
     tabs = read_tabs(changed("two-1", old, new))
     assert tabs is None or tabs.box is None
+
+
+def test_a_tab_whose_typed_answers_row_holds_words_is_no_tab_to_choose_an_option_in():
+    tabs = read_tabs(changed("two-1", "  4. Type something.", "  4. Teal"))
+    assert tabs.box.typed_text == "Teal" and shown_tab(tabs, TWO) is None   # known by no question (C8.18, C8.19)
 
 
 def drawable(questions):
@@ -321,3 +326,41 @@ def test_the_drawing_of_the_review_is_the_real_one_line_for_line(name, questions
     assert real[start:start + len(drawn)] == drawn
     assert read_tabs(drawn) == read_tabs(real)
     assert read_tabs(review(drawable(questions), [True, True], answers, pointer=2)).submit == 2
+
+
+# The typed answer's row (C8.19): its placeholder, or the words typed into it.
+
+TYPED_LONG = ("Use teal at half strength; see the note about panels, then a long tail so that the line must wrap at "
+              "the pane's edge: 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 "
+              "0123456789 endTeal, please")
+
+
+@pytest.mark.parametrize("name,text,pointer", [
+    ("typed-0", None, 4), ("typed-short", "Teal, please", 4), ("typed-left", "Teal, please", 3),
+    ("typed-returned", "Teal, please", 4), ("typed-long", TYPED_LONG, 4), ("short-4", None, 4), ("short-1", None, 1)])
+def test_the_typed_answers_row_is_read_with_the_words_it_holds(name, text, pointer):
+    from agent_inbox.executors.pibox import squeezed
+    box = read_box(screen(name))
+    assert box.typed == 4 and box.highlighted() == pointer
+    assert box.typed_text == (None if text is None else squeezed(text))   # its wrapped lines are one text
+    assert [row.number for row in box.rows] == [1, 2, 3]                  # and it is no option's row
+    # a row that holds words is not the dialog to choose an option in, and fits once the words are set aside
+    assert fits(box, COLOUR) == (None if text is None else "typed")
+    assert fits(dataclasses.replace(box, typed_text=None), COLOUR) is None
+
+
+def test_a_dialog_with_previews_has_no_typed_answers_row_to_hold_words():
+    box = read_box(screen("preview-1"))
+    assert box.typed is None and box.typed_text is None
+
+
+@pytest.mark.parametrize("name,text,pointer", [
+    ("typed-0", "", 4), ("typed-short", "Teal, please", 4), ("typed-left", "Teal, please", 3),
+    ("typed-long", TYPED_LONG, 4)])
+def test_the_drawing_of_the_typed_answers_row_is_the_real_one_line_for_line(name, text, pointer):
+    from tests.claudeboxes import dialog
+    real = screen(name)
+    drawn = dialog(COLOUR.question, COLOUR.header, list(COLOUR.options), pointer=pointer, typed=text)
+    start = max(index for index, line in enumerate(real) if line == drawn[1]) - 1
+    assert real[start:start + len(drawn)] == drawn
+    assert read_box(drawn) == read_box(real)

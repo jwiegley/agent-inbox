@@ -147,7 +147,7 @@ def test_a_title_of_any_words_is_compared_as_words_and_never_run(title):
 import json
 from pathlib import Path
 
-from agent_inbox.executors.pibox import Batch, read_batch, reviewed
+from agent_inbox.executors.pibox import Batch, Editor, read_batch, read_editor, reviewed
 from agent_inbox.readers.pinative import _call
 
 BATCHES = json.loads((Path(__file__).parent / "fixtures" / "pi_batch.json").read_text())
@@ -234,3 +234,61 @@ def test_the_drawing_of_a_batchs_review_reads_as_the_real_one_does():
     assert read_batch(drawn) == read_batch(batch_screen("pib-review"))
     skipped = read_batch(batch_review(batch_drawable(), (True, False), ["Green", None]))
     assert skipped.review is None and skipped.page is None           # a review with a question skipped
+
+
+# A typed answer (C8.19): the row that opens the editor, and the editor.
+
+TYPED = json.loads((Path(__file__).parent / "fixtures" / "pi_typed.json").read_text())
+COLOUR_ONE = Asked("call_t", None, "Which colour for the self-test?", None,
+                   (("Red", "Choose red."), ("Green", "Choose green."), ("Blue", "Choose blue.")))
+TYPED_LONG = ("Use teal at half strength; see the note about panels, then a long tail so that the line must wrap at "
+              "the pane's edge: 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 "
+              "0123456789 end")
+
+
+def typed_screen(name):
+    return [line.rstrip() for line in TYPED[name]]
+
+
+def test_the_pointer_on_the_typed_answers_row_is_told_from_one_on_an_option():
+    from agent_inbox.executors.pibox import on_freeform
+    box = read_box(typed_screen("typed-row"))
+    assert fits(box, COLOUR_ONE) is None and box.highlighted() is None and box.freeform
+    assert on_freeform(box) is True
+    assert on_freeform(shown()) is False and on_freeform(shown(selected=3)) is True
+    assert on_freeform(shown(selected=3, freeform=False)) is False   # a box with no such row
+    assert on_freeform(shown(selected=3, comment=False)) is False    # the comment's row, the one before it
+    assert on_freeform(shown(selected=4, comment=False)) is True
+    assert read_editor(typed_screen("typed-row")) is None
+
+
+@pytest.mark.parametrize("name,text", [("editor-0", ""), ("editor-short", "Teal, please"), ("editor-erased", ""),
+                                       ("editor-long", TYPED_LONG),
+                                       ("editor-narrow", "")])       # 64 columns: its line of keys wraps
+def test_the_editor_of_a_typed_answer_is_read_with_its_question_and_its_text(name, text):
+    editor = read_editor(typed_screen(name))
+    assert editor == Editor(squeezed(COLOUR_ONE.question), squeezed(text))
+    assert read_box(typed_screen(name)) is None                      # no list to choose in
+
+
+@pytest.mark.parametrize("old,new", [
+    (" Custom response", " Additional context"),                     # a comment's editor
+    ("enter submit \u2022 shift+enter", "enter submit/skip \u2022 shift+enter"),
+    ("\u256d\u2500 ask_user \u2500", "\u256d\u2500 ask_user [1] 2 \u00b7 review \u2500"),   # a batch's page
+    ("\u2570", "\u2502"),                                           # no bottom line
+])
+def test_an_editor_out_of_its_form_is_not_read(old, new):
+    lines = typed_screen("editor-short")
+    assert sum(old in line for line in lines) >= 1
+    assert read_editor([line.replace(old, new) for line in lines]) is None
+    assert read_editor(batch_screen("pib-1")) is None and read_editor(screen(box(QUESTION, list(OPTIONS)))) is None
+
+
+@pytest.mark.parametrize("name,text", [("editor-0", ""), ("editor-short", "Teal, please"), ("editor-long", TYPED_LONG)])
+def test_the_drawing_of_the_editor_reads_as_the_real_one_does(name, text):
+    from tests.piboxes import editor
+    for width in (64, 80, 204):                                      # at 64 the line of keys wraps, as the real one
+        assert read_editor(editor(COLOUR_ONE.question, text, width=width)) == read_editor(typed_screen(name))
+    narrow = typed_screen("editor-narrow")
+    at = next(index for index, line in enumerate(narrow) if line.startswith("\u256d\u2500 ask_user"))
+    assert editor(COLOUR_ONE.question, "", width=64) == narrow[at:at + 12]   # line for line

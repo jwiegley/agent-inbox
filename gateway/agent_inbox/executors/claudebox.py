@@ -12,7 +12,8 @@ them (`tests/fixtures/claude_boxes.json`). The dialog of ONE question that takes
 - a blank line; the question, on one line, or wrapped onto several, each then behind a bar (`BAR`); a blank line;
 - a row for each option, `<pointer> <number>. <label>`, the pointer `POINTER` on the highlighted row and a space
   on the others, and under it the option's description, indented, wrapped onto as many lines as it takes;
-- the row of the typed answer, numbered after the last option, `Type something.`;
+- the row of the typed answer, numbered after the last option, `Type something.`, or the words typed into it,
+  which wrap under it as a description does (C8.19);
 - a rule; the row `Chat about this`, numbered after that; a blank line;
 - the foot, a line that begins `Enter to select` and ends `Esc to cancel`.
 
@@ -81,6 +82,9 @@ class Box:
     chat: int
     pointed: tuple[int, ...]
     preview: bool = False
+    # The words that the typed answer's row holds, squeezed, its later lines with its first; None while it shows
+    # its placeholder, FREEFORM, and for a dialog with no such row (C8.19).
+    typed_text: str | None = None
 
     def highlighted(self) -> int | None:
         """The number of the row that the pointer is on, an option's or one of the two after them; None where it
@@ -142,14 +146,13 @@ def _dialog(header: str, under: list[str]) -> Box | None:
         return None
     if len(found) < 2 or [row[0] for row in found] != list(range(1, len(found) + 1)):
         return None
-    typed = found.pop()
-    if typed[3] != FREEFORM or typed[1] != squeezed(FREEFORM):  # its own line alone: nothing wraps under it
-        return None
+    typed = found.pop()  # the last numbered row above the rule: its placeholder, or the words typed into it
     if last[3] != CHAT or int(last[2]) != typed[0] + 1:
         return None
     pointed = [row[0] for row in (*found, typed) if row[2]] + ([int(last[2])] if last[1] == POINTER else [])
+    words = None if typed[3] == FREEFORM and typed[1] == squeezed(FREEFORM) else typed[1]
     return Box(header, prompt, tuple(Row(number, text, selected) for number, text, selected, _ in found), typed[0],
-               int(last[2]), tuple(pointed))
+               int(last[2]), tuple(pointed), typed_text=words)
 
 
 def _with_previews(header: str, prompt: str, lines: list[str]) -> Box | None:
@@ -311,7 +314,8 @@ def fits(box: Box, question: Question) -> str | None:
     words, OPENING_MOST characters of them at the most; `options`, its rows are not the question's options, each
     under its own number with its own label and, where it has one, its description, in order and all of them, or
     in a dialog with previews its label alone; or it is a dialog with previews and the question has none, or the
-    other way about; `pointer`, the pointer is on no row, or on more than one."""
+    other way about; `typed`, its typed answer's row holds words, which Enter on that row would send, and which
+    a text typed there would join (C8.19); `pointer`, the pointer is on no row, or on more than one."""
     words = squeezed(question.question or "")
     if not words or box.header != squeezed(question.header or "") or not box.prompt.startswith(words[:OPENING_MOST]):
         return "question"
@@ -321,6 +325,8 @@ def fits(box: Box, question: Question) -> str | None:
         shown = squeezed(label or "") + ("" if box.preview else squeezed(description or ""))
         if not squeezed(label or "") or row.text != shown:
             return "options"
+    if box.typed_text is not None:
+        return "typed"
     if box.highlighted() is None:
         return "pointer"
     return None

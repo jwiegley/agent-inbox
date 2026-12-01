@@ -12,10 +12,11 @@ FOOT_EDIT = "Enter to select \u00b7 \u2191/\u2193 to navigate \u00b7 ctrl+g to e
 
 
 def dialog(question: str, header: str, options: list[tuple[str, str | None]], *, pointer: int = 1,
-           width: int = 200) -> list[str]:
+           width: int = 200, typed: str = "") -> list[str]:
     """The dialog's lines, from the rule above its header to its foot: `options` each a label and its description
     or None, `pointer` the number of the row that the pointer is on, the options' from 1, then the typed answer's
-    and `Chat about this`."""
+    and `Chat about this`; `typed` the words in the typed answer's row, which shows its placeholder with none
+    and wraps them under itself as a description wraps."""
     def row(number: int, label: str) -> str:
         return f"{POINTER if number == pointer else ' '} {number}. {label}"
 
@@ -26,9 +27,10 @@ def dialog(question: str, header: str, options: list[tuple[str, str | None]], *,
     for number, (label, description) in enumerate(options, 1):
         lines.append(row(number, label))
         lines += [f"     {line}" for line in textwrap.wrap(description or "", width - 8)]
-    typed = len(options) + 1
-    lines += [row(typed, "Type something."), RULE * width, row(typed + 1, "Chat about this"), "",
-              FOOT_EDIT if pointer >= typed else FOOT]
+    own = len(options) + 1
+    first, *more = textwrap.wrap(typed, width - 5, drop_whitespace=True) or ["Type something."]
+    lines += [row(own, first), *(f"     {line}" for line in more), RULE * width, row(own + 1, "Chat about this"), "",
+              FOOT_EDIT if pointer >= own else FOOT]
     return lines
 
 

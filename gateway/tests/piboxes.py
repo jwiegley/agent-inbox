@@ -133,3 +133,21 @@ def batch_review(questions, answered, answers, *, width=80):
     label = f" {batch_title(answered, None)} "
     top = f"\u256d{RULE}{label}{RULE * max(0, width - 2 - 1 - len(label))}\u256e"
     return [top, *(f"{BAR} {line:<{inner}} {BAR}" for line in body), f"\u2570{RULE * (width - 2)}\u256f"]
+
+
+# The editor of a typed answer (C8.19): pi-ask-user's freeform mode, as real captures of 0.17.2 show it.
+
+EDITOR_KEYS = "enter submit \u2022 shift+enter/ctrl+j newline \u2022 esc back \u2022 ctrl+c cancel"
+
+
+def editor(question, text="", *, width=80, title="ask_user"):
+    """The lines of the box while the editor of a typed answer is open: the question, `Custom response`, and
+    between two rules the words typed, wrapped at the box's width."""
+    inner = width - 4
+    body = [*(" " + line for line in wrapped(question, inner - 2)), "", " Custom response", "", RULE * inner,
+            *(wrapped(text, inner) if text else [""]), RULE * inner, "",
+            *(" " + line for line in wrapped(EDITOR_KEYS, inner - 2))]
+    label, tag = f" {title} ", f" v{VERSION} "
+    top = f"\u256d{RULE}{label}{RULE * max(0, width - 2 - 1 - len(label))}\u256e"
+    bottom = f"\u2570{RULE * max(0, width - 2 - len(tag) - 1)}{tag}{RULE}\u256f"
+    return [top, *(f"{BAR} {line:<{inner}} {BAR}" for line in body), bottom]
