@@ -74,19 +74,28 @@ function heading(key: number, level: number, children: ComponentChildren): VNode
   }
 }
 
+// An item of a list that brings its number, which the parser keeps in its text.
+const NUMBERED = /^\d+\. /;
+
 // The blocks as what is drawn of them: each block one element, but the items
 // of a list, which stand together in one `ul` for as long as they follow one
-// another.
+// another. A list whose every item brings its own number says so
+// (`data-numbered`), so that a sheet can leave out the bullets that would
+// stand before the numbers.
 function drawn(blocks: readonly MarkdownBlock[], origin: string): VNode[] {
   const out: VNode[] = [];
   let items: VNode[] = [];
+  // Whether every item of the list under way begins with a number of its own, as `1. `.
+  let numbered = true;
   const endList = (): void => {
-    if (items.length > 0) out.push(<ul key={out.length}>{items}</ul>);
+    if (items.length > 0) out.push(<ul key={out.length} data-numbered={numbered ? "true" : undefined}>{items}</ul>);
     items = [];
+    numbered = true;
   };
   for (const block of blocks) {
     if (block.type === "bullet") {
       items.push(<li key={items.length}>{inline(parseInline(block.text), origin)}</li>);
+      if (!NUMBERED.test(block.text)) numbered = false;
       continue;
     }
     endList();

@@ -161,6 +161,14 @@
   padding-inline-start: var(--s-6);
 }
 
+/* A list whose items bring their own numbers, as a form's questions with
+   their answers do: the numbers stand at the text's edge, with no bullet
+   before them. */
+.item-context ul[data-numbered="true"] {
+  padding-inline-start: 0;
+  list-style: none;
+}
+
 .item-context hr {
   border: 0;
   border-top: 1px solid var(--line);
