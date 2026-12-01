@@ -9,7 +9,7 @@ import * as L from "../../../src/core/lines";
 import { NO_MARKS } from "../../../src/core/stream/local";
 import type { LocalState, Run } from "../../../src/core/stream/local";
 import { StreamModel } from "../../../src/core/stream/model";
-import { GATHER_MS, READY_WAIT_MS, shapeOf, StableStream } from "../../../src/core/stream/stable";
+import { GATHER_MS, LOOK_AGAIN_MS, READY_WAIT_MS, REASON_WAIT_MS, shapeOf, StableStream } from "../../../src/core/stream/stable";
 import type { ItemSlot, Slot, StableRows } from "../../../src/core/stream/stable";
 import { presentRow } from "../../../src/core/stream/row";
 import { rowActions } from "../../../src/core/stream/rowActions";
@@ -80,6 +80,27 @@ class Bench {
     if (item === undefined) throw new Error("no item " + id);
     this.items = this.items.filter((one) => one.id !== id);
     this.stored.set(id, { ...item, stream: null, reason: reason === null ? null : { code: "answered_in_pane", text: reason, at: formatWireTime(T0) } });
+  }
+
+  // The item `id` leaves the stream under a write that hera holds: its snapshot is in the state `held`.
+  hold(id: string): void {
+    this.leave(id, null);
+    const left = this.stored.get(id);
+    if (left !== undefined) this.stored.set(id, { ...left, state: "held" });
+  }
+
+  // The hold on the item `id` is over and its write applied: hera's snapshot of it is answered, with `reason` where one is written.
+  applied(id: string, reason: string | null): void {
+    const left = this.stored.get(id);
+    if (left === undefined) throw new Error("no item " + id + " has left");
+    this.stored.set(id, { ...left, state: "answered", reason: reason === null ? null : { code: "answered", text: reason, at: formatWireTime(T0) } });
+  }
+
+  // hera's last version of the item `id`, which has left the stream already, comes with `reason`.
+  reasoned(id: string, reason: string): void {
+    const item = this.stored.get(id);
+    if (item === undefined) throw new Error("no item " + id + " has left");
+    this.stored.set(id, { ...item, reason: { code: "answered_in_pane", text: reason, at: formatWireTime(T0) } });
   }
 }
 
@@ -152,6 +173,74 @@ describe("the list while it is shown (J91)", () => {
     // With no reason given, it says that it is closed.
     bench.leave(yesno, null);
     expect(slotOf(bench.take(), yesno + "#1").state).toEqual({ type: "closed", line: L.rowClosed });
+  });
+
+  it("aRowClosedBeforeHerasReasonTakesItOnceItIsInHandAndNoLaterRowsReason", () => {
+    const bench = new Bench();
+    const before = keys(bench.take());
+    // The item leaves, as at hera's receipt of this device's own answer, and no reason is written yet.
+    bench.leave(poll, null);
+    expect(slotOf(bench.take(), poll + "#1").state).toEqual({ type: "closed", line: L.rowClosed });
+    // The reason comes: the row's one line reads it, where the row stands.
+    bench.reasoned(poll, "Answered 1");
+    const after = bench.take();
+    expect(keys(after)).toEqual(before);
+    expect(slotOf(after, poll + "#1").state).toEqual({ type: "closed", line: "Answered 1" });
+    // A later reason is not taken: the line was hera's already.
+    bench.reasoned(poll, "Withdrawn");
+    expect(slotOf(bench.take(), poll + "#1").state).toEqual({ type: "closed", line: "Answered 1" });
+
+    // A row closed with no reason whose item came back: what closes the item's next row is that row's reason alone.
+    bench.leave(yesno, null);
+    bench.take();
+    bench.items = [...bench.items, ...basicItems().filter((item) => item.id === yesno)];
+    expect(bench.take().appended.map((slot) => slot.key)).toEqual([yesno + "#2"]);
+    bench.leave(yesno, "Answered at the terminal: no");
+    const last = bench.take();
+    expect(slotOf(last, yesno + "#1").state).toEqual({ type: "closed", line: L.rowClosed });
+    expect(slotOf(last, yesno + "#2").state).toEqual({ type: "closed", line: "Answered at the terminal: no" });
+  });
+
+  it("aRowWhoseWriteHeraHoldsWaitsOnWhereItStandsAndIsLiveAgainThereOnceItIsUndone", () => {
+    const bench = new Bench();
+    const before = bench.take();
+    // The Mark read is on its way, then hera has it and holds it: the item is out of the stream, in the state `held`, its mark of a write on its
+    // way gone with that snapshot.
+    bench.local = marks({ sending: [poll], lines: [[poll, "Marked read"]] });
+    bench.take();
+    bench.hold(poll);
+    bench.local = NO_MARKS;
+    const waiting = bench.take();
+    expect(keys(waiting)).toEqual(keys(before));
+    expect(slotOf(waiting, poll + "#1").state).toEqual({ type: "pending", line: "Marked read" });
+    // The list is taken again while the row waits, for the hold's end moves nothing the screen draws by.
+    expect(bench.list.waitsFor(bench.now)).toBe(LOOK_AGAIN_MS);
+    // Undone: the item is back as it was, and the row is live where it stood, with nothing at the end.
+    bench.items = basicItems();
+    const back = bench.take();
+    expect(keys(back)).toEqual(keys(before));
+    expect(slotOf(back, poll + "#1")).toEqual(slotOf(before, poll + "#1"));
+    expect(bench.list.waitsFor(bench.now)).toBeNull();
+
+    // A hold this device knows no write for, as another device's: the row waits under the list's own line. Its time passes with nothing undone,
+    // and the row is closed where it stands, under hera's reason once that is in hand.
+    bench.hold(yesno);
+    expect(slotOf(bench.take(), yesno + "#1").state).toEqual({ type: "pending", line: L.rowHeld });
+    bench.applied(yesno, null);
+    expect(slotOf(bench.take(), yesno + "#1").state).toEqual({ type: "closed", line: L.rowClosed });
+    expect(bench.list.waitsFor(bench.now)).toBe(LOOK_AGAIN_MS);
+    bench.applied(yesno, "Answered: no");
+    expect(slotOf(bench.take(), yesno + "#1").state).toEqual({ type: "closed", line: "Answered: no" });
+    expect(bench.list.waitsFor(bench.now)).toBeNull();
+    // A reason that has not come within its time is looked for no more.
+    bench.leave(poll, null);
+    bench.take();
+    expect(bench.list.waitsFor(bench.now)).toBe(LOOK_AGAIN_MS);
+    bench.now += REASON_WAIT_MS;
+    bench.take();
+    expect(bench.list.waitsFor(bench.now)).toBeNull();
+    bench.reasoned(poll, "Answered 1");
+    expect(slotOf(bench.take(), poll + "#1").state).toEqual({ type: "closed", line: L.rowClosed });
   });
 
   it("aClosedRowNeverOpensAgainAndItsItemComesBackAtTheEnd", () => {
