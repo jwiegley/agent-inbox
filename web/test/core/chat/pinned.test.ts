@@ -265,7 +265,7 @@ describe("a chat a declaration makes blocking: DeclaredShapesContractTests.swift
       const shown = model.view.get().sections;
       return [idsOf(shown.questions), idsOf(shown.chats), idsOf(shown.notices)];
     };
-    const laidOut = [[DECLARED_ROUTINE, DECLARED_MENU, DECLARED_POLL], [DECLARED_CHAT], [DECLARED_HELD]];
+    const laidOut = [[DECLARED_POLL, DECLARED_MENU, DECLARED_ROUTINE], [DECLARED_CHAT], [DECLARED_HELD]];
     model.update(items, null, null, NO_MARKS);
     expect(sections()).toEqual(laidOut);
     // The run comes from the item's `stream` alone, and moves no row: the chat still declared blocking, served in the rest.

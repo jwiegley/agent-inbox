@@ -1,31 +1,32 @@
-// What the stream's screen draws of the model's rows, so that nothing moves
-// under John's finger (S5.7). DrawnStream.swift, carried.
+// A list whose rows move, for the tests of the list's stillness alone
+// (src/core/stream/stillness.ts). Until J91 (2026-12-01) this was the
+// client's own drawing of the stream, src/core/stream/drawn.ts: each item's
+// row drawn anew, in place, for a changed version; a row gone as its item
+// left; and one kept where it was for a moment while a finger was down.
+// The client's list no longer does any of that while it is shown
+// (src/core/stream/stable.ts): what it drew stays where it is. The
+// stillness is kept as a second defence, for the row that moves all the
+// same, and its tests need rows that do: so the old drawing lives on here,
+// as a fixture, with the screen it made (movingScreen).
 //
 // Each item's row is drawn under an identity that a change of the item moves
-// on, and a move of its place while a finger is down, so that the row is drawn
-// anew and a swipe on it ends. Each row whose item left the stream while a
-// finger was down is kept where it was for KEPT_FOR_MS, reading its stored
-// item's `reason.text`, such as `Answered in the pane: B`, before it fades.
-//
-// The screen draws `rows` of each section, calls `update` after each change of
-// the model's rows, which reads the model's departures since it last read
-// them (departedSince) whether a finger is down or not, and calls `expire`
-// with each ticket `update` gave, once that row has been kept for
-// KEPT_FOR_MS. Only a row drawn at the top of its section is kept: one inside
-// an unreachable host's group, which no one can answer, leaves at once, and
-// so does every row that leaves while no finger is down. Each screen that
-// draws the stream keeps its own, so that each reads every update's
-// departures.
-//
-// A place is counted down the sections, one after another: each item's row,
-// each item of a group in turn, and each other row, the outbox's and the kept
-// ones among them, as one.
-import { sameServedDigest } from "../digest";
-import type { Item } from "../wire/item";
-import { runOf, SECTIONS } from "./local";
-import type { Run, Section } from "./local";
-import { rowId } from "./model";
-import type { StreamModel, StreamRow } from "./model";
+// on, and a move of its place while a finger is down. Each row whose item
+// left the stream while a finger was down is kept where it was until
+// `expire`. A place is counted down the sections, one after another: each
+// item's row, each item of a group in turn, and each other row, the outbox's
+// and the kept ones among them, as one.
+import { sameServedDigest } from "../../src/core/digest";
+import { hm, notSentReview, rowState, unreachableSince } from "../../src/core/lines";
+import { mergeDisplay } from "../../src/core/positron/merge";
+import { runOf, SECTIONS } from "../../src/core/stream/local";
+import type { LocalState, Run, Section } from "../../src/core/stream/local";
+import { rowId } from "../../src/core/stream/model";
+import type { StreamModel, StreamRow, StreamView } from "../../src/core/stream/model";
+import { presentRow } from "../../src/core/stream/row";
+import { rowActions } from "../../src/core/stream/rowActions";
+import type { ScreenRow, StreamScreenModel } from "../../src/core/stream/screen";
+import type { Item } from "../../src/core/wire/item";
+import { parseWireTime } from "../../src/core/wire/time";
 
 // How long a row whose item left the stream while a finger was down stays where it was (S5.7).
 export const KEPT_FOR_MS = 2_000;
@@ -215,4 +216,35 @@ export class DrawnStream {
     this.#places = places;
     this.#notedRows = modelRows;
   }
+}
+
+// The screen of `view` as the moving list draws it: every row from the
+// newest version of its item, in the model's own order; a kept row as a
+// closed one, which holds a place and is no item's row. It is what
+// src/core/stream/screen.ts made of a DrawnStream before J91.
+export function movingScreen(p: { view: StreamView; drawn: DrawnStream; local: LocalState; rowCopies: ReadonlyMap<string, Item>; openGroups: ReadonlySet<string>;
+  nowMs: number; timeZone: string }): StreamScreenModel {
+  const shown = (item: Item): Item => mergeDisplay(item, p.rowCopies.get(item.id) ?? null);
+  const itemRow = (item: Item, grouped: boolean): ScreenRow => {
+    const from = shown(item), row = presentRow(from, p.local, p.nowMs, p.timeZone);
+    return { type: "item", key: p.drawn.keyOf(item.id), itemId: item.id, row, state: rowState(row.dimmed, row.unopened), positron: item.positron, item: from, grouped,
+      run: runOf(item), actions: rowActions(from, p.local, true, grouped) };
+  };
+  const screenRow = ({ id, content }: DrawnRow): ScreenRow => {
+    switch (content.type) {
+      case "item": return itemRow(content.item, false);
+      case "departing": return { type: "closed", key: id, itemId: content.item.id, row: presentRow(shown(content.item), p.local, p.nowMs, p.timeZone), positron: content.item.positron,
+        grouped: false, run: content.run, actions: rowActions(shown(content.item), p.local, true, false), line: content.item.reason?.text ?? "", pending: false,
+        kind: content.item.kind, since: content.item.since };
+      case "unreachable": {
+        const since = content.since === null ? null : parseWireTime(content.since);
+        const open = p.openGroups.has(id);
+        return { type: "group", key: id, host: content.host, line: unreachableSince(content.host, since === null ? null : hm(since, p.timeZone), content.items.length),
+          open, rows: open ? content.items.map((item) => itemRow(item, true)) : [] };
+      }
+      case "notSent": return { type: "review", key: id, line: notSentReview(content.count), closed: false };
+    }
+  };
+  const sections = SECTIONS.map((section) => ({ section, header: p.view.headers[section], rows: p.drawn.rows(section, p.view.sections[section]).map(screenRow) }));
+  return { title: p.view.title, sections, filterBar: p.view.filterBar, clear: null, gathering: false };
 }

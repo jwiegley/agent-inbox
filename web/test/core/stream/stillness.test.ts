@@ -1,15 +1,14 @@
 // The stillness of the stream's list (S5.7; the screens' review, U13, U1, U2
 // and U17): a control that starts a write takes nothing for a settle time
 // after its row came to its place. The tests are this plan's own, over a real
-// StreamModel, DrawnStream and streamScreen on the wire samples, drawn as the
+// StreamModel on the wire samples and the moving list of test/support/movingList.ts, drawn as the
 // stream's screen draws them; the clock is a number the test moves.
 import { describe, expect, it } from "vitest";
-import { DrawnStream } from "../../../src/core/stream/drawn";
+import { DrawnStream, movingScreen } from "../../support/movingList";
 import { NO_MARKS } from "../../../src/core/stream/local";
 import type { LocalState } from "../../../src/core/stream/local";
 import { StreamModel } from "../../../src/core/stream/model";
 import { offeredWrites, rowActions, rowButtons } from "../../../src/core/stream/rowActions";
-import { streamScreen } from "../../../src/core/stream/screen";
 import type { ScreenRow } from "../../../src/core/stream/screen";
 import { blocksOf, CHANGED_SETTLE_MS, LIST_SETTLE_MS, menuStands, placesIn, placesOf, RowStillness } from "../../../src/core/stream/stillness";
 import type { RowPress } from "../../../src/core/stream/stillness";
@@ -34,11 +33,11 @@ const counts = { unread: 3, blocking: 3, rest: 0, badge: 3, check: 0, unreachabl
 const down = decodeHealth(parseJson('{"hosts":[{"host":"clio","reachable":false,"since":"2026-11-07T21:02:00.000Z","open_items":1,"blocking_items":1}]}'));
 
 // Three routine polls one under the other among the questions, each with the
-// same three options: the first was asked last, since a section's newest
-// stands first (J82).
+// same three options: the first was asked first, since a section's oldest
+// stands first (J91).
 const first = item("c17-poll");
-const second = item("c17-poll", { id: SECOND, tag: "aaaaaaaaaaaaaaaa", since: "2026-11-07T22:07:10.000Z" });
-const third = item("c17-poll", { id: THIRD, tag: "bbbbbbbbbbbbbbbb", since: "2026-11-07T22:06:10.000Z" });
+const second = item("c17-poll", { id: SECOND, tag: "aaaaaaaaaaaaaaaa", since: "2026-11-07T22:09:10.000Z" });
+const third = item("c17-poll", { id: THIRD, tag: "bbbbbbbbbbbbbbbb", since: "2026-11-07T22:10:10.000Z" });
 
 // A press by a pointer on one of the row's own buttons, and the others.
 const CLICK: RowPress = { by: "button", clicks: 1 }, MENU: RowPress = { by: "menu", clicks: 1 }, SWIPED: RowPress = { by: "swipe", clicks: 1 };
@@ -77,8 +76,7 @@ class List {
 
   // One drawing, as the age's tick or a row's fade makes one: the rows as they stand.
   draw(): void {
-    const screen = streamScreen({ view: this.model.view.get(), drawn: this.drawn, local: this.#local, rowCopies: this.copies, openGroups: this.open, synced: true, lastSyncedMs: T0,
-      nowMs: this.now, timeZone: LA });
+    const screen = movingScreen({ view: this.model.view.get(), drawn: this.drawn, local: this.#local, rowCopies: this.copies, openGroups: this.open, nowMs: this.now, timeZone: LA });
     this.still.note(placesOf(screen, (id) => this.drawn.digestMovesOf(id), writesOf, drawnOf(this.#local)), this.now, placesIn(screen));
   }
 
@@ -276,8 +274,7 @@ describe("the list's stillness after its own rows move (U13)", () => {
     const counted = new List();
     counted.model.update([first, item("clio-menu"), item("notice-stall")], counts, down, { ...NO_MARKS, notSent: { blocking: 1, rest: 0 } });
     counted.drawn.update(counted.model, false, () => null);
-    const screen = (open: string[]) => streamScreen({ view: counted.model.view.get(), drawn: counted.drawn, local: NO_MARKS, rowCopies: new Map(), openGroups: new Set(open), synced: true,
-      lastSyncedMs: T0, nowMs: T0, timeZone: LA });
+    const screen = (open: string[]) => movingScreen({ view: counted.model.view.get(), drawn: counted.drawn, local: NO_MARKS, rowCopies: new Map(), openGroups: new Set(open), nowMs: T0, timeZone: LA });
     expect([placesIn(screen([])), placesIn(screen(["unreachable-questions-clio"]))]).toEqual([4, 5]);
   });
 
@@ -480,8 +477,7 @@ describe("the list's stillness after its own rows move (U13)", () => {
     const list = new List();
     list.model.update([first, item("clio-menu"), item("notice-stall")], counts, down, { ...NO_MARKS, notSent: { blocking: 1, rest: 0 } });
     list.drawn.update(list.model, false, () => null);
-    const screen = (open: string[]) => streamScreen({ view: list.model.view.get(), drawn: list.drawn, local: NO_MARKS, rowCopies: new Map(), openGroups: new Set(open), synced: true,
-      lastSyncedMs: T0, nowMs: T0, timeZone: LA });
+    const screen = (open: string[]) => movingScreen({ view: list.model.view.get(), drawn: list.drawn, local: NO_MARKS, rowCopies: new Map(), openGroups: new Set(open), nowMs: T0, timeZone: LA });
     // The outbox's row, the poll, the group's row, and the notice of the other run.
     // Each row with the writes it offers: the poll its three answers, Mark read and Not a question, the notice Mark read alone.
     const POLL_WRITES = ["answer:1", "answer:2", "answer:3", "read", "notAQuestion"];
@@ -679,7 +675,8 @@ describe("a row whose version changed under John (U2, U17)", () => {
 describe("a row whose writes grow in place (D1)", () => {
   const POSITRON = "qna:7d0e4b1c9a2f";
   // The Positron poll, routine, as a sync serves it, withheld; and the copy a fetch brings, with its text.
-  const withheld = item("c17-positron", { risk: { ...item("c17-positron").risk, level: "routine" } });
+  // Asked before the polls: the list stands oldest first (J91), so its row is the first.
+  const withheld = item("c17-positron", { risk: { ...item("c17-positron").risk, level: "routine" }, since: "2026-11-07T22:00:00.000Z" });
   const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
   const fetched: Item = { ...withheld, withheld: false, ask: text.ask, options: text.options, asker: { ...withheld.asker, title: text.title } };
   const PRESSES = [CLICK, { by: "button", clicks: 0 }, MENU, SWIPED, RELEASE, KEY] as const;
@@ -782,7 +779,7 @@ describe("a row whose writes grow in place (D1)", () => {
     const BUTTON0 = { by: "button", clicks: 0 } as const;
 
     it("theTextThatComesToAPositronRowHoldsEveryRowThatStays", () => {
-      // The Positron row is the newest and stands first; two polls stand under it.
+      // The Positron row is the oldest and stands first; two polls stand under it.
       const list = settled([withheld, first, second]);
       expect(list.model.displayedIds).toEqual([POSITRON, POLL, SECOND]);
       expect([POLL, SECOND].map((id) => [list.waiting(id), list.takes(id, CLICK)])).toEqual([[false, true], [false, true]]);
@@ -847,7 +844,7 @@ describe("a row whose writes grow in place (D1)", () => {
       const drawnAs = (items: Item[], local: LocalState, copies: Map<string, Item> = new Map()): (string | undefined)[] => {
         list.model.update(items, counts, null, local);
         list.drawn.update(list.model, false, () => null);
-        const screen = streamScreen({ view: list.model.view.get(), drawn: list.drawn, local, rowCopies: copies, openGroups: new Set(), synced: true, lastSyncedMs: T0, nowMs: T0, timeZone: LA });
+        const screen = movingScreen({ view: list.model.view.get(), drawn: list.drawn, local, rowCopies: copies, openGroups: new Set(), nowMs: T0, timeZone: LA });
         return placesOf(screen, () => 0, writesOf, drawnOf(local)).map((row) => row.blocks);
       };
       const options = first.options!.map((option) => option.label);

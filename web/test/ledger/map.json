@@ -1325,14 +1325,14 @@
   "StreamModelTests.swift": {
     "twoRunsOldestFirstUnreachableLast": {
       "as": [
-        "test/core/stream/model.test.ts#threeSectionsNewestFirstUnreachableLast"
+        "test/core/stream/model.test.ts#threeSectionsOldestFirstUnreachableLast"
       ]
     }
   },
   "StreamModelContractTests.swift": {
     "runsSortBySinceThenIdWhateverTheOrderTheyCameIn": {
       "as": [
-        "test/core/stream/model.test.ts#sectionsSortNewestFirstThenByIdWhateverTheOrderTheyCameIn"
+        "test/core/stream/model.test.ts#sectionsSortOldestFirstThenByIdWhateverTheOrderTheyCameIn"
       ]
     },
     "anItemInARunThisBuildDoesNotKnowShowsInTheRest": {
@@ -1352,9 +1352,57 @@
     }
   },
   "DrawnStreamContractTests.swift": {
+    "theFirstDrawingIsTheModelsRowsEachItemsAtItsFirstGeneration": {
+      "as": [
+        "test/core/stream/stable.test.ts#theFreshOpenIsTheModelsRowsEachSectionInItsOrder"
+      ]
+    },
+    "aRowWhoseItemLeavesWhileAFingerIsDownStaysWhereItWasReadingItsReason": {
+      "as": [
+        "test/core/stream/stable.test.ts#aRowWhoseItemLeftStaysWhereItIsClosedUnderHerasReason"
+      ]
+    },
+    "aRowKeptWithNoStoredItemReadsTheItemAsLastDrawn": {
+      "as": [
+        "test/core/stream/stable.test.ts#aRowWhoseItemLeftStaysWhereItIsClosedUnderHerasReason"
+      ]
+    },
+    "aRowWhoseItemLeavesWithNoFingerDownGoesAtOnceAndTheRowsBelowMoveUpUnchanged": {
+      "none": "J91 (2026-12-01): while the list is shown nothing drawn moves, and the web client's list (src/core/stream/stable.ts) keeps each row where it drew it. So no row goes at once and none moves up: a row whose item left stays, closed, finger down or not, which `aRowWhoseItemLeftStaysWhereItIsClosedUnderHerasReason` of `test/core/stream/stable.test.ts` holds."
+    },
+    "aRowInsideAnUnreachableHostsGroupLeavesAtOnce": {
+      "none": "J91 (2026-12-01): while the list is shown nothing drawn moves, and the web client's list (src/core/stream/stable.ts) keeps each row where it drew it. A row inside an unreachable host's group is closed where it stands as any other row is, and none leaves at once."
+    },
+    "aFilterChangeKeepsNoRow": {
+      "as": [
+        "test/core/stream/stable.test.ts#aReopenSortsTheListAnewWithoutItsClosedRows"
+      ]
+    },
+    "twoUpdatesBeforeOneReadKeepTheFirstUpdatesRow": {
+      "none": "J91 (2026-12-01): while the list is shown nothing drawn moves, and the web client's list (src/core/stream/stable.ts) keeps each row where it drew it. The list reads the model's rows as they stand at each taking, and no record of departures between two readings: a row whose item left is closed at the next taking however many updates came before it."
+    },
+    "aKeptRowGoesAtItsTicketsExpiryOrWhenItsItemComesBack": {
+      "as": [
+        "test/core/stream/stable.test.ts#aClosedRowNeverOpensAgainAndItsItemComesBackAtTheEnd"
+      ]
+    },
+    "anExpiryBeforeTheScreenTakesAnUpdateLeavesThatUpdatesRowItsPlaceAndReason": {
+      "none": "J91 (2026-12-01): while the list is shown nothing drawn moves, and the web client's list (src/core/stream/stable.ts) keeps each row where it drew it. A closed row has no time after which it goes: it stays until the list is drawn anew, so there is no expiry to come before an update."
+    },
+    "twoScreensEachKeepTheRowOfOneDeparture": {
+      "none": "J91 (2026-12-01): while the list is shown nothing drawn moves, and the web client's list (src/core/stream/stable.ts) keeps each row where it drew it. Each screen that draws the stream has a list of its own, which takes the model's rows as they stand and reads no shared record of departures; so two screens cannot take a departure from one another."
+    },
+    "aChangedItemIsDrawnAnewFingerDownOrNot": {
+      "as": [
+        "test/core/stream/stable.test.ts#aRowWhoseItemChangedIsClosedInPlaceAndTheNewVersionComesAtTheEnd"
+      ]
+    },
+    "aRowThatMovesIsDrawnAnewOnlyWhileAFingerIsDown": {
+      "none": "J91 (2026-12-01): while the list is shown nothing drawn moves, and the web client's list (src/core/stream/stable.ts) keeps each row where it drew it. No row moves while the list is shown, so none is drawn anew for a move; the rows that move in the tests of the list's stillness are a fixture's (`test/support/movingList.ts`)."
+    },
     "placesCountDownBothRunsWithGroupsTheOutboxAndKeptRows": {
       "as": [
-        "test/core/stream/drawn.test.ts#placesCountDownTheSectionsWithGroupsTheOutboxAndKeptRows"
+        "test/core/stream/stillness.test.ts#thePlacesCountDownTheListAsItIsDrawn"
       ]
     }
   },

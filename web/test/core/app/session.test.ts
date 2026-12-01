@@ -608,7 +608,7 @@ describe("one session for a pairing: the plan's own cases", () => {
     expect([generation(b), displayed(b), b.session.synced.get()]).toEqual([0, [], false]);
     expect(b.session.stored(POLL)?.id).toBe(POLL);
     await b.session.changed(page([sample(STQ)]));
-    expect([generation(b), displayed(b), b.session.synced.get()]).toEqual([1, [STQ, POLL], true]);   // the newest first (J82)
+    expect([generation(b), displayed(b), b.session.synced.get()]).toEqual([1, [POLL, STQ], true]);   // the oldest first (J91)
     expect(b.session.stream.view.get().title).toBe("Inbox 11 \u00B7 2 on clio");
 
     // A cache a sync has confirmed is shown at the start, with what it held.
@@ -1415,7 +1415,7 @@ describe("one session for a pairing: the coordinator's rulings", () => {
     expect([b.session.synced.get(), displayed(b).length]).toEqual([true, 11]);
     // After a 410: the open items hera lists, which a catch-up follows.
     await b.session.changed(change({ items: [POLL, STQ], snapshots: [sample(POLL), sample(STQ)], resynced: true }));
-    expect(displayed(b)).toEqual([STQ, POLL]);
+    expect(displayed(b)).toEqual([POLL, STQ]);
     expect(b.session.synced.get()).toBe(false);
     expect(b.session.stream.departedSince(read).size).toBe(9);
     // What the stream held besides is kept among the items out of it, and is not to be answered from.

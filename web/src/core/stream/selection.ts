@@ -39,7 +39,7 @@ import { Cell } from "../observe";
 import { isChatId } from "../wire/item";
 import type { Item } from "../wire/item";
 import type { LocalState } from "./local";
-import type { StreamModel } from "./model";
+import type { StreamKey } from "./model";
 import { rowKeyAnswer } from "./rowActions";
 
 // What a key comes to on the stream; null for a key that does nothing there.
@@ -54,7 +54,15 @@ import { rowKeyAnswer } from "./rowActions";
 export type StreamKeyEffect = { type: "select"; id: string | null } | { type: "open"; id: string } | { type: "answer"; id: string; key: string }
   | { type: "read"; id: string } | { type: "done"; id: string } | { type: "undo" } | null;
 
-// What an effect is judged on: the model, whose rows the keys move through;
+// The rows the keys move through, in the order drawn: the list as it stands
+// while it is shown (StableStream), whose closed rows take no key; the
+// model's own order serves where no list is drawn.
+export interface KeyedRows {
+  keyedIds: (openGroups: ReadonlySet<string>) => string[];
+  keyTarget: (key: StreamKey, shown: string | null, openGroups: ReadonlySet<string>) => string | null;
+}
+
+// What an effect is judged on: the rows the keys move through (`model`);
 // the unreachable hosts' groups that are open; the item of an id as its row
 // is drawn, or null where the page holds none; the device's own marks;
 // whether an item's row stands in its unreachable host's group; the id of
@@ -64,7 +72,7 @@ export type StreamKeyEffect = { type: "select"; id: string | null } | { type: "o
 // the row of an item is within the scroller's box (rowInView), less the room
 // the scroller keeps at its foot (clearOfItsFoot). The last two are the
 // screen's to read off the page, at the press.
-export interface StreamKeyParams { model: StreamModel; openGroups: ReadonlySet<string>; item: (id: string) => Item | null; local: LocalState;
+export interface StreamKeyParams { model: KeyedRows; openGroups: ReadonlySet<string>; item: (id: string) => Item | null; local: LocalState;
   unreachable: (id: string) => boolean; changed: (id: string) => boolean; focused: () => string | null; inView: (id: string) => boolean }
 
 // The top and the bottom of a box, in CSS pixels down the window.
@@ -124,7 +132,7 @@ export class StreamSelection {
   // `movesOf` gives how many times an item's version has moved, as the drawn
   // stream counts them (digestMovesOf). The screen calls it after each
   // drawing.
-  follow(model: StreamModel, openGroups: ReadonlySet<string>, movesOf: (id: string) => number): void {
+  follow(model: KeyedRows, openGroups: ReadonlySet<string>, movesOf: (id: string) => number): void {
     const selected = this.selected.get(), before = this.#followed;
     this.#followed = null;
     if (selected === null) return;
@@ -137,7 +145,7 @@ export class StreamSelection {
   // selected row from then on, where it takes keys, so that the focus and
   // the selection are one cursor however the focus moves. A row that takes
   // no key, as one kept after its item left, leaves the selection as it is.
-  focused(id: string, model: StreamModel, openGroups: ReadonlySet<string>): void {
+  focused(id: string, model: KeyedRows, openGroups: ReadonlySet<string>): void {
     if (id !== this.selected.get() && model.keyedIds(openGroups).includes(id)) this.selected.set(id);
   }
 
@@ -145,7 +153,7 @@ export class StreamSelection {
   // U6): its row is the selected one, where it takes keys, as a mark of his
   // place. It says whether the row was selected; a row that takes no key, as
   // one in a group that is shut, is not.
-  returnedTo(id: string, model: StreamModel, openGroups: ReadonlySet<string>): boolean {
+  returnedTo(id: string, model: KeyedRows, openGroups: ReadonlySet<string>): boolean {
     if (!model.keyedIds(openGroups).includes(id)) return false;
     this.selected.set(id);
     this.#returned = id;

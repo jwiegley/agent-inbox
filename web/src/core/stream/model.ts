@@ -3,18 +3,23 @@
 // arrivals held while he touches or scrolls the list. StreamModel.swift,
 // carried, and since J82 laid out by what an item is and not by its run: the
 // questions, which have options to answer by; then the chats; then the
-// notices and every item of another kind; each newest first.
+// notices and every item of another kind; each oldest first (J91).
 //
 // The gateway decides which items are in the stream and every number shown
 // (C1.1, C2.5, C2.6). The model draws the rows from the items whose `stream`
 // is not null, takes the numbers from `counts`, and adds only the device's
 // own marks. Nothing is counted from rows but what the filter hides.
 //
-// Holding keeps only arrivals off the list (S5.7). Everything else in an
-// update applies at once, holding or not: a row whose item left the stream
-// goes, a row goes and comes back with the device's own `sending` mark, a
-// changed item shows its new version in its row, and the outbox's row and
-// the numbers follow the newest update.
+// What the stream's screen draws of these rows while it is shown is the
+// list's own (J91; stable.ts): the rows as they stood at its fresh open,
+// each where it was drawn, and what came since at the end. The model keeps
+// the stream's true order, which the pass, the pager, the palette and the
+// questions pinned over a chat walk.
+//
+// Holding keeps only arrivals off the model's own view (S5.7): the list no
+// longer asks for it since J91, under which an arrival comes at the list's
+// end and nothing is held behind a pill. Everything else in an update
+// applies to the view at once, holding or not.
 import * as L from "../lines";
 import { Cell } from "../observe";
 import type { Health } from "../wire/health";
@@ -98,16 +103,19 @@ function emptySections(): Record<Section, StreamRow[]> {
 
 const NOTHING: Arranged = { sections: emptySections(), counts: null, members: new Set<string>() };
 
-// Newest `since` first, then by id (J82): what was asked last stands first
-// in its section. The wire's form of a moment is of one width and in digits
-// (C0.3), so its text sorts as its moments do.
-function byNewestThenId(a: Item, b: Item): number {
-  if (a.since !== b.since) return a.since < b.since ? 1 : -1;
+// Oldest `since` first, then by id (J91): what was asked last stands last
+// in its section, so that the end of the list is where new things belong,
+// and what comes while the list is shown is put after everything drawn
+// (stable.ts) without standing out of its order for long. The wire's form
+// of a moment is of one width and in digits (C0.3), so its text sorts as
+// its moments do.
+function byOldestThenId(a: Item, b: Item): number {
+  if (a.since !== b.since) return a.since < b.since ? -1 : 1;
   return L.byCodeUnit(a.id, b.id);
 }
 
 // The rows of the items whose `stream` is not null and that are not being
-// sent, each in its section (sectionOf), a section's newest `since` first,
+// sent, each in its section (sectionOf), a section's oldest `since` first,
 // then by id. A section's items on hosts `health.hosts` marks unreachable
 // gather in one row for each host at its end, hosts by name, and the
 // questions are headed by the row of the answers not sent, where there are
@@ -116,7 +124,7 @@ function arrange(items: readonly Item[], counts: Counts | null, health: Health |
   const down = (health?.hosts ?? []).filter((host) => !host.reachable);
   const downHosts = [...new Set(down.map((host) => host.host))].sort(L.byCodeUnit);
   const inStream = items.filter((item) => item.stream !== null);
-  const listed = inStream.filter((item) => !local.sending.has(item.id)).sort(byNewestThenId);
+  const listed = inStream.filter((item) => !local.sending.has(item.id)).sort(byOldestThenId);
   const notSent = local.notSent.blocking + local.notSent.rest;
 
   const rowsOf = (section: Section): StreamRow[] => {

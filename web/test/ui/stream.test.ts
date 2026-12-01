@@ -18,7 +18,7 @@ import { h } from "preact";
 import { describe, expect, it } from "vitest";
 import type { OutboxEntry } from "../../src/core/store/outbox";
 import { filterChoices } from "../../src/core/stream/choices";
-import { DrawnStream } from "../../src/core/stream/drawn";
+import { StableStream } from "../../src/core/stream/stable";
 import type { StreamFilter } from "../../src/core/stream/filter";
 import { NO_MARKS } from "../../src/core/stream/local";
 import type { LocalState } from "../../src/core/stream/local";
@@ -41,10 +41,9 @@ import { EndLine } from "../../src/ui/stream/EndLine";
 import { FilterBar } from "../../src/ui/stream/FilterBar";
 import { FilterForm } from "../../src/ui/stream/FilterSheet";
 import { Group } from "../../src/ui/stream/Group";
-import { Pill } from "../../src/ui/stream/Pill";
 import { ReviewRow } from "../../src/ui/stream/ReviewRow";
 import { ReviewList } from "../../src/ui/stream/ReviewSheet";
-import { Row, rowControls } from "../../src/ui/stream/Row";
+import { closedControls, Row, rowControls } from "../../src/ui/stream/Row";
 import type { RowControls, RowSwipe } from "../../src/ui/stream/Row";
 import { actionCode, menuFocus, RowMenu } from "../../src/ui/stream/RowMenu";
 import { NO_SWIPE, SwipeHolder } from "../../src/ui/stream/SwipeRow";
@@ -66,12 +65,13 @@ function item(name: string, overrides: Partial<Item> = {}): Item {
 const counts = { unread: 11, blocking: 7, rest: 4, badge: 6, check: 0, unreachable: { clio: 2 }, questions: 7, chats: 2, notices: 2 };
 const down = decodeHealth(parseJson('{"hosts":[{"host":"clio","reachable":false,"since":"2026-11-07T21:02:00.000Z","open_items":2,"blocking_items":1}]}'));
 
-// The rows of the screen over `items`, the three sections' in order, with the device's marks `local` and the groups `open`.
-function rowsOf(items: Item[], local: LocalState = NO_MARKS, open: string[] = []): ScreenRow[] {
-  const model = new StreamModel(() => T0), drawn = new DrawnStream();
+// The rows of the screen over `items`, the sections' in order, as a list just opened draws them: with the device's marks `local`, the groups `open`, and
+// the session's full-swipe rule `fullSwipe`.
+function rowsOf(items: Item[], local: LocalState = NO_MARKS, open: string[] = [], fullSwipe = true): ScreenRow[] {
+  const model = new StreamModel(() => T0), list = new StableStream();
   model.update(items, counts, down, local);
-  drawn.update(model, false, () => null);
-  const screen = streamScreen({ view: model.view.get(), drawn, local, rowCopies: new Map(), openGroups: new Set(open), synced: true, lastSyncedMs: T0, nowMs: T0, timeZone: LA });
+  const screen = streamScreen({ view: model.view.get(), list, local, rowCopies: new Map(), openGroups: new Set(open), synced: true, lastSyncedMs: T0, nowMs: T0, timeZone: LA,
+    fullSwipe });
   return screen.sections.flatMap((section) => section.rows);
 }
 
@@ -83,7 +83,7 @@ function itemRow(items: Item[], id: string, local: LocalState = NO_MARKS): Extra
 }
 
 // What a row is given beside its row, where a test does not turn on it.
-const PLAIN = { kind: "poll", since: "2026-11-07T22:08:10.000Z", selected: false, arrived: false, fading: false, timeZone: LA, onOpen: (): void => undefined } as const;
+const PLAIN = { kind: "poll", since: "2026-11-07T22:08:10.000Z", selected: false, arrived: false, timeZone: LA, onOpen: (): void => undefined } as const;
 
 // The test ids inside `el`, in document order.
 function testIds(el: El): unknown[] {
@@ -163,26 +163,37 @@ describe("a row of the stream (S5.2)", () => {
     expect(textOf(li.children[1] as El)).toBe("Changed at the terminal: re-reading, unopened");
   });
 
-  // A row kept after its item left reads hera's reason where its line was, and carries the leaving's attribute only once it fades.
-  it("aKeptRowReadsItsReasonAndFadesOnlyAtItsEnd", () => {
+  // J91: a closed row is the row as it was last drawn live, part for part, so that its box is the one it had; every control of it is off, it is no
+  // row of its item's to a key or a test, and one line over its foot says what became of it.
+  it("aClosedRowIsTheRowAsItWasDrawnWithEveryControlOffUnderItsOneLine", () => {
     const poll = item("c17-poll");
-    const model = new StreamModel(() => T0), drawn = new DrawnStream();
+    const model = new StreamModel(() => T0), list = new StableStream();
     model.update([poll], counts, null, NO_MARKS);
-    drawn.update(model, false, () => null);
+    const p = { list, local: NO_MARKS, rowCopies: new Map<string, Item>(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: T0, timeZone: LA,
+      stored: (): Item => ({ ...poll, stream: null, reason: { code: "answered_in_pane", text: "Answered at the terminal: 2", at: formatWireTime(T0) } }) };
+    const live = streamScreen({ ...p, view: model.view.get() }).sections[0]!.rows[0]!;
     model.update([], counts, null, NO_MARKS);
-    drawn.update(model, true, () => ({ ...poll, stream: null, reason: { code: "answered_in_pane", text: "Answered in the pane: 2", at: formatWireTime(T0) } }));
-    const kept = streamScreen({ view: model.view.get(), drawn, local: NO_MARKS, rowCopies: new Map(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: T0, timeZone: LA })
-      .sections[0]!.rows[0]!;
-    if (kept.type !== "departing") throw new Error("the row is not kept");
-    const [reading] = expand(Row({ ...PLAIN, row: kept })) as [El];
-    expect([reading.props["data-item"], reading.props["data-departing"], textOf(byTestId([reading], "row-line"))]).toEqual([POLL, undefined, "Answered in the pane: 2"]);
-    expect(reading.children).toHaveLength(1);                              // it has no state to say
-    const [fading] = expand(Row({ ...PLAIN, row: kept, fading: true })) as [El];
-    expect([fading.props["data-departing"], textOf(byTestId([fading], "row-line"))]).toEqual(["true", "Answered in the pane: 2"]);
-    // One kept with no reason keeps its own line; and a row whose item the page holds no snapshot of shows its age as words alone.
-    const [bare] = expand(Row({ ...PLAIN, row: { ...kept, reason: "" }, kind: null, since: null })) as [El];
-    expect([textOf(byTestId([bare], "row-line")), bare.props["data-kind"]]).toEqual(["Write the migration for file (2) only, or both?", undefined]);
-    expect([byTestId([bare], "row-age").tag, textOf(byTestId([bare], "row-age"))]).toEqual(["span", "11m"]);
+    const closed = streamScreen({ ...p, view: model.view.get() }).sections[0]!.rows[0]!;
+    if (live.type !== "item" || closed.type !== "closed") throw new Error("the row is not closed");
+    const hands = { onAct: (): void => undefined, onMenu: (): void => undefined, onPick: (): void => undefined };
+    const [was] = expand(Row({ ...PLAIN, row: live, controls: rowControls(live, { writes: { waits: () => false }, menuId: null, picked: null }, hands) })) as [El];
+    const [li] = expand(Row({ ...PLAIN, row: closed, controls: closedControls(closed, false) })) as [El];
+    // No row of its item's: its own test id, its item named apart, and said to be off.
+    expect([li.props["data-testid"], li.props["data-item"], li.props["data-closed"], li.props["aria-disabled"], li.props["data-pending"]]).toEqual(["row-closed", undefined, POLL, "true", undefined]);
+    expect(testIds(li).filter((id) => id === "row" || id === "row-open" || id === "row-action" || id === "row-more")).toEqual([]);
+    // The same parts in the same order as the live row's, under their own words, and the one line last.
+    const shape = (el: El): [unknown, unknown][] => el.children.map((child) => [(child as El).tag, (child as El).props.class]);
+    expect(shape(li)).toEqual([...shape(was).filter(([, cls]) => cls !== "vh"), ["p", "row-closed-line"]]);
+    expect([textOf(byTestId([li], "row-title")), textOf(byTestId([li], "row-line")), textOf(byTestId([li], "row-closed-line"))]).toEqual([
+      "ares-pipeline", "Write the migration for file (2) only, or both?", "Answered at the terminal: 2"]);
+    expect(all(li.children, (inner) => inner.tag === "button").map((button) => [textOf(button), button.props.disabled])).toEqual(
+      all(was.children, (inner) => inner.tag === "button").map((button) => [textOf(button), true]));
+    // Its hands do nothing, whatever is called.
+    const off = closedControls(closed, true);
+    expect([off.off, off.busy, off.menuOpen, off.picked, off.actions]).toEqual([true, false, false, null, live.actions]);
+    // A row this device's own write has says so, by which the sheet may tell it.
+    const [pending] = expand(Row({ ...PLAIN, row: { ...closed, pending: true, line: "Sending 2" }, controls: closedControls(closed, false) })) as [El];
+    expect([pending.props["data-pending"], textOf(byTestId([pending], "row-closed-line"))]).toEqual(["true", "Sending 2"]);
   });
 
   it("theRowKeepsNothingAndWritesNoWordOfItsOwn", () => {
@@ -214,7 +225,7 @@ describe("the rows that are no item's (S4.8, S9.5)", () => {
     const inner = h("li", { "data-testid": "row" });
     const [opened] = expand(Group({ group: open, onToggle: () => undefined, children: inner })) as [El];
     const button = byTestId([opened], "group");
-    expect([button.props["aria-expanded"], button.props["data-open"], open.rows.map((row) => row.key)]).toEqual(["true", "true", ["qna:c1c2c3c4c5c6#0"]]);
+    expect([button.props["aria-expanded"], button.props["data-open"], open.rows.map((row) => row.key)]).toEqual(["true", "true", ["qna:c1c2c3c4c5c6#1"]]);
     const rows = opened.children[1] as El;
     expect([rows.tag, rows.props.class, rows.children.map((row) => (row as El).props["data-testid"])]).toEqual(["ul", "stream-rows", ["row"]]);
   });
@@ -232,16 +243,12 @@ describe("the rows that are no item's (S4.8, S9.5)", () => {
   });
 });
 
-describe("the pill and the empty stream's line (S5.7)", () => {
-  it("thePillsPlaceIsAlwaysThereAndThePillOnlyWhileArrivalsAreHeld", () => {
-    const [empty] = expand(Pill({ line: null, onShow: () => undefined })) as [El];
-    expect([empty.tag, empty.props.class, empty.children]).toEqual(["div", "stream-pill", []]);
-    let shown = 0;
-    const [held] = expand(Pill({ line: "1 new blocking \u2191", onShow: () => { shown += 1; } })) as [El];
-    const pill = byTestId([held], "pill");
-    expect([held.props.class, pill.tag, pill.props.type, pill.props.class, textOf(pill)]).toEqual(["stream-pill", "button", "button", "btn pill", "1 new blocking \u2191"]);
-    (pill.props.onClick as () => void)();
-    expect(shown).toBe(1);
+describe("the end of the list and the empty stream's line (S5.7; J91)", () => {
+  // J91: the list has no pill. What comes while it is shown stands at its end, and nothing is held behind a control at its top.
+  it("theListHasNoPillAndHoldsNoArrival", () => {
+    const text = readText("src/ui/stream/StreamScreen.tsx");
+    expect(text).not.toMatch(/Pill|setHolding|releaseHeld|data-holding/);
+    expect(readText("src/styles/stream.css")).not.toContain("stream-pill");
   });
 
   it("theEmptyStreamsLineIsOneSentenceInTheRowsPlace", () => {
@@ -320,15 +327,16 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
   });
 
   // The review's probe of U13 (row-leaves-394), with the rows drawn as the
-  // screen draws them: core's value and core's rows (stream/rowWrites.ts),
-  // over a flow that marks an item sending as it is handed its answer. The
-  // first row's `1` is pressed; the drawing made by the click's own
-  // microtask holds the second row in its place; and its `1`, under the
-  // pointer, is drawn waiting and starts nothing.
+  // screen draws them, under J91: core's value and core's rows
+  // (stream/rowWrites.ts), over a flow that marks an item sending as it is
+  // handed its answer. The first row's `1` is pressed; the drawing made by
+  // the click's own microtask holds that row where it stood, every button
+  // of it off; and the second row, which did not move, is live, and is
+  // answered by a press of its own.
   it("aSecondPressOnTheButtonThatCameUnderThePointerStartsNothing", () => {
     const SECOND = "qna:aaaaaaaaaaaa";
-    const polls = [item("c17-poll"), item("c17-poll", { id: SECOND, tag: "aaaaaaaaaaaaaaaa", since: "2026-11-07T22:07:10.000Z" })];
-    const model = new StreamModel(() => T0), drawn = new DrawnStream();
+    const polls = [item("c17-poll"), item("c17-poll", { id: SECOND, tag: "aaaaaaaaaaaaaaaa", since: "2026-11-07T22:09:10.000Z" })];
+    const model = new StreamModel(() => T0), list = new StableStream();
     let local: LocalState = NO_MARKS, now = T0;
     const answered: string[] = [];
     const sent = (id: string): Promise<void> => {
@@ -338,21 +346,25 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
       return new Promise(() => undefined);
     };
     const writes = new RowWrites({ answer: (shown) => sent(shown.item.id), swipeAnswer: (shown) => sent(shown.item.id), write: (_op, shown) => sent(shown?.item.id ?? "") }, () => now);
-    // One drawing: the rows of the screen's value, each with what its row is handed, made as the screen makes it (rowControls).
+    const hands = { onAct: (id: string, action: RowAction, press: RowPress): void => void writes.act(id, action, press), onMenu: (): void => undefined, onPick: (): void => undefined };
+    // One drawing: the rows of the screen's value, live and closed, each with what its row is handed, made as the screen makes it (rowControls, closedControls).
     const draw = (): El[] => {
-      drawn.update(model, false, () => null);
-      const screen = streamScreen({ view: model.view.get(), drawn, local, rowCopies: new Map(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: now, timeZone: LA });
-      writes.drew(screen, (id) => drawn.digestMovesOf(id), { local, fullSwipe: true });
-      return screen.sections.flatMap((section) => section.rows).flatMap((row) => (row.type !== "item" ? [] : expand(Row({ ...PLAIN, row, controls: rowControls(row,
-        { writes, local, fullSwipe: true, menuId: null, picked: null },
-        { onAct: (id, action, press) => void writes.act(id, action, press), onMenu: () => undefined, onPick: () => undefined }) })) as El[]));
+      const screen = streamScreen({ view: model.view.get(), list, local, rowCopies: new Map(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: now, timeZone: LA });
+      writes.drew(screen, (id) => list.nthOf(id));
+      return screen.sections.flatMap((section) => section.rows).flatMap((row) => {
+        if (row.type === "item") return expand(Row({ ...PLAIN, row, controls: rowControls(row, { writes, menuId: null, picked: null }, hands) })) as El[];
+        return row.type === "closed" ? expand(Row({ ...PLAIN, row, controls: closedControls(row, false) })) as El[] : [];
+      });
     };
+    // The buttons of a row that start a write, live or closed.
+    const writers = (li: El): El[] => all([li], (el) => el.props["data-testid"] === "row-action" || el.props["data-testid"] === "row-closed-action");
     // A click as a browser gives one: none on a button that is disabled.
     const click = (li: El, code: string, detail: number): void => {
-      const button = buttons(li).find((one) => one.props["data-action"] === code)!;
+      const button = writers(li).find((one) => one.props["data-action"] === code)!;
       if (button.props.disabled !== true) (button.props.onClick as (event: unknown) => void)({ detail });
     };
-    const states = (li: El): unknown[] => buttons(li).map((button) => [button.props["data-action"], button.props.disabled, button.props["aria-busy"]]);
+    const states = (li: El): unknown[] => writers(li).map((button) => [button.props["data-action"], button.props.disabled, button.props["aria-busy"]]);
+    const LIVE = [["answer:1", undefined, undefined], ["answer:2", undefined, undefined], ["answer:3", undefined, undefined], ["read", undefined, undefined]];
     model.update(polls, counts, null, local);
     draw();
     now += 5_000;
@@ -360,30 +372,28 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     writes.still.pointer(null, 600, 100);
     writes.still.pointer(POLL, 640, 120);
     let rows = draw();
-    expect([rows.map((li) => li.props["data-item"]), states(rows[0]!)]).toEqual([[POLL, SECOND], [["answer:1", undefined, undefined], ["answer:2", undefined, undefined],
-      ["answer:3", undefined, undefined], ["read", undefined, undefined]]]);
+    expect([rows.map((li) => li.props["data-item"]), states(rows[0]!)]).toEqual([[POLL, SECOND], LIVE]);
     click(rows[0]!, "answer:1", 1);
     expect(answered).toEqual([POLL]);
-    // With no await: the drawing the signal's change asks for. The second item's row is the first drawn, its writes waiting; More is not.
+    // With no await: the drawing the signal's change asks for. The first row stands where it stood, no row of its item's any more, every button of it
+    // off; the second row is where it was, and live.
     rows = draw();
-    expect([rows.map((li) => li.props["data-item"]), states(rows[0]!)]).toEqual([[SECOND], [["answer:1", true, "true"], ["answer:2", true, "true"], ["answer:3", true, "true"],
-      ["read", true, "true"]]]);
-    expect(byTestId([rows[0]!], "row-more").props.disabled).toBeUndefined();
+    expect(rows.map((li) => [li.props["data-testid"], li.props["data-item"], li.props["data-closed"], li.props["data-pending"]])).toEqual([
+      ["row-closed", undefined, POLL, "true"], ["row", SECOND, undefined, undefined]]);
+    expect([states(rows[0]!), states(rows[1]!)]).toEqual([LIVE.map(([code]) => [code, true, undefined]), LIVE]);
     click(rows[0]!, "answer:1", 2);
     click(rows[0]!, "read", 2);
     expect(answered).toEqual([POLL]);
-    // And were a click delivered all the same, the rows take none: the press is judged again where it lands.
-    for (const detail of [1, 2]) (buttons(rows[0]!)[0]!.props.onClick as (event: unknown) => void)({ detail });
+    // And were a click delivered to the closed row all the same, its hands do nothing; and the rows take none for its item.
+    for (const detail of [1, 2]) (writers(rows[0]!)[0]!.props.onClick as (event: unknown) => void)({ detail });
+    writes.act(POLL, { type: "read" }, { by: "menu", clicks: 1 });
     expect(answered).toEqual([POLL]);
-    // The settle time passed, and the pointer at rest where it was: the buttons are drawn live, and a click still starts nothing
-    // until the pointer has moved over the row.
-    now += 500;
-    rows = draw();
-    expect(states(rows[0]!)[0]).toEqual(["answer:1", undefined, undefined]);
-    click(rows[0]!, "answer:1", 1);
+    // The second row takes no later click of a double click, nor a click from a pointer that has not moved over it; and is answered by its own press.
+    click(rows[1]!, "answer:1", 2);
+    click(rows[1]!, "answer:1", 1);
     expect(answered).toEqual([POLL]);
-    writes.still.pointer(SECOND, 641, 121);
-    click(rows[0]!, "answer:1", 1);
+    writes.still.pointer(SECOND, 641, 180);
+    click(rows[1]!, "answer:1", 1);
     expect(answered).toEqual([POLL, SECOND]);
   });
 
@@ -397,7 +407,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
   // notes what it is handed.
   it("underWhatStandsOverTheListNoKeyAnswersARowAndEscapeShutsIt", () => {
     const poll = item("c17-poll");
-    const model = new StreamModel(() => T0), drawn = new DrawnStream();
+    const model = new StreamModel(() => T0), list = new StableStream();
     let now = T0;
     const made: string[] = [];
     const sent = (what: string): Promise<void> => {
@@ -407,9 +417,8 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     const writes = new RowWrites({ answer: (shown, key) => sent(shown.item.id + " answer " + key), swipeAnswer: (shown, key) => sent(shown.item.id + " swipe " + key),
       write: (op, shown) => sent((shown?.item.id ?? "") + " " + op.type) }, () => now);
     model.update([poll], counts, null, NO_MARKS);
-    drawn.update(model, false, () => null);
-    writes.drew(streamScreen({ view: model.view.get(), drawn, local: NO_MARKS, rowCopies: new Map(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: now,
-      timeZone: LA }), (id) => drawn.digestMovesOf(id), { local: NO_MARKS, fullSwipe: true });
+    writes.drew(streamScreen({ view: model.view.get(), list, local: NO_MARKS, rowCopies: new Map(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: now,
+      timeZone: LA }), (id) => list.nthOf(id));
     now += 5_000;
     const selection = new StreamSelection();
     selection.selected.set(POLL);
@@ -422,11 +431,11 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
         over.shut();
         return true;
       }
-      return writes.key(action, selection, { model, openGroups: new Set<string>(), local: NO_MARKS, focused: () => POLL, inView: () => true }) !== null;
+      return writes.key(action, selection, { model: list, openGroups: new Set<string>(), local: NO_MARKS, focused: () => POLL, inView: () => true }) !== null;
     } });
     const key = (name: string, on: string): boolean => keyDown({ tagName: on }, pressOf({ key: name, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, repeat: false,
       isComposing: false }), frontOf("stream", taker, null));
-    const opens: [string, () => void][] = [["menu", () => void over.toggleMenu(POLL, drawn.digestMovesOf(POLL))], ["filter", () => void over.toggleFilter()], ["review", () => over.review()]];
+    const opens: [string, () => void][] = [["menu", () => void over.toggleMenu(POLL, list.nthOf(POLL))], ["filter", () => void over.toggleFilter()], ["review", () => over.review()]];
     for (const [name, open] of opens) {
       open();
       expect(over.covers(), name).toBe(true);
@@ -448,7 +457,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
   // each the row's own.
   it("aRowsControlsAreDrawnWaitingWhileCoresRowsSayItsWritesWait", () => {
     const poll = item("c17-poll"), notice = item("notice-stall");
-    const model = new StreamModel(() => T0), drawn = new DrawnStream();
+    const model = new StreamModel(() => T0), list = new StableStream();
     let now = T0;
     const made: string[] = [];
     const sent = (what: string): Promise<void> => {
@@ -461,12 +470,11 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     model.update([poll, notice], counts, null, NO_MARKS);
     // One drawing, as the screen makes it: the rows are told of it, and each row is handed its controls. The row of the poll, drawn.
     const draw = (menuId: string | null = null, picked: ReadonlySet<string> | null = null): { li: El; controls: RowControls; other: RowControls } => {
-      drawn.update(model, false, () => null);
-      const screen = streamScreen({ view: model.view.get(), drawn, local: NO_MARKS, rowCopies: new Map(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: now,
+      const screen = streamScreen({ view: model.view.get(), list, local: NO_MARKS, rowCopies: new Map(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: now,
         timeZone: LA });
-      writes.drew(screen, (id) => drawn.digestMovesOf(id), { local: NO_MARKS, fullSwipe: true });
+      writes.drew(screen, (id) => list.nthOf(id));
       const rows = screen.sections.flatMap((section) => section.rows).flatMap((row) => (row.type === "item" ? [row] : []));
-      const of = (id: string): RowControls => rowControls(rows.find((row) => row.itemId === id)!, { writes, local: NO_MARKS, fullSwipe: true, menuId, picked }, hands);
+      const of = (id: string): RowControls => rowControls(rows.find((row) => row.itemId === id)!, { writes, menuId, picked }, hands);
       const controls = of(POLL);
       const [li] = expand(Row({ ...PLAIN, row: rows.find((row) => row.itemId === POLL)!, controls })) as [El];
       return { li, controls, other: of(NOTICE) };
@@ -519,10 +527,11 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     // Every item's row of a drawing, a group's rows among them.
     const itemRows = (rows: ScreenRow[]): Extract<ScreenRow, { type: "item" }>[] =>
       rows.flatMap((row) => (row.type === "item" ? [row] : row.type === "group" ? itemRows(row.rows) : []));
-    // The row of `id` as the screen hands it its controls: its own buttons as drawn, and what a swipe on it is offered.
-    const read = (rows: ScreenRow[], id: string, local: LocalState, fullSwipe: boolean): unknown[] => {
+    // The row of `id` as the screen hands it its controls: its own buttons as drawn, and what a swipe on it is offered. What a row offers is the
+    // list's to say as it draws the row, under the marks and the rule of that drawing (rowsOf).
+    const read = (rows: ScreenRow[], id: string): unknown[] => {
       const row = itemRows(rows).find((one) => one.itemId === id)!;
-      const controls = rowControls(row, { writes, local, fullSwipe, menuId: null, picked: null }, hands);
+      const controls = rowControls(row, { writes, menuId: null, picked: null }, hands);
       const [li] = expand(Row({ ...PLAIN, row, controls })) as [El];
       const offer = controls.actions;
       return [row.grouped, buttons(li).map((button) => button.props["data-action"]), offer.leading.map(actionCode), offer.leadingFullSwipe, offer.trailingFullSwipe];
@@ -530,23 +539,23 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     const ITEMS = [poll, menu, notice, away];
     const open = rowsOf(ITEMS, NO_MARKS, ["unreachable-questions-clio", "unreachable-notices-clio"]);
     // Outside a group, a routine poll's row answers, the recommended option by a full swipe, and a notice is marked read by one.
-    expect(read(open, POLL, NO_MARKS, true)).toEqual([false, ["answer:1", "answer:2", "answer:3", "read"], ["answer:1", "answer:2", "answer:3"], true, false]);
-    expect(read(open, NOTICE, NO_MARKS, true)).toEqual([false, ["open", "read"], ["open"], false, true]);
+    expect(read(open, POLL)).toEqual([false, ["answer:1", "answer:2", "answer:3", "read"], ["answer:1", "answer:2", "answer:3"], true, false]);
+    expect(read(open, NOTICE)).toEqual([false, ["open", "read"], ["open"], false, true]);
     // In its unreachable host's open group the same kind of row offers Open only: no answer, and no full swipe at either edge.
-    expect(read(open, CLIO_MENU, NO_MARKS, true)).toEqual([true, ["open", "read"], ["open"], false, false]);
-    expect(read(open, CLIO_NOTICE, NO_MARKS, true)).toEqual([true, ["open", "read"], ["open"], false, false]);
-    // A row whose answer is on its way, in the drawing that still holds it, and one whose answer waits in the outbox: no answer is offered again.
-    const sending = { ...NO_MARKS, sending: new Set([POLL]) }, queued = { ...NO_MARKS, queued: new Set([POLL]) };
-    expect(read(open, POLL, sending, true)).toEqual([false, ["open", "read"], ["open"], false, false]);
-    expect(read(rowsOf(ITEMS, queued), POLL, queued, true)).toEqual([false, ["open", "read"], ["open"], false, false]);
+    expect(read(open, CLIO_MENU)).toEqual([true, ["open", "read"], ["open"], false, false]);
+    expect(read(open, CLIO_NOTICE)).toEqual([true, ["open", "read"], ["open"], false, false]);
+    // A row whose answer waits in the outbox, as a list opened then draws it: no answer is offered again. (One whose answer is on its way is no
+    // item's row: while the list is shown it stands as it was drawn, every control off, and a list opened then does not draw it; stable.test.ts.)
+    const queued = { ...NO_MARKS, queued: new Set([POLL]) };
+    expect(read(rowsOf(ITEMS, queued), POLL)).toEqual([false, ["open", "read"], ["open"], false, false]);
     // The full swipe: on, the recommended option stands first and a full swipe commits it; off, the producer's order stands and no leading swipe is full.
     const second = item("c17-poll", { options: poll.options!.map((option, place) => ({ ...option, recommended: place === 1 })) });
-    const rows = rowsOf([second, notice]);
+    const on = rowsOf([second, notice]), off = rowsOf([second, notice], NO_MARKS, [], false);
     // The row's option buttons keep the producer's order either way, the order a digit answers in.
-    expect(read(rows, POLL, NO_MARKS, true)).toEqual([false, ["answer:1", "answer:2", "answer:3", "read"], ["answer:2", "answer:1", "answer:3"], true, false]);
-    expect(read(rows, POLL, NO_MARKS, false)).toEqual([false, ["answer:1", "answer:2", "answer:3", "read"], ["answer:1", "answer:2", "answer:3"], false, false]);
+    expect(read(on, POLL)).toEqual([false, ["answer:1", "answer:2", "answer:3", "read"], ["answer:2", "answer:1", "answer:3"], true, false]);
+    expect(read(off, POLL)).toEqual([false, ["answer:1", "answer:2", "answer:3", "read"], ["answer:1", "answer:2", "answer:3"], false, false]);
     // The trailing full swipe, which answers nothing, is not the rule's.
-    expect(read(rows, NOTICE, NO_MARKS, false)).toEqual([false, ["open", "read"], ["open"], false, true]);
+    expect(read(off, NOTICE)).toEqual([false, ["open", "read"], ["open"], false, true]);
   });
 
   // J82: a yes/no's row shows Yes and No; Tab walks the row's control, its
@@ -578,9 +587,11 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     expect(of(".stream-row")?.["column-gap"]).toBe("var(--s-4)");
     expect(of(".row-options > .btn")).toEqual({ "max-width": "100%", "text-align": "start" });
     expect(sheet.filter((rule) => rule.selector === ".row-options").map((rule) => rule.media)).toEqual([null]);
-    // They are shown always and stand in the page's flow: no rule hides them, takes the pointer from them or lifts them over the row.
+    // They are shown always and stand in the page's flow: no rule hides them, takes the pointer from them or lifts them over the row. The one rule that
+    // names an opacity is a closed row's (J91), whose options stand back with the rest of it, in their places.
     const theirs = [...sheet, ...rules(readText("src/styles/base.css"))].filter((rule) => rule.selector.includes(".row-options"));
-    expect(theirs.flatMap((rule) => Object.keys(rule.decls)).filter((name) => ["opacity", "pointer-events", "position", "display", "visibility", "white-space", "overflow"].includes(name))).toEqual(["display"]);
+    expect(theirs.flatMap((rule) => Object.keys(rule.decls)).filter((name) => ["opacity", "pointer-events", "position", "display", "visibility", "white-space", "overflow"].includes(name))).toEqual(["display", "opacity"]);
+    expect(theirs.filter((rule) => "opacity" in rule.decls).map((rule) => [rule.selector, rule.decls["opacity"]])).toEqual([['.row[aria-disabled="true"] > .row-options', "0.4"]]);
     expect(rules(readText("src/styles/base.css")).find((rule) => rule.selector === ".btn-label" && rule.media === null)?.decls).toEqual({ "overflow-wrap": "anywhere" });
   });
 
@@ -1201,13 +1212,14 @@ describe("a swipe on a row (S5.6)", () => {
     // The hold and the measurement: a swipe's answer is the session's, by the path swipe, logged as full or not; core's rows make it, on the version drawn
     // (rowWrites.test.ts), and are given the session's swipe answer where the screen makes them (theScreenAnswersOnTheVersionDrawnAndWritesThroughTheFlow below).
     expect(text).toContain("const swipeAnswer = (itemId: string, key: string, full: boolean, clicks: number): void => writes.swipeAnswer(itemId, key, full, clicks);");
-    // An item's row is the swipe's; a row kept after its item left is a plain one.
+    // An item's row is the swipe's; a closed row is a plain one, every control of it off (J91).
     expect(text).toContain("<SwipeRow key={row.key}");
     expect(text).toContain("onSwipeAnswer={swipeAnswer}");
     // The rows of the list share the one slot of its swipe.
     expect(text).toContain("const swipes = useMemo<SwipeSlot>(() => ({ held: null }), [session]);");
     expect(text).toContain("slot={swipes}");
-    expect(text).toContain("if (controls === undefined) return <Row key={row.key}");
+    expect(text).toMatch(/case "closed":\n(\s*\/\/[^\n]*\n)+\s*return <Row key=\{row\.key\} row=\{row\} kind=\{row\.kind\} since=\{row\.since\} selected=\{false\} arrived=\{false\}/);
+    expect(text).toContain("controls={closedControls(row, picked !== null)} />;");
   });
 
   it("theSheetKeepsWhatStandsAtTheEdgeWhereTheRowCameFromAndCutsTheRowAtTheLists", () => {
@@ -1387,37 +1399,40 @@ describe("the review of the answers not sent (S9.5)", () => {
 describe("the stream's screen (S5.7; the design, section 8)", () => {
   const text = readText("src/ui/stream/StreamScreen.tsx");
 
-  it("theScreenHoldsArrivalsByTouchAndByScrollAndTellsTheDrawnStreamOfEachChange", () => {
-    expect(text).toContain('hold(true, "touch");');
-    expect(text.match(/hold\(false, "touch"\);/g)).toHaveLength(1);
-    expect(text).toContain('hold(scroller.scrollTop > 0, "scroll");');
+  // J91: the screen holds no arrival and keeps no row of its own. One list stands while the screen is shown (stream/stable.ts), which the drawing
+  // itself takes of; and the screen asks it for a fresh open at John's own Refresh, at a change of the filter, at a purge, and when the page is
+  // shown again after it was hidden, and at nothing else.
+  it("theScreenDrawsTheListAsItStandsAndOpensItAnewOnlyWhereThatIsOwed", () => {
+    expect(text).toContain("const stable = useMemo(() => new StableStream(), [session]);");
+    expect(text.match(/stable\.reopen\(\);/g)).toHaveLength(2);
+    expect(text).toMatch(/else if \(under\.filter !== view\.filter \|\| under\.purges !== purges \|\| \(under\.hidden && !hidden\)\) \{\n\s+stable\.reopen\(\);/);
+    expect(text).toMatch(/const refresh = \(\): void => \{\n\s+stable\.reopen\(\);\n\s+refreshed\.value \+= 1;\n\s+list\.current\?\.closest\("\.scroll"\)\?\.scrollTo\(\{ top: 0 \}\);\n\s+\};/);
+    expect(text).toContain('<Button variants={["quiet"]} testid="stream-refresh" onClick={refresh}>{L.refreshList}</Button>');
+    // The list is taken in the drawing, by core's one function, with what only the screen knows: whether hera is heard, whether a row's text is on
+    // its way, and the store's snapshot of an item that left.
+    expect(text).toMatch(/view, list: stable, local, rowCopies, openGroups: openGroups\.value,[^;]+settled: reach === "live" \|\| reach === "backoff" \|\| reach === "unpaired", ready: \(item\) => !session\.rowTextComing\(item\),\n\s+stored: \(id\) => session\.stored\(id\),/);
+    // And once a wait of the list's own has had its time the screen is drawn again, by the timer the stillness's waits share.
+    expect(text).toContain("const waits = [writes.still.waitsFor(now()), stable.waitsFor(now())].filter((one): one is number => one !== null);");
+    expect(text).not.toMatch(/DrawnStream|KEPT_FOR_MS|FADE_MS|setHolding|releaseHeld|departedSince|fading/);
+    // The pointers down are core's record (stream/pointers.ts, held by pointers.test.ts), told of each that comes down with its type and
+    // whether it is the first of it. A lift the page never hears leaves none counted as down (N7): a capture lost at its element is a lift,
+    // the browser's own menu lets a mouse go, and a window that loses the focus or a page that is hidden lets every pointer go. A capture
+    // lost at the document, as when a row is taken out of the page under a finger, is no lift.
     expect(text).toContain('window.addEventListener("pointerup", lifted);');
     expect(text).toContain('window.addEventListener("pointercancel", lifted);');
     expect(text).toContain("onPointerDown={pressed}");
-    expect(text).toContain("drawn.update(stream, fingers.current.any, (id) => session.stored(id));");
-    expect(text).toContain("drawn.expire(ticket, fingers.current.any);");
-    // The pointers down are core's record (stream/pointers.ts, held by pointers.test.ts), told of each that comes down with its type and
-    // whether it is the first of it, and the list lets go once none is down. A lift the page never hears does not leave it holding (N7):
-    // a capture lost at its element is a lift, the browser's own menu lets a mouse go, and a window that loses the focus or a page that
-    // is hidden lets every pointer go. A capture lost at the document, as when a row is drawn anew under a finger, is no lift.
     expect(text).toContain("const fingers = useRef(new PointersDown());");
     expect(text).toContain("fingers.current.down(event.pointerId, event.pointerType, event.isPrimary);");
-    expect(text).toMatch(/const released = \(\): void => \{\n\s+if \(!fingers\.current\.any\) hold\(false, "touch"\);\n\s+\};/);
-    expect(text).toContain("if (down.up(event.pointerId)) released();");
+    expect(text).toContain("const lifted = (event: PointerEvent): void => void down.up(event.pointerId);");
     expect(text).toMatch(/const uncaptured = \(event: PointerEvent\): void => \{\n\s+if \(event\.target instanceof Element\) lifted\(event\);\n\s+\};/);
-    expect(text).toMatch(/const lost = \(\): void => \{\n\s+down\.lost\(\);\n\s+released\(\);\n\s+\};/);
-    expect(text).toMatch(/const menuAsked = \(\): void => \{\n\s+fingers\.current\.menuAsked\(\);\n\s+released\(\);\n\s+\};/);
+    expect(text).toContain("const lost = (): void => down.lost();");
+    expect(text).toContain("const menuAsked = (): void => fingers.current.menuAsked();");
     for (const [target, type, listener] of [["window", "lostpointercapture", "uncaptured"], ["window", "blur", "lost"], ["document", "visibilitychange", "hidden"]] as const) {
       expect(text, type).toContain(target + '.addEventListener("' + type + '", ' + listener + ");");
       expect(text, type).toContain(target + '.removeEventListener("' + type + '", ' + listener + ");");
     }
     expect(text).toContain('if (document.visibilityState === "hidden") lost();');
-    expect(text).toContain("}, KEPT_FOR_MS);");
-    // The pill shows the held arrivals and takes the list to its top.
-    expect(text).toMatch(/stream\.releaseHeld\(\);\n\s+list\.current\?\.closest\("\.scroll"\)\?\.scrollTo\(\{ top: 0 \}\);/);
-    // A screen that goes holds nothing, and leaves no timer.
-    expect(text).toContain('stream.setHolding(false, "touch");');
-    expect(text).toContain('stream.setHolding(false, "scroll");');
+    // A screen that goes leaves no timer.
     expect(text).toContain("window.clearTimeout(id);");
   });
 
@@ -1489,7 +1504,7 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toContain("owed.current ??= { tag: place.take() };");
     expect(text.match(/place\.take\(\)/g)).toHaveLength(1);
     expect(text).toContain("const step = returnStep(view, tag, openGroups.value);");
-    expect(text).toMatch(/owed\.current\.tag = null;\n\s+if \(step\.type === "arrive" && selection\.returnedTo\(step\.itemId, stream, openGroups\.value\)\) rowOf\(step\.itemId\)\?\.scrollIntoView\(\{ block: "center" \}\);/);
+    expect(text).toMatch(/owed\.current\.tag = null;\n\s+if \(step\.type === "arrive" && selection\.returnedTo\(step\.itemId, stable, openGroups\.value\)\) rowOf\(step\.itemId\)\?\.scrollIntoView\(\{ block: "center" \}\);/);
     expect(text).toMatch(/const pressed = \(event: PointerEvent\): void => \{\n\s+selection\.pressed\(\);/);
     expect(text).not.toContain("new ReturnPlace(");
   });
@@ -1504,12 +1519,12 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     // The rows' writes go through the session's flow, a swipe's answer through the session, and are timed by the page's clock.
     expect(text).toMatch(/const writes = useMemo\(\(\) => new RowWrites\(\{\n\s+answer: \(shown, key, path\) => session\.flow\.answer\(shown, key, null, path\),\n\s+swipeAnswer: \(shown, key, full\) => session\.swipeAnswer\(shown, key, full\),\n\s+write: \(op, shown\) => session\.flow\.write\(op, shown\),\n\s+\}, now\), \[session, now\]\);/);
     // They are told of each drawing in the drawing itself, with the one value core gives, whose rows carry the items they were drawn from.
-    expect(text).toMatch(/const screen = streamScreen\(\{[^;]+\}\);\n(\s*\/\/[^\n]*\n)+\s*writes\.drew\(screen, \(id\) => drawn\.digestMovesOf\(id\), \{ local, fullSwipe \}\);/);
+    expect(text).toMatch(/const screen = streamScreen\(\{[^;]+\}\);\n(\s*\/\/[^\n]*\n)+\s*writes\.drew\(screen, \(id\) => stable\.nthOf\(id\)\);/);
     // The screen derives no item of its own and makes no version: it keeps none (the screens' review, U4, U5 and U16), and asks the
-    // session's store for a kept row's item, the tag a row opens at, and a row's kind and age alone.
+    // session's store for the snapshot of an item that left, the tag a row opens at, and a row's kind and age alone.
     expect(text).not.toMatch(/ItemCopies|mergeDisplay|rowVersion|Shown<|asDrawn|copies\.show/);
     expect(text.match(/session\.stored\(/g)).toHaveLength(3);
-    expect(text).toContain("drawn.update(stream, fingers.current.any, (id) => session.stored(id));");
+    expect(text).toContain("stored: (id) => session.stored(id),");
     expect(text).toContain("const tag = session.stored(itemId)?.tag;");
     expect(text).toContain("const stored = session.stored(row.itemId);");
     expect(readText("src/core/stream/rowWrites.ts")).toMatch(/export function rowVersion\(item: Item\): Shown<Item> \{\n\s+return new ItemCopies\(\)\.show\(item\);\n\}/);
@@ -1517,18 +1532,18 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toMatch(/shut\(\);\n\s+if \(writes\.act\(itemId, action, press\)\) return;/);
     expect(text).toContain('case "chat": return writes.run(itemId, press, () => chat(itemId));');
     // What an item's row is handed of its controls is plain code (Row.tsx's rowControls, held by aRowsControlsAreDrawnWaitingWhileCoresRowsSayItsWritesWait above): its
-    // writes wait where core's rows say so. The screen hands that function the rows, the marks, the full-swipe rule, the menu that stands and the notices picked, and
-    // its three hands; and it is drawn again when a write begins or ends and when a wait has had its time.
-    expect(text).toContain("const controls = row.type !== \"item\" ? undefined : rowControls(row, { writes, local, fullSwipe, menuId, picked }, { onAct: act, onMenu: toggleMenu, onPick: pick });");
+    // writes wait where core's rows say so. The screen hands that function the rows, the menu that stands and the notices picked, and its three hands; what the
+    // row offers is the list's own, drawn with the row; and the screen is drawn again when a write begins or ends and when a wait has had its time.
+    expect(text).toContain("const controls = rowControls(row, { writes, menuId, picked }, { onAct: act, onMenu: toggleMenu, onPick: pick });");
     expect(text).not.toMatch(/busy:|rowActions\(/);
     expect(text).toContain("void signalOf(writes.busy).value;");
-    expect(text).toContain("const left = writes.still.waitsFor(now());");
+    expect(text).toContain("const left = waits.length === 0 ? null : Math.min(...waits);");
     // The list's stillness is told where a pointer is seen over the list, moving or coming down, and over which row.
     expect(text).toContain('event.target instanceof Element ? event.target.closest("li[data-item]")?.getAttribute("data-item") ?? null : null;');
     expect(text).toContain("const seen = (event: PointerEvent): void => writes.still.pointer(rowUnder(event), event.clientX, event.clientY);");
     // A mouse that comes down is seen where it is; a finger or a pen that comes down on a row has moved onto it (J82; stillness.ts's touched, held by stillness.test.ts),
     // so that a tap on an option button is held by the row's wait alone.
-    expect(text).toMatch(/hold\(true, "touch"\);\n(?:\s+\/\/.*\n)+\s+if \(event\.pointerType === "mouse"\) seen\(event\);\n\s+else writes\.still\.touched\(rowUnder\(event\), event\.clientX, event\.clientY\);/);
+    expect(text).toMatch(/stream\.touched\(now\(\)\);\n(?:\s+\/\/.*\n)+\s+if \(event\.pointerType === "mouse"\) seen\(event\);\n\s+else writes\.still\.touched\(rowUnder\(event\), event\.clientX, event\.clientY\);/);
     // Chat opens the chat hera names and pushes its item. hera is asked by the one opener of a chat asked from a list (W7's Task 25; openChatFromList, held by
     // openChat.test.ts), as the stream's, on the item as its row was drawn: it says a refusal's line and that of a path that cannot be had on the stream's passing
     // line, and the screen asks hera for no chat and no tag itself.
@@ -1680,7 +1695,7 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     // A key is judged by the selection on the rows as they were last drawn, which core's rows hand it, and a write it comes to is made
     // there (rowWrites.test.ts). The screen reads off the page, at the press, where the focus is and whether the selected row is in the
     // scroller's box (selection.ts holds the rule), and does what else the key comes to.
-    expect(text).toContain("const effect = writes.key(action, selection, { model: stream, openGroups: openGroups.value, local: session.local.get(), focused: focusedRow, inView });");
+    expect(text).toContain("const effect = writes.key(action, selection, { model: stable, openGroups: openGroups.value, local: session.local.get(), focused: focusedRow, inView });");
     expect(text).not.toContain("selection.effect(");
     expect(text).toMatch(/if \(active === null \|\| list\.current\?\.contains\(active\) !== true\) return null;\n\s+return active\.closest\("li\[data-item\]"\)\?\.getAttribute\("data-item"\) \?\? null;/);
     // The scroller's box is taken less the room it keeps at its foot, over which the undo strip is laid under 700: a row there may stand under the strip.
@@ -1694,9 +1709,9 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).not.toMatch(/"nowhere"|"elsewhere"/);
     expect(text).not.toMatch(/^\s+opener\.current\?\.focus\(\);$/m);
     // A row that takes the focus takes the selection.
-    expect(text).toContain("if (id !== null) selection.focused(id, stream, openGroups.value);");
+    expect(text).toContain("if (id !== null) selection.focused(id, stable, openGroups.value);");
     expect(text).toContain("onPointerDown={pressed} onPointerMove={seen} onContextMenu={menuAsked} onFocusIn={focusTaken}>");
-    expect(text).toContain("selection.follow(stream, openGroups.value, (id) => drawn.digestMovesOf(id));");
+    expect(text).toContain("selection.follow(stable, openGroups.value, (id) => stable.nthOf(id));");
     // What stands over the list, the filter, the review and a row's menu, is core's record (stream/over.ts, held by over.test.ts), made over the rows as they were last drawn:
     // the screen opens and shuts them there, asks it what stands in each drawing once the rows are told of that drawing, and keeps no such state of its own. A row's menu is
     // opened with the version of its row, on which alone it stands. The taker the listener finds is made of that record (takerOf, held by keys.test.ts and by
@@ -1704,20 +1719,22 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toContain("const over = useMemo(() => new StreamOver((id) => writes.still.movesOf(id)), [writes]);");
     expect(text).toContain("void signalOf(over.changes).value;\n  const stood = over.drawn(hidden, layout);\n  const menuId = stood.menu, filtering = stood.filter, reviewing = stood.review;");
     expect(text.indexOf("writes.drew(screen, ")).toBeLessThan(text.indexOf("const stood = over.drawn(hidden, layout);"));
-    expect(text).toContain("if (over.toggleMenu(itemId, drawn.digestMovesOf(itemId))) opener.current = by instanceof HTMLElement ? by : null;");
+    expect(text).toContain("if (over.toggleMenu(itemId, stable.nthOf(itemId))) opener.current = by instanceof HTMLElement ? by : null;");
     expect(text).toContain("if (over.toggleFilter()) opener.current = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;");
     expect(text).toContain("const taker = takerOf(over, { armed: () => false, act: (action) => taking.current.onKey(action) });");
     expect(text).not.toMatch(/sheetOpen|menuStands|filterOpen|reviewOpen|menuOf/);
     expect(text).toContain("void session.flow.undo();");
     // One row reads as selected: the row the detail shows while it shows one, and otherwise the keys' row (selection.ts's selectedRow).
     expect(text).toContain("const marked = selectedRow(shownId, selectedId);");
-    expect(text.match(/selected=\{row\.itemId === marked\}/g)).toHaveLength(2);
+    // A closed row is never the selected one (J91): it takes no key, and its item's live row, where there is one, stands elsewhere.
+    expect(text.match(/selected=\{row\.itemId === marked\}/g)).toHaveLength(1);
+    expect(text.match(/selected=\{false\}/g)).toHaveLength(1);
     expect(text).not.toMatch(/selected=\{[^}]*(shownId|selectedId)/);
   });
 
   it("theScreenDrawsTheOneValueWithItsTestIds", () => {
     expect(text).toContain("const screen = streamScreen({");
-    expect(text).toContain('<div class="stream" data-testid="stream" data-holding={holding.value ? "true" : undefined} ref={list} onPointerDown={pressed} onPointerMove={seen} onContextMenu={menuAsked} onFocusIn={focusTaken}>');
+    expect(text).toContain('<div class="stream" data-testid="stream" data-gathering={screen.gathering ? "true" : undefined} ref={list} onPointerDown={pressed} onPointerMove={seen} onContextMenu={menuAsked} onFocusIn={focusTaken}>');
     // J82: a section's heading says which section it is, and is found by it; the screen draws the sections of the one value in its order.
     expect(text).toContain('<h2 class="run-head label" data-section={section} data-testid={"section-" + section}>');
     expect(text).toContain('<section class="stream-run" key={section} data-section={section}>');

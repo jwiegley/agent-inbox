@@ -4240,11 +4240,13 @@ What the cases of these waits found of hera and of the fleet:
   budget. The coordinator ruled it a matter of the product, since John
   triaging briskly meets it the same way: the redundant reads went (below,
   "One read of an item for every asker").
-- **The stream's order is by section and then by `since`,** newest first
-  (J82; it was by run, oldest first, before): the questions, then the
-  chats, then the notices, and in each the item asked last at the top. A
-  fresh menu or dialog has a `since` of its own, so it stands first among
-  the questions: which item stands first, and so which item a pass moves
+- **The stream's order is by section and then by `since`,** oldest first
+  (J91; J82 had the newest first, and before it the order was by run):
+  the questions, then the chats, then the notices, and in each the item
+  asked first at the top; and what comes while the list is shown stands
+  at the list's end, under `NEW`, until the list is opened anew. A
+  fresh menu or dialog has a `since` of its own, so it stands last among
+  the questions of a list opened then: which item stands first, and so which item a pass moves
   on to, depends on what the specs before left open and on what the case
   itself has just opened. A case that acts on the item a pass moves on to
   holds the pass to items of its own by the stream's filter, or asserts
@@ -4917,13 +4919,14 @@ and components, and keeps nothing of its own.
 **The stream** (`src/core/stream`, `src/ui/stream`; the system design's S5;
 laid out anew by J82, below, "The Inbox page since J82").
 Three sections by what an item is, the questions, the chats and the notices,
-each newest `since` first and then by id, where W2 built two runs, the
-blocking and the rest, each oldest first; the items of a host that the
+each oldest `since` first and then by id (J91), where W2 built two runs,
+the blocking and the rest; the items of a host that the
 health marks out of reach gathered in a shut group at the end of their
 section; the filter, whose bar says what it shows
-and how many rows it hides; arrivals held behind a pill while a pointer is
-down, and a row whose item left under one kept to read hera's reason
-(`model.ts`, `drawn.ts`). What a row offers without being opened: its own
+and how many rows it hides; and the list as it stands while it is shown,
+in which nothing drawn moves, a row that closes or changes stays where it
+is, and what is new comes at the end (`model.ts`, `stable.ts`; above, "The
+list stands still since J91"). What a row offers without being opened: its own
 buttons and its menu, a swipe with its four guards on touch, and a digit, Y,
 N and E on the selected row (`rowActions.ts`, `swipe.ts`, `selection.ts`).
 The pass through the stream and the line it ends on (`pass.ts`), and the
@@ -5409,6 +5412,78 @@ own phone in five steps, stands since the parity pass under "John's rows"
 (below) as `JW2.1` to `JW2.5`, written there for the production name by his
 decision J55, and has no result yet.
 
+### The list stands still since J91
+
+John's ruling J91 (2026-12-01): "what I'm looking at on the screen should
+never be jumping around and changing." While a screen is shown, nothing he
+can press moves, changes its size, has anything put above it, or changes
+what it means. Whatever is new or changed goes to the end of the list. The
+rule is the page's own, held by `src/core/stream/stable.ts` (`StableStream`)
+and its tests, `test/core/stream/stable.test.ts`, and by the cases of
+`e2e/stable.spec.ts`, which record every drawn row's box and hold each to
+where it was.
+
+- **A fresh open, and nothing else, sorts the list.** At a fresh open the
+  list takes the model's rows as they stand: the sections that have a row,
+  in the page's order, each oldest `since` first (below). A fresh open is
+  the stream's screen drawn anew (a load, and each return to the Inbox in
+  one column), John's own Refresh (`stream-refresh`, in the list's head,
+  which also brings the list to its top), a change of the filter, the page
+  shown again after it was hidden, and a purge of the Positron text. Between
+  two fresh opens the list is frozen: each row stands where it was drawn.
+- **The first drawing waits until it is whole.** A list that has drawn
+  nothing says `Loading` (`stream-gathering`) and draws no row until hera
+  has been heard since the page opened, or is not being asked (a backoff),
+  and every row's text is in hand; and no longer than `GATHER_MS`, 1.5 s,
+  after which it draws what the store holds.
+- **A row is drawn once, whole.** A Positron item's row is not drawn while
+  its text is on its way (`InboxSession.rowTextComing`): it comes at the
+  end once the text is in hand, and after `READY_WAIT_MS`, 3 s, as it is,
+  withheld. No row grows where it stands: text that comes to a row drawn
+  without it closes that row, and the whole row is another, at the end.
+- **An arrival comes at the end.** Any item of the stream that no live row
+  stands for is put after everything drawn, under the one head `NEW`
+  (`section-new`), in the order it came: never into the section it would
+  sort into. There is no pill and no holding of arrivals.
+- **A row that closes stays where it is.** A row whose item left the
+  stream, answered here or at the terminal, ended, superseded or cleared,
+  is drawn as it was last drawn live, part for part, so that its box is the
+  one it had (`row-closed`, which names its item as `data-closed` and is no
+  `row` of it): every control of it is disabled, it takes no pointer and no
+  key, and one line laid over its foot, which takes no room, says what
+  became of it (`row-closed-line`): hera's `reason.text`, or `Closed`. A
+  closed row never opens again: an item that is back in the stream comes at
+  the end, as a row of its own.
+- **A row whose item changed is closed in place,** under `Changed: the new
+  version is at the end of the list`, and the new version comes at the
+  end. A change is another served digest, or anything that would change
+  the row's box (`shapeOf`: the words of its line, whether it has a line of
+  marks, its option buttons, the options it lists, the buttons at its
+  end). What leaves the box as it is, the age and the unopened dot among
+  it, is drawn in place.
+- **A write of this device's leaves its row pending.** While an answer, a
+  Mark read or a Done for now of this device's is on its way or queued,
+  its row stands as it was drawn, every control off, under the write's own
+  line (`data-pending`). Undone or refused, with the item as it was drawn,
+  the row is live again where it stands; sent, it is closed under hera's
+  reason.
+- **A host that hera can no longer reach closes its rows in place,** under
+  `{host} unreachable`, and nothing comes at the end for them; at the next
+  fresh open they stand in their host's group. The row of the answers not
+  sent comes at the end where none stood, and stays, closed, once there
+  are none.
+- **The keys walk the live rows in the order drawn** (`keyedIds` and
+  `keyTarget` of the list), a closed row among none of them, and a row's
+  menu and the key selection are of one row of an item and go when another
+  stands for it.
+- **The list's stillness is kept as a second defence**
+  (`src/core/stream/stillness.ts`): a row that has just come to its place,
+  as every row of a list just opened and each row that comes at the end,
+  takes no write for its settle time. A row closed in place holds no other
+  row, since nothing moved for it. Its tests drive it with a list whose
+  rows do move, `test/support/movingList.ts`, which is the client's own
+  drawing as it was before this ruling.
+
 ### The Inbox page since J82
 
 John's ruling J82 (2026-11-29): the Inbox page holds only what is current
@@ -5416,11 +5491,13 @@ and can be acted on, laid out by what each item is. The gateway decides
 what is in the stream, as ever; the order on the page and what a row
 offers are this client's.
 
-- **Three sections, newest first.** The questions (`kind` `poll` or
+- **Three sections, oldest first.** The questions (`kind` `poll` or
   `yesno`), then the chats (`chat`), then the notices with every other
-  kind, one this build does not know among them. In each the newest
+  kind, one this build does not know among them. In each the oldest
   `since` stands first, then the lesser id (`arrange` and `sectionOf` of
-  `src/core/stream/model.ts` and `local.ts`). They take the place of the
+  `src/core/stream/model.ts` and `local.ts`): J82 had the newest first,
+  and J91 (above) turned each section round, so that the end of the list
+  is where new things belong. They take the place of the
   two runs, `BLOCKING n` and `THE REST n`, each oldest first. A section
   with no row draws no header, and the line of an empty stream is as it
   was. The pager, the palette and the questions pinned over a chat walk
@@ -5437,8 +5514,7 @@ offers are this client's.
 - **What the run still means.** An item's `stream`, `blocking` or `rest`,
   lays out nothing now. A row keeps it as `data-run`, and the look draws a
   blocking row's bar at its start, in whichever section; its label says
-  `blocking`. The pill reads `n new blocking` over held arrivals of the
-  blocking run and `n new` over others; the filter's bar counts the rows
+  `blocking`. The filter's bar counts the rows
   it hides and those of them that are blocking; the navigation's badge is
   `counts.badge` as it was. The answers not sent, counted by run in the
   outbox, head the questions as one row over both runs.
