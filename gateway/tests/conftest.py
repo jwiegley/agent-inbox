@@ -34,3 +34,16 @@ def stores_closed(request, monkeypatch):
     yield
     for db in opened:
         db.close()
+
+
+@pytest.fixture(autouse=True)
+def settled_at_once(request, monkeypatch):
+    """The waits that settle whose row a box is before anything of it is shown (J91; `piasks.SETTLE_LOCAL_S`,
+    `SETTLE_REMOTE_S`, `SETTLE_PASS_S`) are none in every test but those of a module that says `WAITS = True`, as
+    `tests/test_one_row.py`, whose subject they are: every other test is of the rules once that is known, and
+    registers what it gives the engine at its first tick, as before."""
+    if getattr(request.module, "WAITS", False):
+        return
+    from agent_inbox import piasks
+    for bound in ("SETTLE_LOCAL_S", "SETTLE_REMOTE_S", "SETTLE_PASS_S"):
+        monkeypatch.setattr(piasks, bound, 0.0)

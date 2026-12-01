@@ -551,8 +551,11 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         policy has claimed and that is still `submitting` may yet end so, and is imported only once it has left
         `submitting`."""
         rows = snap.router_rows
-        for gone in self._cards.keys() - {row.id for row in rows if row.status in OPEN_ROWS}:
+        open_rows = {row.id for row in rows if row.status in OPEN_ROWS}
+        for gone in self._cards.keys() - open_rows:
             del self._cards[gone]
+        for key in [key for key in self._waiting_since if key[:5] in ("card:", "join:") and key[5:] not in open_rows]:
+            del self._waiting_since[key]  # a card that was never shown, its row open no more (J91)
         for row in rows:
             try:
                 if row.reply is not None and row.reply.startswith("policy:"):
@@ -608,6 +611,16 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
                 return
             stored = first = form
         own = stored is None  # the row is an item of its own, new in this tick
+        # Settled before it is shown (J91; `NativeAsks._awaits_reading`): a new card of a session whose own record
+        # the gateway reads is not stored until a reading newer than the row says whether the box is a call's, and a
+        # new card of a Claude menu not before its transcript's join was read, each within its host's bound.
+        if own and stored is None and first is None:
+            unjoined = source in _JOINED and row.snapshot.get("tool") not in _UNJOINED_TOOLS \
+                and (join is None or not join.ok)
+            if self._awaits_reading("card:" + row.id, row.created, session, snap.now) or (
+                    unjoined and self._awaits_reading("join:" + row.id, snap.now + 1.0, session, snap.now)):
+                return
+            self._waiting_since.pop("join:" + row.id, None)
         item = shape_card(row, join=join, session=session, positron_hosts=self.ctx.cfg.positron_hosts,
                           first_id=None if first is None else first["id"].removeprefix("qna:"),
                           first_created=None if first is None else parse_ts(first["since"]), capture=pane,
@@ -619,10 +632,15 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
             item["form"] = copy.deepcopy(stored["form"])
             item["native"].update(question_index=stored["native"]["question_index"],
                                   tool_use_id=stored["native"]["tool_use_id"])
-        if own and ((source == "prose-yesno" and _asked_before(self.ctx.db, row)) or self._row_before(item)):
+        if own and ((source == "prose-yesno" and _asked_before(self.ctx.db, row)) or self._row_before(item)
+                    or self._call_claims(item, session, row.created, snap)):
             self._store(close(item, "resolved_elsewhere", "superseded", snap.now, self.ctx.cfg.tz,
                               reach=self._reach(item)), None, snap.now)
             return
+        if own and stored is None:
+            # A card asked again at its location keeps the place of the one before it (rule 2, UX-15): known here
+            # already where that card has closed, so that this card's first version is the one it keeps (J91).
+            item = self._continued(row, item, snap) or item
         merged = merge(stored, item)
         later = first is not None and first["native"]["router_id"] != row.id
         if later:  # back in its run at a new step, with that step's escapes
@@ -960,6 +978,17 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
                     listed.add((named, page.key))
                 held = named is not None and _folded(self.ctx.db, page, named)
                 folded = held and not _asked_anew(self.ctx.db, page, named, p, clean)
+                # Settled before it is shown (J91): a question that the scanner pages anew, of a session whose own
+                # record the gateway reads, is neither folded nor made an item until a reading newer than this
+                # gateway's first sight of the page says whether it is a call's box; the pass is read again meanwhile.
+                if page.kind == "question" and stored is None and not held and session is not None:
+                    key = "scan:" + page.item_id
+                    if self._awaits_reading(key, self._waiting_since.get(key, snap.now), session, snap.now):
+                        self._pages_wait = True
+                        continue
+                    if self._pending(session.id) is not None:
+                        self._boxes_paged.setdefault(session.id, set()).add(page.key)
+                        continue  # the call's box as the scanner read it: the call's item, or its card, is the row
                 if held or (named is not None and form_of(page, session, kept) == "prose"):
                     if self._takes_page(page, named, snap) or self._calls_page(named, page.key):
                         if stored is not None and (stored["reason"] or {}).get("code") != "superseded":
@@ -975,6 +1004,9 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
             except Exception as error:
                 log_event("shape.failed", item=page.item_id, error=type(error).__name__.lower())
         self._pages_listed(listed)
+        paged = {"scan:" + page.item_id for page in p.pages}
+        for key in [key for key in self._waiting_since if key.startswith("scan:") and key not in paged]:
+            del self._waiting_since[key]  # a page that was never shown, and that the pass lists no more (J91)
         try:
             with txn(self.ctx.db):
                 meta_set(self.ctx.db, CLEAN_PASSES, json.dumps(_noted_clean(clean, p), separators=(",", ":")))

@@ -731,12 +731,15 @@ def test_a_card_noted_in_a_tick_that_failed_before_rule_2_keeps_its_place_at_the
     engine.sources = snap([gone, again], changed=False, now=T0 + 70)
     with pytest.raises(sqlite3.OperationalError):
         run(engine.tick())
-    assert get_item(ctx.db, "qna:dddddddddddd")["since"] == ts(T0 + 60)  # registered, and rule 2 not yet run
+    # Registered, and rule 2 not yet run: since J91 its first version keeps the place already, so that a card is
+    # never stored at one place and then moved to another.
+    first = get_item(ctx.db, "qna:dddddddddddd")
+    assert (first["since"], first["marks"]["reread_at"], first["rev"]) == (ts(ROW["created"]), ts(T0 + 70), 1)
     del engine._router_left_pending
     engine.sources = snap([gone, again], changed=False, now=T0 + 75)
     run(engine.tick())
     item = get_item(ctx.db, "qna:dddddddddddd")
-    assert (item["since"], item["marks"]["reread_at"]) == (ts(ROW["created"]), ts(T0 + 75))
+    assert (item["since"], item["marks"]["reread_at"], item["rev"]) == (ts(ROW["created"]), ts(T0 + 70), 1)
 
 OTHER_CHAT = "chat:5e6f7a8b-1794003600"
 OTHER = Discussion(id="0f1e2d3c4b5a69788796a5b4", location="local/conductor-nix-steward",

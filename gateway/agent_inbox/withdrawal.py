@@ -360,22 +360,34 @@ class Withdrawal:
                 item = get_item(self.ctx.db, item_id)
                 if item is None or item["state"] != "open" or item["marks"]["reread_at"] is not None:
                     continue
-                earlier = sorted((other for other in snap.router_rows if other.location == row.location
-                                  and (other.created, other.id) < (row.created, row.id)),
-                                 key=lambda other: (other.created, other.id))
-                found = items_by_ids(self.ctx.db, [f"qna:{other.id}" for other in earlier])
-                previous = found[-1] if found else None
-                reason = None if previous is None else previous["reason"]
-                if (reason is None or previous["state"] != "resolved_elsewhere" or reason["code"] not in _CONTINUED
-                        or parse_ts(reason["at"]) < row.created - CONTINUITY_S or _asked(previous) != _asked(item)):
-                    continue
-                again = copy.deepcopy(item)
-                again["since"] = previous["since"]
-                again["marks"]["reread_at"] = ts(snap.now)
-                written.append(self._store(again, item, snap.now))
+                again = self._continued(row, item, snap)
+                if again is not None:
+                    written.append(self._store(again, item, snap.now))
             except Exception as error:
                 log_event("withdraw.failed", item=item_id, error=type(error).__name__.lower())
         return written
+
+    def _continued(self, row: RouterRow, item: dict, snap: Snapshot) -> dict | None:
+        """`item`, the card of `row`, as rule 2 gives it the place of the card before it at its location: its
+        `since` that card's, and marked re-read now; None where no card before it was superseded or went within
+        CONTINUITY_S of the row's `created` with the same ask and option labels. The engine's registration asks
+        it too, for a card that it is about to store for the first time, so that such a card's first version is
+        the one that keeps the place, and no second version follows it in the same tick (J91)."""
+        if snap.router_rows is None:
+            return None
+        earlier = sorted((other for other in snap.router_rows if other.location == row.location
+                          and (other.created, other.id) < (row.created, row.id)),
+                         key=lambda other: (other.created, other.id))
+        found = items_by_ids(self.ctx.db, [f"qna:{other.id}" for other in earlier])
+        previous = found[-1] if found else None
+        reason = None if previous is None else previous["reason"]
+        if (reason is None or previous["state"] != "resolved_elsewhere" or reason["code"] not in _CONTINUED
+                or parse_ts(reason["at"]) < row.created - CONTINUITY_S or _asked(previous) != _asked(item)):
+            return None
+        again = copy.deepcopy(item)
+        again["since"] = previous["since"]
+        again["marks"]["reread_at"] = ts(snap.now)
+        return again
 
     # Rule 3 (§4.8; C8.2, UX-15).
 

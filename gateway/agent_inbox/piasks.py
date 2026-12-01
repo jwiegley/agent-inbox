@@ -80,6 +80,19 @@ from agent_inbox.shape.piask import native_id, shape_pi_ask
 from agent_inbox.sources import Snapshot
 from agent_inbox.store import get_item, meta_get, meta_set, open_items, txn
 
+# Settled before it is shown (the module's docstring; John's decision of 2026-12-01, J91). How long a new card or
+# a new page of the scanner's waits for a reading of its session that is newer than itself: two rounds of the
+# reader of its host (`readers.pinative`: 10 s on hera, 30 s for a remote) and a tick. And how long a new call's
+# item that no tap answers waits for a scanner's pass begun after the call was first read.
+SETTLE_LOCAL_S, SETTLE_REMOTE_S = 25.0, 65.0
+SETTLE_PASS_S = 75.0
+_READ_TOOLS = ("pi", "claude")  # the tools whose sessions' own records the reader reads
+# The causes of a reading `unknown` that say the reader finds no record of the session to read at all
+# (`readers.pinative`): no later reading will show a call of it, so nothing waits for one.
+_NO_RECORD = ("no-directory", "no-file", "not-a-session-id", "no-destination", "directory-unreadable",
+              "directory-not-owned", "directory-too-large", "no-header", "no-path", "path-refused",
+              "file-not-owned", "several-files", "too-many-directories")
+
 ENDED = "pi_calls_ended"  # meta's key: the ids of the items of the calls whose session was seen halted, oldest first
 ENDED_MOST = 500  # and no more of them than this: the oldest are dropped
 
@@ -126,14 +139,19 @@ def _answers(item: dict) -> bool:
     return item["marks"]["needs_pane"] is None and any(option["enabled"] for option in item["options"] or ())
 
 
-def _card_is_row(native: dict, cards: list[dict]) -> bool:
+def _card_is_row(native: dict, cards: list[dict], *, standing: bool = True) -> bool:
     """Whether, of `native`, a call's own item as it is shaped or stored, and `cards`, the open router cards of its
     session, the card is the one row of the box (the module's "One row, not two"): never with no card; always while
     a card's answer is on its way, or its outcome unsettled, its state other than `open`; and else only where a
-    card can be answered and the call's item cannot, whichever tool's the session is."""
+    card can be answered and the call's item cannot, whichever tool's the session is. But where the call's item
+    does not stand yet, `standing` false, a card that is in the stream and that a tap answers was shown first, and
+    keeps the row whatever the call's item could do: no row is shown and then replaced by another that does no
+    more (J91)."""
     if not cards:
         return False
     if any(card["state"] != "open" for card in cards):
+        return True
+    if not standing and any(_answers(card) and card["stream"] is not None for card in cards):
         return True
     return not _answers(native) and any(_answers(card) for card in cards)
 
@@ -158,17 +176,99 @@ class NativeAsks:
         # By session id: the keys of the scanner's prose pages that were a pending call's box, for as long as the
         # passes go on listing them (`_calls_page`).
         self._boxes_paged: dict[str, set[str]] = {}
+        # Settled before it is shown (J91): when each new card (by its row's id) and each new page (by its item's
+        # id) was first seen while no reading newer than it had come, and when each new call that no tap answers
+        # (by its item's id) was first read.
+        self._waiting_since: dict[str, float] = {}
+        self._shaped_calls: dict[str, dict] | None = None  # this tick's pending calls' items, once shaped
 
     def _read_native(self) -> None:
         """Take the reader's readings as they stand, for this tick, before anything is registered, so that the
         cards and the calls' items are judged by one reading; none where the context has no reader, or where it
         fails."""
         reader = self.ctx.pinative
+        self._shaped_calls = None
         try:
             self._native = {} if reader is None else reader.readings()
         except Exception as error:
             log_event("piasks.readings_failed", error=type(error).__name__.lower())
             self._native = {}
+
+    def _awaits_reading(self, key: str, since: float, session: Session | None, now: float) -> bool:
+        """Whether something new of `session`'s that the scanner or the router saw at `since`, a card or a page,
+        named `key`, is still to wait before it is stored at all (the module's "Settled before it is shown"):
+        its session is one that the reader reads, no reading of it that proves anything is newer than `since`,
+        and its bound from this gateway's first sight of it has not passed. A session that no reader reads, one
+        that the catalog does not list, one whose record the reader does not find at all (`_NO_RECORD`), as a
+        fixture session's of the development fleet, and a gateway with no reader wait for nothing."""
+        if self.ctx.pinative is None or session is None or session.tool not in _READ_TOOLS:
+            self._waiting_since.pop(key, None)
+            return False
+        reading, at = self._native.get(session.id, (None, 0.0))
+        if reading is not None and reading.state == "unknown" and reading.cause in _NO_RECORD:
+            self._waiting_since.pop(key, None)
+            return False  # the reader finds no record of this session: no call's item will ever claim its box
+        first = self._waiting_since.setdefault(key, now)
+        bound = SETTLE_LOCAL_S if session.remote is None else SETTLE_REMOTE_S
+        if (reading is not None and reading.state != "unknown" and at > since) or now - first >= bound:
+            self._waiting_since.pop(key, None)
+            return False
+        return True
+
+    def _settled_since(self, session: Session | None, since: float) -> bool:
+        """Whether a reading of `session` that proves something is newer than `since`."""
+        reading, at = (None, 0.0) if session is None else self._native.get(session.id, (None, 0.0))
+        return reading is not None and reading.state != "unknown" and at > since
+
+    def _calls_shaped(self, snap: Snapshot) -> dict[str, dict]:
+        """This tick's pending calls' items as they are shaped, by session id, for the sessions that the catalog
+        lists; made once a tick, by whoever asks first, a card's registration or the calls' own."""
+        if self._shaped_calls is not None:
+            return self._shaped_calls
+        shaped: dict[str, dict] = {}
+        forms = None  # where each form stands (C8.18), read once, and only where a call is pending
+        for session_id, (reading, _) in self._native.items():
+            session = snap.sessions.get(session_id)
+            if session is None or reading.state != "pending":
+                continue
+            try:
+                forms = read_forms(self.ctx.db) if forms is None else forms
+                shaped[session_id] = _shaped(session, reading.asked, positron_hosts=self.ctx.cfg.positron_hosts,
+                                             first_seen=snap.now,
+                                             progress=forms.get(native_id(session_id, reading.asked.call_id)))
+            except Exception as error:
+                log_event("shape.failed", item=f"pi-ask:{session_id}", error=type(error).__name__.lower())
+        self._shaped_calls = shaped
+        return shaped
+
+    def _call_claims(self, card: dict, session: Session | None, since: float, snap: Snapshot) -> bool:
+        """Whether the box of `card`, a new card that the router made at `since`, is a call's whose own item is
+        the row: a reading of its session newer than the card shows a call pending, and that call's item, as it
+        is shaped now, is the row before the card (`_card_is_row`). Such a card is stored closed, `superseded`,
+        and is never in the stream, though the call's item is stored only later in the same tick (J91)."""
+        if session is None or not self._settled_since(session, since) or self._pending(session.id) is None:
+            return False
+        native = self._calls_shaped(snap).get(session.id)
+        return native is not None and not _card_is_row(native, [card])
+
+    def _stands(self, item_id: str) -> bool:
+        """Whether the call's item `item_id` stands: in the stream, or with John's answer on its way."""
+        stored = get_item(self.ctx.db, item_id)
+        return stored is not None and ((stored["stream"] is not None and stored["state"] == "open")
+                                       or stored["state"] in _ON_ITS_WAY)
+
+    def _awaits_pass(self, item_id: str, snap: Snapshot) -> bool:
+        """Whether a new call's item that no tap answers is still to wait before it is stored: a card that a tap
+        does answer may yet take its box, which only the scanner's next pass can say, so it waits for a pass
+        begun after the call was first read, and no longer than SETTLE_PASS_S. Where no approved router copy
+        answers a card at all (`copycaps`, R1), none can, and it waits for nothing."""
+        if not self._caps.r1:
+            return False  # no approved copy answers a card: none can take the box from the call's item
+        first = self._waiting_since.setdefault("call:" + item_id, snap.now)
+        passed = None if snap.state is None else snap.state.pass_result
+        if (passed is not None and passed.started_at > first) or snap.now - first >= SETTLE_PASS_S:
+            return False
+        return True
 
     def _pending(self, session_id: object) -> tuple[str, float] | None:
         """The id of the item of the call that this tick's reading shows pending for the session, and the time of
@@ -231,22 +331,14 @@ class NativeAsks:
                 self._last_call[session_id] = native_id(session_id, reading.asked.call_id)
         items = open_items(self.ctx.db)
         cards = _cards(items)
-        shaped: dict[str, dict] = {}
-        forms = None  # where each form stands (C8.18), read once, and only where a call is pending
-        for session_id, (reading, _) in self._native.items():
-            session = snap.sessions.get(session_id)
-            if session is None or reading.state != "pending":
-                continue
-            try:
-                forms = read_forms(self.ctx.db) if forms is None else forms
-                shaped[session_id] = _shaped(session, reading.asked, positron_hosts=self.ctx.cfg.positron_hosts,
-                                             first_seen=snap.now,
-                                             progress=forms.get(native_id(session_id, reading.asked.call_id)))
-            except Exception as error:
-                log_event("shape.failed", item=f"pi-ask:{session_id}", error=type(error).__name__.lower())
+        shaped = self._calls_shaped(snap)
+        pending_now = {"call:" + item["id"] for item in shaped.values()}
+        for key in [key for key in self._waiting_since if key.startswith("call:") and key not in pending_now]:
+            del self._waiting_since[key]  # a call that is pending no more, and was never shown
         # The sessions whose box has a card for its row: those with a card and no call's item to stand before it.
         carded = {session_id for session_id, own in cards.items()
-                  if session_id not in shaped or _card_is_row(shaped[session_id], own)}
+                  if session_id not in shaped
+                  or _card_is_row(shaped[session_id], own, standing=self._stands(shaped[session_id]["id"]))}
         for session_id in carded:
             self._card_gone_at[session_id] = None
         for session_id in [session_id for session_id in self._card_gone_at if session_id not in carded]:
@@ -265,6 +357,9 @@ class NativeAsks:
                 if self._over(item["id"]):
                     continue  # its session was seen halted since: the box is gone, whatever the file shows
                 stored = get_item(self.ctx.db, item["id"])
+                if stored is None and not _answers(item) and self._awaits_pass(item["id"], snap):
+                    continue  # a card that a tap answers may yet take its box: not shown before that is known (J91)
+                self._waiting_since.pop("call:" + item["id"], None)
                 if stored is not None and stored["stream"] is None:
                     if stored["state"] in _ON_ITS_WAY:
                         standing.add(session_id)  # John's answer to it is on its way: it is still the box's row
