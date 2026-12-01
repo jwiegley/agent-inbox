@@ -108,6 +108,8 @@ const NOTHING_ASKED_MS = 2_000;
 const METHODS: readonly string[] = ["GET", "POST", "PUT", "DELETE"];
 // The path of a read of one item whole: the item's id follows, and nothing after it.
 const WHOLE_READ = /^\/v1\/items\/[^/]+$/;
+// The path of a read of the rows' text (`GET /v1/items?ids=`), which the read of the open items shares and no read of an item whole ends with.
+const ROW_READS = "/v1/items";
 
 // The question declared for dev-positron and paged: its item's id.
 function ask(): string {
@@ -332,6 +334,26 @@ async function wholeReadsAsHeraServed(page: Page, seen: Watched): Promise<() => 
   return async () => {
     for (const end of ends) await end();
   };
+}
+
+// From now on each read of the rows' text (`GET /v1/items?ids=`, rowReads)
+// is answered by the test, with what hera answered such a read last, and
+// does not reach hera: for a page whose clock is about to stand ten minutes
+// on. Since 2026-11-30 the page asks for its rows' text as soon as it may
+// hold text again, and no longer only at its next tick, which a stopped
+// clock never reaches: so John's first input after an idle purge is one such
+// read too, beside the item's own. hera's answer to one is told from its
+// answer to the read of the open items, which has the same path, by that
+// one's `head`. The function that is given back ends the route.
+async function rowReadsAsHeraServed(page: Page, seen: Watched): Promise<() => Promise<void>> {
+  const served = (): unknown[] => seen.responses("GET", ROW_READS)
+    .filter((answer) => answer.status === 200 && Array.isArray(member(answer.json, "items")) && member(answer.json, "head") === undefined)
+    .map((answer) => answer.json);
+  await expect.poll(() => served().length, "hera's answers to the reads of the rows' text").toBeGreaterThan(0);
+  const body = JSON.stringify(served().at(-1));
+  const taken = (route: Route): Promise<void> => route.fulfill({ status: 200, contentType: "application/json", body });
+  await page.route(rowReads, taken);
+  return () => page.unroute(rowReads, taken);
 }
 
 // The whole read of the item next in the pass of an item's screen that shows
@@ -695,9 +717,9 @@ test("aPositronReplysTextIsGoneAfterAHiddenPageAndAfterTheIdlePurge", async ({ f
 // key. The idle page draws no word of the item, in a text or in an attribute, and asks nothing: not the item
 // whole, not the rows' text, and not the item next in its pass, whose whole copy the purge took with the item's
 // own. And the one key is one read of the item, and its question and its options on screen; the same key reads
-// the item next in the pass once (nextInPass), and the page reports its touch. The clock is then the machine's
-// again, and the question is answered by its option, as hera holds it. In the desktop projects, on a device of
-// the test's own, whose clock is the test's.
+// the item next in the pass once (nextInPass) and the rows' text once, and the page reports its touch. The clock
+// is then the machine's again, and the question is answered by its option, as hera holds it. In the desktop
+// projects, on a device of the test's own, whose clock is the test's.
 test("afterTheIdlePurgeAKeyAloneBringsAPositronItemsTextBack", async ({ fresh }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a keyboard");
   test.setTimeout(POSITRON_TEST_MS);
@@ -722,6 +744,7 @@ test("afterTheIdlePurgeAKeyAloneBringsAPositronItemsTextBack", async ({ fresh },
   // The page's clock stands from here on, and nothing of the page's reaches hera until it is the machine's again.
   await stopClock(page);
   const endServed = await wholeReadsAsHeraServed(page, seen), endTouches = await touchesTaken(page), beside = nextInPass(seen, whole);
+  const endRows = await rowReadsAsHeraServed(page, seen);
   try {
     // Ten idle minutes by the page's clock: the screen reads `Positron item`, the page draws no word of the item, and asks nothing.
     const before = asked(seen);
@@ -746,11 +769,14 @@ test("afterTheIdlePurgeAKeyAloneBringsAPositronItemsTextBack", async ({ fresh },
     await page.waitForTimeout(NOTHING_ASKED_MS);
     const forTheKey = askedSince(idle, asked(seen));
     expect(forTheKey.filter((one) => one === "GET " + whole), "the requests for the item that the one key brought").toEqual(["GET " + whole]);
-    expect(forTheKey, "all that the page asked for the one key: the item, the item next in its pass, and the touch it reports")
-      .toEqual(["GET " + whole, "GET " + String(beside), "POST /v1/presence"].sort());
+    // And with them the rows' text, once: the page may hold text again, and asks for what its rows lost at the purge
+    // without waiting for a tick (2026-11-30), which the test answers as hera did.
+    expect(forTheKey, "all that the page asked for the one key: the item, the item next in its pass, its rows' text, and the touch it reports")
+      .toEqual(["GET " + ROW_READS, "GET " + whole, "GET " + String(beside), "POST /v1/presence"].sort());
   } finally {
     await endServed();
     await endTouches();
+    await endRows();
   }
 
   // The clock the machine's again, the question is answered as it reads, and hera takes the answer.
