@@ -33,7 +33,7 @@ import { digestOf, HEX64, itemOf } from "./support/digest";
 import { readEnv } from "./support/env";
 import { answerMenuInThePane, menuOf, paneHolds, scan, settleMenu } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
-import { HAND_MS, itemWrites, member, open, openStream, option, question, ROW_WAIT_MS, rowOf, watch, WRITE_WAIT_MS } from "./support/page";
+import { HAND_MS, itemWrites, member, open, openStream, option, question, ROW_WAIT_MS, watch, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 
 // The session that asks, by its title.
@@ -133,8 +133,10 @@ test.beforeEach(() => {
 });
 
 // The form, walked: at each of its three steps the screen shows the step as hera served it, and a tap on its first
-// option is one answer that hera takes, with the digest of that step; a pass later the same item stands in the
-// stream again, at the step after. The review's first option submits, and the pane says what the two tabs took.
+// option is one answer that hera takes, with the digest of that step. After a question's tap the screen stays on the
+// item, and a pass later shows its next step by itself, with live options. The review's first option submits and
+// leaves the item as any answer does, the pane says what the two tabs took, and the form's row in the stream said
+// which step it asked.
 test("aFormIsAnsweredStepByStepAndItsReviewSubmits", async ({ fresh, guard }) => {
   test.setTimeout(FORMS_TEST_MS);
   // dev-menu's menu, where a test before left one open, is answered in its pane: the form opens only then.
@@ -143,15 +145,21 @@ test("aFormIsAnsweredStepByStepAndItsReviewSubmits", async ({ fresh, guard }) =>
   try {
     menuOf("form");
     const page = await ownPage(fresh);
+    // The form's row says which of its steps it asks, before any other mark.
+    const asked = question(page, MENU);
+    await expect(asked.getByTestId("row-line")).toHaveText(FORM_ASKS[0], { timeout: ROW_WAIT_MS });
+    await expect(asked.getByTestId("row-mark").first()).toHaveText(formStep(1, FORM_STEPS, false));
     const id = await openAsked(page, FORM_ASKS[0]);
     const digests: unknown[] = [];
     for (let step = 1; step <= FORM_STEPS; step += 1) {
       const ask = FORM_ASKS[step - 1] ?? "";
       if (step > 1) {
-        // The same item, back in its run at this step: its row reads the step's question, and opens on it.
-        await openStream(page);
-        await expect(rowOf(page, id).getByTestId("row-line"), "the row of the form at its step " + String(step)).toHaveText(ask, { timeout: ROW_WAIT_MS });
-        expect(await open(page, rowOf(page, id))).toBe(id);
+        // The same item, on the same screen, back in its run at this step: the page took the step that his own tap brought
+        // by itself (John's word of 2026-11-30), so it stands on the step's question with its options, with no press of
+        // his, on no other item and under no `Changed, show new version`.
+        await expect(page.getByTestId("item"), "the screen is still the form's").toHaveAttribute("data-item", id);
+        await expect(page.getByTestId("panel-question"), "the form's step " + String(step) + ", shown by itself").toHaveText(ask, { timeout: ROW_WAIT_MS });
+        await expect(page.getByTestId("item")).toHaveAttribute("data-bar", "options");
       }
       const { answer, item } = await servedAt(seen, id, step), options = optionsOf(item), first = options[0];
       if (first === undefined) throw new Error("hera served step " + String(step) + " of the form with no option");
@@ -160,17 +168,20 @@ test("aFormIsAnsweredStepByStepAndItsReviewSubmits", async ({ fresh, guard }) =>
 
       // The screen shows the step as served: its question, its place in the form, and its options in their order.
       await expect(page.getByTestId("panel-question")).toHaveText(ask);
-      await expect(page.getByTestId("panel-step")).toHaveText(formStep(step, FORM_STEPS));
+      await expect(page.getByTestId("panel-step")).toHaveText(formStep(step, FORM_STEPS, step === FORM_STEPS));
       await expect(page.getByTestId("option")).toHaveCount(options.length);
       expect(await asDrawn(page.getByTestId("option")), "the options of step " + String(step) + ", as served").toEqual(asServed(options));
 
-      // Its first option, tapped: one answer more, which hera takes, with the served key and the client's digest of the served item.
+      // Its first option, tapped once it takes a press: one answer more, which hera takes, with the served key and the client's digest of the served item.
+      await expect(option(page, first.key)).toBeEnabled();
       await option(page, first.key).click();
       await expect.poll(() => saidTo(seen, id), { message: "hera's word on each step's answer so far", timeout: WRITE_WAIT_MS }).toEqual(Array.from({ length: step }, () => 202));
       const sent = sentTo(seen, id)[step - 1];
       expect(sent?.digest, "the digest of the answer to step " + String(step)).toEqual(expect.stringMatching(HEX64));
       expect(sent, "the answer to step " + String(step)).toEqual({ choice: first.key, path: "screen", digest: await digestOf(answer) });
       digests.push(sent?.digest);
+      // The review's tap leaves the item, as any answer does: the pass goes on, or ends.
+      if (step === FORM_STEPS) await expect(page.locator('[data-testid="item"][data-item="' + id + '"]'), "the screen went on from the form").toHaveCount(0);
 
       // The pane has taken it: it stands at the next tab, at the review, or at what Claude says of the answers; and the pass that pages it.
       await paneHolds(MENU, FORM_ASKS[step] ?? FORM_TAKEN);

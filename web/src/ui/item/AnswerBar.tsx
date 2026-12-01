@@ -102,11 +102,12 @@ function reasonId(itemId: string, key: string): string {
 // only, recommended`. On a risky or protected item it has the danger's
 // outline, and never the fill of the recommended one. `testid` says where it
 // stands, and `reason` is the id of the line that says why it is disabled,
-// where it has one.
+// where it has one. The one option of a form's review, which submits what
+// its steps chose (`submit`), has the fill too: it is the step's one act.
 export function Option(props: { option: OptionButton; testid: string; reason: string | undefined; risky: boolean; armed: boolean; disabled: boolean; busy: boolean;
-  onAnswer: (key: string) => void }): VNode {
+  submit?: boolean; onAnswer: (key: string) => void }): VNode {
   const { option } = props;
-  const variants: readonly ButtonVariant[] = props.risky ? ["danger"] : option.recommended ? ["primary"] : [];
+  const variants: readonly ButtonVariant[] = props.risky ? ["danger"] : option.recommended || props.submit === true ? ["primary"] : [];
   const stopped = props.disabled || !option.enabled;
   return (
     <Button variants={variants} testid={props.testid} data={{ key: option.key, recommended: option.recommended ? "true" : "false" }} armed={props.armed}
@@ -124,12 +125,12 @@ export function Option(props: { option: OptionButton; testid: string; reason: st
 
 // The options in their box, each disabled one's reason directly under it.
 function Options(props: { buttons: readonly OptionButton[]; layout: PanelStyle; itemId: string; risky: boolean; armedKey: string | null; disabled: boolean; busy: boolean;
-  onAnswer: (key: string) => void }): VNode {
+  submit?: boolean; onAnswer: (key: string) => void }): VNode {
   return (
     <OptionsBox layout={props.layout}>
       {props.buttons.map((option) => [
         <Option key={option.key} option={option} testid="option" reason={option.disabledReason === null ? undefined : reasonId(props.itemId, option.key)} risky={props.risky}
-          armed={props.armedKey === option.key} disabled={props.disabled} busy={props.busy} onAnswer={props.onAnswer} />,
+          armed={props.armedKey === option.key} disabled={props.disabled} busy={props.busy} submit={props.submit} onAnswer={props.onAnswer} />,
         option.disabledReason !== null && (
           <p key={"reason-" + option.key} class="option-reason" id={reasonId(props.itemId, option.key)} data-testid="option-reason">{option.disabledReason}</p>
         ),
@@ -187,7 +188,8 @@ export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, 
       return (
         <div class="item-bar" data-testid="bar">
           {offlineLine !== null && <p class="quote" data-tone="attention" data-testid="bar-offline">{offlineLine}</p>}
-          <Options buttons={buttons} layout={bar.style} itemId={itemId} risky={bar.armed} armedKey={armedKey} disabled={false} busy={busy} onAnswer={actions.answer} />
+          <Options buttons={buttons} layout={bar.style} itemId={itemId} risky={bar.armed} armedKey={armedKey} disabled={false} busy={busy} submit={bar.submit}
+            onAnswer={actions.answer} />
           <p class="vh" aria-live="assertive">{armed === null ? null : L.armed(armed.label)}</p>
           {armed !== null && <Button variants={["danger"]} testid="bar-confirm" name={L.confirm} busy={busy} onClick={actions.confirm}>{L.returnToConfirm}</Button>}
           <div class="item-escapes">

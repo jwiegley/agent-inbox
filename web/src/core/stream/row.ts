@@ -5,7 +5,7 @@
 // in memory when there is one, else the stored snapshot, whose text set is
 // withheld (C1.6): the row then reads `POLL`, `Positron item`, the host and
 // the age, and no line.
-import { changedInThePane, checkMark, deadlineMark, gatewayTitle, hm, kindSpoken, kindTag, needsPaneMark, notAppliedMark, positronItem, queuedMark,
+import { changedInThePane, checkMark, deadlineMark, formStep, gatewayTitle, hm, kindSpoken, kindTag, needsPaneMark, notAppliedMark, positronItem, queuedMark,
   rereadMark, riskSpoken, rowSpoken, stillOpenMark, timeSensitiveMark, waitingOnAgent } from "../lines";
 import { hasUnknownValues } from "../wire/item";
 import type { Item } from "../wire/item";
@@ -23,16 +23,20 @@ import type { LocalState } from "./local";
 // - check: an answer that may not have landed (the state `uncertain`).
 // - notApplied: a default won before John's answer (the state `not_applied`).
 // - stillOpen: a steward's 4-hour re-page.
+// - step: the item is a form, a call of several questions answered one at a
+//   time (C1.2's Form, C8.18), and this is the step it asks, in the words
+//   the item's own screen says it in (`formStep`).
 // - reread: the question was read again at this {time}.
 // - queued: an answer waiting in the outbox (S9.5), the device's own mark.
 // - needsPane: the item cannot be answered here: its `marks.needs_pane` is
 //   set, or it holds a value this build does not know.
-export type RowMark = { kind: "deadline"; when: string } | { kind: "timeSensitive" } | { kind: "check" } | { kind: "notApplied" }
+export type RowMark = { kind: "step"; text: string } | { kind: "deadline"; when: string } | { kind: "timeSensitive" } | { kind: "check" } | { kind: "notApplied" }
   | { kind: "stillOpen" } | { kind: "reread"; time: string } | { kind: "queued" } | { kind: "needsPane" };
 
 // The words the row shows for a mark and a screen reader reads.
 export function markText(mark: RowMark): string {
   switch (mark.kind) {
+    case "step": return mark.text;
     case "deadline": return deadlineMark(mark.when);
     case "timeSensitive": return timeSensitiveMark;
     case "check": return checkMark;
@@ -134,12 +138,13 @@ function clockTime(wireTime: string, timeZone: string): string | null {
   return moment === null ? null : hm(moment, timeZone);
 }
 
-// The marks in the order the row lists them (S5.2): the deadline,
+// The marks in the order the row lists them (S5.2): a form's step, the deadline,
 // `time-sensitive`, `Check` or `Not applied`, `still open 4h`, `re-read`,
 // `queued`, and `needs the pane`, which an item that holds a value this build
 // does not know shows too.
 function marksOf(item: Item, queued: boolean, timeZone: string): RowMark[] {
   const marks: RowMark[] = [];
+  if (item.form !== null) marks.push({ kind: "step", text: formStep(item.form.step, item.form.steps, item.form.review) });
   const when = item.default?.by_text ?? (item.deadline === null ? null : clockTime(item.deadline, timeZone));
   if (when !== null) marks.push({ kind: "deadline", when });
   if (item.time_sensitive.value) marks.push({ kind: "timeSensitive" });

@@ -452,9 +452,19 @@ function textFormOf(item: Item): SheetForm | null {
 }
 
 // The strip's tone for a receipt's state (S6.5).
-function toneOf(state: string): StripTone {
-  if (state === "recorded" || state === "applied") return "success";
+function toneOf(receipt: Receipt): StripTone {
+  const state = receipt.state;
+  if (state === "recorded" || state === "applied" || isChosenStep(receipt)) return "success";
   return state === "unconfirmed" || state === "uncertain" ? "warning" : "neutral";
+}
+
+// Whether `receipt` is of one question of a session's own call of several,
+// chosen in its dialog (C8.18): `sent` with the code `chosen`. It is final
+// as it stands: the item is open again at the form's next step, and no
+// later receipt of that answer is to come, as one is after a steward's
+// `sent`.
+function isChosenStep(receipt: Receipt): boolean {
+  return receipt.state === "sent" && receipt.code === "chosen";
 }
 
 // Whether an answer to `item` may wait in the outbox: routine, and not a Positron item's (S9.5).
@@ -2557,14 +2567,15 @@ export class AnswerFlow {
   // leave `sending` and can no longer be undone, the text a Reply or a No,
   // then chat carries goes back into its sheet or for good by the receipt's
   // state, and no other write on the item is touched. One that settled on
-  // `sent` is watched on for the receipt the steward's turn leaves.
+  // `sent` is watched on for the receipt the steward's turn leaves, but for
+  // a form's chosen step, which is final as it stands (`isChosenStep`).
   #settle(itemId: string, answerId: string, receipt: Receipt): void {
     for (const write of new Set([...this.#onTheirWay, ...this.#writes])) if (write.answerId === answerId) this.#settleSheet(write, receipt);
     this.#onTheirWay = this.#onTheirWay.filter((write) => write.answerId !== answerId);
     for (const write of this.#writes.filter((one) => one.answerId === answerId)) this.#forget(write);
-    if (receipt.state === "sent") this.#awaitingSteward.set(answerId, itemId);
+    if (receipt.state === "sent" && !isChosenStep(receipt)) this.#awaitingSteward.set(answerId, itemId);
     if (receipt.text === null || this.#undoStripIsLive(null)) return;
-    this.#showOutcome(receipt.text, toneOf(receipt.state), itemId);
+    this.#showOutcome(receipt.text, toneOf(receipt), itemId);
   }
 
   // `item`, a steward's question whose answer of this device's settled on
@@ -2585,7 +2596,7 @@ export class AnswerFlow {
       const receipt = answer.receipt;
       if (receipt.state === "sent" || !FINAL_RECEIPTS.has(receipt.state)) continue;
       this.#awaitingSteward.delete(answerId);
-      if (receipt.text !== null && !this.#undoStripIsLive(null)) this.#showOutcome(receipt.text, toneOf(receipt.state), item.id);
+      if (receipt.text !== null && !this.#undoStripIsLive(null)) this.#showOutcome(receipt.text, toneOf(receipt), item.id);
     }
   }
 

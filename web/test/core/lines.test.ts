@@ -344,7 +344,7 @@ describe("the lines this client composes", () => {
       .toEqual(["blocks 1 item", "blocks 2 items", "Q nix-4", "since 14:40", "Context mentions push"]);
     expect([L.defaultBy("17:00Z", "hold"), L.defaultWithoutTime("hold"), L.deadline("17:00"), L.dueIn("48 min")])
       .toEqual(["Default by 17:00Z: hold", "Default: hold", "Deadline 17:00", "in 48 min"]);
-    expect(L.formStep(1, 3)).toBe("1 of 3");
+    expect([L.formStep(1, 3, false), L.formStep(2, 3, false), L.formStep(3, 3, true), L.formStep(1, 5, false)]).toEqual(["Question 1 of 2", "Question 2 of 2", "Review", "Question 1 of 4"]);
     expect(L.confirmDrop("nix-4")).toBe("Confirm: drop nix-4.");
     expect(L.answerAction("1", "File (2) only", true)).toBe("Answer 1: File (2) only, recommended");
     expect(L.fullSwipeTitle("A", "Pin")).toBe("A \u00B7 Pin \u2605");

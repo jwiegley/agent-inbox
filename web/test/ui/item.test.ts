@@ -265,6 +265,38 @@ describe("what scrolls: the header, the context and the Options block (S6.2)", (
     expect(all(panel(true), (el) => el.props["data-testid"] === "bar-pane").map(textOf)).toEqual(["Terminal view"]);
   });
 
+  // C8.16's previews and C8.18's form, as hera serves them in the context: each option's preview is a fenced block under
+  // its number and label, and a call of several questions lists them with what was chosen. A preview keeps its lines,
+  // being a drawing in characters, and scrolls sideways in itself, so that the page is never wider than the screen; the
+  // context is what scrolls above the panel, which is capped (item.css), so no length of it takes the options out of reach.
+  it("anOptionsPreviewIsABlockThatScrollsInItselfAndAFormsAnswersAreAList", () => {
+    const wide = "| id | title                                                              | owner |";
+    const previews = "Layout\n\nPreviews\n\n**1. Dense table**\n\n````text\n" + wide + "\n```inner```\n````\n\n**2. Cards**\n\n```text\n+------+\n| card |\n+------+\n```";
+    const drawn = expand(Context({ screen: screenOf(item("c17-poll", { context: previews, context_format: "markdown" })), timeZone: "UTC", origin: ORIGIN, onSession: null }));
+    const context = byTestId(drawn, "item-context");
+    expect((context.children as El[]).map((el) => [el.tag, textOf(el)])).toEqual([["p", "Layout"], ["p", "Previews"], ["p", "1. Dense table"], ["pre", wide + "\n```inner```"],
+      ["p", "2. Cards"], ["pre", "+------+\n| card |\n+------+"]]);
+    expect(all([context], (el) => el.tag === "strong").map(textOf)).toEqual(["1. Dense table", "2. Cards"]);
+    const sheet = rules(readText("src/styles/item.css")), declsOf = (selector: string): Record<string, string> | undefined => sheet.find((rule) => rule.selector === selector)?.decls;
+    expect(declsOf(".item-context pre")).toMatchObject({ "white-space": "pre", "overflow-x": "auto", "overscroll-behavior": "contain" });
+    expect(declsOf(".item-context")).toMatchObject({ "overflow-wrap": "anywhere" });
+    // The review of a form: every question with its answer, plainly, as a list.
+    const answers = "**All 2 questions**\n\n1. Which lanes should the evaluation cover? **All lanes**\n2. Which records should the evaluation keep? **Failures only**";
+    const review = expand(Context({ screen: screenOf(item("c17-poll", { ask: "Submit these answers?", context: answers, context_format: "markdown",
+      form: { step: 3, steps: 3, review: true } })), timeZone: "UTC", origin: ORIGIN, onSession: null }));
+    const listed = byTestId(review, "item-context");
+    expect([textOf(byTestId(review, "panel-question")), (listed.children as El[]).map((el) => el.tag), all([listed], (el) => el.tag === "li").map(textOf),
+      all([listed], (el) => el.tag === "strong").map(textOf)]).toEqual(["Submit these answers?", ["p", "ul"],
+      ["1. Which lanes should the evaluation cover? All lanes", "2. Which records should the evaluation keep? Failures only"], ["All 2 questions", "All lanes", "Failures only"]]);
+    // A list whose every item brings its own number says so, and is drawn without the bullets that would stand before the numbers;
+    // a list of bullets, and one that mixes the two, keep theirs.
+    const numbered = (text: string): unknown => all(expand(Context({ screen: screenOf(item("c17-poll", { context: text, context_format: "markdown" })), timeZone: "UTC", origin: ORIGIN,
+      onSession: null })), (el) => el.tag === "ul").map((el) => el.props["data-numbered"]);
+    expect([numbered(answers), numbered("- one\n- two"), numbered("- one\n2. two"), numbered("1. one\n\ntext\n\n- two")])
+      .toEqual([["true"], [undefined], [undefined], ["true", undefined]]);
+    expect(declsOf('.item-context ul[data-numbered="true"]')).toEqual({ "padding-inline-start": "0", "list-style": "none" });
+  });
+
   it("theContextIsMarkdownOrPaneTextAndTheOptionsBlockHasEachWholeDescription", () => {
     const poll = item("c17-poll", { context: "Compare **both** files.\n\n- one\n- two" });
     const drawn = expand(Context({ screen: screenOf(poll), timeZone: "UTC", origin: ORIGIN, onSession: null }));
@@ -394,7 +426,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     const due = expand(Panel({ screen: screenOf(item("c17-poll", { deadline: "2026-11-07T23:00:00.000Z", form: { step: 2, steps: 3, review: false } })),
       armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed: null, actions }));
     expect([byTestId(due, "panel-default").props["data-tone"], textOf(byTestId(due, "panel-default")), textOf(byTestId(due, "panel-step"))]).toEqual(
-      ["attention", "Deadline 23:00 \u00B7 in 39 min", "2 of 3"]);
+      ["attention", "Deadline 23:00 \u00B7 in 39 min", "Question 2 of 2"]);
     expect(ids(due).indexOf("panel-step")).toBeLessThan(ids(due).indexOf("panel-proposal"));
   });
 
@@ -433,6 +465,24 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     expect(sheet.find((rule) => rule.selector === '.pinned .panel-question[data-cut="true"]')?.decls).toEqual({ "white-space": "nowrap", "overflow": "hidden", "text-overflow": "ellipsis" });
     expect(sheet.filter((rule) => rule.selector.includes(".panel-question")).map((rule) => rule.selector)).toEqual(['.pinned .panel-question[data-cut="true"]']);
     expect(sheet.find((rule) => rule.selector === ".pinned > .panel")?.decls).toEqual({ "padding-block-end": "var(--s-5)" });
+  });
+
+  // C8.18: the review of a call of several questions. Its one option submits what the steps chose, and is drawn as the
+  // step's one clear act, filled, without the recommended one's mark or its word; the panel says `Review` over it.
+  it("aReviewsOneOptionIsFilledAsTheStepsOneAct", () => {
+    const { done, actions } = recorder();
+    const submit = { key: "1", label: "Submit answers", description: null, recommended: false, enabled: true, disabled_reason: null };
+    const review = screenOf(item("c17-poll", { ask: "Submit these answers?", form: { step: 3, steps: 3, review: true }, options: [submit] }));
+    const options = withId(barOf(review, actions), "option");
+    expect(options.map((el) => [el.props.class, el.props["data-key"], el.props["data-recommended"], el.props["aria-label"], textOf(el)]))
+      .toEqual([["btn btn--primary", "1", "false", "Answer 1: Submit answers", "1Submit answers"]]);
+    press(options[0]!);
+    expect(done).toEqual(["answer:1"]);
+    const panel = expand(Panel({ screen: review, armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed: null, actions, headed: true }));
+    expect([textOf(byTestId(panel, "panel-step")), ids(panel).indexOf("panel-step") < ids(panel).indexOf("option")]).toEqual(["Review", true]);
+    // A question's step fills nothing that is not recommended.
+    const question = screenOf(item("c17-poll", { form: { step: 1, steps: 3, review: false }, options: [submit, { ...submit, key: "2", label: "Another" }] }));
+    expect(withId(barOf(question, actions), "option").map((el) => el.props.class)).toEqual(["btn", "btn"]);
   });
 
   it("aRoutineBarsOptionsAreButtonsWithTheirWholeLabelsAndTheRecommendedOneFilledAndMarked", () => {

@@ -1529,6 +1529,45 @@ describe("SettledAnswerContractTests.swift", () => {
     return { w, read, id: firstAnswerId(w.f) };
   }
 
+  // C8.18: one question of a session's own call of several, chosen in its
+  // dialog. The receipt is `sent` with the code `chosen`, and the item is
+  // `open` again in its run at the next step, under another digest. Its
+  // line shows on the strip as a success; nothing is awaited of it, as a
+  // steward's `sent` is awaited for the steward's turn; and the next step
+  // takes an answer of its own.
+  it("aChosenStepOfAFormShowsItsLineAndAwaitsNothing", async () => {
+    const w = await world();
+    const read = from(FLEET, POLL, { form: { step: 1, steps: 3, review: false } });
+    w.f.on("POST", ANSWER, accepted(H));
+    expect(held(await w.flow.answer(show(read), "1", null, "screen"))).toBe(true);
+    const line = "\u2713 Chosen 1 of 2";
+    const next = withAnswer(from(FLEET, POLL, { state: "open", reason: null, rev: read.rev + 1, ask: "Which records should the evaluation keep?",
+      display_digest: "1".repeat(64), form: { step: 2, steps: 3, review: false } }), { state: "sent", code: "chosen", text: line, at: "2026-11-07T22:20:08.000Z" },
+      firstAnswerId(w.f));
+    await w.clock.advance(3000);
+    w.flow.holdsChanged([hold(w, H, POLL, "applied")], null);
+    w.flow.itemsChanged([next], syncedAfter(w, 0));
+    expect(sending(w)).toEqual([]);
+    expect(w.flow.strip.get()).toMatchObject({ text: line, tone: "success", undoable: false });
+    expect([...w.flow.itemsToWatch], "nothing is awaited of a chosen step").toEqual([]);
+    // The step John sees now offers its options, live, and its answer is one more answer of the app's, under the step's own digest.
+    const again = bar(w, next, next);
+    if (again.type !== "options") throw new Error("the form's next step offers no options");
+    expect([again.buttons.length > 0, again.buttons.every((button) => button.enabled)]).toEqual([true, true]);
+    w.f.on("POST", ANSWER, accepted(H2));
+    expect(held(await w.flow.answer(show(next), "1", null, "screen"))).toBe(true);
+    expect(answersTo(w.f, POLL)).toHaveLength(2);
+    expect([bodyOf(w.f, 0).display_digest === bodyOf(w.f, 1).display_digest, bodyOf(w.f, 1).answer_id === firstAnswerId(w.f)]).toEqual([false, false]);
+    // A steward's `sent` is awaited still.
+    const s = await world();
+    s.f.on("POST", answerOf(QUESTION), accepted(H, { target: QUESTION }));
+    expect(held(await s.flow.answer(show(from(FLEET, QUESTION)), "A", null, "screen"))).toBe(true);
+    await s.clock.advance(3000);
+    s.flow.holdsChanged([hold(s, H, QUESTION, "applied")], null);
+    s.flow.itemsChanged([sent(firstAnswerId(s.f))], syncedAfter(s, 0));
+    expect([[...s.flow.itemsToWatch], s.flow.strip.get()?.tone]).toEqual([[QUESTION], "neutral"]);
+  });
+
   // C8.2's `box_open`: the receipt's line shows on the strip, the card is
   // `open` again in its run with no reason, its options take an answer again,
   // and the app sent nothing by itself.

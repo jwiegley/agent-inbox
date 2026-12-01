@@ -244,6 +244,156 @@ describe("the item screen's model: the plan's own cases", () => {
     expect(m.view.get().armedKey).toBeNull();
   });
 
+  // C8.18 and C1.2's Form (John's word of 2026-11-30): a call of several
+  // questions is one item that steps. A tap on a question's step answers it
+  // under the hold as any answer, and the item stays on screen: once hera
+  // has it open again at its next step, the model takes that version by
+  // itself, so that John stands on the next question with its options, and
+  // neither on another item nor under `Changed, show new version`.
+  describe("a form's steps", () => {
+    const FIRST = { step: 1, steps: 3, review: false }, SECOND = { step: 2, steps: 3, review: false }, REVIEW = { step: 3, steps: 3, review: true };
+    const SECOND_ASK = "Which records should the evaluation keep?", REVIEW_ASK = "Submit these answers?";
+    const CHOSEN = "\u2713 Chosen 1 of 2";
+
+    // The poll as a form at `form`, asking `ask`, under a digest of its step's own, with the keys of `over` in place of its own.
+    function step(form: { step: number; steps: number; review: boolean }, ask: string, over: Partial<Item> = {}): Item {
+      return mirrored(item("c17-poll", { context: null, rev: form.step, ask, display_digest: String(form.step).repeat(64), form, ...over }));
+    }
+    // The app's answer `answerId` on an item, standing at `receipt`.
+    function answer(answerId: string, receipt: { state: string; code: string | null; text: string | null }): Item["answer"] {
+      return { answer_id: answerId, by: "app", device_id: DEVICE, via: null, path: "screen", choice: "1", condition: null, text: null,
+        given_at: "2026-11-07T22:20:05.000Z", hold_id: null, due_at: null, receipt: { ...receipt, at: "2026-11-07T22:20:08.000Z" }, decision: null };
+    }
+    // The item `of` as hera serves it whole, with `context`.
+    function served(of: Item, context: string): Scripted {
+      return { status: 200, json: { item: { ...(JSON.parse(JSON.stringify(of)) as Record<string, unknown>), context } } };
+    }
+    // hera serves the form at `form`, and a model stands on it, its controls waiting no more.
+    async function onTheForm(form: { step: number; steps: number; review: boolean }, ask: string): Promise<ItemScreenModel> {
+      await synced([item("c17-poll", { context: null, rev: form.step, ask, display_digest: String(form.step).repeat(64), form }), item("permission-r8", { context: null }),
+        item("notice-stall", { context: null })]);
+      f.on("GET", wholeOf(POLL), served(step(form, ask), "THE STEP'S CONTEXT"));
+      return opened(POLL);
+    }
+    // hera's hold of the answer ended, and its frame brings `next`, whose whole copy is served with `context`.
+    async function settled(m: ItemScreenModel, next: Item, context: string): Promise<void> {
+      f.on("GET", wholeOf(POLL), served(next, context));
+      await session.changed(change({ items: [POLL], snapshots: [next], holds: [{ hold_id: H, device_id: DEVICE, op: "answer", target: POLL, targets: null, state: "applied",
+        due_at: "2026-11-07T22:20:08.000Z", reason: null }] }));
+      m.refresh();
+      await settle();
+    }
+
+    it("aQuestionsTapStaysOnTheItemAndItsNextStepIsTakenByItself", async () => {
+      const m = await onTheForm(FIRST, POLL_ASK);
+      expect([m.view.get().id, m.view.get().screen!.content.step, m.view.get().screen!.bar.type]).toEqual([POLL, "Question 1 of 2", "options"]);
+      f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+      expect(await m.tapOption("1")).toEqual({ type: "held", holdId: H });
+      // The item stays: the pass has not moved on, and while the hold runs its bar says what is on its way, whose Undo is the strip's.
+      expect([m.view.get().id, m.view.get().screen!.bar, session.flow.strip.get()?.undoable]).toEqual([POLL, { type: "settled", line: "Sending 1" }, true]);
+      expect(posts()).toHaveLength(1);
+      // hera chose it in the dialog: the item is open again at the next step, under another digest.
+      const chosen = answer(String(sentBody().answer_id), { state: "sent", code: "chosen", text: CHOSEN });
+      await clock.advance(3000);
+      await settled(m, step(SECOND, SECOND_ASK, { answer: chosen }), "THE SECOND STEP'S CONTEXT");
+      const v = m.view.get();
+      expect([v.id, v.screen!.bar.type, v.screen!.content.question, v.screen!.content.step, v.shown!.item.ask, v.screen!.content.context])
+        .toEqual([POLL, "options", SECOND_ASK, "Question 2 of 2", SECOND_ASK, "THE SECOND STEP'S CONTEXT"]);
+      // The receipt's line shows on the strip, and nothing waits but the new step's own settle time.
+      expect(session.flow.strip.get()).toMatchObject({ text: CHOSEN, tone: "success", undoable: false });
+      await clock.advance(SETTLE_MS);
+      expect(m.view.get().waits).toBe(false);
+      // The second question's tap is one more answer, under that step's digest, and the item stays again.
+      const G = "7a2d1b4f-3c5e-4f60-9b0c-1d2e3f4a5b6c";
+      f.on("POST", ANSWER, { status: 202, json: { ...ACCEPTED, hold_id: G } });
+      expect(await m.tapOption("1")).toEqual({ type: "held", holdId: G });
+      expect([m.view.get().id, posts().length]).toEqual([POLL, 2]);
+    });
+
+    it("theNextStepIsNotAnsweredUntilItHasStood", async () => {
+      const m = await onTheForm(FIRST, POLL_ASK);
+      f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+      await m.tapOption("1");
+      const next = step(SECOND, SECOND_ASK, { answer: answer(String(sentBody().answer_id), { state: "sent", code: "chosen", text: CHOSEN }) });
+      await clock.advance(3000);
+      f.on("GET", wholeOf(POLL), served(next, "C"));
+      await session.changed(change({ items: [POLL], snapshots: [next], holds: [{ hold_id: H, device_id: DEVICE, op: "answer", target: POLL, targets: null, state: "applied",
+        due_at: "2026-11-07T22:20:08.000Z", reason: null }] }));
+      m.refresh();
+      // The second tap of a double tap on the first question's option answers nothing of the second.
+      expect([m.view.get().screen!.content.question, m.view.get().waits, await m.tapOption("1"), posts().length]).toEqual([SECOND_ASK, true, null, 1]);
+      await clock.advance(SETTLE_MS);
+      expect(m.view.get().waits).toBe(false);
+    });
+
+    it("theReviewsTapLeavesTheItemAsAnyAnswerDoes", async () => {
+      const m = await onTheForm(REVIEW, REVIEW_ASK);
+      expect([m.view.get().screen!.content.step, m.view.get().screen!.content.question]).toEqual(["Review", REVIEW_ASK]);
+      f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+      expect(await m.tapOption("1")).toEqual({ type: "held", holdId: H });
+      expect(m.view.get().id).toBe(PERMISSION);
+    });
+
+    it("aStepThatMovedByNoTapOfJohnsReadsChanged", async () => {
+      const m = await onTheForm(FIRST, POLL_ASK);
+      // Answered at the terminal: the words under his finger changed by no act of his, and he takes them himself (S6.8).
+      f.on("GET", wholeOf(POLL), served(step(SECOND, SECOND_ASK), "C"));
+      await session.changed(change({ items: [POLL], snapshots: [step(SECOND, SECOND_ASK)] }));
+      m.refresh();
+      await settle();
+      expect([m.view.get().screen!.bar.type, m.view.get().screen!.content.question]).toEqual(["changed", POLL_ASK]);
+      m.takeNewVersion();
+      expect(m.view.get().screen!.content.question).toBe(SECOND_ASK);
+    });
+
+    it("aStepRefusedForADialogElsewhereShowsTheDialogsStep", async () => {
+      const m = await onTheForm(FIRST, POLL_ASK);
+      f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+      await m.tapOption("2");
+      // The dialog stood at the review: nothing was sent, and the item is put there (C8.18's `other_step`), which the screen then shows.
+      const line = "Not sent: the dialog is at another step, which is shown here now";
+      const refusedAt = answer(String(sentBody().answer_id), { state: "refused", code: "not_sent", text: line });
+      await clock.advance(3000);
+      await settled(m, step(REVIEW, REVIEW_ASK, { answer: refusedAt }), "C");
+      expect([m.view.get().id, m.view.get().screen!.bar.type, m.view.get().screen!.content.question, m.view.get().screen!.content.step, session.flow.strip.get()?.text])
+        .toEqual([POLL, "options", REVIEW_ASK, "Review", line]);
+    });
+
+    it("anUndoneStepLeavesTheItemAtItsStepAndTakesNothingByItselfAfterwards", async () => {
+      const m = await onTheForm(FIRST, POLL_ASK);
+      f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+      await m.tapOption("1");
+      f.on("DELETE", "/v1/holds/" + H, { status: 200, json: { hold_id: H, state: "cancelled", op: "answer", target: POLL } });
+      expect(await m.undo()).toEqual({ type: "undone" });
+      expect([m.view.get().id, m.view.get().screen!.bar.type, m.view.get().screen!.content.question]).toEqual([POLL, "options", POLL_ASK]);
+      // A step that moves afterwards moved by no tap of his.
+      await session.changed(change({ items: [POLL], snapshots: [step(SECOND, SECOND_ASK)] }));
+      m.refresh();
+      expect([m.view.get().screen!.bar.type, m.view.get().screen!.content.question]).toEqual(["changed", POLL_ASK]);
+    });
+
+    it("aStepHeraRefusesAtTheTapLeavesTheItemWithItsLine", async () => {
+      const m = await onTheForm(FIRST, POLL_ASK);
+      f.on("POST", ANSWER, { status: 409, json: refusal("item_changed", "Item changed: look again.") });
+      expect(await m.tapOption("1")).toEqual({ type: "refused", line: "Item changed: look again." });
+      expect(m.view.get().id).toBe(POLL);
+      await settle();
+    });
+
+    it("leavingTheItemEndsTheStepsOwnTaking", async () => {
+      const m = await onTheForm(FIRST, POLL_ASK);
+      f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+      await m.tapOption("1");
+      const chosen = answer(String(sentBody().answer_id), { state: "sent", code: "chosen", text: CHOSEN });
+      m.skip();
+      expect(m.view.get().id).toBe(PERMISSION);
+      await clock.advance(3000);
+      await settled(m, step(SECOND, SECOND_ASK, { answer: chosen }), "C");
+      // He went on himself: the screen stays where he is.
+      expect(m.view.get().id).toBe(PERMISSION);
+    });
+  });
+
   it("after409ItemChangedTheItemIsReadAgainAndTheBarReadsChanged", async () => {
     const m = await opened(POLL);
     expect(readsOf(POLL)).toBe(1);
