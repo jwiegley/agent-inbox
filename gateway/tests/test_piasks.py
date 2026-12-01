@@ -635,12 +635,12 @@ def test_the_scanners_page_of_the_same_box_gives_way_to_the_calls_item(tmp_path)
     ctx, engine = engine_of(tmp_path)
     page = "page:" + "1" * 32
     session_item(ctx, page, "poll", "menu", SID, SINCE, stream="blocking", native_kind="question")
-    stall = "page:" + "2" * 32
-    session_item(ctx, stall, "notice", "page", SID, SINCE, stream="rest", native_kind="stall")
+    notice = "page:" + "2" * 32                                      # an error's: a stall is no item (J92)
+    session_item(ctx, notice, "notice", "page", SID, SINCE, stream="rest", native_kind="error")
     tick(ctx, engine, T0, pending())
     assert state_of(ctx) == ("open", "blocking", None)
     assert state_of(ctx, page) == ("resolved_elsewhere", None, "superseded")
-    assert state_of(ctx, stall) == ("open", "rest", None)  # a notice of the session's asks nothing, and stays
+    assert state_of(ctx, notice) == ("open", "rest", None)  # a notice of the session's asks nothing, and stays
 
 
 def test_a_missed_menu_of_the_session_leaves_once_the_calls_item_asks_its_question(tmp_path):
