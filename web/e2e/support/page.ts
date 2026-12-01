@@ -474,10 +474,18 @@ export function row(page: Page, title: string, kinds?: readonly string[]): Locat
   return rows.filter({ has: named }).last();
 }
 
-// The row of the question that the session `title` asks: the last of that
-// title among the polls and the yes/no rows.
+// The row of the question that the session `title` asks now: the first of
+// that title among the polls and the yes/no rows. Since J82 the questions
+// stand newest first, so the first is the one asked last. A session may have
+// older question rows: a fleet started again as new (`restartFleet` of
+// fleet.ts) leaves hera the cards of the old fleet's questions, whose router
+// rows went with the old fleet's store, and each stands until it is answered,
+// marked or withdrawn. Such a card is older than anything the new fleet asks,
+// and an answer to it is refused, Not sent, with nothing typed into the pane.
 export function question(page: Page, title: string): Locator {
-  return row(page, title, QUESTION_KINDS);
+  const named = page.getByTestId("row-title").and(page.getByText(title, { exact: true }));
+  return page.locator('[data-testid="row"]:is(' + QUESTION_KINDS.map((kind) => '[data-kind="' + kind + '"]').join(", ") + ")")
+    .filter({ has: named }).first();
 }
 
 // Where a row's own control is pressed: at its start. Under a pointer that
