@@ -136,8 +136,9 @@ out of the stream, when the store holds none (`empty`; C3.4).
 
 **Without the copy** (John's J84 of 2026-11-30; the contracts' C8.17). The copy gives the route three things: leave
 to write, the session's identity and baseline, and the reply's poll. While it does not allow the write
-(`router_drift`), a message of John's, the ops `message` and `resend`, and his answer in the app to a steward's
-question, the op `answer` of an `stq:` item (John's J99 of 2026-12-01; `own_way_carries`), is carried all the
+(`router_drift`), a message of John's, the ops `message` and `resend`, his answer in the app to a steward's
+question, the op `answer` of an `stq:` item (John's J99 of 2026-12-01; `own_way_carries`), and a steward's More,
+Drop, Digest and D-n undo (STEWARD_OPS; the coordinator's ruling of 2026-12-02), each is carried all the
 same, by the gateway's own way (`_own_way`): the same send, once, under the same lock, row and record; its own
 guards before a key, the session's own question open (`menu`) and a Pi session at work (`working`); a baseline
 that is the time and version
@@ -260,6 +261,15 @@ _OWN_WRITE_MARK = {True: {_OWN_WRITE: True}, False: {}}
 # is read by agent-deck's `session output`; how long and how often a session's own record is read for John's text
 # after a send that agent-deck could not confirm; and how often the reply of a remote's session is looked for.
 _OWN_WAY_OPS = ("message", "resend")
+# A steward's own lines that the app types for John (C8.6; the steward text's section 9, "What John types"):
+# `<q-id> more`, `<q-id> drop`, `digest` and `D-<n> undo`. Each is a line of its own there, which a bare typed line
+# carries, so the gateway's own way types them too while no copy allows the path (the coordinator's ruling of
+# 2026-12-02 on J99), delivered by the session's record as a steward's answer is.
+STEWARD_OPS = ("more", "drop", "digest", "undo-decision")
+# How long after each try of a steward's line that was refused before a key the next one is made, while no copy
+# carries the path (`apply_typed`): the first delays of an answer's own tries (`redelivery.DELAYS_S`). After the
+# last, the hold is dropped `Not sent`, nothing typed.
+TYPED_RETRY_S = (5.0, 15.0, 30.0)
 _OWN_WAY = "own_way"
 _STEWARD_QUESTION = "stq:"  # the id of a steward's question, whose answer of the app's goes by the own way too (J99)
 _QUEUED_COMMAND = "queued_command"  # a Claude transcript's attachment for a line read while a turn ran (`prompts_of`)
@@ -463,9 +473,10 @@ def own_way_carries(op: str, item_id: str | None, device_id: str | None) -> bool
     """Whether the gateway's own way carries a write of the conductor path while no copy allows it: a message of
     John's and its Send again (J84); and his answer to a steward's question, the op `answer` of an `stq:` item, in
     the steward's own grammar (`executors.steward.answer_text`; John's J99 of 2026-12-01), given in the app, where
-    it is held with its Undo. Not an answer from a notification, the pseudo device's, which is not held (C7.3);
-    nor a declared poll's label, More, Drop, Digest or D-n undo, which the path's refusal still meets."""
-    if op in _OWN_WAY_OPS:
+    it is held with its Undo; and a steward's More, Drop, Digest and D-n undo, each a line of the steward's own
+    grammar (STEWARD_OPS; the coordinator's ruling of 2026-12-02). Not an answer from a notification, the pseudo
+    device's, which is not held (C7.3); nor a declared poll's label, which the path's refusal still meets."""
+    if op in _OWN_WAY_OPS or op in STEWARD_OPS:
         return True
     return (op == "answer" and isinstance(item_id, str) and item_id.startswith(_STEWARD_QUESTION)
             and device_id != HA_DEVICE)
@@ -546,7 +557,8 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     entered = False
     if state == "uncertain" and typed is not None and idle is False and ctx.cfg.pi_idle_send == "send":
         entered = await _idle_enter(terminal, send_id)
-    answer = attempt.op == "answer"  # a steward's: delivered by its session's own record alone, where one is read
+    # a steward's line, his answer or one of its calls: delivered by its session's own record alone, where one is read
+    answer = attempt.op == "answer" or attempt.op in STEWARD_OPS
     if typed is not None and (state == "uncertain" or (answer and state == "sent")):
         if await _typed_since(ctx, current, text, typed):
             log_event("conductor.own_confirmed", send=send_id)
@@ -636,7 +648,8 @@ def _said(content: object) -> str:
 def reply_of(lines: list, tool: str | None, text: str, after: str | None) -> tuple[str | None, bool | None] | None:
     """What a session's own record says in answer to John's `text`, from the lines of its end (`_record_lines`).
 
-    The answer is looked for after the first prompt of exactly `text` (`prompts_of`) that follows the line marked
+    The answer is looked for after the first prompt of exactly `text` (`prompts_of`), a prompt of its own or a
+    line that a turn in progress was given (`_queued`), that follows the line marked
     `after`, the line that the record ended with before the send (`record_mark`); where that line is no longer
     among those read, every line read is after it, and so with no mark. None while there is no such prompt. Else
     `(said, over)`: `said`, the words of the last message of the assistant's that says anything between that
@@ -664,6 +677,11 @@ def reply_of(lines: list, tool: str | None, text: str, after: str | None) -> tup
         kind = entry.get("type")
         if asked and tool == "claude" and kind == "system" and entry.get("subtype") == "turn_duration":
             over = True
+            continue
+        if tool == "claude" and kind == "attachment":
+            # A line given to a turn in progress is that turn's prompt from there on: what the turn says after it
+            # answers it. One that comes after the prompt is found begins no turn, and ends none.
+            asked = asked or _queued(entry) == wanted
             continue
         message = entry.get("message")
         if not isinstance(message, dict) or kind != ("message" if tool == "pi" else message.get("role")) \
@@ -694,6 +712,16 @@ def reply_of(lines: list, tool: str | None, text: str, after: str | None) -> tup
     return (said, over) if asked else None
 
 
+def _queued(entry: dict) -> str | None:
+    """The words of a line that was typed while a turn ran and given to that turn, as a Claude transcript's
+    `attachment` entry of the type `queued_command` keeps them, the white space at their ends apart; None for
+    any other attachment, a sidechain's, and one whose prompt is no text."""
+    queued = entry.get("attachment")
+    if entry.get("isSidechain") is True or not isinstance(queued, dict) or queued.get("type") != _QUEUED_COMMAND:
+        return None
+    return queued["prompt"].strip() if isinstance(queued.get("prompt"), str) else None
+
+
 def prompts_of(lines: list, tool: str | None, text: str) -> int:
     """How many prompts of exactly `text`, the white space at its ends apart, the lines of a session's own record
     hold: a Pi session file's `message` entries of the role `user`, by the text of their content; a Claude
@@ -708,10 +736,7 @@ def prompts_of(lines: list, tool: str | None, text: str) -> int:
         except (ValueError, RecursionError):
             continue
         if tool == "claude" and isinstance(entry, dict) and entry.get("type") == "attachment":
-            queued = entry.get("attachment")
-            found += (entry.get("isSidechain") is not True and isinstance(queued, dict)
-                      and queued.get("type") == _QUEUED_COMMAND and isinstance(queued.get("prompt"), str)
-                      and queued["prompt"].strip() == wanted)
+            found += _queued(entry) == wanted
             continue
         message = entry.get("message") if isinstance(entry, dict) else None
         if not isinstance(message, dict) or message.get("role") != "user":
@@ -1330,16 +1355,51 @@ async def apply_typed(ctx: Context, hold: dict) -> NotSent | None:
     the switches' refusal at the call, or agent-deck's own refusal before typing), so that the hold manager drops its
     hold `not_sent` with C11.2's line, never leaving it `applied` (the coordinator's ruling on Tasks 30c and 31, in
     35c; the whole-branch review's F3). A send that was made, or whose text may have landed, leaves the hold
-    applied."""
+    applied.
+
+    While no copy carries the path the gateway's own way types the line (`own_way_carries`; the coordinator's
+    ruling of 2026-12-02 on J99), and a try that it refused before a key is made again, TYPED_RETRY_S after each,
+    a whole try under every check each time; only after the last is the hold dropped. A line that was typed is
+    never typed again: a try is made again only after a refusal, which types nothing."""
     typed = _typed(ctx, hold)
     if typed is None:
         log_event("conductor.not_typed", hold=hold["hold_id"], op=hold["op"])
         return NOT_SENT
     session_id, text, item_id, steward = typed
-    sent = await _send(ctx, session_id, text, chat_id=f"chat:{session_id}", op=hold["op"], item_id=item_id,
-                       message_id=None, device_id=hold["device_id"], hold_id=hold["hold_id"], conductor=steward,
-                       host=HERA)  # a steward's session is hera's own
-    return NOT_SENT if sent["state"] == "refused" else None
+    waits = list(TYPED_RETRY_S)
+    while True:
+        sent = await _send(ctx, session_id, text, chat_id=f"chat:{session_id}", op=hold["op"], item_id=item_id,
+                           message_id=None, device_id=hold["device_id"], hold_id=hold["hold_id"], conductor=steward,
+                           host=HERA)  # a steward's session is hera's own
+        if sent["state"] != "refused":
+            return None
+        # Refused before a key, nothing typed. Where the gateway's own way made the try, no copy carrying the
+        # path, the line is John's still and is tried again, each try a whole one under every check, as an
+        # answer's is (C8.21); a copy's refusal, and the switches', drop the hold as ever.
+        try:
+            own = not steward_path_carried(ctx)
+        except GatewayError:  # the kill switch or the breaker since: no try more
+            own = False
+        if not waits or not own or sent["code"] in _NO_RETRY:
+            return NOT_SENT
+        log_event("conductor.typed_retry", hold=hold["hold_id"], op=hold["op"], cause=sent["code"])
+        await asyncio.sleep(waits.pop(0))
+
+
+_NO_RETRY = ("router_drift", "writes_disabled", "breaker_tripped")  # refusals that no waiting of the applier's mends
+
+
+def steward_path_carried(ctx: Context, now: float | None = None) -> bool:
+    """Whether an approved copy carries a write of the `conductor` path now (`executors.router.writable_copy`),
+    as against the gateway's own way, which carries a steward's lines while none does (`own_way_carries`). The
+    kill switch's and the breaker's refusals are raised as they are, for a call's acceptance to answer with."""
+    try:
+        writable_copy(ctx, ctx.clock.now() if now is None else now, path="conductor")
+    except GatewayError as refusal:
+        if refusal.code != "router_drift":
+            raise
+        return False
+    return True
 
 
 def _typed(ctx: Context, hold: dict) -> tuple[str, str, str | None, str] | None:

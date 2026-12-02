@@ -281,22 +281,20 @@ def offered(item):
     return {name: (one["enabled"], one["reason"]) for name, one in item["escapes"].items() if one is not None}
 
 
-def test_a_stewards_more_and_drop_are_offered_only_while_the_conductor_path_can_type_them(tmp_path):
+# Amended for the coordinator's ruling of 2026-12-02 (J99): More and Drop were greyed while no copy carried the
+# conductor path; the gateway types them itself now, as it types the answer, so only the four stops close them.
+def test_a_stewards_more_and_drop_go_by_the_gateways_own_way_and_only_the_four_stops_close_them(tmp_path):
     asked = steward_question()
-    shown = routed(NO_COPY, ctx_of(), asked, NOW)                    # as production stands
-    assert live(shown) == ["1", "2"] and shown["marks"]["needs_pane"] is None   # its options go by the own way
-    assert offered(shown) == {"reply": (True, None), "chat": (True, None), "more": (False, BARE),
-                              "drop": (False, BARE)}
-    assert routed(NO_COPY, ctx_of(), shown, NOW) is shown            # twice is once
-    assert routed(OPEN, ctx_of(), asked, NOW) is asked
-    assert routed(OPEN, ctx_of(), shown, NOW) == asked               # the path goes on: offered again
-    assert routed(Routes(router=True, conductor=False), ctx_of(), asked, NOW) == shown
+    for routes in (NO_COPY, OPEN, Routes(router=True, conductor=False)):
+        assert routed(routes, ctx_of(), asked, NOW) is asked         # as production stands, and with a copy
     paused = routed(OPEN, ctx_of(paused=("0a1b2c3d-1794000000",)), asked, NOW)
     line = "Answers to this session are paused for ten minutes. " + BARE
     assert live(paused) == [] and offered(paused) == {"reply": (False, line), "chat": (True, None),
                                                       "more": (False, line), "drop": (False, line)}
-    off = routed(Routes(off=True), ctx_of(), shown, NOW)             # the cause changes: each line follows it
+    assert routed(NO_COPY, ctx_of(paused=("0a1b2c3d-1794000000",)), paused, NOW) is paused   # twice is once
+    off = routed(Routes(off=True), ctx_of(), paused, NOW)            # the cause changes: each line follows it
     assert {reason for _, reason in offered(off).values()} == {None, "Answers are switched off on hera. " + BARE}
+    assert routed(NO_COPY, ctx_of(), off, NOW) == asked              # the stop lifted: offered again
 
 
 def test_an_escape_that_its_shaper_withheld_is_never_offered_by_the_route(tmp_path):

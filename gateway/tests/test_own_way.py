@@ -192,13 +192,15 @@ def test_the_kill_switch_set_during_the_hold_stops_the_send(tmp_path):
     assert john["delivery"]["line"] == "Not sent" and sends(ctx) == []
 
 
-def test_only_a_message_of_johns_goes_by_the_own_way(tmp_path):
+# Amended for the coordinator's ruling of 2026-12-02 (J99): a steward's More, Drop, Digest and D-n undo go by the
+# own way too, each a line of the steward's own grammar; what the copy alone carries is a declared poll's label.
+def test_only_johns_messages_and_a_stewards_own_lines_go_by_the_own_way(tmp_path):
     ctx, d = paused(tmp_path)
-    for op in ("more", "drop", "digest", "undo", "answer", "label"):
+    for op in ("undo", "answer", "label"):
         got = run(send(ctx, steward_session(ctx), "nix-4 more", chat_id=STEWARD_CHAT, op=op))
         assert (got["state"], got["code"]) == ("refused", "router_drift"), op
     assert ctx.calls == []
-    for op in ("message", "resend"):
+    for op in ("message", "resend", "more", "drop", "digest", "undo-decision"):
         assert run(send(ctx, steward_session(ctx), "Status?", chat_id=STEWARD_CHAT, op=op))["state"] == "sent"
 
 

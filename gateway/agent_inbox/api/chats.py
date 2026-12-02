@@ -150,7 +150,8 @@ from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
 from agent_inbox.context import Context
 from agent_inbox.executors.conductor import (apply_typed, follow_catalog, give_back, open_chat, send_again,
-                                             send_message, sent_again, session_chat, steward_note)
+                                             send_message, sent_again, session_chat, steward_note,
+                                             steward_path_carried)
 from agent_inbox.executors.discussion import (NOT_SENT_LINE, SENDING_LINE, SHOWN_MESSAGE_ID, app_event, capture,
                                               delivery, record_delivery, repark, routed_direct, stored_message,
                                               submit_turn, turn_key, unfinished)
@@ -822,7 +823,8 @@ def close_done(ctx: Context, chat: dict, now: float) -> None:
 async def _digest(ctx: Context, request: web.Request, device_id: str, name: str, body: dict) -> dict:
     """The checks of Digest from the steward `name`, in their order, and its acceptance: the write's id
     (`writes.signed_write`), then `hold_ms` (`_hold_ms`); the steward's files, read off the event loop; the kill switch,
-    the breaker, the copy and the `conductor` path's pause (`executors.router.writable_copy`); a name that no steward's
+    the breaker (`conductor.steward_path_carried`: with no copy the gateway types the line itself, C8.17); a name
+    that no steward's
     directory has, `not_a_steward`; the steward's conductor session, `chat_unavailable` when the catalog names none; a
     Digest that still waits on that steward's chat, which answers this one (`_standing_digest`); and last the device's
     rate. Accepted, the hold, on the steward's chat, with the steward in its `note`
@@ -833,7 +835,7 @@ async def _digest(ctx: Context, request: web.Request, device_id: str, name: str,
     hold_ms = _hold_ms(body)
     files = await _steward_files(ctx, name)
     now = ctx.clock.now()
-    writable_copy(ctx, now, "conductor")
+    steward_path_carried(ctx, now)  # the switches refuse; with no copy the gateway types the line itself (C8.17)
     if files is None:
         raise GatewayError("not_a_steward")
     session = steward_route(ctx, name)
@@ -862,11 +864,13 @@ def _standing_digest(ctx: Context, sig: dict, device_id: str, name: str, standin
 
 async def _undo(ctx: Context, request: web.Request, device_id: str, steward: str, decision: str, body: dict) -> dict:
     """The checks of D-n undo, in their order, and its acceptance: the write's id (`writes.signed_write`), then
-    `hold_ms` (`_hold_ms`); the steward's files, read off the event loop; the kill switch, the breaker, the copy and the
-    `conductor` path's pause (`executors.router.writable_copy`); a name that no steward's directory has,
-    `not_a_steward`; a decision of C0.5's form that a line of the steward's DECISIONS.md holds, else `unknown_decision`
-    (the reader keeps the steward's topic's own lines); `confirmed: true`, else `needs_confirmation`; the text, `D-<n>
-    undo`, through the steward's own grammar as a chat message to it would go, the confirmation naming its control
+    `hold_ms` (`_hold_ms`); the steward's files, read off the event loop; the kill switch and the breaker
+    (`conductor.steward_path_carried`); a name that no steward's directory has, `not_a_steward`; a decision of C0.5's
+    form that a line of the steward's DECISIONS.md holds, else `unknown_decision` (the reader keeps the steward's
+    topic's own lines); with no copy that carries the path, where the gateway types the line itself, a decision that
+    John recorded himself, else `router_drift` as every undo was refused then (C8.17); `confirmed: true`, else
+    `needs_confirmation`; the text, `D-<n> undo`, through the steward's own grammar as a chat message to it would
+    go, the confirmation naming its control
     (C8.6); the steward's conductor session, `chat_unavailable` when the catalog names none; and last the device's rate.
     Accepted, the hold, on the steward's chat, with the steward and the decision in its `note`
     (`executors.conductor.steward_note`), which types the text once it falls due into that session, while it is still
@@ -875,11 +879,16 @@ async def _undo(ctx: Context, request: web.Request, device_id: str, steward: str
     hold_ms = _hold_ms(body)
     files = await _steward_files(ctx, steward)
     now = ctx.clock.now()
-    writable_copy(ctx, now, "conductor")
+    copied = steward_path_carried(ctx, now)
     if files is None:
         raise GatewayError("not_a_steward")
-    if not (ids.DECISION.fullmatch(decision) and any(f"D-{line.n}" == decision for line in files.decisions)):
+    named = [line for line in files.decisions if f"D-{line.n}" == decision] if ids.DECISION.fullmatch(decision) else []
+    if not named:
         raise GatewayError("unknown_decision")
+    if not copied and named[-1].who_kind != "john":
+        # The gateway's own way types the undo of a decision that John himself recorded, and of no other: a
+        # steward's default, a worker's line and a label no one knows are refused as they were with no copy.
+        raise GatewayError("router_drift", path="conductor")
     if body.get("confirmed") is not True:
         raise GatewayError("needs_confirmation")
     text = f"{decision} undo"
