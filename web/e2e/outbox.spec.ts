@@ -163,7 +163,7 @@ test("aRoutineAnswerGivenOfflineGoesWhenHeraAnswers", async ({ page, profile, gu
   const given = millis(member(entry, "given_at"));
   expect(given, "the tap's time").toBeGreaterThanOrEqual(from - CLOCK_SLACK_MS);
   expect(given, "the tap's time").toBeLessThanOrEqual(until + CLOCK_SLACK_MS);
-  // Back on the stream the row says that its answer waits, and offers none.
+  // Back on the stream the question has no row: John has answered it (J100), and its answer waits.
   await backToTheStream(page);
   await answerWaits(page, id);
   expect(seen.bodies("POST", "/answer"), "nothing is sent while hera cannot be reached").toEqual([]);
@@ -280,8 +280,9 @@ test("aQueuedAnswerSurvivesAReloadAndGoesOnce", async ({ page, profile, guard })
   // The page is loaded again, still offline: its files load, since only the calls to hera are cut.
   await paced(page);
   await page.reload();
-  await expect(menu).toBeVisible({ timeout: LIVE_WAIT_MS });
-  await expect(menu).toHaveAttribute("data-item", id);
+  // The list is drawn from the database, and draws no row of the question whose answer waits.
+  await expect(page.getByTestId("stream")).toBeVisible({ timeout: LIVE_WAIT_MS });
+  await expect(page.getByTestId("stream")).not.toHaveAttribute("data-gathering", "true", { timeout: LIVE_WAIT_MS });
   await answerWaits(page, id);
   expect(await outbox(page)).toEqual([entry]);
   expect(seen.bodies("POST", "/answer")).toEqual([]);
@@ -344,7 +345,7 @@ test("anAnswerOlderThanTenMinutesWaitsForJohn", async ({ fresh, guard }) => {
   await backToTheStream(page);
   await goOnline(page);
   await expect(review).toHaveText("Not sent (1) \u00B7 Review");
-  await answerWaits(page, second, NOT_SENT_ANSWER);
+  await answerWaits(page, second);
   await review.click();
   await expect(entries).toHaveCount(1);
   await expect(entries.locator(".row-line")).toHaveText(NOT_SENT_ANSWER);
@@ -352,7 +353,8 @@ test("anAnswerOlderThanTenMinutesWaitsForJohn", async ({ fresh, guard }) => {
   await expect(sheet).toHaveCount(0);
   await expect(review).toHaveCount(0);
   await expect.poll(() => outbox(page), "the outbox once the answer is discarded").toEqual([]);
-  // It never goes, and its row offers its answers again.
+  // It never goes, and the question is John's to answer again: its row is back, and offers its answers.
+  await expect(next).toBeVisible();
   await expect(queuedMark(next)).toHaveCount(0);
   await expect(answersOf(next)).not.toHaveCount(0);
   await page.waitForTimeout(QUIET_MS);

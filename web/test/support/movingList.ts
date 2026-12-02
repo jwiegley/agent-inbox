@@ -3,11 +3,13 @@
 // client's own drawing of the stream, src/core/stream/drawn.ts: each item's
 // row drawn anew, in place, for a changed version; a row gone as its item
 // left; and one kept where it was for a moment while a finger was down.
-// The client's list no longer does any of that while it is shown
-// (src/core/stream/stable.ts): what it drew stays where it is. The
-// stillness is kept as a second defence, for the row that moves all the
-// same, and its tests need rows that do: so the old drawing lives on here,
-// as a fixture, with the screen it made (movingScreen).
+// The client's list does not draw so any more (src/core/stream/stable.ts):
+// it sorts nothing in while it is shown, and puts what comes at its end.
+// But its rows do move, since J100 (2026-12-02) at every row John deals
+// with, and the stillness is what keeps a press off the row that came up.
+// Its tests need every kind of move, a row sorted in above another among
+// them: so the old drawing lives on here, as a fixture, with the screen it
+// made (movingScreen).
 //
 // Each item's row is drawn under an identity that a change of the item moves
 // on, and a move of its place while a finger is down. Each row whose item
@@ -219,13 +221,15 @@ export class DrawnStream {
 }
 
 // The screen of `view` as the moving list draws it: every row from the
-// newest version of its item, in the model's own order; a kept row as a
-// closed one, which holds a place and is no item's row. It is what
-// src/core/stream/screen.ts made of a DrawnStream before J91.
+// newest version of its item, in the model's own order; and a kept row as
+// one that holds a place and is no item's, under its item's reason, which
+// the client's own screen has no kind for since J100 and which stands here
+// as a row of the outbox's kind does. It is what src/core/stream/screen.ts
+// made of a DrawnStream before J91.
 export function movingScreen(p: { view: StreamView; drawn: DrawnStream; local: LocalState; rowCopies: ReadonlyMap<string, Item>; openGroups: ReadonlySet<string>;
   nowMs: number; timeZone: string }): StreamScreenModel {
   const shown = (item: Item): Item => mergeDisplay(item, p.rowCopies.get(item.id) ?? null);
-  const itemRow = (item: Item, grouped: boolean): ScreenRow => {
+  const itemRow = (item: Item, grouped: boolean): Extract<ScreenRow, { type: "item" }> => {
     const from = shown(item), row = presentRow(from, p.local, p.nowMs, p.timeZone);
     return { type: "item", key: p.drawn.keyOf(item.id), itemId: item.id, row, state: rowState(row.dimmed, row.unopened), positron: item.positron, item: from, grouped,
       run: runOf(item), actions: rowActions(from, p.local, true, grouped) };
@@ -233,16 +237,14 @@ export function movingScreen(p: { view: StreamView; drawn: DrawnStream; local: L
   const screenRow = ({ id, content }: DrawnRow): ScreenRow => {
     switch (content.type) {
       case "item": return itemRow(content.item, false);
-      case "departing": return { type: "closed", key: id, itemId: content.item.id, row: presentRow(shown(content.item), p.local, p.nowMs, p.timeZone), positron: content.item.positron,
-        grouped: false, run: content.run, actions: rowActions(shown(content.item), p.local, true, false), line: content.item.reason?.text ?? "", pending: false,
-        kind: content.item.kind, since: content.item.since };
+      case "departing": return { type: "review", key: id, line: content.item.reason?.text ?? "" };
       case "unreachable": {
         const since = content.since === null ? null : parseWireTime(content.since);
         const open = p.openGroups.has(id);
         return { type: "group", key: id, host: content.host, line: unreachableSince(content.host, since === null ? null : hm(since, p.timeZone), content.items.length),
           open, rows: open ? content.items.map((item) => itemRow(item, true)) : [] };
       }
-      case "notSent": return { type: "review", key: id, line: notSentReview(content.count), closed: false };
+      case "notSent": return { type: "review", key: id, line: notSentReview(content.count) };
     }
   };
   const sections = SECTIONS.map((section) => ({ section, header: p.view.headers[section], rows: p.drawn.rows(section, p.view.sections[section]).map(screenRow) }));

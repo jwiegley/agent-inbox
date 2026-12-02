@@ -1363,19 +1363,19 @@
       "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. Every update applies at once now; the numbers are held by everyNumberShownIsTheGatewaysCounts."
     },
     "whileHoldingARowHeraHeldForTheDevicesOwnWriteComesBackAtOnce": {
-      "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. A row hera holds for the device's own write is held by aRowWhoseWriteHeraHoldsWaitsOnWhereItStandsAndIsLiveAgainThereOnceItIsUndone of test/core/stream/stable.test.ts."
+      "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. A row hera holds for the device's own write is held by aRowWhoseWriteHeraHoldsComesBackWhereItStoodAtAnUndoAndAsAnArrivalOnceTheWriteIsApplied of test/core/stream/stable.test.ts."
     },
     "whileHoldingAnItemWhoseWriteAppliedComesBackAsAnArrival": {
-      "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. An item that comes back is held by aClosedRowNeverOpensAgainAndItsItemComesBackAtTheEnd of test/core/stream/stable.test.ts."
+      "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. An item that comes back is held by aRowThatLeftForGoodComesBackAsAnArrival of test/core/stream/stable.test.ts."
     },
     "arrivalsAreHeldWhileAnyHolderHolds": {
       "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. No holder holds anything: anArrivalComesAfterEverythingDrawnWhereverItWouldSort of test/core/stream/stable.test.ts holds where an arrival goes."
     },
     "whileHoldingALiftedSendingMarkReturnsItsRowAndAReturnToTheStreamIsHeld": {
-      "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. A row whose mark lifts is held by aRowThisDevicesWriteTookIsPendingAndIsLiveAgainWhereTheWriteIsUndone of test/core/stream/stable.test.ts."
+      "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. A row whose mark lifts is held by aRowThisDevicesWriteTookIsGoneAtThePressAndStandsWhereItStoodOnceTheWriteIsUndoneOrRefused of test/core/stream/stable.test.ts."
     },
     "whileHoldingAChangedItemShowsItsNewVersionInItsOwnRow": {
-      "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. A changed item is held by aRowWhoseItemChangedIsClosedInPlaceAndTheNewVersionComesAtTheEnd of test/core/stream/stable.test.ts."
+      "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. A changed item is held by aRowWhoseItemChangedReadsTheNewWordsWhereItStands of test/core/stream/stable.test.ts."
     },
     "theNewestHeldUpdateIsTheOneShown": {
       "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. Nothing is held, so the newest update is the one shown by every test of the model."
@@ -1397,47 +1397,45 @@
       ]
     },
     "aRowWhoseItemLeavesWhileAFingerIsDownStaysWhereItWasReadingItsReason": {
-      "as": [
-        "test/core/stream/stable.test.ts#aRowWhoseItemLeftStaysWhereItIsClosedUnderHerasReason"
-      ]
+      "none": "J100 (the owner's ruling of 2026-12-02): a row whose item John has dealt with, or that closed by another hand, is gone from the web client's list at once (src/core/stream/stable.ts), and nothing is kept in its place. No row is kept reading its reason, finger down or not, which `aRowWhoseItemLeftIsGoneAtOnceAndNothingIsKeptInItsPlace` of `test/core/stream/stable.test.ts` holds; what became of an item is read on its own page and in the history."
     },
     "aRowKeptWithNoStoredItemReadsTheItemAsLastDrawn": {
-      "as": [
-        "test/core/stream/stable.test.ts#aRowWhoseItemLeftStaysWhereItIsClosedUnderHerasReason"
-      ]
+      "none": "J100 (the owner's ruling of 2026-12-02): a row whose item John has dealt with, or that closed by another hand, is gone from the web client's list at once (src/core/stream/stable.ts), and nothing is kept in its place. No row is kept, so none reads an item as it was last drawn; `aRowWhoseItemLeftIsGoneAtOnceAndNothingIsKeptInItsPlace` of `test/core/stream/stable.test.ts` holds that a row goes whether or not the store holds its item."
     },
     "aRowWhoseItemLeavesWithNoFingerDownGoesAtOnceAndTheRowsBelowMoveUpUnchanged": {
-      "none": "J91 (2026-12-01): while the list is shown nothing drawn moves, and the web client's list (src/core/stream/stable.ts) keeps each row where it drew it. So no row goes at once and none moves up: a row whose item left stays, closed, finger down or not, which `aRowWhoseItemLeftStaysWhereItIsClosedUnderHerasReason` of `test/core/stream/stable.test.ts` holds."
+      "as": [
+        "test/core/stream/stable.test.ts#aRowWhoseItemLeftIsGoneAtOnceAndNothingIsKeptInItsPlace"
+      ]
     },
     "aRowInsideAnUnreachableHostsGroupLeavesAtOnce": {
-      "none": "J91 (2026-12-01): while the list is shown nothing drawn moves, and the web client's list (src/core/stream/stable.ts) keeps each row where it drew it. A row inside an unreachable host's group is closed where it stands as any other row is, and none leaves at once."
+      "as": [
+        "test/core/stream/stable.test.ts#aRowInsideAnUnreachableHostsGroupLeavesAtOnce"
+      ]
     },
     "aFilterChangeKeepsNoRow": {
       "as": [
-        "test/core/stream/stable.test.ts#aReopenSortsTheListAnewWithoutItsClosedRows"
+        "test/core/stream/stable.test.ts#aReopenSortsTheListAnewAndARowThatStandsIsTheSameRow"
       ]
     },
     "twoUpdatesBeforeOneReadKeepTheFirstUpdatesRow": {
-      "none": "J91 (2026-12-01): while the list is shown nothing drawn moves, and the web client's list (src/core/stream/stable.ts) keeps each row where it drew it. The list reads the model's rows as they stand at each taking, and no record of departures between two readings: a row whose item left is closed at the next taking however many updates came before it."
+      "none": "J100 (the owner's ruling of 2026-12-02): a row whose item John has dealt with, or that closed by another hand, is gone from the web client's list at once (src/core/stream/stable.ts), and nothing is kept in its place. The list reads the model's rows as they stand at each taking, and no record of departures between two readings: a row whose item left is not drawn at the next taking however many updates came before it."
     },
     "aKeptRowGoesAtItsTicketsExpiryOrWhenItsItemComesBack": {
-      "as": [
-        "test/core/stream/stable.test.ts#aClosedRowNeverOpensAgainAndItsItemComesBackAtTheEnd"
-      ]
+      "none": "J100 (the owner's ruling of 2026-12-02): a row whose item John has dealt with, or that closed by another hand, is gone from the web client's list at once (src/core/stream/stable.ts), and nothing is kept in its place. No row is kept, so none has a ticket or an expiry; that an item which comes back is an arrival at the list's end is held by `aRowThatLeftForGoodComesBackAsAnArrival` of `test/core/stream/stable.test.ts`."
     },
     "anExpiryBeforeTheScreenTakesAnUpdateLeavesThatUpdatesRowItsPlaceAndReason": {
-      "none": "J91 (2026-12-01): while the list is shown nothing drawn moves, and the web client's list (src/core/stream/stable.ts) keeps each row where it drew it. A closed row has no time after which it goes: it stays until the list is drawn anew, so there is no expiry to come before an update."
+      "none": "J100 (the owner's ruling of 2026-12-02): a row whose item John has dealt with, or that closed by another hand, is gone from the web client's list at once (src/core/stream/stable.ts), and nothing is kept in its place. No row is kept after its item left, so there is no expiry to come before an update."
     },
     "twoScreensEachKeepTheRowOfOneDeparture": {
-      "none": "J91 (2026-12-01): while the list is shown nothing drawn moves, and the web client's list (src/core/stream/stable.ts) keeps each row where it drew it. Each screen that draws the stream has a list of its own, which takes the model's rows as they stand and reads no shared record of departures; so two screens cannot take a departure from one another."
+      "none": "J100 (the owner's ruling of 2026-12-02): a row whose item John has dealt with, or that closed by another hand, is gone from the web client's list at once (src/core/stream/stable.ts), and nothing is kept in its place. Each screen that draws the stream has a list of its own, which takes the model's rows as they stand and reads no shared record of departures; so two screens cannot take a departure from one another."
     },
     "aChangedItemIsDrawnAnewFingerDownOrNot": {
       "as": [
-        "test/core/stream/stable.test.ts#aRowWhoseItemChangedIsClosedInPlaceAndTheNewVersionComesAtTheEnd"
+        "test/core/stream/stable.test.ts#aRowWhoseItemChangedReadsTheNewWordsWhereItStands"
       ]
     },
     "aRowThatMovesIsDrawnAnewOnlyWhileAFingerIsDown": {
-      "none": "J91 (2026-12-01): while the list is shown nothing drawn moves, and the web client's list (src/core/stream/stable.ts) keeps each row where it drew it. No row moves while the list is shown, so none is drawn anew for a move; the rows that move in the tests of the list's stillness are a fixture's (`test/support/movingList.ts`)."
+      "none": "J100 (the owner's ruling of 2026-12-02): a row whose item John has dealt with, or that closed by another hand, is gone from the web client's list at once (src/core/stream/stable.ts), and nothing is kept in its place. A row that moves up as one above it leaves is the same row under the same key, its item's id, and is never drawn anew for the move; what keeps a press off it is the list's stillness, whose tests move rows by a fixture (`test/support/movingList.ts`)."
     },
     "placesCountDownBothRunsWithGroupsTheOutboxAndKeptRows": {
       "as": [

@@ -55,8 +55,8 @@ export type StreamKeyEffect = { type: "select"; id: string | null } | { type: "o
   | { type: "read"; id: string } | { type: "done"; id: string } | { type: "undo" } | null;
 
 // The rows the keys move through, in the order drawn: the list as it stands
-// while it is shown (StableStream), whose closed rows take no key; the
-// model's own order serves where no list is drawn.
+// while it is shown (StableStream); the model's own order serves where no
+// list is drawn.
 export interface KeyedRows {
   keyedIds: (openGroups: ReadonlySet<string>) => string[];
   keyTarget: (key: StreamKey, shown: string | null, openGroups: ReadonlySet<string>) => string | null;

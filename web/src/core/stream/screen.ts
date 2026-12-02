@@ -2,10 +2,10 @@
 // 7.4 and section 8): what StreamScreen.tsx draws, row for row, in the words
 // it shows. The model says which items are in the stream (model.ts), and
 // the list as it stands while it is shown says which rows are drawn, where,
-// and of what (stable.ts): each row at the place it was first drawn, a
-// closed one in the words it was last drawn live with, and what came since
-// after everything else. This file puts them together and composes nothing
-// of its own but through lines.ts.
+// and of what (stable.ts): each row at the place it was first drawn, for
+// as long as its item is in the stream and not a moment longer (J100), and
+// what came since after everything else. This file puts them together and
+// composes nothing of its own but through lines.ts.
 //
 // A row presents the copy mergeDisplay picks of the stored snapshot and the
 // copy in memory (C1.6), a choice the list makes once, as it draws the row
@@ -34,23 +34,16 @@ import type { ItemSlot, Slot, StableStream } from "./stable";
 //   items no one can answer. `run` is the run hera puts the item in, by
 //   which a blocking one is told from the others of its section. `actions`
 //   are what the row offers, as the list drew them with the row (stable.ts).
-// - closed: a row that takes nothing any more, where it stood and of the
-//   size it had (J91): its item left the stream or changed, or a write of
-//   this device's has it (`pending`, which alone may be live again). It is
-//   drawn of the words and the actions it was last drawn live with, inert,
-//   under `line`, the one line that says what became of it. `kind` and
-//   `since` are its item's as it was drawn, which the store may no longer
-//   hold.
 // - group: an unreachable host's row at the end of its section. `rows` are
 //   its items' rows while the group is open, and none while it is shut.
-// - review: the outbox's answers too old to go by themselves; `closed` once
-//   there are none, when the row stays as it was drawn and takes nothing.
-export type ScreenRow =
-  | { type: "item"; key: string; itemId: string; row: RowPresentation; state: string | null; positron: boolean; item: Item; grouped: boolean; run: Run; actions: RowActions }
-  | { type: "closed"; key: string; itemId: string; row: RowPresentation; positron: boolean; grouped: boolean; run: Run; actions: RowActions; line: string;
-    pending: boolean; kind: string; since: string }
-  | { type: "group"; key: string; host: string; line: string; open: boolean; rows: ScreenRow[] }
-  | { type: "review"; key: string; line: string; closed: boolean };
+// - review: the outbox's answers too old to go by themselves, for as long as
+//   there are any.
+//
+// No row is kept for an item John has dealt with, or that closed by another
+// hand (J100): the list draws what is outstanding and nothing else.
+export type ItemRow = { type: "item"; key: string; itemId: string; row: RowPresentation; state: string | null; positron: boolean; item: Item; grouped: boolean; run: Run;
+  actions: RowActions };
+export type ScreenRow = ItemRow | { type: "group"; key: string; host: string; line: string; open: boolean; rows: ItemRow[] } | { type: "review"; key: string; line: string };
 
 // The screen. The sections that had a row at the list's fresh open, in the
 // page's order (J82): the questions, the chats, the notices, each with its
@@ -184,9 +177,8 @@ export function returnStep(view: StreamView, tag: string, openGroups: ReadonlySe
 //
 // `clear` is `Stream clear` with the second of the last sync, and only when
 // nothing is left: a sync has ended on what the stream shows (`synced`), at a
-// time the page knows; the list is drawn and has no row, a closed one and
-// the outbox's among them; and no filter is on, since a filter that hides
-// every row hides rows. Before the first sync it is always null: a stream
+// time the page knows; the list is drawn and has no row, the outbox's among
+// them; and no filter is on, since a filter that hides every row hides rows. Before the first sync it is always null: a stream
 // never synced is not known to be clear (7.4).
 export function streamScreen(p: { view: StreamView; list: StableStream; local: LocalState; rowCopies: ReadonlyMap<string, Item>; openGroups: ReadonlySet<string>;
   synced: boolean; lastSyncedMs: number | null; nowMs: number; timeZone: string; fullSwipe?: boolean; settled?: boolean; ready?: (item: Item) => boolean;
@@ -196,14 +188,8 @@ export function streamScreen(p: { view: StreamView; list: StableStream; local: L
     // The item a row is drawn from: the newer of the snapshot and the copy with its text.
     shown: (item) => mergeDisplay(item, p.rowCopies.get(item.id) ?? null), ready: p.ready ?? ((): boolean => true), stored: p.stored ?? ((): null => null),
   });
-  const itemRow = (slot: ItemSlot): ScreenRow => {
-    if (slot.state.type === "live") {
-      return { type: "item", key: slot.key, itemId: slot.id, row: slot.row, state: rowState(slot.row.dimmed, slot.row.unopened), positron: slot.item.positron,
-        item: slot.item, grouped: slot.grouped, run: slot.run, actions: slot.actions };
-    }
-    return { type: "closed", key: slot.key, itemId: slot.id, row: slot.row, positron: slot.item.positron, grouped: slot.grouped, run: slot.run,
-      actions: slot.actions, line: slot.state.line, pending: slot.state.type === "pending", kind: slot.item.kind, since: slot.item.since };
-  };
+  const itemRow = (slot: ItemSlot): ItemRow => ({ type: "item", key: slot.key, itemId: slot.id, row: slot.row, state: rowState(slot.row.dimmed, slot.row.unopened),
+    positron: slot.item.positron, item: slot.item, grouped: slot.grouped, run: slot.run, actions: slot.actions });
   const screenRow = (slot: Slot): ScreenRow => {
     switch (slot.type) {
       case "item": return itemRow(slot);
@@ -213,7 +199,7 @@ export function streamScreen(p: { view: StreamView; list: StableStream; local: L
         return { type: "group", key: slot.key, host: slot.host, line: unreachableSince(slot.host, since === null ? null : hm(since, p.timeZone), slot.items.length),
           open, rows: open ? slot.items.map(itemRow) : [] };
       }
-      case "review": return { type: "review", key: slot.key, line: notSentReview(slot.drawn), closed: slot.count === 0 };
+      case "review": return { type: "review", key: slot.key, line: notSentReview(slot.count) };
     }
   };
   const sections: StreamScreenModel["sections"] = stable.sections.map(({ section, slots }) => ({ section, header: p.view.headers[section], rows: slots.map(screenRow) }));

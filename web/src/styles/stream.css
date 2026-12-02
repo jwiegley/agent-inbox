@@ -1,6 +1,6 @@
 /* The stream's own sheet (S5.1, S5.2; the look-and-feel addendum, 4.3 and
    12.2): where the parts of the stream's screen stand. How a row, a tag, a
-   mark, a run heading, a closed row and the empty line look is base.css's, on the
+   mark, a run heading and the empty line look is base.css's, on the
    tokens; nothing here names a colour, a size of type or a corner, and
    nothing is fetched. A row's least height of 4rem, its touch action, the two
    lines its line is cut to and the least size of a control are base.css's

@@ -20,9 +20,10 @@ export const SECTIONS: readonly Section[] = ["questions", "chats", "notices"];
 
 export interface LocalState {
   // The items with a write in flight: their rows leave the stream at once,
-  // even while the list holds its arrivals, until a snapshot settles them (S6.5).
+  // at John's press, until a snapshot settles them (S6.5; J100).
   sending: ReadonlySet<string>;
-  // The items whose answer waits in the outbox: their rows stay, marked `queued` (S9.5).
+  // The items whose answer waits in the outbox (S9.5). The list draws no
+  // row of one: John has answered it (J100; stable.ts).
   queued: ReadonlySet<string>;
   // By run, the outbox's answers too old to go by themselves, which wait
   // under the review line, notSentReview's (S9.5). The page shows one line

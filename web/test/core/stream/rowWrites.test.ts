@@ -239,14 +239,14 @@ describe("a row's writes are made on the row as it is drawn (U4)", () => {
   });
 
   // The screens' fix wave, slice T's finding (the residual round's D1), under
-  // J91. A routine Positron row is drawn withheld, with Open where its
-  // answers would stand, and a digit on it opens the item. Its text arrives:
-  // that row is closed where it stands, in the box it had, and the whole
-  // row, with its answers, is another, at the end of the list. For its
-  // settle time the new row's controls that start a write wait, and no
-  // button, no item of its menu, no swipe and no key writes anything: a digit
-  // only selects the row, since the words it would answer came that instant.
-  // No other row moved, and none waits.
+  // J100. A routine Positron row is drawn withheld, with Open where its
+  // answers would stand, and a digit on it opens the item. Its text arrives,
+  // and comes into the row where it stands: the row reads otherwise, and is
+  // taller by its line and its options. For its settle time the row's
+  // controls that start a write wait, and no button, no item of its menu, no
+  // swipe and no key writes anything: a digit only selects the row, since
+  // the words it would answer came that instant. The row under it stands
+  // lower by what came, and waits as a row that has just come to its place.
   it("theAnswersOfARowWhoseTextHasJustComeAreHeldFromEveryWayToAWrite", () => {
     const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
     const withheld = item("c17-positron", { risk: { ...item("c17-positron").risk, level: "routine" } });
@@ -258,7 +258,7 @@ describe("a row's writes are made on the row as it is drawn (U4)", () => {
     // The text arrives, and the screen draws the row with its answers.
     screen.rowCopies = new Map([[POSITRON, fetched]]);
     screen.draw();
-    expect([screen.list.nthOf(POSITRON), screen.rows.item(POSITRON)?.withheld, screen.rows.waits(POSITRON), screen.rows.waits(SECOND)]).toEqual([2, false, true, false]);
+    expect([screen.list.nthOf(POSITRON), screen.rows.item(POSITRON)?.withheld, screen.rows.waits(POSITRON), screen.rows.waits(SECOND)]).toEqual([2, false, true, true]);
     screen.hover(POSITRON);
     screen.rows.act(POSITRON, retry, CLICK);
     screen.rows.act(POSITRON, retry, MENU);
@@ -435,70 +435,80 @@ describe("a chat's Done for now from its row (X6)", () => {
   });
 });
 
-// The review's probe of U13 (row-leaves-394), as the test, under J91: the
+// The review's probe of U13 (row-leaves-394), as the test, under J100: the
 // first row's `1` is pressed, its item is marked sending in the same task,
-// and the drawing that follows holds that row where it stood, its controls
-// off. A second press there is aimed at the row John answered, and lands on
-// it.
+// the row is gone in the drawing that follows, and the second row stands
+// where the first did. A second press there is aimed at the row that left.
 describe("a second press where a row stood (U13)", () => {
-  // J91: the row John answered stays where it is, in the box it had, with
-  // every control of it off. So the second click of a double click, the
-  // bounce of a switch, a click because the list looks unchanged, lands on
-  // that same row, which takes nothing; no other row came under the
-  // pointer, none waits, and each is answered only by a press of its own.
   it("aSecondPressAtTheFirstRowsPlaceAnswersNoOtherItem", () => {
     for (const action of [ANSWER_1, { type: "read" }] as const) {
       const screen = settled([first, second]);
       screen.rows.act(POLL, action, CLICK);
-      // The drawing made by the click's own microtask: the first row is the device's own write's, where it stood, and the second has not moved.
+      // The drawing made by the click's own microtask: the first row is gone, and the second stands where it did, and waits.
       screen.draw();
-      expect([screen.calls.map((call) => call.id), screen.rows.item(POLL), screen.list.nthOf(POLL), screen.rows.waits(SECOND)]).toEqual([[POLL], null, 1, false]);
-      // Every way to a write of the first row, again: nothing.
-      screen.rows.act(POLL, action, { by: "button", clicks: 2 });
+      expect([screen.calls.map((call) => call.id), screen.rows.item(POLL), screen.list.nthOf(POLL), screen.rows.waits(SECOND)]).toEqual([[POLL], null, 0, true]);
+      // The second click of a double click, the bounce of a switch, a click because the list looks unchanged: nothing, by any way.
+      screen.rows.act(SECOND, action, { by: "button", clicks: 2 });
+      screen.rows.act(SECOND, action, CLICK);
+      screen.rows.act(SECOND, action, MENU);
+      screen.rows.swipeAnswer(SECOND, "1", false, 1);
+      screen.pass(LIST_SETTLE_MS - 1);
+      screen.hover(SECOND);
+      screen.rows.act(SECOND, action, CLICK);
+      // Nor does anything aimed at the row that left: it is no row any more.
       screen.rows.act(POLL, action, CLICK);
       screen.rows.act(POLL, action, MENU);
-      screen.rows.swipeAnswer(POLL, "1", false, 1);
       expect(screen.calls.map((call) => call.id), action.type).toEqual([POLL]);
-      // The second row is answered as any row, by its own press, and never by the later click of a double click.
-      screen.rows.act(SECOND, action, { by: "button", clicks: 2 });
-      expect(screen.calls.map((call) => call.id), action.type).toEqual([POLL]);
+      // Once the row has stood its time, under a pointer that moved over it, it is answered as any row.
+      screen.pass(1);
+      expect(screen.rows.waits(SECOND)).toBe(false);
       screen.rows.act(SECOND, action, CLICK);
       expect(screen.calls.map((call) => [call.op, call.id]), action.type).toEqual([[action.type === "read" ? "read" : "answer", POLL], [action.type === "read" ? "read" : "answer", SECOND]]);
     }
   });
 
-  // The coordinator's ruling Q8b, under J91: the last row is answered at
-  // John's own press and stays where it is, so the list is no shorter, its
-  // scroller is not brought back, and the row above it stands where it
-  // stood. It does not wait, and is answered by its own press alone.
+  // The coordinator's ruling Q8b, through the rows' writes: the last row
+  // leaves at John's own press, the row above it keeps its place in the list,
+  // and where the list was scrolled to its end stands under the pointer. It
+  // waits as a row that has just come to its place, and a pointer at rest
+  // answers nothing on it.
   it("aSecondPressOnTheRowAboveTheOneThatLeftAnswersNoOtherItem", () => {
     for (const action of [ANSWER_1, { type: "read" }] as const) {
       const screen = settled([first, second]);
       screen.rows.act(SECOND, action, CLICK);
       screen.draw();
-      expect([screen.calls.map((call) => call.id), screen.rows.item(SECOND), screen.list.nthOf(SECOND), screen.rows.waits(POLL)]).toEqual([[SECOND], null, 1, false]);
-      screen.rows.act(SECOND, action, { by: "button", clicks: 2 });
-      screen.rows.act(SECOND, action, CLICK);
-      screen.rows.swipeAnswer(SECOND, "1", false, 1);
+      expect([screen.calls.map((call) => call.id), screen.rows.item(SECOND), screen.list.nthOf(SECOND), screen.rows.waits(POLL)]).toEqual([[SECOND], null, 0, true]);
       screen.rows.act(POLL, action, { by: "button", clicks: 2 });
+      screen.rows.act(POLL, action, CLICK);
+      screen.rows.act(POLL, action, MENU);
+      screen.rows.swipeAnswer(POLL, "1", false, 1);
       expect(screen.calls.map((call) => call.id), action.type).toEqual([SECOND]);
+      // Once the row has stood its time it waits no more, and still takes no click from a pointer that has not moved over it since.
+      screen.pass(LIST_SETTLE_MS);
+      expect(screen.rows.waits(POLL)).toBe(false);
+      screen.rows.act(POLL, action, CLICK);
+      expect(screen.calls.map((call) => call.id), action.type).toEqual([SECOND]);
+      screen.hover(POLL);
       screen.rows.act(POLL, action, CLICK);
       expect(screen.calls.map((call) => call.id), action.type).toEqual([SECOND, POLL]);
     }
   });
 
-  // J91: a row whose item left stays where it is, closed, and holds its
-  // place in the list. So the row above it never came to stand anywhere
-  // else: it does not wait, and its press is taken as before; and the closed
-  // row is no row of its item's to the rows' writes, which make nothing on it.
-  it("aRowThatClosesHoldsNoOtherRowAndTakesNothingItself", () => {
+  // J100: a row whose item left by another hand is gone at once too. The row
+  // above it is held as every row that stays is when one leaves; and the row
+  // that left is no row of its item's to the rows' writes, which make
+  // nothing on it.
+  it("aRowThatLeavesByAnotherHandHoldsTheRowsThatStayAndTakesNothingItself", () => {
     const screen = settled([first, second]);
     // hera resolves the last item.
     screen.take([first]);
-    expect([screen.rows.waits(POLL), screen.rows.item(SECOND), screen.list.nthOf(SECOND)]).toEqual([false, null, 0]);
+    expect([screen.rows.waits(POLL), screen.rows.item(SECOND), screen.list.nthOf(SECOND)]).toEqual([true, null, 0]);
     screen.rows.act(SECOND, ANSWER_1, MENU);
     screen.rows.swipeAnswer(SECOND, "1", true, 0);
+    screen.rows.act(POLL, ANSWER_1, MENU);
     expect(screen.calls).toEqual([]);
+    screen.pass(LIST_SETTLE_MS);
+    screen.hover(POLL);
     screen.rows.act(POLL, ANSWER_1, CLICK);
     expect(screen.calls.map((call) => call.id)).toEqual([POLL]);
   });
@@ -549,11 +559,11 @@ describe("a second press where a row stood (U13)", () => {
     await screen.end();
     await new Promise((resolve) => setImmediate(resolve));
     expect([...screen.rows.busy.get()]).toEqual([]);
-    // A row whose own write has it starts none, and no other row waits for it (J91).
+    // A row whose own write took it is gone, and starts none; the row that came up waits its settle time (J100).
     screen.rows.act(POLL, ANSWER_1, CLICK);
     screen.draw();
     screen.rows.run(POLL, MENU, chat);
-    expect([ran, screen.rows.waits(SECOND)]).toEqual([1, false]);
+    expect([ran, screen.rows.waits(SECOND)]).toEqual([1, true]);
   });
 });
 

@@ -127,7 +127,7 @@ describe("the list's stillness after its own rows move (U13)", () => {
     list.update([first, second, third], { ...NO_MARKS, sending: new Set([POLL]) });
     expect(list.model.orderedIds).toEqual([SECOND, THIRD]);
     // At once, and for the whole of the settle time, the rows that moved up take no press that starts a write, by a button, the menu or a swipe.
-    for (const ms of [0, 1, 300, LIST_SETTLE_MS - 1]) {
+    for (const ms of [0, 1, LIST_SETTLE_MS / 2, LIST_SETTLE_MS - 1]) {
       const at = new List();
       at.update([first, second, third]);
       at.pass(5_000);
@@ -179,7 +179,7 @@ describe("the list's stillness after its own rows move (U13)", () => {
     expect([POLL, SECOND].map((id) => [list.waiting(id), list.takes(id, CLICK)])).toEqual([[false, true], [false, true]]);
     // The last row leaves at John's own answer. The rows above it keep their places in the list; at once, and for
     // the whole of the settle time, they take no press that starts a write, by a button, the menu or a swipe.
-    for (const ms of [0, 1, 300, LIST_SETTLE_MS - 1]) {
+    for (const ms of [0, 1, LIST_SETTLE_MS / 2, LIST_SETTLE_MS - 1]) {
       const at = settled([first, second, third]);
       at.update([first, second, third], { ...NO_MARKS, sending: new Set([THIRD]) });
       expect(at.model.orderedIds).toEqual([POLL, SECOND]);
@@ -489,7 +489,7 @@ describe("the list's stillness after its own rows move (U13)", () => {
     // And with the blocks each row is drawn of, where the screen names them: the poll its line and its three options, the notice its line alone.
     expect(placesOf(screen([]), () => 0, writesOf, drawnOf(NO_MARKS)).map((row) => row.blocks)).toEqual([
       JSON.stringify([true, false, first.options!.map((option) => option.label)]), JSON.stringify([true, false, []])]);
-    expect(LIST_SETTLE_MS).toBe(500);
+    expect(LIST_SETTLE_MS).toBe(300);
   });
 });
 
@@ -503,7 +503,7 @@ const NEWER: Partial<Item> = { rev: first.rev + 1, ask: "Drop the staging tables
 // CHANGED_SETTLE_MS, by time alone.
 describe("a row whose version changed under John (U2, U17)", () => {
   it("aRowDrawnAnewForAChangedDigestTakesNoWriteByAnyWayForItsSettleTime", () => {
-    for (const ms of [0, 1, LIST_SETTLE_MS, CHANGED_SETTLE_MS - 1]) {
+    for (const ms of [0, 1, CHANGED_SETTLE_MS / 2, CHANGED_SETTLE_MS - 1]) {
       const list = settled([first, second]);
       expect([list.changed(POLL), list.waiting(POLL)]).toEqual([false, false]);
       list.update([{ ...first, ...NEWER }, second]);
@@ -522,7 +522,7 @@ describe("a row whose version changed under John (U2, U17)", () => {
     list.pass(CHANGED_SETTLE_MS);
     expect([list.changed(POLL), list.waiting(POLL)]).toEqual([false, false]);
     expect([CLICK, MENU, SWIPED, RELEASE, KEY].map((press) => list.takes(POLL, press))).toEqual([true, true, true, true, true]);
-    expect(CHANGED_SETTLE_MS).toBe(1_000);
+    expect(CHANGED_SETTLE_MS).toBe(300);
   });
 
   // A change with the same digest, a mark of the device's own, and a change
@@ -569,39 +569,38 @@ describe("a row whose version changed under John (U2, U17)", () => {
     const list = settled([first, second, third]);
     list.update([{ ...first, ...NEWER }, second, third]);
     expect(list.still.waitsFor(list.now)).toBe(CHANGED_SETTLE_MS);
-    list.pass(700);
+    const most = CHANGED_SETTLE_MS - 100;
+    list.pass(most);
     list.draw();
     expect(list.changed(POLL)).toBe(true);
-    // A second change, 700 ms after the first: the time begins again.
+    // A second change, 100 ms before the first one's time is up: the time begins again.
     list.update([{ ...first, ...NEWER, display_digest: "b".repeat(64) }, second, third]);
-    list.pass(700);
-    expect([list.changed(POLL), list.still.waitsFor(list.now)]).toEqual([true, 300]);
-    // A row that moves meanwhile ends its own wait first, and the screen is drawn again then.
+    list.pass(most);
+    expect([list.changed(POLL), list.still.waitsFor(list.now)]).toEqual([true, 100]);
+    // A row leaves meanwhile, and every row that stays is held from then: the wait that ends first is the one the screen is drawn again at.
     list.update([{ ...first, ...NEWER, display_digest: "b".repeat(64) }, second, third], { ...NO_MARKS, sending: new Set([SECOND]) });
-    list.pass(100);
-    expect(list.still.waitsFor(list.now)).toBe(200);
-    list.pass(200);
-    expect([list.changed(POLL), list.waiting(THIRD), list.still.waitsFor(list.now)]).toEqual([false, true, 200]);
-    list.pass(200);
+    list.pass(50);
+    expect(list.still.waitsFor(list.now)).toBe(50);
+    list.pass(50);
+    expect([list.changed(POLL), list.waiting(THIRD), list.still.waitsFor(list.now)]).toEqual([false, true, LIST_SETTLE_MS - 100]);
+    list.pass(LIST_SETTLE_MS - 100);
     expect([list.waiting(THIRD), list.still.waitsFor(list.now)]).toEqual([false, null]);
-    // A clock set back holds the changed row no longer than its settle time: both of its times begin again, and the place's ends first.
+    // A clock set back holds the changed row no longer than its settle times: both begin again.
     list.update([{ ...first, ...NEWER }, third], { ...NO_MARKS, sending: new Set([SECOND]) });
     list.pass(-60_000);
     list.draw();
-    expect([list.changed(POLL), list.still.waitsFor(list.now)]).toEqual([true, LIST_SETTLE_MS]);
-    list.pass(LIST_SETTLE_MS);
-    expect([list.changed(POLL), list.still.waitsFor(list.now)]).toEqual([true, CHANGED_SETTLE_MS - LIST_SETTLE_MS]);
-    list.pass(CHANGED_SETTLE_MS - LIST_SETTLE_MS);
+    expect([list.changed(POLL), list.still.waitsFor(list.now)]).toEqual([true, Math.min(LIST_SETTLE_MS, CHANGED_SETTLE_MS)]);
+    list.pass(Math.max(LIST_SETTLE_MS, CHANGED_SETTLE_MS));
     expect([list.changed(POLL), list.waiting(POLL), list.still.waitsFor(list.now)]).toEqual([false, false, null]);
   });
 
   // The second review of slice T: a row drawn anew for a changed version
-  // that also moves place within its second, as a row above it leaves or
-  // comes in, stays withheld for the whole second. The move of place begins
-  // the place's own, shorter wait, which is over well before; it does not
-  // take the changed version's time away, or a key would answer the new
-  // words 600 ms after they came.
-  it("aChangedRowThatAlsoMovesPlaceStaysWithheldForTheWholeSecond", () => {
+  // that also moves place within that wait, as a row above it leaves or
+  // comes in, stays withheld for the whole of it. The move of place begins
+  // the place's own wait; it does not take the changed version's time away,
+  // or a key, which no place holds, would answer the new words the moment
+  // the row moved.
+  it("aChangedRowThatAlsoMovesPlaceStaysWithheldForTheWholeOfBothWaits", () => {
     const changedSecond: Item = { ...second, rev: second.rev + 1, ask: "Drop the staging tables too?", display_digest: "c".repeat(64) };
     const PRESSES: RowPress[] = [KEY, { by: "button", clicks: 0 }, MENU, CLICK, SWIPED, RELEASE];
     const moves: [string, Item[], Item[], Item[]][] = [
@@ -612,19 +611,23 @@ describe("a row whose version changed under John (U2, U17)", () => {
       // The version changes at t0.
       list.update(changed);
       expect([list.changed(SECOND), list.drawn.digestMovesOf(SECOND)], name).toEqual([true, 1]);
-      // 400 ms on, the row moves place, and the pointer moves over it there.
-      list.pass(400);
+      // 100 ms on, the row moves place, and the pointer moves over it there.
+      list.pass(100);
       const place = list.still.waitsFor(list.now);
       list.update(moved);
       list.hover(SECOND);
-      expect([place, list.still.waitsFor(list.now)], name).toEqual([CHANGED_SETTLE_MS - 400, LIST_SETTLE_MS]);
-      // At t0 + 999 the place's own wait is long over, and the row is withheld still: no key, no keyboard click, no menu, no button and no swipe.
-      list.pass(CHANGED_SETTLE_MS - 400 - 1);
+      expect([place, list.still.waitsFor(list.now)], name).toEqual([CHANGED_SETTLE_MS - 100, Math.min(CHANGED_SETTLE_MS - 100, LIST_SETTLE_MS)]);
+      // A millisecond before the changed version's time is up, the row is withheld still: no key, no keyboard click, no menu, no button and no swipe.
+      list.pass(CHANGED_SETTLE_MS - 100 - 1);
       list.draw();
       expect([list.changed(SECOND), list.waiting(SECOND), list.still.waitsFor(list.now)], name).toEqual([true, true, 1]);
       expect(PRESSES.map((press) => list.takes(SECOND, press)), name).toEqual(PRESSES.map(() => false));
-      // It is released at t0 + 1,000.
+      // Then the changed version's time is up, and a key, which no place holds, is taken; the place's own wait holds every other way until it is up too.
       list.pass(1);
+      list.draw();
+      expect([list.changed(SECOND), list.waiting(SECOND), list.still.waitsFor(list.now)], name).toEqual([false, true, LIST_SETTLE_MS + 100 - CHANGED_SETTLE_MS]);
+      expect(PRESSES.map((press) => list.takes(SECOND, press)), name).toEqual(PRESSES.map((press) => press.by === "key"));
+      list.pass(LIST_SETTLE_MS + 100 - CHANGED_SETTLE_MS);
       expect([list.changed(SECOND), list.waiting(SECOND), list.still.waitsFor(list.now)], name).toEqual([false, false, null]);
       expect(PRESSES.map((press) => list.takes(SECOND, press)), name).toEqual(PRESSES.map(() => true));
     }
@@ -688,7 +691,7 @@ describe("a row whose writes grow in place (D1)", () => {
   }
 
   it("theAnswersThatTakeOpensPlaceAsARowsTextArrivesAreHeld", () => {
-    for (const ms of [0, 1, 300, LIST_SETTLE_MS - 1]) {
+    for (const ms of [0, 1, LIST_SETTLE_MS / 2, LIST_SETTLE_MS - 1]) {
       const list = waitingForItsText();
       // The text arrives: the same row, at the same place, of the same served digest, drawn with its answers.
       list.copies = new Map([[POSITRON, fetched]]);

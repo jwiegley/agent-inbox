@@ -7,10 +7,11 @@
 // as one value (stream/screen.ts); this file keeps what only a screen has,
 // and tells the session what the screen sees:
 //
-// - one StableStream, the list as it stands while it is shown (J91;
-//   stream/stable.ts): nothing drawn moves, grows, or has anything put above
-//   it; a row that closes or changes stays where it is, inert, and what is
-//   new comes at the end. The screen asks it for a fresh open at John's own
+// - one StableStream, the list as it stands while it is shown (J91, as J100
+//   turned it; stream/stable.ts): no row is sorted into the list or put
+//   above another while John looks at it; a row whose item he has dealt
+//   with, or that closed by another hand, is gone at once, and what is new
+//   comes at the end. The screen asks it for a fresh open at John's own
 //   Refresh, at a change of the filter, when the page is shown again after
 //   it was hidden, and at a purge; and takes of it again once a wait of its
 //   own has had its time;
@@ -98,7 +99,7 @@ import { FilterSheet } from "./FilterSheet";
 import { Group } from "./Group";
 import { ReviewRow } from "./ReviewRow";
 import { ReviewSheet } from "./ReviewSheet";
-import { closedControls, Row, rowControls } from "./Row";
+import { rowControls } from "./Row";
 import { SwipeRow } from "./SwipeRow";
 import type { SwipeSlot } from "./SwipeRow";
 
@@ -311,8 +312,9 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     };
   }, [stream]);
 
-  // John's own Refresh (J91): the list is sorted anew, without its closed
-  // rows, and stands at its top.
+  // John's own Refresh (J91): the list is sorted anew, what came since
+  // into its sections, and stands at its top. Nothing waits on it to be
+  // shown or to go (J100).
   const refresh = (): void => {
     stable.reopen();
     refreshed.value += 1;
@@ -645,6 +647,11 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // it stood, and what came since at the end.
   void refreshed.value;
   void at.value;
+  // Each change the session takes draws the list again, though it moved no
+  // row of the model's: the place kept for a row John has dealt with is let
+  // go of the moment hera's hold on its write is over (stable.ts), and not
+  // at whatever drawing comes next.
+  void signalOf(session.changes).value;
   const reach = signalOf(app.syncState).value.name;
   const screen = streamScreen({
     view, list: stable, local, rowCopies, openGroups: openGroups.value, synced: signalOf(session.synced).value, lastSyncedMs: signalOf(app.connection).value.lastSyncedMs,
@@ -743,10 +750,6 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
 
   const draw = (row: ScreenRow): VNode => {
     switch (row.type) {
-      case "closed":
-        // A closed row is the row as it was last drawn live, every control of it off: nothing swipes it, and nothing of it is pressed.
-        return <Row key={row.key} row={row} kind={row.kind} since={row.since} selected={false} arrived={false} timeZone={timeZone} onOpen={open}
-          controls={closedControls(row, picked !== null)} />;
       case "item": {
         const stored = session.stored(row.itemId);
         // What the row offers without being opened, of the item it is drawn

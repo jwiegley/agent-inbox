@@ -214,6 +214,7 @@ import { DEFAULT_SETTINGS } from "../store/settings";
 import type { Settings, SettingsStore } from "../store/settings";
 import { TIMING_MAX_AGE_MS, TimingLog } from "../store/timing";
 import type { TimingRecord } from "../store/timing";
+import { DealtCounts } from "../stream/dealt";
 import { unheardLine } from "../stream/freshness";
 import { fullSwipeEnabled } from "../stream/fullSwipe";
 import { NO_MARKS } from "../stream/local";
@@ -350,6 +351,8 @@ export class InboxSession {
   readonly timing: TimingLog;
   // The flow's marks and the opened marks, as the stream last took them.
   readonly local = new Cell<LocalState>(NO_MARKS);
+  // hera's counts as John reads them (`counts`): what the page's navigation and its title draw by.
+  readonly shownCounts = new Cell<Counts | null>(null);
   // John's settings: the ones he has not changed until `start` has read the store.
   readonly settings = new Cell<Settings>(DEFAULT_SETTINGS);
   // Whether a row's full swipe answers (S5.6): fullSwipeEnabled over the
@@ -450,6 +453,11 @@ export class InboxSession {
   // The counts and the health hera last sent, or the cache held at the start.
   #counts: Counts | null = null;
   #health: Health | null = null;
+  // The items John has dealt with on this device that hera's counts still
+  // count (J100; stream/dealt.ts), and whether hera's counts have come since
+  // it was last told what the session holds.
+  readonly #dealt = new DealtCounts();
+  #countsHeard = false;
   // The refusals of a chat's send that do not end by themselves, as hera's health and its refusals on this page say
   // them: every chat's model asks it why a send would be refused now, and tells it of each refusal (chat/standing.ts).
   readonly #standing = new StandingRefusals(() => this.#health);
@@ -616,6 +624,7 @@ export class InboxSession {
   async start(snapshot: CacheSnapshot): Promise<void> {
     for (const item of snapshot.items) this.#take(item);
     this.#counts = snapshot.counts;
+    this.shownCounts.set(this.counts);
     this.#health = snapshot.health;
     this.synced.set(snapshot.syncedAt !== null);
     const at = Math.round(this.#now());
@@ -662,7 +671,10 @@ export class InboxSession {
   // as a personal chat (C1.6). The change fails for its caller all the same.
   async changed(change: SyncChange): Promise<void> {
     if (this.#closed) return;
-    if (change.counts !== null) this.#counts = change.counts;
+    if (change.counts !== null) {
+      this.#counts = change.counts;
+      this.#countsHeard = true;
+    }
     if (change.health !== null) this.#health = change.health;
     if (change.resynced) this.#replace(change.snapshots);
     else for (const snapshot of change.snapshots) this.#take(snapshot);
@@ -762,11 +774,15 @@ export class InboxSession {
     return this.#supersessions.get(id) ?? 0;
   }
 
-  // The counts hera last sent, or the cache held at the start; null before
-  // either. The item screen's place in the stream is of their `unread`, and
-  // its pass walks by their unreachable hosts (S5.7, S6.10).
+  // The counts hera last sent, or the cache held at the start, as John reads
+  // them: less the items he has dealt with on this device that they still
+  // count, so that a number changes at his press and not a round trip after
+  // it (J100; stream/dealt.ts). null before either. The item screen's place
+  // in the stream is of their `unread`, and its pass walks by their
+  // unreachable hosts (S5.7, S6.10). `shownCounts` holds the same, for
+  // whoever draws by it: the page's navigation and its title.
   get counts(): Counts | null {
-    return this.#counts;
+    return this.#dealt.of(this.#counts);
   }
 
   // Whether the page may hold Positron text now (C1.6): while it is visible,
@@ -1728,13 +1744,20 @@ export class InboxSession {
       this.local.set({ sending: marks.sending, queued: marks.queued, notSent: marks.notSent, opened: this.#opened,
         sendingLines: marks.sendingLines, reviewLines: marks.reviewLines });
     }
+    // The numbers at his press: an item a write of this device's has just
+    // taken is out of them from now, and one given back is in them again.
+    const heard = this.#countsHeard;
+    this.#countsHeard = false;
+    this.#dealt.note(new Set([...marks.sending, ...marks.queued]), this.#inStream, heard);
+    const counts = this.counts;
+    this.shownCounts.set(counts);
     if (!this.#mayShow) return;
     const local = this.local.get();
     const items = [...this.#inStream.values()];
     const fed = this.#fed;
-    if (fed !== null && fed.counts === this.#counts && fed.health === this.#health && fed.local === local && sameItems(fed.items, items)) return;
-    this.#fed = { items, counts: this.#counts, health: this.#health, local };
-    this.stream.update(items, this.#counts, this.#health, local);
+    if (fed !== null && fed.counts === counts && fed.health === this.#health && fed.local === local && sameItems(fed.items, items)) return;
+    this.#fed = { items, counts, health: this.#health, local };
+    this.stream.update(items, counts, this.#health, local);
     this.#rowsChanged();
   }
 

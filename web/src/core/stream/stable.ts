@@ -1,50 +1,56 @@
 // The list as it stands while it is shown (J91, the owner's ruling of
-// 2026-12-01): what is on the screen for John to press never moves, never
-// changes its size, never has anything put above it, and never changes what
-// it means under his thumb. Whatever is new or changed goes to the end.
+// 2026-12-01, as J100 of 2026-12-02 turned it for the list: "If I have
+// answered something or marked it with a checkmark, or in any other way
+// processed that entry, then it should disappear from being shown in the
+// inbox immediately. It should not be grayed out and kept there").
 //
 // The model says which items are in the stream, sorted into their sections
 // (model.ts). This record takes that once, at a fresh open, and from then
-// on keeps the rows it drew where it drew them:
+// on keeps the order it drew, so that no row is sorted into the list while
+// John looks at it:
 //
-// - A row is drawn once, whole. A Positron item's row is not drawn until
-//   its text is in hand (`ready`), and the list's first drawing waits for
-//   that, and for hera's first word since the page opened (`settled`), for
-//   GATHER_MS at the most, so that the sections come out sorted and nothing
-//   is added to them a moment later. A row that is still not whole
-//   READY_WAIT_MS after it was first seen is drawn as it is, withheld.
+// - A row stands at the place it was first drawn at for as long as its item
+//   is in the stream. It is drawn of its item as that stands now: words
+//   that change, change where the row stands.
+// - A row whose item is in the stream no more is not drawn, at once:
+//   answered here, where the device's own mark takes it at his press;
+//   marked read, left for now or dropped; answered at the terminal,
+//   superseded or withdrawn. So is one whose answer waits in the outbox.
+//   Nothing closed is kept, and the rows under it come up. The list's
+//   stillness holds a press on a row that has just come to its place
+//   (stillness.ts).
+// - Its place is kept while it may come back as it was: while a write of
+//   this device's has it, on its way or queued, and while hera holds that
+//   write, when an Undo gives the item back. Undone, or refused, the row
+//   stands where it stood. Once the item has left for good its place is
+//   forgotten, and should it come back it is an arrival.
 // - An arrival, of any kind, is put after everything drawn, under one head
-//   (`appended`), never into the section it would sort into.
-// - A row whose item left the stream stays where it is, closed: drawn as it
-//   was last drawn, inert, with one line that says what became of it. So
-//   does a row whose item changed in anything the row shows (shapeOf: its
-//   title, the words of its line, its marks' line and its options), and
-//   the new version is put at the end as a row of its own. A
-//   closed row never opens again. A version that differs in nothing the row
-//   shows, as hera's second word on a question it has just read, is taken
-//   where the row stands: the row reads to the letter what it read, and an
-//   answer from it is made on the version hera holds.
-// - A row whose item this device's own write took, on its way or queued, is
-//   pending: drawn as it was, inert, under the write's line. It is live
-//   again in place if the write is undone or refused and the item stands as
-//   it was drawn, and closed once the item has left for good. So is a row
-//   whose item hera reads again or an agent holds, which takes no answer
-//   meanwhile and reads why (the row's `dimmed`): what becomes of it then
-//   closes it, or leaves it as it was.
+//   (`appended`), never into the section it would sort into: the notice of
+//   an answer that was not delivered (J90), a question opened again, an
+//   unreachable host's group, the row of the answers not sent.
+// - A Positron item's row is not put on the list until its text is in hand
+//   (`ready`), and the list's first drawing waits for that, and for hera's
+//   first word since the page opened (`settled`), for GATHER_MS at the most,
+//   so that the sections come out sorted. A row that is still not whole
+//   READY_WAIT_MS after it was first seen is drawn as it is, withheld, and
+//   its text comes into it where it stands. A row whose text is on its way
+//   again, as after hera's next word of its item, is drawn as it was last
+//   drawn meanwhile, so that it does not shrink and grow.
 // - `reopen` is the fresh open: John's own Refresh, his own filter, the page
-//   shown again after it was hidden, and the purge. The next taking sorts
-//   the list anew, without the closed rows.
+//   shown again after it was hidden, the purge, and the idle cover's lift.
+//   The next taking sorts the list anew. A row is its item's, by the item's
+//   id, at every open: one that still stands is the same row.
 //
-// The record presents each row too, since a row's box is what it keeps: a
-// live row in the words of this drawing, and a row that is not live in the
-// words and with the actions it was last drawn live with. Those are held in
-// memory for as long as the row is drawn and no longer; `reopen` lets go of
-// every one, a Positron row's text among them (C1.6).
-import { sameServedDigest } from "../digest";
-import * as L from "../lines";
+// The record presents each row too: in the words of this drawing, with the
+// actions of this drawing. What it keeps of a row between drawings, for one
+// whose text is on its way again, is held in memory for as long as the row
+// is drawn and no longer; `reopen` lets go of every one, a Positron row's
+// text among them (C1.6), and keeps of a row only how many shapes it has
+// been drawn in.
 import type { Item } from "../wire/item";
 import { runOf, SECTIONS } from "./local";
 import type { LocalState, Run, Section } from "./local";
+import { rowId } from "./model";
 import type { StreamKey, StreamRow } from "./model";
 import { presentRow } from "./row";
 import type { RowPresentation } from "./row";
@@ -58,30 +64,27 @@ export const GATHER_MS = 1_500;
 // How long a row that is not whole is kept off the list from when it was first seen, before it is drawn as it is.
 export const READY_WAIT_MS = 3_000;
 
-// How a row stands: live, pending under a write of this device's, or closed for good, each of the last two under its one line.
-export type SlotState = { type: "live" } | { type: "pending"; line: string } | { type: "closed"; line: string };
-
-// An item's row as the list keeps it. `key` is its identity in the list,
-// `{item id}#{n}`, the n-th row this record made for the item; `item` is the
-// item it is drawn from, the one its words are of; `row` and `actions` are
-// what it is drawn of, and `shape` what its box is made by (shapeOf).
+// An item's row as the list draws it. `key` is its identity in the list, its
+// item's id: an item has one row at the most; `nth` counts the shapes the
+// row has been drawn in, 1 for the first, by which a row's menu, the key
+// selection and the list's stillness know that the row is drawn for other
+// words than they were opened, made or pressed on; `item` is the item it is
+// drawn from, the one its words are of; `row` and `actions` are what it is
+// drawn of, and `shape` what its box is made by (shapeOf).
 export interface ItemSlot {
   type: "item"; key: string; id: string; nth: number; item: Item; grouped: boolean; run: Run; row: RowPresentation; actions: RowActions; shape: string;
-  state: SlotState;
-  // Whether the item's answer was queued on this device as the row was first drawn.
-  queued: boolean;
 }
 
-// An unreachable host's group as it was drawn at the fresh open, with its items' rows.
+// An unreachable host's group, with its items' rows.
 export interface GroupSlot { type: "group"; key: string; section: Section; host: string; since: string | null; items: ItemSlot[] }
 
-// The row of the answers not sent: `count` as it stands, and 0 once there are none, when the row stays as it was drawn, closed.
-export interface ReviewSlot { type: "review"; key: string; count: number; drawn: number }
+// The row of the answers not sent, and how many there are.
+export interface ReviewSlot { type: "review"; key: string; count: number }
 
 export type Slot = ItemSlot | GroupSlot | ReviewSlot;
 
-// What the list draws: nothing while it gathers; then each section's rows as
-// frozen at the fresh open, a section with none left out, and after them
+// What the list draws: nothing while it gathers; then each section's rows in
+// the order of the fresh open, a section with none left out, and after them
 // the rows that came since.
 export interface StableRows { gathering: boolean; sections: { section: Section; slots: Slot[] }[]; appended: Slot[] }
 
@@ -93,7 +96,8 @@ export interface StableRows { gathering: boolean; sections: { section: Section; 
 //   asked now, so that what the store holds is what there is to draw;
 // - shown: the copy of an item its row is drawn from (mergeDisplay);
 // - ready: whether an item's row is whole, false while its text is on its way;
-// - stored: the store's snapshot of an item that has left the stream, which holds why.
+// - stored: the store's snapshot of an item that has left the stream, which
+//   says whether hera still holds the write that took it.
 export interface StableInput {
   sections: Record<Section, readonly StreamRow[]>;
   local: LocalState;
@@ -123,68 +127,69 @@ export function shapeOf(row: RowPresentation, actions: RowActions): string {
     own.options.map((action) => (action.type === "answer" ? action.title : action.type)), listed]);
 }
 
-// How long after a row closed its line still follows hera's newest word of its item, where that word is of no state that waits; and how often the
-// list is taken again while a row follows so or waits for a hold's end.
-export const REASON_WAIT_MS = 60_000;
-export const LOOK_AGAIN_MS = 1_000;
+// The order the list keeps: each section's row keys as placed at the fresh open, and the keys of what came since.
+interface Placed { sections: { section: Section; keys: string[] }[]; appended: string[] }
 
 const NOTHING: StableRows = { gathering: true, sections: [], appended: [] };
 
 export class StableStream {
-  // The rows as frozen; null from a reopen until the next taking that draws.
-  #frozen: { sections: { section: Section; slots: Slot[] }[]; appended: Slot[] } | null = null;
+  // The order as placed; null from a reopen until the next taking that draws.
+  #placed: Placed | null = null;
+  // What the last taking drew, by which the keys walk the list.
+  #drawn: StableRows = NOTHING;
   // When the fresh open under way was first asked for; null while none is.
   #askedAt: number | null = null;
   // When each item that is not whole was first seen, by its id.
   readonly #firstSeen = new Map<string, number>();
-  // The rows closed because their item left the stream, whose one line
-  // follows what hera says became of the item (J90): a row this device's own
-  // answer closed is closed at hera's receipt, the reason follows in a later
-  // version, and an answer that is kept and tried again reads so until it is
-  // delivered or its tries end. Each with the time it was closed at: it
-  // follows while hera's word is of a state that waits, and for
-  // REASON_WAIT_MS besides.
-  readonly #following = new Map<ItemSlot, number>();
-  // The rows that are pending though their item has left the stream, since
-  // hera holds the write that took it and an Undo can still bring it back:
-  // looked at again until it cannot.
-  readonly #held = new Set<ItemSlot>();
-  // How many rows were made for each item, by its id.
-  readonly #made = new Map<string, number>();
-  // How many fresh opens there were: the review's row is drawn anew at each.
-  #opens = 0;
+  // Each item's row as last drawn whole, by its id: what a row whose text is on its way again is drawn of meanwhile.
+  readonly #last = new Map<string, ItemSlot>();
+  // How many shapes each drawn item's row has been drawn in, and the last of
+  // them, by the item's id; the shape is null from a reopen until the row is
+  // drawn again, when it is the same row still, whatever it then reads.
+  readonly #shapes = new Map<string, { nth: number; shape: string | null }>();
 
-  // The next taking is a fresh open: the list is sorted anew, without its
-  // closed rows, and every row kept as it was drawn is let go of.
+  // The next taking is a fresh open: the list is sorted anew, and every row
+  // kept as it was drawn is let go of.
   reopen(): void {
-    this.#frozen = null;
+    this.#placed = null;
+    this.#drawn = NOTHING;
     this.#askedAt = null;
     this.#firstSeen.clear();
-    this.#following.clear();
-    this.#held.clear();
+    this.#last.clear();
+    for (const counted of this.#shapes.values()) counted.shape = null;
   }
 
-  // Whether the list is frozen: false from a reopen until a taking has drawn it.
+  // Whether the list has an order: false from a reopen until a taking has drawn it.
   get drawn(): boolean {
-    return this.#frozen !== null;
+    return this.#placed !== null;
   }
 
   // What the list draws, given what the model holds now. At a fresh open it
-  // gathers, and then freezes the model's rows as they stand; after that it
-  // only closes rows in place and puts rows at the end.
+  // gathers, and then places the model's rows as they stand; after that it
+  // draws those of them that the model still has, each at its place, and
+  // puts what is new at the end.
   take(input: StableInput): StableRows {
-    if (this.#frozen === null) {
+    const now = current(input);
+    if (this.#placed === null) {
       this.#askedAt ??= input.nowMs;
       const waited = !(input.nowMs - this.#askedAt < GATHER_MS) || input.nowMs < this.#askedAt;
-      const whole = input.settled && plainItems(input.sections).every((item) => input.ready(item));
+      const whole = input.settled && [...now.rows.values()].every((row) => row.type !== "item" || input.ready(row.item));
       if (!whole && !waited) return NOTHING;
-      this.#frozen = this.#freeze(input);
+      this.#placed = this.#place(now, input);
       this.#askedAt = null;
-    } else this.#follow(this.#frozen, input);
-    // What is handed out is a copy of each row as it stands now: a later taking changes none of it.
-    const frozen = this.#frozen;
-    const copy = (slot: Slot): Slot => (slot.type === "group" ? { ...slot, items: slot.items.map((inner) => ({ ...inner })) } : { ...slot });
-    return { gathering: false, sections: frozen.sections.map((one) => ({ section: one.section, slots: one.slots.map(copy) })), appended: frozen.appended.map(copy) };
+    } else this.#follow(this.#placed, now, input);
+    const placed = this.#placed;
+    const draw = (keys: readonly string[]): Slot[] => keys.flatMap((key) => {
+      const row = now.rows.get(key);
+      return row === undefined ? [] : [this.#slotOf(key, row, input)];
+    });
+    const sections = placed.sections.map(({ section, keys }) => ({ section, slots: draw(keys) })).filter((one) => one.slots.length > 0);
+    this.#drawn = { gathering: false, sections, appended: draw(placed.appended) };
+    // A row that is drawn no more is kept in no form.
+    const standing = new Set(this.#items().map((slot) => slot.id));
+    for (const id of [...this.#last.keys()]) if (!standing.has(id)) this.#last.delete(id);
+    for (const id of [...this.#shapes.keys()]) if (!standing.has(id)) this.#shapes.delete(id);
+    return this.#drawn;
   }
 
   // How long from `nowMs` until a wait of this record has had its time, when
@@ -192,30 +197,29 @@ export class StableStream {
   // the list until it is whole. null while nothing waits.
   waitsFor(nowMs: number): number | null {
     const waits: number[] = [];
-    if (this.#frozen === null && this.#askedAt !== null) waits.push(this.#askedAt + GATHER_MS - nowMs);
+    if (this.#placed === null && this.#askedAt !== null) waits.push(this.#askedAt + GATHER_MS - nowMs);
     for (const seen of this.#firstSeen.values()) waits.push(seen + READY_WAIT_MS - nowMs);
-    // A hold's end and a reason's coming move nothing of the model's that the screen draws by: the list is taken again to see them.
-    if (this.#held.size > 0 || this.#following.size > 0) waits.push(LOOK_AGAIN_MS);
     if (waits.length === 0) return null;
     return Math.max(1, Math.min(...waits));
   }
 
-  // Which row of its item the live or pending row of the item `id` is, 1 for
-  // the first this record made; 0 for an item with no such row. A row's
-  // menu and the key selection are of one row, and go when another stands
-  // for the item (over.ts, selection.ts).
+  // How many shapes the row of the item `id` has been drawn in, 1 for a row
+  // in its first; 0 for an item with no row in the last drawing. A row's
+  // menu and the key selection are of the row as it read when they were
+  // opened and made, and go when it reads otherwise (over.ts, selection.ts).
   nthOf(id: string): number {
-    return this.#standing(id)?.nth ?? 0;
+    return this.#items().find((slot) => slot.id === id)?.nth ?? 0;
   }
 
   // The ids of the items whose rows the keys move through (section 8), in
-  // the order drawn: the live rows, but those of an unreachable host's group
-  // that is drawn closed; a group is open when `openGroups` holds its key.
+  // the order drawn: every item's row, but those of an unreachable host's
+  // group that is drawn closed; a group is open when `openGroups` holds its
+  // key.
   keyedIds(openGroups: ReadonlySet<string>): string[] {
     const ids: string[] = [];
     for (const slot of this.#all()) {
-      if (slot.type === "item" && slot.state.type === "live") ids.push(slot.id);
-      else if (slot.type === "group" && openGroups.has(slot.key)) for (const inner of slot.items) if (inner.state.type === "live") ids.push(inner.id);
+      if (slot.type === "item") ids.push(slot.id);
+      else if (slot.type === "group" && openGroups.has(slot.key)) for (const inner of slot.items) ids.push(inner.id);
     }
     return ids;
   }
@@ -234,8 +238,7 @@ export class StableStream {
 
   // Every row at the list's own level, in the order drawn.
   #all(): Slot[] {
-    const frozen = this.#frozen;
-    return frozen === null ? [] : [...frozen.sections.flatMap((one) => one.slots), ...frozen.appended];
+    return [...this.#drawn.sections.flatMap((one) => one.slots), ...this.#drawn.appended];
   }
 
   // Every item's row, those inside a group among them, in the order drawn.
@@ -243,22 +246,34 @@ export class StableStream {
     return this.#all().flatMap((slot) => (slot.type === "item" ? [slot] : slot.type === "group" ? slot.items : []));
   }
 
-  // The row of the item `id` that is not closed, if any: an item has one at the most.
-  #standing(id: string): ItemSlot | undefined {
-    return this.#items().find((slot) => slot.id === id && slot.state.type !== "closed");
-  }
-
-  // A new row for `item`, drawn from the copy shown of it.
-  #slot(item: Item, grouped: boolean, input: StableInput): ItemSlot {
-    const from = input.shown(item), nth = (this.#made.get(item.id) ?? 0) + 1;
-    this.#made.set(item.id, nth);
+  // The row of `item` as this drawing draws it: of the copy shown of it; or,
+  // while that copy is not whole and the row was drawn whole before, as it
+  // was last drawn, for as long as a row is waited for.
+  #item(item: Item, grouped: boolean, input: StableInput): ItemSlot {
+    const before = this.#last.get(item.id);
+    if (before !== undefined && before.grouped === grouped && !this.#mayDraw(item, input)) return before;
     this.#firstSeen.delete(item.id);
+    const from = input.shown(item);
     const row = presentRow(from, input.local, input.nowMs, input.timeZone), actions = rowActions(from, input.local, input.fullSwipe, grouped);
-    return { type: "item", key: item.id + "#" + String(nth), id: item.id, nth, item: from, grouped, run: runOf(item), row, actions, shape: shapeOf(row, actions),
-      state: { type: "live" }, queued: input.local.queued.has(item.id) };
+    const shape = shapeOf(row, actions), counted = this.#shapes.get(item.id);
+    const nth = counted === undefined ? 1 : counted.shape === null || counted.shape === shape ? counted.nth : counted.nth + 1;
+    this.#shapes.set(item.id, { nth, shape });
+    const slot: ItemSlot = { type: "item", key: item.id, id: item.id, nth, item: from, grouped, run: runOf(item), row, actions, shape };
+    this.#last.set(item.id, slot);
+    return slot;
   }
 
-  // Whether the row of `item` may be drawn at `input.nowMs`: it is whole, or it has been waited for long enough.
+  // The row of the key `key`, which the model has as `row`.
+  #slotOf(key: string, row: StreamRow, input: StableInput): Slot {
+    switch (row.type) {
+      case "item": return this.#item(row.item, false, input);
+      case "unreachable":
+        return { type: "group", key, section: row.section, host: row.host, since: row.since, items: row.items.map((item) => this.#item(item, true, input)) };
+      case "notSent": return { type: "review", key, count: row.count };
+    }
+  }
+
+  // Whether the row of `item` may be drawn of its item at `input.nowMs`: it is whole, or it has been waited for long enough.
   #mayDraw(item: Item, input: StableInput): boolean {
     if (input.ready(item)) return true;
     const seen = this.#firstSeen.get(item.id);
@@ -272,164 +287,70 @@ export class StableStream {
   // The model's rows as they stand, each section's in its order: the fresh
   // open. A row that is not whole yet is left out, and comes at the end
   // once it is (#follow).
-  #freeze(input: StableInput): { sections: { section: Section; slots: Slot[] }[]; appended: Slot[] } {
-    this.#opens += 1;
-    const sections: { section: Section; slots: Slot[] }[] = [];
+  #place(now: Current, input: StableInput): Placed {
+    const sections: { section: Section; keys: string[] }[] = [];
     for (const section of SECTIONS) {
-      const slots: Slot[] = [];
-      for (const row of input.sections[section]) {
-        if (row.type === "notSent") slots.push({ type: "review", key: "not-sent#" + String(this.#opens), count: row.count, drawn: row.count });
-        else if (row.type === "item") {
-          if (this.#mayDraw(row.item, input)) slots.push(this.#slot(row.item, false, input));
-        } else {
-          slots.push({ type: "group", key: "unreachable-" + row.section + "-" + row.host, section: row.section, host: row.host, since: row.since,
-            items: row.items.map((item) => this.#slot(item, true, input)) });
-        }
-      }
-      if (slots.length > 0) sections.push({ section, slots });
+      const keys = now.order[section].filter((key) => {
+        const row = now.rows.get(key);
+        return row !== undefined && (row.type !== "item" || this.#mayDraw(row.item, input));
+      });
+      if (keys.length > 0) sections.push({ section, keys });
     }
     return { sections, appended: [] };
   }
 
-  // What became of each row drawn, and what there is to put at the end.
-  #follow(frozen: { sections: { section: Section; slots: Slot[] }[]; appended: Slot[] }, input: StableInput): void {
-    const plain = new Map<string, Item>(), grouped = new Map<string, { item: Item; host: string }>();
-    let notSent = 0;
+  // What became of each place, and what there is to put at the end.
+  #follow(placed: Placed, now: Current, input: StableInput): void {
+    // A place is kept for a row that is drawn, and for one that may come back as it was; any other is forgotten.
+    const kept = (key: string): boolean => now.rows.has(key) || mayReturn(key, input);
+    for (const one of placed.sections) one.keys = one.keys.filter(kept);
+    placed.appended = placed.appended.filter(kept);
+    const has = new Set([...placed.sections.flatMap((one) => one.keys), ...placed.appended]);
     for (const section of SECTIONS) {
-      for (const row of input.sections[section]) {
-        if (row.type === "item") plain.set(row.item.id, row.item);
-        else if (row.type === "unreachable") for (const item of row.items) grouped.set(item.id, { item, host: row.host });
-        else notSent = row.count;
+      for (const key of now.order[section]) {
+        if (has.has(key)) continue;
+        const row = now.rows.get(key);
+        if (row === undefined || (row.type === "item" && !this.#mayDraw(row.item, input))) continue;
+        placed.appended.push(key);
       }
     }
-    const groupOf = new Map<ItemSlot, GroupSlot>();
-    for (const slot of this.#all()) if (slot.type === "group") for (const inner of slot.items) groupOf.set(inner, slot);
-
-    for (const slot of this.#items()) {
-      const id = slot.id, sending = input.local.sending.has(id), within = groupOf.get(slot);
-      const here = plain.get(id), away = grouped.get(id);
-      if (slot.state.type === "closed") {
-        // Its one line follows what hera says became of its item: other words in the same place. An item that is back in the stream has another
-        // row, and what closes that one is not this row's word.
-        const closedAt = this.#following.get(slot);
-        if (closedAt === undefined) continue;
-        if (here !== undefined || away !== undefined) {
-          this.#following.delete(slot);
-          continue;
-        }
-        const left = input.stored(id), said = saidOf(left);
-        if (said !== null) slot.state = { type: "closed", line: said };
-        if (!waitsOn(left) && input.nowMs - closedAt >= REASON_WAIT_MS) this.#following.delete(slot);
-        continue;
-      }
-      if (within !== undefined) {
-        // A row inside its unreachable host's group stands while its item is on that host, unreachable still.
-        if (away !== undefined && away.host === within.host) this.#redraw(slot, away.item, input);
-        else if (here === undefined && away === undefined) slot.state = { type: "closed", line: this.#gone(slot, sending, input) };
-        else slot.state = { type: "closed", line: L.rowChanged };
-        continue;
-      }
-      if (here === undefined) {
-        if (away !== undefined) slot.state = { type: "closed", line: L.rowUnreachable(away.host) };
-        else if (sending) slot.state = { type: "pending", line: input.local.sendingLines.get(id) ?? L.sending(null) };
-        else if (heldOut(input.stored(id))) {
-          // hera has the write and holds it, the item out of the stream: the row waits on under the write's own line, and is live again where it
-          // stands if the write is undone.
-          slot.state = { type: "pending", line: slot.state.type === "pending" ? slot.state.line : L.rowHeld };
-          this.#held.add(slot);
-        } else slot.state = { type: "closed", line: this.#gone(slot, false, input) };
-        if (slot.state.type !== "pending") this.#held.delete(slot);
-        continue;
-      }
-      this.#held.delete(slot);
-      const from = input.shown(here);
-      // The item's text is on its way again, as after each revision of a Positron item: the row stands as it was drawn until the text is in hand,
-      // and what it then shows says whether it changed.
-      if (!input.ready(here)) continue;
-      const row = presentRow(from, input.local, input.nowMs, input.timeZone), actions = rowActions(from, input.local, input.fullSwipe, false);
-      if (shapeOf(row, actions) === slot.shape) {
-        slot.item = from;
-        slot.row = row;
-        slot.actions = actions;
-        // The run is a mark of the row's, which takes no room (base.css): it follows hera's word where the row stands.
-        slot.run = runOf(here);
-        slot.state = { type: "live" };
-      } else if (input.local.queued.has(id) && !slot.queued && sameServedDigest(from, slot.item)) {
-        slot.state = { type: "pending", line: input.local.reviewLines.get(id) ?? L.queued };
-      } else if (row.dimmed !== null && slot.row.dimmed === null) {
-        // The item is in a state that takes no answer and that hera will end, as one being read again after its
-        // terminal changed: the row waits where it stands, under that state's own words, for what becomes of it.
-        slot.state = { type: "pending", line: row.dimmed };
-      } else {
-        slot.state = { type: "closed", line: sameServedDigest(from, slot.item) && slot.item.withheld && !from.withheld ? L.rowTextAtEnd : L.rowChanged };
-      }
-    }
-
-    // An item of the stream with no row that stands for it comes at the end, once its row is whole. One on an unreachable host has nothing to offer, and none.
-    for (const [id, item] of plain) {
-      if (this.#standing(id) !== undefined) continue;
-      if (this.#mayDraw(item, input)) frozen.appended.push(this.#slot(item, false, input));
-    }
-    for (const id of [...this.#firstSeen.keys()]) if (!plain.has(id)) this.#firstSeen.delete(id);
-
-    // The answers not sent: their row's count follows, a row comes at the end where none stands, and a row with none left stays as it was drawn.
-    const review = this.#all().find((slot): slot is ReviewSlot => slot.type === "review" && slot.count > 0);
-    if (review !== undefined) {
-      review.count = notSent;
-      if (notSent > 0) review.drawn = notSent;
-    } else if (notSent > 0) frozen.appended.push({ type: "review", key: "not-sent#" + String(this.#opens) + "+" + String(frozen.appended.length), count: notSent, drawn: notSent });
-  }
-
-  // A row inside a group, drawn again in the words of this drawing where that leaves its box as it is.
-  #redraw(slot: ItemSlot, item: Item, input: StableInput): void {
-    const from = input.shown(item);
-    const row = presentRow(from, input.local, input.nowMs, input.timeZone), actions = rowActions(from, input.local, input.fullSwipe, true);
-    if (shapeOf(row, actions) !== slot.shape) {
-      slot.state = { type: "closed", line: L.rowChanged };
-      return;
-    }
-    slot.item = from;
-    slot.row = row;
-    slot.actions = actions;
-    slot.run = runOf(item);
-  }
-
-  // The line of a row whose item has left the stream: why, as hera wrote it;
-  // else the line of this device's own write that took it; else that it is closed.
-  #gone(slot: ItemSlot, sending: boolean, input: StableInput): string {
-    if (sending) return input.local.sendingLines.get(slot.id) ?? L.sending(null);
-    this.#following.set(slot, input.nowMs);
-    const said = saidOf(input.stored(slot.id));
-    if (said !== null) return said;
-    // The line of the write that took it says what became of it; the line of a hold that waits says so no more.
-    return slot.state.type === "pending" && slot.state.line !== L.rowHeld ? slot.state.line : L.rowClosed;
+    // An item that has a row no more is waited for no more.
+    for (const id of [...this.#firstSeen.keys()]) if (now.rows.get(id)?.type !== "item") this.#firstSeen.delete(id);
   }
 }
 
-// Whether `left`, the newest snapshot of an item that is out of the stream, says that hera holds the write which took it: the write is not applied
-// yet, and an Undo brings the item back as it was.
-function heldOut(left: Item | null): boolean {
+// The model's rows that the list may draw now: each by its key, and each section's keys in the model's order.
+interface Current { rows: Map<string, StreamRow>; order: Record<Section, string[]> }
+
+// What the model has to draw: its rows by their keys (rowId), but an item
+// whose answer waits in the outbox, which John has dealt with as he has
+// with one on its way (J100), and a group that is left with no item so.
+function current(input: StableInput): Current {
+  const rows = new Map<string, StreamRow>(), order: Record<Section, string[]> = { questions: [], chats: [], notices: [] };
+  const waits = (item: Item): boolean => input.local.queued.has(item.id);
+  for (const section of SECTIONS) {
+    for (const row of input.sections[section]) {
+      let drawn: StreamRow = row;
+      if (row.type === "item" && waits(row.item)) continue;
+      if (row.type === "unreachable") {
+        const items = row.items.filter((item) => !waits(item));
+        if (items.length === 0) continue;
+        drawn = { ...row, items };
+      }
+      const key = rowId(drawn);
+      rows.set(key, drawn);
+      order[section].push(key);
+    }
+  }
+  return { rows, order };
+}
+
+// Whether the row of the key `key`, which the model has no more, may come
+// back as it was: a write of this device's has its item, on its way or
+// queued, or hera holds that write still, out of the stream, when an Undo
+// gives the item back (C1.4). Its place is kept meanwhile.
+function mayReturn(key: string, input: StableInput): boolean {
+  if (input.local.sending.has(key) || input.local.queued.has(key)) return true;
+  const left = input.stored(key);
   return left !== null && left.stream === null && (left.state === "held" || left.state === "sending");
-}
-
-// What hera's newest snapshot of an item that is out of the stream says became of it, in hera's own words: its reason's (C1.5), else its
-// answer's receipt's (C11.2), which for an answer that is kept reads `Answered 1, not delivered yet: ...; trying again` (J90). A held answer's
-// receipt names an Undo that a closed row has not, and is not read. Null where the snapshot says neither.
-function saidOf(left: Item | null): string | null {
-  if (left === null) return null;
-  const reason = left.reason?.text ?? "";
-  if (reason !== "") return reason;
-  const receipt = left.state === "held" ? "" : left.answer?.receipt.text ?? "";
-  return receipt === "" ? null : receipt;
-}
-
-// Whether the snapshot is of a state that is not the item's last out of the stream: hera holds the write, is sending it, keeps the answer to
-// try it again (`delivering`, J90), or waits for its confirmation. Its word may change without anything the screen is drawn by moving.
-function waitsOn(left: Item | null): boolean {
-  return left !== null && left.stream === null && ["held", "sending", "delivering", "awaiting_confirmation"].includes(left.state);
-}
-
-// The items the model's rows give a row of their own at the list's level, in order: those in no unreachable host's group.
-function plainItems(sections: Record<Section, readonly StreamRow[]>): Item[] {
-  return SECTIONS.flatMap((section) => sections[section]).flatMap((row) => (row.type === "item" ? [row.item] : []));
 }

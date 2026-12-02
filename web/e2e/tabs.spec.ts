@@ -32,7 +32,7 @@ import { readEnv } from "./support/env";
 import { answerMenuInThePane, declare, MENU_OPEN, openForm, paneHolds, paneText, scan, STRICT_TAKEN, times, typedIn, typedOnce } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
-  answersOf, answerWaits, backToTheStream, closedRowOf, goOffline, goOnline, HOLD_S, holdPointer, live, member, open, openStream, option, outbox, question,
+  answersOf, answerWaits, backToTheStream, goOffline, goOnline, HOLD_S, holdPointer, live, member, open, openStream, option, outbox, question,
   queuedMark, RECORDED_WAIT_MS, refreshList, ROW_WAIT_MS, rowOf, sectionOf, setVisibility, stopClock, takeCutLines, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import { holdBack, lose } from "./support/parity";
@@ -149,8 +149,8 @@ test("theGatewayTakesOneRequestForAnAnswerQueuedInTwoTabs", async ({ page, secon
   const mine = question(page, "dev-menu"), others = question(second, "dev-menu");
   await expect(mine).toBeVisible({ timeout: ROW_WAIT_MS });
   await expect(others).toBeVisible({ timeout: ROW_WAIT_MS });
-  // The card is made twice (the gateway's own), and a row whose question hera words again is closed where it stood,
-  // its new version at the list's end (J91): the row that is followed is the one that stands once that is over.
+  // The card is made twice (the gateway's own), and a row whose question hera words again reads the new words
+  // where it stands (J100): the row is followed once that is over.
   await page.waitForTimeout(SECOND_WORD_MS);
 
   // Both tabs lose hera: the cut is the context's, and each page's open stream ends.
@@ -165,13 +165,8 @@ test("theGatewayTakesOneRequestForAnAnswerQueuedInTwoTabs", async ({ page, secon
   expect(entry).toMatchObject({ kind: "answer", target: id, key: "1" });
   await backToTheStream(page);
   await answerWaits(page, id);
-  // The second tab reads the one database. Its row stands where it stood (J91), every control of it off, under the
-  // line that says the answer waits: it offers none.
-  const waiting = closedRowOf(second, id);
-  await expect(waiting, "the second tab's row of the question").toHaveAttribute("data-pending", "true", { timeout: SECOND_TAB_MS });
-  await expect(waiting.getByTestId("row-closed-line")).toHaveText(QUEUED);
-  await expect(waiting.locator("button:not([disabled])"), "the controls the second tab's row offers").toHaveCount(0);
-  await expect(others).toHaveCount(0);
+  // The second tab reads the one database: the question is answered there too, and has no row (J100).
+  await expect(others, "the second tab's row of the question").toHaveCount(0, { timeout: SECOND_TAB_MS });
   expect(await outbox(second), "the second tab's outbox is the first's").toEqual([entry]);
   expect(seen.bodies("POST", "/answer"), "nothing is sent while hera cannot be reached").toEqual([]);
 
@@ -181,18 +176,9 @@ test("theGatewayTakesOneRequestForAnAnswerQueuedInTwoTabs", async ({ page, secon
   expect(seen.bodies("POST", "/answer")).toEqual([
     expect.objectContaining({ answer_id: member(entry, "id"), choice: "1", given_at: member(entry, "given_at"), outbox: true }),
   ]);
-  // Neither page offers the question any more, and neither keeps the answer: in each the row is closed where it
-  // stood, and waits for nothing. The first tab drew its row anew, marked `queued`, when John came back to the
-  // list: where that mark went before hera's word of the answer came, the row is closed as changed, and the
-  // question's row stood at the list's end for that moment, which is closed there in its turn.
+  // Neither page offers the question any more, and neither keeps the answer.
   await expect(mine).toHaveCount(0, { timeout: RECORDED_WAIT_MS });
   await expect(others).toHaveCount(0, { timeout: RECORDED_WAIT_MS });
-  for (const tab of [page, second]) {
-    await expect(closedRowOf(tab, id).last()).toBeVisible();
-    await expect(tab.locator('[data-testid="row-closed"][data-closed="' + id + '"][data-pending="true"]'), "the rows of the question that wait still")
-      .toHaveCount(0, { timeout: RECORDED_WAIT_MS });
-  }
-  await expect(waiting, "the second tab's row, the one it ever drew of the question").toHaveCount(1);
   await expect.poll(() => outbox(page), "the outbox once the answer has gone").toEqual([]);
   // The pane took the answer once: its menu is answered, and nothing was typed after it.
   await paneHolds("dev-menu", STRICT_TAKEN);
