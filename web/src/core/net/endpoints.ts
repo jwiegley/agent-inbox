@@ -61,8 +61,8 @@ import { decodeRouterApproved, decodeRouterReview } from "../wire/review";
 import type { RouterApproved, RouterReview } from "../wire/review";
 import { decodeSyncResponse } from "../wire/sync";
 import type { SyncResponse } from "../wire/sync";
-import { decodeChatOpened, decodeHoldAccepted, decodeHoldCancelled, decodeItemResponse, decodeItemsResponse } from "../wire/writes";
-import type { ChatOpened, HoldAccepted, HoldCancelled, ItemResponse, ItemsResponse } from "../wire/writes";
+import { decodeChatOpened, decodeHoldAccepted, decodeHoldCancelled, decodeItemResponse, decodeItemsResponse, decodeRedelivered } from "../wire/writes";
+import type { ChatOpened, HoldAccepted, HoldCancelled, ItemResponse, ItemsResponse, Redelivered } from "../wire/writes";
 
 // The key id a call signs under (C4.4). A web device has one key, so this
 // names no key, only the id: `sig` is <device>.sig, every call but a pairing;
@@ -398,6 +398,25 @@ export function openChat(itemId: string, writeId: string = newUuid()): Endpoint<
     signWith: "sig",
     journal: writeJournal(writeId),
     decode: (answer) => decodeChatOpened(answer),
+  };
+}
+
+// `POST /v1/items/{notice_id}/redeliver` and `.../reanswer` (C8.21; J90):
+// the two acts of the notice of an answer that was not delivered, each
+// John's own. `redeliver` has hera keep the same answer and try it again;
+// `reanswer` opens the question again, to be answered differently. Neither
+// types anything by itself, so neither is held: the body is the write's own
+// `writeId` and nothing else (C3.1), and the answer is a 200 that names the
+// question and the state the act left it in.
+export function redeliver(noticeId: string, act: "redeliver" | "reanswer", writeId: string = newUuid()): Endpoint<Redelivered> {
+  return {
+    method: "POST",
+    path: "/v1/items/" + itemIdOf(noticeId) + "/" + act,
+    query: [],
+    body: written({}, writeId),
+    signWith: "sig",
+    journal: writeJournal(writeId),
+    decode: (answer) => decodeRedelivered(answer),
   };
 }
 

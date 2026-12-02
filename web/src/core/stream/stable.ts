@@ -123,8 +123,8 @@ export function shapeOf(row: RowPresentation, actions: RowActions): string {
     own.options.map((action) => (action.type === "answer" ? action.title : action.type)), listed]);
 }
 
-// How long after a row closed with no reason of hera's its reason is still looked for, and how often the list is taken again while a row waits for
-// one or for a hold's end.
+// How long after a row closed its line still follows hera's newest word of its item, where that word is of no state that waits; and how often the
+// list is taken again while a row follows so or waits for a hold's end.
 export const REASON_WAIT_MS = 60_000;
 export const LOOK_AGAIN_MS = 1_000;
 
@@ -137,11 +137,14 @@ export class StableStream {
   #askedAt: number | null = null;
   // When each item that is not whole was first seen, by its id.
   readonly #firstSeen = new Map<string, number>();
-  // The rows closed before hera's reason for it was in hand, which read
-  // `Closed` until it is: a row this device's own answer closed is closed at
-  // hera's receipt, and the reason follows in the item's last version.
-  // Each with the time it was closed at: it is looked at again for REASON_WAIT_MS.
-  readonly #unreasoned = new Map<ItemSlot, number>();
+  // The rows closed because their item left the stream, whose one line
+  // follows what hera says became of the item (J90): a row this device's own
+  // answer closed is closed at hera's receipt, the reason follows in a later
+  // version, and an answer that is kept and tried again reads so until it is
+  // delivered or its tries end. Each with the time it was closed at: it
+  // follows while hera's word is of a state that waits, and for
+  // REASON_WAIT_MS besides.
+  readonly #following = new Map<ItemSlot, number>();
   // The rows that are pending though their item has left the stream, since
   // hera holds the write that took it and an Undo can still bring it back:
   // looked at again until it cannot.
@@ -157,7 +160,7 @@ export class StableStream {
     this.#frozen = null;
     this.#askedAt = null;
     this.#firstSeen.clear();
-    this.#unreasoned.clear();
+    this.#following.clear();
     this.#held.clear();
   }
 
@@ -192,7 +195,7 @@ export class StableStream {
     if (this.#frozen === null && this.#askedAt !== null) waits.push(this.#askedAt + GATHER_MS - nowMs);
     for (const seen of this.#firstSeen.values()) waits.push(seen + READY_WAIT_MS - nowMs);
     // A hold's end and a reason's coming move nothing of the model's that the screen draws by: the list is taken again to see them.
-    if (this.#held.size > 0 || this.#unreasoned.size > 0) waits.push(LOOK_AGAIN_MS);
+    if (this.#held.size > 0 || this.#following.size > 0) waits.push(LOOK_AGAIN_MS);
     if (waits.length === 0) return null;
     return Math.max(1, Math.min(...waits));
   }
@@ -306,17 +309,17 @@ export class StableStream {
       const id = slot.id, sending = input.local.sending.has(id), within = groupOf.get(slot);
       const here = plain.get(id), away = grouped.get(id);
       if (slot.state.type === "closed") {
-        // Its one line takes hera's reason once that is in hand: other words in the same place. An item that is back in the stream has another row,
-        // and what closes that one is not this row's reason.
-        const closedAt = this.#unreasoned.get(slot);
-        if (here !== undefined || away !== undefined || (closedAt !== undefined && input.nowMs - closedAt >= REASON_WAIT_MS)) this.#unreasoned.delete(slot);
-        else if (closedAt !== undefined) {
-          const reason = input.stored(id)?.reason?.text ?? "";
-          if (reason !== "") {
-            slot.state = { type: "closed", line: reason };
-            this.#unreasoned.delete(slot);
-          }
+        // Its one line follows what hera says became of its item: other words in the same place. An item that is back in the stream has another
+        // row, and what closes that one is not this row's word.
+        const closedAt = this.#following.get(slot);
+        if (closedAt === undefined) continue;
+        if (here !== undefined || away !== undefined) {
+          this.#following.delete(slot);
+          continue;
         }
+        const left = input.stored(id), said = saidOf(left);
+        if (said !== null) slot.state = { type: "closed", line: said };
+        if (!waitsOn(left) && input.nowMs - closedAt >= REASON_WAIT_MS) this.#following.delete(slot);
         continue;
       }
       if (within !== undefined) {
@@ -395,9 +398,9 @@ export class StableStream {
   // else the line of this device's own write that took it; else that it is closed.
   #gone(slot: ItemSlot, sending: boolean, input: StableInput): string {
     if (sending) return input.local.sendingLines.get(slot.id) ?? L.sending(null);
-    const reason = input.stored(slot.id)?.reason?.text ?? "";
-    if (reason !== "") return reason;
-    this.#unreasoned.set(slot, input.nowMs);
+    this.#following.set(slot, input.nowMs);
+    const said = saidOf(input.stored(slot.id));
+    if (said !== null) return said;
     // The line of the write that took it says what became of it; the line of a hold that waits says so no more.
     return slot.state.type === "pending" && slot.state.line !== L.rowHeld ? slot.state.line : L.rowClosed;
   }
@@ -407,6 +410,23 @@ export class StableStream {
 // yet, and an Undo brings the item back as it was (the model's `awaitingReturn` reads the same two states).
 function heldOut(left: Item | null): boolean {
   return left !== null && left.stream === null && (left.state === "held" || left.state === "sending");
+}
+
+// What hera's newest snapshot of an item that is out of the stream says became of it, in hera's own words: its reason's (C1.5), else its
+// answer's receipt's (C11.2), which for an answer that is kept reads `Answered 1, not delivered yet: ...; trying again` (J90). A held answer's
+// receipt names an Undo that a closed row has not, and is not read. Null where the snapshot says neither.
+function saidOf(left: Item | null): string | null {
+  if (left === null) return null;
+  const reason = left.reason?.text ?? "";
+  if (reason !== "") return reason;
+  const receipt = left.state === "held" ? "" : left.answer?.receipt.text ?? "";
+  return receipt === "" ? null : receipt;
+}
+
+// Whether the snapshot is of a state that is not the item's last out of the stream: hera holds the write, is sending it, keeps the answer to
+// try it again (`delivering`, J90), or waits for its confirmation. Its word may change without anything the screen is drawn by moving.
+function waitsOn(left: Item | null): boolean {
+  return left !== null && left.stream === null && ["held", "sending", "delivering", "awaiting_confirmation"].includes(left.state);
 }
 
 // The items the model's rows give a row of their own at the list's level, in order: those in no unreachable host's group.

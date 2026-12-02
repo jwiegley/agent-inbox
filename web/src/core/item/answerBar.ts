@@ -70,7 +70,9 @@ export function typeSizeFor(rootFontPx: number): TypeSize {
 //   bar would lay them out, with More, which answers nothing (S6.4, C1.2).
 // - needsPane: no answers: `Answer in the pane`, with `reason`, the Pane
 //   button and Not a question (S6.4).
-// - notice: Next, and Chat where the session can take one (S6.4).
+// - notice: Next, and Chat where the session can take one (S6.4). The notice
+//   of an answer that was not delivered (C8.21; J90) has `undelivered` too,
+//   and only it: the question's words and the answer, over its two acts.
 // - settled: an item still in the stream whose answer has settled where John
 //   must look, or that is being read again; or an item whose write is on its
 //   way, or whose answer waits in the outbox, by the device's own marks: the
@@ -85,8 +87,34 @@ export type AnswerBar =
   | { type: "options"; buttons: OptionButton[]; moreSheet: OptionButton[] | null; reply: EscapeButton | null; chat: EscapeButton | null;
       more: EscapeButton | null; style: PanelStyle; armed: boolean; submit?: true }
   | { type: "stewardNotReady"; reason: string; buttons: OptionButton[]; more: EscapeButton | null; style: PanelStyle }
-  | { type: "needsPane"; reason: string } | { type: "notice"; chat: EscapeButton | null } | { type: "settled"; line: string }
+  | { type: "needsPane"; reason: string } | { type: "notice"; chat: EscapeButton | null; undelivered?: Undelivered }
+  | { type: "settled"; line: string }
   | { type: "resolved"; line: string } | { type: "changed" } | { type: "loading" };
+
+// What the notice of an answer that was not delivered shows over its two
+// acts, Try again and Answer differently (C8.21; J90). The notice itself
+// holds no word of the question: it names the item it is about, and the
+// words are that item's own, read under that item's own rules (C1.6).
+export interface Undelivered {
+  // The question's words; null where the device holds no copy of the question with its text, and the notice's own line is then all there is.
+  question: string | null;
+  // The key of the answer that was not delivered, `(text)` for John's own words; null for a notice that names none.
+  key: string | null;
+  // The label of the option of that key, where the question's copy has one.
+  label: string | null;
+}
+
+// What `notice` shows of the answer it is about, with `about` the copy the
+// device holds of the question, or null: nothing for any other notice. A
+// copy of another item, and one whose text is withheld, give no words.
+function undeliveredOf(notice: Item, about: Item | null): Undelivered | null {
+  if (notice.notice_action !== "undelivered") return null;
+  const named = notice.about;
+  if (named === null) return { question: null, key: null, label: null };
+  const question = about !== null && about.id === named.item_id && !about.withheld ? about : null;
+  const option = question?.options?.find((candidate) => candidate.key === named.key);
+  return { question: question?.ask ?? null, key: named.key, label: option?.label ?? null };
+}
 
 // `option` as a button that shows `detail`. An option without a label shows its key.
 export function optionButton(option: ItemOption, detail: string | null): OptionButton {
@@ -204,7 +232,9 @@ function settledLine(item: Item): string {
 //    on its receipt's line. Being re-read: `settled`, on `Changed in the
 //    pane: re-reading`.
 // 5. A notice: `notice`, with its Chat, enabled as rule 8 enables an options
-//    bar's.
+//    bar's. The notice of an answer that was not delivered has what it is
+//    about with it, from `about`, the copy the device holds of the question
+//    it names, null where it holds none (C8.21; J90).
 // 6. A steward question whose options are all disabled: `stewardNotReady`,
 //    under its first option's reason, in the style its options would take.
 // 7. Queued, in place of the answers the item would otherwise offer: one in
@@ -229,7 +259,7 @@ function settledLine(item: Item): string {
 //    `Needs the pane for now`; a disabled one keeps the gateway's reason. A
 //    `via` outside the escape's own list is a value this build does not
 //    know, which rule 3 has sent to the pane.
-export function answerBar(item: Item, shownVersion: Item | null, size: TypeSize, local: LocalState): AnswerBar {
+export function answerBar(item: Item, shownVersion: Item | null, size: TypeSize, local: LocalState, about: Item | null = null): AnswerBar {
   if (local.sending.has(item.id))
     return { type: "settled", line: local.sendingLines.get(item.id) ?? L.sending(appAnswerOnItsWay(item)?.choice ?? null) };
   if (item.stream === null) return { type: "resolved", line: settledLine(item) };
@@ -242,7 +272,10 @@ export function answerBar(item: Item, shownVersion: Item | null, size: TypeSize,
   }
   if (item.state === "uncertain" || item.state === "not_applied") return { type: "settled", line: settledLine(item) };
   if (item.marks.rereading) return { type: "settled", line: L.changedInThePane };
-  if (item.kind === "notice") return { type: "notice", chat: chatButton(item) };
+  if (item.kind === "notice") {
+    const undelivered = undeliveredOf(item, about);
+    return { type: "notice", chat: chatButton(item), ...(undelivered === null ? {} : { undelivered }) };
+  }
 
   const options = item.options ?? [];
   const isSteward = item.source === "steward";

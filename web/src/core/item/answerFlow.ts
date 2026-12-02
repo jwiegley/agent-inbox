@@ -177,7 +177,8 @@ import * as L from "../lines";
 import { GatewayError } from "../net/client";
 import type { GatewayClient } from "../net/client";
 import { answer as answerCall, answerBody, cancelHold, chatDone, drop as dropCall, heldChat as heldChatCall, heldChatBody, markRead, markReadBatch,
-  more as moreCall, openChat as openChatCall, postMessage, readItem, reply as replyCall, replyBody, typeDigest, undoDecision } from "../net/endpoints";
+  more as moreCall, openChat as openChatCall, postMessage, readItem, redeliver as redeliverCall, reply as replyCall, replyBody, typeDigest,
+  undoDecision } from "../net/endpoints";
 import type { AnswerParts, AnswerPath, Endpoint } from "../net/endpoints";
 import { Cell } from "../observe";
 import { LOCK_OUTBOX } from "../ports";
@@ -235,6 +236,8 @@ export interface HeldChat { result: FlowResult; chatId: string | null; asksComma
 // `discussion`): the chat hera names, or why there is none, the device's own
 // line or hera's `error.reason` as it stands.
 export type OpenedChat = { type: "opened"; chatId: string } | { type: "refused"; line: string };
+// What an act of a not-delivered notice came to (C8.21): hera took it, and names the question and the state it is now in; or a refusal's line.
+export type Redelivery = { type: "done"; itemId: string; state: string } | { type: "refused"; line: string };
 
 // A held write other than an answer (S6.6, C3.3, C3.4). `readBatch`, `done`,
 // `digest`, `unread` and `undoDecision` name what they act on; the others
@@ -338,8 +341,13 @@ export interface FlowDeps { client: Pick<GatewayClient, "call">; outbox: Outbox;
   heldAsPositron?: (chatId: string) => Promise<boolean>; channel?: ChannelPort }
 
 // The receipt states an answer settles in (C1.2): every state after `sending`.
+// Since J90 they include `retrying` and `undelivered` (C8.21): an answer that
+// could not be delivered is hera's to keep and to try again, so the device's
+// write is over, its mark and its Undo with it, and the receipt's line passes
+// once; what becomes of the answer afterwards is the item's own to say, on
+// its row and its screen, by the receipt hera serves then.
 const FINAL_RECEIPTS: ReadonlySet<string> = new Set(["recorded", "awaiting_confirmation", "unconfirmed", "uncertain", "refused", "sent", "applied",
-  "not_applied", "dropped", "cancelled"]);
+  "not_applied", "dropped", "cancelled", "retrying", "undelivered"]);
 
 // How long after an answer's request began a sync must have been served for
 // its item, shown without that answer, to say hera never took it: a sync
@@ -455,7 +463,8 @@ function textFormOf(item: Item): SheetForm | null {
 function toneOf(receipt: Receipt): StripTone {
   const state = receipt.state;
   if (state === "recorded" || state === "applied" || isChosenStep(receipt)) return "success";
-  return state === "unconfirmed" || state === "uncertain" ? "warning" : "neutral";
+  // An answer that was not delivered (C8.21) is said as a warning, kept and tried again or given up on: it is John's to know of.
+  return state === "unconfirmed" || state === "uncertain" || state === "retrying" || state === "undelivered" ? "warning" : "neutral";
 }
 
 // Whether `receipt` is of one question of a session's own call of several,
@@ -1164,6 +1173,35 @@ export class AnswerFlow {
     switch (reply.type) {
       case "accepted":
         return { type: "opened", chatId: reply.value.chat_id };
+      case "refused":
+        return refused(reply.refusal.error.reason);
+      case "unreadable":
+      case "lost":
+        return refused(OFFLINE_LINE);
+      case "unsent":
+        return refused(unsentLine(reply, L.answerInThePane));
+      case "dropped":
+        return refused(L.deviceRevoked);
+    }
+  }
+
+  // An act of the notice of an answer that was not delivered (C8.21; J90):
+  // `redeliver`, Try again, has hera keep the same answer and try it anew;
+  // `reanswer`, Answer differently, opens the question again. Each is John's
+  // own press on the notice, and types nothing by itself: nothing is held,
+  // so there is no hold, no Undo, no strip and no mark, and the line of a
+  // refusal is the screen's that asked, as an opened chat's is. An item
+  // that is no such notice is refused before anything is sent. hera's
+  // refusal is its `error.reason`, as it stands: `item_changed` where the
+  // question is undelivered no more, `not_found` for a notice that has gone;
+  // a call that gets no answer, or one that cannot be read, is `Offline`.
+  async redeliver(notice: Item, act: "redeliver" | "reanswer"): Promise<Redelivery> {
+    if (this.#closed) return refused(L.deviceRevoked);
+    if (notice.kind !== "notice" || notice.notice_action !== "undelivered" || hasUnknownValues(notice)) return refused(L.answerInThePane);
+    const reply = await this.call(() => redeliverCall(notice.id, act));
+    switch (reply.type) {
+      case "accepted":
+        return { type: "done", itemId: reply.value.item_id, state: reply.value.state };
       case "refused":
         return refused(reply.refusal.error.reason);
       case "unreadable":

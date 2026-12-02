@@ -543,6 +543,25 @@ export const dropQuestion = "Drop";
 // Lines.swift.
 export const next = "Next";
 
+// J90 (C8.21): the two acts of the notice of an answer that was not
+// delivered. Try again has hera keep the same answer and try it anew;
+// Answer differently opens the question again.
+export const tryAgain = "Try again";
+export const answerDifferently = "Answer differently";
+
+// J90: what the passing line reads once hera took each act. The question
+// opened again is an arrival in the list (J91), and never a screen that
+// comes by itself, so the line says where it is.
+export const tryingAgain = "Trying again";
+export const openAgain = "Open again: the question is at the end of the list";
+
+// J90: the answer that was not delivered, under its question's words on its
+// notice: the option's key and, where the question's own copy gives one, its
+// label. A typed answer's key reads `(text)` and has no label.
+export function yourAnswer(key: string, label: string | null): string {
+  return "Your answer: " + key + (label === null || label === key ? "" : " \u00B7 " + label);
+}
+
 // Lines.swift.
 export const context = "Context";
 

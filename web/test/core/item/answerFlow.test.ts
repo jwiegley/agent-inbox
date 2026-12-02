@@ -795,6 +795,9 @@ describe("AnswerFlowContractTests.swift", () => {
       ["awaiting_confirmation", "Sent; the display has not caught up", "neutral"], ["refused", "Not sent: item changed", "neutral"],
       ["not_applied", "Default applied 17:00Z: hold; your 1 was not applied", "neutral"],
       ["dropped", "Not sent: already answered in the pane (2)", "neutral"],
+      // J90 (C8.21): an answer that could not be delivered is hera's to keep and try again; the device's write is over, and the line passes as a warning.
+      ["retrying", "Answered 1, not delivered yet: the question's box is not on screen; trying again", "warning"],
+      ["undelivered", "Not delivered: the question's box is not on screen", "warning"],
     ];
     for (const [state, text, tone] of cases) {
       const w = await world();
@@ -1908,6 +1911,34 @@ describe("PermissionDialogContractTests.swift", () => {
 // database's and a browser's here: what waits is read and written with a
 // wait, a call can fail before it is sent, and the cells are told once.
 describe("the answer flow: this client's own", () => {
+  // J90 (C8.21): the two acts of the notice of an answer that was not delivered.
+  it("theNoticeOfAnAnswerNotDeliveredTriesAgainOrOpensItsQuestionAgainUnheld", async () => {
+    const NOTICE = "pipe:not-delivered:3";
+    const notice = sample(POLL, { id: NOTICE, kind: "notice", notice_action: "undelivered", about: { item_id: POLL, key: "1" } });
+    const w = await world();
+    w.f.on("POST", "/v1/items/" + NOTICE + "/redeliver", { status: 200, json: { item_id: POLL, state: "delivering" } });
+    w.f.on("POST", "/v1/items/" + NOTICE + "/reanswer", { status: 200, json: { item_id: POLL, state: "open" } });
+    expect(await w.flow.redeliver(notice, "redeliver")).toEqual({ type: "done", itemId: POLL, state: "delivering" });
+    expect(await w.flow.redeliver(notice, "reanswer")).toEqual({ type: "done", itemId: POLL, state: "open" });
+    // Each is a signed write of its own id and nothing else: no hold, no strip, no mark.
+    expect(w.f.requests.map((request) => request.method + " " + request.path)).toEqual(["POST /v1/items/" + NOTICE + "/redeliver", "POST /v1/items/" + NOTICE + "/reanswer"]);
+    expect(Object.keys(bodyOf(w.f, 0))).toEqual(["write_id"]);
+    expect(bodyOf(w.f, 0).write_id).not.toBe(bodyOf(w.f, 1).write_id);
+    expect([w.flow.strip.get(), sending(w)]).toEqual([null, []]);
+
+    // hera's refusal reads as hera wrote it; a call that got no answer is Offline.
+    w.f.on("POST", "/v1/items/" + NOTICE + "/redeliver", refuses(409, "item_changed", "The question is no longer waiting on this answer."));
+    expect(await w.flow.redeliver(notice, "redeliver")).toEqual({ type: "refused", line: "The question is no longer waiting on this answer." });
+    w.f.on("POST", "/v1/items/" + NOTICE + "/reanswer", { fail: true });
+    expect(await w.flow.redeliver(notice, "reanswer")).toEqual({ type: "refused", line: OFFLINE });
+
+    // Any other item is refused before anything is sent: another notice, a question, and a notice with a value this build does not know.
+    const sent = w.f.requests.length;
+    for (const other of [sample(POLL, { id: NOTICE, kind: "notice", notice_action: "review-router" }), sample(POLL, { notice_action: "undelivered" })])
+      expect(await w.flow.redeliver(other, "redeliver")).toEqual({ type: "refused", line: "Answer at the terminal." });
+    expect(w.f.requests.length).toBe(sent);
+  });
+
   // W7's Task 53: the tick that lets go of a lost write that is no answer, a
   // minute after its request (flowText.test.ts), lets go of no answer. An
   // answer whose Undo waits for a sync is settled by what its item says and

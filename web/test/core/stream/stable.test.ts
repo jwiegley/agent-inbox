@@ -96,6 +96,18 @@ class Bench {
     this.stored.set(id, { ...left, state: "answered", reason: reason === null ? null : { code: "answered", text: reason, at: formatWireTime(T0) } });
   }
 
+  // hera's snapshot of the item `id`, out of the stream in the state `state`, its answer's receipt `receipt`, and `reason` where one is
+  // written: an answer of John's that hera has, as it stands (J90).
+  kept(id: string, state: string, receipt: { state: string; code: string | null; text: string }, reason: string | null): void {
+    const item = this.items.find((one) => one.id === id) ?? this.stored.get(id);
+    if (item === undefined) throw new Error("no item " + id);
+    this.items = this.items.filter((one) => one.id !== id);
+    const at = formatWireTime(T0);
+    this.stored.set(id, { ...item, stream: null, state, reason: reason === null ? null : { code: "not_delivered", text: reason, at },
+      answer: { answer_id: null, by: "app", device_id: "0123456789ab", via: null, path: "screen", choice: "1", condition: null, text: null, given_at: at, hold_id: null, due_at: null,
+        receipt: { ...receipt, at }, decision: null } });
+  }
+
   // hera's last version of the item `id`, which has left the stream already, comes with `reason`.
   reasoned(id: string, reason: string): void {
     const item = this.stored.get(id);
@@ -175,7 +187,7 @@ describe("the list while it is shown (J91)", () => {
     expect(slotOf(bench.take(), yesno + "#1").state).toEqual({ type: "closed", line: L.rowClosed });
   });
 
-  it("aRowClosedBeforeHerasReasonTakesItOnceItIsInHandAndNoLaterRowsReason", () => {
+  it("aClosedRowsLineFollowsHerasWordOfItsItemForAWhileAndNoLaterRowsWord", () => {
     const bench = new Bench();
     const before = keys(bench.take());
     // The item leaves, as at hera's receipt of this device's own answer, and no reason is written yet.
@@ -186,9 +198,15 @@ describe("the list while it is shown (J91)", () => {
     const after = bench.take();
     expect(keys(after)).toEqual(before);
     expect(slotOf(after, poll + "#1").state).toEqual({ type: "closed", line: "Answered 1" });
-    // A later reason is not taken: the line was hera's already.
+    // The line follows hera's newest word of the item for a while (REASON_WAIT_MS), and then no more.
+    bench.reasoned(poll, "Answered 1 \u00B7 5 s");
+    expect(slotOf(bench.take(), poll + "#1").state).toEqual({ type: "closed", line: "Answered 1 \u00B7 5 s" });
+    expect(bench.list.waitsFor(bench.now)).toBe(LOOK_AGAIN_MS);
+    bench.now += REASON_WAIT_MS;
+    bench.take();
+    expect(bench.list.waitsFor(bench.now)).toBeNull();
     bench.reasoned(poll, "Withdrawn");
-    expect(slotOf(bench.take(), poll + "#1").state).toEqual({ type: "closed", line: "Answered 1" });
+    expect(slotOf(bench.take(), poll + "#1").state).toEqual({ type: "closed", line: "Answered 1 \u00B7 5 s" });
 
     // A row closed with no reason whose item came back: what closes the item's next row is that row's reason alone.
     bench.leave(yesno, null);
@@ -231,6 +249,8 @@ describe("the list while it is shown (J91)", () => {
     expect(bench.list.waitsFor(bench.now)).toBe(LOOK_AGAIN_MS);
     bench.applied(yesno, "Answered: no");
     expect(slotOf(bench.take(), yesno + "#1").state).toEqual({ type: "closed", line: "Answered: no" });
+    bench.now += REASON_WAIT_MS;
+    bench.take();
     expect(bench.list.waitsFor(bench.now)).toBeNull();
     // A reason that has not come within its time is looked for no more.
     bench.leave(poll, null);
@@ -241,6 +261,50 @@ describe("the list while it is shown (J91)", () => {
     expect(bench.list.waitsFor(bench.now)).toBeNull();
     bench.reasoned(poll, "Answered 1");
     expect(slotOf(bench.take(), poll + "#1").state).toEqual({ type: "closed", line: L.rowClosed });
+  });
+
+  // J90 (C8.21): an answer of John's that could not be delivered is kept, and hera tries again by itself. The question is
+  // out of the stream throughout, so its row stays closed where it stood, and its one line follows the answer's receipt.
+  it("anAnswerThatIsKeptReadsSoOnItsClosedRowUntilItIsDeliveredOrItsTriesEnd", () => {
+    const retrying = "Answered 1, not delivered yet: a menu or a draft is open in the session; trying again";
+    const bench = new Bench();
+    const before = keys(bench.take());
+    // The answer is on its way, and then hera keeps it: the item is `delivering`, with no reason, its receipt `retrying`.
+    bench.local = marks({ sending: [poll], lines: [[poll, "Sending 1"]] });
+    expect(slotOf(bench.take(), poll + "#1").state).toEqual({ type: "pending", line: "Sending 1" });
+    bench.kept(poll, "delivering", { state: "retrying", code: "box_open", text: retrying }, null);
+    bench.local = NO_MARKS;
+    const waiting = bench.take();
+    expect(keys(waiting)).toEqual(before);
+    expect(slotOf(waiting, poll + "#1").state).toEqual({ type: "closed", line: retrying });
+    // It is looked at again for as long as hera keeps the answer, however long that is.
+    bench.now += 5 * REASON_WAIT_MS;
+    bench.take();
+    expect(bench.list.waitsFor(bench.now)).toBe(LOOK_AGAIN_MS);
+    // A try: the item is `sending` for its length, and the row is closed still, under the same words.
+    bench.kept(poll, "sending", { state: "retrying", code: "box_open", text: retrying }, null);
+    expect(slotOf(bench.take(), poll + "#1").state).toEqual({ type: "closed", line: retrying });
+    // The try lands: hera's reason is the row's line, and the row is looked at no longer than any closed row.
+    bench.kept(poll, "answered", { state: "recorded", code: null, text: "\u2713 Recorded" }, "Answered 1 \u00B7 6 min");
+    expect(slotOf(bench.take(), poll + "#1").state).toEqual({ type: "closed", line: "Answered 1 \u00B7 6 min" });
+    bench.now += REASON_WAIT_MS;
+    bench.take();
+    expect(bench.list.waitsFor(bench.now)).toBeNull();
+
+    // And an answer whose tries end: `undelivered`, under hera's reason. The question does not come back by itself; where John
+    // has it opened again, by the notice's Answer differently, it comes as any arrival, at the end, and the closed row stays.
+    const lost = "Not delivered: a menu or a draft is open in the session";
+    bench.kept(yesno, "delivering", { state: "retrying", code: "box_open", text: retrying }, null);
+    expect(slotOf(bench.take(), yesno + "#1").state).toEqual({ type: "closed", line: retrying });
+    bench.kept(yesno, "undelivered", { state: "undelivered", code: "box_open", text: lost }, lost);
+    const ended = bench.take();
+    expect(keys(ended)).toEqual(before);
+    expect(slotOf(ended, yesno + "#1").state).toEqual({ type: "closed", line: lost });
+    bench.items = [...bench.items, ...basicItems().filter((item) => item.id === yesno)];
+    const again = bench.take();
+    expect(keys(again).slice(0, before.length)).toEqual(before);
+    expect([slotOf(again, yesno + "#1").state, again.appended.map((slot) => [slot.key, slot.type === "item" ? slot.state.type : null])])
+      .toEqual([{ type: "closed", line: lost }, [[yesno + "#2", "live"]]]);
   });
 
   it("aClosedRowNeverOpensAgainAndItsItemComesBackAtTheEnd", () => {

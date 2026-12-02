@@ -268,6 +268,32 @@ describe("ItemScreenTests.swift", () => {
   // need the pane; the gateway's document stands with a null fingerprint, so
   // the card is answered here, and the item with no document is the one with
   // no options at all.
+  // J90 (C8.21): the notice of an answer that was not delivered holds no word
+  // of the question. It names the item it is about, and the bar draws that
+  // item's own words and the label of the option answered from the copy the
+  // device holds of it, under that copy's rules: none of another item, and
+  // none of a copy whose text is withheld. Every other notice has no such
+  // part, whatever it is handed.
+  it("theNoticeOfAnAnswerNotDeliveredReadsItsQuestionFromTheItemItNames", () => {
+    const notice = sample(NOTICE, { notice_action: "undelivered", about: { item_id: POLL, key: "2" } });
+    const second = poll().options![1]!;
+    const about = (copy: Item | null): AnswerBar => answerBar(notice, null, "standard", NO_MARKS, copy);
+    expect(about(poll())).toEqual({ type: "notice", chat: null, undelivered: { question: poll().ask, key: "2", label: second.label } });
+    expect(itemScreen({ item: notice, shownVersion: null, nowMs: T0, timeZone: LA, size: "standard", local: NO_MARKS, about: poll() }).bar).toEqual(about(poll()));
+    expect(shownScreen({ item: notice, version: notice, nowMs: T0, timeZone: LA, size: "standard", local: NO_MARKS, offline: false, about: poll() }).bar).toEqual(about(poll()));
+    // No copy, another item's, and a withheld one: the key alone, which the notice itself names.
+    const keyAlone = { type: "notice", chat: null, undelivered: { question: null, key: "2", label: null } };
+    expect([about(null), about(sample(PERMISSION)), about(poll({ withheld: true, ask: null, options: null }))]).toEqual([keyAlone, keyAlone, keyAlone]);
+    // John's own words have no option, and so no label; a key no option has reads alone too.
+    const typed = answerBar({ ...notice, about: { item_id: POLL, key: "(text)" } }, null, "standard", NO_MARKS, poll());
+    expect(typed).toEqual({ type: "notice", chat: null, undelivered: { question: poll().ask, key: "(text)", label: null } });
+    // Such a notice that names nothing still has its acts, which go by its own id.
+    expect(answerBar({ ...notice, about: null }, null, "standard", NO_MARKS, poll())).toEqual({ type: "notice", chat: null, undelivered: { question: null, key: null, label: null } });
+    // Any other notice has no such part.
+    expect(answerBar(sample(NOTICE), null, "standard", NO_MARKS, poll())).toEqual({ type: "notice", chat: null });
+    expect(answerBar(sample(NOTICE, { notice_action: "review-router" }), null, "standard", NO_MARKS, poll())).toEqual({ type: "notice", chat: null });
+  });
+
   it("theOtherBars", () => {
     expect(bar(sample(PERMISSION))).toEqual({ type: "needsPane", reason: PANE_LINE });
     expect(bar(sample(POSITRON))).toEqual({ type: "loading" });

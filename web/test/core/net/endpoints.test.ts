@@ -18,7 +18,7 @@ import * as endpoints from "../../../src/core/net/endpoints";
 import {
   IDS_LIMIT, MESSAGES_LIMIT, answer, answerBody, approveRouter, cancelHold, chatDone, chatMessages, deletePushSubscription, drop, fleet, heldChat,
   heldChatBody, history, markRead, markReadBatch, more, openChat, openItems, pair, pane, postMessage, presence, pushState, pushTest, putPushSubscription,
-  readItem, readItemByTag, readItems, reply, replyBody, resendMessage, routerReview, sessionDetail, sessionsRead, startChat, stewardDetail, stream, sync,
+  readItem, readItemByTag, readItems, redeliver, reply, replyBody, resendMessage, routerReview, sessionDetail, sessionsRead, startChat, stewardDetail, stream, sync,
   typeDigest, undoDecision,
 } from "../../../src/core/net/endpoints";
 import type { AnswerBody, Endpoint, MessageBody, ResendBody } from "../../../src/core/net/endpoints";
@@ -184,6 +184,9 @@ describe("the item reads and an item's writes (C3.2, C3.3)", () => {
     expect(cancelHold(HOLD).decode(parseJson('{"hold_id": "' + HOLD + '", "state": "cancelled", "op": "answer", "target": "' + POLL + '"}')))
       .toEqual({ hold_id: HOLD, state: "cancelled", op: "answer", target: POLL });
     expect(openChat(STQ).decode({ chat_id: "chat:5e6f7a8b-1794003600", created: true })).toEqual({ chat_id: "chat:5e6f7a8b-1794003600", created: true });
+    expect(redeliver("pipe:not-delivered:3", "redeliver").decode({ item_id: POLL, state: "delivering" })).toEqual({ item_id: POLL, state: "delivering" });
+    expect(redeliver("pipe:not-delivered:3", "reanswer").decode({ item_id: POLL, state: "open" })).toEqual({ item_id: POLL, state: "open" });
+    expect(() => redeliver("pipe:not-delivered:3", "reanswer").decode({ item_id: POLL })).toThrow(DecodeError);
     const poll = decodeItem(parseJson(fixture("c17-poll")));
     expect(readItem(POLL).decode({ item: parseJson(fixture("c17-poll")) })).toEqual({ item: poll });
     expect(readItemByTag("4eb450bb3e22b520").decode({ item: parseJson(fixture("c17-poll")) })).toEqual({ item: poll });
@@ -778,6 +781,9 @@ describe("GatewayClientContractTests.swift", () => {
         'POST /v1/items/qna:2b3b5c56de32/chat {"as_command":false,"display_digest":"' + digest + '","hold_ms":3000,"message_id":"' + CHAT_ID
         + '","text":null} sig journal message ' + CHAT_ID],
       [shape(openChat(STQ, W)), 'POST /v1/items/stq:ingest-steward:ingest-2/chat {"write_id":"' + W + '"} sig journal write ' + W],
+      // J90 (C8.21): the two acts of the notice of an answer that was not delivered, unheld, on the notice's own id.
+      [shape(redeliver("pipe:not-delivered:3", "redeliver", W)), 'POST /v1/items/pipe:not-delivered:3/redeliver {"write_id":"' + W + '"} sig journal write ' + W],
+      [shape(redeliver("pipe:not-delivered:3", "reanswer", W)), 'POST /v1/items/pipe:not-delivered:3/reanswer {"write_id":"' + W + '"} sig journal write ' + W],
       [shape(chatDone(CHAT, 3000, W)), 'POST /v1/chats/chat:48d63b54-1793914207/done {"hold_ms":3000,"write_id":"' + W + '"} sig journal write ' + W],
       [shape(startChat("6f7a8b9c-1794003700", W)), 'POST /v1/chats {"session":"6f7a8b9c-1794003700","write_id":"' + W + '"} sig journal write ' + W],
       [shape(chatMessages(CHAT, 1043, 200)), "GET /v1/chats/chat:48d63b54-1793914207/messages?before=1043&limit=200 sig"],
@@ -826,6 +832,7 @@ describe("the journal's id of every call (the design, 5.5; Review Focus 3)", () 
     reply: () => reply(POLL, { message_id: REPLY_ID, text: "x", display_digest: D, hold_ms: 3000 }, REPLY_ID),
     heldChat: () => heldChat(POLL, { message_id: CHAT_ID, display_digest: D, text: null, as_command: false, hold_ms: 3000 }, CHAT_ID),
     openChat: () => openChat(STQ),
+    redeliver: () => redeliver("pipe:not-delivered:3", "redeliver"),
     more: () => more(STQ, 3000),
     drop: () => drop(STQ, D, 3000),
     markRead: () => markRead(POLL, true, "read", 3000),
@@ -909,6 +916,8 @@ describe("the journal's id of every call (the design, 5.5; Review Focus 3)", () 
     pushTest: (id) => pushTest(id),
     // W7's Task 50: a chat opened without a hold, from an item and by its session.
     openChat: (id) => openChat(STQ, id),
+    // J90: Try again, of the notice of an answer that was not delivered; Answer differently is the same constructor's.
+    redeliver: (id) => redeliver("pipe:not-delivered:3", "redeliver", id),
     startChat: (id) => startChat("6f7a8b9c-1794003700", id),
   };
 

@@ -24,6 +24,7 @@ import { expect, test } from "./fixtures";
 import { ownDevice } from "./support/chat";
 import { readEnv } from "./support/env";
 import { answerMenuInThePane, declare, menuOf, openForm, paneHolds, paneKeys, paneText, scan, settleMenu, STRICT_TAKEN, typedIn, typedOnce } from "./support/fleet";
+import { inbox } from "./support/gateway";
 import {
   ACT_WAIT_MS, backToTheStream, HOLD_S, LIST_SETTLE_MS, open, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf, standInClipboard, waitedOut, WRITE_WAIT_MS,
 } from "./support/page";
@@ -38,6 +39,10 @@ const STABLE_TEST_MS = 300_000;
 // menu is withdrawn and made again under another id within seconds, and then served once more. A case that follows one question's row lets hera
 // say all of it first, and takes the row that stands then.
 const SECOND_WORD_MS = 12_000;
+// How long hera has to say that it keeps an answer whose hold fell due under its switch: the hold itself, and a pass.
+const KEPT_WAIT_MS = 30_000;
+// How long hera's own tries have to land a kept answer once the switch is lifted: 5, 15 and 30 s lie between its first tries (C8.21).
+const LANDED_WAIT_MS = 75_000;
 // How far a box may stand from where it was recorded and still be the same box: half a CSS pixel, since a box's edges fall between pixels.
 const SAME_PX = 0.5;
 // A declared poll of dev-prose's, with an option that a tap answers, and what its pane types once it is taken.
@@ -234,6 +239,49 @@ test("aQuestionAnsweredAtTheTerminalStaysWhereItIsClosed", async ({ fresh }) => 
     return under?.closest("button")?.disabled ?? null;
   }, { x: first.x + first.width / 2, y: first.y + first.height / 2 });
   expect(at, "what stands where the answer stood takes no press").not.toBe(false);
+  settleMenu();
+});
+
+// J90 (C8.21) under rule 3: an answer hera could not deliver is kept as
+// John's answer and tried again by hera itself. Its row stays where it is,
+// closed, and its line follows the answer's receipt: `Answered 1, not
+// delivered yet: {reason}; trying again` while hera tries, and the line the
+// answer landed on once it has. The question never comes back as a row to be
+// answered again, and nothing moves for either line. The cause staged here is
+// hera's own switch, set while the answer is in its hold: the hold falls due
+// under it, nothing is typed, and the first try after the switch is lifted
+// lands the answer.
+test("anAnswerHeraCouldNotDeliverReadsSoOnItsRowUntilItLands", async ({ fresh }) => {
+  test.setTimeout(STABLE_TEST_MS);
+  await answerMenuInThePane();
+  openForm("dev-menu");
+  await new Promise((resolve) => setTimeout(resolve, SECOND_WORD_MS));
+  const { page } = await ownDevice(fresh, HOLD_S);
+  const menu = question(page, "dev-menu");
+  await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+  const id = (await menu.getAttribute("data-item")) ?? "";
+  const before = await boxes(page);
+  await waitedOut(page, LIST_SETTLE_MS);
+  await menu.hover();
+  await rowButton(menu, "answer:1").click();
+  await expect(closedRow(page, id)).toBeVisible({ timeout: WRITE_WAIT_MS });
+  const line = closedRow(page, id).getByTestId("row-closed-line");
+  expect(inbox(["disable"]).status, "agent-inbox disable, inside the answer's hold").toBe(0);
+  try {
+    await expect(line, "the row reads the receipt of an answer hera keeps").toHaveText(/^Answered 1, not delivered yet: .+; trying again$/, { timeout: KEPT_WAIT_MS });
+    expect(paneText("dev-menu"), "nothing was typed while answers were paused").not.toContain(STRICT_TAKEN);
+    await expect(rowOf(page, id), "the question is not given back to be answered again").toHaveCount(0);
+    expect(await closedRow(page, id).locator("button:not(:disabled)").count(), "the kept answer's row has no live control").toBe(0);
+    expect(moved(before, await boxes(page)), "every box while hera tries again").toEqual([]);
+  } finally {
+    expect(inbox(["enable"]).status, "agent-inbox enable").toBe(0);
+  }
+  // hera's own next try lands it: the pane is typed the choice, and the row reads the line it landed on, where it stood.
+  await expect.poll(() => paneText("dev-menu"), { message: "hera's next try typed the choice", timeout: LANDED_WAIT_MS }).toContain(STRICT_TAKEN);
+  await expect(line, "the row follows the receipt to the line the answer landed on").not.toHaveText(/not delivered/, { timeout: LANDED_WAIT_MS });
+  await expect(line).not.toHaveText("");
+  await expect(rowOf(page, id)).toHaveCount(0);
+  expect(moved(before, await boxes(page)), "every box once the answer landed").toEqual([]);
   settleMenu();
 });
 

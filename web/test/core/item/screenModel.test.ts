@@ -40,6 +40,7 @@ import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestChannel, TestLocks } from "../../support/locks";
 import { fixture, webSample } from "../../support/node";
 import { refusal } from "../../support/pages";
+import { gate } from "../../support/session";
 import { ScriptedFetch } from "../../support/scriptedFetch";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
 
@@ -1280,6 +1281,94 @@ describe("the item screen's model: the wait once what can be answered has change
 // arms nothing and marks nothing read, and neither does any control of the
 // item's: the model takes no such write while it is covered, whatever a
 // screen hands it. The Undo of a write made before stays his.
+// J90 (C8.21): the notice of an answer that was not delivered names the
+// question it is about, and holds no word of it. The screen reads the
+// question's own copy for its words: the session's snapshot where it has the
+// text, else one whole read, asked once. Its two acts are unheld writes on
+// the notice's own id; the screen stays on the notice afterwards, and says
+// what became of the question on the session's passing line.
+describe("the item screen's model: the notice of an answer that was not delivered", () => {
+  const UNDELIVERED = "pipe:not-delivered:3";
+  const REDELIVER = wholeOf(UNDELIVERED) + "/redeliver", REANSWER = wholeOf(UNDELIVERED) + "/reanswer";
+  const notice = (): Item => item("notice-stall", { id: UNDELIVERED, context: null, notice_action: "undelivered", about: { item_id: POLL, key: "1" } });
+  const gone = (): Item => item("c17-poll", { context: null, stream: null, state: "undelivered" });
+  const label = (): string | null => item("c17-poll").options![0]!.label;
+  const aboutOf = (m: ItemScreenModel): unknown => {
+    const bar = m.view.get().screen?.bar;
+    return bar?.type === "notice" ? bar.undelivered ?? null : bar?.type ?? null;
+  };
+
+  it("theQuestionsWordsAreTheSessionsOwnCopyWhereItHoldsOne", async () => {
+    await synced([notice(), gone()]);
+    f.on("GET", wholeOf(UNDELIVERED), whole("notice-stall", "THE NOTICE'S CONTEXT", { id: UNDELIVERED, notice_action: "undelivered", about: { item_id: POLL, key: "1" } }));
+    const m = await opened(UNDELIVERED);
+    expect(aboutOf(m)).toEqual({ question: POLL_ASK, key: "1", label: label() });
+    expect(readsOf(POLL)).toBe(0);
+  });
+
+  it("aQuestionTheSessionDoesNotHoldIsReadWholeOnceAndItsWordsBeginTheWaitAnew", async () => {
+    await synced([notice()]);
+    f.on("GET", wholeOf(UNDELIVERED), whole("notice-stall", "THE NOTICE'S CONTEXT", { id: UNDELIVERED, notice_action: "undelivered", about: { item_id: POLL, key: "1" } }));
+    const asked = gate(f, "GET", wholeOf(POLL), whole("c17-poll", "THE POLL'S CONTEXT", { stream: null, state: "undelivered" }));
+    const m = await opened(UNDELIVERED);
+    // Until the read comes the notice names its answer by the key alone, and its acts are live.
+    expect([aboutOf(m), m.view.get().waits, readsOf(POLL)]).toEqual([{ question: null, key: "1", label: null }, false, 1]);
+    asked.open();
+    await settle();
+    // The words move the acts under them: the controls wait as after any change of what can be pressed.
+    expect([aboutOf(m), m.view.get().waits]).toEqual([{ question: POLL_ASK, key: "1", label: label() }, true]);
+    expect(await m.redeliver("redeliver")).toBeNull();
+    await clock.advance(SETTLE_MS);
+    m.refresh();
+    expect([m.view.get().waits, readsOf(POLL), posts().length]).toEqual([false, 1, 0]);
+  });
+
+  it("aReadThatBringsNothingLeavesTheKeyAndIsNotAskedAgain", async () => {
+    await synced([notice()]);
+    f.on("GET", wholeOf(UNDELIVERED), whole("notice-stall", "THE NOTICE'S CONTEXT", { id: UNDELIVERED, notice_action: "undelivered", about: { item_id: POLL, key: "1" } }));
+    f.on("GET", wholeOf(POLL), { status: 404, json: refusal("not_found", "No such item.") });
+    const m = await opened(UNDELIVERED);
+    await settle();
+    m.refresh(); m.refresh();
+    expect([aboutOf(m), readsOf(POLL)]).toEqual([{ question: null, key: "1", label: null }, 1]);
+  });
+
+  it("tryAgainAndAnswerDifferentlyAreUnheldAndTheScreenStaysOnTheNotice", async () => {
+    await synced([notice(), gone()]);
+    f.on("GET", wholeOf(UNDELIVERED), whole("notice-stall", "THE NOTICE'S CONTEXT", { id: UNDELIVERED, notice_action: "undelivered", about: { item_id: POLL, key: "1" } }));
+    const m = await opened(UNDELIVERED);
+    const sent = gate(f, "POST", REDELIVER, { status: 200, json: { item_id: POLL, state: "delivering" } });
+    f.on("POST", REANSWER, { status: 200, json: { item_id: POLL, state: "open" } });
+    const first = m.redeliver("redeliver");
+    // A second press while the first is on its way starts nothing.
+    expect(await m.redeliver("redeliver")).toBeNull();
+    expect(await m.redeliver("reanswer")).toBeNull();
+    sent.open();
+    expect(await first).toEqual({ type: "done", itemId: POLL, state: "delivering" });
+    expect([session.line.get(), posts().map((r) => r.path), session.flow.strip.get(), m.view.get().id]).toEqual(["Trying again", [REDELIVER], null, UNDELIVERED]);
+    expect(Object.keys(sentBody())).toEqual(["write_id"]);
+    expect(await m.redeliver("reanswer")).toEqual({ type: "done", itemId: POLL, state: "open" });
+    expect([session.line.get(), m.view.get().id]).toEqual(["Open again: the question is at the end of the list", UNDELIVERED]);
+    // hera's refusal is said as hera wrote it.
+    f.on("POST", REDELIVER, { status: 409, json: refusal("item_changed", "The question is no longer waiting on this answer.") });
+    expect(await m.redeliver("redeliver")).toEqual({ type: "refused", line: "The question is no longer waiting on this answer." });
+    expect(session.line.get()).toBe("The question is no longer waiting on this answer.");
+  });
+
+  it("noActIsTakenOnAnyOtherItemUnderACoverOrWhileTheControlsWait", async () => {
+    await synced([notice(), gone(), item("notice-stall", { context: null })]);
+    f.on("GET", wholeOf(UNDELIVERED), whole("notice-stall", "THE NOTICE'S CONTEXT", { id: UNDELIVERED, notice_action: "undelivered", about: { item_id: POLL, key: "1" } }));
+    const waiting = new ItemScreenModel(session, UNDELIVERED, deps); waiting.refresh();
+    expect([waiting.view.get().waits, await waiting.redeliver("redeliver")]).toEqual([true, null]);
+    const covered = await opened(UNDELIVERED);
+    covered.setCovered(true);
+    expect(await covered.redeliver("reanswer")).toBeNull();
+    const other = await opened(NOTICE);
+    expect([aboutOf(other), await other.redeliver("redeliver")]).toEqual([null, null]);
+    expect(posts()).toEqual([]);
+  });
+});
+
 describe("the item screen's model: under a screen pushed over the item", () => {
   it("aCoveredItemTakesNoKeyAndNoWriteOfItsControls", async () => {
     const m = await opened(POLL);

@@ -751,6 +751,33 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     expect(done).toEqual(["next", "new", "pane", "noise", "more"]);
   });
 
+  // J90 (C8.21): the notice of an answer that was not delivered draws the
+  // question's words and the answer over its two acts, Try again filled and
+  // Answer differently beside it, with Next as a plain button; with no copy
+  // of the question it draws the answer's key alone; and a screen that hands
+  // it no act for them draws neither button.
+  it("theNoticeOfAnAnswerNotDeliveredDrawsItsQuestionItsAnswerAndItsTwoActs", () => {
+    const { done, actions } = recorder();
+    const poll = item("c17-poll"), option = poll.options![0]!;
+    const notice = item("notice-stall", { notice_action: "undelivered", about: { item_id: poll.id, key: option.key } });
+    const on = (about: Item | null): ShownScreen => shownScreen({ item: notice, version: notice, nowMs: T0, timeZone: "UTC", size: "standard", local: NO_MARKS, offline: false, about });
+    const acts = { ...actions, redeliver: (act: "redeliver" | "reanswer"): void => void done.push(act) };
+    const drawn = barOf(on(poll), acts);
+    expect(ids(drawn)).toEqual(["bar", "bar-undelivered", "bar-undelivered-question", "bar-undelivered-answer", "bar-redeliver", "bar-reanswer", "bar-next"]);
+    expect([textOf(byTestId(drawn, "bar-undelivered-question")), textOf(byTestId(drawn, "bar-undelivered-answer"))]).toEqual([poll.ask, "Your answer: " + option.key + " \u00B7 " + String(option.label)]);
+    expect(["bar-redeliver", "bar-reanswer", "bar-next"].map((id) => [textOf(byTestId(drawn, id)), byTestId(drawn, id).props.class])).toEqual([
+      ["Try again", "btn btn--primary"], ["Answer differently", "btn btn--quiet"], ["Next", "btn btn--quiet"]]);
+    for (const id of ["bar-redeliver", "bar-reanswer", "bar-next"]) press(byTestId(drawn, id));
+    expect(done).toEqual(["redeliver", "reanswer", "next"]);
+    // Without the question's copy: the answer by its key, and the same acts.
+    const bare = barOf(on(null), acts);
+    expect([ids(bare), textOf(byTestId(bare, "bar-undelivered-answer"))]).toEqual([["bar", "bar-undelivered", "bar-undelivered-answer", "bar-redeliver", "bar-reanswer", "bar-next"],
+      "Your answer: " + option.key]);
+    // A screen that hands the bar no act draws neither, and Next is the bar's filled button again.
+    const handless = barOf(on(poll), actions);
+    expect([ids(handless), byTestId(handless, "bar-next").props.class]).toEqual([["bar", "bar-undelivered", "bar-undelivered-question", "bar-undelivered-answer", "bar-next"], "btn btn--primary"]);
+  });
+
   // The chat plan's Task 17 (row X5): the bar draws what it is handed, for a
   // screen that offers less. With no hand for Next a resolved bar is its line
   // alone, and a notice's has no Next; with none for Not a question a bar

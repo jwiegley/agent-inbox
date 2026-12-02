@@ -14,8 +14,9 @@ export const KNOWN = {
   itemSource: known("menu", "review", "goal-draft", "prose-yesno", "permission", "steward", "discussion", "conductor", "page", "pipeline",
     "declared"),
   // An item's state (C1.4).
+  // `delivering` and `undelivered` since J90 (C8.21): an answer of John's that is kept and tried again, and one whose tries ended.
   itemState: known("open", "held", "sending", "answered", "awaiting_confirmation", "uncertain", "refused", "not_applied",
-    "resolved_elsewhere", "answered_on_discord", "defaulted", "policy", "marked_read", "done_for_now", "cleared"),
+    "resolved_elsewhere", "answered_on_discord", "defaulted", "policy", "marked_read", "done_for_now", "cleared", "delivering", "undelivered"),
   // The unread stream's two runs, an item's stream when it is in the stream (C1.1).
   streamRun: known("blocking", "rest"),
   // risk.level (C1.2).
@@ -31,8 +32,9 @@ export const KNOWN = {
   // Who gave an answer, answer.by (C1.2).
   answerBy: known("app", "ha", "discord", "pane", "policy", "steward-default", "worker", "unknown"),
   // Where an answer stands, receipt.state (C1.2).
+  // `retrying` and `undelivered` since J90 (C11.2).
   receiptState: known("accepted", "held", "sending", "recorded", "awaiting_confirmation", "unconfirmed", "uncertain", "refused", "sent",
-    "applied", "not_applied", "dropped", "cancelled"),
+    "applied", "not_applied", "dropped", "cancelled", "retrying", "undelivered"),
   // How an item came to its form, an item's shape (C1.1).
   itemShape: known("derived", "declared"),
   // The asker's tool, asker.tool (C1.2).
@@ -41,8 +43,8 @@ export const KNOWN = {
   blockingHow: known("modal", "steward-items", "steward-record", "declared"),
   // Why an item is time-sensitive, time_sensitive.how (C1.2).
   timeSensitiveHow: known("declared", "steward-record", "health"),
-  // The review a notice calls for, notice_action (C1.1).
-  noticeAction: known("review-router", "review-builds"),
+  // The review a notice calls for, notice_action (C1.1); and `undelivered`, on the notice of an answer that was not delivered (C8.21).
+  noticeAction: known("review-router", "review-builds", "undelivered"),
   // The device an answer from Home Assistant came by, answer.via (C1.2).
   answerVia: known("iphone", "watch"),
   // The gesture or the surface an answer was given by, answer.path (C1.2).

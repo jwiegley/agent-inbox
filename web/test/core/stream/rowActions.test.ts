@@ -382,7 +382,7 @@ describe("RowContractTests.swift", () => {
     const answers = actions(poll()).leading;
     expect(answers).toHaveLength(3);
     const states = [...KNOWN.itemState].sort();
-    expect(states).toHaveLength(15);
+    expect(states).toHaveLength(17);
     for (const state of states) {
       const a = actions(poll({ state }));
       const answerable = state === "open" || state === "refused";

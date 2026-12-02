@@ -16,7 +16,11 @@
 // - stewardNotReady: the reason, the options disabled under it, and More.
 // - needsPane: `Answer in the pane`, the reason, the Pane button, and Not a
 //   question one tap away, where the screen offers it.
-// - notice: Next, and Chat where the session can take one.
+// - notice: Next, and Chat where the session can take one. The notice of an
+//   answer that was not delivered (C8.21; J90) has, over them, the question's
+//   words where the device holds them, the answer that was not delivered,
+//   and its two acts: Try again, the filled one, and Answer differently;
+//   its Next is then a plain button beside them.
 // - settled, resolved: the line in the answers' place, and Next for an item
 //   that left the stream, where the screen offers it.
 // - changed: the one button, `Changed \u00B7 Show new version`.
@@ -36,7 +40,7 @@
 import { h } from "preact";
 import type { ComponentChildren, JSX, VNode } from "preact";
 import { optionButtons } from "../../core/item/answerBar";
-import type { AnswerBar as Bar, EscapeButton, OptionButton, PanelStyle } from "../../core/item/answerBar";
+import type { AnswerBar as Bar, EscapeButton, OptionButton, PanelStyle, Undelivered } from "../../core/item/answerBar";
 import * as L from "../../core/lines";
 import { Button } from "../look/Button";
 import type { ButtonVariant } from "../look/Button";
@@ -64,6 +68,8 @@ export interface BarActions {
   next: (() => void) | null;
   // The one button of a bar that says the item changed.
   showNewVersion: () => void;
+  // The two acts of the notice of an answer that was not delivered (C8.21; J90); where the screen gives none, the bar draws neither.
+  redeliver?: (act: "redeliver" | "reanswer") => void;
 }
 
 export interface AnswerBarProps {
@@ -175,8 +181,21 @@ function Line({ line }: { line: string }): VNode {
   return <p class="quote" role="status" data-testid="bar-line">{line}</p>;
 }
 
-function Next({ onNext, busy }: { onNext: () => void; busy: boolean }): VNode {
-  return <Button variants={["primary"]} testid="bar-next" busy={busy} onClick={onNext}>{L.next}</Button>;
+// Next: the filled button of its bar, but beside the acts of a notice that has its own (`plain`).
+function Next({ onNext, busy, plain }: { onNext: () => void; busy: boolean; plain?: boolean }): VNode {
+  return <Button variants={plain === true ? ["quiet"] : ["primary"]} testid="bar-next" busy={busy} onClick={onNext}>{L.next}</Button>;
+}
+
+// What the notice of an answer that was not delivered is about: the
+// question's words, where the device holds them, and the answer.
+function NotDelivered({ about }: { about: Undelivered }): VNode | null {
+  if (about.question === null && about.key === null) return null;
+  return (
+    <div class="quote" data-testid="bar-undelivered">
+      {about.question !== null && <p data-testid="bar-undelivered-question">{about.question}</p>}
+      {about.key !== null && <p class="label" data-testid="bar-undelivered-answer">{L.yourAnswer(about.key, about.label)}</p>}
+    </div>
+  );
 }
 
 export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, contextFront, busy, actions }: AnswerBarProps): VNode {
@@ -227,15 +246,20 @@ export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, 
           </div>
         </div>
       );
-    case "notice":
+    case "notice": {
+      const acts = bar.undelivered === undefined ? undefined : actions.redeliver;
       return (
         <div class="item-bar" data-testid="bar">
+          {bar.undelivered !== undefined && <NotDelivered about={bar.undelivered} />}
           <div class="item-escapes">
-            {actions.next !== null && <Next onNext={actions.next} busy={busy} />}
+            {acts !== undefined && <Button variants={["primary"]} testid="bar-redeliver" busy={busy} onClick={() => acts("redeliver")}>{L.tryAgain}</Button>}
+            {acts !== undefined && <Button variants={["quiet"]} testid="bar-reanswer" busy={busy} onClick={() => acts("reanswer")}>{L.answerDifferently}</Button>}
+            {actions.next !== null && <Next onNext={actions.next} busy={busy} plain={acts !== undefined} />}
             <Escape which="chat" button={bar.chat} itemId={itemId} busy={busy} onPress={actions.chat} />
           </div>
         </div>
       );
+    }
     case "settled":
       return (
         <div class="item-bar" data-testid="bar">
