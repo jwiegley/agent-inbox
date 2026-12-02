@@ -16,7 +16,10 @@
 // answer undone, Next; a Reply's sheet opened, typed in and sent, and a row
 // marked read; the stream's filter and its Refresh, and the five entries of
 // the frame; a question that arrives while the list is shown, and one that
-// is answered at its terminal while its screen is shown.
+// is answered at its terminal while its screen is shown; and, with a long
+// list and nothing pressed at all, what hera's own updates do: a stretch
+// of nothing, a notice that comes and one that ends, a session that says
+// more, and a question that arrives.
 //
 // What a run may be told besides, each by a variable of the environment:
 // INBOX_FLICKER_DELAY_MS adds so many ms to each of hera's answers to the
@@ -35,11 +38,12 @@ import { join } from "node:path";
 import type { Page, TestInfo } from "@playwright/test";
 import { expect, pairIn, test } from "../fixtures";
 import type { Guard } from "../fixtures";
-import { answerMenuInThePane, openForm, paneHolds, paneKeys, scan, STRICT_TAKEN } from "../support/fleet";
+import { noNotice, raiseNotice } from "../support/appPage";
+import { answerMenuInThePane, later, openForm, paneHolds, paneKeys, scan, STRICT_TAKEN } from "../support/fleet";
 import { flickers, recordPress, shape, story } from "../support/frames";
 import type { Press } from "../support/frames";
 import { uniqueName } from "../support/gateway";
-import { arrived, openStream, option, question, ROW_START, ROW_WAIT_MS, rowButton, takeSelectReports } from "../support/page";
+import { arrived, longStream, openStream, option, question, ROW_START, ROW_WAIT_MS, rowButton, takeSelectReports } from "../support/page";
 
 const OUT = process.env["INBOX_FLICKER_OUT"] ?? "test-results/flicker";
 // What is added to each of hera's answers to a paired page, in ms, where INBOX_FLICKER_DELAY_MS names it: a state that lasts
@@ -98,7 +102,7 @@ async function window(page: Page, info: TestInfo, label: string, press: Press, s
 // Playwright's grant of `persistent-storage` leaves the permission at
 // `prompt` (seen 2026-12-02, Firefox 157 of Playwright 1.64.1): so its pages
 // here are answered at once, with the "no" that the pairing goes on from.
-async function atTheStream(fresh: Parameters<typeof pairIn>[0], info: TestInfo, name: string): Promise<Page> {
+async function atTheStream(fresh: Parameters<typeof pairIn>[0], info: TestInfo, name: string, before: (page: Page) => Promise<void> = () => Promise.resolve()): Promise<Page> {
   if (info.project.name.startsWith("firefox")) {
     await fresh.addInitScript(() => {
       navigator.storage.persist = () => Promise.resolve(false);
@@ -111,6 +115,7 @@ async function atTheStream(fresh: Parameters<typeof pairIn>[0], info: TestInfo, 
       await route.continue();
     });
   }
+  await before(page);
   await openStream(page);
   return page;
 }
@@ -192,7 +197,16 @@ test("aReplysSheetOpenedTypedAndSentAndARowMarkedRead", async ({ fresh }, info) 
 test("theStreamsFilterItsRefreshAndTheFiveEntries", async ({ fresh, guard, browserName }, info) => {
   openForm("dev-menu");
   const page = await atTheStream(fresh, info, "flick-c");
-  await question(page, "dev-menu").waitFor({ timeout: ROW_WAIT_MS });
+  const menu = question(page, "dev-menu");
+  await menu.waitFor({ timeout: ROW_WAIT_MS });
+  // A status line of the page's own, printed and cleared with nothing else done: Copy id of a row's menu, which a pointer that hovers has.
+  if (!info.project.name.endsWith("-phone")) {
+    await menu.hover();
+    const more = menu.getByTestId("row-more");
+    await window(page, info, "open a row's menu", { on: more, act: async () => { await menu.hover(); await more.click(); } });
+    const copy = menu.getByTestId("row-menu").locator('[data-testid="menu-item"][data-action="copy"]');
+    await window(page, info, "Copy id: the page's notice printed and cleared", { on: copy, act: () => copy.click(), ms: 5_000 });
+  }
   const opener = page.getByTestId("filter-open");
   await window(page, info, "open the stream's filter", { on: opener, act: () => opener.click() });
   const polls = page.locator('[data-testid="filter-kind"][data-kind="poll"]');
@@ -230,4 +244,36 @@ test("aQuestionThatArrivesAndOneAnsweredAtItsTerminalWhileShown", async ({ fresh
     },
     ms: 25_000,
   });
+});
+
+// How many rows the long list is given besides the fleet's own, and how many of them are questions.
+const LONG_ROWS = 14;
+const LONG_QUESTIONS = 4;
+// How long a window stays open on an update of hera's that no press made.
+const UPDATE_MS = 12_000;
+
+test("updatesThatArriveWithNothingPressed", async ({ fresh }, info) => {
+  const phone = info.project.name.endsWith("-phone");
+  await answerMenuInThePane();
+  let end: () => Promise<void> = () => Promise.resolve();
+  const page = await atTheStream(fresh, info, "flick-e", async (made) => {
+    end = await longStream(made, LONG_ROWS, LONG_QUESTIONS);
+  });
+  try {
+    await expect.poll(() => page.getByTestId("row").count(), { message: "the rows of the long list", timeout: ROW_WAIT_MS }).toBeGreaterThanOrEqual(LONG_ROWS);
+    // From 700 CSS pixels the list and an item stand side by side: the steward's question is opened, and both are read. A phone shows the list.
+    if (!phone) {
+      await page.locator('[data-testid="row"][data-item^="stq:"]').first().getByTestId("row-open").click({ position: ROW_START });
+      await option(page, "A").waitFor();
+    }
+    await window(page, info, "nothing pressed, a long list", { act: () => undefined, ms: UPDATE_MS });
+    await window(page, info, "a notice arrives, nothing pressed", { act: () => raiseNotice("the flicker probe's own reason"), ms: UPDATE_MS });
+    await window(page, info, "the notice ends, nothing pressed", { act: () => { noNotice(); scan(); }, ms: UPDATE_MS });
+    await window(page, info, "a session says more, nothing pressed", { act: () => { later("dev-prose", "One more line, from the flicker probe.", { unposted: true }); scan(); }, ms: UPDATE_MS });
+    await window(page, info, "a question arrives in a long list, nothing pressed", { act: () => openForm("dev-menu"), ms: UPDATE_MS });
+  } finally {
+    noNotice();
+    await end();
+    await answerMenuInThePane();
+  }
 });

@@ -40,6 +40,9 @@
 // - `remount`: a key drawn by another node at the same place with the same
 //   words; and `churn`, a frame in which the document lost and gained many
 //   elements at once;
+// - `rows`: a frame in which a list's rows in view came, went or were drawn
+//   by new nodes, with how many of how many: an update that is one row's
+//   and replaces every row's nodes shows here;
 // - `fade`: a transition or an animation that started.
 //
 // The reading costs time in the page, some milliseconds a frame where the
@@ -261,6 +264,9 @@ function shown(reading: Reading | undefined): boolean {
 // The keys whose words are a clock's: they change by themselves, and no press makes them.
 const CLOCK = /(?:^|\/)(?:freshness|health-freshness|row-age|item-status|session-age|conductor-line)$/;
 
+// The keys that are a list's rows: the stream's, live and closed, the Fleet's and the History's.
+const ROW = /(?:^|\/)(?:row|row-closed|session-row|conductor-row|history-row)(?:\[[^\]]*\])?$/;
+
 // What differs between two looks, part by part.
 const PARTS = ["colour", "ground", "border", "outline", "shadow", "weight", "line"];
 function differ(a: string, b: string): string {
@@ -396,6 +402,24 @@ export function flickers(recording: Recording): Flicker[] {
     const here = remounted.filter((one) => one.at === at).map((one) => one.key);
     for (const key of tops(here)) found.push({ kind: "remount", atMs: after(time(at)), forMs: 0, key, what: String(here.filter((one) => one === key || one.startsWith(key + "/")).length) + " key(s) drawn by new nodes, the same words in their places" });
   }
+  // The rows of a list, frame by frame: how many in view came, went, or were drawn by other nodes than in the frame before.
+  const rowLines = [...byKey].filter(([key]) => ROW.test(key));
+  frames.forEach((frame, at) => {
+    if (at < first || at === 0) return;
+    let stood = 0, anew = 0, came = 0, went = 0;
+    for (const [, line] of rowLines) {
+      const was = line[at - 1] ?? null, now = line[at] ?? null;
+      if (was !== null && now !== null) {
+        stood += 1;
+        if (was.nodes !== now.nodes) anew += 1;
+      } else if (now !== null) came += 1;
+      else if (was !== null) went += 1;
+    }
+    if (anew + came + went > 0) found.push({
+      kind: "rows", atMs: after(frame.t), forMs: 0, key: "",
+      what: "of " + String(stood + went) + " row(s) in view, " + String(anew) + " drawn by new nodes, " + String(went) + " went and " + String(came) + " came; the document lost " + String(frame.removed) + " elements and gained " + String(frame.added),
+    });
+  });
   // The frames in which elements that stayed moved, joined where they follow one another.
   const steps: { from: number; to: number; count: number; far: number; key: string }[] = [];
   whole.forEach((nodes, at) => {
