@@ -96,6 +96,11 @@ const constants: [string, string][] = [
   ["nextItem", "Next item"],
   ["dropQuestion", "Drop"],
   ["next", "Next"],
+  // J90: the notice of an answer that was not delivered.
+  ["tryAgain", "Try again"],
+  ["answerDifferently", "Answer differently"],
+  ["tryingAgain", "Trying again"],
+  ["openAgain", "Open again: the question is at the end of the list"],
   ["context", "Context"],
   ["options", "Options"],
   ["condition", "Condition"],
@@ -358,6 +363,8 @@ describe("the lines this client composes", () => {
     expect([L.formStep(1, 3, false), L.formStep(2, 3, false), L.formStep(3, 3, true), L.formStep(1, 5, false)]).toEqual(["Question 1 of 2", "Question 2 of 2", "Review", "Question 1 of 4"]);
     expect(L.confirmDrop("nix-4")).toBe("Confirm: drop nix-4.");
     expect(L.answerAction("1", "File (2) only", true)).toBe("Answer 1: File (2) only, recommended");
+    // J90: the answer that was not delivered, with its option's label where the question's copy gives one; a typed answer's key stands alone.
+    expect([L.yourAnswer("1", "File (2) only"), L.yourAnswer("(text)", null), L.yourAnswer("2", "2")]).toEqual(["Your answer: 1 \u00B7 File (2) only", "Your answer: (text)", "Your answer: 2"]);
     expect(L.fullSwipeTitle("A", "Pin")).toBe("A \u00B7 Pin \u2605");
     expect([L.deadlineMark("17:00Z"), L.rereadMark("14:22")]).toEqual(["\u23F2 17:00Z", "re-read 14:22"]);
     expect([L.kindTag("poll"), L.kindTag("yesno"), L.kindTag("chat"), L.kindTag("notice"), L.kindTag("survey")]).toEqual(["POLL", "YES/NO", "CHAT", "NOTICE", "SURVEY"]);

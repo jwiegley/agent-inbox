@@ -79,14 +79,19 @@ export function optionsReason(options: readonly ItemOption[], needsPane: string 
 // and the bar says where it is in place of the answers it would offer. The
 // answer flow's refusal of a second answer stays behind it. The bar's rules
 // are answerBar's.
-export function itemScreen(p: { item: Item; shownVersion: Item | null; nowMs: number; timeZone: string; size: TypeSize; local: LocalState }): ItemScreen {
+//
+// `about` is the copy the device holds of the question that the notice of an
+// answer that was not delivered names (C8.21; J90), null or left out for any
+// other item and where it holds none: the bar's alone.
+export function itemScreen(p: { item: Item; shownVersion: Item | null; nowMs: number; timeZone: string; size: TypeSize; local: LocalState;
+  about?: Item | null }): ItemScreen {
   const item = p.item;
   return {
     header: headerLines(item, p.nowMs, p.timeZone),
     question: item.ask,
     command: item.command,
     defaultLine: defaultLine(item, p.nowMs, p.timeZone),
-    bar: answerBar(item, p.shownVersion, p.size, p.local),
+    bar: answerBar(item, p.shownVersion, p.size, p.local, p.about ?? null),
     optionsBlock: (item.options ?? []).map((option) => optionButton(option, option.description)),
     optionsReason: optionsReason(item.options ?? [], item.marks.needs_pane),
     context: item.context,
@@ -141,10 +146,10 @@ export interface ShownScreen {
 // The screen of `item` while the screen shows `version`, null before it shows
 // one, laid out as itemScreen lays it out for `nowMs`, `timeZone`, `size` and
 // the device's own marks, `local`. `offline` says that hera cannot be
-// reached.
+// reached, and `about` is itemScreen's.
 export function shownScreen(p: { item: Item; version: Item | null; nowMs: number; timeZone: string; size: TypeSize; local: LocalState;
-  offline: boolean }): ShownScreen {
-  const laidOut = { nowMs: p.nowMs, timeZone: p.timeZone, size: p.size, local: p.local };
+  offline: boolean; about?: Item | null }): ShownScreen {
+  const laidOut = { nowMs: p.nowMs, timeZone: p.timeZone, size: p.size, local: p.local, about: p.about ?? null };
   const current = itemScreen({ item: p.item, shownVersion: p.version, ...laidOut });
   const offline = offlineLine(current.bar, p.item, p.offline);
   if (p.version === null || sameServedDigest(p.version, p.item)) return { item: p.item, content: current, bar: current.bar, offlineLine: offline };

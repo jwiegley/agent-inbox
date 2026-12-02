@@ -136,7 +136,7 @@ import { armedKey, optionFor } from "../app/keyMap";
 import type { Armed, KeyAction } from "../app/keyMap";
 import type { InboxSession } from "../app/session";
 import { sameServedDigest } from "../digest";
-import { endOfStream } from "../lines";
+import { endOfStream, openAgain, tryingAgain } from "../lines";
 import type { AnswerPath } from "../net/endpoints";
 import { Cell } from "../observe";
 import { SETTLE_MS } from "../settle";
@@ -145,7 +145,7 @@ import { position } from "../stream/pass";
 import { navigationTitle } from "../stream/row";
 import type { Item } from "../wire/item";
 import type { OptionButton, TypeSize } from "./answerBar";
-import type { FlowResult, HeldChat, UndoOutcome } from "./answerFlow";
+import type { FlowResult, HeldChat, Redelivery, UndoOutcome } from "./answerFlow";
 import { ItemCopies } from "./copies";
 import type { Shown } from "./copies";
 import { chatAction } from "./escapeAction";
@@ -306,6 +306,12 @@ export class ItemScreenModel {
   #changedAt = 0;
   // The timer that makes the view anew once the wait has had its time; null while none runs.
   #settling: { id: unknown } | null = null;
+  // The question that the notice on screen, one of an answer that was not delivered, is about (C8.21; J90), read whole
+  // where the session holds no copy of it with its text: asked once for a showing, `item` null until it comes and
+  // where it could not be read. A purge lets go of it, as of every copy with text.
+  #about: { id: string; item: Item | null } | null = null;
+  // An act of such a notice is on its way to hera: a second press starts none.
+  #redelivering = false;
   // What ends the model's hearing of the session: of its changed items, and of the page being allowed Positron text again.
   readonly #unsubscribe: (() => void)[];
   #closed = false;
@@ -345,6 +351,7 @@ export class ItemScreenModel {
     if (purges !== this.#purges) {
       this.#purges = purges;
       this.#copies.leftFront();
+      this.#about = null;
     }
     const live = this.#deps.live(), holding = this.#session.holdsText, idle = this.#session.idled;
     if ((live && !this.#wasLive) || (holding && !this.#wasHolding)) this.#heardAnew += 1;
@@ -381,9 +388,11 @@ export class ItemScreenModel {
         if (this.#answered === id) this.#answered = null;
       }
       screen = shownScreen({ item, version: version.item, nowMs: this.#deps.now(), timeZone: this.#deps.timeZone, size: this.#deps.size(),
-        local: this.#session.local.get(), offline: !live });
+        local: this.#session.local.get(), offline: !live, about: this.#aboutOf(item, live && !idle) });
       shown = version.item.withheld ? null : version;
-      face = { id, version: version.item, bar: screen.bar.type };
+      // The words of a question that was not delivered come after their notice, and move its acts: the controls wait anew then.
+      const words = screen.bar.type === "notice" && typeof screen.bar.undelivered?.question === "string";
+      face = { id, version: version.item, bar: screen.bar.type + (words ? " with the question" : "") };
       if (!this.#covered && item.kind !== "chat" && id !== this.#answered) this.#session.timing.opened(item);
     }
     if (id !== this.#answered) this.#answered = null;
@@ -418,6 +427,56 @@ export class ItemScreenModel {
   #steppedOn(item: Item, shown: Item): boolean {
     return this.#stepping === item.id && item.form !== null && item.stream !== null && !this.#writing.has(item.id)
       && !this.#session.local.get().sending.has(item.id) && !sameServedDigest(shown, item);
+  }
+
+  // The copy the device holds of the question that `notice` is about, where
+  // it is the notice of an answer that was not delivered (C8.21; J90): the
+  // session's own snapshot where it has the text, else the question read
+  // whole, once for a showing of the notice and only while hera is heard and
+  // the page is not idle (`mayRead`). Null for any other item, until the read
+  // comes, and where it brought nothing: the notice's own line is then all
+  // the bar has, and it names the answer by its key.
+  #aboutOf(notice: Item, mayRead: boolean): Item | null {
+    const named = notice.kind === "notice" && notice.notice_action === "undelivered" ? notice.about : null;
+    if (named === null) return null;
+    const stored = this.#session.stored(named.item_id);
+    if (stored !== null && !stored.withheld) return stored;
+    if (this.#about?.id === named.item_id) return this.#about.item;
+    if (!mayRead) return null;
+    const asked: { id: string; item: Item | null } = { id: named.item_id, item: null };
+    this.#about = asked;
+    void this.#session.whole(named.item_id).then((read) => {
+      if (this.#closed || this.#about !== asked || read.item === null) return;
+      this.#about = { id: asked.id, item: read.item };
+      this.refresh();
+    });
+    return null;
+  }
+
+  // An act of the notice on screen, one of an answer that was not delivered
+  // (C8.21; J90): `redeliver`, Try again, or `reanswer`, Answer differently.
+  // Nothing is held and nothing is undone: hera's 200 closes the notice, and
+  // the screen stays on it, its bar the line it closed on with Next, as after
+  // any answer of John's own; the passing line says what became of the
+  // question, which is an arrival in the list where it is open again (J91)
+  // and never a screen that comes by itself under his next tap. A refusal's
+  // line, hera's own or the device's, is the passing line too. Null, with
+  // nothing sent, where no such notice is on screen, while the screen's
+  // controls wait or a screen covers it, and while an act is on its way.
+  async redeliver(act: "redeliver" | "reanswer"): Promise<Redelivery | null> {
+    const view = this.view.get(), id = view.id;
+    const notice = id === null ? null : this.#session.stored(id);
+    if (this.#holds() || this.#redelivering || notice === null || view.screen?.bar.type !== "notice" || view.screen.bar.undelivered === undefined) return null;
+    this.#redelivering = true;
+    let result: Redelivery;
+    try {
+      result = await this.#session.flow.redeliver(notice, act);
+    } finally {
+      this.#redelivering = false;
+    }
+    if (this.#closed) return result;
+    this.#session.line.set(result.type === "refused" ? result.line : act === "reanswer" ? openAgain : tryingAgain);
+    return result;
   }
 
   // Whether the model takes no write John starts on the item's own screen, by

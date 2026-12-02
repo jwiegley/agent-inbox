@@ -705,6 +705,8 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     // A notice's Next marks it read and goes on (S8.3); any other bar's goes on from an item that takes no answer.
     next: () => void (screen?.bar.type === "notice" ? current?.markRead(false) : current?.next()),
     showNewVersion: () => current?.takeNewVersion(),
+    // Try again and Answer differently, of the notice of an answer that was not delivered (C8.21; J90): the bar waits while hera is asked.
+    redeliver: (act) => void during(async () => current?.redeliver(act)),
   };
 
   // How far the context was scrolled, of its whole length.

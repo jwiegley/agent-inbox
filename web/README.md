@@ -5421,6 +5421,94 @@ own phone in five steps, stands since the parity pass under "John's rows"
 (below) as `JW2.1` to `JW2.5`, written there for the production name by his
 decision J55, and has no result yet.
 
+### An answer hera keeps since J90
+
+John's ruling J90 (2026-12-01): "I only want to ever answer a question on
+my phone once. I do not want an answered question to come back to me to be
+answered again." An answer that hera could not deliver is kept as his
+answer and tried again by hera itself for ten minutes (the contracts'
+C8.21); only when its tries end does he hear of it, by one notice with two
+acts. The page's side:
+
+- **The states and the receipts are known.** An item `delivering` or
+  `undelivered`, an answer's receipt `retrying` or `undelivered`, and the
+  notice action `undelivered` are values this build knows
+  (`src/core/wire/enums.ts`), so no such item reads as one to answer at
+  the terminal. `about`, the key by which that notice names its question
+  and the answer's key, is a key of every item, null on every other
+  (`src/core/wire/item.ts`).
+- **The device's write is over once hera keeps the answer.** `retrying`
+  and `undelivered` are receipts an answer settles in for the flow
+  (`FINAL_RECEIPTS` of `src/core/item/answerFlow.ts`): the mark `sending`
+  and the Undo go, and the receipt's line passes once in the foot band, as
+  a warning. What becomes of the answer afterwards is the item's own to
+  say.
+- **The row he answered stays in place, closed, and its line follows the
+  receipt** (`#following`, `saidOf` and `waitsOn` of
+  `src/core/stream/stable.ts`): `Answered 1, not delivered yet: {reason};
+  trying again` while hera tries, then the line the answer landed on, or
+  `Not delivered: {reason}`. The line is taken from the item's reason and
+  its answer's receipt, never from a hold's event. The row is followed
+  for as long as its item waits out of the stream (`held`, `sending`,
+  `delivering`, `awaiting_confirmation`), and for a minute after it
+  closed otherwise. Nothing moves for any of these lines, and the
+  question is never a row to answer again.
+- **A second answer is hera's to refuse.** The row and the item's screen
+  offer none; where one is sent all the same, hera's 409
+  `already_answered` reads on the strip in hera's own words, as every
+  refusal of an answer does.
+- **The notice is an arrival, and reads what it is about.** Its own line
+  holds no word of the question: `Your answer {key} to {title} was not
+  delivered: {reason}`. On its screen the bar draws, over its buttons, the
+  question's words and `Your answer: {key} \u00B7 {label}`
+  (`bar-undelivered`), from the copy the device holds of the item it
+  names: the session's snapshot where it has the text, else one whole
+  read of that item, asked once for a showing and only while hera is heard
+  and the page is not idle (`#aboutOf` of `src/core/item/screenModel.ts`).
+  A Positron question's text is held as every such text is, in memory and
+  until the next purge. With no copy the answer is named by its key alone,
+  and the notice's own line is all there is. The words come after the
+  notice and move its buttons, so the screen's controls wait their settle
+  time anew when they come.
+- **Its two acts are his own presses, unheld.** `Try again`
+  (`bar-redeliver`) is `POST /v1/items/{notice_id}/redeliver` and `Answer
+  differently` (`bar-reanswer`) is `.../reanswer`, each a signed write of
+  its own `write_id` and nothing else (`redeliver` of
+  `src/core/net/endpoints.ts`, `AnswerFlow.redeliver`,
+  `ItemScreenModel.redeliver`). Nothing is held, so there is no Undo and
+  no strip. The bar waits while hera is asked, and a second press starts
+  nothing. hera's 200 closes the notice: the screen stays on it, its bar
+  the line it closed on with Next, and the foot band reads `Trying again`
+  or `Open again: the question is at the end of the list`. A question
+  opened again is an arrival at the list's end (J91), and never a screen
+  that comes by itself under his next tap. hera's refusal (`item_changed`
+  where the question is undelivered no more, `not_found` for a notice
+  that has gone) reads in the band as hera wrote it. The notice's Next
+  marks it read, as any notice's does, and is a plain button beside the
+  two acts.
+- **Not built.** The row of the notice offers neither act: they are on
+  its screen. A chat's pinned questions draw no such notice.
+- **Held by** `aClosedRowsLineFollowsHerasWordOfItsItemForAWhileAndNoLaterRowsWord`
+  and `anAnswerThatIsKeptReadsSoOnItsClosedRowUntilItIsDeliveredOrItsTriesEnd`
+  of `test/core/stream/stable.test.ts`;
+  `eachFinalReceiptShowsForTwoSecondsInItsTone` and
+  `theNoticeOfAnAnswerNotDeliveredTriesAgainOrOpensItsQuestionAgainUnheld`
+  of `test/core/item/answerFlow.test.ts`;
+  `theNoticeOfAnAnswerNotDeliveredReadsItsQuestionFromTheItemItNames` of
+  `test/core/item/itemScreen.test.ts`; the five cases of "the notice of
+  an answer that was not delivered" in
+  `test/core/item/screenModel.test.ts`;
+  `theNoticeOfAnAnswerNotDeliveredDrawsItsQuestionItsAnswerAndItsTwoActs`
+  of `test/ui/item.test.ts`; and in the browser, against the development
+  gateway, by `anAnswerHeraCouldNotDeliverReadsSoOnItsRowUntilItLands` of
+  `e2e/stable.spec.ts`, which answers dev-menu from its row, sets hera's
+  switch inside the hold (`agent-inbox disable`), reads the row's line of
+  a kept answer with nothing typed and no row to answer again, lifts the
+  switch, and reads the line the answer landed on, every box where it
+  was. The notice's screen and its two acts have no case in the browser:
+  the development fleet has no cause that ends an answer's tries at once,
+  and the switch's own tries end after ten minutes.
+
 ### The foot band since J95
 
 John's ruling J95 (2026-12-01): "For momentary status lines ... show it at
@@ -5522,12 +5610,14 @@ where it was.
   one it had (`row-closed`, which names its item as `data-closed` and is no
   `row` of it): every control of it is disabled, it takes no pointer and no
   key, and one line laid over its foot, which takes no room, says what
-  became of it (`row-closed-line`): hera's `reason.text`, or `Closed`. A
-  row closed before hera's reason was in hand, as at hera's receipt of this
-  device's own answer, reads `Closed` and takes the reason on that one line
-  once it has come, unless its item is back in the stream by then. A
-  closed row never opens again: an item that is back in the stream comes at
-  the end, as a row of its own.
+  became of it (`row-closed-line`): hera's `reason.text`, else the line of
+  the answer's receipt, else `Closed`. The line is hera's word of the item
+  as it stands, and follows it on that one line: a row closed before hera's
+  reason was in hand takes the reason once it has come, and the row of an
+  answer hera keeps and tries again reads its receipt for as long as the
+  answer waits (J90; below), unless its item is back in the stream by then.
+  A closed row never opens again: an item that is back in the stream comes
+  at the end, as a row of its own.
 - **A row whose item changed is closed in place,** under `Changed: the new
   version is at the end of the list`, and the new version comes at the
   end. A change is anything the row shows that John reads or presses
@@ -5561,8 +5651,7 @@ where it was.
   back to the list from the item he answered with no network, is a row of
   another shape than the question's own: once the answer has gone it is
   closed as changed, and the question's row stands at the end until hera's
-  word of the answer closes that one too. J90's state of an answer that is
-  taken and not yet delivered is to take that moment's place.
+  word of the answer closes that one too.
 - **A host that hera can no longer reach closes its rows in place,** under
   `{host} unreachable`, and nothing comes at the end for them; at the next
   fresh open they stand in their host's group. The row of the answers not

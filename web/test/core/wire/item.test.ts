@@ -133,7 +133,7 @@ const FULL_JSON = `
              "decision": "D-12"},
   "marks": {"needs_pane": "Answer in the pane", "still_open": true, "reread_at": "2026-11-07T22:25:00.000Z",
             "rereading": true, "returned": true},
-  "notice_action": "review-router", "tag": "9c2d4e6f8a0b1c3d",
+  "notice_action": "review-router", "about": null, "tag": "9c2d4e6f8a0b1c3d",
   "notified": {"level": "passive", "buttons": ["A", "later"], "first_at": "2026-11-07T22:09:00.000Z",
                "last_at": "2026-11-07T22:10:00.000Z", "count": 2, "result": "cleared", "cleared_at": "2026-11-07T22:11:00.000Z"}
 }
@@ -184,7 +184,7 @@ function full(): Item {
       decision: "D-12" },
     marks: { needs_pane: "Answer in the pane", still_open: true, reread_at: "2026-11-07T22:25:00.000Z", rereading: true,
       returned: true },
-    notice_action: "review-router", tag: "9c2d4e6f8a0b1c3d",
+    notice_action: "review-router", about: null, tag: "9c2d4e6f8a0b1c3d",
     notified: { level: "passive", buttons: ["A", "later"], first_at: "2026-11-07T22:09:00.000Z", last_at: "2026-11-07T22:10:00.000Z",
       count: 2, result: "cleared", cleared_at: "2026-11-07T22:11:00.000Z" },
     superseded: false,
@@ -261,10 +261,10 @@ describe("ItemContractTests.swift", () => {
   it("everyFieldDecodesFromItsWireKey", () => {
     const i = decodeItem(fullDocument());
     expect(i).toStrictEqual(full());
-    // C1.1's thirty-four keys, and the page's own mark after them (`superseded`), which is no key of the wire.
-    expect(Object.keys(i).length).toBe(35);
+    // C1.1's thirty-five keys, `about` among them since J90, and the page's own mark after them (`superseded`), which is no key of the wire.
+    expect(Object.keys(i).length).toBe(36);
     expect(Object.keys(i).at(-1)).toBe("superseded");
-    expect(Object.keys(i).slice(0, 34)).toEqual(Object.keys(fullDocument()));
+    expect(Object.keys(i).slice(0, 35)).toEqual(Object.keys(fullDocument()));
   });
 
   it("theStewardFixtureIsC17sExample", () => {
@@ -482,7 +482,7 @@ describe("the item's decoder", () => {
       "blocking.blocks", "time_sensitive.how", "deadline", "default", "risk.rule", "risk.context_word", "command", "fingerprint",
       "native.router_id", "native.router_status", "native.question_index", "native.tool_use_id", "native.steward", "native.q_id",
       "native.request_id", "native.dedupe_key", "native.location", "form", "chat", "stream", "reason", "answer", "marks.needs_pane",
-      "marks.reread_at", "notice_action", "notified"];
+      "marks.reread_at", "notice_action", "about", "notified"];
     const expected: Item = {
       id: "qna:2b3b5c56de32", seq: 1042, rev: 1, kind: "poll", source: "menu", shape: "derived", positron: false, withheld: false,
       asker: { session_id: null, title: null, tool: null, host: "hera", group: null, conductor: null, steward: null, topic: null },
@@ -494,7 +494,7 @@ describe("the item's decoder", () => {
         request_id: null, dedupe_key: null, location: null },
       form: null, chat: null, state: "open", stream: null, reason: null, answer: null,
       marks: { needs_pane: null, still_open: false, reread_at: null, rereading: false, returned: false },
-      notice_action: null, tag: "2805c8d5d9dfcc11", notified: null, superseded: false,
+      notice_action: null, about: null, tag: "2805c8d5d9dfcc11", notified: null, superseded: false,
     };
     const without = sample("c17-poll"), nulled = sample("c17-poll");
     for (const path of optional) {
@@ -707,7 +707,7 @@ describe("the forms an item is held to (C0.5, C1.1, C1.2)", () => {
       ["asker.tool", ["claude", "codex", "pi"], (i, v) => { i.asker.tool = v; }],
       ["blocking.how", ["modal", "steward-items", "steward-record", "declared"], (i, v) => { i.blocking.how = v; }],
       ["time_sensitive.how", ["declared", "steward-record", "health"], (i, v) => { i.time_sensitive.how = v; }],
-      ["notice_action", ["review-router", "review-builds"], (i, v) => { i.notice_action = v; }],
+      ["notice_action", ["review-router", "review-builds", "undelivered"], (i, v) => { i.notice_action = v; }],
       ["answer.via", ["iphone", "watch"], (i, v) => { if (i.answer !== null) i.answer.via = v; }],
       ["answer.path", ["screen", "swipe", "keyboard", "text", "chat", "notification", "watch"], (i, v) => { if (i.answer !== null) i.answer.path = v; }],
     ];

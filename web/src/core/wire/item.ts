@@ -63,8 +63,13 @@ export interface Item {
   // The latest answer given, with its receipt.
   answer: Answer | null;
   marks: Marks;
-  // `review-router` or `review-builds` on the notices that call for a review.
+  // `review-router` or `review-builds` on the notices that call for a review;
+  // `undelivered` on the notice of an answer that was not delivered (C8.21).
   notice_action: string | null;
+  // On the notice of an answer that was not delivered, the question it is
+  // about and the answer's key (C1.1, C8.21); null on every other item, and
+  // on a snapshot kept from a gateway before J90, which sent no such key.
+  about: About | null;
   // The notification tag (C7.1): 16 lowercase hex.
   tag: string;
   // The item's notification through Home Assistant (C1.2), null until there is one. Kept as the JSON it arrived as.
@@ -265,6 +270,14 @@ export interface Answer {
   decision: string | null;
 }
 
+// What the notice of an answer that was not delivered is about (C1.1, C8.21): the item that was answered, by whose id the
+// page reads the question's own words and the chosen option's label under that item's own rules (C1.6), and the answer's
+// key, `(text)` for John's own words.
+export interface About {
+  item_id: string;
+  key: string;
+}
+
 // Why an item left the unread stream (C1.5). text is the gateway's and is shown as it stands.
 export interface Reason {
   code: string;
@@ -376,6 +389,12 @@ const decodeChat: Read<ChatInfo> = (raw, at) => ({
   last_agent_at: timeOrNull(raw, "last_agent_at", at),
 });
 
+// What a not-delivered notice is about (C1.1): the id of the item that was answered, and the answer's key, `(text)` for John's own words.
+export const decodeAbout: Read<About> = (raw, at) => ({
+  item_id: str(raw, "item_id", at),
+  key: str(raw, "key", at),
+});
+
 // A reason: an item's, and a dropped hold's (C2.3).
 export const decodeReason: Read<Reason> = (raw, at) => ({
   code: str(raw, "code", at),
@@ -472,6 +491,7 @@ export function decodeItem(raw: JsonValue, path: string = ""): Item {
     answer: partOrNull(item, "answer", path, decodeAnswer),
     marks: part(item, "marks", path, decodeMarks),
     notice_action: strOrNull(item, "notice_action", path),
+    about: partOrNull(item, "about", path, decodeAbout),
     tag: decodeTag(item, path),
     notified: json(item, "notified", path),
     superseded: false,

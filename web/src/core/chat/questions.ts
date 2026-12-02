@@ -209,7 +209,8 @@ export function barFace(bar: AnswerBar, offlineLine: string | null): string {
     case "needsPane":
       return JSON.stringify([bar.type, offlineLine, bar.reason]);
     case "notice":
-      return JSON.stringify([bar.type, offlineLine, escape(bar.chat)]);
+      // With the words of the answer that was not delivered where the notice is of one: they come after the notice, by a read of their own.
+      return JSON.stringify([bar.type, offlineLine, escape(bar.chat), bar.undelivered ?? null]);
     default:
       return JSON.stringify([bar.type, offlineLine]);
   }

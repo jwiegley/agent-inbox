@@ -114,6 +114,22 @@ export function decodeItemsResponse(raw: JsonValue, path: string = ""): ItemsRes
   };
 }
 
+// `POST /v1/items/{notice_id}/redeliver` and `.../reanswer` (C8.21): the question the notice was about, and the state the act left it in,
+// `delivering` for a Try again and `open` for an Answer differently. The state is kept as the string it came as.
+export interface Redelivered {
+  item_id: string;
+  state: string;
+}
+
+// The act's answer that `raw` spells, `path` being the place of `raw` in its document.
+export function decodeRedelivered(raw: JsonValue, path: string = ""): Redelivered {
+  const done = asObject(raw, path);
+  return {
+    item_id: str(done, "item_id", path),
+    state: str(done, "state", path),
+  };
+}
+
 // The chat opened that `raw` spells, `path` being the place of `raw` in its document.
 export function decodeChatOpened(raw: JsonValue, path: string = ""): ChatOpened {
   const opened = asObject(raw, path);
