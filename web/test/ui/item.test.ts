@@ -1003,7 +1003,7 @@ describe("the frame's place for the item (3.2)", () => {
     expect(text.match(/new ItemScreenModel\(/g)).toHaveLength(1);
     expect(text).toContain("made?.close();");
     for (const signal of ["session.stream.view.subscribe(refresh)", "session.local.subscribe(refresh)", "session.purges.subscribe(refresh)", "app.syncState.subscribe(refresh)",
-      "session.synced.subscribe(refresh)", "window.setInterval(refresh, AGE_TICK_MS)"]) expect(text, signal).toContain(signal);
+      "session.synced.subscribe(refresh)", "session.changes.subscribe(refresh)", "window.setInterval(refresh, AGE_TICK_MS)"]) expect(text, signal).toContain(signal);
     // The line of a clear stream reads the time of a sync, and the model asks the session whether one ended on what the stream shows (W7's Task 15).
     expect(text).toContain("lastSyncedMs: () => app.connection.get().lastSyncedMs,");
     expect(text).not.toContain("lastHeardMs");
