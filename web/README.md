@@ -5759,7 +5759,11 @@ where it was.
 - **An arrival comes at the end.** Any item of the stream that no live row
   stands for is put after everything drawn, under the one head `NEW`
   (`section-new`), in the order it came: never into the section it would
-  sort into. There is no pill and no holding of arrivals.
+  sort into. There is no pill and no holding of arrivals: the stream's
+  model (`src/core/stream/model.ts`) holds nothing back either, its
+  holding, its pill and the rows it awaited back having gone with the
+  tests that were theirs alone (the Swift names among them have their
+  reasons in `test/ledger/map.json`).
 - **A row that closes stays where it is.** A row whose item left the
   stream, answered here or at the terminal, ended, superseded or cleared,
   is drawn as it was last drawn live, part for part, so that its box is the

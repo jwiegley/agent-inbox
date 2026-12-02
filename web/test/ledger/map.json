@@ -1327,6 +1327,9 @@
       "as": [
         "test/core/stream/model.test.ts#threeSectionsNewestFirstUnreachableLast"
       ]
+    },
+    "holdingKeepsWhatJohnSees": {
+      "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. What the list keeps of what John sees is the standing list's own rule, held by test/core/stream/stable.test.ts."
     }
   },
   "StreamModelContractTests.swift": {
@@ -1349,6 +1352,42 @@
       "as": [
         "test/core/stream/model.test.ts#rowIdsAreUniqueAcrossTheSections"
       ]
+    },
+    "arrivalsInTheRestAloneReadNew": {
+      "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. The pill's words stay the contracts' line, held by test/core/lines.test.ts."
+    },
+    "theTrueOrderHasTheHeldArrivalsInPlaceAndTheShownOrderLacksThem": {
+      "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. The model has one order, the true one, held by theRowsItemsAreTheStreamsTrueOrder; that an arrival stands after everything drawn is held by anArrivalComesAfterEverythingDrawnWhereverItWouldSort of test/core/stream/stable.test.ts."
+    },
+    "whileHoldingADepartureAndTheDevicesOwnMarksApplyAtOnceWithTheNewNumbers": {
+      "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. Every update applies at once now; the numbers are held by everyNumberShownIsTheGatewaysCounts."
+    },
+    "whileHoldingARowHeraHeldForTheDevicesOwnWriteComesBackAtOnce": {
+      "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. A row hera holds for the device's own write is held by aRowWhoseWriteHeraHoldsWaitsOnWhereItStandsAndIsLiveAgainThereOnceItIsUndone of test/core/stream/stable.test.ts."
+    },
+    "whileHoldingAnItemWhoseWriteAppliedComesBackAsAnArrival": {
+      "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. An item that comes back is held by aClosedRowNeverOpensAgainAndItsItemComesBackAtTheEnd of test/core/stream/stable.test.ts."
+    },
+    "arrivalsAreHeldWhileAnyHolderHolds": {
+      "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. No holder holds anything: anArrivalComesAfterEverythingDrawnWhereverItWouldSort of test/core/stream/stable.test.ts holds where an arrival goes."
+    },
+    "whileHoldingALiftedSendingMarkReturnsItsRowAndAReturnToTheStreamIsHeld": {
+      "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. A row whose mark lifts is held by aRowThisDevicesWriteTookIsPendingAndIsLiveAgainWhereTheWriteIsUndone of test/core/stream/stable.test.ts."
+    },
+    "whileHoldingAChangedItemShowsItsNewVersionInItsOwnRow": {
+      "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. A changed item is held by aRowWhoseItemChangedIsClosedInPlaceAndTheNewVersionComesAtTheEnd of test/core/stream/stable.test.ts."
+    },
+    "theNewestHeldUpdateIsTheOneShown": {
+      "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. Nothing is held, so the newest update is the one shown by every test of the model."
+    },
+    "releasingShowsWhatIsHeldAndKeepsHolding": {
+      "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. Nothing is held and nothing is released."
+    },
+    "aFilterWhileHoldingNarrowsTheShownRowsAndTheTrueOrder": {
+      "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. A filter narrows the model's rows as eachPartOfAFilterNarrows and theRowsItemsAreTheStreamsTrueOrder hold."
+    },
+    "anArrivalOnAnUnreachableHostIsHeldAndJoinsItsGroup": {
+      "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. An arrival on an unreachable host joins its group at once, as unreachableHostsGatherByNameWithTheirOwnSince holds of every item there."
     }
   },
   "DrawnStreamContractTests.swift": {

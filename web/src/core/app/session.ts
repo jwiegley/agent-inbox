@@ -1710,8 +1710,7 @@ export class InboxSession {
 
   // Brings `local` and the stream into step with what the session holds:
   // `local` when the flow's marks or the opened marks have changed; the
-  // stream with its items, and the snapshots of those it waits to see come
-  // back (`awaitingReturn`), the counts, the health and `local`, unless it
+  // stream with its items, the counts, the health and `local`, unless it
   // may not be shown yet or was last given the same.
   #refresh(): void {
     if (this.#closed) return;
@@ -1724,11 +1723,6 @@ export class InboxSession {
     if (!this.#mayShow) return;
     const local = this.local.get();
     const items = [...this.#inStream.values()];
-    for (const id of this.stream.awaitingReturn) {
-      const left = this.#departed.get(id);
-      // Only one that is out of the stream by its own word: a snapshot a resync left behind still names its run.
-      if (left !== undefined && left.stream === null) items.push(left);
-    }
     const fed = this.#fed;
     if (fed !== null && fed.counts === this.#counts && fed.health === this.#health && fed.local === local && sameItems(fed.items, items)) return;
     this.#fed = { items, counts: this.#counts, health: this.#health, local };

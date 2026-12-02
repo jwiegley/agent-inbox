@@ -1,6 +1,5 @@
 // The stream as John sees it (S5; J82): three sections of rows, the title
-// and the sections' headers, the filter and its bar, and the pill over the
-// arrivals held while he touches or scrolls the list. StreamModel.swift,
+// and the sections' headers, and the filter and its bar. StreamModel.swift,
 // carried, and since J82 laid out by what an item is and not by its run: the
 // questions, which have options to answer by; then the chats; then the
 // notices and every item of another kind; each newest first (J82, J94).
@@ -16,10 +15,10 @@
 // the stream's true order, which the pass, the pager, the palette and the
 // questions pinned over a chat walk.
 //
-// Holding keeps only arrivals off the model's own view (S5.7): the list no
-// longer asks for it since J91, under which an arrival comes at the list's
-// end and nothing is held behind a pill. Everything else in an update
-// applies to the view at once, holding or not.
+// The model holds nothing back (J91): the native list held its arrivals
+// behind a pill while John touched or scrolled it (S5.7), and the web list
+// puts an arrival at its own end instead, so every update applies to the
+// model's view at once, an arrival among the rest.
 import * as L from "../lines";
 import { Cell } from "../observe";
 import type { Health } from "../wire/health";
@@ -56,12 +55,8 @@ export function rowId(row: StreamRow): string {
 
 // What the stream's screen draws, as one value.
 export interface StreamView {
-  // Each section's rows as shown: the newest update without its held arrivals, under the filter.
+  // Each section's rows: the newest update's, under the filter.
   sections: Record<Section, StreamRow[]>;
-  // newBlocking's line over held arrivals, or newArrivals' when none of them
-  // is blocking; null when no arrival is held (S5.7). A blocking arrival is
-  // one hera puts in the blocking run, whichever section it shows in.
-  pill: string | null;
   // inboxTitle's line, from the newest counts: the unread count, then each unreachable host's.
   title: string;
   // Each section's header, from the newest counts: the words alone before
@@ -180,40 +175,16 @@ function under(filter: StreamFilter | null, rows: readonly StreamRow[]): StreamR
   return filter === null ? [...rows] : keeping(rows, (item) => filterMatches(filter, item));
 }
 
-function sameMembers(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
-  if (a.size !== b.size) return false;
-  for (const id of a) if (!b.has(id)) return false;
-  return true;
-}
 
 export class StreamModel {
   // What the screen draws. It is set once for each change, whole, never part
-  // by part: by every update and every setFilter, and by expireFilter,
-  // setHolding and releaseHeld only when they changed what is shown.
+  // by part: by every update and every setFilter, and by expireFilter only
+  // when it changed what is shown.
   readonly view: Cell<StreamView>;
 
   readonly #now: () => number;
   // The newest update, before the filter.
   #latest: Arranged = NOTHING;
-  // The ids in the stream that John has been shown, those the `sending` mark
-  // keeps off the list among them, so that a lifted mark brings its row back
-  // at once. An item of the newest update that is not among them is an
-  // arrival, held while holding is on.
-  #seen: ReadonlySet<string> = NOTHING.members;
-  // The ids John has been shown that left the stream while a write of this
-  // device's was on them (`local.sending`), counted among `seen` while
-  // holding: hera takes an item a write holds out of the stream, a Mark
-  // read's and a Done's as an answer's (C1.4), and an Undo gives it back,
-  // which is no arrival but the device's own mark lifted. One is kept until
-  // it comes back into the stream; while the list does not hold, only while
-  // the mark is on, since every row shows then. The mark can lift a moment
-  // before the item comes back, as the Undo's reply and the item's event
-  // race; but once the mark has lifted and an update shows the item settled
-  // out of the stream, neither `held` nor `sending`, the write applied, and a
-  // later return of the item is an arrival like any other.
-  readonly #takenByOwnWrite = new Set<string>();
-  // Who holds the arrivals now (setHolding): the list holds while any of them does.
-  readonly #holders = new Set<string>();
   #filter: StreamFilter | null = null;
   #lastTouch: number | null = null;
   #generation = 0;
@@ -230,13 +201,11 @@ export class StreamModel {
     this.view = new Cell<StreamView>(this.#drawn());
   }
 
-  // Takes the stream as the gateway and the device's marks now give it. While
-  // holding, its arrivals wait behind the pill and the rest of it shows at
-  // once. `items` are the items in the stream, and may carry others out of
-  // it, which are not drawn: those of awaitingReturn, whose state says
-  // whether the write that took them has settled.
+  // Takes the stream as the gateway and the device's marks now give it, all
+  // of it at once. `items` are the items in the stream; one out of it is not
+  // drawn.
   update(items: readonly Item[], counts: Counts | null, health: Health | null, local: LocalState): void {
-    const wasShown = this.displayedIds;
+    const wasShown = this.orderedIds;
     const latest = arrange(items, counts, health, local);
     this.#latest = latest;
     this.#generation += 1;
@@ -244,17 +213,6 @@ export class StreamModel {
       if (latest.members.has(id) || this.#generation - left >= DEPARTURES_KEPT) this.#departures.delete(id);
     for (const id of wasShown) if (!latest.members.has(id)) this.#departures.set(id, this.#generation);
 
-    const taken = this.#takenByOwnWrite;
-    for (const id of this.#seen) if (local.sending.has(id)) taken.add(id);
-    if (!this.isHolding) for (const id of taken) if (!local.sending.has(id)) taken.delete(id);
-    for (const item of items)
-      if (item.stream === null && item.state !== "held" && item.state !== "sending" && !local.sending.has(item.id)) taken.delete(item.id);
-    if (this.isHolding) {
-      const seen = new Set(taken);
-      for (const id of this.#seen) if (latest.members.has(id)) seen.add(id);
-      this.#seen = seen;
-    } else this.#seen = latest.members;
-    for (const id of latest.members) taken.delete(id);
     this.view.set(this.#drawn());
   }
 
@@ -298,36 +256,10 @@ export class StreamModel {
     this.setFilter(null);
   }
 
-  // Holds arrivals while `holding` is true for `holder`: while a touch is
-  // down, or while the list is scrolled away from its top (S5.7). Each
-  // holder, the list's touches or its scroll, says for itself, and the list
-  // holds while any of them does, so that a lift of the finger lets in
-  // nothing that the scroll still holds. Once none holds, the held arrivals
-  // show.
-  setHolding(holding: boolean, holder: string = ""): void {
-    if (holding) this.#holders.add(holder);
-    else this.#holders.delete(holder);
-    if (!this.isHolding) this.releaseHeld();
-  }
-
-  // Whether the list holds its arrivals now, for any holder (setHolding).
-  get isHolding(): boolean {
-    return this.#holders.size > 0;
-  }
-
-  // Shows the held arrivals and clears the pill; holding stays as it is. With
-  // nothing held, nothing changes, and the view the list observes is left as
-  // it is.
-  releaseHeld(): void {
-    if (sameMembers(this.#seen, this.#latest.members)) return;
-    this.#seen = this.#latest.members;
-    this.view.set(this.#drawn());
-  }
-
   // The stream's true order, which the pass and the pager take (S5.7): the
-  // ids of the newest update's items under the filter, the held arrivals
-  // among them, the questions, then the chats, then the notices, each
-  // newest first with its unreachable groups' items last.
+  // ids of the newest update's items under the filter, the questions, then
+  // the chats, then the notices, each newest first with its unreachable
+  // groups' items last.
   get orderedIds(): string[] {
     return this.rows.map((item) => item.id);
   }
@@ -342,28 +274,14 @@ export class StreamModel {
 
   // The items of the newest update in the stream's true order, whatever the
   // filter hides: what the filter's sheet offers its choices from (S5.5), so
-  // that a filter on one host still offers the others. The arrivals held
-  // behind the pill are among them, and the items being sent are not, as in
-  // `rows`.
+  // that a filter on one host still offers the others. The items being sent
+  // are not among them, as in `rows`.
   get unfiltered(): Item[] {
     return itemsOf(inOrder(this.#latest.sections));
   }
 
-  // The ids of the items shown, in display order: orderedIds without the arrivals held behind the pill.
-  get displayedIds(): string[] {
-    return itemsOf(inOrder(this.view.get().sections)).map((item) => item.id);
-  }
-
-  // The ids of the items that left the stream under a write of this device's
-  // and that the stream waits to see come back as no arrival: update is to be
-  // given their snapshots too, in the stream or out of it, so that one
-  // settled out of the stream is let go.
-  get awaitingReturn(): ReadonlySet<string> {
-    return this.#takenByOwnWrite;
-  }
-
   // The ids of the items whose rows the keys move through (section 8), in
-  // display order: displayedIds, but the items of an unreachable host's group
+  // display order: orderedIds, but the items of an unreachable host's group
   // that is drawn closed, whose rows do not show; a group is open when
   // `openGroups` holds its row's id (rowId, `unreachable-{section}-{host}`).
   keyedIds(openGroups: ReadonlySet<string>): string[] {
@@ -385,20 +303,12 @@ export class StreamModel {
     return ids[place + step] ?? null;
   }
 
-  // The view of the model as it stands: the newest update without the
-  // arrivals John has not been shown, under the filter, with the pill that
-  // counts them and the gateway's numbers.
+  // The view of the model as it stands: the newest update under the filter,
+  // with the gateway's numbers.
   #drawn(): StreamView {
-    const latest = this.#latest, seen = this.#seen, filter = this.#filter;
-    const wasSeen = (item: Item): boolean => seen.has(item.id);
+    const latest = this.#latest, filter = this.#filter;
     const blocking = (items: readonly Item[]): number => items.filter((item) => runOf(item) === "blocking").length;
-    const shown = eachSection(latest.sections, (rows) => keeping(rows, wasSeen));
-
-    // The pill is over the held arrivals, the items of the newest update that
-    // John has not been shown, filter or no filter, and says first how many
-    // of them hera marks blocking, in whichever section each will show.
-    const held = itemsOf(inOrder(latest.sections)).filter((item) => !wasSeen(item));
-    const newBlocking = blocking(held);
+    const shown = latest.sections;
 
     let filterBar: string | null = null;
     if (filter !== null) {
@@ -410,7 +320,6 @@ export class StreamModel {
     const counts = latest.counts;
     return {
       sections: eachSection(shown, (rows) => under(filter, rows)),
-      pill: newBlocking > 0 ? L.newBlocking(newBlocking) : held.length > 0 ? L.newArrivals(held.length) : null,
       title: L.inboxTitle(counts?.unread ?? null, counts?.unreachable ?? {}),
       headers: { questions: L.questionsHeader(counts?.questions ?? null), chats: L.chatsHeader(counts?.chats ?? null), notices: L.noticesHeader(counts?.notices ?? null) },
       filter,

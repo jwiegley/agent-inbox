@@ -9,7 +9,7 @@
 // bar's sheet (`moreSheet`).
 //
 // The pager walks the stream as `walk` gives it: the stream's true order
-// (StreamModel.orderedIds, the held arrivals among them) without the items
+// (StreamModel.orderedIds) without the items
 // whose write is on its way or queued. After each move John makes on through
 // the stream it shows `next`, and it draws `ahead`, the item after the one
 // shown, ahead of time. A change of the stream can call for a move of the

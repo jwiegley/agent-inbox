@@ -1012,10 +1012,10 @@ describe("one session for a pairing: what the flow, the stream and the log are t
     expect(b.session.flow.strip.get()).toMatchObject({ text: "\u2713 Applied", tone: "success" });
   });
 
-  // The stream is given the snapshot of an item its own write took out of the stream, so that one settled there is let go, and its return is an arrival.
-  it("anItemSettledOutOfTheStreamUnderItsOwnWriteComesBackAsAnArrival", async () => {
+  // An item its own write took out of the stream, settled there, comes back into the model's rows at once when it is in the stream again (J91: the
+  // model holds no arrival back; where the row then stands is the list's own to say, stable.ts).
+  it("anItemSettledOutOfTheStreamUnderItsOwnWriteComesBackIntoTheStreamsRows", async () => {
     const b = await following();
-    b.session.stream.setHolding(true);
     b.f.on("POST", readOf(NOTICE), accepted(H, "read", NOTICE));
     await b.session.flow.write({ type: "read" }, show(sample(NOTICE)));
     await b.session.changed(frame(sample(NOTICE, { seq: 1013, rev: 2, state: "held", stream: null })));
@@ -1023,10 +1023,10 @@ describe("one session for a pairing: what the flow, the stream and the log are t
     // The hold applies: the notice is read, out of the stream, and the write has settled.
     await b.session.changed(change({ items: [NOTICE], snapshots: [sample(NOTICE, { seq: 1015, rev: 3, state: "read", stream: null })],
       holds: [hold(H, "read", NOTICE, "applied")] }));
-    expect([sending(b), [...b.session.stream.awaitingReturn]]).toEqual([[], []]);
-    // Marked unread elsewhere, it comes back: an arrival like any other, held behind the pill.
+    expect([sending(b), displayed(b).includes(NOTICE)]).toEqual([[], false]);
+    // Marked unread elsewhere, it comes back.
     await b.session.changed(frame(sample(NOTICE, { seq: 1017, rev: 4 })));
-    expect([displayed(b).includes(NOTICE), b.session.stream.view.get().pill]).toEqual([false, "1 new \u2191"]);
+    expect(displayed(b).includes(NOTICE)).toBe(true);
   });
 
   // A snapshot hera has replaced with one that could not be read says nothing of what hera took.
@@ -2744,11 +2744,10 @@ describe("InboxAppContractTests.swift", () => {
     // hera takes the notice `held`, out of the stream, while its hold lasts.
     await b.session.changed(frame(sample(NOTICE, { seq: 1013, rev: 2, state: "held", stream: null })));
     expect(displayed(b).includes(NOTICE)).toBe(false);
-    b.session.stream.setHolding(true);
     expect(await b.session.flow.undo()).toEqual({ type: "undone" });
     await b.session.changed(change({ items: [NOTICE], snapshots: [sample(NOTICE, { seq: 1015, rev: 3 })], holds: [hold(H, "read-batch", NOTICE, "cancelled", { targets: [NOTICE] })] }));
-    // Shown again at once, though the list holds its arrivals: the device's own mark lifted is no arrival.
-    expect([b.session.stored(NOTICE)?.state, displayed(b).includes(NOTICE), b.session.stream.view.get().pill]).toEqual(["open", true, null]);
+    // In the stream's rows again at once.
+    expect([b.session.stored(NOTICE)?.state, displayed(b).includes(NOTICE)]).toEqual(["open", true]);
   });
 
   it("onlyASwipeTheFlowTakesIsLogged", async () => {

@@ -139,7 +139,7 @@ export class DrawnStream {
     const view = stream.view.get();
     const departed = this.#departuresRead === null ? [] : [...stream.departedSince(this.#departuresRead)].sort();
     this.#departuresRead = view.generation;
-    const shown = new Set(stream.displayedIds);
+    const shown = new Set(stream.orderedIds);
     this.#kept = this.#kept.filter((one) => !shown.has(one.item.id));
     const tickets: number[] = [];
     if (fingerDown) {
