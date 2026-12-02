@@ -32,7 +32,7 @@ import { readEnv } from "./support/env";
 import { answerMenuInThePane, declare, MENU_OPEN, openForm, paneHolds, paneText, scan, STRICT_TAKEN, times, typedIn, typedOnce } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
-  answersOf, backToTheStream, closedRowOf, goOffline, goOnline, HOLD_S, holdPointer, live, member, open, openStream, option, outbox, question,
+  answersOf, answerWaits, backToTheStream, closedRowOf, goOffline, goOnline, HOLD_S, holdPointer, live, member, open, openStream, option, outbox, question,
   queuedMark, RECORDED_WAIT_MS, refreshList, ROW_WAIT_MS, rowOf, sectionOf, setVisibility, stopClock, takeCutLines, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import { holdBack, lose } from "./support/parity";
@@ -164,7 +164,7 @@ test("theGatewayTakesOneRequestForAnAnswerQueuedInTwoTabs", async ({ page, secon
   const [entry] = await outbox(page);
   expect(entry).toMatchObject({ kind: "answer", target: id, key: "1" });
   await backToTheStream(page);
-  await expect(queuedMark(mine)).toHaveCount(1);
+  await answerWaits(page, id);
   // The second tab reads the one database. Its row stands where it stood (J91), every control of it off, under the
   // line that says the answer waits: it offers none.
   const waiting = closedRowOf(second, id);

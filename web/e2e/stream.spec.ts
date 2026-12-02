@@ -1015,9 +1015,13 @@ test("aQuestionChangedUnderAPointerTakesNothingForItsSettleTimeAndIsThenAnswered
   await row.hover();
   await row.getByTestId("row-more").click();
   await expect(row.getByTestId("row-menu")).toBeVisible();
-  const point = await middleOf(first);
-  await page.mouse.move(point.x, point.y);
-  expect(await buttonAt(row, point)).toEqual({ action: "answer:1", ...LIVE });
+  // The point is taken once the list stands: the keys brought the selected row into view, and the list may still be on its way there.
+  let point = { x: 0, y: 0 };
+  await expect(async () => {
+    point = await middleOf(first);
+    await page.mouse.move(point.x, point.y);
+    expect(await buttonAt(row, point)).toEqual({ action: "answer:1", ...LIVE });
+  }).toPass({ timeout: ACT_WAIT_MS });
   // A page that is hidden and shown, as when John comes back to its tab, syncs anew, and its list is one opened
   // anew (J91): with nothing changed, the row stands where it stood, its menu shut.
   const stood = await rowTops(page, [id]);

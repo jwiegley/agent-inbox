@@ -36,7 +36,7 @@ import { recordLines } from "./support/chat";
 import { readEnv } from "./support/env";
 import { openForm, paneHolds, STRICT_TAKEN } from "./support/fleet";
 import {
-  ACT_WAIT_MS, answersOf, backToTheStream, dump, goOnline, HAND_MS, live, member, open, openStream, option, outbox, question, queuedMark, refreshList, ROW_WAIT_MS, rowOf,
+  ACT_WAIT_MS, answersOf, answerWaits, backToTheStream, dump, goOnline, HAND_MS, live, member, open, openStream, option, outbox, question, queuedMark, refreshList, ROW_WAIT_MS, rowOf,
   setVisibility, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import { takeOfflineLines, untilControlled, wholeOffline, workerState } from "./support/worker";
@@ -201,7 +201,7 @@ test("theShellLoadsOfflineAndTheStreamDrawsFromTheDatabase", async ({ fresh, gua
     await expect.poll(async () => (await strip.strip()).map(([line]) => line), "the strip after the tap").toContain(QUEUED);
     await expect.poll(() => outbox(page), "the outbox keeps the answer").toEqual([expect.objectContaining({ kind: "answer", target: id, key: "1" })]);
     await backToTheStream(page);
-    await expect(queuedMark(rowOf(page, id))).toHaveCount(1);
+    await answerWaits(page, id);
     expect(seen.bodies("POST", "/answer"), "nothing is sent while there is no network").toEqual([]);
   } finally {
     await wholeOffline(fresh, false);
