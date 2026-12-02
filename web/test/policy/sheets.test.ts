@@ -769,6 +769,10 @@ describe("base.css", () => {
   // scroller's row, at its top, with no height (W7's Task 17).
   it("aSideScreenKeepsTheFootBandAsItsLastRowAndItsPanelsStandInThePagesFlow", () => {
     const side = readText("src/styles/side.css");
+    // The room of a session's last line is two lines of the row's type, at which the line is cut, with the line or without it: a row is never taller
+    // or shorter for its line, and none under it moves when the line comes or changes (John's word of 2026-12-02).
+    expectDecls(side, ".fleet-last-room", { "display": "block", "min-height": "calc(2 * 1.45 * var(--fs-3))" });
+    expect([decl(base, ".row-line", "-webkit-line-clamp"), decl(base, ".row-line", "font-size"), decl(base, "body", "line-height")]).toEqual(["2", "var(--fs-3)", "1.45"]);
     expectDecls(side, ".side", { "flex": "1", "min-height": "0", "display": "grid", "grid-template-columns": "minmax(0, 1fr)",
       "grid-template-rows": "auto auto minmax(0, 1fr) auto auto" });
     for (const [part, row] of [[".bar", "1"], [".freshness-room", "2"], [".panel", "4"], [".foot-band", "5"]] as const)
