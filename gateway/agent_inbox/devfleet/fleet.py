@@ -44,8 +44,10 @@ declares a question for a fixture session (`dev-fleet declare`; C8.12), a
 record made by `tools/inbox-declare`'s own functions, written into the development gateway's spool, and the response
 that asks it; `set_session`, `set_remote` and `set_mail` change the fleet while the app watches
 (`dev-fleet set`, whose words `set_words` reads): a session's row and the key withheld from it, fleet.json's `holds`,
-an object of title to reason that is absent while nothing is held, and whether a pane fixture queues what it is sent,
-as a working Claude session does (`queue=`, the stand-in's own switch, `fake_cli.QUEUED`); the remote's reach; or the
+an object of title to reason that is absent while nothing is held, whether a pane fixture queues what it is sent,
+as a working Claude session does (`queue=`, the stand-in's own switch, `fake_cli.QUEUED`), and the cause for which
+the development gateway keeps a tap's answer to the session from its executor, fleet.json's `undelivered`, title to
+cause, which `undelivered` reads for the gateway (`undelivered=`; C8.21); the remote's reach; or the
 mail pause, fleet.json written whole each time; `ask` has the fixture steward ask its question again under the next id
 (`dev-fleet ask`; `fixture_steward.ask`), and `drop_question` closes its open one as a drop does (`dev-fleet ask
 --drop`); and `down` kills the fleet's tmux server, and nothing else. One act of the fleet's is in a
@@ -87,6 +89,7 @@ from agent_inbox.readers.run import run_json
 from agent_inbox.routercopy import CopyInfo, current, verify
 from agent_inbox.sources import DISCUSSION_STORE, STATE_FILE, stewards_dir
 from agent_inbox.store import open_store
+from agent_inbox.vocab import NOT_DELIVERED
 
 PANES = Path(panes.__file__).resolve()
 STEWARD = "dev-steward"  # the steward's name, its directory's and its conductor's
@@ -250,6 +253,10 @@ HOLD = "hold="  # `dev-fleet set`'s last assignment, the key withheld from a ses
 NO_HOLD = "none"  # its value that ends the hold
 QUEUE = "queue"  # `dev-fleet set`'s key for a pane fixture that queues what it is sent (`set_words`; C4.6)
 QUEUES = {"on": True, "off": False}  # its two values
+UNDELIVERED = "undelivered"  # `dev-fleet set`'s key, and fleet.json's: the cause a session's answers are kept for
+NO_CAUSE = "none"  # its value that ends it
+# The causes it takes: C8.21's, of an answer that was not delivered, whose line names no row of a box
+UNDELIVERED_CAUSES = frozenset(cause for cause, text in NOT_DELIVERED.items() if "{" not in text)
 
 
 def write_fleet(cfg: Config) -> None:
@@ -482,6 +489,35 @@ def holds(cfg: Config) -> list[dict]:
              "kind": "held"}
             for row in doc["sessions"]
             if isinstance(held.get(row.get("title")), str) and row.get("archived") is not True]
+
+
+def undelivered(cfg: Config, session_id: object) -> str | None:
+    """The cause for which the development gateway keeps a tap's answer to the session `session_id` from its
+    executor (`api.writes._apply_answer`; C4.6, C8.21): what fleet.json's `undelivered` holds for the session's
+    title (`dev-fleet set <title> undelivered=<cause>`), one of UNDELIVERED_CAUSES; None for none. It is for a
+    browser case of the page's, which so sees an answer that was not delivered, its notice and the notice's two
+    acts without the ten minutes of production's tries.
+
+    It reads fleet.json alone, of hera's rows and each remote's, and raises nothing: a file that is not there or is
+    no fleet's, an `undelivered` that is no object, a cause that is none of the list and a session that the fleet
+    does not list keep nothing back. And it is the development gateway's alone: for any configuration but `dev`
+    it is None before a file is looked for, whatever stands under that state directory."""
+    if cfg.env != "dev" or not isinstance(session_id, str):
+        return None
+    try:
+        doc = json.loads((cfg.state_dir / fake_cli.FLEET_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    held = doc.get(UNDELIVERED) if isinstance(doc, dict) else None
+    if not isinstance(held, dict):
+        return None
+    remotes = doc.get("remotes") if isinstance(doc.get("remotes"), list) else []
+    for rows in (doc.get("sessions"), *(there.get("sessions") for there in remotes if isinstance(there, dict))):
+        for row in rows if isinstance(rows, list) else ():
+            if isinstance(row, dict) and row.get("id") == session_id:
+                cause = held.get(row.get("title")) if isinstance(row.get("title"), str) else None
+                return cause if isinstance(cause, str) and cause in UNDELIVERED_CAUSES else None
+    return None
 
 
 def scan(cfg: Config) -> list[str | None]:
@@ -809,7 +845,7 @@ def drop_question(cfg: Config) -> str | None:
 
 
 def set_session(cfg: Config, title: str, changes: dict[str, str], *, hold: str | None = None,
-                queue: bool | None = None) -> dict:
+                queue: bool | None = None, undelivered: str | None = None) -> dict:
     """The row of the session `title`, one of hera's or the remote's, changed as `changes` say, each a key of
     SESSION_KEYS with its value as `dev-fleet set` takes it (C4.6), and fleet.json written whole; the row as written.
 
@@ -833,15 +869,23 @@ def set_session(cfg: Config, title: str, changes: dict[str, str], *, hold: str |
     the session's reply after it, and a send is submitted again (`fake_cli.end_turn`). It is a pane fixture's alone,
     since the stand-in types into no other session, and it may be given with no change of the row.
 
+    `undelivered`, where it is given, is `undelivered=`'s value: the cause for which the development gateway keeps
+    a tap's answer to the session from its executor (`undelivered`; C4.6, C8.21), one of UNDELIVERED_CAUSES, kept
+    beside the rows in fleet.json's `undelivered`, title to cause, or `none`, which ends it, the key left out of the
+    file once it is empty. It is any session's, of hera's or a remote's, and may be given with no change of the row.
+
     The session's live `status` and `substate` are then cleared (`talkback.clear_live`), whatever the keys changed, so
-    that the row's own are the ones the stand-in lists; a hold or a queue given alone changes nothing of the row, and
-    clears nothing. A FleetError, with nothing written or cleared, for no change at all, a key that is none of these,
-    a value out of its form, a hold with no reason or for a remote's session, a queue for a session with no pane, and
-    a title the fleet lacks."""
+    that the row's own are the ones the stand-in lists; a hold, a queue or an `undelivered` given alone changes
+    nothing of the row, and clears nothing. A FleetError, with nothing written or cleared, for no change at all, a
+    key that is none of these, a value out of its form, a hold with no reason or for a remote's session, a queue for
+    a session with no pane, an `undelivered` that is no such cause, and a title the fleet lacks."""
     _development(cfg)
-    if not changes and hold is None and queue is None:
+    if not changes and hold is None and queue is None and undelivered is None:
         raise FleetError(f"nothing to set on {title}: dev-fleet set takes one <key>=<value> or more, of "
                          f"{', '.join(SESSION_KEYS)}")
+    if undelivered is not None and undelivered != NO_CAUSE and undelivered not in UNDELIVERED_CAUSES:
+        raise FleetError("undelivered takes the cause of an answer that was not delivered, as at_terminal or "
+                         "box_open, or none" + (f", not {undelivered}" if undelivered else ": it is given none"))
     unknown = [key for key in changes if key not in SESSION_KEYS]
     if unknown:
         raise FleetError(f"{unknown[0]} is no key of a session's row: dev-fleet set takes {', '.join(SESSION_KEYS)}")
@@ -866,6 +910,13 @@ def set_session(cfg: Config, title: str, changes: dict[str, str], *, hold: str |
         doc.pop("holds", None)
         if held:
             doc["holds"] = held
+    if undelivered is not None:
+        kept = doc.get(UNDELIVERED) if isinstance(doc.get(UNDELIVERED), dict) else {}
+        kept = {**{name: cause for name, cause in kept.items() if name != title},
+                **({} if undelivered == NO_CAUSE else {title: undelivered})}
+        doc.pop(UNDELIVERED, None)
+        if kept:
+            doc[UNDELIVERED] = kept
     _write_doc(cfg, doc)
     if changes:
         talkback.clear_live(cfg.state_dir, row["id"], ("status", "substate"))
@@ -915,6 +966,10 @@ def set_words(cfg: Config, words: list[str], *, remote: str | None = None, mail:
     one assignment among the session's others, before any `hold=`. What was written then holds `queue` too, `on` or
     `off` as given: `{"session", "queue"}`, with `hold` beside them on a line that gives both.
 
+    `undelivered=<cause>` and `undelivered=none` are any session's, the cause for which the development gateway keeps
+    a tap's answer to it from its executor (`undelivered`; C8.21), one assignment among the others, before any
+    `hold=`. What was written then holds `undelivered` too, the cause, or null for `none`.
+
     A production configuration is refused before a word is read; then a FleetError, with nothing written, for both
     `remote` and `mail`, a `hold=` with either, no title, a word that is no `<key>=<value>`, a key given twice, a
     `queue=` that is neither `on` nor `off`, and whatever the setter refuses."""
@@ -940,11 +995,14 @@ def set_words(cfg: Config, words: list[str], *, remote: str | None = None, mail:
     queue = changes.pop(QUEUE, None)
     if queue is not None and queue not in QUEUES:
         raise FleetError(f"queue takes on or off, not {queue}")
-    row = set_session(cfg, title, changes, hold=hold, queue=None if queue is None else QUEUES[queue])
-    if hold is None and queue is None:
+    cause = changes.pop(UNDELIVERED, None)
+    row = set_session(cfg, title, changes, hold=hold, queue=None if queue is None else QUEUES[queue],
+                      undelivered=cause)
+    if hold is None and queue is None and cause is None:
         return row
     return {"session": row, **({} if hold is None else {"hold": None if hold == NO_HOLD else hold}),
-            **({} if queue is None else {"queue": queue})}
+            **({} if queue is None else {"queue": queue}),
+            **({} if cause is None else {UNDELIVERED: None if cause == NO_CAUSE else cause})}
 
 
 def _assignments(words: list[str]) -> dict[str, str]:

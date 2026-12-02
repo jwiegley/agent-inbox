@@ -819,7 +819,8 @@ async def _apply_answer(ctx: Context, hold: dict, *, state: str = "held") -> Not
     `dropped`, `Not sent`, and an item it still holds in its hold back in its run (`Holds._unsent`; the coordinator's
     ruling on Tasks 30c and 31, in 35c). An answer to a session whose answers were paused after the router refused
     them while the hold waited (§13.9) is sent nothing too, and is kept for another try (`redelivery.keep`; C8.21),
-    its cause `target_paused`.
+    its cause `target_paused`. So is, on the development gateway alone, an answer to a fixture session that its
+    fleet holds answers back from, for the cause the fleet names (`_fixture_cause`; C4.6).
 
     `state` is the state that the item holds the answer in: `held` for a hold's, and `delivering` for an answer
     that was kept and is tried again (`_send_again`), which takes this same path."""
@@ -838,10 +839,12 @@ async def _apply_answer(ctx: Context, hold: dict, *, state: str = "held") -> Not
                       cause="not_held" if not held else "no_executor")
             return NOT_SENT
         session_id = item["asker"]["session_id"]
-        if session_id is not None and ctx.switches.target_paused(session_id, now):
-            log_event("answer.not_sent", target=hold["target"], answer=answer_id, cause="target_paused")
+        cause = ("target_paused" if session_id is not None and ctx.switches.target_paused(session_id, now)
+                 else _fixture_cause(ctx, session_id))
+        if cause is not None:
+            log_event("answer.not_sent", target=hold["target"], answer=answer_id, cause=cause)
             redelivery.keep(ctx, item, {"device_id": device_id, "answer_id": answer_id, "hold_id": hold["hold_id"]},
-                            "target_paused", now)
+                            cause, now)
             ctx.bus.notify()
             return None
         receipt = _sending_receipt(given, now, ctx.cfg.tz)
@@ -853,6 +856,17 @@ async def _apply_answer(ctx: Context, hold: dict, *, state: str = "held") -> Not
                            "outbox": given["outbox"], "hold_id": hold["hold_id"],
                            "signature": json.loads(stored["signature"])})
     return None
+
+
+def _fixture_cause(ctx: Context, session_id: str | None) -> str | None:
+    """The cause for which the development fleet has a tap's answer to `session_id` kept from its executor
+    (`dev-fleet set <title> undelivered=<cause>`; C4.6), so that a browser case of the page's sees an answer that
+    was not delivered without production's ten minutes; None for none. Production has no such word: its gateway
+    returns None here before the fleet's module is so much as loaded, whatever file stands under its state."""
+    if ctx.cfg.env != "dev":
+        return None
+    from agent_inbox.devfleet import fleet  # the development gateway's alone
+    return fleet.undelivered(ctx.cfg, session_id)
 
 
 async def _send_again(ctx: Context, wait: dict) -> None:

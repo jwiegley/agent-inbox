@@ -3413,6 +3413,72 @@ def test_a_hold_is_refused_for_a_remote_for_mail_and_out_of_its_form_and_writes_
             (("dev-limited", "running", "hold=x"), "running is no <key>=<value>")):
         assert ask(*words) == (1, "", why + "\n") and fleet_doc(cfg) == before, words
 
+# The coordinator's task of 2026-12-01, for the page's cases of an answer that was not delivered (C8.21):
+# `dev-fleet set <title> undelivered=<cause>`, under which the development gateway keeps a tap's answer to that
+# session from its executor, for that cause, as production's own causes do; `undelivered=none` ends it.
+
+def test_dev_fleet_set_undelivered_names_the_cause_a_sessions_answers_are_kept_for_and_none_ends_it(tmp_path, capsys):
+    cfg = dev_state(tmp_path); ask = lambda *words: set_cli(tmp_path, capsys, *words)
+    before = fleet_doc(cfg); menu, prose = fleet.session_id(cfg, "dev-menu"), fleet.session_id(cfg, "dev-prose")
+    assert "undelivered" not in before and fleet.undelivered(cfg, menu) is None   # a fleet as written holds none back
+    code, out, err = ask("dev-menu", "undelivered=at_terminal")
+    assert (code, err, out.count("\n")) == (0, "", 1)
+    assert json.loads(out) == {"session": listed(tmp_path, "dev-menu"), "undelivered": "at_terminal"}
+    assert fleet_doc(cfg) == {**before, "undelivered": {"dev-menu": "at_terminal"}}   # the row as it was: one key more
+    assert fleet.undelivered(cfg, menu) == "at_terminal" and fleet.undelivered(cfg, prose) is None
+    assert fleet.undelivered(cfg, None) is None and fleet.undelivered(cfg, "no-such-id") is None
+    assert ask("dev-menu", "undelivered=box_open")[0] == 0 and ask("dev-remote-shell", "undelivered=scrolled")[0] == 0
+    assert fleet_doc(cfg)["undelivered"] == {"dev-menu": "box_open", "dev-remote-shell": "scrolled"}
+    assert fleet.undelivered(cfg, fleet.session_id(cfg, "dev-remote-shell")) == "scrolled"    # a remote's session too
+    code, out, err = ask("dev-idle", "status=running", "undelivered=target_paused")           # with a change of its row
+    assert (code, err) == (0, "") and json.loads(out) == {"session": listed(tmp_path, "dev-idle"),
+                                                           "undelivered": "target_paused"}
+    assert listed(tmp_path, "dev-idle")["status"] == "running"
+    code, out, err = ask("dev-menu", "undelivered=none")
+    assert (code, err) == (0, "") and json.loads(out) == {"session": listed(tmp_path, "dev-menu"), "undelivered": None}
+    assert fleet.undelivered(cfg, menu) is None and "dev-menu" not in fleet_doc(cfg)["undelivered"]
+    assert ask("dev-remote-shell", "undelivered=none")[0] == 0 and ask("dev-idle", "undelivered=none")[0] == 0
+    assert "undelivered" not in fleet_doc(cfg)                                    # none left: the key is gone
+    assert ask("dev-menu", "undelivered=none")[0] == 0 and "undelivered" not in fleet_doc(cfg)
+
+
+def test_an_undelivered_out_of_its_form_is_refused_and_one_that_the_file_holds_so_keeps_nothing_back(tmp_path, capsys):
+    cfg = dev_state(tmp_path); ask = lambda *words: set_cli(tmp_path, capsys, *words)
+    before = fleet_doc(cfg); menu = fleet.session_id(cfg, "dev-menu")
+    takes = "undelivered takes the cause of an answer that was not delivered, as at_terminal or box_open, or none, not "
+    for words, why in ((("dev-menu", "undelivered=never"), takes + "never"),
+                       (("dev-menu", "undelivered="), takes.removesuffix(", not ") + ": it is given none"),
+                       (("dev-menu", "undelivered=moved"), takes + "moved"),          # its line names a row, and none is known
+                       (("no-such", "undelivered=at_terminal"), "the fixture fleet lists no no-such"),
+                       (("--remote", "dev-remote", "undelivered=at_terminal"),
+                        "dev-fleet set --remote takes reachable=<true or false> alone"),
+                       (("--mail", "undelivered=at_terminal"), "dev-fleet set --mail takes paused=<true or false> alone")):
+        assert ask(*words) == (1, "", why + "\n") and fleet_doc(cfg) == before, words
+    path = cfg.state_dir / "fleet" / "fleet.json"
+    for held in ([], "at_terminal", {"dev-menu": 5}, {"dev-menu": "never"}, {"dev-menu": None}, {"dev-prose": "at_terminal"}):
+        path.write_text(json.dumps({**before, "undelivered": held}))
+        assert fleet.undelivered(cfg, menu) is None, held
+    for whole in ("", "[]", "{}", json.dumps({"sessions": "rows"}), json.dumps({"sessions": [5], "undelivered": {"x": "y"}})):
+        path.write_text(whole)                                                    # a fleet.json that is no fleet's
+        assert fleet.undelivered(cfg, menu) is None, whole
+
+
+def test_production_takes_no_undelivered_and_reads_none_whatever_a_file_under_its_state_holds(tmp_path, capsys):
+    (tmp_path / "dev").mkdir()
+    dev = dev_state(tmp_path / "dev"); menu = fleet.session_id(dev, "dev-menu")
+    assert fleet.set_words(dev, ["dev-menu", "undelivered=at_terminal"])["undelivered"] == "at_terminal"
+    prod_dir = tmp_path / "prod"
+    shutil.copytree(tmp_path / "dev" / "fleet", prod_dir / "fleet")               # the very file, under production's state
+    (prod_dir / "gateway.toml").write_text(f'lan = "127.0.0.1"\nwg = "127.0.0.2"\nconductor_dir = "{tmp_path / "c"}"\n')
+    prod = load_config("prod", state_dir=prod_dir)
+    assert fleet.undelivered(dev, menu) == "at_terminal" and fleet.undelivered(prod, menu) is None
+    held = (prod_dir / "fleet" / "fleet.json").read_bytes()
+    for words in (["dev-menu", "undelivered=at_terminal"], ["dev-menu", "undelivered=none"]):
+        assert main(["--env", "prod", "--state-dir", str(prod_dir), "dev-fleet", "set", *words]) == 1
+        assert capsys.readouterr() == ("", "the fixture fleet is the development gateway's: run it with --env dev\n")
+    assert (prod_dir / "fleet" / "fleet.json").read_bytes() == held               # and nothing was written
+
+
 def test_a_hold_is_refused_by_production_s_configuration(tmp_path, capsys):
     # development-only code has no path in production: exit 1, the reason on stderr, and nothing written
     (tmp_path / "gateway.toml").write_text(f'lan = "127.0.0.1"\nwg = "127.0.0.2"\nconductor_dir = "{tmp_path / "c"}"\n')

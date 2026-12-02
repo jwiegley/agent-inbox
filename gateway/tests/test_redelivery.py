@@ -2,6 +2,7 @@
 John's decision of 2026-12-01, J90): the question does not come back to be answered again. The session here is a
 Claude session whose dialog and transcript are scripted (`tests.test_claude_answer`), and the tries are driven by
 the test's clock."""
+import dataclasses
 import json
 import uuid
 
@@ -243,6 +244,79 @@ def test_an_answer_to_a_session_whose_answers_are_paused_is_kept_and_no_key_is_s
     assert turn(ctx, DELAYS_S[0]) == [ID] and pane.keys == [] and wait(ctx)["tries"] == 2
     monkeypatch.setattr(ctx.switches, "target_paused", lambda session_id, now: False)
     assert turn(ctx, DELAYS_S[1]) == [ID] and pane.keys == ["Down", "Enter"] and state(ctx)[0] == "answered"
+
+
+# The development fleet's `undelivered=` (C4.6; the coordinator's task of 2026-12-01): the development gateway keeps
+# a tap's answer to a fixture session from its executor for the cause that `dev-fleet set` named, so that a browser
+# case can see the notice and its two acts. Production reads nothing of it.
+
+def fleet_says(ctx, held, *, development=True):
+    """The context's state with a fleet.json that lists the session and holds `held`, title to cause; and, with
+    `development`, the context made the development gateway's."""
+    from tests.test_claude_answer import SID
+    where = ctx.cfg.state_dir / "fleet"
+    where.mkdir(exist_ok=True)
+    doc = {"sessions": [{"id": SID, "title": "claude-work"}], **({"undelivered": held} if held else {})}
+    (where / "fleet.json").write_text(json.dumps(doc))
+    if development:
+        ctx.cfg = dataclasses.replace(ctx.cfg, env="dev")
+
+
+def test_the_fleets_word_ends_a_fixture_sessions_answer_at_once_and_the_notices_acts_then_work(tmp_path):
+    assert (DELAYS_S, EVERY_S, WINDOW_S) == ((5.0, 15.0, 30.0), 30.0, 600.0)     # production's schedule, as it was
+    ctx, pane, item = made(tmp_path)
+    fleet_says(ctx, {"claude-work": "at_terminal"})
+    status, _ = answer(ctx, item, "2")
+    assert status == 202 and pane.keys == [] and pane.calls == []    # the executor was not called: nothing looked
+    assert state(ctx) == ("undelivered", None, "not_delivered")
+    assert receipt(ctx) == {**receipt(ctx), "state": "undelivered", "code": "at_terminal",
+                            "text": "Not delivered: answer at the terminal"}
+    [notice] = notices(ctx)
+    assert (notice["notice_action"], notice["about"]) == ("undelivered", {"item_id": ID, "key": "2"})
+    assert notice["ask"] == "Your answer 2 to claude-work was not delivered: answer at the terminal"
+    # Try again while the word stands: the same end, in a notice of its own
+    assert act(ctx, notice["id"], "redeliver") == (200, {"item_id": ID, "state": "delivering"})
+    assert turn(ctx) == [ID] and pane.keys == [] and state(ctx)[0] == "undelivered"
+    [again] = notices(ctx)
+    assert again["id"] != notice["id"]
+    # Answer differently: the question is open again, and with the word taken back its answer is delivered
+    assert act(ctx, again["id"], "reanswer") == (200, {"item_id": ID, "state": "open"})
+    fleet_says(ctx, {})
+    status, _ = answer(ctx, get_item(ctx.db, ID), "3")
+    assert status == 202 and pane.keys == ["Down", "Down", "Enter"] and state(ctx)[0] == "answered"
+
+
+def test_try_again_delivers_once_the_fleets_word_is_taken_back(tmp_path):
+    ctx, pane, item = made(tmp_path)
+    fleet_says(ctx, {"claude-work": "at_terminal"})
+    answer(ctx, item, "2")
+    [notice] = notices(ctx)
+    fleet_says(ctx, {})
+    assert act(ctx, notice["id"], "redeliver")[0] == 200 and turn(ctx) == [ID]
+    assert pane.keys == ["Down", "Enter"] and receipt(ctx)["state"] == "recorded" and state(ctx)[0] == "answered"
+    assert notices(ctx) == []
+
+
+def test_a_cause_that_waiting_mends_is_tried_again_on_productions_own_schedule(tmp_path):
+    ctx, pane, item = made(tmp_path)
+    fleet_says(ctx, {"claude-work": "box_open"})
+    answer(ctx, item, "2")
+    assert state(ctx) == ("delivering", None, None) and pane.keys == []
+    assert receipt(ctx) == {**receipt(ctx), "state": "retrying", "code": "box_open",
+                            "text": "Answered 2, not delivered yet: a box is open in the session; trying again"}
+    assert wait(ctx)["next_at"] == ctx.clock.now() + DELAYS_S[0]
+    assert turn(ctx, DELAYS_S[0]) == [ID] and pane.keys == [] and wait(ctx)["tries"] == 2
+    assert wait(ctx)["next_at"] == ctx.clock.now() + DELAYS_S[1]
+    fleet_says(ctx, {})
+    assert turn(ctx, DELAYS_S[1]) == [ID] and pane.keys == ["Down", "Enter"] and state(ctx)[0] == "answered"
+
+
+def test_production_sends_the_answer_whatever_a_fleet_file_under_its_state_says(tmp_path):
+    ctx, pane, item = made(tmp_path)
+    assert ctx.cfg.env == "prod"
+    fleet_says(ctx, {"claude-work": "at_terminal"}, development=False)
+    status, _ = answer(ctx, item, "2")
+    assert status == 202 and pane.keys == ["Down", "Enter"] and state(ctx)[0] == "answered" and notices(ctx) == []
 
 
 def test_an_undo_inside_the_hold_still_takes_the_answer_back(tmp_path):
