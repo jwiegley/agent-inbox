@@ -21,6 +21,8 @@ from tests.claudeboxes import dialog, screen, tabbed
 from tests.fakes import FakeSources
 from tests.helpers import CTX_NOW, enrol, kept_as, make_ctx, run
 from tests.test_claude_answer import FAR_PATH, NAME, QUESTION, Dialog
+from tests.test_claudebox import PARAS
+from tests.test_claudebox import screen as captured
 from tests.test_claudenative import BASE, CLAUDE_ID, SID, asst, dispatched, poll, prompt, repl, text
 from tests.test_claudenative import part as far_part
 from tests.test_native_answer import Catalog, answer, answered, receipt
@@ -162,6 +164,111 @@ def test_what_the_screen_does_not_show_as_this_scripts_question_makes_no_item(tm
     for _ in range(3):
         assert read(ctx) == Reading("unknown", None, cause)
     assert pane.keys == []
+
+
+# A question of several paragraphs (the coordinator's task of 2026-12-01). The dialog draws each paragraph behind its
+# bar and the bar alone between two, and the reader gives the question's words with a space where a line ended; the
+# script holds the break itself, as an escape in a string or as line ends in a template. So the script's code is held
+# to the screen's words with all white space taken out on both sides, as the dialog is held to a call's question
+# (`claudebox.fits`). The screen `paras-1` is a real capture of such a dialog, a scratch session's of 2026-12-01 at
+# 200 columns, taken outside Code Mode: Claude Code draws the dialog of a script's call with the same code. No Code
+# Mode session's script for such a question was captured: the three forms below are the test's own.
+
+PARAS_Q = {"question": PARAS.question, "header": PARAS.header, "multiSelect": False,
+           "options": [{"label": label, "description": description} for label, description in PARAS.options]}
+PARAS_SEEN = Question(" ".join(PARAS.question.split()), PARAS.header, PARAS.options, False)   # as the screen draws it
+
+
+def script(question=PARAS_Q, form="escaped"):
+    """A script that asks `question`: its question as a string with `\n` escapes, as a template over several lines,
+    or put together from its paragraphs when the script runs, which no code holds whole."""
+    words = {"escaped": json.dumps(question["question"]),
+             "template": "`" + question["question"] + "`",
+             "joined": "[" + ", ".join(json.dumps(one) for one in question["question"].split("\n\n")) + "].join('\\n\\n')"}
+    options = ", ".join("{label: %s, description: %s}" % (json.dumps(one["label"]), json.dumps(one["description"]))
+                        for one in question["options"])
+    return ("const r = await tools.AskUserQuestion({questions: [{question: %s,\n  header: %s, multiSelect: false, "
+            "options: [%s]}]});\nr.answers" % (words[form], json.dumps(question["header"]), options))
+
+
+class Captured(Scripted):
+    """`Scripted`, its pane the real capture `paras-1` as it stands, which no key moves."""
+
+    def shown(self):
+        return captured("paras-1") if self.open else super().shown()
+
+
+@pytest.mark.parametrize("form", ["escaped", "template"])
+def test_a_real_dialog_of_a_question_of_several_paragraphs_is_the_scripts_pending_question(tmp_path, form):
+    assert "\\n\\n" in script(form="escaped") and "\n\n" not in script(form="escaped")   # the break as two characters
+    assert PARAS.question in script(form="template")                                      # and as the line ends
+    ctx = make_ctx(tmp_path / "state")
+    pane = Captured(tmp_path / "claude", code=script(form=form), question=PARAS_Q)
+    session = dataclasses.replace(BASE, id=SID, tool="claude", status="waiting", tmux_session=NAME,
+                                  claude_session_id=CLAUDE_ID, transcript_path=str(pane.path))
+    ctx.catalog, ctx.run_text = Catalog(session), pane.local
+    ctx.pinative = PiNative(ctx, roots=(), claude_roots=(tmp_path / "claude",))
+    assert read(ctx) == Reading("unknown", None, "screen-once")
+    assert read(ctx) == Reading("pending", Asked("toolu_r#1", 1796004600.0, (PARAS_SEEN,), screen=True))
+    assert pane.keys == []
+
+
+def test_a_question_of_several_paragraphs_is_answered_by_arrows_and_confirmed_by_its_own_words(tmp_path):
+    ctx, pane = made(tmp_path, code=script(), question=PARAS_Q)
+    item = get_item(ctx.db, ID)
+    assert (item["state"], item["stream"], item["ask"]) == ("open", "blocking", PARAS_SEEN.question)
+    assert answer(ctx, item, "2")[0] == 202
+    assert pane.keys == ["Down", "Enter"] and receipt(ctx)["state"] == "recorded"
+    assert pane.entries[-1]["toolUseResult"]["answers"] == {PARAS.question: "Keep red everywhere"}   # the script's words
+    assert get_item(ctx.db, ID)["state"] == "answered"
+
+
+@pytest.mark.parametrize("code", [
+    script(form="joined"),                                                    # no code holds the question whole
+    script({**PARAS_Q, "question": PARAS.question.replace("fifth run", "sixth run")}),   # another word
+    script({**PARAS_Q, "question": "\n\n".join(reversed(PARAS.question.split("\n\n")))}),   # the paragraphs in another order
+    script({**PARAS_Q, "options": [{**PARAS_Q["options"][0], "label": "Green for every theme"}, PARAS_Q["options"][1]]}),
+], ids=["joined", "another-word", "another-order", "a-label-without-its-comma"])
+def test_a_script_that_does_not_hold_the_several_paragraphs_as_the_screen_has_them_is_no_witness(tmp_path, code):
+    ctx = make_ctx(tmp_path / "state")
+    pane = Captured(tmp_path / "claude", code=code, question=PARAS_Q)
+    session = dataclasses.replace(BASE, id=SID, tool="claude", status="waiting", tmux_session=NAME,
+                                  claude_session_id=CLAUDE_ID, transcript_path=str(pane.path))
+    ctx.catalog, ctx.run_text = Catalog(session), pane.local
+    ctx.pinative = PiNative(ctx, roots=(), claude_roots=(tmp_path / "claude",))
+    for _ in range(3):
+        assert read(ctx) == Reading("unknown", None, "screen-unwitnessed")
+    assert pane.keys == []
+
+
+def seen(question="Which store shall the index use?", header="Store", labels=("SQLite", "Postgres")):
+    return Question(question, header, tuple((label, None) for label in labels), False)
+
+
+def test_the_witness_holds_every_character_that_is_no_white_space_in_its_order():
+    held = "ask({question: 'Which store shall the index use?', header: 'Store', options: ['SQLite', 'Postgres']})"
+    assert claudenative.witnessed(held, seen())
+    for other in (seen(question="Which store will the index use?"), seen(header="Stores"),
+                  seen(labels=("SQLite", "Postgres 17")), seen(labels=("SQLite", "postgres")),
+                  seen(question="Which store shall the index use"[::-1]), seen(question="  "), seen(header=""),
+                  seen(labels=())):
+        assert not claudenative.witnessed(held, other), other
+    # a quote that the script escapes reads as the quote, as before; an escaped line end or tab as the space it is
+    assert claudenative.witnessed(held.replace("Which store", "Which \\'new\\' store"),
+                                  seen(question="Which 'new' store shall the index use?"))
+    assert claudenative.witnessed(held.replace("Which store ", "Which store\\n\\t\\r\\n"), seen())
+    assert claudenative.witnessed(held.replace("Which store ", "Which store \\\n"), seen())   # a line continued
+
+
+def test_what_the_witness_takes_since_it_is_blind_to_white_space_and_the_verbatim_rule_did_not():
+    # Said to the coordinator with the change: these are words that the script does not hold as the screen has
+    # them, and the witness cannot tell. Each differs from the script by white space alone.
+    held = "ask({question: 'Which store shall the index use?', header: 'Store', options: ['Goon', 'No\\none']})"
+    assert claudenative.witnessed(held, seen(labels=("Go on", "No one")))            # a space the script has not
+    assert claudenative.witnessed(held, seen(question="Which stores hall the index use?", labels=("Goon",)))
+    apart = "// options: Keep\n// both\nask({question: 'Which store shall the index use?', header: 'Store'})"
+    assert claudenative.witnessed(apart, seen(labels=("Keep // both",)))             # across a line end, mark and all
+    assert not claudenative.witnessed(apart, seen(labels=("Keep both",)))            # but never past a character
 
 
 def test_no_dialog_on_the_screen_is_no_question_and_a_session_with_no_script_is_never_looked_at(tmp_path):

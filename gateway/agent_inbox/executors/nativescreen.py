@@ -11,8 +11,8 @@ transcript does hold:
    gained as when the item was made, the item's id being made of the script's call and the dialog's number. A
    transcript that shows it no more ends the answer as `changed`, the item `Answered at the terminal`.
 2. **The terminal is looked at**, and the dialog read as it is drawn. The script's code must hold its question,
-   its header and every label verbatim (`changed` where it does not), and it must be the item's own question with
-   the item's own options, in order (`other_box`).
+   its header and every label, white space apart (`claudenative.witnessed`; `changed` where it does not), and it
+   must be the item's own question with the item's own options, in order (`other_box`).
 3. **The pointer is walked to the option by Down and Up**, seen after each, and where it stands there already is
    seen to move away and back. No digit is ever sent.
 4. **The transcript is read again before Enter**: the same script, the same count of answers. Then Enter.

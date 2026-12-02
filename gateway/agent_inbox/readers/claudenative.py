@@ -559,13 +559,32 @@ def result_of(lines: Sequence[bytes] | Sequence[str], call_id: str) -> dict | No
     return found
 
 
+# What a script's string writes for white space, and for nothing at all: a line's end, a carriage return and a tab as
+# their escapes, and a line that the string continues on the next. They are taken out of the script as white space is.
+_WRITTEN_SPACE = re.compile(r"\\(?:[nrt]|\r?\n)")
+_SPACE = re.compile(r"\s+")
+
+
+def _held(text: str) -> str:
+    """`text` with all its white space taken out (as `executors.pibox.squeezed` takes it out of a screen's words)."""
+    return _SPACE.sub("", text)
+
+
 def witnessed(code: str, question: Question) -> bool:
     """Whether the script `code` holds the words of `question`, a question read from a screen (C8.20): its
-    question, its header and each option's label, verbatim, a quote that the script escapes read as the quote.
-    The script is not parsed: this is a second witness of words that a terminal drew, and no reading of them."""
-    plain = code.replace("\\'", "'").replace('\\"', '"')
+    question, its header and each option's label, each compared with all white space taken out on both sides, a
+    quote that the script escapes read as the quote, and a line's end or a tab that the script writes as an
+    escape taken out as the white space it is. A screen gives a question's words with a space wherever a line of
+    the dialog ended, a paragraph's break among them, and the script holds the break itself: so every character
+    that is no white space is held, in its order and with nothing between, and where the spaces stand is not.
+    The script is not parsed: this is a second witness of words that a terminal drew, and no reading of them.
+
+    What it takes that a verbatim comparison would not: words that differ from the script's by white space alone
+    (`Go on` for a script's `Goon`), and words that the script has on either side of a line's end with no other
+    character between them."""
+    plain = _held(_WRITTEN_SPACE.sub("", code.replace("\\'", "'").replace('\\"', '"')))
     words = (question.question, question.header, *(label for label, _ in question.options))
-    return bool(question.options) and all(isinstance(word, str) and word.strip() and word in plain
+    return bool(question.options) and all(isinstance(word, str) and _held(word) and _held(word) in plain
                                           for word in words)
 
 
