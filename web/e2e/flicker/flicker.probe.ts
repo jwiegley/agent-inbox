@@ -19,7 +19,12 @@
 // is answered at its terminal while its screen is shown; and, with a long
 // list and nothing pressed at all, what hera's own updates do: a stretch
 // of nothing, a notice that comes and one that ends, a session that says
-// more, and a question that arrives.
+// more, and a question that arrives. And the screens beside the stream and
+// the item, for the controls there that wait a settle time: a session's and
+// the steward's detail opened from the Fleet, a chat opened and its session
+// saying more; Health with two alarms standing, and one acknowledged; and
+// the steward's letter sheet, opened, a letter chosen and sent, and undone
+// inside its hold so that the steward's question stands for the next run.
 //
 // What a run may be told besides, each by a variable of the environment:
 // INBOX_FLICKER_DELAY_MS adds so many ms to each of hera's answers to the
@@ -38,12 +43,13 @@ import { join } from "node:path";
 import type { Page, TestInfo } from "@playwright/test";
 import { expect, pairIn, test } from "../fixtures";
 import type { Guard } from "../fixtures";
-import { noNotice, raiseNotice } from "../support/appPage";
+import { noNotice, raiseNotice, secondProfile } from "../support/appPage";
 import { answerMenuInThePane, later, openForm, paneHolds, paneKeys, scan, STRICT_TAKEN } from "../support/fleet";
+import { conductorRow, sessionRow } from "../support/fleetPage";
 import { flickers, recordPress, shape, story } from "../support/frames";
 import type { Press } from "../support/frames";
 import { uniqueName } from "../support/gateway";
-import { arrived, longStream, openStream, option, question, ROW_START, ROW_WAIT_MS, rowButton, takeSelectReports } from "../support/page";
+import { arrived, HOLD_S, longStream, openStream, option, question, ROW_START, ROW_WAIT_MS, rowButton, takeSelectReports, WRITE_WAIT_MS } from "../support/page";
 
 const OUT = process.env["INBOX_FLICKER_OUT"] ?? "test-results/flicker";
 // What is added to each of hera's answers to a paired page, in ms, where INBOX_FLICKER_DELAY_MS names it: a state that lasts
@@ -268,4 +274,71 @@ test("updatesThatArriveWithNothingPressed", async ({ fresh }, info) => {
     await end();
     await answerMenuInThePane();
   }
+});
+
+// How long two pairings have to raise their alarms on a page that is live (health.spec.ts, ALARM_WAIT_MS, twice).
+const ALARMS_MS = 60_000;
+
+test("aSessionsAndAStewardsDetailAndAChatWhoseSessionSaysMore", async ({ fresh }, info) => {
+  openForm("dev-menu");
+  const page = await atTheStream(fresh, "flick-f");
+  await question(page, "dev-menu").waitFor({ timeout: ROW_WAIT_MS });
+  await page.getByTestId("nav-fleet").click();
+  // A session that needs John, whose detail has its open item's panel over the foot's Pane and Chat.
+  const session = sessionRow(page, "dev-menu").getByTestId("row-open");
+  await session.waitFor();
+  await window(page, info, "open a session's detail from the Fleet", { on: session, act: () => session.click(), ms: 4_000 });
+  await openStream(page);
+  await page.getByTestId("nav-fleet").click();
+  // The steward's, with its two digest buttons and the panel of its question.
+  const steward = conductorRow(page, "dev-steward").getByTestId("row-open");
+  await steward.waitFor();
+  // Brought into view before the window, so that the window holds the press and no scroll of the list's.
+  await steward.scrollIntoViewIfNeeded();
+  await window(page, info, "open the steward's detail from the Fleet", { on: steward, act: () => steward.click(), ms: 4_000 });
+  await openStream(page);
+  // A chat, opened from its row; and then what its session says while the chat is shown.
+  const chat = page.locator('[data-testid="row"][data-kind="chat"]').first();
+  await chat.waitFor({ timeout: ROW_WAIT_MS });
+  const title = (await chat.getByTestId("row-title").textContent()) ?? "";
+  await window(page, info, "open a chat from the stream", { on: chat.getByTestId("row-open"), act: () => chat.getByTestId("row-open").click({ position: ROW_START }), ms: 4_000 });
+  await window(page, info, "the chat's session says more, nothing pressed", { act: () => { later(title, "One more line in the chat, from the flicker probe?", { unposted: true }); scan(); }, ms: UPDATE_MS });
+  await answerMenuInThePane();
+});
+
+test("healthWithTwoAlarmsAndOneAcknowledged", async ({ page, fresh }, info) => {
+  await openStream(page);
+  // Two browsers paired elsewhere while this page is live, the second in the first one's place: each raises its alarm here (health.spec.ts).
+  const first = await secondProfile(fresh);
+  await first.page.close();
+  await secondProfile(fresh);
+  await expect(page.getByTestId("freshness")).toHaveAttribute("data-alarms", "2", { timeout: ALARMS_MS });
+  const health = page.getByTestId("nav-health");
+  await window(page, info, "go to Health, two alarms standing", { on: health, act: () => health.click(), ms: 3_500 });
+  const upper = page.getByTestId("alarm").first().getByTestId("alarm-ack");
+  await expect(upper).toBeEnabled();
+  await window(page, info, "acknowledge the upper of two alarms", { on: upper, act: () => upper.click(), ms: 3_500 });
+  const lower = page.getByTestId("alarm-ack");
+  await expect(lower).toBeEnabled();
+  await lower.click();
+  await expect(page.getByTestId("alarms")).toHaveCount(0);
+});
+
+test("aLetterSentFromTheStewardsLetterSheetAndUndone", async ({ fresh }, info) => {
+  const page = await atTheStream(fresh, "flick-h");
+  // A hold long enough that the Undo after the window is inside it.
+  await openStream(page, HOLD_S);
+  const asked = page.locator('[data-testid="row"][data-item^="stq:"]').first();
+  await asked.waitFor({ timeout: ROW_WAIT_MS });
+  await asked.getByTestId("row-open").click({ position: ROW_START });
+  const reply = page.getByTestId("escape-reply");
+  await expect(reply).toBeEnabled({ timeout: LISTED_MS });
+  await window(page, info, "open the steward's letter sheet", { on: reply, act: () => reply.click() });
+  const letter = page.getByTestId("sheet-letter").and(page.locator('[data-key="A"]'));
+  await window(page, info, "choose a letter in the sheet", { on: letter, act: () => letter.click() });
+  const send = page.getByTestId("sheet-send");
+  await window(page, info, "send the letter, into its hold", { on: send, act: () => send.click(), ms: 1_500 });
+  // Undone inside the hold: nothing reaches the steward, and its question stands.
+  await page.getByTestId("strip-undo").click();
+  await expect(reply).toBeEnabled({ timeout: WRITE_WAIT_MS });
 });
