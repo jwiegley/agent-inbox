@@ -666,6 +666,10 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // the first wait that runs has had its time, by a timer that an earlier
   // end brings forward.
   writes.drew(screen, (id) => stable.nthOf(id));
+  // And the session is told the order of what the list draws, which the pass
+  // of an item's screen goes on through (J104; the session's `listed`): of a
+  // list that has drawn, and as it was last drawn while the list gathers.
+  if (stable.drawn) session.listed = stable.places;
   // A row's write that begins or ends draws the screen again, as a wait that has had its time does.
   void signalOf(writes.busy).value;
   void settled.value;

@@ -514,7 +514,7 @@ test("row6ThePollLeavesWhenTheSessionMovesOn", async ({ page, profile }, info) =
   await expect(item).toHaveAttribute("data-item", id);
   await expect(page.getByTestId("bar-line")).toHaveText(RESOLVED_IN_SESSION);
   await expect(page.getByTestId("option")).toHaveCount(0);
-  await expect(page.getByTestId("band-next")).toBeVisible();
+  await expect(page.getByTestId("bar-next")).toBeVisible();
   expect(itemWrites(seen), "nothing was written from the page").toEqual([]);
   expect(typedIn(PROSE), "the lines typed into dev-prose's pane").toEqual(typed);
 
@@ -628,7 +628,7 @@ test("row9AMenuAnsweredInThePaneLeavesByThatLine", async ({ page, profile }) => 
   await expect(item).toHaveAttribute("data-item", id);
   await expect(page.getByTestId("bar-line")).toHaveText(ANSWERED_IN_PANE);
   await expect(page.getByTestId("option")).toHaveCount(0);
-  await expect(page.getByTestId("band-next")).toBeVisible();
+  await expect(page.getByTestId("bar-next")).toBeVisible();
   await paneHolds(MENU, STRICT_TAKEN);
   expect(itemWrites(seen), "nothing was written from the page").toEqual([]);
 
@@ -743,7 +743,7 @@ test("row11AHoldIsANoticeAndItsEndReadsInTheHistory", async ({ page, profile }) 
     // Chat opens the session's chat, and leaving it writes nothing more.
     const id = await open(page, notice, "notice");
     await expect(page.getByTestId("item-status")).toHaveText(/^since \d\d:\d\d$/);
-    await expect(page.getByTestId("band-next")).toBeVisible();
+    await expect(page.getByTestId("bar-next")).toBeVisible();
     await page.getByTestId("escape-chat").click();
     await expect(page.locator('[data-testid="chat"][data-listed="true"]'), "the chat of dev-limited, listed").toBeVisible({ timeout: WRITE_WAIT_MS });
     await expect(page.getByTestId("chat-title")).toHaveText(LIMITED);

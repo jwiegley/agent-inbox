@@ -138,7 +138,8 @@ describe("ItemPagerContractTests.swift", () => {
   // rule. The stream's true order is now by section, each newest first, and
   // no longer the order these tests walk, which is the Swift's, of the same
   // items. The pager takes the stream's order as it is handed it and walks
-  // it so: from the top, the question asked last.
+  // it so, where no list has said its own: from the item shown on, the
+  // question asked last and then the one before it.
   it("thePagerWalksTheStreamModelsTrueOrderAsItIsHanded", () => {
     const model = new StreamModel(() => T0);
     model.update([...ITEMS], decodeCounts(BASIC.counts), decodeHealth(BASIC.health), NO_MARKS);
@@ -147,7 +148,7 @@ describe("ItemPagerContractTests.swift", () => {
     expect([...trueOrder].sort()).toEqual([...ORDER].sort());
     const pager = new ItemPager(nix);
     const handed = walk(pager, { order: model.orderedIds });
-    expect([handed.order, pager.next(handed), pager.ahead(handed)]).toEqual([trueOrder, nix, ingest]);
+    expect([handed.order, handed.places, pager.next(handed), pager.ahead(handed)]).toEqual([trueOrder, trueOrder, ingest, ingest]);
     expect(decodeCounts(BASIC.counts).unreachable).toEqual(UNREACHABLE);
   });
 
@@ -181,22 +182,68 @@ describe("ItemPagerContractTests.swift", () => {
     expect(walk(pager).excluded.size).toBe(0);
   });
 
-  it("nextStartsFromTheTopAndTheItemAheadSkipsTheOneShownOnACopyOfThePass", () => {
+  // The Swift's nextStartsFromTheTopAndTheItemAheadSkipsTheOneShownOnACopyOfThePass,
+  // under J104's rule (the owner's word of 2026-12-02): the pass goes on to
+  // the item that follows the one shown in the list as it is shown, and
+  // after the last to the first that is left, where the Swift's started from
+  // the top each time.
+  it("nextIsTheItemAfterTheOneShownRoundToTheTopAndTheItemAheadIsThatItemOnACopyOfThePass", () => {
     const top = new ItemPager(poll);
     const w = walk(top);
-    // With nothing set aside, the item the pass comes to is the top, the item
-    // shown itself: the one drawn ahead is found with the item shown skipped,
-    // and the pass keeps no skip of it.
-    expect(top.next(w)).toBe(poll);
+    // The item the pass comes to is the one after the item shown, and the
+    // one drawn ahead is that item: found with the item shown skipped on a
+    // copy, and the pass keeps no skip of it.
+    expect(top.next(w)).toBe(positron);
     expect(top.ahead(w)).toBe(positron);
     expect(top.slots(w)).toEqual([poll, positron]);
     expect(top.pass).toEqual(new Pass());
 
-    // The pass starts from the top each time (S5.7), so an item opened further down has the top ahead of it.
+    // An item opened further down has the one under it ahead, not the top.
     const lower = new ItemPager(permission);
-    expect(lower.next(walk(lower))).toBe(poll);
-    expect(lower.ahead(walk(lower))).toBe(poll);
-    expect(lower.slots(walk(lower))).toEqual([permission, poll]);
+    expect(lower.next(walk(lower))).toBe(ingest);
+    expect(lower.ahead(walk(lower))).toBe(ingest);
+    expect(lower.slots(walk(lower))).toEqual([permission, ingest]);
+
+    // From the last item John can act on the pass goes round to the top; and the item shown is the last it comes to.
+    const last = new ItemPager(pageChat);
+    expect(last.next(walk(last))).toBe(poll);
+    const alone = new ItemPager(poll);
+    expect([alone.next(walk(alone, { order: [poll] })), alone.ahead(walk(alone, { order: [poll] }))]).toEqual([poll, null]);
+
+    // An item John has just answered here is out of the walk, and the pass goes on from where it stood.
+    const answered = new ItemPager(yesno);
+    answered.leave(yesno);
+    expect([walk(answered).order.includes(yesno), answered.next(walk(answered))]).toEqual([false, permission]);
+    // After the pass has ended there is no item to go on from: from the top.
+    answered.show(null);
+    expect(answered.next(walk(answered))).toBe(poll);
+  });
+
+  // J104: the walk is in the order the list shows, where its screen has said one.
+  it("theWalkIsInTheListsOwnOrderAndWhatTheListHasNotDrawnComesAfterIt", () => {
+    const pager = new ItemPager(permission);
+    // The list as it was last drawn: three of the stream's items in an order of its own, and one the stream has no more.
+    const listed = [permission, "qna:gone", poll, yesno];
+    const w = pager.walk(ORDER, ITEMS, new Set(), new Set(), UNREACHABLE, listed);
+    const rest = ORDER.filter((id) => !listed.includes(id));
+    expect(w.places).toEqual([...listed, ...rest]);
+    expect(w.order).toEqual([permission, poll, yesno, ...rest]);
+    expect([pager.next(w), pager.ahead(w), pager.previous(w)]).toEqual([poll, poll, null]);
+    // An item that has just left the stream keeps its place for the going on: what stood under it comes next.
+    const left = new ItemPager("qna:gone");
+    expect(left.next(left.walk(ORDER, ITEMS, new Set(), new Set(), UNREACHABLE, listed))).toBe(poll);
+    // One the walk has no place for goes on from the top.
+    const stranger = new ItemPager("qna:stranger");
+    expect(stranger.next(stranger.walk(ORDER, ITEMS, new Set(), new Set(), UNREACHABLE, listed))).toBe(permission);
+    // The item shown keeps the place a walk last had it at, though no order has it any more, as the stream's has an item no
+    // longer once a write to it is on its way: the pass goes on to what stood under it, and from the last place round to the top.
+    const sent = new ItemPager(yesno);
+    walk(sent);
+    const without = (id: string): Walk => sent.walk(ORDER.filter((one) => one !== id), ITEMS, new Set(), new Set(), UNREACHABLE);
+    expect([without(yesno).places, sent.next(without(yesno))]).toEqual([ORDER, permission]);
+    sent.show(pageChat);
+    walk(sent);
+    expect(sent.next(sent.walk(ORDER.filter((id) => id !== pageChat && id !== clioNotice), ITEMS, new Set(), new Set(), UNREACHABLE))).toBe(poll);
   });
 
   it("theLastItemLeftIsDrawnAloneAndAPassThatEndedDrawsNone", () => {
@@ -249,10 +296,10 @@ describe("ItemPagerContractTests.swift", () => {
     pager.settled(poll);
     expect(walk(pager, { sending: [poll] }).order[0]).toBe(positron);
     // hera refused it, and it is in the stream again, first: the pass comes
-    // to it next, but the pager does not move of itself while it shows an
-    // item.
+    // to it in its turn, after the items under the one shown (J104), and the
+    // pager does not move of itself while it shows an item.
     expect(walk(pager).order[0]).toBe(poll);
-    expect(pager.next(walk(pager))).toBe(poll);
+    expect(pager.next(walk(pager))).toBe(yesno);
     expect(pager.due(walk(pager))).toBeNull();
   });
 

@@ -30,7 +30,8 @@ import { answerMenuInThePane, declare, fleet, menuOf, openForm, paneHolds, paneK
 import { inbox } from "./support/gateway";
 import { holdBack } from "./support/parity";
 import {
-  ACT_WAIT_MS, backToTheStream, HOLD_S, LIST_SETTLE_MS, open, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf, standInClipboard, waitedOut, WRITE_WAIT_MS,
+  ACT_WAIT_MS, backToTheStream, HOLD_S, itemWrites, LIST_SETTLE_MS, listedIds, nextOf, onlyQuestions, open, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf,
+  standInClipboard, takeSelectReports, waitedOut, watch, WRITE_WAIT_MS,
 } from "./support/page";
 
 // How long the notice's `Copied` has to go by itself: a success lapses after four seconds (core/notice.ts).
@@ -115,27 +116,6 @@ function frameInPage(): Record<string, Box> {
   });
   document.querySelectorAll(".foot-band").forEach((band, place) => note("band " + String(place), band));
   document.querySelectorAll("nav a, nav button").forEach((entry, place) => note("nav " + String(place), entry));
-  return boxes;
-}
-
-// In the page: the box of every part of an item's screen, in the window's own
-// coordinates, by its place: each part of the screen, each block of what
-// scrolls and of the panel, and each control he can press, the hidden ones
-// of a bar kept in its place among them. What comes and goes in the foot
-// band, its lines, the strip's Undo and Next, is no part of it.
-function itemInPage(): Record<string, Box> {
-  const boxes: Record<string, Box> = {};
-  const note = (name: string, el: Element): void => {
-    const box = el.getBoundingClientRect();
-    boxes[name] = { x: box.left, y: box.top, width: box.width, height: box.height };
-  };
-  const item = document.querySelector('[data-testid="item"]');
-  if (item === null) return boxes;
-  [...item.children].filter((part) => !part.matches(".item-next, dialog")).forEach((part, at) => note("part " + String(at), part));
-  item.querySelectorAll(".item-scroll > *").forEach((block, at) => note("block " + String(at), block));
-  item.querySelectorAll(".panel > *").forEach((block, at) => note("panel " + String(at), block));
-  [...item.querySelectorAll("button, a, summary")].filter((control) => control.closest(".foot-band, .item-next, dialog") === null)
-    .forEach((control, at) => note("control " + String(at), control));
   return boxes;
 }
 
@@ -399,17 +379,18 @@ test("tryAgainOnTheNoticeOfAnAnswerNotDeliveredDeliversTheSameAnswer", async ({ 
     const { page, id, asked } = await answeredUndelivered(fresh);
     const notice = await openNotDelivered(page, id, asked);
     expect(paneText("dev-menu"), "nothing was typed").not.toContain(STRICT_TAKEN);
-    // The cause is lifted, and Try again has hera deliver the same answer: nothing is held, the screen stays on the notice, and the band says so.
+    // The cause is lifted, and Try again has hera deliver the same answer: nothing is held, the band says so, and the
+    // screen goes on from the notice once hera has taken the act, as after any act of his that closes an item (J104).
     expect(fleet(["set", "dev-menu", "undelivered=none"]).status).toBe(0);
     await page.getByTestId("bar-redeliver").click();
     await expect(page.getByTestId("stream-line")).toHaveText(L.tryingAgain, { timeout: ACT_WAIT_MS });
     await expect(page.getByTestId("strip-undo"), "an act of the notice is not held").toHaveCount(0);
-    await paneHolds("dev-menu", STRICT_TAKEN);
-    await expect(page.getByTestId("item"), "the screen stays on the notice").toHaveAttribute("data-item", notice);
-    await expect(page.getByTestId("item"), "the notice is closed by its act").toHaveAttribute("data-bar", "resolved", { timeout: RECORDED_WAIT_MS });
+    await expect(page.locator('[data-testid="item"][data-item="' + notice + '"]'), "the screen went on from the notice").toHaveCount(0, { timeout: ACT_WAIT_MS });
     await expect(page.getByTestId("bar-redeliver")).toHaveCount(0);
-    // The question never came back as a row to answer.
-    if (info.project.name.endsWith("-phone")) await backToTheStream(page);
+    await paneHolds("dev-menu", STRICT_TAKEN);
+    // The notice left the list, and the question never came back as a row to answer.
+    if (info.project.name.endsWith("-phone") && (await page.getByTestId("item").or(page.getByTestId("chat")).count()) > 0) await backToTheStream(page);
+    await expect(rowOf(page, notice)).toHaveCount(0, { timeout: RECORDED_WAIT_MS });
     await expect(rowOf(page, id)).toHaveCount(0);
   } finally {
     fleet(["set", "dev-menu", "undelivered=none"]);
@@ -422,15 +403,15 @@ test("answerDifferentlyOnTheNoticeOpensTheQuestionAgainAsAnArrival", async ({ fr
   try {
     const { page, id, asked } = await answeredUndelivered(fresh);
     const notice = await openNotDelivered(page, id, asked);
-    // Answer differently: the question is open again by his act. The screen stays on the notice and brings no question under his finger.
+    // Answer differently: the question is open again by his act, and the screen goes on from the notice once hera has
+    // taken the act, as after any act of his that closes an item (J104), to the row the list has under it at that moment.
     await page.getByTestId("bar-reanswer").click();
     await expect(page.getByTestId("stream-line")).toHaveText(L.openAgain, { timeout: ACT_WAIT_MS });
-    await expect(page.getByTestId("item"), "the screen stays on the notice").toHaveAttribute("data-item", notice);
-    await expect(page.getByTestId("option").first(), "no option of the question comes onto the notice's screen").toBeHidden();
+    await expect(page.locator('[data-testid="item"][data-item="' + notice + '"]'), "the screen went on from the notice").toHaveCount(0, { timeout: ACT_WAIT_MS });
     expect(paneText("dev-menu"), "nothing was typed").not.toContain(STRICT_TAKEN);
     // The question is a row again: beside the item an arrival at the list's end, and not put back where it stood; in one pane, in the list he comes back to.
     const phone = info.project.name.endsWith("-phone");
-    if (phone) await backToTheStream(page);
+    if (phone && (await page.getByTestId("item").or(page.getByTestId("chat")).count()) > 0) await backToTheStream(page);
     const again = rowOf(page, id);
     await expect(again).toBeVisible({ timeout: ROW_WAIT_MS });
     await expect(again, "one row of the question").toHaveCount(1);
@@ -498,57 +479,63 @@ test("anIdlePurgedListIsCoveredAndHisFirstPressOnlyShowsItAnew", async ({ fresh 
   }
 });
 
-// The ruling on the pass under J91 (2026-12-01): "after his own answer the
-// item page stays as it is, inert, with the receipt, and goes on only at his
-// own Next." dev-menu's question is answered from its own screen, under a
-// hold: every part of the screen, every block of it and every control stands
-// where it stood at the press, of the size it had, while hera holds the
-// answer, once it is recorded, and after the strip has gone; the options he
-// pressed among are kept in their place, unseen, and take no press; the
-// screen is the same item's throughout; and only his Next, in the foot
-// band, goes on.
-test("anAnswerOnTheItemsScreenMovesNothingAndOnlyNextGoesOn", async ({ fresh }) => {
+// J104 (the owner's word of 2026-12-02): "when I answer a question by
+// tapping on an option, I want it to instantly go to the next item for me to
+// answer that one (rather than prompting me to click a Next button, which
+// really has no purpose being there)." dev-menu's question is answered from
+// its own screen, under a hold, by the first press of a double click: the
+// question under it in the list takes its place at the press, and the second
+// press, which lands where an option of that question may stand, answers
+// nothing, since the item that has just come takes no press for its settle
+// time. Every part of the frame stands where it stood, of the size it had,
+// while hera holds the answer, once it is recorded, and after the strip has
+// gone; no Next stands anywhere; and nothing brings the screen back or on.
+test("anAnswerOnTheItemsScreenShowsTheNextItemAndASecondPressAnswersNothing", async ({ fresh, guard, browserName }) => {
   test.setTimeout(STABLE_TEST_MS);
   await answerMenuInThePane();
   openForm("dev-menu");
   await new Promise((resolve) => setTimeout(resolve, SECOND_WORD_MS));
+  const seen = watch(fresh);
   const { page } = await ownDevice(fresh, HOLD_S);
+  await expect(question(page, "dev-menu")).toBeVisible({ timeout: ROW_WAIT_MS });
+  // The pass walks the list under its filter, here the questions alone: the item it goes on to is the row under dev-menu's, and after the last the first.
+  await onlyQuestions(page);
+  const rows = await listedIds(page);
   const id = await open(page, question(page, "dev-menu"));
-  const item = page.getByTestId("item"), chosen = item.locator('[data-testid="option"][data-key="1"]'), next = page.getByTestId("band-next");
+  const follows = nextOf(rows, id);
+  const item = page.getByTestId("item"), chosen = item.locator('[data-testid="option"][data-key="1"]');
+  const nexts = page.locator('[data-testid="bar-next"], [data-testid="band-next"], [data-testid="next-room"]');
   const strip = page.getByTestId("strip"), line = page.getByTestId("strip-line");
-  const every = async (): Promise<Record<string, Box>> => ({ ...await page.evaluate(itemInPage), ...await page.evaluate(frameInPage) });
+  // The frame's parts but what is the item's own, its scroller and its panel, which are another item's after the press.
+  const frame = async (): Promise<Record<string, Box>> => Object.fromEntries(Object.entries(await page.evaluate(frameInPage))
+    .filter(([name]) => !/^pane \d+ detail (?:scroll|scrolled|panel) /.test(name)));
   await expect(chosen).toBeEnabled({ timeout: WRITE_WAIT_MS });
-  await expect(next, "a question that takes an answer offers no Next").toHaveCount(0);
-  const before = await every();
+  await expect(nexts, "a question that takes an answer offers no Next").toHaveCount(0);
+  const before = await frame();
   const at = await chosen.boundingBox();
   if (at === null) throw new Error("the option has no box");
   const point = { x: at.x + at.width / 2, y: at.y + at.height / 2 };
-  expect(Object.keys(before).filter((name) => name.startsWith("control ")).length, "the controls recorded").toBeGreaterThan(2);
+  expect(Object.keys(before).length, "the parts of the frame recorded").toBeGreaterThan(3);
   try {
-    await chosen.click();
+    await page.mouse.dblclick(point.x, point.y);
     await expect(page.getByTestId("strip-undo")).toBeVisible({ timeout: WRITE_WAIT_MS });
-    expect(moved(before, await every()), "every box while hera holds the answer").toEqual([]);
-    await expect(item).toHaveAttribute("data-item", id);
-    await expect(item.getByTestId("option").first(), "no option is shown on the answered item").toBeHidden();
-    await expect(next).toBeVisible();
-    expect(await within(next, page.getByTestId("foot-band")), "Next stands inside the foot band").toBe(true);
-    // A second press where the option stood, the second of a double tap, reaches nothing that answers.
-    const under = await page.evaluate(({ x, y }) => {
-      const el = document.elementFromPoint(x, y);
-      return el === null ? "nothing" : el.closest("button") === null ? "no button" : el.closest("[inert]") !== null ? "inert" : "a live button";
-    }, point);
-    expect(["nothing", "no button", "inert"], "what stands where the option stood: " + under).toContain(under);
-    await page.mouse.click(point.x, point.y);
+    await expect(line).toHaveText("Answered 1 \u00B7 dev-menu");
+    await expect(page.locator('[data-testid="item"][data-item="' + id + '"]'), "the screen went on from the question at the press").toHaveCount(0);
+    if (follows !== null) {
+      await expect(item, "the question under it in the list").toHaveAttribute("data-item", follows);
+      expect(moved(before, await frame()), "every part of the frame while hera holds the answer").toEqual([]);
+    }
+    await expect(nexts, "no Next after an answer").toHaveCount(0);
     await expect(line).toHaveText("\u2713 Recorded", { timeout: HOLD_S * 1000 + RECORDED_WAIT_MS });
-    expect(moved(before, await every()), "every box once the answer is recorded").toEqual([]);
+    expect(itemWrites(seen), "the two presses wrote one answer, to the question they began on").toEqual(["/v1/items/" + id + "/answer"]);
+    if (follows !== null) expect(moved(before, await frame()), "every part of the frame once the answer is recorded").toEqual([]);
     await expect(strip, "the strip empties").toBeEmpty({ timeout: STRIP_GONE_MS });
-    expect(moved(before, await every()), "every box after the strip has gone").toEqual([]);
-    await expect(item, "the screen is the answered item's still").toHaveAttribute("data-item", id);
-    await expect(item.getByTestId("bar-line")).not.toHaveText("");
+    if (follows !== null) {
+      expect(moved(before, await frame()), "every part of the frame after the strip has gone").toEqual([]);
+      await expect(item, "the screen is still the item it went on to").toHaveAttribute("data-item", follows);
+    }
     expect(paneText("dev-menu"), "one answer reached the pane").toContain(STRICT_TAKEN);
-    // His Next goes on.
-    await next.click();
-    await expect(item).not.toHaveAttribute("data-item", id);
+    await takeSelectReports(guard, browserName, 1);
   } finally {
     settleMenu();
   }

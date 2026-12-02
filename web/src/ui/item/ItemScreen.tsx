@@ -89,7 +89,10 @@
 //   screen while that stands, which puts itself where this screen finds it
 //   (detailTaker of ui/keys.ts);
 // - the focus, once the pass has moved on (section 8): it goes to the new
-//   item's question, unless John has put it somewhere outside this screen.
+//   item's question, unless John has put it somewhere outside this screen;
+// - whether it is the page's one pane (`single`): a pass that ended at an
+//   act of John's that closed its item then gives way to the list, where
+//   beside a list the detail reads the line the pass ended on (J104).
 //
 // The strip is the page's: the frame hands it in with what it pins, and its
 // Undo comes back here as the key map's `undo`.
@@ -125,7 +128,6 @@ import { ChatScreen, useChatKept } from "../chat/ChatScreen";
 import { detailTaker, itemKeyState, itemScreenKey, takerOf, waitDrawn } from "../keys";
 import type { ChatTaker, ItemKeyState, KeyTaker } from "../keys";
 import { Button } from "../look/Button";
-import type { Busy } from "../look/Button";
 import { flag } from "../side/SessionRow";
 import type { BarActions } from "./AnswerBar";
 import { ConditionSheet } from "./ConditionSheet";
@@ -185,6 +187,8 @@ export interface ItemScreenProps {
   size: TypeSize;
   // The button that shows and hides the inspector, which the page draws where it offers the inspector, for the bar of the item or of the chat in its place; nothing elsewhere.
   inspector?: ComponentChildren;
+  // Whether this screen is the page's one pane, with no list beside it: a pass that ended at John's own act then goes back to the list (J104).
+  single?: boolean;
 }
 
 // The controls R, C and P press, each by its test id: the bar's Reply, its Chat, and the Pane button of the screen's bar.
@@ -201,21 +205,6 @@ type OpenLetters = Extract<OpenSheet, { kind: "condition" }>;
 // The control a press was made on.
 function pressed(event: MouseEvent): HTMLElement | null {
   return event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
-}
-
-// Next's room at the foot band's end (item.css, `.item-next`; the ruling on
-// the pass of 2026-12-01): there on every item, with a Next in it only where
-// the model offers one (`ItemView.next`), so that Next stands at one place
-// where no option of any item can be, and nothing moves when it comes or
-// goes. Its press is the model's `next` and nothing else. A notice's Next
-// marks the notice read, a write: it is drawn waiting, `busy`, while the
-// screen's controls wait. Any other only goes on, and waits for nothing.
-export function NextRoom({ offered, busy, onNext }: { offered: boolean; busy: Busy; onNext: () => void }): VNode {
-  return (
-    <div class="item-next" data-testid="next-room">
-      {offered && <Button variants={["primary"]} testid="band-next" busy={busy} onClick={onNext}>{L.next}</Button>}
-    </div>
-  );
 }
 
 export function ItemScreen(props: ItemScreenProps): VNode {
@@ -432,6 +421,16 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     root.current?.querySelector<HTMLElement>('[data-testid="panel-question"]')?.focus({ preventScroll: true });
   }, [current, shownId]);
 
+  // A pass that ended at an act of John's that closed the item it showed
+  // (J104; the model's `closedOut`): beside a list the detail reads the line
+  // the pass ended on, and in one pane the screen gives way to the list, by
+  // the way back, asked for as that drawing is committed. The drawing in
+  // between draws no line of an end.
+  const leaves = props.single === true && view?.closedOut === true;
+  useLayoutEffect(() => {
+    if (leaves) page.current.onBack();
+  }, [leaves]);
+
   // The item this screen shows now, for the session the press was made in;
   // null once its pass has ended, the screen has gone, or another pairing's
   // session has taken its place.
@@ -630,7 +629,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   if (screen !== null && screen.item.kind === "chat") {
     return <ChatScreen app={app} session={session} chat={screen.item} state={props.state} hidden={props.hidden} now={now} timeZone={timeZone} size={props.size}
       push={props.push} over={props.over} inspector={props.inspector}
-      onBack={back} onNext={() => current?.next()} onPane={pane} pinned={props.pinned} keys={chatKeys} />;
+      onBack={back} onNext={() => current?.goOnFrom(screen.item.id)} onPane={pane} pinned={props.pinned} keys={chatKeys} />;
   }
 
   // A write that leaves its item on screen: the controls that start one wait from the press until it has its answer.
@@ -747,8 +746,8 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     },
     pane,
     notAQuestion: () => void current?.markRead(true),
-    // Next is the foot band's on an item's screen (`item-next`, below), where no option of any item can be: the bar is handed none, and draws none.
-    next: null,
+    // Next, which the bar draws for a notice and for an item that closed while John read it, and for no other (J104).
+    next: () => current?.next(),
     showNewVersion: () => current?.takeNewVersion(),
     // Try again and Answer differently, of the notice of an answer that was not delivered (C8.21; J90): the bar waits while hera is asked.
     redeliver: (act) => void during(async () => current?.redeliver(act)),
@@ -785,7 +784,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
       case "drop":
         return <DropConfirm model={current} item={screen.item} opener={open.opener} onCancel={closeSheet} onConfirm={(write) => {
           closeSheet();
-          void during(write);
+          void write();
         }} />;
     }
   };
@@ -811,7 +810,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
           onCapture={() => { captureOf.value = captureOf.value === shownId ? null : shownId; }} />}
         {/* One page: the panel after the context, in what scrolls. */}
         {screen !== null && paged && panel}
-        {screen === null && endLine !== null && (
+        {screen === null && endLine !== null && !leaves && (
           <div class="item-end">
             <p class="empty" data-testid="end-line">{endLine}</p>
             {leavesSomethingToReview(endLine) && <Button variants={["primary"]} testid="end-review" onClick={back}>{L.review}</Button>}
@@ -819,7 +818,6 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         )}
       </div>
       {screen !== null && !paged && panel}
-      <NextRoom offered={view?.next === true} busy={screen?.bar.type === "notice" && holds} onNext={() => current?.next()} />
       {drawSheet()}
     </div>
   );

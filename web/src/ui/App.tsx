@@ -783,7 +783,7 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
     <ItemScreen app={app} session={session} tag={beganTag} pass={handed.pass} state={handed.state} hidden={covered.value} now={now} timeZone={timeZone} push={push} over={pushOver} side={side} onBack={back} onGone={toStream}
       onShows={(shown) => {
         inFront.value = shown === null ? null : { ...shown, under: { tag: beganTag, pass: handed.pass } };
-      }} pinned={pinned} keys={itemKeys} size={type.value} inspector={inspectorToggle} />
+      }} pinned={pinned} keys={itemKeys} size={type.value} inspector={inspectorToggle} single={layout.value === "one"} />
   ));
   // The Fleet's list, which the frame places in the list on the Fleet's
   // route, and from 1,100 its four entries in the sidebar.

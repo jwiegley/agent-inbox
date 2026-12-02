@@ -18,7 +18,7 @@ export interface DropConfirmProps {
   item: Item;
   // The control that opened the menu the Drop was chosen from.
   opener: HTMLElement | null;
-  // John confirmed: the screen closes the sheet and makes `write`, its controls waiting meanwhile.
+  // John confirmed: the screen closes the sheet and makes `write`, which takes the screen on from the question (J104).
   onConfirm: (write: () => Promise<unknown>) => void;
   // Cancel, Escape, the scrim and the close button: nothing is sent.
   onCancel: () => void;

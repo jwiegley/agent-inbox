@@ -16,7 +16,7 @@
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".
 import { describe, expect, it } from "vitest";
-import { Pass, advanceNext, advancePrevious, endLine, position } from "../../../src/core/stream/pass";
+import { Pass, advanceNext, advancePrevious, endLine, onwardFrom, position } from "../../../src/core/stream/pass";
 import { decodeEvent } from "../../../src/core/wire/events";
 import { hasUnknownValues } from "../../../src/core/wire/item";
 import type { Item } from "../../../src/core/wire/item";
@@ -421,6 +421,27 @@ describe("PassContractTests.swift", () => {
     expect(lineOf([clioPoll], { pass: marked, stillWaiting: 0 })).toBe("End of stream");
     expect(lineOf([clioPoll], { pass: marked, stillWaiting: 2 })).toBe("End of stream \u00B7 2 marked read, still waiting");
     expect(lineOf([clioPoll], { stillWaiting: 2 })).toBe("End of stream \u00B7 2 marked read, still waiting");
+  });
+});
+
+// This client's own, since J104 (the owner's word of 2026-12-02): the pass
+// goes on from the item shown to the one that follows it in the list as it
+// is shown, and after the last to the first that is left.
+describe("the order a pass goes on in from an item", () => {
+  it("whatStandsAfterTheItemComesFirstThenWhatStandsBeforeItAndTheItemItselfLast", () => {
+    const places = ["a", "b", "c", "d", "e"];
+    expect(onwardFrom("c", places, places)).toEqual(["d", "e", "a", "b", "c"]);
+    expect(onwardFrom("e", places, places)).toEqual(["a", "b", "c", "d", "e"]);
+    expect(onwardFrom("a", places, places)).toEqual(["b", "c", "d", "e", "a"]);
+    // An item the order has no more, as one he has just answered, keeps its place for the going on.
+    expect(onwardFrom("c", places, ["a", "b", "d", "e"])).toEqual(["d", "e", "a", "b"]);
+    expect(onwardFrom("e", places, ["a", "b", "d"])).toEqual(["a", "b", "d"]);
+    // With no item, and for one that has no place, the order as it is: from the top.
+    expect([onwardFrom(null, places, ["b", "d"]), onwardFrom("x", places, ["b", "d"])]).toEqual([["b", "d"], ["b", "d"]]);
+    // It gives a new list, and changes neither of those it is given.
+    const order = ["a", "b"];
+    expect(onwardFrom(null, places, order)).not.toBe(order);
+    expect([places, order]).toEqual([["a", "b", "c", "d", "e"], ["a", "b"]]);
   });
 });
 

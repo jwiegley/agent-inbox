@@ -563,6 +563,32 @@ export function option(page: Page, key: string): Locator {
   return page.getByTestId("option").and(page.locator('[data-key="' + key + '"]'));
 }
 
+// The ids of the items whose rows the list shows now, top to bottom.
+export function listedIds(page: Page): Promise<string[]> {
+  return page.getByTestId("row").evaluateAll((rows) => rows.map((one) => one.getAttribute("data-item") ?? ""));
+}
+
+// The item an item's screen goes on to once John has closed the item `id`
+// on it (J104): the one whose row stands under that item's row in `rows`,
+// the list as it was shown at his press, and after the last the first; null
+// where the list has no other row, when the pass ends.
+export function nextOf(rows: readonly string[], id: string): string | null {
+  const at = rows.indexOf(id), others = rows.filter((one) => one !== id);
+  if (others.length === 0) return null;
+  return rows.slice(at + 1).find((one) => one !== id) ?? others[0] ?? null;
+}
+
+// The stream filtered to its questions, polls and yes/no, its filter's bar
+// standing: a pass then walks no chat, whose screen is its own, and no
+// notice, so that the item it goes on to is the row under the one shown.
+export async function onlyQuestions(page: Page): Promise<void> {
+  await page.getByTestId("filter-open").click();
+  await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
+  await page.locator('[data-testid="filter-kind"][data-kind="yesno"]').check();
+  await page.getByTestId("filter-done").click();
+  await expect(page.getByTestId("filter-bar")).toBeVisible();
+}
+
 // The row of the item `id`, whatever its title reads.
 export function rowOf(page: Page, id: string): Locator {
   return page.locator('[data-testid="row"][data-item="' + id + '"]');

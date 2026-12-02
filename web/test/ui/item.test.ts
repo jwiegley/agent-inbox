@@ -41,7 +41,6 @@ import type { BarActions } from "../../src/ui/item/AnswerBar";
 import { Context } from "../../src/ui/item/Context";
 import { DropConfirm } from "../../src/ui/item/DropConfirm";
 import { ItemBar, itemMenu, menuFocus } from "../../src/ui/item/ItemBar";
-import { NextRoom } from "../../src/ui/item/ItemScreen";
 import { MoreOptionsSheet } from "../../src/ui/item/MoreOptionsSheet";
 import { Panel } from "../../src/ui/item/Panel";
 import { Sheet } from "../../src/ui/item/Sheet";
@@ -200,7 +199,7 @@ describe("what scrolls: the header, the context and the Options block (S6.2)", (
     const sheet = rules(readText("src/styles/item.css")), declsOf = (selector: string): Record<string, string> | undefined => sheet.find((rule) => rule.selector === selector && rule.media === null)?.decls;
     // J95: nothing is laid over the page's foot any more, and what scrolls keeps no room there: it ends above the foot band, the screen's last part.
     expect(sheet.filter((rule) => rule.selector.includes('data-flow="true"')).map((rule) => rule.selector)).toEqual([]);
-    expect(declsOf(".item > .foot-band")).toEqual({ "order": "1", "padding-inline-end": "5.5rem" });
+    expect(declsOf(".item > .foot-band")).toEqual({ "order": "1" });
     expect(declsOf(".item-scroll > .panel")).toEqual({ "padding": "var(--s-5) 0 0", "border-top": "1px solid var(--line)", "background-color": "var(--bg)" });
     for (const scrolls of ["overflow", "overflow-y", "max-height", "height"]) expect(declsOf(".item-scroll > .panel")?.[scrolls], scrolls).toBeUndefined();
     // The pinned panel is never taller than the pane under the bar and the freshness line's room and over the foot band: a ceiling
@@ -618,8 +617,8 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     for (const on of ["BUTTON", "BODY", "P"]) for (const name of ["1", "2", "5", "y", "n", "e", "j", "Enter"]) expect(key(name, on), name + " " + on).toBe(false);
     expect(state()).toEqual([poll.id, true, []]);
     expect([key("Escape", "BODY"), state()]).toEqual([true, [poll.id, false, []]]);
-    // With nothing over the item the same digit answers it: the item stays, answered, with its Next.
-    expect([key("2", "BUTTON"), model.view.get().id, model.view.get().next, done]).toEqual([true, poll.id, true, ["answer"]]);
+    // With nothing over the item the same digit answers it, and the screen goes on from it at the press (J104): it was the pass's one item, and the pass ends at his act.
+    expect([key("2", "BUTTON"), model.view.get().id, model.view.get().closedOut, done]).toEqual([true, null, true, ["answer"]]);
     model.close();
   });
 
@@ -752,23 +751,34 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     expect(done).toEqual(["next", "new", "pane", "noise", "more"]);
   });
 
-  // The ruling on the pass of 2026-12-01: Next stands in a room of its own at
-  // the foot band's end, there on every item with a Next in it or with none;
-  // a screen hands its bar no Next, and the bar draws none.
-  it("nextStandsInItsRoomAtTheFootBandsEndAndTheBarDrawsNone", () => {
-    const done: string[] = [];
-    const room = (offered: boolean, busy: boolean): Node[] => expand(NextRoom({ offered, busy, onNext: () => void done.push("next") }));
-    const empty = room(false, false), offered = room(true, false), waiting = room(true, true);
-    expect([ids(empty), ids(offered)]).toEqual([["next-room"], ["next-room", "band-next"]]);
-    expect([byTestId(offered, "next-room").props.class, byTestId(offered, "band-next").props.class, textOf(byTestId(offered, "band-next"))]).toEqual(["item-next", "btn btn--primary", "Next"]);
-    expect([byTestId(offered, "band-next").props.disabled, byTestId(waiting, "band-next").props.disabled, byTestId(waiting, "band-next").props["aria-busy"]]).toEqual([undefined, true, "true"]);
-    press(byTestId(offered, "band-next"));
-    expect(done).toEqual(["next"]);
-    // The bars that had a Next of their own draw none where the screen hands them none: a resolved bar is its line, a notice's is empty of it.
-    const { actions } = recorder();
+  // J104 (the owner's word of 2026-12-02: a Next button after an answer "really
+  // has no purpose being there"): the foot band has no room for a Next, and
+  // an item's screen draws none but the bar's own, which stands on a notice
+  // and on an item that closed while John read it, and on no other bar.
+  it("noNextStandsInTheFootBandAndTheBarDrawsItsOwnForANoticeAndAClosedItemOnly", () => {
+    const { done, actions } = recorder();
     const reason = { code: "answered_in_pane", text: "Answered in the pane: 2", at: "2026-11-07T22:20:06.000Z" };
+    const closed = barOf(screenOf({ ...item("c17-poll"), stream: null, reason }), actions), notice = barOf(screenOf(item("notice-stall")), actions);
+    expect([ids(closed), ids(notice)]).toEqual([["bar", "bar-line", "bar-next"], ["bar", "bar-next"]]);
+    expect([byTestId(closed, "bar-next").props.class, textOf(byTestId(closed, "bar-next"))]).toEqual(["btn btn--primary", "Next"]);
+    press(byTestId(closed, "bar-next")); press(byTestId(notice, "bar-next"));
+    expect(done).toEqual(["next", "next"]);
+    // An item whose write is on its way reads its line, and an open one its options: neither has a Next.
+    const poll = item("c17-poll");
+    const sending = barOf(shownScreen({ item: poll, version: poll, nowMs: T0, timeZone: "UTC", size: "standard", local: { ...NO_MARKS, sending: new Set([poll.id]) }, offline: false }), actions);
+    expect(ids(sending)).toEqual(["bar", "bar-line"]);
+    expect([withId(sending, "bar-next"), withId(barOf(screenOf(item("c17-poll")), actions), "bar-next")]).toEqual([[], []]);
+    // A bar that is handed no Next draws none: a resolved bar is then its line, a notice's is empty of it.
     expect(ids(barOf(screenOf({ ...item("c17-poll"), stream: null, reason }), { ...actions, next: null }))).toEqual(["bar", "bar-line"]);
     expect(ids(barOf(screenOf(item("notice-stall")), { ...actions, next: null }))).toEqual(["bar"]);
+    // The screen hands the bar its Next, the model's, and draws no other; the sheet keeps no room for one.
+    const text = readText("src/ui/item/ItemScreen.tsx"), sheet = readText("src/styles/item.css");
+    expect(text).toContain("next: () => current?.next(),");
+    // And in one pane a pass that ended at his act gives way to the list, by the way back, with no line of an end drawn meanwhile.
+    expect(text).toContain("const leaves = props.single === true && view?.closedOut === true;\n  useLayoutEffect(() => {\n    if (leaves) page.current.onBack();\n  }, [leaves]);");
+    expect(text).toContain("{screen === null && endLine !== null && !leaves && (");
+    expect(text).not.toMatch(/NextRoom|band-next|next-room/);
+    expect(sheet).not.toMatch(/item-next|5\.5rem/);
   });
 
   // The ruling on the pass of 2026-12-01: once John has acted on an item its
@@ -1361,7 +1371,7 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(text).toContain("const taker = detailTaker(takerOf(over, { armed: () => taking.current.armed, act: (action) => taking.current.onKey(action) }), () => chatKeys.current);");
     expect(text).toContain("const chatKeys = useRef<ChatTaker | null>(null);");
     expect(text.match(/chatKeys/g)).toHaveLength(3);
-    expect(text).toContain("onBack={back} onNext={() => current?.next()} onPane={pane} pinned={props.pinned} keys={chatKeys} />;");
+    expect(text).toContain("onBack={back} onNext={() => current?.goOnFrom(screen.item.id)} onPane={pane} pinned={props.pinned} keys={chatKeys} />;");
     expect(text).not.toContain("sheetOpen");
     // Escape shuts what the record holds. A sheet's send key is the open and drawn sheet's Send, the one its Send button calls; no sheet hears a key of its own, or the field's press would send twice.
     expect(text).toContain("shut: () => over.shut(),");
@@ -1413,8 +1423,9 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     // The file names the hook where it is imported, in that one effect, which is held here whole, and in the one that reads the screen's heights for its layout as
     // one page (itemFit.ts; John's word of 2026-11-30), which reads and moves no focus either. And in a third, which makes the model of an item the session
     // holds as the drawing is committed (John's word of 2026-12-02; theScreenResolvesItsTagMakesOneModelAndWritesNoHistoryOfItsOwn above), and names no
-    // focus: the file's own moves of the focus are the pass's and the menu's, each in an effect after the paint.
-    expect(text.match(/useLayoutEffect/g)).toHaveLength(4);
+    // focus: the file's own moves of the focus are the pass's and the menu's, each in an effect after the paint. And in a fourth, which in one pane asks the
+    // way back as the drawing of a pass that ended at his act is committed (J104; held whole above), and moves no focus.
+    expect(text.match(/useLayoutEffect/g)).toHaveLength(5);
     const making = text.slice(text.indexOf("  useLayoutEffect(() => {\n    let gone = false;"), text.indexOf("}, [app, session, tag, pass, now, timeZone, model]);"));
     expect([making.length > 0, /focus/.test(making)]).toEqual([true, false]);
     expect(text).toContain("  useLayoutEffect(fit);\n");

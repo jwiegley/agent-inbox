@@ -1448,6 +1448,11 @@
       "as": [
         "test/core/item/pager.test.ts#thePagerWalksTheStreamModelsTrueOrderAsItIsHanded"
       ]
+    },
+    "nextStartsFromTheTopAndTheItemAheadSkipsTheOneShownOnACopyOfThePass": {
+      "as": [
+        "test/core/item/pager.test.ts#nextIsTheItemAfterTheOneShownRoundToTheTopAndTheItemAheadIsThatItemOnACopyOfThePass"
+      ]
     }
   },
   "DeclaredShapesContractTests.swift": {

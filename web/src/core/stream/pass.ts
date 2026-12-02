@@ -64,12 +64,12 @@ export function unreachableHosts(unreachable: Readonly<Record<string, number>>):
 // queued), whose host is not in `unreachable`, and that is not a chat whose
 // turn is the agent's.
 //
-// It always starts from the top of `order`, so a blocking item that arrives
-// during the pass comes next, ahead of the older items in the rest. An id that
-// `items` lacks, or whose item holds a turn this build does not know, is not
-// passed over: nothing known about it makes it unreachable or the agent's,
-// and the item screen shows what it cannot answer as "needs the pane". Null
-// when every id is passed over, which ends the pass.
+// It starts from the top of `order`, which the pager gives it turned so that
+// its top is the item after the one shown (onwardFrom). An id that `items`
+// lacks, or whose item holds a turn this build does not know, is not passed
+// over: nothing known about it makes it unreachable or the agent's, and the
+// item screen shows what it cannot answer as "needs the pane". Null when
+// every id is passed over, which ends the pass.
 export function advanceNext(
   order: readonly string[], items: ReadonlyMap<string, Item>, pass: Pass, unreachable: ReadonlySet<string>, excluded: ReadonlySet<string>,
 ): string | null {
@@ -80,6 +80,22 @@ export function advanceNext(
     if (!unreachable.has(item.asker.host) && item.chat?.turn !== AGENTS_TURN) return id;
   }
   return null;
+}
+
+// `order` as the pass goes on from the item `from` (J104, the owner's word
+// of 2026-12-02: after his answer the screen shows "the next item", the one
+// that follows in the list as it is shown, and after the last the first that
+// is left): the ids of `order` that stand after `from` in `places`, then
+// those that stand before it, and `from` itself last where `order` has it.
+// `places` is the list's own order with every id of `order` in it, and with
+// `from` where it stood though `order` has it no more, as an item he has
+// just answered. With no `from`, and for one that has no place, `order` as
+// it is: the pass then goes from the top.
+export function onwardFrom(from: string | null, places: readonly string[], order: readonly string[]): string[] {
+  const stood = from === null ? -1 : places.indexOf(from);
+  if (stood < 0) return [...order];
+  const after = new Set(places.slice(stood + 1));
+  return [...order.filter((id) => after.has(id)), ...order.filter((id) => !after.has(id) && id !== from), ...order.filter((id) => id === from)];
 }
 
 // The item just before `id` in `order`, which the up chevron and K show.
