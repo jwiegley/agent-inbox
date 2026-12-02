@@ -10,7 +10,7 @@ import type { LocalState } from "../../../src/core/stream/local";
 import { StreamModel } from "../../../src/core/stream/model";
 import { offeredWrites, rowActions, rowButtons } from "../../../src/core/stream/rowActions";
 import type { ScreenRow } from "../../../src/core/stream/screen";
-import { blocksOf, CHANGED_SETTLE_MS, LIST_SETTLE_MS, menuStands, placesIn, placesOf, RowStillness } from "../../../src/core/stream/stillness";
+import { blocksOf, CHANGED_SETTLE_MS, LIST_SETTLE_MS, menuStands, placesIn, placesOf, REST_MS, RowStillness } from "../../../src/core/stream/stillness";
 import type { RowPress } from "../../../src/core/stream/stillness";
 import { decodeHealth } from "../../../src/core/wire/health";
 import type { Health } from "../../../src/core/wire/health";
@@ -197,19 +197,25 @@ describe("the list's stillness after its own rows move (U13)", () => {
     expect([list.waiting(SECOND), list.takes(POLL, KEY), list.takes(SECOND, KEY)]).toEqual([true, true, true]);
     expect(list.still.waitsFor(list.now)).toBe(LIST_SETTLE_MS);
     // Once the time has passed the menu and a swipe are taken again. A pointer's click on one of the row's own
-    // buttons is not, though the pointer had moved over the row before the other left, and however long it rests:
-    // the move an engine makes up at the point it rests at is none.
+    // buttons is not, though the pointer had moved over the row before the other left, until the rest time has
+    // passed: the move an engine makes up at the point it rests at is none.
     list.pass(LIST_SETTLE_MS);
-    expect([POLL, SECOND].map((id) => [list.waiting(id), list.takes(id, MENU), list.takes(id, SWIPED), list.takes(id, RELEASE), list.takes(id, CLICK)]))
-      .toEqual([[false, true, true, true, false], [false, true, true, true, false]]);
-    list.pass(60_000);
+    expect([POLL, SECOND].map((id) => [list.waiting(id), list.takes(id, MENU), list.takes(id, SWIPED), list.takes(id, RELEASE)]))
+      .toEqual([[false, true, true, true], [false, true, true, true]]);
     list.draw();
     list.still.pointer(SECOND, 640, 120);
     list.still.pointer(SECOND, 640, 120);
-    expect([list.takes(POLL, CLICK), list.takes(SECOND, CLICK)]).toEqual([false, false]);
-    // A real move of the pointer over a row, and that row answers; the other still takes no click.
-    list.still.pointer(SECOND, 641, 120);
-    expect([list.takes(POLL, CLICK), list.takes(SECOND, CLICK)]).toEqual([false, true]);
+    list.pass(REST_MS - LIST_SETTLE_MS - 1);
+    expect([list.takes(SECOND, CLICK), list.still.refused.get()]).toEqual([false, 1]);
+    // The rest time has passed: the row above, which moved no more than this one and was never pressed, takes the click of the pointer where it rests.
+    list.pass(1);
+    expect([list.takes(POLL, CLICK), list.still.refused.get()]).toEqual([true, 1]);
+    // And before it has, a real move of the pointer over a row, and that row answers; the other takes no click.
+    const moved = settled([first, second, third]);
+    moved.update([first, second, third], { ...NO_MARKS, sending: new Set([THIRD]) });
+    moved.pass(LIST_SETTLE_MS);
+    moved.hover(SECOND);
+    expect([moved.takes(SECOND, CLICK), moved.takes(POLL, CLICK)]).toEqual([true, false]);
 
     // Whatever took the row away: at hera's word the item is no longer of the stream.
     const heras = settled([first, second, third]);
@@ -324,10 +330,56 @@ describe("the list's stillness after its own rows move (U13)", () => {
   // however long the row has stood; a count that is no number is none either.
   it("theLaterClicksOfADoubleClickStartNoWrite", () => {
     const list = settled([first, second]);
-    for (const by of ["button", "menu", "swipe"] as const) {
+    for (const by of ["menu", "swipe"] as const) {
       expect([0, 1].map((clicks) => list.takes(POLL, { by, clicks })), by).toEqual([true, true]);
       for (const clicks of [2, 3, Number.NaN]) expect(list.takes(POLL, { by, clicks }), by + " " + clicks).toBe(false);
     }
+    // Neither the menu's nor a swipe's is a press the screen speaks of.
+    expect(list.still.refused.get()).toBe(0);
+    // One of the row's own buttons: each count that is refused, on a list of its own.
+    for (const clicks of [2, 3, Number.NaN]) {
+      const one = settled([first, second]);
+      expect([0, 1].map((count) => one.takes(POLL, { by: "button", clicks: count })), String(clicks)).toEqual([true, true]);
+      expect([one.takes(POLL, { by: "button", clicks }), one.still.refused.get()], String(clicks)).toEqual([false, 1]);
+    }
+  });
+
+  // John's word of 2026-12-02: a press on a row's own button that is refused on a row that has stood its settle time is one he meant. It is counted, for
+  // the screen to say so, and the next press on that row is taken, whenever it comes and whatever its count; that press spends the note.
+  it("aPressThatIsRefusedIsCountedAndTheNextPressOnThatRowIsTaken", () => {
+    // By its count: the later click of a slow double click, on the row that came up under it.
+    const list = settled([first, second, third]);
+    list.update([first, second, third], { ...NO_MARKS, sending: new Set([POLL]) });
+    list.hover(SECOND);
+    list.pass(LIST_SETTLE_MS);
+    expect([list.takes(SECOND, { by: "button", clicks: 2 }), list.still.refused.get()]).toEqual([false, 1]);
+    expect([list.takes(SECOND, { by: "button", clicks: 3 }), list.still.refused.get()]).toEqual([true, 1]);
+    // The note is spent: the click after it is judged as any is.
+    expect([list.takes(SECOND, { by: "button", clicks: 4 }), list.still.refused.get()]).toEqual([false, 2]);
+    expect(list.takes(SECOND, CLICK)).toBe(true);
+    // By the pointer's rest: the press at once after it is taken, with no move and before the rest time has passed.
+    const rest = settled([first, second, third]);
+    rest.update([first, second, third], { ...NO_MARKS, sending: new Set([POLL]) });
+    rest.pass(LIST_SETTLE_MS);
+    expect([rest.takes(SECOND, CLICK), rest.still.refused.get(), rest.takes(SECOND, CLICK), rest.still.refused.get()]).toEqual([false, 1, true, 1]);
+    // The other row was not pressed: it is refused in its turn, and counted.
+    expect([rest.takes(THIRD, CLICK), rest.still.refused.get()]).toEqual([false, 2]);
+    // A key spends no note, and a row that comes to a place anew has none.
+    expect([rest.takes(THIRD, KEY), rest.takes(THIRD, CLICK)]).toEqual([true, true]);
+    const anew = settled([first, second, third]);
+    anew.update([first, second, third], { ...NO_MARKS, sending: new Set([POLL]) });
+    anew.pass(LIST_SETTLE_MS);
+    expect(anew.takes(SECOND, CLICK)).toBe(false);
+    anew.update([first, second, third]);
+    anew.pass(LIST_SETTLE_MS);
+    expect([anew.takes(SECOND, CLICK), anew.still.refused.get()]).toEqual([false, 2]);
+    // A press inside the settle time, on a row that is not drawn, on one whose version just changed, and a key's: none is counted, and none is noted.
+    const held = settled([first, second, third]);
+    held.update([first, second, third], { ...NO_MARKS, sending: new Set([POLL]) });
+    held.pass(LIST_SETTLE_MS - 1);
+    expect([held.takes(SECOND, CLICK), held.takes(SECOND, { by: "button", clicks: 2 }), held.takes(POLL, CLICK), held.still.refused.get()]).toEqual([false, false, false, 0]);
+    held.pass(1);
+    expect([held.takes(SECOND, CLICK), held.still.refused.get()]).toEqual([false, 1]);
   });
 
   // A key on the selected row is its item's, wherever the row stands: the
@@ -366,32 +418,91 @@ describe("the list's stillness after its own rows move (U13)", () => {
     expect([list.waiting(POLL), list.takes(POLL, CLICK), list.still.waitsFor(list.now)]).toEqual([false, true, null]);
   });
 
-  // The review's finding U1 (ruling Q9), as its refuter amended the fix: no
-  // holder for a pointer that hovers. One of the row's own buttons, pressed
-  // by a pointer, acts only if the pointer has really moved over that row
-  // since the row came to its place, and the settle time has passed; a row
-  // that slid under a pointer at rest takes no click, however long it has
-  // stood there.
-  it("aRowsOwnButtonTakesAPointersClickOnlyOnceThePointerHasMovedOverTheRowAtItsPlace", () => {
-    const list = settled([first, second, third]);
-    expect([POLL, SECOND, THIRD].map((id) => list.takes(id, CLICK))).toEqual([true, true, true]);
-    // The pointer rests on the first row's `1`; John's answer takes the row away, and the second row slides under it.
-    list.still.pointer(POLL, 640, 120);
-    list.update([first, second, third], { ...NO_MARKS, sending: new Set([POLL]) });
-    list.pass(60_000);
-    list.draw();
-    expect([list.waiting(SECOND), list.takes(SECOND, CLICK), list.takes(THIRD, CLICK)]).toEqual([false, false, false]);
-    // The move an engine makes up after the layout changed is at the point the pointer was at: it is no move.
-    list.still.pointer(SECOND, 640, 120);
-    list.still.pointer(SECOND, 640, 120);
-    expect(list.takes(SECOND, CLICK)).toBe(false);
-    // A real move over that row, by a pixel: its buttons take a click, and the row the pointer was not over still takes none.
-    list.still.pointer(SECOND, 641, 120);
-    expect([list.takes(SECOND, CLICK), list.takes(THIRD, CLICK)]).toEqual([true, false]);
+  // The review's finding U1 (ruling Q9), as its refuter amended the fix, and
+  // John's word of 2026-12-02 for it: no holder for a pointer that hovers.
+  // One of the row's own buttons, pressed by a pointer, acts at once only if
+  // the pointer has really moved over that row since the row came to its
+  // place, and the settle time has passed; a row that slid under a pointer at
+  // rest takes no click for REST_MS from its coming, and then takes one with
+  // no move. Before that word it took none however long it had stood, and
+  // said nothing: John's next answer, on the row that came up when he
+  // answered the one above it, was lost for as long as his hand was still.
+  it("aRowThatCameUnderAPointerAtRestTakesItsClickOnceItsRestTimeHasPassedOrThePointerHasMoved", () => {
+    expect([REST_MS, REST_MS > LIST_SETTLE_MS]).toEqual([600, true]);
+    // The pointer rests on the first row's `1`; John's answer takes the row away, and the second row slides under it. Each time on a list of its own.
+    const after = (ms: number): List => {
+      const list = settled([first, second, third]);
+      expect([POLL, SECOND, THIRD].map((id) => list.takes(id, CLICK))).toEqual([true, true, true]);
+      list.still.pointer(POLL, 640, 120);
+      list.update([first, second, third], { ...NO_MARKS, sending: new Set([POLL]) });
+      list.pass(ms);
+      list.draw();
+      // The move an engine makes up after the layout changed is at the point the pointer was at: it is no move.
+      list.still.pointer(SECOND, 640, 120);
+      list.still.pointer(SECOND, 640, 120);
+      return list;
+    };
+    // Inside the settle time the row's writes wait, as every press finds them, and the press is none the screen speaks of.
+    const early = after(LIST_SETTLE_MS - 1);
+    expect([early.waiting(SECOND), early.takes(SECOND, CLICK), early.still.refused.get()]).toEqual([true, false, 0]);
+    // From the settle time's end to the rest time's the click of the pointer at rest is refused, and counted.
+    for (const ms of [LIST_SETTLE_MS, REST_MS - 1]) {
+      const list = after(ms);
+      expect([list.waiting(SECOND), list.takes(SECOND, CLICK), list.still.refused.get()], String(ms)).toEqual([false, false, 1]);
+    }
+    // From the rest time's end it is taken, with no move, on the row under the pointer and on the row under that: and nothing was refused.
+    for (const ms of [REST_MS, 3_000, 60_000]) {
+      const list = after(ms);
+      expect([list.takes(SECOND, CLICK), list.takes(THIRD, CLICK), list.still.refused.get()], String(ms)).toEqual([true, true, 0]);
+    }
+    // Before it, a real move over that row, by a pixel: its buttons take a click, and the row the pointer was not over takes none.
+    const moved = after(LIST_SETTLE_MS);
+    moved.still.pointer(SECOND, 641, 120);
+    expect([moved.takes(SECOND, CLICK), moved.still.refused.get(), moved.takes(THIRD, CLICK)]).toEqual([true, 0, false]);
     // A move over what is no row of the list arms none; nor does one over a row that is not drawn.
-    list.still.pointer(null, 700, 400);
-    list.still.pointer(POLL, 701, 400);
-    expect([list.takes(THIRD, CLICK), list.takes(POLL, CLICK)]).toEqual([false, false]);
+    const beside = after(LIST_SETTLE_MS);
+    beside.still.pointer(null, 700, 400);
+    beside.still.pointer(POLL, 701, 400);
+    expect([beside.takes(THIRD, CLICK), beside.takes(POLL, CLICK)]).toEqual([false, false]);
+  });
+
+  // The measurement of 2026-12-02: a question far down the list is answered at its terminal, and its row leaves. No row above it moves, and every row that
+  // stays is held as one that has just come to its place all the same, the one under John's pointer among them, on which the pointer had moved before. Its
+  // click is refused for the rest time and no longer.
+  it("aRowThatLeavesFarBelowHoldsTheRowUnderAPointerAtRestForItsRestTimeAndNoLonger", () => {
+    const after = (ms: number): List => {
+      const list = settled([first, second, third]);
+      list.hover(POLL);
+      expect(list.takes(POLL, CLICK)).toBe(true);
+      list.update([first, second]);
+      list.pass(ms);
+      list.draw();
+      return list;
+    };
+    expect([after(LIST_SETTLE_MS - 1).takes(POLL, CLICK), after(LIST_SETTLE_MS).takes(POLL, CLICK), after(REST_MS - 1).takes(POLL, CLICK)]).toEqual([false, false, false]);
+    expect([after(REST_MS).takes(POLL, CLICK), after(3_000).takes(POLL, CLICK)]).toEqual([true, true]);
+    const refused = after(LIST_SETTLE_MS);
+    expect([refused.takes(POLL, CLICK), refused.still.refused.get(), refused.takes(POLL, CLICK)]).toEqual([false, 1, true]);
+  });
+
+  // A page loaded under a pointer: the list's first drawing is every row's coming to its place, and the first the list sees of the pointer is its press,
+  // which is no move. The click is refused for the rest time from that drawing, and then taken where the pointer is.
+  it("aPageLoadedUnderAPointerTakesItsFirstClickOnceTheRestTimeHasPassed", () => {
+    const after = (ms: number, sighted: boolean): List => {
+      const list = new List();
+      list.update([first, second, third]);
+      list.pass(ms);
+      // A mouse that comes down is a pointer seen where it is.
+      if (sighted) list.still.pointer(POLL, 640, 120);
+      return list;
+    };
+    for (const sighted of [false, true]) {
+      expect([after(LIST_SETTLE_MS - 1, sighted).takes(POLL, CLICK), after(LIST_SETTLE_MS, sighted).takes(POLL, CLICK), after(REST_MS - 1, sighted).takes(POLL, CLICK)], String(sighted))
+        .toEqual([false, false, false]);
+      expect([after(REST_MS, sighted).takes(POLL, CLICK), after(3_000, sighted).takes(POLL, CLICK)], String(sighted)).toEqual([true, true]);
+    }
+    const refused = after(LIST_SETTLE_MS, true);
+    expect([refused.takes(POLL, CLICK), refused.still.refused.get(), refused.takes(POLL, CLICK)]).toEqual([false, 1, true]);
   });
 
   // J82: a tap answers from the list, by one of the row's option buttons. A
@@ -404,10 +515,9 @@ describe("the list's stillness after its own rows move (U13)", () => {
   it("aFingerThatComesDownOnARowIsAPointerMovedOntoItAndWaitsAsEveryPressDoes", () => {
     const list = new List();
     list.update([first, second, third]);
-    list.pass(5_000);
+    list.pass(LIST_SETTLE_MS);
     list.draw();
-    // No pointer was ever seen: a click by a pointer is taken by no row.
-    expect([POLL, SECOND].map((id) => list.takes(id, CLICK))).toEqual([false, false]);
+    // No pointer was ever seen, and the rows have stood their settle time and not their rest time: a click by a pointer is taken by no row, and the finger's by its own.
     list.still.touched(POLL, 40, 300);
     expect([list.takes(POLL, CLICK), list.takes(SECOND, CLICK), list.takes(POLL, { by: "button", clicks: 2 })]).toEqual([true, false, false]);
     // Down again at the very point, on the row that stands there now: John's own answer took the first row, and the second came up under the finger's place.
@@ -425,7 +535,7 @@ describe("the list's stillness after its own rows move (U13)", () => {
     // A finger that comes down on no row, and one on a row that is not drawn, moves onto none.
     list.still.touched(null, 40, 300);
     list.still.touched("qna:000000000000", 40, 300);
-    expect([POLL, SECOND, THIRD].map((id) => list.takes(id, CLICK))).toEqual([false, false, false]);
+    expect([POLL, THIRD].map((id) => list.takes(id, CLICK))).toEqual([false, false]);
     // A row's changed version withholds a tap as it withholds every press.
     list.update([{ ...first, rev: first.rev + 1, display_digest: "c".repeat(64) }, second, third]);
     list.still.touched(POLL, 40, 300);
@@ -455,22 +565,24 @@ describe("the list's stillness after its own rows move (U13)", () => {
     list.draw();
     list.update([{ ...first, rev: first.rev + 1 }, second, third], { ...NO_MARKS, sending: new Set([POLL]), opened: new Set([SECOND]) });
     expect(list.takes(SECOND, CLICK)).toBe(true);
-    // The first row comes back: every row moved, and each needs the pointer anew.
+    // The first row comes back: every row moved, and each needs the pointer anew, or its rest time.
     list.update([first, second, third]);
-    list.pass(60_000);
+    list.pass(REST_MS - 1);
     list.draw();
     expect([POLL, SECOND, THIRD].map((id) => list.takes(id, CLICK))).toEqual([false, false, false]);
   });
 
   // The first place a pointer is seen at is no move from anywhere: it arms nothing by itself.
   it("theFirstSightOfThePointerIsNoMove", () => {
-    const list = new List();
-    list.update([first, second]);
-    list.pass(LIST_SETTLE_MS);
-    list.still.pointer(POLL, 640, 120);
-    expect(list.takes(POLL, CLICK)).toBe(false);
-    list.still.pointer(POLL, 640, 121);
-    expect(list.takes(POLL, CLICK)).toBe(true);
+    const sighted = (again: boolean): boolean => {
+      const list = new List();
+      list.update([first, second]);
+      list.pass(LIST_SETTLE_MS);
+      list.still.pointer(POLL, 640, 120);
+      if (again) list.still.pointer(POLL, 640, 121);
+      return list.takes(POLL, CLICK);
+    };
+    expect([sighted(false), sighted(true)]).toEqual([false, true]);
   });
 
   it("thePlacesCountDownTheListAsItIsDrawn", () => {
@@ -795,16 +907,16 @@ describe("a row whose writes grow in place (D1)", () => {
         expect(list.takes(id, KEY), id).toBe(true);
       }
       expect(list.still.waitsFor(list.now)).toBe(LIST_SETTLE_MS);
-      // A drawing made meanwhile begins no wait again; and once the time has passed, a button takes a pointer's
-      // click only once the pointer has moved over the row where it now stands.
+      // A drawing made meanwhile begins no wait again; and once the time has passed, a button takes the click of a
+      // pointer inside the rest time only once the pointer has moved over the row where it now stands.
       list.pass(LIST_SETTLE_MS - 1);
       list.draw();
       expect([list.waiting(POLL), list.waiting(SECOND)]).toEqual([true, true]);
       list.pass(1);
       list.draw();
-      expect([POLL, SECOND].map((id) => [list.waiting(id), list.takes(id, MENU), list.takes(id, RELEASE), list.takes(id, CLICK)])).toEqual([[false, true, true, false], [false, true, true, false]]);
+      expect([POLL, SECOND].map((id) => [list.waiting(id), list.takes(id, MENU), list.takes(id, RELEASE)])).toEqual([[false, true, true], [false, true, true]]);
       list.hover(SECOND);
-      expect([list.takes(POLL, CLICK), list.takes(SECOND, CLICK)]).toEqual([false, true]);
+      expect([list.takes(SECOND, CLICK), list.takes(POLL, CLICK)]).toEqual([true, false]);
     });
 
     it("anAnswerQueuedWithNoNetworkTakesItsRowsOptionsAndHoldsTheRowsAboveAndUnderIt", () => {

@@ -27,7 +27,7 @@ import type { HeldChatReturn } from "../../../src/core/item/escapeAction";
 import { Cell } from "../../../src/core/observe";
 import { SETTLE_MS } from "../../../src/core/settle";
 import { keyHolder } from "../../../src/core/side/keys";
-import { LIST_SETTLE_MS } from "../../../src/core/stream/stillness";
+import { LIST_SETTLE_MS, REST_MS } from "../../../src/core/stream/stillness";
 import { decodeItem, withheldForm } from "../../../src/core/wire/item";
 import type { Item } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
@@ -344,7 +344,7 @@ describe("the rows' writes: the plan's own cases (the pre-flight's F12)", () => 
     expect([writes.settles(READ), writes.waits(READ), press(), made]).toEqual([false, false, true, [READ]]);
   });
 
-  it("aPointersClickIsTakenOnlyOnceThePointerHasMovedOverTheRowAndNeverAsASecondClick", () => {
+  it("aPointersClickInsideTheRestTimeIsRefusedAndThePressAfterItIsTaken", () => {
     const { writes, clock } = drew(FOUR());
     clock.advance(LIST_SETTLE_MS);
     const noted: string[] = [];
@@ -352,16 +352,34 @@ describe("the rows' writes: the plan's own cases (the pre-flight's F12)", () => 
       noted.push(item.id);
       return Promise.resolve();
     };
-    // A row that came under a pointer at rest takes no click.
-    expect(writes.run(READ, { by: "button", clicks: 1 }, write)).toBe(false);
+    // A row that came under a pointer at rest takes no click inside its rest time (stream/stillness.ts, REST_MS). The first sight of a mouse is no
+    // move, and neither is its press where it was last seen.
     writes.pointer(READ, { x: 10, y: 10, type: "mouse", down: false });
-    // The first sight of a mouse is no move, and neither is its press where it was last seen.
     writes.pointer(READ, { x: 10, y: 10, type: "mouse", down: true });
-    expect(writes.run(READ, { by: "button", clicks: 1 }, write)).toBe(false);
-    writes.pointer(READ, { x: 12, y: 11, type: "mouse", down: false });
-    // The second click of a double click is refused by its count.
-    expect(writes.run(READ, { by: "button", clicks: 2 }, write)).toBe(false);
+    expect([writes.run(READ, { by: "button", clicks: 1 }, write), noted]).toEqual([false, []]);
+    // The press after one that was refused is taken, where the pointer rests.
     expect([writes.run(READ, { by: "button", clicks: 1 }, write), noted]).toEqual([true, [READ]]);
+  });
+
+  it("theSecondClickOfADoubleClickIsRefusedThoughThePointerHasMoved", () => {
+    const { writes, clock } = drew(FOUR());
+    clock.advance(LIST_SETTLE_MS);
+    const noted: string[] = [];
+    const write = (item: Item): Promise<void> => {
+      noted.push(item.id);
+      return Promise.resolve();
+    };
+    writes.pointer(READ, { x: 10, y: 10, type: "mouse", down: false });
+    writes.pointer(READ, { x: 12, y: 11, type: "mouse", down: false });
+    // The second click of a double click is refused by its count, though the pointer has moved over the row.
+    expect([writes.run(READ, { by: "button", clicks: 2 }, write), noted]).toEqual([false, []]);
+  });
+
+  it("aPointerAtRestIsTakenOnceTheRowsRestTimeHasPassed", () => {
+    const { writes, clock } = drew(FOUR());
+    const write = (): Promise<void> => Promise.resolve();
+    clock.advance(REST_MS);
+    expect(writes.run(READ, { by: "button", clicks: 1 }, write)).toBe(true);
   });
 
   // The rows' buttons are always shown, since a phone has no pointer that

@@ -92,6 +92,8 @@ async function recordRow(page: Page, id: string): Promise<() => Promise<string[]
 const NOTHING_SENT_MS = 1_500;
 // A test of the list's stillness pairs a profile of its own, whose clock it stops, and waits for the fleet's questions.
 const STILLNESS_TEST_MS = 240_000;
+// How long after a row came up under his pointer John's next press comes, his hand still: past the row's rest time (REST_MS of stillness.ts, 600 ms).
+const STILL_HAND_MS = 700;
 // The options of a routine poll that a test declares, and what a session's pane shows once it has taken the first.
 const KEEP_OR_NOT: readonly string[] = ["--option", "A|Keep", "--option", "B|Let go"];
 const KEPT = "> Keep", LET_GO = "> Let go";
@@ -986,15 +988,15 @@ test("aSecondPressAnswersNoRowThatMovedUp", async ({ fresh, guard, browserName }
   await expect.poll(() => itemWrites(seen)).toEqual(one);
   // A press of its own where the pointer rests, inside the wait: nothing.
   await pressAtRest(page);
-  // And nothing once the wait has had its time, while the pointer has not moved over the row since it came there.
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(itemWrites(seen), "a press inside the wait answered nothing").toEqual(one);
+  // The wait over, the row's answer is drawn live. And the row that came up under John's pointer when he answered the one above it answers the pointer
+  // where it rests once its rest time has passed (REST_MS of src/core/stream/stillness.ts; his word of 2026-12-02): STILL_HAND_MS after it came, with no
+  // move of the pointer, his press answers it. Before that word such a row took no click however long he waited, and the page said nothing.
   await letPass(page, LIST_SETTLE_MS);
   expect(await buttonAt(lower, point), "the row waits no more").toEqual({ action: "answer:" + key(lowerId), ...LIVE });
-  await pressAtRest(page);
-  await page.waitForTimeout(NOTHING_SENT_MS);
-  expect(itemWrites(seen), "the row that moved up under a pointer at rest was not answered").toEqual(one);
+  await letPass(page, STILL_HAND_MS - LIST_SETTLE_MS);
   await expect(lower).toBeVisible();
-  // After a real move of the pointer over the row, a press answers it.
-  await page.mouse.move(point.x + 3, point.y + 2);
   await pressAtRest(page);
   await expect.poll(() => itemWrites(seen)).toEqual([...one, write(lowerId, "answer")]);
   expect(seen.bodies("POST", write(upperId, "answer"))).toEqual([expect.objectContaining({ choice: key(upperId), path: "screen" })]);
@@ -1278,7 +1280,8 @@ test("aPositronRowsTextComesIntoItsRowAndEveryRowWaitsItsSettleTime", async ({ f
 // back by the row's height, and the row above stands where the answered one stood, its answer under the pointer.
 // The closing end-to-end pass of W2 found a press of its own there answering that other question. The coordinator's
 // ruling Q8b holds it: whenever a row leaves the list, every row that stays waits as one that has just come to its
-// place, and takes a pointer's click only once the pointer has moved over it again (src/core/stream/stillness.ts).
+// place, and takes the click of a pointer at rest only once the pointer has moved over it again, its rest time has passed, or a press on it was refused
+// (src/core/stream/stillness.ts, REST_MS; John's word of 2026-12-02).
 // Since J82 a section's newest row stands first and the questions are the list's first section: so the list is
 // filtered to the polls of the fleet's own group, dev-menu's and one the test declares, which are then its only
 // rows and its last, the one right above the other, whichever came first; and each row's answers are its option
@@ -1347,7 +1350,7 @@ test("aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress", async ({ fres
   await expect(lower).toHaveCount(0);
   await expect.poll(() => itemWrites(seen)).toEqual([write(lowerId, "answer")]);
   // The first row slid down under the pointer, its answer where the pressed one stood: it waits, and a press where
-  // the pointer rests answers nothing, inside the list's settle time and after it.
+  // the pointer rests answers nothing, inside the list's settle time and, that over, inside the row's rest time.
   expect(await buttonAt(upper, point), "the answer of the row that slid down, where the pressed one stood").toEqual({ action: "answer:" + key(upperId), ...WAITING });
   await pressAtRest(page);
   await letPass(page, LIST_SETTLE_MS);
@@ -1356,8 +1359,7 @@ test("aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress", async ({ fres
   await page.waitForTimeout(NOTHING_SENT_MS);
   expect(itemWrites(seen), "the row that slid under a pointer at rest was not answered").toEqual([write(lowerId, "answer")]);
   await expect(upper).toBeVisible();
-  // After a real move of the pointer over the row, a press answers it.
-  await page.mouse.move(point.x + 3, point.y + 2);
+  // The press after the one that was refused is John's answer to it, and is taken where the pointer rests.
   await pressAtRest(page);
   await expect.poll(() => itemWrites(seen)).toEqual([write(lowerId, "answer"), write(upperId, "answer")]);
   expect(seen.bodies("POST", write(lowerId, "answer"))).toEqual([expect.objectContaining({ choice: key(lowerId), path: "screen" })]);

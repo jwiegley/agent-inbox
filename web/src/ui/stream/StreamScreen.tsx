@@ -176,6 +176,16 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     swipeAnswer: (shown, key, full) => session.swipeAnswer(shown, key, full),
     write: (op, shown) => session.flow.write(op, shown),
   }, now), [session, now]);
+  // A press on a row's own button that the list's stillness refused though
+  // the row had stood its settle time, under a pointer at rest or as a later
+  // click of a double click, is never silent (John's word of 2026-12-02): the
+  // page's passing notice says that the list moved, for its 2 s, anew at each
+  // such press, and nothing else on the screen changes. The row takes the
+  // next press on it (stream/stillness.ts, `refused`).
+  useEffect(() => writes.still.refused.subscribe(() => {
+    session.line.set(null);
+    session.line.set(L.listMoved);
+  }), [writes, session]);
   // What stands over the list: the filter, the review, and the menu of a
   // row, which is the menu of the version of the row it was opened on.
   // Core's record, which judges a menu by the rows as they were last drawn.

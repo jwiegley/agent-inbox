@@ -31,7 +31,8 @@ import { RowWrites } from "../../src/core/stream/rowWrites";
 import { streamScreen } from "../../src/core/stream/screen";
 import type { ScreenRow } from "../../src/core/stream/screen";
 import { StreamSelection } from "../../src/core/stream/selection";
-import { LIST_SETTLE_MS } from "../../src/core/stream/stillness";
+import * as L from "../../src/core/lines";
+import { LIST_SETTLE_MS, REST_MS } from "../../src/core/stream/stillness";
 import type { RowPress } from "../../src/core/stream/stillness";
 import { decodeHealth } from "../../src/core/wire/health";
 import { decodeItem } from "../../src/core/wire/item";
@@ -372,17 +373,79 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     for (const detail of [1, 2]) (writers(rows[0]!)[0]!.props.onClick as (event: unknown) => void)({ detail });
     writes.act(POLL, { type: "read" }, { by: "menu", clicks: 1 });
     expect(answered).toEqual([POLL]);
-    // The settle time passed, and the pointer at rest where it was: the buttons are drawn live, and a click still starts nothing until the pointer has
-    // moved over the row.
+    // The settle time passed, and the pointer at rest where it was: the buttons are drawn live. The later click of a slow double click still starts
+    // nothing, and is counted, for the screen to say that the list moved (stillness.ts, `refused`).
     now += LIST_SETTLE_MS;
     rows = draw();
     expect(states(rows[0]!)).toEqual(LIVE);
     click(rows[0]!, "answer:1", 2);
-    click(rows[0]!, "answer:1", 1);
-    expect(answered).toEqual([POLL]);
-    writes.still.pointer(SECOND, 641, 121);
-    click(rows[0]!, "answer:1", 1);
-    expect(answered).toEqual([POLL, SECOND]);
+    expect([answered, writes.still.refused.get()]).toEqual([[POLL], 1]);
+    // The press after it is John's answer to that: it is taken where the pointer rests, whatever its count (his word of 2026-12-02).
+    click(rows[0]!, "answer:1", 3);
+    expect([answered, writes.still.refused.get()]).toEqual([[POLL, SECOND], 1]);
+  });
+
+  // The same two rows, and a hand that is still (John's word of 2026-12-02): he answers the first row and then, with the pointer where it is, the row that
+  // came up under it. Inside the rest time his click is refused and counted, and the one after it answers; once the rest time has passed his first click
+  // answers. Before, neither did, however long he waited, and nothing was said.
+  it("theRowThatCameUpUnderAStillPointerAnswersOnceItsRestTimeHasPassed", () => {
+    const SECOND = "qna:aaaaaaaaaaaa";
+    const polls = [item("c17-poll"), item("c17-poll", { id: SECOND, tag: "aaaaaaaaaaaaaaaa", since: "2026-11-07T22:07:10.000Z" })];
+    const after = (ms: number): { answered: string[]; refused: () => number; click: (detail: number) => void } => {
+      const model = new StreamModel(() => T0), list = new StableStream();
+      let local: LocalState = NO_MARKS, now = T0;
+      const answered: string[] = [];
+      const sent = (id: string): Promise<void> => {
+        answered.push(id);
+        local = { ...local, sending: new Set([...local.sending, id]) };
+        model.update(polls, counts, null, local);
+        return new Promise(() => undefined);
+      };
+      const writes = new RowWrites({ answer: (shown) => sent(shown.item.id), swipeAnswer: (shown) => sent(shown.item.id), write: (_op, shown) => sent(shown?.item.id ?? "") }, () => now);
+      const hands = { onAct: (id: string, action: RowAction, press: RowPress): void => void writes.act(id, action, press), onMenu: (): void => undefined, onPick: (): void => undefined };
+      const draw = (): El[] => {
+        const screen = streamScreen({ view: model.view.get(), list, local, rowCopies: new Map(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: now, timeZone: LA });
+        writes.drew(screen, (id) => list.nthOf(id));
+        return screen.sections.flatMap((section) => section.rows).flatMap((row) =>
+          (row.type === "item" ? expand(Row({ ...PLAIN, row, controls: rowControls(row, { writes, menuId: null, picked: null }, hands) })) as El[] : []));
+      };
+      // A click as a browser gives one: none on a button that is disabled.
+      const click = (detail: number): void => {
+        const button = all([draw()[0]!], (el) => el.props["data-testid"] === "row-action").find((one) => one.props["data-action"] === "answer:1")!;
+        if (button.props.disabled !== true) (button.props.onClick as (event: unknown) => void)({ detail });
+      };
+      model.update(polls, counts, null, local);
+      draw();
+      now += 5_000;
+      writes.still.pointer(null, 600, 100);
+      writes.still.pointer(POLL, 640, 120);
+      click(1);
+      draw();
+      now += ms;
+      return { answered, refused: () => writes.still.refused.get(), click };
+    };
+    // Inside the settle time the button is drawn waiting, and a browser gives it no click.
+    const waiting = after(LIST_SETTLE_MS - 1);
+    waiting.click(1);
+    expect([waiting.answered, waiting.refused()]).toEqual([[POLL], 0]);
+    // Inside the rest time: refused and counted, and the next press answers.
+    for (const ms of [LIST_SETTLE_MS, REST_MS - 1]) {
+      const resting = after(ms);
+      resting.click(1);
+      expect([resting.answered, resting.refused()], String(ms)).toEqual([[POLL], 1]);
+      resting.click(1);
+      expect([resting.answered, resting.refused()], String(ms)).toEqual([[POLL, SECOND], 1]);
+    }
+    // Once it has passed: his click answers, and nothing was refused.
+    for (const ms of [REST_MS, 3_000]) {
+      const rested = after(ms);
+      rested.click(1);
+      expect([rested.answered, rested.refused()], String(ms)).toEqual([[POLL, SECOND], 0]);
+    }
+    // The screen says each refusal on the page's passing notice, anew each time, and nothing else.
+    const screen = readText("src/ui/stream/StreamScreen.tsx");
+    expect(screen).toContain("useEffect(() => writes.still.refused.subscribe(() => {\n    session.line.set(null);\n    session.line.set(L.listMoved);\n  }), [writes, session]);");
+    expect(L.listMoved).toBe("The list moved. Press again.");
   });
 
   // The lens seat's mutant M3 (the screens' review, U18): the stream's
