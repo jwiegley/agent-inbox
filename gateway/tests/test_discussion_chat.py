@@ -135,7 +135,7 @@ TEXT = "Append speed most, size least."
 HOLD_KEYS = ["hold_id", "due_at", "op", "target", "answer_id", "message_id", "replayed"]  # C3.1's 202, in its order
 DELIVERY_KEYS = ["state", "wait", "line", "hold_id", "due_at", "saved_at", "sent_at", "replied_at", "resend"]  # C2.2
 SIG_KEYS = ("keyid", "signature", "signature_input", "content_digest")
-PAUSED_LINE = "Answers paused on discussion until you approve the refresh"
+PAUSED_LINE = "This cannot be sent from the inbox: the director's router is not approved on hera. Use the session's terminal"
 
 def saved_reply(d, mid=MID, status="saved", reason=None):
     return {"status": status, "reason": reason, "state": "received", "event_id": f"app:{d}:{mid}",

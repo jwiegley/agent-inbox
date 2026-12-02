@@ -26,14 +26,14 @@ def test_refusal_table_is_c11_1():
     # push's three
     assert len(REFUSALS) == 84
     assert REFUSALS["item_changed"] == (409, "Item changed: look again.")
-    assert REFUSALS["writes_disabled"] == (503, "Answers paused on hera.")
+    assert REFUSALS["writes_disabled"] == (503, "Answers are switched off on hera. Switch them on at hera's terminal: agent-inbox enable.")
     assert REFUSALS["invalid_hold"] == (422, "The hold must be 0 to 10 seconds.")
 
 def test_error_body_shape():
     status, body = error_body(GatewayError("router_drift", path="router"), TZ)
     assert status == 503
     assert body == {"error": {"code": "router_drift",
-                              "reason": "Answers paused on router until you approve the refresh.",
+                              "reason": "This cannot be sent from the inbox: the director's router is not approved on hera. Use the session's terminal.",
                               "args": {"path": "router"}, "retry_after_s": None}}
     status, body = error_body(GatewayError("rate_limited", n=7, retry_after_s=7), TZ)
     assert (status, body["error"]["reason"], body["error"]["retry_after_s"]) == (429, "Too many requests: wait 7 s.", 7)
@@ -55,7 +55,7 @@ def test_receipt_lines():
     assert RECEIPTS[("refused", "label_mismatch")] == "Labels differ: answer at the terminal"
     assert RECEIPTS[("dropped", "restart")] == "Not sent: gateway restarted"
     assert RECEIPTS[("refused", "not_sent")] == "Not sent"
-    assert RECEIPTS[("refused", "router_drift")] == "Answers paused on router until you approve the refresh"
+    assert RECEIPTS[("refused", "router_drift")] == "This cannot be sent from the inbox: the director's router is not approved on hera. Use the session's terminal"
 
 def test_already_answered_variants():
     names = {"7c1e2b9a40d3": "iPhone"}
@@ -359,13 +359,13 @@ def test_args_leave_out_a_positron_items_title_and_default(positron, args):
 
 def test_a_positron_items_target_paused_line_names_it_only_as_a_positron_item():
     paused = (503, {"error": {"code": "target_paused",
-                              "reason": "Answers to Positron item paused after a refusal: check the terminal.",
+                              "reason": "Answers to Positron item are paused for ten minutes: three in a row were refused. Answer at its terminal.",
                               "args": {"positron": True}, "retry_after_s": None}})
     assert error_body(GatewayError("target_paused", title="ares-pipeline", positron=True), TZ) == paused
     assert error_body(GatewayError("target_paused", title=None, positron=True), TZ) == paused  # withheld already
     personal = GatewayError("target_paused", title="ares-pipeline", positron=False)
     assert error_body(personal, TZ)[1]["error"]["reason"] == (
-        "Answers to ares-pipeline paused after a refusal: check the terminal.")
+        "Answers to ares-pipeline are paused for ten minutes: three in a row were refused. Answer at its terminal.")
 
 @pytest.mark.parametrize("code", REFUSALS)
 def test_no_refusal_line_carries_a_positron_items_title_or_default(code):

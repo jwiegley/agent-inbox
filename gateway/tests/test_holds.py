@@ -922,7 +922,7 @@ def test_an_applier_that_sent_nothing_has_its_hold_dropped_not_sent_through_its_
 def test_an_applier_that_sent_nothing_names_why_in_its_drops_line(tmp_path, monkeypatch):
     ctx = make_ctx(tmp_path)
     active(ctx)
-    paused = "Answers to ares-pipeline paused after a refusal: check the terminal."
+    paused = "Answers to ares-pipeline are paused for ten minutes: three in a row were refused. Answer at its terminal."
     async def sent_nothing(c, hold):
         return NotSent(paused)
     monkeypatch.setitem(HOLD_APPLIERS, "answer", Applier(sent_nothing))

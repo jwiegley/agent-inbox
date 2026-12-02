@@ -85,7 +85,7 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from agent_inbox import copycaps, stewardlines
+from agent_inbox import copycaps, route, stewardlines
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
 from agent_inbox.currency import Currency
@@ -261,6 +261,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         self._first_waiting_at: float | None = None
         self._report: Counter = Counter()
         self._caps = copycaps.NONE  # the approved copy's capabilities, read once a tick (C8.9)
+        self._routes: route.Routes | None = None  # the routes of an answer, read once a tick (C1.9); None before one
         self._began_at: float | None = None  # the engine's first tick
         # When the approved copy's capabilities, recorded unread, were last read again, on the monotonic clock (C8.9).
         self._caps_read_at: float | None = None
@@ -318,7 +319,8 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         (`_settle_steward_answers`); then the declared polls' answers whose executor was cut off
         (`_settle_declared_answers`), and those to the Pi sessions' own questions (`_settle_native_answers`, C8.15);
         then John's discussion messages left `sending` (`_settle_messages`); then the
-        rules of withdrawal and the timers, in their order (`Withdrawal._withdraw`); then the sweep of the held Chats
+        rules of withdrawal and the timers, in their order (`Withdrawal._withdraw`); then each question in the stream
+        written as its route offers it now (`_reroute`; C1.9); then the sweep of the held Chats
         that rule 1, or an applier, closed answered without opening their chats (`_sweep_held_chats`); then the
         gateway's health checks (`_check_health`); and last the snapshot fed to the fleet collector (`_feed_fleet`),
         once every item of the tick is written. Every write of the tick, a matched reply's, a settle's and a
@@ -328,6 +330,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         await self._read_capabilities()
         snap = await self.sources.snapshot(self.ctx.clock.now(), self._named_rows())
         self._caps = copycaps.of(self.ctx.db)
+        self._routes = route.read(self.ctx, snap.now, self._caps)
         self._read_reach(snap)
         if self._began_at is None:
             self._began_at = snap.now
@@ -361,6 +364,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         self._settle_native_answers(snap.now)
         await self._settle_messages()
         await self._withdraw(snap)
+        self._reroute(snap.now)
         await self._sweep_held_chats(snap.now)
         await self._check_health(snap)
         self._feed_fleet(snap)
@@ -514,15 +518,33 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         A chat and a router card are written as the declaration that stands on them decorates them
         (`shape.declared.overlay`, `declared.standing`; C8.12), a card only while its current router row is the one
         that the declaration matched, so that every shaping of them that the engine stores carries what was
-        declared, and no shaper learns of declarations."""
+        declared, and no shaper learns of declarations. And every question is written as its route offers it now
+        (`route.routed`; C1.9): its options live only where the gateway can deliver an answer."""
         if item["id"].startswith(("chat:", "qna:")):
             item = overlay(item, standing(self.ctx.db, item["id"]))
+        if self._routes is not None:  # offered only where its answer can be delivered now (J99; `route`)
+            item = route.routed(self._routes, self.ctx, item, now)
         written = put_item(self.ctx.db, item, now, self.ctx.tag_key)
         if stored is None:
             self._report["created"] += 1
         elif written["rev"] != stored["rev"]:
             self._report["updated"] += 1
         return written
+
+    def _reroute(self, now: float) -> None:
+        """Each question in the stream written as its route offers it now (`route.routed`; John's J99, C1.9), once a
+        tick, after everything else is registered and withdrawn: for the items that this tick did not shape again,
+        so that a route that closed or opened since they were stored, a switch set or a host lost, shows on them
+        too. An item that already stands as offered is written by nothing."""
+        if self._routes is None:
+            return
+        for item in open_items(self.ctx.db):
+            try:
+                offered = route.routed(self._routes, self.ctx, item, now)
+                if offered is not item:
+                    self._store(offered, item, now)
+            except Exception as error:
+                log_event("route.failed", item=item["id"], error=type(error).__name__.lower())
 
     def awaits_reading(self, chat_id: str) -> None:
         """Note the chat `chat_id` as one that took an agent's new message, for withdrawal's rule 5 to bring back

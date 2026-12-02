@@ -451,6 +451,18 @@ John's decision of 2026-11-29 (J82; the contracts' C1.8, "Currency"): the stream
 - **What is not judged for asking**: a declared chat, since what a session declared, it asks; and a chat of the direct route's own, John's own conversation with a session, which comes back with any reply to a message of his.
 - **A known limit.** A chat is judged by its newest agent message as the chat lists its messages, by their time. A reply of the direct route's stands at the time its poll stored it, and a discussion turn's reply at its turn's send. So where a session wrote a direct reply, a turn was then typed from the app, and the direct reply was polled only after that, the direct reply is the chat's newest message though the turn's reply holds the session's latest words. The chat is then judged by the direct reply: unless that one needs his words, or answers a message of his own, the reply to his turn from the app does not bring the chat back. The answer is in the chat all the same, reached from the Fleet. This is the ordering gap named R3 at the handover's fix wave, which was not built (`tests/test_chat_rows.py`, `test_known_gap_r3_...`).
 
+## A question is offered only where its answer can be delivered
+
+John's rule of 2026-12-01 (J99; the contracts' C1.9): "I should *never* be presented with a question I can't meaningfully answer." Before a question is shown with buttons the gateway knows the route its answer would take and that the route is open now.
+
+- **A session's own question** (Pi's or Claude's box) and **a steward's question** are answered by the gateway itself, and need nothing of the director's.
+- **A director's card** needs the approved router, and **a declared poll** the approved router's direct path. While none is approved, or its path is paused, such a question has no buttons: it reads `Answer at the terminal: <session> on <host>`, and stays in the stream so that John sees that the session waits.
+- **Every route** is closed by the kill switch (`agent-inbox disable`), the breaker, a ten-minute pause of answers to one session after three refusals, and a host that hera cannot reach. The question then says which, and the same terminal: `Answers are switched off on hera. Answer at the terminal: <session> on <host>`.
+- When the route opens again the buttons come back, within one tick.
+- A tap can still meet a refusal in the tick in which a route closed, and what only the session's screen can say (a box that changed, a terminal scrolled back): the first reads its plain line, the second is kept and tried again (below). The contracts' C1.9 lists each.
+
+The refusals' own lines say what happened and what to do: `Answers are switched off on hera. Switch them on at hera's terminal: agent-inbox enable.`; `This cannot be sent from the inbox: the director's router is not approved on hera. Use the session's terminal.`; `Answers to <session> are paused for ten minutes: three in a row were refused. Answer at its terminal.`
+
 ## A Pi session's question, read from its own file
 
 A Pi session that asks through pi-ask-user's `ask_user` tool is stopped inside the tool until John answers or cancels, and Pi's session file says so exactly: the newest assistant message holds the call, and no result names it yet. The gateway reads that file, and never the screen, so that the question is in the inbox whether or not the director's scanner made a card of the box (the contracts' C8.13; C1.8's rule 13).

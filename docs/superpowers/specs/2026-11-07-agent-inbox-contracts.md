@@ -646,6 +646,58 @@ Its winner is the pane's, as rule 7's is, at the tick's time. An item that left 
   - A notice that a Mark read holds is not judged, and a notice never returns.
 - **Nothing enters to leave at once** (ruling 10 of the decision). A chat that one of rules 9 to 11 would take out is never put into the stream: a new chat is stored closed, `resolved_elsewhere` with that rule's reason, and listed in the history; and an agent's new message brings a closed chat back (rule 5) only where the chat is then current. A chat kept out by its turn is brought back once that turn is finished, with no further message. The reply to a continuation that typed nothing of John's brings back a chat that rule 11 judges only where the reply asks; a reply to a write of his own is not held to that (above, "What answers a message of John's"). A chat that a reply leaves out is no longer parked, the turn that parked it being finished (C1.4). This governs every place in these contracts that says an agent's new message, a turn's reply, a later message, a message shown after a hold or a reply of the direct route's brings a chat back to the stream (§7.3; C3.3, C8.3, C8.6, C8.12): it brings the chat back where the chat is then current, and else joins it where it is.
 
+### 1.9 The route before the offer (John's J99 of 2026-12-01; CC-111)
+
+John: "A general rule to be followed is that I should *never* be presented with a question I can't meaningfully answer." **The Inbox offers an answer only where the gateway can deliver it now.** Until this an item's options stood enabled by what its source said of the question, and whether an answer could be carried was found at the tap, as a refusal.
+
+**The route.** Each question, an item of kind `poll` or `yesno` in the stream, has one route for its answer, by its id:
+
+| Item | Route | Open while |
+|---|---|---|
+| a session's own call, `page:` with a `native.tool_use_id` (C8.13 to C8.20) | the gateway types into the box itself | always |
+| a steward's question, `stq:` | the gateway types the steward's grammar itself (C8.17) | always |
+| a router card, `qna:` | R1 of the approved copy (C8.2) | a copy is approved, it has R1 (C8.9), and the `router` path is not paused (C10.1) |
+| a declared poll, `ask:` | its label typed through the copy (C8.12) | a copy is approved and the `conductor` path is not paused |
+| a scanner's page of a question, a missed menu | none | never: its own shaper marks it (`marks.needs_pane`, C1.2) |
+
+Over every route stand the four stops by which the answer call refuses (C3.3, in its order): the kill switch, the breaker, a pause of answers to the item's session, and a host whose last listing failed.
+
+**Closed.** Where the route is closed, the item is served with no answer to give: every option `enabled` false with one `disabled_reason`, its Reply escape disabled with the same reason, and `marks.needs_pane` that same line, so that a client draws the line and no option button. The line is ONE sentence or two that end by naming the terminal to answer at:
+
+| Cause | `marks.needs_pane` |
+|---|---|
+| no route: no copy approved, a copy without R1, or the path paused | `Answer at the terminal: {title} on {host}` |
+| the kill switch | `Answers are switched off on hera. Answer at the terminal: {title} on {host}` |
+| the breaker | `Answers are paused on hera for now. Answer at the terminal: {title} on {host}` |
+| the session's pause | `Answers to this session are paused for ten minutes. Answer at the terminal: {title} on {host}` |
+| the host unreachable | `{host} cannot be reached from hera. Answer at the terminal: {title} on {host}` |
+
+`{title}` is `the session` for a Positron item, whose title no served form carries (C1.6), and for an item with none; ` on {host}` is left out where the item names no host. No line names a refresh, a copy or a path. An answer call to such an item, as from a page that has not yet drawn the change, is refused before a hold is placed: by the stop's own 503 while the stop stands (C11.1), else 422 `needs_pane`.
+
+**Open again.** When the route opens, the item is served as its source shaped it: the options that the route disabled are enabled, an option disabled for a reason of its own keeps it. Each change is one version of the item (C2.1); an item that stands as offered is written by nothing, tick after tick.
+
+**Left as they say.** An item whose own shaper marks it as the terminal's, a call of several choices, a card whose labels differ, a steward that has not read the app's label, keeps its mark and its reasons: that is a fact of the question and not of the route. Chats and notices are not questions with options and are not routed.
+
+**Nothing leaves the stream by this rule.** For every question the inbox cannot answer there is a terminal where John can, and the line names it; an item whose session is gone leaves by C1.8's own rules.
+
+**When it is read.** At each tick, once: the switches, the store's approved copy and the paused paths as the tick's own check of the copy has just settled them, the copy's capabilities, and the catalog's reach. So an item can still be offered for up to a tick after its route closed, and a tap in that tick meets the answer call's refusal (C11.1).
+
+**What a tap can still meet**, and why the offer does not prevent it:
+
+| Refusal or outcome | Prevented by the route? |
+|---|---|
+| `writes_disabled`, `breaker_tripped`, `target_paused`, `host_unreachable` (503) | yes, from the tick after the stop began |
+| `router_drift` (503) | yes for a card and a declared poll, which are not offered; a steward's question no longer meets it (C8.17); it remains for a steward's More, Drop, Digest and undo, and for an answer from a notification |
+| `not_answerable`, `needs_pane`, `steward_not_ready`, `choice_needs_pane`, `labels_differ` (422, 409) | yes: these are the answer call's reading of an item or option that is served disabled |
+| `already_answered`, `item_changed`, `not_found` (409, 404) | no: the question was answered or changed between the page's last event and the tap |
+| `device_rate`, `rate_limited` (429) | no: they count John's own taps |
+| `risky_path`, `risky_outbox`, `risky_needs_unlock`, `condition_not_allowed`, `invalid_choice`, `invalid_hold`, `idempotency_mismatch` (422) | no: they judge the request, not the route |
+| the signature's and the device's (400, 401, 403) | no: they judge the device |
+| after the hold, C8.21's causes (`scrolled`, `no_box`, `other_box`, `typed_into`, `menu`, `working`, `box_open`, `pane_in_mode`, `publishing`, `not_found`, a restart, and their like) | no: each is a fact of the session's screen or of the router's row at the moment of the try; the answer is kept and tried again, and the question does not come back |
+| after the hold, the causes that no waiting mends (`at_terminal`, `label_mismatch`, `draft_mismatch`, `text_left`, `always_allow`, `no_text_path`) | no, but for `copy_lacks_r1`, which the route now prevents: each is known only by reading the box; the answer ends `undelivered` with its notice |
+| after the hold, a question that changed (`changed`, `session_changed`, `closed`, `item_changed`, `other_step`) | no: it is another question by then, and is shown as it now stands |
+| `uncertain` | no: Enter was sent and nothing confirmed it |
+
 ## 2. Events and sync (§12.6)
 
 ### 2.1 The event (CC-13)
@@ -3330,10 +3382,10 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `device_rate` | 429 | `Too many answers in a minute: wait a moment.` |
 | `refresh_too_soon` | 429 | `A refresh was asked for in the last 6 hours.` |
 | `internal` | 500 | `Gateway error: nothing sent.` |
-| `writes_disabled` | 503 | `Answers paused on hera.` |
+| `writes_disabled` | 503 | `Answers are switched off on hera. Switch them on at hera's terminal: agent-inbox enable.` |
 | `breaker_tripped` | 503 | `Answers paused: too many in a short time. Clear it from a paired device's roster.`; from a gateway in the web mode (C0.7), where no device has a roster key: `Answers paused: too many in a short time. Reset it at hera's terminal: agent-inbox breaker reset.` |
-| `router_drift` | 503 | `Answers paused on {path} until you approve the refresh.` |
-| `target_paused` | 503 | `Answers to {title} paused after a refusal: check the terminal.` |
+| `router_drift` | 503 | `This cannot be sent from the inbox: the director's router is not approved on hera. Use the session's terminal.` |
+| `target_paused` | 503 | `Answers to {title} are paused for ten minutes: three in a row were refused. Answer at its terminal.` |
 | `host_unreachable` | 503 | `{host} unreachable: answer when it is back.` |
 
 ### 11.2 Receipts and the strip (§6.5, §6.8)
@@ -3361,7 +3413,7 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `refused` | `closed` (S2's line) | `Already decided: {decision}` |
 | `refused` | `item_changed` | `Not sent: item changed` |
 | `refused` | `not_sent` (since J90 an answer or a Reply that ends so is kept and reads `retrying`, or `undelivered`, in its place, C8.21; the line stays that of a Chat and of a step whose dialog stands elsewhere. C8.2: the spent `publishing` wait; an `error` or a timeout settled to `pending`; `invalid_choice`, `custom_choice`, `bad_request` and `not_found`, whose reason goes only to the gateway's `router.bug` log; an `expired` answer, whose dialog's own timer left no time for a key; C8.8's `always_allow`; and R1's `pane_in_mode`, the pane in a tmux mode at the answer's read, after which the item is `open` again and can be answered once the pane is out of the mode) | `Not sent` |
-| `refused` | `router_drift` (C11.1's line) | `Answers paused on router until you approve the refresh` |
+| `refused` | `router_drift` (C11.1's line) | `This cannot be sent from the inbox: the director's router is not approved on hera. Use the session's terminal` |
 | `not_applied` | | `Default applied {HH:MM}Z: {default}; your {key} was not applied` |
 | `dropped` | `resolved` (the hold of an item that resolved on outside evidence while it waited: `Not sent: ` and C11.1's line for the winner, its first letter lowered and its closing period dropped, as `Not sent: already answered on Discord: {key}`; `Not sent` alone when no winner is known) | `Not sent: already answered at the terminal ({key})` |
 | `dropped` | `restart` (a hold that a start drops, but an answer's or a Reply's, whose answer is kept and reads `retrying`, C8.21; a chat message whose hold a start drops shows the line as its delivery's, C11.4) | `Not sent: gateway restarted` |
@@ -3932,3 +3984,4 @@ Each of these settles a shape the design left to the builder (§18). Each sectio
 - **CC-108.** A stall is no page of the gateway's (C8.2, "A stall is no page of the gateway's", C3.8's row 6, C1.8's rule 6, C7.9; John's ruling of 2026-12-01, J92): the scanner's `stalled_sessions` make no item, so no row, card, push, count or alarm; the Fleet's Stale is read from the pass itself, the session's `open_items` naming no item for it; a stall's page stored before the rule closes at the first tick, `cleared` as `expired`, its card cleared with no line. It replaces the `page:` notice of a stall, its clearing as `Progress resumed {time}` (rule 6), and its standing until its pane moved (C1.8's rule 12).
 - **CC-109.** An `item` event says what changed (C2.1; John's decision of 2026-12-01, J91): `changed`, the item's keys that differ from the version before, `null` for a first version and where the log holds the version before no longer, `[]` where nothing that a snapshot carries differs; made at each serve, stored nowhere, the store's schema as it was. And a reader that fails for a host holds nothing back (C8.13, "Settled before it is shown"): once a remote has been unread for 300 s, `pi-unread-<host>`, its cards and pages are shown at first sight.
 - **CC-110.** The gateway answers a steward's question itself (C8.17, "A steward's question", C8.21, C3.3; John's J99 of 2026-12-01): while no copy allows the `conductor` path, the app's answer to an `stq:` item is accepted, held, and typed by the gateway's own way in the steward's own grammar, `<q-id> <LETTER>` and its condition; confirmed by the steward's reply or its DECISIONS.md line alone; kept and tried again where nothing could be typed. It replaces the answer call's 503 `router_drift` for a steward's question and the return of such a question to its run after `Not sent`.
+- **CC-111.** The route before the offer (C1.9, C11.1; John's J99 of 2026-12-01): a question is served with live options only where the gateway can deliver its answer now, by its route and the four stops; else every option is disabled under one line that names the terminal to answer at, which is `marks.needs_pane` too, and the item stays in the stream. The lines of `writes_disabled`, `router_drift` and `target_paused` are rewritten to say what happened and what to do, and `router_drift`'s receipt and cause with them (C11.2, C8.21); `breaker_tripped`'s two lines, which say both already, stand. It replaces the card's `The inbox cannot answer this yet: the director's router is not approved` as what a card with no route reads.
