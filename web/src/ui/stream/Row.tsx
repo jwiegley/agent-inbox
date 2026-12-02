@@ -60,6 +60,7 @@ import type { ScreenRow } from "../../core/stream/screen";
 import type { RowPress } from "../../core/stream/stillness";
 import { Icon } from "../Icon";
 import { Button } from "../look/Button";
+import type { Busy } from "../look/Button";
 import { Time } from "../look/Time";
 import { flag } from "../side/SessionRow";
 import { actionCode, actionIcon, RowMenu, startsWrite } from "./RowMenu";
@@ -70,10 +71,12 @@ export interface RowControls {
   actions: RowActions;
   // The row's menu is open.
   menuOpen: boolean;
-  // The row's writes wait: one it started is under way, or the row has just
-  // come to its place in the list (stream/stillness.ts). Its controls that
-  // start one are drawn waiting.
-  busy: boolean;
+  // The row's writes wait: one it started is under way, true, or the row has
+  // only just come to its place in the list (stream/stillness.ts),
+  // `settling`. Its controls that start one take no press; they are drawn
+  // waiting for a write under way, and as ready while they only settle
+  // (Button.tsx, `Busy`).
+  busy: Busy;
   // Whether the row's notice is picked, while notices are picked and the row is one's; null otherwise.
   picked: boolean | null;
   // An action of the row, by a button, by the menu or by a swipe, and how the press came.
@@ -93,7 +96,7 @@ export interface RowControls {
 // (stream/rowWrites.ts); the id of the item whose row's menu stands open,
 // null for none; and the notices picked, null while none are picked.
 export interface RowsDrawn {
-  writes: { waits: (itemId: string) => boolean };
+  writes: { waits: (itemId: string) => boolean; settles?: (itemId: string) => boolean };
   menuId: string | null;
   picked: ReadonlySet<string> | null;
 }
@@ -109,7 +112,7 @@ export interface RowsDrawn {
 // review, U18).
 export function rowControls(row: Extract<ScreenRow, { type: "item" }>, drawn: RowsDrawn, hands: Pick<RowControls, "onAct" | "onMenu" | "onPick">): RowControls {
   return {
-    actions: row.actions, menuOpen: row.itemId === drawn.menuId, busy: drawn.writes.waits(row.itemId),
+    actions: row.actions, menuOpen: row.itemId === drawn.menuId, busy: drawn.writes.settles?.(row.itemId) === true ? "settling" : drawn.writes.waits(row.itemId),
     picked: drawn.picked !== null && row.item.kind === "notice" ? drawn.picked.has(row.itemId) : null,
     onAct: hands.onAct, onMenu: hands.onMenu, onPick: hands.onPick,
   };
@@ -187,10 +190,10 @@ function Mark({ mark }: { mark: RowMark }): VNode {
 // options is. Each is named by core's name for its action, which for an
 // answer says the option whole, its words among them. A press is handed on
 // with the count of its click, the event's `detail`.
-function ActionButton({ action, busy, off, swiped, onAct }: { action: RowAction; busy: boolean; off?: boolean; swiped?: boolean; onAct: (action: RowAction, clicks: number) => void }): VNode {
+function ActionButton({ action, busy, off, swiped, onAct }: { action: RowAction; busy: Busy; off?: boolean; swiped?: boolean; onAct: (action: RowAction, clicks: number) => void }): VNode {
   const icon = actionIcon(action);
   const act = (event: MouseEvent): void => onAct(action, event.detail);
-  const waits = busy && startsWrite(action);
+  const waits = startsWrite(action) && busy;
   const data = { action: actionCode(action) };
   // A closed row's button is no row's action to a test or a key: it stands where it stood, and is off.
   const testid = off === true ? "row-closed-action" : swiped === true ? "swipe-action" : "row-action";

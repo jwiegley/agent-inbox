@@ -64,6 +64,7 @@ import { signalOf } from "../cells";
 import { historyKey, takerOf } from "../keys";
 import type { KeyTaker } from "../keys";
 import { Button } from "../look/Button";
+import type { Busy } from "../look/Button";
 import { Time } from "../look/Time";
 import { useSettled } from "../look/useSettled";
 import { flag } from "../side/SessionRow";
@@ -77,8 +78,8 @@ export interface HistoryListProps {
   selected: string | null;
   // The zone a day's exact form is read in.
   timeZone: string;
-  // Whether the write controls of the row of an item wait, as core says.
-  waits: (itemId: string) => boolean;
+  // Whether the write controls of the row of an item wait, and for what, as core says (Button.tsx, `Busy`).
+  waits: (itemId: string) => Busy;
   // Where the screen finds the list's element once it is drawn, and the place of the control for the page after.
   root?: RefObject<HTMLDivElement>;
   more?: RefObject<HTMLDivElement>;
@@ -395,7 +396,7 @@ export function HistoryScreen({ session, layout, hidden, now, timeZone, push: pu
   }, [keys, undo]);
 
   return (
-    <HistoryList screen={screen} selected={selected} timeZone={timeZone} waits={(id) => writes.waits(id)} root={list} more={more}
+    <HistoryList screen={screen} selected={selected} timeZone={timeZone} waits={(id) => (writes.settles(id) ? "settling" : writes.waits(id))} root={list} more={more}
       question={asked !== null && <UndoConfirm asked={asked} onUndo={confirmUndo} onCancel={() => void undo.cancel()} />}
       onTyped={(text) => history.typed(text)} onRecent={(on) => history.setRecent(on)} onMore={() => void history.more()} onOpen={open} onAct={act}
       onPointer={pointer} onFocusIn={focusTaken} />

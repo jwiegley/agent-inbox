@@ -52,6 +52,7 @@ import type { FleetKeyEffect } from "../core/side/keys";
 import type { SideScreen } from "../core/side/screens";
 import type { FleetRowTarget } from "../core/side/sections";
 import type { FleetShown } from "../core/side/shown";
+import type { Busy } from "./look/Button";
 import type { Item } from "../core/wire/item";
 
 // The press a `keydown` event is, under the key map's names: its key, the
@@ -744,13 +745,13 @@ export function itemKeyState(p: ItemScreenState & { armedKey: string | null }): 
   return { ...state, armed: takesItsKeys(state) && p.armedKey !== null };
 }
 
-// Whether the controls of an item's screen that start a write are drawn
-// waiting: while a write of the screen's own that leaves its item on screen
-// is under way (`busy`), and while the view says its controls wait
-// (`viewWaits`: the model's own fact, for a moment after what can be answered
-// changed).
-export function waitDrawn(busy: boolean, viewWaits: boolean): boolean {
-  return busy || viewWaits;
+// Whether the controls of an item's screen that start a write wait, and for
+// what (Button.tsx, `Busy`): for a write of the screen's own that leaves its
+// item on screen and is under way (`busy`), true; or only because the view
+// says its controls wait (`viewWaits`: the model's own fact, for a moment
+// after what can be answered changed), `settling`, which is drawn as ready.
+export function waitDrawn(busy: boolean, viewWaits: boolean): Busy {
+  return busy ? true : viewWaits ? "settling" : false;
 }
 
 // What the root hands the item's screen of the pass and of the entry in

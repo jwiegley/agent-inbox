@@ -16,6 +16,7 @@ import { rowActionName, startsWrite } from "../../core/stream/rowActions";
 import type { RowAction } from "../../core/stream/rowActions";
 import type { IconName } from "../icons";
 import { Button } from "../look/Button";
+import type { Busy } from "../look/Button";
 
 // What `data-action` says of an action, on a row's button and on a menu's
 // item: `answer:<key>` for an answer, and one word for any other.
@@ -64,7 +65,7 @@ export interface RowMenuProps {
   // The row's menu, as rowActions gives it.
   actions: readonly RowAction[];
   // The row's writes wait (Row's `busy`): the items that start one wait.
-  busy: boolean;
+  busy: Busy;
   // A press on an item, with the count of its click (the event's `detail`).
   onAct: (action: RowAction, clicks: number) => void;
 }
@@ -78,7 +79,7 @@ export function RowMenu({ actions, busy, onAct }: RowMenuProps): VNode {
         // The item that takes the focus as the menu opens says so, for the screen that puts the focus there.
         const data: Readonly<Record<string, string>> = code === focus ? { action: code, focus: "true" } : { action: code };
         return (
-          <Button key={code} variants={["row"]} icon={actionIcon(action)} testid="menu-item" data={data} busy={busy && startsWrite(action)} onClick={(event) => onAct(action, event.detail)}>
+          <Button key={code} variants={["row"]} icon={actionIcon(action)} testid="menu-item" data={data} busy={startsWrite(action) && busy} onClick={(event) => onAct(action, event.detail)}>
             {rowActionName(action)}
           </Button>
         );

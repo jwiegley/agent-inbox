@@ -124,6 +124,14 @@ export class RowWrites {
     return this.busy.get().has(id) || this.still.waiting(id, this.#now());
   }
 
+  // Whether those controls wait for the list's settle time alone, with no
+  // write of the row under way: they take no press, and are drawn as ready,
+  // so that a row which came to its place dims nothing (John's word of
+  // 2026-12-02; ui/look/Button.tsx).
+  settles(id: string): boolean {
+    return !this.busy.get().has(id) && this.still.waiting(id, this.#now());
+  }
+
   // An action of the row of the item `id`, by one of its buttons, by its
   // menu, by a button a swipe left or by a full swipe's release: an answer,
   // Mark read, Not a question and a chat's Done for now are done here,

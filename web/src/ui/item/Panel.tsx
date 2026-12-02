@@ -37,6 +37,7 @@ import { commandClipped } from "../../core/lines";
 import { AnswerBar } from "./AnswerBar";
 import type { BarActions } from "./AnswerBar";
 import type { KeptBar } from "../../core/item/screenModel";
+import type { Busy } from "../look/Button";
 
 // The hands of a bar that is kept in its place and takes no press.
 const NO_HANDS: BarActions = { answer: () => undefined, confirm: () => undefined, more: () => undefined, context: () => undefined, pane: () => undefined,
@@ -50,8 +51,8 @@ export interface PanelProps {
   // Whether the panel offers its Context button, and whether the context is in front now.
   contextOffered: boolean;
   contextFront: boolean;
-  // A write the screen started is under way.
-  busy: boolean;
+  // A write the screen started is under way, or its controls only wait their settle time (Button.tsx, `Busy`).
+  busy: Busy;
   // What the panel keeps while it is collapsed, as a chat's pinned panel is while John writes; null while it is whole, as an item's own screen's always is.
   collapsed: CollapsedPanel | null;
   actions: BarActions;

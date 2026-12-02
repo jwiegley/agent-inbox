@@ -495,11 +495,14 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     const state = (el: El): unknown[] => [el.props["data-action"], el.props.disabled, el.props["aria-busy"]];
     const WAITING = [["answer:1", true, "true"], ["answer:2", true, "true"], ["answer:3", true, "true"], ["read", true, "true"]];
     const LIVE = [["answer:1", undefined, undefined], ["answer:2", undefined, undefined], ["answer:3", undefined, undefined], ["read", undefined, undefined]];
-    // The list's first drawing: every row has just come to its place, and its writes wait. More, which starts none, does not.
+    // The list's first drawing: every row has just come to its place, and its writes wait. More, which starts none, does not. A wait that is the row's settle
+    // time alone is said so, and each button says it settles, by which it is drawn as ready (John's word of 2026-12-02).
+    const settling = (li: El): unknown[] => buttons(li).map((el) => el.props["data-settling"]);
     let row = draw();
-    expect([row.controls.busy, row.other.busy, buttons(row.li).map(state), byTestId([row.li], "row-more").props.disabled]).toEqual([true, true, WAITING, undefined]);
+    expect([row.controls.busy, row.other.busy, buttons(row.li).map(state), byTestId([row.li], "row-more").props.disabled]).toEqual(["settling", "settling", WAITING, undefined]);
+    expect(settling(row.li)).toEqual(["true", "true", "true", "true"]);
     now += 499;
-    expect([draw().controls.busy, buttons(draw().li).map(state)]).toEqual([true, WAITING]);
+    expect([draw().controls.busy, buttons(draw().li).map(state)]).toEqual(["settling", WAITING]);
     // Once the row has stood for its time they are live.
     now += 1;
     row = draw();
@@ -511,6 +514,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     expect(made).toEqual([POLL + " answer 1"]);
     row = draw(POLL);
     expect([row.controls.busy, row.other.busy, buttons(row.li).map(state)]).toEqual([true, false, WAITING]);
+    expect(settling(row.li)).toEqual([undefined, undefined, undefined, undefined]);
     expect(all([row.li], (el) => el.props["data-testid"] === "menu-item").map(state)).toEqual([["answer:1", true, "true"], ["answer:2", true, "true"], ["answer:3", true, "true"],
       ["read", true, "true"], ["pane", undefined, undefined], ["noise", true, "true"], ["copy", undefined, undefined]]);
     // The rest of what a row is handed: its actions are core's, under the full-swipe rule it is given; the menu that is open is the one of its own item; a notice's

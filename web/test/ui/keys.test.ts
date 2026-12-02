@@ -1399,9 +1399,10 @@ describe("what the screens leave to plain code (W7, Task 16)", () => {
     expect([itemScreenKey({ type: "choose", index: 0 }, itemKeyState(STANDS), hands), answered]).toEqual([true, ["choose"]]);
   });
 
-  // The controls of an item's screen that start a write are drawn waiting while a write of the screen's own is under way, and while the view says they wait.
+  // The controls of an item's screen that start a write wait while a write of the screen's own is under way, and while the view says they wait: drawn waiting
+  // for the write, and as ready, `settling`, where the view's wait is all there is (John's word of 2026-12-02).
   it("theWaitDrawnIsBusyOrTheViews", () => {
-    expect([waitDrawn(false, false), waitDrawn(true, false), waitDrawn(false, true), waitDrawn(true, true)]).toEqual([false, true, true, true]);
+    expect([waitDrawn(false, false), waitDrawn(true, false), waitDrawn(false, true), waitDrawn(true, true)]).toEqual([false, true, "settling", true]);
   });
 
   // The root counts the passes begun anew at the item the route names, and hands the item's screen that count and what the entry in front holds: each as

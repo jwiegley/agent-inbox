@@ -323,6 +323,13 @@ export class HistoryWrites {
     return this.busy.get().has(id) || this.rows.waits(id);
   }
 
+  // Whether those controls wait for the list's settle time alone, with no
+  // write of the row under way: they take no press, and are drawn as ready
+  // (ui/look/Button.tsx).
+  settles(id: string): boolean {
+    return !this.busy.get().has(id) && this.rows.waits(id);
+  }
+
   // The item to act on for `press` on a write control of the row of the
   // item `id`: the item as the row was drawn, where no write of the row is
   // under way and the list's stillness takes the press; null otherwise.

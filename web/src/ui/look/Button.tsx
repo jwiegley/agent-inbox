@@ -6,6 +6,19 @@
 // its first await (12.2, rule 7), and the caller of an option says when it is
 // armed.
 //
+// A button that only waits its settle time is another thing than one whose
+// write is under way (John's word of 2026-12-02: the page flickers as he
+// presses its buttons). After every open, Next, return to a list and
+// arrival, each control that starts a write waits a moment before it takes
+// a press, 300 ms to a second (core/settle.ts, stream/stillness.ts), so that
+// a tap aimed at what stood there a moment ago starts nothing. Drawn as a
+// disabled button is, at half strength, every such control dimmed and came
+// back with each press of his. So the caller says which it is: `busy` true
+// for a write under way, and `settling` for the wait alone. A settling
+// button is disabled and says it is busy, exactly as before, so that it
+// takes no press and a reader of the page and a test hear the same; and it
+// says `data-settling`, by which the sheet draws it as it draws it ready.
+//
 // The element is made by Preact's `h`, not written as a tag, for the sake of
 // `data` alone: its members become attributes whose names are made here, each
 // as `data-` and its key. A spread onto a written tag could carry any name;
@@ -21,6 +34,12 @@ import type { IconName } from "../icons";
 // an icon alone; a row of a list, as wide as the list.
 export type ButtonVariant = "primary" | "danger" | "quiet" | "icon" | "row";
 
+// Whether a button waits, and for what: not at all; for a write that is
+// under way, true; or only for its settle time, `settling`. Where a caller
+// joins a condition to it, the wait is written last (`offered && wait`), so
+// that the word is kept.
+export type Busy = boolean | "settling";
+
 export interface ButtonProps {
   // In the order given, each a class after `btn`.
   variants?: readonly ButtonVariant[];
@@ -31,8 +50,11 @@ export interface ButtonProps {
   // `button` unless given.
   type?: "button" | "submit";
   disabled?: boolean;
-  // A write the button started is under way: it is disabled, and says it is busy.
-  busy?: boolean;
+  // A write the button started is under way, true: it is disabled, says it
+  // is busy, and is drawn at half strength. Or the button only waits its
+  // settle time, `settling`: disabled and busy as well, and drawn as it is
+  // when it is ready.
+  busy?: Busy;
   // Given, the button is a toggle and says which way it stands; not given, it is none.
   pressed?: boolean;
   // The option the keyboard armed, which Return confirms.
@@ -51,12 +73,15 @@ export interface ButtonProps {
 
 // The attributes whose names begin `data-`: one for each member of `data`,
 // its name `data-` and the member's key; and, written after them, the
-// button's own two, so that no key of `data` takes the place of either. One
-// that does not apply is undefined, as it is where the button is made.
+// button's own three, so that no key of `data` takes the place of any. One
+// that does not apply is undefined, as it is where the button is made. A
+// button that is disabled for a reason of its own is not said to settle: it
+// stays out of reach when the wait is over, and is drawn so.
 function dataAttributes(props: ButtonProps): Record<string, string | undefined> {
   const attributes: Record<string, string | undefined> = {};
   if (props.data !== undefined) for (const [key, value] of Object.entries(props.data)) attributes["data-" + key] = value;
   attributes["data-armed"] = props.armed === true ? "true" : undefined;
+  attributes["data-settling"] = props.busy === "settling" && props.disabled !== true ? "true" : undefined;
   attributes["data-testid"] = props.testid;
   return attributes;
 }
@@ -66,14 +91,15 @@ export function Button(props: ButtonProps): VNode {
   const named = props.name !== undefined && props.name !== "";
   // An icon never stands alone: the square that holds one says what it does.
   if (variants.includes("icon") && !named) throw new Error("icon button without a name");
-  const stopped = props.disabled === true || props.busy === true;
+  const waits = props.busy === true || props.busy === "settling";
+  const stopped = props.disabled === true || waits;
   // An attribute that does not apply is undefined, for which Preact sets none; it is never written as false.
   const attributes: JSX.ButtonHTMLAttributes<HTMLButtonElement> = {
     ...dataAttributes(props),
     "type": props.type ?? "button",
     "class": ["btn", ...variants.map((variant) => "btn--" + variant)].join(" "),
     "disabled": stopped ? true : undefined,
-    "aria-busy": props.busy === true ? "true" : undefined,
+    "aria-busy": waits ? "true" : undefined,
     "aria-pressed": props.pressed === undefined ? undefined : props.pressed ? "true" : "false",
     "aria-expanded": props.expanded === undefined ? undefined : props.expanded ? "true" : "false",
     "aria-label": named ? props.name : undefined,

@@ -125,6 +125,7 @@ import { ChatScreen, useChatKept } from "../chat/ChatScreen";
 import { detailTaker, itemKeyState, itemScreenKey, takerOf, waitDrawn } from "../keys";
 import type { ChatTaker, ItemKeyState, KeyTaker } from "../keys";
 import { Button } from "../look/Button";
+import type { Busy } from "../look/Button";
 import { flag } from "../side/SessionRow";
 import type { BarActions } from "./AnswerBar";
 import { ConditionSheet } from "./ConditionSheet";
@@ -209,7 +210,7 @@ function pressed(event: MouseEvent): HTMLElement | null {
 // goes. Its press is the model's `next` and nothing else. A notice's Next
 // marks the notice read, a write: it is drawn waiting, `busy`, while the
 // screen's controls wait. Any other only goes on, and waits for nothing.
-export function NextRoom({ offered, busy, onNext }: { offered: boolean; busy: boolean; onNext: () => void }): VNode {
+export function NextRoom({ offered, busy, onNext }: { offered: boolean; busy: Busy; onNext: () => void }): VNode {
   return (
     <div class="item-next" data-testid="next-room">
       {offered && <Button variants={["primary"]} testid="band-next" busy={busy} onClick={onNext}>{L.next}</Button>}

@@ -796,6 +796,16 @@ time {
   opacity: 0.5;
 }
 
+/* A button that only waits its settle time (Button.tsx, `settling`): it is
+   disabled for a moment, 300 ms to a second, after every open, Next, return
+   to a list and arrival, and takes no press meanwhile. It is drawn as it is
+   when it is ready, so that no press dims the controls around it and brings
+   them back. One whose write is under way, and one that is out of reach for
+   a reason of its own, keep the half strength above. */
+.btn[data-settling="true"]:disabled {
+  opacity: 1;
+}
+
 /* Armed by the keyboard (4.1): the danger's fill under its own text. The
    confirming control beside it and the words read out are the item's own. */
 .btn[data-armed="true"] {

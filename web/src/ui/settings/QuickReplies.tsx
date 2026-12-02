@@ -18,6 +18,7 @@ import type { VNode } from "preact";
 import * as L from "../../core/lines";
 import type { RepliesDrawn } from "../../core/settings/screen";
 import { Button } from "../look/Button";
+import type { Busy } from "../look/Button";
 
 export interface QuickRepliesProps {
   // The editor, as core drew it.
@@ -43,6 +44,8 @@ const LABEL_ID = "quick-replies-label";
 const STATUS_ID = "quick-replies-status";
 
 export function QuickReplies({ drawn, onTyped, onEntered, onAdd, onRowTyped, onRowChanged, onMove, onRemove }: QuickRepliesProps): VNode {
+  // The rows' wait is their settle time and nothing else (core/settings/screen.ts): its buttons take no press, and are drawn as ready.
+  const wait: Busy = drawn.waits && "settling";
   return (
     <section class="setting" role="group" aria-labelledby={LABEL_ID} data-testid="quick-replies">
       <h2 class="label" id={LABEL_ID}>{L.quickReplies}</h2>
@@ -52,11 +55,11 @@ export function QuickReplies({ drawn, onTyped, onEntered, onAdd, onRowTyped, onR
             <input class="field" type="text" data-testid="reply-field" aria-label={L.quickReplies} value={row.text}
               onInput={(event) => onRowTyped(row.index, event.currentTarget.value)} onChange={(event) => onRowChanged(row.index, event.currentTarget.value)} />
             {/* The first reply does not move up, nor the last down: that button is disabled, and never waits. */}
-            <Button variants={["icon", "quiet"]} icon="up" name={L.moveUp} testid="reply-up" disabled={row.first} busy={!row.first && drawn.waits}
+            <Button variants={["icon", "quiet"]} icon="up" name={L.moveUp} testid="reply-up" disabled={row.first} busy={!row.first && wait}
               onClick={(event) => onMove(row.index, true, event.detail)} />
-            <Button variants={["icon", "quiet"]} icon="down" name={L.moveDown} testid="reply-down" disabled={row.last} busy={!row.last && drawn.waits}
+            <Button variants={["icon", "quiet"]} icon="down" name={L.moveDown} testid="reply-down" disabled={row.last} busy={!row.last && wait}
               onClick={(event) => onMove(row.index, false, event.detail)} />
-            <Button variants={["icon", "quiet"]} icon="close" name={L.remove} testid="reply-remove" busy={drawn.waits} onClick={(event) => onRemove(row.index, event.detail)} />
+            <Button variants={["icon", "quiet"]} icon="close" name={L.remove} testid="reply-remove" busy={wait} onClick={(event) => onRemove(row.index, event.detail)} />
           </li>
         ))}
       </ul>
@@ -66,7 +69,7 @@ export function QuickReplies({ drawn, onTyped, onEntered, onAdd, onRowTyped, onR
       }}>
         <input class="field" type="text" data-testid="reply-new" aria-label={L.add} aria-describedby={STATUS_ID} value={drawn.fresh}
           onInput={(event) => onTyped(event.currentTarget.value)} />
-        <Button testid="reply-add" busy={drawn.waits} onClick={(event) => onAdd(event.detail)}>{L.add}</Button>
+        <Button testid="reply-add" busy={wait} onClick={(event) => onAdd(event.detail)}>{L.add}</Button>
       </form>
       <div class="settings-status" id={STATUS_ID} role="status" data-testid="reply-status">
         <p class="field-status" data-testid="reply-count">{drawn.count}</p>

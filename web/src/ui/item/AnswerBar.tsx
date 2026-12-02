@@ -43,7 +43,7 @@ import { optionButtons } from "../../core/item/answerBar";
 import type { AnswerBar as Bar, EscapeButton, OptionButton, PanelStyle, Undelivered } from "../../core/item/answerBar";
 import * as L from "../../core/lines";
 import { Button } from "../look/Button";
-import type { ButtonVariant } from "../look/Button";
+import type { Busy, ButtonVariant } from "../look/Button";
 
 // What the bar's controls do. Each is the screen's; one that is not given leaves its control with nothing to do.
 export interface BarActions {
@@ -83,8 +83,8 @@ export interface AnswerBarProps {
   // Whether the panel offers its Context button, and whether the context is in front now.
   contextOffered: boolean;
   contextFront: boolean;
-  // A write the screen started is under way: the controls that start one wait.
-  busy: boolean;
+  // A write the screen started is under way, or the controls only wait their settle time (Button.tsx, `Busy`): the controls that start one wait.
+  busy: Busy;
   actions: BarActions;
 }
 
@@ -110,7 +110,7 @@ function reasonId(itemId: string, key: string): string {
 // stands, and `reason` is the id of the line that says why it is disabled,
 // where it has one. The one option of a form's review, which submits what
 // its steps chose (`submit`), has the fill too: it is the step's one act.
-export function Option(props: { option: OptionButton; testid: string; reason: string | undefined; risky: boolean; armed: boolean; disabled: boolean; busy: boolean;
+export function Option(props: { option: OptionButton; testid: string; reason: string | undefined; risky: boolean; armed: boolean; disabled: boolean; busy: Busy;
   submit?: boolean; onAnswer: (key: string) => void }): VNode {
   const { option } = props;
   const variants: readonly ButtonVariant[] = props.risky ? ["danger"] : option.recommended || props.submit === true ? ["primary"] : [];
@@ -130,7 +130,7 @@ export function Option(props: { option: OptionButton; testid: string; reason: st
 }
 
 // The options in their box, each disabled one's reason directly under it.
-function Options(props: { buttons: readonly OptionButton[]; layout: PanelStyle; itemId: string; risky: boolean; armedKey: string | null; disabled: boolean; busy: boolean;
+function Options(props: { buttons: readonly OptionButton[]; layout: PanelStyle; itemId: string; risky: boolean; armedKey: string | null; disabled: boolean; busy: Busy;
   submit?: boolean; onAnswer: (key: string) => void }): VNode {
   return (
     <OptionsBox layout={props.layout}>
@@ -159,7 +159,7 @@ export function sharedEscapeReason(buttons: readonly (EscapeButton | null)[]): s
   return reasons.find((reason, at) => reasons.indexOf(reason) !== at) ?? null;
 }
 
-function Escape(props: { which: "reply" | "chat" | "more"; button: EscapeButton | null; itemId: string; busy: boolean; shared?: string | null;
+function Escape(props: { which: "reply" | "chat" | "more"; button: EscapeButton | null; itemId: string; busy: Busy; shared?: string | null;
   onPress: ((event: MouseEvent) => void) | undefined }): VNode | null {
   const { which, button } = props;
   if (button === null) return null;
@@ -182,7 +182,7 @@ function Line({ line }: { line: string }): VNode {
 }
 
 // Next: the filled button of its bar, but beside the acts of a notice that has its own (`plain`).
-function Next({ onNext, busy, plain }: { onNext: () => void; busy: boolean; plain?: boolean }): VNode {
+function Next({ onNext, busy, plain }: { onNext: () => void; busy: Busy; plain?: boolean }): VNode {
   return <Button variants={plain === true ? ["quiet"] : ["primary"]} testid="bar-next" busy={busy} onClick={onNext}>{L.next}</Button>;
 }
 

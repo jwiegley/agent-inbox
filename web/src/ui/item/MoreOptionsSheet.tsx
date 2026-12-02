@@ -13,6 +13,7 @@
 import type { VNode } from "preact";
 import type { OptionButton } from "../../core/item/answerBar";
 import * as L from "../../core/lines";
+import type { Busy } from "../look/Button";
 import { Option } from "./AnswerBar";
 import { Sheet } from "./Sheet";
 
@@ -26,7 +27,7 @@ export interface MoreOptionsSheetProps {
   // Whether the item is risky or protected: each option is then drawn in the danger's outline.
   risky: boolean;
   // A write the screen started is under way: the options wait.
-  busy: boolean;
+  busy: Busy;
   // The control that opened the sheet.
   opener: HTMLElement | null;
   // The sheet closes: after a tap, and by Escape, the scrim and the close button.

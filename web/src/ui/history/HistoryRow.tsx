@@ -21,6 +21,7 @@ import type { VNode } from "preact";
 import type { HistoryRowAction, HistoryRowView } from "../../core/history/screen";
 import type { RowPress } from "../../core/stream/stillness";
 import { Button } from "../look/Button";
+import type { Busy } from "../look/Button";
 import { flag } from "../side/SessionRow";
 
 export interface HistoryRowProps {
@@ -28,8 +29,8 @@ export interface HistoryRowProps {
   row: HistoryRowView;
   // The row is the selected one: the keys act on it.
   selected: boolean;
-  // The row's writes wait: one it started is under way, or the row has just come to its place.
-  busy: boolean;
+  // The row's writes wait: one it started is under way, true, or the row has only just come to its place, `settling` (Button.tsx, `Busy`).
+  busy: Busy;
   // The row's own control: its item's screen is opened.
   onOpen: (itemId: string) => void;
   // An action of the row, how the press came, and the button pressed.

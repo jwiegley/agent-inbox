@@ -330,10 +330,12 @@ describe("the rows' writes: the plan's own cases (the pre-flight's F12)", () => 
       return Promise.resolve();
     });
     expect([writes.waits(READ), press(), made]).toEqual([true, false, []]);
+    // The wait is the row's settle time alone, with no write under way: it is said so, and the row's buttons are drawn as ready (ui/look/Button.tsx).
+    expect(writes.settles(READ)).toBe(true);
     clock.advance(LIST_SETTLE_MS - 1);
     expect([writes.waits(READ), press()]).toEqual([true, false]);
     clock.advance(1);
-    expect([writes.waits(READ), press(), made]).toEqual([false, true, [READ]]);
+    expect([writes.settles(READ), writes.waits(READ), press(), made]).toEqual([false, false, true, [READ]]);
   });
 
   it("aPointersClickIsTakenOnlyOnceThePointerHasMovedOverTheRowAndNeverAsASecondClick", () => {
@@ -402,6 +404,8 @@ describe("the rows' writes: the plan's own cases (the pre-flight's F12)", () => 
     expect(writes.run(DECISION, { by: "button", clicks: 0 }, () => out)).toBe(true);
     // Busy from the press itself, before anything is waited for.
     expect([writes.waits(DECISION), writes.waits(READ), busy]).toEqual([true, false, [[DECISION]]]);
+    // A write under way is no settling: its controls are drawn waiting.
+    expect([writes.settles(DECISION), writes.settles(READ)]).toEqual([false, false]);
     expect(writes.run(DECISION, { by: "button", clicks: 0 }, () => Promise.reject(new Error("a second write")))).toBe(false);
     expect(writes.taken(DECISION, { by: "button", clicks: 0 })).toBeNull();
     expect(writes.during(DECISION, () => Promise.reject(new Error("a second write")))).toBe(false);

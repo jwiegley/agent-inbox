@@ -20,6 +20,7 @@ import * as L from "../../core/lines";
 import { isChatId } from "../../core/wire/item";
 import type { Item } from "../../core/wire/item";
 import { Button } from "../look/Button";
+import type { Busy } from "../look/Button";
 
 // One entry of the menu: which it is, its words, whether it can be pressed,
 // and whether it destroys something, which its colour then says beside its
@@ -82,7 +83,7 @@ export interface ItemBarProps {
   // More is pressed: the menu opens, or shuts.
   onMenu: (event: MouseEvent) => void;
   // A write the screen started is under way: the menu's entries that start one wait.
-  busy: boolean;
+  busy: Busy;
   onAct: (act: MenuAct) => void;
   // The button that shows and hides the inspector, which the page draws where it offers the inspector; nothing elsewhere.
   inspector?: ComponentChildren;
@@ -105,7 +106,7 @@ export function ItemBar(props: ItemBarProps): VNode {
         <div class="menu" role="group" aria-label={L.more}>
           {props.menu.map((entry) => (
             <Button key={entry.act} variants={["row"]} testid={"menu-" + entry.act} data={entryData(entry, focus)} disabled={!entry.enabled}
-              busy={props.busy && entry.act !== "copy"} onClick={() => props.onAct(entry.act)}>
+              busy={entry.act !== "copy" && props.busy} onClick={() => props.onAct(entry.act)}>
               {entry.name}
             </Button>
           ))}

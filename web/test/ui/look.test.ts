@@ -93,6 +93,14 @@ describe("a button (4.1)", () => {
     expect([plain.tag, plain.props, textOf(plain)]).toEqual(["button", { type: "button", class: "btn" }, "Reply"]);
     const [busy] = expand(Button({ variants: ["primary"], busy: true, testid: "send", children: "Send" })) as [El];
     expect(busy.props).toEqual({ type: "button", class: "btn btn--primary", disabled: true, "aria-busy": "true", "data-testid": "send" });
+    // A button that only waits its settle time is disabled and busy as one whose write is under way is, and says besides that it settles, by which the sheet
+    // draws it as ready (John's word of 2026-12-02). One that is disabled for a reason of its own does not say so: it stays out of reach, and is drawn so.
+    const [settling] = expand(Button({ variants: ["primary"], busy: "settling", testid: "option", children: "Strict" })) as [El];
+    expect(settling.props).toEqual({ type: "button", class: "btn btn--primary", disabled: true, "aria-busy": "true", "data-settling": "true", "data-testid": "option" });
+    const [out] = expand(Button({ disabled: true, busy: "settling", data: { settling: "no" }, children: "Chat" })) as [El];
+    expect(out.props).toEqual({ type: "button", class: "btn", disabled: true, "aria-busy": "true" });
+    const [ready] = expand(Button({ busy: false, data: { settling: "true" }, children: "Chat" })) as [El];
+    expect(ready.props).toEqual({ type: "button", class: "btn" });
     const [pressed] = expand(Button({ pressed: false, children: "Dark" })) as [El];
     expect(pressed.props["aria-pressed"]).toBe("false");
     const [armed] = expand(Button({ variants: ["danger"], armed: true, data: { key: "1", recommended: "false" }, children: "Yes, allow once" })) as [El];

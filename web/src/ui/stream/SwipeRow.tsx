@@ -239,7 +239,7 @@ export function SwipeRow(props: SwipeRowProps): VNode {
   const element = useRef<HTMLElement | null>(null);
   const holder = useMemo(() => new SwipeHolder({
     actions: () => latest.current.controls.actions,
-    busy: () => latest.current.controls.busy,
+    busy: () => latest.current.controls.busy !== false,
     draw: (next) => setDrawn(next),
     setOffset: (px) => setSwipe(px),
     onAnswer: (key, full, clicks) => latest.current.onSwipeAnswer(latest.current.row.itemId, key, full, clicks),

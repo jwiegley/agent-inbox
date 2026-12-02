@@ -354,6 +354,8 @@ describe("base.css", () => {
     });
     expectDecls(base, '.btn[aria-pressed="true"]', { "background-color": "var(--accent-soft)", "box-shadow": "inset 0 0 0 1px var(--line-strong)" });
     expectDecls(base, ".btn:disabled", { "opacity": "0.5" });
+    // One that only waits its settle time is drawn as it is when ready, by the rule after it and nothing but its strength (John's word of 2026-12-02).
+    expectDecls(base, '.btn[data-settling="true"]:disabled', { "opacity": "1" });
     expectDecls(base, '.btn[data-armed="true"]', { "background-color": "var(--danger)", "color": "var(--on-danger)", "border-color": "var(--danger)" });
     expectDecls(base, ".btn-label", { "overflow-wrap": "anywhere" });
     expectDecls(base, '[aria-expanded="true"] > .icon[data-icon="disclose"]', { "rotate": "90deg" });
@@ -393,7 +395,8 @@ describe("base.css", () => {
     // A disabled button is its own look at half strength: no rule that reaches one gives it another fill or colour.
     const disabled = all.filter((rule) => rule.selector.includes(":disabled") && (rule.selector.includes(".btn") || /(?<![\w.#-])button(?![\w-])/.test(rule.selector))
       && !rule.selector.includes(":not(.btn)"));
-    expect(disabled.map((rule) => rule.selector)).toEqual([".btn:disabled"]);
+    expect(disabled.map((rule) => [rule.selector, rule.media])).toEqual([[".btn:disabled", null], ['.btn[data-settling="true"]:disabled', null]]);
+    expect(Object.keys(all.find((rule) => rule.selector === '.btn[data-settling="true"]:disabled')?.decls ?? {})).toEqual(["opacity"]);
     for (const property of ["background", "background-color", "color", "border-color"]) expect(decl(base, ".btn:disabled", property), property).toBeNull();
 
     // Each dot but the idle one is solid: no other rule takes the fill from a dot.
