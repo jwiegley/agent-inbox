@@ -90,6 +90,13 @@ export class AlarmAcks {
     return this.busy.get().has(id) || (this.#ids.includes(id) && this.#still.waits());
   }
 
+  // Whether the Acknowledge of the alarm `id` waits only because the list has
+  // just changed, with no acknowledgement of it under way: it is then drawn
+  // as ready (ui/look/Button.tsx, `settling`).
+  settles(id: string): boolean {
+    return !this.busy.get().has(id) && this.waits(id);
+  }
+
   // How long from now until the list's wait has had its time, when the screen is to be drawn again; null while it does not wait.
   waitsFor(): number | null {
     return this.#ids.length > 0 && this.#still.waits() ? this.#still.until - this.#now() : null;

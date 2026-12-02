@@ -745,11 +745,13 @@ export function itemKeyState(p: ItemScreenState & { armedKey: string | null }): 
   return { ...state, armed: takesItsKeys(state) && p.armedKey !== null };
 }
 
-// Whether the controls of an item's screen that start a write wait, and for
-// what (Button.tsx, `Busy`): for a write of the screen's own that leaves its
-// item on screen and is under way (`busy`), true; or only because the view
+// Whether the controls of a screen that start a write wait, and for what
+// (Button.tsx, `Busy`): for a write of the screen's own that leaves what it
+// shows on screen and is under way (`busy`), true; or only because the view
 // says its controls wait (`viewWaits`: the model's own fact, for a moment
-// after what can be answered changed), `settling`, which is drawn as ready.
+// after what can be answered changed or what the controls stand under
+// moved), `settling`, which is drawn as ready. An item's screen says it so,
+// and a chat's pinned questions and a detail's panels and foot as it does.
 export function waitDrawn(busy: boolean, viewWaits: boolean): Busy {
   return busy ? true : viewWaits ? "settling" : false;
 }

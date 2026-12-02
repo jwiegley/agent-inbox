@@ -1232,7 +1232,7 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     await settled();
     expect([view(model).waits, view(model).quickReplies, showsAHold(view(model).entries)]).toEqual([false, chat.chat!.quick_replies, false]);
     expect([chipsWait(view(model), false), ownReplies({ ...view(model), quickReplies: [] }, false, ["Go ahead"], false)])
-      .toEqual([true, { words: ["Go ahead"], disabled: true }]);
+      .toEqual([true, { words: ["Go ahead"], disabled: true, settling: false }]);
     await model.sendQuickReply("Yes", tap(model));
     await model.sendQuickReply("No", tap(model));
     expect([await waiting(), posts().length]).toEqual([[[M, "Yes"]], 0]);
@@ -1273,7 +1273,7 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     await settled();
     expect([view(again).listed, view(again).waits, view(again).quickReplies, showsAHold(view(again).entries)]).toEqual([true, false, chat.chat!.quick_replies, false]);
     expect([view(again).queued, chipsWait(view(again), false), ownReplies({ ...view(again), quickReplies: [] }, false, ["Go ahead"], false)])
-      .toEqual([true, true, { words: ["Go ahead"], disabled: true }]);
+      .toEqual([true, true, { words: ["Go ahead"], disabled: true, settling: false }]);
     await again.sendQuickReply("Yes", tap(again));
     await again.sendQuickReply("No", tap(again));
     expect([await waiting(), posts().length]).toEqual([[[M, "Yes"]], 0]);

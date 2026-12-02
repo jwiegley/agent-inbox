@@ -85,7 +85,7 @@ export function Composer(props: ComposerProps): VNode {
     <div class="chat-compose">
       <textarea class="field" data-testid="composer" data-part="composer" autocomplete="off" rows={composerRows(props.draft, props.wrapped)} value={props.draft} aria-label={name}
         ref={props.fieldRef} onInput={typed} onFocus={props.onFocus} onBlur={props.onBlur} />
-      <Button variants={["primary"]} icon="send" testid="send" disabled={!props.sendable || props.standing} busy={props.sending || props.sendWaits}
+      <Button variants={["primary"]} icon="send" testid="send" disabled={!props.sendable || props.standing} busy={props.sending || (props.sendWaits && "settling")}
         describedBy={props.standing ? STANDING_ID : undefined} onClick={props.onSend}>{L.send}</Button>
     </div>
   );

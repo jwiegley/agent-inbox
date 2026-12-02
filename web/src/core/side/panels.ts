@@ -276,6 +276,13 @@ export class DetailPanels {
     return this.still.waits() || this.#deps.session.flow.digests.get().has(steward);
   }
 
+  // Whether the Digest of `steward` waits only because the detail's controls
+  // wait their settle time, with no Digest of this tab's out for the
+  // steward: it is then drawn as ready (ui/look/Button.tsx, `settling`).
+  digestSettles(steward: string): boolean {
+    return this.still.waits() && !this.#deps.session.flow.digests.get().has(steward);
+  }
+
   // Whether the detail's foot may open what its button says, a chat or a
   // pane, for a click of the count `clicks` (`event.detail`). Not once the
   // screen has gone; not while the detail's controls wait, its first drawing

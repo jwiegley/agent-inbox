@@ -48,6 +48,7 @@ import { entryId } from "../../core/chat/entries";
 import type { ChatEntry } from "../../core/chat/entries";
 import type { RowControls } from "../../core/chat/listControls";
 import type { ChatList } from "../../core/chat/scroll";
+import type { Busy } from "../look/Button";
 import { flag } from "../side/SessionRow";
 import { FirstListed, attachListScroll, rowBoxes } from "./listScroll";
 import type { ListScroll } from "./listScroll";
@@ -77,7 +78,7 @@ export interface ListRegionProps {
   opened: ReadonlySet<string>;
   // The controls under each message that has one, by `message_id`, and whether they wait.
   rows: ReadonlyMap<string, RowControls>;
-  waits: boolean;
+  waits: Busy;
   // Show more's press under the message of that id.
   onShowMore: (messageId: string) => void;
   // The press of Undo under a message.

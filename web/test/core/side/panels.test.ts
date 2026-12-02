@@ -791,12 +791,15 @@ describe("a detail's open items as panels: the fix wave of W4", () => {
   it("twoDigestsInARowSendOne", async () => {
     const { b, panels, writes, results, press } = await detail();
     b.f.on("POST", DIGEST, takes(b, H));
-    expect(panels.digestWaits(NIX)).toBe(false);
+    expect([panels.digestWaits(NIX), panels.digestSettles(NIX)]).toEqual([false, false]);
     await press();
     expect([results, writes.busy, panels.digestWaits(NIX), [...b.session.flow.digests.get()]]).toEqual([[{ type: "held", holdId: H }], false, true, [NIX]]);
+    // A Digest is out for the steward: the button's wait is no settle time, in the detail's own wait from the answer or after it. Another steward's
+    // Digest waits that moment only, and is drawn as ready.
+    expect([panels.still.waits(), panels.digestSettles(NIX), panels.digestWaits("ares-steward"), panels.digestSettles("ares-steward")]).toEqual([true, false, true, true]);
     // The detail's own wait from the answer is over; the hold is not, and the button waits by it.
     await b.clock.advance(SETTLE_MS);
-    expect([panels.still.waits(), panels.digestWaits(NIX)]).toEqual([false, true]);
+    expect([panels.still.waits(), panels.digestWaits(NIX), panels.digestSettles(NIX), panels.digestSettles("ares-steward")]).toEqual([false, true, false, false]);
     b.f.on("POST", DIGEST, takes(b, H2));
     await press();
     expect([results, posts(b)]).toEqual([[{ type: "held", holdId: H }, null], [DIGEST]]);

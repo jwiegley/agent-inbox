@@ -41,18 +41,19 @@ import type { Settings } from "../store/settings";
 import { showsAHold } from "./entries";
 import type { ChatView } from "./model";
 
-// The strip as a screen draws it: its words, in the list's order, and whether its chips take no tap.
-export interface OwnReplies { words: string[]; disabled: boolean }
+// The strip as a screen draws it: its words, in the list's order, whether its
+// chips take no tap, and whether they take none only because the bottom's
+// controls wait their settle time (`settling`): then they are drawn as ready.
+export interface OwnReplies { words: string[]; disabled: boolean; settling: boolean }
 
 // The strip of John's own quick replies, `list`, in a drawing of `view`.
 // `pinnedOffersOptions` says whether a panel pinned over the composer
 // offers options, and `sending` whether a write of the bottom's own is
 // under way.
 export function ownReplies(view: ChatView, pinnedOffersOptions: boolean, list: readonly string[], sending: boolean): OwnReplies {
-  const drawn = view.quickReplies.length === 0 && !pinnedOffersOptions;
-  const disabled = view.draft !== "" || sending || showsAHold(view.entries) || view.queued || view.waits || view.bottom.type === "needsPane" || !view.listed
-    || view.standing !== null;
-  return { words: drawn ? [...list] : [], disabled: drawn && list.length > 0 && disabled };
+  const drawn = view.quickReplies.length === 0 && !pinnedOffersOptions && list.length > 0;
+  const held = view.draft !== "" || sending || showsAHold(view.entries) || view.queued || view.bottom.type === "needsPane" || !view.listed || view.standing !== null;
+  return { words: drawn ? [...list] : [], disabled: drawn && (held || view.waits), settling: drawn && view.waits && !held };
 }
 
 // Whether the chat's own chips, in a drawing of `view`, take no tap and are
@@ -62,7 +63,19 @@ export function ownReplies(view: ChatView, pinnedOffersOptions: boolean, list: r
 // against the chat's sends (chat/standing.ts), under which a chip's word
 // would go nowhere.
 export function chipsWait(view: ChatView, sending: boolean): boolean {
-  return view.waits || sending || showsAHold(view.entries) || view.queued || view.standing !== null;
+  return view.waits || chipsHeld(view, sending);
+}
+
+// Whether the chat's own chips wait only because the bottom's controls wait
+// their settle time, and nothing else of `chipsWait` holds them: they are
+// then drawn as ready (ui/look/Button.tsx, `settling`).
+export function chipsSettle(view: ChatView, sending: boolean): boolean {
+  return view.waits && !chipsHeld(view, sending);
+}
+
+// Whether something other than the bottom's settle time holds the chat's own chips (`chipsWait`).
+function chipsHeld(view: ChatView, sending: boolean): boolean {
+  return sending || showsAHold(view.entries) || view.queued || view.standing !== null;
 }
 
 // Tells `changed` each time `settings`, the session's, come to hold another

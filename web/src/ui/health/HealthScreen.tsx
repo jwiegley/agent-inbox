@@ -45,6 +45,7 @@ import * as L from "../../core/lines";
 import type { JsonValue } from "../../core/wire/json";
 import { signalOf } from "../cells";
 import { Button } from "../look/Button";
+import type { Busy } from "../look/Button";
 import { useSettled } from "../look/useSettled";
 import { ThisDevice } from "../settings/ThisDevice";
 import { Acknowledged, Alarms } from "./Alarms";
@@ -56,8 +57,8 @@ const TICK_MS = 1_000;
 export interface HealthViewProps {
   // The screen, as core made it.
   screen: HealthScreenModel;
-  // Whether the control of the alarm of an id waits, as core says.
-  waits: (alarmId: string) => boolean;
+  // Whether the control of the alarm of an id waits, as core says, and for what (Button.tsx, `Busy`).
+  waits: (alarmId: string) => Busy;
   // Reload, which the screen draws and the view places under the line; nothing while none is handed.
   reload?: ComponentChildren;
   // This device, which the screen draws and the view places at the foot; nothing while none is handed.
@@ -166,7 +167,7 @@ export function HealthScreen({ app, session, hidden, now, timeZone, push }: Heal
   const act = (id: string): Promise<void> => (view.alarms.some((alarm) => alarm.id === id && alarm.act === "pair") ? app.askPairAgain() : app.acknowledge(id));
 
   return (
-    <HealthView screen={view} waits={(id) => acks.waits(id)} onAct={(id, clicks) => void acks.run(id, clicks, act)}
+    <HealthView screen={view} waits={(id) => (acks.settles(id) ? "settling" : acks.waits(id))} onAct={(id, clicks) => void acks.run(id, clicks, act)}
       onReview={() => push({ name: "health" }, { v: 1, view: "review" })}
       reload={<ReloadButton app={app} hidden={hidden} now={now} testid="health-reload" />}
       device={<ThisDevice app={app} />} />

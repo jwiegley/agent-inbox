@@ -32,6 +32,7 @@ import * as L from "../../core/lines";
 import type { ItemOption } from "../../core/wire/item";
 import { signalOf } from "../cells";
 import { Button } from "../look/Button";
+import type { Busy } from "../look/Button";
 import { Sheet } from "./Sheet";
 
 export interface ConditionSheetProps {
@@ -45,7 +46,7 @@ export interface ConditionSheetProps {
   opener: HTMLElement | null;
   // The controls under the sheet wait, and Send with them: over a pinned question and over a detail's panel, for the settle time after what
   // they stand in moved, and while a write of that screen's is under way. An item's own screen says nothing here.
-  waits?: boolean;
+  waits?: Busy;
   // Send. Cmd-Return and Ctrl-Return are the page's key listener's, which asks the screen for the same.
   onSend: () => void;
   // Cancel, Escape, the scrim and the close button.
@@ -65,7 +66,7 @@ export function ConditionSheet({ sheet, question, options, opener, waits, onSend
   return (
     <Sheet kind="condition" title={L.replyWithCondition} opener={opener} focus="sheet-letter" onClose={onCancel} actions={[
       <Button key="cancel" testid="sheet-cancel" onClick={onCancel}>{L.cancel}</Button>,
-      <Button key="send" variants={["primary"]} testid="sheet-send" disabled={state.letter === null} busy={state.sending || waits === true} onClick={onSend}>{L.send}</Button>,
+      <Button key="send" variants={["primary"]} testid="sheet-send" disabled={state.letter === null} busy={state.sending || (waits ?? false)} onClick={onSend}>{L.send}</Button>,
     ]}>
       <div class="item-sheet">
         {question !== null && <p class="quote" data-testid="sheet-question">{question}</p>}

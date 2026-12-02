@@ -116,7 +116,7 @@ export function rowControls(message: ChatMessage, strip: Strip | null, chatId: s
 // has one, by its `message_id`, and whether every one of them waits. The
 // controls are one map for as long as the list offers the same ones, so
 // that a drawing which offers nothing new hands the list nothing new.
-export interface ListDrawn { rows: ReadonlyMap<string, RowControls>; waits: boolean }
+export interface ListDrawn { rows: ReadonlyMap<string, RowControls>; waits: boolean; settles: boolean }
 
 // What the record is given: the page's clock, in milliseconds, and its timers.
 export interface ListControlsDeps {
@@ -172,7 +172,7 @@ export class ListControls {
         this.#tell();
       }, Math.max(0, this.#still.until - this.#deps.now())) };
     }
-    return { rows: this.#rows, waits: settling || this.#busy };
+    return { rows: this.#rows, waits: settling || this.#busy, settles: settling && !this.#busy };
   }
 
   // What the list draws stands elsewhere than a moment ago, or its box is
