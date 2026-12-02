@@ -408,6 +408,58 @@ test("answerDifferentlyOnTheNoticeOpensTheQuestionAgainAsAnArrival", async ({ fr
   }
 });
 
+// The idle cover (the ruling of 2026-12-01 under J91): "An idle-purged list
+// is covered, his tap on the cover only lifts it, and what he then sees is a
+// fresh open, sorted, with text. His first tap after a purge must never land
+// on a row." The page's own clock is moved on ten idle minutes and set back
+// to the time it is, so that hera goes on taking its signatures: the list's
+// place then holds the cover and no row; a press aimed at the point where an
+// option of dev-menu's row stood lands on the cover, answers nothing and
+// opens nothing; and the list is drawn anew, with nothing closed and nothing
+// under NEW.
+test("anIdlePurgedListIsCoveredAndHisFirstPressOnlyShowsItAnew", async ({ fresh }, info) => {
+  test.setTimeout(STABLE_TEST_MS);
+  await fresh.clock.install();
+  await answerMenuInThePane();
+  openForm("dev-menu");
+  try {
+    await new Promise((resolve) => setTimeout(resolve, SECOND_WORD_MS));
+    const { page, seen } = await ownDevice(fresh, 0);
+    const menu = question(page, "dev-menu"), cover = page.getByTestId("stream-cover");
+    await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+    const id = (await menu.getAttribute("data-item")) ?? "";
+    await expect(cover, "a list that is in use has no cover").toHaveCount(0);
+    const at = await rowButton(menu, "answer:1").boundingBox();
+    if (at === null) throw new Error("the option has no box");
+    const point = { x: at.x + at.width / 2, y: at.y + at.height / 2 };
+    // Ten idle minutes by the page's clock, and the clock set back to the time it is.
+    await page.clock.fastForward(10 * 60_000 + 5_000);
+    await page.clock.setSystemTime(new Date());
+    await expect(cover).toBeVisible({ timeout: ACT_WAIT_MS });
+    await expect(cover).toHaveText(L.listIdle);
+    await expect(page.locator('[data-testid="row"], [data-testid="row-closed"]'), "no row stands under the cover").toHaveCount(0);
+    const under = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest("[data-testid]")?.getAttribute("data-testid") ?? null, point);
+    expect(under, "what stands where the option stood").toBe("stream-cover");
+    // His first press, aimed at that option: it shows the list, and does nothing else.
+    if (info.project.name.endsWith("-phone")) await page.touchscreen.tap(point.x, point.y);
+    else await page.mouse.click(point.x, point.y);
+    await expect(cover, "the press lifted the cover").toHaveCount(0);
+    await expect(rowOf(page, id), "the list is drawn anew, dev-menu's question in it").toBeVisible({ timeout: ROW_WAIT_MS });
+    expect((await drawn(page)).filter((row) => row.closed || row.section === "new"), "a fresh open: nothing closed, nothing under NEW").toEqual([]);
+    await expect(page.getByTestId("item"), "the press opened no item").toHaveCount(0);
+    await page.waitForTimeout(1_000);
+    expect(seen.bodies("POST", "/answer"), "the press answered nothing").toEqual([]);
+    expect(paneText("dev-menu"), "nothing reached the pane").not.toContain(STRICT_TAKEN);
+    // The list takes his next press as any list does.
+    await waitedOut(page, LIST_SETTLE_MS);
+    await rowOf(page, id).hover();
+    await rowButton(rowOf(page, id), "answer:1").click();
+    await paneHolds("dev-menu", STRICT_TAKEN);
+  } finally {
+    settleMenu();
+  }
+});
+
 // The ruling on the pass under J91 (2026-12-01): "after his own answer the
 // item page stays as it is, inert, with the receipt, and goes on only at his
 // own Next." dev-menu's question is answered from its own screen, under a

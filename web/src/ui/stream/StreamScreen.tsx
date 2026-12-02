@@ -153,6 +153,8 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // session's purges, and whether the page was hidden. A change of any is a
   // fresh open (J91).
   const openedUnder = useRef<{ stable: StableStream; filter: StreamFilter | null; purges: number; hidden: boolean } | null>(null);
+  // Whether the idle cover stands in the list's place: from the purge of ten idle minutes until John's own press on it (below).
+  const idleCover = useRef(false);
   // The rows on screen: the observer, and the item each watched element is a row of.
   const watching = useRef<{ observer: IntersectionObserver; ids: Map<Element, string> } | null>(null);
   const openGroups = useSignal<ReadonlySet<string>>(new Set<string>());
@@ -221,14 +223,37 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // change of the filter, John's own or the idle clock's; at a purge, which
   // takes every Positron text the rows were drawn of; and when the page is
   // shown again after it was hidden.
+  //
+  // The idle cover (J91; the coordinator's ruling of 2026-12-01: "an
+  // idle-purged list is covered, his tap on the cover only lifts it, and what
+  // he then sees is a fresh open, sorted, with text. His first tap after a
+  // purge must never land on a row"). The purge of ten idle minutes found
+  // nobody at the page: the list he comes back to is not the one he left,
+  // and his first press is aimed at what he remembers. So from that purge
+  // the list's place holds one control and no row, and the list is drawn
+  // again only by his press on that control (`uncover`), or by a key of the
+  // list's, which does nothing else, or when the page is shown again after
+  // it was hidden: each a fresh open. The cover goes at the press's click,
+  // never at its pointer's coming down, so that no row is under the pointer
+  // while it is down.
   const view = signalOf(stream.view).value;
   const purges = signalOf(session.purges).value;
   const under = openedUnder.current;
   if (under === null || under.stable !== stable) openedUnder.current = { stable, filter: view.filter, purges, hidden };
   else if (under.filter !== view.filter || under.purges !== purges || (under.hidden && !hidden)) {
     stable.reopen();
+    if (under.purges !== purges && session.idled && !hidden) idleCover.current = true;
+    if (under.hidden && !hidden) idleCover.current = false;
     openedUnder.current = { stable, filter: view.filter, purges, hidden };
   } else under.hidden = hidden;
+  const covered = idleCover.current;
+  const uncover = (): void => {
+    if (!idleCover.current) return;
+    idleCover.current = false;
+    stable.reopen();
+    refreshed.value += 1;
+    list.current?.closest(".scroll")?.scrollTo({ top: 0 });
+  };
 
   // The id of the item whose row a pointer's event is over; null where it is over no row.
   const rowUnder = (event: PointerEvent): string | null =>
@@ -556,6 +581,11 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // it into view.
   const onKey = (action: KeyAction): boolean => {
     stream.touched(now());
+    // Under the idle cover a key of the list's shows the list anew, and does nothing else: no row was there for it.
+    if (idleCover.current) {
+      uncover();
+      return true;
+    }
     if (action.type === "escape") {
       const kind = over.kind(layout);
       switch (escapeOrder({ sheet: kind === "sheet", menu: kind === "menu", panel: kind === "panel", select: picking.value !== null })) {
@@ -735,6 +765,17 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
         return <ReviewRow key={row.key} row={row} onReview={review} />;
     }
   };
+
+  // The idle cover stands in the list's place: one control, and no row, no tool and no line of the list's under it.
+  if (covered) {
+    return (
+      <div class="stream" data-testid="stream" data-covered="true" ref={list}>
+        <div class="stream-cover">
+          <Button variants={["row"]} testid="stream-cover" onClick={uncover}>{L.listIdle}</Button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div class="stream" data-testid="stream" data-gathering={screen.gathering ? "true" : undefined} ref={list} onPointerDown={pressed} onPointerMove={seen} onContextMenu={menuAsked} onFocusIn={focusTaken}>
