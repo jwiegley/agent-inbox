@@ -31,7 +31,8 @@ import { RowWrites } from "../../src/core/stream/rowWrites";
 import { streamScreen } from "../../src/core/stream/screen";
 import type { ScreenRow } from "../../src/core/stream/screen";
 import { StreamSelection } from "../../src/core/stream/selection";
-import { LIST_SETTLE_MS } from "../../src/core/stream/stillness";
+import * as L from "../../src/core/lines";
+import { LIST_SETTLE_MS, REST_MS } from "../../src/core/stream/stillness";
 import type { RowPress } from "../../src/core/stream/stillness";
 import { decodeHealth } from "../../src/core/wire/health";
 import { decodeItem } from "../../src/core/wire/item";
@@ -337,6 +338,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     // One drawing: the rows of the screen's value, each with what its row is handed, made as the screen makes it (rowControls).
     const draw = (): El[] => {
       const screen = streamScreen({ view: model.view.get(), list, local, rowCopies: new Map(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: now, timeZone: LA });
+      writes.still.marked(new Set([...local.sending, ...local.queued]));
       writes.drew(screen, (id) => list.nthOf(id));
       return screen.sections.flatMap((section) => section.rows).flatMap((row) =>
         (row.type === "item" ? expand(Row({ ...PLAIN, row, controls: rowControls(row, { writes, menuId: null, picked: null }, hands) })) as El[] : []));
@@ -372,17 +374,90 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     for (const detail of [1, 2]) (writers(rows[0]!)[0]!.props.onClick as (event: unknown) => void)({ detail });
     writes.act(POLL, { type: "read" }, { by: "menu", clicks: 1 });
     expect(answered).toEqual([POLL]);
-    // The settle time passed, and the pointer at rest where it was: the buttons are drawn live, and a click still starts nothing until the pointer has
-    // moved over the row.
+    // The settle time passed, and the pointer at rest where it was: the buttons are drawn live, and the row his own answer brought up answers his next
+    // click, with no move of the pointer and though a browser counts it the second of a run (John's word of 2026-12-02, and the ruling with it;
+    // stillness.ts). Nothing was refused.
     now += LIST_SETTLE_MS;
     rows = draw();
     expect(states(rows[0]!)).toEqual(LIVE);
     click(rows[0]!, "answer:1", 2);
-    click(rows[0]!, "answer:1", 1);
-    expect(answered).toEqual([POLL]);
-    writes.still.pointer(SECOND, 641, 121);
-    click(rows[0]!, "answer:1", 1);
-    expect(answered).toEqual([POLL, SECOND]);
+    expect([answered, writes.still.refused.get()]).toEqual([[POLL, SECOND], 0]);
+  });
+
+  // The same two rows, and a hand that is still (John's word of 2026-12-02): the row under his pointer leaves, by his own answer or at hera's word, and
+  // he presses the row that came up under it with the pointer where it is. After his own answer that row answers from its settle time's end. After
+  // another hand's move his click is refused and counted inside the row's rest time, and the one after it answers; once the rest time has passed his
+  // first click answers. Before, neither did, however long he waited, and nothing was said.
+  it("theRowThatCameUpUnderAStillPointerAnswersByWhoseHandMovedIt", () => {
+    const SECOND = "qna:aaaaaaaaaaaa";
+    const polls = [item("c17-poll"), item("c17-poll", { id: SECOND, tag: "aaaaaaaaaaaaaaaa", since: "2026-11-07T22:07:10.000Z" })];
+    const after = (ms: number, own: boolean): { answered: string[]; refused: () => number; click: (detail: number) => void } => {
+      const model = new StreamModel(() => T0), list = new StableStream();
+      let local: LocalState = NO_MARKS, now = T0;
+      const answered: string[] = [];
+      const sent = (id: string): Promise<void> => {
+        answered.push(id);
+        local = { ...local, sending: new Set([...local.sending, id]) };
+        model.update(polls, counts, null, local);
+        return new Promise(() => undefined);
+      };
+      const writes = new RowWrites({ answer: (shown) => sent(shown.item.id), swipeAnswer: (shown) => sent(shown.item.id), write: (_op, shown) => sent(shown?.item.id ?? "") }, () => now);
+      const hands = { onAct: (id: string, action: RowAction, press: RowPress): void => void writes.act(id, action, press), onMenu: (): void => undefined, onPick: (): void => undefined };
+      const draw = (): El[] => {
+        const screen = streamScreen({ view: model.view.get(), list, local, rowCopies: new Map(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: now, timeZone: LA });
+        // As the screen says it, before the rows are told of the drawing.
+        writes.still.marked(new Set([...local.sending, ...local.queued]));
+        writes.drew(screen, (id) => list.nthOf(id));
+        return screen.sections.flatMap((section) => section.rows).flatMap((row) =>
+          (row.type === "item" ? expand(Row({ ...PLAIN, row, controls: rowControls(row, { writes, menuId: null, picked: null }, hands) })) as El[] : []));
+      };
+      // A click as a browser gives one: none on a button that is disabled.
+      const click = (detail: number): void => {
+        const button = all([draw()[0]!], (el) => el.props["data-testid"] === "row-action").find((one) => one.props["data-action"] === "answer:1")!;
+        if (button.props.disabled !== true) (button.props.onClick as (event: unknown) => void)({ detail });
+      };
+      model.update(polls, counts, null, local);
+      draw();
+      now += 5_000;
+      writes.still.pointer(null, 600, 100);
+      writes.still.pointer(POLL, 640, 120);
+      // His own answer, by the first row's `1`; or hera's word that the first question is no longer of the stream.
+      if (own) click(1);
+      else model.update([polls[1]!], counts, null, local);
+      draw();
+      now += ms;
+      return { answered, refused: () => writes.still.refused.get(), click };
+    };
+    // After his own answer. Inside the settle time the button is drawn waiting, and a browser gives it no click.
+    const waiting = after(LIST_SETTLE_MS - 1, true);
+    waiting.click(1);
+    expect([waiting.answered, waiting.refused()]).toEqual([[POLL], 0]);
+    // From its end his click answers, whatever its count, and nothing is refused.
+    for (const [ms, detail] of [[LIST_SETTLE_MS, 1], [400, 2], [REST_MS - 1, 1], [REST_MS, 3], [3_000, 1]] as const) {
+      const next = after(ms, true);
+      next.click(detail);
+      expect([next.answered, next.refused()], String(ms)).toEqual([[POLL, SECOND], 0]);
+    }
+    // After another hand's move. Inside the rest time: refused and counted, and the next press answers.
+    for (const ms of [LIST_SETTLE_MS, REST_MS - 1]) {
+      const resting = after(ms, false);
+      resting.click(1);
+      expect([resting.answered, resting.refused()], String(ms)).toEqual([[], 1]);
+      resting.click(1);
+      expect([resting.answered, resting.refused()], String(ms)).toEqual([[SECOND], 1]);
+    }
+    // Once it has passed: his click answers, and nothing was refused.
+    for (const ms of [REST_MS, 3_000]) {
+      const rested = after(ms, false);
+      rested.click(1);
+      expect([rested.answered, rested.refused()], String(ms)).toEqual([[SECOND], 0]);
+    }
+    // The screen tells the stillness which rows John's own writes hold before it tells the rows of the drawing; and it says each refusal on the page's
+    // passing notice, anew each time, and nothing else.
+    const screen = readText("src/ui/stream/StreamScreen.tsx");
+    expect(screen).toContain("  writes.still.marked(new Set([...local.sending, ...local.queued]));\n  writes.drew(screen, (id) => stable.nthOf(id));");
+    expect(screen).toContain("useEffect(() => writes.still.refused.subscribe(() => {\n    session.line.set(null);\n    session.line.set(L.listMoved);\n  }), [writes, session]);");
+    expect(L.listMoved).toBe("The list moved. Press again.");
   });
 
   // The lens seat's mutant M3 (the screens' review, U18): the stream's
@@ -1520,7 +1595,7 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     // The rows' writes go through the session's flow, a swipe's answer through the session, and are timed by the page's clock.
     expect(text).toMatch(/const writes = useMemo\(\(\) => new RowWrites\(\{\n\s+answer: \(shown, key, path\) => session\.flow\.answer\(shown, key, null, path\),\n\s+swipeAnswer: \(shown, key, full\) => session\.swipeAnswer\(shown, key, full\),\n\s+write: \(op, shown\) => session\.flow\.write\(op, shown\),\n\s+\}, now\), \[session, now\]\);/);
     // They are told of each drawing in the drawing itself, with the one value core gives, whose rows carry the items they were drawn from.
-    expect(text).toMatch(/const screen = streamScreen\(\{[^;]+\}\);\n(\s*\/\/[^\n]*\n)+\s*writes\.drew\(screen, \(id\) => stable\.nthOf\(id\)\);/);
+    expect(text).toMatch(/const screen = streamScreen\(\{[^;]+\}\);\n(\s*\/\/[^\n]*\n)+\s*writes\.still\.marked\(new Set\(\[\.\.\.local\.sending, \.\.\.local\.queued\]\)\);\n\s*writes\.drew\(screen, \(id\) => stable\.nthOf\(id\)\);/);
     // The screen derives no item of its own and makes no version: it keeps none (the screens' review, U4, U5 and U16), and asks the
     // session's store for the snapshot of an item that left, the tag a row opens at, and a row's kind and age alone.
     expect(text).not.toMatch(/ItemCopies|mergeDisplay|rowVersion|Shown<|asDrawn|copies\.show/);

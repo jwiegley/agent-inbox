@@ -1737,10 +1737,10 @@ four, with the cases of the parity pass's Task 33 in them; and
 | `theKeysOfTheStream` | stream | the design's section 8, the stream's keys: J, K, Return, a digit and Y on the selected row, and none while a field has the focus | desktop |
 | `aHeldDigitAnswersOnce` | stream | section 8: a key held down acts once | desktop |
 | `aReturnHeldOnMoreOpensItsMenuAndPressesNothing` | stream | section 8, for the focused control's own press: Return held on a row's More and on the item's More opens the menu once, with the focus on an item that starts no write, Open pane on the row and Copy id on the item; its repeats, which are sent once that item has the focus, press nothing there | desktop |
-| `aSecondPressAnswersNoRowThatMovedUp` | stream | S5.7, read for the pointer, under J100, on dev-menu's question and a declared poll, the list filtered to the two: a double click on a row's Mark read, and on its answer, is one request; the row that was pressed is gone at the press, the row under it has moved up with a control of its own where the pressed one stood, drawn waiting, and the second click does nothing; nor does a press of its own there inside the list's settle time, nor one after it while the pointer has not moved over the row; after a real move of the pointer one press answers it; an Undo of the Mark read brings the first row back where it stood, above the second | desktop |
+| `aSecondPressAnswersNoRowThatMovedUp` | stream | S5.7, read for the pointer, under J100, on dev-menu's question and a declared poll, the list filtered to the two: a double click on a row's Mark read, and on its answer, is one request; the row that was pressed is gone at the press, the row under it has moved up with a control of its own where the pressed one stood, drawn waiting, and the second click does nothing; nor does a press of its own there inside the list's settle time; 400 ms after the row came up, past its settle time, a press where the pointer rests answers it, with no move of the pointer (John's word of 2026-12-02: the row his own answer brought up); an Undo of the Mark read brings the first row back where it stood, above the second | desktop |
 | `aQuestionChangedUnderAPointerTakesNothingForItsSettleTimeAndIsThenAnsweredAsItReads` | stream | 7.6 on the list: a row drawn anew for a version under another digest shuts its open menu, drops the key selection and takes neither a press nor a digit for the changed row's settle time; after that time a digit still writes nothing, pressed twice, no row being selected, and a click answers with the digest of the version as the row then read, which hera refuses 409 `item_changed`; and once J has selected the refused row again the digit answers it, by the path `keyboard` and under that same digest, refused as the click's was (the rest of case 18 of the reviews' list, by the parity pass's Task 32) | desktop |
 | `aPositronRowsTextComesIntoItsRowAndEveryRowWaitsItsSettleTime` | stream | C1.6 on the list, under J100 (until J82 `aPositronRowsAnswersTakeNoPressAimedAtItsOpen`, then `aPositronRowsAnswersTakeNoPressAimedAtTheRowUnderItNorDoesThatRowWhereItComesToStand`; under J91 `aPositronRowsTextMovesNoRowUnderAPointerAndItsWholeRowAtTheEndTakesNothingForItsSettleTime`, when the row drawn without its text was closed and a second row made): the page hidden and shown with the rows' text held back, the list is opened anew and the Positron row comes at its end of its first line alone; the pointer at rest on the answer of a declared poll above it, the text is let go: it comes into the row where it stands, one row of the item at the top it had, taller by its line and its answers; the poll under the pointer has not moved, and waits all the same, as every row that stays does when one grows: a press there answers nothing inside the list's settle time, and after it one press answers it; a digit on the Positron row, the focus in it, only selects it while its words are new; the poll, answered, is gone, the Positron row comes up and takes nothing for the list's settle time (`LIST_SETTLE_MS`), and after it one press answers it | desktop |
-| `aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress` | stream | the ruling Q8b under J100, on dev-menu's question and a declared poll, the list filtered to the polls of the fleet's own group, which are then its last rows, and the window made so short that the list, at its end, comes back by its last row's height when that row leaves: the last row's answer, one of its option buttons, takes that row out; the row above slides down under the pointer at rest, its own answer where the pressed one stood, drawn waiting; a press there answers nothing, inside the list's settle time and after it, and after a real move of the pointer one press answers it | desktop |
+| `aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress` | stream | the ruling Q8b under J100, on dev-menu's question and a declared poll, the list filtered to the polls of the fleet's own group, which are then its last rows, and the window made so short that the list, at its end, comes back by its last row's height when that row leaves: the last row's answer, one of its option buttons, takes that row out; the row above slides down under the pointer at rest, its own answer where the pressed one stood, drawn waiting; a press there answers nothing inside the list's settle time; the settle time over, a press where the pointer rests answers the row, which his own answer brought there (John's word of 2026-12-02) | desktop |
 | `theUndoStripMovesNoRowWhateverBecomesOfIt` | stream | the ruling Q25 for the undo strip, on dev-menu's question and a declared poll beside the steward's, the list filtered to its polls: two answers under the stopped clock, by a full swipe on a phone and by the row's own button under a pointer, the hold ended by hera's word and by the page's tick before hera's receipt; read after every change of the document, no row and no option of an open item moves but by the answered row's own leaving, the strip goes through each of its steps, on a phone it is never taller than the room at the scroller's foot, a press where it stands over a row reaches neither the row nor a button of it, and the list's end stands clear of it; and the empty strip is a status with no height | all four |
 | `theUndoStripMovesNoOptionWhileTheItemsContextIsBehind` | stream | the ruling Q29, in a window 479 px tall, where the item's panel offers its Context button and flows from the pane's top, under the stopped clock: dev-menu's question answered on the item's screen, after which the pass is on a declared poll under the strip of the answer just made, and dev-menu's next question answered by its row's own button while the poll's item is open beside the list; read after every change of the document, the panel, its question and each option stand where they stood through every step of the strip, its coming among them. On a phone, 390 by 479, the item is the one pane: the first answer alone is made, and at every state that draws the strip its foot stands no lower than the panel's top (the parity pass's Task 17) | all four: both answers in the desktop projects, the first in the phone ones |
 | `theNoticeLineMovesNoRowAsItComesAndGoes` | stream | the ruling Q25 for the notice line: a link that names no item brings the stream with `No item for that link.`, hera's answer for the tag held back until the page is watched; each row stands where it stands in the stream with no notice, while the line is there and once it has gone | all four |
@@ -3891,11 +3891,23 @@ number of its own:
   be answered on the item's screen changed, its first drawing, a move of
   the pass and Show new version among them, neither a tap nor a key answers,
   and the options are drawn disabled and busy.
-- **A real move of the pointer.** One of a row's own buttons acts on a click
-  only once the pointer has really moved over that row since it came to its
-  place: a row that came under a pointer at rest takes no click, however
-  long it stands there. Playwright's `click` on a row's button moves the
-  mouse there, and the row must be hovered first (`row.hover()`), since the
+- **A real move of the pointer, or the row's rest time.** One of a row's
+  own buttons acts on a click at once only if the pointer has really moved
+  over that row since it came to its place. A row that another hand
+  brought under a pointer at rest (hera's word that a row left, an arrival
+  that moves rows, the list's first drawing) takes no click for `REST_MS`,
+  600 ms from its coming (`src/core/stream/stillness.ts`), and then takes
+  one with no move. A row that John's own press brought there, his answer,
+  Mark read or Drop taking the row above it out, takes his click from its
+  settle time's end, with no move and whatever the click's count: the
+  screen tells the stillness which rows his writes hold (`marked`). A
+  press that is refused by the pointer's rest, or as a later click of a
+  double click, on a row that has stood its settle time is said on the
+  page's notice (`The list moved. Press again.`), and the next press on
+  that row is taken. Before John's word of 2026-12-02 a row that came
+  under a pointer at rest took no click however long it stood, and said
+  nothing. Playwright's `click` on a row's button moves the mouse
+  there, and the row must be hovered first (`row.hover()`), since the
   buttons take no pointer until it is. A later click of a double click is
   refused by its count besides.
 - **The focus a stream key needs.** A digit, Y, N and E write from the
@@ -5881,7 +5893,10 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   row since. So a second press where the answered row stood, the second
   click of a double click or the bounce of a switch, answers no other
   question; and a pointer left at rest answers nothing on the row that
-  slid under it, however long it rests there. A finger's tap is a pointer
+  slid under it, however long it rests there (since 2026-12-02 for
+  `REST_MS`, 600 ms, and no longer, and for the settle time alone where
+  his own press moved the row: "A real move of the pointer, or the row's
+  rest time", above). A finger's tap is a pointer
   moved onto the row it lands on, and only the row's wait holds it. Its
   tests drive it with a list in which rows are also sorted in above
   others, `test/support/movingList.ts`, which is the client's own drawing

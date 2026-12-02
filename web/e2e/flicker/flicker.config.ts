@@ -12,6 +12,11 @@
 // The global setup and teardown are the suite's: a development gateway and
 // the fixture fleet of the run's own, on loopback, and nothing else.
 //
+// A second probe stands beside it, guard.probe.ts, a measurement of the
+// stream's guard against a row that slid under a pointer at rest. A run
+// that names no file collects both: each is run by its name, `flicker.probe`
+// or `guard.probe`, after the project.
+//
 // Firefox reads its user's own Firefox directory as it starts, and ends with
 // `Could not find profile folder` where the run may not open that directory
 // (seen 2026-12-02 under macOS's privacy rule, in a session that was not
