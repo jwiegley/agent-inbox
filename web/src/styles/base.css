@@ -1655,11 +1655,13 @@ time {
   gap: var(--s-2);
   opacity: 0;
   pointer-events: none;
+  transition: opacity 0s linear calc(var(--t-1) / 2);
 }
 
 .row:focus-within .row-actions {
   opacity: 1;
   pointer-events: auto;
+  transition: none;
 }
 
 /* While a row's own buttons are shown they stand where its age stands, at
@@ -1669,6 +1671,22 @@ time {
    of its own, as one kept after its item left, shows its age always. */
 .row:focus-within:has(> .row-actions) .row-age {
   visibility: hidden;
+  transition: none;
+}
+
+/* The buttons go, and the age comes back, half of --t-1 after the row lost
+   both the focus and the pointer, and at once neither fades nor moves: a
+   step, later. A row's menu that shuts under the pointer takes the focus
+   and the pointer's hover out of the row with it for a frame, until the
+   engine has found the row under the pointer again and the screen has
+   given the focus back to More: Chromium painted that frame, the row's
+   buttons gone and its age in their place, and the next one put them back
+   (John's word of 2026-12-02: the page flickers as he presses its buttons).
+   A row that is left for good shows its buttons that much longer, which is
+   three frames. The rules that show the buttons and hide the age say that
+   they do so at once. */
+.row:has(> .row-actions) .row-age {
+  transition: visibility 0s linear calc(var(--t-1) / 2);
 }
 
 /* A row of the blocking run: a bar at its start, besides the run's heading.
@@ -2051,10 +2069,12 @@ kbd {
   .row:hover .row-actions {
     opacity: 1;
     pointer-events: auto;
+    transition: none;
   }
 
   .row:hover:has(> .row-actions) .row-age {
     visibility: hidden;
+    transition: none;
   }
 
   .row > .btn--row:hover {
