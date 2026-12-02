@@ -11,6 +11,7 @@
    pinned keep their height, its one scroller takes the rest, and the panel
    stands under it. */
 .item {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -31,9 +32,42 @@
 
 /* The foot band (base.css, .foot-band; J95) is the screen's last part,
    under the panel: the frame hands it with what is pinned, which the screen
-   draws before what scrolls, and the sheet puts it at the foot. */
+   draws before what scrolls, and the sheet puts it at the foot. On an
+   item's screen its end is Next's room (.item-next, below), which the
+   band's lines keep clear of, with a Next in it or with none. */
 .item > .foot-band {
   order: 1;
+  padding-inline-end: 5.5rem;
+}
+
+/* Next (the ruling on the pass of 2026-12-01: an item's screen goes on only
+   at John's own Next, "in the reserved foot band (or another fixed place
+   where no option button of any item can be)"). Its room is the end of the
+   foot band, one width and the band's own height, there on every item
+   whether Next is offered or not: so Next stands at one place on every
+   item, no line of the band is under it, nothing moves when it comes or
+   goes, and the second tap of a double tap on it finds Next's own place on
+   the item that follows, never an answer. The room is laid over the band's
+   end, which the band keeps free; empty, it takes no pointer. */
+.item-next {
+  position: absolute;
+  inset-inline-end: 0;
+  bottom: var(--inset-band);
+  box-sizing: border-box;
+  width: 5.5rem;
+  height: calc(3 * var(--s-3) + 2.75rem + 0.25rem);
+  padding-inline: var(--s-3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.item-next:empty {
+  pointer-events: none;
+}
+
+.item-next > .btn {
+  width: 100%;
 }
 
 /* An item that does not fit its pane is one page (the owner's words of

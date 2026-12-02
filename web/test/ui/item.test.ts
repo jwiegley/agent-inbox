@@ -41,6 +41,7 @@ import type { BarActions } from "../../src/ui/item/AnswerBar";
 import { Context } from "../../src/ui/item/Context";
 import { DropConfirm } from "../../src/ui/item/DropConfirm";
 import { ItemBar, itemMenu, menuFocus } from "../../src/ui/item/ItemBar";
+import { NextRoom } from "../../src/ui/item/ItemScreen";
 import { MoreOptionsSheet } from "../../src/ui/item/MoreOptionsSheet";
 import { Panel } from "../../src/ui/item/Panel";
 import { Sheet } from "../../src/ui/item/Sheet";
@@ -199,7 +200,7 @@ describe("what scrolls: the header, the context and the Options block (S6.2)", (
     const sheet = rules(readText("src/styles/item.css")), declsOf = (selector: string): Record<string, string> | undefined => sheet.find((rule) => rule.selector === selector && rule.media === null)?.decls;
     // J95: nothing is laid over the page's foot any more, and what scrolls keeps no room there: it ends above the foot band, the screen's last part.
     expect(sheet.filter((rule) => rule.selector.includes('data-flow="true"')).map((rule) => rule.selector)).toEqual([]);
-    expect(declsOf(".item > .foot-band")).toEqual({ "order": "1" });
+    expect(declsOf(".item > .foot-band")).toEqual({ "order": "1", "padding-inline-end": "5.5rem" });
     expect(declsOf(".item-scroll > .panel")).toEqual({ "padding": "var(--s-5) 0 0", "border-top": "1px solid var(--line)", "background-color": "var(--bg)" });
     for (const scrolls of ["overflow", "overflow-y", "max-height", "height"]) expect(declsOf(".item-scroll > .panel")?.[scrolls], scrolls).toBeUndefined();
     // The pinned panel is never taller than the pane under the bar and the freshness line's room and over the foot band: a ceiling
@@ -617,8 +618,8 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     for (const on of ["BUTTON", "BODY", "P"]) for (const name of ["1", "2", "5", "y", "n", "e", "j", "Enter"]) expect(key(name, on), name + " " + on).toBe(false);
     expect(state()).toEqual([poll.id, true, []]);
     expect([key("Escape", "BODY"), state()]).toEqual([true, [poll.id, false, []]]);
-    // With nothing over the item the same digit answers it: the pass goes on from its one item.
-    expect([key("2", "BUTTON"), model.view.get().id, done]).toEqual([true, null, ["answer"]]);
+    // With nothing over the item the same digit answers it: the item stays, answered, with its Next.
+    expect([key("2", "BUTTON"), model.view.get().id, model.view.get().next, done]).toEqual([true, poll.id, true, ["answer"]]);
     model.close();
   });
 
@@ -749,6 +750,25 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     for (const id of ["bar-next", "bar-changed", "bar-pane", "bar-noise", "escape-more"])
       press(byTestId(id === "bar-next" ? resolved : id === "bar-changed" ? changed : id === "escape-more" ? waiting : pane, id));
     expect(done).toEqual(["next", "new", "pane", "noise", "more"]);
+  });
+
+  // The ruling on the pass of 2026-12-01: Next stands in a room of its own at
+  // the foot band's end, there on every item with a Next in it or with none;
+  // a screen hands its bar no Next, and the bar draws none.
+  it("nextStandsInItsRoomAtTheFootBandsEndAndTheBarDrawsNone", () => {
+    const done: string[] = [];
+    const room = (offered: boolean, busy: boolean): Node[] => expand(NextRoom({ offered, busy, onNext: () => void done.push("next") }));
+    const empty = room(false, false), offered = room(true, false), waiting = room(true, true);
+    expect([ids(empty), ids(offered)]).toEqual([["next-room"], ["next-room", "band-next"]]);
+    expect([byTestId(offered, "next-room").props.class, byTestId(offered, "band-next").props.class, textOf(byTestId(offered, "band-next"))]).toEqual(["item-next", "btn btn--primary", "Next"]);
+    expect([byTestId(offered, "band-next").props.disabled, byTestId(waiting, "band-next").props.disabled, byTestId(waiting, "band-next").props["aria-busy"]]).toEqual([undefined, true, "true"]);
+    press(byTestId(offered, "band-next"));
+    expect(done).toEqual(["next"]);
+    // The bars that had a Next of their own draw none where the screen hands them none: a resolved bar is its line, a notice's is empty of it.
+    const { actions } = recorder();
+    const reason = { code: "answered_in_pane", text: "Answered in the pane: 2", at: "2026-11-07T22:20:06.000Z" };
+    expect(ids(barOf(screenOf({ ...item("c17-poll"), stream: null, reason }), { ...actions, next: null }))).toEqual(["bar", "bar-line"]);
+    expect(ids(barOf(screenOf(item("notice-stall")), { ...actions, next: null }))).toEqual(["bar"]);
   });
 
   // J90 (C8.21): the notice of an answer that was not delivered draws the

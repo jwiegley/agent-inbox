@@ -549,13 +549,14 @@ test("aDigitOnAProtectedPollSendsNothingUntilReturn", async ({ page, profile, gu
 });
 
 // Case 28 of the reviews' list, its Reply (S6.5, S6.9, S6.12; `sheetEnded` of src/core/item/screenModel.ts). A
-// Reply is an answer: once hera holds it, 202, the sheet closes, the pass goes on from the item as after an
-// option's tap, and the time log closes the item as answered, with neither a key nor a path, since no option was
-// chosen. On a device of the test's own, under a hold of 5 s: dev-menu's Reply is sent, the screen shows another
-// item, or the pass's end, and the log holds that one record of dev-menu's question. The Reply is undone inside
+// Reply is an answer: once hera holds it, 202, the sheet closes, the item stays as after an option's tap, with
+// its Next in the foot band (the ruling on the pass of 2026-12-01), and the time log closes the item as answered,
+// with neither a key nor a path, since no option was chosen. On a device of the test's own, under a hold of 5 s:
+// dev-menu's Reply is sent, the screen stays on its question, his Next shows another item, or the pass's end, and
+// the log holds that one record of dev-menu's question. The Reply is undone inside
 // its hold, the pass comes back, and nothing of it reaches the pane; the record stays the one, since the item on
 // screen again is an opening that nothing has closed.
-test("aHeldReplyMovesOnAndIsLoggedAnswered", async ({ fresh }) => {
+test("aHeldReplyStaysWithItsNextAndIsLoggedAnswered", async ({ fresh }) => {
   test.setTimeout(OWN_DEVICE_MS);
   openForm("dev-menu");
   const before = paneText("dev-menu");
@@ -572,9 +573,12 @@ test("aHeldReplyMovesOnAndIsLoggedAnswered", async ({ fresh }) => {
   await expect(page.getByTestId("strip-line")).toHaveText("Replied \u00B7 dev-menu");
   await expect.poll(() => seen.responses("POST", "/v1/items/" + id + "/reply").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
   const hold = String(member(seen.responses("POST", "/v1/items/" + id + "/reply")[0]?.json, "hold_id"));
-  // hera holds the Reply: the sheet is closed, and the pass has moved on from the item.
+  // hera holds the Reply: the sheet is closed, and the item stays, with no answer to give and with Next; his Next goes on from it.
   await expect(sheet).toHaveCount(0);
-  await expect(item, "the pass has moved on").not.toHaveAttribute("data-item", id);
+  await expect(item, "the item stays").toHaveAttribute("data-item", id);
+  await expect(page.getByTestId("option")).toHaveCount(0);
+  await page.getByTestId("band-next").click();
+  await expect(item, "the pass has moved on, at his Next").not.toHaveAttribute("data-item", id);
 
   // Undone inside its hold: the pass is back on the item, and hera has cancelled the hold.
   await undo.click();
