@@ -523,9 +523,32 @@ test("aLineThatPassesStandsInTheFootBandAndMovesNothing", async ({ fresh }, info
     expect(await within(strip, band), "the strip lies inside the band, with its Undo and the bar of its hold").toBe(true);
     expect(await within(strip.getByTestId("strip-undo"), band), "the Undo lies inside the band").toBe(true);
     expect(moved(stood, await everyBox(page)), "every box while the strip offers its Undo").toEqual([]);
+    // The strip's Undo is never covered (the ruling of 2026-12-01): a notice asked for while it stands, the Copy id of
+    // another row with a pointer that hovers, waits, and what stands at the Undo's middle is the Undo still.
+    const waits = !info.project.name.endsWith("-phone");
+    if (waits) {
+      const other = page.getByTestId("row").first(), again = await standInClipboard(page, true);
+      await other.hover();
+      await other.getByTestId("row-more").click();
+      await other.getByTestId("row-menu").locator('[data-testid="menu-item"][data-action="copy"]').click();
+      await expect.poll(again, { message: "the id was copied", timeout: ACT_WAIT_MS }).toHaveLength(1);
+      await expect(notice, "the notice waits while the Undo stands").toHaveText("");
+      await expect(strip.getByTestId("strip-undo")).toBeVisible();
+      const at = await strip.getByTestId("strip-undo").boundingBox();
+      if (at === null) throw new Error("the Undo has no box");
+      expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest("[data-testid]")?.getAttribute("data-testid") ?? null,
+        { x: at.x + at.width / 2, y: at.y + at.height / 2 }), "what stands at the Undo's middle").toBe("strip-undo");
+      expect(moved(stood, await everyBox(page)), "every box while a notice waits behind the Undo").toEqual([]);
+    }
     // Undo: the answer is taken back, the row is live again where it stood, and the strip's words change and go.
     await strip.getByTestId("strip-undo").click();
     await expect(rowOf(page, id)).toBeVisible({ timeout: WRITE_WAIT_MS });
+    // The notice that waited is shown once the Undo has gone, inside the band, and goes by itself.
+    if (waits) {
+      await expect(notice).toHaveText(L.copied, { timeout: ACT_WAIT_MS });
+      expect(await within(notice, band), "the notice that waited lies inside the band").toBe(true);
+      await expect(notice, "the notice that waited goes by itself").toHaveText("", { timeout: NOTICE_GONE_MS });
+    }
     expect(moved(stood, await everyBox(page)), "every box once the answer is undone").toEqual([]);
     await expect(strip, "the strip empties").toBeEmpty({ timeout: STRIP_GONE_MS });
     expect(moved(stood, await everyBox(page)), "every box once the strip is empty").toEqual([]);
