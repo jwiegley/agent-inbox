@@ -220,8 +220,9 @@ RECEIPTS: dict[tuple[str, str | None], str] = {
     # one question of a session's own call of several, chosen in its dialog: the item is open again at the next (C8.18)
     ("sent", "chosen"): "✓ Chosen {n} of {m}",
     ("applied", None): "✓ Applied",
-    # and the steward's own word for it, its DECISIONS.md line, added whenever it comes
-    ("applied", "recorded"): "Sent to {steward} · recorded as {decision}",
+    # and the steward's own word for it, its DECISIONS.md line, added whenever it comes; with a comma and no middle
+    # dot (the coordinator's ruling of 2026-12-02, from John's review of the page: no chains of dots)
+    ("applied", "recorded"): "Sent to {steward}, recorded as {decision}",
     ("awaiting_confirmation", None): "Sent; the display has not caught up",
     ("unconfirmed", None): "⚠ Unconfirmed: check the terminal",
     ("uncertain", None): "Uncertain: check the session",
@@ -288,7 +289,7 @@ NOT_DELIVERED_FINAL = frozenset({"at_terminal", "draft_mismatch", "text_left", "
 # none to show.
 # C11.2's two lines of a steward's delivered answer for a Positron item, which name no steward (C1.6), keyed as
 # RECEIPTS is.
-SENT_UNTITLED = {("sent", None): "Sent", ("applied", "recorded"): "Sent · recorded as {decision}"}
+SENT_UNTITLED = {("sent", None): "Sent", ("applied", "recorded"): "Sent, recorded as {decision}"}
 HELD_UNTITLED: dict[str | None, str] = {
     None: "Answered {key} · Undo",
     "reply": "Replied · Undo",
