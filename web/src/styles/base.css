@@ -48,11 +48,14 @@ select {
 }
 
 /* The page never scrolls (3.2): each pane scrolls by itself. The root's size
-   of type is never set, so that 1rem is the reader's. */
+   of type is never set, so that 1rem is the reader's. What an engine still
+   draws of a control by itself, it draws in the accent, where it knows the
+   property. */
 html {
   height: 100%;
   overflow: hidden;
   background-color: var(--bg);
+  accent-color: var(--accent);
 }
 
 /* The type (2.3): rows and controls are the body's; prose, labels and
@@ -77,6 +80,14 @@ time {
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
+}
+
+/* Selected text, anywhere on the page: the pane's own two colours, both
+   opaque in both themes, so that a selection reads the same on every ground,
+   a filled button's and a tag's among them, whatever colour the text had. */
+::selection {
+  background-color: var(--pane-sel);
+  color: var(--pane-fg);
 }
 
 /* Visually hidden: not drawn, and still read out. */
@@ -345,12 +356,15 @@ time {
 }
 
 /* The one child of a pane that scrolls. Its scroll is its own: none is handed
-   on to the page, so nothing pulls to refresh and the page has no rubber band. */
+   on to the page, so nothing pulls to refresh and the page has no rubber band.
+   Where a scrollbar takes room, the room is kept for it always, so that no
+   row is made narrower by the list first growing past its pane. */
 .scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
 
 /* The last scroller of a screen with no pinned part under it. */

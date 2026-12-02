@@ -162,9 +162,10 @@
    idle minutes the list's place holds one control and no row, so that his
    first press after it lands on no row; the press shows the list anew. The
    control is as tall as most of the window, so that a press aimed at any
-   row he remembers finds it, and reads at its middle. */
+   row he remembers finds it, and reads at its middle. The window is the one
+   that is shown now, which a phone's own bars make shorter and taller. */
 .stream-cover > .btn {
-  min-height: 70vh;
+  min-height: 70dvh;
   justify-content: center;
   text-align: center;
   color: var(--text-muted);
