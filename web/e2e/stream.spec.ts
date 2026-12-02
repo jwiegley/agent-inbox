@@ -50,7 +50,7 @@ import { fixture } from "../test/support/node";
 import { expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test } from "./fixtures";
 import { CONFLICT_LINE, digestOf, objectOf, underTheTitle } from "./support/digest";
 import { readEnv } from "./support/env";
-import { answerMenuInThePane, declare, MENU_OPEN, openForm, paneHolds, paneKeys, paneText, scan, STRICT_TAKEN, typedIn, typedOnce } from "./support/fleet";
+import { answerMenuInThePane, declare, fleet, MENU_OPEN, openForm, paneHolds, paneKeys, paneText, scan, STRICT_TAKEN, typedIn, typedOnce } from "./support/fleet";
 import { TOO_MANY_LINE } from "./support/fleetPage";
 import { OUTCOME_MS } from "../src/core/item/strip";
 import { resetBreaker, uniqueName } from "./support/gateway";
@@ -468,23 +468,32 @@ test("aQuestionAnsweredAtTheTerminalUnderAPointerStaysClosedUnderItsReason", asy
   expect(seen.bodies("POST", "/answer"), "nothing was answered from the page").toEqual([]);
 });
 
-test("theFilterNamesWhatItHides", async ({ page, guard, browserName }) => {
-  await openStream(page);
-  const rows = page.getByTestId("row"), title = page.getByTestId("stream-title");
-  // The stall of dev-stalled is a notice that no test reads.
-  await expect(rows.and(page.locator('[data-kind="notice"]')).first()).toBeVisible({ timeout: ROW_WAIT_MS });
-  const all = await rows.count(), titled = (await title.textContent()) ?? "";
-  await page.getByTestId("filter-open").click();
-  await page.locator('[data-testid="filter-kind"][data-kind="notice"]').check();
-  await page.getByTestId("filter-done").click();
-  await expect(page.getByTestId("filter-bar")).toHaveText(/^Filtered: NOTICE \u00B7 \d+ hidden \(\d+ blocking\)/);
-  await expect(title).toHaveText(titled);
-  await expect(rows.and(page.locator(':not([data-kind="notice"])'))).toHaveCount(0);
-  expect(await rows.count()).toBeLessThan(all);
-  await page.getByTestId("filter-clear").click();
-  await expect(page.getByTestId("filter-bar")).toHaveCount(0);
-  await expect(rows).toHaveCount(all);
-  await takeSelectReports(guard, browserName, 1);
+test("theFilterNamesWhatItHides", async ({ page, guard, browserName }, info) => {
+  // A notice of this test's own: since J92 the fleet's stall makes none, so a key is withheld from dev-limited, for a reason no other test gave.
+  fleet(["set", "dev-limited", "hold=none"]);
+  scan();
+  const set = fleet(["set", "dev-limited", "hold=e2e filter " + info.project.name + " " + String(Date.now())]);
+  expect(set.status, set.stderr).toBe(0);
+  scan();
+  try {
+    await openStream(page);
+    const rows = page.getByTestId("row"), title = page.getByTestId("stream-title");
+    await expect(rows.and(page.locator('[data-kind="notice"]')).first()).toBeVisible({ timeout: ROW_WAIT_MS });
+    const all = await rows.count(), titled = (await title.textContent()) ?? "";
+    await page.getByTestId("filter-open").click();
+    await page.locator('[data-testid="filter-kind"][data-kind="notice"]').check();
+    await page.getByTestId("filter-done").click();
+    await expect(page.getByTestId("filter-bar")).toHaveText(/^Filtered: NOTICE \u00B7 \d+ hidden \(\d+ blocking\)/);
+    await expect(title).toHaveText(titled);
+    await expect(rows.and(page.locator(':not([data-kind="notice"])'))).toHaveCount(0);
+    expect(await rows.count()).toBeLessThan(all);
+    await page.getByTestId("filter-clear").click();
+    await expect(page.getByTestId("filter-bar")).toHaveCount(0);
+    await expect(rows).toHaveCount(all);
+    await takeSelectReports(guard, browserName, 1);
+  } finally {
+    fleet(["set", "dev-limited", "hold=none"]);
+  }
 });
 
 test("aRowsButtonsAndMenuWithoutTouch", async ({ page }, info) => {
@@ -834,7 +843,12 @@ test("aHeldDigitAnswersOnce", async ({ page, profile }, info) => {
   await expect.poll(() => seen.responses("POST", "/answer").length, { timeout: WRITE_WAIT_MS }).toBe(1);
   expect(seen.bodies("POST", "/answer").map((body) => [member(body, "choice"), member(body, "path")])).toEqual([["2", "keyboard"]]);
   await page.getByTestId("strip-undo").click();
+  // The item never left the screen (the ruling on the pass of 2026-12-01): the Undo has landed once its question takes an answer again.
   await expect(page.getByTestId("item")).toHaveAttribute("data-item", id, { timeout: WRITE_WAIT_MS });
+  await expect(page.getByTestId("strip-undo")).toHaveCount(0, { timeout: WRITE_WAIT_MS });
+  await expect(option(page, "2")).toBeEnabled({ timeout: WRITE_WAIT_MS });
+  const hold = String(member(seen.responses("POST", "/answer")[0]?.json, "hold_id"));
+  await expect.poll(() => seen.responses("DELETE", "/v1/holds/" + hold).map((answer) => answer.status), { message: "hera cancelled the hold", timeout: WRITE_WAIT_MS }).toEqual([200]);
   expect(seen.bodies("POST", "/answer")).toHaveLength(1);
 });
 
@@ -1484,7 +1498,7 @@ const SHORT_WINDOW_PX = 479;
 // and each of its later steps let them up again, under the finger, with no change of what can be answered and so
 // no wait. Since J95 the strip stands in the foot band, under the panel, a room that is there always, as tall as
 // the strip at its tallest, and the panel's box never changes. Two answers of dev-menu's question beside a declared poll, in a window 479 px tall:
-// one on the item's screen, after which the pass is on the poll, under the strip of the answer just made; and one
+// one on the item's screen, which stays on the question under the strip of the answer just made, until his Next goes on to the poll; and one
 // by the row's own button in the list, while the poll's item is open beside it. On a phone, 390 by 479, the item
 // is the one pane and no list stands beside it: the first answer alone is made there. In every project the strip
 // is held to the band at each of its steps, and the band to its place under the panel.
@@ -1552,15 +1566,19 @@ test("theUndoStripMovesNoOptionWhileTheItemsContextIsBehind", async ({ fresh, gu
     expect([...new Set(states.map((state) => state.bandTop))], said + ": the band's top, at every state").toHaveLength(1);
   };
 
-  // On the item's screen: dev-menu's question is answered by its first option, and the pass is on the declared poll.
+  // On the item's screen: dev-menu's question is answered by its first option, and the screen stays on it (the ruling on
+  // the pass of 2026-12-01), the options he pressed among kept in their places, unseen: every one of them is held
+  // through each step of the strip. His Next then goes on to the declared poll.
   const menuId = await open(page, menu);
   held(await answered(async () => {
     await option(page, "1").click();
     await letPass(page, FRAMES_MS);
-    await expect(item).toHaveAttribute("data-item", asked);
+    await expect(item).toHaveAttribute("data-item", menuId);
   }), "an answer on the item's screen");
   await expect.poll(() => itemWrites(seen)).toEqual([write(menuId, "answer")]);
   await paneHolds("dev-menu", STRICT_TAKEN);
+  await page.getByTestId("band-next").click();
+  await expect(item).toHaveAttribute("data-item", asked);
   if (phone) {
     // The one pane has no list beside the item: the one answer was made, the poll's item stands open, and nothing was typed for it.
     await expect.poll(() => seen.responses("POST", "/answer").map((one) => one.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
