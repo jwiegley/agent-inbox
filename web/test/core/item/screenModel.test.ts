@@ -492,6 +492,39 @@ describe("the item screen's model: the plan's own cases", () => {
     expect([m.view.get().id, m.view.get().position, m.view.get().screen!.bar.type]).toEqual([POLL, "1 of 3", "options"]);
   });
 
+  // John's word of 2026-12-02 (the page flickers as he presses its buttons): hera's cancelling of a hold is heard before its word that the item is open
+  // again, a moment apart. Between the two the item's own bar is a line still, of the answer that is no more, and the bar he pressed on stays in its place
+  // under it, as it stood through the hold: the panel is not laid out without it for that moment and laid out again. Once the item is his to answer again
+  // it is the one he acted on no longer.
+  it("anUndoKeepsTheBarInItsPlaceUntilTheItemIsHisToAnswerAgain", async () => {
+    const m = await opened(POLL);
+    const live = m.view.get().screen!.bar;
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    await m.tapOption("1");
+    // hera's word of the hold: the item is out of the stream, held, under the line of the answer.
+    const held = item("c17-poll", { context: null, rev: 2, stream: null, state: "held", answer: { answer_id: String(sentBody().answer_id), by: "app", device_id: DEVICE, via: null,
+      path: "screen", choice: "1", condition: null, text: null, given_at: "2026-11-07T22:20:05.000Z", hold_id: H, due_at: "2026-11-07T22:20:08.000Z",
+      receipt: { state: "held", code: null, text: "Answered 1 \u00B7 ares-pipeline \u00B7 Undo", at: "2026-11-07T22:20:05.000Z" }, decision: null } });
+    await session.changed(page([held, item("permission-r8", { context: null }), item("notice-stall", { context: null })]));
+    await settle(); m.refresh();
+    expect([m.view.get().screen!.bar.type, m.view.get().kept?.bar]).toEqual(["settled", live]);
+    f.on("DELETE", "/v1/holds/" + H, { status: 200, json: { hold_id: H, state: "cancelled", op: "answer", target: POLL } });
+    expect(await m.undo()).toEqual({ type: "undone" });
+    // The hold is cancelled, and the item is not open again yet.
+    expect([m.view.get().id, m.view.get().screen!.bar, m.view.get().kept?.bar]).toEqual([POLL, { type: "resolved", line: "Answered 1 \u00B7 ares-pipeline \u00B7 Undo" }, live]);
+    m.refresh();
+    expect(m.view.get().kept?.bar).toEqual(live);
+    // hera's word that it is open again.
+    await session.changed(page([item("c17-poll", { context: null, rev: 3 }), item("permission-r8", { context: null }), item("notice-stall", { context: null })]));
+    await settle(); m.refresh();
+    expect([m.view.get().screen!.bar.type, m.view.get().next, m.view.get().kept]).toEqual(["options", false, null]);
+    // And an item that leaves the stream afterwards, by no press of his, is not the one he acted on: its bar is not kept.
+    await session.changed(page([held, item("permission-r8", { context: null }), item("notice-stall", { context: null })]));
+    await settle(); m.refresh();
+    expect([m.view.get().screen!.bar.type, m.view.get().kept]).toEqual(["resolved", null]);
+    m.close(); await settle();
+  });
+
   // An Undo while he is on the item still: it is his to answer again where it stands, and offers no Next.
   it("anUndoOnTheItemHeAnsweredLeavesItLiveWhereItStands", async () => {
     const m = await opened(POLL);
@@ -1903,6 +1936,54 @@ describe("the item screen's model: an answer given through a sheet", () => {
     expect(await m.undo()).toEqual({ type: "undone" });
     expect(m.view.get().id).toBe(POLL);
     m.close(); await settle();
+  });
+
+  // John's word of 2026-12-02 (the page flickers as he presses its buttons): a Reply's Send laid the panel out without its bar for as long as hera took to
+  // answer, and hera's answer laid it out again. The screen tells the model of the Send before the sheet makes it, and the item is the one he acted on from
+  // then: while the Send is out the bar he pressed on is kept in its place, under the line of the Send, as after an option's tap.
+  it("aSheetsSendKeepsTheBarInItsPlaceFromThePressAndARefusedOneGivesItBack", async () => {
+    await synced([item("c17-poll-r6", { context: null }), item("permission-r8", { context: null }), item("notice-stall", { context: null })]);
+    f.on("GET", wholeOf(POLL), whole("c17-poll-r6", "THE POLL'S CONTEXT"));
+    const m = await opened(POLL);
+    const live = m.view.get().screen!.bar;
+    expect([live.type, m.view.get().kept]).toEqual(["options", null]);
+    // hera's answer to the Reply stands at a gate.
+    let open: () => void = () => {};
+    const answered = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const accept = taken("reply");
+    f.on("POST", wholeOf(POLL) + "/reply", (request: { body: Uint8Array | null }) => answered.then(() => accept(request)));
+    const sheet = new TextSheet(session.flow, "reply", () => m.view.get().shown);
+    sheet.type("Rename the columns only.");
+    m.sheetSending(POLL);
+    const sent = sheet.send();
+    await settle(); m.refresh();
+    // The Send is out: the item's bar is the line of the Send, and the bar he pressed on stands where it stood.
+    expect([sheet.state.get().sending, m.view.get().screen!.bar.type, m.view.get().kept]).toEqual([true, "settled", { bar: live, armedKey: null, offlineLine: null }]);
+    open();
+    await sent; await settle();
+    m.sheetEnded(POLL, "sent", null);
+    await settle();
+    expect([sheet.state.get().closed, m.view.get().screen!.bar.type, m.view.get().kept?.bar, m.view.get().next]).toEqual(["sent", "settled", live, true]);
+    m.close(); await settle();
+
+    // A Send that hera refuses: the sheet stays open on its line, the screen says that nothing is held, and the item is his to answer as before.
+    await synced([item("c17-poll-r6", { context: null }), item("permission-r8", { context: null }), item("notice-stall", { context: null })]);
+    f.on("GET", wholeOf(POLL), whole("c17-poll-r6", "THE POLL'S CONTEXT"));
+    const again = await opened(POLL);
+    f.on("POST", wholeOf(POLL) + "/reply", { status: 409, json: refusal("item_changed", "Item changed: look again.") });
+    const refused = new TextSheet(session.flow, "reply", () => again.view.get().shown);
+    refused.type("Rename the columns only.");
+    again.sheetSending(POLL);
+    await refused.send(); await settle();
+    expect(refused.state.get().closed).toBeNull();
+    again.sheetUnsent(POLL);
+    await settle();
+    expect([again.view.get().kept, again.view.get().next]).toEqual([null, false]);
+    // A sheet's end that no Send of this screen's was told for moves nothing, as before.
+    again.sheetUnsent(POLL);
+    again.close(); await settle();
   });
 
   // A sheet that closed without the device knowing what hera holds is no answer the log can count, and one of an item no longer on screen moves nothing.
