@@ -1,0 +1,233 @@
+// The flicker probe (John's word of 2026-12-02: "a lot of flickering as I
+// use the AI and I click on buttons", in Firefox on a desktop). It asserts
+// nothing of the page: it presses what he presses, on the fixture fleet,
+// with a window of frames open around each press (support/frames.ts), and
+// writes what an eye would call a flicker in each window, for a reader.
+//
+// It is no spec of the suite, and is run through its own configuration
+// (flicker.config.ts, which says how). Where INBOX_FLICKER_OUT names a
+// directory, each window is written there under its project: `<n>-<label>.json`,
+// the flickers found, the window told frame by frame, and its frames; and
+// `summary.txt`, a line for each flicker of each press. Without it they go
+// under `test-results/flicker`, which the next run of Playwright empties.
+//
+// The presses, each a test of its own so that a run of one stays short: a
+// row opened, an option answered through its hold to the settled line, an
+// answer undone, Next; a Reply's sheet opened, typed in and sent, and a row
+// marked read; the stream's filter and its Refresh, and the five entries of
+// the frame; a question that arrives while the list is shown, and one that
+// is answered at its terminal while its screen is shown.
+//
+// What a run may be told besides, each by a variable of the environment:
+// INBOX_FLICKER_DELAY_MS adds so many ms to each of hera's answers to the
+// paired page, so that a state which lasts for as long as hera takes to
+// answer can be told from one that lasts a frame; INBOX_FLICKER_SHOTS=1
+// takes pictures in the windows that name times for them; and
+// INBOX_FLICKER_BARE=1 makes the presses and records nothing, which says
+// whether a line in the guard is a press's own or the recorder's.
+//
+// The guard is on every test, as on every spec's. Each window says how many
+// lines it gained, so that a press which made the page break its policy or
+// write an error is named. WebKit's own report of each select it draws is
+// taken where a test draws one, as the suite's specs take it.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Page, TestInfo } from "@playwright/test";
+import { expect, pairIn, test } from "../fixtures";
+import type { Guard } from "../fixtures";
+import { answerMenuInThePane, openForm, paneHolds, paneKeys, scan, STRICT_TAKEN } from "../support/fleet";
+import { flickers, recordPress, shape, story } from "../support/frames";
+import type { Press } from "../support/frames";
+import { uniqueName } from "../support/gateway";
+import { arrived, openStream, option, question, ROW_START, ROW_WAIT_MS, rowButton, takeSelectReports } from "../support/page";
+
+const OUT = process.env["INBOX_FLICKER_OUT"] ?? "test-results/flicker";
+// What is added to each of hera's answers to a paired page, in ms, where INBOX_FLICKER_DELAY_MS names it: a state that lasts
+// for as long as hera takes to answer lasts that much longer, as it does on a fleet whose answers are not a loopback's.
+const DELAY_MS = Number(process.env["INBOX_FLICKER_DELAY_MS"] ?? "0") || 0;
+// Whether pictures are taken in the windows that name times for them (INBOX_FLICKER_SHOTS=1).
+const SHOTS = process.env["INBOX_FLICKER_SHOTS"] === "1";
+// How long the page is left alone before a window is opened on it, so that what a window holds is the press's own.
+const REST_MS = 1_500;
+// How long hera has to list a session at its menu before the menu is answered at its terminal (phase2d.spec.ts, LISTED_WAIT_MS).
+const LISTED_MS = 15_000;
+
+let count = 0;
+
+// The guard of the test that runs, whose lines are counted at each window: a
+// window after which there are more names the press that made the page
+// break its policy or write an error.
+let watched: Guard | null = null;
+let lines = 0;
+
+// One window around `press`, written out and said in a line for each flicker.
+async function window(page: Page, info: TestInfo, label: string, press: Press, shots: readonly number[] = []): Promise<void> {
+  await page.waitForTimeout(REST_MS);
+  // With INBOX_FLICKER_BARE=1 the presses are made and nothing is recorded: what the guard holds after such a run is the presses' own, and none of the recorder's.
+  if (process.env["INBOX_FLICKER_BARE"] === "1") {
+    await press.act();
+    await page.waitForTimeout(press.ms ?? 3_000);
+    return;
+  }
+  const directory = join(OUT, info.project.name);
+  mkdirSync(directory, { recursive: true });
+  const name = String(count + 1).padStart(2, "0") + "-" + label.replace(/[^a-z0-9]+/gi, "-").toLowerCase();
+  const recording = await recordPress(page, label, { ...press, shots: SHOTS && shots.length > 0 ? { atMs: shots, path: (atMs) => join(directory, name + "-at-" + String(atMs) + "ms.png") } : undefined });
+  const found = flickers(recording), told = story(recording), held = shape(recording);
+  count += 1;
+  writeFileSync(join(directory, name + ".json"), JSON.stringify({ label, project: info.project.name, target: recording.target, pressed: recording.pressed, shape: held, flickers: found, story: told, frames: recording.frames, keys: recording.keys, looks: recording.looks,
+    started: recording.started }) + "\n");
+  const now = watched === null ? 0 : watched.violations.length + watched.console.length + watched.errors.length + watched.foreign.length;
+  const broke = now > lines ? ["   guard       " + String(now - lines) + " line(s) more in the guard since the window before: " + JSON.stringify([...(watched?.violations ?? []), ...(watched?.console ?? []), ...(watched?.errors ?? [])].slice(-2))] : [];
+  lines = now;
+  const said = [
+    "== " + info.project.name + " | " + label + " | frames " + String(held.frames) + ", widest gap " + String(held.widestGapMs) + " ms, last change " + String(held.lastChangeMs) + " ms, dom -"
+      + String(held.elementsOut) + " +" + String(held.elementsIn) + (recording.target === null ? "" : " | pressed " + recording.target),
+    ...broke,
+    ...found.map((one) => "   " + one.kind.padEnd(11) + String(one.atMs).padStart(6) + " ms  for " + String(one.forMs).padStart(4) + " ms  " + one.key + "  :: " + one.what),
+    ...told.map((line) => "   . " + line),
+  ];
+  writeFileSync(join(directory, "summary.txt"), said.join("\n") + "\n", { flag: "a" });
+  console.log(said.slice(0, 1 + broke.length + found.length).join("\n"));
+}
+
+// A device of the test's own at the stream, live. Firefox asks its user
+// whether a site may keep its storage, and the pairing waits on the answer
+// (`navigator.storage.persist`, core's pairingFlow.ts). A headless Firefox
+// has no user to answer and gives none for ten seconds and more, and
+// Playwright's grant of `persistent-storage` leaves the permission at
+// `prompt` (seen 2026-12-02, Firefox 157 of Playwright 1.64.1): so its pages
+// here are answered at once, with the "no" that the pairing goes on from.
+async function atTheStream(fresh: Parameters<typeof pairIn>[0], info: TestInfo, name: string): Promise<Page> {
+  if (info.project.name.startsWith("firefox")) {
+    await fresh.addInitScript(() => {
+      navigator.storage.persist = () => Promise.resolve(false);
+    });
+  }
+  const { page } = await pairIn(fresh, uniqueName(name));
+  if (DELAY_MS > 0) {
+    await fresh.route(/\/v1\//, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, DELAY_MS));
+      await route.continue();
+    });
+  }
+  await openStream(page);
+  return page;
+}
+
+test.beforeEach(({ guard }) => {
+  watched = guard;
+  lines = 0;
+});
+
+test("aRowOpenedAnAnswerThroughItsHoldAnUndoAndNext", async ({ fresh }, info) => {
+  openForm("dev-menu");
+  const page = await atTheStream(fresh, info, "flick-a");
+  const menu = question(page, "dev-menu");
+  await menu.waitFor({ timeout: ROW_WAIT_MS });
+  await window(page, info, "open a row from the stream", { on: menu.getByTestId("row-open"), act: () => menu.getByTestId("row-open").click({ position: ROW_START }) }, [120, 1_500]);
+  await option(page, "1").waitFor();
+  await window(page, info, "answer an option, through the hold to the settled line", { on: option(page, "1"), act: () => option(page, "1").click(), ms: 12_000 });
+  // The same question asked again, opened, answered, and the answer undone inside its hold.
+  await paneHolds("dev-menu", STRICT_TAKEN);
+  openForm("dev-menu");
+  await page.getByTestId("nav-stream").click();
+  await arrived(page, menu);
+  await menu.getByTestId("row-open").click({ position: ROW_START });
+  await option(page, "1").waitFor();
+  await page.waitForTimeout(REST_MS);
+  await option(page, "1").click();
+  const undo = page.getByTestId("strip-undo");
+  await undo.waitFor();
+  await window(page, info, "undo an answer inside its hold", { on: undo, act: () => undo.click(), ms: 4_000 }, [200, 1_500]);
+  const next = page.getByTestId("item-next");
+  if (await next.isEnabled().catch(() => false)) await window(page, info, "next, by the item's own control", { on: next, act: () => next.click() });
+  const back = page.getByTestId("item-back");
+  if (await back.isVisible().catch(() => false)) await window(page, info, "back to the list from an item", { on: back, act: () => back.click() });
+  await answerMenuInThePane();
+});
+
+test("aReplysSheetOpenedTypedAndSentAndARowMarkedRead", async ({ fresh }, info) => {
+  const phone = info.project.name.endsWith("-phone");
+  openForm("dev-menu");
+  const page = await atTheStream(fresh, info, "flick-b");
+  const menu = question(page, "dev-menu");
+  await menu.waitFor({ timeout: ROW_WAIT_MS });
+  // A row marked read, another than the menu's: by its own button under a pointer that hovers, and on a phone from the item's menu.
+  if (phone) {
+    await page.locator('[data-testid="row"][data-item^="stq:"]').first().getByTestId("row-open").click({ position: ROW_START });
+    const more = page.getByTestId("item-menu");
+    await expect(more).toBeEnabled();
+    await more.click();
+    const read = page.getByTestId("menu-read");
+    await read.waitFor();
+    await window(page, info, "mark read, from the item's menu, through its hold", { on: read, act: () => read.click(), ms: 9_000 });
+    await page.getByTestId("nav-stream").click();
+    await menu.waitFor();
+  } else {
+    const others = page.locator('[data-testid="row"]:not([data-item="' + ((await menu.getAttribute("data-item")) ?? "") + '"])');
+    for (let place = (await others.count()) - 1; place >= 0; place -= 1) {
+      const other = others.nth(place);
+      await other.hover();
+      const read = rowButton(other, "read");
+      if (!(await read.isVisible().catch(() => false))) continue;
+      await window(page, info, "mark read, by the row's own button, through its hold", { on: read, act: () => read.click(), ms: 9_000 });
+      break;
+    }
+  }
+  await menu.getByTestId("row-open").click({ position: ROW_START });
+  const reply = page.getByTestId("escape-reply");
+  await reply.waitFor();
+  // The Reply is offered once hera has listed the session at its menu.
+  await expect(reply).toBeEnabled({ timeout: LISTED_MS });
+  await window(page, info, "open the Reply's sheet", { on: reply, act: () => reply.click() });
+  const field = page.getByTestId("sheet-text");
+  await field.waitFor();
+  await window(page, info, "type into the Reply's sheet", { on: field, act: () => field.pressSequentially("Use the strict one.", { delay: 40 }) });
+  const send = page.getByTestId("sheet-send");
+  await window(page, info, "send the Reply, through its hold to the settled line", { on: send, act: () => send.click(), ms: 12_000 }, [200, 1_500, 3_800]);
+  await answerMenuInThePane();
+});
+
+test("theStreamsFilterItsRefreshAndTheFiveEntries", async ({ fresh, guard, browserName }, info) => {
+  openForm("dev-menu");
+  const page = await atTheStream(fresh, info, "flick-c");
+  await question(page, "dev-menu").waitFor({ timeout: ROW_WAIT_MS });
+  const opener = page.getByTestId("filter-open");
+  await window(page, info, "open the stream's filter", { on: opener, act: () => opener.click() });
+  const polls = page.locator('[data-testid="filter-kind"][data-kind="poll"]');
+  await window(page, info, "tick a kind in the filter", { on: polls, act: () => polls.check() });
+  const done = page.getByTestId("filter-done");
+  await window(page, info, "close the filter with Done", { on: done, act: () => done.click() });
+  const refresh = page.getByTestId("stream-refresh");
+  await window(page, info, "Refresh, with a filter set", { on: refresh, act: () => refresh.click() });
+  const clear = page.getByTestId("filter-clear");
+  if (await clear.isVisible().catch(() => false)) await window(page, info, "clear the filter", { on: clear, act: () => clear.click() });
+  await window(page, info, "Refresh, with no filter", { on: refresh, act: () => refresh.click() });
+  for (const entry of ["nav-fleet", "nav-history", "nav-health", "nav-settings", "nav-stream", "nav-fleet", "nav-stream"]) {
+    const control = page.getByTestId(entry);
+    await window(page, info, "go to " + entry.slice("nav-".length), { on: control, act: () => control.click(), ms: 3_500 });
+  }
+  // WebKit's own report of each select it draws (support/page.ts, takeSelectReports), taken in one: the filter's sheet was drawn once, with four, and Settings once, with one.
+  await takeSelectReports(guard, browserName, 1, 5);
+  await answerMenuInThePane();
+});
+
+test("aQuestionThatArrivesAndOneAnsweredAtItsTerminalWhileShown", async ({ fresh }, info) => {
+  await answerMenuInThePane();
+  const page = await atTheStream(fresh, info, "flick-d");
+  const menu = question(page, "dev-menu");
+  await page.waitForTimeout(6_000);
+  await window(page, info, "a question arrives while the list is shown", { act: () => openForm("dev-menu"), ms: 12_000 });
+  await arrived(page, menu);
+  await menu.getByTestId("row-open").click({ position: ROW_START });
+  await option(page, "1").waitFor();
+  await page.waitForTimeout(LISTED_MS);
+  await window(page, info, "the item on screen is answered at its terminal", {
+    act: () => {
+      paneKeys("dev-menu", ["1", "Enter"]);
+      scan();
+    },
+    ms: 25_000,
+  });
+});

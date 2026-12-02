@@ -1,0 +1,36 @@
+// The flicker probe's own configuration (John's word of 2026-12-02): the
+// suite's, with one project more, Firefox at a desktop's size, which is the
+// browser he uses, and with the probe as its one file. The probe is no spec
+// of the suite: its name ends in `.probe.ts`, which the suite's
+// configuration does not collect, so no whole run and no acceptance run
+// meets it. It is run by hand, through the suite's own script, which builds
+// the client and names nixpkgs' browsers, Firefox among them:
+//
+//   AGENT_INBOX_DIALOG_COMMIT=<id> INBOX_FLICKER_OUT=<directory> \
+//     sh scripts/e2e.sh -c e2e/flicker/flicker.config.ts --project=firefox-desktop
+//
+// The global setup and teardown are the suite's: a development gateway and
+// the fixture fleet of the run's own, on loopback, and nothing else.
+//
+// Firefox reads its user's own Firefox directory as it starts, and ends with
+// `Could not find profile folder` where the run may not open that directory
+// (seen 2026-12-02 under macOS's privacy rule, in a session that was not
+// given it). A home of the run's own lets it start: CFFIXED_USER_HOME=<an
+// empty directory> before the command above, which the other engines do not
+// need.
+import { defineConfig } from "@playwright/test";
+import suite from "../../playwright.config";
+
+export default defineConfig({
+  ...suite,
+  testDir: ".",
+  testMatch: "*.probe.ts",
+  testIgnore: [],
+  globalSetup: "../global-setup.ts",
+  globalTeardown: "../global-teardown.ts",
+  timeout: 480_000,
+  projects: [
+    ...(suite.projects ?? []),
+    { name: "firefox-desktop", use: { browserName: "firefox", viewport: { width: 1440, height: 900 }, hasTouch: false } },
+  ],
+});
