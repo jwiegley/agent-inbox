@@ -116,7 +116,7 @@ from agent_inbox.clock import is_timestamp, ts
 from agent_inbox.context import Context
 from agent_inbox.declared import standing, winner_of
 from agent_inbox.executors.conductor import (apply_typed, conductor_session, new_chat, open_chat, own_way_carries,
-                                             session_chat)
+                                             session_chat, steward_path_carried)
 from agent_inbox.executors.declared import send_declared_answer
 from agent_inbox.executors.native import send_native_answer
 # Two helpers are taken from their own modules, so that each has one copy, public there (the coordinator's ruling on
@@ -1189,7 +1189,7 @@ async def _steward_files(ctx: Context, name: str) -> StewardFiles | None:
 async def _more(ctx: Context, request: web.Request, device_id: str, item_id: str, body: dict) -> dict:
     """The checks of More on `item_id`, in their order, and its acceptance: the write's id (`signed_write`), then
     `hold_ms` (`_hold_ms`); the steward's files, read off the event loop (`_evidence`); the kill switch, the breaker,
-    the copy and the `conductor` path's pause (`router.writable_copy`, the coordinator's ruling on Task 34); the
+    (`conductor.steward_path_carried`: with no copy the gateway types the line itself, C8.17); the
     question (`_steward_question`), whatever its steward's state, since `more` answers nothing (C3.3); the steward's
     conductor session, `chat_unavailable` when the catalog names none; and last the device's rate, a typed operation.
     Accepted, the hold that types `<q-id> more` once it falls due (`place_typed`). C3.1's 202 body."""
@@ -1197,7 +1197,7 @@ async def _more(ctx: Context, request: web.Request, device_id: str, item_id: str
     hold_ms = _hold_ms(body)
     _, files = await _evidence(ctx, item_id)
     now = ctx.clock.now()
-    writable_copy(ctx, now, "conductor")
+    steward_path_carried(ctx, now)  # the switches refuse; with no copy the gateway types the line itself (C8.17)
     _steward_question(ctx, item_id, files, now)
     steward_route(ctx, item_id.split(":")[1])  # stq:<steward>:<q-id>, C0.5
     ctx.switches.take_typed(device_id, False, now)
@@ -1207,7 +1207,7 @@ async def _more(ctx: Context, request: web.Request, device_id: str, item_id: str
 async def _drop(ctx: Context, request: web.Request, device_id: str, item_id: str, body: dict) -> dict:
     """The checks of Drop on `item_id`, in their order, and its acceptance: the body's shape, the write's id
     (`signed_write`) and `display_digest` text, else `malformed`, and `hold_ms`; the steward's files, read off the event
-    loop; the kill switch, the breaker, the copy and the `conductor` path's pause (`router.writable_copy`); then the
+    loop; the kill switch and the breaker (`conductor.steward_path_carried`, as More's); then the
     question (`_steward_question`), `confirmed: true`, else `needs_confirmation`, a steward that has read S2 and S3,
     else `steward_not_ready` (C3.3), and the display digest, `malformed` when it is not of C5.1's form, as the answer
     call refuses one, with no strike, else `item_changed` for one other than the item's, which counts toward the breaker
@@ -1221,7 +1221,7 @@ async def _drop(ctx: Context, request: web.Request, device_id: str, item_id: str
     hold_ms = _hold_ms(body)
     _, files = await _evidence(ctx, item_id)
     now = ctx.clock.now()
-    writable_copy(ctx, now, "conductor")
+    steward_path_carried(ctx, now)  # as More's
     item = _steward_question(ctx, item_id, files, now)
     if body.get("confirmed") is not True:
         raise GatewayError("needs_confirmation")

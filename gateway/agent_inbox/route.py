@@ -47,7 +47,7 @@ if TYPE_CHECKING:  # the context holds the engine that reads this
 
 QUESTIONS = ("poll", "yesno")  # the kinds of item that are answered by an option
 TAIL = ANSWER_AT  # `Answer at the terminal: `, what every line of this module ends with, before the session and host
-STEWARD_TYPED = ("more", "drop")  # a steward question's escapes that the `conductor` path types (C8.6), not its own way
+STEWARD_TYPED = ("more", "drop")  # a steward question's escapes whose lines the gateway types as it types its answer
 # C1.9's lines, by the cause that closes the route; `{where}` is the session and its host (`_where`)
 LINES = {
     "no_route": TAIL + "{where}",
@@ -169,9 +169,9 @@ def _escape(escape: object, line: str | None, bare_is_ours: bool) -> None:
 def routed(routes: Routes, ctx: "Context", item: dict, now: float) -> dict:
     """`item` as it is offered now: as its source shaped it where its route is open, and with every option and its
     typed answer's escape disabled under the one line, which is its `marks.needs_pane` too, where the route is
-    closed. A steward question's More and Drop go by another route than its options, the `conductor` path's typed
-    operations (C8.6), which the gateway's own way does not carry: they are disabled under that route's line while
-    it is closed, whatever the options' route does (John's J99: nothing is offered that cannot be delivered).
+    closed. A steward question's More and Drop go by its options' route, the gateway's own way (C8.17; the
+    coordinator's ruling of 2026-12-02), and are disabled under the same line while one of the four stops closes
+    it (John's J99: nothing is offered that cannot be delivered).
     `item` may be as shaped or as stored with an earlier line: what this module wrote before is taken off first, so
     the outcome is the same either way, and `item` itself is given back where nothing differs."""
     if item["kind"] not in QUESTIONS or item["stream"] is None:
@@ -193,8 +193,7 @@ def routed(routes: Routes, ctx: "Context", item: dict, now: float) -> dict:
     # a typed answer goes by the options' route; one that its shaper disabled stays its own
     _escape(escapes.get("reply"), line, way in ("router", "conductor"))
     if way == "own":
-        typed = _line(_cause(routes, ctx, item, "conductor", now), item)
         for name in STEWARD_TYPED:
             if (escapes.get(name) or {}).get("via") == "conductor":
-                _escape(escapes[name], typed, True)
+                _escape(escapes[name], line, False)
     return item if out == item else out

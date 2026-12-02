@@ -296,7 +296,9 @@ def test_a_send_the_switches_refuse_calls_nothing(tmp_path, switch, code):
         ctx.switches.pause_path("conductor", "router_drift", float(NOW))
     else:
         ctx.cfg.kill_switch_path.touch()
-    got = run(send(ctx, steward_session(ctx), "digest", chat_id=STEWARD_CHAT, op="digest"))
+    # amended for the coordinator's ruling of 2026-12-02 (J99): a steward's Digest goes by the gateway's own way now
+    # while no copy carries the path, so the write here is one that only the copy carries, a declared poll's label
+    got = run(send(ctx, steward_session(ctx), "Yes", chat_id=STEWARD_CHAT, op="answer", item_id="ask:d-1"))
     assert (got["state"], got["code"]) == ("refused", code) and ctx.calls == []
     assert [(r["state"], r["code"]) for r in records(ctx, "conductor-send")] == [("refused", code)]
 
@@ -874,11 +876,12 @@ def test_a_second_devices_digest_is_answered_with_the_standing_hold(tmp_path):
             r = await asked(c)
             assert r.status == 202
             second = await r.json()
-            # the checks before it are unchanged, and come first: a pause of the path refuses it, the hold standing
-            ctx.switches.pause_path("conductor", "router_drift", float(NOW))
+            # the checks before it are unchanged, and come first: the kill switch refuses it, the hold standing
+            # (amended for the coordinator's ruling of 2026-12-02 on J99: a pause of the path refuses no Digest now)
+            ctx.cfg.kill_switch_path.touch()
             r = await asked(c)
             paused = (r.status, (await r.json())["error"]["code"])
-            ctx.switches.resume_path("conductor")
+            ctx.cfg.kill_switch_path.unlink()
             # who may undo the hold is unchanged: the device that placed it, and to any other it is unknown (C3.1)
             r = await signed(c, "DELETE", f"/v1/holds/{first['hold_id']}", keyid=other + ".sig", scalar=3, created=NOW)
             unknown = (r.status, (await r.json())["error"]["code"])
@@ -888,7 +891,7 @@ def test_a_second_devices_digest_is_answered_with_the_standing_hold(tmp_path):
             return first, second, paused, unknown, held
     first, second, paused, unknown, held = run(go())
     assert second == first and second["due_at"] == ts(NOW + 3)  # the first's due time, not the second's `hold_ms`
-    assert paused == (503, "router_drift") and unknown == (404, "hold_not_found")
+    assert paused == (503, "writes_disabled") and unknown == (404, "hold_not_found")
     assert held == [(first["hold_id"], d, "held")]
     assert digest_holds(ctx) == [(first["hold_id"], d, "cancelled")] and sends(ctx) == []
     # each call is recorded as `digest`, with its own device and signature; the second names the hold it was given
@@ -898,7 +901,7 @@ def test_a_second_devices_digest_is_answered_with_the_standing_hold(tmp_path):
                                          ("accepted", other, first["hold_id"], True, "nix-steward")]
     assert given["target"] == STEWARD_CHAT and all(given[k] for k in SIG_KEYS)
     assert given["signature"] != placed["signature"]
-    assert (refused["verdict"], refused["code"], refused["device_id"]) == ("refused", "router_drift", other)
+    assert (refused["verdict"], refused["code"], refused["device_id"]) == ("refused", "writes_disabled", other)
 
 
 def test_a_digest_after_the_first_fell_due_places_its_own(tmp_path):
@@ -987,15 +990,17 @@ def test_steward_calls_meet_the_conductor_paths_switches_and_spend_typed_tokens(
         return r.status
     async def go():
         async with client_for(build_app(ctx)) as c:
-            ctx.switches.pause_path("conductor", "router_drift", float(NOW))
+            # amended for the coordinator's ruling of 2026-12-02 (J99): the path's pause refuses none of them now,
+            # the gateway typing the line itself; the kill switch does
+            ctx.cfg.kill_switch_path.touch()
             r = await post(c, d, path, payload)
             paused = (r.status, (await r.json())["error"]["code"])
-            ctx.switches.resume_path("conductor")
+            ctx.cfg.kill_switch_path.unlink()
             statuses = [await held(c) for _ in range(6)]
             r = await post(c, d, path, payload)
             return paused, statuses, (await r.json())["error"]["code"]
     paused, statuses, last = run(go())
-    assert paused == (503, "router_drift") and statuses == [202] * 5 + [429] and last == "device_rate"
+    assert paused == (503, "writes_disabled") and statuses == [202] * 5 + [429] and last == "device_rate"
 
 
 def test_undo_needs_a_steward_a_decision_of_its_own_and_a_confirmation(tmp_path):
@@ -2008,12 +2013,15 @@ def test_a_conductor_route_write_meets_the_copys_files_at_the_call(tmp_path):
                                                              "confirmed": True, "hold_ms": 0}),
                                   ("/v1/stewards/nix-steward/digest", {"hold_ms": 0}),
                                   ("/v1/decisions/nix-steward/D-1/undo", {"confirmed": True, "hold_ms": 0})):
-                r = await post(c, d, path, payload)
+                r = await post(c, d, path, {**payload, "hold_ms": 3000})
                 body = await r.json()
-                got.append((r.status, body["error"]["code"], body["error"]["args"]))
+                got.append((r.status, (body.get("error") or {}).get("code"), (body.get("error") or {}).get("args")))
             return got
-    assert run(go()) == [(503, "router_drift", {"path": "conductor"})] * 4
-    assert ctx.calls == [] and ctx.db.execute("SELECT COUNT(*) FROM holds").fetchone()[0] == 0
+    # Amended for the coordinator's ruling of 2026-12-02 (J99): More, Drop and Digest are accepted, the gateway
+    # typing each itself when its hold falls due; and the undo of a decision that John did not record himself, as
+    # the fixture's D-1, a steward's default, is refused as it was.
+    assert run(go()) == [(202, None, None)] * 3 + [(503, "router_drift", {"path": "conductor"})]
+    assert ctx.calls == [] and ctx.db.execute("SELECT COUNT(*) FROM holds").fetchone()[0] == 3
 
 
 def test_a_message_meets_the_copys_files_when_its_hold_falls_due_and_goes_by_the_own_way(tmp_path):
@@ -2028,8 +2036,9 @@ def test_a_message_meets_the_copys_files_when_its_hold_falls_due_and_goes_by_the
             ctx.copy = Drifted()  # the copy's files changed after the acceptance
             own_way(ctx)
             await ctx.holds.tick(NOW + 3)
-            # a steward call's send, which only the copy carries, is refused as before
-            return await send(ctx, steward_session(ctx), "nix-4 more", chat_id=STEWARD_CHAT, op="more", item_id=STQ)
+            # a declared poll's label, which only the copy carries, is refused as before (amended for the
+            # coordinator's ruling of 2026-12-02 on J99: a steward's More goes by the own way too now)
+            return await send(ctx, steward_session(ctx), "Yes", chat_id=STEWARD_CHAT, op="answer", item_id="ask:d-1")
     more = run(go())
     (john,) = messages(ctx)
     # Amended for J84: John's message goes by the gateway's own way, with nothing of the copy's.
@@ -2182,7 +2191,9 @@ def hold_end(ctx, hold_id):
 # drops its hold `not_sent`.
 @pytest.mark.parametrize("refusal,code", [
     ("stopped", "session_stopped"), ("error", "session_changed"), ("stopped_before", "session_stopped"),
-    ("paused", "router_drift"), ("no_identity", "session_changed"), ("no_baseline", "session_changed"),
+    # amended for the coordinator's ruling of 2026-12-02 (J99): a path paused after the acceptance is no refusal
+    # any more, the gateway typing the line itself (tests/test_steward_calls.py)
+    ("no_identity", "session_changed"), ("no_baseline", "session_changed"),
     ("not_found", "not_sent"), ("menu_open", "menu")])
 def test_a_steward_call_refused_before_typing_drops_its_hold_not_sent(tmp_path, call, refusal, code):
     ctx, d = setup(tmp_path)
