@@ -472,9 +472,12 @@ A session that the gateway reads natively can have the same box described twice:
 - A new card, or a newly paged question, of a listed Pi or Claude session waits for a reading of that session newer than itself: at most 25 s on hera, 65 s for a remote. If the reading shows the call, the card goes to the history unseen (`superseded`) and the call's item is the one row. If it shows none, the card is shown.
 - A new call's item that a tap answers is shown at once. One that only the terminal answers waits for the scanner's next pass (75 s at most) where an approved router could answer a card of it.
 - A row that is shown and can be answered is not replaced. A card asked again keeps its place from its first version.
+- Nothing waits for a host that the reader has failed to read for five minutes (Health's `pi-unread-<host>`): its cards are shown at once, since nothing will claim them.
 - Nothing waits for a session whose record the reader does not find, which is every fixture session of the development fleet: the fleet's cards appear as fast as before.
 
 To see it: questions closed `superseded` in the store's `items` should now have never had a non-null `stream` in the event log.
+
+Each `item` event that a sync or the stream serves also says what changed: `changed`, the item's keys that differ from the version before (the contracts' C2.1), `null` for a new item, `[]` where nothing shown differs. The page can so tell a version that changes a row from one that only re-serves it. Nothing of it is stored, and the store's schema is as it was.
 
 ## Answering a Pi session's question from the inbox
 
