@@ -1338,7 +1338,12 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(text).toContain("shut: () => over.shut(),");
     expect(text).toMatch(/send: \(\) => \{\n\s+const standing = over\.standing;\n\s+return standing !== null && send\(standing\);\n\s+\},/);
     expect(text.match(/onSend=\{\(\) => void send\(open\)\}/g)).toHaveLength(2);
-    expect(text.match(/void afterText\(which, which\.text\.send\(\)\);|void sendLetter\(which\);/g)).toHaveLength(2);
+    expect(text.match(/void afterText\(which, textOut\(which\), which\.text\.send\(\)\);|void sendLetter\(which\);/g)).toHaveLength(2);
+    // The model is told of a text sheet's Send before the sheet makes it, where the sheet will send, and of a Send that came to nothing held (John's word of
+    // 2026-12-02; screenModel.test.ts holds what each does).
+    expect(text).toContain("if (sends) current?.sheetSending(open.itemId);");
+    expect(text).toContain("if (told) current?.sheetUnsent(open.itemId);");
+    expect(text).toContain("onCommand={(yes) => void afterText(open, yes && textOut(open), open.text.answerCommand(yes))}");
     // An answer given through a sheet is the model's: the letter sheet's Send is its answer with a condition, and it is told how a text sheet ended, with the item the sheet was opened on (screenModel.test.ts holds what each does).
     expect(text).toContain("new Condition({ answer: (version, key, letterCondition) => current.answerWithCondition(version, key, letterCondition) }, versionNow, session.letters);");
     expect(text).toContain("current?.sheetEnded(open.itemId, ended, open.text.chatId);");

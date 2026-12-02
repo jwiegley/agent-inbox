@@ -457,10 +457,25 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // as answered and goes on from it where hera holds the write (S6.5, S6.9);
   // and the chat hera named for a No, then chat it holds is pushed. A sheet
   // John closed meanwhile pushes nothing, and is left to the strip.
-  const afterText = async (open: OpenText, sent: Promise<void>): Promise<void> => {
+  //
+  // And the model is told of the Send before the sheet makes it, where the
+  // sheet will send by its own rule (sheets.ts, `#send`): the item is then
+  // the one he acted on in the drawing the flow's mark brings, and the panel
+  // keeps its bar while hera is asked (the model's `sheetSending`). A Send
+  // that came to nothing held takes that back (`sheetUnsent`).
+  const textOut = (open: OpenText): boolean => {
+    const state = open.text.state.get();
+    const sends = !state.sending && state.closed === null && state.text !== "";
+    if (sends) current?.sheetSending(open.itemId);
+    return sends;
+  };
+  const afterText = async (open: OpenText, told: boolean, sent: Promise<void>): Promise<void> => {
     await sent;
     const ended = open.text.state.get().closed;
-    if (ended === null) return;
+    if (ended === null) {
+      if (told) current?.sheetUnsent(open.itemId);
+      return;
+    }
     const stillOpen = over.isOpen(open);
     if (stillOpen) over.close();
     current?.sheetEnded(open.itemId, ended, open.text.chatId);
@@ -482,7 +497,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     switch (which.kind) {
       case "reply":
       case "no-then-chat":
-        void afterText(which, which.text.send());
+        void afterText(which, textOut(which), which.text.send());
         return true;
       case "condition":
         void sendLetter(which);
@@ -747,7 +762,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
       case "reply":
       case "no-then-chat":
         return <ReplySheet kind={open.kind} sheet={open.text} question={question} opener={open.opener} onSend={() => void send(open)}
-          onCommand={(yes) => void afterText(open, open.text.answerCommand(yes))} onCancel={closeSheet} />;
+          onCommand={(yes) => void afterText(open, yes && textOut(open), open.text.answerCommand(yes))} onCancel={closeSheet} />;
       case "condition":
         return <ConditionSheet sheet={open.condition} question={question} options={view?.shown?.item.options ?? []} opener={open.opener}
           onSend={() => void send(open)} onCancel={closeSheet} />;

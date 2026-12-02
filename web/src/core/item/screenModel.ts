@@ -328,6 +328,10 @@ export class ItemScreenModel {
   #stepped: string | null = null;
   // The item on screen that John made a write on, which stays there for it: Next is offered on it once its bar offers no answer.
   #stood: string | null = null;
+  // The item a text sheet's Send is out for, from its press until the screen says what the Send came to (`sheetSending`).
+  #sheetOut: string | null = null;
+  // The item whose write he undid, while it still stands as the one he acted on: until it is his to answer again (`undo`).
+  #undone: string | null = null;
   // The items he went on from by Next while his write to each was still out: the walk passes over them until the flow has made it.
   readonly #left = new Set<string>();
   // The bar last drawn with controls, of the item it was drawn for: what the screen keeps in place once he has acted on that item (`view.kept`).
@@ -442,6 +446,11 @@ export class ItemScreenModel {
     if (armed === null) this.#armed = null;
     const counts = this.#session.counts;
     const bar = screen?.bar.type;
+    // The item whose write he undid is the one he acted on no longer once its bar is no line: once hera's word that it is his to answer again has come.
+    if (this.#undone !== null && (this.#undone !== id || (bar !== "settled" && bar !== "resolved"))) {
+      if (this.#stood === this.#undone) this.#stood = null;
+      this.#undone = null;
+    }
     // A bar with controls is noted as it is drawn; the item he acted on keeps it in place while its own bar is a line.
     if (id === null || this.#live?.id !== id) this.#live = null;
     if (id !== null && screen !== null && (bar === "options" || bar === "stewardNotReady" || bar === "needsPane"))
@@ -816,10 +825,41 @@ export class ItemScreenModel {
   // it, nor for an item that is no longer the one shown. (`chatId` says
   // which of the two sheets ended, and moves nothing any more.)
   sheetEnded(itemId: string, ended: "sent" | "uncertain", _chatId: string | null): void {
-    if (this.#closed || ended !== "sent" || itemId !== this.#pager.current) return;
+    if (ended !== "sent") return this.sheetUnsent(itemId);
+    if (this.#sheetOut === itemId) this.#sheetOut = null;
+    if (this.#closed || itemId !== this.#pager.current) return;
     this.#written = itemId;
     this.#stood = itemId;
     void this.#closeAnswered(itemId, null, null);
+    this.refresh();
+  }
+
+  // A text sheet's Send was pressed on the item `itemId`, and the sheet sends
+  // (John's word of 2026-12-02: the page flickers as he presses its
+  // buttons). The item is the one he acted on from the press, as an option's
+  // tap makes it (`#made`), and not only once hera has answered: the flow
+  // marks the item as its call begins, and the drawing that mark brings
+  // then keeps the bar he pressed on in its place, under the line of the
+  // Send. Left until hera's answer, that drawing laid the panel out without
+  // its bar, its options listed above it and all under them moved, for as
+  // long as hera took, and the answer laid it out again. The screen says so
+  // before the sheet sends, and says what the Send came to (`sheetEnded`,
+  // `sheetUnsent`). Nothing for an item that is not the one shown.
+  sheetSending(itemId: string): void {
+    if (this.#closed || itemId !== this.#pager.current) return;
+    this.#sheetOut = itemId;
+    this.#stood = itemId;
+  }
+
+  // The Send that `sheetSending` told of came to nothing hera holds: refused,
+  // with the sheet open on its line, never sent, or ended with the device
+  // unable to tell. The item is no longer the one he acted on by that Send,
+  // and the screen is drawn as it stands.
+  sheetUnsent(itemId: string): void {
+    if (this.#sheetOut !== itemId) return;
+    this.#sheetOut = null;
+    if (this.#closed || this.#stood !== itemId) return;
+    this.#stood = null;
     this.refresh();
   }
 
@@ -838,8 +878,10 @@ export class ItemScreenModel {
     // A form's step he took back is answered no longer: what its item changes to next is his to take.
     if (target === this.#stepping) this.#stepping = null;
     if (target === this.#stepped) this.#stepped = null;
-    // And the item he acted on is his to answer again where it stands.
-    if (target === this.#stood) this.#stood = null;
+    // And the item he acted on is his to answer again where it stands: from the drawing in which it is, and not from this one. hera's cancelling of the hold
+    // is heard here before the item comes back to the stream, a moment apart, and a drawing between the two would lay the panel out without the bar it
+    // kept, on the line of the answer that is no more, and the next would lay it out again (`refresh` lets go of it).
+    if (target === this.#stood) this.#undone = target;
     const item = this.#session.stored(target);
     if (item !== null && item.kind !== "chat") this.#pager.returnTo(target);
     this.refresh();
