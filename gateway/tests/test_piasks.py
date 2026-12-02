@@ -550,10 +550,13 @@ def test_a_card_that_the_router_raises_while_the_calls_item_stands_is_never_in_t
     assert "qna:00000000cccc" not in shown and state_of(ctx) == ("open", "blocking", None)
     tick(ctx, engine, T0 + 10, pending(), router_rows=[row])         # and it stays so while the row is pending
     assert state_of(ctx, "qna:00000000cccc")[2] == "superseded" and len(open_items(ctx.db)) == 1
-    # Only this tick's reading of the same call, pending, refuses a card: where the reader proves nothing of the
-    # session, or the call is answered and its item not yet withdrawn, the card is registered as any card is.
-    for at, reading, first in ((T0 + 20, unknown("remote-failed"), "open"), (T0 + 40, None, "open"),
-                               (T0 + 60, NONE, "open"),
+    # Amended for the coordinator's ruling of 2026-12-02 (John's J90: an answered question does not come back).
+    # Until then only this tick's reading of the same call, pending, refused a card: where the reader proved
+    # nothing of the session, or the call was answered and its item not yet withdrawn, the card was registered as
+    # any card is, and so a card whose call John had just answered was shown. This row was made while the call's
+    # item stood, so it is that call's copy whatever the reading says now (`NativeAsks._copy_of_call`).
+    for at, reading, first in ((T0 + 20, unknown("remote-failed"), "resolved_elsewhere"),
+                               (T0 + 40, None, "resolved_elsewhere"), (T0 + 60, NONE, "resolved_elsewhere"),
                                # A reading newer than the card that shows another call pending: the card's box is
                                # that call's, whose item is the row, and the card is never in the stream (J91).
                                (T0 + 80, pending(dataclasses.replace(ASKED, call_id="call_2")), "resolved_elsewhere")):

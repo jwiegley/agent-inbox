@@ -28,6 +28,13 @@ the director's scanner read it. One of the two is the row (`_card_is_row`):
   comes back; a reading older than that may be of the box that the card's own answer has since closed, and brings
   nothing.
 
+**An answered question does not come back** (John's J90; the coordinator's ruling of 2026-12-02; C8.13). A new card
+whose row the router made while a call's own item of its session stood is that call's late copy (`_copy_of_call`):
+it is stored closed, `superseded`, and is never in the stream, whether the call is pending still or was answered
+since. The two rules above ask for a reading that shows the call pending when the card is judged; a card that waited
+out its bound, as every Claude menu's does for a join that no copy gives, was judged after John had answered, and was
+shown. The stored item stays after its call is answered, and says whose box the row was.
+
 The scanner's own page of the box, a question's `page:` item of the session, cannot be answered and says less, so it
 closes `superseded` while the call's item stands. Where the scanner pages the box as a prose question, which the
 engine would fold into the session's chat (CC-9), the page is folded nowhere while a reading shows a call of the
@@ -68,6 +75,7 @@ pages that were a call's box, without which one pass begun before an answer may 
 import copy
 import json
 
+from agent_inbox.clock import parse_ts
 from agent_inbox.lifecycle import reopen
 from agent_inbox.logrule import log_event
 from agent_inbox.formsteps import Progress, read_forms
@@ -154,6 +162,17 @@ def _card_is_row(native: dict, cards: list[dict], *, standing: bool = True) -> b
     if not standing and any(_answers(card) and card["stream"] is not None for card in cards):
         return True
     return not _answers(native) and any(_answers(card) for card in cards)
+
+
+def _stood_at(call: dict, at: float) -> bool:
+    """Whether `call`, a call's own item as the store holds it, stood at `at` or closed only after it, and spoke
+    for its box: it stands still, in the stream, in any state, or out of it with John's answer on its way or kept
+    (`_ON_ITS_WAY`); or it closed, its reason stamped at or after `at`. But never one that closed `superseded`:
+    it gave way to a card that was the row of its box, and says nothing of whose box a card's is."""
+    if call["stream"] is not None or call["state"] in _ON_ITS_WAY:
+        return True
+    reason = call["reason"]
+    return reason is not None and reason["code"] != "superseded" and parse_ts(reason["at"]) >= at
 
 
 def _merged(stored: dict | None, item: dict) -> dict:
@@ -432,6 +451,43 @@ class NativeAsks:
             is_native(item) and item["id"] == pending[0] and item["asker"]["session_id"] == session_id
             and ((item["stream"] is not None and item["state"] == "open") or item["state"] in _ON_ITS_WAY)
             and not _card_is_row(item, [card]) for item in open_items(self.ctx.db))
+
+    def _copy_of_call(self, card: dict, made: float) -> bool:
+        """Whether `card`, a new router card as it is shaped, whose row the router made at `made`, is the late
+        copy of a call's box whose own item the store holds: an item of the card's session stood when the row was
+        made, begun at or before `made` and either standing still, in the stream or with John's answer on its way
+        or kept, or closed at or after `made`; it shows as many options as the card and the same question's index;
+        and it, not the card, is the row of the box (`_card_is_row`). Such a card is stored closed at its
+        registration, `superseded`, and is never in the stream (`Engine._register_card`), whether the call is
+        pending still or was answered since.
+
+        That last is what `_row_before` and `_call_claims` cannot say, since each asks for a reading that shows
+        the call pending now: a card that waited out its bound for a transcript join that no copy gives, as every
+        Claude menu's does with none approved, came to be judged after John had answered the call, was claimed by
+        nothing, and was shown: an answered question back to be answered again (John's J90; the coordinator's
+        ruling of 2026-12-02). The stored item stays after its call is answered, and says whose box the row was.
+
+        A card that differs from the call's item in any of these is a new question and is shown as before: a row
+        made after the item closed, another count of options, another question's index, or a box whose row the
+        card is. A card that no join has placed in a form names the index 0, so of a form's steps only the one
+        that the item shows at that index is taken for its copy."""
+        session_id = card["asker"]["session_id"]
+        if session_id is None:
+            return False
+        rows = self.ctx.db.execute("SELECT data FROM items WHERE session_id = ? AND id >= 'page:' AND id < 'page;'",
+                                   (session_id,)).fetchall()
+        for row in rows:
+            call = json.loads(row["data"])
+            if not is_native(call) or parse_ts(call["since"]) > made or not _stood_at(call, made):
+                continue
+            if len(call["options"] or ()) != len(card["options"] or ()):
+                continue
+            if (call["native"].get("question_index") or 0) != (card["native"].get("question_index") or 0):
+                continue
+            if not _card_is_row(call, [card]):
+                log_event("piasks.card_is_copy", card=card["id"], call=call["id"], state=call["state"])
+                return True
+        return False
 
     def _native_evidence(self, snap: Snapshot) -> list[dict]:
         """Rule 13: each call's item that is `open` in the stream, or whose answer is kept for another try or

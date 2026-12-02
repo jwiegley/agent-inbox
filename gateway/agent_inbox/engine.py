@@ -615,7 +615,9 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         (`declared.asked_since`), is the router's sight of the declared question: it is stored closed,
         `resolved_elsewhere`, `superseded`, straight into the history, and noted for nothing (C8.12, "One wait, one
         row"). And so is a new card of a session whose own call's item stands and is the row of the box
-        (`NativeAsks._row_before`; C8.13, "One row, not two"): it never enters the stream."""
+        (`NativeAsks._row_before`; C8.13, "One row, not two"): it never enters the stream. Nor does one whose row
+        the router made while such an item stood, though its call was answered before the card came to be judged
+        (`NativeAsks._copy_of_call`; C8.13, "An answered question does not come back")."""
         card = self._card(row)
         row = dataclasses.replace(row, snapshot=card.snapshot)
         source, _ = classify(row.snapshot)
@@ -658,7 +660,8 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
             item["native"].update(question_index=stored["native"]["question_index"],
                                   tool_use_id=stored["native"]["tool_use_id"])
         if own and ((source == "prose-yesno" and _asked_before(self.ctx.db, row)) or self._row_before(item)
-                    or self._call_claims(item, session, row.created, snap)):
+                    or self._call_claims(item, session, row.created, snap)
+                    or self._copy_of_call(item, row.created)):
             self._store(close(item, "resolved_elsewhere", "superseded", snap.now, self.ctx.cfg.tz,
                               reach=self._reach(item)), None, snap.now)
             return

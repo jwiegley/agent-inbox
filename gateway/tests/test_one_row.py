@@ -215,3 +215,140 @@ def test_a_question_that_the_scanner_pages_of_a_session_with_no_call_is_shown_on
     assert open_items(ctx.db) == []
     tick(ctx, engine, T0 + 105, NONE, sessions={SID: dataclasses.replace(PI, substate=None)}, state=paged(1, NEXT_PAGE))
     assert [item["id"].split(":")[0] for item in open_items(ctx.db)] == ["chat"]  # a prose question, in its chat
+
+
+# An answered question does not come back (John's J90; the coordinator's ruling of 2026-12-02 on J111). Three cards
+# reached John on 2026-12-02 that were the router's late copies of his own sessions' `AskUserQuestion` calls, each
+# already answered: the row was made 10 to 66 s after the call opened, the card was held back for its bound, and
+# by the time the gateway decided the call was pending no more, so nothing claimed the card and it was shown. A
+# card whose row was made while a call's item of its session stood is that call's copy, and is never shown.
+
+from agent_inbox.lifecycle import close as close_item  # noqa: E402
+from agent_inbox.store import put_item  # noqa: E402
+from tests import test_claudeasks as claude  # noqa: E402
+
+COPY = "qna:00000000dddd"
+DIALOG = {"body": "", "question": "Which store?", "options": {"1": "SQLite", "2": "Postgres"}, "selected": 1,
+          "tool": "claude", "fingerprint": "d" * 64}                 # the same dialog as the scanner reads it
+OPENED = T0                                                          # the call's own item is first read at T0
+
+
+def copy_row(created, snapshot=DIALOG, **more):
+    return RouterRow(**router_row(id="00000000dddd", location="local/claude-work", snapshot=snapshot,
+                                  created=created, identity={"session": SID, "tool": "claude"}, **more))
+
+
+def asked_and_read(tmp_path, sessions=None):
+    """A Claude session whose `AskUserQuestion` call the gateway has read and shown: its engine."""
+    ctx, engine = claude.engine_of(tmp_path)
+    more = {} if sessions is None else {"sessions": sessions}
+    claude.step(ctx, engine, OPENED, claude.pending(), **more)
+    assert state_of(ctx, claude.ID) == ("open", "blocking", None)
+    return ctx, engine, more
+
+
+def until(ctx, engine, start, end, reading, rows, more, every=5):
+    """A tick every `every` seconds from `start` to `end`, both among them."""
+    at = start
+    while at <= end:
+        claude.step(ctx, engine, at, reading, router_rows=rows, **more)
+        at += every
+
+
+def test_a_card_made_while_its_call_stood_is_not_shown_once_the_call_was_answered_at_the_terminal(tmp_path):
+    # hera, 13:04 PST: the call opened, its row was made 25 s later, John answered at the terminal 14 s after that,
+    # and the card was shown 21 s after his answer.
+    ctx, engine, more = asked_and_read(tmp_path)
+    rows = [copy_row(OPENED + 25)]
+    until(ctx, engine, OPENED + 30, OPENED + 35, claude.pending(), rows, more)   # seen, and held back
+    assert get_item(ctx.db, COPY) is None
+    until(ctx, engine, OPENED + 40, OPENED + 30 + piasks.SETTLE_LOCAL_S + 10, NONE, rows, more)   # answered at :39
+    assert state_of(ctx, claude.ID) == ("resolved_elsewhere", None, "answered_in_pane")
+    assert state_of(ctx, COPY) == ("resolved_elsewhere", None, "superseded")
+    assert shown(ctx) == [claude.ID]                                 # the question was in the stream once, as its call
+
+
+def test_a_card_made_while_its_call_stood_is_not_shown_once_the_inbox_itself_answered_the_call(tmp_path):
+    # delphi, 09:21 PST: John answered from the app; 26 s later the card of the same question was shown.
+    far = {SID: dataclasses.replace(claude.CLAUDE, host="clio", remote="clio")}
+    ctx, engine, more = asked_and_read(tmp_path, far)
+    rows = [copy_row(OPENED + 10)]
+    until(ctx, engine, OPENED + 45, OPENED + 70, claude.pending(), rows, more)
+    assert get_item(ctx.db, COPY) is None
+    answered = close_item(get_item(ctx.db, claude.ID), "answered", "answered", OPENED + 82, ctx.cfg.tz, key="1", secs=3)
+    put_item(ctx.db, answered, OPENED + 82, ctx.tag_key)             # the gateway typed his answer into the box
+    until(ctx, engine, OPENED + 85, OPENED + 45 + piasks.SETTLE_REMOTE_S + 10, NONE, rows, more)
+    assert state_of(ctx, COPY) == ("resolved_elsewhere", None, "superseded") and shown(ctx) == [claude.ID]
+
+
+def test_a_card_made_after_its_sessions_call_was_answered_is_a_new_question_and_is_shown(tmp_path):
+    ctx, engine, more = asked_and_read(tmp_path)
+    until(ctx, engine, OPENED + 5, OPENED + 10, NONE, [], more)      # answered at the terminal
+    assert state_of(ctx, claude.ID)[0] == "resolved_elsewhere"
+    rows = [copy_row(OPENED + 20)]                                   # a row made after that: another box
+    until(ctx, engine, OPENED + 25, OPENED + 25 + piasks.SETTLE_LOCAL_S + 5, NONE, rows, more)
+    assert state_of(ctx, COPY) == ("open", "blocking", None) and shown(ctx) == [claude.ID, COPY]
+
+
+@pytest.mark.parametrize("snapshot", [
+    {**DIALOG, "options": {"1": "SQLite", "2": "Postgres", "3": "Neither"}},      # another count of options
+])
+def test_a_card_that_does_not_match_the_call_is_a_new_question_and_is_shown(tmp_path, snapshot):
+    ctx, engine, more = asked_and_read(tmp_path)
+    rows = [copy_row(OPENED + 25, snapshot)]
+    until(ctx, engine, OPENED + 30, OPENED + 35, claude.pending(), rows, more)
+    until(ctx, engine, OPENED + 40, OPENED + 30 + piasks.SETTLE_LOCAL_S + 10, NONE, rows, more)
+    assert state_of(ctx, COPY) == ("open", "blocking", None)
+
+
+def test_a_card_whose_question_index_is_another_is_a_new_question_and_is_shown(tmp_path):
+    ctx, engine, more = asked_and_read(tmp_path)
+    stored = get_item(ctx.db, claude.ID)                             # the call's item shows its second question
+    put_item(ctx.db, {**stored, "native": {**stored["native"], "question_index": 1}}, OPENED + 1, ctx.tag_key)
+    until(ctx, engine, OPENED + 5, OPENED + 10, NONE, [], more)      # and is answered at the terminal
+    put_item(ctx.db, {**get_item(ctx.db, claude.ID), "native": {**stored["native"], "question_index": 1}},
+             OPENED + 11, ctx.tag_key)
+    rows = [copy_row(OPENED + 4)]                                    # a row made while it stood, of no step known
+    until(ctx, engine, OPENED + 15, OPENED + 15 + piasks.SETTLE_LOCAL_S + 5, NONE, rows, more)
+    assert state_of(ctx, COPY) == ("open", "blocking", None)
+
+
+@pytest.mark.parametrize("state,stream", [("refused", "blocking"), ("uncertain", "blocking"), ("delivering", None),
+                                          ("undelivered", None)])
+def test_a_card_stays_hidden_while_the_calls_item_or_its_notice_still_speaks_for_the_question(tmp_path, state, stream):
+    # The call's own item is refused or uncertain in its run, or John's answer to it is kept or was not delivered:
+    # the question is that item's to show, and the card of the same box is its copy.
+    ctx, engine, more = asked_and_read(tmp_path)
+    stored = get_item(ctx.db, claude.ID)
+    put_item(ctx.db, {**stored, "state": state, "stream": stream}, OPENED + 20, ctx.tag_key)
+    rows = [copy_row(OPENED + 25)]
+    # with no reading at all the card waits its bound, and then its join's: it is judged after both
+    until(ctx, engine, OPENED + 30, OPENED + 30 + 2 * piasks.SETTLE_LOCAL_S + 5, None, rows, more)
+    assert state_of(ctx, COPY) == ("resolved_elsewhere", None, "superseded") and COPY not in shown(ctx)
+
+
+def test_a_form_steps_row_is_its_calls_copy_only_at_the_step_that_the_item_shows(tmp_path):
+    # A call of several questions has a row of the router's for each step (C8.18). With no join a card names no
+    # step, the index 0: the row of the step that the item shows at that index is its copy. Any other step's is
+    # shown as before (the test of another question's index, above).
+    ctx, engine, more = asked_and_read(tmp_path)
+    stored = get_item(ctx.db, claude.ID)
+    form = {**stored, "form": {"step": 1, "steps": 3, "review": False},
+            "native": {**stored["native"], "question_index": 0}}
+    put_item(ctx.db, form, OPENED + 1, ctx.tag_key)                  # the item of a form, at its first step
+    answered = close_item(form, "resolved_elsewhere", "answered_in_pane", OPENED + 12, ctx.cfg.tz, variant=1, key="1")
+    put_item(ctx.db, answered, OPENED + 12, ctx.tag_key)             # answered at the terminal
+    rows = [copy_row(OPENED + 4)]                                    # the first step's row, made while it stood
+    until(ctx, engine, OPENED + 15, OPENED + 15 + piasks.SETTLE_LOCAL_S + 5, NONE, rows, more)
+    assert state_of(ctx, COPY) == ("resolved_elsewhere", None, "superseded") and COPY not in shown(ctx)
+
+
+def test_a_calls_item_that_gave_way_to_a_card_hides_no_card(tmp_path):
+    # The call's item closed `superseded`: a card was the row of its box. It no longer speaks for the question,
+    # so a card of that box is shown as before, or the question would be in neither row.
+    ctx, engine, more = asked_and_read(tmp_path)
+    gave_way = close_item(get_item(ctx.db, claude.ID), "resolved_elsewhere", "superseded", OPENED + 30, ctx.cfg.tz)
+    put_item(ctx.db, gave_way, OPENED + 30, ctx.tag_key)
+    rows = [copy_row(OPENED + 25)]
+    until(ctx, engine, OPENED + 35, OPENED + 35 + 2 * piasks.SETTLE_LOCAL_S + 5, None, rows, more)
+    assert state_of(ctx, COPY) == ("open", "blocking", None)
