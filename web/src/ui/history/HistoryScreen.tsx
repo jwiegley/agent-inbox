@@ -207,7 +207,13 @@ export function HistoryScreen({ session, layout, hidden, now, timeZone, push: pu
   // front: then it is told the place, the selected row's id and the offset
   // of the list's scroller, which is the frame's, and keeps the search
   // beside it. The scroller is read here, while the list still stands in it.
-  useEffect(() => {
+  //
+  // The model is told as the screen's first drawing is committed, before the
+  // browser paints it: the read it then begins says at once that pages are
+  // on their way, and the first painted list is drawn knowing so, with no
+  // footer where the rows will come to stand (core's historyScreen; John's
+  // word of 2026-12-02: things jump around when an update comes).
+  useLayoutEffect(() => {
     void history.show();
     return () => history.hide(pushing.current ? { selected: selection.selected.get(), offset: list.current?.closest(".scroll")?.scrollTop ?? 0 } : undefined);
   }, [history]);

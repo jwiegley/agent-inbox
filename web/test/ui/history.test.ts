@@ -389,8 +389,10 @@ describe("the History's screen: its wiring", () => {
   // J53 (W7's Task 48): the screen that goes tells the model where it stood, the selected row's id and its scroller's offset, where it
   // pushed the screen that came in front itself, and nothing otherwise: a History left by the navigation, a key or a link drops its search.
   it("theScreenShowsTheModelWhileItStandsAndHidesItWhenItGoes", () => {
+    // The model is told as the first drawing is committed, before the browser paints it, so that the first painted list knows that pages are on their
+    // way (John's word of 2026-12-02; screen.test.ts holds what the list then leaves out).
     expect(screen).toContain([
-      "  useEffect(() => {",
+      "  useLayoutEffect(() => {",
       "    void history.show();",
       "    return () => history.hide(pushing.current ? { selected: selection.selected.get(), offset: list.current?.closest(\".scroll\")?.scrollTop ?? 0 } : undefined);",
       "  }, [history]);",

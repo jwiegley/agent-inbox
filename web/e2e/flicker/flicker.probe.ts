@@ -218,7 +218,7 @@ test("theStreamsFilterItsRefreshAndTheFiveEntries", async ({ fresh, guard, brows
   const clear = page.getByTestId("filter-clear");
   if (await clear.isVisible().catch(() => false)) await window(page, info, "clear the filter", { on: clear, act: () => clear.click() });
   await window(page, info, "Refresh, with no filter", { on: refresh, act: () => refresh.click() });
-  for (const entry of ["nav-fleet", "nav-history", "nav-health", "nav-settings", "nav-stream", "nav-fleet", "nav-stream"]) {
+  for (const entry of ["nav-fleet", "nav-history", "nav-health", "nav-settings", "nav-stream", "nav-fleet", "nav-history", "nav-stream"]) {
     const control = page.getByTestId(entry);
     await window(page, info, "go to " + entry.slice("nav-".length), { on: control, act: () => control.click(), ms: 3_500 });
   }

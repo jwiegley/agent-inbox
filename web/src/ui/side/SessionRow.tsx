@@ -73,11 +73,16 @@ export function SessionRow({ row, selected, timeZone, onOpen }: SessionRowProps)
               {row.roleMark !== null && <span class="row-mark" data-testid="session-mark">{row.roleMark}</span>}
             </span>
             <span class="row-line" data-testid="session-reason">{row.reason}</span>
-            {row.last !== null && (
-              <span class={row.lastGrey ? "fleet-last row-host" : "fleet-last"} data-testid="session-last" data-grey={flag(row.lastGrey)}>
-                <span class="row-line">{row.last}</span>
-              </span>
-            )}
+            {/* The room of the last line is the row's always, two lines of it, with the line or without: the line comes with the on-screen read's
+                answer, some time after the row, and changes as the session goes on, and a row that grew by it moved every row under it (John's word
+                of 2026-12-02: when an update comes things jump around). */}
+            <span class="fleet-last-room">
+              {row.last !== null && (
+                <span class={row.lastGrey ? "fleet-last row-host" : "fleet-last"} data-testid="session-last" data-grey={flag(row.lastGrey)}>
+                  <span class="row-line">{row.last}</span>
+                </span>
+              )}
+            </span>
             {row.lastAsOf !== null && <span class="row-mark" data-testid="session-last-as-of">{row.lastAsOf}</span>}
             {row.asOf !== null && <span class="row-mark" data-testid="session-as-of">{row.asOf}</span>}
           </span>

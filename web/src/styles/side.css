@@ -126,6 +126,18 @@
   row-gap: var(--s-1);
 }
 
+/* The room of a session's last line (SessionRow.tsx): what it is doing, or
+   what it last said, which the on-screen read brings a moment after the row
+   and changes as the session goes on. A line is cut at two lines of the
+   row's type (base.css, .row-line), and the room is those two lines always,
+   with one line in it, with two or with none, so that no row is taller or
+   shorter for its line and no row under it moves when the line comes or
+   changes. */
+.fleet-last-room {
+  display: block;
+  min-height: calc(2 * 1.45 * var(--fs-3));
+}
+
 /* A row's name and the mark after it, on one line: the name is cut, the mark keeps its width. */
 .fleet-name {
   display: flex;
