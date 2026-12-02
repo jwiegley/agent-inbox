@@ -299,6 +299,8 @@ export function Row(props: RowProps): VNode {
           {own.options.map((action) => (
             <ActionButton key={actionCode(action)} action={action} busy={controls.busy} off={off} onAct={act} />
           ))}
+          {/* A closed row's one line stands where its option buttons stood: they keep their place and are not shown (base.css). */}
+          {closed && <p class="row-closed-line" data-testid="row-closed-line">{row.line}</p>}
         </div>
       )}
       {controls !== undefined && controls.actions.listed !== null && (
@@ -331,7 +333,8 @@ export function Row(props: RowProps): VNode {
         </div>
       )}
       {controls !== undefined && controls.menuOpen && <RowMenu actions={controls.actions.menu} busy={controls.busy} onAct={menuAct} />}
-      {closed && <p class="row-closed-line" data-testid="row-closed-line">{row.line}</p>}
+      {/* A closed row with no option buttons has its one line over its foot. */}
+      {closed && !(controls !== undefined && own !== null && own.options.length > 0) && <p class="row-closed-line" data-testid="row-closed-line">{row.line}</p>}
     </li>
   );
 }
