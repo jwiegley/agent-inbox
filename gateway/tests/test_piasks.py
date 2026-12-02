@@ -179,10 +179,13 @@ class Readings:
     """What the engine takes of the background reader: its last readings, each with the time of its read."""
 
     def __init__(self):
-        self.now = {}
+        self.now, self.down = {}, {}
 
     def readings(self):
         return dict(self.now)
+
+    def failing(self):
+        return dict(self.down)
 
 
 def listing(at, sessions=None, *, reachable=True, **more):

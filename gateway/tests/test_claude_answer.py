@@ -60,6 +60,9 @@ class Reader:
     def readings(self):
         return dict(self.now)
 
+    def failing(self):
+        return {}
+
 
 class Dialog:
     """A Claude session's pane with the dialog of its open call in it, moved by the keys as the real dialog was

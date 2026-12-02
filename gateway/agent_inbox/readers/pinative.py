@@ -71,6 +71,9 @@ LINE_MOST = 128 * 1024  # a line longer than this is not parsed: what it holds i
 HEADER_MOST = 64 * 1024  # the most of a file's first line that is read
 FILES_MOST = 1024  # the entries of a session's directory that are looked at
 REMOTE_PERIOD_S = 30.0  # a remote's sessions are read this often: one ssh command a host
+# C8.13: a remote whose command has failed for this long is unread: Health raises its notice (`pi-unread-<host>`), and
+# no card or page of its sessions waits for a reading that will not come (`piasks.NativeAsks._awaits_reading`)
+UNREAD_AFTER_S = 300.0
 # The most bytes that are taken of what one remote command prints: past it the command is killed, and the round
 # has failed. A session's part is its tail and its first line as JSON strings, which is their bytes and some more for
 # each quote, backslash and line: at the most twice their bytes, by which a command's sessions are chosen so that

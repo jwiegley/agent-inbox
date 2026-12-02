@@ -74,6 +74,9 @@ class Reader:
     def readings(self):
         return dict(self.now)
 
+    def failing(self):
+        return {}
+
 
 class Pane:
     """A Pi session's pane with pi-ask-user's box in it, moved by the keys as the box's own handler moves it

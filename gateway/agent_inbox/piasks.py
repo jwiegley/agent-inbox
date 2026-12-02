@@ -73,7 +73,7 @@ from agent_inbox.logrule import log_event
 from agent_inbox.formsteps import Progress, read_forms
 from agent_inbox.readers import claudenative
 from agent_inbox.readers.catalog import Session
-from agent_inbox.readers.pinative import Reading
+from agent_inbox.readers.pinative import UNREAD_AFTER_S, Reading
 from agent_inbox.shape.claudeask import shape_claude_ask
 from agent_inbox.shape.fleet import halted
 from agent_inbox.shape.piask import native_id, shape_pi_ask
@@ -168,6 +168,7 @@ class NativeAsks:
 
     def _native_begin(self) -> None:
         self._native: dict[str, tuple[Reading, float]] = {}  # this tick's readings, by session id
+        self._unread: dict[str, float] = {}  # the remotes the reader's command is failing for, and since when
         # By session id, while its box has had a router card: None while the card stands, then the time of the
         # tick that first saw it gone.
         self._card_gone_at: dict[str, float | None] = {}
@@ -185,7 +186,8 @@ class NativeAsks:
     def _read_native(self) -> None:
         """Take the reader's readings as they stand, for this tick, before anything is registered, so that the
         cards and the calls' items are judged by one reading; none where the context has no reader, or where it
-        fails."""
+        fails. And with them the remotes that its command is failing for, each with when that began
+        (`PiNative.failing`)."""
         reader = self.ctx.pinative
         self._shaped_calls = None
         try:
@@ -193,6 +195,11 @@ class NativeAsks:
         except Exception as error:
             log_event("piasks.readings_failed", error=type(error).__name__.lower())
             self._native = {}
+        try:
+            self._unread = {} if reader is None else reader.failing()
+        except Exception as error:
+            log_event("piasks.readings_failed", error=type(error).__name__.lower())
+            self._unread = {}
 
     def _awaits_reading(self, key: str, since: float, session: Session | None, now: float) -> bool:
         """Whether something new of `session`'s that the scanner or the router saw at `since`, a card or a page,
@@ -200,8 +207,14 @@ class NativeAsks:
         its session is one that the reader reads, no reading of it that proves anything is newer than `since`,
         and its bound from this gateway's first sight of it has not passed. A session that no reader reads, one
         that the catalog does not list, one whose record the reader does not find at all (`_NO_RECORD`), as a
-        fixture session's of the development fleet, and a gateway with no reader wait for nothing."""
+        fixture session's of the development fleet, and a gateway with no reader wait for nothing. Nor does a
+        session of a host that the reader has failed to read for UNREAD_AFTER_S, Health's `pi-unread-<host>`
+        state: no reading of it is coming, so nothing will claim its box, and its card is shown at first sight."""
         if self.ctx.pinative is None or session is None or session.tool not in _READ_TOOLS:
+            self._waiting_since.pop(key, None)
+            return False
+        unread = self._unread.get(session.host)
+        if unread is not None and now - unread >= UNREAD_AFTER_S:
             self._waiting_since.pop(key, None)
             return False
         reading, at = self._native.get(session.id, (None, 0.0))
