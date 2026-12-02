@@ -5608,9 +5608,21 @@ acts. The page's side:
   switch inside the hold (`agent-inbox disable`), reads the row's line of
   a kept answer with nothing typed and no row to answer again, lifts the
   switch, and reads the line the answer landed on, every box where it
-  was. The notice's screen and its two acts have no case in the browser:
-  the development fleet has no cause that ends an answer's tries at once,
-  and the switch's own tries end after ten minutes.
+  was. The notice's screen and its two acts are held in the browser, in
+  all four projects, by
+  `tryAgainOnTheNoticeOfAnAnswerNotDeliveredDeliversTheSameAnswer` and
+  `answerDifferentlyOnTheNoticeOpensTheQuestionAgainAsAnArrival` of
+  `e2e/stable.spec.ts`: the development fleet ends dev-menu's answers
+  undelivered at once (`dev-fleet set dev-menu undelivered=at_terminal`);
+  the answered row reads `Not delivered: ...` and is no row to answer;
+  the one notice arrives at the list's end; its screen reads the
+  question's words and `Your answer: 1` with the option's label; Try
+  again, with the cause lifted, has the pane typed the same answer, and
+  the screen stays on the notice under `Trying again`; Answer differently
+  leaves the screen on the notice under `Open again: ...`, and the
+  question is a live row once more, beside the item an arrival at the
+  list's end with its closed row where it stood, and takes another
+  answer, which is delivered.
 
 ### The foot band since J95
 
