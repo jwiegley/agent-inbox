@@ -93,6 +93,17 @@ first records its topic's `topic_since`, an answer in flight to a question asked
 `question_gone` by `asked_again` and the question registered afresh, so that when the steward applies the answer, rule 4
 credits it to the pane on the fresh item.
 
+Without the copy, and kept (John's J99 and J90 of 2026-12-01; the contracts' C8.17, C8.21). While no router copy allows
+the conductor path, the app's answer is typed all the same, by the conductor route's own way
+(`executors.conductor.own_way_carries`): the same text, the same row and record, the reply read from the session's own
+record, and the settle above unchanged, by the steward's own word. And an answer of the app's of which nothing was
+typed is no longer given back to be answered again: where the last look could not read the steward's files
+(`steward_unread`), the catalog lists no session of the steward's that is the question's own (`no_session`), or the
+send was refused before a key (its code: `not_sent`, `menu`, `working`, `turn_unsettled`, `session_stopped`,
+`session_changed`), it is kept for another try (`_keep`, `redelivery.keep`), the item `delivering`; a steward that does
+not take the app's answers ends the tries at once, `at_terminal`. A question that its files show decided or changed is
+refused as it was. An answer from a notification is neither typed by the own way nor kept.
+
 An answer from a notification (C7.3, C7.7) is the pseudo device's write: its executor is handed it with `ha` as its
 device, under which its row of `answers`, its `steward-answer` records and its place in `_SENDING` stand, and with no
 signature, since no request of a device's carried it. The item serves it with no device, so each reading here that
@@ -101,6 +112,7 @@ item with C1.5's `Answered {key} from the {via}` (`_applied`)."""
 import json
 import sqlite3
 
+from agent_inbox import redelivery
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import parse_ts, ts
 from agent_inbox.context import Context
@@ -174,11 +186,21 @@ async def _send_answer(ctx: Context, item: dict, answer: dict) -> dict:
     refused = _last_look(_seen(item, now), files, now)
     if refused is not None:
         code, args = refused
+        # Nothing was typed, and nothing says the question changed: the answer is John's still (C8.21). Files that
+        # could not be read are read again at the next try; a steward that does not take the app's answers is one
+        # to answer at its terminal, which no waiting mends.
+        unread = files is None or files.ledger is None
+        kept = _keep(ctx, item["id"], answer, _UNREAD if unread else _AT_TERMINAL, now) if code == "not_sent" else None
+        if kept is not None:
+            return kept
         return _write(ctx, item["id"], answer, line_receipt("refused", code, now, ctx.cfg.tz, **args), "refused", now)
     session = conductor_session(ctx, steward)
     if session is None or session.id != item["asker"]["session_id"]:  # the question's own session, which its digest
         # bound (§4.9), or nothing is typed (the coordinator's ruling on Task 35c, in 40d, carried to the final wave)
         log_event("steward.no_session", target=item["id"], found=session is not None)
+        kept = _keep(ctx, item["id"], answer, _NO_SESSION, now)
+        if kept is not None:
+            return kept
         return _write(ctx, item["id"], answer, line_receipt("refused", "not_sent", now, ctx.cfg.tz), "refused", now)
     send_id = _link(ctx.db, answer)  # nothing is awaited from here to the send's own row
     if send_id is None:  # settled meanwhile, by the engine past its executor's bound or by withdrawal: nothing is typed
@@ -191,8 +213,41 @@ async def _send_answer(ctx: Context, item: dict, answer: dict) -> dict:
                       hold_id=answer.get("hold_id"), send_id=send_id, wanted=lambda db: _unsettled(db, answer),
                       conductor=steward)
     now = ctx.clock.now()
+    if sent["state"] == "refused" and sent["code"] != "router_drift":  # nothing was typed: the answer is John's still
+        kept = _keep(ctx, item["id"], answer, sent["code"] or "not_sent", now, send_id=sent["send_id"])
+        if kept is not None:
+            return kept
     receipt, state = _send_receipt(sent["state"], sent["code"], now, ctx.cfg.tz)
     return _write(ctx, item["id"], answer, receipt, state, now, send_id=sent["send_id"])
+
+
+# C8.21's causes of the steward executor's own, for an answer that it could not type: the steward's files, which
+# its last look could not read or which do not yet say that the steward takes the app's answers; and its session,
+# which the catalog does not list, or lists as another than the question's own.
+_UNREAD, _NO_SESSION, _AT_TERMINAL = "steward_unread", "no_session", "at_terminal"
+
+
+def _keep(ctx: Context, item_id: str, answer: dict, cause: str, now: float, *,
+          send_id: str | None = None) -> dict | None:
+    """Keep the app's `answer`, of which nothing was typed, for another try (`redelivery.keep`; C8.21; John's J90,
+    which J99 asks for a steward's question too), for `cause`: the item `delivering`, out of the stream, the
+    receipt `retrying`, and the `steward-answer` record of the try, its state and code the receipt's; the receipt
+    returned. None, with nothing written, for an answer that is not kept: one from a notification, which is not
+    held and is refused as it was (C7.3), and one whose item no longer holds it in `sending`, which the engine
+    settled meanwhile and whose settle stands (`_write`)."""
+    device_id, answer_id, db = answer["device_id"], answer["answer_id"], ctx.db
+    if device_id == HA_DEVICE:
+        return None
+    with txn(db):
+        stored = get_item(db, item_id)
+        if stored is None or stored["state"] != "sending" or not holds_answer(stored, device_id, answer_id):
+            return None
+        receipt = redelivery.keep(ctx, stored, answer, cause, now)
+        append_audit(db, audit_body("steward-answer", now, request_sig=answer.get("signature"), device_id=device_id,
+                                    answer_id=answer_id, target=item_id, send_id=send_id, state=receipt["state"],
+                                    code=cause), now)
+    ctx.bus.notify()
+    return receipt
 
 
 def _link(db: sqlite3.Connection, answer: dict) -> str | None:

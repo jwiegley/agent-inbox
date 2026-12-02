@@ -76,7 +76,7 @@ from agent_inbox.model import option
 from agent_inbox.readers.catalog import Catalog, parse_session
 from agent_inbox.readers.run import RunResult
 from agent_inbox.routercopy import COPY_KEY
-from agent_inbox.store import get_item, put_item, txn
+from agent_inbox.store import get_item, open_items, put_item, txn
 from tests.fakes import FIXTURES, FakeSources
 from tests.helpers import CTX_NOW, client_for, enrol, signed
 
@@ -177,10 +177,6 @@ def fleet(tmp_path, **kw):
     (without_row, "item_changed", "Not sent: item changed"),  # a ledger read that lacks the question's row
     (lambda ctx: steward_file(ctx, "steward-state.json", '{"text_version": 1, "closed": "20261107T222000Z"}'),
      "item_changed", "Not sent: item changed"),  # the topic closed
-    (lambda ctx: steward_file(ctx, "LEDGER.md", "a ledger caught half written"), "not_sent", "Not sent"),
-    (lambda ctx: steward_file(ctx, "steward-state.json", '{"text_version": 0}'), "not_sent", "Not sent"),  # the gate
-    (lambda ctx: steward_file(ctx, "CLAUDE.md", "# Steward\n"), "not_sent", "Not sent"),  # its text has no version
-    (lambda ctx: setattr(ctx, "sources", None), "not_sent", "Not sent"),  # no reader of the stewards' files
     (asked_again_in_a_new_topic, "item_changed", "Not sent: item changed"),  # `nix-4 A` would answer the new one
 ])
 def test_the_last_look_sends_nothing_that_the_stewards_files_refuse(tmp_path, change, code, text):
@@ -193,6 +189,31 @@ def test_the_last_look_sends_nothing_that_the_stewards_files_refuse(tmp_path, ch
     assert (item["state"], item["stream"], item["answer"]["receipt"], answers_row(ctx)[:2]) == (
         "refused", "rest", got, ("refused", got))
     assert item["reason"]["text"] == "Changed or answered at the terminal; nothing sent"
+
+# Amended for J90 and J99 (2026-12-01): a last look that cannot say the question is still asked, or that finds a
+# steward which does not take the app's answers, no longer puts the question back to be answered again. Files that
+# could not be read are read again at the next try; a steward that is not ready is one to answer at its terminal.
+@pytest.mark.parametrize("change,state,code,text", [
+    (lambda ctx: steward_file(ctx, "LEDGER.md", "a ledger caught half written"), "retrying", "steward_unread",
+     "Answered A, not delivered yet: the steward's files could not be read; trying again"),
+    (lambda ctx: setattr(ctx, "sources", None), "retrying", "steward_unread",   # no reader of the stewards' files
+     "Answered A, not delivered yet: the steward's files could not be read; trying again"),
+    (lambda ctx: steward_file(ctx, "steward-state.json", '{"text_version": 0}'), "undelivered", "at_terminal",
+     "Not delivered: answer at the terminal"),                                   # the gate
+    (lambda ctx: steward_file(ctx, "CLAUDE.md", "# Steward\n"), "undelivered", "at_terminal",
+     "Not delivered: answer at the terminal"),                                   # its text has no version
+])
+def test_a_last_look_that_cannot_send_keeps_the_answer_and_never_asks_for_it_again(tmp_path, change, state, code, text):
+    ctx = fleet(tmp_path)
+    answer = in_flight(ctx)
+    change(ctx)
+    got = run(send_steward_answer(ctx, get_item(ctx.db, STQ), answer))
+    item = get_item(ctx.db, STQ)
+    assert (got["state"], got["code"], got["text"]) == (state, code, text) and sends(ctx.calls) == []
+    assert (item["state"], item["stream"]) == ("delivering" if state == "retrying" else "undelivered", None)
+    assert (item["answer"]["receipt"], answers_row(ctx)[:2]) == (got, (state, got))
+    notices = [one for one in open_items(ctx.db) if one["id"].startswith("pipe:not-delivered:")]
+    assert len(notices) == (0 if state == "retrying" else 1)
 
 @pytest.mark.parametrize("stamp,sent", [("20261107T220500Z", True), ("20261107T221000Z", False)])
 def test_the_last_look_counts_a_decision_only_from_the_questions_own_since(tmp_path, stamp, sent):
@@ -244,36 +265,216 @@ def test_each_send_is_one_record_with_the_answers_signature_and_no_text(tmp_path
     (RunResult(None, None, 0, hashlib.sha256(b"").hexdigest(), True), ("uncertain", None,
                                                                         "Uncertain: check the session"), "uncertain"),
     # amended for the coordinator's ruling on Task 40 (in 40d): exit 2 is a refusal before typing by agent-deck's JSON
-    # error, which the runner keeps
+    # error, which the runner keeps; and for J90 and J99 (2026-12-01): such an answer is kept and tried again
     (RunResult(2, {"success": False, "error": "session not found", "code": "NOT_FOUND"}, 80, "0" * 64, False),
-     ("refused", "not_sent", "Not sent"), "refused"),
+     ("retrying", "not_sent", "Answered A, not delivered yet: nothing was sent; trying again"), "delivering"),
 ])
-def test_a_send_that_may_have_landed_is_uncertain_and_one_refused_before_typing_is_not_sent(tmp_path, sent, receipt,
-                                                                                            state):
+def test_a_send_that_may_have_landed_is_uncertain_and_one_refused_before_typing_is_kept(tmp_path, sent, receipt,
+                                                                                        state):
     ctx = fleet(tmp_path, sent=sent)
     answer = in_flight(ctx)
     got = run(send_steward_answer(ctx, get_item(ctx.db, STQ), answer))
     item = get_item(ctx.db, STQ)
     assert (got["state"], got["code"], got["text"]) == receipt and len(sends(ctx.calls)) == 1
     assert (item["state"], item["stream"], item["answer"]["receipt"], answers_row(ctx)[:2]) == (
-        state, "rest", got, (receipt[0], got))
+        state, None if state == "delivering" else "rest", got, (receipt[0], got))
     assert "sent_at" not in answers_row(ctx)[2]
 
-def test_with_no_copy_approved_or_no_session_for_the_steward_nothing_is_typed(tmp_path):
+# J99, its first part (John, 2026-12-01): the gateway answers a steward's question itself. Until then an answer went
+# through the approved router copy alone, and with none approved, as in production, every one was refused
+# `router_drift`, `Answers paused on conductor until you approve the refresh`, which John could neither read nor act
+# on. Now the app's answer is typed by the gateway's own way while no copy allows it (C8.17), in the steward's own
+# grammar, and settled as ever from the steward's own word: its reply's `applied` line or its DECISIONS.md line.
+
+from agent_inbox import redelivery  # noqa: E402
+from agent_inbox.receipts import HA_DEVICE  # noqa: E402
+from agent_inbox.redelivery import DELAYS_S, read_waits  # noqa: E402
+from tests.test_conductor_route import OUTPUT, own_way  # noqa: E402
+from tests.test_conductor_route import rows as send_rows_of  # noqa: E402
+from tests.test_own_way import listed_at  # noqa: E402
+from tests.test_redelivery import turn  # noqa: E402
+
+
+def no_copy(ctx, how="none"):
+    """The context with no copy to carry a write of the conductor path: none approved, or the path paused; and its
+    runner one that answers agent-deck's send and its `session output` alone, the launcher never."""
+    if how == "none":
+        with txn(ctx.db):
+            ctx.db.execute("DELETE FROM meta WHERE key = ?", (COPY_KEY,))
+    else:
+        ctx.switches.pause_path("conductor", "router_drift", float(CTX_NOW))
+    own_way(ctx)
+
+
+def typed(ctx):
+    return [stdin for argv, stdin in ctx.calls if "send" in argv]
+
+
+@pytest.mark.parametrize("how", ["none", "paused"])
+def test_with_no_copy_to_carry_it_the_gateway_types_the_answer_itself(tmp_path, how):
+    ctx = fleet(tmp_path)
+    answer = in_flight(ctx, choice="B", condition="only if CI passes")
+    no_copy(ctx, how)
+    got = run(send_steward_answer(ctx, get_item(ctx.db, STQ), answer))
+    assert got == {"state": "sent", "code": None, "text": "Sent · the steward applies it at its next turn",
+                   "at": ts(CTX_NOW)}
+    assert typed(ctx) == ["nix-4 B only if CI passes"]              # the steward's own grammar (C8.6), typed once
+    assert not any(str(LAUNCHER) in argv for argv, _ in ctx.calls)  # and nothing of the director's was called
+    (send,) = send_rows_of(ctx)
+    assert (send["op"], send["item_id"], send["state"], json.loads(send["baseline"])["own_way"]) == (
+        "answer", STQ, "sent", True)
+    item = get_item(ctx.db, STQ)
+    assert (item["state"], item["stream"], item["answer"]["receipt"]) == ("sending", None, got)
+    (record,) = records(ctx, "steward-answer")
+    assert (record["state"], record["code"], record["send_id"]) == ("sent", None, send["send_id"])
+    assert "only if CI" not in json.dumps(records(ctx, "steward-answer") + records(ctx, "conductor-send"))
+
+
+def test_the_stewards_own_reply_settles_an_answer_that_the_gateway_typed_itself(tmp_path):
+    ctx = fleet(tmp_path)
+    ctx.clock.t = SENT_AT
+    answer = in_flight(ctx)
+    no_copy(ctx)
+    assert run(send_steward_answer(ctx, get_item(ctx.db, STQ), answer))["state"] == "sent"
+    engine, heard = engine_for(ctx)
+
+    def tick_own(now, output, listed):
+        own_way(ctx, output)
+        listed_at(ctx, listed, status="waiting")
+        ctx.clock.t = now
+        engine.sources = FakeSources(now=now, stewards=StewardReader(ctx.cfg.conductor_dir).scan(), sessions=SESSIONS)
+        run(engine.tick())
+        return get_item(ctx.db, STQ)
+    assert tick_own(SENT_AT + 5, OUTPUT, SENT_AT + 1)["state"] == "sending"   # what stood before the send: no reply
+    said = {**OUTPUT, "content": "Recorded.\napplied nix-4 A at 22:41Z", "timestamp": "2026-11-07T22:42:00.000Z"}
+    assert tick_own(SENT_AT + 10, said, SENT_AT + 6)["state"] == "sending"    # seen once: its turn not known over
+    item = tick_own(SENT_AT + 15, said, SENT_AT + 12)
+    applied = {"state": "applied", "code": None, "text": "✓ Applied", "at": ts(SENT_AT + 15)}
+    assert (item["state"], item["stream"], item["answer"]["receipt"]) == ("answered", None, applied)
+    assert answers_row(ctx)[:2] == ("applied", applied) and heard == [(STQ, None)]
+    assert not any(str(LAUNCHER) in argv for argv, _ in ctx.calls)
+
+
+def test_the_stewards_ledger_line_settles_one_with_no_reply_read_at_all(tmp_path):
+    ctx = fleet(tmp_path)
+    ctx.clock.t = SENT_AT
+    answer = in_flight(ctx)
+    no_copy(ctx)
+    run(send_steward_answer(ctx, get_item(ctx.db, STQ), answer))
+    engine, _ = engine_for(ctx)
+    steward_file(ctx, "DECISIONS.md", append=f"D-4 20261107T224200Z nix-4 A pin | by: {JOHN} | post: - | mail: -\n")
+    own_way(ctx)                                                     # the session's last response is as it was
+    ctx.clock.t = SENT_AT + 30
+    engine.sources = FakeSources(now=SENT_AT + 30, stewards=StewardReader(ctx.cfg.conductor_dir).scan(),
+                                 sessions=SESSIONS)
+    run(engine.tick())
+    item = get_item(ctx.db, STQ)
+    assert (item["state"], item["answer"]["receipt"]["state"], item["answer"]["decision"]) == (
+        "answered", "applied", "D-4")
+
+
+NOT_FOUND = RunResult(2, {"success": False, "error": "session not found", "code": "NOT_FOUND"}, 80, "0" * 64, False)
+
+
+def test_an_answer_that_could_not_be_typed_is_kept_and_tried_again_and_the_question_does_not_come_back(tmp_path):
+    # J90, for a steward's question: nothing was typed, so the answer is John's still. The item is out of the stream
+    # while the gateway tries again by itself, and the try that can type it types it once.
     ctx = fleet(tmp_path)
     answer = in_flight(ctx)
-    with txn(ctx.db):
-        ctx.db.execute("DELETE FROM meta WHERE key = ?", (COPY_KEY,))
+    no_copy(ctx)
+    own_way(ctx, sent=NOT_FOUND)                                     # agent-deck refuses before it types
+    got = run(send_steward_answer(ctx, get_item(ctx.db, STQ), answer))
+    assert (got["state"], got["code"]) == ("retrying", "not_sent")
+    assert got["text"] == "Answered A, not delivered yet: nothing was sent; trying again"
+    item = get_item(ctx.db, STQ)
+    assert (item["state"], item["stream"], item["answer"]["receipt"]) == ("delivering", None, got)
+    assert answers_row(ctx)[:2] == ("retrying", got)
+    wait = read_waits(ctx.db)[STQ]
+    assert (wait["op"], wait["tries"], wait["cause"], wait["next_at"]) == ("answer", 1, "not_sent", CTX_NOW + DELAYS_S[0])
+    assert [(one["state"], one["code"]) for one in records(ctx, "steward-answer")] == [("retrying", "not_sent")]
+    own_way(ctx)                                                     # the session is there again
+    assert turn(ctx, DELAYS_S[0]) == [STQ]
+    assert typed(ctx)[-1] == "nix-4 A" and len(typed(ctx)) == 2      # the refused call, and this one that typed
+    item = get_item(ctx.db, STQ)
+    assert (item["state"], item["answer"]["receipt"]["state"]) == ("sending", "sent")
+    assert read_waits(ctx.db) in ({}, {STQ: read_waits(ctx.db).get(STQ)}) and turn(ctx, 60) == []
+
+
+@pytest.mark.parametrize("change,cause,line", [
+    (lambda ctx: steward_file(ctx, "LEDGER.md", "a ledger caught half written"), "steward_unread",
+     "the steward's files could not be read"),
+    (lambda ctx: setattr(ctx, "catalog", None), "no_session", "the steward's session is not listed"),
+])
+def test_a_steward_that_cannot_take_the_answer_yet_keeps_it_for_another_try(tmp_path, change, cause, line):
+    ctx = fleet(tmp_path)
+    answer = in_flight(ctx)
+    no_copy(ctx)
+    change(ctx)
     got = run(send_steward_answer(ctx, get_item(ctx.db, STQ), answer))
     assert (got["state"], got["code"], got["text"]) == (
-        "refused", "router_drift", "Answers paused on conductor until you approve the refresh")
-    assert sends(ctx.calls) == []  # nothing typed (the coordinator's ruling on Task 35, in 35c)
-    ctx = fleet(tmp_path / "unnamed")
+        "retrying", cause, f"Answered A, not delivered yet: {line}; trying again")
+    assert typed(ctx) == [] and get_item(ctx.db, STQ)["state"] == "delivering"
+
+
+def test_a_question_decided_at_the_terminal_while_its_answer_waits_closes_and_the_answer_is_let_go(tmp_path):
+    ctx = fleet(tmp_path)
+    ctx.clock.t = SENT_AT
     answer = in_flight(ctx)
-    ctx.catalog = None  # the catalog names no conductor session for the steward
+    no_copy(ctx)
+    own_way(ctx, sent=NOT_FOUND)
+    assert run(send_steward_answer(ctx, get_item(ctx.db, STQ), answer))["state"] == "retrying"
+    engine, _ = engine_for(ctx)
+    steward_file(ctx, "DECISIONS.md", append=f"D-4 20261107T224200Z nix-4 B follow | by: {JOHN} | post: - | mail: -\n")
+    own_way(ctx)
+    ctx.clock.t = SENT_AT + 3
+    engine.sources = FakeSources(now=SENT_AT + 3, stewards=StewardReader(ctx.cfg.conductor_dir).scan(), sessions=SESSIONS)
+    run(engine.tick())                                               # rule 4: John's own line, for another letter
+    item = get_item(ctx.db, STQ)
+    assert (item["state"], item["stream"]) == ("resolved_elsewhere", None)
+    assert turn(ctx, DELAYS_S[0]) == [] and typed(ctx) == [typed(ctx)[0]]   # no try more: nothing typed after it
+    assert read_waits(ctx.db) == {}
+    assert answers_row(ctx)[1]["text"] == ("Not delivered: the question was answered or changed; your answer A was "
+                                           "not applied")
+
+
+def test_an_answer_from_a_notification_is_not_typed_by_the_own_way_nor_kept(tmp_path):
+    # It has no hold and no Undo (C7.3): what a copy does not carry is refused for it as before.
+    ctx = fleet(tmp_path)
+    answer = {**in_flight(ctx), "device_id": HA_DEVICE, "signature": None}
+    with txn(ctx.db):
+        ctx.db.execute("UPDATE answers SET device_id = ?", (HA_DEVICE,))
+        stored = get_item(ctx.db, STQ)
+        stored["answer"].update(by="ha", device_id=None, via="iphone")
+        put_item(ctx.db, stored, CTX_NOW, ctx.tag_key)
+    no_copy(ctx)
     got = run(send_steward_answer(ctx, get_item(ctx.db, STQ), answer))
-    assert (got["state"], got["code"], ctx.calls) == ("refused", "not_sent", [])
-    assert get_item(ctx.db, STQ)["state"] == "refused"
+    assert (got["state"], got["code"]) == ("refused", "router_drift") and typed(ctx) == []
+    assert get_item(ctx.db, STQ)["state"] == "refused" and read_waits(ctx.db) == {}
+
+
+def test_an_answer_is_accepted_and_typed_after_its_hold_while_no_copy_is_approved(tmp_path):
+    ctx = fleet(tmp_path)
+    d = enrol(ctx)
+    item = stq()
+    item.update(since="2026-11-07T22:10:00.000Z", stream="rest", ask="pin nixpkgs",
+                options=[option("A", "pin"), option("B", "follow unstable")])
+    item["asker"].update(title="nix-steward", conductor="nix-steward")
+    digest = put_item(ctx.db, item, CTX_NOW, ctx.tag_key)["display_digest"]
+    no_copy(ctx)
+    body = json.dumps({"answer_id": ANSWER_ID, "choice": "A", "condition": None, "display_digest": digest,
+                       "given_at": ts(CTX_NOW), "hold_ms": 3000, "outbox": False, "path": "screen"}).encode()
+
+    async def answer():
+        async with client_for(build_app(ctx)) as c:
+            r = await signed(c, "POST", f"/v1/items/{STQ}/answer", body=body, keyid=d + ".sig", scalar=1,
+                             created=int(CTX_NOW))
+            return r.status, await r.json()
+    status, said = run(answer())
+    assert status == 202, said                                       # no `router_drift`: the gateway has a way of its own
+    run(ctx.holds.tick(CTX_NOW + 4))
+    assert typed(ctx) == ["nix-4 A"] and get_item(ctx.db, STQ)["state"] == "sending"
+    assert records(ctx, "steward-answer")[0]["state"] == "sent"
+
 
 def test_an_answer_the_engine_settled_while_it_was_sent_keeps_that_settle(tmp_path):
     # Rule 4 closes the question, its topic closed, while agent-deck types: the send's own receipt then settles nothing.

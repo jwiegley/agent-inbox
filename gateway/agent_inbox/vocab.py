@@ -233,6 +233,14 @@ NOT_DELIVERED: dict[str, str] = {
     "label_mismatch": "the labels differ; answer at the terminal",
     "draft_mismatch": "the typed text did not match; nothing was entered",
     "copy_lacks_r1": "the router cannot answer this; answer at the terminal",
+    # a steward's question, typed into its session by the conductor route (C8.6, C8.17; J99)
+    "steward_unread": "the steward's files could not be read",
+    "no_session": "the steward's session is not listed",
+    "menu": "a question is open in the session",
+    "working": "the session is working",
+    "turn_unsettled": "another message to the session is still on its way",
+    "session_stopped": "the session is stopped",
+    "session_changed": "the session is not as it was listed",
 }
 NOT_DELIVERED_PLAIN = "nothing was sent"
 # C8.21: the causes that no waiting mends, or under which nothing is typed again unseen: the answer is not tried

@@ -1999,23 +1999,20 @@ def test_a_conductor_route_write_meets_the_copys_files_at_the_call(tmp_path):
             await open_chat(c, d)
             ctx.copy = Drifted()
             got = []
-            # Not John's message any more, which goes by the gateway's own way (J84): every other write of the path
+            # Not John's message any more, which goes by the gateway's own way (J84), nor since J99 his answer to
+            # a steward's question, which goes that way too (tests/test_steward_answers.py): every other write of
+            # the path
             for path, payload in ((f"/v1/items/{STQ}/more", {"hold_ms": 0}),
                                   # Drop too (the coordinator's ruling on Task 35c, in 40d)
                                   (f"/v1/items/{STQ}/drop", {"display_digest": get_item(ctx.db, STQ)["display_digest"],
                                                              "confirmed": True, "hold_ms": 0}),
                                   ("/v1/stewards/nix-steward/digest", {"hold_ms": 0}),
-                                  ("/v1/decisions/nix-steward/D-1/undo", {"confirmed": True, "hold_ms": 0}),
-                                  # and the answer, typed through the copy too (the whole-branch review's F16)
-                                  (f"/v1/items/{STQ}/answer", {
-                                      "answer_id": OTHER_MID, "choice": "A", "condition": None,
-                                      "display_digest": get_item(ctx.db, STQ)["display_digest"],
-                                      "given_at": ts(NOW), "outbox": False, "path": "screen", "hold_ms": 0})):
+                                  ("/v1/decisions/nix-steward/D-1/undo", {"confirmed": True, "hold_ms": 0})):
                 r = await post(c, d, path, payload)
                 body = await r.json()
                 got.append((r.status, body["error"]["code"], body["error"]["args"]))
             return got
-    assert run(go()) == [(503, "router_drift", {"path": "conductor"})] * 5
+    assert run(go()) == [(503, "router_drift", {"path": "conductor"})] * 4
     assert ctx.calls == [] and ctx.db.execute("SELECT COUNT(*) FROM holds").fetchone()[0] == 0
 
 

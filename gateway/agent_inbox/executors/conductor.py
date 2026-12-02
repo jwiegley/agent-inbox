@@ -136,9 +136,11 @@ out of the stream, when the store holds none (`empty`; C3.4).
 
 **Without the copy** (John's J84 of 2026-11-30; the contracts' C8.17). The copy gives the route three things: leave
 to write, the session's identity and baseline, and the reply's poll. While it does not allow the write
-(`router_drift`), a message of John's, the ops `message` and `resend`, is carried all the same, by the gateway's
-own way (`_own_way`): the same send, once, under the same lock, row and record; its own guards before a key, the
-session's own question open (`menu`) and a Pi session at work (`working`); a baseline that is the time and version
+(`router_drift`), a message of John's, the ops `message` and `resend`, and his answer in the app to a steward's
+question, the op `answer` of an `stq:` item (John's J99 of 2026-12-01; `own_way_carries`), is carried all the
+same, by the gateway's own way (`_own_way`): the same send, once, under the same lock, row and record; its own
+guards before a key, the session's own question open (`menu`) and a Pi session at work (`working`); a baseline
+that is the time and version
 of the session's last response, as agent-deck's `session output` gives it, marked `own_way`; agent-deck's answer
 for the outcome, and for one that it leaves `uncertain` the session's own record, which makes it `sent` where it
 shows one more prompt of the text; and the reply read by `session output` once the session's turn is over
@@ -179,7 +181,7 @@ from agent_inbox.readers.run import RunResult
 from agent_inbox.readers.scanstate import HERA
 from agent_inbox.readers.stewards import StewardFiles
 from agent_inbox.readers.transcripts import LAUNCHER_FAILED, Transcripts, identity_for
-from agent_inbox.receipts import writer_of
+from agent_inbox.receipts import HA_DEVICE, writer_of
 from agent_inbox.sanitize import sanitize
 from agent_inbox.shape.chats import (around_ask, chat_route, newest_binding, prose_parts, quick_replies,
                                      shape_conductor_chat, shape_session_chat)
@@ -259,6 +261,7 @@ _OWN_WRITE_MARK = {True: {_OWN_WRITE: True}, False: {}}
 # after a send that agent-deck could not confirm; and how often the reply of a remote's session is looked for.
 _OWN_WAY_OPS = ("message", "resend")
 _OWN_WAY = "own_way"
+_STEWARD_QUESTION = "stq:"  # the id of a steward's question, whose answer of the app's goes by the own way too (J99)
 OWN_CONFIRM_S = 10.0
 OWN_CONFIRM_EVERY_S = 1.0
 OWN_CONFIRM_READS_MOST = 12
@@ -416,8 +419,9 @@ async def _locked(ctx: Context, send_id: str, attempt: _Send, text: str, flight:
         try:
             copy_dir = writable_copy(ctx, now, path="conductor")
         except GatewayError as refusal:
-            if refusal.code == "router_drift" and attempt.op in _OWN_WAY_OPS:
-                # No copy carries it: the gateway's own way, for a message of John's (J84)
+            if refusal.code == "router_drift" and own_way_carries(attempt.op, attempt.item_id, attempt.device_id):
+                # No copy carries it: the gateway's own way, for a message of John's (J84) and for his answer to
+                # a steward's question (J99)
                 return await _own_way(ctx, send_id, attempt, text, flight, current, wanted, own_write)
             code = "router_drift" if refusal.code == "router_drift" else "not_sent"
             return _settle(ctx, send_id, attempt, "refused", code, now)
@@ -446,6 +450,18 @@ async def _locked(ctx: Context, send_id: str, attempt: _Send, text: str, flight:
 
 
 # Without the copy (J84): the gateway's own way.
+
+def own_way_carries(op: str, item_id: str | None, device_id: str | None) -> bool:
+    """Whether the gateway's own way carries a write of the conductor path while no copy allows it: a message of
+    John's and its Send again (J84); and his answer to a steward's question, the op `answer` of an `stq:` item, in
+    the steward's own grammar (`executors.steward.answer_text`; John's J99 of 2026-12-01), given in the app, where
+    it is held with its Undo. Not an answer from a notification, the pseudo device's, which is not held (C7.3);
+    nor a declared poll's label, More, Drop, Digest or D-n undo, which the path's refusal still meets."""
+    if op in _OWN_WAY_OPS:
+        return True
+    return (op == "answer" and isinstance(item_id, str) and item_id.startswith(_STEWARD_QUESTION)
+            and device_id != HA_DEVICE)
+
 
 async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight: _Flight, current: Session,
                    wanted: Callable[[sqlite3.Connection], bool] | None, own_write: bool) -> dict:

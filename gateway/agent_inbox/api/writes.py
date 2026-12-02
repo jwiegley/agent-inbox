@@ -115,7 +115,8 @@ from agent_inbox.canonical import canonical_json, sha256_hex
 from agent_inbox.clock import is_timestamp, ts
 from agent_inbox.context import Context
 from agent_inbox.declared import standing, winner_of
-from agent_inbox.executors.conductor import apply_typed, conductor_session, new_chat, open_chat, session_chat
+from agent_inbox.executors.conductor import (apply_typed, conductor_session, new_chat, open_chat, own_way_carries,
+                                             session_chat)
 from agent_inbox.executors.declared import send_declared_answer
 from agent_inbox.executors.native import send_native_answer
 # Two helpers are taken from their own modules, so that each has one copy, public there (the coordinator's ruling on
@@ -414,7 +415,7 @@ async def _answer(ctx: Context, request: web.Request, device_id: str, item_id: s
     row, files = await _evidence(ctx, item_id)
     now = ctx.clock.now()
     item = get_item(ctx.db, item_id)
-    _check_switches(ctx, item_id, item, now)
+    _check_switches(ctx, item_id, item, now, own_way=True)
     bound = ctx.db.execute("SELECT * FROM answers WHERE device_id = ? AND answer_id = ?",
                            (device_id, given["answer_id"])).fetchone()
     if bound is not None:
@@ -459,7 +460,7 @@ async def _evidence(ctx: Context, item_id: str) -> tuple[RouterRow | None, Stewa
     return None, None
 
 
-def _check_switches(ctx: Context, item_id: str, item: dict | None, now: float) -> None:
+def _check_switches(ctx: Context, item_id: str, item: dict | None, now: float, *, own_way: bool = False) -> None:
     """§12.7 check 3's switches, in their order: `writes_disabled` and `breaker_tripped` (`Switches.check_writes`);
     the three routes' one check of the copy and the path that carries the answer (`router.writable_copy`), R1's
     `router` for a card and the conductor route's `conductor` for a steward question, which types the answer through
@@ -468,12 +469,20 @@ def _check_switches(ctx: Context, item_id: str, item: dict | None, now: float) -
     which the check itself settles into the paused paths, or while that path is paused; and
     for an item the store holds, `target_paused` while answers to its session are paused after the router refused them
     (§13.9), and `host_unreachable` while the catalog's last listing of its host failed (C10.1's `reachable` false), a
-    host it has not tried being no host known to be down."""
+    host it has not tried being no host known to be down.
+
+    With `own_way`, the app's own answer, which is held: a steward question's answer is not refused for want of
+    the copy, `router_drift`, since the gateway then types it itself (`conductor.own_way_carries`; C8.17; John's
+    J99 of 2026-12-01). Without it, as for an answer from a notification, that refusal stands."""
     ctx.switches.check_writes(now)
     if item_id.startswith("qna:"):
         writable_copy(ctx, now, "router")
     elif item_id.startswith(("stq:", "ask:")):
-        writable_copy(ctx, now, "conductor")
+        try:
+            writable_copy(ctx, now, "conductor")
+        except GatewayError as refusal:
+            if not (refusal.code == "router_drift" and own_way and own_way_carries("answer", item_id, None)):
+                raise
     if item is None:
         return
     session_id, host = item["asker"]["session_id"], item["asker"]["host"]
