@@ -365,7 +365,7 @@ def test_mark_read_brings_an_item_back_once_at_most():
 
 # A closed item's escapes (C1.2).
 
-OFF = {"enabled": False, "via": None, "reason": "The inbox cannot answer this yet: the director's router is not approved"}
+OFF = {"enabled": False, "via": None, "reason": "Answer at the terminal: the session on hera"}
 LISTED = {"listed": True, "bound": False}
 
 def card_with_router_escapes():

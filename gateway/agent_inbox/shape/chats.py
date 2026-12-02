@@ -32,7 +32,7 @@ from agent_inbox.readers.discussions import Discussion, Row, Turn
 from agent_inbox.readers.scanstate import host_of
 from agent_inbox.readers.stewards import StewardFiles
 from agent_inbox.sanitize import sanitize
-from agent_inbox.shape.common import asker_block, chat_block
+from agent_inbox.shape.common import asker_block, chat_block, names_terminal
 from agent_inbox.shape.escapes import route_escape
 from agent_inbox.shape.risk import assess
 from agent_inbox.vocab import ANSWER_IN_PANE, DELIVERY, line
@@ -436,6 +436,7 @@ def chat_route(binding: str | None, listed: bool) -> str:
     return "conductor" if listed else "pane"
 
 
+@names_terminal
 def shape_discussion_chat(session_id: str, discussions: list[Discussion], turns: list[Turn], *, session: Session | None,
                           positron_hosts: tuple[str, ...], tz: str, now: float, remote_unproven: bool = False,
                           absent_from: frozenset[str] = frozenset(),
@@ -533,6 +534,7 @@ def shape_discussion_chat(session_id: str, discussions: list[Discussion], turns:
     return item, messages
 
 
+@names_terminal
 def shape_session_chat(session_id: str, session: Session | None, *, host: str, route: str, binding: str | None,
                        positron_hosts: tuple[str, ...]) -> dict:
     """The `chat:` item of the session `session_id` that a call opens when the store holds none and the session is no
@@ -559,6 +561,7 @@ def shape_session_chat(session_id: str, session: Session | None, *, host: str, r
     return item
 
 
+@names_terminal
 def shape_conductor_chat(name: str, session: Session, *, steward: StewardFiles | None) -> dict:
     """The `chat:` item that opens the session of conductor `name` to John by the conductor route (§7.8), all of it but
     `seq`, `rev`, `display_digest` and `tag`, which the store fills. `steward` is the steward's files, None for a

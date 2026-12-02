@@ -141,6 +141,7 @@ from agent_inbox.readers.scanstate import HERA, Page
 from agent_inbox.receipts import HA_DEVICE
 from agent_inbox.sanitize import sanitize
 from agent_inbox.shape.declared import PRIOR, answers_to, holds_ask, shape_ask, undecorate
+from agent_inbox.shape.common import named
 from agent_inbox.shape.escapes import session_chat_escape
 from agent_inbox.shape.pages import prose_message
 from agent_inbox.sources import Output, Snapshot, Sources
@@ -1003,7 +1004,8 @@ class Declared:
         that came back into its run, by Mark read's return or by Mark unread, its Chat again, which the return left
         present and disabled (`shape.escapes.reopened_escapes`; C1.2), and what makes an open item's Chat follow its
         session's binding. While hera's last listing failed no declaration is judged, and the Chat stays as it is."""
-        wanted = {**item["escapes"], "reply": None, "chat": session_chat_escape(**self._reach(item))}
+        wanted = named({**item["escapes"], "reply": None, "chat": session_chat_escape(**self._reach(item))},
+                       item["asker"], item["positron"])
         if wanted == item["escapes"]:
             return item
         with txn(self.ctx.db):

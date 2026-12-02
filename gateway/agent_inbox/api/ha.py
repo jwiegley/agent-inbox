@@ -109,7 +109,7 @@ from agent_inbox.notify import nonces
 from agent_inbox.notify.policy import NO_LINE
 from agent_inbox.receipts import HA_DEVICE, holds_answer, line_receipt, new_receipt, record_receipt, with_receipt
 from agent_inbox.store import get_item, newest_message, notification, put_item, put_message, set_notified, txn
-from agent_inbox.vocab import GatewayError
+from agent_inbox.vocab import GatewayError, not_answerable
 
 SECRET_HEADER = "X-Agent-Inbox-Secret"  # C7.3: the header that carries Home Assistant's secret
 # C7.3's pattern of an action the answer automation posts, its tag, its choice and its nonce captured: Later is no
@@ -291,7 +291,7 @@ async def _checked(ctx: Context, request: web.Request, call: _Call, now: float) 
         raise GatewayError("item_changed")
     accept = KINDS.get(row["kind"])
     if accept is None:
-        raise GatewayError("not_answerable")
+        raise not_answerable(item)
     return await accept(ctx, item, row, {"via": via, "reply_text": body["reply_text"], "user_id": user_id,
                                          "iphone": call.iphone})
 
@@ -435,7 +435,7 @@ async def _answer_option(ctx: Context, item: dict, nonce: sqlite3.Row, given: di
                                    "path": "notification", "outbox": False}, row, files, now)
     owner = item_id.partition(":")[0]
     if owner not in writes._EXECUTORS:
-        raise GatewayError("not_answerable")
+        raise not_answerable(item)
     if item["risk"]["level"] != "routine" and not (nonce["auth"] and nonce["destructive"]):
         raise GatewayError("risky_needs_unlock")
     ctx.switches.take_typed(given["iphone"], item["risk"]["level"] == "risky", now)

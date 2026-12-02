@@ -62,7 +62,9 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "resync": (410, "Too far behind: reloading."),
     "too_large": (413, "Request too large."),
     "idempotency_mismatch": (422, "That answer was already sent with different content."),
-    "not_answerable": (422, "The inbox cannot answer this yet: the director's router is not approved."),
+    # What to do, and where (John's J99; until 2026-12-02 it read `The inbox cannot answer this yet: the director's
+    # router is not approved`, which named a thing he could not act on). `{where}` is the session and its host.
+    "not_answerable": (422, "Answer at the terminal: {where}."),
     "needs_pane": (422, "Answer at the terminal."),
     "steward_not_ready": (422, "Answer at the terminal or on Discord: the steward has not read the app's label yet."),
     "invalid_choice": (422, "Not one of its options."),
@@ -111,6 +113,26 @@ REFUSALS: dict[str, tuple[int, str]] = {
 }
 # The second line of `device_pending`, for a device that awaits only an enrolled device's approval (C6.4).
 DEVICE_PENDING_APPROVE = "Approve this device from an enrolled one."
+def where_of(asker: dict, positron: bool) -> str:
+    """An item's session and its host, as a line names them, from its `asker` and its Positron flag: `<title> on
+    <host>`; `the session on <host>` for a Positron item, whose title no served form carries (C1.6), and for one
+    with no title; and the host left out where the item names none."""
+    title = None if positron else asker.get("title")
+    host = asker.get("host")
+    named = title or "the session"
+    return named if not host else f"{named} on {host}"
+
+
+def at_terminal(asker: dict, positron: bool) -> str:
+    """NEEDS_PANE_FOR_NOW for the item of `asker`: `Answer at the terminal: <title> on <host>` (`where_of`)."""
+    return NEEDS_PANE_FOR_NOW.format(where=where_of(asker, positron))
+
+
+def not_answerable(item: dict) -> "GatewayError":
+    """The refusal `not_answerable` of a call on `item`, its line naming the terminal to answer at."""
+    return GatewayError("not_answerable", where=where_of(item["asker"], item["positron"]))
+
+
 # The second line of `breaker_tripped`'s row, the web mode's (C0.7): a web device has no roster key, so no device
 # clears the breaker there, and the line names the reset that there is, the terminal's (C3.6, CC-83).
 BREAKER_TRIPPED_WEB = ("Answers paused: too many in a short time. "
@@ -119,7 +141,11 @@ BREAKER_TRIPPED_WEB = ("Answers paused: too many in a short time. "
 # The lines of `not_answerable` and `needs_pane` without their closing period, which is how an item's own fields carry
 # them: the reason of a disabled escape (C1.2's own example) and `marks.needs_pane`. Each is taken from its refusal, so
 # that the two cannot drift, and every shaper that says an item needs the pane imports them from here.
+# NEEDS_PANE_FOR_NOW is the line's template: a shaper writes it as it stands, and the item's session and host are
+# filled in once the item names them (`at_terminal`, `shape.common.name_terminal`), so that no item is stored or
+# served with the placeholder.
 NEEDS_PANE_FOR_NOW = REFUSALS["not_answerable"][1].removesuffix(".")
+ANSWER_AT = NEEDS_PANE_FOR_NOW.removesuffix("{where}")  # `Answer at the terminal: `, before the session and its host
 ANSWER_IN_PANE = REFUSALS["needs_pane"][1].removesuffix(".")
 
 # C8.15: why the inbox does not answer a Pi session's own question, as the item's `marks.needs_pane` and each of its
@@ -357,7 +383,10 @@ VIA_WORDS: dict[str, str] = {"iphone": "iPhone", "watch": "Watch"}
 NOTICE_ASKS: dict[str, str] = {
     "scanner-silent": "Scanner has not completed a pass for 5 min",
     "host": "{host} unreachable 15 min with {n} open items",
-    "router-drift": "Router store changed: answers paused on {path} until you approve the refresh",
+    # What it is and what to do (John's J99; until 2026-12-02 `Router store changed: answers paused on {path} until
+    # you approve the refresh`). `{what}` names what is answered at the terminal meanwhile, by the paths paused.
+    "router-drift": ("The director's router copy on hera is not approved, so {what} are answered at the terminal. "
+                     "To approve it, at hera's terminal: agent-inbox approve-router"),
     "router-changed": "Router changed: {n} files, {m} commits · Review",
     "refresh-failed": "Refresh failed on hera: {cause} · the {name}'s build expires {date}",
     "build-unapproved": "Installed build matches no approved commit",

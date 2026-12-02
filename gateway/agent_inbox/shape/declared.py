@@ -42,7 +42,7 @@ from agent_inbox.model import blank_item, option
 from agent_inbox.readers.catalog import Session, is_positron
 from agent_inbox.readers.declarations import Declaration, from_json
 from agent_inbox.sanitize import sanitize
-from agent_inbox.shape.common import asker_block
+from agent_inbox.shape.common import asker_block, names_terminal
 from agent_inbox.shape.escapes import session_chat_escape
 from agent_inbox.shape.risk import LEVELS, assess, norm_label
 
@@ -114,6 +114,7 @@ def _floor(d: Declaration) -> tuple[str, str | None]:
     return "routine", None
 
 
+@names_terminal
 def shape_ask(d: Declaration, *, session: Session, since: float, body: str, positron_hosts: tuple[str, ...],
               bound: bool, capped: bool) -> dict:
     """The `ask:<id>` item of the declaration `d`, which `session`'s response asked (C8.12, "Prose with options"): all

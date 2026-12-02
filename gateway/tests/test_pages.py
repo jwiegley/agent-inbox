@@ -10,7 +10,7 @@ from agent_inbox.readers.catalog import parse_session
 from agent_inbox.shape.pages import shape_page, shape_pipe, shape_missed_menu, missed_menus, prose_message, UNVERIFIED
 from agent_inbox.store import get_item, put_item
 from agent_inbox.sanitize import sanitize
-from agent_inbox.vocab import ANSWER_IN_PANE, NEEDS_PANE_FOR_NOW, REFUSALS
+from agent_inbox.vocab import ANSWER_IN_PANE, NEEDS_PANE_FOR_NOW, REFUSALS, at_terminal
 
 FIX = Path(__file__).parent / "fixtures"
 T0 = 1794090000.0
@@ -87,7 +87,7 @@ SECRET = "ghp_" + "A1b2C3d4" * 5  # a GitHub token of 44 characters, which the s
 MASKED = "ghp_⟨masked 44⟩C3d4"
 ZWSP = "\N{ZERO WIDTH SPACE}"
 ASK = "Do you want to proceed?"  # the line below a permission dialog's command
-PANE = {"enabled": False, "via": None, "reason": "The inbox cannot answer this yet: the director's router is not approved"}  # a native menu's reply and chat (C1.2)
+PANE = {"enabled": False, "via": None, "reason": "Answer at the terminal: ares-pipeline on andoria-08"}  # a native menu's reply and chat (C1.2)
 NO_ESCAPES = {"reply": None, "chat": None, "more": None, "drop": None}
 NO_MARKS = {"needs_pane": None, "still_open": False, "reread_at": None, "rereading": False, "returned": False}
 PROSE = page("question", "andoria-08/glm-5.2")  # a question the router and the discussion store hold no row for
@@ -361,7 +361,7 @@ def test_a_prose_page_whole():
     assert item["time_sensitive"] == {"value": False, "how": None}
     # an escape that the form offers and no route carries is present and disabled, its via null (C1.2)
     assert item["escapes"] == {"reply": None, "chat": {"enabled": False, "via": None,
-                                                       "reason": "The inbox cannot answer this yet: the director's router is not approved"}, "more": None, "drop": None}
+                                                       "reason": "Answer at the terminal: ares-pipeline on andoria-08"}, "more": None, "drop": None}
     assert item["chat"] == {"session_id": IDLE.id, "route": "pane", "binding": None, "turn": "john", "parked": False,
                             "live_line": None, "quick_replies": ["Yes", "No"], "last_agent_at": ts(T0)}
     assert item["marks"] == {**NO_MARKS, "needs_pane": "Answer at the terminal"}
@@ -492,7 +492,13 @@ def test_a_page_the_shaper_is_given_changes_nothing_of_it():
 
 
 def test_the_needs_pane_lines_are_c11_1s_without_its_period():
-    assert (NEEDS_PANE_FOR_NOW, ANSWER_IN_PANE) == ("The inbox cannot answer this yet: the director's router is not approved", "Answer at the terminal")
+    # amended for the coordinator's ruling of 2026-12-02 (J99): the line says what to do and where, its session and
+    # host filled for each item; it read `The inbox cannot answer this yet: the director's router is not approved`
+    assert (NEEDS_PANE_FOR_NOW, ANSWER_IN_PANE) == ("Answer at the terminal: {where}", "Answer at the terminal")
+    asker = {"title": "ares-pipeline", "host": "andoria-08"}
+    assert (at_terminal(asker, False), at_terminal(asker, True), at_terminal({"title": None, "host": None}, False)) == (
+        "Answer at the terminal: ares-pipeline on andoria-08", "Answer at the terminal: the session on andoria-08",
+        "Answer at the terminal: the session")
     assert NEEDS_PANE_FOR_NOW + "." == REFUSALS["not_answerable"][1]
     assert ANSWER_IN_PANE + "." == REFUSALS["needs_pane"][1]
 
@@ -611,7 +617,8 @@ def test_a_missed_menu_whole():
                              "host": "hera", "group": "my-sessions", "conductor": None, "steward": None, "topic": None}
     assert item["blocking"] == {"value": True, "how": "modal", "blocks": None}
     assert item["time_sensitive"] == {"value": False, "how": None}
-    assert item["escapes"] == {"reply": PANE, "chat": PANE, "more": None, "drop": None}
+    here = {**PANE, "reason": "Answer at the terminal: ares-pipeline on hera"}
+    assert item["escapes"] == {"reply": here, "chat": here, "more": None, "drop": None}
     assert item["marks"] == {**NO_MARKS, "needs_pane": "Answer at the terminal"}
     assert item["risk"] == {"level": "routine", "rule": None, "context_word": None}
     assert item["positron"] is False and item["withheld"] is False
@@ -792,7 +799,18 @@ def test_the_chat_object_and_the_needs_pane_escape():
                      "live_line": None, "quick_replies": ["Yes", "No"], "last_agent_at": ts(T0)}
     assert common.needs_pane_escape("discussion") == {"enabled": False, "via": "discussion",
                                                       "reason": NEEDS_PANE_FOR_NOW}
-    assert common.needs_pane_escape(None) == PANE
+    # the reason is the line's template until its item names its session (`common.name_terminal`, `common.named`)
+    assert common.needs_pane_escape(None) == {"enabled": False, "via": None, "reason": NEEDS_PANE_FOR_NOW}
+    asker = {"title": "ares-pipeline", "host": "andoria-08"}
+    escapes = {"reply": None, "chat": common.needs_pane_escape(None), "more": {"enabled": True, "via": "conductor",
+                                                                                 "reason": None}}
+    assert common.named(escapes, asker, False) == {**escapes, "chat": PANE} and escapes["chat"] != PANE
+    assert common.named({"reply": None}, asker, False) == {"reply": None}
+    item = {"asker": asker, "positron": False, "escapes": escapes, "marks": {"needs_pane": NEEDS_PANE_FOR_NOW},
+            "options": [{"disabled_reason": NEEDS_PANE_FOR_NOW}, {"disabled_reason": "Label unreadable"}]}
+    assert common.name_terminal(item) is item and item["escapes"]["chat"] == PANE
+    assert (item["marks"]["needs_pane"], [o["disabled_reason"] for o in item["options"]]) == (
+        PANE["reason"], [PANE["reason"], "Label unreadable"])
 
 
 # The coordinator's rulings on Tasks 22, 23 and 25 (applied in Task 25c): the gateway's notice is cleaned as a page is,

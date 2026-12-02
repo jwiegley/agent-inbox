@@ -783,7 +783,7 @@ def test_a_condition_that_cleared_keeps_its_own_reason(tmp_path):
 @pytest.mark.parametrize("check,args,event", [
     ("answer-unsigned", {"name": "iPhone"}, True), ("build-unapproved", {}, True),
     ("roster-unseen", {"name": "Tablet"}, False), ("breaker", {"cause": "rate-minute"}, False),
-    ("router-drift", {"path": "router"}, False),
+    ("router-drift", {"what": "cards"}, False),  # its line names what is answered at the terminal (CC-113)
     ("ha-refused", {"what": "secret"}, False)])   # the one sign of a forged call: the coordinator's later ruling
 def test_a_security_notice_never_expires_open_settled_or_an_events(tmp_path, check, args, event):
     assert check in SECURITY_CHECKS and len(SECURITY_CHECKS) == 6

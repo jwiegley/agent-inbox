@@ -34,7 +34,7 @@ from agent_inbox.readers.questionrecords import Record
 from agent_inbox.readers.scanstate import Page, host_of
 from agent_inbox.readers.stewards import QLine, QuestionRow, StewardFiles, parse_default_by, parse_q_line, ready
 from agent_inbox.sanitize import sanitize
-from agent_inbox.shape.common import asker_block, needs_pane_escape
+from agent_inbox.shape.common import asker_block, names_terminal, needs_pane_escape
 from agent_inbox.shape.risk import assess
 # Withdrawal's one reading of a Questions row's `since` cell, which the deadline counts from too (M10).
 from agent_inbox.withdrawal import _row_since
@@ -131,6 +131,7 @@ def _consequences(record: Record) -> dict[str, str | None]:
     return {letter: consequence for (letter, _), consequence in zip(record.qline.options, record.consequences)}
 
 
+@names_terminal
 def shape_steward_question(steward: StewardFiles, *, q_id: str, row: QuestionRow | None, qline: QLine | None,
                            page: Page | None, detail: str | None, session: Session | None,
                            positron_hosts: tuple[str, ...], first_seen: float, record: Record | None = None) -> dict:

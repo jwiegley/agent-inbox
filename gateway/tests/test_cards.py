@@ -21,7 +21,7 @@ R1R2 = Capabilities(True, True, False, False)
 R6 = Capabilities(True, True, True, False)
 R8 = Capabilities(True, True, True, True)  # one-time answers (APP_ONE_TIME), as the director's landing candidate
 R8_CHAT = Capabilities(True, True, True, True, True)  # and No, then chat, its own capability (Task 8's ruling)
-OFF = {"enabled": False, "via": None, "reason": "The inbox cannot answer this yet: the director's router is not approved"}
+OFF = {"enabled": False, "via": None, "reason": "Answer at the terminal: ares-pipeline on hera"}
 
 def row(**kw):
     return RouterRow(**router_row(**kw))
@@ -34,7 +34,7 @@ def test_claude_menu_from_the_transcript():
         ("1", "Strict", "Reject skipped lanes.", True, True), ("2", "Permissive", "Report skipped lanes.", False, True)]
     assert item["native"]["tool_use_id"] == "toolu_01HxQ3sV9cK2mN8bR4tY7wZp" and item["native"]["question_index"] == 0
     assert item["blocking"] == {"value": True, "how": "modal", "blocks": None}
-    assert item["escapes"]["reply"] == {"enabled": False, "via": None, "reason": "The inbox cannot answer this yet: the director's router is not approved"}
+    assert item["escapes"]["reply"] == {"enabled": False, "via": None, "reason": "Answer at the terminal: ares-pipeline on hera"}
     assert item["since"] == "2026-11-07T22:08:10.000Z" and item["marks"]["needs_pane"] is None
     assert item["asker"]["title"] == "ares-pipeline" and item["positron"] is False and item["context_format"] == "pane"
 
@@ -109,7 +109,7 @@ def test_form_steps_and_review():
 
 # Beyond the brief's tests: the rules of its Step 3 that those leave unpinned.
 
-PANE = {"enabled": False, "via": None, "reason": "The inbox cannot answer this yet: the director's router is not approved"}
+PANE = {"enabled": False, "via": None, "reason": "Answer at the terminal: ares-pipeline on hera"}
 TWO = copy.deepcopy(TRANSCRIPT)  # a form of two questions, then its review
 TWO["pending_questions"][0]["questions"].append(
     {"question": "Which records?", "header": "Records", "multiSelect": False,
@@ -789,7 +789,7 @@ NO_R1 = Capabilities(False, True, True, True, True)
 def test_a_marked_menu_of_a_copy_without_r1_serves_no_route():
     item = shape_card(row(snapshot=MARKED), join=JOINED, session=SESSION, positron_hosts=(), caps=NO_R1)
     assert item["escapes"]["reply"] == OFF and item["escapes"]["chat"] == OFF
-    assert all(o["enabled"] is False and o["disabled_reason"] == "The inbox cannot answer this yet: the director's router is not approved" for o in item["options"])
+    assert all(o["enabled"] is False and o["disabled_reason"] == "Answer at the terminal: ares-pipeline on hera" for o in item["options"])
 
 
 def test_a_one_time_dialog_of_a_copy_without_r1_is_not_served_by_r8():
@@ -797,8 +797,8 @@ def test_a_one_time_dialog_of_a_copy_without_r1_is_not_served_by_r8():
     snap = {**PERMISSION, "options": {"1": NO, "2": "Yes"}, "one_time": {"yes": "2", "no": "1"}}
     item = permission_card(snap, caps=NO_R1)
     assert [(o["key"], o["enabled"], o["disabled_reason"]) for o in item["options"]] == [
-        ("1", False, "The inbox cannot answer this yet: the director's router is not approved"), ("2", False, "The inbox cannot answer this yet: the director's router is not approved")]
-    assert item["marks"]["needs_pane"] == "The inbox cannot answer this yet: the director's router is not approved" and item["escapes"]["chat"] == OFF
+        ("1", False, "Answer at the terminal: ares-pipeline on hera"), ("2", False, "Answer at the terminal: ares-pipeline on hera")]
+    assert item["marks"]["needs_pane"] == "Answer at the terminal: ares-pipeline on hera" and item["escapes"]["chat"] == OFF
     assert [o["key"] for o in permission_card(snap)["options"]] == ["2", "1"]  # with R1, the one-time Yes first
 
 
@@ -825,7 +825,7 @@ def test_prose_yes_no_chats_by_the_direct_route():
     assert item["escapes"]["reply"] is None
     assert item["escapes"]["chat"] == {"enabled": True, "via": "conductor", "reason": None}
     unlisted = shape_card(row(snapshot=PROSE_YESNO), join=None, session=None, positron_hosts=(), caps=R6)
-    assert unlisted["escapes"]["chat"] == OFF
+    assert unlisted["escapes"]["chat"] == {**OFF, "reason": "Answer at the terminal: the session on hera"}
 
 
 def test_prose_yes_no_of_a_bound_session_chats_by_its_discussion():
@@ -835,8 +835,8 @@ def test_prose_yes_no_of_a_bound_session_chats_by_its_discussion():
 
 def test_without_r1_every_option_needs_the_pane():
     item = shape_card(row(snapshot=MARKED), join=JOINED, session=SESSION, positron_hosts=(), caps=NONE)
-    assert all(o["enabled"] is False and o["disabled_reason"] == "The inbox cannot answer this yet: the director's router is not approved" for o in item["options"])
-    assert item["marks"]["needs_pane"] == "The inbox cannot answer this yet: the director's router is not approved"
+    assert all(o["enabled"] is False and o["disabled_reason"] == "Answer at the terminal: ares-pipeline on hera" for o in item["options"])
+    assert item["marks"]["needs_pane"] == "Answer at the terminal: ares-pipeline on hera"
     assert item["escapes"]["reply"] == OFF and item["escapes"]["chat"] == OFF
     default = shape_card(row(snapshot=MARKED), join=JOINED, session=SESSION, positron_hosts=())
-    assert default["marks"]["needs_pane"] == "The inbox cannot answer this yet: the director's router is not approved"  # shape_card's default fails closed
+    assert default["marks"]["needs_pane"] == "Answer at the terminal: ares-pipeline on hera"  # shape_card's default fails closed

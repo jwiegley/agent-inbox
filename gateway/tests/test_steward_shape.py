@@ -307,7 +307,7 @@ def test_a_question_needs_its_row_or_its_line(tmp_path):
 
 UNPARSED = {"level": "protected", "rule": "steward-protection-unparsed", "context_word": None}
 NOT_BLOCKING = {"value": False, "how": None, "blocks": None}
-NEEDS_PANE = {"enabled": False, "via": "steward-condition", "reason": "The inbox cannot answer this yet: the director's router is not approved"}
+NEEDS_PANE = {"enabled": False, "via": "steward-condition", "reason": "Answer at the terminal: nix-steward on hera"}
 
 
 def test_an_unreadable_ledger_fails_closed(tmp_path):

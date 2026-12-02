@@ -18,7 +18,7 @@ from agent_inbox.copycaps import NONE, Capabilities
 from agent_inbox.logrule import log_event
 from agent_inbox.readers.catalog import Catalog
 from agent_inbox.sanitize import sanitize
-from agent_inbox.shape.common import needs_pane_escape
+from agent_inbox.shape.common import named, needs_pane_escape
 from agent_inbox.shape.risk import ESCAPES, norm_label
 from agent_inbox.store import get_item
 
@@ -145,6 +145,11 @@ def closed_escapes(item: dict, *, listed: bool, bound: bool) -> dict:
     escapes = dict(item["escapes"])
     if item["chat"] is not None:
         return escapes
+    return named(_closed(escapes, listed, bound), item["asker"], item["positron"])
+
+
+def _closed(escapes: dict, listed: bool, bound: bool) -> dict:
+    """`closed_escapes` for an item that is no chat, its disabled Chat's reason still to be filled (`named`)."""
     escapes["reply"] = None
     if escapes["chat"] is not None:
         escapes["chat"] = session_chat_escape(listed, bound)
@@ -152,6 +157,11 @@ def closed_escapes(item: dict, *, listed: bool, bound: bool) -> dict:
 
 
 def reopened_escapes(item: dict) -> dict:
+    """`_reopened`, each disabled escape's reason filled for the item's own session (`shape.common.named`)."""
+    return named(_reopened(item), item["asker"], item["positron"])
+
+
+def _reopened(item: dict) -> dict:
     """The escapes of `item` back in its run after a close gave it a closed item's (`closed_escapes`): what it had
     before the close is not kept, and the closed item's are wrong for an open question (C1.2), so they fail closed
     until its shaper gives it its own again. A chat, and an item with no Chat, keep theirs, as `closed_escapes` left

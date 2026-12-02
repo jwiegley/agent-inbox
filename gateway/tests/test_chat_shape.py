@@ -379,7 +379,7 @@ def test_a_chat_with_no_discussion_to_bind_needs_the_pane(state):
     item, messages = chat([dataclasses.replace(D, state=state)])
     assert (item["chat"]["binding"], item["chat"]["route"], item["fingerprint"]) == (None, "pane", None)  # C3.4: needs_pane
     assert item["marks"]["needs_pane"] == "Answer at the terminal"
-    assert item["escapes"]["chat"] == {"enabled": False, "via": None, "reason": "The inbox cannot answer this yet: the director's router is not approved"}
+    assert item["escapes"]["chat"] == {"enabled": False, "via": None, "reason": "Answer at the terminal: the session on hera"}
     assert [key for key, _ in messages] == ["disc:" + D.id] and messages[0][1]["binding"] == D.id
 
 
@@ -803,7 +803,8 @@ def test_a_sessions_chat_by_its_discussion_on_a_remote_and_by_the_pane():
     pane = shape_session_chat(SESSION, None, host="andoria-08", route="pane", binding=None, positron_hosts=())
     assert (pane["asker"]["session_id"], pane["asker"]["host"], pane["chat"]["route"], pane["positron"]) == (
         SESSION, "andoria-08", "pane", True)  # a session the catalog lacks counts as Positron
-    assert pane["escapes"]["chat"] == {"enabled": False, "via": None, "reason": "The inbox cannot answer this yet: the director's router is not approved"}
+    assert pane["escapes"]["chat"] == {"enabled": False, "via": None,
+                                       "reason": "Answer at the terminal: the session on andoria-08"}
     assert pane["marks"]["needs_pane"] == "Answer at the terminal"
     running = dataclasses.replace(catalogued(0), status="running", substate_detail="working " + SECRET)
     shaped = shape_session_chat(SESSION, running, host="hera", route="conductor", binding=None,
