@@ -183,8 +183,15 @@ test("theShellLoadsOfflineAndTheStreamDrawsFromTheDatabase", async ({ fresh, gua
 
   // The page is put away, as a phone is: its stream ends, and nothing changes its database from here. Its list is
   // one the page opens anew when it is shown again (J91), and is read of the page no more until then.
+  const reported = seen.responses("POST", "/v1/presence").length;
   await setVisibility(page, "hidden");
   await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "hidden");
+  // The page tells hera that the device left the front (CC-16), and that report is let land before the page is
+  // loaded again: WebKit refuses a call that a load cuts, and the guard takes a write so refused for an answer lost
+  // (web/README.md, the line of WebKit's that is kept from the guard), which this report, met by the load on a
+  // loaded machine, was not.
+  await expect.poll(() => seen.responses("POST", "/v1/presence").length, { message: "hera's answer to the report that the device left the front", timeout: WRITE_WAIT_MS })
+    .toBeGreaterThan(reported);
 
   await wholeOffline(fresh, true);
   try {
