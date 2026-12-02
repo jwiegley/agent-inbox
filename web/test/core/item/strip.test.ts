@@ -144,12 +144,20 @@ describe("the strip's place after its Undo went", () => {
     expect([stripHolds(FREE_PLACE, T0), stripHolds(after([null, T0]), T0), ...holds(after([HELD, T0]), -3_000, -1, 0, 299, 300)]).toEqual([false, false, false, false, false, false, false]);
     // The hold ended and the strip emptied: the place is held from that drawing on, for the settle time.
     const emptied = after([HELD, T0], [null, ENDED]);
-    expect(emptied).toEqual({ undoable: false, leftAtMs: ENDED });
+    expect(emptied).toEqual({ undoable: false, leftAtMs: ENDED, followed: false });
     expect(holds(emptied, 0, 1, 150, 299)).toEqual([true, true, true, true]);
     expect([stripHeldMs(emptied, ENDED), stripHeldMs(emptied, ENDED + 1), stripHeldMs(emptied, ENDED + 299)]).toEqual([300, 299, 1]);
     // The Undo went and a line took its place, an outcome or a refusal: held as well, the line's box being shorter than the Undo's.
     const answered = after([HELD, T0], [OUTCOME, ENDED]);
     expect([answered.leftAtMs, ...holds(answered, 0, 299)]).toEqual([ENDED, true, true]);
+    // John's word of 2026-12-02 (the page flickers as he presses its buttons): a line that follows the Undo with no drawing of an empty strip between,
+    // the write's own once its hold has ended and the outcome after it, is said to have followed it, for as long as a line stands; the screen draws it
+    // where the line stood beside the Undo. An Undo's strip follows nothing, nor does a line that comes into a place that was empty, or never held an Undo.
+    const KEPT: Strip = { ...HELD, text: "Answered 1 \u00B7 ares-pipeline", undoable: false, untilMs: ENDED + 10_000, holdId: null };
+    expect([FREE_PLACE.followed, after([HELD, T0]).followed, answered.followed, after([HELD, T0], [KEPT, ENDED]).followed]).toEqual([false, false, true, true]);
+    expect([after([HELD, T0], [KEPT, ENDED], [OUTCOME, ENDED + 900]).followed, after([HELD, T0], [KEPT, ENDED], [OUTCOME, ENDED + 900], [null, ENDED + 2_900]).followed]).toEqual([true, false]);
+    expect([after([HELD, T0], [null, ENDED], [OUTCOME, ENDED + 900]).followed, after([OUTCOME, T0]).followed, after([HELD, T0], [KEPT, ENDED], [{ ...HELD, holdId: "h2" }, ENDED + 500]).followed])
+      .toEqual([false, false, false]);
     // A drawing that changes nothing begins nothing anew, and hands back the place it was given.
     expect(stripPlace(emptied, null, ENDED + 100)).toBe(emptied);
     expect(stripPlace(answered, { ...OUTCOME }, ENDED + 100)).toBe(answered);

@@ -1175,8 +1175,30 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
       "Answered 1 \u00B7 ares-pipeline", "Undo", "button", "undo", { value: 1_200, max: 3_000 }]);
     press(undo);
     expect(undone).toEqual(["undo"]);
-    // Before hera has said when the hold ends there is no bar, and the Undo stands all the same.
-    expect((drawn({ ...HELD, untilMs: null, holdId: null }, null).children as El[]).map((child) => child.tag)).toEqual(["p", "button"]);
+    // Before hera has said when the hold ends the bar stands whole, by the rule that says what it shows (holdBar), and the Undo stands all the same:
+    // the strip is as tall at the tap as through the hold (John's word of 2026-12-02).
+    const early: Strip = { ...HELD, untilMs: null, holdId: null };
+    const atTheTap = drawn(early, holdBar(early, 3_000, T0)).children as El[];
+    expect([atTheTap.map((child) => child.tag), atTheTap[2]?.props]).toEqual([["p", "button", "progress"], { value: 3_000, max: 3_000 }]);
+  });
+
+  // John's word of 2026-12-02 (the page flickers as he presses its buttons). A line that followed the strip's Undo with no break, the write's own once
+  // its hold has ended and the outcome after it, is drawn where it stood beside the Undo: the region says so, and the Undo's place stands in it, hidden
+  // from a reader of the page. A strip with its Undo, an empty region and a line that followed none say nothing of it.
+  it("aLineThatFollowedTheUndoStandsWhereItStoodBesideIt", () => {
+    const KEPT: Strip = { ...HELD, text: "Answered 1 \u00B7 ares-pipeline", undoable: false, untilMs: T0 + 13_000, holdId: null };
+    const region = (strip: Strip | null, kept: boolean): El => (expand(StripRegion({ strip, bar: null, onUndo: () => undefined, kept })) as [El])[0];
+    for (const strip of [KEPT, OUTCOME]) {
+      const followed = region(strip, true);
+      expect([followed.props["data-kept"], textOf(followed.children[0] as El)]).toEqual(["true", strip.text]);
+      expect((followed.children as El[]).map((child) => [child.tag, child.props.class, child.props["aria-hidden"]])).toEqual([["p", "strip-line", undefined], ["span", "strip-undo-place", "true"]]);
+    }
+    for (const [strip, kept] of [[HELD, true], [null, true], [OUTCOME, false], [KEPT, false]] as const) {
+      const plain = region(strip, kept);
+      expect([plain.props["data-kept"], (plain.children as El[]).some((child) => child.props.class === "strip-undo-place")]).toEqual([undefined, false]);
+    }
+    // The screen hands the region what core's place says of the line.
+    expect(readText("src/ui/item/Strip.tsx")).toContain("holding={stripHolds(place.current, read)} kept={place.current.followed} />;");
   });
 
   // The residual round's C7. An Undo that did not reach hera, or that hera
@@ -1228,6 +1250,10 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(holdBar(HELD, 3_000, T0 + 9_000)).toEqual({ left: 0, whole: 3_000 });
     // A hold that ends later than the setting's length away, as under a clock that is off, is a whole bar and no more.
     expect(holdBar(HELD, 3_000, T0 - 5_000)).toEqual({ left: 3_000, whole: 3_000 });
+    // From the tap until hera has named the hold, neither its id nor its end known, the bar stands whole: the strip has its height from its first drawing,
+    // and does not grow by the bar's when hera's answer comes (John's word of 2026-12-02). A strip that offers no Undo has none then either.
+    expect(holdBar({ ...HELD, untilMs: null, holdId: null }, 3_000, T0 + 1_800)).toEqual({ left: 3_000, whole: 3_000 });
+    expect([holdBar({ ...OUTCOME, untilMs: null, holdId: null }, 3_000, T0), holdBar({ ...HELD, untilMs: null, holdId: null }, 0, T0)]).toEqual([null, null]);
     for (const none of [holdBar(null, 3_000, T0), holdBar(OUTCOME, 3_000, T0), holdBar({ ...HELD, untilMs: null }, 3_000, T0), holdBar({ ...HELD, holdId: null }, 3_000, T0),
       holdBar(HELD, 0, T0)]) expect(none).toBeNull();
     // An answer queued while hera cannot be reached is no hold of hera's: its strip offers Undo for its own two seconds, and counts nothing down.

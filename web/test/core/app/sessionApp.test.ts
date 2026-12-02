@@ -714,10 +714,11 @@ describe("what a reload would lose (9.3; Review Focus 2)", () => {
     post.open();
     expect((await answering).type).toBe("held");
     expect([b.session.flow.strip.get()?.undoable, await b.session.loses(clean)]).toEqual([true, { ...nothing, holdRunning: true }]);
-    // Past the hold the strip has gone, and the item is still marked as sending until a sync shows what hera made of it.
+    // Past the hold the strip offers its Undo no longer, its line standing for the outcome to take its place (John's word of 2026-12-02), and the
+    // item is still marked as sending until a sync shows what hera made of it.
     await b.clock.advance(4_000);
     b.session.tick(b.clock.now());
-    expect([b.session.flow.strip.get(), [...b.session.flow.marks.get().sending], await b.session.loses(clean)]).toEqual([null, [POLL], { ...nothing, holdRunning: true }]);
+    expect([b.session.flow.strip.get()?.undoable, [...b.session.flow.marks.get().sending], await b.session.loses(clean)]).toEqual([false, [POLL], { ...nothing, holdRunning: true }]);
     const answerId = String(bodiesTo(b.f, answerOf(POLL))[0]!["answer_id"]);
     await b.session.changed(pageOf([sample(POLL, { seq: 1013, rev: 2, state: "answered", stream: null,
       answer: answerOfDevice(answerId, { state: "recorded", code: null, text: RECORDED, at: null }) })],

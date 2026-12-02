@@ -1874,8 +1874,9 @@ describe("AnswerFlowContractTests.swift", () => {
     w.f.on("POST", answerOf(POLL), { status: 202, json: { ...ACCEPTED, hold_id: H2, due_at: "2026-11-07T22:20:06.000Z" } });
     expect(heldId(await w.flow.answer(show(sample(POLL)), "1", null, "screen"))).toBe(H2);
     expect(w.flow.strip.get()?.undoable).toBe(true);
+    // An applied answer's line stays without its Undo, for the outcome to take its place (John's word of 2026-12-02; answerFlow.test.ts holds its life).
     w.flow.holdsChanged([hold(w, H2, "answer", POLL, "applied")], null);
-    expect([w.flow.strip.get(), sending(w)]).toEqual([null, [NOTICE, POLL]]);
+    expect([w.flow.strip.get()?.undoable, w.flow.strip.get()?.holdId, sending(w)]).toEqual([false, null, [NOTICE, POLL]]);
     w.f.on("POST", readOf(NOTICE2), accepted(H3, "read", NOTICE2));
     expect(heldId(await w.flow.write({ type: "noise" }, show(sample(NOTICE2))))).toBe(H3);
     w.flow.holdsChanged([hold(w, H3, "read", NOTICE2, "dropped")], null);

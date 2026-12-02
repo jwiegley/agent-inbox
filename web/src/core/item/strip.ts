@@ -32,6 +32,17 @@ export interface Strip {
 // How long the strip shows an outcome or a refusal before it goes.
 export const OUTCOME_MS = 2_000;
 
+// How long a held write's line stays in the strip after its hold has ended,
+// at the most (John's word of 2026-12-02: the page flickers as he presses
+// its buttons). hera delivers the write then, and its word of what became of
+// it comes with a later sync, most of a second after and now and then two or
+// three: the strip went empty at the hold's end and came back with the
+// outcome, a blank between two lines at every answer. So the line stays,
+// without its Undo, until the outcome takes its place or the write is
+// settled with none; and where neither comes, as with hera out of reach, it
+// goes after this long, so that no line of a write stands for good.
+export const AFTER_HOLD_MS = 10_000;
+
 // The end of a held write's line, `Answered 1 \u00B7 ares-pipeline \u00B7 Undo`, which names the strip's Undo button.
 const UNDO_SUFFIX = " \u00B7 " + undo;
 
@@ -72,15 +83,25 @@ export function offersUndoOfHold(strip: Strip | null, holdId: string | null): bo
 // `data-holding`). A line with no Undo that goes leaves nothing a press was
 // aimed at, and holds nothing. This is what the place was last drawn with,
 // and when its Undo last went.
+//
+// And the place keeps the strip's box, at its tallest, for as long as a line
+// stands in it that followed the Undo with no break: the write's own line
+// once its hold has ended, and the outcome that takes that line's place
+// (`followed`; John's word of 2026-12-02, and AFTER_HOLD_MS above). The
+// screen draws such a line where it stood beside the Undo (Strip.tsx,
+// `data-kept`), so that from the tap to the outcome's going the words stand
+// at one place, and only the Undo and the bar go.
 export interface StripPlace {
   // Whether the strip offered Undo at the place's last drawing; false where no strip stood there.
   undoable: boolean;
   // The page's clock, in milliseconds since the epoch, at the drawing at which the place last lost its Undo; null while it has lost none.
   leftAtMs: number | null;
+  // Whether the place holds a line without Undo that has stood in it, with no drawing of an empty strip between, since its Undo went.
+  followed: boolean;
 }
 
 // A place that has held no strip yet.
-export const FREE_PLACE: StripPlace = { undoable: false, leftAtMs: null };
+export const FREE_PLACE: StripPlace = { undoable: false, leftAtMs: null, followed: false };
 
 // The place after a drawing of `strip` at `nowMs`, null for no strip. The
 // time begins at the drawing at which an Undo went, with the strip or
@@ -92,7 +113,8 @@ export function stripPlace(before: StripPlace, strip: Strip | null, nowMs: numbe
   const undoable = strip !== null && strip.undoable;
   const went = before.undoable && !undoable;
   const leftAtMs = went || (before.leftAtMs !== null && nowMs < before.leftAtMs) ? nowMs : before.leftAtMs;
-  return undoable === before.undoable && leftAtMs === before.leftAtMs ? before : { undoable, leftAtMs };
+  const followed = strip !== null && !undoable && (before.undoable || before.followed);
+  return undoable === before.undoable && leftAtMs === before.leftAtMs && followed === before.followed ? before : { undoable, leftAtMs, followed };
 }
 
 // How much of the settle time is left to the place `state` at `nowMs`, in
