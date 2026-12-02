@@ -1393,6 +1393,16 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
   // J91: the screen holds no arrival and keeps no row of its own. One list stands while the screen is shown (stream/stable.ts), which the drawing
   // itself takes of; and the screen asks it for a fresh open at John's own Refresh, at a change of the filter, at a purge, and when the page is
   // shown again after it was hidden, and at nothing else.
+  // The coordinator's rule of 2026-12-02: a drawing writes to nothing that a drawing reads. The order the list tells the session (J104) is told
+  // as the drawing is committed, in a layout effect, and only where it is another than the order the session holds; the drawing itself writes
+  // nothing to the session.
+  it("theListsOrderIsToldTheSessionAsTheDrawingIsCommittedAndOnlyWhenItIsAnother", () => {
+    expect(text).toContain("  const places = stable.drawn ? stable.places : null;\n  useLayoutEffect(() => {\n"
+      + "    if (places !== null && !sameOrder(session.listed, places)) session.listed = places;\n  });");
+    expect(text.match(/session\.listed = /g)).toHaveLength(1);
+    expect(text).toContain("function sameOrder(a: readonly string[], b: readonly string[]): boolean {\n  return a.length === b.length && a.every((id, place) => id === b[place]);\n}");
+  });
+
   it("theScreenDrawsTheListAsItStandsAndOpensItAnewOnlyWhereThatIsOwed", () => {
     expect(text).toContain("const stable = useMemo(() => new StableStream(), [session]);");
     expect(text.match(/stable\.reopen\(\);/g)).toHaveLength(3);

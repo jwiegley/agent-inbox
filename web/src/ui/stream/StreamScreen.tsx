@@ -66,7 +66,7 @@
 // scroll it listens to, and the box rows are on screen in, are that element's.
 import { useSignal } from "@preact/signals";
 import type { VNode } from "preact";
-import { useEffect, useMemo, useRef } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "preact/hooks";
 import { copyId } from "../../core/app/copyId";
 import type { InboxApp } from "../../core/app/inboxApp";
 import type { KeyAction } from "../../core/app/keyMap";
@@ -105,6 +105,11 @@ import type { SwipeSlot } from "./SwipeRow";
 
 // How often the rows' ages are read again. An age is in whole minutes at its finest.
 const AGE_TICK_MS = 10_000;
+
+// Whether two orders of the list name the same items in the same places.
+function sameOrder(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((id, place) => id === b[place]);
+}
 
 export interface StreamScreenProps {
   // The app, of which the screen reads the connection alone: when a sync last ended.
@@ -668,8 +673,16 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   writes.drew(screen, (id) => stable.nthOf(id));
   // And the session is told the order of what the list draws, which the pass
   // of an item's screen goes on through (J104; the session's `listed`): of a
-  // list that has drawn, and as it was last drawn while the list gathers.
-  if (stable.drawn) session.listed = stable.places;
+  // list that has drawn, and as it was last drawn while the list gathers. It
+  // is told as the drawing is committed, never in the drawing itself, and
+  // only where the order is another than the one it holds (the
+  // coordinator's rule of 2026-12-02: a drawing writes to nothing that a
+  // drawing reads). `listed` is a plain member that no drawing reads: only
+  // the model of an item's screen does, when it goes on.
+  const places = stable.drawn ? stable.places : null;
+  useLayoutEffect(() => {
+    if (places !== null && !sameOrder(session.listed, places)) session.listed = places;
+  });
   // A row's write that begins or ends draws the screen again, as a wait that has had its time does.
   void signalOf(writes.busy).value;
   void settled.value;
