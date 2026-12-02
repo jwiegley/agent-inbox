@@ -15,6 +15,7 @@
 // Every word is the gateway's or core's. It is a function of its props and
 // keeps nothing.
 import type { VNode } from "preact";
+import type { AnswerBar } from "../../core/item/answerBar";
 import type { ShownScreen } from "../../core/item/itemScreen";
 import { headerParts } from "../../core/item/screenModel";
 import { options, terminalCapture } from "../../core/lines";
@@ -36,12 +37,14 @@ export interface ContextProps {
   // button of the look's, as an unreachable host's group is.
   captureOpen?: boolean;
   onCapture?: () => void;
+  // The bar John pressed on, while the screen keeps it in its place (`ItemView.kept`): the bar this context is laid out beside; null or left out, the item's own.
+  keptBar?: AnswerBar | null;
 }
 
 // The context's format under which it is drawn as Markdown (C1.1); any other is pane text.
 const MARKDOWN = "markdown";
 
-export function Context({ screen, timeZone, origin, onSession, captureOpen, onCapture }: ContextProps): VNode {
+export function Context({ screen, timeZone, origin, onSession, captureOpen, onCapture, keptBar = null }: ContextProps): VNode {
   const content = screen.content, header = content.header;
   const parts = headerParts(header.first);
   const context = content.context;
@@ -49,8 +52,11 @@ export function Context({ screen, timeZone, origin, onSession, captureOpen, onCa
   // them (the owner's word of 2026-11-30: an item the inbox can answer
   // showed each option twice). Where the panel's bar holds the options'
   // buttons, live or a steward's waiting ones, those say each option with
-  // its description's first line, and this block is left out.
-  const inThePanel = screen.bar.type === "options" || screen.bar.type === "stewardNotReady";
+  // its description's first line, and this block is left out. It stays out
+  // once he has answered there and the bar he pressed on is kept in its
+  // place: a block that came then would move what stands under it.
+  const laid = keptBar === null ? screen.bar : keptBar;
+  const inThePanel = laid.type === "options" || laid.type === "stewardNotReady";
   // The order of an item's screen (the owner's ruling of 2026-11-30): the
   // question first, as the screen's heading; then what the asker wrote
   // beside it; then its options, every one, with why where some cannot be

@@ -576,7 +576,7 @@ test("aHeldReplyStaysWithItsNextAndIsLoggedAnswered", async ({ fresh }) => {
   // hera holds the Reply: the sheet is closed, and the item stays, with no answer to give and with Next; his Next goes on from it.
   await expect(sheet).toHaveCount(0);
   await expect(item, "the item stays").toHaveAttribute("data-item", id);
-  await expect(page.getByTestId("option")).toHaveCount(0);
+  await expect(page.getByTestId("option").first(), "no option is shown").toBeHidden();
   await page.getByTestId("band-next").click();
   await expect(item, "the pass has moved on, at his Next").not.toHaveAttribute("data-item", id);
 

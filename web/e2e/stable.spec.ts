@@ -115,6 +115,27 @@ function frameInPage(): Record<string, Box> {
   return boxes;
 }
 
+// In the page: the box of every part of an item's screen, in the window's own
+// coordinates, by its place: each part of the screen, each block of what
+// scrolls and of the panel, and each control he can press, the hidden ones
+// of a bar kept in its place among them. What comes and goes in the foot
+// band, its lines, the strip's Undo and Next, is no part of it.
+function itemInPage(): Record<string, Box> {
+  const boxes: Record<string, Box> = {};
+  const note = (name: string, el: Element): void => {
+    const box = el.getBoundingClientRect();
+    boxes[name] = { x: box.left, y: box.top, width: box.width, height: box.height };
+  };
+  const item = document.querySelector('[data-testid="item"]');
+  if (item === null) return boxes;
+  [...item.children].filter((part) => !part.matches(".item-next, dialog")).forEach((part, at) => note("part " + String(at), part));
+  item.querySelectorAll(".item-scroll > *").forEach((block, at) => note("block " + String(at), block));
+  item.querySelectorAll(".panel > *").forEach((block, at) => note("panel " + String(at), block));
+  [...item.querySelectorAll("button, a, summary")].filter((control) => control.closest(".foot-band, .item-next, dialog") === null)
+    .forEach((control, at) => note("control " + String(at), control));
+  return boxes;
+}
+
 // Every box a case of the foot band holds to its place: the list's rows and controls (boxesInPage), and the frame's parts.
 async function everyBox(page: Page): Promise<Record<string, Box>> {
   return { ...await page.evaluate(boxesInPage), ...await page.evaluate(frameInPage) };
@@ -283,6 +304,62 @@ test("anAnswerHeraCouldNotDeliverReadsSoOnItsRowUntilItLands", async ({ fresh })
   await expect(rowOf(page, id)).toHaveCount(0);
   expect(moved(before, await boxes(page)), "every box once the answer landed").toEqual([]);
   settleMenu();
+});
+
+// The ruling on the pass under J91 (2026-12-01): "after his own answer the
+// item page stays as it is, inert, with the receipt, and goes on only at his
+// own Next." dev-menu's question is answered from its own screen, under a
+// hold: every part of the screen, every block of it and every control stands
+// where it stood at the press, of the size it had, while hera holds the
+// answer, once it is recorded, and after the strip has gone; the options he
+// pressed among are kept in their place, unseen, and take no press; the
+// screen is the same item's throughout; and only his Next, in the foot
+// band, goes on.
+test("anAnswerOnTheItemsScreenMovesNothingAndOnlyNextGoesOn", async ({ fresh }) => {
+  test.setTimeout(STABLE_TEST_MS);
+  await answerMenuInThePane();
+  openForm("dev-menu");
+  await new Promise((resolve) => setTimeout(resolve, SECOND_WORD_MS));
+  const { page } = await ownDevice(fresh, HOLD_S);
+  const id = await open(page, question(page, "dev-menu"));
+  const item = page.getByTestId("item"), chosen = item.locator('[data-testid="option"][data-key="1"]'), next = page.getByTestId("band-next");
+  const strip = page.getByTestId("strip"), line = page.getByTestId("strip-line");
+  const every = async (): Promise<Record<string, Box>> => ({ ...await page.evaluate(itemInPage), ...await page.evaluate(frameInPage) });
+  await expect(chosen).toBeEnabled({ timeout: WRITE_WAIT_MS });
+  await expect(next, "a question that takes an answer offers no Next").toHaveCount(0);
+  const before = await every();
+  const at = await chosen.boundingBox();
+  if (at === null) throw new Error("the option has no box");
+  const point = { x: at.x + at.width / 2, y: at.y + at.height / 2 };
+  expect(Object.keys(before).filter((name) => name.startsWith("control ")).length, "the controls recorded").toBeGreaterThan(2);
+  try {
+    await chosen.click();
+    await expect(page.getByTestId("strip-undo")).toBeVisible({ timeout: WRITE_WAIT_MS });
+    expect(moved(before, await every()), "every box while hera holds the answer").toEqual([]);
+    await expect(item).toHaveAttribute("data-item", id);
+    await expect(item.getByTestId("option").first(), "no option is shown on the answered item").toBeHidden();
+    await expect(next).toBeVisible();
+    expect(await within(next, page.getByTestId("foot-band")), "Next stands inside the foot band").toBe(true);
+    // A second press where the option stood, the second of a double tap, reaches nothing that answers.
+    const under = await page.evaluate(({ x, y }) => {
+      const el = document.elementFromPoint(x, y);
+      return el === null ? "nothing" : el.closest("button") === null ? "no button" : el.closest("[inert]") !== null ? "inert" : "a live button";
+    }, point);
+    expect(["nothing", "no button", "inert"], "what stands where the option stood: " + under).toContain(under);
+    await page.mouse.click(point.x, point.y);
+    await expect(line).toHaveText("\u2713 Recorded", { timeout: HOLD_S * 1000 + RECORDED_WAIT_MS });
+    expect(moved(before, await every()), "every box once the answer is recorded").toEqual([]);
+    await expect(strip, "the strip empties").toBeEmpty({ timeout: STRIP_GONE_MS });
+    expect(moved(before, await every()), "every box after the strip has gone").toEqual([]);
+    await expect(item, "the screen is the answered item's still").toHaveAttribute("data-item", id);
+    await expect(item.getByTestId("bar-line")).not.toHaveText("");
+    expect(paneText("dev-menu"), "one answer reached the pane").toContain(STRICT_TAKEN);
+    // His Next goes on.
+    await next.click();
+    await expect(item).not.toHaveAttribute("data-item", id);
+  } finally {
+    settleMenu();
+  }
 });
 
 // Rule 4: a question that changed, by an answer at the terminal to the step

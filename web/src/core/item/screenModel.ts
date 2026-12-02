@@ -156,7 +156,7 @@ import type { TimingOutcome } from "../store/timing";
 import { position } from "../stream/pass";
 import { navigationTitle } from "../stream/row";
 import type { Item } from "../wire/item";
-import type { OptionButton, TypeSize } from "./answerBar";
+import type { AnswerBar, OptionButton, TypeSize } from "./answerBar";
 import type { FlowResult, HeldChat, Redelivery, UndoOutcome } from "./answerFlow";
 import { ItemCopies } from "./copies";
 import type { Shown } from "./copies";
@@ -193,7 +193,14 @@ export interface ItemView {
   // Whether the screen offers Next, in the foot band (`next`): on an item John acted on here once its bar offers no answer,
   // on one that left the stream while he read it, and on a notice. No write of his takes the screen on by itself.
   next: boolean;
+  // On an item John acted on here, while its bar offers no answer: the bar he pressed on, as it was last drawn with its
+  // controls, which the screen keeps in its place, unseen and inert, so that every part of the screen stands where it
+  // stood at his press, the bar's line laid over it. Null on any other item.
+  kept: KeptBar | null;
 }
+
+// The bar an item's screen last drew with controls (`ItemView.kept`): the bar, the key that was armed and the offline line over it.
+export interface KeptBar { bar: AnswerBar; armedKey: string | null; offlineLine: string | null }
 
 // What the model is given beside its session: the page's clock; the zone its
 // times are shown in; the size of type the screen lays out for, read at each
@@ -212,7 +219,7 @@ export interface ScreenDeps {
 }
 
 const NOTHING_SHOWN: ItemView = { id: null, title: "", position: null, loading: false, screen: null, shown: null, armedKey: null, ahead: null,
-  endLine: null, positron: false, waits: false, next: false };
+  endLine: null, positron: false, waits: false, next: false, kept: null };
 
 // What can be answered on a screen, as far as a change of it begins the wait:
 // the item, the version of it on screen, and which bar stands under it.
@@ -323,6 +330,8 @@ export class ItemScreenModel {
   #stood: string | null = null;
   // The items he went on from by Next while his write to each was still out: the walk passes over them until the flow has made it.
   readonly #left = new Set<string>();
+  // The bar last drawn with controls, of the item it was drawn for: what the screen keeps in place once he has acted on that item (`view.kept`).
+  #live: ({ id: string } & KeptBar) | null = null;
   // What could be answered at the last drawing, and when that last changed, by the page's clock.
   #face: Face | null = null;
   #changedAt = 0;
@@ -432,6 +441,12 @@ export class ItemScreenModel {
     if (armed === null) this.#armed = null;
     const counts = this.#session.counts;
     const bar = screen?.bar.type;
+    // A bar with controls is noted as it is drawn; the item he acted on keeps it in place while its own bar is a line.
+    if (id === null || this.#live?.id !== id) this.#live = null;
+    if (id !== null && screen !== null && (bar === "options" || bar === "stewardNotReady" || bar === "needsPane"))
+      this.#live = { id, bar: screen.bar, armedKey: armed, offlineLine: screen.offlineLine };
+    const kept = id !== null && this.#stood === id && this.#live !== null && (bar === "settled" || bar === "resolved")
+      ? { bar: this.#live.bar, armedKey: this.#live.armedKey, offlineLine: this.#live.offlineLine } : null;
     this.view.set({
       id, title: item === null ? "" : navigationTitle(item),
       position: id === null || counts === null ? null : position(id, walk.order, counts.unread),
@@ -439,6 +454,7 @@ export class ItemScreenModel {
       endLine: this.#pager.endLine(walk, (of) => this.#session.stored(of), this.#syncedMs(), this.#deps.timeZone),
       positron: item?.positron === true, waits,
       next: bar === "notice" || bar === "resolved" || (id !== null && this.#stood === id && bar === "settled"),
+      kept,
     });
     // The view is made anew once the wait has had its time: by one timer, which is set again while the wait still runs.
     if (waits && this.#settling === null) {

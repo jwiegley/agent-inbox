@@ -24,11 +24,23 @@
 // item's is; the command, whole with its clipped word and its warning,
 // since that is the one guard beside a tap that answers (S6.7); and the bar.
 // It draws no default line, no step and no slot for a proposal.
+//
+// On an item's own screen, once John has acted on the item (the ruling on
+// the pass of 2026-12-01; `ItemView.kept`): the bar he pressed on is kept in
+// its place, drawn as it was and neither seen nor reachable, so that every
+// part of the panel and of the screen over it stands where it stood at his
+// press; and the bar the item has now, a line, is laid over that place and
+// takes no room of its own. A line longer than the place scrolls in it.
 import type { VNode } from "preact";
 import type { CollapsedPanel, ShownScreen } from "../../core/item/itemScreen";
 import { commandClipped } from "../../core/lines";
 import { AnswerBar } from "./AnswerBar";
 import type { BarActions } from "./AnswerBar";
+import type { KeptBar } from "../../core/item/screenModel";
+
+// The hands of a bar that is kept in its place and takes no press.
+const NO_HANDS: BarActions = { answer: () => undefined, confirm: () => undefined, more: () => undefined, context: () => undefined, pane: () => undefined,
+  notAQuestion: () => undefined, next: null, showNewVersion: () => undefined };
 
 export interface PanelProps {
   // The screen of the item shown.
@@ -48,9 +60,15 @@ export interface PanelProps {
   // panel then draws none. Every other panel, over a chat's composer and in
   // a session's card, has no such heading and says its question itself.
   headed?: boolean;
+  // The bar John pressed on, kept in its place under the line the item's bar is now; null or left out where the bar is drawn as it stands.
+  kept?: KeptBar | null;
 }
 
-export function Panel({ screen, armedKey, contextOffered, contextFront, busy, collapsed, actions, headed }: PanelProps): VNode {
+export function Panel({ screen, armedKey, contextOffered, contextFront, busy, collapsed, actions, headed, kept = null }: PanelProps): VNode {
+  // The bar whose boxes the panel is laid out by: the one he pressed on while it is kept, else the item's own.
+  const laid = kept === null ? screen.bar : kept.bar;
+  const own = <AnswerBar bar={screen.bar} itemId={screen.item.id} offlineLine={screen.offlineLine} armedKey={armedKey} contextOffered={contextOffered} contextFront={contextFront}
+    busy={busy} actions={actions} />;
   const content = screen.content, whole = collapsed === null;
   const command = collapsed === null ? content.command : collapsed.command;
   // A collapsed panel's question is cut to one line, unless it is kept whole.
@@ -69,11 +87,18 @@ export function Panel({ screen, armedKey, contextOffered, contextFront, busy, co
       {whole && <div class="panel-proposal" data-testid="panel-proposal" />}
       {/* A risky or protected item's question once more, in short, directly above the buttons that answer or confirm: what is
           approved is on screen at the press, wherever the heading has scrolled to (S6.7). An ordinary item's panel has none. */}
-      {headed === true && screen.bar.type === "options" && screen.bar.armed && content.question !== null && (
+      {headed === true && laid.type === "options" && laid.armed && content.question !== null && (
         <p class="panel-asked" data-testid="panel-asked">{content.question}</p>
       )}
-      <AnswerBar bar={screen.bar} itemId={screen.item.id} offlineLine={screen.offlineLine} armedKey={armedKey} contextOffered={contextOffered} contextFront={contextFront}
-        busy={busy} actions={actions} />
+      {kept === null ? own : (
+        <div class="panel-kept" data-testid="panel-kept">
+          <div class="panel-kept-bar" aria-hidden="true" inert>
+            <AnswerBar bar={kept.bar} itemId={screen.item.id} offlineLine={kept.offlineLine} armedKey={kept.armedKey} contextOffered={contextOffered} contextFront={contextFront}
+              busy actions={NO_HANDS} />
+          </div>
+          <div class="panel-kept-line">{own}</div>
+        </div>
+      )}
     </section>
   );
 }

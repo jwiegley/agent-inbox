@@ -484,7 +484,28 @@
   grid-row: 4;
 }
 
-.item[data-context-front="true"] > .panel > :not(.item-bar),
+.item[data-context-front="true"] > .panel > :not(.item-bar):not(.panel-kept),
 .item[data-context-front="true"] .item-bar > :not(.item-escapes) {
   display: none;
+}
+
+/* The bar John pressed on, kept in its place once he has acted on the item
+   (the ruling on the pass of 2026-12-01; Panel.tsx): it is laid out as it
+   was and not shown, so that the panel, and with it everything over the
+   panel, stands where it stood at his press. The line the item's bar is now
+   is laid over that place and takes no room: a line longer than the place
+   scrolls in it. */
+.panel-kept {
+  position: relative;
+}
+
+.panel-kept-bar {
+  visibility: hidden;
+}
+
+.panel-kept-line {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }

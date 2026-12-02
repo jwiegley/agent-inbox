@@ -135,7 +135,7 @@ test("anOptionTapIsHeldThenRecordedAndThePaneGoesOnOnlyAtNext", async ({ page })
   // The item stays at the tap: its question where it was, no option to press, and Next in the band.
   await expect(item).toHaveAttribute("data-item", id);
   await expect(item).toHaveAttribute("data-bar", "settled");
-  await expect(page.getByTestId("option")).toHaveCount(0);
+  await expect(page.getByTestId("option").first(), "no option is shown").toBeHidden();
   await expect(next).toBeVisible();
   await expect(line).toHaveText("\u2713 Recorded", { timeout: RECORDED_WAIT_MS });
   await expect(page.getByTestId("strip-undo")).toHaveCount(0);
@@ -512,7 +512,7 @@ test("anItemJustDrawnTakesNoTapUntilItsWaitIsOver", async ({ fresh, guard, brows
   // and moves nothing, for as long as he likes.
   await letPass(page, FRAMES_MS);
   await expect(item).toHaveAttribute("data-item", first);
-  await expect(options).toHaveCount(0);
+  await expect(options.first(), "no option is shown").toBeHidden();
   await page.touchscreen.tap(at.x, at.y);
   await letPass(page, SETTLE_MS);
   await page.touchscreen.tap(at.x, at.y);

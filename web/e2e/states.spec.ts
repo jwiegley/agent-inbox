@@ -817,7 +817,7 @@ test("aQuestionMarkedReadIsCountedAtTheEndOfThePass", async ({ page, guard, brow
     await expect(page.getByTestId("strip-line")).toHaveText("Marked read \u00B7 dev-permission");
     // The item stays, marked read, with Next: the down chevron goes on from it, and skips each question that is left, to the end of the pass.
     await expect(item).toHaveAttribute("data-item", id);
-    await expect(page.getByTestId("option")).toHaveCount(0);
+    await expect(page.getByTestId("option").first(), "no option is shown").toBeHidden();
     await expect(page.getByTestId("band-next")).toBeVisible();
     for (let skips = 0; skips < 40 && (await end.count()) === 0; skips += 1) {
       const shown = await item.getAttribute("data-item");

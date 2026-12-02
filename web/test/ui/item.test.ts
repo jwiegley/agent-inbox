@@ -771,6 +771,46 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     expect(ids(barOf(screenOf(item("notice-stall")), { ...actions, next: null }))).toEqual(["bar"]);
   });
 
+  // The ruling on the pass of 2026-12-01: once John has acted on an item its
+  // screen keeps the bar he pressed on in its place, drawn as it was, unseen
+  // and out of reach, with the line the item's bar is now laid over it; and
+  // what scrolls is laid out beside that bar still, so that no block comes
+  // for options the panel no longer shows.
+  it("theBarHePressedOnIsKeptInItsPlaceUnderTheItemsLine", () => {
+    const made = recorder(), done = made.done, actions = { ...made.actions, next: null };
+    const poll = item("c17-poll");
+    const before = screenOf(poll);
+    const reason = { code: "answered", text: "Answered 1 \u00B7 4 s", at: "2026-11-07T22:20:06.000Z" };
+    const after = screenOf({ ...poll, stream: null, reason });
+    const kept = { bar: before.bar, armedKey: null, offlineLine: null };
+    const panel = (keptBar: typeof kept | null): Node[] => expand(Panel({ screen: after, armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed: null,
+      actions, headed: true, kept: keptBar }));
+    // Without it, the item's own bar: its line, and nothing kept.
+    expect(ids(panel(null)).filter((id) => id.startsWith("bar") || id === "option" || id.startsWith("panel-kept"))).toEqual(["bar", "bar-line"]);
+    const held = panel(kept);
+    const wrapper = byTestId(held, "panel-kept"), parts = wrapper.children as El[];
+    expect(parts.map((part) => [part.props.class, part.props["aria-hidden"], part.props.inert])).toEqual([["panel-kept-bar", "true", true], ["panel-kept-line", undefined, undefined]]);
+    // The kept bar is the one he pressed on, option for option, every one waiting; the line is the item's own.
+    const keptOptions = withId([parts[0]!], "option"), ownOptions = withId(expand(Panel({ screen: before, armedKey: null, contextOffered: false, contextFront: false, busy: false,
+      collapsed: null, actions, headed: true })), "option");
+    expect(keptOptions.map((el) => [el.props["data-key"], el.props.disabled])).toEqual(ownOptions.map((el) => [el.props["data-key"], true]));
+    expect([withId([parts[1]!], "option").length, textOf(byTestId([parts[1]!], "bar-line"))]).toEqual([0, "Answered 1 \u00B7 4 s"]);
+    // A press on a kept option, were one made, is nothing's.
+    for (const el of keptOptions) press(el);
+    expect(done).toEqual([]);
+    // What scrolls lists the options only where no bar holds them: beside the kept bar it lists none, as before his press.
+    const lists = (keptBar: typeof before.bar | null): number => withId(expand(Context({ screen: after, timeZone: "UTC", origin: ORIGIN, onSession: null, keptBar })), "item-options").length;
+    expect([lists(null), lists(before.bar)]).toEqual([1, 0]);
+    // The sheet: the kept bar is laid out and not shown, and the line is laid over its place and takes no room.
+    const sheet = rules(readText("src/styles/item.css")).filter((rule) => /\.panel-kept/.test(rule.selector)).map((rule) => [rule.selector, rule.decls]);
+    expect(sheet).toEqual([
+      ['.item[data-context-front="true"] > .panel > :not(.item-bar):not(.panel-kept)', { "display": "none" }],
+      [".panel-kept", { "position": "relative" }],
+      [".panel-kept-bar", { "visibility": "hidden" }],
+      [".panel-kept-line", { "position": "absolute", "inset": "0", "overflow-y": "auto", "overscroll-behavior": "contain" }],
+    ]);
+  });
+
   // J90 (C8.21): the notice of an answer that was not delivered draws the
   // question's words and the answer over its two acts, Try again filled and
   // Answer differently beside it, with Next as a plain button; with no copy
@@ -1010,7 +1050,7 @@ describe("the frame's place for the item (3.2)", () => {
     expect(text).not.toMatch(/showChat\(/);
     // The item's own panel is never collapsed.
     // The item's own screen heads what scrolls with the question (Context.tsx), and says so to its panel, which draws none (the owner's ruling of 2026-11-30).
-    expect(text).toContain("busy={holds} collapsed={null} actions={actions} headed />");
+    expect(text).toContain("busy={holds} collapsed={null} actions={actions} headed kept={kept} />");
     expect(text).not.toMatch(/pushState|replaceState|document\.title|keydown|style=|\.style\./);
     // A Drop is never sent from the menu: it waits for its confirmation.
     expect(text).not.toMatch(/\.drop\(/);
@@ -1061,7 +1101,7 @@ describe("the frame's place for the item (3.2)", () => {
       '.item:not([data-context-behind="true"]) > .panel', '.item[data-context-behind="true"]', '.item[data-context-behind="true"] > .bar', '.item[data-context-behind="true"] > .freshness-room',
       '.item[data-context-behind="true"] > .item-scroll', '.item[data-context-behind="true"] > .panel',
       '.item[data-context-behind="true"] > .laid-over', '.item[data-context-behind="true"] > .foot-band',
-      '.item[data-context-front="true"] > .panel > :not(.item-bar)', '.item[data-context-front="true"] .item-bar > :not(.item-escapes)']);
+      '.item[data-context-front="true"] > .panel > :not(.item-bar):not(.panel-kept)', '.item[data-context-front="true"] .item-bar > :not(.item-escapes)']);
     for (const rule of sheet.filter((one) => ["auto", "scroll"].includes(one.decls["overflow-x"] ?? one.decls["overflow-y"] ?? one.decls.overflow ?? "")))
       expect(rule.decls["overscroll-behavior"], rule.selector).toBe("contain");
   });

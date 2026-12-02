@@ -760,14 +760,16 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     }
   };
 
-  const offered = screen !== null && offersContext(screen.bar, short.value);
+  // The bar he pressed on, while the screen keeps it in place (`ItemView.kept`): the panel's layout is that bar's still, its Context button with it.
+  const kept = view?.kept ?? null;
+  const offered = screen !== null && offersContext(kept === null ? screen.bar : kept.bar, short.value);
   const front = offered && contextFront.value;
   const endLine = view?.endLine ?? null;
   // The panel, pinned under what scrolls or, where the item is one page, the last part of it. The context behind or in
   // front of its button has the pane's own layout, and no page.
   const paged = flow.value && !offered;
   const panel = screen === null ? null
-    : <Panel screen={screen} armedKey={view?.armedKey ?? null} contextOffered={offered} contextFront={front} busy={holds} collapsed={null} actions={actions} headed />;
+    : <Panel screen={screen} armedKey={view?.armedKey ?? null} contextOffered={offered} contextFront={front} busy={holds} collapsed={null} actions={actions} headed kept={kept} />;
   return (
     <div class="item" data-testid="item" data-item={shownId ?? undefined} data-bar={screen?.bar.type} data-positron={flag(positron)}
       data-context-behind={flag(offered && !front)} data-context-front={flag(front)} data-flow={flag(paged)} ref={root} onPointerDown={touched}>
@@ -775,7 +777,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         menu={screen === null ? [] : itemMenu(screen.item)} menuOpen={menuShown} onMenu={toggleMenu} busy={holds} onAct={act} inspector={props.inspector} />
       {props.pinned}
       <div key={shownId ?? "none"} class={screen === null ? "scroll scroll--last item-scroll" : "scroll item-scroll"} ref={scroller} onScroll={scrolled}>
-        {screen !== null && <Context screen={screen} timeZone={timeZone} origin={location.origin} onSession={asker} captureOpen={shownId !== null && captureOf.value === shownId}
+        {screen !== null && <Context screen={screen} keptBar={kept?.bar ?? null} timeZone={timeZone} origin={location.origin} onSession={asker} captureOpen={shownId !== null && captureOf.value === shownId}
           onCapture={() => { captureOf.value = captureOf.value === shownId ? null : shownId; }} />}
         {/* One page: the panel after the context, in what scrolls. */}
         {screen !== null && paged && panel}

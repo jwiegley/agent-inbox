@@ -5441,6 +5441,19 @@ pressed.
   foot band; and the item offers no answer. Undone, or refused by hera
   while he is still on it, the item is live again where it stands, its
   controls waiting their settle time.
+- **Nothing on the screen moves for it.** The bar he pressed on is kept
+  in its place, laid out as it was and neither shown nor reachable
+  (`ItemView.kept`; `panel-kept` of `src/ui/item/Panel.tsx`, `.panel-kept`
+  of `src/styles/item.css`): the options, the escapes under them, an
+  armed answer's confirming control, the Context button. The line the
+  item's bar is now is laid over that place and takes no room, and
+  scrolls in it where it is longer. So the panel keeps its height, what
+  scrolls keeps its own, and every block and control stands where it
+  stood at his press. What scrolls is laid out beside the kept bar too:
+  the Options block, which lists the options only where the panel holds
+  no button for them, does not come while the bar is kept. The header's
+  `3 of 4` goes with the item's place in the stream, as it did; it is a
+  word, and moves nothing.
 - **Next stands in a room of its own at the foot band's end**
   (`next-room`, `band-next`; `.item-next` of `src/styles/item.css`;
   `NextRoom` of `src/ui/item/ItemScreen.tsx`). The room is there on every
@@ -5481,7 +5494,16 @@ pressed.
   `nextStandsInItsRoomAtTheFootBandsEndAndTheBarDrawsNone` of
   `test/ui/item.test.ts`; `theFootBandIsOneRoomOfOneHeightOnEveryScreen`
   of `test/policy/sheets.test.ts`, which holds the room's rules; and in
-  the browser by `anOptionTapIsHeldThenRecordedAndThePaneGoesOnOnlyAtNext`
+  the browser, in all four projects, by
+  `anAnswerOnTheItemsScreenMovesNothingAndOnlyNextGoesOn` of
+  `e2e/stable.spec.ts`, which records the box of every part of the item's
+  screen, of every block of what scrolls and of the panel, of every
+  control and of the frame, answers from the screen under a hold, and
+  holds every box to its place while hera holds the answer, once it is
+  recorded and after the strip has gone, with a second press where the
+  option stood reaching nothing; by `theBarHePressedOnIsKeptInItsPlaceUnderTheItemsLine`
+  of `test/ui/item.test.ts`; by
+  `anOptionTapIsHeldThenRecordedAndThePaneGoesOnOnlyAtNext`
   (the item stays through the hold and after it, Next's room is the
   band's end, Next goes on), `anItemJustDrawnTakesNoTapUntilItsWaitIsOver`
   (a second tap where the answered option stood, and the second tap of a

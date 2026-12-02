@@ -157,6 +157,8 @@ describe("the item screen's model: the plan's own cases", () => {
     expect(sentBody().display_digest).toBe("3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a");
     // The item stays while the hold runs, inert under what is on its way, with Next: the pass goes on at his Next, and at nothing else.
     expect([m.view.get().id, m.view.get().screen!.bar, m.view.get().next]).toEqual(["qna:2b3b5c56de32", { type: "settled", line: "Sending 1" }, true]);
+    // The bar he pressed on is kept for the screen to hold in its place, as it was drawn at the press.
+    expect(m.view.get().kept).toEqual({ bar: v.screen!.bar, armedKey: null, offlineLine: null });
     m.refresh();
     await clock.advance(10 * SETTLE_MS);
     expect(m.view.get().id).toBe("qna:2b3b5c56de32");
@@ -307,13 +309,15 @@ describe("the item screen's model: the plan's own cases", () => {
       const stayed = m.view.get();
       expect([stayed.id, stayed.screen!.bar, stayed.screen!.content.question, stayed.screen!.content.step, stayed.next, stayed.waits])
         .toEqual([POLL, { type: "settled", line: CHOSEN }, POLL_ASK, "Question 1 of 2", true, false]);
+      // The first question's options are kept in their place meanwhile, and the second's are its own once his Next has brought it.
+      expect([stayed.kept?.bar.type, stayed.kept?.bar.type === "options" && stayed.kept.bar.buttons.map((button) => button.key)]).toEqual(["options", ["1", "2", "3"]]);
       expect([await m.tapOption("1"), await m.key({ type: "choose", index: 0 }), posts().length]).toEqual([null, null, 1]);
       // The receipt's line shows on the strip.
       expect(session.flow.strip.get()).toMatchObject({ text: CHOSEN, tone: "success", undoable: false });
       m.next();
       const v = m.view.get();
-      expect([v.id, v.screen!.bar.type, v.screen!.content.question, v.screen!.content.step, v.shown!.item.ask, v.screen!.content.context, v.next, v.waits])
-        .toEqual([POLL, "options", SECOND_ASK, "Question 2 of 2", SECOND_ASK, "THE SECOND STEP'S CONTEXT", false, true]);
+      expect([v.id, v.screen!.bar.type, v.screen!.content.question, v.screen!.content.step, v.shown!.item.ask, v.screen!.content.context, v.next, v.waits, v.kept])
+        .toEqual([POLL, "options", SECOND_ASK, "Question 2 of 2", SECOND_ASK, "THE SECOND STEP'S CONTEXT", false, true, null]);
       // Nothing waits but the new step's own settle time.
       await clock.advance(SETTLE_MS);
       expect(m.view.get().waits).toBe(false);
@@ -496,7 +500,7 @@ describe("the item screen's model: the plan's own cases", () => {
     expect([m.view.get().id, m.view.get().screen!.bar.type, m.view.get().next]).toEqual([POLL, "settled", true]);
     f.on("DELETE", "/v1/holds/" + H, { status: 200, json: { hold_id: H, state: "cancelled", op: "answer", target: POLL } });
     expect(await m.undo()).toEqual({ type: "undone" });
-    expect([m.view.get().id, m.view.get().screen!.bar.type, m.view.get().next, m.view.get().waits]).toEqual([POLL, "options", false, true]);
+    expect([m.view.get().id, m.view.get().screen!.bar.type, m.view.get().next, m.view.get().waits, m.view.get().kept]).toEqual([POLL, "options", false, true, null]);
     await clock.advance(SETTLE_MS);
     expect((await m.tapOption("2"))!.type).toBe("held");
   });

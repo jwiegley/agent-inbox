@@ -163,7 +163,7 @@ test("aFormIsAnsweredStepByStepAndItsReviewSubmits", async ({ fresh, guard }) =>
         await expect(page.getByTestId("bar-line"), "hera's line of the answer to step " + String(step - 1)).toHaveText(/Recorded|Chosen/, { timeout: ROW_WAIT_MS });
         await expect(page.getByTestId("panel-question"), "the question he answered stays").toHaveText(FORM_ASKS[step - 2] ?? "");
         await expect(page.getByTestId("item")).toHaveAttribute("data-bar", "settled");
-        await expect(page.getByTestId("option")).toHaveCount(0);
+        await expect(page.getByTestId("option").first(), "no option is shown").toBeHidden();
         await expect(page.getByTestId("bar-changed")).toHaveCount(0);
         // His Next, in the foot band, shows the step: its question with its options.
         await page.getByTestId("band-next").click();
