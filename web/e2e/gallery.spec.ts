@@ -236,7 +236,8 @@ test("noStateIsColourAlone", async ({ page }) => {
     .not.toBe(alpha(await computed(page, inState("tag-dots", '[data-dot="running"] .tag-dot'), "background-color")));
   expect(alpha(await computed(page, inState("freshness-offline", ".freshness-dot"), "background-color")))
     .not.toBe(alpha(await computed(page, inState("freshness-live", ".freshness-dot"), "background-color")));
-  await differs("border-inline-start-width", inState("row-blocking", ".row"), inState("row-rest", ".row"));
+  // A blocking row's bar is drawn inside its edge since J91 (base.css, `.row[data-run="blocking"]`): a shadow that takes no room, where it was a border.
+  await differs("box-shadow", inState("row-blocking", ".row"), inState("row-rest", ".row"));
   await differs("opacity", inState("table-sorted", 'th[aria-sort="ascending"] .icon'), inState("table-sorted", 'th[aria-sort="none"]:nth-of-type(3) .icon'));
 
   // A disabled button says so by its property, and its reason stands under it in words.
