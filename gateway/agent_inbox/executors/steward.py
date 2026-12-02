@@ -48,7 +48,7 @@ comes it adds to the receipt and leaves the item's state and reason as its deliv
 the send, as `executors.conductor.match_replies` matched it, whose receipt for the q-id stands on one of its lines
 (`readers.stewards.parse_receipt`, C8.5): `applied <q-id> <letter> at <HH:MM>Z` for the letter sent is `applied`,
 `✓ Applied`; then the newest DECISIONS.md line that names the q-id, counted as the last look counts it: John's label,
-either relay label (C8.5), with the letter sent, `applied` with the code `recorded`, `Sent to {steward} · recorded as
+either relay label (C8.5), with the letter sent, `applied` with the code `recorded`, `Sent to {steward}, recorded as
 {decision}`, its `D-<n>` the answer's `decision`. Its prose is never read. While neither has come nothing is shown of
 it, and no clock makes a delivered answer a doubt: until the ruling of 2026-12-02 the first of §4.7's three times
 did, the steward's STATUS stamped after the send, one of its ticks, the question's deadline.
@@ -250,7 +250,7 @@ def _watching(ctx: Context, item_id: str, answer: dict, now: float, send_id: str
 
 def sent_receipt(item: dict, now: float, tz: str, decision: str | None = None) -> dict:
     """C11.2's receipt of an answer that was delivered to the steward of `item`: `sent`, `Sent to {steward}`; and with
-    `decision`, the `D-<n>` of the steward's own line for it, `applied`, its code `recorded`, `Sent to {steward} ·
+    `decision`, the `D-<n>` of the steward's own line for it, `applied`, its code `recorded`, `Sent to {steward},
     recorded as {decision}`. A Positron item's names no steward (`vocab.SENT_UNTITLED`; C1.6)."""
     key = ("sent", None) if decision is None else ("applied", "recorded")
     template = SENT_UNTITLED[key] if item["positron"] else RECEIPTS[key]
@@ -655,7 +655,7 @@ def _applied(item: dict, answer: dict, decided: Decision | None, now: float, tz:
              ) -> tuple[str, dict, tuple[str, dict] | None]:
     """The answer applied, by the steward's own word: the item answered (`_closed_answered`), as its delivery left
     it where that closed it already; and the receipt `applied`: with the line of DECISIONS.md that recorded it,
-    `decided`, `Sent to {steward} · recorded as {decision}`, that `D-<n>` the answer's decision; with the reply's
+    `decided`, `Sent to {steward}, recorded as {decision}`, that `D-<n>` the answer's decision; with the reply's
     own `applied` line alone, no line of the file known yet, `✓ Applied`."""
     closed = _closed_answered(item, answer, now, tz, reach)
     if decided is None:
