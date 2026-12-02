@@ -353,6 +353,13 @@ export class InboxSession {
   readonly local = new Cell<LocalState>(NO_MARKS);
   // hera's counts as John reads them (`counts`): what the page's navigation and its title draw by.
   readonly shownCounts = new Cell<Counts | null>(null);
+  // The list's own order by its items, as the stream's screen last drew it
+  // (J104; StableStream's `places`): the screen says it at each drawing, and
+  // it stays as last said while no list is drawn, as in one pane while an
+  // item's screen is in front. The pass of an item's screen goes on through
+  // the stream in this order (core/item/pager.ts); empty before any list was
+  // drawn, when the pass goes in the stream's own.
+  listed: readonly string[] = [];
   // John's settings: the ones he has not changed until `start` has read the store.
   readonly settings = new Cell<Settings>(DEFAULT_SETTINGS);
   // Whether a row's full swipe answers (S5.6): fullSwipeEnabled over the
@@ -503,6 +510,8 @@ export class InboxSession {
   #historyMinute: number;
   // Who is told of each item to which hera refused a write because it changed, or whose latest word could not be read (`onItemChanged`).
   readonly #changedListeners = new Set<(itemId: string) => void>();
+  // Who is told of each write an Undo takes, by what the write was to (`onUndone`).
+  readonly #undoneListeners = new Set<(target: string) => void>();
   // Ends the session's own subscriptions.
   readonly #unsubscribe: (() => void)[];
   #closed = false;
@@ -812,6 +821,19 @@ export class InboxSession {
     this.#changedListeners.add(listener);
     return () => {
       this.#changedListeners.delete(listener);
+    };
+  }
+
+  // Tells `listener` of each write an Undo takes, by what the write was to,
+  // as the strip names it, at the press and before hera is asked (the
+  // flow's `onUndo`), whichever screen the Undo was pressed on: an item's
+  // screen that went on from that item comes back to it by this (J104),
+  // though the Undo was the screen's of a chat its pass had come to. It
+  // gives back what ends the telling.
+  onUndone(listener: (target: string) => void): () => void {
+    this.#undoneListeners.add(listener);
+    return () => {
+      this.#undoneListeners.delete(listener);
     };
   }
 
@@ -1405,6 +1427,7 @@ export class InboxSession {
     this.#closed = true;
     for (const end of this.#unsubscribe) end();
     this.#changedListeners.clear();
+    this.#undoneListeners.clear();
     const chats = [...this.#chats.values()];
     this.#chats.clear();
     this.#covered.clear();
@@ -1808,12 +1831,15 @@ export class InboxSession {
     });
   }
 
-  // The flow's word of an Undo's tap (S5.6): of a swipe answer still on its
+  // The flow's word of an Undo's tap. Whoever asked to hear of it is told
+  // first, by what the write was to (`onUndone`). And for the time log
+  // (S5.6): of a swipe answer still on its
   // way, the Undo is counted once the answer is logged (`swipeAnswer`); of
   // any other write, it is a correction of the latest full-swipe answer to
   // the item, which the log marks within its 10 minutes and passes over
   // otherwise.
   #undoTold(answerId: string | null, target: string): void {
+    for (const listener of [...this.#undoneListeners]) this.#guarded(() => listener(target));
     if (answerId !== null && this.#swipes.has(answerId)) {
       this.#undoneSwipes.add(answerId);
       return;

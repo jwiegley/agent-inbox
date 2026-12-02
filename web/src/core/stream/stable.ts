@@ -147,6 +147,8 @@ export class StableStream {
   // them, by the item's id; the shape is null from a reopen until the row is
   // drawn again, when it is the same row still, whatever it then reads.
   readonly #shapes = new Map<string, { nth: number; shape: string | null }>();
+  // The list's order by its items, as the last taking that drew had it (`places`).
+  #places: readonly string[] = [];
 
   // The next taking is a fresh open: the list is sorted anew, and every row
   // kept as it was drawn is let go of.
@@ -185,11 +187,26 @@ export class StableStream {
     });
     const sections = placed.sections.map(({ section, keys }) => ({ section, slots: draw(keys) })).filter((one) => one.slots.length > 0);
     this.#drawn = { gathering: false, sections, appended: draw(placed.appended) };
+    this.#places = [...placed.sections.flatMap((one) => one.keys), ...placed.appended].flatMap((key) => {
+      const row = now.rows.get(key);
+      return row === undefined ? [key] : row.type === "item" ? [row.item.id] : row.type === "unreachable" ? row.items.map((item) => item.id) : [];
+    });
     // A row that is drawn no more is kept in no form.
     const standing = new Set(this.#items().map((slot) => slot.id));
     for (const id of [...this.#last.keys()]) if (!standing.has(id)) this.#last.delete(id);
     for (const id of [...this.#shapes.keys()]) if (!standing.has(id)) this.#shapes.delete(id);
     return this.#drawn;
+  }
+
+  // The list's order by its items (J104): the id of every item that has a
+  // row, top to bottom, those of an unreachable host's group in the group's
+  // place, and with them the id of each item whose place is kept while it may
+  // come back, as one John has just answered. The item's screen goes on
+  // through the stream in this order (core/item/pager.ts). It is the order of
+  // the last taking that drew: a reopen leaves it as it was until the list is
+  // sorted anew.
+  get places(): readonly string[] {
+    return this.#places;
   }
 
   // How long from `nowMs` until a wait of this record has had its time, when

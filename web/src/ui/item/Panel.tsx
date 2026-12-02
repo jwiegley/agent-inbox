@@ -25,8 +25,10 @@
 // since that is the one guard beside a tap that answers (S6.7); and the bar.
 // It draws no default line, no step and no slot for a proposal.
 //
-// On an item's own screen, once John has acted on the item (the ruling on
-// the pass of 2026-12-01; `ItemView.kept`): the bar he pressed on is kept in
+// On an item's own screen, while the item stands for a write of John's
+// (`ItemView.kept`), a form's question he answered until its next step
+// comes, and an item a sheet's Send is out for (since J104 any other item he
+// acts on leaves the screen at his press): the bar he pressed on is kept in
 // its place, drawn as it was and neither seen nor reachable, so that every
 // part of the panel and of the screen over it stands where it stood at his
 // press; and the bar the item has now, a line, is laid over that place and

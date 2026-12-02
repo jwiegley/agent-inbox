@@ -56,7 +56,8 @@ import { OUTCOME_MS } from "../src/core/item/strip";
 import { resetBreaker, uniqueName } from "./support/gateway";
 import {
   ACT_WAIT_MS, alter, answeredLongAgo, answersOf, backToTheStream, buttonAt, CHANGED_SETTLE_MS, FRAMES_MS, goOnline, HAND_MS, HOLD_S, holdPointer, itemWrites, join,
-  letPass, LIST_SETTLE_MS, live, longStream, member, middleOf, noticeSaid, open, openItem, openStream, option, outbox, pressAtRest, question, RECORDED_WAIT_MS, ROW_START,
+  letPass, LIST_SETTLE_MS, live, longStream, member, middleOf, noticeSaid, onlyQuestions, open, openItem, openStream, option, outbox, pressAtRest, question, RECORDED_WAIT_MS,
+  ROW_START,
   ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS, setVisibility, standInClipboard, stopClock, swipe, SWIPE_FINGER, takeCutLines, takeSelectReports, waitedOut, watch,
   WRITE_WAIT_MS,
 } from "./support/page";
@@ -1530,7 +1531,7 @@ const SHORT_WINDOW_PX = 479;
 // and each of its later steps let them up again, under the finger, with no change of what can be answered and so
 // no wait. Since J95 the strip stands in the foot band, under the panel, a room that is there always, as tall as
 // the strip at its tallest, and the panel's box never changes. Two answers of dev-menu's question beside a declared poll, in a window 479 px tall:
-// one on the item's screen, which stays on the question under the strip of the answer just made, until his Next goes on to the poll; and one
+// one on the item's screen, which goes on to the poll at the tap (J104), under the strip of the answer just made; and one
 // by the row's own button in the list, while the poll's item is open beside it. On a phone, 390 by 479, the item
 // is the one pane and no list stands beside it: the first answer alone is made there. In every project the strip
 // is held to the band at each of its steps, and the band to its place under the panel.
@@ -1599,19 +1600,19 @@ test("theUndoStripMovesNoOptionWhileTheItemsContextIsBehind", async ({ fresh, gu
     expect([...new Set(states.map((state) => state.bandTop))], said + ": the band's top, at every state").toHaveLength(1);
   };
 
-  // On the item's screen: dev-menu's question is answered by its first option, and the screen stays on it (the ruling on
-  // the pass of 2026-12-01), the options he pressed among kept in their places, unseen: every one of them is held
-  // through each step of the strip. His Next then goes on to the declared poll.
+  // On the item's screen: dev-menu's question is answered by its first option, and the screen goes on at the tap to the
+  // declared poll (J104), the other row of the list: its panel and each of its options are held through each step of
+  // the strip of the answer just made, as the panel was from before the tap.
   const menuId = await open(page, menu);
   held(await answered(async () => {
     await option(page, "1").click();
     await letPass(page, FRAMES_MS);
-    await expect(item).toHaveAttribute("data-item", menuId);
+    await expect(item).toHaveAttribute("data-item", asked);
   }), "an answer on the item's screen");
   await expect.poll(() => itemWrites(seen)).toEqual([write(menuId, "answer")]);
   await paneHolds("dev-menu", STRICT_TAKEN);
-  await page.getByTestId("band-next").click();
   await expect(item).toHaveAttribute("data-item", asked);
+  await expect(page.locator('[data-testid="bar-next"], [data-testid="band-next"]'), "no Next after an answer").toHaveCount(0);
   if (phone) {
     // The one pane has no list beside the item: the one answer was made, the poll's item stands open, and nothing was typed for it.
     await expect.poll(() => seen.responses("POST", "/answer").map((one) => one.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
@@ -3039,7 +3040,7 @@ async function watchTheTitleBesideAPositronItem(page: Page): Promise<() => Promi
 // at each press, so the item before the Positron one is whichever the stream holds there, and none of them is
 // written to. The watcher has then read the title beside the Positron item's screen, and every reading was
 // `Positron item`. The question is answered as it reads, so that it stands for no later test.
-test("noCountShowsInTheTitleAsThePassMovesToAPositronItem", async ({ fresh }, info) => {
+test("noCountShowsInTheTitleAsThePassMovesToAPositronItem", async ({ fresh, guard, browserName }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a window whose tab shows the title, with the item beside its list");
   test.setTimeout(STILLNESS_TEST_MS);
   openForm("dev-menu");
@@ -3052,6 +3053,10 @@ test("noCountShowsInTheTitleAsThePassMovesToAPositronItem", async ({ fresh }, in
   // hera says a question just declared at one revision and then at the next, seconds later: the row is left until it has said both.
   await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
   await page.waitForTimeout(SECOND_WORD_MS);
+  await expect(row).toBeVisible();
+  // The pass walks the list under its filter, here the questions alone: since J104 it goes on from the item shown down
+  // the list and round to its top, and unfiltered it would come by a chat, whose screen is its own and has no chevron.
+  await onlyQuestions(page);
   await expect(row).toBeVisible();
 
   // dev-menu's question, a personal one, beside the list: the title is the Inbox's, with its count or without.
@@ -3082,6 +3087,7 @@ test("noCountShowsInTheTitleAsThePassMovesToAPositronItem", async ({ fresh }, in
   await expect.poll(() => seen.responses("POST", write(id, "answer")).map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
   await typedOnce("dev-positron", typed, KEPT);
   expect(itemWrites(seen), "the one answer, and nothing written to any item the pass came by").toEqual([write(id, "answer")]);
+  await takeSelectReports(guard, browserName, 1);
 });
 
 // The fix wave's Task 54, its second fix round (P9; C11.7's title rule): no count shows in the title as a personal

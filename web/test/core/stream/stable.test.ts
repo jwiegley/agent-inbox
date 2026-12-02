@@ -207,6 +207,29 @@ describe("the list while it is shown (J91, J100)", () => {
     expect([keys(gone), gone.appended]).toEqual([keys(before).filter((key) => key !== poll), []]);
   });
 
+  // J104: the list says its order by its items, which the item's screen goes on through: every row's item top to bottom, a
+  // group's items in the group's place, and with them the item whose place is kept though it has no row, as one he has just answered.
+  it("theListsPlacesAreItsItemsInTheOrderDrawnWithThePlaceKeptForARowThatMayComeBack", () => {
+    const bench = new Bench();
+    expect(bench.list.places, "no order before the list has drawn").toEqual([]);
+    const before = bench.take();
+    const drawn = all(before).flatMap((slot) => (slot.type === "item" ? [slot.id] : slot.type === "group" ? slot.items.map((item) => item.id) : []));
+    expect(bench.list.places).toEqual(drawn);
+    expect(drawn).toEqual(bench.list.keyedIds(new Set(all(before).flatMap((slot) => (slot.type === "group" ? [slot.key] : [])))));
+    // His press takes the row, and its place stands in the order still: what follows it is known.
+    bench.local = marks({ sending: [poll], lines: [[poll, "Sending 2"]] });
+    bench.take();
+    expect([bench.list.keyedIds(new Set()).includes(poll), bench.list.places]).toEqual([false, drawn]);
+    // Gone for good, its place is forgotten.
+    bench.leave(poll, "Answered 2 from this device");
+    bench.local = NO_MARKS;
+    bench.take();
+    expect(bench.list.places).toEqual(drawn.filter((id) => id !== poll));
+    // A reopen leaves the order as it was last drawn until the list is drawn anew.
+    bench.list.reopen();
+    expect(bench.list.places).toEqual(drawn.filter((id) => id !== poll));
+  });
+
   it("aRowWhoseWriteHeraHoldsComesBackWhereItStoodAtAnUndoAndAsAnArrivalOnceTheWriteIsApplied", () => {
     const bench = new Bench();
     const before = bench.take();

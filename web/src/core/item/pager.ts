@@ -8,27 +8,33 @@
 // screen's (`ItemScreen.step`), and the options past four are the answer
 // bar's sheet (`moreSheet`).
 //
-// The pager walks the stream as `walk` gives it: the stream's true order
-// (StreamModel.orderedIds) without the items
-// whose write is on its way or queued. After each move John makes on through
-// the stream it shows `next`, and it draws `ahead`, the item after the one
-// shown, ahead of time. A change of the stream can call for a move of the
-// pager's own (`due`): back to the item whose write John undid, once the
-// stream has it again (S6.6), and, after the pass has ended, on to the item
-// the pass comes to now, one that arrived or that hera refused and returned
-// to the stream among them (S4.7, S6.5). So the line the pass ends on shows
-// only while advanceNext has no item to give (`hasEnded`).
+// The pager walks the stream as `walk` gives it: the stream's items in the
+// order the list shows them (J104; the list's own order as its screen last
+// drew it, and after it, in the stream's true order, StreamModel.orderedIds,
+// what the list has not drawn), without the items whose write is on its way
+// or queued. After each move John makes on through the stream it shows
+// `next`, the item that follows the one shown in that order, and after the
+// last the first that is left; and it draws `ahead`, that same item, ahead
+// of time. A change of the stream can call for a move of the pager's own
+// (`due`): back to the item whose write John undid, once the stream has it
+// again (S6.6), and, after the pass has ended, on to the item the pass comes
+// to now, one that arrived or that hera refused and returned to the stream
+// among them (S4.7, S6.5). So the line the pass ends on shows only while
+// advanceNext has no item to give (`hasEnded`).
 //
 // Each move, John's or the stream's, is asked for with `go`, which says
 // whether it shows at once or waits one update for its direction to be drawn,
 // and never lets the stream's move take the place of John's.
-import { Pass, advanceNext, advancePrevious, endLine, unreachableHosts } from "../stream/pass";
+import { Pass, advanceNext, advancePrevious, endLine, onwardFrom, unreachableHosts } from "../stream/pass";
 import type { Item } from "../wire/item";
 
 // The stream as the pass walks it now (S5.7).
 export interface Walk {
-  // The stream's true order without the `excluded` ids.
+  // The stream's items in the order the list shows them, without the `excluded` ids.
   order: string[];
+  // The list's own order, with every id of the stream in it: where each item stands or stood, an excluded one and one
+  // that has just left the stream among them, by which the pass knows what follows the item shown (onwardFrom).
+  places: readonly string[];
   // The items of the unread stream, by id.
   items: ReadonlyMap<string, Item>;
   // The ids the pass passes over for now: those whose write is sending or
@@ -83,6 +89,10 @@ export class ItemPager {
   #forward = true;
   // The move that waits for its direction to be drawn, null while none waits.
   #waiting: Waiting | null = null;
+  // The item shown, and what stood after it, as the last walk that had its
+  // place had them: by these it keeps its place in a walk that has it no
+  // more (`walk`).
+  #followed: { id: string; after: readonly string[] } | null = null;
 
   // A pager on a new pass, showing `first`, the item John opened.
   constructor(first: string) {
@@ -107,35 +117,54 @@ export class ItemPager {
 
   // The walk
 
-  // The stream as the pass walks it: `order`, the stream's true order,
-  // without the ids in `sending` or `queued` and those John has just answered
-  // or marked read here; `items`, the unread stream's items, the first of an
-  // id where two have it; and `unreachable`, the gateway's count of items on
-  // each unreachable host.
+  // The stream as the pass walks it. `order` is the stream's true order and
+  // `listed` the list's own, as its screen last drew it, which may name ids
+  // the stream has no more and lack ids it has: the walk's `places` are
+  // `listed` and then, in the stream's order, the ids it lacks; its `order`
+  // is those of them that the stream has, without the ids in `sending` or
+  // `queued` and those John has just answered or marked read here. `items`
+  // are the unread stream's items, the first of an id where two have it; and
+  // `unreachable` is the gateway's count of items on each unreachable host.
+  //
+  // The item shown keeps its place in `places` though neither order has it
+  // any more, as the stream's has an item no longer once a write to it is on
+  // its way: it stands before the first of what stood after it when a walk
+  // last had its place, and at the end where none of those is left. So the
+  // pass goes on from where the item stood, whoever made the write.
   walk(order: readonly string[], items: readonly Item[], sending: ReadonlySet<string>, queued: ReadonlySet<string>,
-    unreachable: Readonly<Record<string, number>>): Walk {
+    unreachable: Readonly<Record<string, number>>, listed: readonly string[] = []): Walk {
     const excluded = new Set([...sending, ...queued, ...this.#leaving]);
     const byId = new Map<string, Item>();
     for (const item of items) if (!byId.has(item.id)) byId.set(item.id, item);
-    return { order: order.filter((id) => !excluded.has(id)), items: byId, excluded, unreachable };
+    const inStream = new Set(order), drawn = new Set(listed);
+    let places = [...drawn, ...order.filter((id) => !drawn.has(id))];
+    const shown = this.#current, at = shown === null ? -1 : places.indexOf(shown);
+    if (shown !== null && at >= 0) this.#followed = { id: shown, after: places.slice(at + 1) };
+    else if (shown !== null && this.#followed?.id === shown) {
+      const next = this.#followed.after.find((id) => places.includes(id));
+      const before = next === undefined ? places.length : places.indexOf(next);
+      places = [...places.slice(0, before), shown, ...places.slice(before)];
+    }
+    return { order: places.filter((id) => inStream.has(id) && !excluded.has(id)), places, items: byId, excluded, unreachable };
   }
 
-  // The item the pass comes to now (advanceNext with the pass as it stands):
-  // once John has set the item shown aside, or after the pass has ended. Null
-  // when every item left is passed over.
+  // The item the pass comes to now (advanceNext with the pass as it stands,
+  // from the place of the item shown on, and round to the list's top): once
+  // John has set the item shown aside. After the pass has ended, from the
+  // top. Null when every item left is passed over.
   next(walk: Walk): string | null {
-    return advanceNext(walk.order, walk.items, this.#pass, downHosts(walk), walk.excluded);
+    return advanceNext(onwardFrom(this.#current, walk.places, walk.order), walk.items, this.#pass, downHosts(walk), walk.excluded);
   }
 
   // The item drawn ahead of time: the one the pass comes to once the item
   // shown is set aside, found on a copy of the pass that skips it, since
-  // advanceNext gives the item shown itself while no item before it is left.
+  // advanceNext gives the item shown itself while no other item is left.
   // Null once the pass has ended, and when no other item is left.
   ahead(walk: Walk): string | null {
     if (this.#current === null) return null;
     const pass = this.#pass.copy();
     pass.skip(this.#current);
-    return advanceNext(walk.order, walk.items, pass, downHosts(walk), walk.excluded);
+    return advanceNext(onwardFrom(this.#current, walk.places, walk.order), walk.items, pass, downHosts(walk), walk.excluded);
   }
 
   // The items whose screens are drawn: the item shown, then the one ahead of

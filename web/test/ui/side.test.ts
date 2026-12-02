@@ -1877,7 +1877,7 @@ describe("the inspector is wired to core and holds no rule (Q24)", () => {
     // The button is drawn only where the inspector is offered, once, and handed to the item's screen and to the frame.
     expect(shell).toContain("const inspectorToggle = framed && inspectorOffered(layout.value, shown, fits.value) && <InspectorToggle on={inspecting.value} onToggle={turnInspector} />;");
     expect(shell.match(/<InspectorToggle /g)).toHaveLength(1);
-    expect(shell).toContain("keys={itemKeys} size={type.value} inspector={inspectorToggle} />");
+    expect(shell).toContain("keys={itemKeys} size={type.value} inspector={inspectorToggle} single={layout.value === \"one\"} />");
     // The pane is drawn while core says so, of the item the detail shows or else the stream's selected row's, as the session holds it.
     expect(shell).toContain("const inspects = framed && session !== null && inspectorDrawn(inspecting.value, layout.value, shown, fits.value);");
     // The item the detail shows is known in the drawing that opens it (inFrontOf of ui/keys.ts, held by keys.test.ts: W7's Task 16), of what the item's screen said of

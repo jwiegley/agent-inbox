@@ -12,8 +12,11 @@
 // under `test-results/flicker`, which the next run of Playwright empties.
 //
 // The presses, each a test of its own so that a run of one stays short: a
-// row opened, an option answered through its hold to the settled line, an
-// answer undone, Next; a Reply's sheet opened, typed in and sent, and a row
+// row opened, an option answered, which shows the item that follows (J104),
+// through its hold; an answer undone, which brings its item back; the down
+// chevron; the same answer with the list held to its questions, so that the
+// item that follows is a question and no chat, and the Undo that comes back
+// from it; a Reply's sheet opened, typed in and sent, and a row
 // marked read; the stream's filter and its Refresh, and the five entries of
 // the frame; a question that arrives while the list is shown, and one that
 // is answered at its terminal while its screen is shown; and, with a long
@@ -49,7 +52,7 @@ import { conductorRow, sessionRow } from "../support/fleetPage";
 import { flickers, recordPress, shape, story } from "../support/frames";
 import type { Press } from "../support/frames";
 import { uniqueName } from "../support/gateway";
-import { arrived, HOLD_S, longStream, openStream, option, question, ROW_START, ROW_WAIT_MS, rowButton, takeSelectReports, WRITE_WAIT_MS } from "../support/page";
+import { arrived, HOLD_S, longStream, onlyQuestions, openStream, option, question, ROW_START, ROW_WAIT_MS, rowButton, takeSelectReports, WRITE_WAIT_MS } from "../support/page";
 
 const OUT = process.env["INBOX_FLICKER_OUT"] ?? "test-results/flicker";
 // What is added to each of hera's answers to a paired page, in ms, where INBOX_FLICKER_DELAY_MS names it: a state that lasts
@@ -130,7 +133,7 @@ test("aRowOpenedAnAnswerThroughItsHoldAnUndoAndNext", async ({ fresh }, info) =>
   await menu.waitFor({ timeout: ROW_WAIT_MS });
   await window(page, info, "open a row from the stream", { on: menu.getByTestId("row-open"), act: () => menu.getByTestId("row-open").click({ position: ROW_START }) }, [120, 1_500]);
   await option(page, "1").waitFor();
-  await window(page, info, "answer an option, through the hold to the settled line", { on: option(page, "1"), act: () => option(page, "1").click(), ms: 12_000 });
+  await window(page, info, "answer an option, the next item shown, through the hold", { on: option(page, "1"), act: () => option(page, "1").click(), ms: 12_000 }, [60, 400]);
   // The same question asked again, opened, answered, and the answer undone inside its hold.
   await paneHolds("dev-menu", STRICT_TAKEN);
   openForm("dev-menu");
@@ -147,6 +150,31 @@ test("aRowOpenedAnAnswerThroughItsHoldAnUndoAndNext", async ({ fresh }, info) =>
   if (await next.isEnabled().catch(() => false)) await window(page, info, "next, by the item's own control", { on: next, act: () => next.click() });
   const back = page.getByTestId("item-back");
   if (await back.isVisible().catch(() => false)) await window(page, info, "back to the list from an item", { on: back, act: () => back.click() });
+  await answerMenuInThePane();
+});
+
+// J104: the answer whose next item is a question, read whole ahead of time by the item's own model, where the first
+// test's may be a chat, whose messages are its own screen's to bring. The list is held to its questions, dev-menu's
+// and dev-permission's among them; dev-menu's is answered on its screen, and the answer undone from the question the
+// screen went on to.
+test("anOptionAnsweredWithAQuestionNextAndItsUndo", async ({ fresh, guard, browserName }, info) => {
+  openForm("dev-menu");
+  openForm("dev-permission");
+  const page = await atTheStream(fresh, "flick-q");
+  // Under a hold that outlasts the first window and the rest before the second, so that the Undo still stands.
+  await openStream(page, HOLD_S);
+  const menu = question(page, "dev-menu");
+  await menu.waitFor({ timeout: ROW_WAIT_MS });
+  await question(page, "dev-permission").waitFor({ timeout: ROW_WAIT_MS });
+  await onlyQuestions(page);
+  await menu.getByTestId("row-open").click({ position: ROW_START });
+  await option(page, "1").waitFor();
+  await expect(option(page, "1")).toBeEnabled();
+  await window(page, info, "answer an option, a question next", { on: option(page, "1"), act: () => option(page, "1").click(), ms: 2_000 }, [60, 400]);
+  const undo = page.getByTestId("strip-undo");
+  await undo.waitFor();
+  await window(page, info, "undo that answer, from the question that followed", { on: undo, act: () => undo.click(), ms: 4_000 }, [200, 1_500]);
+  await takeSelectReports(guard, browserName, 1);
   await answerMenuInThePane();
 });
 
@@ -188,7 +216,7 @@ test("aReplysSheetOpenedTypedAndSentAndARowMarkedRead", async ({ fresh }, info) 
   await field.waitFor();
   await window(page, info, "type into the Reply's sheet", { on: field, act: () => field.pressSequentially("Use the strict one.", { delay: 40 }) });
   const send = page.getByTestId("sheet-send");
-  await window(page, info, "send the Reply, through its hold to the settled line", { on: send, act: () => send.click(), ms: 12_000 }, [200, 1_500, 3_800]);
+  await window(page, info, "send the Reply, the next item shown, through its hold", { on: send, act: () => send.click(), ms: 12_000 }, [200, 1_500, 3_800]);
   await answerMenuInThePane();
 });
 
