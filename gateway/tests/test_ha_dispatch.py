@@ -847,7 +847,7 @@ def test_a_stewards_question_takes_its_letter_and_is_applied_from_the_stewards_l
     engine, heard = heard_by(ctx)
     done = tick(ctx, engine, ctx.clock.now() + 60)
     assert (done["state"], done["reason"]["text"], done["answer"]["receipt"]["text"], done["answer"]["decision"]) == (
-        "answered", "Answered A from the iPhone", "Sent to nix-steward · recorded as D-4", "D-4")
+        "answered", "Answered A from the iPhone", "Sent to nix-steward, recorded as D-4", "D-4")
     assert answers_row(ctx, answer_id)["state"] == "applied" and heard == []    # answered at its delivery
     ha_step(ctx)
     assert len(posts) == 1 and nonce_states(ctx) == ["used", "void"]        # closed by its own card: nothing more

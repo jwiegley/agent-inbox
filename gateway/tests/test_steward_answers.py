@@ -983,7 +983,7 @@ def test_the_settle_reads_the_stewards_files_again_after_the_replies(tmp_path):
     run(engine.tick())
     item = get_item(ctx.db, STQ)
     assert (item["state"], item["answer"]["receipt"]["text"], item["answer"]["decision"], heard) == (
-        "answered", "Sent to nix-steward · recorded as D-4", "D-4", [])
+        "answered", "Sent to nix-steward, recorded as D-4", "D-4", [])
 
 def test_a_settle_whose_write_fails_raises_its_notice_once_after_the_write_that_lands(tmp_path, monkeypatch):
     ctx = sent(tmp_path)
@@ -1171,7 +1171,7 @@ def test_a_cut_off_answer_whose_letter_johns_line_records_is_applied_whatever_it
     steward_file(ctx, "DECISIONS.md", append=f"D-4 20261107T224200Z nix-4 A pin | by: {JOHN} | post: - | mail: -\n")
     item = tick(ctx, engine, SENT_AT + 10)
     # amended for the ruling of 2026-12-02 on J99: the line that recorded it is named on the receipt
-    applied = {"state": "applied", "code": "recorded", "text": "Sent to nix-steward · recorded as D-4",
+    applied = {"state": "applied", "code": "recorded", "text": "Sent to nix-steward, recorded as D-4",
                "at": ts(SENT_AT + 10)}
     assert (item["state"], item["answer"]["receipt"], item["answer"]["decision"], answers_row(ctx)[:2], heard) == (
         "answered", applied, "D-4", ("applied", applied), [(STQ, None)])
@@ -1552,7 +1552,7 @@ def test_a_reply_without_the_applied_line_leaves_a_delivered_answer_sent_and_the
     assert [r["state"] for r in send_rows_of(ctx)] == ["replied"]  # its reply read, and nothing made of its prose
     steward_file(ctx, "DECISIONS.md", append=f"D-4 20261107T224140Z nix-4 A pin | by: {JOHN} | post: - | mail: -\n")
     item = at(ctx, engine, SENT_AT + 900)  # the line, written with the relay fifteen minutes on
-    assert shown(item) == ("answered", "applied", "Sent to nix-steward · recorded as D-4")
+    assert shown(item) == ("answered", "applied", "Sent to nix-steward, recorded as D-4")
     assert (item["answer"]["receipt"]["code"], item["answer"]["decision"], answers_row(ctx)[0]) == (
         "recorded", "D-4", "applied")
     assert item["reason"]["text"] == f"Answered A · {round(SENT_AT - (CTX_NOW - 5))} s"  # closed when it was delivered
@@ -1617,7 +1617,7 @@ def test_the_stewards_line_settles_an_answer_whose_line_the_record_does_not_show
     engine, heard = engine_for(ctx)
     steward_file(ctx, "DECISIONS.md", append=f"D-4 20261107T224200Z nix-4 A pin | by: {JOHN} | post: - | mail: -\n")
     item = at(ctx, engine, SENT_AT + 30)  # its own word that it took the line
-    assert shown(item) == ("answered", "applied", "Sent to nix-steward · recorded as D-4") and heard == [(STQ, None)]
+    assert shown(item) == ("answered", "applied", "Sent to nix-steward, recorded as D-4") and heard == [(STQ, None)]
 
 
 def test_a_question_that_closes_while_its_typed_line_is_looked_for_is_never_called_not_sent(tmp_path, no_waits):
@@ -1654,7 +1654,7 @@ def test_a_delivered_answer_names_no_steward_on_a_positron_item(tmp_path):
     line = f"D-4 20261107T224200Z nix-4 A pin | by: {JOHN} | post: - | mail: -\n"
     item = {**get_item(ctx.db, STQ), "since": "2026-11-07T22:10:00.000Z"}
     _, fields, _ = settle(item, {**ANSWER, "sent_at": SENT_AT}, files(tmp_path / "f", line), None, SENT_AT + 300)
-    assert fields["answer"]["receipt"]["text"] == "Sent · recorded as D-4"
+    assert fields["answer"]["receipt"]["text"] == "Sent, recorded as D-4"
 
 
 def test_a_more_still_held_on_the_question_drops_when_its_answer_is_delivered(tmp_path):
