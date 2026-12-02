@@ -125,7 +125,7 @@ describe("the list's stillness after its own rows move (U13)", () => {
     expect([list.takes(POLL, CLICK), list.waiting(POLL)]).toEqual([true, false]);
     // The press: the item is sending, and the list is drawn without its row.
     list.update([first, second, third], { ...NO_MARKS, sending: new Set([POLL]) });
-    expect(list.model.displayedIds).toEqual([SECOND, THIRD]);
+    expect(list.model.orderedIds).toEqual([SECOND, THIRD]);
     // At once, and for the whole of the settle time, the rows that moved up take no press that starts a write, by a button, the menu or a swipe.
     for (const ms of [0, 1, 300, LIST_SETTLE_MS - 1]) {
       const at = new List();
@@ -182,7 +182,7 @@ describe("the list's stillness after its own rows move (U13)", () => {
     for (const ms of [0, 1, 300, LIST_SETTLE_MS - 1]) {
       const at = settled([first, second, third]);
       at.update([first, second, third], { ...NO_MARKS, sending: new Set([THIRD]) });
-      expect(at.model.displayedIds).toEqual([POLL, SECOND]);
+      expect(at.model.orderedIds).toEqual([POLL, SECOND]);
       at.pass(ms);
       for (const id of [POLL, SECOND]) {
         at.hover(id);
@@ -307,7 +307,7 @@ describe("the list's stillness after its own rows move (U13)", () => {
     filtered.model.setFilter({ kinds: ["poll"], host: null, group: null, steward: null, topic: null, riskyOnly: false });
     filtered.drawn.update(filtered.model, false, () => null);
     filtered.draw();
-    expect([filtered.model.displayedIds, filtered.waiting(POLL), filtered.waiting(SECOND)]).toEqual([[POLL, SECOND], true, true]);
+    expect([filtered.model.orderedIds, filtered.waiting(POLL), filtered.waiting(SECOND)]).toEqual([[POLL, SECOND], true, true]);
 
     // A group opened above a row moves it down, and the rows inside it are drawn for the first time.
     const notice = item("notice-stall");
@@ -780,12 +780,12 @@ describe("a row whose writes grow in place (D1)", () => {
     it("theTextThatComesToAPositronRowHoldsEveryRowThatStays", () => {
       // The Positron row is the newest and stands first; two polls stand under it.
       const list = settled([withheld, first, second]);
-      expect(list.model.displayedIds).toEqual([POSITRON, POLL, SECOND]);
+      expect(list.model.orderedIds).toEqual([POSITRON, POLL, SECOND]);
       expect([POLL, SECOND].map((id) => [list.waiting(id), list.takes(id, CLICK)])).toEqual([[false, true], [false, true]]);
       list.copies = new Map([[POSITRON, fetched]]);
       list.draw();
       // No row left and none changed its place or its version: the rows under the one that grew are held all the same.
-      expect(list.model.displayedIds).toEqual([POSITRON, POLL, SECOND]);
+      expect(list.model.orderedIds).toEqual([POSITRON, POLL, SECOND]);
       for (const id of [POLL, SECOND]) {
         expect([list.changed(id), list.still.grew(id, list.now), list.waiting(id)], id).toEqual([false, false, true]);
         for (const press of [CLICK, BUTTON0, MENU, SWIPED, RELEASE]) expect(list.takes(id, press), id + " " + press.by).toBe(false);
@@ -808,7 +808,7 @@ describe("a row whose writes grow in place (D1)", () => {
       const list = settled([first, second, third]);
       list.update([first, second, third], { ...NO_MARKS, queued: new Set([SECOND]) });
       // The row stays, with its mark and without its options: shorter where it stands.
-      expect(list.model.displayedIds).toEqual([POLL, SECOND, THIRD]);
+      expect(list.model.orderedIds).toEqual([POLL, SECOND, THIRD]);
       expect([POLL, SECOND, THIRD].map((id) => [list.waiting(id), list.takes(id, CLICK), list.takes(id, SWIPED)])).toEqual([[true, false, false], [true, false, false], [true, false, false]]);
       list.pass(LIST_SETTLE_MS);
       list.draw();

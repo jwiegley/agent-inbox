@@ -1228,16 +1228,16 @@ describe("the session of the pairing in force (7.3, 7.4)", () => {
     await settle();
     const session = app.session.get()!;
     // The stream is the cache's before hera has answered, and hera is not yet heard: a write is refused there.
-    expect([session.stream.displayedIds, session.synced.get()]).toEqual([[POLL], true]);
+    expect([session.stream.orderedIds, session.synced.get()]).toEqual([[POLL], true]);
     const poll = new ItemCopies().show(session.stored(POLL)!);
     expect(await session.flow.write({ type: "read" }, poll)).toEqual({ type: "refused", line: "Offline" });
     // A page of the sync, then a frame of the stream, each after the app's own cells.
     first.open(page({ events: [itemEvent(1050, "prose-yesno")], next: 1050, head: 1050 }));
     await settle();
-    expect([app.counts.get(), [...session.stream.displayedIds].sort()]).toEqual([COUNTS, [POLL, YESNO].sort()]);
+    expect([app.counts.get(), [...session.stream.orderedIds].sort()]).toEqual([COUNTS, [POLL, YESNO].sort()]);
     streams[0]!.push(sseOf(itemEvent(1051, "c17-poll", { stream: null, state: "answered" })));
     await settle();
-    expect([session.stored(POLL)?.state, session.stream.displayedIds]).toEqual(["answered", [YESNO]]);
+    expect([session.stored(POLL)?.state, session.stream.orderedIds]).toEqual(["answered", [YESNO]]);
     // The engine's state is the session's: hera is heard now, and the write goes.
     f.on("POST", "/v1/items/" + YESNO + "/read", held(YESNO));
     const yesno = new ItemCopies().show(session.stored(YESNO)!);
@@ -1266,7 +1266,7 @@ describe("the session of the pairing in force (7.3, 7.4)", () => {
     await app.start(true);
     await settle();
     const session = app.session.get()!;
-    expect([app.syncState.get(), session.stream.displayedIds]).toEqual([{ name: "live" }, [POLL]]);
+    expect([app.syncState.get(), session.stream.orderedIds]).toEqual([{ name: "live" }, [POLL]]);
     const poll = new ItemCopies().show(session.stored(POLL)!);
     const reading = gate<Answer>();
     f.on("GET", "/v1/items/" + POLL, () => reading.promise);
@@ -1301,7 +1301,7 @@ describe("the session of the pairing in force (7.3, 7.4)", () => {
     await app.start(true);
     await settle();
     const session = app.session.get()!;
-    expect(session.stream.displayedIds).toEqual([POLL]);
+    expect(session.stream.orderedIds).toEqual([POLL]);
     vi.spyOn(session, "changed").mockRejectedValueOnce(new Error("the session's own"));
     streams[0]!.push(sseOf(itemEvent(1050, "prose-yesno")));
     await settle();
@@ -1365,7 +1365,7 @@ describe("the session of the pairing in force (7.3, 7.4)", () => {
     const session = app.session.get()!;
     // The first page set the counts, whose listener threw; the session has the page's item, counts and all.
     expect(thrown).toBe(1);
-    expect([session.stream.displayedIds, session.stored(POLL)?.id, session.counts?.unread]).toEqual([[POLL], POLL, 2]);
+    expect([session.stream.orderedIds, session.stored(POLL)?.id, session.counts?.unread]).toEqual([[POLL], POLL, 2]);
     expect(faults).toEqual(["internal"]);
   });
 

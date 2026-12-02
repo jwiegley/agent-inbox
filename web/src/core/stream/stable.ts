@@ -407,7 +407,7 @@ export class StableStream {
 }
 
 // Whether `left`, the newest snapshot of an item that is out of the stream, says that hera holds the write which took it: the write is not applied
-// yet, and an Undo brings the item back as it was (the model's `awaitingReturn` reads the same two states).
+// yet, and an Undo brings the item back as it was.
 function heldOut(left: Item | null): boolean {
   return left !== null && left.stream === null && (left.state === "held" || left.state === "sending");
 }
