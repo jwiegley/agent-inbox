@@ -116,7 +116,7 @@ export interface PairingDeps {
   // look, and a wait it finds hidden is let go, for the resume of the next
   // show to take up.
   shown: () => boolean;
-  // Asks the browser for persistent storage (5.4). It is called within the tap; what it answers is read elsewhere.
+  // Asks the browser for persistent storage (5.4). It is called within the tap, and its answer is not waited for; what it answers is read elsewhere.
   persist: () => Promise<boolean>;
   // hera has taken the device, and the stores are about to change: whatever
   // works for the pairing in force ends here. Nothing is committed before it
@@ -338,13 +338,26 @@ export class PairingFlow {
     if (before !== null) await this.#leave(before);
   }
 
+  // Asks the browser for persistent storage, and waits for no answer: a
+  // browser that puts the question to its user (Firefox) answers when he
+  // does, which may be never, and the pairing goes on meanwhile. Whatever it
+  // answers or rejects with, and whatever the asking throws, the pairing is
+  // the same; Settings says which holds.
+  #askToPersist(): void {
+    try {
+      void this.#fn.persist().catch(() => undefined);
+    } catch {
+      // The pairing goes on.
+    }
+  }
+
   // The tap, from `ready` only: asks for the lock `pairing` and for
-  // persistent storage, makes the key and stages it as the pending one, posts
-  // the pairing, and checks hera's comparison code against the page's own. It
-  // resolves when the wait has begun, in `confirm`, or the attempt has
-  // failed; the wait goes on by itself. Where another tab or window holds the
-  // lock, the attempt ends at once with the line that says so: no key is made
-  // and nothing is sent.
+  // persistent storage, whose answer it does not wait for, makes the key and
+  // stages it as the pending one, posts the pairing, and checks hera's
+  // comparison code against the page's own. It resolves when the wait has
+  // begun, in `confirm`, or the attempt has failed; the wait goes on by
+  // itself. Where another tab or window holds the lock, the attempt ends at
+  // once with the line that says so: no key is made and nothing is sent.
   async pair(): Promise<void> {
     const code = this.#code;
     if (this.step.get().name !== "ready" || code === null) return;
@@ -354,12 +367,8 @@ export class PairingFlow {
     // The browser's one pairing is this flow's from the tap, if it is no other's.
     const locking = this.#acquire();
     turn.lock = locking;
-    try {
-      // Asked within the tap, which is the user's gesture (5.4).
-      await this.#fn.persist();
-    } catch {
-      // Whatever the browser answers, the pairing goes on; Settings says which holds.
-    }
+    // Asked within the tap, which is the user's gesture (5.4), and not waited for.
+    this.#askToPersist();
     const release = await locking;
     if (!this.#isCurrent(turn)) {
       // The turn ended before the lock was its own: nothing else lets it go.

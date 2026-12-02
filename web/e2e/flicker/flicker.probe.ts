@@ -96,18 +96,10 @@ async function window(page: Page, info: TestInfo, label: string, press: Press, s
 }
 
 // A device of the test's own at the stream, live. Firefox asks its user
-// whether a site may keep its storage, and the pairing waits on the answer
-// (`navigator.storage.persist`, core's pairingFlow.ts). A headless Firefox
-// has no user to answer and gives none for ten seconds and more, and
-// Playwright's grant of `persistent-storage` leaves the permission at
-// `prompt` (seen 2026-12-02, Firefox 157 of Playwright 1.64.1): so its pages
-// here are answered at once, with the "no" that the pairing goes on from.
-async function atTheStream(fresh: Parameters<typeof pairIn>[0], info: TestInfo, name: string, before: (page: Page) => Promise<void> = () => Promise.resolve()): Promise<Page> {
-  if (info.project.name.startsWith("firefox")) {
-    await fresh.addInitScript(() => {
-      navigator.storage.persist = () => Promise.resolve(false);
-    });
-  }
+// whether a site may keep its storage (`navigator.storage.persist`), and a
+// headless one has no user to answer: the pairing does not wait for the
+// answer (core's pairingFlow.ts), so nothing is answered for it here.
+async function atTheStream(fresh: Parameters<typeof pairIn>[0], name: string, before: (page: Page) => Promise<void> = () => Promise.resolve()): Promise<Page> {
   const { page } = await pairIn(fresh, uniqueName(name));
   if (DELAY_MS > 0) {
     await fresh.route(/\/v1\//, async (route) => {
@@ -127,7 +119,7 @@ test.beforeEach(({ guard }) => {
 
 test("aRowOpenedAnAnswerThroughItsHoldAnUndoAndNext", async ({ fresh }, info) => {
   openForm("dev-menu");
-  const page = await atTheStream(fresh, info, "flick-a");
+  const page = await atTheStream(fresh, "flick-a");
   const menu = question(page, "dev-menu");
   await menu.waitFor({ timeout: ROW_WAIT_MS });
   await window(page, info, "open a row from the stream", { on: menu.getByTestId("row-open"), act: () => menu.getByTestId("row-open").click({ position: ROW_START }) }, [120, 1_500]);
@@ -155,7 +147,7 @@ test("aRowOpenedAnAnswerThroughItsHoldAnUndoAndNext", async ({ fresh }, info) =>
 test("aReplysSheetOpenedTypedAndSentAndARowMarkedRead", async ({ fresh }, info) => {
   const phone = info.project.name.endsWith("-phone");
   openForm("dev-menu");
-  const page = await atTheStream(fresh, info, "flick-b");
+  const page = await atTheStream(fresh, "flick-b");
   const menu = question(page, "dev-menu");
   await menu.waitFor({ timeout: ROW_WAIT_MS });
   // A row marked read, another than the menu's: by its own button under a pointer that hovers, and on a phone from the item's menu.
@@ -196,7 +188,7 @@ test("aReplysSheetOpenedTypedAndSentAndARowMarkedRead", async ({ fresh }, info) 
 
 test("theStreamsFilterItsRefreshAndTheFiveEntries", async ({ fresh, guard, browserName }, info) => {
   openForm("dev-menu");
-  const page = await atTheStream(fresh, info, "flick-c");
+  const page = await atTheStream(fresh, "flick-c");
   const menu = question(page, "dev-menu");
   await menu.waitFor({ timeout: ROW_WAIT_MS });
   // A status line of the page's own, printed and cleared with nothing else done: Copy id of a row's menu, which a pointer that hovers has.
@@ -229,7 +221,7 @@ test("theStreamsFilterItsRefreshAndTheFiveEntries", async ({ fresh, guard, brows
 
 test("aQuestionThatArrivesAndOneAnsweredAtItsTerminalWhileShown", async ({ fresh }, info) => {
   await answerMenuInThePane();
-  const page = await atTheStream(fresh, info, "flick-d");
+  const page = await atTheStream(fresh, "flick-d");
   const menu = question(page, "dev-menu");
   await page.waitForTimeout(6_000);
   await window(page, info, "a question arrives while the list is shown", { act: () => openForm("dev-menu"), ms: 12_000 });
@@ -256,7 +248,7 @@ test("updatesThatArriveWithNothingPressed", async ({ fresh }, info) => {
   const phone = info.project.name.endsWith("-phone");
   await answerMenuInThePane();
   let end: () => Promise<void> = () => Promise.resolve();
-  const page = await atTheStream(fresh, info, "flick-e", async (made) => {
+  const page = await atTheStream(fresh, "flick-e", async (made) => {
     end = await longStream(made, LONG_ROWS, LONG_QUESTIONS);
   });
   try {
