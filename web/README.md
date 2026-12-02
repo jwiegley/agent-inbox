@@ -5454,6 +5454,17 @@ pressed.
   no button for them, does not come while the bar is kept. The header's
   `3 of 4` goes with the item's place in the stream, as it did; it is a
   word, and moves nothing.
+- **The context stays while hera's next word of the item is read.** Each
+  word hera says of an item, its hold, its sending, its record, is a newer
+  snapshot than the whole copy the screen read, and a snapshot carries no
+  context: the screen drew the item without its context until the copy
+  was read again, and everything under the context moved twice. The
+  newer snapshot is now drawn with the context of the copy the model
+  holds, where hera served both under one digest (`#withItsContext`),
+  until the copy read next replaces it, with a context or with none.
+  After a purge the model holds no copy, and the snapshot stands without
+  a context, as before. Held by
+  `aNewerSnapshotKeepsTheContextOfTheCopyHeldUntilItsWholeReadComes`.
 - **Next stands in a room of its own at the foot band's end**
   (`next-room`, `band-next`; `.item-next` of `src/styles/item.css`;
   `NextRoom` of `src/ui/item/ItemScreen.tsx`). The room is there on every
