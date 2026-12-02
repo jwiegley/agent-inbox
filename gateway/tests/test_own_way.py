@@ -146,6 +146,9 @@ class Readings:
     def readings(self):
         return dict(self.now)
 
+    def failing(self):
+        return {}
+
 
 def test_nothing_is_typed_while_the_sessions_own_question_is_open(tmp_path):
     ctx, d = paused(tmp_path)

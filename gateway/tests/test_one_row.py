@@ -6,7 +6,7 @@ import dataclasses
 import pytest
 
 from agent_inbox import piasks
-from agent_inbox.readers.pinative import NONE, unknown
+from agent_inbox.readers.pinative import NONE, UNREAD_AFTER_S, unknown
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.store import events_after, get_item, open_items
 from tests.helpers import router_row
@@ -73,6 +73,27 @@ def test_a_remote_sessions_card_is_given_its_hosts_longer_round(tmp_path):
     tick(ctx, engine, T0 + 5, None, router_rows=[row()], sessions=far)
     tick(ctx, engine, T0 + 5 + piasks.SETTLE_LOCAL_S, None, router_rows=[row()], sessions=far)
     assert get_item(ctx.db, CARD) is None
+
+
+def test_a_host_that_the_reader_has_not_read_for_five_minutes_holds_none_of_its_cards_back(tmp_path):
+    # The coordinator's condition on J91: a reader that is failing for a host, Health's `pi-unread-<host>` state,
+    # will claim none of that host's boxes, so a card of it is shown at this gateway's first sight of it.
+    assert UNREAD_AFTER_S == 300.0
+    far = {SID: dataclasses.replace(PI, host="clio", remote="clio")}
+    ctx, engine = engine_of(tmp_path)
+    ctx.pinative.down = {"clio": T0 + 5 - UNREAD_AFTER_S}
+    tick(ctx, engine, T0 + 5, unknown("remote-failed"), router_rows=[row()], sessions=far)
+    assert state_of(ctx, CARD) == ("open", "blocking", None) and shown(ctx) == [CARD]
+    ctx2, engine2 = engine_of(tmp_path / "two")                      # failing, and not yet for that long: its bound
+    ctx2.pinative.down = {"clio": T0 + 5 - UNREAD_AFTER_S + 30}
+    tick(ctx2, engine2, T0 + 5, unknown("remote-failed"), router_rows=[row()], sessions=far)
+    assert get_item(ctx2.db, CARD) is None
+    tick(ctx2, engine2, T0 + 40, unknown("remote-failed"), router_rows=[row()], sessions=far)
+    assert state_of(ctx2, CARD) == ("open", "blocking", None)        # five minutes of it now, before the bound's 65 s
+    ctx3, engine3 = engine_of(tmp_path / "three")                    # another host's failure says nothing of this one
+    ctx3.pinative.down = {"andoria-08": T0 - 3600}
+    tick(ctx3, engine3, T0 + 5, None, router_rows=[row()], sessions=far)
+    assert get_item(ctx3.db, CARD) is None
 
 
 def test_a_card_of_a_session_that_no_reader_reads_is_shown_at_once(tmp_path):
@@ -174,6 +195,17 @@ def test_a_question_that_the_scanner_pages_is_not_shown_before_a_reading_newer_t
     assert shown(ctx) == [ID] and rows_of(ctx) == [("page", "blocking")]  # the call's own item alone, once
     scanned(ctx, engine, T0 + 160, pending(), 2, BOX_PAGE)
     assert shown(ctx) == [ID] and len(open_items(ctx.db)) == 1
+
+
+def test_a_question_that_the_scanner_pages_on_a_host_not_read_for_five_minutes_is_not_held_back(tmp_path):
+    from tests.test_piasks import NEXT_PAGE, PROSE
+    far = {SID: dataclasses.replace(PROSE, host="clio", remote="clio")}
+    for down, held in (({}, True), ({"clio": T0 + 100 - UNREAD_AFTER_S}, False)):
+        ctx, engine = engine_of(tmp_path / str(held))
+        ctx.pinative.down = down
+        tick(ctx, engine, T0 + 100, unknown("remote-failed"), state=paged(1, NEXT_PAGE), state_changed=True,
+             sessions=far)
+        assert (open_items(ctx.db) == []) is held, down
 
 
 def test_a_question_that_the_scanner_pages_of_a_session_with_no_call_is_shown_once_that_is_read(tmp_path):

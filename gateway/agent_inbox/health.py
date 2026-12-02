@@ -59,6 +59,7 @@ from agent_inbox.logrule import log_event
 from agent_inbox.model import CLOSED_STATES
 from agent_inbox.pairing import roster
 from agent_inbox.readers.catalog import HostState
+from agent_inbox.readers.pinative import UNREAD_AFTER_S
 from agent_inbox.readers.routerstore import winner_of
 from agent_inbox.readers.scanstate import Receipt, StateView, host_of
 from agent_inbox.readers.stewards import StewardFiles
@@ -77,7 +78,7 @@ if TYPE_CHECKING:  # the context names this module's Health, so it is imported o
 
 SILENT_AFTER_S = 300  # §8.1: the scanner's notice, this long after its last pass completed
 UNREACHABLE_AFTER_S = 900  # §8.1: a host's notice, once it has been unreachable this long with open items
-PI_UNREAD_AFTER_S = 300  # C8.13: a remote's notice, once the reader of Pi's files has failed to read it this long
+PI_UNREAD_AFTER_S = UNREAD_AFTER_S  # C8.13: a remote's notice, once the reader has failed to read it this long
 # C10.1's `notifier.push` while no device holds a push subscription (C7.10), and with no push sender at all.
 PUSH_OFF = {"state": "off", "devices": 0}
 # C10.1's `notifier` while the notifier is off: with no configuration for it, or an iPhone that is not active (C7.7).
