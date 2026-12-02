@@ -105,7 +105,9 @@ _HOST_NOTICE = "pipe:host-"  # C11.8: the notice of an unreachable host, `pipe:h
 CLOSES = frozenset({"answered", "resolved_elsewhere", "answered_on_discord", "defaulted", "policy", "marked_read",
                     "done_for_now", "cleared"})
 _CARD_MAY_STAND = ("sent", "replaced")  # C7.9: a `notifications` row's `result` while a card of it may be on the phone
-_OWN_ENDS = ("recorded", "applied")  # C7.9: the receipts of an answer from a notification that closed its item itself
+# C7.9: the receipts of an answer from a notification that closed its item itself: recorded, applied, and for a
+# steward's question delivered, `sent`, which answers its item (C8.17; John's ruling of 2026-12-02 on J99).
+_OWN_ENDS = ("recorded", "applied", "sent")
 NO_LINE = "none"  # an `answers` row's `lined` for an outcome that sends no line
 # C11.5: what the outcome of an answer from a notification sends, by the state its receipt ended in: the code of its
 # line, as `Notifier.send_line` takes it, or None for an end that sends none. A state that is no key is no end yet.
@@ -712,8 +714,9 @@ def closed_by_own(db: sqlite3.Connection, item: dict) -> bool:
     """Whether the close of `item` is its own notification's (C7.9), for which nothing more is sent. It is in three
     cases.
 
-    The item's answer is one from the card that stands, and ended `recorded` or `applied` with no line of its own:
-    its `by` is `ha`, its receipt is in one of the two, and its row of `answers`, the pseudo device's `answer` under
+    The item's answer is one from the card that stands, and ended `recorded` or `applied`, or delivered to its
+    steward, `sent`, with no line of its own: its `by` is `ha`, its receipt is in one of the three, and its row of
+    `answers`, the pseudo device's `answer` under
     its `answer_id`, has no line queued or sent for it, its `lined` absent or `none`, and was made at or after the
     `notifications` row's `last_at`. The row is what tells an answer that went well from one whose line went out
     first: an answer said `Uncertain: check the session` or `Unconfirmed: check the terminal` and recorded later holds

@@ -52,8 +52,8 @@ def test_settlement(tmp_path):
     assert (state, fields["state"], fields["stream"]) == ("not_applied", "not_applied", "rest")
     assert settle(stq(), ANSWER, files(tmp_path / "d"), None, SENT_AT + 60) is None
     stamped = files(tmp_path / "e", status="20261107T224500Z tick=15 open=2 active=1 waiting-john=1 last-post=20261107T220000Z doorbell=ok")
-    # amended for the coordinator's ruling on Task 35 (in 35c): the stamp counts once the send's own turn is done
-    assert settle(stq(), {**ANSWER, "send_state": "replied"}, stamped, None, SENT_AT + 400)[0] == "uncertain"
+    # amended for the ruling of 2026-12-02 on J99: no stamp and no clock makes a doubt of an answer that was sent
+    assert settle(stq(), {**ANSWER, "send_state": "replied"}, stamped, None, SENT_AT + 400) is None
 
 
 # Beyond the brief: the last look's refusals and the window of its lines; what the send's outcome makes of the answer,
@@ -224,15 +224,18 @@ def test_the_last_look_counts_a_decision_only_from_the_questions_own_since(tmp_p
     got = run(send_steward_answer(ctx, get_item(ctx.db, STQ), answer))
     assert (got["state"], sends(ctx.calls)) == (("sent", ["nix-4 A"]) if sent else ("refused", []))
 
-def test_a_sent_answer_stays_sending_for_the_settle_with_its_send_kept_on_its_row(tmp_path):
+# Amended for the ruling of 2026-12-02 on J99: delivered is one thing, applied another. An answer that was typed
+# closes its item `answered` at once, `Sent to <steward>`; until then the item stayed `sending` for the settle,
+# `Sent · the steward applies it at its next turn`, and three clocks made it `Uncertain: check the session`.
+def test_a_delivered_answer_closes_its_item_answered_with_its_send_kept_on_its_row(tmp_path):
     ctx = fleet(tmp_path)
     answer = in_flight(ctx, choice="B", condition="only if CI passes")
     got = run(send_steward_answer(ctx, get_item(ctx.db, STQ), answer))
     item = get_item(ctx.db, STQ)
     assert sends(ctx.calls) == ["nix-4 B only if CI passes"]
-    assert got == {"state": "sent", "code": None, "text": "Sent · the steward applies it at its next turn",
-                   "at": ts(CTX_NOW)}
-    assert (item["state"], item["stream"], item["reason"], item["answer"]["receipt"]) == ("sending", None, None, got)
+    assert got == {"state": "sent", "code": None, "text": "Sent to nix-steward", "at": ts(CTX_NOW)}
+    assert (item["state"], item["stream"], item["reason"]["text"], item["answer"]["receipt"]) == (
+        "answered", None, "Answered B · 5 s", got)
     (send,) = ctx.db.execute("SELECT * FROM conductor_sends").fetchall()
     assert (send["op"], send["item_id"], send["chat_id"], send["prompt"]) == ("answer", STQ, f"chat:{SID}",
                                                                                "nix-4 B only if CI passes")
@@ -316,15 +319,14 @@ def test_with_no_copy_to_carry_it_the_gateway_types_the_answer_itself(tmp_path, 
     answer = in_flight(ctx, choice="B", condition="only if CI passes")
     no_copy(ctx, how)
     got = run(send_steward_answer(ctx, get_item(ctx.db, STQ), answer))
-    assert got == {"state": "sent", "code": None, "text": "Sent · the steward applies it at its next turn",
-                   "at": ts(CTX_NOW)}
+    assert got == {"state": "sent", "code": None, "text": "Sent to nix-steward", "at": ts(CTX_NOW)}
     assert typed(ctx) == ["nix-4 B only if CI passes"]              # the steward's own grammar (C8.6), typed once
     assert not any(str(LAUNCHER) in argv for argv, _ in ctx.calls)  # and nothing of the director's was called
     (send,) = send_rows_of(ctx)
     assert (send["op"], send["item_id"], send["state"], json.loads(send["baseline"])["own_way"]) == (
         "answer", STQ, "sent", True)
     item = get_item(ctx.db, STQ)
-    assert (item["state"], item["stream"], item["answer"]["receipt"]) == ("sending", None, got)
+    assert (item["state"], item["stream"], item["answer"]["receipt"]) == ("answered", None, got)  # delivered
     (record,) = records(ctx, "steward-answer")
     assert (record["state"], record["code"], record["send_id"]) == ("sent", None, send["send_id"])
     assert "only if CI" not in json.dumps(records(ctx, "steward-answer") + records(ctx, "conductor-send"))
@@ -345,13 +347,16 @@ def test_the_stewards_own_reply_settles_an_answer_that_the_gateway_typed_itself(
         engine.sources = FakeSources(now=now, stewards=StewardReader(ctx.cfg.conductor_dir).scan(), sessions=SESSIONS)
         run(engine.tick())
         return get_item(ctx.db, STQ)
-    assert tick_own(SENT_AT + 5, OUTPUT, SENT_AT + 1)["state"] == "sending"   # what stood before the send: no reply
+    def said_of(item):
+        return item["state"], item["answer"]["receipt"]["state"]
+    # amended for the ruling of 2026-12-02 on J99: delivered, the item is answered already; the steward's word follows
+    assert said_of(tick_own(SENT_AT + 5, OUTPUT, SENT_AT + 1)) == ("answered", "sent")  # no reply yet
     said = {**OUTPUT, "content": "Recorded.\napplied nix-4 A at 22:41Z", "timestamp": "2026-11-07T22:42:00.000Z"}
-    assert tick_own(SENT_AT + 10, said, SENT_AT + 6)["state"] == "sending"    # seen once: its turn not known over
+    assert said_of(tick_own(SENT_AT + 10, said, SENT_AT + 6)) == ("answered", "sent")   # seen once: its turn not over
     item = tick_own(SENT_AT + 15, said, SENT_AT + 12)
     applied = {"state": "applied", "code": None, "text": "✓ Applied", "at": ts(SENT_AT + 15)}
     assert (item["state"], item["stream"], item["answer"]["receipt"]) == ("answered", None, applied)
-    assert answers_row(ctx)[:2] == ("applied", applied) and heard == [(STQ, None)]
+    assert answers_row(ctx)[:2] == ("applied", applied) and heard == []  # it left `sending` at its delivery
     assert not any(str(LAUNCHER) in argv for argv, _ in ctx.calls)
 
 
@@ -396,7 +401,7 @@ def test_an_answer_that_could_not_be_typed_is_kept_and_tried_again_and_the_quest
     assert turn(ctx, DELAYS_S[0]) == [STQ]
     assert typed(ctx)[-1] == "nix-4 A" and len(typed(ctx)) == 2      # the refused call, and this one that typed
     item = get_item(ctx.db, STQ)
-    assert (item["state"], item["answer"]["receipt"]["state"]) == ("sending", "sent")
+    assert (item["state"], item["answer"]["receipt"]["state"]) == ("answered", "sent")
     assert read_waits(ctx.db) in ({}, {STQ: read_waits(ctx.db).get(STQ)}) and turn(ctx, 60) == []
 
 
@@ -472,7 +477,7 @@ def test_an_answer_is_accepted_and_typed_after_its_hold_while_no_copy_is_approve
     status, said = run(answer())
     assert status == 202, said                                       # no `router_drift`: the gateway has a way of its own
     run(ctx.holds.tick(CTX_NOW + 4))
-    assert typed(ctx) == ["nix-4 A"] and get_item(ctx.db, STQ)["state"] == "sending"
+    assert typed(ctx) == ["nix-4 A"] and get_item(ctx.db, STQ)["state"] == "answered"
     assert records(ctx, "steward-answer")[0]["state"] == "sent"
 
 
@@ -571,30 +576,22 @@ def test_a_line_counts_for_the_settle_only_from_the_questions_own_since(tmp_path
     assert settle({**stq(), "since": "2026-11-07T22:12:00.000Z"}, ANSWER, files(tmp_path, early), None,
                   SENT_AT + 60) is None
 
-@pytest.mark.parametrize("now,status,deadline,settled", [
-    (SENT_AT + 899, None, "2026-11-08T17:00:00.000Z", False),  # the STATUS stamp before the send, its tick not passed
-    (SENT_AT + 900, None, "2026-11-08T17:00:00.000Z", True),  # one tick of 15 minutes after the send
-    (SENT_AT + 60, "20261107T224140Z tick=15 open=2 active=1 waiting-john=1 last-post=- doorbell=ok", None, False),
-    (SENT_AT + 60, "20261107T224141Z tick=15 open=2 active=1 waiting-john=1 last-post=- doorbell=ok", None, True),
-    (SENT_AT + 60, None, ts(SENT_AT + 60), True),  # the default's deadline
-    (SENT_AT + 59, None, ts(SENT_AT + 60), False),
-    # a STATUS that cannot be read gives no stamp and no tick, and with no deadline either the answer is uncertain ten
-    # minutes after its send (amended for the coordinator's ruling on Task 35, in 35c)
-    (SENT_AT + 4000, "not a status", None, True),
+# Amended for the ruling of 2026-12-02 on J99: these were §4.7's three times, the first of which made a sent answer
+# `Uncertain: check the session`: the steward's STATUS stamped after the send, one of its ticks, the question's
+# deadline, and ten minutes with none of them. A delivered answer is no doubt, and none of them settles it now.
+@pytest.mark.parametrize("now,status,deadline", [
+    (SENT_AT + 900, None, "2026-11-08T17:00:00.000Z"),  # one tick of 15 minutes after the send
+    (SENT_AT + 60, "20261107T224141Z tick=15 open=2 active=1 waiting-john=1 last-post=- doorbell=ok", None),
+    (SENT_AT + 60, None, ts(SENT_AT + 60)),  # the default's deadline
+    (SENT_AT + 4000, "not a status", None),  # no STATUS read and no deadline, past ten minutes
 ])
-def test_no_decision_by_the_first_of_the_three_times_is_uncertain(tmp_path, now, status, deadline, settled):
+def test_no_clock_makes_a_doubt_of_an_answer_that_was_sent(tmp_path, now, status, deadline):
     folder = files(tmp_path)
     if status is not None:
         folder = dataclasses.replace(folder, status=parse_status(status))
-    # the send's own turn done, so that a stamp after the send counts (the coordinator's ruling on Task 35, in 35c)
-    got = settle({**stq(), "deadline": deadline}, {**ANSWER, "send_state": "replied"}, folder, None, now)
-    assert (got is not None) == settled
-    if settled:
-        state, fields, _ = got
-        assert (state, fields["state"], fields["stream"], fields["reason"]["text"], fields["answer"]["decision"]) == (
-            "uncertain", "uncertain", "rest", "Uncertain: check the session", None)
+    assert settle({**stq(), "deadline": deadline}, {**ANSWER, "send_state": "replied"}, folder, None, now) is None
 
-def test_a_question_whose_row_went_waits_for_its_line_or_its_clock_and_keeps_its_own_answer(tmp_path):
+def test_a_question_whose_row_went_keeps_its_own_answer_delivered(tmp_path):
     ctx = fleet(tmp_path)
     in_flight(ctx)
     item = get_item(ctx.db, STQ)
@@ -602,16 +599,21 @@ def test_a_question_whose_row_went_waits_for_its_line_or_its_clock_and_keeps_its
     gone = dataclasses.replace(gone, ledger=dataclasses.replace(
         gone.ledger, questions=tuple(q for q in gone.ledger.questions if q.q != "nix-4")))
     answer = {**item["answer"], "sent_at": SENT_AT, "send_state": "replied"}  # its own turn done (Task 35's ruling)
-    assert settle(item, answer, gone, None, SENT_AT + 60) is None
+    # amended for the ruling of 2026-12-02 on J99: an item that an earlier version left `sending` on its sent answer
+    # is delivered, answered, by the settle; no stamp makes it a doubt
     stamped = dataclasses.replace(gone, status=parse_status(STATUS_AFTER.replace("222500Z", "224500Z")))
-    state, fields, _ = settle(item, answer, stamped, None, SENT_AT + 300)
-    assert state == "uncertain" and fields["answer"] == {**item["answer"], "receipt": fields["answer"]["receipt"]}
+    for seen, now in ((gone, SENT_AT + 60), (stamped, SENT_AT + 300)):
+        state, fields, _ = settle(item, answer, seen, None, now)
+        assert (state, fields["state"], fields["answer"]["receipt"]["text"]) == ("sent", "answered", "Sent to nix-steward")
+        assert fields["answer"] == {**item["answer"], "receipt": fields["answer"]["receipt"]}
+    assert settle({**item, "state": "answered"}, answer, stamped, None, SENT_AT + 300) is None  # said already
 
 # The engine's settle, at each tick (§12.4 B step 4), beside withdrawal's rule 4.
 
 def sent(tmp_path, **kw):
     """A context whose answer A to nix-4 was typed at SENT_AT, after the fixture's STATUS stamp (22:40Z), and whose
-    item is `sending`, as the steward executor leaves it; the fixture's ledger asks nix-4 of John."""
+    item is `answered`, `Sent to nix-steward`, as the steward executor leaves a delivered answer's (the ruling of
+    2026-12-02 on J99); the fixture's ledger asks nix-4 of John."""
     ctx = fleet(tmp_path)
     ctx.clock.t = SENT_AT
     answer = in_flight(ctx, **kw)
@@ -635,14 +637,15 @@ def tick(ctx, engine, now, reply=None):
 def test_the_engine_settles_an_answer_the_steward_applied_once_its_reply_is_matched(tmp_path):
     ctx = sent(tmp_path)
     engine, heard = engine_for(ctx)
-    assert (tick(ctx, engine, SENT_AT + 5)["state"], heard) == ("sending", [])  # no reply yet, no time passed
+    # amended for the ruling of 2026-12-02 on J99: answered at its delivery, so the engine tells of no item leaving
+    assert (tick(ctx, engine, SENT_AT + 5)["state"], heard) == ("answered", [])  # no reply yet: `Sent to nix-steward`
     item = tick(ctx, engine, SENT_AT + 10, reply="Recorded.\napplied nix-4 A at 22:41Z")
     applied = {"state": "applied", "code": None, "text": "✓ Applied", "at": ts(SENT_AT + 10)}
     assert (item["state"], item["stream"], item["answer"]["receipt"], item["answer"]["decision"]) == (
         "answered", None, applied, None)
-    assert item["reason"]["text"] == f"Answered A · {round(SENT_AT + 10 - (CTX_NOW - 5))} s"  # from the tap
-    assert answers_row(ctx)[:2] == ("applied", applied) and heard == [(STQ, None)]
-    assert tick(ctx, engine, SENT_AT + 15)["rev"] == item["rev"] and len(heard) == 1  # settled once
+    assert item["reason"]["text"] == f"Answered A · {round(SENT_AT - (CTX_NOW - 5))} s"  # from the tap to its delivery
+    assert answers_row(ctx)[:2] == ("applied", applied) and heard == []
+    assert tick(ctx, engine, SENT_AT + 15)["rev"] == item["rev"]  # settled once
 
 def test_the_engine_settles_an_answer_by_johns_line_for_its_letter_with_its_decision(tmp_path):
     ctx = sent(tmp_path)
@@ -664,10 +667,12 @@ def test_a_default_stamped_after_the_send_puts_the_question_back_not_applied_and
     assert (item["state"], item["stream"], item["reason"]["text"], item["answer"]["receipt"]["text"]) == (
         "not_applied", "blocking", text, text)  # back in its run: nix-pin waits on it
     assert (answers_row(ctx)[0], item["answer"]["decision"], raised, heard) == (
-        "not_applied", "D-4", [("not-applied", {"q_id": "nix-4", "key": "A"})], [(STQ, None)])
+        "not_applied", "D-4", [("not-applied", {"q_id": "nix-4", "key": "A"})], [])  # from `answered`: none told
     assert tick(ctx, engine, SENT_AT + 305)["state"] == "not_applied" and len(raised) == 1  # rule 4 leaves it
 
-def test_johns_line_for_another_letter_closes_a_sent_answers_question_by_rule_4_alone(tmp_path):
+# Amended for the ruling of 2026-12-02 on J99: the item is answered when its line is delivered, so rule 4, which
+# reads open items, no longer closes it; the steward's own S2 line does, as rule 4 would have.
+def test_johns_line_for_another_letter_closes_a_delivered_answers_question_by_the_stewards_own_s2_line(tmp_path):
     ctx = sent(tmp_path)
     engine, heard = engine_for(ctx)
     steward_file(ctx, "DECISIONS.md", append=f"D-4 20261107T224200Z nix-4 B pin | by: {JOHN} | post: - | mail: -\n")
@@ -675,47 +680,44 @@ def test_johns_line_for_another_letter_closes_a_sent_answers_question_by_rule_4_
     closed = {"state": "refused", "code": "closed", "text": "Already decided: D-4", "at": ts(SENT_AT + 300)}
     assert (item["state"], item["reason"]["text"], item["answer"]["receipt"], answers_row(ctx)[:2]) == (
         "resolved_elsewhere", "Answered at the terminal: B", closed, ("refused", closed))
-    assert [winner["by"] for _, winner in heard] == ["pane"]  # rule 4's, told once
+    assert heard == [] and tick(ctx, engine, SENT_AT + 305)["rev"] == item["rev"]  # settled once
 
-# Amended for the coordinator's rulings on Task 35 (in 35c): a STATUS stamp after the send counts only once the send's
-# own turn is done, so here, its reply not yet matched, rule 4 settles the answer, and a typed answer whose question a
-# closed topic closes is uncertain, never `Not sent: item changed`.
-@pytest.mark.parametrize("status,receipt", [
-    ("20261107T224500Z tick=15 open=0 active=0 waiting-john=0 last-post=- doorbell=ok\n",
-     {"state": "uncertain", "code": None, "text": "Uncertain: check the session"}),
-    (None, {"state": "uncertain", "code": None, "text": "Uncertain: check the session"}),
-])
-def test_a_closed_topic_and_the_settle_settle_a_sent_answer_once(tmp_path, status, receipt):
+# Amended for the ruling of 2026-12-02 on J99. Until then a typed answer whose question a closed topic closed, or
+# whose row went, was made `Uncertain: check the session` by rule 4 or by the settle's clock. Delivered, the item is
+# answered: a topic that closes, a row that goes and a steward that the read lacks say nothing of it, and nothing of
+# the steward's silence is shown as a doubt.
+def delivered(ctx):
+    item = get_item(ctx.db, STQ)
+    return item["state"], item["answer"]["receipt"]["text"], answers_row(ctx)[0]
+
+@pytest.mark.parametrize("status", ["20261107T224500Z tick=15 open=0 active=0 waiting-john=0 last-post=- doorbell=ok\n",
+                                    None])
+def test_a_closed_topic_says_nothing_of_a_delivered_answer(tmp_path, status):
     ctx = sent(tmp_path)
     engine, heard = engine_for(ctx)
     steward_file(ctx, "steward-state.json", '{"text_version": 1, "closed": "20261107T224400Z"}')
     if status is not None:
         steward_file(ctx, "STATUS", status)
-    item = tick(ctx, engine, SENT_AT + 300)
-    receipt = {**receipt, "at": ts(SENT_AT + 300)}
-    assert (item["state"], item["reason"]["code"], item["answer"]["receipt"], answers_row(ctx)[:2]) == (
-        "resolved_elsewhere", "question_gone", receipt, (receipt["state"], receipt))
-    assert heard == [(STQ, None)]
+    tick(ctx, engine, SENT_AT + 300)
+    assert (delivered(ctx), heard) == (("answered", "Sent to nix-steward", "sent"), [])
 
-def test_a_question_whose_row_goes_while_its_answer_is_sent_waits_for_its_clock_and_then_goes(tmp_path):
+def test_a_question_whose_row_goes_after_its_answer_was_delivered_stays_answered(tmp_path):
     ctx = sent(tmp_path)
     engine, heard = engine_for(ctx)
     without_row(ctx)
-    assert tick(ctx, engine, SENT_AT + 60)["state"] == "sending"  # rule 4 leaves it, and the settle waits
+    tick(ctx, engine, SENT_AT + 60)
     steward_file(ctx, "STATUS", "20261107T224500Z tick=15 open=0 active=0 waiting-john=0 last-post=- doorbell=ok\n")
-    # the send's own turn done, with no receipt in it, so that the stamp counts (Task 35's ruling, in 35c)
-    item = tick(ctx, engine, SENT_AT + 300, reply="Noted.")
-    assert (item["state"], item["reason"]["code"], item["answer"]["receipt"]["state"], answers_row(ctx)[0]) == (
-        "resolved_elsewhere", "question_gone", "uncertain", "uncertain")
+    tick(ctx, engine, SENT_AT + 300, reply="Noted.")  # the send's own turn done, with no receipt in it
+    assert (delivered(ctx), heard) == (("answered", "Sent to nix-steward", "sent"), [])
 
-def test_the_settle_leaves_a_sent_answer_whose_steward_the_snapshot_lacks(tmp_path):
+def test_the_settle_leaves_a_delivered_answer_whose_steward_the_snapshot_lacks(tmp_path):
     ctx = sent(tmp_path)
     engine, heard = engine_for(ctx)
     steward_file(ctx, "STATUS", "20261107T235900Z tick=15 open=0 active=0 waiting-john=0 last-post=- doorbell=ok\n")
     ctx.run = answering(ctx.calls)
     engine.sources = FakeSources(now=SENT_AT + 3600, stewards={}, sessions=SESSIONS)
     run(engine.tick())
-    assert (get_item(ctx.db, STQ)["state"], heard) == ("sending", [])
+    assert (delivered(ctx), heard) == (("answered", "Sent to nix-steward", "sent"), [])
 
 # The review of Task 35: an answer whose executor is cut off, by a restart, a crash or its task's cancellation, is
 # settled from its send's row (§4.7, UX-16), while one that its executor still sends is left to it.
@@ -860,9 +862,8 @@ def test_a_cut_off_answer_is_settled_before_rule_4_closes_its_question_and_keeps
 @pytest.mark.parametrize("transcript,row_state", [(PENDING, "sent"), (HELD_POLL, "held"),
                                                   ({"outcome": "completed", "content": "applied nix-4 A at 22:41Z"},
                                                    "replied")])
-def test_an_answer_sent_before_its_executor_was_cut_off_is_sent_from_its_row_and_settled_by_the_settle(tmp_path,
-                                                                                                      transcript,
-                                                                                                      row_state):
+def test_an_answer_sent_before_its_executor_was_cut_off_is_delivered_from_its_row_and_settled_by_the_settle(
+        tmp_path, transcript, row_state):
     # The executor gone between the send's settle and its own write, two transactions with nothing awaited between,
     # which only a crash parts: its send was made, and its clock runs from when the send returned, its row's `sent_at`.
     ctx = fleet(tmp_path)
@@ -890,12 +891,12 @@ def test_an_answer_sent_before_its_executor_was_cut_off_is_sent_from_its_row_and
         assert (item["state"], item["answer"]["receipt"]["text"], state, heard) == (
             "answered", "✓ Applied", "applied", [(STQ, None)])
         return
-    sent_receipt = {"state": "sent", "code": None, "text": "Sent · the steward applies it at its next turn",
-                    "at": ts(SENT_AT + 10)}
+    # amended for the ruling of 2026-12-02 on J99: the send was made, so its answer is delivered and its item answered
+    sent_receipt = {"state": "sent", "code": None, "text": "Sent to nix-steward", "at": ts(SENT_AT + 10)}
     assert (item["state"], item["stream"], item["answer"]["receipt"], state, receipt, heard) == (
-        "sending", None, sent_receipt, "sent", sent_receipt, [])
-    assert tick(ctx, engine, SENT_AT + 899)["state"] == "sending"
-    assert tick(ctx, engine, SENT_AT + 900)["state"] == "uncertain"  # one tick of 15 minutes after the send itself
+        "answered", None, sent_receipt, "sent", sent_receipt, [(STQ, None)])
+    assert item["reason"]["text"] == f"Answered A · {round(SENT_AT + 10 - (CTX_NOW - 5))} s"
+    assert tick(ctx, engine, SENT_AT + 900)["rev"] == item["rev"]  # and no tick of its steward's makes it a doubt
 
 def test_a_context_raises_no_notice_until_task_36_gives_it_one(tmp_path):
     assert make_ctx(tmp_path).raise_notice("not-applied", q_id="nix-4", key="A") is None
@@ -918,7 +919,7 @@ def test_an_app_answer_is_typed_after_its_hold_and_its_replay_reads_the_settle(t
     assert run(answer())[0] == 202
     run(ctx.holds.tick(CTX_NOW + 4))
     (record,) = records(ctx, "steward-answer")
-    assert sends(ctx.calls) == ["nix-4 A"] and get_item(ctx.db, STQ)["state"] == "sending"
+    assert sends(ctx.calls) == ["nix-4 A"] and get_item(ctx.db, STQ)["state"] == "answered"  # delivered
     assert (record["state"], record["keyid"]) == ("sent", f"{d}.sig")  # the answer call's own signature
     engine, _ = engine_for(ctx)
     assert tick(ctx, engine, CTX_NOW + 10, reply="applied nix-4 A at 22:20Z")["state"] == "answered"
@@ -939,38 +940,29 @@ from agent_inbox.withdrawal import question_evidence
 STAMPED_AFTER = "20261107T224500Z tick=15 open=2 active=1 waiting-john=1 last-post=20261107T220000Z doorbell=ok\n"
 LINK = "0c4f7d2e-8a1b-4e3c-9f5d-6b7a8c9d0e1f"
 
+# Amended for the ruling of 2026-12-02 on J99: the three tests here held the settle's clocks, a STATUS stamp after
+# the send once the send's own turn was done, and ten minutes with no STATUS and no deadline, each of which made a
+# sent answer `uncertain`. None does now.
 @pytest.mark.parametrize("transcript,row_state", [({"outcome": "completed", "content": "Noted."}, "replied"),
                                                   (HELD_POLL, "held")])
-def test_a_status_stamp_after_the_send_counts_only_once_the_sends_own_turn_is_done(tmp_path, transcript, row_state):
-    # The turn that ran when the answer was typed ends with a stamp after the send before the steward has read it.
+def test_a_status_stamp_after_the_send_makes_no_doubt_of_a_delivered_answer(tmp_path, transcript, row_state):
     ctx = sent(tmp_path)
     engine, heard = engine_for(ctx)
     steward_file(ctx, "STATUS", STAMPED_AFTER)
-    item = tick(ctx, engine, SENT_AT + 300)  # its send's row still `sent`
+    tick(ctx, engine, SENT_AT + 300)  # its send's row still `sent`
     assert [r["state"] for r in send_rows(ctx)] == ["sent"]
-    assert (item["state"], item["answer"]["receipt"]["state"], answers_row(ctx)[0], heard) == (
-        "sending", "sent", "sent", [])
     ctx.run = answering(ctx.calls, transcript=transcript)
     item = run(ticked(ctx, engine, SENT_AT + 305))
     assert [r["state"] for r in send_rows(ctx)] == [row_state]
     assert (item["state"], item["stream"], item["answer"]["receipt"]["state"], answers_row(ctx)[0], heard) == (
-        "uncertain", "blocking", "uncertain", "uncertain", [(STQ, None)])
+        "answered", None, "sent", "sent", [])
 
-def test_the_settle_alone_reads_a_stamp_after_the_send_by_its_sends_state(tmp_path):
-    stamped = files(tmp_path, status=STAMPED_AFTER.strip())
-    assert settle(stq(), {**ANSWER, "send_state": "sent"}, stamped, None, SENT_AT + 400) is None
-    assert settle(stq(), ANSWER, stamped, None, SENT_AT + 400) is None  # no state known: its turn is not known done
-    assert settle(stq(), {**ANSWER, "send_state": "held"}, stamped, None, SENT_AT + 400)[0] == "uncertain"
-
-def test_with_no_status_and_no_deadline_a_sent_answer_is_uncertain_ten_minutes_after_its_send(tmp_path):
-    unread = dataclasses.replace(files(tmp_path / "a"), status=None)
-    item = {**stq(), "deadline": None}
-    assert settle(item, ANSWER, unread, None, SENT_AT + 599) is None
-    state, fields, notice = settle(item, ANSWER, unread, None, SENT_AT + 600)
-    assert (state, fields["state"], fields["answer"]["receipt"]["text"], notice) == (
-        "uncertain", "uncertain", "Uncertain: check the session", None)
-    assert settle(stq(), ANSWER, unread, None, SENT_AT + 600) is None  # a deadline keeps it to its own time
-    assert settle(item, ANSWER, files(tmp_path / "b"), None, SENT_AT + 600) is None  # and so does a STATUS read
+def test_the_settle_alone_makes_no_doubt_by_a_stamp_or_by_ten_minutes(tmp_path):
+    stamped = files(tmp_path / "a", status=STAMPED_AFTER.strip())
+    for state in ("sent", "held", "replied", None):
+        assert settle(stq(), {**ANSWER, "send_state": state}, stamped, None, SENT_AT + 400) is None
+    unread = dataclasses.replace(files(tmp_path / "b"), status=None)
+    assert settle({**stq(), "deadline": None}, ANSWER, unread, None, SENT_AT + 6000) is None
 
 def test_the_settle_reads_the_stewards_files_again_after_the_replies(tmp_path):
     # John's line lands after the tick's snapshot read the files, while the replies are matched.
@@ -990,8 +982,8 @@ def test_the_settle_reads_the_stewards_files_again_after_the_replies(tmp_path):
     ctx.run = landing
     run(engine.tick())
     item = get_item(ctx.db, STQ)
-    assert (item["state"], item["answer"]["receipt"]["state"], item["answer"]["decision"], heard) == (
-        "answered", "applied", "D-4", [(STQ, None)])
+    assert (item["state"], item["answer"]["receipt"]["text"], item["answer"]["decision"], heard) == (
+        "answered", "Sent to nix-steward · recorded as D-4", "D-4", [])
 
 def test_a_settle_whose_write_fails_raises_its_notice_once_after_the_write_that_lands(tmp_path, monkeypatch):
     ctx = sent(tmp_path)
@@ -1003,13 +995,15 @@ def test_a_settle_whose_write_fails_raises_its_notice_once_after_the_write_that_
     def locked(*args, **kwargs):
         raise sqlite3.OperationalError("database is locked")
     monkeypatch.setattr("agent_inbox.engine.record_receipt", locked)
-    assert (tick(ctx, engine, SENT_AT + 300)["state"], raised, heard) == ("sending", [], [])
+    assert (tick(ctx, engine, SENT_AT + 300)["state"], raised, heard) == ("answered", [], [])
     monkeypatch.undo()
     assert tick(ctx, engine, SENT_AT + 305)["state"] == "not_applied"
-    assert (raised, heard) == ([("not-applied", {"q_id": "nix-4", "key": "A"})], [(STQ, None)])
+    assert (raised, heard) == ([("not-applied", {"q_id": "nix-4", "key": "A"})], [])
     assert tick(ctx, engine, SENT_AT + 310)["state"] == "not_applied" and len(raised) == 1
 
-def test_a_typed_answer_whose_q_id_a_new_topic_asks_again_is_uncertain(tmp_path):
+# Amended for the ruling of 2026-12-02 on J99: the old question was answered at its delivery, and its answer stays
+# `Sent to nix-steward`; until then it was made `uncertain` here.
+def test_a_delivered_answer_whose_q_id_a_new_topic_asks_again_stays_delivered(tmp_path):
     ctx = sent(tmp_path)
     engine, heard = engine_for(ctx)
     steward_file(ctx, "steward-state.json", '{"text_version": 1, "topic_since": "20261107T224300Z"}')
@@ -1017,9 +1011,8 @@ def test_a_typed_answer_whose_q_id_a_new_topic_asks_again_is_uncertain(tmp_path)
     steward_file(ctx, "LEDGER.md", ledger.read_text().replace("| nix-4 | nix-worker-1 | no | 22:10Z |",
                                                              "| nix-4 | nix-worker-1 | no | 22:44Z |"))
     item = tick(ctx, engine, SENT_AT + 300)
-    uncertain = {"state": "uncertain", "code": None, "text": "Uncertain: check the session", "at": ts(SENT_AT + 300)}
-    assert (item["state"], item["answer"], answers_row(ctx)[:2], heard) == (
-        "open", None, ("uncertain", uncertain), [(STQ, None)])  # the new question, in the old one's place
+    assert (item["state"], item["answer"], answers_row(ctx)[0], answers_row(ctx)[1]["text"], heard) == (
+        "open", None, "sent", "Sent to nix-steward", [])  # the new question, in the old one's place
 
 def test_an_executor_held_past_its_bound_is_settled_from_its_row_and_then_types_nothing(tmp_path):
     ctx = fleet(tmp_path)
@@ -1155,7 +1148,7 @@ def test_an_answer_that_agent_deck_is_called_for_past_its_executors_bound_is_lef
     assert (held["state"], held["answer"]["receipt"]["state"], held_row) == ("sending", "sending", "sending")
     assert (got["state"], sends(ctx.calls), [r["state"] for r in send_rows(ctx)]) == ("sent", ["nix-4 A"], ["sent"])
     assert (settled["state"], settled["answer"]["receipt"]["state"], answers_row(ctx)[0], heard) == (
-        "not_applied", "not_applied", "not_applied", [(STQ, None)])
+        "not_applied", "not_applied", "not_applied", [])  # from `answered`, its delivery: none told
 
 def cut_off_send(ctx, state, sent_at=None):
     """The send of the answer in flight, kept on its row (`_link`) and settled `state` by the conductor route, with no
@@ -1177,7 +1170,9 @@ def test_a_cut_off_answer_whose_letter_johns_line_records_is_applied_whatever_it
     engine, heard = engine_for(ctx)
     steward_file(ctx, "DECISIONS.md", append=f"D-4 20261107T224200Z nix-4 A pin | by: {JOHN} | post: - | mail: -\n")
     item = tick(ctx, engine, SENT_AT + 10)
-    applied = {"state": "applied", "code": None, "text": "✓ Applied", "at": ts(SENT_AT + 10)}
+    # amended for the ruling of 2026-12-02 on J99: the line that recorded it is named on the receipt
+    applied = {"state": "applied", "code": "recorded", "text": "Sent to nix-steward · recorded as D-4",
+               "at": ts(SENT_AT + 10)}
     assert (item["state"], item["answer"]["receipt"], item["answer"]["decision"], answers_row(ctx)[:2], heard) == (
         "answered", applied, "D-4", ("applied", applied), [(STQ, None)])
     (record,) = records(ctx, "steward-answer")
@@ -1242,11 +1237,15 @@ def test_an_answer_the_last_look_refused_as_changed_leaves_by_rule_4_as_gone(tmp
 from agent_inbox.withdrawal import steward_outcome
 
 def uncertain_by_its_clock(tmp_path):
-    """The answer typed at SENT_AT and settled `uncertain` by one STATUS tick after its send, its item back in its
-    run."""
-    ctx = sent(tmp_path)
+    """The answer typed at SENT_AT of which agent-deck could not say that the session took it (its line tagged),
+    `uncertain`, its item back in its run. Amended for the ruling of 2026-12-02 on J99: until then the settle's
+    clock made a sent answer uncertain, one STATUS tick after its send; no clock does now."""
+    ctx = fleet(tmp_path, sent={**SENT, "tagged": True})
+    ctx.clock.t = SENT_AT
+    answer = in_flight(ctx)
+    assert run(send_steward_answer(ctx, get_item(ctx.db, STQ), answer))["state"] == "uncertain"
     engine, heard = engine_for(ctx)
-    assert tick(ctx, engine, SENT_AT + 900)["state"] == "uncertain" and heard == [(STQ, None)]
+    assert tick(ctx, engine, SENT_AT + 900)["state"] == "uncertain" and heard == []
     return ctx, engine, heard
 
 @pytest.mark.parametrize("label", [JOHN, "John, in my session (pane or Discord, not distinguishable)"])
@@ -1263,7 +1262,7 @@ def test_johns_line_for_the_letter_typed_settles_an_uncertain_answer_applied_cre
     assert (item["state"], item["stream"], item["answer"]["receipt"], item["answer"]["decision"]) == (
         "answered", None, applied, "D-4")
     assert item["reason"]["text"] == f"Answered A · {round(SENT_AT + 960 - (CTX_NOW - 5))} s"  # from the tap
-    assert answers_row(ctx)[:2] == ("applied", applied) and heard == [(STQ, None)]
+    assert answers_row(ctx)[:2] == ("applied", applied) and heard == []
 
 def test_johns_line_for_another_letter_leaves_an_uncertain_answer_to_the_pane(tmp_path):
     ctx, engine, heard = uncertain_by_its_clock(tmp_path)
@@ -1325,23 +1324,23 @@ def answer_in_agent_decks_call(tmp_path, change):
         return ctx, during, got, await ticked(ctx, engine, ctx.clock.now()), heard
     return run(go())
 
-def test_a_topic_closed_while_agent_deck_types_the_answer_leaves_it_sending_until_its_sent_is_uncertain(tmp_path):
+# Amended for the ruling of 2026-12-02 on J99, here and in the next: the executor's own receipt is the delivery,
+# which answers the item; until then the next tick made the sent answer `uncertain` under the question that closed.
+def test_a_topic_closed_while_agent_deck_types_the_answer_leaves_it_sending_until_it_is_delivered(tmp_path):
     closed = lambda ctx: steward_file(ctx, "steward-state.json", '{"text_version": 1, "closed": "20261107T224400Z"}')
     ctx, (during, row, told), got, after, heard = answer_in_agent_decks_call(tmp_path, closed)
     assert (during["state"], during["answer"]["receipt"]["state"], row[0], told) == (
         "sending", "sending", "sending", [])  # its executor's still
     assert (got["state"], sends(ctx.calls)) == ("sent", ["nix-4 A"])  # the executor's own receipt, as typed
-    uncertain = {"state": "uncertain", "code": None, "text": "Uncertain: check the session", "at": ts(SENT_AT + 10)}
     assert (after["state"], after["reason"]["code"], after["answer"]["receipt"], answers_row(ctx)[:2], heard) == (
-        "resolved_elsewhere", "question_gone", uncertain, ("uncertain", uncertain), [(STQ, None)])
+        "answered", "answered", got, ("sent", got), [])
 
-def test_a_q_id_asked_again_while_agent_deck_types_the_answer_waits_until_its_sent_is_uncertain(tmp_path):
+def test_a_q_id_asked_again_while_agent_deck_types_the_answer_waits_until_it_is_delivered(tmp_path):
     ctx, (during, row, told), got, after, heard = answer_in_agent_decks_call(tmp_path, asked_again_in_a_new_topic)
     assert (during["state"], during["answer"]["answer_id"], row[0], told) == ("sending", ANSWER_ID, "sending", [])
     assert (got["state"], sends(ctx.calls)) == ("sent", ["nix-4 A"])
-    uncertain = {"state": "uncertain", "code": None, "text": "Uncertain: check the session", "at": ts(SENT_AT + 10)}
     assert (after["state"], after["answer"], answers_row(ctx)[:2], heard) == (
-        "open", None, ("uncertain", uncertain), [(STQ, None)])  # then the new question, in the old one's place
+        "open", None, ("sent", got), [])  # then the new question, in the old one's place
 
 
 def test_an_answer_refused_while_its_send_takes_the_sessions_identity_is_typed_by_no_one(tmp_path):
@@ -1406,52 +1405,53 @@ def test_an_answer_goes_only_into_its_questions_own_session(tmp_path, own):
 # such an answer `refused`/`closed` (the executors reviewer's note, ruled yes).
 
 JOHNS_B = f"D-4 20261107T224200Z nix-4 B follow unstable | by: {JOHN} | post: - | mail: -\n"
-UNCERTAIN = {"state": "uncertain", "code": None, "text": "Uncertain: check the session"}
 CLOSED = {"state": "refused", "code": "closed", "text": "Already decided: D-4"}
 
 
+# Amended for the ruling of 2026-12-02 on J99: delivered, the answer is no doubt; only the steward's own S2 line
+# then says that nothing of it was applied (the two tests after this one).
 def test_johns_line_for_another_letter_while_agent_deck_types_leaves_the_answer_sending_until_its_sent(tmp_path):
     johns_b = lambda ctx: steward_file(ctx, "DECISIONS.md", append=JOHNS_B)
     ctx, (during, row, told), got, after, heard = answer_in_agent_decks_call(tmp_path, johns_b)
     assert (during["state"], during["answer"]["receipt"]["state"], row[0], told) == (
         "sending", "sending", "sending", [])  # its executor's still: rule 4's decided close left it
     assert (got["state"], sends(ctx.calls)) == ("sent", ["nix-4 A"])  # the executor's own receipt, as typed
-    uncertain = {**UNCERTAIN, "at": ts(SENT_AT + 10)}
-    assert (after["state"], after["reason"]["text"], after["answer"]["receipt"], answers_row(ctx)[:2]) == (
-        "resolved_elsewhere", "Answered at the terminal: B", uncertain, ("uncertain", uncertain))
-    assert [winner["by"] for _, winner in heard] == ["pane"]
+    assert (after["state"], after["answer"]["receipt"], answers_row(ctx)[:2], heard) == (
+        "answered", got, ("sent", got), [])
 
 
-def test_a_typed_answers_question_decided_for_another_letter_is_uncertain_until_s2_says_nothing_was_applied(
+def test_a_delivered_answers_question_decided_for_another_letter_stays_sent_until_s2_says_nothing_was_applied(
         tmp_path):
     ctx = sent(tmp_path)
     engine, heard = engine_for(ctx)
     steward_file(ctx, "DECISIONS.md", append=JOHNS_B)
     item = tick(ctx, engine, SENT_AT + 30)  # no reply yet: the letter was typed and may be recorded as a change
-    uncertain = {**UNCERTAIN, "at": ts(SENT_AT + 30)}
-    assert (item["state"], item["reason"]["text"], item["answer"]["receipt"], answers_row(ctx)[:2]) == (
-        "resolved_elsewhere", "Answered at the terminal: B", uncertain, ("uncertain", uncertain))
+    assert (item["state"], item["answer"]["receipt"]["text"], answers_row(ctx)[0]) == (
+        "answered", "Sent to nix-steward", "sent")
     # The steward's turn that read the letter then says it applied nothing: the answer is refused, the question closed.
     item = tick(ctx, engine, SENT_AT + 60, reply="nix-4 was decided already.\nclosed nix-4 D-4, nothing applied")
     closed = {**CLOSED, "at": ts(SENT_AT + 60)}
     assert (item["state"], item["reason"]["text"], item["answer"]["receipt"], answers_row(ctx)[:2]) == (
         "resolved_elsewhere", "Answered at the terminal: B", closed, ("refused", closed))
-    assert [winner["by"] for _, winner in heard] == ["pane"]  # told once, by rule 4
+    assert heard == []  # the item left `sending` at its delivery
     assert tick(ctx, engine, SENT_AT + 65)["rev"] == item["rev"]  # settled once
 
 
-@pytest.mark.parametrize("reply", ["Noted: closed nix-4 D-4, nothing applied", "closed nix-5 D-4, nothing applied",
-                                   "applied nix-4 A at 22:43Z"])
-def test_only_s2s_own_line_for_the_answers_q_id_refuses_an_uncertain_answer(tmp_path, reply):
+# Amended for the ruling of 2026-12-02 on J99: what S2's line refuses is a delivered answer, `sent`, no longer an
+# uncertain one; and the steward's own `applied` line for the letter sent is its word that it applied it.
+@pytest.mark.parametrize("reply,state", [("Noted: closed nix-4 D-4, nothing applied", "sent"),
+                                         ("closed nix-5 D-4, nothing applied", "sent"),
+                                         ("applied nix-4 A at 22:43Z", "applied")])
+def test_only_s2s_own_line_for_the_answers_q_id_refuses_a_delivered_answer(tmp_path, reply, state):
     ctx = sent(tmp_path)
     engine, _ = engine_for(ctx)
     steward_file(ctx, "DECISIONS.md", append=JOHNS_B)
     tick(ctx, engine, SENT_AT + 30)
     item = tick(ctx, engine, SENT_AT + 60, reply=reply)
-    assert (item["answer"]["receipt"]["state"], answers_row(ctx)[0]) == ("uncertain", "uncertain")
+    assert (item["state"], item["answer"]["receipt"]["state"], answers_row(ctx)[0]) == ("answered", state, state)
 
 
-def test_s2s_line_in_the_reply_that_came_first_refuses_the_typed_answer_at_rule_4s_close(tmp_path):
+def test_s2s_line_in_the_reply_that_came_first_refuses_the_delivered_answer_and_closes_its_question(tmp_path):
     ctx = sent(tmp_path)
     engine, heard = engine_for(ctx)
     steward_file(ctx, "DECISIONS.md", append=JOHNS_B)
@@ -1459,3 +1459,222 @@ def test_s2s_line_in_the_reply_that_came_first_refuses_the_typed_answer_at_rule_
     closed = {**CLOSED, "at": ts(SENT_AT + 30)}
     assert (item["state"], item["answer"]["receipt"], answers_row(ctx)[:2]) == (
         "resolved_elsewhere", closed, ("refused", closed))
+
+
+# John's ruling of 2026-12-02 on J99, after the night of its first part: three answers of his to nix-steward, typed
+# by the gateway's own way between 00:36:00 and 00:37:58 PST, were all delivered and taken, and all three were
+# shown to him as `Uncertain: check the session` within fifteen seconds. Delivered is one thing, applied another.
+# An answer is delivered when its session's own record shows one more prompt of exactly its text; the item then
+# closes answered, `Sent to <steward>`. A session in mid-turn reads a typed line later, so its record is read for
+# it for up to ten minutes, `Sending` meanwhile, and the line is never typed again. `uncertain` is left for a line
+# that the record does not show by then. The steward's own word, its `applied` line or the line of DECISIONS.md,
+# adds `recorded as D-<n>` whenever it comes, and its absence is shown as nothing. Its prose is never read.
+
+from tests.test_claudenative import CLAUDE_ID, asst, prompt  # noqa: E402
+from tests.test_claudenative import text as said_block  # noqa: E402
+from tests.test_claudenative import write as write_transcript  # noqa: E402
+from tests.test_own_way import Readings  # noqa: E402
+
+NOT_SAID = {**SENT, "submitted": False, "delivery": "typed_not_submitted"}  # agent-deck: typed, and it cannot say more
+AT_WORK = asst({"type": "tool_use", "id": "toolu_a", "name": "Bash", "input": {"command": "ls"}}, "msg_2",
+               stop="tool_use")
+
+
+def queued(words):
+    """A line that was typed while a turn ran and given to that turn, as Claude Code 2.1 records it."""
+    return {"parentUuid": "p", "isSidechain": False, "type": "attachment", "sessionId": CLAUDE_ID, "uuid": "q",
+            "attachment": {"type": "queued_command", "prompt": words, "commandMode": "prompt",
+                           "origin": {"kind": "human"}, "timestamp": "2026-11-07T22:42:00.000Z"}}
+
+
+@pytest.fixture
+def no_waits(monkeypatch):
+    monkeypatch.setattr(conductor, "OWN_CONFIRM_EVERY_S", 0)
+    monkeypatch.setattr(conductor, "OWN_CONFIRM_READS_MOST", 3)
+
+
+def recorded_steward(tmp_path, *kept):
+    """A context with no copy approved whose steward's session keeps a Claude transcript that the gateway reads,
+    ending with `kept`, and the fixture's nix-4 in flight: `(ctx, answer, record)`, `record(*more)` writing the
+    transcript with `more` entries after `kept`."""
+    ctx = fleet(tmp_path / "state")
+    ctx.clock.t = SENT_AT
+    answer = in_flight(ctx)
+    no_copy(ctx)
+    kept = kept or (prompt(), asst(said_block("Done."), stop="end_turn"))
+    record = lambda *more: write_transcript(tmp_path / "claude", [*kept, *more])
+    ctx.catalog._local[SID] = dataclasses.replace(ctx.catalog._local[SID], claude_session_id=CLAUDE_ID,
+                                                  transcript_path=str(record()))
+    ctx.pinative = Readings(claude_roots=(tmp_path / "claude",))
+    return ctx, answer, record
+
+
+def typing_into(ctx, record, said, *typed):
+    """The runner of a steward's session whose send agent-deck answers with `said`, its record then holding
+    `typed`; nothing else is answered, the launcher and `session output` least of all."""
+    async def runner(argv, *, stdin=None, timeout, env=None, max_stdout=None):
+        ctx.calls.append((list(argv), stdin))
+        assert argv[1:3] == ["session", "send"], argv
+        record(*typed)
+        return RunResult(0, said, 1, "", False)
+    ctx.run = runner
+
+
+def at(ctx, engine, now):
+    """One tick at `now` on the context's clock, the steward's files read as they stand; the item after it."""
+    ctx.clock.t = now
+    engine.sources = FakeSources(now=now, stewards=StewardReader(ctx.cfg.conductor_dir).scan(), sessions=SESSIONS)
+    run(engine.tick())
+    return get_item(ctx.db, STQ)
+
+
+def shown(item):
+    return item["state"], item["answer"]["receipt"]["state"], item["answer"]["receipt"]["text"]
+
+
+def test_a_reply_without_the_applied_line_leaves_a_delivered_answer_sent_and_the_line_of_decisions_adds_to_it(
+        tmp_path, no_waits):
+    # nix-15 A, 00:36:00: typed, taken, and answered in prose, "I've recorded your nix-15 A", with no `applied` line,
+    # since the steward's relays were used up; and D-19, written fifteen minutes later.
+    ctx, answer, record = recorded_steward(tmp_path)
+    typing_into(ctx, record, SENT, prompt("nix-4 A"))
+    got = run(send_steward_answer(ctx, get_item(ctx.db, STQ), answer))
+    sent_to = {"state": "sent", "code": None, "text": "Sent to nix-steward", "at": ts(SENT_AT)}
+    item = get_item(ctx.db, STQ)
+    assert (got, item["state"], item["stream"], item["answer"]["receipt"]) == (sent_to, "answered", None, sent_to)
+    assert item["reason"]["text"] == f"Answered A · {round(SENT_AT - (CTX_NOW - 5))} s"
+    prose = asst(said_block("I've recorded your nix-4 A. I haven't applied nix-12 A yet: 20 sends an hour."),
+                 "msg_9", stop="end_turn")
+    record(prompt("nix-4 A"), prose)
+    engine, heard = engine_for(ctx)
+    for later in (6, 15, 60, 899):  # the fifteen seconds in which it read `Uncertain`, and the minutes after
+        assert shown(at(ctx, engine, SENT_AT + later)) == ("answered", "sent", "Sent to nix-steward")
+    assert [r["state"] for r in send_rows_of(ctx)] == ["replied"]  # its reply read, and nothing made of its prose
+    steward_file(ctx, "DECISIONS.md", append=f"D-4 20261107T224140Z nix-4 A pin | by: {JOHN} | post: - | mail: -\n")
+    item = at(ctx, engine, SENT_AT + 900)  # the line, written with the relay fifteen minutes on
+    assert shown(item) == ("answered", "applied", "Sent to nix-steward · recorded as D-4")
+    assert (item["answer"]["receipt"]["code"], item["answer"]["decision"], answers_row(ctx)[0]) == (
+        "recorded", "D-4", "applied")
+    assert item["reason"]["text"] == f"Answered A · {round(SENT_AT - (CTX_NOW - 5))} s"  # closed when it was delivered
+    assert at(ctx, engine, SENT_AT + 905)["rev"] == item["rev"] and heard == [] and typed(ctx) == ["nix-4 A"]
+
+
+@pytest.mark.parametrize("read_as", [queued, prompt])  # given to the turn in progress, or the next turn's own prompt
+def test_a_line_typed_into_a_turn_in_progress_is_sending_until_the_record_shows_it_and_is_typed_once(
+        tmp_path, no_waits, read_as):
+    # nix-12 A, 00:36:01, a second after the first: the session was in its turn, agent-deck could not say that the
+    # line was taken, and the transcript showed no prompt within ten seconds. It was read all the same.
+    ctx, answer, record = recorded_steward(tmp_path, prompt("nix-9 A"), AT_WORK)
+    typing_into(ctx, record, NOT_SAID)
+    got = run(send_steward_answer(ctx, get_item(ctx.db, STQ), answer))
+    sending = {"state": "sending", "code": None, "text": "Sending A", "at": ts(CTX_NOW)}
+    item = get_item(ctx.db, STQ)
+    assert (got, item["state"], item["stream"], item["answer"]["receipt"]) == (sending, "sending", None, sending)
+    (row,) = send_rows_of(ctx)
+    assert (row["state"], conductor.watched(row["baseline"])) == (
+        "sent", {"typed": 0, "until": SENT_AT + conductor.WATCH_S, "seen": None})
+    assert [(r["state"], r["code"]) for r in records(ctx, "steward-answer")] == [("sending", "unseen")]
+    engine, heard = engine_for(ctx)
+    for later in (5, 15, 120):  # no doubt is shown while its record is read
+        assert (shown(at(ctx, engine, SENT_AT + later)), heard) == (("sending", "sending", "Sending A"), [])
+    record(read_as("nix-4 A"))
+    item = at(ctx, engine, SENT_AT + 125)
+    assert (shown(item), heard) == (("answered", "sent", "Sent to nix-steward"), [(STQ, None)])
+    assert (answers_row(ctx)[0], answers_row(ctx)[2]["sent_at"]) == ("sent", ts(SENT_AT))
+    assert [(r["state"], r["code"]) for r in records(ctx, "steward-answer")] == [("sending", "unseen"),
+                                                                                ("sent", "watched")]
+    assert at(ctx, engine, SENT_AT + 900)["rev"] == item["rev"] and typed(ctx) == ["nix-4 A"]  # never typed again
+
+
+def test_a_line_that_the_record_does_not_show_within_ten_minutes_is_uncertain_and_only_then(tmp_path, no_waits):
+    ctx, answer, record = recorded_steward(tmp_path, prompt("nix-9 A"), AT_WORK)
+    typing_into(ctx, record, NOT_SAID)
+    run(send_steward_answer(ctx, get_item(ctx.db, STQ), answer))
+    engine, heard = engine_for(ctx)
+    assert conductor.WATCH_S == 600
+    assert shown(at(ctx, engine, SENT_AT + 599)) == ("sending", "sending", "Sending A")
+    item = at(ctx, engine, SENT_AT + 600)
+    assert shown(item) == ("uncertain", "uncertain", "Uncertain: check the session")
+    assert (item["stream"], answers_row(ctx)[0], [r["state"] for r in send_rows_of(ctx)], heard) == (
+        "blocking", "uncertain", ["uncertain"], [(STQ, None)])
+    assert [(r["state"], r["code"]) for r in records(ctx, "steward-answer")][-1] == ("uncertain", "watched")
+    record(queued("nix-4 A"))  # and what the record shows after that changes nothing by itself
+    assert shown(at(ctx, engine, SENT_AT + 700)) == shown(item) and typed(ctx) == ["nix-4 A"]
+
+
+def test_a_line_that_agent_deck_says_was_taken_is_still_read_for_in_the_record(tmp_path, no_waits):
+    # agent-deck's word is not the session's: where the record is read, only the record says delivered.
+    ctx, answer, record = recorded_steward(tmp_path, prompt("nix-9 A"), AT_WORK)
+    typing_into(ctx, record, SENT)
+    assert run(send_steward_answer(ctx, get_item(ctx.db, STQ), answer))["state"] == "sending"
+    assert get_item(ctx.db, STQ)["state"] == "sending"
+
+
+def test_the_stewards_line_settles_an_answer_whose_line_the_record_does_not_show_yet(tmp_path, no_waits):
+    ctx, answer, record = recorded_steward(tmp_path, prompt("nix-9 A"), AT_WORK)
+    typing_into(ctx, record, NOT_SAID)
+    run(send_steward_answer(ctx, get_item(ctx.db, STQ), answer))
+    engine, heard = engine_for(ctx)
+    steward_file(ctx, "DECISIONS.md", append=f"D-4 20261107T224200Z nix-4 A pin | by: {JOHN} | post: - | mail: -\n")
+    item = at(ctx, engine, SENT_AT + 30)  # its own word that it took the line
+    assert shown(item) == ("answered", "applied", "Sent to nix-steward · recorded as D-4") and heard == [(STQ, None)]
+
+
+def test_a_question_that_closes_while_its_typed_line_is_looked_for_is_never_called_not_sent(tmp_path, no_waits):
+    ctx, answer, record = recorded_steward(tmp_path, prompt("nix-9 A"), AT_WORK)
+    typing_into(ctx, record, NOT_SAID)
+    run(send_steward_answer(ctx, get_item(ctx.db, STQ), answer))
+    engine, _ = engine_for(ctx)
+    steward_file(ctx, "steward-state.json", '{"text_version": 1, "closed": "20261107T224400Z"}')
+    item = at(ctx, engine, SENT_AT + 30)
+    assert (item["state"], item["reason"]["code"], item["answer"]["receipt"]["text"]) == (
+        "resolved_elsewhere", "question_gone", "Uncertain: check the session")
+
+
+def test_the_stewards_word_is_read_for_a_day_after_the_delivery_and_no_longer(tmp_path, no_waits):
+    from agent_inbox.engine import RECORDED_WITHIN_S
+    ctx, answer, record = recorded_steward(tmp_path)
+    typing_into(ctx, record, SENT, prompt("nix-4 A"))
+    run(send_steward_answer(ctx, get_item(ctx.db, STQ), answer))
+    engine, _ = engine_for(ctx)
+    steward_file(ctx, "DECISIONS.md", append=f"D-4 20261107T224200Z nix-4 A pin | by: {JOHN} | post: - | mail: -\n")
+    (left,) = ctx.db.execute("SELECT closed_at FROM items WHERE id = ?", (STQ,)).fetchone()  # when it left the stream
+    assert RECORDED_WITHIN_S == 86400 and left == CTX_NOW
+    assert shown(at(ctx, engine, left + RECORDED_WITHIN_S + 5))[1] == "sent"
+    with txn(ctx.db):
+        ctx.db.execute("UPDATE items SET closed_at = closed_at + 10 WHERE id = ?", (STQ,))
+    assert shown(at(ctx, engine, left + RECORDED_WITHIN_S + 10))[1] == "applied"
+
+
+def test_a_delivered_answer_names_no_steward_on_a_positron_item(tmp_path):
+    ctx = fleet(tmp_path)
+    answer = in_flight(ctx, positron=True)
+    got = run(send_steward_answer(ctx, get_item(ctx.db, STQ), answer))
+    assert (got["state"], got["text"], get_item(ctx.db, STQ)["state"]) == ("sent", "Sent", "answered")
+    line = f"D-4 20261107T224200Z nix-4 A pin | by: {JOHN} | post: - | mail: -\n"
+    item = {**get_item(ctx.db, STQ), "since": "2026-11-07T22:10:00.000Z"}
+    _, fields, _ = settle(item, {**ANSWER, "sent_at": SENT_AT}, files(tmp_path / "f", line), None, SENT_AT + 300)
+    assert fields["answer"]["receipt"]["text"] == "Sent · recorded as D-4"
+
+
+def test_a_more_still_held_on_the_question_drops_when_its_answer_is_delivered(tmp_path):
+    ctx = fleet(tmp_path)
+    answer = in_flight(ctx)
+    d = enrol(ctx)
+    hold = ctx.holds.place(d, "more", STQ, 3000, CTX_NOW)
+    run(send_steward_answer(ctx, get_item(ctx.db, STQ), answer))
+    row = ctx.db.execute("SELECT state, reason FROM holds WHERE hold_id = ?", (hold["hold_id"],)).fetchone()
+    reason = json.loads(row["reason"])
+    assert (get_item(ctx.db, STQ)["state"], row["state"], reason["code"], reason["text"]) == (
+        "answered", "dropped", "resolved", "Not sent")
+
+
+def test_a_line_given_to_a_turn_in_progress_is_a_prompt_of_the_record():
+    lines = [json.dumps(one).encode() for one in (
+        prompt("nix-4 A"), queued("nix-4 A"), queued(" nix-4 A\n"), queued("nix-4 A, please"),
+        {**queued("nix-4 A"), "isSidechain": True}, {"type": "attachment", "attachment": {"type": "file",
+                                                                                         "prompt": "nix-4 A"}},
+        {"type": "attachment", "attachment": {"type": "queued_command", "prompt": ["nix-4 A"]}},
+        {"type": "queue-operation", "operation": "enqueue", "content": "nix-4 A"})]
+    assert conductor.prompts_of(lines, "claude", "nix-4 A") == 3  # its own prompt, and the two lines given to a turn
+    assert conductor.prompts_of(lines, "pi", "nix-4 A") == 0

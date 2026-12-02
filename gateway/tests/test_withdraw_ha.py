@@ -199,7 +199,7 @@ def test_a_card_that_came_back_and_closes_again_is_withdrawn_again(tmp_path):
     ("uncertain", "Uncertain: check the session", "Uncertain: check the session"),
     ("refused", "Labels differ: answer at the terminal", "Labels differ: answer at the terminal"),
     ("dropped", "Not sent", "Not sent"),
-    ("recorded", "✓ Recorded", None), ("applied", "✓ Applied", None), ("sent", "Sent · the steward applies it at its next turn", None),
+    ("recorded", "✓ Recorded", None), ("applied", "✓ Applied", None), ("sent", "Sent to nix-steward", None),
     ("sending", "Sending 1", None), ("accepted", None, None), ("awaiting_confirmation", "Sent; the display has not caught up", None)])
 def test_an_answers_outcome_sends_its_line_once_with_no_clear(tmp_path, receipt, text, said):
     ctx, posts = ha_ctx(tmp_path)

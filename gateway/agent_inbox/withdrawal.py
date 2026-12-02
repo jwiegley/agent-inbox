@@ -98,7 +98,8 @@ _MENU_SUBSTATE = "interactive-menu"  # agent-deck's substate of a session whose 
 
 class Withdrawal:
     """The rules of withdrawal and the timers, mixed into the engine as its private methods. They use the engine's
-    context and sources, its `_store`, `_tell`, `_raise` and `_answer_in_call`, and what registration noted in the
+    context and sources, its `_store`, `_tell`, `_raise`, `_answer_in_call` and `_answer_typed`, and what registration
+    noted in the
     tick: the cards it registered as items of their own (`_new_cards`), the chats that took an agent's new message
     (`_new_agent_messages`) and the sessions it last saw in a menu on a host whose listing is current
     (`_first_menu_at`). The cards and the chats stay noted until rule 5 has run, which uses the last of them, so that a
@@ -194,11 +195,13 @@ class Withdrawal:
         for another letter decides (`closed`), `uncertain` in its place, since the steward may have applied the letter,
         or recorded it as a change, unless the steward's reply to the send says S2's `closed <q-id> D-<n>, nothing
         applied` (`_closed_by_reply`), its own word that nothing was applied, which refuses it `closed` with that
-        decision (the coordinator's rulings on Task 35, in 35c, and on Task 40d); None for an item in any other state,
+        decision (the coordinator's rulings on Task 35, in 35c, and on Task 40d); typed already is also an answer
+        whose line its session's record does not show yet, `Sending` still (`_answer_typed`; the ruling of
+        2026-12-02 on J99); None for an item in any other state,
         whose answer keeps its receipt, a hold that the listeners drop included."""
         if item["state"] != "sending":
             return None
-        if ((item["answer"] or {}).get("receipt") or {}).get("state") == "sent":
+        if ((item["answer"] or {}).get("receipt") or {}).get("state") == "sent" or self._answer_typed(item):
             closed = _closed_by_reply(self.ctx.db, item)
             if closed is not None:
                 return line_receipt("refused", "closed", now, self.ctx.cfg.tz, decision=closed)

@@ -96,7 +96,7 @@ from agent_inbox.executors.declared import settle_cut_off as settle_declared_cut
 from agent_inbox.executors.discussion import note_held, settle_left
 from agent_inbox.executors.native import settle_cut_off as settle_native_cut_off
 from agent_inbox.executors.router import EXPIRED
-from agent_inbox.executors.steward import answer_in_call, sent_answer, settle, settle_cut_off
+from agent_inbox.executors.steward import answer_in_call, answer_typed, sent_answer, settle, settle_cut_off
 from agent_inbox.ids import STEWARD
 from agent_inbox.lifecycle import ESCAPES_KEPT, close, reopen, stream_of
 from agent_inbox.logrule import log_event
@@ -123,6 +123,9 @@ from agent_inbox.withdrawal import (_BROUGHT_BACK, OPEN_ROWS, Withdrawal, _as_se
                                     is_open, send_in_flight)
 
 TICK_S = 5.0  # the stores' cadence (§12.2): the router's, the discussions' and state.json's
+# How long after a steward's question closed on its delivered answer the steward's own word is still read for it,
+# its `applied` line or the line of DECISIONS.md that recorded it (`Engine._delivered_questions`).
+RECORDED_WITHIN_S = 86400.0
 FIRST_START = "first_start_done"  # meta's key, "1" once the first start has imported what was open (§12.11)
 FIRST_START_ROWS = "first_start_rows"  # meta's key: what the first start read of the router's rows (`_rows_read`)
 # meta's key: for each location, when the newest pass began that read it cleanly and found no question there
@@ -819,25 +822,30 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
 
     async def _settle_steward_answers(self, now: float) -> list[dict]:
         """The stewards' files read again, after the replies, so that a line written since the tick's snapshot is seen
-        (the coordinator's ruling on Task 35, in 35c); then first the answers whose executor was cut off
-        (`_settle_cut_off_answers`); then each steward question still `sending` whose answer the conductor route has
-        sent (`steward.sent_answer`), settled by its steward's reply to the send and its files (`steward.settle`), its
-        reason printed in the context's zone: the item's new state, reason and answer, and the answer's receipt on its
-        row of `answers`, in one transaction; the listeners told that the item left `sending`, as withdrawal tells
-        them, with no winner: the hold of the answer settled was applied already, and a More's or a Drop's still
-        pending on the question drops as a plain `Not sent`; and then the settle's notice raised (`_raise`), never
-        before its write has landed. An answer still being sent is its executor's, and a steward that the read lacks
-        says nothing (the ruling carried to Task 26, (a)); a read that fails settles nothing this tick. One question
-        that cannot be settled is logged, and keeps no other from its settle."""
+        (the coordinator's ruling on Task 35, in 35c); then first the answers whose executor was cut off, and those
+        whose line their session's record came to show, or did not within its bound (`_settle_cut_off_answers`);
+        then each steward question whose answer was delivered (`_delivered_questions`, `steward.sent_answer`),
+        settled by its steward's reply to the send and its files (`steward.settle`), its reason printed in the
+        context's zone: the answer's receipt, with the `D-<n>` that recorded it, on the item and on its row of
+        `answers`, in one transaction, and the item's state where the steward's word changes it, a default applied
+        in its place among them; and then the settle's notice raised (`_raise`), never before its write has
+        landed. The item was answered when its line was delivered (John's ruling of 2026-12-02 on J99), so the
+        steward's word comes to it later, minutes or an hour, and its absence is told to no one. A settle that
+        says what the item says already writes nothing. The listeners are told only of an item that left
+        `sending`, with no winner: the hold of the answer settled was applied already, and a More's or a Drop's
+        still pending on the question drops as a plain `Not sent`. An answer still being sent is its executor's,
+        and a steward that the read lacks says nothing (the ruling carried to Task 26, (a)); a read that fails
+        settles nothing this tick. One question that cannot be settled is logged, and keeps no other from its
+        settle."""
         try:
             stewards = await self.sources.stewards()
         except Exception as error:
             log_event("steward.read_failed", error=type(error).__name__.lower())
             return []
         written = self._settle_cut_off_answers(stewards, now)
-        for item in open_items(self.ctx.db):
-            files = stewards.get(item["native"]["steward"]) if item["id"].startswith("stq:") else None
-            if files is None or item["state"] != "sending":
+        for item in self._delivered_questions(now):
+            files = stewards.get(item["native"]["steward"])
+            if files is None:
                 continue
             try:
                 found = sent_answer(self.ctx.db, item)
@@ -848,14 +856,30 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
                 if settled is None:
                     continue
                 _, fields, notice = settled
+                receipt, said = fields["answer"]["receipt"], (item["answer"] or {}).get("receipt") or {}
+                if fields["state"] == item["state"] and (receipt["state"], receipt["code"]) == (said.get("state"),
+                                                                                              said.get("code")):
+                    continue  # the steward's word as the item has it already
                 with txn(self.ctx.db):
-                    record_receipt(self.ctx.db, answer["device_id"], answer["answer_id"], fields["answer"]["receipt"])
+                    record_receipt(self.ctx.db, answer["device_id"], answer["answer_id"], receipt)
                     written.append(self._store({**item, **fields}, item, now))
-                self._tell(item["id"], None)
+                if item["state"] == "sending":
+                    self._tell(item["id"], None)
                 self._raise(notice)
             except Exception as error:
                 log_event("steward.settle_failed", item=item["id"], error=type(error).__name__.lower())
         return written
+
+    def _delivered_questions(self, now: float) -> list[dict]:
+        """The steward questions whose answer of the app's may still take the steward's word: each one closed
+        `answered` in the last RECORDED_WITHIN_S whose receipt is `sent`, delivered, or `applied` with no line of
+        DECISIONS.md known for it yet; and each one still `sending`, as an earlier version left a delivered
+        answer's item."""
+        rows = self.ctx.db.execute(
+            "SELECT data FROM items WHERE id >= 'stq:' AND id < 'stq;' AND (state = 'sending' OR (state = 'answered' "
+            "AND closed_at >= ? AND json_extract(data, '$.answer.receipt.state') IN ('sent', 'applied') "
+            "AND json_extract(data, '$.answer.decision') IS NULL)) ORDER BY seq", (now - RECORDED_WITHIN_S,))
+        return [json.loads(row["data"]) for row in rows]
 
     def _settle_cut_off_answers(self, stewards: dict[str, StewardFiles], now: float) -> list[dict]:
         """Each steward question still `sending` whose answer no executor of this process holds any more, its executor
@@ -865,8 +889,10 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         when the send was cut off too (`steward.settle_cut_off`,
         §4.7): its answer `applied` or `not_applied` by a line, or `Not sent` or `uncertain` by the row, the item
         answered or back in its run, and the listeners told that it left `sending`, as the settle tells them, and then
-        the settle's notice raised; or its answer `sent`, the item left `sending` for the settle of the sent answers,
-        which follows in the same tick. The items that left `sending` are returned. One question that cannot be settled
+        the settle's notice raised; or its answer delivered, `sent`, the item answered, for the settle of the
+        delivered answers, which follows in the same tick; an answer whose typed line its session's record does not
+        show yet is left `sending` (John's ruling of 2026-12-02 on J99). The items that left `sending` are
+        returned. One question that cannot be settled
         is logged, and keeps no other from its settle."""
         written = []
         for item in open_items(self.ctx.db):
@@ -935,6 +961,12 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
             except Exception as error:
                 log_event("native.settle_failed", item=item["id"], error=type(error).__name__.lower())
         return written
+
+    def _answer_typed(self, item: dict) -> bool:
+        """Whether the app's answer that the steward question `item` holds in `sending` was typed already, its line
+        not yet in its session's record (`executors.steward.answer_typed`): a close of its question gives it
+        `uncertain`, never `Not sent` (`withdrawal.Withdrawal._refused_in_sending`)."""
+        return answer_typed(self.ctx, item)
 
     def _answer_in_call(self, item: dict) -> bool:
         """Whether agent-deck is called now for the send of the app's answer that the steward question `item` holds in

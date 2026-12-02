@@ -675,8 +675,8 @@ def test_a_steward_answer_is_held_with_its_condition_sanitized_and_typed_with_it
     run(go())
     item = stored(ctx, "stq:nix-steward:nix-4")
     assert [stdin for argv, stdin in ctx.calls if "send" in argv] == ["nix-4 A only if CI passes"]
-    assert (item["state"], item["answer"]["receipt"]["text"]) == ("sending", "Sent · the steward applies it at its "
-                                                                             "next turn")
+    # amended for the ruling of 2026-12-02 on J99: delivered, the item is answered, `Sent to <steward>`
+    assert (item["state"], item["answer"]["receipt"]["text"]) == ("answered", "Sent to nix-steward")
 
 # M61 of the whole-branch review: an answer carried through the real launcher, `ctx.run` the real run_json and the
 # approved copy a stub that answers as the director does (`real_launcher`): a card's through R1, and a steward
@@ -708,8 +708,7 @@ def test_a_steward_answer_through_the_real_launcher_is_typed_into_its_session_an
             await ctx.holds.tick(NOW + 4)
     run(go())
     item = stored(ctx, "stq:nix-steward:nix-4")
-    assert (item["state"], item["answer"]["receipt"]["text"]) == ("sending", "Sent · the steward applies it at its "
-                                                                             "next turn")
+    assert (item["state"], item["answer"]["receipt"]["text"]) == ("answered", "Sent to nix-steward")  # as above
     assert [json.loads(line) for line in sends.read_text().splitlines()] == [
         {"argv": ["session", "send", "--json", "--no-tag", "--message-file", "-", "--no-wait", "--require-input-prompt",
                   "--", "5e6f7a8b-1794003600"], "stdin": "nix-4 A"}]

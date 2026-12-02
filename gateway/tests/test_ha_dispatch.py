@@ -215,6 +215,16 @@ def typed(tmp_path):
     return ctx, write["answer_id"]
 
 
+def perhaps_typed(tmp_path):
+    """`steward_card`'s answer of which agent-deck could not say that the session took it, its line tagged: its
+    receipt `uncertain`, its item back in its run. Amended for the ruling of 2026-12-02 on J99: until then the
+    settle's clock made a sent answer uncertain, one STATUS tick after its send; a delivered answer is none now."""
+    ctx, write = steward_card(tmp_path)
+    ctx.run = answering(ctx.calls, sent={"success": True, "tagged": True, "submitted": True})
+    assert run(send_steward_answer(ctx, get_item(ctx.db, STQ), write))["state"] == "uncertain"
+    return ctx, write["answer_id"]
+
+
 def tick(ctx, engine, now, reply=None):
     """One tick at `now`, the stewards' files read as they stand, the steward's transcript giving `reply` as the
     completed turn that answers the send, or none yet; the item after it."""
@@ -237,7 +247,10 @@ def test_a_stewards_answer_from_a_card_is_typed_and_applied_under_the_pseudo_dev
     ctx, answer_id = typed(tmp_path)
     assert sends(ctx.calls) == ["nix-4 A"]
     item = get_item(ctx.db, STQ)
-    assert (item["state"], item["answer"]["receipt"]["state"], item["answer"]["device_id"]) == ("sending", "sent", None)
+    # amended for the ruling of 2026-12-02 on J99: delivered, the item is answered at once, by its notification
+    assert (item["state"], item["answer"]["receipt"]["state"], item["answer"]["device_id"]) == ("answered", "sent", None)
+    assert (item["reason"]["text"], item["answer"]["receipt"]["text"]) == ("Answered A from the iPhone",
+                                                                           "Sent to nix-steward")
     row = answers_row(ctx, answer_id)
     assert row["state"] == "sent" and row["payload"]["sent_at"] == ts(SENT_AT)
     assert [(r["device_id"], r["answer_id"], r["state"], "signature" in r) for r in records(ctx, "steward-answer")] == [
@@ -249,13 +262,13 @@ def test_a_stewards_answer_from_a_card_is_typed_and_applied_under_the_pseudo_dev
     assert (item["state"], item["reason"]["text"], item["answer"]["receipt"]["text"]) == (
         "answered", "Answered A from the iPhone", "✓ Applied")
     assert (item["answer"]["by"], item["answer"]["device_id"], item["answer"]["path"]) == ("ha", None, "notification")
-    assert answers_row(ctx, answer_id)["state"] == "applied" and heard == [(STQ, None)]
+    assert answers_row(ctx, answer_id)["state"] == "applied" and heard == []    # it left `sending` at its delivery
 
 
 def test_johns_line_for_the_letter_typed_from_a_card_credits_the_notification_with_no_device(tmp_path):
-    ctx, answer_id = typed(tmp_path)
+    ctx, answer_id = perhaps_typed(tmp_path)
     engine, heard = heard_by(ctx)
-    assert tick(ctx, engine, SENT_AT + 900)["state"] == "uncertain"         # one STATUS tick after its send
+    assert tick(ctx, engine, SENT_AT + 900)["state"] == "uncertain"
     assert answers_row(ctx, answer_id)["state"] == "uncertain"
     steward_file(ctx, "DECISIONS.md", append=f"D-4 20261107T225700Z nix-4 A pin | by: {JOHN} | post: - | mail: -\n")
     files = StewardReader(ctx.cfg.conductor_dir).scan()["nix-steward"]
@@ -270,13 +283,13 @@ def test_johns_line_for_the_letter_typed_from_a_card_credits_the_notification_wi
         "answered", "Answered A from the iPhone", "D-4", None)
     row = answers_row(ctx, answer_id)
     assert (row["state"], row["receipt"]["text"], item["answer"]["receipt"]) == ("applied", "✓ Applied", row["receipt"])
-    assert heard == [(STQ, None)]                                           # told once, when it left `sending`
+    assert heard == []                                                      # `uncertain` by its own executor: none told
 
 
 def test_a_default_after_a_cards_answer_is_counted_from_the_send_that_its_row_keeps(tmp_path):
-    ctx, _ = typed(tmp_path)
+    ctx, _ = perhaps_typed(tmp_path)
     engine, _ = heard_by(ctx)
-    assert tick(ctx, engine, SENT_AT + 900)["state"] == "uncertain"         # its receipt is stamped 22:56:40Z
+    assert tick(ctx, engine, SENT_AT + 900)["state"] == "uncertain"         # its receipt is stamped at its send
     raised = []
     ctx.raise_notice = lambda check, **args: raised.append((check, args))
     steward_file(ctx, "DECISIONS.md", append="D-4 20261107T224500Z nix-4 B hold | by: steward default | post: - | "
@@ -819,11 +832,12 @@ def test_a_stewards_question_takes_its_letter_and_is_applied_from_the_stewards_l
     answer_id = run(go())
     assert sends(ctx.calls) == ["nix-4 A"]                                  # the conductor route's send: no condition
     sent = get_item(ctx.db, STQ)
+    # amended for the ruling of 2026-12-02 on J99: delivered, the item is answered, `Sent to <steward>`
     assert (sent["state"], sent["answer"]["receipt"]["state"], sent["answer"]["receipt"]["text"]) == (
-        "sending", "sent", "Sent · the steward applies it at its next turn")
+        "answered", "sent", "Sent to nix-steward")
     assert (sent["answer"]["by"], sent["answer"]["device_id"], sent["answer"]["via"], sent["answer"]["path"],
             sent["answer"]["choice"], sent["answer"]["condition"]) == ("ha", None, "iphone", "notification", "A", None)
-    assert len(posts) == 1                                                  # `sent` is no end yet: no line is posted
+    assert len(posts) == 1                                                  # closed by its own card: no line is posted
     assert [(r["device_id"], r["answer_id"], r["state"], "signature" in r) for r in records(ctx, "steward-answer")] == [
         ("ha", answer_id, "sent", False)]                                   # no device signed it
     (send_row,) = ctx.db.execute("SELECT device_id, op, item_id, hold_id, state FROM conductor_sends").fetchall()
@@ -833,8 +847,8 @@ def test_a_stewards_question_takes_its_letter_and_is_applied_from_the_stewards_l
     engine, heard = heard_by(ctx)
     done = tick(ctx, engine, ctx.clock.now() + 60)
     assert (done["state"], done["reason"]["text"], done["answer"]["receipt"]["text"], done["answer"]["decision"]) == (
-        "answered", "Answered A from the iPhone", "✓ Applied", "D-4")
-    assert answers_row(ctx, answer_id)["state"] == "applied" and heard == [(STQ, None)]
+        "answered", "Answered A from the iPhone", "Sent to nix-steward · recorded as D-4", "D-4")
+    assert answers_row(ctx, answer_id)["state"] == "applied" and heard == []    # answered at its delivery
     ha_step(ctx)
     assert len(posts) == 1 and nonce_states(ctx) == ["used", "void"]        # closed by its own card: nothing more
 

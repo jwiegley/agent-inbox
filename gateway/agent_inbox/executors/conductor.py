@@ -262,6 +262,14 @@ _OWN_WRITE_MARK = {True: {_OWN_WRITE: True}, False: {}}
 _OWN_WAY_OPS = ("message", "resend")
 _OWN_WAY = "own_way"
 _STEWARD_QUESTION = "stq:"  # the id of a steward's question, whose answer of the app's goes by the own way too (J99)
+_QUEUED_COMMAND = "queued_command"  # a Claude transcript's attachment for a line read while a turn ran (`prompts_of`)
+# A steward's answer that was typed and that its session's record does not show yet (John's ruling of 2026-12-02
+# on J99): the send's row is `sent`, its outcome's code UNSEEN, and its baseline keeps WATCH, how many prompts of
+# the text the record held before the send and until when the record is read for one more (`watch_typed`). The
+# line is never typed again.
+UNSEEN = "unseen"
+WATCH = "watch"
+WATCH_S = 600.0
 OWN_CONFIRM_S = 10.0
 OWN_CONFIRM_EVERY_S = 1.0
 OWN_CONFIRM_READS_MOST = 12
@@ -480,6 +488,12 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     line that the record ended with (`record_mark`), and agent-deck's `session output` is not called at all; for
     any other, that last response's time and version.
 
+    An answer to a steward's question (op `answer`) is delivered by the session's own record alone, where one is
+    read (John's ruling of 2026-12-02 on J99): whatever agent-deck answered of a line that was typed, the record
+    is read for one more prompt of the text, and where it shows none within OWN_CONFIRM_S, as for a line typed
+    into a turn in progress, the send ends `sent` with the code UNSEEN and is watched (`_watch`, `watch_typed`),
+    never `uncertain` at once and never sent again.
+
     Then agent-deck's send, once, and its answer read as ever (`_outcome`). A Pi session's is sent without
     agent-deck's guard of the input prompt (`send_argv`), and agent-deck cannot say that a Pi session took its
     line up (`delivery` `unverified`), so an answer that leaves the send `uncertain` is looked into: where the
@@ -532,9 +546,17 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     entered = False
     if state == "uncertain" and typed is not None and idle is False and ctx.cfg.pi_idle_send == "send":
         entered = await _idle_enter(terminal, send_id)
-    if state == "uncertain" and typed is not None and await _typed_since(ctx, current, text, typed):
-        log_event("conductor.own_confirmed", send=send_id)
-        state, code = "sent", None
+    answer = attempt.op == "answer"  # a steward's: delivered by its session's own record alone, where one is read
+    if typed is not None and (state == "uncertain" or (answer and state == "sent")):
+        if await _typed_since(ctx, current, text, typed):
+            log_event("conductor.own_confirmed", send=send_id)
+            state, code = "sent", None
+        elif answer:
+            # Typed, and the record does not show it yet: a session in mid-turn reads a queued line later. Not a
+            # doubt, and not sent again: the record is read for it at each tick, up to WATCH_S (`watch_typed`).
+            _watch(ctx, send_id, typed, ctx.clock.now())
+            log_event("conductor.own_watched", send=send_id)
+            state, code = "sent", UNSEEN
     unproven = current.remote is not None and not ctx.cfg.remote_delivery_proven
     return _settle(ctx, send_id, attempt, state, code, ctx.clock.now(), remote_unproven=unproven,
                    idle_enter=entered)
@@ -675,13 +697,21 @@ def reply_of(lines: list, tool: str | None, text: str, after: str | None) -> tup
 def prompts_of(lines: list, tool: str | None, text: str) -> int:
     """How many prompts of exactly `text`, the white space at its ends apart, the lines of a session's own record
     hold: a Pi session file's `message` entries of the role `user`, by the text of their content; a Claude
-    transcript's `user` lines, no sidechain's, whose content is that text, as Claude Code writes a typed prompt.
-    A line that is neither is passed over, whatever it holds."""
+    transcript's `user` lines, no sidechain's, whose content is that text, as Claude Code writes a typed prompt,
+    and its `attachment` lines of the type `queued_command` whose `prompt` is that text, as Claude Code 2.1 writes
+    a line that was typed while a turn ran and given to that turn: the session read it, though no turn began with
+    it. A line that is none of these is passed over, whatever it holds."""
     wanted, found = text.strip(), 0
     for line in lines:
         try:
             entry = json.loads(line)
         except (ValueError, RecursionError):
+            continue
+        if tool == "claude" and isinstance(entry, dict) and entry.get("type") == "attachment":
+            queued = entry.get("attachment")
+            found += (entry.get("isSidechain") is not True and isinstance(queued, dict)
+                      and queued.get("type") == _QUEUED_COMMAND and isinstance(queued.get("prompt"), str)
+                      and queued["prompt"].strip() == wanted)
             continue
         message = entry.get("message") if isinstance(entry, dict) else None
         if not isinstance(message, dict) or message.get("role") != "user":
@@ -737,6 +767,56 @@ async def _typed_since(ctx: Context, session: Session, text: str, before: int) -
         if now is not None and now > before:
             return True
     return False
+
+
+def _watch(ctx: Context, send_id: str, typed: int, now: float) -> None:
+    """Keep on the send's baseline that its text was typed and is not in the session's record yet: `typed`, the
+    prompts of it that the record held before the send, and the time until which the record is read for one more."""
+    with txn(ctx.db):
+        ctx.db.execute("UPDATE conductor_sends SET baseline = json_set(baseline, '$.' || ?, json(?)) WHERE send_id = ?",
+                       (WATCH, json.dumps({"typed": typed, "until": now + WATCH_S, "seen": None}), send_id))
+
+
+def watched(baseline: str | None) -> dict | None:
+    """The watch that a send's `baseline` keeps (`_watch`), as `{"typed", "until", "seen"}`: `seen` None while the
+    record is still read for the text, and the time it was found once it was; None for a send that was never
+    watched, and for a baseline that cannot be read."""
+    try:
+        watch = json.loads(baseline or "null").get(WATCH)
+    except (ValueError, AttributeError):
+        return None
+    return watch if isinstance(watch, dict) else None
+
+
+async def watch_typed(ctx: Context, now: float) -> int:
+    """Each send that was typed and not yet seen in its session's record (`_watch`), read for once more: the record
+    shows one more prompt of the text than before the send, as a prompt of its own or as a line that a turn in
+    progress read (`prompts_of`), and the send is seen, its text delivered; or WATCH_S have passed since the send
+    with none, and the row ends `uncertain`, the one case in which a typed answer is a doubt. Until either the
+    row stays as it is. Nothing is ever typed here. How many sends were seen."""
+    seen = 0
+    rows = ctx.db.execute("SELECT send_id, session_id, prompt, baseline FROM conductor_sends WHERE state = 'sent' "
+                          "ORDER BY sent_at, rowid").fetchall()
+    for row in rows:
+        watch = watched(row["baseline"])  # read here, row by row: a baseline that cannot be read is not the others'
+        if watch is None or watch.get("seen") is not None:
+            continue
+        try:
+            session = None if ctx.catalog is None else ctx.catalog.session(row["session_id"])
+            shown = None if session is None else await _prompts(ctx, session, row["prompt"])
+            with txn(ctx.db):
+                if shown is not None and shown > watch["typed"]:
+                    ctx.db.execute(f"UPDATE conductor_sends SET baseline = json_set(baseline, '$.{WATCH}.seen', ?) "
+                                   "WHERE send_id = ? AND state = 'sent'", (now, row["send_id"]))
+                    log_event("conductor.own_confirmed", send=row["send_id"], watched=True)
+                    seen += 1
+                elif now >= watch["until"]:
+                    ctx.db.execute("UPDATE conductor_sends SET state = 'uncertain' WHERE send_id = ? "
+                                   "AND state = 'sent'", (row["send_id"],))
+                    log_event("conductor.own_unseen", send=row["send_id"])
+        except Exception as error:  # one row that cannot be read is not the others'
+            log_event("conductor.watch_failed", send=row["send_id"], error=type(error).__name__.lower())
+    return seen
 
 
 def _own(row: sqlite3.Row) -> bool:
@@ -1637,9 +1717,10 @@ async def match_replies(ctx: Context, now: float) -> int:
     `Transcripts` from the approved copy; with none approved, nothing is read. A row that cannot be read or written is
     logged and left for the next tick."""
     settle_cut_off(ctx, now)
+    await watch_typed(ctx, now)
     rows = [row for row in ctx.db.execute(
         f"SELECT * FROM conductor_sends WHERE state = 'sent' OR (state = 'held' AND sent_at >= ? AND {_MARKED_LATE}) "
-        "ORDER BY sent_at, rowid", (now - LATE_REPLY_S,)) if _poll_due(ctx, row)]
+        "ORDER BY sent_at, rowid", (now - LATE_REPLY_S,)) if _poll_due(ctx, row) and not _unseen(row)]
     if not rows:
         return 0
     info = routercopy.current(ctx.db, ctx.cfg)
@@ -1667,6 +1748,13 @@ async def match_replies(ctx: Context, now: float) -> int:
         except Exception as error:  # one row that cannot be read is not the others'
             log_event("conductor.match_failed", send=row["send_id"], error=type(error).__name__.lower())
     return replied
+
+
+def _unseen(row: sqlite3.Row) -> bool:
+    """Whether the send's text is typed and not yet seen in its session's record (`_watch`): no reply is looked
+    for before the record shows what it would answer."""
+    watch = watched(row["baseline"])
+    return watch is not None and watch.get("seen") is None
 
 
 def _poll_due(ctx: Context, row: sqlite3.Row) -> bool:

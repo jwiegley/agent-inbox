@@ -188,10 +188,14 @@ RECEIPTS: dict[tuple[str, str | None], str] = {
     ("sending", None): "Sending {key}",
     ("sending", "outbox"): "Sending {key}, given {time} offline",
     ("recorded", None): "✓ Recorded",
-    ("sent", None): "Sent · the steward applies it at its next turn",
+    # A steward's answer, delivered: its session's own record shows the line (C8.17; John's ruling of 2026-12-02).
+    # The item is answered with it. Until then this read `Sent · the steward applies it at its next turn`.
+    ("sent", None): "Sent to {steward}",
     # one question of a session's own call of several, chosen in its dialog: the item is open again at the next (C8.18)
     ("sent", "chosen"): "✓ Chosen {n} of {m}",
     ("applied", None): "✓ Applied",
+    # and the steward's own word for it, its DECISIONS.md line, added whenever it comes
+    ("applied", "recorded"): "Sent to {steward} · recorded as {decision}",
     ("awaiting_confirmation", None): "Sent; the display has not caught up",
     ("unconfirmed", None): "⚠ Unconfirmed: check the terminal",
     ("uncertain", None): "Uncertain: check the session",
@@ -256,6 +260,9 @@ NOT_DELIVERED_FINAL = frozenset({"at_terminal", "draft_mismatch", "text_left", "
 # C11.0's `held` lines without their title, keyed by the held receipt's code as RECEIPTS is: a strip for a Positron
 # item, whose title no stored or pushed form carries (C1.6; the ruling self3140-5), and for an item whose asker has
 # none to show.
+# C11.2's two lines of a steward's delivered answer for a Positron item, which name no steward (C1.6), keyed as
+# RECEIPTS is.
+SENT_UNTITLED = {("sent", None): "Sent", ("applied", "recorded"): "Sent · recorded as {decision}"}
 HELD_UNTITLED: dict[str | None, str] = {
     None: "Answered {key} · Undo",
     "reply": "Replied · Undo",
