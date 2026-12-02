@@ -1,10 +1,8 @@
-// One row of the stream (S5.2; J91; the look-and-feel addendum, 4.3): an
-// item's, live or closed. A closed row is the row as it was last drawn
-// live, of the same parts in the same places, so that its box is the one it
-// had: every control of it is disabled, and one line over its foot says
-// what became of it (stream/stable.ts). A `li` whose main control is a row
-// button of the look, written out as a tag since it says of itself that its
-// row is the current one. Line one is the kind's column, the unopened dot's
+// One row of the stream (S5.2; the look-and-feel addendum, 4.3): an item's,
+// for as long as the item is in the stream; a row John has dealt with is not
+// drawn (J100; stream/stable.ts). A `li` whose main control is a row button
+// of the look, written out as a tag since it says of itself that its row is
+// the current one. Line one is the kind's column, the unopened dot's
 // place, the kind's tag and the `!` of a risky item, then the title, the host
 // after its middle dot and, at the far end, the age; line two is the row's line, which
 // the sheet cuts to two lines; then the marks, and why the row is dimmed.
@@ -86,8 +84,6 @@ export interface RowControls {
   onMenu: (itemId: string, opener: EventTarget | null) => void;
   // The row's notice is picked, or let go.
   onPick: (itemId: string, picked: boolean) => void;
-  // The row is closed: every control of it is drawn where it stood, and takes nothing.
-  off?: boolean;
 }
 
 // What the stream's screen knows, in a drawing, that a row's controls are
@@ -118,15 +114,6 @@ export function rowControls(row: Extract<ScreenRow, { type: "item" }>, drawn: Ro
   };
 }
 
-// What a closed row is handed (J91): the actions it was last drawn live
-// with, so that its buttons stand where they stood, every one off; no menu;
-// and, while notices are picked, a notice's checkbox in its place, not
-// picked. Nothing of it does anything.
-export function closedControls(row: Extract<ScreenRow, { type: "closed" }>, picking: boolean): RowControls {
-  const nothing = (): void => undefined;
-  return { actions: row.actions, menuOpen: false, busy: false, picked: picking && row.kind === "notice" ? false : null, onAct: nothing, onMenu: nothing, onPick: nothing, off: true };
-}
-
 // What a row draws of a swipe on it, and the touch's own events, which its
 // holder takes (SwipeRow.tsx).
 export interface RowSwipe {
@@ -148,7 +135,7 @@ export interface RowSwipe {
 export interface RowProps {
   // The row, which says the run hera puts its item in (`run`): a blocking
   // one is told from the others of its section by the look's bar.
-  row: Extract<ScreenRow, { type: "item" | "closed" }>;
+  row: Extract<ScreenRow, { type: "item" }>;
   // The item's kind as hera sent it; null where the page holds no snapshot of the item.
   kind: string | null;
   // The wire time the row's age is counted from; null where the page holds no snapshot of the item.
@@ -160,7 +147,7 @@ export interface RowProps {
   // The zone the age's exact form is read in.
   timeZone: string;
   onOpen: (itemId: string) => void;
-  // What the row offers without being opened; a closed row's as it was last drawn, every control off.
+  // What the row offers without being opened.
   controls?: RowControls;
   // The swipe on the row, where a holder hands one in; a row with no controls takes none.
   swipe?: RowSwipe;
@@ -190,23 +177,22 @@ function Mark({ mark }: { mark: RowMark }): VNode {
 // options is. Each is named by core's name for its action, which for an
 // answer says the option whole, its words among them. A press is handed on
 // with the count of its click, the event's `detail`.
-function ActionButton({ action, busy, off, swiped, onAct }: { action: RowAction; busy: Busy; off?: boolean; swiped?: boolean; onAct: (action: RowAction, clicks: number) => void }): VNode {
+function ActionButton({ action, busy, swiped, onAct }: { action: RowAction; busy: Busy; swiped?: boolean; onAct: (action: RowAction, clicks: number) => void }): VNode {
   const icon = actionIcon(action);
   const act = (event: MouseEvent): void => onAct(action, event.detail);
   const waits = startsWrite(action) && busy;
   const data = { action: actionCode(action) };
-  // A closed row's button is no row's action to a test or a key: it stands where it stood, and is off.
-  const testid = off === true ? "row-closed-action" : swiped === true ? "swipe-action" : "row-action";
+  const testid = swiped === true ? "swipe-action" : "row-action";
   if (action.type === "answer") {
     return (
-      <Button variants={action.recommended || action.submit === true ? ["primary"] : []} name={rowActionName(action)} testid={testid} data={data} busy={waits} disabled={off} onClick={act}>
+      <Button variants={action.recommended || action.submit === true ? ["primary"] : []} name={rowActionName(action)} testid={testid} data={data} busy={waits} onClick={act}>
         {action.title}
       </Button>
     );
   }
-  if (icon !== undefined) return <Button variants={["icon", "quiet"]} icon={icon} name={rowActionName(action)} testid={testid} data={data} busy={waits} disabled={off} onClick={act} />;
+  if (icon !== undefined) return <Button variants={["icon", "quiet"]} icon={icon} name={rowActionName(action)} testid={testid} data={data} busy={waits} onClick={act} />;
   return (
-    <Button variants={["quiet"]} testid={testid} data={data} busy={waits} disabled={off} onClick={act}>
+    <Button variants={["quiet"]} testid={testid} data={data} busy={waits} onClick={act}>
       {rowActionName(action)}
     </Button>
   );
@@ -216,12 +202,10 @@ export function Row(props: RowProps): VNode {
   const { row } = props;
   const shown = row.row;
   const line = shown.line;
-  const closed = row.type === "closed";
-  const state = row.type === "item" ? row.state : null;
+  const state = row.state;
   const stateId = "row-state-" + row.itemId;
   const open = (): void => props.onOpen(row.itemId);
   const controls = props.controls;
-  const off = controls?.off === true;
   // The row's own buttons, as core gives them.
   const own = controls === undefined ? null : rowButtons(controls.actions);
   const swipe = controls === undefined ? undefined : props.swipe;
@@ -237,11 +221,8 @@ export function Row(props: RowProps): VNode {
   return (
     <li
       class="row"
-      data-testid={closed ? "row-closed" : "row"}
-      data-item={closed ? undefined : row.itemId}
-      data-closed={closed ? row.itemId : undefined}
-      data-pending={flag(closed && row.pending)}
-      aria-disabled={flag(closed)}
+      data-testid="row"
+      data-item={row.itemId}
       data-kind={props.kind ?? undefined}
       data-run={row.run}
       data-unopened={flag(shown.unopened)}
@@ -250,7 +231,7 @@ export function Row(props: RowProps): VNode {
       data-arrived={flag(props.arrived)}
       data-picking={flag(picked !== null)}
       data-swiping={flag(swipe?.swiping === true)}
-      onContextMenu={controls === undefined || off ? undefined : menuAsked}
+      onContextMenu={controls === undefined ? undefined : menuAsked}
       onPointerDown={swipe?.onPointerDown}
       onPointerMove={swipe?.onPointerMove}
       onPointerUp={swipe?.onPointerUp}
@@ -258,15 +239,14 @@ export function Row(props: RowProps): VNode {
     >
       {controls !== undefined && picked !== null && (
         <label class="stream-pick">
-          <input type="checkbox" data-testid={off ? "select-box-closed" : "select-box"} aria-label={shown.accessibilityLabel} checked={picked} disabled={off}
+          <input type="checkbox" data-testid="select-box" aria-label={shown.accessibilityLabel} checked={picked}
             onChange={() => controls.onPick(row.itemId, !picked)} />
         </label>
       )}
       <button
         type="button"
         class="btn btn--row"
-        data-testid={closed ? "row-closed-open" : "row-open"}
-        disabled={closed}
+        data-testid="row-open"
         aria-label={shown.accessibilityLabel}
         aria-describedby={state === null ? undefined : stateId}
         aria-current={flag(props.selected)}
@@ -300,10 +280,8 @@ export function Row(props: RowProps): VNode {
       {controls !== undefined && own !== null && own.options.length > 0 && (
         <div class="row-options" data-testid="row-options">
           {own.options.map((action) => (
-            <ActionButton key={actionCode(action)} action={action} busy={controls.busy} off={off} onAct={act} />
+            <ActionButton key={actionCode(action)} action={action} busy={controls.busy} onAct={act} />
           ))}
-          {/* A closed row's one line stands where its option buttons stood: they keep their place and are not shown (base.css). */}
-          {closed && <p class="row-closed-line" data-testid="row-closed-line">{row.line}</p>}
         </div>
       )}
       {controls !== undefined && controls.actions.listed !== null && (
@@ -318,9 +296,9 @@ export function Row(props: RowProps): VNode {
       {controls !== undefined && own !== null && (
         <div class="row-actions">
           {own.actions.map((action) => (
-            <ActionButton key={actionCode(action)} action={action} busy={controls.busy} off={off} onAct={act} />
+            <ActionButton key={actionCode(action)} action={action} busy={controls.busy} onAct={act} />
           ))}
-          <Button variants={["icon", "quiet"]} icon="more" name={more} testid={off ? "row-closed-more" : "row-more"} expanded={controls.menuOpen} disabled={off}
+          <Button variants={["icon", "quiet"]} icon="more" name={more} testid="row-more" expanded={controls.menuOpen}
             onClick={(event) => controls.onMenu(row.itemId, event.currentTarget)} />
         </div>
       )}
@@ -336,8 +314,6 @@ export function Row(props: RowProps): VNode {
         </div>
       )}
       {controls !== undefined && controls.menuOpen && <RowMenu actions={controls.actions.menu} busy={controls.busy} onAct={menuAct} />}
-      {/* A closed row with no option buttons has its one line over its foot. */}
-      {closed && !(controls !== undefined && own !== null && own.options.length > 0) && <p class="row-closed-line" data-testid="row-closed-line">{row.line}</p>}
     </li>
   );
 }

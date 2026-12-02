@@ -95,16 +95,18 @@ import type { RowAction } from "./rowActions";
 import type { ScreenRow, StreamScreenModel } from "./screen";
 
 // How long a row's controls that start a write wait once the row has come to
-// its place in the list: the interval of a double click as the systems set
-// it, so that the second click finds no live control on the row that moved
-// up; a later click of a double click is refused by its count besides, where
-// the system's interval is set longer.
-export const LIST_SETTLE_MS = 500;
+// its place in the list: long enough that a second press, aimed at the row
+// that stood there a moment before, finds no live control on the row that
+// moved up, and short enough that John, who answers row after row from the
+// list (J100, J101), is not kept waiting by it. A later click of a double
+// click is refused by its count besides, whatever the system's interval, and
+// a pointer at rest by its own rule (pointer).
+export const LIST_SETTLE_MS = 300;
 
 // How long every way to a write of a row waits once the row was drawn anew
 // for a version of its item with another digest: time for John to see that
 // the words changed.
-export const CHANGED_SETTLE_MS = 1_000;
+export const CHANGED_SETTLE_MS = 300;
 
 // How a press that would start a write reached a row (S5.6; section 8).
 //
@@ -196,21 +198,6 @@ export function placesIn(screen: StreamScreenModel): number {
   return places;
 }
 
-// The ids of the items whose rows `screen` draws closed (J91): each stands
-// where its live row stood, in the box it had, so that its item's row did
-// not leave the list, and nothing moved for it.
-export function closedIn(screen: StreamScreenModel): ReadonlySet<string> {
-  const closed = new Set<string>();
-  const walk = (rows: readonly ScreenRow[]): void => {
-    for (const row of rows) {
-      if (row.type === "closed") closed.add(row.itemId);
-      else if (row.type === "group") walk(row.rows);
-    }
-  };
-  for (const section of screen.sections) walk(section.rows);
-  return closed;
-}
-
 // A row as last noted: its place, since when it holds it, whether a pointer
 // has moved over it since, how many times its version has moved, and when it
 // last did, null for a row whose version has not moved while it was drawn;
@@ -238,19 +225,16 @@ export class RowStillness {
   // drawn no more, or, by `places`, the count of the list's places
   // (placesIn), a row that was no item's, as a kept row that has gone. So
   // does it where a row that stays is drawn of other blocks than in the
-  // drawing before, taller or shorter where it stands (blocksOf). An item's
-  // row that is drawn closed where it stood (`closed`, J91) has not left:
-  // it keeps its place and its box, and holds no other row. A
+  // drawing before, taller or shorter where it stands (blocksOf). A
   // clock that went back starts the times of a row that stays again, so that
   // no wait outlasts its length.
-  note(rows: readonly PlacedRow[], nowMs: number, places: number | null = null, closed: ReadonlySet<string> = new Set<string>()): void {
+  note(rows: readonly PlacedRow[], nowMs: number, places: number | null = null): void {
     const drawn = new Set(rows.map((row) => row.id));
-    const left = [...this.#rows.keys()].some((id) => !drawn.has(id) && !closed.has(id)) || (places !== null && this.#places !== null && places < this.#places);
-    // A row drawn of other blocks where it stood: not another row of its
-    // item's, which stands at a place of its own (J91; `moves`).
+    const left = [...this.#rows.keys()].some((id) => !drawn.has(id)) || (places !== null && this.#places !== null && places < this.#places);
+    // A row drawn of other blocks where it stood.
     const resized = rows.some((row) => {
       const before = this.#rows.get(row.id);
-      return before !== undefined && before.moves === row.moves && before.blocks !== row.blocks;
+      return before !== undefined && before.blocks !== row.blocks;
     });
     this.#places = places;
     const next = new Map<string, Still>();

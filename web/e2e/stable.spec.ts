@@ -1,19 +1,22 @@
-// The list stands still while it is shown (J91, the owner's ruling of
-// 2026-12-01; web/README.md, "The list stands still since J91"), against
-// the fixture fleet, in both engines and both sizes: what is on the screen
-// for John to press never moves, never changes its size, never has anything
-// put above it. Each case draws the list, records the box of every row of
+// The list while it is shown (J91, the owner's ruling of 2026-12-01, as
+// J100 of 2026-12-02 turned it for the list; web/README.md, "The list since
+// J91 and J100"), against the fixture fleet, in both engines and both
+// sizes. Nothing is sorted into the list or put above a row while John
+// looks at it: what comes stands at its end. And a row whose item he has
+// dealt with, or that closed by another hand, is gone at once, at his
+// press, with nothing greyed left in its place: the rows above it stand
+// where they stood, those under it come up, and the frame around the list
+// does not move. Each case draws the list, records the box of every row of
 // it and of each control of its head, makes something happen (an arrival, a
 // text that arrives, an answer of his own, an answer at the terminal, a
-// change of a question), and holds every box it recorded to where it was,
-// to half a CSS pixel. A box is read in the list's own coordinates, down
-// from the top of what scrolls, so that a scroll between two readings
-// changes none.
+// change of a question), and holds to where it was, to half a CSS pixel,
+// every box that the rule says stays. A box is read in the list's own
+// coordinates, down from the top of what scrolls, so that a scroll between
+// two readings changes none.
 //
 // The list is the fleet's as well as the test's: other sessions' items come
-// and go while a case runs. Under the rule that changes nothing a case
-// holds: what comes stands after what was drawn, and what goes stays where
-// it stood.
+// and go while a case runs, which is why a case holds the rows above the
+// one it acts on, and not the list whole, once a row has left.
 //
 // Each case is on a device of its own (`fresh`), which goes with it, and
 // leaves the sessions it asked as a fresh fleet has them: dev-menu at its
@@ -25,6 +28,7 @@ import { ownDevice } from "./support/chat";
 import { readEnv } from "./support/env";
 import { answerMenuInThePane, declare, fleet, menuOf, openForm, paneHolds, paneKeys, paneText, scan, settleMenu, STRICT_TAKEN, typedIn, typedOnce } from "./support/fleet";
 import { inbox } from "./support/gateway";
+import { holdBack } from "./support/parity";
 import {
   ACT_WAIT_MS, backToTheStream, HOLD_S, LIST_SETTLE_MS, open, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf, standInClipboard, waitedOut, WRITE_WAIT_MS,
 } from "./support/page";
@@ -54,11 +58,10 @@ const RETRIED = "> Retry it";
 
 interface Box { x: number; y: number; width: number; height: number }
 
-// In the page: the box of every row of the list, live or closed, and of each
-// control of the list's head, by a name that says which it is: a row's is
-// its item's id and which row of that item it is, counted down the list, so
-// that a row closed where it stood has the name its live row had. Each box
-// is in the list's own coordinates.
+// In the page: the box of every row of the list and of each control of the
+// list's head, by a name that says which it is: a row's is its item's id,
+// of which the list draws one row at the most (J100; `#1` stays in the name
+// and would tell a second). Each box is in the list's own coordinates.
 function boxesInPage(): Record<string, Box> {
   const scroller = document.querySelector('[data-testid="stream"]')?.closest(".scroll") ?? null;
   const top = scroller?.getBoundingClientRect().top ?? 0, scrolled = scroller?.scrollTop ?? 0;
@@ -67,8 +70,8 @@ function boxesInPage(): Record<string, Box> {
     const box = el.getBoundingClientRect();
     boxes[name] = { x: box.left, y: box.top - top + scrolled, width: box.width, height: box.height };
   };
-  for (const el of document.querySelectorAll('[data-testid="row"], [data-testid="row-closed"]')) {
-    const id = el.getAttribute("data-item") ?? el.getAttribute("data-closed") ?? "";
+  for (const el of document.querySelectorAll('[data-testid="row"]')) {
+    const id = el.getAttribute("data-item") ?? "";
     seen[id] = (seen[id] ?? 0) + 1;
     note("row " + id + " #" + String(seen[id]), el);
     // What can be pressed in the row: each of its buttons, by its place in the row.
@@ -148,17 +151,49 @@ async function within(inner: Locator, outer: Locator): Promise<boolean> {
   return a.x >= b.x - SAME_PX && a.y >= b.y - SAME_PX && a.x + a.width <= b.x + b.width + SAME_PX && a.y + a.height <= b.y + b.height + SAME_PX;
 }
 
-// The ids of the rows the list draws, live and closed, in the order drawn, each with whether it is closed and the section it stands in.
-function drawn(page: Page): Promise<{ id: string; closed: boolean; section: string }[]> {
-  return page.evaluate(() => [...document.querySelectorAll('[data-testid="row"], [data-testid="row-closed"]')].map((el) => ({
-    id: el.getAttribute("data-item") ?? el.getAttribute("data-closed") ?? "", closed: el.getAttribute("data-testid") === "row-closed",
-    section: el.closest("section")?.getAttribute("data-section") ?? "",
+// The ids of the rows the list draws, in the order drawn, each with the section it stands in.
+function drawn(page: Page): Promise<{ id: string; section: string }[]> {
+  return page.evaluate(() => [...document.querySelectorAll('[data-testid="row"]')].map((el) => ({
+    id: el.getAttribute("data-item") ?? "", section: el.closest("section")?.getAttribute("data-section") ?? "",
   })));
 }
 
-// The row closed in place for the item `id`.
-function closedRow(page: Page, id: string) {
-  return page.locator('[data-testid="row-closed"][data-closed="' + id + '"]');
+// The boxes of `all` that are the list's own controls, and those of the rows that stand above the row of the item `id`: what stays where it is
+// when that row leaves (J100). The rows under it come up, and are no part of it.
+function aboveAndTools(all: Record<string, Box>, id: string): Record<string, Box> {
+  const row = all["row " + id + " #1"];
+  if (row === undefined) throw new Error("the row of " + id + " was not recorded");
+  return Object.fromEntries(Object.entries(all).filter(([name, box]) => name.startsWith("tool ") || (name.startsWith("row ") && box.y + box.height <= row.y + SAME_PX)));
+}
+
+// No row of the item `id` is drawn, and none is greyed in its place: the list has no closed row at all (J100).
+async function gone(page: Page, id: string, timeout: number): Promise<void> {
+  await expect(rowOf(page, id), "the row of " + id + " is gone").toHaveCount(0, { timeout });
+  await expect(page.locator('[data-testid="row-closed"], [data-closed], .row[aria-disabled="true"]'), "nothing greyed is kept in the list").toHaveCount(0);
+}
+
+// The number the page's heading reads after `Inbox`, the unread of the stream as John reads it; null where it reads none.
+async function inboxCount(page: Page): Promise<number | null> {
+  const found = /(\d+)/.exec(await page.getByTestId("stream-title").innerText());
+  return found === null ? null : Number(found[1]);
+}
+
+// In the page: every line the strip reads from now on, in order. A line that stands between two of hera's words is one a poll may miss.
+async function recordStrip(page: Page): Promise<() => Promise<string[]>> {
+  await page.evaluate(() => {
+    const seen: string[] = [];
+    Reflect.set(window, "e2eStripLines", seen);
+    const note = (): void => {
+      const line = document.querySelector('[data-testid="strip-line"]')?.textContent ?? "";
+      if (line !== "" && seen.at(-1) !== line) seen.push(line);
+    };
+    new MutationObserver(note).observe(document.body, { subtree: true, childList: true, characterData: true });
+    note();
+  });
+  return () => page.evaluate(() => {
+    const seen: unknown = Reflect.get(window, "e2eStripLines");
+    return Array.isArray(seen) ? seen.map(String) : [];
+  });
 }
 
 // The last line dev-prose's or dev-positron's pane was typed, among those that begin `> `.
@@ -170,10 +205,11 @@ test.beforeEach(() => {
   test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
 });
 
-// Rules 1, 3, 5 and 7: an arrival comes at the end; John's own answer leaves
-// its row where it is; the list's head does not move; and his Refresh sorts
-// the list anew, without the closed rows.
-test("anArrivalComesAtTheEndAnAnswerLeavesItsRowInPlaceAndRefreshSortsTheList", async ({ fresh }) => {
+// An arrival comes at the end; John's own answer takes its row at once, at
+// his press, before hera has said anything, and the heading's count with
+// it (J100); the list's head does not move; and his Refresh sorts the list
+// anew.
+test("anArrivalComesAtTheEndAnAnswerTakesItsRowAtThePressAndRefreshSortsTheList", async ({ fresh }) => {
   test.setTimeout(STABLE_TEST_MS);
   await answerMenuInThePane();
   openForm("dev-menu");
@@ -191,49 +227,64 @@ test("anArrivalComesAtTheEndAnAnswerLeavesItsRowInPlaceAndRefreshSortsTheList", 
   scan();
   await expect(rowOf(page, asked)).toBeVisible({ timeout: ROW_WAIT_MS });
   const withArrival = await drawn(page);
-  expect(withArrival.at(-1), "the arrival is the list's last row, under NEW").toEqual({ id: asked, closed: false, section: "new" });
+  expect(withArrival.at(-1), "the arrival is the list's last row, under NEW").toEqual({ id: asked, section: "new" });
   await expect(page.getByTestId("section-new")).toHaveText(L.newRows);
   expect(moved(opened, await boxes(page)), "what was drawn before the arrival").toEqual([]);
   await expect(page.getByTestId("pill")).toHaveCount(0);
 
-  // John answers the menu from its row: the row stays where it is, in the box it had, every control of it off.
-  const before = await boxes(page);
+  // John answers the menu from its row, hera's answer to the request held back: the row is gone at his press, the heading counts one fewer, the
+  // rows above it and the list's head stand where they stood, and nothing greyed is left.
+  const before = await boxes(page), stays = aboveAndTools(before, menuId), count = await inboxCount(page);
+  if (count === null) throw new Error("the heading reads no count");
   await waitedOut(page, LIST_SETTLE_MS);
   await menu.hover();
-  await rowButton(menu, "answer:1").click();
-  await expect(closedRow(page, menuId)).toBeVisible({ timeout: WRITE_WAIT_MS });
-  expect(moved(before, await boxes(page)), "every box as the answer is on its way").toEqual([]);
-  await expect(rowOf(page, menuId), "the answered row is no row of its item's any more").toHaveCount(0);
-  expect(await closedRow(page, menuId).locator("button:not(:disabled)").count(), "a closed row has no live control").toBe(0);
+  const held = await holdBack(page, "POST", "/v1/items/" + menuId + "/answer");
+  try {
+    await rowButton(menu, "answer:1").click();
+    await held.asked;
+    await gone(page, menuId, ACT_WAIT_MS);
+    await expect.poll(() => inboxCount(page), "the heading's count at the press, hera's answer still out").toBe(count - 1);
+    expect(moved(stays, await boxes(page)), "the rows above the answered one, and the list's head").toEqual([]);
+    // The rows that are left stand in the order they stood in: nothing was sorted for the one that went.
+    const left = (await drawn(page)).map((row) => row.id), stood = withArrival.map((row) => row.id).filter((id) => id !== menuId);
+    expect(left.filter((id) => stood.includes(id))).toEqual(stood.filter((id) => left.includes(id)));
+  } finally {
+    await held.release();
+  }
   await paneHolds("dev-menu", STRICT_TAKEN);
-  // hera has recorded it: the row is closed for good, under hera's reason, where it stood.
-  await expect(closedRow(page, menuId)).not.toHaveAttribute("data-pending", "true", { timeout: RECORDED_WAIT_MS });
-  await expect(closedRow(page, menuId).getByTestId("row-closed-line")).not.toHaveText("");
-  expect(moved(before, await boxes(page)), "every box once the answer is recorded").toEqual([]);
+  // hera has recorded it: the row stays gone, and the count never went back up.
+  await gone(page, menuId, RECORDED_WAIT_MS);
+  expect(await inboxCount(page), "the heading's count once hera has the answer").toBeLessThan(count);
+  expect(moved(stays, await boxes(page)), "the rows above, once the answer is recorded").toEqual([]);
 
-  // The arrival is answered where it stands, at the end, and stays there too.
-  const poll = rowOf(page, asked);
+  // The arrival is answered where it stands, at the end, and is gone too. Once a declared question is answered the
+  // fleet words its session's other rows anew, which may make one taller where it stands (web/README.md, "After an
+  // answer to a declared question the fleet moves that session's rows about"): so what is held here is the order of
+  // the rows that are left, and the list's head.
+  const poll = rowOf(page, asked), ahead = (await drawn(page)).map((row) => row.id).filter((id) => id !== asked);
+  await waitedOut(page, LIST_SETTLE_MS);
   await poll.hover();
   await rowButton(poll, "answer:A").click();
-  await expect(closedRow(page, asked)).toBeVisible({ timeout: WRITE_WAIT_MS });
+  await gone(page, asked, ACT_WAIT_MS);
   await typedOnce("dev-prose", typed, KEPT);
-  expect(moved(before, await boxes(page)), "every box after the second answer").toEqual([]);
+  const after = (await drawn(page)).map((row) => row.id);
+  expect(after.filter((id) => ahead.includes(id)), "the rows that stood before the second answer, in their order").toEqual(ahead.filter((id) => after.includes(id)));
 
-  // His own Refresh: the list is sorted anew, without the closed rows and with nothing under NEW; and its head stands where it stood.
+  // His own Refresh: the list is sorted anew, with nothing under NEW; and its head stands where it stood.
   const tools = Object.fromEntries(Object.entries(await boxes(page)).filter(([name]) => name.startsWith("tool ")));
   await page.getByTestId("stream-refresh").click();
-  await expect(page.getByTestId("row-closed")).toHaveCount(0);
   const sorted = await drawn(page);
-  expect(sorted.filter((row) => row.section === "new" || row.closed), "nothing closed and nothing under NEW after a Refresh").toEqual([]);
+  expect(sorted.filter((row) => row.section === "new"), "nothing under NEW after a Refresh").toEqual([]);
   expect(sorted.map((row) => row.id)).not.toContain(menuId);
   expect(moved(tools, await boxes(page)), "the list's own controls").toEqual([]);
   // dev-menu is left at its own menu, as a fresh fleet has it.
   settleMenu();
 });
 
-// Rule 3, for an answer John did not give here: a question answered at the
-// terminal stays where it is, closed, under hera's line.
-test("aQuestionAnsweredAtTheTerminalStaysWhereItIsClosed", async ({ fresh }) => {
+// J100, for an answer John did not give here (the coordinator's call: "an
+// entry that closes by another hand ... leaves at once too"): a question
+// answered at the terminal is gone, with nothing kept where it stood.
+test("aQuestionAnsweredAtTheTerminalIsGoneAtOnce", async ({ fresh }) => {
   test.setTimeout(STABLE_TEST_MS);
   await answerMenuInThePane();
   openForm("dev-menu");
@@ -242,37 +293,31 @@ test("aQuestionAnsweredAtTheTerminalStaysWhereItIsClosed", async ({ fresh }) => 
   const menu = question(page, "dev-menu");
   await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
   const id = (await menu.getAttribute("data-item")) ?? "";
-  const before = await boxes(page);
+  const before = await boxes(page), stays = aboveAndTools(before, id);
   await answerMenuInThePane();
-  await expect(closedRow(page, id)).toBeVisible({ timeout: ROW_WAIT_MS });
-  await expect(rowOf(page, id)).toHaveCount(0);
-  await expect(closedRow(page, id).getByTestId("row-closed-line")).toHaveText(/^(?:Answered at the terminal|Question gone)/);
-  await expect(closedRow(page, id)).toHaveAttribute("aria-disabled", "true");
-  expect(await closedRow(page, id).locator("button:not(:disabled)").count()).toBe(0);
-  expect(moved(before, await boxes(page)), "every box once the question was answered at the terminal").toEqual([]);
-  // A press where its first answer stood reaches nothing that answers.
+  await gone(page, id, ROW_WAIT_MS);
+  expect(moved(stays, await boxes(page)), "the rows above it, and the list's head, once the question was answered at the terminal").toEqual([]);
+  expect((await drawn(page)).some((row) => row.section === "new"), "nothing came to the list's end for it").toBe(false);
+  // A press where its first answer stood answers nothing of it: no control of its item is there.
   const first = before["row " + id + " #1 button 1"];
   if (first === undefined) throw new Error("the row's first answer was not recorded");
   const at = await page.evaluate(({ x, y }) => {
     const scroller = document.querySelector('[data-testid="stream"]')?.closest(".scroll") ?? null;
     const top = (scroller?.getBoundingClientRect().top ?? 0) - (scroller?.scrollTop ?? 0);
-    const under = document.elementFromPoint(x, y + top);
-    return under?.closest("button")?.disabled ?? null;
+    return document.elementFromPoint(x, y + top)?.closest("[data-item]")?.getAttribute("data-item") ?? null;
   }, { x: first.x + first.width / 2, y: first.y + first.height / 2 });
-  expect(at, "what stands where the answer stood takes no press").not.toBe(false);
+  expect(at, "what stands where the answer stood is no row of the item").not.toBe(id);
   settleMenu();
 });
 
-// J90 (C8.21) under rule 3: an answer hera could not deliver is kept as
-// John's answer and tried again by hera itself. Its row stays where it is,
-// closed, and its line follows the answer's receipt: `Answered 1, not
-// delivered yet: {reason}; trying again` while hera tries, and the line the
-// answer landed on once it has. The question never comes back as a row to be
-// answered again, and nothing moves for either line. The cause staged here is
-// hera's own switch, set while the answer is in its hold: the hold falls due
-// under it, nothing is typed, and the first try after the switch is lifted
-// lands the answer.
-test("anAnswerHeraCouldNotDeliverReadsSoOnItsRowUntilItLands", async ({ fresh }) => {
+// J90 (C8.21) under J100: an answer hera could not deliver is kept as
+// John's answer and tried again by hera itself. He has answered: the
+// question has no row from his press on, and does not come back as one to
+// be answered again while hera tries, nor once the answer has landed. The
+// cause staged here is hera's own switch, set while the answer is in its
+// hold: the hold falls due under it, nothing is typed, and the first try
+// after the switch is lifted lands the answer.
+test("anAnswerHeraCouldNotDeliverLeavesNoRowAndLandsByHerasOwnTry", async ({ fresh }) => {
   test.setTimeout(STABLE_TEST_MS);
   await answerMenuInThePane();
   openForm("dev-menu");
@@ -281,34 +326,32 @@ test("anAnswerHeraCouldNotDeliverReadsSoOnItsRowUntilItLands", async ({ fresh })
   const menu = question(page, "dev-menu");
   await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
   const id = (await menu.getAttribute("data-item")) ?? "";
-  const before = await boxes(page);
+  const stays = aboveAndTools(await boxes(page), id), strip = await recordStrip(page);
   await waitedOut(page, LIST_SETTLE_MS);
   await menu.hover();
   await rowButton(menu, "answer:1").click();
-  await expect(closedRow(page, id)).toBeVisible({ timeout: WRITE_WAIT_MS });
-  const line = closedRow(page, id).getByTestId("row-closed-line");
+  await gone(page, id, ACT_WAIT_MS);
   expect(inbox(["disable"]).status, "agent-inbox disable, inside the answer's hold").toBe(0);
   try {
-    await expect(line, "the row reads the receipt of an answer hera keeps").toHaveText(/^Answered 1, not delivered yet: .+; trying again$/, { timeout: KEPT_WAIT_MS });
+    // hera keeps the answer, and says so by its receipt, which the strip in the foot band reads: no row of the list does.
+    await expect.poll(async () => (await strip()).some((line) => /^Answered 1, not delivered yet: .+; trying again$/.test(line)),
+      { message: "the strip reads the receipt of an answer hera keeps", timeout: KEPT_WAIT_MS }).toBe(true);
     expect(paneText("dev-menu"), "nothing was typed while answers were paused").not.toContain(STRICT_TAKEN);
-    await expect(rowOf(page, id), "the question is not given back to be answered again").toHaveCount(0);
-    expect(await closedRow(page, id).locator("button:not(:disabled)").count(), "the kept answer's row has no live control").toBe(0);
-    expect(moved(before, await boxes(page)), "every box while hera tries again").toEqual([]);
+    await gone(page, id, ACT_WAIT_MS);
+    expect(moved(stays, await boxes(page)), "the rows above it while hera tries again").toEqual([]);
   } finally {
     expect(inbox(["enable"]).status, "agent-inbox enable").toBe(0);
   }
-  // hera's own next try lands it: the pane is typed the choice, and the row reads the line it landed on, where it stood.
+  // hera's own next try lands it: the pane is typed the choice, and the question is still no row.
   await expect.poll(() => paneText("dev-menu"), { message: "hera's next try typed the choice", timeout: LANDED_WAIT_MS }).toContain(STRICT_TAKEN);
-  await expect(line, "the row follows the receipt to the line the answer landed on").not.toHaveText(/not delivered/, { timeout: LANDED_WAIT_MS });
-  await expect(line).not.toHaveText("");
-  await expect(rowOf(page, id)).toHaveCount(0);
-  expect(moved(before, await boxes(page)), "every box once the answer landed").toEqual([]);
+  await gone(page, id, ACT_WAIT_MS);
+  expect(moved(stays, await boxes(page)), "the rows above it once the answer landed").toEqual([]);
   settleMenu();
 });
 
-// J90 (C8.21), when hera's tries end: the question's row stays closed where
-// it stood, under `Not delivered: {reason}`; ONE notice arrives at the end,
-// which holds no word of the question; its screen reads the question's own
+// J90 (C8.21), when hera's tries end: the question has no row, as from his
+// press (J100); ONE notice arrives at the end, which holds no word of the
+// question; its screen reads the question's own
 // words and the answer with its option's label from the item it names, over
 // its two acts. The development fleet ends dev-menu's answers undelivered at
 // once (`dev-fleet set dev-menu undelivered=at_terminal`), and delivers
@@ -316,12 +359,10 @@ test("anAnswerHeraCouldNotDeliverReadsSoOnItsRowUntilItLands", async ({ fresh })
 //
 // The notice's row, opened; and what its screen reads of the question whose row read `asked`.
 async function openNotDelivered(page: Page, id: string, asked: string): Promise<string> {
-  const line = closedRow(page, id).getByTestId("row-closed-line");
-  await expect(line, "the answered row reads that hera could not deliver").toHaveText(/^Not delivered: /, { timeout: RECORDED_WAIT_MS });
-  await expect(rowOf(page, id), "the question is not given back to be answered again").toHaveCount(0);
   const notices = page.locator('[data-testid="row"][data-item^="pipe:not-delivered:"]');
-  await expect(notices, "one notice of the answer that was not delivered").toHaveCount(1, { timeout: ROW_WAIT_MS });
-  expect((await drawn(page)).at(-1), "the notice is an arrival: the list's last row, under NEW").toEqual({ id: await notices.getAttribute("data-item"), closed: false, section: "new" });
+  await expect(notices, "one notice of the answer that was not delivered").toHaveCount(1, { timeout: RECORDED_WAIT_MS });
+  await expect(rowOf(page, id), "the question is not given back to be answered again").toHaveCount(0);
+  expect((await drawn(page)).at(-1), "the notice is an arrival: the list's last row, under NEW").toEqual({ id: await notices.getAttribute("data-item"), section: "new" });
   await expect(notices.getByTestId("row-line")).toHaveText(/^Your answer 1 to dev-menu was not delivered: /);
   await waitedOut(page, LIST_SETTLE_MS);
   const notice = await open(page, notices, "notice");
@@ -348,7 +389,7 @@ async function answeredUndelivered(fresh: Parameters<typeof ownDevice>[0]): Prom
   await waitedOut(page, LIST_SETTLE_MS);
   await menu.hover();
   await rowButton(menu, "answer:1").click();
-  await expect(closedRow(page, id)).toBeVisible({ timeout: WRITE_WAIT_MS });
+  await gone(page, id, WRITE_WAIT_MS);
   return { page, id, asked };
 }
 
@@ -387,15 +428,13 @@ test("answerDifferentlyOnTheNoticeOpensTheQuestionAgainAsAnArrival", async ({ fr
     await expect(page.getByTestId("item"), "the screen stays on the notice").toHaveAttribute("data-item", notice);
     await expect(page.getByTestId("option").first(), "no option of the question comes onto the notice's screen").toBeHidden();
     expect(paneText("dev-menu"), "nothing was typed").not.toContain(STRICT_TAKEN);
-    // The question is a live row again: beside the item an arrival at the list's end, the closed row where it stood; in one pane, in the list he comes back to.
+    // The question is a row again: beside the item an arrival at the list's end, and not put back where it stood; in one pane, in the list he comes back to.
     const phone = info.project.name.endsWith("-phone");
     if (phone) await backToTheStream(page);
     const again = rowOf(page, id);
     await expect(again).toBeVisible({ timeout: ROW_WAIT_MS });
-    if (!phone) {
-      await expect(closedRow(page, id), "the row he answered stays closed where it stood").toHaveCount(1);
-      expect((await drawn(page)).at(-1), "the question opened again is the list's last row, under NEW").toEqual({ id, closed: false, section: "new" });
-    }
+    await expect(again, "one row of the question").toHaveCount(1);
+    if (!phone) expect((await drawn(page)).at(-1), "the question opened again is the list's last row, under NEW").toEqual({ id, section: "new" });
     // Answered differently, with the cause lifted: this answer is delivered.
     expect(fleet(["set", "dev-menu", "undelivered=none"]).status).toBe(0);
     await waitedOut(page, LIST_SETTLE_MS);
@@ -415,8 +454,7 @@ test("answerDifferentlyOnTheNoticeOpensTheQuestionAgainAsAnArrival", async ({ fr
 // to the time it is, so that hera goes on taking its signatures: the list's
 // place then holds the cover and no row; a press aimed at the point where an
 // option of dev-menu's row stood lands on the cover, answers nothing and
-// opens nothing; and the list is drawn anew, with nothing closed and nothing
-// under NEW.
+// opens nothing; and the list is drawn anew, with nothing under NEW.
 test("anIdlePurgedListIsCoveredAndHisFirstPressOnlyShowsItAnew", async ({ fresh }, info) => {
   test.setTimeout(STABLE_TEST_MS);
   await fresh.clock.install();
@@ -437,7 +475,7 @@ test("anIdlePurgedListIsCoveredAndHisFirstPressOnlyShowsItAnew", async ({ fresh 
     await page.clock.setSystemTime(new Date());
     await expect(cover).toBeVisible({ timeout: ACT_WAIT_MS });
     await expect(cover).toHaveText(L.listIdle);
-    await expect(page.locator('[data-testid="row"], [data-testid="row-closed"]'), "no row stands under the cover").toHaveCount(0);
+    await expect(page.getByTestId("row"), "no row stands under the cover").toHaveCount(0);
     const under = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest("[data-testid]")?.getAttribute("data-testid") ?? null, point);
     expect(under, "what stands where the option stood").toBe("stream-cover");
     // His first press, aimed at that option: it shows the list, and does nothing else.
@@ -445,7 +483,7 @@ test("anIdlePurgedListIsCoveredAndHisFirstPressOnlyShowsItAnew", async ({ fresh 
     else await page.mouse.click(point.x, point.y);
     await expect(cover, "the press lifted the cover").toHaveCount(0);
     await expect(rowOf(page, id), "the list is drawn anew, dev-menu's question in it").toBeVisible({ timeout: ROW_WAIT_MS });
-    expect((await drawn(page)).filter((row) => row.closed || row.section === "new"), "a fresh open: nothing closed, nothing under NEW").toEqual([]);
+    expect((await drawn(page)).filter((row) => row.section === "new"), "a fresh open: nothing under NEW").toEqual([]);
     await expect(page.getByTestId("item"), "the press opened no item").toHaveCount(0);
     await page.waitForTimeout(1_000);
     expect(seen.bodies("POST", "/answer"), "the press answered nothing").toEqual([]);
@@ -516,10 +554,11 @@ test("anAnswerOnTheItemsScreenMovesNothingAndOnlyNextGoesOn", async ({ fresh }) 
   }
 });
 
-// Rule 4: a question that changed, by an answer at the terminal to the step
-// before it, is closed where it stands, and the new version is a row of its
-// own at the end.
-test("aQuestionThatChangedIsClosedInPlaceAndItsNewVersionComesAtTheEnd", async ({ fresh }) => {
+// A question that changed, by an answer at the terminal to the step before
+// it, reads its new words where it stands (J100): it is the same row of the
+// same item, in its section, and no second row comes for it. The rows above
+// it do not move; the row itself is as tall as its new words make it.
+test("aQuestionThatChangedReadsItsNewWordsWhereItStands", async ({ fresh }) => {
   test.setTimeout(STABLE_TEST_MS);
   await answerMenuInThePane();
   menuOf("form");
@@ -530,19 +569,17 @@ test("aQuestionThatChangedIsClosedInPlaceAndItsNewVersionComesAtTheEnd", async (
     await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
     const id = (await menu.getAttribute("data-item")) ?? "";
     const firstStep = await menu.getByTestId("row-line").textContent();
-    const before = await boxes(page);
+    const before = await boxes(page), stays = aboveAndTools(before, id), was = (await drawn(page)).find((row) => row.id === id);
     // The form's first question is answered in its pane: the item is at its second step, under the same id.
     paneKeys("dev-menu", ["Enter"]);
     scan();
-    await expect(closedRow(page, id)).toBeVisible({ timeout: ROW_WAIT_MS });
-    await expect(closedRow(page, id).getByTestId("row-closed-line")).toHaveText(L.rowChanged);
-    await expect(closedRow(page, id).getByTestId("row-line"), "the closed row keeps the words John read").toHaveText(firstStep ?? "");
-    await expect(rowOf(page, id)).toBeVisible({ timeout: ROW_WAIT_MS });
+    await expect(rowOf(page, id).getByTestId("row-line"), "the row reads the second step's words").not.toHaveText(firstStep ?? "", { timeout: ROW_WAIT_MS });
     const now = await drawn(page);
-    expect(now.filter((row) => row.id === id).map((row) => [row.closed, row.section])).toEqual([[true, "questions"], [false, "new"]]);
-    expect(now.at(-1)?.id, "the new version is the list's last row").toBe(id);
-    await expect(rowOf(page, id).getByTestId("row-line")).not.toHaveText(firstStep ?? "");
-    expect(moved(before, await boxes(page)), "every box once the question changed").toEqual([]);
+    expect(now.filter((row) => row.id === id), "one row of the item, in the section it stood in").toEqual([was]);
+    await expect(page.locator('section[data-section="new"] [data-testid="row"][data-item="' + id + '"]'), "nothing came to the list's end for it").toHaveCount(0);
+    const after = await boxes(page);
+    expect(moved(stays, after), "the rows above it, and the list's head, once the question changed").toEqual([]);
+    expect([after["row " + id + " #1"]?.x, after["row " + id + " #1"]?.y], "the row stands where it stood").toEqual([before["row " + id + " #1"]?.x, before["row " + id + " #1"]?.y]);
   } finally {
     settleMenu();
   }
@@ -553,6 +590,9 @@ test("aQuestionThatChangedIsClosedInPlaceAndItsNewVersionComesAtTheEnd", async (
 // with its title and its options; and no row moved for it.
 test("aPositronRowComesWholeAtTheEndAndNoRowGrows", async ({ fresh }) => {
   test.setTimeout(STABLE_TEST_MS);
+  // The case before this one left dev-menu at a fresh menu, whose card hera withdraws and makes again within
+  // seconds: a row that leaves moves the rows under it (J100), so the list is read once hera has said all of it.
+  await new Promise((resolve) => setTimeout(resolve, SECOND_WORD_MS));
   const { page, seen } = await ownDevice(fresh, 0);
   await expect(page.getByTestId("row").first()).toBeVisible({ timeout: ROW_WAIT_MS });
   const before = await boxes(page);
@@ -584,7 +624,7 @@ test("aPositronRowComesWholeAtTheEndAndNoRowGrows", async ({ fresh }) => {
   await expect(row.getByTestId("row-title")).toHaveText("dev-positron");
   await expect(row.getByTestId("row-action").and(row.locator('[data-action^="answer:"]'))).toHaveCount(2);
   const now = await drawn(page);
-  expect(now.filter((one) => one.id === id), "one row of the item, and that one whole").toEqual([{ id, closed: false, section: "new" }]);
+  expect(now.filter((one) => one.id === id), "one row of the item, and that one whole").toEqual([{ id, section: "new" }]);
   expect(now.at(-1)?.id).toBe(id);
   expect(moved(before, await boxes(page)), "every box once the Positron row came").toEqual([]);
   await page.unroute(named, held);
@@ -598,6 +638,8 @@ test("aPositronRowComesWholeAtTheEndAndNoRowGrows", async ({ fresh }) => {
     const text = paneText("dev-positron");
     return text === pane ? null : lastTyped(text);
   }, { message: "dev-positron's pane holds its answer", timeout: RECORDED_WAIT_MS }).toBe(RETRIED);
+  // Its row is gone at the press (J100), and it was the last: every row drawn before it came stands where it stood.
+  await gone(page, id, ACT_WAIT_MS);
   expect(moved(before, await boxes(page)), "every box after the answer").toEqual([]);
 });
 
@@ -607,10 +649,11 @@ test("aPositronRowComesWholeAtTheEndAndNoRowGrows", async ({ fresh }) => {
 // goes. On the list, with a hold of five seconds: the band stands, empty.
 // Copy id from the question's menu: the notice reads `Copied` inside the
 // band, and goes by itself. An answer from the question's row: the strip
-// stands inside the band with its Undo and the bar of its hold; the Undo
-// takes the answer back, and the strip's words change and go. At each step
-// every box of the frame and of the list is where it was, the band's own
-// among them, and the list is scrolled as far as it was.
+// stands inside the band with its Undo and the bar of its hold, and the
+// answered row is gone meanwhile (J100); the Undo takes the answer back,
+// the row stands again where it stood, and the strip's words change and go.
+// At each step every box of the frame is where it was, the band's own among
+// them, and so is every box of the list but while the answered row is away.
 test("aLineThatPassesStandsInTheFootBandAndMovesNothing", async ({ fresh }, info) => {
   test.setTimeout(STABLE_TEST_MS);
   await answerMenuInThePane();
@@ -673,10 +716,13 @@ test("aLineThatPassesStandsInTheFootBandAndMovesNothing", async ({ fresh }, info
     await rowButton(menu, "answer:1").click();
     await expect(strip.getByTestId("strip-undo")).toBeVisible({ timeout: WRITE_WAIT_MS });
     await expect(strip.getByTestId("strip-line")).not.toHaveText("");
-    await expect(closedRow(page, id)).toHaveAttribute("data-pending", "true");
+    await gone(page, id, ACT_WAIT_MS);
     expect(await within(strip, band), "the strip lies inside the band, with its Undo and the bar of its hold").toBe(true);
     expect(await within(strip.getByTestId("strip-undo"), band), "the Undo lies inside the band").toBe(true);
-    expect(moved(stood, await everyBox(page)), "every box while the strip offers its Undo").toEqual([]);
+    // The answered row is away, and the rows under it came up; the frame, the band among it, and the rows above stand where they stood.
+    const frame = Object.fromEntries(Object.entries(stood).filter(([name]) => !name.startsWith("row ") && !name.includes(" scrolled ")));
+    const firm = { ...frame, ...aboveAndTools(stood, id) };
+    expect(moved(firm, await everyBox(page)), "the frame and the rows above while the strip offers its Undo").toEqual([]);
     // The strip's Undo is never covered (the ruling of 2026-12-01): a notice asked for while it stands, the Copy id of
     // another row with a pointer that hovers, waits, and what stands at the Undo's middle is the Undo still.
     const waits = !info.project.name.endsWith("-phone");
@@ -692,9 +738,9 @@ test("aLineThatPassesStandsInTheFootBandAndMovesNothing", async ({ fresh }, info
       if (at === null) throw new Error("the Undo has no box");
       expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest("[data-testid]")?.getAttribute("data-testid") ?? null,
         { x: at.x + at.width / 2, y: at.y + at.height / 2 }), "what stands at the Undo's middle").toBe("strip-undo");
-      expect(moved(stood, await everyBox(page)), "every box while a notice waits behind the Undo").toEqual([]);
+      expect(moved(firm, await everyBox(page)), "the frame and the rows above while a notice waits behind the Undo").toEqual([]);
     }
-    // Undo: the answer is taken back, the row is live again where it stood, and the strip's words change and go.
+    // Undo: the answer is taken back, the row stands again where it stood (J100), and the strip's words change and go.
     await strip.getByTestId("strip-undo").click();
     await expect(rowOf(page, id)).toBeVisible({ timeout: WRITE_WAIT_MS });
     // The notice that waited is shown once the Undo has gone, inside the band, and goes by itself.

@@ -58,10 +58,10 @@ describe("the stream's screen", () => {
     const screen = streamScreen(p);
     // J82 and J91: the sections that have a row, in the page's order, each under the gateway's own number; the questions newest first (J94), headed by the review's one row.
     expect([screen.title, screen.sections.map((r) => [r.section, r.header])]).toEqual(["Inbox 11 \u00B7 2 on clio", [["questions", "QUESTIONS 7"], ["notices", "NOTICES 2"]]]);
-    expect(screen.sections[0]!.rows.map((r) => r.key)).toEqual(["not-sent#1", "qna:9f3c0d1e2a4b#1", "qna:2b3b5c56de32#1", "unreachable-questions-clio"]);
+    expect(screen.sections[0]!.rows.map((r) => r.key)).toEqual(["not-sent", "qna:9f3c0d1e2a4b", "qna:2b3b5c56de32", "unreachable-questions-clio"]);
     expect(screen.sections[0]!.rows[3]).toEqual({ type: "group", key: "unreachable-questions-clio", host: "clio", line: "clio unreachable since 13:02 \u00B7 1 item", open: false, rows: [] });
-    expect(screen.sections[0]!.rows[0]).toEqual({ type: "review", key: "not-sent#1", line: "Not sent (1) \u00B7 Review", closed: false });
-    expect(screen.sections[1]!.rows.map((r) => r.key)).toEqual(["page:0123456789abcdef0123456789abcdef#1", "unreachable-notices-clio"]);
+    expect(screen.sections[0]!.rows[0]).toEqual({ type: "review", key: "not-sent", line: "Not sent (1) \u00B7 Review" });
+    expect(screen.sections[1]!.rows.map((r) => r.key)).toEqual(["page:0123456789abcdef0123456789abcdef", "unreachable-notices-clio"]);
     // An item's row says the run hera puts its item in, by which a blocking one is told from the others of its section.
     expect([screen.sections[0]!.rows[1], screen.sections[1]!.rows[0]]).toMatchObject([{ type: "item", run: "blocking" }, { type: "item", run: "rest" }]);
     expect(streamScreen({ ...p, openGroups: new Set(["unreachable-notices-clio"]) }).sections[1]!.rows.at(-1)).toMatchObject({ open: true, rows: [{ type: "item", itemId: "page:00112233445566778899aabbccddeeff", run: "rest" }] });
@@ -73,12 +73,12 @@ describe("the stream's screen", () => {
     const { model, list } = listOf([item("c17-poll"), item("notice-stall")]);
     const p = { ...PLAIN, view: model.view.get(), list };
     const [poll] = streamScreen(p).sections[0]!.rows;
-    expect(poll).toMatchObject({ type: "item", key: POLL + "#1", itemId: POLL, state: "unopened", positron: false,
+    expect(poll).toMatchObject({ type: "item", key: POLL, itemId: POLL, state: "unopened", positron: false,
       row: { kindLabel: "POLL", bang: false, title: "ares-pipeline", host: "hera", age: "11m", line: "Write the migration for file (2) only, or both?", unopened: true } });
     expect(poll?.type === "item" && poll.actions).toEqual(rowActions(item("c17-poll"), NO_MARKS, true, false));
     // Once John has opened it the row has no state to say: its dot goes where the row stands, which changes nothing of its box.
     const opened = streamScreen({ ...p, local: { ...NO_MARKS, opened: new Set([POLL]) } }).sections[0]!.rows[0];
-    expect(opened).toMatchObject({ type: "item", key: POLL + "#1", state: null, row: { unopened: false } });
+    expect(opened).toMatchObject({ type: "item", key: POLL, state: null, row: { unopened: false } });
     // The filter's bar is the model's own, and a section with no row is not there.
     expect([streamScreen(p).sections.map((r) => r.section), streamScreen(p).filterBar]).toEqual([["questions", "notices"], null]);
   });
@@ -169,41 +169,39 @@ describe("the stream's screen", () => {
     const open = inner(streamScreen({ ...g, openGroups: new Set(["unreachable-questions-clio"]) }));
     expect(open.map((row) => row.type === "item" && [row.itemId, row.item, row.grouped])).toEqual([[CLIO_MENU, menu, true]]);
 
-    // A closed row carries no item to answer on.
-    const left = listOf([poll]);
-    streamScreen({ ...PLAIN, view: left.model.view.get(), list: left.list });
-    left.model.update([], counts, null, NO_MARKS);
-    const closed = streamScreen({ ...PLAIN, view: left.model.view.get(), list: left.list }).sections[0]!.rows[0]!;
-    expect([closed.type, "item" in closed]).toEqual(["closed", false]);
   });
 
-  // J91: a row whose item left the stream stays where it is, in the words it had, under the one line that says what became of it.
-  it("aRowWhoseItemLeftStaysClosedUnderHerasReason", () => {
-    const poll = item("c17-poll");
-    const { model, list } = listOf([poll]);
-    const p = { ...PLAIN, list, stored: (id: string): Item | null => (id === POLL ? left : null) };
+  // J100: a row whose item left the stream is drawn no more, at once, whatever hera says became of it: no row is kept for it, and where it
+  // was the last the stream reads clear.
+  it("aRowWhoseItemLeftIsNotDrawnAndAListLeftWithNoneReadsClear", () => {
+    const poll = item("c17-poll"), notice = item("notice-stall");
+    const { model, list } = listOf([poll, notice]);
     const left: Item = { ...poll, stream: null, reason: { code: "answered_in_pane", text: "Answered at the terminal: 2", at: formatWireTime(T0) } };
-    const before = streamScreen({ ...p, view: model.view.get() }).sections[0]!.rows[0]!;
-    model.update([], counts, null, NO_MARKS);
+    const p = { ...PLAIN, list, stored: (id: string): Item | null => (id === POLL ? left : null) };
+    expect(streamScreen({ ...p, view: model.view.get() }).sections.map((one) => [one.section, one.rows.map((row) => row.key)])).toEqual([["questions", [POLL]], ["notices", [notice.id]]]);
+    model.update([notice], counts, null, NO_MARKS);
     const screen = streamScreen({ ...p, view: model.view.get() });
-    expect(screen.sections.map((one) => [one.section, one.rows.length])).toEqual([["questions", 1]]);
-    // The closed row keeps its key, the mark of the run its item was drawn in, its words and its actions.
-    expect(screen.sections[0]!.rows[0]).toMatchObject({ type: "closed", key: POLL + "#1", itemId: POLL, line: "Answered at the terminal: 2", pending: false, run: "blocking",
-      kind: "poll", since: poll.since, row: { title: "ares-pipeline", line: "Write the migration for file (2) only, or both?" } });
-    expect(before.type === "item" && screen.sections[0]!.rows[0]).toMatchObject(before.type === "item" ? { row: before.row, actions: before.actions } : {});
-    // A closed row keeps the stream from reading clear, until the list is drawn anew.
-    expect(screen.clear).toBeNull();
-    list.reopen();
-    const again = streamScreen({ ...p, view: model.view.get() });
-    expect([again.sections, again.clear]).toEqual([[], "Stream clear \u00B7 synced 14:20:05"]);
+    // The section left with no row is not there, and nothing stands at the end.
+    expect([screen.sections.map((one) => [one.section, one.rows.map((row) => row.key)]), screen.clear]).toEqual([[["notices", [notice.id]]], null]);
+    // The last row goes too, with no snapshot of it in the store: the stream is clear, with no fresh open asked for.
+    model.update([], counts, null, NO_MARKS);
+    const none = streamScreen({ ...p, view: model.view.get() });
+    expect([none.sections, none.clear]).toEqual([[], "Stream clear \u00B7 synced 14:20:05"]);
   });
 
-  // The store holding none of its item, the row says that it is closed.
-  it("aRowClosedWithNoStoredItemSaysThatItIsClosed", () => {
-    const { model, list } = listOf([item("c17-poll")]);
-    streamScreen({ ...PLAIN, view: model.view.get(), list });
-    model.update([], counts, null, NO_MARKS);
-    expect(streamScreen({ ...PLAIN, view: model.view.get(), list }).sections[0]!.rows[0]).toMatchObject({ type: "closed", itemId: POLL, line: "Closed" });
+  // The row John's own write has taken, the mark of this device's alone, is not drawn either, and is back where it stood once the mark lifts.
+  it("aRowThisDevicesWriteHasIsNotDrawnAndComesBackWhereItStood", () => {
+    const poll = item("c17-poll"), other = item("d3-permission");
+    const model = new StreamModel(() => T0), list = new StableStream();
+    model.update([poll, other], counts, null, NO_MARKS);
+    const keys = (local: typeof NO_MARKS): string[] => streamScreen({ ...PLAIN, local, view: model.view.get(), list }).sections.flatMap((one) => one.rows.map((row) => row.key));
+    const before = keys(NO_MARKS);
+    expect(before).toContain(POLL);
+    const sending = { ...NO_MARKS, sending: new Set([POLL]) };
+    model.update([poll, other], counts, null, sending);
+    expect(keys(sending)).toEqual(before.filter((key) => key !== POLL));
+    model.update([poll, other], counts, null, NO_MARKS);
+    expect(keys(NO_MARKS)).toEqual(before);
   });
 
   // J91: what came while the list was shown stands after everything drawn, under a head of its own.
@@ -215,7 +213,7 @@ describe("the stream's screen", () => {
     model.update([item("notice-stall"), item("c17-poll")], counts, null, NO_MARKS);
     const after = streamScreen({ ...PLAIN, view: model.view.get(), list });
     expect(after.sections.map((one) => [one.section, one.header, one.rows.map((row) => row.key)])).toEqual([
-      ["notices", "NOTICES 2", first.sections[0]!.rows.map((row) => row.key)], ["new", "NEW", [POLL + "#1"]]]);
+      ["notices", "NOTICES 2", first.sections[0]!.rows.map((row) => row.key)], ["new", "NEW", [POLL]]]);
     // Drawn anew, it stands in its section.
     list.reopen();
     expect(streamScreen({ ...PLAIN, view: model.view.get(), list }).sections.map((one) => one.section)).toEqual(["questions", "notices"]);

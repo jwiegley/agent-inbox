@@ -292,10 +292,6 @@ const constants: [string, string][] = [
   ["acknowledgedAlarms", "Acknowledged in the last 30 days"],
   // J91 (2026-12-01): the lines of the list that stands still. A row closed where it stands says what became of it; what came since stands under its own
   // head at the end; and the list has its own Refresh. The words are this client's, to be entered in C11.7 with the ruling.
-  ["rowChanged", "Changed: the new version is at the end of the list"],
-  ["rowTextAtEnd", "Its text has come: the row is at the end of the list"],
-  ["rowClosed", "Closed"],
-  ["rowHeld", "Taken: it can still be undone"],
   ["newRows", "NEW"],
   ["refreshList", "Refresh"],
   ["gatheringList", "Loading"],

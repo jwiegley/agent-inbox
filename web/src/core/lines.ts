@@ -257,25 +257,10 @@ export function rowState(dimmed: string | null, unopened: boolean): string | nul
   return parts.length === 0 ? null : parts.join(", ");
 }
 
-// J91. The one line of a row that is closed where it stands because its item changed: the new version is a row of its own at the end of the list.
-export const rowChanged = "Changed: the new version is at the end of the list";
-
-// J91. The one line of a row drawn without its text, once the text has come: the whole row is at the end of the list.
-export const rowTextAtEnd = "Its text has come: the row is at the end of the list";
-
-// J91. The one line of a row whose item left the stream with no reason given.
-export const rowClosed = "Closed";
-export const rowHeld = "Taken: it can still be undone";
-
-// J91. The one line of a row whose host hera can no longer reach.
-export function rowUnreachable(host: string): string {
-  return host + " unreachable";
-}
-
 // J91. The head over the rows that came, or came again, while the list was shown: they stand after everything that was drawn.
 export const newRows = "NEW";
 
-// J91. The list's own control that sorts it anew, without its closed rows.
+// J91. The list's own control that sorts it anew, what came since into its sections.
 export const refreshList = "Refresh";
 
 // J91. What the list says while it gathers what its first drawing shows.

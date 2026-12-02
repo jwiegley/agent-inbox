@@ -163,8 +163,8 @@ describe("the parity table (W7, Task 42)", () => {
     expect([row("FM.1").applies, row("FM.1").held], "FM.1").toEqual(["no", [pointer, scrolled]]);
     expect([row("FM.2").applies, row("FM.2").held], "FM.2").toEqual(["no", [pointer, scrolled]]);
     for (const id of ["FM.1", "FM.2"]) expect(row(id).note, id).toContain("J91");
-    // A row whose item leaves under a pointer stays and reads its reason; it does not fade and go.
-    expect([row("FM.3").applies, row("FM.3").note.includes("does not fade")], "FM.3").toEqual(["part", true]);
+    // J100 (2026-12-02): a row whose item leaves under a pointer is gone at once; it is not kept reading its reason until it fades, as the native row is.
+    expect([row("FM.3").applies, row("FM.3").note.includes("J100"), row("FM.3").note.includes("not kept reading")], "FM.3").toEqual(["part", true, true]);
     expect(row("D.34").held.slice(0, 2), "D.34").toEqual([pointer, scrolled]);
     // L4: a row narrower than the native one reads `part`, and its note names what no browser does.
     expect([row("D.36").applies, row("D.36").held], "D.36").toEqual(["part", ["e2e/parity.spec.ts#aLinkIsUnderlined"]]);

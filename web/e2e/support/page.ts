@@ -481,7 +481,7 @@ export function row(page: Page, title: string, kinds?: readonly string[]): Locat
 // one asked last; and what comes while the list is shown stands at its end,
 // under NEW (J91), so the last of them there is asked later still: the last
 // under NEW where one stands there, and the first among the questions where
-// none does. A row closed where it stood is no `row` and is not among them.
+// none does. An item John has dealt with has no row (J100).
 // A session may have older question rows: a fleet started again as new (`restartFleet` of
 // fleet.ts) leaves hera the cards of the old fleet's questions, whose router
 // rows went with the old fleet's store, and each stands until it is answered,
@@ -496,13 +496,6 @@ export function question(page: Page, title: string): Locator {
   return sorted.or(came).last();
 }
 
-// The row closed where it stood for the item `id` (J91): the row as it was
-// last drawn live, every control of it off, under the one line that says
-// what became of it (`row-closed-line`). It is no `row` of its item.
-export function closedRowOf(page: Page, id: string): Locator {
-  return page.locator('[data-testid="row-closed"][data-closed="' + id + '"]');
-}
-
 // The section a row of the list stands in: `questions`, `chats`, `notices`,
 // or `new` for one that came while the list was shown (J91).
 export function sectionOf(found: Locator): Promise<string | null> {
@@ -510,12 +503,11 @@ export function sectionOf(found: Locator): Promise<string | null> {
 }
 
 // John's own Refresh (J91): the list is drawn anew, sorted into its
-// sections, without its closed rows and with nothing under NEW, and stands
-// at its top.
+// sections, with nothing under NEW, and stands at its top. Nothing waits on
+// it to go: a row John has dealt with is gone at his press (J100).
 export async function refreshList(page: Page): Promise<void> {
   await page.getByTestId("stream-refresh").click();
   await expect(page.locator('section[data-section="new"]')).toHaveCount(0);
-  await expect(page.getByTestId("row-closed")).toHaveCount(0);
 }
 
 // Where a row's own control is pressed: at its start. Under a pointer that
@@ -611,20 +603,16 @@ export function answersOf(row: Locator): Locator {
   return row.locator('[data-testid="row-action"][data-action^="answer:"]');
 }
 
-// The row of the item `id` says that its answer waits in the outbox, and
-// offers no answer (S9.5; J91). A list opened after the answer was given
-// draws the row under its mark `queued`, without its options: so in one
-// column, where the list is drawn anew at each return from the item. A list
-// that stood while the answer was given, as beside the item from 700, leaves
-// the row where it stands, every control of it off, under the line
-// `Queued: sends when hera answers`, or under `line`, as an answer that
-// waits for John's review reads (`Answer 1, given 14:02 offline`).
-export async function answerWaits(page: Page, id: string, line: string | RegExp = "Queued: sends when hera answers"): Promise<void> {
-  const marked = queuedMark(rowOf(page, id));
-  const pending = page.locator('[data-testid="row-closed"][data-closed="' + id + '"][data-pending="true"]')
-    .filter({ has: page.getByTestId("row-closed-line").and(page.getByText(line, { exact: true })) });
-  await expect(marked.or(pending), "the row of " + id + " says that its answer waits").toHaveCount(1);
-  await expect(answersOf(rowOf(page, id)), "the answers the row of " + id + " offers").toHaveCount(0);
+// The answer to the item `id` waits in the outbox (S9.5), and the list
+// draws no row of the item (J100): John has answered it, and what he sees is
+// what is outstanding. Until J100 the row stayed, marked `queued` or closed
+// under the line `Queued: sends when hera answers`. The answer is told by
+// the strip at the tap, by the item's own bar, and, once it is too old to go
+// by itself, by the review's row at the head of the questions.
+export async function answerWaits(page: Page, id: string): Promise<void> {
+  await expect.poll(async () => (await outbox(page)).some((one) => member(one, "kind") === "answer" && member(one, "target") === id), "the outbox keeps the answer to " + id)
+    .toBe(true);
+  await expect(page.locator('[data-testid="row"][data-item="' + id + '"]'), "no row is drawn of " + id + ", whose answer waits").toHaveCount(0);
 }
 
 // Back to the stream by the screen's own way back, from whichever of the

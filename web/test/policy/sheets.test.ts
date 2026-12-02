@@ -1119,21 +1119,8 @@ describe("base.css", () => {
     expect(decl(base, '.row[data-run="blocking"]', "border-inline-start")).toBeNull();
     expectDecls(base, '.row[data-selected="true"]', { "background-color": "var(--accent-soft)" });
     expectDecls(base, '.row[data-dimmed="true"] *', { "color": "var(--text-muted)" });
-    // A closed row (J91) keeps its box: its parts stand back, it takes no pointer, and its one line is laid over its foot and takes no room.
-    expectDecls(base, '.row[aria-disabled="true"]', { "pointer-events": "none" });
-    for (const part of [".btn--row", ".row-listed", ".stream-pick"]) expectDecls(base, '.row[aria-disabled="true"] > ' + part, { "opacity": "0.4" });
-    expectDecls(base, ".row-closed-line", {
-      "position": "absolute", "inset-inline": "0", "bottom": "0", "margin": "0", "white-space": "nowrap", "overflow": "hidden", "text-overflow": "ellipsis",
-    });
-    // Where the row has option buttons the line stands in their place (the ruling of 2026-12-01): the buttons keep their boxes, unseen, and the
-    // line has the area they stand in, inset as they are, with no edge and no ground of its own, and wraps there.
-    expect(rules(base).filter((one) => one.selector.includes('[aria-disabled="true"] > .row-options') || one.selector === ".row-options > .row-closed-line")
-      .map((one) => [one.selector, one.media, one.decls])).toEqual([
-      ['.row[aria-disabled="true"] > .row-options', null, { "position": "relative" }],
-      ['.row[aria-disabled="true"] > .row-options > .btn', null, { "visibility": "hidden" }],
-      [".row-options > .row-closed-line", null, { "top": "0", "display": "flex", "align-items": "center", "padding": "inherit", "border-top": "0", "background-color": "transparent",
-        "white-space": "normal", "overflow-wrap": "anywhere" }],
-    ]);
+    // No row is drawn closed (J100): a row John has dealt with is gone, and the sheet has no rule for one that stays greyed.
+    expect(rules(base).filter((one) => one.selector.includes("aria-disabled") || one.selector.includes("row-closed")).map((one) => one.selector)).toEqual([]);
     expectDecls(base, '.row[data-arrived="true"]', { "outline": "2px solid var(--accent)", "outline-offset": "-2px" });
     expectDecls(base, '.row[data-swiping="true"]', { "translate": "var(--swipe, 0px) 0" });
     expectDecls(base, ".row-name", {
