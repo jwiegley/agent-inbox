@@ -469,7 +469,7 @@ def test_no_approved_router_copy_pauses_answers_to_cards_and_takes_a_stewards_al
             r = await post(c, d)
             got = await r.json()
             assert (r.status, got["error"]["code"], got["error"]["reason"]) == (
-                503, "router_drift", "Answers paused on router until you approve the refresh.")
+                503, "router_drift", "This cannot be sent from the inbox: the director's router is not approved on hera. Use the session's terminal.")
             r = await post_to(c, d, "stq:nix-steward:nix-4", choice="A", display_digest=digest,
                               answer_id="6a1d2c3b-4e5f-4a6b-8c7d-9e0f1a2b3c4d")
             got = await r.json()
@@ -500,7 +500,7 @@ def test_a_paused_router_path_and_a_paused_session_refuse_in_that_order(tmp_path
             ctx.switches.resume_path("router")
             r = await post(c, d)
             assert (await r.json())["error"] == {
-                "code": "target_paused", "reason": "Answers to ares-pipeline paused after a refusal: check the terminal.",
+                "code": "target_paused", "reason": "Answers to ares-pipeline are paused for ten minutes: three in a row were refused. Answer at its terminal.",
                 "args": {"title": "ares-pipeline", "positron": False}, "retry_after_s": None}
     run(go())
 

@@ -558,9 +558,9 @@ def test_a_copy_of_the_corrected_line_approved_before_the_directors_reload_is_dr
         with pytest.raises(GatewayError) as refused:
             switches.check_writes(T0, path)
         assert error_body(refused.value, cfg.tz) == (503, {"error": {
-            "code": "router_drift", "reason": f"Answers paused on {path} until you approve the refresh.",
+            "code": "router_drift", "reason": "This cannot be sent from the inbox: the director's router is not approved on hera. Use the session's terminal.",
             "args": {"path": path}, "retry_after_s": None}})
-    assert RECEIPTS[("refused", "router_drift")] == "Answers paused on router until you approve the refresh"
+    assert RECEIPTS[("refused", "router_drift")] == "This cannot be sent from the inbox: the director's router is not approved on hera. Use the session's terminal"
     assert run(copy.check_stores(T0 + 1)) == drift and paused(switches) == held   # and it stays so, check after check
     opened_by(cfg, CORRECTED)                                               # the reload: the line's own connect
     for path in routercopy.STORES:                                          # the stores are now the line's own

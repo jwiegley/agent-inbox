@@ -98,10 +98,15 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "device_rate": (429, "Too many answers in a minute: wait a moment."),
     "refresh_too_soon": (429, "A refresh was asked for in the last 6 hours."),
     "internal": (500, "Gateway error: nothing sent."),
-    "writes_disabled": (503, "Answers paused on hera."),
+    # Rewritten for John's J99 of 2026-12-01: each says in plain words what happened and what he should do, and
+    # none names a refresh, a copy or a path. `router_drift` takes `path` as before, in its error's args alone.
+    "writes_disabled": (503, "Answers are switched off on hera. Switch them on at hera's terminal: agent-inbox "
+                             "enable."),
     "breaker_tripped": (503, "Answers paused: too many in a short time. Clear it from a paired device's roster."),
-    "router_drift": (503, "Answers paused on {path} until you approve the refresh."),
-    "target_paused": (503, "Answers to {title} paused after a refusal: check the terminal."),
+    "router_drift": (503, "This cannot be sent from the inbox: the director's router is not approved on hera. "
+                          "Use the session's terminal."),
+    "target_paused": (503, "Answers to {title} are paused for ten minutes: three in a row were refused. Answer at "
+                           "its terminal."),
     "host_unreachable": (503, "{host} unreachable: answer when it is back."),
 }
 # The second line of `device_pending`, for a device that awaits only an enrolled device's approval (C6.4).
@@ -200,7 +205,8 @@ RECEIPTS: dict[tuple[str, str | None], str] = {
     ("refused", "closed"): "Already decided: {decision}",
     ("refused", "item_changed"): "Not sent: item changed",
     ("refused", "not_sent"): "Not sent",
-    ("refused", "router_drift"): "Answers paused on router until you approve the refresh",
+    ("refused", "router_drift"): ("This cannot be sent from the inbox: the director's router is not approved on "
+                                  "hera. Use the session's terminal"),
     ("not_applied", None): "Default applied {hhmm}Z: {default}; your {key} was not applied",
     ("dropped", "resolved"): "Not sent: already answered at the terminal ({key})",
     ("dropped", "restart"): "Not sent: gateway restarted",
@@ -229,7 +235,7 @@ NOT_DELIVERED: dict[str, str] = {
     "box_open": "a box is open in the session",
     "box_card": "a box is open in the session",
     "pane_in_mode": "the session's terminal is scrolled back",
-    "router_drift": "answers are paused on the router until you approve the refresh",
+    "router_drift": "the director's router is not approved on hera",
     "label_mismatch": "the labels differ; answer at the terminal",
     "draft_mismatch": "the typed text did not match; nothing was entered",
     "copy_lacks_r1": "the router cannot answer this; answer at the terminal",

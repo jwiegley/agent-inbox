@@ -617,10 +617,10 @@ def test_each_refusal_takes_its_line(tmp_path, store):
     assert lines == [
         (409, "breaker_not_tripped", "The breaker is not tripped.", {}),
         (429, "device_rate", "Too many answers in a minute: wait a moment.", {}),
-        (503, "router_drift", "Answers paused on discussion until you approve the refresh.", {"path": "discussion"}),
+        (503, "router_drift", "This cannot be sent from the inbox: the director's router is not approved on hera. Use the session's terminal.", {"path": "discussion"}),
         (503, "breaker_tripped", "Answers paused: too many in a short time. Clear it from a paired device's roster.",
          {}),
-        (503, "writes_disabled", "Answers paused on hera.", {})]
+        (503, "writes_disabled", "Answers are switched off on hera. Switch them on at hera's terminal: agent-inbox enable.", {})]
 
 
 # The paused paths

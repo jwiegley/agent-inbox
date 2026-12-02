@@ -2786,7 +2786,7 @@ def test_delivery_of_reads_each_outcome_as_its_line():
         "session_stopped", "Session stopped 14:20; your message was not sent", False, "session_stopped")
     assert shown("refused", "not_sent") == ("refused", "Not sent", False, "not_sent")
     assert shown("refused", "router_drift")[:2] == (
-        "refused", "Answers paused on conductor until you approve the refresh")
+        "refused", "This cannot be sent from the inbox: the director's router is not approved on hera. Use the session's terminal")
 
 
 # The direct route's reply and C1.8's rule 11 (J82; the coordinator's ruling 11): the reply to a message that John
