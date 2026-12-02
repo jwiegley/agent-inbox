@@ -1670,7 +1670,7 @@ describe("AnswerFlowContractTests.swift", () => {
       [{ type: "noise" }, sample(NOTICE), readOf(NOTICE), "{\"hold_ms\":3000,\"read\":true,\"reason\":\"noise\"}", "Noise \u00B7 director \u00B7 Undo", NOTICE, [NOTICE]],
       [{ type: "unread", item: sample(POLL) }, null, readOf(POLL), "{\"hold_ms\":3000,\"read\":false,\"reason\":null}", "Marked unread \u00B7 ares-pipeline \u00B7 Undo", POLL, []],
       [{ type: "more" }, sample(STQ), "/v1/items/" + STQ + "/more", "{\"hold_ms\":3000}", "More \u00B7 ingest-2 \u00B7 Undo", STQ, []],
-      [{ type: "drop" }, sample(STQ), "/v1/items/" + STQ + "/drop", "{\"confirmed\":true,\"display_digest\":\"" + digest + "\",\"hold_ms\":3000}", "Drop \u00B7 ingest-2 \u00B7 Undo", STQ, []],
+      [{ type: "drop" }, sample(STQ), "/v1/items/" + STQ + "/drop", "{\"confirmed\":true,\"display_digest\":\"" + digest + "\",\"hold_ms\":3000}", "Drop \u00B7 ingest-2 \u00B7 Undo", STQ, [STQ]],
       [{ type: "undoDecision", itemId: "stq:nix-steward:nix-4", steward: "nix-steward", decision: "D-3" }, null, "/v1/decisions/nix-steward/D-3/undo", "{\"confirmed\":true,\"hold_ms\":3000}", "D-3 undo \u00B7 nix-steward \u00B7 Undo", NIX_CHAT, []],
       [NIX_DIGEST, null, "/v1/stewards/nix-steward/digest", "{\"hold_ms\":3000}", "Digest \u00B7 nix-steward \u00B7 Undo", NIX_CHAT, []],
       [{ type: "readBatch", ids: notices }, null, "/v1/items/read", "{\"hold_ms\":3000,\"ids\":[\"" + NOTICE + "\",\"" + NOTICE2 + "\"]}", "Marked read: 2 notices \u00B7 Undo", NOTICE, notices],
@@ -1899,7 +1899,8 @@ describe("AnswerFlowContractTests.swift", () => {
     const answerId = String(bodyOf(w.f, 0).answer_id);
     expect(await w.flow.write({ type: "read" }, show(sample(POLL)))).toEqual(refusedWith(CHANGED));
     expect(sending(w), "a refused Mark read leaves the answer's mark").toEqual([POLL]);
-    expect(await w.flow.answer(show(sample(POLL)), "2", null, "screen")).toEqual(refusedWith("Answered 1 \u00B7 Undo"));
+    // The answer's own line, which names its option by the label and stands through the hold (the owner's word of 2026-12-02).
+    expect(await w.flow.answer(show(sample(POLL)), "2", null, "screen")).toEqual(refusedWith("Answered File (2) only \u00B7 ares-pipeline \u00B7 Undo"));
     w.flow.itemsChanged([settled(POLL, answerId, "recorded", RECORDED)], null);
     expect([sending(w), w.flow.strip.get()?.text], "the answer's receipt still settles it").toEqual([[], RECORDED]);
 
@@ -1909,7 +1910,7 @@ describe("AnswerFlowContractTests.swift", () => {
     await g.flow.answer(show(sample(POLL)), "1", null, "screen");
     const id = String(bodyOf(g.f, 0).answer_id);
     expect([heldId(await g.flow.write({ type: "read" }, show(sample(POLL)))), sending(g)]).toEqual([H2, [POLL]]);
-    expect(await g.flow.answer(show(sample(POLL)), "2", null, "screen"), "the first write's line").toEqual(refusedWith("Answered 1 \u00B7 Undo"));
+    expect(await g.flow.answer(show(sample(POLL)), "2", null, "screen"), "the first write's line").toEqual(refusedWith("Answered File (2) only \u00B7 ares-pipeline \u00B7 Undo"));
     g.flow.holdsChanged([hold(g, H2, "read", POLL, "applied")], null);
     expect(sending(g), "the Mark read's hold applied, and the answer still waits for its receipt").toEqual([POLL]);
     g.flow.itemsChanged([settled(POLL, id, "recorded", RECORDED)], null);
@@ -2518,7 +2519,8 @@ describe("Reply, the held Chat and the other writes: this client's own", () => {
     w.knobs.offline = true;
     expect(await w.flow.write(op, shown())).toEqual(refusedWith(LINE));
     w.knobs.offline = false;
-    expect([w.flow.strip.get(), sent(w), sending(w)]).toEqual([held, 1, []]);
+    // A Drop marks its question, whose row leaves the list at the press (J100); a More marks none.
+    expect([w.flow.strip.get(), sent(w), sending(w)]).toEqual([held, 1, type === "drop" ? [STQ] : []]);
     // The other of the two on that item is another write, and is held beside it.
     const other = type === "more" ? "drop" : "more", OTHER = "/v1/items/" + STQ + "/" + other;
     w.f.on("POST", OTHER, accepted(H2, other, STQ, { due_at: formatWireTime(w.clock.now() + 3000) }));

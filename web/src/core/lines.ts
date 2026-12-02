@@ -756,14 +756,31 @@ function held(word: string, title: string | null): string {
   return (title === null ? [word, undo] : [word, title, undo]).join(" \u00B7 ");
 }
 
-// C11.2: an answer in its hold.
-export function answered(key: string, title: string): string {
-  return "Answered " + key + " \u00B7 " + title + " \u00B7 Undo";
+// How many characters of an option's label the strip says at the most (`optionSaid`), and the least it keeps where it
+// cuts at a word's end: the strip is one line, with the asker's title and Undo after the label.
+const SAID_MOST = 28;
+const SAID_LEAST = 12;
+
+// Own (the owner's word of 2026-12-02: the strip named the answered option by its number, `Answered 2`, where he
+// knows it by its label, `Answered Birch`). What the strip names an answered option by: the first line of its
+// `label`, whole up to SAID_MOST characters, and past that cut at the end of the last word that fits, or at SAID_MOST
+// less one where no word ends after SAID_LEAST, with an ellipsis; and its `key` where it has no label, or an empty one.
+export function optionSaid(key: string, label: string | null): string {
+  const line = (label ?? "").split("\n")[0]?.trim() ?? "";
+  if (line === "") return key;
+  if (line.length <= SAID_MOST) return line;
+  const cut = line.slice(0, SAID_MOST - 1), words = cut.lastIndexOf(" ");
+  return (words >= SAID_LEAST ? cut.slice(0, words) : cut).trimEnd() + "\u2026";
 }
 
-// Own (C8.18; the owner's word of 2026-11-30). A form's question in its hold: the option chosen, which question of how many it is of, and the title. `step` counts from 1, and `questions` is the form's questions without its review.
-export function chosenStep(key: string, step: number, questions: number, title: string): string {
-  return "Chosen " + key + " \u00B7 question " + step + " of " + questions + " \u00B7 " + title + " \u00B7 Undo";
+// C11.2: an answer in its hold. `said` is what names the option: its label as the strip says it, or its key (`optionSaid`).
+export function answered(said: string, title: string): string {
+  return "Answered " + said + " \u00B7 " + title + " \u00B7 Undo";
+}
+
+// Own (C8.18; the owner's word of 2026-11-30). A form's question in its hold: the option chosen, by what names it (`optionSaid`), which question of how many it is of, and the title. `step` counts from 1, and `questions` is the form's questions without its review.
+export function chosenStep(said: string, step: number, questions: number, title: string): string {
+  return "Chosen " + said + " \u00B7 question " + step + " of " + questions + " \u00B7 " + title + " \u00B7 Undo";
 }
 
 // Own (C8.18; the owner's word of 2026-11-30). A form's review of one option in its hold: what the tap does.

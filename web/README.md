@@ -3516,6 +3516,7 @@ minute and a half in a desktop one.
 | `aLettersSendGoesOnAndARefusedSendKeepsItsSheet` | zz-steward | the letter sheet's Send: refused by hera, 409 `item_changed`, it leaves the sheet, the letter, the condition and hera's line, and no answer in the time log; taken, it moves the pass on and leaves one record, answered, with the letter and the path `screen`; undone inside its hold | all four |
 | `dropsConfirmationOpensOnCancelAndReturnThereDropsNothing` | zz-steward | S6.9, case 14 of the reviews' list, its focus half: Drop chosen from the steward question's menu opens its confirmation with the focus on Cancel, and Return there closes it with no request; a Drop, were one ever sent, is cut on its way and still noted | desktop |
 | `underMoreOptionsAndUnderDropsConfirmationADigitAndESendNothing` | zz-steward | section 8, case 11 of the reviews' list, its Drop half, and the rest of case 14, by the parity pass's Task 31: with Drop's confirmation open over the steward's question a digit and E write nothing and the confirmation stands; Escape closes it, nothing dropped, the item stays, and the focus is on the item's More, which opened the menu Drop was chosen from; every write to the question, were one ever sent, is cut on its way and still noted | desktop |
+| `aConfirmedDropTakesItsRowAndItsScreenAndAnUndoPutsBothBack` | zz-steward | J100 and J104 on a Drop, by the ruling of 2026-12-02, on a device of the test's own under a hold of 5 s: Drop is chosen from the menu of the steward's question and confirmed; the strip reads `Drop \u00B7 dev-1` with Undo, the item's screen has gone on from the question, and beside the list its row is gone; the Undo, inside the hold, has hera cancel it, brings the screen back to the question, which takes a Reply again, and leaves the list as it stood. The one write is the Drop, and nothing reaches the steward's pane | all four |
 | `theStewardsQuestionFromMoreToApplied` | zz-steward | the steward's question: More, the letter sheet that sends nothing without a letter, Drop's confirmation cancelled, then a letter with its condition, which hera takes, and its two receipts on the strip: sent to the steward, then applied | chromium-desktop |
 | `aStewardsLetterWithAConditionIsSentFromItsDetailsPanel` | zz-steward | John's J60 (the parity pass's Task 24), behind the tests that spend `dev-1`: the steward asks again (`askSteward`), and on its detail of the Fleet the new question's panel carries its two letters and `Reply (letter, condition)`, and no More, no Chat, no Not a question and no More options; Reply opens the letter sheet over the detail, on the question as the panel shows it, its Send waiting for a letter; a letter and a condition, sent, are one answer that holds both, 202, by the path `screen`; the sheet goes and the detail stands; the fleet closes the question as the test ends (`dropSteward`) | chromium-desktop |
 | `aLetterAndAConditionOutliveTheBrowsersBack` | zz-steward | S6.4 and C3.3, case 31 of the reviews' list, its personal half, by the parity pass's Task 34, behind the tests that spend `dev-1`, on a device of the test's own: the steward asks again; on the question's own screen Reply is opened, the letter B chosen and the condition `only until the fixture lands` typed; the browser's Back, with the sheet open, leaves the item for `/stream`, with no item and no sheet; the item opened again from its row, Reply shows B chosen, A not, and the condition as typed; no write to any item was made; the fleet closes the question as the test ends | chromium-desktop |
@@ -5524,9 +5525,11 @@ are gone.
 - **A write made elsewhere on the page** on the item shown, as an answer
   from its row in the list beside it, takes the screen on in the same way
   (`#takenElsewhere`): the device's mark came on the item while it stood
-  free of one. A write to any other item changes nothing in the detail;
-  its Undo, his own press on the strip, brings the detail to the item of
-  the write, as the strip's Undo always did (S6.6).
+  free of one. A write to any other item changes nothing in the detail,
+  and neither does its Undo (the coordinator's ruling of 2026-12-02: "the
+  pane he is reading must not be taken from him by an Undo pressed for a
+  different item"): the row comes back into the list where it stood. The
+  Undo brings the detail back only to an item it went on from.
 - **Where a Next still stands**: on a notice, whose one act it is, and on
   an item that closed by another hand while he read it, each in the bar
   itself (`bar-next`). A notice's Next marks it read and goes on in the
@@ -5547,18 +5550,32 @@ are gone.
 - **The chevrons and J, K move without answering**, in the list's order:
   down to the row under the item shown, round to the top, each item
   passed once in a pass; up to the row over it.
-- **A Drop's row stays in the list through its hold.** The flow marks no
-  item for a Drop, and hera keeps the question in the stream until the
-  hold is over: the item's screen goes on at the press and its pass
-  passes over the question meanwhile (`#left`), but the list shows the
-  row until hera lets it go.
+- **A Drop's row leaves at the confirmed Drop**, as any row he has dealt
+  with does (J100). The flow marks the question from the press (a Drop's
+  write names its item, as a Mark read's does, in
+  `src/core/item/answerFlow.ts`), though hera keeps it in the stream until
+  the hold is over; the item's screen goes on at the press, and an Undo
+  puts the row back where it stood and brings the screen back to it. Held
+  in the browser, in all four projects, by
+  `aConfirmedDropTakesItsRowAndItsScreenAndAnUndoPutsBothBack` of
+  `e2e/zz-steward.spec.ts`.
+- **The strip names the answered option by its label** (the owner's word
+  of 2026-12-02: `Answered Birch \u00B7 inbox-selftest-live`, where it
+  read `Answered 2`), in the list's strip and the item's: `optionSaid` of
+  `src/core/lines.ts` gives the label's first line, whole up to 28
+  characters and past that cut at a word's end with an ellipsis, and the
+  key only where an option has no label. hera's held line names the key,
+  so the device's line stands through the hold where it names a label
+  (`ownLine`), as a form's step's does; a Positron item withheld holds no
+  label, and its line names the key. A form's step reads `Chosen
+  {label}` in the same way.
 - **Held by** the cases of `test/core/item/screenModel.test.ts`, among
   them `anItemIsLoadedWholeAndItsVersionIsWhatEveryWriteCarries`,
   `thePassGoesOnInTheListsOwnOrderRoundToItsTopAndEndsAtHisActWhenNoneIsLeft`,
   `anUndoBringsThePassBackToTheItem`,
   `after409ItemChangedThePassStaysWhereItWentAndTheItemReadsChangedWhenHeComesBack`,
   `anAnswerFromTheItemsRowTakesTheScreenOnAndItsUndoBringsItBack`,
-  `anAnswerFromAnotherItemsRowMovesNothingAndItsUndoBringsTheScreenToThatItem`,
+  `anAnswerFromAnotherItemsRowMovesNothingAndNeitherDoesItsUndo`,
   `aDropGoesOnAndThePassPassesOverItsQuestionThroughItsHold`,
   `markReadGoesOnAndTheTimeLogClosesEachItemWithWhatJohnDid`,
   `theItemThatFollowsAnAnswerTakesNoneUntilItHasStood` and, of a form's
@@ -5587,7 +5604,9 @@ are gone.
   `e2e/form.spec.ts`, `aHeldReplyGoesOnAndIsLoggedAnswered` of
   `e2e/dialog.spec.ts` and
   `aLettersSendGoesOnAndARefusedSendKeepsItsSheet` of
-  `e2e/zz-steward.spec.ts`.
+  `e2e/zz-steward.spec.ts`; and, in the desktop projects,
+  `anUndoOfAnAnswerFromAnotherRowPutsTheRowBackAndLeavesTheItemBesideIt`
+  of `e2e/stable.spec.ts`.
 
 ### An answer hera keeps since J90
 

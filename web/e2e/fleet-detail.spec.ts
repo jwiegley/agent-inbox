@@ -216,7 +216,7 @@ test("row10ASessionsDetail", async ({ fresh }) => {
   // Option 2, tapped in the panel, is held; Undo inside the hold brings the options back, and nothing reaches the pane.
   const typed = typedIn(MENU);
   await optionOf(panel, "2").click();
-  await expect(line).toHaveText("Answered 2 \u00B7 dev-menu");
+  await expect(line).toHaveText("Answered Permissive \u00B7 dev-menu");
   await expect(undo).toBeVisible();
   const hold = await holdOf(seen, "/answer", 1);
   await undo.click();

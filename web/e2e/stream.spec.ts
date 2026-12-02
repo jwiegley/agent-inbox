@@ -626,7 +626,7 @@ test("aSwipeAnswersARoutineRowAndOnlyThat", async ({ page, profile }, info) => {
   await expect(menu.getByTestId("swipe-label")).toHaveText("1 \u00B7 Strict \u2605");
   expect(seen.bodies("POST", "/answer")).toEqual([]);
   await lift();
-  await expect(line).toHaveText("Answered 1 \u00B7 dev-menu");
+  await expect(line).toHaveText("Answered Strict \u00B7 dev-menu");
   await expect.poll(() => seen.bodies("POST", "/answer").map((body) => member(body, "path"))).toEqual(["swipe"]);
   // Undo, by a finger's tap: the strip ends a finger's tap on its own ground, and leaves its Undo's alone (look/tapEnds.ts, tapTaken).
   await page.getByTestId("strip-undo").tap();
@@ -712,7 +712,7 @@ test("aTapOnAnOptionButtonAnswersUnderTheHoldAndARiskyRowHasNone", async ({ page
   expect(seen.bodies("POST", "/answer")).toEqual([]);
   if (phone) await options.first().tap();
   else await options.first().click();
-  await expect(line).toHaveText("Answered 1 \u00B7 dev-menu");
+  await expect(line).toHaveText("Answered Strict \u00B7 dev-menu");
   await expect(menu).toHaveCount(0);
   await expect.poll(() => seen.bodies("POST", "/answer").map((body) => [member(body, "choice"), member(body, "path")])).toEqual([["1", "screen"]]);
   // Undo inside the hold: the row is back, its options with it, and nothing more was sent.
@@ -804,7 +804,7 @@ test("theKeysOfTheStream", async ({ page, profile, guard, browserName }, info) =
   // On a selected routine row a digit answers, by the keyboard's path.
   await select(menu);
   await page.keyboard.press("2");
-  await expect(page.getByTestId("strip-line")).toHaveText("Answered 2 \u00B7 dev-menu");
+  await expect(page.getByTestId("strip-line")).toHaveText("Answered Permissive \u00B7 dev-menu");
   await expect.poll(() => seen.bodies("POST", "/answer").map((body) => [member(body, "choice"), member(body, "path")])).toEqual([["2", "keyboard"]]);
   await page.getByTestId("strip-undo").click();
   await expect(menu).toBeVisible({ timeout: WRITE_WAIT_MS });
@@ -845,7 +845,7 @@ test("aHeldDigitAnswersOnce", async ({ page, profile }, info) => {
   await page.keyboard.down("2");
   await page.keyboard.down("2");
   await page.keyboard.up("2");
-  await expect(page.getByTestId("strip-line")).toHaveText("Answered 2 \u00B7 dev-menu");
+  await expect(page.getByTestId("strip-line")).toHaveText("Answered Permissive \u00B7 dev-menu");
   await expect.poll(() => seen.responses("POST", "/answer").length, { timeout: WRITE_WAIT_MS }).toBe(1);
   expect(seen.bodies("POST", "/answer").map((body) => [member(body, "choice"), member(body, "path")])).toEqual([["2", "keyboard"]]);
   await page.getByTestId("strip-undo").click();
@@ -2613,7 +2613,7 @@ test("aDelayedAnswerKeepsTheRowsButtonsBusyUntilItLands", async ({ page, profile
     await rowButton(row, "answer:A").click();
     await held.asked;
     await expect(row).toHaveCount(0);
-    await expect(line).toHaveText("Answered A \u00B7 dev-prose");
+    await expect(line).toHaveText("Answered Keep \u00B7 dev-prose");
     await expect(page.getByTestId("strip-undo")).toBeVisible();
     await page.waitForTimeout(NOTHING_SENT_MS);
     expect(answers(), "hera has not answered the answer that is held back").toEqual([]);
@@ -2626,7 +2626,7 @@ test("aDelayedAnswerKeepsTheRowsButtonsBusyUntilItLands", async ({ page, profile
   // It has landed: the strip reads the answer still, now with the bar of its hold, and then hera's record of it.
   await expect.poll(answers, { message: "hera's answer once the answer was let go", timeout: WRITE_WAIT_MS }).toEqual([202]);
   await expect(strip.locator("progress")).toBeVisible();
-  await expect(line).toHaveText("Answered A \u00B7 dev-prose");
+  await expect(line).toHaveText("Answered Keep \u00B7 dev-prose");
   await expect(line).toHaveText("\u2713 Recorded", { timeout: RECORDED_WAIT_MS });
   expect(seen.bodies("POST", write(asked, "answer"))).toEqual([expect.objectContaining({ choice: "A", path: "screen" })]);
   expect(itemWrites(seen), "one Chat and one answer").toEqual([write(asked, "chat"), write(asked, "answer")]);
@@ -2905,30 +2905,42 @@ test("openPaneTwiceFromARowsMenuIsOneEntry", async ({ fresh }, info) => {
 //
 // Under a pane no key and no Undo moves the pass: the item's screen takes none of them while it is covered. The pass
 // moves beneath a pane where an Undo pressed on the item's screen is answered by hera only once the pane stands,
-// and that is what is staged. dev-permission's question is opened from its row. Beside it, dev-menu's question is
-// answered by its row's own button, inside a hold, and the strip's Undo is pressed: the Undo is the item's screen's,
-// which comes back to the item of the write once hera has answered. hera's answer is held back by the test, the
-// hold dropped on hera meanwhile; dev-permission's pane is pushed over its item from the row's menu; and the answer
-// is let go. Beneath the pane the pass is on dev-menu's question now. The list says so: the row that reads as
-// selected is the row of the item in front, and it is dev-menu's, while the path and the pane are dev-permission's
-// still. One click on dev-permission's row then shows its question: one entry over the pane's, at the same path,
-// which names the item and no pane. The pane's own entry lies under it, one Back of the browser away, and a second
-// Back leaves the pane for the item beneath it. The one write is dev-menu's answer, undone inside its hold.
-test("oneClickOnTheRowOfTheItemUnderAPaneShowsItWhereThePassMovedOnBeneath", async ({ fresh }, info) => {
+// and that is what is staged. Since J104 and the ruling on it of 2026-12-02 the Undo that brings the pass back is
+// the Undo of an answer given on the item's own screen, and of no other: the Undo of an answer from another item's
+// row leaves the detail where it is. So: the list is held to two polls, dev-menu's question and one that dev-prose
+// declares. dev-menu's question is opened and answered on its own screen, inside a hold, and the screen goes on to
+// the declared poll. The strip's Undo is pressed: hera's answer is held back by the test, the hold dropped on hera
+// meanwhile; dev-prose's pane is pushed over the poll's item from its row's menu; and the answer is let go. Beneath
+// the pane the pass is on dev-menu's question now. The list says so: the row that reads as selected is the row of
+// the item in front, and it is dev-menu's, while the path and the pane are the poll's still. One click on the
+// poll's row then shows its question: one entry over the pane's, at the same path, which names the item and no
+// pane. The pane's own entry lies under it, one Back of the browser away, and a second Back leaves the pane for the
+// item beneath it. The writes are dev-menu's answer, undone inside its hold, and at the end the poll's own, from its
+// row, so that it stands for no later test.
+test("oneClickOnTheRowOfTheItemUnderAPaneShowsItWhereThePassMovedOnBeneath", async ({ fresh, guard, browserName }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: the list beside the item's pane, and a pointer that hovers");
   test.setTimeout(STILLNESS_TEST_MS);
   openForm("dev-menu");
-  openForm("dev-permission");
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("beneath"));
+  const typed = typedIn("dev-prose");
+  const asked = "ask:" + declare("dev-prose", ["--ask", "Keep the fixture pass beneath its pane?", ...KEEP_OR_NOT, "--blocking"]);
+  scan();
   await openStream(page, HOLD_S);
   const item = page.getByTestId("item"), paneScreen = page.getByTestId("pane"), undo = page.getByTestId("strip-undo");
-  const menu = question(page, "dev-menu"), permission = question(page, "dev-permission");
+  const menu = question(page, "dev-menu"), poll = rowOf(page, asked);
   const entries = (): Promise<number> => page.evaluate(() => history.length);
   const state = (): Promise<unknown> => page.evaluate(() => history.state as unknown);
   const path = (): string => new URL(page.url()).pathname;
   await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(poll).toBeVisible({ timeout: ROW_WAIT_MS });
   const menuId = (await menu.getAttribute("data-item")) ?? "";
+  // The list is filtered to those two: its polls, of the group the fleet's own sessions are in. The screen goes on from the one to the other.
+  await page.getByTestId("filter-open").click();
+  await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
+  await page.getByTestId("filter-group").selectOption({ label: "dev-fleet" });
+  await page.getByTestId("filter-done").click();
+  await expect(page.getByTestId("row")).toHaveCount(2);
 
   // hera's answer to the Undo, its `DELETE` of the hold, which reaches hera at once and is kept from the page until the test lets it go.
   let letGo: () => void = () => undefined, taken: () => void = () => undefined;
@@ -2946,22 +2958,24 @@ test("oneClickOnTheRowOfTheItemUnderAPaneShowsItWhereThePassMovedOnBeneath", asy
   };
   await page.route(holds, late);
   try {
-    // dev-permission's question; beside it, dev-menu's is answered from its row, and hera holds the answer.
-    const under = await open(page, permission), itemPath = path();
-    await menu.hover();
-    await rowButton(menu, "answer:2").click();
-    await expect(page.getByTestId("strip-line")).toHaveText("Answered 2 \u00B7 dev-menu");
+    // dev-menu's question, answered on its own screen: hera holds the answer, and the screen has gone on to the declared poll, whose entry the path follows.
+    await open(page, menu);
+    const menuPath = path();
+    await option(page, "2").click();
+    await expect(page.getByTestId("strip-line")).toHaveText("Answered Permissive \u00B7 dev-menu");
     await expect.poll(() => seen.responses("POST", "/answer").map((one) => one.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
-    await expect(item, "the item beside the list stands open").toHaveAttribute("data-item", under);
+    await expect(item, "the screen went on to the other poll").toHaveAttribute("data-item", asked);
+    await expect.poll(path, "the entry follows the pass").not.toBe(menuPath);
+    const under = asked, itemPath = path();
 
     // Undo, the item's screen's: hera drops the hold, and its answer does not reach the page yet.
     await undo.click();
     await dropped;
 
-    // dev-permission's pane over its item, meanwhile: an entry at the same path, whose state names the pane.
-    await openPaneFromTheMenuOf(permission);
+    // dev-prose's pane over the poll's item, meanwhile: an entry at the same path, whose state names the pane.
+    await openPaneFromTheMenuOf(poll);
     await expect(paneScreen).toBeVisible();
-    await expect(page.getByTestId("pane-title")).toHaveText("Terminal view dev-permission");
+    await expect(page.getByTestId("pane-title")).toHaveText("Terminal view dev-prose");
     const paned = await state(), stacked = await entries();
     expect([path(), paned]).toEqual([itemPath, { v: 1, item_id: under, session_id: expect.stringMatching(SESSION_ID), view: "pane" }]);
 
@@ -2971,16 +2985,16 @@ test("oneClickOnTheRowOfTheItemUnderAPaneShowsItWhereThePassMovedOnBeneath", asy
     await expect(undo).toHaveCount(0, { timeout: WRITE_WAIT_MS });
     await expect(menu).toBeVisible({ timeout: WRITE_WAIT_MS });
     await expect(menu, "beneath the pane the pass is on the item of the write").toHaveAttribute("data-selected", "true", { timeout: WRITE_WAIT_MS });
-    await expect(permission).not.toHaveAttribute("data-selected", "true");
+    await expect(poll).not.toHaveAttribute("data-selected", "true");
     await expect(paneScreen).toBeVisible();
     expect([path(), await entries(), await state()], "the pane's entry is in front still").toEqual([itemPath, stacked, paned]);
 
     // One click on the row of the item under the pane: its item shows, in one entry over the pane's.
-    await permission.getByTestId("row-open").click({ position: ROW_START });
+    await poll.getByTestId("row-open").click({ position: ROW_START });
     await expect(paneScreen, "the first press on the row of the item under the pane shows the item").toHaveCount(0);
     await expect(item).toHaveAttribute("data-item", under);
     await expect(item).toHaveAttribute("data-bar", "options");
-    await expect(permission).toHaveAttribute("data-selected", "true");
+    await expect(poll).toHaveAttribute("data-selected", "true");
     expect([path(), await entries(), await state()], "one entry over the pane's, at the same path, which names the item and no pane")
       .toEqual([itemPath, stacked + 1, { v: 1, item_id: under }]);
 
@@ -2998,6 +3012,12 @@ test("oneClickOnTheRowOfTheItemUnderAPaneShowsItWhereThePassMovedOnBeneath", asy
   }
   expect(itemWrites(seen), "the one answer, undone inside its hold, and nothing else").toEqual([write(menuId, "answer")]);
   expect(seen.bodies("POST", "/answer")).toHaveLength(1);
+  // The declared poll is answered from its row, so that it stands for no later test: dev-prose takes the one answer.
+  await waitedOut(page, LIST_SETTLE_MS);
+  await poll.hover();
+  await rowButton(poll, "answer:A").click();
+  await typedOnce("dev-prose", typed, KEPT);
+  await takeSelectReports(guard, browserName, 1);
 });
 
 // The name, on a page's `window`, of what the watcher of the title keeps.

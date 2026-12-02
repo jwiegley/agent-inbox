@@ -77,8 +77,8 @@ test.afterEach(() => serveFirstBundle());
 const UPDATE_READY = "Update ready";
 const RELOAD = "Reload";
 const RELOAD_DROPS_DRAFT = "Reload and lose the Positron draft?";
-// The strip's line for A of the poll that the hold's test answers (C11).
-const ANSWERED_A = "Answered A \u00B7 " + PROSE;
+// The strip's line for A of the poll that the hold's test answers (C11), which names the option by its label, `Keep` (support/appPage.ts).
+const ANSWERED_A = "Answered Keep \u00B7 " + PROSE;
 
 // The sessions of the fleet that the two tabs' test and the Positron test ask through, by their titles.
 const MENU = "dev-menu";

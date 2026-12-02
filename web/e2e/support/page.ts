@@ -589,6 +589,17 @@ export async function onlyQuestions(page: Page): Promise<void> {
   await expect(page.getByTestId("filter-bar")).toBeVisible();
 }
 
+// What the strip names an answered option by (the owner's word of
+// 2026-12-02: its label, `Answered Birch`, where it named its number), read
+// off the control that answers with it: an option's button on an item's
+// screen, in a sheet or on a pinned panel, by its label; a row's own answer
+// button by its words. The labels of the fixture fleet are short, and the
+// strip says them whole.
+export async function saidBy(control: Locator): Promise<string> {
+  const label = control.locator(".item-option-label");
+  return ((await label.count()) > 0 ? await label.first().innerText() : await control.innerText()).trim();
+}
+
 // The row of the item `id`, whatever its title reads.
 export function rowOf(page: Page, id: string): Locator {
   return page.locator('[data-testid="row"][data-item="' + id + '"]');

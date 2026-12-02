@@ -70,7 +70,7 @@ import {
 } from "./support/fleet";
 import {
   ACT_WAIT_MS, alter, backToTheStream, dump, FRAMES_MS, HAND_MS, HOLD_S, itemWrites, letPass, LIST_SETTLE_MS, member, middleOf, noticeSaid, open, openItem, question,
-  RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS, standInClipboard, stopClock, swipe, waitedOut, WRITE_WAIT_MS,
+  RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf, saidBy, SETTLE_MS, standInClipboard, stopClock, swipe, waitedOut, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
 import { holdBack } from "./support/parity";
@@ -460,8 +460,9 @@ test("row10AnsweredInThePinnedBarThenSentAgain", async ({ fresh }) => {
   const lines = await recordLines(page);
 
   // The menu is answered in the bar pinned over the composer, as on the item's own screen.
+  const said = await saidBy(pinnedOption(page, menu, "1"));
   await pinnedOption(page, menu, "1").click();
-  await expect.poll(async () => (await lines.strip()).map(([line]) => line), "the strip's lines").toContain("Answered 1 \u00B7 " + MENU);
+  await expect.poll(async () => (await lines.strip()).map(([line]) => line), "the strip's lines").toContain("Answered " + said + " \u00B7 " + MENU);
   await expect.poll(() => seen.responses("POST", "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
   expect(seen.bodies("POST", "/answer").map((body) => [member(body, "choice"), member(body, "path")])).toEqual([["1", "screen"]]);
   await expect.poll(() => pinnedOf(page, menu).evaluateAll((panels) => (panels.length === 0 ? "gone" : panels[0]?.getAttribute("data-bar") ?? "none")),
@@ -1315,12 +1316,13 @@ test("aPinnedMenuOfSevenAnswersItsSixthFromMoreOptions", async ({ fresh }) => {
     expect(seen.bodies("POST", "/answer"), "opening the sheet answered nothing").toEqual([]);
 
     // The sixth, tapped: the sheet closes, and the question is answered once, with that key.
+    const said = await saidBy(sixth);
     await sixth.click();
     await expect(sheet).toHaveCount(0);
     await expect.poll(() => seen.responses("POST", "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
     expect(seen.paths("POST").filter((path) => path.endsWith("/answer"))).toEqual(["/v1/items/" + id + "/answer"]);
     expect(seen.bodies("POST", "/answer").map((body) => [member(body, "choice"), member(body, "path")])).toEqual([[key, "screen"]]);
-    await expect.poll(async () => (await lines.strip()).map(([line]) => line), "the strip's lines").toContain("Answered " + key + " \u00B7 " + MENU);
+    await expect.poll(async () => (await lines.strip()).map(([line]) => line), "the strip's lines").toContain("Answered " + said + " \u00B7 " + MENU);
     await expect.poll(() => pinnedOf(page, id).evaluateAll((panels) => (panels.length === 0 ? "gone" : panels[0]?.getAttribute("data-bar") ?? "none")),
       { message: "the pinned question is resolved, or has left", timeout: RECORDED_WAIT_MS }).toMatch(/^(?:resolved|gone)$/);
     await page.waitForTimeout(NOTHING_SENT_MS);

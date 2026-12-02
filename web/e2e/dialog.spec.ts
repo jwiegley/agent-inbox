@@ -131,7 +131,7 @@ test("row5ThePermissionDialogsYes", async ({ page }) => {
   await expect(options).toHaveCount(2);
   await expect(options.filter({ hasText: "don't ask again" })).toHaveCount(0);
   await options.and(page.locator('[data-key="1"]')).click();
-  await expect(line).toHaveText("Answered 1 \u00B7 dev-permission");
+  await expect(line).toHaveText("Answered Yes \u00B7 dev-permission");
   await expect(line).toHaveText("\u2713 Recorded", { timeout: RECORDED_WAIT_MS });
   await paneHolds("dev-permission", "The fixture tests pass.");
   expect(fleetFile("ALWAYS-ALLOW-CHOSEN"), "the dialog's always-allow row was never chosen").toBe(false);
@@ -250,7 +250,7 @@ test("row13TheKeys", async ({ page, profile }, info) => {
   await expect(page.getByTestId("bar-confirm")).toBeVisible();
   expect(seen.bodies("POST", "/answer")).toEqual([]);
   await page.keyboard.press("Enter");
-  await expect(line).toHaveText("Answered 1 \u00B7 dev-permission");
+  await expect(line).toHaveText("Answered Yes \u00B7 dev-permission");
   await expect.poll(() => seen.bodies("POST", "/answer").map((body) => [member(body, "choice"), member(body, "path")])).toEqual([["1", "keyboard"]]);
   await page.getByTestId("strip-undo").click();
   await expect(item).toHaveAttribute("data-item", risky, { timeout: WRITE_WAIT_MS });
@@ -447,7 +447,7 @@ test("returnConfirmsTheArmedAnswerWhereverTheFocusIs", async ({ fresh }, info) =
   await expect(control).toBeFocused();
   expect(answers()).toEqual([]);
   await page.keyboard.press("Enter");
-  await expect(line).toHaveText("Answered A \u00B7 dev-prose");
+  await expect(line).toHaveText("Answered Keep \u00B7 dev-prose");
   await expect.poll(answers).toEqual([["A", "keyboard"]]);
   await undo(asked, "A");
 
@@ -462,7 +462,7 @@ test("returnConfirmsTheArmedAnswerWhereverTheFocusIs", async ({ fresh }, info) =
   await expect(option("B")).toHaveAttribute("data-armed", "true");
   await expect(control).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(line).toHaveText("Answered B \u00B7 dev-prose");
+  await expect(line).toHaveText("Answered Let go \u00B7 dev-prose");
   await expect.poll(answers).toEqual([["A", "keyboard"], ["B", "keyboard"]]);
   await undo(asked, "B");
 
@@ -481,7 +481,7 @@ test("returnConfirmsTheArmedAnswerWhereverTheFocusIs", async ({ fresh }, info) =
   await expect(option("3")).toHaveAttribute("data-armed", "true");
   await expect(option("1")).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(line).toHaveText("Answered 3 \u00B7 dev-permission");
+  await expect(line).toHaveText("Answered No \u00B7 dev-permission");
   await expect.poll(answers).toEqual([["A", "keyboard"], ["B", "keyboard"], ["3", "keyboard"]]);
   await undo(risky, "3");
 
