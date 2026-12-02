@@ -23,7 +23,7 @@ import * as L from "../src/core/lines";
 import { expect, test } from "./fixtures";
 import { ownDevice } from "./support/chat";
 import { readEnv } from "./support/env";
-import { answerMenuInThePane, declare, menuOf, openForm, paneHolds, paneKeys, paneText, scan, settleMenu, STRICT_TAKEN, typedIn, typedOnce } from "./support/fleet";
+import { answerMenuInThePane, declare, fleet, menuOf, openForm, paneHolds, paneKeys, paneText, scan, settleMenu, STRICT_TAKEN, typedIn, typedOnce } from "./support/fleet";
 import { inbox } from "./support/gateway";
 import {
   ACT_WAIT_MS, backToTheStream, HOLD_S, LIST_SETTLE_MS, open, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf, standInClipboard, waitedOut, WRITE_WAIT_MS,
@@ -304,6 +304,108 @@ test("anAnswerHeraCouldNotDeliverReadsSoOnItsRowUntilItLands", async ({ fresh })
   await expect(rowOf(page, id)).toHaveCount(0);
   expect(moved(before, await boxes(page)), "every box once the answer landed").toEqual([]);
   settleMenu();
+});
+
+// J90 (C8.21), when hera's tries end: the question's row stays closed where
+// it stood, under `Not delivered: {reason}`; ONE notice arrives at the end,
+// which holds no word of the question; its screen reads the question's own
+// words and the answer with its option's label from the item it names, over
+// its two acts. The development fleet ends dev-menu's answers undelivered at
+// once (`dev-fleet set dev-menu undelivered=at_terminal`), and delivers
+// again once that is lifted. A device of the test's own, with no hold.
+//
+// The notice's row, opened; and what its screen reads of the question whose row read `asked`.
+async function openNotDelivered(page: Page, id: string, asked: string): Promise<string> {
+  const line = closedRow(page, id).getByTestId("row-closed-line");
+  await expect(line, "the answered row reads that hera could not deliver").toHaveText(/^Not delivered: /, { timeout: RECORDED_WAIT_MS });
+  await expect(rowOf(page, id), "the question is not given back to be answered again").toHaveCount(0);
+  const notices = page.locator('[data-testid="row"][data-item^="pipe:not-delivered:"]');
+  await expect(notices, "one notice of the answer that was not delivered").toHaveCount(1, { timeout: ROW_WAIT_MS });
+  expect((await drawn(page)).at(-1), "the notice is an arrival: the list's last row, under NEW").toEqual({ id: await notices.getAttribute("data-item"), closed: false, section: "new" });
+  await expect(notices.getByTestId("row-line")).toHaveText(/^Your answer 1 to dev-menu was not delivered: /);
+  await waitedOut(page, LIST_SETTLE_MS);
+  const notice = await open(page, notices, "notice");
+  await expect(page.getByTestId("bar-undelivered-question"), "the question's own words, read from the item the notice names").toHaveText(asked, { timeout: ACT_WAIT_MS });
+  await expect(page.getByTestId("bar-undelivered-answer")).toHaveText(/^Your answer: 1 \u00B7 \S/);
+  await expect(page.getByTestId("bar-redeliver")).toHaveText(L.tryAgain);
+  await expect(page.getByTestId("bar-reanswer")).toHaveText(L.answerDifferently);
+  await expect(page.getByTestId("bar-redeliver")).toBeEnabled({ timeout: ACT_WAIT_MS });
+  return notice;
+}
+
+// dev-menu's question, asked anew, on a device of the test's own with no hold, answered `1` from its row while the
+// fleet ends its answers undelivered: the page, the question's id and its row's words.
+async function answeredUndelivered(fresh: Parameters<typeof ownDevice>[0]): Promise<{ page: Page; id: string; asked: string }> {
+  await answerMenuInThePane();
+  openForm("dev-menu");
+  await new Promise((resolve) => setTimeout(resolve, SECOND_WORD_MS));
+  const set = fleet(["set", "dev-menu", "undelivered=at_terminal"]);
+  expect(set.status, set.stderr).toBe(0);
+  const { page } = await ownDevice(fresh, 0);
+  const menu = question(page, "dev-menu");
+  await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+  const id = (await menu.getAttribute("data-item")) ?? "", asked = await menu.getByTestId("row-line").innerText();
+  await waitedOut(page, LIST_SETTLE_MS);
+  await menu.hover();
+  await rowButton(menu, "answer:1").click();
+  await expect(closedRow(page, id)).toBeVisible({ timeout: WRITE_WAIT_MS });
+  return { page, id, asked };
+}
+
+test("tryAgainOnTheNoticeOfAnAnswerNotDeliveredDeliversTheSameAnswer", async ({ fresh }, info) => {
+  test.setTimeout(STABLE_TEST_MS);
+  try {
+    const { page, id, asked } = await answeredUndelivered(fresh);
+    const notice = await openNotDelivered(page, id, asked);
+    expect(paneText("dev-menu"), "nothing was typed").not.toContain(STRICT_TAKEN);
+    // The cause is lifted, and Try again has hera deliver the same answer: nothing is held, the screen stays on the notice, and the band says so.
+    expect(fleet(["set", "dev-menu", "undelivered=none"]).status).toBe(0);
+    await page.getByTestId("bar-redeliver").click();
+    await expect(page.getByTestId("stream-line")).toHaveText(L.tryingAgain, { timeout: ACT_WAIT_MS });
+    await expect(page.getByTestId("strip-undo"), "an act of the notice is not held").toHaveCount(0);
+    await paneHolds("dev-menu", STRICT_TAKEN);
+    await expect(page.getByTestId("item"), "the screen stays on the notice").toHaveAttribute("data-item", notice);
+    await expect(page.getByTestId("item"), "the notice is closed by its act").toHaveAttribute("data-bar", "resolved", { timeout: RECORDED_WAIT_MS });
+    await expect(page.getByTestId("bar-redeliver")).toHaveCount(0);
+    // The question never came back as a row to answer.
+    if (info.project.name.endsWith("-phone")) await backToTheStream(page);
+    await expect(rowOf(page, id)).toHaveCount(0);
+  } finally {
+    fleet(["set", "dev-menu", "undelivered=none"]);
+    settleMenu();
+  }
+});
+
+test("answerDifferentlyOnTheNoticeOpensTheQuestionAgainAsAnArrival", async ({ fresh }, info) => {
+  test.setTimeout(STABLE_TEST_MS);
+  try {
+    const { page, id, asked } = await answeredUndelivered(fresh);
+    const notice = await openNotDelivered(page, id, asked);
+    // Answer differently: the question is open again by his act. The screen stays on the notice and brings no question under his finger.
+    await page.getByTestId("bar-reanswer").click();
+    await expect(page.getByTestId("stream-line")).toHaveText(L.openAgain, { timeout: ACT_WAIT_MS });
+    await expect(page.getByTestId("item"), "the screen stays on the notice").toHaveAttribute("data-item", notice);
+    await expect(page.getByTestId("option").first(), "no option of the question comes onto the notice's screen").toBeHidden();
+    expect(paneText("dev-menu"), "nothing was typed").not.toContain(STRICT_TAKEN);
+    // The question is a live row again: beside the item an arrival at the list's end, the closed row where it stood; in one pane, in the list he comes back to.
+    const phone = info.project.name.endsWith("-phone");
+    if (phone) await backToTheStream(page);
+    const again = rowOf(page, id);
+    await expect(again).toBeVisible({ timeout: ROW_WAIT_MS });
+    if (!phone) {
+      await expect(closedRow(page, id), "the row he answered stays closed where it stood").toHaveCount(1);
+      expect((await drawn(page)).at(-1), "the question opened again is the list's last row, under NEW").toEqual({ id, closed: false, section: "new" });
+    }
+    // Answered differently, with the cause lifted: this answer is delivered.
+    expect(fleet(["set", "dev-menu", "undelivered=none"]).status).toBe(0);
+    await waitedOut(page, LIST_SETTLE_MS);
+    await again.hover();
+    await rowButton(again, "answer:2").click();
+    await paneHolds("dev-menu", "Using Permissive for the evaluation.");
+  } finally {
+    fleet(["set", "dev-menu", "undelivered=none"]);
+    settleMenu();
+  }
 });
 
 // The ruling on the pass under J91 (2026-12-01): "after his own answer the
