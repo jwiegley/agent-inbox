@@ -547,9 +547,12 @@ describe("one session for a pairing: the plan's own cases", () => {
     // The cache holds c17-poll, which the session has not yet been told of.
     await b.cache.applyPage({ items: [sample(POLL)], next: 1001, counts: COUNTS, health: null, roster: [], syncedAt: T0 }, await b.cache.stand());
     expect(b.session.stored(POLL)).toBeNull();
+    // What the session holds is said with no wait (`heldTag`: the item's screen is made of it before the browser paints); this tag it does not hold yet.
+    expect([b.session.heldTag(POLL_TAG), b.session.heldTag("not a tag")]).toEqual([null, null]);
     expect(await b.session.resolveTag(POLL_TAG)).toEqual({ type: "item", id: POLL, tag: POLL_TAG });
     // And now the session does, and the cache is not read again.
     expect(b.session.stored(POLL)?.id).toBe(POLL);
+    expect(b.session.heldTag(POLL_TAG)).toEqual({ type: "item", id: POLL, tag: POLL_TAG });
     await b.cache.empty();
     expect(await b.session.resolveTag(POLL_TAG)).toEqual({ type: "item", id: POLL, tag: POLL_TAG });
     expect(b.f.requests).toEqual([]);

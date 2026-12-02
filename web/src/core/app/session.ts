@@ -1071,6 +1071,19 @@ export class InboxSession {
     return true;
   }
 
+  // The item the tag `tag` names where the session holds it now, in the
+  // stream or among the items that left it: `resolveTag`'s own first answer
+  // for such a tag, given with no wait, so that the screen of a row John
+  // pressed has its item in the very drawing that opens it (John's word of
+  // 2026-12-02; ui/item/ItemScreen.tsx). Null for a tag out of form and for
+  // one the session does not hold, which `resolveTag` asks the cache and hera
+  // about.
+  heldTag(tag: string): OpenResult | null {
+    if (!isTag(tag)) return null;
+    for (const held of [...this.#inStream.values(), ...this.#departed.values()]) if (held.tag === tag) return { type: "item", id: held.id, tag };
+    return null;
+  }
+
   // The item a link's tag names (D14), in this order: a tag out of form names
   // none, and nothing is asked; an item the session or the cache holds under
   // the tag; else `GET /v1/items?tag=`, whose item is kept as a snapshot, in
@@ -1082,7 +1095,8 @@ export class InboxSession {
   // caller shows the line of an outcome that opens nothing (`linkLine`).
   async resolveTag(tag: string): Promise<OpenResult> {
     if (!isTag(tag)) return { type: "noItem" };
-    for (const held of [...this.#inStream.values(), ...this.#departed.values()]) if (held.tag === tag) return { type: "item", id: held.id, tag };
+    const held = this.heldTag(tag);
+    if (held !== null) return held;
     let cached: Item | null = null;
     try {
       cached = await this.#cache.itemByTag(tag);

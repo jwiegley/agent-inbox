@@ -102,7 +102,7 @@ import type { KeyAction } from "../../core/app/keyMap";
 import { openChatFromList } from "../../core/app/openChat";
 import type { HistoryState, Route } from "../../core/app/routes";
 import { linkLine } from "../../core/app/session";
-import type { InboxSession } from "../../core/app/session";
+import type { InboxSession, OpenResult } from "../../core/app/session";
 import { offersContext } from "../../core/item/answerBar";
 import type { TypeSize } from "../../core/item/answerBar";
 import { paneSession } from "../../core/item/canAct";
@@ -242,10 +242,19 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   page.current = props;
 
   // The item the route's tag names, and its model, on a new pass. A model that is replaced, or whose screen goes, is closed.
-  useEffect(() => {
+  //
+  // The model of an item the session holds, as that of a row John pressed
+  // is, is made as this drawing is committed and before the browser paints
+  // it (John's word of 2026-12-02: the page flickers as he presses its
+  // buttons). Made in an effect after the paint, it left one painted frame
+  // and more of the screen with no item: an empty pane under a bar whose
+  // Next and More were out of reach, and whose other buttons moved when the
+  // item came. A tag the session does not hold is asked of the cache and of
+  // hera, as before, and its screen stands empty until they answer.
+  useLayoutEffect(() => {
     let gone = false;
     let made: ItemScreenModel | null = null;
-    void session.resolveTag(tag).then((result) => {
+    const opens = (result: OpenResult): void => {
       if (gone) return;
       if (result.type !== "item") {
         session.line.set(linkLine(result));
@@ -264,7 +273,10 @@ export function ItemScreen(props: ItemScreenProps): VNode {
       });
       model.value = made;
       made.refresh();
-    });
+    };
+    const held = session.heldTag(tag);
+    if (held !== null) opens(held);
+    else void session.resolveTag(tag).then(opens);
     return () => {
       gone = true;
       made?.close();
