@@ -28,7 +28,7 @@ import { SheetShell } from "../look/SheetShell";
 import { useModal } from "../look/useModal";
 
 export interface ReviewListProps {
-  // The answers that wait, oldest first.
+  // The answers that wait, newest first (J94).
   entries: readonly OutboxEntry[];
   // Each waiting answer's line, by its item's id, as the flow's marks give it.
   lines: ReadonlyMap<string, string>;

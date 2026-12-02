@@ -487,24 +487,24 @@ test("aDoubleTapOnDiscardAndOnSendTakesOneEach", async ({ fresh, guard }, info) 
     return { aimed, other };
   };
 
-  // dev-menu's answer first, then the poll's: the review lists them in that order, the oldest first.
+  // dev-menu's answer first, then the poll's: the review lists the newest first (J94), the poll's and then dev-menu's.
   const menus = await givenLongAgo(menu, "1");
   const polls = await givenLongAgo(poll, "A");
 
   // A double tap on Discard: one answer remains, and nothing was sent.
   const discarded = await twice("review-discard", WRITE_WAIT_MS);
-  expect([discarded.aimed, discarded.other], "the answer aimed at, and its neighbour").toEqual(finger ? [polls, menus] : [menus, polls]);
+  expect([discarded.aimed, discarded.other], "the answer aimed at, and its neighbour").toEqual(finger ? [menus, polls] : [polls, menus]);
   expect(seen.bodies("POST", "/answer"), "a Discard sends nothing").toEqual([]);
   await sheet.getByTestId("review-done").click();
   await expect(sheet).toHaveCount(0);
   await expect(review).toHaveText("Not sent (1) \u00B7 Review");
 
   // The discarded answer's question offers its answers again, and is answered again, long ago: two answers wait once more.
-  const again = finger ? await givenLongAgo(poll, "A") : await givenLongAgo(menu, "1");
+  const again = finger ? await givenLongAgo(menu, "1") : await givenLongAgo(poll, "A");
 
   // A double tap on Send: one POST, the poll's answer, which hera takes; and one answer remains, dev-menu's.
   const sent = await twice("review-send", WRITE_WAIT_MS);
-  expect([sent.aimed, sent.other], "the answer aimed at, and its neighbour").toEqual(finger ? [again, menus] : [polls, again]);
+  expect([sent.aimed, sent.other], "the answer aimed at, and its neighbour").toEqual(finger ? [polls, again] : [again, menus]);
   await expect.poll(() => seen.responses("POST", answerPath(asked)).map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
   expect(seen.bodies("POST", "/answer"), "hera was sent one POST: the second tap sent nothing").toEqual([
     expect.objectContaining({ answer_id: sent.aimed, choice: "A", outbox: true }),

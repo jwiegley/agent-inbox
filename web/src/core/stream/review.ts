@@ -31,7 +31,7 @@ import { Cell } from "../observe";
 import { SETTLE_MS } from "../settle";
 import type { OutboxEntry } from "../store/outbox";
 
-// What the sheet draws: the answers that wait, oldest first; whether every
+// What the sheet draws: the answers that wait, newest first (J94); whether every
 // entry's Send and Discard wait; and what the last Send came to, where that
 // is not hera's taking it, or null for nothing to say.
 export interface ReviewState { entries: readonly OutboxEntry[]; waiting: boolean; line: string | null }
@@ -108,7 +108,8 @@ export class Review {
       line = L.storeCouldNotBeRead;
     }
     try {
-      entries = await this.#deps.flow.review();
+      // The outbox keeps and sends its answers oldest first; the sheet lists them newest first (J94).
+      entries = [...await this.#deps.flow.review()].reverse();
     } catch {
       line = L.storeCouldNotBeRead;
     }

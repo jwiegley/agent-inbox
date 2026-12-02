@@ -5269,7 +5269,7 @@ pages of one browser, here:
 | `aQueuedAnswerSurvivesAReloadAndGoesOnce` | outbox | a waiting answer outlives a reload of the page | all four |
 | `anAnswerOlderThanTenMinutesWaitsForJohn` | outbox | the 600 s: an answer given more than ten minutes ago goes only on John's Send, under the review of those not sent, and not at all once he discards it | all four |
 | `anUndoOfAQueuedAnswerTakesItOutOfTheOutbox` | outbox | an Undo inside the two seconds of its strip takes a waiting answer out again | all four |
-| `aDoubleTapOnDiscardAndOnSendTakesOneEach` | outbox | the screens' review, U15, case 40 of the reviews' list (above, "The cases the reviews' fixes owe, by number"), by the parity pass's Task 35, on a device of the test's own: two answers given more than ten minutes ago and offline, `dev-menu`'s and one to a routine poll declared for `dev-prose`, wait under `Not sent (2) \u00B7 Review`; a double tap is two taps at one point, the second made once the list is drawn anew, under the page's stopped clock: on the entry whose place the other takes, the last where the sheet stands at the window's foot and the first where it is a dialog near the window's top; the neighbour's own button stands at that point, disabled and busy, and the second tap starts nothing: after Discard one answer waits and nothing was sent, and after Send, the discarded answer given again first, one answer waits and hera was sent one POST, which the poll's session takes once; once the settle time was let pass the neighbour's button takes a press, and `dev-menu`'s answer is discarded by one tap, its menu open in its pane as it stood | all four: at the phone's 390, and from 700 in the desktop projects, their window set 700 wide |
+| `aDoubleTapOnDiscardAndOnSendTakesOneEach` | outbox | the screens' review, U15, case 40 of the reviews' list (above, "The cases the reviews' fixes owe, by number"), by the parity pass's Task 35, on a device of the test's own: two answers given more than ten minutes ago and offline, `dev-menu`'s and one to a routine poll declared for `dev-prose`, wait under `Not sent (2) \u00B7 Review`; the review lists the newest first (J94), the poll's and then `dev-menu`'s; a double tap is two taps at one point, the second made once the list is drawn anew, under the page's stopped clock: on the entry whose place the other takes, the last where the sheet stands at the window's foot and the first where it is a dialog near the window's top; the neighbour's own button stands at that point, disabled and busy, and the second tap starts nothing: after Discard one answer waits and nothing was sent, and after Send, the discarded answer given again first, one answer waits and hera was sent one POST, which the poll's session takes once; once the settle time was let pass the neighbour's button takes a press, and `dev-menu`'s answer is discarded by one tap, its menu open in its pane as it stood | all four: at the phone's 390, and from 700 in the desktop projects, their window set 700 wide |
 | `aLateReadingClosesNothing` | outbox | case 41 of the reviews' list, by the parity pass's Task 35, on a device of the test's own: `dev-menu`'s answer, given more than ten minutes ago and offline, is sent under the review with its POST held back on its way to hera (`holdBack`); the review is closed by its Done while the Send is out, and the list's filter opened, a sheet on a phone and the list's panel from 700; the POST let go, hera takes the answer, the outbox is empty, the review's row is gone, and the filter stands open still | all four |
 | `theGatewayTakesOneRequestForAnAnswerQueuedInTwoTabs` | tabs | the lock `outbox`: hera is sent one request for an answer that waited while two tabs were open, and the pane takes it once | all four |
 | `theDeviceIsInFrontWhileAnyTabIsVisible` | tabs | presence's one voice, by the lock `front` and the channel `inbox`, read from what each page reported, since no call of the gateway returns a device's presence | all four |
@@ -5513,6 +5513,19 @@ offers are this client's.
   with no row draws no header, and the line of an empty stream is as it
   was. The pager, the palette and the questions pinned over a chat walk
   the stream's order as it is handed them, so they follow it.
+- **Every list of entries from different times stands newest first (J94).**
+  Beside the Inbox's sections: the Fleet's Needs you, by the newest
+  activity (`makeSections` of `src/core/side/sections.ts`; until J94 the
+  session longest without activity stood first), as its sort by last
+  activity already was; Health's alarms that stand, the latest raised
+  first (`standing` of `src/core/security/state.ts`), as the acknowledged
+  ones already were by their acknowledgement; the review of the answers
+  not sent, the newest given first (`src/core/stream/review.ts`), while the
+  outbox still keeps and sends them oldest first; and a detail's open
+  items, hera's list turned round (`openItemsOf` of
+  `src/core/side/detailScreens.ts`). The History was newest first
+  already. A chat's thread is no such list: it stays in reading order, the
+  oldest message at the top and the newest by the composer.
 - **The headers' numbers are the gateway's.** A sync's `counts`, and a
   stream's `counts` frame, gain three integers, `questions`, `chats` and
   `notices` (`decodeCounts` of `src/core/wire/sync.ts`), and the headers

@@ -389,7 +389,7 @@ describe("the lines this client composes", () => {
       + "  return L.byCodeUnit(a.message.message_id, b.message.message_id);\n}");
     expect(readText("src/core/history/days.ts")).toContain("    return bMs - aMs;\n  }\n  return L.byCodeUnit(b.id, a.id);\n}");
     const alarms = readText("src/core/security/state.ts");
-    expect(alarms).toContain("  if (a.raised_at !== b.raised_at) return a.raised_at < b.raised_at ? -1 : 1;\n  return byCodeUnit(a.id, b.id);\n}");
+    expect(alarms).toContain("  if (a.raised_at !== b.raised_at) return a.raised_at < b.raised_at ? 1 : -1;\n  return byCodeUnit(a.id, b.id);\n}");
     expect(alarms).toContain("  if (first !== second) return first > second ? -1 : 1;\n  return byCodeUnit(a.id, b.id);\n}");
     for (const file of ["src/core/stream/model.ts", "src/core/chat/entries.ts", "src/core/history/days.ts", "src/core/security/state.ts"])
       expect(readText(file), file).not.toMatch(/(?:\bid|message_id) [<>] [ab]\.(?:message\.)?(?:id|message_id) \?/);

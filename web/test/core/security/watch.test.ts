@@ -548,7 +548,7 @@ describe("the watch's own (the design's 5.5 and 7.8)", () => {
     expect(ids()).toEqual(["chain:3"]);
     // A page with no record at all under a head past the checkpoint stops short at the record after the checkpoint.
     await sync({ audit: auditPage([], { head: 6 }), serverTime: formatWireTime(SERVED_MS + 1_000) });
-    expect([ids(), await state.checkpoint(), await state.verifiedAtMs()]).toEqual([["chain:3", "chain:5"], { seq: 4, hash: records[3]!.hash }, SERVED_MS]);
+    expect([ids(), await state.checkpoint(), await state.verifiedAtMs()]).toEqual([["chain:5", "chain:3"], { seq: 4, hash: records[3]!.hash }, SERVED_MS]);
     expect(await watch.auditAfter()).toEqual({ seq: 4, verified: false });
   });
 

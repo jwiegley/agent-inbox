@@ -72,7 +72,7 @@ describe("the plan's own cases", () => {
       ["1 waiting on you", "tick 15 \u00B7 open 6 \u00B7 active 2 \u00B7 last post 19m ago"]]);
     const topics = s.sections[2] as Extract<FleetSection, { type: "topics" }>;
     expect([topics.rows.map((r) => r.name), topics.cut]).toEqual([["+fleet", "+nix-config"], null]);
-    expect(s.drawn).toEqual([IDS.ares, IDS.steward, IDS.positron, IDS.andoria, IDS.clio]);
+    expect(s.drawn).toEqual([IDS.steward, IDS.ares, IDS.positron, IDS.andoria, IDS.clio]);
     expect(s.keyRows).toHaveLength(9);
     expect(s.sections.map(sectionKey)).toEqual(["needs", "conductors", "topics", "host:hera", "host:andoria-08", "host:clio"]);
   });
@@ -84,10 +84,10 @@ describe("the plan's own cases", () => {
     expect(sorted.sections.map((x) => x.type)).toEqual(["needs", "conductors", "topics", "run"]);
     expect((sorted.sections[3] as Extract<FleetSection, { type: "run" }>).rows.map((r) => r.id)).toEqual([IDS.clio, IDS.positron, IDS.andoria]);
     expect(sectionKey(sorted.sections[3]!)).toBe("run");
-    expect(sorted.drawn).toEqual([IDS.ares, IDS.steward, IDS.clio, IDS.positron, IDS.andoria]);
+    expect(sorted.drawn).toEqual([IDS.steward, IDS.ares, IDS.clio, IDS.positron, IDS.andoria]);
     const phone = screen({ sort: "status", layout: "one" });
     expect([phone.sort, phone.sortOffered, phone.sections.filter((x) => x.type === "host").length]).toEqual(["host", false, 3]);
-    expect(phone.drawn).toEqual([IDS.ares, IDS.steward, IDS.positron, IDS.andoria, IDS.clio]);
+    expect(phone.drawn).toEqual([IDS.steward, IDS.ares, IDS.positron, IDS.andoria, IDS.clio]);
   });
 
   it("theSearchKeepsWhatMatchesAndTheKeysFollowIt", async () => {

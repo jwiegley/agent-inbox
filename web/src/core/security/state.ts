@@ -193,10 +193,11 @@ function acknowledgedMsOf(alarm: DeviceAlarm): number | null {
   return alarm.acknowledged_at === null ? null : parseWireTime(alarm.acknowledged_at);
 }
 
-// Earliest raised first, then by id. A time in the wire's form has one
-// width, so two of them stand in the order of their moments as texts.
-function earlierFirst(a: DeviceAlarm, b: DeviceAlarm): number {
-  if (a.raised_at !== b.raised_at) return a.raised_at < b.raised_at ? -1 : 1;
+// Latest raised first, then by id (J94: the newest at the top). A time in
+// the wire's form has one width, so two of them stand in the order of their
+// moments as texts.
+function laterRaisedFirst(a: DeviceAlarm, b: DeviceAlarm): number {
+  if (a.raised_at !== b.raised_at) return a.raised_at < b.raised_at ? 1 : -1;
   return byCodeUnit(a.id, b.id);
 }
 
@@ -249,12 +250,12 @@ export class SecurityState {
     return ids === null ? null : new Set(ids);
   }
 
-  // The alarms John has not acknowledged, earliest raised first, then by id.
+  // The alarms John has not acknowledged, latest raised first, then by id.
   async standing(): Promise<DeviceAlarm[]> {
     const tx = this.#db.transaction(STORE);
     let found: DeviceAlarm[] = [];
     whole(tx.objectStore(STORE), (kept) => {
-      found = alarmsOf(kept).filter((alarm) => alarm.acknowledged_at === null).sort(earlierFirst);
+      found = alarmsOf(kept).filter((alarm) => alarm.acknowledged_at === null).sort(laterRaisedFirst);
     });
     await committed(tx);
     return found;
