@@ -390,6 +390,13 @@ export class InboxSession {
   // an item's screen and the lists of pinned questions look again at it,
   // and read whole what the spell kept them from (`idled`).
   readonly shows = new Cell<boolean>(false);
+  // How many changes the session has taken from the engine (`changed`), told
+  // once each is taken whole. A screen that draws an item out of the stream,
+  // as the item's own screen does of the one John answered and of those he
+  // marked read in its pass, looks again at each: hera's later word of such
+  // an item, its reason or the state it settled in, changes neither the
+  // stream's rows nor the device's marks, and nothing else would say it came.
+  readonly changes = new Cell<number>(0);
   // The held Chat whose chat was pushed over the screen of the item it was
   // asked on, in memory: null while none was. The screen that pushes a chat
   // sets it, to null for a chat opened unheld, and the Undo that takes the
@@ -681,6 +688,7 @@ export class InboxSession {
     // the screen that shows an item whose latest word could not be read looks
     // again, though nothing of the stream may have changed for it.
     for (const id of change.unread) this.#tellChanged(id);
+    this.changes.set(this.changes.get() + 1);
   }
 
   // The engine's state, by its name, with its connection, at each change of

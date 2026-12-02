@@ -1012,6 +1012,21 @@ describe("one session for a pairing: what the flow, the stream and the log are t
     expect(b.session.flow.strip.get()).toMatchObject({ text: "\u2713 Applied", tone: "success" });
   });
 
+  // hera's later word of an item that is out of the stream changes neither the stream's rows nor the device's marks: the session says of every change
+  // it takes that one came (`changes`), by which the item's screen looks again at the item it shows and at those marked read in its pass.
+  it("everyChangeTheSessionTakesIsToldEvenWhereNeitherTheStreamNorTheMarksMove", async () => {
+    const b = await following();
+    const told = { stream: 0, local: 0 };
+    b.session.stream.view.subscribe(() => { told.stream += 1; });
+    b.session.local.subscribe(() => { told.local += 1; });
+    const before = b.session.changes.get();
+    // The notice has left the stream, read; then hera says more of it there, its state alone.
+    await b.session.changed(frame(sample(NOTICE, { seq: 1013, rev: 2, state: "held", stream: null })));
+    const after = { ...told }, count = b.session.changes.get();
+    await b.session.changed(frame(sample(NOTICE, { seq: 1014, rev: 3, state: "marked_read", stream: null })));
+    expect([count - before, b.session.changes.get() - count, told, b.session.stored(NOTICE)?.state]).toEqual([1, 1, after, "marked_read"]);
+  });
+
   // An item its own write took out of the stream, settled there, comes back into the model's rows at once when it is in the stream again (J91: the
   // model holds no arrival back; where the row then stands is the list's own to say, stable.ts).
   it("anItemSettledOutOfTheStreamUnderItsOwnWriteComesBackIntoTheStreamsRows", async () => {

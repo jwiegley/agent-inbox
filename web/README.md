@@ -5522,6 +5522,17 @@ pressed.
   step, at once where hera serves it and else when it comes. A form whose
   answer hera keeps and tries again (J90) is out of the stream, and Next
   goes on from it. The review's tap is an answer as any other.
+- **The screen looks again at every change the session takes**
+  (`InboxSession.changes`). hera's later word of an item that is out of
+  the stream, the reason of the one he answered or the state in which one
+  he marked read settled, moves neither the stream's rows nor the
+  device's marks, which were all the screen looked again by: the line of
+  the item he stayed on, and the pass's last line that counts the askers
+  that still wait, could stand on the word before it. Held by
+  `everyChangeTheSessionTakesIsToldEvenWhereNeitherTheStreamNorTheMarksMove`
+  of `test/core/app/session.test.ts`, and in the browser by
+  `aQuestionMarkedReadIsCountedAtTheEndOfThePass` of `e2e/states.spec.ts`,
+  which failed one run in three in webkit-desktop before it.
 - **The chevrons and J, K are as they were**, and go on from an item he
   acted on without skipping it: a form's question he answered among
   them, whose next step is then his to come back to.

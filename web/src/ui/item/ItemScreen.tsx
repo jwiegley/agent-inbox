@@ -277,8 +277,10 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   useEffect(() => {
     if (current === null) return undefined;
     const refresh = (): void => current.refresh();
+    // Every change the session takes among them (`changes`): hera's later word of an item that is out of the stream, the one he answered here or one
+    // he marked read in this pass, moves neither the stream's rows nor the marks, and the screen reads it all the same.
     const ends = [session.stream.view.subscribe(refresh), session.local.subscribe(refresh), session.purges.subscribe(refresh), app.syncState.subscribe(refresh),
-      session.synced.subscribe(refresh)];
+      session.synced.subscribe(refresh), session.changes.subscribe(refresh)];
     const minute = window.setInterval(refresh, AGE_TICK_MS);
     return () => {
       for (const end of ends) end();
