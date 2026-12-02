@@ -345,13 +345,36 @@ describe("the pairing flow (5.2, 5.4)", () => {
     await flow.pair();
     expect([persistCalls, posts().length]).toEqual([1, 1]);
 
-    // What persist answers changes nothing here, nor does a browser that cannot be asked.
-    const answers: (() => Promise<boolean>)[] = [async () => false, async () => { throw new TypeError("no storage manager"); }];
+    // What persist answers changes nothing here, nor does a browser that cannot be asked, whether its asking rejects or throws.
+    const answers: (() => Promise<boolean>)[] = [async () => false, async () => { throw new TypeError("no storage manager"); }, () => { throw new TypeError("no storage manager"); }];
     for (const persist of answers) {
       await setUp();
       await toConfirm(makeFlow({ persist }));
       expect(posts().length).toBe(1);
     }
+  });
+
+  // John's Firefox asks him whether the site may keep its storage, and answers the page when he does (2026-12-02).
+  it("thePairingIsSentWhileTheBrowserHasNotAnsweredForPersistence", async () => {
+    f.on("POST", "/v1/pair", { status: 202, json: ACCEPTED });
+    f.on("GET", "/v1/sync", PENDING);
+    let asked = 0;
+    let answer: (granted: boolean) => void = () => undefined;
+    const unanswered = makeFlow({
+      persist: () => {
+        asked += 1;
+        return new Promise<boolean>((resolve) => { answer = resolve; });
+      },
+    });
+    await unanswered.offer(CODE);
+    // The tap comes to its wait with the question still open: the key is made, and the pairing is at hera.
+    void unanswered.pair();
+    await settle();
+    expect([asked, made, posts().length, unanswered.step.get()]).toEqual([1, 1, 1, WAITING]);
+    // His answer, when it comes, changes nothing of the pairing.
+    answer(false);
+    await settle();
+    expect([asked, made, posts().length, unanswered.step.get()]).toEqual([1, 1, 1, WAITING]);
   });
 
   // PairingFlowTests.pairsThenWaitsForHera and PairingFlowContractTests.theWaitShowsHerasLineBesideTheCode.
