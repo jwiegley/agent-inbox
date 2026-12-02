@@ -128,6 +128,12 @@ describe("the History's screen as one value: the plan's own cases", () => {
     const footer = "Discord pages today: 142 \u00B7 in the app: 142 \u00B7 menus not read by the scanner: 1";
     const screen = historyScreen(viewOf(FOUR(), { today, footer, line: "Offline \u00B7 last synced 14:20", hasMore: true, loading: true, recent: true }), T0, LA);
     expect([screen.today, screen.footer, screen.line, screen.more, screen.loading, screen.recent]).toEqual([today, footer, "Offline \u00B7 last synced 14:20", true, true, true]);
+    // John's word of 2026-12-02 (things jump around when an update comes): the footer stands under the rows. While the first read is out, no row
+    // held yet and the day's line not known, it is not drawn, where the rows would come and move it down; with a row held, with no read out, and
+    // through a later read of a day that has no row, it stands.
+    expect([historyScreen(viewOf([], { footer, loading: true }), T0, LA).footer, historyScreen(viewOf([], { footer, loading: false }), T0, LA).footer,
+      historyScreen(viewOf(FOUR(), { footer, loading: true }), T0, LA).footer, historyScreen(viewOf([], { footer, today, loading: true }), T0, LA).footer])
+      .toEqual([null, footer, footer, footer]);
   });
 
   // W7's Task 26 (W5's parked `the History stands empty after ten idle

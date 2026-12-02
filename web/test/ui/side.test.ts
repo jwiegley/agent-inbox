@@ -235,6 +235,11 @@ describe("the Fleet's list (S10.1)", () => {
     const [bare] = expand(SessionRow({ row: { ...row, age: null, lastActivityAt: null, last: null, lastGrey: false, lastAsOf: null }, selected: false, timeZone: LA,
       onOpen: () => undefined })) as [El];
     expect([part(bare, "session-age"), part(bare, "session-last"), part(bare, "session-last-as-of")]).toEqual([null, null, null]);
+    // The room of the last line is the row's with the line and without it, so that a line that comes with the on-screen read, or changes, moves no
+    // row under it (John's word of 2026-12-02); the sheet gives it two lines of the row's type, at which a line is cut (sheets.test.ts).
+    const rooms = (row: El): El[] => all([row], (el) => el.props.class === "fleet-last-room");
+    expect([rooms(drawn).length, rooms(bare).length, rooms(bare)[0]?.children, (rooms(drawn)[0]?.children as El[]).map((child) => child.props["data-testid"])])
+      .toEqual([1, 1, [], ["session-last"]]);
   });
 
   it("aStatusThisBuildDoesNotKnowDrawsNoTagAndItsReasonAlone", async () => {

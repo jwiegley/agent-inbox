@@ -160,7 +160,10 @@ export function historyScreen(view: HistoryView, nowMs: number, timeZone: string
     searchLine: search?.type === "failed" ? search.line : null,
     unreadable: unreadable > 0 ? L.itemsCouldNotBeRead(unreadable) : null,
     nothing: results !== null && hasNothing(results) ? L.searchFoundNothing : null,
-    days, pageLine: results?.pageLine ?? null, more: view.hasMore, loading: view.loading, footer: view.footer,
+    // The footer stands under the rows: while the first read is out, no row held yet and the day's line not known, it is not drawn where the rows
+    // will come, to be moved down by them. Once a read has ended it stands through every later one, with rows over it or with none.
+    days, pageLine: results?.pageLine ?? null, more: view.hasMore, loading: view.loading,
+    footer: view.loading && days.length === 0 && view.today === null ? null : view.footer,
     ids: days.flatMap((day) => day.rows.map((row) => row.id)),
   };
 }
