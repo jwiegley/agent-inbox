@@ -5421,6 +5421,40 @@ own phone in five steps, stands since the parity pass under "John's rows"
 (below) as `JW2.1` to `JW2.5`, written there for the production name by his
 decision J55, and has no result yet.
 
+### The idle cover
+
+The coordinator's ruling of 2026-12-01 under J91: "An idle-purged list is
+covered, his tap on the cover only lifts it, and what he then sees is a
+fresh open, sorted, with text. His first tap after a purge must never land
+on a row." The purge of ten idle minutes found nobody at the page: the
+list he comes back to is not the one he left, and his first press is aimed
+at what he remembers.
+
+- **From that purge the list's place holds one control and no row**
+  (`stream-cover`, `Idle for 10 minutes \u00B7 Show the list`;
+  `src/ui/stream/StreamScreen.tsx`, `.stream-cover` of
+  `src/styles/stream.css`): no row, no tool of the list's and no line of
+  it is in the page under it, and the control is most of the window tall,
+  so that a press aimed at any row he remembers finds it. The purge that
+  a hidden page makes puts no cover there: the page's own cover stands
+  then, and the list is opened anew when the page is shown.
+- **His press shows the list anew, and does nothing else.** The cover
+  goes at the press's click, never as its pointer comes down, so that no
+  row is under the pointer while it is down. A key of the list's does the
+  same, and nothing else. What comes is a fresh open as any (above): the
+  list gathers hera's word and its rows' text, and is drawn sorted.
+- **Only the list is covered.** The heading with its count, the freshness
+  line, the navigation and, from 700, the item beside the list stand as
+  they stood; a press there ends the idle spell for the session and
+  leaves the list's cover for his press on the list.
+- **Held by** `anIdlePurgedListIsCoveredAndHisFirstPressOnlyShowsItAnew`
+  of `e2e/stable.spec.ts` in all four projects, which moves the page's
+  clock on ten idle minutes, reads the cover and no row, presses the
+  point where an option of dev-menu's row stood, and reads the list drawn
+  anew with nothing answered and nothing opened; and by
+  `theScreenDrawsTheListAsItStandsAndOpensItAnewOnlyWhereThatIsOwed` of
+  `test/ui/stream.test.ts`, which holds the screen's code to the rule.
+
 ### An item's screen goes on only at Next
 
 The coordinator's ruling of 2026-12-01 under J91, on the pass: "after his

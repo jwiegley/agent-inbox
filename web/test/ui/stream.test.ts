@@ -1419,7 +1419,17 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
   // shown again after it was hidden, and at nothing else.
   it("theScreenDrawsTheListAsItStandsAndOpensItAnewOnlyWhereThatIsOwed", () => {
     expect(text).toContain("const stable = useMemo(() => new StableStream(), [session]);");
-    expect(text.match(/stable\.reopen\(\);/g)).toHaveLength(2);
+    expect(text.match(/stable\.reopen\(\);/g)).toHaveLength(3);
+    // The idle cover (the ruling of 2026-12-01): the purge of ten idle minutes, and no other, puts it in the list's place; it goes at his own press's
+    // click, at a key of the list's, which does nothing else, and when the page is shown again; and while it stands the list draws it and no row.
+    expect(text).toContain("if (under.purges !== purges && session.idled && !hidden) idleCover.current = true;");
+    expect(text).toContain("if (under.hidden && !hidden) idleCover.current = false;");
+    expect(text).toMatch(/const uncover = \(\): void => \{\n\s+if \(!idleCover\.current\) return;\n\s+idleCover\.current = false;\n\s+stable\.reopen\(\);\n\s+refreshed\.value \+= 1;/);
+    expect(text).toMatch(/if \(idleCover\.current\) \{\n\s+uncover\(\);\n\s+return true;\n\s+\}/);
+    expect(text).toMatch(/if \(covered\) \{\n\s+return \(\n\s+<div class="stream" data-testid="stream" data-covered="true" ref=\{list\}>\n\s+<div class="stream-cover">\n\s+<Button variants=\{\["row"\]\} testid="stream-cover" onClick=\{uncover\}>\{L\.listIdle\}<\/Button>/);
+    expect(text).not.toMatch(/onPointerDown=\{uncover\}/);
+    expect(rules(readText("src/styles/stream.css")).filter((rule) => rule.selector.includes("stream-cover")).map((rule) => [rule.selector, rule.decls])).toEqual([
+      [".stream-cover > .btn", { "min-height": "70vh", "justify-content": "center", "text-align": "center", "color": "var(--text-muted)" }]]);
     expect(text).toMatch(/else if \(under\.filter !== view\.filter \|\| under\.purges !== purges \|\| \(under\.hidden && !hidden\)\) \{\n\s+stable\.reopen\(\);/);
     expect(text).toMatch(/const refresh = \(\): void => \{\n\s+stable\.reopen\(\);\n\s+refreshed\.value \+= 1;\n\s+list\.current\?\.closest\("\.scroll"\)\?\.scrollTo\(\{ top: 0 \}\);\n\s+\};/);
     expect(text).toContain('<Button variants={["quiet"]} testid="stream-refresh" onClick={refresh}>{L.refreshList}</Button>');

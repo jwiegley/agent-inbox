@@ -158,6 +158,18 @@
   min-width: 0;
 }
 
+/* The idle cover (J91; the ruling of 2026-12-01): from the purge of ten
+   idle minutes the list's place holds one control and no row, so that his
+   first press after it lands on no row; the press shows the list anew. The
+   control is as tall as most of the window, so that a press aimed at any
+   row he remembers finds it, and reads at its middle. */
+.stream-cover > .btn {
+  min-height: 70vh;
+  justify-content: center;
+  text-align: center;
+  color: var(--text-muted);
+}
+
 /* A question's options (J82): the buttons a tap answers by, under the row's
    lines. They wrap onto as many lines as they need and each keeps to the
    row's width, where its label wraps as a button's does (.btn-label), so
