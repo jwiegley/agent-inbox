@@ -5,7 +5,7 @@ Every row of the native runbooks, the tables of `app/README.md` and of `gateway/
 | Row | Applies | Held by | Note |
 |---|---|---|---|
 | `T40.1` | yes | `e2e/pair.spec.ts#aBrowserPairsAndItsFirstSyncGoesLive`; `e2e/stream.spec.ts#theFixtureStreamShowsAfterPairing` | a browser pairs by its link, the terminal confirms the page's six digits, and the stream of the fixture sessions follows |
-| `T40.2` | yes | `e2e/item.spec.ts#anOptionTapIsHeldThenRecordedAndThePaneMovesOn`; `e2e/item.spec.ts#anUndoInsideTheHoldSendsNothing` | |
+| `T40.2` | yes | `e2e/item.spec.ts#anOptionTapIsHeldThenRecordedAndThePaneGoesOnOnlyAtNext`; `e2e/item.spec.ts#anUndoInsideTheHoldSendsNothing` | |
 | `T40.3.1` | part | `e2e/spikes/s1-key.spec.ts#aNonExtractableKeySurvivesAReloadAndARelaunchAndHeraVerifiesIt`; `e2e/pair.spec.ts#aReloadKeepsThePairing`; `e2e/zzzz-restart.spec.ts#aPairedPageNeverReadsUnpairedAcrossARestart`; `john:J8.8` | there is no reinstall: the key's life is the browser's storage (5.4). A reload, a relaunch and a restart of hera are held; a tab left for a week is John's row |
 | `T40.3.2` | no | - | no Secure Enclave: the key is the browser's own, made non-extractable (5.1, 5.5) |
 | `T40.3.3` | no | - | no profile and no build that expires (section 8, "Not carried over") |

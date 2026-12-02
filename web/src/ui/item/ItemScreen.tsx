@@ -202,6 +202,21 @@ function pressed(event: MouseEvent): HTMLElement | null {
   return event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
 }
 
+// Next's room at the foot band's end (item.css, `.item-next`; the ruling on
+// the pass of 2026-12-01): there on every item, with a Next in it only where
+// the model offers one (`ItemView.next`), so that Next stands at one place
+// where no option of any item can be, and nothing moves when it comes or
+// goes. Its press is the model's `next` and nothing else. A notice's Next
+// marks the notice read, a write: it is drawn waiting, `busy`, while the
+// screen's controls wait. Any other only goes on, and waits for nothing.
+export function NextRoom({ offered, busy, onNext }: { offered: boolean; busy: boolean; onNext: () => void }): VNode {
+  return (
+    <div class="item-next" data-testid="next-room">
+      {offered && <Button variants={["primary"]} testid="band-next" busy={busy} onClick={onNext}>{L.next}</Button>}
+    </div>
+  );
+}
+
 export function ItemScreen(props: ItemScreenProps): VNode {
   const { app, session, tag, pass, now, timeZone } = props;
   const model = useSignal<ItemScreenModel | null>(null);
@@ -702,8 +717,8 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     },
     pane,
     notAQuestion: () => void current?.markRead(true),
-    // A notice's Next marks it read and goes on (S8.3); any other bar's goes on from an item that takes no answer.
-    next: () => void (screen?.bar.type === "notice" ? current?.markRead(false) : current?.next()),
+    // Next is the foot band's on an item's screen (`item-next`, below), where no option of any item can be: the bar is handed none, and draws none.
+    next: null,
     showNewVersion: () => current?.takeNewVersion(),
     // Try again and Answer differently, of the notice of an answer that was not delivered (C8.21; J90): the bar waits while hera is asked.
     redeliver: (act) => void during(async () => current?.redeliver(act)),
@@ -745,14 +760,16 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     }
   };
 
-  const offered = screen !== null && offersContext(screen.bar, short.value);
+  // The bar he pressed on, while the screen keeps it in place (`ItemView.kept`): the panel's layout is that bar's still, its Context button with it.
+  const kept = view?.kept ?? null;
+  const offered = screen !== null && offersContext(kept === null ? screen.bar : kept.bar, short.value);
   const front = offered && contextFront.value;
   const endLine = view?.endLine ?? null;
   // The panel, pinned under what scrolls or, where the item is one page, the last part of it. The context behind or in
   // front of its button has the pane's own layout, and no page.
   const paged = flow.value && !offered;
   const panel = screen === null ? null
-    : <Panel screen={screen} armedKey={view?.armedKey ?? null} contextOffered={offered} contextFront={front} busy={holds} collapsed={null} actions={actions} headed />;
+    : <Panel screen={screen} armedKey={view?.armedKey ?? null} contextOffered={offered} contextFront={front} busy={holds} collapsed={null} actions={actions} headed kept={kept} />;
   return (
     <div class="item" data-testid="item" data-item={shownId ?? undefined} data-bar={screen?.bar.type} data-positron={flag(positron)}
       data-context-behind={flag(offered && !front)} data-context-front={flag(front)} data-flow={flag(paged)} ref={root} onPointerDown={touched}>
@@ -760,7 +777,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         menu={screen === null ? [] : itemMenu(screen.item)} menuOpen={menuShown} onMenu={toggleMenu} busy={holds} onAct={act} inspector={props.inspector} />
       {props.pinned}
       <div key={shownId ?? "none"} class={screen === null ? "scroll scroll--last item-scroll" : "scroll item-scroll"} ref={scroller} onScroll={scrolled}>
-        {screen !== null && <Context screen={screen} timeZone={timeZone} origin={location.origin} onSession={asker} captureOpen={shownId !== null && captureOf.value === shownId}
+        {screen !== null && <Context screen={screen} keptBar={kept?.bar ?? null} timeZone={timeZone} origin={location.origin} onSession={asker} captureOpen={shownId !== null && captureOf.value === shownId}
           onCapture={() => { captureOf.value = captureOf.value === shownId ? null : shownId; }} />}
         {/* One page: the panel after the context, in what scrolls. */}
         {screen !== null && paged && panel}
@@ -772,6 +789,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         )}
       </div>
       {screen !== null && !paged && panel}
+      <NextRoom offered={view?.next === true} busy={screen?.bar.type === "notice" && holds} onNext={() => current?.next()} />
       {drawSheet()}
     </div>
   );
