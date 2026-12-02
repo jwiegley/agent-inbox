@@ -7,6 +7,15 @@
 // ends, unless a newer one replaced it. A refusal's line is given to `show`
 // as the gateway wrote it.
 //
+// The notice and the undo strip stand in the one row of the foot band (J95),
+// and the strip's Undo is never covered (the coordinator's ruling of
+// 2026-12-01: "the strip wins"). While a strip offers its Undo the board
+// gives way (`yieldTo`): it shows nothing, and the notice it had, or the one
+// it is given meanwhile, waits. When the Undo has gone the notice that
+// waits is shown, a success for four seconds of its own from then. One
+// notice waits at the most, the latest, as one is shown at the most; a
+// condition that ends while its notice waits takes it away unseen.
+//
 // What is never given to the board is every caller's rule (12.2): an outcome
 // that has a home (the strip, a message's delivery line, a field's status
 // line) is drawn there, and not repeated here.
@@ -31,6 +40,9 @@ export class NoticeBoard {
   readonly #clearTimeout: (id: unknown) => void;
   // The timer of the success shown, while there is one.
   #lapse: { readonly id: unknown } | null = null;
+  // Whether the board gives way to the strip's Undo, and the notice that waits meanwhile.
+  #yielding = false;
+  #waiting: NoticeView | null = null;
 
   constructor(deps: { setTimeout: (fn: () => void, ms: number) => unknown; clearTimeout: (id: unknown) => void }) {
     this.#setTimeout = deps.setTimeout;
@@ -49,22 +61,49 @@ export class NoticeBoard {
     return () => this.#remove(shown);
   }
 
-  // Removes whatever is shown.
+  // Removes whatever is shown, and whatever waits.
   clear(): void {
+    this.#waiting = null;
     this.#replace(NONE);
   }
 
-  // Puts a notice in place of whatever is shown, and gives the view it is shown as.
+  // The strip offers its Undo, `on`, or offers it no more: while it does the
+  // board shows nothing, and the notice it showed waits with whatever it is
+  // given; afterwards the notice that waits is shown, as a notice just given.
+  yieldTo(on: boolean): void {
+    if (on === this.#yielding) return;
+    this.#yielding = on;
+    if (on) {
+      const shown = this.view.get();
+      if (shown.text === null) return;
+      this.#waiting = shown;
+      this.#replace(NONE);
+      return;
+    }
+    const waited = this.#waiting;
+    this.#waiting = null;
+    if (waited !== null) this.#shows(waited);
+  }
+
+  // Puts a notice in place of whatever is shown, or of whatever waits while the board gives way, and gives the view it is shown as.
   #put(text: string, tone: Tone): NoticeView {
     const shown: NoticeView = { text, tone };
-    this.#replace(shown);
-    if (tone === "success") this.#lapse = { id: this.#setTimeout(() => this.#remove(shown), SUCCESS_LAPSE_MS) };
+    if (this.#yielding) this.#waiting = shown;
+    else this.#shows(shown);
     return shown;
   }
 
-  // Removes `shown` if it is still the notice shown; a newer one stays. A
-  // success that lapses is removed by its own timer, which has run by then.
+  // Shows `shown` in place of whatever is shown; a success lapses four seconds from now.
+  #shows(shown: NoticeView): void {
+    this.#replace(shown);
+    if (shown.tone === "success") this.#lapse = { id: this.#setTimeout(() => this.#remove(shown), SUCCESS_LAPSE_MS) };
+  }
+
+  // Removes `shown` if it is still the notice shown, or the one that waits;
+  // a newer one stays. A success that lapses is removed by its own timer,
+  // which has run by then.
   #remove(shown: NoticeView): void {
+    if (this.#waiting === shown) this.#waiting = null;
     if (this.view.get() === shown) this.#replace(NONE);
   }
 

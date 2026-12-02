@@ -146,6 +146,64 @@ describe("the notice board (4.9)", () => {
   });
 
   // The board is core's: it names no timer of the browser's, and takes the two it is given.
+  // The ruling of 2026-12-01: the strip's Undo is never covered. While the strip offers it the board gives way, and the notice waits.
+  it("theBoardGivesWayToTheStripsUndoAndShowsTheNoticeThatWaitedOnceItHasGone", async () => {
+    // A notice shown when the Undo comes waits, and is shown again afterwards as it was.
+    board.show("Offline", "warning");
+    const shown = board.view.get();
+    board.yieldTo(true);
+    expect(board.view.get()).toEqual(NONE);
+    board.yieldTo(true);
+    board.yieldTo(false);
+    expect(board.view.get()).toBe(shown);
+    board.yieldTo(false);
+    expect(board.view.get()).toBe(shown);
+    board.clear();
+
+    // A notice given while the Undo stands waits too: the latest alone, and a success has its four seconds from the moment it shows.
+    board.yieldTo(true);
+    board.show("First", "neutral");
+    board.show("Copied", "success");
+    await clock.advance(10 * SUCCESS_LAPSE_MS);
+    expect(board.view.get()).toEqual(NONE);
+    board.yieldTo(false);
+    expect(board.view.get()).toEqual({ text: "Copied", tone: "success" });
+    await clock.advance(SUCCESS_LAPSE_MS - 1);
+    expect(board.view.get().text).toBe("Copied");
+    await clock.advance(1);
+    expect(board.view.get()).toEqual(NONE);
+
+    // A success that was showing when the Undo came is not lapsed behind it: its timer went, and it has four seconds anew afterwards.
+    board.show("Copied", "success");
+    await clock.advance(SUCCESS_LAPSE_MS - 1);
+    board.yieldTo(true);
+    await clock.advance(SUCCESS_LAPSE_MS);
+    board.yieldTo(false);
+    expect(board.view.get().text).toBe("Copied");
+    await clock.advance(SUCCESS_LAPSE_MS);
+    expect(board.view.get()).toEqual(NONE);
+
+    // A condition that ends while its notice waits takes it away unseen; one that ends another's leaves the one that waits.
+    board.yieldTo(true);
+    const end = board.showWhile("hera is busy", "warning");
+    end();
+    board.yieldTo(false);
+    expect(board.view.get()).toEqual(NONE);
+    board.yieldTo(true);
+    const older = board.showWhile("hera is busy", "warning");
+    board.show("Not sent", "neutral");
+    older();
+    board.yieldTo(false);
+    expect(board.view.get()).toEqual({ text: "Not sent", tone: "neutral" });
+
+    // Clear removes what waits as well as what is shown.
+    board.yieldTo(true);
+    board.show("Waiting", "neutral");
+    board.clear();
+    board.yieldTo(false);
+    expect(board.view.get()).toEqual(NONE);
+  });
+
   it("theBoardKeepsTimeByWhatItIsGivenAlone", () => {
     const calls: unknown[][] = [];
     const given = new NoticeBoard({

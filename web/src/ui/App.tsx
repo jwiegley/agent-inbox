@@ -661,6 +661,21 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
     };
   }, [session, notices]);
 
+  // The undo strip's Undo is never covered (the ruling of 2026-12-01: the
+  // strip wins the foot band's one row): while the flow's strip offers its
+  // Undo the notice board gives way, and the notice that waits is shown once
+  // the Undo has gone (`NoticeBoard.yieldTo`).
+  useEffect(() => {
+    if (session === null) return undefined;
+    const heed = (strip: { undoable: boolean } | null): void => notices.yieldTo(strip !== null && strip.undoable);
+    heed(session.flow.strip.get());
+    const unsubscribe = session.flow.strip.subscribe(heed);
+    return () => {
+      unsubscribe();
+      notices.yieldTo(false);
+    };
+  }, [session, notices]);
+
   const phase = signalOf(app.phase).value;
   const step = signalOf(app.pairing.step).value;
   // The pairing screens stand while the page is unpaired, and over a paired
