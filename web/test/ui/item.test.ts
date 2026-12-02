@@ -996,7 +996,10 @@ describe("the frame's place for the item (3.2)", () => {
   // menu.
   it("theScreenResolvesItsTagMakesOneModelAndWritesNoHistoryOfItsOwn", () => {
     const text = readText("src/ui/item/ItemScreen.tsx");
-    expect(text).toContain("void session.resolveTag(tag).then((result) => {");
+    // The model of an item the session holds is made as the drawing is committed, before the browser paints it, and of any other tag once the cache or
+    // hera has answered (John's word of 2026-12-02: made in an effect after the paint, it left a painted frame and more of the screen with no item).
+    expect(text).toContain("  useLayoutEffect(() => {\n    let gone = false;\n    let made: ItemScreenModel | null = null;\n    const opens = (result: OpenResult): void => {");
+    expect(text).toContain("    const held = session.heldTag(tag);\n    if (held !== null) opens(held);\n    else void session.resolveTag(tag).then(opens);");
     // The line of a link that opens nothing is core's (`linkLine`): hera's own where hera refused the link for its rate (W7's Task 14).
     expect(text).toContain("session.line.set(linkLine(result));");
     expect(text).not.toContain("L.offlineThatItemOpens");
@@ -1408,8 +1411,12 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     // No layout effect of the screen's moves the focus to an armed answer, as one did. The screen has one layout effect, which tells the page what is in front
     // as its drawing is committed (the fix wave's Task 54, held by keys.test.ts) and holds no focus: it is the whole of what the file says of such effects.
     // The file names the hook where it is imported, in that one effect, which is held here whole, and in the one that reads the screen's heights for its layout as
-    // one page (itemFit.ts; John's word of 2026-11-30), which reads and moves no focus either.
-    expect(text.match(/useLayoutEffect/g)).toHaveLength(3);
+    // one page (itemFit.ts; John's word of 2026-11-30), which reads and moves no focus either. And in a third, which makes the model of an item the session
+    // holds as the drawing is committed (John's word of 2026-12-02; theScreenResolvesItsTagMakesOneModelAndWritesNoHistoryOfItsOwn above), and names no
+    // focus: the file's own moves of the focus are the pass's and the menu's, each in an effect after the paint.
+    expect(text.match(/useLayoutEffect/g)).toHaveLength(4);
+    const making = text.slice(text.indexOf("  useLayoutEffect(() => {\n    let gone = false;"), text.indexOf("}, [app, session, tag, pass, now, timeZone, model]);"));
+    expect([making.length > 0, /focus/.test(making)]).toEqual([true, false]);
     expect(text).toContain("  useLayoutEffect(fit);\n");
     expect(readText("src/ui/item/itemFit.ts")).not.toMatch(/focus|scrollTo\(|scrollTop\s*=/);
     expect(text).toContain('import { useEffect, useLayoutEffect, useMemo, useRef } from "preact/hooks";');
