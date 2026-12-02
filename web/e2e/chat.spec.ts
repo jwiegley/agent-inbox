@@ -324,10 +324,10 @@ test("row7AProseQuestionsChat", async ({ fresh }) => {
 });
 
 // A send that hera refuses with a switch's 503, the answer the test's own: the path's pause for a router that
-// changed (C11.1's `router_drift`), as hera words it (John's item of 2026-11-30). Its reason reads whole by the
+// changed (C11.1's `router_drift`), as hera words it since J99 (vocab.py's REFUSALS). Its reason reads whole by the
 // field, the field keeps the text, and since the pause does not end by itself the reason stands there with Send off,
 // in this chat and in the next one opened, before a word is typed.
-const DRIFT_REASON = "Answers paused on conductor until you approve the refresh.";
+const DRIFT_REASON = "This cannot be sent from the inbox: the director's router is not approved on hera. Use the session's terminal.";
 const UNAVAILABLE_LINE = "Failed to load resource: the server responded with a status of 503 (Service Unavailable)";
 
 test("aSendHeraRefusesReadsItsReasonByTheField", async ({ fresh, guard }, info) => {

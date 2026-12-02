@@ -1003,8 +1003,8 @@ describe("one session for a pairing: what the flow, the stream and the log are t
     const answerId = String(bodiesTo(b.f, answerOf(STQ))[0]!.answer_id);
     const letter = (seq: number, state: string, text: string): Item => sample(STQ, { seq, rev: seq - 1000, state: "answered", stream: null,
       answer: answerOfDevice(answerId, { state, code: null, text, at: null }, { path: "screen", choice: "A" }) });
-    await b.session.changed(frame(letter(1013, "sent", "Sent \u00B7 the steward applies it at its next turn")));
-    expect([sending(b), b.session.flow.strip.get()?.text]).toEqual([[], "Sent \u00B7 the steward applies it at its next turn"]);
+    await b.session.changed(frame(letter(1013, "sent", "Sent to ingest-steward")));
+    expect([sending(b), b.session.flow.strip.get()?.text]).toEqual([[], "Sent to ingest-steward"]);
     await b.clock.advance(2_000);
     b.session.tick(b.clock.now());
     expect(b.session.flow.strip.get()).toBeNull();

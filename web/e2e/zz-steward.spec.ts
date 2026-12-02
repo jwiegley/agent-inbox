@@ -55,7 +55,9 @@ const STEWARD_WAIT_MS = 60_000;
 // How long the test looks for a request that must not have gone.
 const NOTHING_SENT_MS = 2_000;
 // hera's receipts for a steward's answer (C11.2): typed to the steward, and applied by it.
-const SENT = "Sent \u00B7 the steward applies it at its next turn", APPLIED = "\u2713 Applied";
+// hera's receipts of a steward's answer since its ruling of 2026-12-02 (vocab.py's RECEIPTS): `Sent to <steward>` once the session's record shows
+// the typed line, and then the steward's own word for it where that comes, `Sent to <steward>, recorded as D-n`, or `Applied`.
+const SENT = "Sent to dev-steward", APPLIED = /^(?:\u2713 Applied|Sent to dev-steward, recorded as D-\d+)$/;
 // How long after an Undo the steward's pane is read again: longer than the hold that was undone.
 const AFTER_UNDO_MS = 8_000;
 // A test that pairs a device of its own, and answers the steward's question and undoes it more than once.
@@ -430,10 +432,10 @@ test("theStewardsQuestionFromMoreToApplied", async ({ page, profile }, info) => 
   await expect.poll(() => seen.responses("POST", write("answer")).map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
   expect(seen.bodies("POST", write("answer")).map((body) => [member(body, "choice"), member(body, "condition")])).toEqual([["A", CONDITION]]);
   await expect(sheet).toHaveCount(0);
-  await expect.poll(async () => (await lines()).at(-1), { message: "the strip's last line", timeout: STEWARD_WAIT_MS }).toBe(APPLIED);
+  await expect.poll(async () => (await lines()).at(-1), { message: "the strip's last line", timeout: STEWARD_WAIT_MS }).toMatch(APPLIED);
   const read = await lines();
   expect(read, "the strip read hera's receipt for the send before the one for its outcome").toContain(SENT);
-  expect(read.indexOf(SENT)).toBeLessThan(read.indexOf(APPLIED));
+  expect(read.indexOf(SENT)).toBeLessThan(read.findIndex((one) => APPLIED.test(one)));
   await expect(line).toHaveText(APPLIED);
 });
 
@@ -675,9 +677,10 @@ test("aLetterChosenOnAQuestionThatChangedIsNotKept", async ({ fresh }, info) => 
 // of test/core/side/panels.test.ts holds the same in core): a steward's question answered in place on its
 // steward's detail. The steward asks again; on its detail of the Fleet the letter A is tapped on the panel of the
 // new question, one answer, by the path `screen`, with no condition, which hera takes. The page's strip, which
-// stands over the detail, reads hera's receipt for the send and then the one for its outcome, `Sent` and then
-// `Applied`; and the panel's own bar says where the answer is: hera's `Sent` once the letter is typed, and hera's
-// line of the answered question once the steward has applied it, with nothing between the two. The fleet's drop,
+// stands over the detail, reads hera's receipt for the send and then the one for its outcome, `Sent to dev-steward`
+// and then `Sent to dev-steward, recorded as D-n` or `Applied`; and the panel's own bar says where the answer is:
+// hera's line of the answered question, which since 2026-12-02 is answered once the letter is typed, with hera's
+// `Sent` before it where the panel caught it. The fleet's drop,
 // when the test ends, finds no question open: the letter closed it. A device of the test's own, under no hold.
 test("sentThenAppliedShowsOnAStewardsDetailPanel", async ({ fresh }, info) => {
   test.skip(info.project.name !== "chromium-desktop", "the last project alone, behind the tests that spend dev-1: the fleet asks the steward's question again only while none is open");
@@ -701,15 +704,18 @@ test("sentThenAppliedShowsOnAStewardsDetailPanel", async ({ fresh }, info) => {
     await expect.poll(() => seen.responses("POST", answer).map((taken) => taken.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
     expect(seen.bodies("POST", answer).map((body) => [member(body, "choice"), member(body, "condition"), member(body, "path")])).toEqual([["A", null, "screen"]]);
     // The strip reads `Sent`, and then `Applied`.
-    await expect.poll(async () => (await strip()).at(-1), { message: "the strip's last line", timeout: STEWARD_WAIT_MS }).toBe(APPLIED);
+    await expect.poll(async () => (await strip()).at(-1), { message: "the strip's last line", timeout: STEWARD_WAIT_MS }).toMatch(APPLIED);
     const read = await strip();
     expect(read, "the strip read hera's receipt for the send before the one for its outcome").toContain(SENT);
-    expect(read.indexOf(SENT)).toBeLessThan(read.indexOf(APPLIED));
-    // And the panel's bar, but for the answer on its way: hera's `Sent`, and after it nothing but hera's line of the
-    // answered question, which the panel reads where it still stands once the steward has applied the letter.
+    expect(read.indexOf(SENT)).toBeLessThan(read.findIndex((one) => APPLIED.test(one)));
+    // And the panel's bar, but for the answer on its way. Since hera's ruling of 2026-12-02 the question is answered
+    // the moment the session's record shows the typed line, so the panel reads hera's line of the answered question
+    // at once, where it still stands; hera's `Sent` may stand there for a moment before it, and nothing else does.
     const lines = (await bar()).filter((line) => line !== SENDING_A);
-    expect(lines.slice(0, 1), "the panel read hera's receipt for the send").toEqual([SENT]);
-    expect(lines.slice(1), "what the panel read after it").toEqual(lines.length > 1 ? [expect.stringMatching(ANSWERED_A)] : []);
+    const answered = lines.filter((one) => ANSWERED_A.test(one));
+    expect(lines.filter((one) => one !== SENT && !ANSWERED_A.test(one)), "what the panel read besides hera's receipt and its line of the answered question").toEqual([]);
+    expect(answered.length, "hera's line of the answered question, on the panel: " + JSON.stringify(lines)).toBeGreaterThan(0);
+    if (lines.includes(SENT)) expect(lines.indexOf(SENT), "hera's receipt for the send stands before the answered question's line").toBe(0);
     await expect(detail).toHaveAttribute("data-steward", STEWARD);
     expect(itemWrites(seen), "one tap, one write").toHaveLength(1);
   } finally {

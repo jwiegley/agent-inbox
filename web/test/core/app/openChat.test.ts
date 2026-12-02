@@ -89,8 +89,11 @@ describe("the one opener of a chat asked from a list (W7, Task 25)", () => {
       // An item whose Chat types into its session is no such call: refused before anything is sent, with the escape's own line.
       const sent = b.posts(b.chatOf);
       const typed: Item = { ...b.item, escapes: { ...b.item.escapes, chat: { enabled: true, via: "router-chat", reason: null } } };
-      expect(await openChatFromList(b.session, { item: typed, sessionId: null, from }), from).toEqual({ chatId: null, tag: null, line: "The inbox cannot answer this yet: the director's router is not approved" });
-      expect([b.posts(b.chatOf), b.session.line.get(), b.asked], from).toEqual([sent, "The inbox cannot answer this yet: the director's router is not approved", []]);
+      // Where the item is answered, in hera's words for it, of the item's own session and host.
+      const atTerminal = "Answer at the terminal: " + String(typed.asker.title) + " on " + typed.asker.host;
+      expect(typed.asker.title, "the item names its session").not.toBeNull();
+      expect(await openChatFromList(b.session, { item: typed, sessionId: null, from }), from).toEqual({ chatId: null, tag: null, line: atTerminal });
+      expect([b.posts(b.chatOf), b.session.line.get(), b.asked], from).toEqual([sent, atTerminal, []]);
       // The lines of a chat whose path cannot be had, each as the session gives it; the chat was opened, so the correction is told.
       for (const line of NO_PATH) {
         const lost = await bench({ tag: () => Promise.resolve({ tag: null, line }) });

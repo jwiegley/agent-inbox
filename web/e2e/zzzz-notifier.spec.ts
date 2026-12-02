@@ -148,7 +148,7 @@ const RESET_AT_THE_TERMINAL = "Reset it at hera's terminal: agent-inbox breaker 
 const BREAKER_LINE = "Answers paused: too many in a short time. Reset it at hera's terminal: agent-inbox breaker reset.";
 const UNAVAILABLE_LINE = "Failed to load resource: the server responded with a status of 503 (Service Unavailable)";
 // hera's receipts for a steward's letter on its way and typed (C11.2), and the name, on a page's `window`, of what the recorder of a panel's lines keeps.
-const SENDING_A = "Sending A", SENT = "Sent \u00B7 the steward applies it at its next turn";
+const SENDING_A = "Sending A", SENT = "Sent to dev-steward";
 const PANEL_LINES = "e2eNotifierPanelLines";
 // The declared question of dev-prose, and the reply that the phone gives it.
 const CANARY = "Which host takes the canary?";

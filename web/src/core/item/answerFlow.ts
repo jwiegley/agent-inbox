@@ -198,7 +198,7 @@ import { formatWireTime, parseWireTime } from "../wire/time";
 import type { HoldAccepted } from "../wire/writes";
 import { deviceCanAct } from "./canAct";
 import type { Shown } from "./copies";
-import { chatAction, replyAction } from "./escapeAction";
+import { atTheTerminal, chatAction, replyAction } from "./escapeAction";
 import { conditionRefusal, looksLikeCommand, replyRefusal, replyRefusalOn } from "./replyText";
 import type { SheetDraft, SheetForm } from "./sheetDraft";
 import { AFTER_HOLD_MS, OUTCOME_MS, withoutUndo } from "./strip";
@@ -442,10 +442,11 @@ function withheldLineOf(item: Item, compose: (of: Item) => string): string | nul
   return item.positron && !item.withheld ? compose(withheldForm(item)) : null;
 }
 
-// Why an escape is not the call's that was asked of it (C1.2): its `reason`
-// when hera disabled it with one, else `Needs the pane for now`.
-function notCarried(escape: Escape | null): string {
-  return escape !== null && !escape.enabled && escape.reason !== null ? escape.reason : L.needsThePaneForNow;
+// Why an escape of `item` is not the call's that was asked of it (C1.2): its
+// `reason` when hera disabled it with one, else where the item is answered
+// (atTheTerminal).
+function notCarried(item: Item, escape: Escape | null): string {
+  return escape !== null && !escape.enabled && escape.reason !== null ? escape.reason : atTheTerminal(item);
 }
 
 // The answer `path` a text of `form` is recorded under (C3.3).
@@ -1050,7 +1051,7 @@ export class AnswerFlow {
   // flow (`This device was revoked.`); an item that holds a value this build
   // does not know (`Answer in the pane.`); an item whose Reply is not enabled
   // via `router-text` or `native-text`, with the escape's `reason` when hera disabled it with
-  // one, else `Needs the pane for now`, so that a steward's letter, whose
+  // one, else where the item is answered, so that a steward's letter, whose
   // condition travels on the answer call, never goes by this one; an item
   // the device cannot act on or digest (`Answer in the pane.`); a text
   // `replyRefusalOn` refuses, a typed answer into a session's own question
@@ -1090,7 +1091,7 @@ export class AnswerFlow {
   async reply(shown: Shown<Item>, text: string): Promise<FlowResult> {
     const item = shown.item;
     const kept = { text, form: "reply" } as const;
-    const escape = replyAction(item) === "textSheet" ? null : notCarried(item.escapes.reply);
+    const escape = replyAction(item) === "textSheet" ? null : notCarried(item, item.escapes.reply);
     const tap = this.#changing(() => this.#dialogTap(item, "reply", kept, text, escape, (of) => L.replied(shownTitle(of)), replyRefusalOn(item, text)));
     if (tap.type === "done") return tap.result;
     const { write, covered, holdMs } = tap;
@@ -1114,7 +1115,7 @@ export class AnswerFlow {
   // but for the escape: an item whose Chat is not enabled via `router-chat`
   // or `no-then-chat`, or a `text` that does not fit its via, a text for
   // `router-chat`, is refused with the escape's `reason` when hera disabled
-  // it with one, else `Needs the pane for now`; and only a No, then chat's
+  // it with one, else where the item is answered; and only a No, then chat's
   // text is judged by `replyRefusal`. A text given is kept in `sheetDrafts`,
   // of the form `noThenChat`, as a Reply's is, on every refusal but a closed
   // flow's, whatever the item's via now is, and goes under the same message
@@ -1139,7 +1140,7 @@ export class AnswerFlow {
     const item = shown.item;
     const noThenChat = item.escapes.chat?.via === "no-then-chat";
     const action = chatAction(item), carried = action === "heldChat" || action === "noThenChatSheet";
-    const escape = carried ? (!noThenChat && text !== null ? L.needsThePaneForNow : null) : notCarried(item.escapes.chat);
+    const escape = carried ? (!noThenChat && text !== null ? atTheTerminal(item) : null) : notCarried(item, item.escapes.chat);
     const kept = text === null ? null : { text, form: "noThenChat" } as const;
     const line = (of: Item): string => (noThenChat ? L.noThenChatHeld(shownTitle(of)) : L.chatHeld(shownTitle(of)));
     const notHeld = (result: FlowResult): HeldChat => ({ result, chatId: null, asksCommand: false });
@@ -1164,13 +1165,13 @@ export class AnswerFlow {
   // nothing is held: there is no hold, no Undo, no strip and no mark, and the
   // line of a refusal is the screen's that asked. An item whose Chat is not
   // such a one is refused before anything is sent, with the escape's `reason`
-  // when hera disabled it with one, else `Needs the pane for now`. hera's
+  // when hera disabled it with one, else where the item is answered. hera's
   // refusal is its `error.reason`, as it stands; a call that gets no answer,
   // or one that cannot be read, is `Offline`.
   async openChat(item: Item): Promise<OpenedChat> {
     if (this.#closed) return refused(L.deviceRevoked);
     const action = chatAction(item);
-    if (action !== "openChat" && action !== "ownChat") return refused(notCarried(item.escapes.chat));
+    if (action !== "openChat" && action !== "ownChat") return refused(notCarried(item, item.escapes.chat));
     const reply = await this.call(() => openChatCall(item.id));
     switch (reply.type) {
       case "accepted":

@@ -28,7 +28,7 @@ import { digestOfItem } from "../../../src/core/digest";
 import { historyActions } from "../../../src/core/history/days";
 import { answerBar, offersContext, offlineLine, optionButtons, standsUnderTheScroll, typeSizeFor } from "../../../src/core/item/answerBar";
 import type { AnswerBar, EscapeButton, OptionButton, TypeSize } from "../../../src/core/item/answerBar";
-import { chatAction, replyAction } from "../../../src/core/item/escapeAction";
+import { atTheTerminal, chatAction, replyAction } from "../../../src/core/item/escapeAction";
 import { headerLines } from "../../../src/core/item/headerLine";
 import { collapsedPanel, itemScreen, optionsReason, shownScreen } from "../../../src/core/item/itemScreen";
 import type { ItemScreen, ShownScreen } from "../../../src/core/item/itemScreen";
@@ -82,8 +82,13 @@ const NOTICE = "page:0123456789abcdef0123456789abcdef", ANSWERED = "qna:e1e2e3e4
 const NOT_READY_LINE = "Answer in the pane or on Discord: the steward has not read the app's label yet";
 const PANE_LINE = "Needs the pane until the router can answer this dialog";
 const PANE_FOR_NOW = "Needs the pane for now";
-// The reason the client itself gives an escape that hera enables and this app does not carry (lines.ts, needsThePaneForNow), in the words hera now serves for the same.
-const NOT_CARRIED = "The inbox cannot answer this yet: the director's router is not approved";
+// The reason the client itself gives an escape that hera enables and this app does not carry: where the item is answered, in the words hera
+// serves for the same (lines.ts, needsThePaneForNow; vocab.py's at_terminal), which name the item's own session and host. A table's row says
+// NOT_CARRIED, and `toldOf` puts the item's own line in its place.
+const NOT_CARRIED = "\u0000where the item is answered";
+function toldOf(expected: EscapeButton | null, of: Item): EscapeButton | null {
+  return expected !== null && expected.reason === NOT_CARRIED ? { ...expected, reason: "Answer at the terminal: " + String(of.asker.title) + " on " + of.asker.host } : expected;
+}
 const ZEROS = "0".repeat(64);
 
 // The item `id` of stream-basic, and its routine poll with three enabled
@@ -751,8 +756,8 @@ describe("ItemScreenContractTests.swift", () => {
       [escape(false, null), escapeButton("Reply", false, null)],
     ];
     for (const [given, expected] of table) {
-      expect(panel(bar(escaping(poll(), { reply: given })))?.reply, JSON.stringify(given)).toEqual(expected);
-      expect(panel(bar(escaping(sample(READY), { reply: given })))?.reply, "a steward's " + JSON.stringify(given)).toEqual(expected);
+      expect(panel(bar(escaping(poll(), { reply: given })))?.reply, JSON.stringify(given)).toEqual(toldOf(expected, poll()));
+      expect(panel(bar(escaping(sample(READY), { reply: given })))?.reply, "a steward's " + JSON.stringify(given)).toEqual(toldOf(expected, sample(READY)));
     }
     // A reply by the conductor, or by a way this build does not know, is a
     // value outside reply's list (C1.2), so the whole item needs the pane.
@@ -761,7 +766,13 @@ describe("ItemScreenContractTests.swift", () => {
       expect(bar(escaping(poll(), { reply: given })), via).toEqual({ type: "needsPane", reason: "Answer at the terminal." });
       expect(bar(escaping(sample(READY), { reply: given })), "a steward's " + via).toEqual({ type: "needsPane", reason: "Answer at the terminal." });
     }
-    expect(L.needsThePaneForNow).toBe(NOT_CARRIED);
+    // The line names the session and its host, as hera's does; a Positron item's session is not named, and hera's own line on the item is shown as it is.
+    expect([poll().asker.title, poll().asker.host, toldOf(escapeButton("Reply", false, NOT_CARRIED), poll())?.reason]).toEqual(["ares-pipeline", "hera", "Answer at the terminal: ares-pipeline on hera"]);
+    expect(L.needsThePaneForNow(poll().asker.title, poll().asker.host)).toBe("Answer at the terminal: ares-pipeline on hera");
+    expect(panel(bar(escaping({ ...poll(), positron: true }, { reply: escape(true, "discussion") })))?.reply?.reason).toBe("Answer at the terminal: the session on hera");
+    const served = "Answer at the terminal: ares-pipeline on clio";
+    expect([atTheTerminal(poll()), atTheTerminal({ ...poll(), positron: true }), atTheTerminal({ ...poll(), marks: { ...poll().marks, needs_pane: served } })]).toEqual([
+      "Answer at the terminal: ares-pipeline on hera", "Answer at the terminal: the session on hera", served]);
   });
 
   // John's word of 2026-11-30, from the live page: on an item whose Reply is live for a typed answer (C8.19), hera's
@@ -794,7 +805,7 @@ describe("ItemScreenContractTests.swift", () => {
       [escape(false, "conductor"), escapeButton("Chat", false, null)],
     ];
     for (const [given, expected] of table)
-      expect(panel(bar(escaping(sample(YESNO), { chat: given })))?.chat, JSON.stringify(given)).toEqual(expected);
+      expect(panel(bar(escaping(sample(YESNO), { chat: given })))?.chat, JSON.stringify(given)).toEqual(toldOf(expected, sample(YESNO)));
     // A chat by a steward's condition, or by a way this build does not know,
     // is a value outside chat's list (C1.2), so the whole item needs the pane.
     for (const via of ["steward-condition", "smoke-signal"])
@@ -809,7 +820,7 @@ describe("ItemScreenContractTests.swift", () => {
       [escape(false, "conductor", NOT_READY_LINE), escapeButton("More", false, NOT_READY_LINE)],
     ];
     for (const [given, expected] of table)
-      expect(panel(bar(escaping(sample(READY), { more: given })))?.more, JSON.stringify(given)).toEqual(expected);
+      expect(panel(bar(escaping(sample(READY), { more: given })))?.more, JSON.stringify(given)).toEqual(toldOf(expected, sample(READY)));
     // More by a discussion, or by a way this build does not know, is a value
     // outside more's list (C1.2), so the whole item needs the pane.
     for (const via of ["discussion", "relay"])
@@ -1044,7 +1055,7 @@ describe("EscapeActionContractTests.swift", () => {
     const reply = (of: Item): EscapeButton | null => panel(bar(of))?.reply ?? null;
     const card = from(DIALOG, POLL);
     expect(reply(card)).toEqual(escapeButton("Reply", true, null));
-    expect(reply(escaping(card, { reply: escape(true, "discussion") }))).toEqual(escapeButton("Reply", false, NOT_CARRIED));
+    expect(reply(escaping(card, { reply: escape(true, "discussion") }))).toEqual(toldOf(escapeButton("Reply", false, NOT_CARRIED), card));
     expect(reply(escaping(card, { reply: escape(false, "router-text", "x") }))).toEqual(escapeButton("Reply", false, "x"));
     const dialog = from(DIALOG, "qna:4e7a1c9b0d2f");
     expect(panel(bar(dialog)), "the dialog offers its options").not.toBeNull();
@@ -1322,7 +1333,7 @@ describe("the answer bar and the screen, on what no Swift test holds", () => {
     const on = (key: string, label: string) => ({ ...base, key, label, description: null, recommended: false, enabled: true, disabled_reason: null });
     const pane = (needs: string | null, options: Item["options"], format = "pane") =>
       screen(poll({ context: "Continue?\n1. Yes, finish the checkpoint\n2. Keep paused", context_format: format, options, marks: { ...poll().marks, needs_pane: needs } }));
-    const served = "The inbox cannot answer this yet: the director's router is not approved";
+    const served = "Answer at the terminal: ares-pipeline on hera";
     const both = [off("1", "Yes, finish the checkpoint", served, "Writes the checkpoint,\nthen stops."), off("2", "Keep paused", served)];
     const captured = pane("Needs the pane for now", both);
     expect([captured.contextIsCapture, captured.context, captured.contextFormat]).toEqual([true, "Continue?\n1. Yes, finish the checkpoint\n2. Keep paused", "pane"]);

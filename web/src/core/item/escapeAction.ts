@@ -6,6 +6,7 @@
 // functions and its HeldChatReturn, carried; and what an item's screen
 // pushes for a chat it asked hera for (`chatPush`), which natively was
 // ChatOpening's push.
+import { needsThePaneForNow } from "../lines";
 import { hasUnknownValues } from "../wire/item";
 import type { Escape, Item } from "../wire/item";
 import type { UndoOutcome } from "./answerFlow";
@@ -113,4 +114,15 @@ export type ChatPush = { state: { v: 1; item_id: string; from: "item" }; pushed:
 export function chatPush(p: { itemId: string; chatId: string; held: boolean; shownId: string | null; covered: boolean; shows: boolean }): ChatPush | null {
   if (!p.shows || p.covered || p.shownId !== p.itemId) return null;
   return { state: { v: 1, item_id: p.chatId, from: "item" }, pushed: p.held ? { itemId: p.itemId, chatId: p.chatId } : null };
+}
+
+// Where `item` is answered when the inbox cannot answer it, in one line:
+// hera's own, which the item carries where hera could not deliver an answer
+// to it (`marks.needs_pane`, `Answer at the terminal: <title> on <host>`);
+// else the page's line of the same words, of the item's own session and
+// host, a Positron item's session unnamed as hera leaves it (C1.6).
+export function atTheTerminal(item: Item): string {
+  const served = item.marks.needs_pane;
+  if (served !== null && served !== "") return served;
+  return needsThePaneForNow(item.positron ? null : item.asker.title, item.asker.host);
 }

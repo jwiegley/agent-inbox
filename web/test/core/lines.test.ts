@@ -132,7 +132,6 @@ const constants: [string, string][] = [
   ["dueNow", "due now"],
   ["answerInThePane", "Answer at the terminal."],
   ["answerInThePaneHeading", "Answer at the terminal"],
-  ["needsThePaneForNow", "The inbox cannot answer this yet: the director's router is not approved"],
   ["changedInThePane", "Changed at the terminal: re-reading"],
   ["changedShowNewVersion", "Changed \u00B7 Show new version"],
   ["commandClipped", "command clipped"],
@@ -341,6 +340,12 @@ describe("the lines this client composes", () => {
     expect(L.filtered("andoria-08", 38, 2)).toBe("Filtered: andoria-08 \u00B7 38 hidden (2 blocking) \u00B7 Clear");
     expect(L.unreachableSince("clio", "13:02", 9)).toBe("clio unreachable since 13:02 \u00B7 9 items");
     expect(L.unreachableSince("clio", null, 1)).toBe("clio unreachable \u00B7 1 item");
+    // C11.1 (`not_answerable`), as hera words it since J99 (vocab.py's `at_terminal` and `where_of`): the terminal to answer at, by the
+    // session's title and its host; `the session` where the page may name no title; and the host left out where there is none.
+    expect(L.needsThePaneForNow("dev-permission", "hera")).toBe("Answer at the terminal: dev-permission on hera");
+    expect(L.needsThePaneForNow(null, "clio")).toBe("Answer at the terminal: the session on clio");
+    expect(L.needsThePaneForNow("", "clio")).toBe("Answer at the terminal: the session on clio");
+    expect([L.needsThePaneForNow("ares-pipeline", null), L.needsThePaneForNow(null, "")]).toEqual(["Answer at the terminal: ares-pipeline", "Answer at the terminal: the session"]);
     expect(L.notSentReview(2)).toBe("Not sent (2) \u00B7 Review");
     expect(L.notSentAnswer("1", "14:02")).toBe("Answer 1, given 14:02 offline");
     expect(L.streamClear("14:32:05")).toBe("Stream clear \u00B7 synced 14:32:05");

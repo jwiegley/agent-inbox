@@ -593,7 +593,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
   // the one line of why; a question it answers keeps its buttons and lists
   // its disabled options after them.
   it("aRowListsTheOptionsThatCannotBePressedInPlainWordsWithTheirReason", () => {
-    const served = "The inbox cannot answer this yet: the director's router is not approved";
+    const served = "Answer at the terminal: ares-pipeline on hera";
     const base = item("c17-poll").options![0]!;
     const off = (key: string, label: string) => ({ ...base, key, label, recommended: false, enabled: false, disabled_reason: served });
     const paused = item("c17-poll", { options: [off("1", "Yes, finish the checkpoint"), off("2", "Keep paused")], marks: { ...item("c17-poll").marks, needs_pane: "Needs the pane for now" } });

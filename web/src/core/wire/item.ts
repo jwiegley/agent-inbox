@@ -126,7 +126,7 @@ export interface Escape {
   enabled: boolean;
   // How it is carried out, a value of that escape's own list, or null when no route carries it.
   via: string | null;
-  // Why it is disabled, from C11 ("Needs the pane for now").
+  // Why it is disabled, from C11 (`Answer at the terminal: <title> on <host>`).
   reason: string | null;
 }
 
