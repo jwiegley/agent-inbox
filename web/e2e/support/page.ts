@@ -873,7 +873,9 @@ const CLOCK_SLACK_MS = 2_000;
 // which draws the item again under the clock as it now reads: its options
 // are drawn waiting until that wait is over, and the click, which waits for
 // an enabled option, lands after it. The page is offline throughout, so it
-// signs nothing that reaches hera under the clock that is 700 s back.
+// signs nothing that reaches hera under the clock that is 700 s back. The
+// clock is put right again before the routine ends, the page hidden
+// meanwhile (below).
 export async function answeredLongAgo(page: Page, key: string): Promise<unknown> {
   await goOffline(page);
   const held = (await outbox(page)).map((kept) => member(kept, "id"));
@@ -884,7 +886,13 @@ export async function answeredLongAgo(page: Page, key: string): Promise<unknown>
   await option(page, key).click();
   await expect.poll(() => outbox(page), "the outbox keeps the answer").toHaveLength(held.length + 1);
   const entry = (await outbox(page)).find((kept) => !held.includes(member(kept, "id")));
+  // The clock is put right while the page is hidden. Read by a page in front, the time it is would stand ten minutes
+  // and more after the tap, John's last input: the page's next tick would take that for ten idle minutes, purge, and
+  // cover the list (the idle cover, src/ui/stream/StreamScreen.tsx), whenever a tick fell before the test's next
+  // press. A hidden page counts no idle time, and one shown again counts it from then.
+  await setVisibility(page, "hidden");
   await page.clock.setSystemTime(Date.now());
+  await setVisibility(page, "visible");
   // A wire time as milliseconds; NaN for what is none, which is neither at least nor less than anything.
   const given = Date.parse(String(member(entry, "given_at")));
   expect(given, "the tap's time, by the clock that was set back").toBeGreaterThanOrEqual(back - CLOCK_SLACK_MS);
