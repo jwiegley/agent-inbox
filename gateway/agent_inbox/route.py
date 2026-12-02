@@ -12,8 +12,8 @@ has one route that carries its answer, by its id:
 - a steward's question, `stq:`: `own`, the gateway types the steward's grammar (C8.17); open always;
 - a router card, `qna:`: `router`, R1 of the approved copy (C8.2); open while a copy is approved, has R1, and the
   `router` path is not paused;
-- a declared poll, `ask:`: `conductor`, its label typed through the copy (C8.12); open while a copy is approved and
-  the `conductor` path is not paused;
+- a declared poll, `ask:`: `own`, the gateway types its label (C8.12, C8.17; John's J111 of 2026-12-02); open
+  always;
 
 and over every route the same four stops that the answer call would refuse it by: the kill switch, the breaker, a
 pause of answers to its session, and a host whose last listing failed.
@@ -95,10 +95,8 @@ def via(item: dict) -> str | None:
     family = item["id"].partition(":")[0]
     if family == "qna":
         return "router"
-    if family == "stq":
+    if family in ("stq", "ask"):  # a steward's grammar, and since John's J111 a declared poll's label
         return "own"
-    if family == "ask":
-        return "conductor"
     if family == "page" and (item.get("native") or {}).get("tool_use_id"):
         return "native"
     return None

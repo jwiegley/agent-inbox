@@ -31,8 +31,14 @@ answer's row of `answers` while that is unsettled, as the steward executor write
 | `sent`, no code | `recorded` | `answered`, reason `answered`; its declaration ended |
 | `sent`, `queued` | `uncertain` | `uncertain` |
 | `refused`, `changed` | `refused`, `changed` | `refused`, out of the stream, reason `refused`; its declaration ended |
-| `refused`, any other code | `refused`, `not_sent` | back `open` in its run, no reason; its declaration stands |
+| `refused`, any other code | `retrying`, its cause | `delivering`, kept for another try; its declaration stands |
 | `uncertain` | `uncertain` | `uncertain` |
+
+Nothing typed, the answer is John's still (John's J90 and J111): it is kept and tried again by the gateway itself
+(`_keep`, `redelivery.keep`), each try this whole path, the question read anew; an answer from a notification, which
+is not held, goes back `open` in its run with `Not sent` as before, and so does one whose executor was cut off
+before anything was typed (`settle_cut_off`). While no copy allows the path the label is typed by the gateway's own
+way (`executors.conductor.own_way_carries`), by this same table.
 
 A queued label is `uncertain`, never `recorded`: a working session's composer took it for the end of a turn that is
 not the question's. An `uncertain` item's declaration is ended by the engine's next tick, and the item then leaves by
@@ -64,6 +70,7 @@ which its row of `answers` stands; typed and submitted, it closes its item with 
 import json
 import sqlite3
 
+from agent_inbox import redelivery
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
 from agent_inbox.declared import end, johns_words, standing, stands
@@ -81,7 +88,7 @@ from agent_inbox.receipts import (HA_DEVICE, as_write, holds_answer, line_receip
                                   with_receipt)
 from agent_inbox.shape import escapes
 from agent_inbox.store import get_item, put_item, txn
-from agent_inbox.vocab import VIA_WORDS
+from agent_inbox.vocab import NOT_DELIVERED, VIA_WORDS
 
 # What an answer makes of its item (`_moved`): typed and submitted; John's own words came first; the question gone;
 # nothing typed, the question still open; and the label perhaps typed.
@@ -115,7 +122,8 @@ async def _send_answer(ctx: Context, item: dict, answer: dict) -> dict:
     if session is None or label is None:  # no session to type into, or a choice that the answer call's checks refuse
         log_event("declared.not_sent", target=item["id"], answer=answer["answer_id"],
                   cause="no_session" if session is None else "no_option")
-        return _write(ctx, item["id"], answer, _NOT_SENT, ctx.clock.now())
+        kept = _keep(ctx, item["id"], answer, "no_session", ctx.clock.now()) if session is None else None
+        return kept if kept is not None else _write(ctx, item["id"], answer, _NOT_SENT, ctx.clock.now())
     words: list[dict] = []  # C3.1's winner, where the check under the lock found John's own words
 
     async def check(current: Session) -> str | None:
@@ -141,7 +149,32 @@ async def _send_answer(ctx: Context, item: dict, answer: dict) -> dict:
                       wanted=lambda db: _unsettled(db, answer), before=check)
     if words:
         return _write(ctx, item["id"], answer, _IN_WORDS, ctx.clock.now(), winner=words[0])
-    return _write(ctx, item["id"], answer, _outcome(sent["state"], sent["code"]), ctx.clock.now())
+    outcome = _outcome(sent["state"], sent["code"])
+    if outcome == _NOT_SENT:  # nothing was typed, and the question still stands: the answer is John's still (C8.21)
+        kept = _keep(ctx, item["id"], answer, sent["code"] or "not_sent", ctx.clock.now())
+        if kept is not None:
+            return kept
+    return _write(ctx, item["id"], answer, outcome, ctx.clock.now())
+
+
+def _keep(ctx: Context, item_id: str, answer: dict, cause: str, now: float) -> dict | None:
+    """Keep the app's `answer`, of which nothing was typed, for another try (`redelivery.keep`; C8.21; John's J90,
+    which his J111 of 2026-12-02 asks for a declared poll too): the item `delivering`, out of the stream, its
+    declaration standing, the receipt `retrying` with `cause`'s line; the receipt returned. Each later try is the
+    whole path again, the question read anew before a key, so a session that has moved on by then ends the tries
+    `changed`. None, with nothing written, for an answer that is not kept: one from a notification, which is not
+    held (C7.3) and goes back to its run as it did, and one whose item no longer holds it in `sending`, which
+    something settled meanwhile."""
+    device_id, answer_id = answer["device_id"], answer["answer_id"]
+    if device_id == HA_DEVICE:
+        return None
+    with txn(ctx.db):
+        stored = get_item(ctx.db, item_id)
+        if stored is None or stored["state"] != "sending" or not holds_answer(stored, device_id, answer_id):
+            return None
+        receipt = redelivery.keep(ctx, stored, answer, cause if cause in NOT_DELIVERED else "not_sent", now)
+    ctx.bus.notify()
+    return receipt
 
 
 def settle_cut_off(ctx: Context, item: dict, now: float) -> str | None:

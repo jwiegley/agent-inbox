@@ -298,7 +298,10 @@ def test_a_send_the_switches_refuse_calls_nothing(tmp_path, switch, code):
         ctx.cfg.kill_switch_path.touch()
     # amended for the coordinator's ruling of 2026-12-02 (J99): a steward's Digest goes by the gateway's own way now
     # while no copy carries the path, so the write here is one that only the copy carries, a declared poll's label
-    got = run(send(ctx, steward_session(ctx), "Yes", chat_id=STEWARD_CHAT, op="answer", item_id="ask:d-1"))
+    # (and since John's J111 a declared poll's label too: what the copy alone still carries is an answer from a
+    # notification, the pseudo device's, which is not held)
+    got = run(send(ctx, steward_session(ctx), "Yes", chat_id=STEWARD_CHAT, op="answer", item_id="ask:d-1",
+                   device_id="ha"))
     assert (got["state"], got["code"]) == ("refused", code) and ctx.calls == []
     assert [(r["state"], r["code"]) for r in records(ctx, "conductor-send")] == [("refused", code)]
 
@@ -2038,7 +2041,8 @@ def test_a_message_meets_the_copys_files_when_its_hold_falls_due_and_goes_by_the
             await ctx.holds.tick(NOW + 3)
             # a declared poll's label, which only the copy carries, is refused as before (amended for the
             # coordinator's ruling of 2026-12-02 on J99: a steward's More goes by the own way too now)
-            return await send(ctx, steward_session(ctx), "Yes", chat_id=STEWARD_CHAT, op="answer", item_id="ask:d-1")
+            return await send(ctx, steward_session(ctx), "Yes", chat_id=STEWARD_CHAT, op="answer", item_id="ask:d-1",
+                              device_id="ha")  # since J111 only a notification's answer still needs the copy
     more = run(go())
     (john,) = messages(ctx)
     # Amended for J84: John's message goes by the gateway's own way, with nothing of the copy's.

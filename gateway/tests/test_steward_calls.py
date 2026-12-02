@@ -72,7 +72,7 @@ def no_waits(monkeypatch):
 def test_the_four_are_lines_of_the_stewards_own_that_the_own_way_carries():
     assert conductor.STEWARD_OPS == ("more", "drop", "digest", "undo-decision")
     assert all(own_way_carries(op, None, None) for op in conductor.STEWARD_OPS)
-    assert not own_way_carries("answer", "ask:d-1", None) and not own_way_carries("label", None, None)
+    assert not own_way_carries("answer", "ask:d-1", "ha") and not own_way_carries("label", None, None)
 
 
 @pytest.mark.parametrize("how", ["none", "paused"])

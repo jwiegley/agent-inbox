@@ -88,11 +88,14 @@ def test_a_stewards_question_and_a_sessions_own_call_need_no_copy(tmp_path):
         assert closed(NO_COPY, ctx_of(), item, NOW) is None and routed(NO_COPY, ctx_of(), item, NOW) is item
 
 
-def test_a_declared_poll_goes_through_the_copy_on_the_conductors_path(tmp_path):
+# Amended for John's J111 (2026-12-02): a declared poll went through the copy on the conductor's path, and with none
+# read `Answer at the terminal`; the gateway types its label itself now, so its route needs no copy.
+def test_a_declared_poll_needs_no_copy_and_only_the_four_stops_close_it(tmp_path):
     poll = question("ask:" + "b" * 32, "declared", title="ledger")
-    assert routed(Routes(router=False, conductor=True), ctx_of(), poll, NOW) is poll
-    assert closed(Routes(router=True, conductor=False), ctx_of(), poll, NOW) == (
-        "no_route", "Answer at the terminal: ledger on hera")
+    for routes in (NO_COPY, OPEN, Routes(router=True, conductor=False), Routes(router=False, conductor=True)):
+        assert closed(routes, ctx_of(), poll, NOW) is None and routed(routes, ctx_of(), poll, NOW) is poll
+    assert closed(Routes(off=True), ctx_of(), poll, NOW) == (
+        "writes_disabled", "Answers are switched off on hera. Answer at the terminal: ledger on hera")
 
 
 @pytest.mark.parametrize("routes,paused,cause,line", [

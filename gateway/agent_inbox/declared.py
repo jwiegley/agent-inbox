@@ -128,13 +128,13 @@ from dataclasses import dataclass
 from agent_inbox.clock import parse_ts, ts
 from agent_inbox.context import Context
 from agent_inbox.executors.conductor import (DECLARED_KEY, REPLY_KEY, _with_reply, empty, following, made_chat,
-                                             reply_request, same_response)
+                                             own_question, reply_request, same_response)
 from agent_inbox.executors.discussion import stored_message
 from agent_inbox.lifecycle import reopen, stream_of
 from agent_inbox.logrule import log_event
 from agent_inbox.model import blank_message
 from agent_inbox.notify.policy import arrive_again
-from agent_inbox.readers.catalog import Session
+from agent_inbox.readers.catalog import Session, parse_time
 from agent_inbox.readers.declarations import FAILURES, FILES_A_TICK, Declaration, Spool, parse
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.scanstate import HERA, Page
@@ -356,6 +356,31 @@ def reading(result: dict) -> Reading:
     return Reading("nothing")
 
 
+async def question_read(ctx: Context, sources: Sources, session: Session) -> Reading:
+    """One `question` read of `session` for a declared question (`reading`): by the approved copy's own reader
+    where a copy gives the session's identity (`Sources.identity`, `Sources.question`); and while none does, by the
+    gateway's own reading of the session's own record, its Claude transcript or its Pi file
+    (`executors.conductor.own_question`; John's J111 of 2026-12-02: the gateway answers a declared poll itself, so
+    it must be able to take one in with no copy). The two readers name a response by ids of their own, so a
+    question is judged and found standing by one and the same reader: a response's ids are compared only with those
+    that the row kept from a read of the same kind, and a copy approved or lost while a declared question stands
+    makes its next read say that the session moved on, which closes it, never one that says it stands."""
+    identity = await sources.identity(session)
+    if identity is not None:
+        return reading(await sources.question(identity, session.tool))
+    return reading(await own_question(ctx, session))
+
+
+async def own_response(ctx: Context, session: Session) -> Output | None:
+    """The session's last response from its own record, as an answer of `session output` that carries no version:
+    its words whole and its line's time; None while the record gives no completed response, or no time for it.
+    For a session whose `session output` gives no time, as agent-deck answers for one that runs under another
+    Claude configuration than the gateway's, which no declared question could otherwise be judged by."""
+    said = await own_question(ctx, session)
+    at = parse_time(said.get("timestamp")) if said.get("outcome") == "completed" else None
+    return None if at is None else Output("read", said["body"], None, at)
+
+
 def _holds_response(content: str | None, body: str) -> bool:
     """Whether `body`, a `question` read's message whole, holds `content`, the response as `session output` gave it,
     each run of white space made one space in both (C8.12): agent-deck gives the last text block of a Claude message,
@@ -476,10 +501,7 @@ async def stands(ctx: Context, sources: Sources, row: sqlite3.Row, session: Sess
     else:
         if read_at is not None:
             read_at[session.id] = now
-        identity = await sources.identity(session)
-        if identity is None:
-            return None
-        read, own = reading(await sources.question(identity, session.tool)), True
+        read, own = await question_read(ctx, sources, session), True
         if readings is not None:
             readings[session.id] = (now, read)
     if read.kind == "pending":
@@ -730,8 +752,10 @@ class Declared:
         the latest `at`, ties the greater id, is accepted (`_accept`), and each of the others is dropped `not_asked`,
         as all are when there is no candidate."""
         out = await self._response(session)
-        if out is None or out.timestamp is None:
-            return
+        if out is None or out.timestamp is None:  # `session output` gives no response, or none with a time
+            out = await own_response(self.ctx, session)
+            if out is None:
+                return
         decided = [declaration for declaration in records if declaration.at <= out.timestamp]
         if not decided:
             return
@@ -739,10 +763,7 @@ class Declared:
         if last is not None and now - last < QUESTION_PACE_S:
             return
         self._question_at[session.id] = now
-        identity = await self.sources.identity(session)
-        if identity is None:
-            return
-        read = reading(await self.sources.question(identity, session.tool))
+        read = await question_read(self.ctx, self.sources, session)
         self._question_read[session.id] = (now, read)
         if read.kind != "completed" or not _holds_response(out.content, read.body):
             return

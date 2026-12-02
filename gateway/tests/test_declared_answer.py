@@ -27,6 +27,8 @@ from agent_inbox.server import startup
 from agent_inbox.sources import Output
 from agent_inbox.store import get_item, put_item, txn
 from tests.fakes import FakeSources
+from agent_inbox.redelivery import DELAYS_S
+from tests.test_redelivery import turn
 from tests.helpers import (CTX_NOW, blocking_chat, client_for, enrol, fake_runner, ha_ctx, ha_due, make_ctx, run,
                            settled, signed)
 
@@ -158,11 +160,13 @@ def test_the_answer_calls_own_checks_refuse_before_anything_is_held(tmp_path, co
     assert status != 202 and body["error"]["code"] == code
     assert sends(ctx) == [] and ctx.db.execute("SELECT COUNT(*) FROM holds").fetchone()[0] == 0 and now_item(ctx, item)["state"] == "open"
 
-def test_the_conductor_paths_pause_and_heras_reach_refuse_before_anything(tmp_path):
-    ctx, made, item = declared_poll(tmp_path / "paused")
-    ctx.switches.pause_path("conductor", "router_drift", CTX_NOW)
+# Amended for John's J111 (2026-12-02): the conductor path's pause refuses no declared poll's answer any more, the
+# gateway typing the label itself (tests/test_declared_own_way.py); the kill switch and hera's reach refuse as before.
+def test_the_kill_switch_and_heras_reach_refuse_before_anything(tmp_path):
+    ctx, made, item = declared_poll(tmp_path / "off")
+    ctx.cfg.kill_switch_path.touch()
     status, body = answer(ctx, item, "A")
-    assert (body["error"]["code"], body["error"]["args"]["path"]) == ("router_drift", "conductor")
+    assert (status, body["error"]["code"]) == (503, "writes_disabled")
     down, _, item2 = declared_poll(tmp_path / "unreachable")
     down.catalog.set_hosts({"hera": HostState(False, CTX_NOW - 600, None)})
     status, body = answer(down, item2, "A")
@@ -243,46 +247,53 @@ def test_a_session_whose_output_carries_no_version_gets_the_question_read_at_the
     held, _, item3 = declared_poll(tmp_path / "held", version=None)
     held.sources.transcripts[ARES] = {"outcome": "held", "reason": "x"}
     answer(held, item3, "A")                                     # a read that proves nothing sends nothing
-    assert sends(held) == [] and (receipt(held)["code"], now_item(held, item3)["state"]) == ("not_sent", "open")
+    # amended for J111 and J90: nothing typed, so the answer is kept and tried again, the question not back to be answered
+    assert sends(held) == [] and (receipt(held)["state"], receipt(held)["code"], now_item(held, item3)["state"]) == (
+        "retrying", "not_sent", "delivering")
 
 def test_a_context_with_no_sources_types_nothing(tmp_path):
     ctx, made, item = declared_poll(tmp_path)
     ctx.sources = None                                           # nothing to read the response by: no evidence that it stands (M21)
     answer(ctx, item, "A")
-    assert sends(ctx) == [] and ctx.calls == [] and (receipt(ctx)["state"], receipt(ctx)["code"]) == ("refused", "not_sent")
-    assert (now_item(ctx, item)["state"], verdict_of(ctx, made["id"])["ended_at"]) == ("open", None)
+    assert sends(ctx) == [] and ctx.calls == [] and (receipt(ctx)["state"], receipt(ctx)["code"]) == ("retrying", "not_sent")
+    assert (now_item(ctx, item)["state"], verdict_of(ctx, made["id"])["ended_at"]) == ("delivering", None)   # kept (J111, J90)
 
 UNPROVED = {"question_held": lambda s: s.transcripts.update({ARES: {"outcome": "held", "reason": "x"}}),
             "launcher_failed": lambda s: s.transcripts.update({ARES: dict(LAUNCHER_FAILED)}),
             "output_failed": lambda s: s.outputs.update({ARES: Output("failed")}),
             "identity_failed": lambda s: s.identities.update({ARES: None})}
 
+# Amended for John's J111 and J90 (2026-12-02): an answer of which nothing was typed is no longer given back to be
+# answered again. It is kept, the item `delivering`, and tried again by the gateway itself, each try reading the
+# question anew; until then the item went back `open` in its run with `Not sent`.
 @pytest.mark.parametrize("read", sorted(UNPROVED))
-def test_reads_that_prove_nothing_send_nothing_and_put_the_item_back(tmp_path, read):
+def test_reads_that_prove_nothing_send_nothing_and_keep_the_answer_for_another_try(tmp_path, read):
     ctx, made, item = declared_poll(tmp_path)
     back = {**item["marks"], "returned": True}                   # an item that came back once after Mark read (rule 8)
     item = put_item(ctx.db, {**item, "marks": back}, CTX_NOW, ctx.tag_key)
     said(ctx.sources, BODY, at=CTX_NOW - 2, version="v2"); UNPROVED[read](ctx.sources)
     answer(ctx, item, "A")
     after = now_item(ctx, item)
-    assert sends(ctx) == [] and (receipt(ctx)["state"], receipt(ctx)["code"], receipt(ctx)["text"]) == ("refused", "not_sent", "Not sent")
-    assert (after["state"], after["stream"], after["reason"]) == ("open", "blocking", None)
-    assert after["marks"]["returned"] is True                    # put back as it was: it comes back no second time
-    assert verdict_of(ctx, made["id"])["ended_at"] is None       # its question stands: it can be answered again
-    stood(ctx.sources); ctx.sources.identities.clear()           # and it is, once a read proves the response again
+    assert sends(ctx) == [] and (receipt(ctx)["state"], receipt(ctx)["code"], receipt(ctx)["text"]) == (
+        "retrying", "not_sent", "Answered A, not delivered yet: nothing was sent; trying again")
+    assert (after["state"], after["stream"]) == ("delivering", None)
+    assert after["marks"]["returned"] is True                    # as it was
+    assert verdict_of(ctx, made["id"])["ended_at"] is None       # its question stands
+    stood(ctx.sources); ctx.sources.identities.clear()           # and the same answer goes, once a read proves the response again
     said(ctx.sources, BODY, at=CTX_NOW - 2, version="v2")
-    assert answer(ctx, after, "B")[0] == 202
-    assert sends(ctx) == [(SEND_ARGV, "Hold")] and now_item(ctx, item)["state"] == "answered"
+    assert turn(ctx, DELAYS_S[0]) == [item["id"]]
+    assert sends(ctx) == [(SEND_ARGV, "Push now")] and now_item(ctx, item)["state"] == "answered"
 
 # C8.12's table of the send, row for row; its fourth row, the response changed, is the moved-on test above.
 @pytest.mark.parametrize("sent, state, code, text, item_state", [
     (SENT, "recorded", None, "✓ Recorded", "answered"),                                                          # sent
     ({"success": True, "tagged": False, "delivery": "queued"}, "uncertain", None, "Uncertain: check the session", "uncertain"),   # queued
+    # nothing typed: amended for J111 and J90, the answer kept and tried again where it went back `open`, `Not sent`
     (failed(1, {"success": False, "delivery": "composer_blocked", "error": "input prompt unavailable; no keys typed"}),
-     "refused", "not_sent", "Not sent", "open"),                                                                 # nothing typed
+     "retrying", None, None, "delivering"),
     (failed(1, {"success": False, "delivery": "menu_open", "error": "interactive menu open; no keys typed"}),
-     "refused", "not_sent", "Not sent", "open"),                                                                 # nothing typed
-    (failed(2, NOT_FOUND), "refused", "not_sent", "Not sent", "open"),                                           # nothing typed
+     "retrying", None, None, "delivering"),
+    (failed(2, NOT_FOUND), "retrying", "not_sent", "Answered B, not delivered yet: nothing was sent; trying again", "delivering"),
     ({"success": True, "tagged": True, "submitted": True}, "uncertain", None, "Uncertain: check the session", "uncertain"),      # any other
     (failed(1, {"success": False, "delivery": "typed_not_submitted", "error": "Enter lost"}),
      "uncertain", None, "Uncertain: check the session", "uncertain")])                                           # any other
@@ -290,10 +301,12 @@ def test_c8_12s_table_of_the_send(tmp_path, sent, state, code, text, item_state)
     ctx, made, item = declared_poll(tmp_path, sent=sent)
     answer(ctx, item, "B")
     after = now_item(ctx, item)
-    assert (receipt(ctx)["state"], receipt(ctx)["code"], receipt(ctx)["text"]) == (state, code, text)
+    assert receipt(ctx)["state"] == state
+    if text is not None:
+        assert (receipt(ctx)["code"], receipt(ctx)["text"]) == (code, text)
     assert after["state"] == item_state and len(sends(ctx)) == 1 and after["answer"]["receipt"] == receipt(ctx)
-    if item_state == "open":
-        assert (after["stream"], after["reason"]) == ("blocking", None)      # back in its run
+    if item_state == "delivering":
+        assert receipt(ctx)["text"].startswith("Answered B, not delivered yet: ") and after["stream"] is None
         assert verdict_of(ctx, made["id"])["ended_at"] is None               # and its declaration stands
     if item_state == "uncertain":
         assert (after["stream"], after["reason"]["text"]) == ("blocking", "Uncertain: check the session")
@@ -306,8 +319,8 @@ def test_a_session_stopped_or_gone_at_the_send_is_not_sent(tmp_path):
         await relisted(ctx, others={ARES: {"status": "stopped"}})     # the catalog read again, ARES's row `stopped`
         await ctx.holds.tick(CTX_NOW + 4)
     run(go())
-    assert sends(ctx) == [] and (receipt(ctx)["state"], receipt(ctx)["code"]) == ("refused", "not_sent")
-    assert now_item(ctx, item)["state"] == "open"                # rule 5 closes it `session_ended` at the next tick, not the answer
+    assert sends(ctx) == [] and (receipt(ctx)["state"], receipt(ctx)["code"]) == ("retrying", "session_stopped")
+    assert now_item(ctx, item)["state"] == "delivering"          # kept (J111, J90); rule 5 closes it `session_ended` at the next tick
     gone, _, item2 = declared_poll(tmp_path / "gone")
     answer(gone, item2, "A", hold_ms=3000, settle=False)
     gone.sources.calls.clear()
@@ -318,7 +331,8 @@ def test_a_session_stopped_or_gone_at_the_send_is_not_sent(tmp_path):
     run(go())
     assert sends(gone) == [] and gone.calls == [] and gone.sources.calls == []                   # nothing read, nothing run
     assert gone.db.execute("SELECT COUNT(*) FROM conductor_sends").fetchone()[0] == 0            # and no send begun
-    assert (receipt(gone)["state"], receipt(gone)["code"], now_item(gone, item2)["state"]) == ("refused", "not_sent", "open")
+    assert (receipt(gone)["state"], receipt(gone)["code"], now_item(gone, item2)["state"]) == (
+        "retrying", "no_session", "delivering")
 
 def test_an_answer_settled_while_its_send_waited_for_the_sessions_lock_types_nothing(tmp_path):
     ctx, made, item = declared_poll(tmp_path)

@@ -272,6 +272,7 @@ STEWARD_OPS = ("more", "drop", "digest", "undo-decision")
 TYPED_RETRY_S = (5.0, 15.0, 30.0)
 _OWN_WAY = "own_way"
 _STEWARD_QUESTION = "stq:"  # the id of a steward's question, whose answer of the app's goes by the own way too (J99)
+_DECLARED_POLL = "ask:"  # and of a declared poll, whose label does since John's J111 of 2026-12-02
 _QUEUED_COMMAND = "queued_command"  # a Claude transcript's attachment for a line read while a turn ran (`prompts_of`)
 # A steward's answer that was typed and that its session's record does not show yet (John's ruling of 2026-12-02
 # on J99): the send's row is `sent`, its outcome's code UNSEEN, and its baseline keeps WATCH, how many prompts of
@@ -474,11 +475,12 @@ def own_way_carries(op: str, item_id: str | None, device_id: str | None) -> bool
     John's and its Send again (J84); and his answer to a steward's question, the op `answer` of an `stq:` item, in
     the steward's own grammar (`executors.steward.answer_text`; John's J99 of 2026-12-01), given in the app, where
     it is held with its Undo; and a steward's More, Drop, Digest and D-n undo, each a line of the steward's own
-    grammar (STEWARD_OPS; the coordinator's ruling of 2026-12-02). Not an answer from a notification, the pseudo
-    device's, which is not held (C7.3); nor a declared poll's label, which the path's refusal still meets."""
+    grammar (STEWARD_OPS; the coordinator's ruling of 2026-12-02); and his answer to a declared poll, the op
+    `answer` of an `ask:` item, the option's label (John's J111 of 2026-12-02: the gateway answers those too). Not
+    an answer from a notification, the pseudo device's, which is not held (C7.3)."""
     if op in _OWN_WAY_OPS or op in STEWARD_OPS:
         return True
-    return (op == "answer" and isinstance(item_id, str) and item_id.startswith(_STEWARD_QUESTION)
+    return (op == "answer" and isinstance(item_id, str) and item_id.startswith((_STEWARD_QUESTION, _DECLARED_POLL))
             and device_id != HA_DEVICE)
 
 
@@ -557,8 +559,11 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     entered = False
     if state == "uncertain" and typed is not None and idle is False and ctx.cfg.pi_idle_send == "send":
         entered = await _idle_enter(terminal, send_id)
-    # a steward's line, his answer or one of its calls: delivered by its session's own record alone, where one is read
-    answer = attempt.op == "answer" or attempt.op in STEWARD_OPS
+    # A steward's line, his answer or one of its calls: delivered by its session's own record alone, where one is
+    # read. A declared poll's label is not among them: it follows C8.12's own table, by which a label that a turn
+    # in progress took is `uncertain`, since it answered another turn than the question's.
+    answer = attempt.op in STEWARD_OPS or (attempt.op == "answer" and (attempt.item_id or "").startswith(
+        _STEWARD_QUESTION))
     if typed is not None and (state == "uncertain" or (answer and state == "sent")):
         if await _typed_since(ctx, current, text, typed):
             log_event("conductor.own_confirmed", send=send_id)
@@ -643,6 +648,72 @@ def _said(content: object) -> str:
         return content
     return "".join(block["text"] for block in content if isinstance(block, dict) and block.get("type") == "text"
                    and isinstance(block.get("text"), str)) if isinstance(content, list) else ""
+
+
+def last_response_of(lines: list, tool: str | None) -> dict:
+    """The session's last response as its own record gives it, from the lines of its end (`_record_lines`), in the
+    form of a `question` read of the director's reader (`readers.transcripts`; `declared.reading`), for the judging
+    of a declared question while no copy reads the transcript (John's J111 of 2026-12-02).
+
+    `{"outcome": "completed", "request_id", "message_id", "body", "timestamp"}` once the turn has ended, as
+    `reply_of` reads a turn's end: the last message of the assistant's that says anything since the last prompt,
+    its text blocks whole; `message_id` its own id, a Claude message's `message.id` or a Pi entry's `id`, and
+    `request_id` what names its request, a Claude line's `requestId` or a Pi entry's `parentId`, else that same id,
+    each taken from the message's own lines so that every later read of the same response gives the same two;
+    `timestamp` its line's, as written. `{"outcome": "pending"}` while the turn runs: a prompt with nothing said
+    after it, a tool asked for, or a tool's result last. `{"outcome": "held", "reason": "unsaid"}` where the record
+    read holds no response, or cannot say how its last message stopped."""
+    said, over, last_id, request_id, at, asked = None, None, None, None, None, False
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(entry, dict):
+            continue
+        kind = entry.get("type")
+        if said is not None and tool == "claude" and kind == "system" and entry.get("subtype") == "turn_duration":
+            over = True
+            continue
+        message = entry.get("message")
+        if not isinstance(message, dict) or kind != ("message" if tool == "pi" else message.get("role")) \
+                or (tool == "claude" and (entry.get("isSidechain") is True or entry.get("isMeta") is True)):
+            continue
+        role, content = message.get("role"), message.get("content")
+        result = role == "toolResult" or (role == "user" and isinstance(content, list) and any(
+            isinstance(block, dict) and block.get("type") == "tool_result" for block in content))
+        if role == "user" and not result:  # a prompt: a turn begins, and nothing of it is said yet
+            said, over, last_id, request_id, at, asked = None, False, None, None, None, True
+        elif result:
+            over = False
+        elif role == "assistant":
+            words = _said(content)
+            own = message.get("id") if tool == "claude" else entry.get("id")
+            if words.strip():
+                said = (said or "") + words if own is not None and own == last_id and said is not None else words
+                last_id = own
+                named = entry.get("requestId") if tool == "claude" else entry.get("parentId")
+                request_id, at = named if isinstance(named, str) else own, entry.get("timestamp")
+            stopped = message.get("stopReason" if tool == "pi" else "stop_reason")
+            if tool == "pi":
+                over = None if not isinstance(stopped, str) else stopped != "toolUse"
+            else:
+                over = True if stopped in _CLAUDE_ENDED else False if stopped in _CLAUDE_GOES_ON else None
+    if over is True and said is not None and isinstance(last_id, str) and isinstance(request_id, str):
+        return {"outcome": "completed", "request_id": request_id, "message_id": last_id, "body": said,
+                "timestamp": at}
+    if over is False and (asked or said is not None):
+        return {"outcome": "pending"}
+    return {"outcome": "held", "reason": "unsaid"}
+
+
+async def own_question(ctx: Context, session: Session) -> dict:
+    """`last_response_of` the session's own record, read now (`_record_lines`); `{"outcome": "held", "reason":
+    "no_record"}` for a session of a tool that keeps none that the gateway reads, and where none could be read."""
+    lines = await _record_lines(ctx, session)
+    if lines is None:
+        return {"outcome": "held", "reason": "no_record"}
+    return await asyncio.to_thread(last_response_of, lines, session.tool)
 
 
 def reply_of(lines: list, tool: str | None, text: str, after: str | None) -> tuple[str | None, bool | None] | None:
