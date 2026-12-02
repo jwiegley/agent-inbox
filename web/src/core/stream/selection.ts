@@ -95,10 +95,11 @@ export function rowInView(row: Span, box: Span): boolean {
 }
 
 // The scroller's box `box` less the room it keeps at its foot, `room` CSS
-// pixels of its own padding: under 700 the undo strip is laid over that
-// room (base.css, `.col--list`), so a row that stands in it may stand under
-// the strip, and is not within what John sees of the list. A scroller that
-// keeps no room is its whole box, and so is one whose room is no measure.
+// pixels of its own padding: beside a detail that is the bottom inset
+// (base.css, `.col--list`), which a row may stand in and is then not within
+// what John sees of the list. A scroller that keeps no room is its whole
+// box, as the list's is under 700 since J95, where it ends above the foot
+// band; and so is one whose room is no measure.
 export function clearOfItsFoot(box: Span, room: number): Span {
   return { top: box.top, bottom: box.bottom - (room > 0 ? room : 0) };
 }

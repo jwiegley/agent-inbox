@@ -112,9 +112,9 @@
 //   under the bar's menu only Escape is the chat's, and under a pinned
 //   question's sheet Escape and the sheet's send key.
 //
-// The strip is the page's: the frame hands it in with what it pins, and it
-// is laid over a room of its own between the bar and the list, so that none
-// of its steps changes the list's box (chat.css). Undo under a message is the
+// The strip is the page's: the frame hands it in with what it pins, inside
+// the foot band, which the sheet puts at the screen's foot, under the
+// bottom, so that none of its steps changes the list's box (chat.css; J95). Undo under a message is the
 // session's Undo on a chat, which goes back to the item beneath where the
 // write undone is the held Chat that pushed this chat over it.
 //

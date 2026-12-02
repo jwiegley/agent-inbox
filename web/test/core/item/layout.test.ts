@@ -19,15 +19,17 @@ describe("an item's screen as one page", () => {
     expect(flowsAsOnePage(pane(240, 420), false)).toBe(true);
   });
 
-  it("theStripsRoomIsCountedWhetherAStripStandsOrNot", () => {
-    // The measure has no word of a strip: its room is in the sum always, so that a strip's coming and going changes nothing of the layout.
+  it("theFootBandsRoomIsCountedWhetherAStripStandsOrNot", () => {
+    // The measure has no word of a strip: the foot band's room (J95) is in the sum always, so that a line's coming and going there changes nothing of the layout.
     expect(flowsAsOnePage({ pane: 520, above: 92, stripRoom: 0, content: 228, panel: 200, question: 228 }, false)).toBe(false);
     expect(flowsAsOnePage({ pane: 520, above: 92, stripRoom: 66, content: 228, panel: 200, question: 228 }, false)).toBe(true);
-    // The room is the strip at its tallest, as the sheets have it: its padding thrice, a control's least height and the bar of the hold.
+    // The room is the strip at its tallest, as the sheets have it: its padding thrice, a control's least height and the bar of the hold. It is the
+    // band's own height, and what the pinned panel's ceiling leaves for it.
     expect(STRIP_ROOM_REM).toBe(3 * 0.375 + 2.75 + 0.25);
-    const tokens = readText("src/styles/tokens.css"), item = readText("src/styles/item.css");
+    const tokens = readText("src/styles/tokens.css"), item = readText("src/styles/item.css"), base = readText("src/styles/base.css");
     expect(tokens).toContain("--s-3: 0.375rem;");
-    expect(item).toContain("calc(3 * var(--s-3) + 2.75rem + 0.25rem)");
+    expect(base).toContain("  height: calc(3 * var(--s-3) + 2.75rem + 0.25rem);");
+    expect(item).toContain("- (3 * var(--s-3) + 2.75rem + 0.25rem));");
   });
 
   // A long context under a short panel is no reason for a page: the options stay in reach while the context scrolls

@@ -50,7 +50,7 @@ import {
   WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
-import { movedSince, outsideTheWindow, refuse, standsAtRest, STILL_PX, whatStands } from "./support/parity";
+import { movedSince, noticeInTheBand, outsideTheWindow, refuse, standsAtRest, whatStands } from "./support/parity";
 
 // The nine words of C3.8, each by the status hera serves: the test's own table, which no file of the client is read for.
 const WORDS: Readonly<Record<string, string>> = {
@@ -503,8 +503,8 @@ test("aDoubleClickOnALowRowOpensItsDetailAndNoChat", async ({ fresh }, info) => 
 // which the undo strip's room already held to). The frame pins the freshness line, the notice and a failed
 // pairing's line in the one pane, over the detail, and each took a row of the detail's grid there: the notice's
 // coming took its height from the scroller, whose panels' options and a steward's Digest, each of which starts a
-// write, then stood elsewhere under the finger. The notice is laid over the top of the scroller now and takes no
-// row. On dev-menu's detail and on the steward's, the foot's Chat is refused by the test in hera's own form: its
+// write, then stood elsewhere under the finger. Task 17 laid the notice over the top of the scroller; since J95 it
+// stands in the foot band, the screen's last row, whose room is there always. On dev-menu's detail and on the steward's, the foot's Chat is refused by the test in hera's own form: its
 // line is the page's passing notice, which comes with the refusal and is gone 2 s on, and the options of the
 // detail's panel, and on the steward's its Digest, are read before, while and after it stands.
 test("noLineMovesADetailsPanels", async ({ page, profile, guard }, info) => {
@@ -531,8 +531,8 @@ test("noLineMovesADetailsPanels", async ({ page, profile, guard }, info) => {
     await expect(notice, about).toHaveText(CHAT_REFUSED.line);
     const under = await whatStands(page, WRITING, DETAIL_SCROLLER);
     expect([under.notice, under.noticeHeight > 0], about + ": the notice stands, with its height, in the reading of the controls").toEqual([CHAT_REFUSED.line, true]);
-    // It is laid over the top of the detail's scroller, which is where it stood.
-    expect(Math.abs(under.noticeTop - under.scrollerTop), about + ": how far the notice's top stands from the scroller's, of " + JSON.stringify(under)).toBeLessThanOrEqual(STILL_PX);
+    // It stands in the foot band, under the detail's scroller and its foot, and both the band and the scroller are where they stood (J95).
+    expect(noticeInTheBand(before, under), about + ": the notice inside the band, and the band where it stood, of " + JSON.stringify([before, under])).toBe(true);
     expect(under.scrollerTop, about + ": the scroller's top under the notice").toBe(before.scrollerTop);
     expect(movedSince(before, under), about + ": the controls that moved as the notice came, from " + JSON.stringify(before)).toEqual([]);
     await expect(notice, about).toHaveText("", { timeout: NOTICE_GONE_MS });

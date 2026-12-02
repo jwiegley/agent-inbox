@@ -4,15 +4,15 @@
 // element, in the page from the start, which a reader's software watches:
 // the sheet gives it no box while it holds nothing, and does not take it out
 // of the page, so that its first line is heard; its tone is its attribute.
-// In the list's pane the sheet lays it over the top of the list, where it
-// takes no room from the rows: its coming and its going move none.
-// And there a finger's tap on it ends at it (tapEnds.ts, `tapTaken`, the
-// undo strip's rule too): the notice holds no control, and no click comes
-// of a tap on it, for anything. WebKit gave the click of a tap within a
-// finger's reach of the notice's lower edge to the row under the notice,
-// which opened (e2e/stream.spec.ts, aPressOnTheNoticeReachesNoRow). A
-// touch that can no longer be ended, a scroll's of a notice of many lines,
-// is left alone.
+// The frame draws it in the foot band (Frame.tsx; J95), whose room is
+// there always: its coming and its going move nothing. Until J95 the sheet
+// laid it over the top of a pane's scroller. A finger's tap on it ends at it
+// (tapEnds.ts, `tapTaken`, the undo strip's rule too): the notice holds no
+// control, and no click comes of a tap on it, for anything. WebKit gave the
+// click of a tap within a finger's reach of the notice's edge to a row
+// near it, which opened (e2e/stream.spec.ts,
+// aPressOnTheNoticeReachesNoRow). A touch that can no longer be ended, a
+// scroll's of a notice of many lines, is left alone.
 // What it shows, and for how long, is the board's (core/notice.ts); this
 // draws the board's view and keeps nothing.
 import type { VNode } from "preact";

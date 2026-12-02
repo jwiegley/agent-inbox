@@ -45,19 +45,18 @@
    from its end keeps its place by its top: so nothing that stands above the
    list may change the list's box while it comes, steps or goes. The screen
    is a grid whose rows are named by what stands in them. The bar is one
-   height. The undo strip's row is a room of one height always, the strip at
-   its tallest (the room the list's pane keeps at its scroller's foot for it,
-   base.css, and the item's screen with the context behind, item.css): the
-   strip is laid over that room, and none of its steps, its coming, the bar
-   of its hold, its Undo's going, the outcome and its emptying, moves a
-   message. What the frame pins here besides in the one pane takes no room
-   that can change either (base.css, .freshness-room and .laid-over): the
-   freshness line's room has the row over the strip's, one height always,
-   and the part that holds the notice and a failed pairing's line stands in
-   the list's own row, at its top, with no height, so that the two are laid
-   over the list's head. Beside a list the frame hands the strip alone, and
-   the room's row is empty and has no height. The list takes the rest, over
-   the pinned bottom at the screen's foot, and keeps at
+   height. The lines that pass, the notice and the undo strip, stand in the
+   foot band, the screen's last row, one height always (base.css,
+   .foot-band; J95): none of the strip's steps, its coming, the bar of its
+   hold, its Undo's going, the outcome and its emptying, moves a message.
+   What the frame pins here besides in the one pane takes no room that can
+   change either (base.css, .freshness-room and .laid-over): the freshness
+   line's room has the row under the bar, one height always, and the part
+   that holds a failed pairing's line stands in the list's own row, at its
+   top, with no height, so that the line is laid over the list's head.
+   Beside a list the frame hands the band alone, and the room's row is
+   empty and has no height. The list takes the rest, over
+   the pinned bottom, and keeps at
    least the room of three lines of a message: the bottom takes what it
    needs up to what that leaves, and gives up the rest inside itself (the
    pinned questions' region, below), so that its foot, the composer, Send
@@ -67,7 +66,7 @@
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto calc(3 * var(--s-3) + 2.75rem + 0.25rem) minmax(4.5rem, 1fr) minmax(0, auto);
+  grid-template-rows: auto auto minmax(4.5rem, 1fr) minmax(0, auto) auto;
 }
 
 .chat > .bar {
@@ -94,20 +93,19 @@
   grid-row: 2;
 }
 
-/* The strip at the top of its room. A strip whose line wraps is taller than
-   the room, and then lies over the list's head and takes nothing from it. */
-.chat > .strip {
-  grid-row: 3;
+/* What is laid over the list, a failed pairing's line: in the list's own
+   cell, at its top. It says its column with its row: two parts that named a
+   row alone would be placed side by side, the second in a column of its
+   own. */
+.chat > .laid-over {
+  grid-area: 3 / 1;
   align-self: start;
-  z-index: var(--z-bar);
 }
 
-/* What is laid over the list: in the list's own cell, at its top. Each of
-   the two says its column with its row: two parts that named a row alone
-   would be placed side by side, the second in a column of its own. */
-.chat > .laid-over {
-  grid-area: 4 / 1;
-  align-self: start;
+/* The foot band (base.css, .foot-band; J95): the screen's last row, under
+   the bottom with its composer, whose height it changes by nothing. */
+.chat > .foot-band {
+  grid-row: 5;
 }
 
 /* The list: the pane's one scroller (.scroll of base.css), which keeps its
@@ -120,7 +118,7 @@
    wide as the list, its text at most a column of reading wide (base.css):
    nothing here differs by width. */
 .chat > .chat-list {
-  grid-area: 4 / 1;
+  grid-area: 3 / 1;
   position: relative;
   overflow-anchor: none;
   padding: var(--s-5) var(--s-6) 0;
@@ -172,7 +170,7 @@
    holds, where the pane has not the room: then its one part that gives way
    is the pinned questions' region, and every other keeps its height. */
 .chat > .chat-bottom {
-  grid-row: 5;
+  grid-row: 4;
   min-width: 0;
   min-height: 0;
   display: flex;

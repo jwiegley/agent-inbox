@@ -445,7 +445,7 @@ describe("where the frame places the Fleet (section 8; the ruling E28)", () => {
     for (const layout of ["two", "three"] as const) {
       const wide = frame(layout, { name: "stream" }, { side, stream });
       expect((byTestId(wide, "detail").children as El[]).map((el) => el.props["data-testid"]), layout).toEqual(["side-screen"]);
-      expect((byTestId(wide, "side-screen").children as El[]).map((el) => el.props.class ?? el.props["data-testid"]), layout).toEqual(["strip"]);
+      expect((byTestId(wide, "side-screen").children as El[]).map((el) => el.props.class ?? el.props["data-testid"]), layout).toEqual(["foot-band"]);
       expect(scrolled(byTestId(wide, "list")), layout).toEqual(["stream"]);
     }
     const one = frame("one", { name: "stream" }, { side, stream });
@@ -463,20 +463,20 @@ describe("where the frame places the Fleet (section 8; the ruling E28)", () => {
       const wide = frame(layout, { name: "fleet" }, { side });
       const detail = byTestId(wide, "detail");
       expect([detail.props.class, (detail.children as El[]).map((el) => el.props["data-testid"])], layout).toEqual(["col col--detail", ["side-screen"]]);
-      // Beside the list it is handed the strip alone to pin: the list has the freshness line and the notice.
-      expect((byTestId(wide, "side-screen").children as El[]).map((el) => el.props.class ?? el.props["data-testid"]), layout).toEqual(["strip"]);
+      // Beside the list it is handed the foot band alone to pin, which holds the notice and the strip: the list has the freshness line.
+      expect((byTestId(wide, "side-screen").children as El[]).map((el) => el.props.class ?? el.props["data-testid"]), layout).toEqual(["foot-band"]);
       expect(scrolled(byTestId(wide, "list")), layout).toEqual(["fleet"]);
     }
     const one = frame("one", { name: "fleet" }, { side });
     expect(one.map((pane) => [pane.props.class, pane.props["data-testid"], (pane.children as El[]).map((el) => el.props["data-testid"])])).toEqual([
       ["col col--detail", "detail", ["side-screen"]]]);
-    // In the one pane it is handed everything pinned: the freshness line's room, the strip, and the part that is laid over its scroller,
-    // which holds the notice; and the list under it is not drawn.
-    expect((byTestId(one, "side-screen").children as El[]).map((el) => el.props.class ?? el.props["data-testid"])).toEqual(["freshness-room", "strip", "laid-over"]);
+    // In the one pane it is handed everything pinned: the freshness line's room, the part that is laid over its scroller, and the foot
+    // band, which holds the notice and the strip; and the list under it is not drawn.
+    expect((byTestId(one, "side-screen").children as El[]).map((el) => el.props.class ?? el.props["data-testid"])).toEqual(["freshness-room", "laid-over", "foot-band"]);
     expect(withId(one, "fleet")).toEqual([]);
     // With none handed over, the detail is the frame's own empty pane and the one pane the list.
     for (const none of [false, null, undefined] as const) {
-      expect((byTestId(frame("two", { name: "fleet" }, { side: none }), "detail").children as El[]).map((el) => el.props.class ?? el.props["data-testid"]), String(none)).toEqual(["bar", "strip-room", "scroll scroll--last"]);
+      expect((byTestId(frame("two", { name: "fleet" }, { side: none }), "detail").children as El[]).map((el) => el.props.class ?? el.props["data-testid"]), String(none)).toEqual(["bar", "scroll", "foot-band"]);
       expect(scrolled(byTestId(frame("one", { name: "fleet" }, { side: none }), "list")), String(none)).toEqual(["fleet"]);
     }
   });
@@ -496,7 +496,7 @@ describe("where the frame places the Fleet (section 8; the ruling E28)", () => {
     const wide = frame("three", { name: "stream" }, { stream, inspector, inspectorToggle });
     expect(panes(wide)).toEqual(["sidebar", "list", "detail", "inspector"]);
     expect([(byTestId(wide, "detail").children as El[]).map((el) => el.props.class ?? el.props["data-testid"]), detailBar(wide)])
-      .toEqual([["bar", "strip-room", "scroll scroll--last"], [["bar-actions", ["inspector-toggle"]]]]);
+      .toEqual([["bar", "scroll", "foot-band"], [["bar-actions", ["inspector-toggle"]]]]);
     // The button alone, while the switch is off: the pane is not drawn, and the detail's bar still offers it.
     const off = frame("three", { name: "stream" }, { stream, inspector: false, inspectorToggle });
     expect([panes(off), detailBar(off)]).toEqual([["sidebar", "list", "detail"], [["bar-actions", ["inspector-toggle"]]]]);

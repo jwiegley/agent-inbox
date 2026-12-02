@@ -2805,7 +2805,10 @@ What the tests found of the page, of hera and of the engines:
   strip's test reads the two controls under the strip with its Undo and
   under the emptied one, and does not stage the outcome; the room's one
   height is held for every content of the strip by
-  `theFramesOwnDetailPaneKeepsTheStripsRoom` of `test/policy/sheets.test.ts`.
+  `theFootBandIsOneRoomOfOneHeightOnEveryScreen` of
+  `test/policy/sheets.test.ts` (until J95
+  `theFramesOwnDetailPaneKeepsTheStripsRoom`, of the room the strip then had
+  at the pane's top).
   With the room's height set to `auto`, planted and put back, the test
   failed in both of its projects: `open-key-map` and the reply's Remove
   each stood 66 pixels higher once Undo had emptied the strip.
@@ -3981,7 +3984,9 @@ number of its own:
   typing; a sheet's composer over a detail is modal, so it moves nothing
   he can press. And a change of text zoom, which moves a detail's panels,
   is his own act.
-- **Nothing over the list moves a row** (the ruling Q25). The undo strip,
+- **Nothing over the list moves a row** (the ruling Q25; since J95 both
+  lines stand in the foot band, "The foot band since J95", and what follows
+  reads as Q25 built it). The undo strip,
   under 700, and the notice line, in every layout, take no room from the
   list: the notice is laid over the top of the list's scroller and the
   strip over its foot, where the scroller keeps a room of the strip's
@@ -4960,11 +4965,11 @@ makes, and the digest it carries is computed from that version, never taken
 from what hera served. Every held write carries `hold_ms`: the setting's 0
 to 5 s, doubled by `double_hold`, never above 10 s (`hold.ts`). The undo
 strip shows a write with Undo for its hold, and then hera's receipt
-(`strip.ts`, `Strip.tsx`). In the list's own pane, which holds the strip
-under 700, it is laid over the list's foot, and the notice line over the
-list's top in every layout: neither takes room from the rows, so that no
-step of either moves a row under a finger (the ruling Q25; `.col--list`
-of `src/styles/base.css`). `answerFlow.ts` carries each write from its tap
+(`strip.ts`, `Strip.tsx`). It stands in the foot band with the notice line
+(J95; "The foot band since J95"), a room of one height at the foot of the
+one pane under 700 and of the detail from there: neither takes room from
+the rows, so that no step of either moves a row under a finger
+(`.foot-band` of `src/styles/base.css`). `answerFlow.ts` carries each write from its tap
 to its outcome: taken, refused with hera's line, uncertain, or undone. On a
 risky or protected item a key arms an answer and Return confirms it; a tap
 on a labelled button answers.
@@ -5416,6 +5421,68 @@ own phone in five steps, stands since the parity pass under "John's rows"
 (below) as `JW2.1` to `JW2.5`, written there for the production name by his
 decision J55, and has no result yet.
 
+### The foot band since J95
+
+John's ruling J95 (2026-12-01): "For momentary status lines ... show it at
+the bottom so that the text on the screen does not hop up and down when it
+reveals and then removes the notice." Every line of the page that comes for
+a moment and goes again is drawn in one band at the foot of the screen,
+whose room is there always.
+
+- **One band, one height, on every paired screen.** The frame draws it once
+  (`src/ui/Frame.tsx`, `foot-band`): under 700 it is the last part of the
+  one pane, under the scroller and over the navigation; from 700 it is the
+  last part of the detail, and the list has none. A whole pane, an item's
+  screen, a chat, a side screen or the review, is handed the band with what
+  the frame pins, and its own sheet puts it at the screen's foot, under
+  whatever the screen pins there: an item's panel, a chat's composer, a
+  detail's buttons. Its height is the undo strip's at its tallest, 66 CSS
+  pixels at the default size of type (`.foot-band` of
+  `src/styles/base.css`), with a line in it or with none, so nothing above
+  it moves when a line comes, changes or goes, and the band itself stands
+  at the same place on every screen.
+- **What stands in it.** The page's notice line (4.9: `Copied`, a refusal's
+  line, a link that names no item) and the undo strip (4.11: the hold with
+  Undo and its bar, `Sending`, `\u2713 Recorded`, `Not sent` and its
+  reason). Each is in the page from the start, with no box while it is
+  empty. Where both stand at once the notice lies over the strip for its
+  own time, the strip's Undo with it. A notice whose words need more than
+  the room scrolls in itself, and a strip's line is cut at two lines.
+- **Nothing that passes is laid over a control any more.** Until J95 the
+  notice was laid over the top of a pane's scroller and the strip over the
+  list's foot under 700, and the strip had a room at the top of a detail
+  (the rulings Q25, Q28, Q29, D5, X13 and W7's Task 17, in the sections
+  that follow, which read as they were written). Those kept every row and
+  control still; the band keeps them still too, and besides stands where
+  no row and no option can. The list's scroller ends above the band under
+  700 and keeps no room at its foot for a strip.
+- **A failed pairing's line is no such line.** It stays until the pairing
+  is made again and carries a link, and is laid over the top of the pane's
+  scroller as before.
+- **What is not in the band yet.** A screen's own status lines are drawn
+  where they were: the line under a chat's composer, a field's status line
+  in Settings, the lines of a sheet, a detail's and the History's lines of
+  a read that failed. Each keeps a room of its own or stands in a dialog;
+  none of them is the frame's.
+- **Held by** `theFootBandIsOneRoomOfOneHeightOnEveryScreen` and
+  `theListsPaneKeepsTheFootBandUnderItsScrollerAndLaysNoLineThatPassesOverIt`
+  of `test/policy/sheets.test.ts`,
+  `theFootBandIsTheLastPartOfThePaneThatHasItAndHoldsTheNoticeAndTheStrip`
+  and `theFrameDrawsTheBoardsNoticeInTheFootBand` of `test/ui/look.test.ts`,
+  and in the browser by `aLineThatPassesStandsInTheFootBandAndMovesNothing`
+  of `e2e/stable.spec.ts`, which records the box of every part of the
+  frame and of every row, shows the notice and each step of the strip, and
+  holds every box to its place; and by the cases that held the old places,
+  which now hold the band: `theUndoStripMovesNoRowWhateverBecomesOfIt`,
+  `theUndoStripMovesNoOptionWhileTheItemsContextIsBehind`,
+  `theNoticeLineMovesNoRowAsItComesAndGoes`,
+  `aPressAsTheHoldEndsReachesNoRow` and `aPressOnTheNoticeReachesNoRow` of
+  `e2e/stream.spec.ts`, `noLineAboveTheChatsListMovesIt` of
+  `e2e/chat-scroll.spec.ts`, `noLineMovesADetailsPanels` of
+  `e2e/fleet-detail.spec.ts`, `noLineMovesAnOptionAsItComesAndGoes` of
+  `e2e/item.spec.ts`, and the two cases of the item as one page in
+  `e2e/states.spec.ts`.
+
 ### The list stands still since J91
 
 John's ruling J91 (2026-12-01): "what I'm looking at on the screen should
@@ -5659,11 +5726,11 @@ offers are this client's.
   each drawing and when its pane changes (`src/ui/item/itemFit.ts`) and
   says so of itself, `data-flow`, by core's rule
   (`src/core/item/layout.ts`); the sheet lays it out (`item.css`). The
-  undo strip's room is in the sum whether a strip stands or not, so a
-  strip never changes the layout. On such a page the strip is laid over
-  the pane's foot, as over a list's, and what scrolls keeps the strip's
-  room at its end, so that the strip's coming and going moves nothing
-  and the last control can be scrolled clear of it. The settle time is
+  foot band's room, the undo strip's at its tallest, is in the sum whether
+  a strip stands or not, so a strip never changes the layout. On such a
+  page what scrolls ends above the band (J95), so that the strip's coming
+  and going moves nothing and the last control can be scrolled clear of
+  it. The settle time is
   the model's as before. Where the context stands behind its button, a
   short window or large type, the pane's layout is as it was. This
   replaces the cap of the same day that let a tall panel scroll in
@@ -5820,8 +5887,9 @@ and these rules stand over its text wherever the two differ:
   model itself joined a text to one the composer held (below, "What the
   fix wave changed"). The list's write controls wait in the same way, and
   anew whenever the screen itself moves the list (`listControls.ts`).
-- D5: what stands above the chat's list takes no room from it. The strip is
-  laid over a room of its own between the bar and the list, as tall as the
+- D5: what stands above the chat's list takes no room from it. The strip
+  stood in a room of its own between the bar and the list, and since J95
+  stands in the foot band under the bottom, as tall as the
   strip at its tallest, so that none of its steps changes the list's box,
   and the line under the composer has the room of one line at the least: a
   line of one row comes and goes without moving the composer. Since
@@ -7697,9 +7765,11 @@ height under the bar, as a chat and a detail do. The list's pane and a whole
 pane (an item, a side screen, the review) are as they were. And Settings'
 Reload, which is drawn only while an update is ready and takes a press at
 once, is the last of the foot, where it used to be the first and moved the
-export and the two buttons by one place when it came. Held by
-`theFramesOwnDetailPaneKeepsTheStripsRoom` of `test/policy/sheets.test.ts`,
-`theFramesOwnDetailPaneHoldsTheStripInARoomAndNoOtherPaneDoes` of
+export and the two buttons by one place when it came. Since J95 the room
+is the foot band's, at the pane's foot (above, "The foot band since J95").
+Held by `theFootBandIsOneRoomOfOneHeightOnEveryScreen` of
+`test/policy/sheets.test.ts`,
+`theFootBandIsTheLastPartOfThePaneThatHasItAndHoldsTheNoticeAndTheStrip` of
 `test/ui/look.test.ts` and
 `reloadIsTheFootsLastChildAndItsComingMovesNoButtonOfTheFoot` of
 `test/ui/settings.test.ts`; no sheet is laid out in a unit test, so the

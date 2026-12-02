@@ -141,25 +141,25 @@ describe("a button (4.1)", () => {
 });
 
 describe("the frame (3.2)", () => {
-  it("eachPaneIsABarThenItsOneScrollerAndTheListHasTheFreshnessLineAndTheNoticeBetween", () => {
+  it("eachPaneIsABarThenItsOneScrollerAndTheListHasTheFreshnessLineBetween", () => {
     const three = frame("three", { name: "fleet" });
     expect(three.map((pane) => [pane.tag, pane.props.class, pane.props["data-testid"]])).toEqual([
       ["section", "col col--side", "sidebar"], ["section", "col col--list", "list"], ["section", "col col--detail", "detail"]]);
-    // The frame's own detail pane has the strip's room between its bar and its scroller, always (theFramesOwnDetailPaneHoldsTheStripInARoomAndNoOtherPaneDoes).
-    expect(three.map(parts)).toEqual([["bar", "scroll scroll--last"], ["bar", "freshness", "notice", "scroll scroll--last"], ["bar", "strip-room", "scroll scroll--last"]]);
+    // The frame's own detail pane ends in the foot band, after its scroller, always (theFootBandIsTheLastPartOfThePaneThatHasItAndHoldsTheNoticeAndTheStrip).
+    expect(three.map(parts)).toEqual([["bar", "scroll scroll--last"], ["bar", "freshness", "scroll scroll--last"], ["bar", "scroll", "foot-band"]]);
     for (const pane of three) expect((pane.children as El[]).map((child) => child.tag).filter((tag) => tag !== "div"), String(pane.props["data-testid"])).toEqual(["header"]);
 
     const two = frame("two", { name: "fleet" });
     expect(two.map((pane) => [pane.props.class, pane.props["data-testid"]])).toEqual([["col col--list", "list"], ["col col--detail", "detail"]]);
-    expect(two.map(parts)).toEqual([["bar", "freshness", "notice", "scroll scroll--last"], ["bar", "strip-room", "scroll scroll--last"]]);
+    expect(two.map(parts)).toEqual([["bar", "freshness", "scroll scroll--last"], ["bar", "scroll", "foot-band"]]);
 
-    // In one column the one pane is the route's, and has the heading, the freshness line and the notice line whichever it is: the
-    // list's as its own parts, and a detail's with the line in its room and the notice in the part laid over the scroller
-    // (inADetailsOnePaneTheFreshnessLineHasARoomAndTheLinesThatPassAreLaidOverTheScroller).
+    // In one column the one pane is the route's, and has the heading, the freshness line and the foot band whichever it is: the
+    // list's with the line as its own part, and a detail's with the line in its room and a part laid over the scroller
+    // (inADetailsOnePaneTheFreshnessLineHasARoomAndAFailedPairingsLineIsLaidOverTheScroller). The notice is the band's.
     for (const [route, which] of [[{ name: "fleet" }, "list"], [{ name: "stream" }, "list"], [{ name: "health" }, "detail"], [{ name: "item", tag: "t-1" }, "detail"]] as const) {
       const one = frame("one", route);
       expect(one.map((pane) => [pane.props.class, pane.props["data-testid"]]), route.name).toEqual([["col col--" + which, which]]);
-      expect(one.map(parts), route.name).toEqual([which === "detail" ? ["bar", "freshness-room", "strip-room", "laid-over", "scroll scroll--last"] : ["bar", "freshness", "notice", "scroll scroll--last"]]);
+      expect(one.map(parts), route.name).toEqual([which === "detail" ? ["bar", "freshness-room", "laid-over", "scroll", "foot-band"] : ["bar", "freshness", "scroll", "foot-band"]]);
       expect(all(one, (el) => el.props["data-testid"] === "stream-line"), route.name).toHaveLength(1);
     }
     // The line is the one the app handed over, and no pane has two scrollers.
@@ -178,16 +178,18 @@ describe("the frame (3.2)", () => {
   // line is a pinned part of the list pane, and of the one pane under 700:
   // inside a column, over its scroller, and so over the navigation at the foot.
   // In a detail's one pane it stands in the part that is laid over the
-  // scroller, after the notice, and is not the pane's own child.
+  // scroller, and is not the pane's own child. It is no line that passes, and
+  // is not in the foot band.
   it("aFailedPairingsLineIsPinnedInTheListPaneOverItsScroller", () => {
-    const WITH = ["bar", "freshness", "notice", "quote failed", "scroll scroll--last"], WITHOUT = ["bar", "scroll scroll--last"];
-    // The frame's own detail pane has the strip's room after the freshness line's, and the line stands after both, in the part laid over the scroller.
-    const DETAIL = ["bar", "strip-room", "scroll scroll--last"], WITH_ROOM = ["bar", "freshness-room", "strip-room", "laid-over", "scroll scroll--last"];
+    const WITH = ["bar", "freshness", "quote failed", "scroll scroll--last"], WITHOUT = ["bar", "scroll scroll--last"];
+    const ONE = ["bar", "freshness", "quote failed", "scroll", "foot-band"];
+    // The frame's own detail pane has the freshness line's room, and the line stands after it, in the part laid over the scroller.
+    const DETAIL = ["bar", "scroll", "foot-band"], WITH_ROOM = ["bar", "freshness-room", "laid-over", "scroll", "foot-band"];
     expect(failedFrame("three", { name: "fleet" }).map(parts)).toEqual([WITHOUT, WITH, DETAIL]);
     expect(failedFrame("two", { name: "fleet" }).map(parts)).toEqual([WITH, DETAIL]);
     // In one column the one pane has it, whichever pane the route's is.
     for (const route of [{ name: "fleet" }, { name: "stream" }, { name: "health" }, { name: "settings" }, { name: "item", tag: "t-1" }] as const)
-      expect(failedFrame("one", route).map(parts), route.name).toEqual([route.name === "fleet" || route.name === "stream" ? WITH : WITH_ROOM]);
+      expect(failedFrame("one", route).map(parts), route.name).toEqual([route.name === "fleet" || route.name === "stream" ? ONE : WITH_ROOM]);
 
     for (const layout of ["one", "two", "three"] as const) {
       for (const route of [{ name: "fleet" }, { name: "settings" }] as const) {
@@ -198,86 +200,92 @@ describe("the frame (3.2)", () => {
         const alert = byTestId(drawn, "pair-failed");
         expect([alert.tag, alert.props.class, alert.props["data-tone"], alert.props.role, textOf(alert)], layout).toEqual(["p", "quote failed", "danger", "alert", FAILED]);
         // Its pane is the list, or the one pane there is; and it is the pane's own child, not a thing that scrolls away.
-        // In a detail's one pane it is the second child of the pane's part that is laid over the scroller, after the notice.
+        // In a detail's one pane it is the one child of the pane's part that is laid over the scroller.
         const pane = layout === "one" ? drawn[0]! : byTestId(drawn, "list");
         const over = all([pane], (el) => el.props.class === "laid-over");
         if (layout === "one" && route.name === "settings") {
-          expect(over.map((part) => [pane.children.indexOf(part), part.children.indexOf(alert)]), layout + " " + route.name).toEqual([[3, 1]]);
+          expect(over.map((part) => [pane.children.indexOf(part), part.children.indexOf(alert)]), layout + " " + route.name).toEqual([[2, 0]]);
         } else {
           expect(over, layout + " " + route.name).toEqual([]);
-          expect(pane.children.indexOf(alert), layout + " " + route.name).toBe(3);
+          expect(pane.children.indexOf(alert), layout + " " + route.name).toBe(2);
         }
         expect(all(all(drawn, (el) => String(el.props.class).split(" ").includes("scroll")), (el) => el === alert), layout).toEqual([]);
+        expect(all(all(drawn, (el) => el.props.class === "foot-band"), (el) => el === alert), layout).toEqual([]);
       }
     }
 
     // With no failure the app hands the frame nothing, and no pane gains a part.
     for (const nothing of [false, null, undefined]) {
       const drawn = expand(Frame({ notices, layout: "three", route: { name: "fleet" }, freshness: line, failed: nothing })) as El[];
-      expect(drawn.map(parts), String(nothing)).toEqual([WITHOUT, ["bar", "freshness", "notice", "scroll scroll--last"], DETAIL]);
+      expect(drawn.map(parts), String(nothing)).toEqual([WITHOUT, ["bar", "freshness", "scroll scroll--last"], DETAIL]);
     }
   });
 
-  // The frame's own detail pane holds Health and Settings, whose controls
-  // write (W5's fix wave, X13): the strip is handed there inside a room, a
-  // part that is always drawn, with a strip or without, so that the sheet
-  // can keep it one height and no step of the strip moves a control. Under
-  // 700 the room stands after the freshness line's own room and before the
-  // part that is laid over the scroller, which holds the notice and a failed
-  // pairing's line. The list's pane keeps the strip
-  // as its own child, which the sheet lays over its foot, and a whole pane,
-  // an item's screen, a side screen or the review, is handed the strip as it
-  // is and keeps its own room.
-  it("theFramesOwnDetailPaneHoldsTheStripInARoomAndNoOtherPaneDoes", () => {
+  // The foot band (J95, the owner's ruling of 2026-12-01): every line that
+  // comes for a moment and goes again stands in one band at the foot of the
+  // screen, a part that is always drawn, with a line or without, which the
+  // sheet keeps one height, so that nothing above it moves when a line comes
+  // or goes. The frame draws it once: under 700 it is the last part of the
+  // one pane, the list's, the frame's own detail's, or a whole pane's, an
+  // item's screen, a side screen or the review, which is handed it with what
+  // is pinned and whose sheet puts it at the screen's foot; from 700 it is
+  // the detail's, the frame's own or a whole pane's, and the list has none.
+  // It holds the page's one notice and then the undo strip, and nothing else.
+  // Until J95 the strip had a room at the top of the frame's own detail pane
+  // (W5's fix wave, X13) and lay over the list's foot, and the notice lay
+  // over the top of a scroller.
+  it("theFootBandIsTheLastPartOfThePaneThatHasItAndHoldsTheNoticeAndTheStrip", () => {
     const strip = h("div", { "class": "strip", "data-testid": "strip" });
     const failed = h(PairFailed, { line: FAILED });
     const drawn = (layout: Layout, route: Route, more: object = {}): El[] => expand(Frame({ notices, layout, route, freshness: line, failed, strip, ...more })) as El[];
-    const rooms = (nodes: El[]): El[] => all(nodes, (el) => el.props.class === "strip-room");
+    const bands = (nodes: El[]): El[] => all(nodes, (el) => el.props.class === "foot-band");
+    const holds = (band: El): unknown[] => (band.children as El[]).map((child) => child.props["data-testid"]);
     for (const route of [{ name: "settings" }, { name: "health" }] as const) {
-      // In one column: the bar, the freshness line's room, the strip's, what is laid over the scroller, the scroller.
+      // In one column: the bar, the freshness line's room, what is laid over the scroller, the scroller, the band.
       const one = drawn("one", route);
-      expect(one.map(parts), route.name).toEqual([["bar", "freshness-room", "strip-room", "laid-over", "scroll scroll--last"]]);
-      // Beside a list: the bar, the room, the scroller; and the list has neither a room nor the strip.
+      expect(one.map(parts), route.name).toEqual([["bar", "freshness-room", "laid-over", "scroll", "foot-band"]]);
+      // Beside a list: the bar, the scroller, the band; and the list has no band, and its scroller is its last part.
       for (const layout of ["two", "three"] as const) {
         const panes = drawn(layout, route);
-        expect(parts(byTestId(panes, "detail")), layout + " " + route.name).toEqual(["bar", "strip-room", "scroll scroll--last"]);
-        expect(parts(byTestId(panes, "list")), layout + " " + route.name).toEqual(["bar", "freshness", "notice", "quote failed", "scroll scroll--last"]);
+        expect(parts(byTestId(panes, "detail")), layout + " " + route.name).toEqual(["bar", "scroll", "foot-band"]);
+        expect(parts(byTestId(panes, "list")), layout + " " + route.name).toEqual(["bar", "freshness", "quote failed", "scroll scroll--last"]);
       }
-      // The room is a part of its own, with the class and no more, and holds the strip the app handed and nothing else.
+      // The band is a part of its own, with the class and its test id and no more, and holds the notice and the strip the app handed.
       for (const layout of ["one", "two", "three"] as const) {
-        const [room, ...others] = rooms(drawn(layout, route));
+        const [band, ...others] = bands(drawn(layout, route));
         expect(others, layout).toEqual([]);
-        expect([room!.tag, room!.props, room!.children.map((child) => (child as El).props["data-testid"])], layout + " " + route.name).toEqual(["div", { class: "strip-room" }, ["strip"]]);
-        // With no strip handed the room is drawn all the same, and stands empty.
+        expect([band!.tag, band!.props, holds(band!)], layout + " " + route.name).toEqual(["div", { "class": "foot-band", "data-testid": "foot-band" }, ["stream-line", "strip"]]);
+        // With no strip handed the band is drawn all the same, and holds the notice alone, which is in the page while it has nothing to say.
         for (const nothing of [undefined, null, false]) {
-          const [bare] = rooms(drawn(layout, route, { strip: nothing }));
-          expect([bare!.props, bare!.children], layout + " " + String(nothing)).toEqual([{ class: "strip-room" }, []]);
-          expect(parts(byTestId(drawn(layout, route, { strip: nothing }), "detail")).filter((part) => part === "strip-room"), layout).toHaveLength(1);
+          const [bare] = bands(drawn(layout, route, { strip: nothing }));
+          expect([bare!.props, (bare!.children as El[]).map((child) => [child.props.class, child.children])], layout + " " + String(nothing))
+            .toEqual([{ "class": "foot-band", "data-testid": "foot-band" }, [["notice", []]]]);
         }
       }
     }
-    // The list's pane, in one column, keeps the strip as its own child, the last of what is pinned, and has no room.
+    // The list's pane, in one column, ends in the band too, after its scroller.
     for (const route of [{ name: "stream" }, { name: "fleet" }, { name: "history" }] as const) {
       const one = drawn("one", route);
-      expect(one.map(parts), route.name).toEqual([["bar", "freshness", "notice", "quote failed", "strip", "scroll scroll--last"]]);
-      expect(rooms(one), route.name).toEqual([]);
-      // Beside it from 700 the frame's own detail pane, which holds nothing there, has the room as it has on Settings.
+      expect(one.map(parts), route.name).toEqual([["bar", "freshness", "quote failed", "scroll", "foot-band"]]);
+      expect(bands(one).map(holds), route.name).toEqual([["stream-line", "strip"]]);
+      // Beside it from 700 the frame's own detail pane, which holds nothing there, has the band as it has on Settings.
       for (const layout of ["two", "three"] as const) {
         const panes = drawn(layout, route);
-        expect(rooms([byTestId(panes, "list")]), layout + " " + route.name).toEqual([]);
-        expect(parts(byTestId(panes, "detail")), layout + " " + route.name).toEqual(["bar", "strip-room", "scroll scroll--last"]);
+        expect(bands([byTestId(panes, "list")]), layout + " " + route.name).toEqual([]);
+        expect(parts(byTestId(panes, "detail")), layout + " " + route.name).toEqual(["bar", "scroll", "foot-band"]);
       }
     }
-    // A whole pane is handed the strip as it is: an item's screen, a side screen and the review draw it in a room of their own sheet's.
+    // A whole pane is handed the band with what is pinned: an item's screen, a side screen and the review draw it, and their own sheets put it at their foot.
     const screen = (pinned: unknown): unknown => h("div", { "data-testid": "whole" }, pinned as never);
     for (const [route, more] of [[{ name: "item", tag: "0123456789abcdef" }, { item: screen }], [{ name: "fleet" }, { side: screen }], [{ name: "stream" }, { side: screen }],
       [{ name: "health" }, { review: screen }]] as const) {
       for (const layout of ["one", "two", "three"] as const) {
         const panes = drawn(layout, route, more);
         const detail = byTestId(panes, "detail");
-        expect(rooms(panes), layout + " " + route.name).toEqual([]);
         expect(parts(detail), layout + " " + route.name).toEqual(["whole"]);
-        expect(all([byTestId([detail], "whole")], (el) => el.props["data-testid"] === "strip"), layout + " " + route.name).toHaveLength(1);
+        expect(parts(byTestId([detail], "whole")), layout + " " + route.name).toEqual(layout === "one" ? ["freshness-room", "laid-over", "foot-band"] : ["foot-band"]);
+        expect(bands(panes).map(holds), layout + " " + route.name).toEqual([["stream-line", "strip"]]);
+        expect([all(panes, (el) => el.props["data-testid"] === "strip").length, all(panes, (el) => el.props["data-testid"] === "stream-line").length], layout + " " + route.name).toEqual([1, 1]);
       }
     }
   });
@@ -286,15 +294,15 @@ describe("the frame (3.2)", () => {
   // holds controls that write under it: an item's options, a chat's list, a
   // detail's panels, Health's Acknowledge, Settings' own. So nothing that
   // comes and goes may stand in flow above them (W7's Task 17). The frame
-  // hands a detail's one pane, its own or a whole pane's, three parts in
-  // this order: the freshness line in a room, which the sheet keeps one
-  // height, the line's one line, so that a line whose words wrap lies over
-  // what is under it; the strip, in its room in the frame's own pane; and
-  // one part that the sheet gives no height, which holds the notice and then
-  // a failed pairing's line, laid over the top of the pane's scroller. The
-  // list's pane has the three lines as its own parts, which the sheet lays
-  // out itself, and from 700 a detail is handed none of them.
-  it("inADetailsOnePaneTheFreshnessLineHasARoomAndTheLinesThatPassAreLaidOverTheScroller", () => {
+  // hands a detail's one pane, its own or a whole pane's, two parts before
+  // the scroller, in this order: the freshness line in a room, which the
+  // sheet keeps one height, the line's one line, so that a line whose words
+  // wrap lies over what is under it; and one part that the sheet gives no
+  // height, which holds a failed pairing's line, laid over the top of the
+  // pane's scroller. The notice stood in that part until J95, and is the
+  // foot band's. The list's pane has the two lines as its own parts, which
+  // the sheet lays out itself, and from 700 a detail is handed neither.
+  it("inADetailsOnePaneTheFreshnessLineHasARoomAndAFailedPairingsLineIsLaidOverTheScroller", () => {
     const strip = h("div", { "class": "strip", "data-testid": "strip" });
     const drawn = (layout: Layout, route: Route, more: object = {}): El[] => expand(Frame({ notices, layout, route, freshness: line, strip, ...more })) as El[];
     const named = (nodes: El[], name: string): El[] => all(nodes, (el) => el.props.class === name);
@@ -309,32 +317,32 @@ describe("the frame (3.2)", () => {
       expect(others, about).toEqual([]);
       // The frame's own pane has them between its bar and its scroller; a whole pane is handed them, for its screen to place under its own bar.
       const holder = whole ? byTestId([pane!], "whole") : pane!;
-      expect(parts(holder), about).toEqual(whole ? ["freshness-room", "strip", "laid-over"] : ["bar", "freshness-room", "strip-room", "laid-over", "scroll scroll--last"]);
+      expect(parts(holder), about).toEqual(whole ? ["freshness-room", "laid-over", "foot-band"] : ["bar", "freshness-room", "laid-over", "scroll", "foot-band"]);
       // The room is a part of its own, with the class and no more, and holds the line the app handed and nothing else.
       const [room, ...rooms] = named([pane!], "freshness-room");
       expect(rooms, about).toEqual([]);
       expect([room!.tag, room!.props, room!.children], about).toEqual(["div", { class: "freshness-room" }, [byTestId([pane!], "freshness")]]);
-      // What is laid over the scroller is one part, with the class and no more: the notice, and after it a failed pairing's line.
+      // What is laid over the scroller is one part, with the class and no more: a failed pairing's line.
       const [over, ...overs] = named([pane!], "laid-over");
       expect(overs, about).toEqual([]);
-      expect([over!.tag, over!.props, (over!.children as El[]).map((child) => child.props["data-testid"])], about).toEqual(["div", { class: "laid-over" }, ["stream-line", "pair-failed"]]);
-      // With no failure the part holds the notice alone, which is in the page while it has nothing to say.
+      expect([over!.tag, over!.props, (over!.children as El[]).map((child) => child.props["data-testid"])], about).toEqual(["div", { class: "laid-over" }, ["pair-failed"]]);
+      // With no failure the part is there, and holds nothing.
       for (const nothing of [false, null, undefined]) {
         const [bare] = named(drawn("one", route, { ...more, failed: nothing }), "laid-over");
-        expect((bare!.children as El[]).map((child) => [child.props.class, child.children]), about + " " + String(nothing)).toEqual([["notice", []]]);
+        expect(bare!.children, about + " " + String(nothing)).toEqual([]);
       }
-      // From 700 the three lines are the list's, and a detail has neither part.
+      // From 700 the two lines are the list's, and a detail has neither part.
       for (const layout of ["two", "three"] as const) {
         const panes = drawn(layout, route, { ...more, failed });
         expect([named(panes, "freshness-room"), named(panes, "laid-over")], layout + " " + about).toEqual([[], []]);
-        expect(parts(byTestId(panes, "list")), layout + " " + about).toEqual(["bar", "freshness", "notice", "quote failed", "scroll scroll--last"]);
+        expect(parts(byTestId(panes, "list")), layout + " " + about).toEqual(["bar", "freshness", "quote failed", "scroll scroll--last"]);
       }
     }
-    // The list's one pane has neither part: the sheet lays its own notice and a failed pairing's line over its scroller (base.css, `.col--list`).
+    // The list's one pane has neither part: the sheet lays a failed pairing's line over its scroller (base.css, `.col--list`).
     for (const route of [{ name: "stream" }, { name: "fleet" }, { name: "history" }] as const) {
       const one = drawn("one", route, { failed });
       expect([named(one, "freshness-room"), named(one, "laid-over")], route.name).toEqual([[], []]);
-      expect(one.map(parts), route.name).toEqual([["bar", "freshness", "notice", "quote failed", "strip", "scroll scroll--last"]]);
+      expect(one.map(parts), route.name).toEqual([["bar", "freshness", "quote failed", "scroll", "foot-band"]]);
     }
   });
 
@@ -393,14 +401,15 @@ describe("the frame (3.2)", () => {
       for (const route of [{ name: "history" }, { name: "fleet" }, { name: "health" }, { name: "settings" }, { name: "pair" }] as const)
         expect(streams(placed(layout, route)), layout + " " + route.name).toEqual([]);
     }
+    // In one column the list's scroller is its pane's last part no more: the foot band stands under it (J95).
     const one = placed("one", { name: "stream" });
-    const [scroller] = all([byTestId(one, "list")], (el) => el.props.class === "scroll scroll--last");
+    const [scroller] = all([byTestId(one, "list")], (el) => el.props.class === "scroll");
     expect(scroller!.children).toEqual(streams(one));
     expect(streams(one)).toHaveLength(1);
     for (const route of [{ name: "item", tag: "t-1" }, { name: "fleet" }, { name: "settings" }] as const) expect(streams(placed("one", route)), route.name).toEqual([]);
     // With no session the app hands nothing over, and the scroller is empty.
     for (const nothing of [false, null, undefined])
-      expect(all(expand(Frame({ notices, layout: "two", route: { name: "stream" }, freshness: line, stream: nothing })) as El[], (el) => el.props.class === "scroll scroll--last")
+      expect(all(expand(Frame({ notices, layout: "two", route: { name: "stream" }, freshness: line, stream: nothing })) as El[], (el) => String(el.props.class).split(" ").includes("scroll"))
         .map((el) => el.children), String(nothing)).toEqual([[], []]);
   });
 
@@ -412,11 +421,11 @@ describe("the frame (3.2)", () => {
     const settings = h("div", { "data-testid": "settings" });
     for (const layout of ["one", "two", "three"] as const) {
       const detail = byTestId(expand(Frame({ notices, layout, route: { name: "settings" }, freshness: line, settings })) as El[], "detail");
-      const [scroller] = all([detail], (el) => el.props.class === "scroll scroll--last");
+      const [scroller] = all([detail], (el) => String(el.props.class).split(" ").includes("scroll"));
       expect(all([scroller!], (el) => el.props["data-testid"] === "settings"), layout).toHaveLength(1);
       expect(all([detail], (el) => el.props["data-testid"] === "settings"), layout).toHaveLength(1);
       for (const route of [{ name: "fleet" }, { name: "settings" }] as const)
-        for (const empty of all(frame(layout, route), (el) => el.props.class === "scroll scroll--last")) expect(empty.children, layout + " " + route.name).toEqual([]);
+        for (const empty of all(frame(layout, route), (el) => String(el.props.class).split(" ").includes("scroll"))) expect(empty.children, layout + " " + route.name).toEqual([]);
     }
   });
 });
@@ -626,31 +635,25 @@ describe("the notice line (4.9)", () => {
     expect([tapEnds(true, false), tapEnds(false, false)]).toEqual([true, false]);
   });
 
-  // The frame draws the board's notice directly under the freshness line in
-  // the list pane; in a detail's one pane under 700 it is the first of the
-  // part laid over the scroller, which is the last of what is pinned there.
-  // It is there with nothing to say, and says what the board shows.
-  it("theFrameDrawsTheBoardsNoticeDirectlyUnderTheFreshnessLine", async () => {
+  // The frame draws the board's notice in the foot band (J95), its first
+  // part, in the pane that has the band: the one pane under 700, and the
+  // detail from there. It is there with nothing to say, and says what the
+  // board shows.
+  it("theFrameDrawsTheBoardsNoticeInTheFootBand", async () => {
     const clock = new TestClock();
     const board = boardOf(clock);
     const drawn = (layout: Layout, route: Route): El[] => expand(Frame({ notices: board, layout, route, freshness: line })) as El[];
-    const cases = [["three", { name: "fleet" }, "list"], ["two", { name: "stream" }, "list"], ["one", { name: "stream" }, "list"], ["one", { name: "settings" }, "detail"],
+    const cases = [["three", { name: "fleet" }, "detail"], ["two", { name: "stream" }, "detail"], ["one", { name: "stream" }, "list"], ["one", { name: "settings" }, "detail"],
       ["one", { name: "item", tag: "t-1" }, "detail"]] as const;
     for (const [layout, route, which] of cases) {
       const panes = drawn(layout, route);
       const notice = byTestId(panes, "stream-line");
       expect([notice.tag, notice.props, notice.children], layout + " " + route.name).toEqual([
         "div", { "class": "notice", "role": "status", "data-tone": "neutral", "data-testid": "stream-line", "onTouchEnd": tapTaken }, []]);
-      // In the list it is the pane's own child, directly after the freshness line; in a detail's one pane it is the first
-      // child of the part laid over the scroller, which stands directly before the scroller; and no pane scrolls it away.
-      const pane = byTestId(panes, which);
-      if (which === "list") {
-        expect(pane.children.indexOf(notice), layout + " " + route.name).toBe(2);
-        expect((pane.children[1] as El).props["data-testid"], layout + " " + route.name).toBe("freshness");
-      } else {
-        const over = pane.children.at(-2) as El;
-        expect([over.props.class, over.children.indexOf(notice), (pane.children.at(-1) as El).props.class], layout + " " + route.name).toEqual(["laid-over", 0, "scroll scroll--last"]);
-      }
+      // It is the first child of the band, which is the last part of its pane, after the scroller; and no pane scrolls it away.
+      const pane = byTestId(panes, which), band = pane.children.at(-1) as El;
+      expect([band.props.class, band.children.indexOf(notice), String((pane.children.at(-2) as El).props.class).split(" ")[0]], layout + " " + route.name).toEqual(["foot-band", 0, "scroll"]);
+      expect(all(panes, (el) => el.props["data-testid"] === "stream-line"), layout + " " + route.name).toHaveLength(1);
       expect(all(all(panes, (el) => String(el.props.class).split(" ").includes("scroll")), (el) => el === notice), layout + " " + route.name).toEqual([]);
     }
     board.show("No item for that link.", "neutral");
