@@ -120,19 +120,40 @@ test.beforeEach(() => {
   test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
 });
 
-test("anOptionTapIsHeldThenRecordedAndThePaneMovesOn", async ({ page }) => {
+// The ruling on the pass of 2026-12-01: after his own answer the item's screen stays as it is, inert, with the
+// receipt in the foot band, and goes on only at his own Next, which stands in a room of its own at the band's end.
+test("anOptionTapIsHeldThenRecordedAndThePaneGoesOnOnlyAtNext", async ({ page }) => {
   openForm("dev-menu");
   await openStream(page);
   const id = await openItem(page, "dev-menu");
-  const line = page.getByTestId("strip-line");
+  const line = page.getByTestId("strip-line"), item = page.getByTestId("item"), next = page.getByTestId("band-next");
+  await expect(next, "an item that takes an answer offers no Next").toHaveCount(0);
+  const asked = await page.getByTestId("panel-question").innerText();
   await page.getByTestId("option").and(page.locator('[data-key="2"]')).click();
   await expect(line).toHaveText("Answered 2 \u00B7 dev-menu");
   await expect(page.getByTestId("strip-undo")).toBeVisible();
-  // The pass has moved on at the tap.
-  await expect(page.getByTestId("item")).not.toHaveAttribute("data-item", id);
+  // The item stays at the tap: its question where it was, no option to press, and Next in the band.
+  await expect(item).toHaveAttribute("data-item", id);
+  await expect(item).toHaveAttribute("data-bar", "settled");
+  await expect(page.getByTestId("option")).toHaveCount(0);
+  await expect(next).toBeVisible();
   await expect(line).toHaveText("\u2713 Recorded", { timeout: RECORDED_WAIT_MS });
   await expect(page.getByTestId("strip-undo")).toHaveCount(0);
   expect(paneText("dev-menu")).toContain("Using Permissive for the evaluation.");
+  // Recorded, and the hold long over: the screen is still the question he answered, under the line it settled on.
+  await expect(item).toHaveAttribute("data-item", id);
+  await expect(item).toHaveAttribute("data-bar", "resolved");
+  await expect(page.getByTestId("panel-question")).toHaveText(asked);
+  await expect(page.getByTestId("bar-line")).not.toHaveText("");
+  // Next stands inside the foot band, at its end, and the bar draws none of its own.
+  await expect(page.getByTestId("bar-next")).toHaveCount(0);
+  const band = await page.getByTestId("foot-band").boundingBox(), room = await page.getByTestId("next-room").boundingBox(), button = await next.boundingBox();
+  if (band === null || room === null || button === null) throw new Error("the band, Next's room or Next has no box");
+  expect([room.y >= band.y - 0.5, room.y + room.height <= band.y + band.height + 0.5, Math.abs(room.x + room.width - (band.x + band.width)) <= 0.5,
+    button.x >= room.x - 0.5, button.x + button.width <= room.x + room.width + 0.5], "Next's room is the band's end, and Next is inside it").toEqual([true, true, true, true, true]);
+  // His Next goes on.
+  await next.click();
+  await expect(item).not.toHaveAttribute("data-item", id);
 });
 
 test("anUndoInsideTheHoldSendsNothing", async ({ page, profile }, info) => {
@@ -222,9 +243,10 @@ test("aNoticeIsReadAndThePassGoesOn", async ({ page, guard, browserName }, info)
     await page.getByTestId("filter-done").click();
     await expect(page.getByTestId("filter-bar")).toBeVisible();
     const id = await open(page, notice, "notice");
-    await expect(page.getByTestId("bar-next")).toBeVisible();
-    await page.getByTestId("item-menu").click();
-    await page.getByTestId("menu-read").click();
+    // A notice's Next is the foot band's: one press marks it read and goes on.
+    await expect(page.getByTestId("bar-next")).toHaveCount(0);
+    await expect(page.getByTestId("band-next")).toBeEnabled({ timeout: ACT_WAIT_MS });
+    await page.getByTestId("band-next").click();
     await expect(page.getByTestId("strip-line")).toHaveText("Marked read \u00B7 dev-limited");
     await expect(page.getByTestId("item")).not.toHaveAttribute("data-item", id);
     // The down chevron skips each item that is left, to the end of the pass.
@@ -235,7 +257,8 @@ test("aNoticeIsReadAndThePassGoesOn", async ({ page, guard, browserName }, info)
       await page.getByTestId("item-next").click();
       await expect(page.getByTestId("item")).not.toHaveAttribute("data-item", shown);
     }
-    await expect(end).toHaveText(/^End of stream/);
+    // Since J92 the fleet's stall makes no notice, so this test's own may be the one notice of the stream: the pass then ends on a clear stream.
+    await expect(end).toHaveText(/^(?:End of stream|Stream clear)/);
     await takeSelectReports(guard, browserName, 1);
   } finally {
     fleet(["set", "dev-limited", "hold=none"]);
@@ -485,10 +508,29 @@ test("anItemJustDrawnTakesNoTapUntilItsWaitIsOver", async ({ fresh, guard, brows
   await expect.poll(() => itemWrites(seen)).toEqual([write(first)]);
   expect(seen.bodies("POST", write(first))).toEqual([expect.objectContaining({ choice: key(first), path: "screen" })]);
 
-  // The pass moved on to the other question, whose options wait in their turn: a tap where one stands, aimed at
-  // the item before, answers nothing; and one tap answers once the wait has had its time.
+  // The item he answered stays: a second tap where its option stood, the second of a double tap, answers nothing
+  // and moves nothing, for as long as he likes.
+  await letPass(page, FRAMES_MS);
+  await expect(item).toHaveAttribute("data-item", first);
+  await expect(options).toHaveCount(0);
+  await page.touchscreen.tap(at.x, at.y);
+  await letPass(page, SETTLE_MS);
+  await page.touchscreen.tap(at.x, at.y);
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(itemWrites(seen), "a second tap where the answered option stood").toEqual([write(first)]);
+  await expect(item).toHaveAttribute("data-item", first);
+  // His Next, in the foot band, goes on to the other question, whose options wait in their turn. The second tap of
+  // a double tap on Next finds Next's own room on that question, which offers none: it answers nothing.
+  const onward = await middleOf(page.getByTestId("band-next"));
+  await page.touchscreen.tap(onward.x, onward.y);
   await letPass(page, FRAMES_MS);
   await expect(item).toHaveAttribute("data-item", second);
+  await expect(page.getByTestId("band-next")).toHaveCount(0);
+  await page.touchscreen.tap(onward.x, onward.y);
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(itemWrites(seen), "the second tap of a double tap on Next").toEqual([write(first)]);
+  await expect(item).toHaveAttribute("data-item", second);
+  // A tap where one of its options stands, inside its wait, answers nothing; and one tap answers once the wait has had its time.
   await wait();
   at = await middleOf(option(page, key(second)));
   await page.touchscreen.tap(at.x, at.y);
@@ -711,7 +753,7 @@ test("aKeyAtOnceAfterTheScreenChangedAnswersNothing", async ({ fresh, guard, bro
 // Case 39 of the reviews' list (S6.6; `undoTaker` of src/ui/keys.ts). From 700 the list stands beside the item,
 // and while its filter is open the list is in front for the keys; the strip's Undo is no key, and stays the item's
 // screen's, whose undo brings the pass back to the item of the write. dev-menu's question is answered on its
-// screen, under a hold of 5 s, and the pass moves on; the list's filter is opened, a panel of the list's own; and
+// screen, under a hold of 5 s, and the pass goes on at his Next; the list's filter is opened, a panel of the list's own; and
 // the strip's Undo is pressed. Twice: by Return on the button, the focus put on it with no pointer pressed, so that
 // the panel stands open at the press and after it; and by a click, whose pointer coming down outside the panel
 // shuts it. Each time the item is back on screen with its options, and hera has cancelled the hold. Nothing of
@@ -731,6 +773,9 @@ test("theStripsUndoBringsTheItemBackWhileTheFilterIsOpen", async ({ page, profil
     await expect(option(page, "1")).toBeEnabled({ timeout: WRITE_WAIT_MS });
     await option(page, "1").click();
     await expect(line).toHaveText("Answered 1 \u00B7 dev-menu");
+    // The item stays at the tap; his Next, in the foot band, goes on from it.
+    await expect(item, "the item stays at the tap").toHaveAttribute("data-item", id);
+    await page.getByTestId("band-next").click();
     await expect(item, "the pass has moved on").not.toHaveAttribute("data-item", id);
     await expect.poll(() => answers().map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual(Array.from({ length: count }, () => 202));
     await page.getByTestId("filter-open").click();
@@ -896,7 +941,9 @@ test("aSheetIsNotDrawnOverTheItemTheStreamMovedToAndDoesNotReopen", async ({ pag
   try {
     await option(page, "1").click();
     await made;
-    // The pass moved on at the tap, to another item, and that item's Reply is opened over it.
+    // The item stays at the tap; his Next goes on while the answer's call is still out, to another item, and that item's Reply is opened over it.
+    await expect(item, "the item stays at the tap").toHaveAttribute("data-item", first);
+    await page.getByTestId("band-next").click();
     await expect(item, "the pass has moved on").not.toHaveAttribute("data-item", first);
     await expect(item, "the pass came to another item").toHaveAttribute("data-item", /./);
     const second = (await item.getAttribute("data-item")) ?? "";

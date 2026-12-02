@@ -879,10 +879,20 @@ describe("base.css", () => {
       ["base.css", ".foot-band > .strip", null, { "align-self": "start" }],
       ["base.css", ".foot-band > .notice", null, { "align-self": "start", "box-sizing": "border-box", "max-height": "100%", "z-index": "1", "background-color": "var(--bg)" }],
       ["chat.css", ".chat > .foot-band", null, { "grid-row": "5" }],
-      ["item.css", ".item > .foot-band", null, { "order": "1" }],
+      ["item.css", ".item > .foot-band", null, { "order": "1", "padding-inline-end": "5.5rem" }],
       ["item.css", '.item[data-context-behind="true"] > .foot-band', null, { "grid-row": "4" }],
       ["side.css", ".side > .foot-band", null, { "grid-row": "5" }],
     ]);
+    // An item's screen keeps the band's end clear for Next, whose room is laid over it (the ruling on the pass of 2026-12-01): the room is the
+    // band's own height over the band's inset, as wide as the band keeps clear, there with a Next or without, and takes no pointer while empty.
+    const item = readText("src/styles/item.css");
+    expect(rules(item).filter((one) => /\.item-next(?![\w-])/.test(one.selector)).map((one) => [one.selector, one.media, one.decls])).toEqual([
+      [".item-next", null, { "position": "absolute", "inset-inline-end": "0", "bottom": "var(--inset-band)", "box-sizing": "border-box", "width": "5.5rem",
+        "height": "calc(" + room + ")", "padding-inline": "var(--s-3)", "display": "flex", "align-items": "center", "justify-content": "center" }],
+      [".item-next:empty", null, { "pointer-events": "none" }],
+      [".item-next > .btn", null, { "width": "100%" }],
+    ]);
+    expect(decl(item, ".item", "position")).toBe("relative");
     // The height is the strip at its tallest: its padding twice, a control's least height, the space under it, and the bar of the hold. It is the
     // measure the item's own fit counts (core/item/layout.ts).
     expect([decl(base, ".strip", "padding"), decl(base, ".strip", "gap"), decl(base, ".btn", "min-height"), decl(base, ".strip progress", "height")])

@@ -202,6 +202,21 @@ function pressed(event: MouseEvent): HTMLElement | null {
   return event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
 }
 
+// Next's room at the foot band's end (item.css, `.item-next`; the ruling on
+// the pass of 2026-12-01): there on every item, with a Next in it only where
+// the model offers one (`ItemView.next`), so that Next stands at one place
+// where no option of any item can be, and nothing moves when it comes or
+// goes. Its press is the model's `next` and nothing else. A notice's Next
+// marks the notice read, a write: it is drawn waiting, `busy`, while the
+// screen's controls wait. Any other only goes on, and waits for nothing.
+export function NextRoom({ offered, busy, onNext }: { offered: boolean; busy: boolean; onNext: () => void }): VNode {
+  return (
+    <div class="item-next" data-testid="next-room">
+      {offered && <Button variants={["primary"]} testid="band-next" busy={busy} onClick={onNext}>{L.next}</Button>}
+    </div>
+  );
+}
+
 export function ItemScreen(props: ItemScreenProps): VNode {
   const { app, session, tag, pass, now, timeZone } = props;
   const model = useSignal<ItemScreenModel | null>(null);
@@ -702,8 +717,8 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     },
     pane,
     notAQuestion: () => void current?.markRead(true),
-    // A notice's Next marks it read and goes on (S8.3); any other bar's goes on from an item that takes no answer.
-    next: () => void (screen?.bar.type === "notice" ? current?.markRead(false) : current?.next()),
+    // Next is the foot band's on an item's screen (`item-next`, below), where no option of any item can be: the bar is handed none, and draws none.
+    next: null,
     showNewVersion: () => current?.takeNewVersion(),
     // Try again and Answer differently, of the notice of an answer that was not delivered (C8.21; J90): the bar waits while hera is asked.
     redeliver: (act) => void during(async () => current?.redeliver(act)),
@@ -772,6 +787,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         )}
       </div>
       {screen !== null && !paged && panel}
+      <NextRoom offered={view?.next === true} busy={screen?.bar.type === "notice" && holds} onNext={() => current?.next()} />
       {drawSheet()}
     </div>
   );

@@ -1758,7 +1758,7 @@ four, with the cases of the parity pass's Task 33 in them; and
 | `aPressOnTheNoticeReachesNoRow` | stream | the ruling Q25, by the parity pass's Task 18: with a long list scrolled until a row stands at the scroller's top, a link that the test has hera refuse for its rate raises a notice of four lines over that row; a tap in the middle of what the notice covers of the row, and a tap a pixel and a half inside the notice's lower edge, are the notice's: no row opens, no button of a row takes either, and nothing is written | phone |
 | `aRowBroughtIntoViewFromAboveIsClearOfItsSectionHead` | stream | the parity pass's Task 18: in a long list whose last row has the focus, K brings three rows in turn into view from above, and each stands clear of its run's heading, which stays at the scroller's top, and takes a press a pixel under its top edge | desktop |
 | `theThirtiethRowIsInViewAndSelectedAfterBack` | stream | case 36, by the parity pass's Task 33, on a device of the test's own with thirty notices of a host out of reach joined to its syncs and the stream's opening held: the host's one group stands shut, with its thirty items; opened, its thirtieth row stands below the window, and is brought up and opened; the item's way back draws the list anew with that group open again and the row in view and selected; and a touch on the list, which opens nothing, lets the mark go | phone |
-| `anOptionTapIsHeldThenRecordedAndThePaneMovesOn` | item | "Task 40's steps", step 2, first half: an option's tap, its strip with Undo, the receipt, the pane moved on | all four |
+| `anOptionTapIsHeldThenRecordedAndThePaneGoesOnOnlyAtNext` | item | "Task 40's steps", step 2, first half: an option's tap, its strip with Undo, the receipt, the pane moved on | all four |
 | `anUndoInsideTheHoldSendsNothing` | item | step 2, second half: Undo inside the hold, hera's `cancelled`, the steward's pane as it was | all four; Z in the desktop projects |
 | `theItemScreenReadsAsTheDesignDrawsIt` | item | S6.1 to S6.4: the header, the status, the question, the default line, the options, the command of a permission dialog, its refusing option first, and its Chat as the router copy has it: `Chat (No, then chat)`, or `Chat` disabled under hera's reason | all four |
 | `aNoticeIsReadAndThePassGoesOn` | item | S5.7 and S8.3: a notice's Next and Mark read, and the line the pass ends on | all four |
@@ -1786,7 +1786,7 @@ four, with the cases of the parity pass's Task 33 in them; and
 | `aListsPanelLeftOpenUnderAReply` | dialog | section 8, case 13 of the reviews' list, by the parity pass's Task 31, on `dev-menu`'s item and a device of the test's own, at 1,440 and at 800 wide: the list's filter is opened beside the item, a panel and no modal sheet; R with the focus on the bar's Reply opens nothing, since under the list's open panel only Escape is taken, and Return on that button opens the Reply over the panel; the send key in its field posts one Reply, which is undone inside its hold; and with a second Reply open over the panel, on the text that was undone, Escape closes the item's sheet, then the list's panel, then leaves the item | desktop |
 | `returnConfirmsTheArmedAnswerWhereverTheFocusIs` | dialog | S6.7: with an answer armed, Return sends the armed option, once and by the keyboard's path, while the focus is on the list's row that opened the item, by J and Return or by a click, and while it is on another option's button | desktop |
 | `aDigitOnAProtectedPollSendsNothingUntilReturn` | dialog | S6.7 on a declared, protected poll: a digit arms, the arming lapses when the screen changes, and only Return sends | desktop |
-| `aHeldReplyMovesOnAndIsLoggedAnswered` | dialog | S6.5, S6.9 and S6.12, case 28 of the reviews' list, by the parity pass's Task 33, on a device of the test's own under a hold of 5 s: `dev-menu`'s Reply is sent and hera holds it, 202; the sheet is closed and the pass has moved on; the Reply is undone inside its hold and the pass is back; and the time log holds one record of the question, `answered` with neither a key nor a path. Nothing of the Reply reaches the pane | all four |
+| `aHeldReplyStaysWithItsNextAndIsLoggedAnswered` | dialog | S6.5, S6.9 and S6.12, case 28 of the reviews' list, by the parity pass's Task 33, on a device of the test's own under a hold of 5 s: `dev-menu`'s Reply is sent and hera holds it, 202; the sheet is closed and the pass has moved on; the Reply is undone inside its hold and the pass is back; and the time log holds one record of the question, `answered` with neither a key nor a path. Nothing of the Reply reaches the pane | all four |
 | `aHeldNoThenChatPushesTheChatAndLeavesOneAnsweredRecord` | dialog | S6.9 and S6.12, case 28, by the parity pass's Task 33, on a device of the test's own, by the router copy's capability. With No, then chat: the text is sent from its sheet, the session's chat stands in front on its own screen, the time log holds the one record of the dialog's question, `answered`, and the pane takes the text. Without it, as under the director's corrected line: the dialog's Chat is disabled under hera's reason, a press of it opens no sheet and no chat and writes nothing, and the log holds no record of the question still on screen | all four |
 
 Rows that these three specs leave. Of "Phase 2A's dialog run": row 1,
@@ -3566,7 +3566,7 @@ What these tests found of the page and of hera, and what they leave:
   made under no hold, and the hold is a setting that a profile keeps
   (`setHold`). The file sorts between the `fleet` files and
   `gallery.spec.ts`, and specs after it answer on the worker's profile
-  under the hold they find there: `anOptionTapIsHeldThenRecordedAndThePaneMovesOn`
+  under the hold they find there: `anOptionTapIsHeldThenRecordedAndThePaneGoesOnOnlyAtNext`
   of `item.spec.ts` opens the stream with no hold named and expects the
   strip's Undo. So each of its two tests pairs a device of its own
   (`fresh`, `pairIn`), which is revoked and removed with the test.
@@ -4435,7 +4435,7 @@ with W5 in it").
 | 25 | A key at once after J, and at once after Show new version, sends nothing; after the item's wait it answers | Built: `aKeyAtOnceAfterTheScreenChangedAnswersNothing` (item) |
 | 26 | A sheet open when the stream moves the screen to another item is not drawn over it and does not reopen when the first returns | Built, by W7's Task 33: `aSheetIsNotDrawnOverTheItemTheStreamMovedToAndDoesNotReopen` (item), in the four projects. The stream's move is a refusal's: an answer's call held by the test while the Reply of the item the pass moved on to is opened, and then refused in hera's own form, which brings the pass back. With a sheet no longer held to its item (`sheetStands` of `src/core/item/screenModel.ts`) it fails, the other item's sheet drawn over the item the screen came back to |
 | 27 | The steward's letter with a condition, Send: the next item shows and the time log has `answered` with the letter and the path `screen`; a refused Send (409, 422) keeps the sheet, the letter, the condition and the line | Built: `aLettersSendMovesThePassOnAndARefusedSendKeepsItsSheet` (zz-steward), with the 409. The 422 is struck: the page refuses such a condition before it sends |
-| 28 | A held Reply moves on and is logged answered; a held No, then chat pushes the chat and leaves one answered record | Built, by W7's Task 33: `aHeldReplyMovesOnAndIsLoggedAnswered` and `aHeldNoThenChatPushesTheChatAndLeavesOneAnsweredRecord` (dialog), in the four projects, the time log read from everything the page keeps (`dump`). The second reads the router copy's capability and holds either way: under the director's corrected line, which every run since has used, it is the branch without No, then chat that runs, and the branch with it was written from the row 6 test and has not been run. With the item of a held Reply no longer closed as answered (`sheetEnded` of `src/core/item/screenModel.ts`) the first fails, the log holding no record of the item |
+| 28 | A held Reply moves on and is logged answered; a held No, then chat pushes the chat and leaves one answered record | Built, by W7's Task 33: `aHeldReplyStaysWithItsNextAndIsLoggedAnswered` and `aHeldNoThenChatPushesTheChatAndLeavesOneAnsweredRecord` (dialog), in the four projects, the time log read from everything the page keeps (`dump`). The second reads the router copy's capability and holds either way: under the director's corrected line, which every run since has used, it is the branch without No, then chat that runs, and the branch with it was written from the row 6 test and has not been run. With the item of a held Reply no longer closed as answered (`sheetEnded` of `src/core/item/screenModel.ts`) the first fails, the log holding no record of the item |
 | 29 | Open A, J to B, click A's row: A shows; Open pane from A's row menu while A shows opens the pane | Built, by W7's Task 33: `aRowOfAnItemBehindThePassShowsItAndItsMenuOpensThePane` (stream), in the two desktop projects, at 1,440 and at 800 wide. Since the entry follows the pass (J56) the row of the item behind the pass is a new entry, which the case holds. And the case found the other half of the W2 review's N1: the row of the item under its own pane was dead, its open writing nothing at the path already shown. That open is the way back to the item now, as a panel's title over its own item is since X10 (`listStep` of `src/core/app/routes.ts`, with its unit test `anOpenFromTheListOfTheItemUnderAScreenPushedOverItIsTheWayBack`), the history no longer for it; without that rule, as the case first ran, it fails, the pane still in front after the click |
 | 30 | From 700, Open pane from a row's menu while that item's pane is in front: no second entry, one Back returns | Built, by W7's Task 33: `openPaneTwiceFromARowsMenuIsOneEntry` (stream), in the two desktop projects. With the screen in front made an entry again (`pushStep` of `src/core/app/routes.ts`) it fails, the history one entry longer after the second Open pane |
 | 31 | A letter and a condition chosen, the browser's Back, Reply again: both there; on a Positron steward question, gone after the page was hidden | Built, by W7's Task 34, the personal half: `aLetterAndAConditionOutliveTheBrowsersBack` (zz-steward), in `chromium-desktop` alone, on a question the steward asks again. With nothing found of what is kept of a letter sheet (`of` of `KeptLetters`, `src/core/item/sheets.ts`) it fails, Reply opening with no letter chosen. The Positron half is held in Vitest, `aPositronItemsKeptWordsGoAtThePurge` of `test/core/item/sheets.test.ts`, and has no browser case: the fixture fleet cannot ask a steward's question on a Positron session. Its steward's session is of the group `conductor`, and a question declared for `dev-positron` (`dev-fleet declare`) is an `ask:` item, which has no Reply at all (C8.12; `gateway/agent_inbox/shape/declared.py`), so no letter sheet opens on it: the letters travel by a Reply via `steward-condition`, which the steward's shaper alone serves (`shape/steward.py`) |
@@ -5420,6 +5420,76 @@ The row that the design's section 13 ends W2 with, which John runs on his
 own phone in five steps, stands since the parity pass under "John's rows"
 (below) as `JW2.1` to `JW2.5`, written there for the production name by his
 decision J55, and has no result yet.
+
+### An item's screen goes on only at Next
+
+The coordinator's ruling of 2026-12-01 under J91, on the pass: "after his
+own answer the item page stays as it is, inert, with the receipt, and goes
+on only at his own Next. The same for a form of several questions ... Put
+Next in the reserved foot band (or another fixed place where no option
+button of any item can be), so a double tap can never answer the next
+question. One more press a question is the accepted cost." Until this an
+answer took its item off the screen at the tap, and the next item, or a
+form's next question, came by itself under the finger that had just
+pressed.
+
+- **No write takes the screen away.** An answer by a tap or a key, a
+  steward's letter, a Reply, Mark read and Not a question are made while
+  the item stays where it is (`#made` of `src/core/item/screenModel.ts`).
+  Its panel reads where the write is in the answers' place, `Sending 1`
+  and then the line the item settled on; the strip offers its Undo in the
+  foot band; and the item offers no answer. Undone, or refused by hera
+  while he is still on it, the item is live again where it stands, its
+  controls waiting their settle time.
+- **Next stands in a room of its own at the foot band's end**
+  (`next-room`, `band-next`; `.item-next` of `src/styles/item.css`;
+  `NextRoom` of `src/ui/item/ItemScreen.tsx`). The room is there on every
+  item, 5.5 rem wide and the band's height, with a Next in it or with
+  none: the band's lines keep clear of it, nothing moves when Next comes
+  or goes, and it is the one place on the screen where no option of any
+  item can be. So the second tap of a double tap on an option lands on
+  the same item, which takes no answer, and the second tap of a double
+  tap on Next lands in Next's room on the item that follows, which offers
+  none until he has answered it. The answer bar draws no Next of its own
+  on an item's screen.
+- **When Next is offered** (`ItemView.next`): on an item he acted on here
+  once its bar offers no answer, on one that left the stream while he
+  read it, and on a notice. On a notice Next marks it read and goes on in
+  the one press (S8.3), and waits while the screen's controls wait; every
+  other Next only goes on, and waits for nothing.
+- **Between a form's questions.** The screen stays on the question he
+  answered. Once hera serves the form at its next step, the screen still
+  shows what he answered, under the line of his answer in the answers'
+  place, and reads no `Changed, show new version`: his Next shows the
+  step, at once where hera serves it and else when it comes. A form whose
+  answer hera keeps and tries again (J90) is out of the stream, and Next
+  goes on from it. The review's tap is an answer as any other.
+- **The chevrons and J, K are as they were**, and go on from an item he
+  acted on without skipping it: a form's question he answered among
+  them, whose next step is then his to come back to.
+- **Not changed:** a chat reached in the pass has its own screen and its
+  own Next. A row's answer in the list is J91's own, above.
+- **Held by** the cases of `test/core/item/screenModel.test.ts`, among
+  them `anItemIsLoadedWholeAndItsVersionIsWhatEveryWriteCarries`,
+  `anUndoOnTheItemHeAnsweredLeavesItLiveWhereItStands`,
+  `markReadStaysNextGoesOnAndTheTimeLogClosesEachItemWithWhatJohnDid`,
+  `theItemThatFollowsAnAnswerTakesNoneUntilItHasStood` and, of a form's
+  steps, `aQuestionsTapStaysOnTheItemAndItsNextStepIsTakenAtHisNext`,
+  `aNextPressedBeforeTheNextStepIsServedTakesItWhenItComes`,
+  `aStepWhoseAnswerHeraKeepsLeavesTheFormAndNextGoesOn` and
+  `theReviewsTapStaysAsAnyAnswerDoesAndItsNextGoesOn`;
+  `nextStandsInItsRoomAtTheFootBandsEndAndTheBarDrawsNone` of
+  `test/ui/item.test.ts`; `theFootBandIsOneRoomOfOneHeightOnEveryScreen`
+  of `test/policy/sheets.test.ts`, which holds the room's rules; and in
+  the browser by `anOptionTapIsHeldThenRecordedAndThePaneGoesOnOnlyAtNext`
+  (the item stays through the hold and after it, Next's room is the
+  band's end, Next goes on), `anItemJustDrawnTakesNoTapUntilItsWaitIsOver`
+  (a second tap where the answered option stood, and the second tap of a
+  double tap on Next, each answer nothing) and
+  `aNoticeIsReadAndThePassGoesOn` of `e2e/item.spec.ts`,
+  `aFormIsAnsweredStepByStepAndItsReviewSubmits` of `e2e/form.spec.ts`,
+  and `aHeldReplyStaysWithItsNextAndIsLoggedAnswered` of
+  `e2e/dialog.spec.ts`.
 
 ### An answer hera keeps since J90
 

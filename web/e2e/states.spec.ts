@@ -462,6 +462,9 @@ test("aLongItemReadsAsOnePageFromItsQuestionToItsOptions", async ({ fresh, guard
   await page.waitForTimeout(HAND_MS);
   await item.locator('[data-testid="option"][data-key="2"]').tap();
   await expect(page.getByTestId("strip-undo")).toBeVisible({ timeout: ACT_WAIT_MS });
+  // The item he answered stays; his Next, in the foot band, goes on while the strip stands.
+  await expect(item).toHaveAttribute("data-item", POLL);
+  await page.getByTestId("band-next").tap();
   await expect(item).toHaveAttribute("data-item", SECOND.id, { timeout: ACT_WAIT_MS });
   await expect(item.getByTestId("panel-question")).toHaveText(ask);
   // The long item is one page.
@@ -665,8 +668,9 @@ test("anOptionsPreviewsScrollInThemselvesAndLeaveTheOptionsInReach", async ({ fr
   }
 });
 
-// The owner's word of 2026-11-30, as he met it: on a phone an answer is given from an item's screen, the page moves
-// on to the next item with the undo strip standing, and that next item is a risky poll of two long options. A
+// The owner's word of 2026-11-30, as he met it: on a phone an answer is given from an item's screen, the page goes
+// on to the next item with the undo strip standing (at his own Next, since the ruling on the pass of 2026-12-01),
+// and that next item is a risky poll of two long options. A
 // routine poll and, right after it in the stream, a protected one whose options run long; hera's answer to the
 // first is the test's own, a hold of thirty seconds, so that the strip stands. The strip stood over the item then,
 // in a room at the pane's top; since J95 it stands in the foot band, under the panel. Over it the next item's
@@ -701,6 +705,9 @@ test("theNextItemReadsUnderTheUndoStripOnAPhone", async ({ fresh, guard, browser
   await page.waitForTimeout(HAND_MS);
   await item.locator('[data-testid="option"][data-key="2"]').tap();
   await expect(page.getByTestId("strip-undo")).toBeVisible({ timeout: ACT_WAIT_MS });
+  // The item he answered stays; his Next, in the foot band, goes on while the strip stands.
+  await expect(item).toHaveAttribute("data-item", POLL);
+  await page.getByTestId("band-next").tap();
   await expect(item).toHaveAttribute("data-item", SECOND.id, { timeout: ACT_WAIT_MS });
   await expect(item.getByTestId("panel-question")).toHaveText(ask);
   const rem = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
@@ -779,7 +786,8 @@ test("anItemResolvedWhileReadKeepsItsTextUnderItsReason", async ({ page, profile
   // The question still shows, with no answer to tap, and Next goes on.
   await expect(asked).toHaveText(MENU_QUESTION);
   await expect(page.getByTestId("option")).toHaveCount(0);
-  await page.getByTestId("bar-next").click();
+  await expect(page.getByTestId("bar-next"), "the bar draws no Next of its own").toHaveCount(0);
+  await page.getByTestId("band-next").click();
   await expect(item).not.toHaveAttribute("data-item", id);
   expect(itemWrites(seen), "nothing was written from the page").toEqual([]);
 });
@@ -807,8 +815,10 @@ test("aQuestionMarkedReadIsCountedAtTheEndOfThePass", async ({ page, guard, brow
     await page.getByTestId("item-menu").click();
     await page.getByTestId("menu-read").click();
     await expect(page.getByTestId("strip-line")).toHaveText("Marked read \u00B7 dev-permission");
-    await expect(item).not.toHaveAttribute("data-item", id);
-    // The down chevron skips each question that is left, to the end of the pass.
+    // The item stays, marked read, with Next: the down chevron goes on from it, and skips each question that is left, to the end of the pass.
+    await expect(item).toHaveAttribute("data-item", id);
+    await expect(page.getByTestId("option")).toHaveCount(0);
+    await expect(page.getByTestId("band-next")).toBeVisible();
     for (let skips = 0; skips < 40 && (await end.count()) === 0; skips += 1) {
       const shown = await item.getAttribute("data-item");
       if (shown === null) break;
