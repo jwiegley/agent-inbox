@@ -38,7 +38,7 @@
 // stands over the detail is the one a chat draws over its pinned questions
 // (QuestionSheet of ui/chat/PinnedQuestions.tsx).
 import type { VNode } from "preact";
-import { useEffect, useMemo, useRef } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "preact/hooks";
 import type { InboxApp } from "../../core/app/inboxApp";
 import { routePath } from "../../core/app/routes";
 import type { HistoryState, Route } from "../../core/app/routes";
@@ -193,7 +193,14 @@ export function useOpenItems(source: OpenItemsSource): OpenItemsHeld {
   // stream, the device's marks, the connection, the page allowed Positron
   // text again, and once a minute. At a purge the panels' Positron text
   // goes.
-  useEffect(() => {
+  //
+  // They are subscribed, and the list first told what the detail lists, in a
+  // layout effect: the panels of a detail whose items the fleet's model
+  // holds already are then in the detail's first painted frame. Told in an
+  // effect after the paint they came one frame later, and moved everything
+  // under them down by their height (John's word of 2026-12-02: things jump
+  // around).
+  useLayoutEffect(() => {
     const listed = (): void => panels.setListed(openItemsOf(session.fleet, latest.current.what));
     const refresh = (): void => panels.refresh();
     const ends = [

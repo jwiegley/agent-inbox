@@ -1122,6 +1122,9 @@ describe("the details are wired to core and hold no rule (Q24)", () => {
       "session.purges.subscribe(() => panels.questions.forgetPositronText()),", "window.setInterval(refresh, AGE_TICK_MS)"]) expect(items, signal).toContain(signal);
     // In the drawing: what stands over the panels is told first, the view and the wait are read after it, and the record is asked what stands over the panels drawn.
     expect(items).toContain("panels.above(source.above);\n  const shown = signalOf(panels.view).value;\n  const waits = panels.still.waits();");
+    // The list is first told what the detail lists before the detail's first paint, so that its panels are in that frame and move nothing under them one frame on.
+    expect(items).toContain("useLayoutEffect(() => {\n    const listed = (): void => panels.setListed(openItemsOf(session.fleet, latest.current.what));");
+    expect(items).toContain("    const minute = window.setInterval(refresh, AGE_TICK_MS);\n    listed();\n    return () => {");
     expect(items).toContain("const stood = over.drawn(shown, hidden);");
     expect(items).toContain("if (hidden) over.covered();");
     expect(session).toContain("above: aboveOpenItems({ line, row, doing, statusLine: null, purpose: null })");
