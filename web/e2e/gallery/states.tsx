@@ -306,7 +306,7 @@ function notice(tone: Tone, text: string): VNode {
 }
 
 // The strip's line while a write is held, and the line of each outcome.
-const STRIP_HELD = "Answered 2 \u00B7 dev-menu";
+const STRIP_HELD = "Answered Permissive \u00B7 dev-menu";
 const STRIP_OUTCOMES = { success: "\u2713 Recorded", warning: "Item changed: look again." } as const;
 
 // The undo strip: in the page from the start, a status that is read out when

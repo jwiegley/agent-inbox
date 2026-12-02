@@ -509,9 +509,9 @@ describe("the item screen's model: the plan's own cases", () => {
     expect((await m.tapOption("2"))!.type).toBe("held");
   });
 
-  // J104: an answer from the row of another item changes nothing on the screen. Its Undo, his own press on the strip, brings
-  // the screen to the item of the write once the stream has it again, as the strip's Undo always did (S6.6).
-  it("anAnswerFromAnotherItemsRowMovesNothingAndItsUndoBringsTheScreenToThatItem", async () => {
+  // J104 and J91 (the coordinator's ruling of 2026-12-02): "the pane he is reading must not be taken from him by an Undo pressed
+  // for a different item: the row comes back into the list where it stood, the pane stays on what it shows."
+  it("anAnswerFromAnotherItemsRowMovesNothingAndNeitherDoesItsUndo", async () => {
     const m = await opened(PERMISSION);
     f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
     // The poll is answered from its row in the list beside the item.
@@ -520,7 +520,11 @@ describe("the item screen's model: the plan's own cases", () => {
     expect([m.view.get().id, m.view.get().waits, session.flow.strip.get()?.target]).toEqual([PERMISSION, false, POLL]);
     f.on("DELETE", "/v1/holds/" + H, { status: 200, json: { hold_id: H, state: "cancelled", op: "answer", target: POLL } });
     expect(await m.undo()).toEqual({ type: "undone" });
-    expect([m.view.get().id, session.stream.orderedIds]).toEqual([POLL, [POLL, PERMISSION, NOTICE]]);
+    // The poll is in the stream again, and the screen is where he was.
+    expect([m.view.get().id, session.stream.orderedIds]).toEqual([PERMISSION, [POLL, PERMISSION, NOTICE]]);
+    await clock.advance(10 * SETTLE_MS);
+    m.refresh();
+    expect([m.view.get().id, m.view.get().waits]).toEqual([PERMISSION, false]);
     m.close(); await settle();
   });
 
@@ -577,8 +581,9 @@ describe("the item screen's model: the plan's own cases", () => {
     m.close(); await settle();
   });
 
-  // J104: a confirmed Drop takes the screen on as an answer does. The flow marks no item for it, and hera keeps the question
-  // in the stream through the Drop's hold: the pass passes over it meanwhile, and its Undo brings the screen back to it.
+  // J104: a confirmed Drop takes the screen on as an answer does. The flow marks the question from the press, so that its row
+  // leaves the list as any row he has dealt with does (J100), though hera keeps it in the stream through the Drop's hold: the
+  // pass passes over it meanwhile, and its Undo brings the screen back to it.
   it("aDropGoesOnAndThePassPassesOverItsQuestionThroughItsHold", async () => {
     const STEWARD = "stq:ingest-steward:ingest-2";
     await synced([item("steward-ready", { context: null }), item("notice-stall", { context: null })]);
@@ -586,8 +591,8 @@ describe("the item screen's model: the plan's own cases", () => {
     const m = await opened(STEWARD);
     f.on("POST", wholeOf(STEWARD) + "/drop", { status: 202, json: { ...ACCEPTED, op: "drop", target: STEWARD } });
     expect((await m.drop())!.type).toBe("held");
-    expect([m.view.get().id, session.stream.orderedIds.includes(STEWARD), session.flow.strip.get()?.undoable]).toEqual([NOTICE, true, true]);
-    // The question is in the stream still, and the pass does not come to it again: going on from the notice ends the pass.
+    expect([m.view.get().id, session.stream.orderedIds.includes(STEWARD), [...session.local.get().sending], session.flow.strip.get()?.undoable]).toEqual([NOTICE, false, [STEWARD], true]);
+    // The question has no row, and the pass does not come to it again: going on from the notice ends the pass.
     m.skip();
     expect([m.view.get().id, m.view.get().endLine]).toEqual([null, "End of stream \u00B7 1 skipped"]);
     await clock.advance(SETTLE_MS);

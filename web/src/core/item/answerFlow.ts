@@ -510,7 +510,7 @@ function namedBy(refusal: Refusal, key: string): string | null {
 
 // A write of the flow's, from the tap until it can no longer be undone and its hold has settled.
 class TrackedWrite {
-  // The items it makes `sending`; none for an answer queued at the tap, nor for a More, a Drop, a Digest, a Mark unread or a `D-n undo`.
+  // The items it makes `sending`; none for an answer queued at the tap, nor for a More, a Digest, a Mark unread or a `D-n undo`.
   readonly marks: readonly string[];
   // The answer's id, for an answer, and the message id, for a Reply or a held
   // Chat, which hera records as its answer's id (C3.3): null for any other
@@ -532,11 +532,11 @@ class TrackedWrite {
   // which a hold it got no 202 for can be known as its own (`places`). Null
   // for a Digest whose op named none, and for any other write.
   chat: string | null = null;
-  // For a write that marks no item and is sent once while it is out, the
-  // word it is known by: `unread:<item id>` for a Mark unread,
-  // `undo:<steward>:<decision>` for a `D-n undo`, and `more:<item id>` and
-  // `drop:<item id>` for a steward question's More and Drop; null for every
-  // other write. A Digest keeps its own `steward`.
+  // For a write that is sent once while it is out, the word it is known
+  // by: `unread:<item id>` for a Mark unread, `undo:<steward>:<decision>`
+  // for a `D-n undo`, and `more:<item id>` and `drop:<item id>` for a
+  // steward question's More and Drop, of which the Drop marks its item
+  // besides; null for every other write. A Digest keeps its own `steward`.
   again: string | null = null;
   // hera's hold and its end, once the 202 is back.
   holdId: string | null = null;
@@ -556,7 +556,9 @@ class TrackedWrite {
   withheldLine: string | null = null;
   // Whether the device's line stands through the hold, hera's held line not
   // taking its place: a form's step, whose line says which step it is,
-  // where hera's says `Answered` as of a final answer (C8.18).
+  // where hera's says `Answered` as of a final answer (C8.18); and an
+  // answer whose line names its option by the label, where hera's names
+  // the key (the owner's word of 2026-12-02).
   ownLine = false;
   // hera may hold it under a hold the device has not learned, and a sync
   // decides it: its Undo was asked before a 202 that did not come back or
@@ -2128,11 +2130,15 @@ export class AnswerFlow {
     }
     // A form's step says what it is, in the device's own words, which stand through the hold: a question's choice and
     // which question it is of, and a review of one option that it submits (C8.18). Any other answer reads `Answered`.
+    // The option is named by its label, as the item given holds it (the owner's word of 2026-12-02; `optionSaid`):
+    // a Positron item withheld holds none, and its line names the key.
     const form = item.form, submits = form !== null && form.review && (item.options ?? []).length === 1;
-    const line = (of: Item): string => (form === null || (form.review && !submits) ? L.answered(key, stripTitle(of))
-      : submits ? L.submittingAnswers(stripTitle(of)) : L.chosenStep(key, form.step, form.steps - 1, stripTitle(of)));
+    const said = (of: Item): string => L.optionSaid(key, of.options?.find((option) => option.key === key)?.label ?? null);
+    const line = (of: Item): string => (form === null || (form.review && !submits) ? L.answered(said(of), stripTitle(of))
+      : submits ? L.submittingAnswers(stripTitle(of)) : L.chosenStep(said(of), form.step, form.steps - 1, stripTitle(of)));
     const write = new TrackedWrite([item.id], parts.answer_id, key, item.id);
-    write.ownLine = form !== null && (!form.review || submits);
+    // hera's held line names the option by its key: the device's line stands through the hold where it names a label, as a form's step's does.
+    write.ownLine = (form !== null && (!form.review || submits)) || said(item) !== key;
     write.withheldLine = withheldLineOf(item, line);
     this.#begin(write, line(item));
     return { type: "begun", write, covered, parts };
@@ -3275,7 +3281,9 @@ export class AnswerFlow {
         // A Drop is bound to the version shown: the device must be able to act on it and to digest it.
         const covered = deviceCanAct(item) ? digestDocument(item) : null;
         if (covered === null) return done(this.#refuse(L.answerInThePane, target));
-        const write = new TrackedWrite([], null, null, id, "drop");
+        // It marks its item, as a Mark read does (J100, the owner's word of 2026-12-02: an entry he has dealt with leaves the
+        // list at once): the question's row goes at the confirmed Drop and stands again where it stood at an Undo.
+        const write = new TrackedWrite([id], null, null, id, "drop");
         write.again = again;
         return begun(write, L.dropHeld(qId), covered, (digest) => {
           if (digest === null) throw new Error("a Drop goes with the digest of the version shown");

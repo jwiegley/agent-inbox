@@ -115,6 +115,8 @@ function actable(of: Item): Item {
 
 // The version of `of` a screen has shown: the first version a screen's copies keep of it.
 const show = (of: Item): Shown<Item> => new ItemCopies().show(of);
+// `of` as hera serves an item whose options have no labels: each is named by its key.
+const unlabelled = (of: Item): Item => ({ ...of, options: (of.options ?? []).map((option) => ({ ...option, label: null })) });
 
 // The poll's answer call, the flow's one new id in the plan's cases, hold ids, and hera's 202 for that answer.
 const ANSWER = "/v1/items/qna:2b3b5c56de32/answer";
@@ -125,7 +127,10 @@ const ACCEPTED = { hold_id: H, due_at: "2026-11-07T22:20:08.000Z", op: "answer",
 
 // The lines the cases name more than once.
 const UNCERTAIN = "Uncertain: check the session", OFFLINE = "Offline", QUEUED = "Queued: sends when hera answers";
-const TOO_LATE = "Too late to undo: already sent.", RECORDED = "\u2713 Recorded", POLL_LINE = "Answered 1 \u00B7 ares-pipeline \u00B7 Undo";
+// The poll's line for its first option names the option by its label (the owner's word of 2026-12-02); KEY_LINE is the
+// line of the same poll served with no labels, which names the key, and whose place hera's held line takes.
+const TOO_LATE = "Too late to undo: already sent.", RECORDED = "\u2713 Recorded", POLL_LINE = "Answered File (2) only \u00B7 ares-pipeline \u00B7 Undo";
+const KEY_LINE = "Answered 1 \u00B7 ares-pipeline \u00B7 Undo";
 // What a proxy between the page and hera answers for a gateway it cannot reach: a page of its own, and no body of C0.6's.
 const BAD_GATEWAY = "<html><head><title>502 Bad Gateway</title></head><body><center><h1>502 Bad Gateway</h1></center><hr><center>nginx</center></body></html>";
 
@@ -337,7 +342,7 @@ describe("the answer flow: the plan's own cases", () => {
   it("tapHoldsThenShowsTheOutcome", async () => {
     f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
     const tap = flow.answer(version, "1", null, "screen");
-    expect(flow.strip.get()).toEqual({ text: "Answered 1 \u00B7 ares-pipeline \u00B7 Undo", undoable: true, tone: "neutral", target: "qna:2b3b5c56de32", untilMs: null, holdId: null });
+    expect(flow.strip.get()).toEqual({ text: "Answered File (2) only \u00B7 ares-pipeline \u00B7 Undo", undoable: true, tone: "neutral", target: "qna:2b3b5c56de32", untilMs: null, holdId: null });
     expect([...flow.marks.get().sending]).toEqual(["qna:2b3b5c56de32"]);              // at once, before any answer
     expect(await tap).toEqual({ type: "held", holdId: H });
     expect(sentBody(0)).toEqual({ answer_id: A, choice: "1", condition: null, display_digest: "3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a",
@@ -647,7 +652,7 @@ describe("AnswerFlowContractTests.swift", () => {
       return w;
     }
     const f = await lost(sample(YESNO));
-    const line = L.answered("1", sample(YESNO).asker.title ?? YESNO);
+    const line = L.answered("Yes", sample(YESNO).asker.title ?? YESNO);
     expect(await f.flow.answer(show(sample(YESNO)), "2", null, "screen")).toEqual({ type: "refused", line });
     f.flow.itemsChanged([sample(YESNO)], syncedAfter(f, 59));
     expect(sending(f), "a sync 59 s on keeps it").toEqual([YESNO]);
@@ -778,10 +783,11 @@ describe("AnswerFlowContractTests.swift", () => {
     const w = await world();
     const due = parseWireTime("2026-11-07T22:20:08.123Z")!;
     // A gate holds the POST while the strip is read.
+    // The poll is served with no labels: its line names the key, and hera's held line takes its place.
     const posted = gate(w.f, "POST", ANSWER, accepted(H, { due_at: "2026-11-07T22:20:08.123Z", receipt: heldReceipt("Answered 1 \u00B7 Undo") }));
-    const answering = w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    const answering = w.flow.answer(show(unlabelled(sample(POLL))), "1", null, "screen");
     await arrived(w.f, 1);
-    expect(w.flow.strip.get()).toEqual({ text: POLL_LINE, undoable: true, tone: "neutral", target: POLL, untilMs: null, holdId: null });
+    expect(w.flow.strip.get()).toEqual({ text: KEY_LINE, undoable: true, tone: "neutral", target: POLL, untilMs: null, holdId: null });
     expect(sending(w)).toEqual([POLL]);
     posted.open();
     expect(await answering).toEqual({ type: "held", holdId: H });
@@ -836,7 +842,7 @@ describe("AnswerFlowContractTests.swift", () => {
     const newer = w.flow.strip.get();
     w.flow.itemsChanged([settled(POLL, id, "recorded", RECORDED)], null);
     expect(w.flow.strip.get()).toEqual(newer);
-    expect([newer?.text, sending(w)]).toEqual(["Answered A \u00B7 ingest-steward \u00B7 Undo", [STQ]]);
+    expect([newer?.text, sending(w)]).toEqual(["Answered seed backlog \u00B7 ingest-steward \u00B7 Undo", [STQ]]);
   });
 
   // Holds that end (C2.3)
@@ -1504,12 +1510,13 @@ describe("AnswerFlowContractTests.swift", () => {
     w.f.on("POST", ANSWER, accepted(H));
     await w.flow.answer(show(sample(POLL)), "1", null, "screen");
     const strip = w.flow.strip.get()!;
-    expect([strip.text, stripLine(strip)]).toEqual([POLL_LINE, "Answered 1 \u00B7 ares-pipeline"]);
+    expect([strip.text, stripLine(strip)]).toEqual([POLL_LINE, "Answered File (2) only \u00B7 ares-pipeline"]);
   });
 
   // The strip drops exactly the trailing ` \u00B7 Undo` segment of a held
   // receipt's line while it draws the Undo button, and the flow's strip keeps
-  // hera's text as it was sent.
+  // hera's text as it was sent. hera's line stands where the device's names
+  // the option by its key, as for a poll served with no labels.
   it("theStripDropsOnlyTheTrailingUndoSegmentOfHerasOwnReceiptText", async () => {
     for (const [sent, drawn] of [
       ["Answered 1 \u00B7 Undo", "Answered 1"],
@@ -1520,7 +1527,7 @@ describe("AnswerFlowContractTests.swift", () => {
     ] as const) {
       const w = await world();
       w.f.on("POST", ANSWER, accepted(H, { receipt: heldReceipt(sent) }));
-      await w.flow.answer(show(sample(POLL)), "1", null, "screen");
+      await w.flow.answer(show(unlabelled(sample(POLL))), "1", null, "screen");
       const strip = w.flow.strip.get()!;
       expect(strip.text, "hera's text is kept as it was sent").toBe(sent);
       expect([strip.undoable, stripLine(strip)], sent).toEqual([true, drawn]);
@@ -1610,15 +1617,17 @@ describe("SettledAnswerContractTests.swift", () => {
       return [atTheTap, w.flow.strip.get()?.text, w.flow.strip.get()?.undoable, [...w.flow.marks.get().sendingLines].join()];
     };
     const title = stripTitle(from(FLEET, POLL));
-    const chosen = "Chosen 2 \u00B7 question 1 of 2 \u00B7 " + title + " \u00B7 Undo", submitting = "Submitting answers \u00B7 " + title + " \u00B7 Undo";
+    const chosen = "Chosen Both files \u2014 one migration \u00B7 question 1 of 2 \u00B7 " + title + " \u00B7 Undo", submitting = "Submitting answers \u00B7 " + title + " \u00B7 Undo";
     expect(await stripOf(from(FLEET, POLL, { form: { step: 1, steps: 3, review: false } }), "2")).toEqual([chosen, chosen, true, POLL + ",Sending 2"]);
     const submit = { key: "1", label: "Submit answers", description: null, recommended: false, enabled: true, disabled_reason: null };
     expect(await stripOf(from(FLEET, POLL, { form: { step: 3, steps: 3, review: true }, options: [submit] }), "1")).toEqual([submitting, submitting, true, POLL + ",Sending 1"]);
-    // hera's line, as ever, for a review of several options and for an item that is no form.
-    const answered = "Answered 2 \u00B7 " + title + " \u00B7 Undo";
+    // A review of several options and an item that is no form read `Answered`, with the option's label, and that line stands through the hold
+    // too, since hera's names the key (the owner's word of 2026-12-02); hera's line takes its place only where the device's names the key itself.
+    const cancelled = "Answered Cancel \u00B7 " + title + " \u00B7 Undo", both = "Answered Both files \u2014 one migration \u00B7 " + title + " \u00B7 Undo";
     expect(await stripOf(from(FLEET, POLL, { form: { step: 3, steps: 3, review: true }, options: [submit, { ...submit, key: "2", label: "Cancel" }] }), "2"))
-      .toEqual([answered, heras.text, true, POLL + ",Sending 2"]);
-    expect(await stripOf(from(FLEET, POLL), "2")).toEqual([answered, heras.text, true, POLL + ",Sending 2"]);
+      .toEqual([cancelled, cancelled, true, POLL + ",Sending 2"]);
+    expect(await stripOf(from(FLEET, POLL), "2")).toEqual([both, both, true, POLL + ",Sending 2"]);
+    expect(await stripOf(unlabelled(from(FLEET, POLL)), "2")).toEqual(["Answered 2 \u00B7 " + title + " \u00B7 Undo", heras.text, true, POLL + ",Sending 2"]);
   });
 
   // C8.18: one question of a session's own call of several, chosen in its
@@ -1701,7 +1710,7 @@ describe("SettledAnswerContractTests.swift", () => {
   // pinned in the steward's chat and on its detail are those screens' own.
   it("aStewardsAppliedAnswerShowsOnTheStripAsACardsRecordedDoes", async () => {
     const { w, read, id } = await asked();
-    expect(w.flow.strip.get()).toMatchObject({ text: "Answered A \u00B7 nix-steward \u00B7 Undo", undoable: true });
+    expect(w.flow.strip.get()).toMatchObject({ text: "Answered pin \u00B7 nix-steward \u00B7 Undo", undoable: true });
 
     // The hold ends: the letter is typed, and the steward has yet to apply it.
     await w.clock.advance(3000);
@@ -1883,7 +1892,7 @@ describe("DeclaredPollContractTests.swift", () => {
     const answer = bodyOf(w.f, 0);
     expect([answer.choice, answer.condition, answer.path, answer.outbox]).toEqual(["A", null, "screen", false]);
     expect(answer.display_digest).toBe("f78048fae7442542339c3bcb8dc2509d1183336c165bce741dbea0aa0f380ff8");
-    expect(w.flow.strip.get()?.text).toBe("Answered A \u00B7 ares-pipeline \u00B7 Undo");
+    expect(w.flow.strip.get()?.text).toBe("Answered Push now \u00B7 ares-pipeline \u00B7 Undo");
   });
 
   // The flow's two lines of the Swift's test, at the deadline itself: the
@@ -2186,8 +2195,13 @@ describe("the answer flow: this client's own", () => {
   it("aSecondAnswerIsRefusedWithHerasLineOnceThe202IsBack", async () => {
     const w = await world();
     w.f.on("POST", ANSWER, accepted(H, { receipt: heldReceipt("Answered 1 \u00B7 Undo") }));
-    await w.flow.answer(show(sample(POLL)), "1", null, "screen");
-    expect(await w.flow.answer(show(sample(POLL)), "2", null, "screen")).toEqual({ type: "refused", line: "Answered 1 \u00B7 Undo" });
+    await w.flow.answer(show(unlabelled(sample(POLL))), "1", null, "screen");
+    expect(await w.flow.answer(show(unlabelled(sample(POLL))), "2", null, "screen")).toEqual({ type: "refused", line: "Answered 1 \u00B7 Undo" });
+    // The line of an answer that names its option by the label stands, and is what a second answer is refused with.
+    const named = await world();
+    named.f.on("POST", ANSWER, accepted(H, { receipt: heldReceipt("Answered 1 \u00B7 Undo") }));
+    await named.flow.answer(show(sample(POLL)), "1", null, "screen");
+    expect([named.flow.strip.get()?.text, await named.flow.answer(show(sample(POLL)), "2", null, "screen")]).toEqual([POLL_LINE, { type: "refused", line: POLL_LINE }]);
   });
 
   // Another answer's final receipt on an item whose answer is on its way settles nothing and shows nothing.

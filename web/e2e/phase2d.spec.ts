@@ -59,7 +59,7 @@ import { restoreFleet, setFleet } from "./support/fleetPage";
 import { pauseGateway, resumeGateway, uniqueName } from "./support/gateway";
 import {
   ACT_WAIT_MS, backToTheStream, dump, HOLD_S, itemWrites, member, open, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf,
-  setVisibility, watch, WRITE_WAIT_MS,
+  saidBy, setVisibility, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
 
@@ -402,9 +402,10 @@ test("row2AnAnswerIsRecordedAndReadsInTheHistory", async ({ fresh }, info) => {
   await open(page, rowOf(page, id));
   const typed = typedIn(PROSE);
 
-  // B: `Answered B . dev-prose` with Undo, then the receipt.
+  // B, by its label: `Answered Hold . dev-prose` with Undo, then the receipt.
+  const saidB = await saidBy(option(page, "B"));
   await option(page, "B").click();
-  await expect(line).toHaveText("Answered B \u00B7 " + PROSE);
+  await expect(line).toHaveText("Answered " + saidB + " \u00B7 " + PROSE);
   await expect(undo).toBeVisible();
   await expect(line).toHaveText(RECORDED, { timeout: RECEIPT_WAIT_MS });
   await expect(undo).toHaveCount(0);
@@ -424,8 +425,9 @@ test("row3UndoInsideTheHoldSendsNothing", async ({ fresh }, info) => {
   await open(page, rowOf(page, id));
   const typed = typedIn(PROSE);
 
+  const saidB = await saidBy(option(page, "B"));
   await option(page, "B").click();
-  await expect(page.getByTestId("strip-line")).toHaveText("Answered B \u00B7 " + PROSE);
+  await expect(page.getByTestId("strip-line")).toHaveText("Answered " + saidB + " \u00B7 " + PROSE);
   const hold = await holdOf(seen, "/answer");
   await page.getByTestId("strip-undo").click();
   // Back on the poll, with its options, and hera says that the hold is cancelled.
@@ -457,9 +459,10 @@ test("row4ThePollAnsweredFromTheChatsBar", async ({ fresh }, info) => {
   // Chat: the poll is pinned in its session's chat, over the composer.
   await chatFromThePoll(page, id);
   const typed = typedIn(PROSE), listed = await agentIds(page);
-  // A on that bar: `Answered A . dev-prose`, then the receipt.
+  // A on that bar, by its label: `Answered Ship . dev-prose`, then the receipt.
+  const saidA = await saidBy(pinnedOption(page, id, "A"));
   await pinnedOption(page, id, "A").click();
-  await expect(line).toHaveText("Answered A \u00B7 " + PROSE);
+  await expect(line).toHaveText("Answered " + saidA + " \u00B7 " + PROSE);
   await expect(page.getByTestId("strip-undo")).toBeVisible();
   await expect(line).toHaveText(RECORDED, { timeout: RECEIPT_WAIT_MS });
   expect(answers(seen)).toEqual([["A", "screen"]]);
@@ -593,10 +596,10 @@ test("row8ADeclarationBesideAMenuIsOneCard", async ({ fresh }, info) => {
   await expect(page.getByTestId("escape-reply")).toBeEnabled();
   await expect(page.getByTestId("escape-chat")).toBeEnabled();
 
-  // An option answers as before: `Answered 2 . dev-menu`, then the receipt, and the pane moves on.
+  // An option answers as before: `Answered Permissive . dev-menu`, then the receipt, and the pane moves on.
   const line = page.getByTestId("strip-line");
   await option(page, "2").click();
-  await expect(line).toHaveText("Answered 2 \u00B7 " + MENU);
+  await expect(line).toHaveText("Answered " + PERMISSIVE + " \u00B7 " + MENU);
   await expect(page.getByTestId("strip-undo")).toBeVisible();
   await expect(line).toHaveText(RECORDED, { timeout: RECEIPT_WAIT_MS });
   await paneHolds(MENU, PERMISSIVE_TAKEN);
@@ -645,7 +648,7 @@ test("row9AMenuAnsweredInThePaneLeavesByThatLine", async ({ page, profile }) => 
 // (C1.8's rule 7) finds the menu answered inside the hold, a read that hera makes at a listing's or a minute's
 // pace, which no test places inside a hold but by timing its tap against hera's ticks. What this row stages is the
 // other evidence that ends such a card, which a test lays by itself: a pass of the scanner that finds no question
-// in the pane (rule 3). The device's hold is doubled, to 10 s. Option 2 is tapped, `Answered 2 . dev-menu`, and
+// in the pane (rule 3). The device's hold is doubled, to 10 s. Option 2 is tapped, `Answered Permissive . dev-menu`, and
 // hera holds it. Then, with the fleet's loop held still, so that the one pass is the row's own, and with the run's
 // gateway stopped where it stands, so that no tick of hera's falls between the pane's answer and that pass, `1`
 // and Enter go into the pane and one pass is made; hera goes on, and its next tick, which begins inside the hold,
@@ -687,7 +690,7 @@ test("row10ATapInsideItsHoldIsNotSentOnceAPassFindsItsQuestionGone", async ({ fr
     taken.catch(() => undefined);
     // The tap, held for 10 s.
     await option(page, "2").click();
-    await expect(strip).toHaveText("Answered 2 \u00B7 " + MENU);
+    await expect(strip).toHaveText("Answered " + PERMISSIVE + " \u00B7 " + MENU);
     expect((await taken).status(), "hera took the tap, and holds it").toBe(202);
     expect(seen.bodies("POST", "/answer"), "the tap, under the doubled hold").toEqual([expect.objectContaining({ choice: "2", path: "screen", hold_ms: DOUBLED_HOLD_MS })]);
     // Inside that hold, with hera stopped where it stands: the menu answered in its pane, and the one pass, which finds no question there.
@@ -700,7 +703,7 @@ test("row10ATapInsideItsHoldIsNotSentOnceAPassFindsItsQuestionGone", async ({ fr
       resumeGateway();
     }
     // hera's next tick reads the pass and drops the hold: the strip's line changes, to that drop's.
-    await expect(strip, "the strip's line changes once hera has dropped the hold").not.toHaveText("Answered 2 \u00B7 " + MENU, { timeout: DOUBLED_HOLD_MS + RECORDED_WAIT_MS });
+    await expect(strip, "the strip's line changes once hera has dropped the hold").not.toHaveText("Answered " + PERMISSIVE + " \u00B7 " + MENU, { timeout: DOUBLED_HOLD_MS + RECORDED_WAIT_MS });
     expect(await strip.textContent(), "the strip's line, by hera's dropped hold").toBe(NOT_SENT);
   } finally {
     resumeLoop();

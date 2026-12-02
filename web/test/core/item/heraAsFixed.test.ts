@@ -1049,7 +1049,7 @@ describe("HeraAsFixedContractTests.swift", () => {
     // Applied, its line stands without the Undo for the outcome to take its place (John's word of 2026-12-02); dropped after that, the line says what
     // is true no longer, and goes with nothing said.
     other.holdsChanged([end("applied", null)], null);
-    expect(other.strip.get()).toMatchObject({ text: "Answered 1 \u00B7 ingest-worker-2", undoable: false, holdId: null });
+    expect(other.strip.get()).toMatchObject({ text: "Answered Yes \u00B7 ingest-worker-2", undoable: false, holdId: null });
     other.holdsChanged([end("dropped", { code: "not_sent", text: "Not sent", at: formatWireTime(t.clock.now()) })], null);
     expect([other.strip.get(), sending(t)]).toEqual([null, [PERMISSION]]);
   }, SEVERAL_WORLDS_MS);
