@@ -2603,8 +2603,8 @@ test("aDelayedAnswerKeepsTheRowsButtonsBusyUntilItLands", async ({ page, profile
   await expect.poll(() => ownButtons(row), "the row's own buttons once its Chat has landed").toEqual(free);
   await backToTheStream(page);
 
-  // An answer, its call held back: the row has left with the press, the strip reads the answer with its Undo, and
-  // hera has named no hold yet.
+  // An answer, its call held back: the row has left with the press, the strip reads the answer with its Undo and its
+  // bar, and hera has named no hold yet.
   await waitedOut(page, LIST_SETTLE_MS);
   held = await holdBack(page, "POST", write(asked, "answer"));
   try {
@@ -2616,7 +2616,8 @@ test("aDelayedAnswerKeepsTheRowsButtonsBusyUntilItLands", async ({ page, profile
     await expect(page.getByTestId("strip-undo")).toBeVisible();
     await page.waitForTimeout(NOTHING_SENT_MS);
     expect(answers(), "hera has not answered the answer that is held back").toEqual([]);
-    await expect(strip.locator("progress"), "the bar of a hold that hera has not named").toHaveCount(0);
+    // The bar stands from the tap, whole, until hera has named the hold (d9ff733b: the strip is one box from the tap to the outcome).
+    await expect(strip.locator("progress"), "the strip's bar, which stands from the tap").toHaveCount(1);
     await expect(row, "the row of an answer on its way").toHaveCount(0);
   } finally {
     await held.release();
