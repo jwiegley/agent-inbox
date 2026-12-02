@@ -181,13 +181,26 @@ describe("a row of the stream (S5.2)", () => {
     // No row of its item's: its own test id, its item named apart, and said to be off.
     expect([li.props["data-testid"], li.props["data-item"], li.props["data-closed"], li.props["aria-disabled"], li.props["data-pending"]]).toEqual(["row-closed", undefined, POLL, "true", undefined]);
     expect(testIds(li).filter((id) => id === "row" || id === "row-open" || id === "row-action" || id === "row-more")).toEqual([]);
-    // The same parts in the same order as the live row's, under their own words, and the one line last.
+    // The same parts in the same order as the live row's, under their own words; the one line is the last part of the option buttons' box, in whose
+    // place it stands, and the row has no other.
     const shape = (el: El): [unknown, unknown][] => el.children.map((child) => [(child as El).tag, (child as El).props.class]);
-    expect(shape(li)).toEqual([...shape(was).filter(([, cls]) => cls !== "vh"), ["p", "row-closed-line"]]);
+    expect(shape(li)).toEqual(shape(was).filter(([, cls]) => cls !== "vh"));
+    const box = (of: El): El => all([of], (el) => el.props.class === "row-options")[0]!;
+    expect([shape(box(li)), all([li], (el) => el.props["data-testid"] === "row-closed-line").length]).toEqual([[...shape(box(was)), ["p", "row-closed-line"]], 1]);
     expect([textOf(byTestId([li], "row-title")), textOf(byTestId([li], "row-line")), textOf(byTestId([li], "row-closed-line"))]).toEqual([
       "ares-pipeline", "Write the migration for file (2) only, or both?", "Answered at the terminal: 2"]);
     expect(all(li.children, (inner) => inner.tag === "button").map((button) => [textOf(button), button.props.disabled])).toEqual(
       all(was.children, (inner) => inner.tag === "button").map((button) => [textOf(button), true]));
+    // A row with no option button, as a notice's, has the line as its own last part, laid over its foot.
+    const notice = item("notice-stall"), noticed = new StreamModel(() => T0), standing = new StableStream();
+    noticed.update([notice], counts, null, NO_MARKS);
+    const q = { ...p, list: standing, stored: (): Item => ({ ...notice, stream: null, reason: { code: "marked_read", text: "Marked read", at: formatWireTime(T0) } }) };
+    streamScreen({ ...q, view: noticed.view.get() });
+    noticed.update([], counts, null, NO_MARKS);
+    const gone = streamScreen({ ...q, view: noticed.view.get() }).sections[0]!.rows[0]!;
+    if (gone.type !== "closed") throw new Error("the notice's row is not closed");
+    const [bare] = expand(Row({ ...PLAIN, row: gone, controls: closedControls(gone, false) })) as [El];
+    expect([all([bare], (el) => el.props.class === "row-options").length, shape(bare).at(-1), textOf(byTestId([bare], "row-closed-line"))]).toEqual([0, ["p", "row-closed-line"], "Marked read"]);
     // Its hands do nothing, whatever is called.
     const off = closedControls(closed, true);
     expect([off.off, off.busy, off.menuOpen, off.picked, off.actions]).toEqual([true, false, false, null, live.actions]);
@@ -587,11 +600,13 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     expect(of(".stream-row")?.["column-gap"]).toBe("var(--s-4)");
     expect(of(".row-options > .btn")).toEqual({ "max-width": "100%", "text-align": "start" });
     expect(sheet.filter((rule) => rule.selector === ".row-options").map((rule) => rule.media)).toEqual([null]);
-    // They are shown always and stand in the page's flow: no rule hides them, takes the pointer from them or lifts them over the row. The one rule that
-    // names an opacity is a closed row's (J91), whose options stand back with the rest of it, in their places.
+    // They are shown always and stand in the page's flow: no rule hides them, takes the pointer from them or lifts them over the row, but a closed
+    // row's (J91; the ruling of 2026-12-01), whose option buttons keep their places unseen under the row's one line, which stands in their area.
     const theirs = [...sheet, ...rules(readText("src/styles/base.css"))].filter((rule) => rule.selector.includes(".row-options"));
-    expect(theirs.flatMap((rule) => Object.keys(rule.decls)).filter((name) => ["opacity", "pointer-events", "position", "display", "visibility", "white-space", "overflow"].includes(name))).toEqual(["display", "opacity"]);
-    expect(theirs.filter((rule) => "opacity" in rule.decls).map((rule) => [rule.selector, rule.decls["opacity"]])).toEqual([['.row[aria-disabled="true"] > .row-options', "0.4"]]);
+    const named = (rule: { decls: Record<string, string> }): string[] => Object.keys(rule.decls).filter((name) => ["opacity", "pointer-events", "position", "display", "visibility", "white-space", "overflow"].includes(name));
+    expect(theirs.filter((rule) => named(rule).length > 0).map((rule) => [rule.selector, named(rule)])).toEqual([
+      [".row-options", ["display"]], ['.row[aria-disabled="true"] > .row-options', ["position"]], ['.row[aria-disabled="true"] > .row-options > .btn', ["visibility"]],
+      [".row-options > .row-closed-line", ["display", "white-space"]]]);
     expect(rules(readText("src/styles/base.css")).find((rule) => rule.selector === ".btn-label" && rule.media === null)?.decls).toEqual({ "overflow-wrap": "anywhere" });
   });
 

@@ -1661,18 +1661,29 @@ time {
 
 /* A closed row (J91): the row as it was last drawn, in the box it had, with
    every control of it off. Its parts stand back, it takes no pointer, so
-   that its own buttons at its end stay unseen, and one line laid over its
-   foot says what became of it: the line takes no room, so that the row is
-   no taller for it. */
+   that its own buttons at its end stay unseen, and one line says what
+   became of it, which takes no room, so that the row is no taller for it.
+   Where the row has option buttons the line stands in their place (the
+   coordinator's ruling of 2026-12-01: a line laid over the row's foot cut
+   across the greyed buttons): the buttons keep their boxes and are not
+   shown, and the line has their area, up to the lines that fit it. A row
+   with no option button has the line laid over its foot. */
 .row[aria-disabled="true"] {
   pointer-events: none;
 }
 
 .row[aria-disabled="true"] > .btn--row,
-.row[aria-disabled="true"] > .row-options,
 .row[aria-disabled="true"] > .row-listed,
 .row[aria-disabled="true"] > .stream-pick {
   opacity: 0.4;
+}
+
+.row[aria-disabled="true"] > .row-options {
+  position: relative;
+}
+
+.row[aria-disabled="true"] > .row-options > .btn {
+  visibility: hidden;
 }
 
 .row-closed-line {
@@ -1688,6 +1699,17 @@ time {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.row-options > .row-closed-line {
+  top: 0;
+  display: flex;
+  align-items: center;
+  padding: inherit;
+  border-top: 0;
+  background-color: transparent;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* The row a link arrived at (6): a ring inside its edge, for four seconds. */

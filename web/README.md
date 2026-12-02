@@ -5712,9 +5712,13 @@ where it was.
   is drawn as it was last drawn live, part for part, so that its box is the
   one it had (`row-closed`, which names its item as `data-closed` and is no
   `row` of it): every control of it is disabled, it takes no pointer and no
-  key, and one line laid over its foot, which takes no room, says what
-  became of it (`row-closed-line`): hera's `reason.text`, else the line of
-  the answer's receipt, else `Closed`. The line is hera's word of the item
+  key, and one line, which takes no room, says what became of it
+  (`row-closed-line`): hera's `reason.text`, else the line of the
+  answer's receipt, else `Closed`. Where the row has option buttons the
+  line stands in their place (the coordinator's ruling of 2026-12-01: laid
+  over the row's foot it cut across the greyed buttons): the buttons keep
+  their boxes and are not shown, and the line has their area and wraps in
+  it. A row with no option button has the line laid over its foot. The line is hera's word of the item
   as it stands, and follows it on that one line: a row closed before hera's
   reason was in hand takes the reason once it has come, and the row of an
   answer hera keeps and tries again reads its receipt for as long as the
