@@ -1830,6 +1830,40 @@ describe("the item screen's model: an answer given through a sheet", () => {
     expect(await records()).toEqual([[STEWARD, "answered", "A", "screen"], [PERMISSION, "left", null, null]]);
   });
 
+  // John's word of 2026-12-02 (the page flickers as he presses its buttons): a letter's Send laid the panel out without its bar, its options listed above
+  // it, until hera had answered, and her answer laid it out again. The item is the one he acted on from the press: while the Send is out the bar he
+  // pressed on is kept in its place, under the line of the Send, as after an option's tap; and a refusal gives it back.
+  it("aLettersSendKeepsTheBarInItsPlaceFromThePressAndARefusedOneGivesItBack", async () => {
+    const m = await stewardFirst();
+    const live = m.view.get().screen!.bar;
+    expect([live.type, m.view.get().kept]).toEqual(["options", null]);
+    let answers: (answer: Scripted) => void = () => undefined;
+    f.on("POST", STEWARD_ANSWER, () => new Promise<Scripted>((resolve) => { answers = resolve; }));
+    const sheet = letters(m);
+    sheet.choose("A");
+    const sending = sheet.send();
+    await settle();
+    // The Send is out: the item's bar is the line of the Send, and the bar he pressed on stands where it stood.
+    expect([sheet.state.get().sending, m.view.get().screen!.bar.type, m.view.get().kept]).toEqual([true, "settled", { bar: live, armedKey: null, offlineLine: null }]);
+    answers({ status: 202, json: { ...ACCEPTED, target: STEWARD } });
+    await sending; await settle();
+    expect([sheet.state.get().closed, m.view.get().screen!.bar.type, m.view.get().kept?.bar, m.view.get().next]).toEqual([true, "settled", live, true]);
+    m.close(); await settle();
+
+    // A Send that hera refuses: the sheet stays open on its line, and the item is his to answer as before, with no bar kept and no Next.
+    const again = await stewardFirst();
+    f.on("POST", STEWARD_ANSWER, () => new Promise<Scripted>((resolve) => { answers = resolve; }));
+    const refused = letters(again);
+    refused.choose("B");
+    const refusing = refused.send();
+    await settle();
+    expect([again.view.get().screen!.bar.type, again.view.get().kept === null]).toEqual(["settled", false]);
+    answers({ status: 409, json: refusal("item_changed", "Item changed: look again.") });
+    await refusing; await settle();
+    expect([refused.state.get().closed, again.view.get().screen!.bar.type, again.view.get().kept, again.view.get().next]).toEqual([false, "options", null, false]);
+    again.close(); await settle();
+  });
+
   it("aRefusedLetterSendLeavesTheItemTheSheetAndNoRecord", async () => {
     const m = await stewardFirst();
     f.on("POST", STEWARD_ANSWER, { status: 409, json: refusal("item_changed", "Item changed: look again.") });

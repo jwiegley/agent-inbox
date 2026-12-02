@@ -790,13 +790,25 @@ export class ItemScreenModel {
   // with what the Send came to, as answered, or as left for a refusal, and
   // nothing moves. Null, with nothing sent, unless `shown` is the very
   // version on screen.
+  //
+  // The item is the one he acted on from the press, as an option's tap makes
+  // it (`#made`) and a text sheet's Send (`sheetSending`): the flow marks the
+  // item as its call begins, and the drawing that mark brings keeps the bar
+  // he pressed on in its place, under the line of the Send. Left until the
+  // flow had answered, that drawing laid the panel out without its bar, its
+  // options listed above it, for as long as hera took. A refusal takes it
+  // back, and the item is his to answer as before, under the sheet.
   async answerWithCondition(shown: Shown<Item>, key: string, condition: string | null): Promise<FlowResult | null> {
     const id = this.#pager.current;
     if (this.#closed || id === null || this.view.get().shown !== shown || shown.item.id !== id) return null;
     this.#armed = null;
     this.#session.timing.leftScreen(id);
     this.#writing.add(id);
-    const result = await this.#session.flow.answer(shown, key, condition, "screen");
+    this.#stood = id;
+    // The flow marks the item as its call begins: the drawing made here reads that mark already.
+    const answering = this.#session.flow.answer(shown, key, condition, "screen");
+    this.refresh();
+    const result = await answering;
     // Where he went on while the Send was out, the walk takes the item again as the flow's marks and the stream give it.
     if (this.#left.delete(id)) this.#pager.settled(id);
     this.#writing.delete(id);
@@ -810,7 +822,7 @@ export class ItemScreenModel {
         this.#answered = id;
         this.#stood = id;
       }
-    }
+    } else if (this.#stood === id) this.#stood = null;
     this.refresh();
     return result;
   }
