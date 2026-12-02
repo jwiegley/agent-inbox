@@ -199,6 +199,7 @@ const constants: [string, string][] = [
   // John's decisions J46 (2026-11-22) and J62 (2026-11-24), in C11.7: what a pane's Copy reads for about 2 seconds after a copy, and what the page's notice line reads for about 2 seconds after `Copy id` on a row, an item or a chat, by the same two outcomes.
   ["copied", "Copied"],
   ["couldNotCopy", "Could not copy."],
+  ["listMoved", "The list moved. Press again."],
   ["inspector", "Inspector"],
   ["sidebar", "Sidebar"],
   ["search", "Search"],

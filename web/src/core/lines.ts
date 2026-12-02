@@ -1283,6 +1283,11 @@ export const copied = "Copied";
 // C11.7; John's decisions J46 (2026-11-22) and J62 (2026-11-24). What a pane's Copy reads, in the button's place, for about 2 seconds after a copy the browser refused or could not make, and what the page's notice line reads for about 2 seconds after `Copy id` on a row, an item or a chat, by the same outcome.
 export const couldNotCopy = "Could not copy.";
 
+// The coordinator's wording, for John's word of 2026-12-02. What the page's notice line reads for about 2 seconds after a press on a row's own button that
+// the list's stillness refused though the row had stood its settle time: the row had just come under a pointer at rest, or the press was a later click of a
+// double click (core/stream/stillness.ts, `refused`). The row takes the next press on it.
+export const listMoved = "The list moved. Press again.";
+
 // Lines.swift. The control that shows and hides the inspector.
 export const inspector = "Inspector";
 

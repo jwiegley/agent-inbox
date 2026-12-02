@@ -302,9 +302,10 @@ export class HistoryWrites {
 
   // A pointer was seen over the list, moving or coming down, over the row
   // of the item `id` or over none. The list's stillness is told, by which a
-  // click on a row's button acts only once the pointer has really moved
-  // over that row since the row came to its place: a row that slid under a
-  // pointer at rest takes no click (stream/stillness.ts).
+  // click on a row's button acts at once only if the pointer has really
+  // moved over that row since the row came to its place: a row that slid
+  // under a pointer at rest takes no click for its rest time
+  // (stream/stillness.ts, REST_MS).
   //
   // The History's buttons are always shown, since a phone has no pointer
   // that hovers, so a finger presses them too. A finger that comes down was

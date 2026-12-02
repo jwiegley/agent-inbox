@@ -15,12 +15,36 @@
 //
 // One of the row's own buttons stands at the same spot on every row, and
 // shows under a pointer that hovers (the screens' review, U1). So a click by
-// a pointer on one acts only if, besides, the pointer has really moved over
-// that row since the row came to its place (pointer): a row that slid under a
-// pointer at rest takes no click, however long it stands there. A press by
-// the keyboard on the button that has the focus needs no such move, nor does
-// the row's menu, which John opened on that row, nor a swipe. Nor does a tap:
-// a finger that comes down on a row is a pointer moved onto it (touched), and
+// a pointer on one acts at once only if, besides, the pointer has really
+// moved over that row since the row came to its place (pointer): a row that
+// slid under a pointer at rest takes no click for REST_MS from its coming,
+// and after that takes one with no move (John's word of 2026-12-02, for what
+// a measurement found: such a click was refused for ever, and said nothing).
+//
+// That is the rule for a row another hand brought there: hera's word that
+// an item was answered elsewhere or superseded, an arrival that moves rows,
+// a host lost, and the list's first drawing. A row that came to its place
+// because John's own press took a row out of the list, his answer, his Mark
+// read or his Drop, in the list or on the item's screen beside it, is held
+// by its settle time alone (the coordinator's ruling of the same day): he
+// works down the list answering row after row with a still hand, some 400
+// to 500 ms apart, and expects the list to close up under his pointer. Such
+// a row takes his click from the settle time's end, with no move, and
+// whatever the click's count: a browser counts presses at one place inside
+// its double-click interval as one run of clicks, so his second answer, and
+// every one after it, comes as a later click. The hurried second click of a
+// real double click falls inside the settle time, which holds it. The screen
+// says which rows a write of his holds (`marked`), and a drawing in which
+// every row that left is one of those, and nothing else moved, is his.
+//
+// A press on a row's own button that is refused by the pointer's rest, or
+// as a later click of a double click, on a row that has stood its settle
+// time, is counted (`refused`), for the screen to say that the list moved,
+// and the row takes the next press on it whenever that comes and whatever
+// its count: it is his answer to what the screen said. A press by the
+// keyboard on the button that has the focus needs no move, nor does the
+// row's menu, which John opened on that row, nor a swipe. Nor does a tap: a
+// finger that comes down on a row is a pointer moved onto it (touched), and
 // only the row's wait holds it.
 //
 // And a row can come under a pointer at rest while its place in the list is
@@ -33,8 +57,9 @@
 // whatever took it, John's own write, hera's word, the filter, a group shut
 // or a kept row's end, every row that stays is held as one that has just come
 // to its place: its controls that start a write wait for LIST_SETTLE_MS, and
-// a button takes a pointer's click only once the pointer has moved over the
-// row again. A row that comes holds only the rows whose places it moves.
+// a button takes the click of a pointer at rest only once REST_MS have
+// passed, or the pointer has moved over the row again. A row that comes
+// holds only the rows whose places it moves.
 //
 // A swipe is judged twice (the coordinator's ruling Q26): at its release, as
 // every press is (takes), and by when it began, since a finger's aim is
@@ -64,8 +89,9 @@
 // each row offers (placesOf), and a row that offers one it did not offer at
 // the drawing before is held as a row that has just come to its place: its
 // controls that start a write wait, and take nothing by a button, the menu
-// or a swipe, for LIST_SETTLE_MS, and a button then only once the pointer
-// has moved over the row as it now is. A key on the selected row is held for
+// or a swipe, for LIST_SETTLE_MS, and a button then, from a pointer at rest,
+// only once REST_MS have passed or the pointer has moved over the row as it
+// now is. A key on the selected row is held for
 // the same time in this case, since the words it would answer are new. A row
 // whose writes shrink, or stay as they were, holds nothing under this rule.
 //
@@ -85,12 +111,14 @@
 // stays is drawn of other blocks than in the drawing before, every row that
 // stays is held as one that has just come to its place, that row among
 // them: its controls that start a write wait for LIST_SETTLE_MS, and a
-// button takes a pointer's click only once the pointer has moved over the
-// row again. A row whose words alone change is drawn of the same blocks,
+// button takes the click of a pointer at rest only once REST_MS have passed
+// or the pointer has moved over the row again. A row whose words alone
+// change is drawn of the same blocks,
 // and holds nothing under this rule.
 //
 // Time is the page's clock, handed in. Nothing here is drawn or timed: the
 // screen draws again once a wait has had its time (waitsFor).
+import { Cell } from "../observe";
 import type { RowAction } from "./rowActions";
 import type { ScreenRow, StreamScreenModel } from "./screen";
 
@@ -100,8 +128,19 @@ import type { ScreenRow, StreamScreenModel } from "./screen";
 // moved up, and short enough that John, who answers row after row from the
 // list (J100, J101), is not kept waiting by it. A later click of a double
 // click is refused by its count besides, whatever the system's interval, and
-// a pointer at rest by its own rule (pointer).
+// a pointer at rest by its own rule and for its own time (pointer, REST_MS).
 export const LIST_SETTLE_MS = 300;
+
+// How long a row that another hand brought to its place takes no click from
+// a pointer that has not moved over it since: the pointer at rest that the
+// row slid under. Longer than the settle time, since the press it is for is
+// not the second of a hurried pair but one aimed at a row that John did not
+// see leave; past the usual interval of a double click, and about the time
+// a hand takes to stop once the eye has seen the list move. The first
+// drawing of the list is such a coming too: a page loaded under a pointer
+// takes its first click once this has passed. A row that John's own press
+// brought there waits its settle time and no longer.
+export const REST_MS = 600;
 
 // How long every way to a write of a row waits once the row was drawn anew
 // for a version of its item with another digest: time for John to see that
@@ -198,21 +237,39 @@ export function placesIn(screen: StreamScreenModel): number {
   return places;
 }
 
-// A row as last noted: its place, since when it holds it, whether a pointer
-// has moved over it since, how many times its version has moved, and when it
-// last did, null for a row whose version has not moved while it was drawn;
-// the writes it offered, and when they last grew where it stood, null for a
-// row whose writes have not grown while it was drawn; and the blocks it was
+// A row as last noted: its place, since when it holds it, whether it came
+// there because a press of John's own took a row out of the list and nothing
+// else moved (`his`), whether a pointer has moved over it since, whether a
+// press on one of its buttons was refused since (`asked`), how many times its
+// version has moved, and when it last
+// did, null for a row whose version has not moved while it was drawn; the
+// writes it offered, and when they last grew where it stood, null for a row
+// whose writes have not grown while it was drawn; and the blocks it was
 // drawn of, where the list names them.
-interface Still { place: number; since: number; moved: boolean; moves: number; changedAt: number | null; writes: ReadonlySet<string>; grewAt: number | null; blocks: string | undefined }
+interface Still { place: number; since: number; his: boolean; moved: boolean; asked: boolean; moves: number; changedAt: number | null; writes: ReadonlySet<string>; grewAt: number | null; blocks: string | undefined }
 
 export class RowStillness {
+  // Counts the presses on a row's own button that were refused though the
+  // row had stood its settle time: by a pointer at rest on a row that had
+  // just come under it, and as a later click of a double click. The screen
+  // says so at each, since such a press is one John meant.
+  readonly refused = new Cell<number>(0);
   // Each item's row as last noted, by the item's id.
   #rows: ReadonlyMap<string, Still> = new Map<string, Still>();
   // Where a pointer was last seen over the list; null before the first.
   #pointer: { x: number; y: number } | null = null;
   // How many places the list had at the last drawing that said so; null before the first.
   #places: number | null = null;
+  // The items a write of John's own holds, as the screen last said (`marked`).
+  #marked: ReadonlySet<string> = new Set<string>();
+
+  // The items a write of this device's holds now, on its way or waiting in
+  // the outbox (the device's marks, local.ts: `sending` and `queued`), whose
+  // rows the list lets go of at John's press. The screen says so before it
+  // notes a drawing, which is then known for his where it is.
+  marked(ids: ReadonlySet<string>): void {
+    this.#marked = ids;
+  }
 
   // Notes the rows of a drawing made at `nowMs`. A row at the place it held
   // in the drawing before keeps its time; any other, one drawn for the first
@@ -228,14 +285,24 @@ export class RowStillness {
   // drawing before, taller or shorter where it stands (blocksOf). A
   // clock that went back starts the times of a row that stays again, so that
   // no wait outlasts its length.
+  //
+  // And a row that holds its place from now is noted as brought there by
+  // John's own press (`his`) where that is all the drawing did: every row
+  // that left it is one a write of his holds (`marked`), the list lost no
+  // other place, no row came, none was drawn of other blocks, and the row's
+  // own writes did not grow. Anything else is another hand's.
   note(rows: readonly PlacedRow[], nowMs: number, places: number | null = null): void {
     const drawn = new Set(rows.map((row) => row.id));
-    const left = [...this.#rows.keys()].some((id) => !drawn.has(id)) || (places !== null && this.#places !== null && places < this.#places);
+    const gone = [...this.#rows.keys()].filter((id) => !drawn.has(id));
+    const fewer = places !== null && this.#places !== null ? this.#places - places : null;
+    const left = gone.length > 0 || (fewer !== null && fewer > 0);
     // A row drawn of other blocks where it stood.
     const resized = rows.some((row) => {
       const before = this.#rows.get(row.id);
       return before !== undefined && before.blocks !== row.blocks;
     });
+    const came = rows.some((row) => !this.#rows.has(row.id));
+    const johns = gone.length > 0 && gone.every((id) => this.#marked.has(id)) && (fewer === null || fewer === gone.length) && !came && !resized;
     this.#places = places;
     const next = new Map<string, Still>();
     for (const { id, place, moves, writes, blocks } of rows) {
@@ -247,7 +314,10 @@ export class RowStillness {
       else if (changedAt !== null && changedAt > nowMs) changedAt = nowMs;
       let grewAt = before?.grewAt ?? null;
       if (grew || (grewAt !== null && grewAt > nowMs)) grewAt = nowMs;
-      next.set(id, { place, since: stays && before.since <= nowMs ? before.since : nowMs, moved: stays && before.moved, moves, changedAt, writes: new Set(writes), grewAt, blocks });
+      next.set(id, {
+        place, since: stays && before.since <= nowMs ? before.since : nowMs, his: stays ? before.his : johns && !grew, moved: stays && before.moved, asked: stays && before.asked, moves, changedAt,
+        writes: new Set(writes), grewAt, blocks,
+      });
     }
     this.#rows = next;
   }
@@ -318,14 +388,36 @@ export class RowStillness {
   // while its writes have just grown; any other only once the row has stood
   // at its place, with the writes it offers, for the settle time, and never
   // as a later click of a double click, nor with a count that is no number;
-  // and a pointer's click on one of the row's own buttons only once the
-  // pointer has moved over the row at that place.
+  // and a pointer's click on one of the row's own buttons, on a row that
+  // another hand brought to its place, only once the pointer has moved over
+  // the row at that place, or the row has stood there for REST_MS. A row
+  // that John's own press brought to its place takes a click on one of its
+  // buttons from its settle time's end, with no move and whatever its count.
+  //
+  // It is asked once for a press, at the press, and a press on one of the
+  // row's own buttons that it refuses on a row that has stood its settle
+  // time is noted: `refused` counts it, and the row takes the next press on
+  // it that is no key's, whatever that one's count and wherever the pointer
+  // rests, unless the row has come to a place anew meanwhile. That one press
+  // spends the note.
   takes(id: string, press: RowPress, nowMs: number): boolean {
     const row = this.#rows.get(id);
     if (row === undefined || this.changed(id, nowMs)) return false;
     if (press.by === "key") return !this.grew(id, nowMs);
-    if (this.waiting(id, nowMs) || !(press.clicks <= 1)) return false;
-    return press.by !== "button" || press.clicks === 0 || row.moved;
+    if (this.waiting(id, nowMs)) return false;
+    if (row.asked) {
+      row.asked = false;
+      return true;
+    }
+    // The next of John's answers, on the row his last one brought up: only the settle time holds it.
+    if (row.his && press.by === "button" && press.clicks >= 0) return true;
+    const rests = press.by === "button" && press.clicks !== 0 && !row.moved && !(nowMs - row.since >= REST_MS);
+    if (press.clicks <= 1 && !rests) return true;
+    if (press.by === "button") {
+      row.asked = true;
+      this.refused.set(this.refused.get() + 1);
+    }
+    return false;
   }
 
   // How long from `nowMs` until the first of the waits that run has had its

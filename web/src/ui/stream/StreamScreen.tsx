@@ -176,6 +176,16 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     swipeAnswer: (shown, key, full) => session.swipeAnswer(shown, key, full),
     write: (op, shown) => session.flow.write(op, shown),
   }, now), [session, now]);
+  // A press on a row's own button that the list's stillness refused though
+  // the row had stood its settle time, under a pointer at rest or as a later
+  // click of a double click, is never silent (John's word of 2026-12-02): the
+  // page's passing notice says that the list moved, for its 2 s, anew at each
+  // such press, and nothing else on the screen changes. The row takes the
+  // next press on it (stream/stillness.ts, `refused`).
+  useEffect(() => writes.still.refused.subscribe(() => {
+    session.line.set(null);
+    session.line.set(L.listMoved);
+  }), [writes, session]);
   // What stands over the list: the filter, the review, and the menu of a
   // row, which is the menu of the version of the row it was opened on.
   // Core's record, which judges a menu by the rows as they were last drawn.
@@ -665,6 +675,12 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // to its place or to a newer version. And the screen is drawn again once
   // the first wait that runs has had its time, by a timer that an earlier
   // end brings forward.
+  //
+  // The stillness is first told which items a write of John's own holds, on
+  // its way or in the outbox: a drawing whose rows left for those alone is
+  // his own doing, and the rows that close up under his pointer wait their
+  // settle time and no longer (stream/stillness.ts, `marked`).
+  writes.still.marked(new Set([...local.sending, ...local.queued]));
   writes.drew(screen, (id) => stable.nthOf(id));
   // And the session is told the order of what the list draws, which the pass
   // of an item's screen goes on through (J104; the session's `listed`): of a
