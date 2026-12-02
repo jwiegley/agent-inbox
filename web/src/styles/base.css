@@ -1326,6 +1326,26 @@ time {
   pointer-events: auto;
 }
 
+/* Kept, a line stands where it stood beside the strip's Undo (Strip.tsx,
+   `data-kept`; core/item/strip.ts, `followed`): the write's own line once
+   its hold has ended, and the outcome that takes its place. The strip keeps
+   the box it had with the Undo, and in the Undo's place stands its room, as
+   tall as a control and no wider than nothing, by which the line is centred
+   as it was beside the button; the rows are packed at the box's start, as
+   they are with the bar under them. So from the tap to the outcome's going
+   the words stay at one place. */
+.strip[data-kept="true"] {
+  min-height: calc(3 * var(--s-3) + 2.75rem + 0.25rem);
+  align-content: start;
+}
+
+.strip-undo-place {
+  flex: none;
+  width: 0;
+  min-height: 2.75rem;
+  margin-inline-start: calc(-1 * var(--s-4));
+}
+
 .strip[data-tone="success"] {
   border-inline-start-color: var(--ok);
 }

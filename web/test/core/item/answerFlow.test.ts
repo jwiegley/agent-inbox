@@ -42,7 +42,7 @@ import { ItemCopies } from "../../../src/core/item/copies";
 import type { Shown } from "../../../src/core/item/copies";
 import { holdMs } from "../../../src/core/item/hold";
 import { shownScreen } from "../../../src/core/item/itemScreen";
-import { offersUndoOfHold, stripLine } from "../../../src/core/item/strip";
+import { AFTER_HOLD_MS, offersUndoOfHold, stripLine, withoutUndo } from "../../../src/core/item/strip";
 import type { Strip, StripTone } from "../../../src/core/item/strip";
 import * as L from "../../../src/core/lines";
 import { GatewayClient, GatewayError } from "../../../src/core/net/client";
@@ -452,8 +452,11 @@ describe("AnswerFlowTests.swift", () => {
   });
 
   // The Swift's own order, the hold ending before the receipt comes: the
-  // strip goes at the hold's end and the item stays `sending` until its
-  // receipt settles it. The plan's case of this name stands in the block above.
+  // item stays `sending` until its receipt settles it. The plan's case of
+  // this name stands in the block above. The strip went at the hold's end
+  // there, and stood empty until the receipt; since John's word of
+  // 2026-12-02 (the page flickers as he presses its buttons) it keeps its
+  // line, without the Undo, until the outcome takes its place.
   it("tapHoldsThenShowsTheOutcome", async () => {
     const w = await world();
     w.f.on("POST", ANSWER, accepted(H));
@@ -465,8 +468,11 @@ describe("AnswerFlowTests.swift", () => {
     expect(body.display_digest).toBe("3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a");
     expect(isUuid(String(body.answer_id))).toBe(true);
     const done = withAnswer(sample(POLL, { stream: null, state: "answered" }), { state: "recorded", code: null, text: RECORDED, at: null }, String(body.answer_id));
+    const due = w.flow.strip.get()!.untilMs!;
     await w.clock.advance(3100); w.flow.tick(w.clock.now());
-    expect([w.flow.strip.get(), sending(w)]).toEqual([null, [POLL]]);
+    expect([w.flow.strip.get(), sending(w)]).toEqual([{ text: withoutUndo(POLL_LINE), undoable: false, tone: "neutral", target: POLL, untilMs: due + AFTER_HOLD_MS, holdId: null }, [POLL]]);
+    // Its Undo is over with the hold: nothing is undone, and nothing is asked of hera.
+    expect([await w.flow.undo(), w.f.requests.length]).toEqual([{ type: "nothing" }, 1]);
     w.flow.itemsChanged([done], null);
     expect(w.flow.strip.get()).toMatchObject({ text: RECORDED, tone: "success" });
     expect(sending(w)).toEqual([]);
@@ -783,7 +789,12 @@ describe("AnswerFlowContractTests.swift", () => {
     expect(w.flow.strip.get()).toEqual({ text: "Answered 1 \u00B7 Undo", undoable: true, tone: "neutral", target: POLL, untilMs: due, holdId: H });
     w.flow.tick(due - 1);
     expect(w.flow.strip.get()).not.toBeNull();
+    // At the hold's end the line stays, without its Undo, for the outcome to take its place; and where none comes it goes, AFTER_HOLD_MS on.
     w.flow.tick(due);
+    expect([w.flow.strip.get(), sending(w)]).toEqual([{ text: "Answered 1", undoable: false, tone: "neutral", target: POLL, untilMs: due + AFTER_HOLD_MS, holdId: null }, [POLL]]);
+    w.flow.tick(due + AFTER_HOLD_MS - 1);
+    expect(w.flow.strip.get()).not.toBeNull();
+    w.flow.tick(due + AFTER_HOLD_MS);
     expect([w.flow.strip.get(), sending(w)]).toEqual([null, [POLL]]);
   });
 
@@ -1086,9 +1097,12 @@ describe("AnswerFlowContractTests.swift", () => {
   });
 
   // The strip offers Undo only for a write that can still be undone: once
-  // its hold is applied, or dropped with no line to show, its Undo strip
+  // its hold is applied, or dropped with no line to show, its Undo
   // goes, so that no tap on it reaches an older write. The Swift's other
-  // writes are a Mark read and a Done for now; here they are answers.
+  // writes are a Mark read and a Done for now; here they are answers, which
+  // settle by their receipts: an applied one's line stays in the strip
+  // without the Undo, for its outcome to take its place (John's word of
+  // 2026-12-02; aLineKeptPastItsHoldGoesWithItsOutcomeItsWriteOrItsTime).
   it("aSettledWriteTakesItsUndoStripWithIt", async () => {
     const w = await world();
     for (const [id, holdId] of [[STQ, H2], [POLL, H], [MENU, H3]] as const) w.f.on("POST", answerOf(id), accepted(holdId, { target: id }));
@@ -1096,12 +1110,58 @@ describe("AnswerFlowContractTests.swift", () => {
     await w.flow.answer(show(sample(STQ)), "A", null, "screen");
     w.knobs.holdMs = 1000;
     await w.flow.answer(show(sample(POLL)), "1", null, "screen");
-    expect(w.flow.strip.get()?.undoable).toBe(true);
+    const offered = w.flow.strip.get()!;
+    expect(offered.undoable).toBe(true);
     w.flow.holdsChanged([hold(w, H, POLL, "applied")], null);
-    expect([w.flow.strip.get(), sending(w)]).toEqual([null, [STQ, POLL]]);
+    expect([w.flow.strip.get(), sending(w)]).toEqual([{ text: withoutUndo(offered.text), undoable: false, tone: "neutral", target: POLL, untilMs: w.clock.now() + AFTER_HOLD_MS, holdId: null },
+      [STQ, POLL]]);
     await w.flow.answer(show(sample(MENU)), "1", null, "screen");
     w.flow.holdsChanged([hold(w, H3, MENU, "dropped")], null);
     expect([w.flow.strip.get(), sending(w)]).toEqual([null, [STQ, POLL]]);
+  });
+
+  // John's word of 2026-12-02 (the page flickers as he presses its buttons):
+  // the strip went empty when a hold took effect and came back with the
+  // outcome, most of a second later. The line of an answer whose hold is
+  // applied stays, without the Undo, and goes in one of three ways: the
+  // outcome takes its place; its write is on its way no longer with nothing
+  // said; or AFTER_HOLD_MS pass with no word of it.
+  it("aLineKeptPastItsHoldGoesWithItsOutcomeItsWriteOrItsTime", async () => {
+    const answered = async (): Promise<{ w: Awaited<ReturnType<typeof world>>; answerId: string; line: string }> => {
+      const w = await world();
+      w.f.on("POST", ANSWER, accepted(H));
+      await w.flow.answer(show(sample(POLL)), "1", null, "screen");
+      const line = withoutUndo(w.flow.strip.get()!.text);
+      w.flow.holdsChanged([hold(w, H, POLL, "applied")], null);
+      expect(w.flow.strip.get()).toEqual({ text: line, undoable: false, tone: "neutral", target: POLL, untilMs: w.clock.now() + AFTER_HOLD_MS, holdId: null });
+      // The Undo is over: nothing is undone, and hera is asked nothing more.
+      expect([await w.flow.undo(), w.f.requests.length, sending(w)]).toEqual([{ type: "nothing" }, 1, [POLL]]);
+      return { w, answerId: String(bodyOf(w.f, 0).answer_id), line };
+    };
+    const done = (answerId: string, text: string | null): Item => withAnswer(sample(POLL, { stream: null, state: "answered" }), { state: "recorded", code: null, text, at: null }, answerId);
+    // The outcome takes its place, for its own 2 s.
+    const first = await answered();
+    first.w.flow.itemsChanged([done(first.answerId, RECORDED)], null);
+    expect([first.w.flow.strip.get(), sending(first.w)]).toMatchObject([{ text: RECORDED, tone: "success", undoable: false }, []]);
+    first.w.flow.tick(first.w.clock.now() + 2100);
+    expect(first.w.flow.strip.get()).toBeNull();
+    // A receipt with no line settles the answer and says nothing: the line goes with its write.
+    const second = await answered();
+    second.w.flow.itemsChanged([done(second.answerId, null)], null);
+    expect([second.w.flow.strip.get(), sending(second.w)]).toEqual([null, []]);
+    // No word of it: the line goes when its time is up, and the item is on its way still.
+    const third = await answered(), until = third.w.flow.strip.get()!.untilMs!;
+    third.w.flow.tick(until - 1);
+    expect(third.w.flow.strip.get()?.text).toBe(third.line);
+    third.w.flow.tick(until);
+    expect([third.w.flow.strip.get(), sending(third.w)]).toEqual([null, [POLL]]);
+    // And a newer write's strip takes its place as it takes any line's.
+    const fourth = await answered();
+    fourth.w.f.on("POST", answerOf(MENU), accepted(H3, { target: MENU }));
+    await fourth.w.flow.answer(show(sample(MENU)), "1", null, "screen");
+    expect(fourth.w.flow.strip.get()).toMatchObject({ undoable: true, target: MENU });
+    fourth.w.flow.itemsChanged([done(fourth.answerId, null)], null);
+    expect(fourth.w.flow.strip.get()).toMatchObject({ undoable: true, target: MENU });
   });
 
   // An Undo the store cannot carry out reports nothing it has not done. A
@@ -2136,8 +2196,10 @@ describe("the answer flow: this client's own", () => {
     w.f.on("POST", ANSWER, accepted(H));
     await w.flow.answer(show(sample(POLL)), "1", null, "screen");
     await w.clock.advance(3000); w.flow.tick(w.clock.now());
+    const kept = w.flow.strip.get();
+    expect(kept).toMatchObject({ text: withoutUndo(POLL_LINE), undoable: false });
     w.flow.itemsChanged([settled(POLL, newUuid(), "sent", "Sent \u00B7 the steward applies it at its next turn")], null);
-    expect([w.flow.strip.get(), sending(w), [...w.flow.itemsToWatch]]).toEqual([null, [POLL], []]);
+    expect([w.flow.strip.get(), sending(w), [...w.flow.itemsToWatch]]).toEqual([kept, [POLL], []]);
   });
 
   // A refusal of an answer John has asked to undo shows nothing: the strip stopped saying it was answered at his Undo.

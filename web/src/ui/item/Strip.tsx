@@ -61,12 +61,17 @@ export interface HoldBar { left: number; whole: number }
 
 // The bar of `strip` at `nowMs`, for a hold `wholeMs` long, the setting's
 // length: what is left until the strip's time, never below nothing and never
-// above the whole. Null where there is no hold of hera's to count: no strip,
-// one that offers no Undo, one whose hold hera has not named yet, an answer
+// above the whole. From the tap until hera has named the hold, neither its id
+// nor its end known, it stands whole, so that the strip is as tall at its
+// first drawing as it is through the hold (John's word of 2026-12-02: it
+// grew by the bar's height when hera's answer came). Null where there is no
+// hold of hera's to count: no strip, one that offers no Undo, an answer
 // queued while hera cannot be reached, whose strip offers its Undo for its
 // own two seconds, and a hold of no length.
 export function holdBar(strip: StripValue | null, wholeMs: number, nowMs: number): HoldBar | null {
-  if (strip === null || !strip.undoable || strip.holdId === null || strip.untilMs === null || wholeMs <= 0) return null;
+  if (strip === null || !strip.undoable || wholeMs <= 0) return null;
+  if (strip.holdId === null && strip.untilMs === null) return { left: wholeMs, whole: wholeMs };
+  if (strip.holdId === null || strip.untilMs === null) return null;
   return { left: Math.min(Math.max(strip.untilMs - nowMs, 0), wholeMs), whole: wholeMs };
 }
 
@@ -79,18 +84,29 @@ export interface StripRegionProps {
   onUndo: () => void;
   // Whether the place is held: the strip's Undo went less than a settle time ago, with the strip or without it.
   holding?: boolean;
+  // Whether the strip's line followed its Undo with no break (core's `StripPlace.followed`): it is drawn where it stood beside the Undo, in the box the strip had with it.
+  kept?: boolean;
 }
 
 // The region, and in it the strip as it stands. It is a function of its
 // props and keeps nothing. With no strip it has no child at all, which is
 // what the sheet's `:empty` asks, by which it has no height, but while the
 // place is held, when it has the strip's box all the same.
-export function StripRegion({ strip, bar, onUndo, holding }: StripRegionProps): VNode {
+//
+// A line that followed the strip's Undo with no break, `kept`, the write's
+// own once its hold has ended and the outcome after it, is drawn where it
+// stood beside the Undo: the region says `data-kept`, by which the sheet
+// gives it the strip's box at its tallest, and in the Undo's place stands
+// its room, as tall as the button and as wide as nothing. So the words do
+// not move as the Undo and the bar go (John's word of 2026-12-02).
+export function StripRegion({ strip, bar, onUndo, holding, kept }: StripRegionProps): VNode {
+  const follows = kept === true && strip !== null && !strip.undoable;
   return (
     <div class="strip" role="status" aria-live="polite" data-testid="strip" data-tone={strip?.tone} data-undoable={strip?.undoable === true ? "true" : undefined}
-      data-holding={holding === true ? "true" : undefined} onTouchEnd={tapTaken}>
+      data-holding={holding === true ? "true" : undefined} data-kept={follows ? "true" : undefined} onTouchEnd={tapTaken}>
       {strip !== null && <p class="strip-line" data-testid="strip-line">{stripLine(strip)}</p>}
       {strip !== null && strip.undoable && <Button icon="undo" testid="strip-undo" onClick={onUndo}>{L.undo}</Button>}
+      {follows && <span class="strip-undo-place" aria-hidden="true" />}
       {bar !== null && <progress value={bar.left} max={bar.whole} />}
     </div>
   );
@@ -133,5 +149,5 @@ export function Strip({ session, now, onUndo }: StripProps): VNode {
   const heldMs = stripHeldMs(place.current, read);
   // It is drawn again once the place's settle time has passed: each drawing sets the timer anew (the look's one hook).
   useSettled(() => (heldMs > 0 ? heldMs : null));
-  return <StripRegion strip={strip} bar={holdBar(strip, whole, at.value)} onUndo={onUndo} holding={stripHolds(place.current, read)} />;
+  return <StripRegion strip={strip} bar={holdBar(strip, whole, at.value)} onUndo={onUndo} holding={stripHolds(place.current, read)} kept={place.current.followed} />;
 }

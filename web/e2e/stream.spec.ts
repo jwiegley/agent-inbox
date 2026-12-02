@@ -307,6 +307,19 @@ async function untilTheStripIsEmpty(page: Page): Promise<void> {
   await expect(line).toHaveCount(0);
 }
 
+// The outcome of an answer that hera recorded, as the strip reads it. Since John's word of 2026-12-02 the strip's own line stands from the hold's
+// end until the outcome takes its place (core/item/strip.ts, AFTER_HOLD_MS), so that a line in the strip is no sign that the outcome has come: its
+// words are.
+const RECORDED = "\u2713 Recorded";
+
+// The page's stopped clock let run in the same steps until the strip offers its Undo no longer: the hold ended by the page's own tick, with the
+// strip's line still standing.
+async function untilTheUndoHasGone(page: Page): Promise<void> {
+  const undo = page.getByTestId("strip-undo");
+  for (let turn = 0; turn < 10 && (await undo.count()) > 0; turn += 1) await letPass(page, OUTCOME_MS);
+  await expect(undo).toHaveCount(0);
+}
+
 test.beforeEach(() => {
   test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
 });
@@ -1350,7 +1363,7 @@ test("theListsLastRowAnsweredStaysWhereItIsAndNoRowSlidesUnderThePointer", async
 });
 
 // No step of the undo strip moves a row (the ruling Q25; J95). After an answer from the list the undo strip comes,
-// gains the bar of its hold, loses its Undo and its bar when the hold ends, turns into the outcome, and empties:
+// with the bar of its hold, loses its Undo and its bar when the hold ends, turns into the outcome, and empties:
 // under 700 it stood between the list's bar and its scroller, and each of those steps moved every row under the
 // finger, with no drawing of the list and so no wait; Q25 laid it over the foot of the list's pane. Since J95 it
 // stands in the foot band, a room of one height that is there always, under the list's scroller on a phone and at
@@ -1440,10 +1453,10 @@ test("theUndoStripMovesNoRowWhateverBecomesOfIt", async ({ fresh, guard, browser
       await expect.poll(() => scroller.evaluate((one) => one.scrollTop)).toBe(before);
       await stood.pause(false);
     }
-    // The hold ends: by the page's own tick, or by hera's word. The strip holds nothing, then the outcome, then nothing.
-    if (ahead) await untilTheStripIsEmpty(page);
+    // The hold ends: by the page's own tick, or by hera's word. The strip keeps its line without the Undo, then holds the outcome, then nothing.
+    if (ahead) await untilTheUndoHasGone(page);
     else await expect(undo).toHaveCount(0, { timeout: WRITE_WAIT_MS });
-    await expect(line).toBeVisible({ timeout: RECORDED_WAIT_MS });
+    await expect(line).toHaveText(RECORDED, { timeout: RECORDED_WAIT_MS });
     await expect(undo).toHaveCount(0);
     await untilTheStripIsEmpty(page);
     await page.clock.resume();
@@ -1471,7 +1484,10 @@ test("theUndoStripMovesNoRowWhateverBecomesOfIt", async ({ fresh, guard, browser
       expect(state.scrolled, about + ", its scroller").toBe(first.scrolled);
     });
     expect(first.footRoom, said + ": the band keeps a room").toBeGreaterThan(0);
-    expect(states.map((state) => state.strip).join(""), said + ": the strip's steps").toMatch(/^E+U*B+E+L+E+$/);
+    // Since John's word of 2026-12-02 (the page flickers as he presses its buttons) the strip has its bar from the tap, and is not empty between the
+    // hold's end and the outcome: its own line stands there, without the Undo, until the outcome takes its place. So it is never an Undo without a
+    // bar, U, and never empty, E, between its first drawing and its last.
+    expect(states.map((state) => state.strip).join(""), said + ": the strip's steps").toMatch(/^E+B+L+E+$/);
     if (atItsEnd !== null) expect(atItsEnd.foot, said + ": the list's last row, brought to the list's end, ends above the strip").toBeLessThanOrEqual(atItsEnd.strip + STILL_PX);
   };
 
@@ -1537,9 +1553,9 @@ test("theUndoStripMovesNoOptionWhileTheItemsContextIsBehind", async ({ fresh, gu
     await act();
     await expect(undo).toBeVisible();
     await expect(page.getByTestId("strip").locator("progress")).toBeVisible({ timeout: WRITE_WAIT_MS });
-    // The hold ends by hera's word; the strip holds nothing, then the outcome, then nothing.
+    // The hold ends by hera's word; the strip keeps its line without the Undo, then holds the outcome, then nothing.
     await expect(undo).toHaveCount(0, { timeout: WRITE_WAIT_MS });
-    await expect(line).toBeVisible({ timeout: RECORDED_WAIT_MS });
+    await expect(line).toHaveText(RECORDED, { timeout: RECORDED_WAIT_MS });
     await untilTheStripIsEmpty(page);
     await page.clock.resume();
     return stood.all();
@@ -1554,7 +1570,8 @@ test("theUndoStripMovesNoOptionWhileTheItemsContextIsBehind", async ({ fresh, gu
       expect(moved(first, state.options), said + ": state " + String(turn) + " (" + state.strip + "), the panel and its options").toEqual([]);
     });
     expect(Object.keys(first).filter((name) => name !== "panel" && name !== "question").length, said + ": options were drawn").toBeGreaterThan(0);
-    expect(states.map((state) => state.strip).join(""), said + ": the strip's steps").toMatch(/^E+U*B+E+L+E+$/);
+    // Its steps are the ones the test above names: the bar stands from the tap, and a line stands from the hold's end until the outcome has gone.
+    expect(states.map((state) => state.strip).join(""), said + ": the strip's steps").toMatch(/^E+B+L+E+$/);
     // The strip stands in the foot band, under the panel, and covers nothing of it: at every step it is no taller than the
     // band's room and its top is not above the band's, and the band's top is never above the panel's.
     const stoodIn = states.filter((state) => state.strip !== "E");
@@ -1830,9 +1847,11 @@ test("aPressAsTheHoldEndsReachesNoRow", async ({ fresh }, info) => {
     await expect(page, "a tap at the Undo's point as the hold ended opened a row").toHaveURL(STREAM_URL);
     await expect(item).toHaveCount(0);
     expect(itemWrites(seen), "a tap at the Undo's point as the hold ended").toEqual([write(asked, "answer")]);
+    // The strip's own line stands there now, from the hold's end until the outcome (John's word of 2026-12-02), as wide as the strip once the Undo
+    // has gone: the tap is the strip's where it came down on the strip or on that line of it.
     const inside = await taken();
     expect(inside.length, "the page took the tap").toBeGreaterThan(0);
-    expect(inside.filter((one) => !one.endsWith("@strip")), "what took the tap besides the strip, of " + JSON.stringify(inside)).toEqual([]);
+    expect(inside.filter((one) => !one.endsWith("@strip") && !one.endsWith("@strip-line")), "what took the tap besides the strip, of " + JSON.stringify(inside)).toEqual([]);
     expect(await placeAt(page, at), "the strip's place inside its settle time").toEqual(expect.objectContaining({ holding: "true", reached: "strip" }));
 
     // And a tap at the top edge of the box the Undo had, a pixel and a half inside it, where the strip's own edge
@@ -1859,7 +1878,7 @@ test("aPressAsTheHoldEndsReachesNoRow", async ({ fresh }, info) => {
     if (!free.line) expect(free.reached, "what a press at the Undo's point reaches after the settle time").toBe("other");
     // The outcome comes, by hera's word, and goes, which holds nothing. A tap at the same point then lands on the
     // empty band: it opens no row and writes nothing.
-    await expect(line).toBeVisible({ timeout: RECORDED_WAIT_MS });
+    await expect(line).toHaveText(RECORDED, { timeout: RECORDED_WAIT_MS });
     await untilTheStripIsEmpty(page);
     expect(await placeAt(page, at), "the strip's place once the outcome has gone").toEqual({ holding: null, line: false, reached: "other" });
     await page.touchscreen.tap(at.x, at.y);

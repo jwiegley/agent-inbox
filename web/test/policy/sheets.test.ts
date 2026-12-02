@@ -616,6 +616,13 @@ describe("base.css", () => {
     });
     expectDecls(base, '.strip[data-tone="success"]', { "border-inline-start-color": "var(--ok)" });
     expectDecls(base, '.strip[data-tone="warning"]', { "border-inline-start-color": "var(--attention)" });
+    // A line that followed the strip's Undo stands where it stood beside it (John's word of 2026-12-02): the strip keeps its box at its tallest, the
+    // band's own height, its rows packed at the box's start, and the Undo's place stands in it, a control's least height and no width, the gap before
+    // it taken back, so that the line is centred as it was beside the button.
+    expectDecls(base, '.strip[data-kept="true"]', { "min-height": "calc(3 * var(--s-3) + 2.75rem + 0.25rem)", "align-content": "start" });
+    expect(decl(base, '.strip[data-kept="true"]', "min-height")).toBe(decl(base, ".foot-band", "height"));
+    expectDecls(base, ".strip-undo-place", { "flex": "none", "width": "0", "min-height": "2.75rem", "margin-inline-start": "calc(-1 * var(--s-4))" });
+    expect([decl(base, ".strip-undo-place", "min-height"), decl(base, ".strip", "gap")]).toEqual([decl(base, ".btn", "min-height"), "var(--s-3) var(--s-4)"]);
     expectDecls(base, ".strip-line", {
       "font-size": "var(--fs-3)", "display": "-webkit-box", "-webkit-line-clamp": "2", "-webkit-box-orient": "vertical", "overflow": "hidden",
     });

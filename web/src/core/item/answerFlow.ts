@@ -201,7 +201,7 @@ import type { Shown } from "./copies";
 import { chatAction, replyAction } from "./escapeAction";
 import { conditionRefusal, looksLikeCommand, replyRefusal, replyRefusalOn } from "./replyText";
 import type { SheetDraft, SheetForm } from "./sheetDraft";
-import { OUTCOME_MS, withoutUndo } from "./strip";
+import { AFTER_HOLD_MS, OUTCOME_MS, withoutUndo } from "./strip";
 import type { Strip, StripTone } from "./strip";
 
 // What became of a tap (S6.5, S6.6, S9.5).
@@ -821,6 +821,8 @@ export class AnswerFlow {
   // What the strip reads once Positron text is purged, null for a strip whose
   // line names no title of a Positron item the device had fetched.
   #shownWithheld: string | null = null;
+  // The line kept in the strip past its write's hold, and that write (`keepLine`); null while the strip holds none.
+  #keptLine: { strip: Strip; write: TrackedWrite } | null = null;
   // The ends of holds that named no write of the flow's when they came, by
   // hold id, the newest last: with a short hold the stream can bring a
   // hold's end before the 202 that names it, to the write that waits for
@@ -1869,6 +1871,8 @@ export class AnswerFlow {
         } else {
           if (hold.state === "cancelled")
             for (const write of this.#writes) if (write.heldBeforeReply?.holdId === hold.hold_id) write.heldBeforeReply = null;
+          // A hold that hera drops after it applied: the line kept past it says what is true no longer, and goes; the receipt says the rest.
+          if (hold.state === "dropped" && this.#keptLine !== null && this.#keptLine.write.holdId === hold.hold_id && this.#shown === this.#keptLine.strip) this.#clearStrip();
           // The hold of a chat's message that hera drops after it applied: its reason shows, and nothing is called (`track`).
           if (hold.state === "dropped" && this.#appliedMessageHolds.delete(hold.hold_id)) {
             const why = hold.reason?.text ?? null;
@@ -1886,9 +1890,23 @@ export class AnswerFlow {
   // request by the device's clock (`dropUnheld`), as a sync served then
   // would: on a live stream that brings no sync page its item would stay
   // `sending`, out of the list, with nothing left that hera could hold.
+  //
+  // The strip of a held write that settles by its receipt, an answer, a
+  // Reply or a held Chat, does not go at its hold's end while the write is
+  // tracked still: it keeps its line, without the Undo, until the outcome
+  // takes its place, the write is settled with none (`forget`), or
+  // AFTER_HOLD_MS have passed (strip.ts), so that the strip is not empty
+  // between the hold's end and hera's word of what became of the write. Any
+  // other write has no outcome to come, and its strip goes with its hold.
   tick(nowMs: number): void {
     this.#changing(() => {
-      if (this.#shown !== null && this.#shown.untilMs !== null && nowMs >= this.#shown.untilMs) this.#clearStrip();
+      const shown = this.#shown, owner = this.#stripOwner;
+      if (shown !== null && shown.untilMs !== null && nowMs >= shown.untilMs) {
+        if (shown.undoable && shown.holdId !== null && owner !== null && owner.byReceipt && this.#isTracked(owner))
+          this.#show({ ...shown, text: withoutUndo(shown.text), undoable: false, untilMs: shown.untilMs + AFTER_HOLD_MS, holdId: null }, owner,
+            this.#shownWithheld === null ? null : withoutUndo(this.#shownWithheld));
+        else this.#clearStrip();
+      }
       this.#dropUnheld(nowMs);
     });
   }
@@ -2571,9 +2589,15 @@ export class AnswerFlow {
   // those leave when their receipt settles. The hold of a chat's message is
   // remembered as applied, for the drop hera may still tell of it
   // (`holdsChanged`). A write that has settled already is left as it is.
+  //
+  // And the strip's line of a write that settles by its receipt stays past
+  // the hold (`keepLine`): the write is tracked no more, and its outcome is
+  // still to come.
   #settleApplied(write: TrackedWrite): void {
     if (!this.#isTracked(write)) return;
+    const strip = write.byReceipt && this.#stripOwner === write ? this.#shown : null, withheld = this.#shownWithheld;
     this.#forget(write);
+    if (strip !== null) this.#keepLine(write, strip, withheld);
     if (!write.byReceipt) this.#stopSending(write);
     if (write.message !== null && write.holdId !== null) this.#appliedMessageHolds.add(write.holdId);
   }
@@ -3356,6 +3380,20 @@ export class AnswerFlow {
     this.#shownWithheld = null;
   }
 
+  // The line `strip` of `write`, whose hold took effect, stays in the strip
+  // without its Undo, as no write's own (John's word of 2026-12-02; strip.ts,
+  // AFTER_HOLD_MS): until the outcome takes its place, until the write is on
+  // its way no longer with nothing said (`publish` clears it then), or until
+  // its time is up, AFTER_HOLD_MS from now, or from the hold's end where
+  // `tick` took its Undo away there already. `withheld` is what it reads
+  // once Positron text is purged.
+  #keepLine(write: TrackedWrite, strip: Strip, withheld: string | null): void {
+    const kept: Strip = { ...strip, text: withoutUndo(strip.text), undoable: false, holdId: null,
+      untilMs: strip.undoable || strip.untilMs === null ? this.#deps.now() + AFTER_HOLD_MS : strip.untilMs };
+    this.#show(kept, null, withheld === null ? null : withoutUndo(withheld));
+    this.#keptLine = { strip: kept, write };
+  }
+
   // Whether the strip offers Undo for a write other than `besides`, and its
   // time is not up: a line that comes late never replaces it. With null, a
   // live Undo strip is any write's.
@@ -3407,6 +3445,13 @@ export class AnswerFlow {
         this.#fault(error);
       }
     };
+    // A line kept past its hold goes with its write: where nothing has taken its place and the write is on its way no longer, the strip is empty.
+    const kept = this.#keptLine;
+    if (kept !== null && this.#shown !== kept.strip) this.#keptLine = null;
+    else if (kept !== null && !this.#onTheirWay.includes(kept.write)) {
+      this.#clearStrip();
+      this.#keptLine = null;
+    }
     told(() => {
       if (!sameStrip(this.strip.get(), this.#shown)) this.strip.set(this.#shown);
     });
