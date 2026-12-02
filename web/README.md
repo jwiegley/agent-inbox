@@ -5636,9 +5636,16 @@ whose room is there always.
   line, a link that names no item) and the undo strip (4.11: the hold with
   Undo and its bar, `Sending`, `\u2713 Recorded`, `Not sent` and its
   reason). Each is in the page from the start, with no box while it is
-  empty. Where both stand at once the notice lies over the strip for its
-  own time, the strip's Undo with it. A notice whose words need more than
-  the room scrolls in itself, and a strip's line is cut at two lines.
+  empty. The strip's Undo is never covered (the coordinator's ruling of
+  2026-12-01: "the strip wins"; one row stays): while a strip offers its
+  Undo the notice board gives way and shows nothing, and the notice it
+  had, or the latest it is given meanwhile, waits and is shown once the
+  Undo has gone, a success for four seconds of its own from then
+  (`NoticeBoard.yieldTo` of `src/core/notice.ts`, told by `src/ui/App.tsx`
+  of the flow's strip). Over a strip that offers no Undo, an outcome's
+  line, a notice lies for its own time. A notice whose words need more
+  than the room scrolls in itself, and a strip's line is cut at two
+  lines.
 - **Nothing that passes is laid over a control any more.** Until J95 the
   notice was laid over the top of a pane's scroller and the strip over the
   list's foot under 700, and the strip had a room at the top of a detail

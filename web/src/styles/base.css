@@ -1336,8 +1336,10 @@ time {
    the hold. So nothing above it moves when a line comes, steps or goes, no
    line is ever laid over a place where a control of a screen can stand, and
    the band itself is where it was on the screen before, whatever the screen
-   holds. The notice line and the undo strip stand in its one cell, the
-   notice over the strip where both stand, for the notice's own time. A
+   holds. The notice line and the undo strip stand in its one cell. The
+   notice lies over a strip that offers no Undo, for the notice's own time;
+   while a strip offers its Undo the notice waits, and is shown once the
+   Undo has gone (core/notice.ts), so the Undo is never covered. A
    strip or a notice whose words need more than the room keeps to it: the
    strip's line is cut at two lines, and the notice scrolls in itself. */
 .foot-band {
