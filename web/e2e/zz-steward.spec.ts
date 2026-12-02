@@ -234,7 +234,7 @@ test("theSendKeySendsTheLetterSheetOnceWhereverTheFocusIs", async ({ fresh, guar
   await takeSelectReports(guard, browserName, 1);
 });
 
-test("aLettersSendMovesThePassOnAndARefusedSendKeepsItsSheet", async ({ fresh, guard, browserName }) => {
+test("aLettersSendStaysWithItsNextAndARefusedSendKeepsItsSheet", async ({ fresh, guard, browserName }) => {
   test.setTimeout(OWN_DEVICE_MS);
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("send"));
@@ -291,12 +291,16 @@ test("aLettersSendMovesThePassOnAndARefusedSendKeepsItsSheet", async ({ fresh, g
   await letter(page, "A").click();
   await field.fill(CONDITION);
   await page.getByTestId("sheet-send").click();
-  // hera takes it, and holds it: the sheet goes, the pass moves on from the question, and the time log holds the
-  // answer with its letter and the screen's path.
+  // hera takes it, and holds it: the sheet goes, the screen stays on the question with its Next (the ruling on the
+  // pass of 2026-12-01), his Next goes on from it, and the time log holds the answer with its letter and the
+  // screen's path.
   await expect.poll(() => seen.responses("POST", write("answer")).map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([409, 202]);
   expect(seen.bodies("POST", write("answer"))[1]).toEqual(expect.objectContaining({ choice: "A", condition: CONDITION, path: "screen", display_digest: heras }));
   await expect(sheet).toHaveCount(0);
-  await expect(page.locator('[data-testid="item"]:not([data-item="' + STEWARD_QUESTION + '"])'), "the pass has moved on from the question").toBeVisible();
+  await expect(item, "the screen stays on the question").toHaveAttribute("data-item", STEWARD_QUESTION);
+  await expect(page.getByTestId("option").first(), "no option is shown on the answered question").toBeHidden();
+  await page.getByTestId("band-next").click();
+  await expect(page.locator('[data-testid="item"]:not([data-item="' + STEWARD_QUESTION + '"])'), "the pass has moved on from the question, at his Next").toBeVisible();
   await expect.poll(() => loggedAnswers(page), "the time log's record of the answer").toEqual([{ key: "A", path: "screen" }]);
 
   // Undone inside its hold: back on the question, and nothing of either answer reaches the steward's pane.
