@@ -415,10 +415,10 @@ test("aTerminalsQuestionIsSaidOnceWithItsOptionsListedAndItsCaptureShut", async 
 // descriptions run to seven lines each. The scrolling part showed the header and four lines of the question, cut,
 // over a panel that scrolled in itself. Such an item is one page: the header, the whole question, and then the
 // options as buttons in the flow, one scroller for all of it, the panel a part of the page with no scroll of its
-// own. It is come to here as the next item of a pass, with the undo strip standing: the strip is laid over the
-// pane's foot and takes no room over the item, so that its going moves nothing; the question reads whole from the
-// top; and at the page's end the last option and what stands under it are clear of the strip, and take a press once
-// the item has stood. An item that fits keeps its panel pinned, as the poll before it does in a taller window, and
+// own. It is come to here as the next item of a pass, with the undo strip standing: the strip stands in the foot
+// band (J95), the pane's last part, and takes no room over the item, so that its going moves nothing; the question
+// reads whole from the top; and at the page's end the last option and what stands under it are clear of the strip,
+// and take a press once the item has stood. An item that fits keeps its panel pinned, as the poll before it does in a taller window, and
 // the screen follows the window as it changes. With INBOX_E2E_SHOTS the page is pictured at its top and at its end,
 // for a reader to look at.
 test("aLongItemReadsAsOnePageFromItsQuestionToItsOptions", async ({ fresh, guard, browserName }, info) => {
@@ -469,7 +469,7 @@ test("aLongItemReadsAsOnePageFromItsQuestionToItsOptions", async ({ fresh, guard
   await expect(item.getByTestId("option")).toHaveCount(3);
   const rem = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
   const read = (): Promise<{ inPage: boolean; panelScrolls: boolean; pageScrolls: boolean; lines: number; headWhole: boolean; askWhole: boolean; order: number[]; scrollerTop: number;
-    roomTop: number; stripAtFoot: boolean; wide: boolean; lastClear: boolean; escapesClear: boolean }> => item.evaluate((root) => {
+    roomTop: number; stripInBand: boolean; wide: boolean; lastClear: boolean; escapesClear: boolean }> => item.evaluate((root) => {
     const part = (id: string): Element => {
       const found = root.querySelector(id);
       if (found === null) throw new Error("the item's screen lacks " + id);
@@ -479,12 +479,13 @@ test("aLongItemReadsAsOnePageFromItsQuestionToItsOptions", async ({ fresh, guard
     const asked = part('[data-testid="panel-question"]'), strip = part('[data-testid="strip"]').getBoundingClientRect(), box = scroller.getBoundingClientRect();
     const all = [...root.querySelectorAll('[data-testid="option"]')].map((option) => option.getBoundingClientRect()), last = all[all.length - 1];
     const escapes = part(".item-escapes").getBoundingClientRect(), ask = asked.getBoundingClientRect(), pane = root.getBoundingClientRect();
+    const band = part(":scope > .foot-band").getBoundingClientRect();
     const room = root.querySelector(":scope > .freshness-room")?.getBoundingClientRect().bottom ?? root.querySelector(":scope > .bar")?.getBoundingClientRect().bottom ?? -1;
     return { inPage: panel.parentElement === scroller, panelScrolls: panel.scrollHeight > panel.clientHeight + 1 || ["auto", "scroll"].includes(getComputedStyle(panel).overflowY),
       pageScrolls: scroller.scrollHeight > scroller.clientHeight, lines: Math.round(ask.height / parseFloat(getComputedStyle(asked).lineHeight)),
       headWhole: head.top >= box.top && head.bottom <= box.bottom, askWhole: ask.top >= box.top && ask.bottom <= Math.min(box.bottom, strip.top),
       order: [head.top, ask.top, ...all.map((one) => one.top), escapes.top].map(Math.round), scrollerTop: Math.round(box.top), roomTop: Math.round(room),
-      stripAtFoot: Math.abs(strip.bottom - pane.bottom) <= 1 && strip.height > 0, wide: document.documentElement.scrollWidth > window.innerWidth || scroller.scrollWidth > scroller.clientWidth,
+      stripInBand: Math.abs(band.bottom - pane.bottom) <= 1 && strip.height > 0 && strip.top >= band.top - 1 && strip.bottom <= band.bottom + 1 && box.bottom <= band.top + 1, wide: document.documentElement.scrollWidth > window.innerWidth || scroller.scrollWidth > scroller.clientWidth,
       lastClear: last !== undefined && last.bottom <= strip.top + 1 && last.top >= box.top, escapesClear: escapes.bottom <= strip.top + 1 };
   });
   const top = await read();
@@ -492,8 +493,9 @@ test("aLongItemReadsAsOnePageFromItsQuestionToItsOptions", async ({ fresh, guard
   expect(top.lines, "the question runs to six lines or so").toBeGreaterThanOrEqual(5);
   expect([top.headWhole, top.askWhole], "the header and the whole question read from the top, over the strip: " + JSON.stringify(top)).toEqual([true, true]);
   expect(top.order, "the header, the question, each option and what is under them, one under another").toEqual([...top.order].sort((a, b) => a - b));
-  // The strip takes no room over the item: what scrolls begins right under the freshness line's room, with the strip standing at the pane's foot.
-  expect([top.stripAtFoot, Math.abs(top.scrollerTop - top.roomTop) <= 1], "the strip is laid over the pane's foot: " + JSON.stringify(top)).toEqual([true, true]);
+  // The strip takes no room over the item: what scrolls begins right under the freshness line's room and ends above the foot band, the
+  // pane's last part, in which the strip stands.
+  expect([top.stripInBand, Math.abs(top.scrollerTop - top.roomTop) <= 1], "the strip stands in the band at the pane's foot: " + JSON.stringify(top)).toEqual([true, true]);
   expect(rem).toBeGreaterThan(0);
   const shots = process.env["INBOX_E2E_SHOTS"] ?? "";
   if (shots !== "") await page.screenshot({ path: shots + "/" + info.project.name + "-one-page-top.png", caret: "initial" });
@@ -666,11 +668,12 @@ test("anOptionsPreviewsScrollInThemselvesAndLeaveTheOptionsInReach", async ({ fr
 // The owner's word of 2026-11-30, as he met it: on a phone an answer is given from an item's screen, the page moves
 // on to the next item with the undo strip standing, and that next item is a risky poll of two long options. A
 // routine poll and, right after it in the stream, a protected one whose options run long; hera's answer to the
-// first is the test's own, a hold of thirty seconds, so that the strip stands. Under the strip the next item's
+// first is the test's own, a hold of thirty seconds, so that the strip stands. The strip stood over the item then,
+// in a room at the pane's top; since J95 it stands in the foot band, under the panel. Over it the next item's
 // header and its question read whole, in what scrolls; its panel is capped under them; and nothing of the header
 // is cut by the panel. With INBOX_E2E_SHOTS it is pictured, for a reader to look at.
 test("theNextItemReadsUnderTheUndoStripOnAPhone", async ({ fresh, guard, browserName }, info) => {
-  test.skip(!info.project.name.endsWith("-phone"), "the phone projects: one column, the strip over the item");
+  test.skip(!info.project.name.endsWith("-phone"), "the phone projects: one column, the strip in the band under the item");
   const page = await paired(fresh, "strip");
   const poll = sample("c17-poll");
   const long = (key: string, label: string, description: string) => ({ key, label, description, recommended: false, enabled: true, disabled_reason: null });
@@ -708,11 +711,12 @@ test("theNextItemReadsUnderTheUndoStripOnAPhone", async ({ fresh, guard, browser
       return found.getBoundingClientRect();
     };
     const scroller = part(".item-scroll"), head = part('[data-testid="item-header"]'), asked = part('[data-testid="panel-question"]'), strip = part('[data-testid="strip"]');
-    return { scroller: scroller.height, stripOverHead: strip.bottom <= head.top + 1, headWhole: head.top >= scroller.top && head.bottom <= scroller.bottom,
+    const panel = part(":scope > .panel"), band = part(":scope > .foot-band");
+    return { scroller: scroller.height, stripUnderPanel: strip.top >= panel.bottom - 1 && strip.top >= band.top - 1 && strip.bottom <= band.bottom + 1, headWhole: head.top >= scroller.top && head.bottom <= scroller.bottom,
       askWhole: asked.top >= scroller.top && asked.bottom <= scroller.bottom };
   });
-  expect(read.scroller, "what scrolls keeps seven rems under the strip: " + JSON.stringify(read)).toBeGreaterThanOrEqual(7 * rem - 1);
-  expect([read.stripOverHead, read.headWhole, read.askWhole], "the header and the question read whole under the strip: " + JSON.stringify(read)).toEqual([true, true, true]);
+  expect(read.scroller, "what scrolls keeps seven rems over the panel: " + JSON.stringify(read)).toBeGreaterThanOrEqual(7 * rem - 1);
+  expect([read.stripUnderPanel, read.headWhole, read.askWhole], "the header and the question read whole, the strip in the band under the panel: " + JSON.stringify(read)).toEqual([true, true, true]);
   const shots = process.env["INBOX_E2E_SHOTS"] ?? "";
   if (shots !== "") {
     for (const colorScheme of ["light", "dark"] as const) {

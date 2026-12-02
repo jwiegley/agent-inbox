@@ -194,22 +194,22 @@
    start a write, so nothing that stands above its scroller may change the
    scroller's box while it comes, steps or goes. The screen is a grid whose
    rows are named by what stands in them, as the chat's is (chat.css). The
-   bar is one height. The undo strip's row is a room of one height always,
-   the strip at its tallest: the strip is laid over that room, and none of
-   its steps moves a panel. What the frame pins here besides in the one pane
-   takes no room that can change either (base.css, .freshness-room and
-   .laid-over): the freshness line's room has the row over the strip's, one
-   height always, and the part that holds the notice and a failed pairing's
-   line stands in the scroller's own row, at its top, with no height, so
-   that the two are laid over the scroller's head. Beside a list the frame
-   hands the strip alone, and the room's row is empty and has no height. The
-   scroller takes the rest, over the foot. */
+   bar is one height. The lines that pass, the notice and the undo strip,
+   stand in the foot band, the screen's last row, one height always
+   (base.css, .foot-band; J95): none of them moves a panel. What the frame
+   pins here besides in the one pane takes no room that can change either
+   (base.css, .freshness-room and .laid-over): the freshness line's room has
+   the row under the bar, one height always, and the part that holds a
+   failed pairing's line stands in the scroller's own row, at its top, with
+   no height, so that the line is laid over the scroller's head. Beside a
+   list the frame hands the band alone, and the room's row is empty and has
+   no height. The scroller takes the rest, over the foot and the band. */
 .side {
   flex: 1;
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto calc(3 * var(--s-3) + 2.75rem + 0.25rem) minmax(0, 1fr) auto;
+  grid-template-rows: auto auto minmax(0, 1fr) auto auto;
 }
 
 .side > .bar {
@@ -220,21 +220,19 @@
   grid-row: 2;
 }
 
-/* The strip at the top of its room. A strip whose line wraps is taller than
-   the room, and then lies over the scroller's head and takes nothing from
-   it. */
-.side > .strip {
-  grid-row: 3;
+/* What is laid over the scroller, a failed pairing's line: in the
+   scroller's own cell, at its top. It says its column with its row: two
+   parts that named a row alone would be placed side by side, the second in
+   a column of its own. */
+.side > .laid-over {
+  grid-area: 3 / 1;
   align-self: start;
-  z-index: var(--z-bar);
 }
 
-/* What is laid over the scroller: in the scroller's own cell, at its top.
-   Each of them says its column with its row: two parts that named a row
-   alone would be placed side by side, the second in a column of its own. */
-.side > .laid-over {
-  grid-area: 4 / 1;
-  align-self: start;
+/* The foot band (base.css, .foot-band; J95): the screen's last row, under
+   the foot where the screen has one. */
+.side > .foot-band {
+  grid-row: 5;
 }
 
 /* The scroller: the pane's one (.scroll of base.css). Its parts stand one
@@ -243,7 +241,7 @@
    foot: where it is the screen's last part the bottom inset is the base's to
    add (.scroll--last), and its last part keeps the space under it. */
 .side > .side-scroll {
-  grid-area: 4 / 1;
+  grid-area: 3 / 1;
   padding-inline: var(--s-6);
   overflow-wrap: anywhere;
 }
@@ -264,7 +262,7 @@
    bottom inset itself. Its buttons stand side by side, each as wide as its
    share, and one over the other where their words do not fit. */
 .side > .panel {
-  grid-row: 5;
+  grid-row: 4;
 }
 
 .side-foot {
@@ -339,7 +337,7 @@
    box is the screen's last part, with nothing pinned under it, so the wrap
    adds the bottom inset. */
 .side > .pane-wrap {
-  grid-area: 4 / 1;
+  grid-area: 3 / 1;
   padding-bottom: var(--inset-b);
 }
 

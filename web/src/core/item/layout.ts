@@ -17,10 +17,10 @@
 // Whether it fits is a sum of heights the screen reads of its own parts
 // (ui/item/itemFit.ts): what scrolls and the panel, each at the height its
 // content takes, against the pane less what stands above them, the bar and
-// the freshness line's room, and less the undo strip's room. The strip's
-// room is in the sum whether a strip stands or not, so that a strip's
-// coming and going never changes the layout, and moves no option under a
-// finger. The two layouts draw the panel in boxes of slightly other
+// the freshness line's room, and less the foot band's room under them
+// (J95), which is the undo strip's at its tallest. The band's room is in the
+// sum whether a strip stands or not, so that a strip's coming and going
+// never changes the layout, and moves no option under a finger. The two layouts draw the panel in boxes of slightly other
 // paddings, so a page that flows goes back to the pinned panel only once
 // it fits with room to spare (FLOW_SLACK_PX): the layout does not turn back
 // and forth at the edge.
@@ -28,7 +28,7 @@
 // A measure that cannot be read, a pane not laid out yet among them, keeps
 // the panel pinned.
 
-// The undo strip at its tallest, in rem: its padding thrice (--s-3), a control's least height, and the bar of the hold (base.css, item.css).
+// The foot band's room, in rem, which is the undo strip at its tallest: its padding thrice (--s-3), a control's least height, and the bar of the hold (base.css, `.foot-band`).
 export const STRIP_ROOM_REM = 3 * 0.375 + 2.75 + 0.25;
 
 // By how much a page that flows must fit before its panel is pinned again, in CSS pixels.
@@ -40,7 +40,7 @@ export interface ItemHeights {
   pane: number;
   // What stands above what scrolls for good: the bar, and the freshness line's room where the pane has one.
   above: number;
-  // The undo strip's room.
+  // The foot band's room, the undo strip's at its tallest.
   stripRoom: number;
   // What scrolls, at the height its content takes: the header, the question, the context.
   content: number;

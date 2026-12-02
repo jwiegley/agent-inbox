@@ -18,14 +18,20 @@
 // Each case is on a device of its own (`fresh`), which goes with it, and
 // leaves the sessions it asked as a fresh fleet has them: dev-menu at its
 // own menu, and no question of dev-prose's or dev-positron's open.
-import type { Page, Route } from "@playwright/test";
+import type { Locator, Page, Route } from "@playwright/test";
 import * as L from "../src/core/lines";
 import { expect, test } from "./fixtures";
 import { ownDevice } from "./support/chat";
 import { readEnv } from "./support/env";
 import { answerMenuInThePane, declare, menuOf, openForm, paneHolds, paneKeys, paneText, scan, settleMenu, STRICT_TAKEN, typedIn, typedOnce } from "./support/fleet";
-import { LIST_SETTLE_MS, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf, waitedOut, WRITE_WAIT_MS } from "./support/page";
+import {
+  ACT_WAIT_MS, backToTheStream, HOLD_S, LIST_SETTLE_MS, open, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf, standInClipboard, waitedOut, WRITE_WAIT_MS,
+} from "./support/page";
 
+// How long the notice's `Copied` has to go by itself: a success lapses after four seconds (core/notice.ts).
+const NOTICE_GONE_MS = 10_000;
+// How long the strip has to empty once its Undo was pressed: the outcome's own time, and the settle after it.
+const STRIP_GONE_MS = 20_000;
 // How long a case of this file may take: the fleet's own times, a card's and a pass's, more than once.
 const STABLE_TEST_MS = 300_000;
 // How long hera has to say a question just asked a second time (web/README.md, "hera says a question just declared twice"): the card of a fresh
@@ -80,6 +86,40 @@ function moved(before: Record<string, Box>, now: Record<string, Box>): string[] 
     else if ((["x", "y", "width", "height"] as const).some((side) => Math.abs(is[side] - was[side]) > SAME_PX)) off.push(name + ": " + JSON.stringify(was) + " -> " + JSON.stringify(is));
   }
   return off;
+}
+
+// In the page: the box of each part of the frame, in the window's own
+// coordinates, by a name that says which it is: every pane, its bar, its
+// scroller and how far that is scrolled, the freshness line, the foot band,
+// and each entry of the navigation. The band's own lines are no part of it:
+// they are what comes and goes.
+function frameInPage(): Record<string, Box> {
+  const boxes: Record<string, Box> = {};
+  const note = (name: string, el: Element): void => {
+    const box = el.getBoundingClientRect();
+    boxes[name] = { x: box.left, y: box.top, width: box.width, height: box.height };
+  };
+  document.querySelectorAll(".col").forEach((pane, place) => {
+    const name = "pane " + String(place) + " " + (pane.getAttribute("data-testid") ?? "");
+    note(name, pane);
+    pane.querySelectorAll(".bar, .scroll, .freshness, .panel").forEach((part, at) => note(name + " " + part.className.split(" ")[0] + " " + String(at), part));
+    pane.querySelectorAll(".scroll").forEach((part, at) => { boxes[name + " scrolled " + String(at)] = { x: 0, y: part.scrollTop, width: 0, height: 0 }; });
+  });
+  document.querySelectorAll(".foot-band").forEach((band, place) => note("band " + String(place), band));
+  document.querySelectorAll("nav a, nav button").forEach((entry, place) => note("nav " + String(place), entry));
+  return boxes;
+}
+
+// Every box a case of the foot band holds to its place: the list's rows and controls (boxesInPage), and the frame's parts.
+async function everyBox(page: Page): Promise<Record<string, Box>> {
+  return { ...await page.evaluate(boxesInPage), ...await page.evaluate(frameInPage) };
+}
+
+// Whether the box of `inner` lies within that of `outer`, to half a CSS pixel; false where either is not drawn.
+async function within(inner: Locator, outer: Locator): Promise<boolean> {
+  const a = await inner.boundingBox(), b = await outer.boundingBox();
+  if (a === null || b === null) return false;
+  return a.x >= b.x - SAME_PX && a.y >= b.y - SAME_PX && a.x + a.width <= b.x + b.width + SAME_PX && a.y + a.height <= b.y + b.height + SAME_PX;
 }
 
 // The ids of the rows the list draws, live and closed, in the order drawn, each with whether it is closed and the section it stands in.
@@ -280,4 +320,93 @@ test("aPositronRowComesWholeAtTheEndAndNoRowGrows", async ({ fresh }) => {
     return text === pane ? null : lastTyped(text);
   }, { message: "dev-positron's pane holds its answer", timeout: RECORDED_WAIT_MS }).toBe(RETRIED);
   expect(moved(before, await boxes(page)), "every box after the answer").toEqual([]);
+});
+
+// J95 (the owner's ruling of 2026-12-01): a line that comes for a moment and
+// goes again is drawn in the foot band, a room at the screen's foot that is
+// there always, and nothing above it moves when the line comes, changes or
+// goes. On the list, with a hold of five seconds: the band stands, empty.
+// Copy id from the question's menu: the notice reads `Copied` inside the
+// band, and goes by itself. An answer from the question's row: the strip
+// stands inside the band with its Undo and the bar of its hold; the Undo
+// takes the answer back, and the strip's words change and go. At each step
+// every box of the frame and of the list is where it was, the band's own
+// among them, and the list is scrolled as far as it was.
+test("aLineThatPassesStandsInTheFootBandAndMovesNothing", async ({ fresh }, info) => {
+  test.setTimeout(STABLE_TEST_MS);
+  await answerMenuInThePane();
+  openForm("dev-menu");
+  try {
+    await new Promise((resolve) => setTimeout(resolve, SECOND_WORD_MS));
+    const { page, seen } = await ownDevice(fresh, HOLD_S);
+    const menu = question(page, "dev-menu");
+    await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+    const id = (await menu.getAttribute("data-item")) ?? "";
+    const band = page.getByTestId("foot-band"), notice = band.getByTestId("stream-line"), strip = band.getByTestId("strip");
+    await expect(band, "the one band of the page").toHaveCount(1);
+    await expect(band).toBeVisible();
+    await expect(page.getByTestId("stream-line"), "the notice is the band's, and stands nowhere else").toHaveCount(1);
+    await expect(page.getByTestId("strip"), "the strip is the band's, and stands nowhere else").toHaveCount(1);
+    await expect(notice).toHaveText("");
+    await expect(strip).toBeEmpty();
+    await waitedOut(page, LIST_SETTLE_MS);
+    let stood = await everyBox(page);
+    expect(Object.keys(stood).filter((name) => name.startsWith("band ")), "the band is among what is held").toEqual(["band 0"]);
+
+    // The notice: Copy id. With a pointer that hovers, from the row's own menu, on the list; under a finger, which
+    // a row's More takes no touch of, from the menu of the item's own screen, which is then the one pane: its parts
+    // are held as the list's are, and the list is come back to.
+    const taken = await standInClipboard(page, true);
+    if (info.project.name.endsWith("-phone")) {
+      await open(page, menu);
+      const onItem = await everyBox(page);
+      expect(onItem["band 0"], "the band stands on the item's screen where it stands on the list").toEqual(stood["band 0"]);
+      await page.getByTestId("item-menu").click();
+      await page.getByTestId("menu-copy").click();
+      await expect(notice).toHaveText(L.copied, { timeout: ACT_WAIT_MS });
+      await expect(page.getByTestId("menu-copy")).toHaveCount(0);
+      expect(await within(notice, band), "the notice lies inside the band").toBe(true);
+      expect(moved(onItem, await everyBox(page)), "every box of the item's screen while the notice shows").toEqual([]);
+      await expect(notice, "the notice goes by itself").toHaveText("", { timeout: NOTICE_GONE_MS });
+      expect(moved(onItem, await everyBox(page)), "every box of the item's screen once the notice has gone").toEqual([]);
+      await backToTheStream(page);
+      await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+      await waitedOut(page, LIST_SETTLE_MS);
+      // The list is drawn anew at the return, and is held from here as it now stands; the band is where it was.
+      const back = await everyBox(page);
+      expect(back["band 0"], "the band, back on the list").toEqual(stood["band 0"]);
+      stood = back;
+    } else {
+      await menu.hover();
+      await menu.getByTestId("row-more").click();
+      await menu.getByTestId("row-menu").locator('[data-testid="menu-item"][data-action="copy"]').click();
+      await expect(notice).toHaveText(L.copied, { timeout: ACT_WAIT_MS });
+      await expect(menu.getByTestId("row-menu")).toHaveCount(0);
+      expect(await within(notice, band), "the notice lies inside the band").toBe(true);
+      expect(moved(stood, await everyBox(page)), "every box while the notice shows").toEqual([]);
+      await expect(notice, "the notice goes by itself").toHaveText("", { timeout: NOTICE_GONE_MS });
+      expect(moved(stood, await everyBox(page)), "every box once the notice has gone").toEqual([]);
+    }
+    expect(await taken()).toEqual([id]);
+
+    // The strip: an answer from the row, in its hold.
+    await menu.hover();
+    await rowButton(menu, "answer:1").click();
+    await expect(strip.getByTestId("strip-undo")).toBeVisible({ timeout: WRITE_WAIT_MS });
+    await expect(strip.getByTestId("strip-line")).not.toHaveText("");
+    await expect(closedRow(page, id)).toHaveAttribute("data-pending", "true");
+    expect(await within(strip, band), "the strip lies inside the band, with its Undo and the bar of its hold").toBe(true);
+    expect(await within(strip.getByTestId("strip-undo"), band), "the Undo lies inside the band").toBe(true);
+    expect(moved(stood, await everyBox(page)), "every box while the strip offers its Undo").toEqual([]);
+    // Undo: the answer is taken back, the row is live again where it stood, and the strip's words change and go.
+    await strip.getByTestId("strip-undo").click();
+    await expect(rowOf(page, id)).toBeVisible({ timeout: WRITE_WAIT_MS });
+    expect(moved(stood, await everyBox(page)), "every box once the answer is undone").toEqual([]);
+    await expect(strip, "the strip empties").toBeEmpty({ timeout: STRIP_GONE_MS });
+    expect(moved(stood, await everyBox(page)), "every box once the strip is empty").toEqual([]);
+    expect(seen.responses("POST", "/v1/items/" + id + "/answer").map((answer) => answer.status), "the one answer, which was undone").toEqual([202]);
+    expect(paneText("dev-menu"), "nothing reached the pane").not.toContain(STRICT_TAKEN);
+  } finally {
+    settleMenu();
+  }
 });

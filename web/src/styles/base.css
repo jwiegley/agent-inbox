@@ -319,7 +319,9 @@ time {
    --inset-b is the bottom inset that a pinned part and a screen's last
    scroller add. It is nothing here, where the navigation at the foot takes
    the inset itself and an open keyboard covers the home indicator; so the
-   inset is added once. */
+   inset is added once. --inset-band is the same inset for the foot band
+   (.foot-band, below), which from 700 is the detail's last part and adds
+   it, the detail's other parts then adding none. */
 .app {
   position: fixed;
   inset-inline: 0;
@@ -329,6 +331,7 @@ time {
   display: grid;
   grid-template: "main" minmax(0, 1fr) "nav" auto / minmax(0, 1fr);
   --inset-b: 0px;
+  --inset-band: 0px;
 }
 
 /* A pane: a column whose bar and pinned parts keep their height, and whose
@@ -357,18 +360,19 @@ time {
 
 /* The list's pane: nothing above the list's scroller changes height while
    rows can be pressed, so that nothing moves a row under a finger or a
-   pointer but a drawing of the list itself. What passes over the list
-   takes no room from it: the pane is a grid of one column whose last row is
-   the scroller's, and the notice line (4.9), a failed pairing's line and,
-   under 700, the undo strip (4.11) stand in that row with the scroller,
-   laid over it as the pill is laid over the rows (stream.css). And what
-   stands above the scroller for good, the bar with the list's heading and
-   the freshness line, is one line always, whatever its words (below). Each
-   part that is pinned in this pane says its row. */
+   pointer but a drawing of the list itself. What passes takes no room from
+   the list: the pane is a grid of one column whose third row is the
+   scroller's and whose last is the foot band's (J95; .foot-band, below),
+   one height always, where the notice line (4.9) and the undo strip (4.11)
+   come and go under 700; a failed pairing's line stands in the scroller's
+   row, laid over its top. And what stands above the scroller for good, the
+   bar with the list's heading and the freshness line, is one line always,
+   whatever its words (below). Each part that is pinned in this pane says
+   its row. */
 .col--list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
 }
 
 .col--list > .bar {
@@ -413,24 +417,17 @@ time {
 }
 
 .col--list > .scroll,
-.col--list > .notice,
-.col--list > .failed,
-.col--list > .strip {
+.col--list > .failed {
   grid-area: 3 / 1;
 }
 
-/* The notice over the list: at its top, under the freshness line, on the
-   pane's own ground and with a rule under it, so that it reads whatever is
-   under it. */
-.col--list > .notice {
-  align-self: start;
-  z-index: var(--z-notice);
-  background-color: var(--bg);
-  border-bottom: 1px solid var(--line);
+.col--list > .foot-band {
+  grid-row: 4;
 }
 
-/* A failed pairing's line over the list, laid as the notice is, which
-   passes over it where both stand; the pill stands over it. */
+/* A failed pairing's line over the list: at its top, under the freshness
+   line, on the pane's own ground and with a rule under it, so that it reads
+   whatever is under it. */
 .col--list > .failed {
   align-self: start;
   z-index: var(--z-bar);
@@ -438,31 +435,21 @@ time {
   border-bottom: 1px solid var(--line);
 }
 
-/* The strip over the list: at the pane's foot, over the navigation, which
-   takes the bottom inset. A menu of the list's own stands over it. */
-.col--list > .strip {
-  align-self: end;
-  z-index: var(--z-bar);
-}
+/* The list's scroller ends above the foot band under 700, and keeps no room
+   of its own at its foot for what passes: its last row can be scrolled clear
+   of everything, since nothing is laid over it there. Beside a detail it is
+   the pane's last part, and keeps the bottom inset (below).
 
-/* The room the list's scroller keeps at its foot for the strip, always, with
-   a strip or without: as tall as the strip at its tallest, which is its
-   padding, a control's least height, the space under it and the bar of the
-   hold. So the list's last rows can be scrolled clear of the strip, and a
-   row that is brought into view is brought clear of it.
-
-   And at its top, at every width, a row that is brought into view from
-   above is brought clear of the heading that stays there (.run-head, below):
-   a run's of the stream, a section's of the Fleet, a day's of the History.
-   The measure is that heading's height, made of what the heading is made
-   of, its padding twice and one line of the label style, 1.3 of its size of
+   At its top, at every width, a row that is brought into view from above is
+   brought clear of the heading that stays there (.run-head, below): a
+   section's of the stream and of the Fleet, a day's of the History. The
+   measure is that heading's height, made of what the heading is made of,
+   its padding twice and one line of the label style, 1.3 of its size of
    type; and a pixel, since a scroller stands at whole pixels where a row's
    place is a fraction of one, and without it a row could stand half a pixel
    under the heading. The scroller keeps no room there: it is only where a
    row is brought to. */
-.col--list > .scroll--last {
-  padding-bottom: calc(var(--inset-b) + 3 * var(--s-3) + 2.75rem + 0.25rem);
-  scroll-padding-bottom: calc(var(--inset-b) + 3 * var(--s-3) + 2.75rem + 0.25rem);
+.col--list > .scroll {
   scroll-padding-top: calc(2 * var(--s-3) + 1.3 * var(--fs-2) + 1px);
 }
 
@@ -480,9 +467,8 @@ time {
    control's least height. A line whose words wrap is taller than its room,
    and then lies over what stands under it, on the pane's own ground, and
    takes the pointer there as the control it is; it takes nothing from the
-   scroller. Its layer is over what scrolls, and under a bar, the menu that
-   hangs from one, and the undo strip, which keeps its Undo over the line's
-   last words where both stand. */
+   scroller. Its layer is over what scrolls, and under a bar and the menu
+   that hangs from one. */
 .freshness-room {
   flex: none;
   height: 2.75rem;
@@ -493,21 +479,19 @@ time {
   background-color: var(--bg);
 }
 
-/* The part that is laid over the scroller's top: it has no height, so the
-   notice and a failed pairing's line, one under the other inside it, take
-   no room from the scroller, with words or without. It stands directly
-   before the scroller, under the strip's room where the pane has one, and
-   in a grid in the scroller's own cell, at its top. Each of its two lines
-   takes the pointer by its own box, on the pane's own ground and with a
-   rule under it, so that it reads whatever is under it; the part itself has
-   no box to press. */
+/* The part that is laid over the scroller's top: it has no height, so a
+   failed pairing's line inside it takes no room from the scroller, with
+   words or without. It stands directly before the scroller, and in a grid in
+   the scroller's own cell, at its top. The line takes the pointer by its
+   own box, on the pane's own ground and with a rule under it, so that it
+   reads whatever is under it; the part itself has no box to press. The
+   notice stood here until J95, and stands in the foot band now. */
 .laid-over {
   flex: none;
   height: 0;
   z-index: var(--z-notice);
 }
 
-.laid-over > .notice,
 .laid-over > .failed {
   background-color: var(--bg);
   border-bottom: 1px solid var(--line);
@@ -656,6 +640,7 @@ time {
   .app {
     grid-template: "nav list detail" minmax(0, 1fr) / var(--w-rail) var(--w-list) minmax(0, 1fr);
     --inset-b: env(safe-area-inset-bottom);
+    --inset-band: env(safe-area-inset-bottom);
   }
 
   .col--list {
@@ -664,23 +649,24 @@ time {
     border-inline-end: 1px solid var(--line);
   }
 
-  /* Beside a detail the strip is the detail's: the list keeps no room for
-     one, and its notice stands on the list's ground. What the scroller
-     keeps at its foot is the bottom inset alone, and a row that is brought
-     into view is brought clear of that too: the two measures are one in
-     each rule, since the keys count a row as seen only above the scroller's
-     padding (the stream's inView). */
+  /* Beside a detail the foot band is the detail's (.foot-band, below): the
+     list's scroller is its pane's last part, and what it keeps at its foot
+     is the bottom inset, which a row that is brought into view is brought
+     clear of too: the two measures are one, since the keys count a row as
+     seen only above the scroller's padding (the stream's inView). */
   .col--list > .scroll--last {
     padding-bottom: var(--inset-b);
     scroll-padding-bottom: var(--inset-b);
   }
 
-  .col--list > .notice {
+  .col--list > .failed {
     background-color: var(--surface);
   }
 
-  .col--list > .failed {
-    background-color: var(--surface);
+  /* The detail's last part is the foot band, which takes the bottom inset
+     itself (--inset-band, above): nothing else in the detail adds it. */
+  .col--detail {
+    --inset-b: 0px;
   }
 
   .col--detail {
@@ -1246,13 +1232,11 @@ time {
 }
 
 /* The notice line (4.9): one passing line for what belongs to no single
-   thing on screen, a pinned part of the list under the freshness line. It is
-   in the page from the start and takes no room while it is empty; in the
-   list's pane it is laid over the list, and takes no room there with words
-   either (.col--list, above), and neither does it over a detail under 700
-   (.laid-over, above). At most four lines of its text, then it
-   scrolls in itself: its box is measured without its padding, so that the
-   four lines are the text's. */
+   thing on screen. It is in the page from the start and has no box while
+   it is empty. It stands in the foot band (.foot-band, below; J95), whose
+   room it shares with the undo strip and takes none of its own, with words
+   or without; there it keeps to the band's height, and scrolls in itself
+   where its words need more. */
 .notice {
   flex: none;
   box-sizing: content-box;
@@ -1286,9 +1270,9 @@ time {
 }
 
 /* The undo strip (4.11): the write just made, Undo for the hold, then the
-   outcome. In the page from the start, and no room while it is empty; in the
-   list's pane it is laid over the list's foot, and takes no room there with
-   a line either (.col--list, above). A raised row with a bar at its start in
+   outcome. In the page from the start, and no box while it is empty; it
+   stands in the foot band (.foot-band, below; J95), whose room is there
+   always, and takes none of its own with a line either. A raised row with a bar at its start in
    the colour of its tone: the line, the Undo button at its end and, under
    them, the bar of the hold. */
 .strip {
@@ -1318,11 +1302,10 @@ time {
    core/item/strip.ts): for a settle time after its Undo went, the strip
    keeps the box it had with the Undo, which is the strip at its tallest,
    with a line in it or with nothing, and takes the pointer there. So a
-   press aimed at the Undo as the hold ends is the strip's, and reaches no
-   row of a list the strip is laid over. Empty, it has the padding and the
-   edge that the rule above takes from an empty strip, and its pointer. The
-   height is the room's that every pane keeps for the strip, so a held strip
-   moves nothing that a strip with its Undo did not. */
+   press aimed at the Undo as the hold ends is the strip's. Empty, it has the
+   padding and the edge that the rule above takes from an empty strip, and
+   its pointer. The height is the foot band's, so a held strip moves nothing
+   that a strip with its Undo did not. */
 .strip[data-holding="true"] {
   min-height: calc(3 * var(--s-3) + 2.75rem + 0.25rem);
 }
@@ -1341,28 +1324,50 @@ time {
   border-inline-start-color: var(--attention);
 }
 
-/* The strip's room in the frame's own detail pane, where Health and
-   Settings stand (Frame.tsx): their controls start a write, so nothing that
-   stands above the pane's scroller may change the scroller's box while the
-   strip comes, steps or goes. The room is one height always, with a strip
-   or without, the strip at its tallest, which is the measure a side screen,
-   a chat and the list's scroller keep for it: the strip is laid at the
-   room's top, and none of its steps moves a control. A strip whose line
-   wraps is taller than the room, and then lies over the scroller's head and
-   takes nothing from it. In the one pane the freshness line's room stands
-   over this one, and what is laid over the scroller under it
-   (.freshness-room and .laid-over, above). */
-.strip-room {
+/* The foot band (J95, the owner's ruling of 2026-12-01: "show it at the
+   bottom so that the text on the screen does not hop up and down when it
+   reveals and then removes the notice"): the one place where a line that
+   comes for a moment and goes again is drawn, on every screen. It is the
+   last part of the pane that has it, under the scroller and under whatever
+   a screen pins at its own foot, an item's panel, a chat's composer, a
+   detail's buttons; under 700 the navigation stands under it. Its room is
+   one height always, with a line or without, the undo strip at its tallest:
+   its padding, a control's least height, the space under it and the bar of
+   the hold. So nothing above it moves when a line comes, steps or goes, no
+   line is ever laid over a place where a control of a screen can stand, and
+   the band itself is where it was on the screen before, whatever the screen
+   holds. The notice line and the undo strip stand in its one cell, the
+   notice over the strip where both stand, for the notice's own time. A
+   strip or a notice whose words need more than the room keeps to it: the
+   strip's line is cut at two lines, and the notice scrolls in itself. */
+.foot-band {
   flex: none;
-  display: flex;
-  align-items: flex-start;
+  box-sizing: content-box;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   height: calc(3 * var(--s-3) + 2.75rem + 0.25rem);
+  padding-bottom: var(--inset-band);
+  border-top: 1px solid var(--line);
+  background-color: var(--bg);
+  overflow: hidden;
 }
 
-.strip-room > .strip {
-  flex: 1;
+.foot-band > .strip,
+.foot-band > .notice {
+  grid-area: 1 / 1;
   min-width: 0;
-  z-index: var(--z-bar);
+}
+
+.foot-band > .strip {
+  align-self: start;
+}
+
+.foot-band > .notice {
+  align-self: start;
+  box-sizing: border-box;
+  max-height: 100%;
+  z-index: 1;
+  background-color: var(--bg);
 }
 
 /* The line names what was sent: up to two lines of it, beside the button. */

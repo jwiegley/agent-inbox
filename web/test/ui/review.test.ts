@@ -284,20 +284,20 @@ describe("where the frame places the review (section 8; the pre-flight's F9)", (
       handed.length = 0;
       const drawn = frame(layout, { name: "health" });
       expect(drawn.map((pane) => pane.props["data-testid"]), layout).toEqual(layout === "three" ? ["sidebar", "list", "detail"] : ["list", "detail"]);
-      // The detail is the review's whole: no bar of the frame's over it, no scroller of the frame's around it, and what is pinned there is the strip alone.
+      // The detail is the review's whole: no bar of the frame's over it, no scroller of the frame's around it, and what is pinned there is the foot band alone, with the notice and the strip.
       const detail = byTestId(drawn, "detail");
       expect([detail.tag, detail.props.class, (detail.children as El[]).map((el) => el.props["data-testid"])], layout).toEqual(["section", "col col--detail", ["the-review"]]);
-      expect(handed, layout).toEqual([["strip"]]);
+      expect(handed, layout).toEqual([["foot-band", "stream-line", "strip"]]);
       // Beside it the list keeps the root's heading and the freshness line, and holds nothing.
       const list = byTestId(drawn, "list");
       expect([textOf(byTestId([list], "root-title")), withId(list, "freshness").length, scrolled(list)], layout).toEqual(["Health", 1, []]);
       expect(withId(drawn, "health"), layout).toEqual([]);
     }
-    // In one column it has the one pane, with all that is pinned: the freshness line, in its room, the strip, and the notice line, in the part laid over the scroller.
+    // In one column it has the one pane, with all that is pinned: the freshness line, in its room, and the foot band, with the notice line and the strip.
     handed.length = 0;
     const one = frame("one", { name: "health" });
     expect(one.map((pane) => [pane.props["data-testid"], pane.props.class, (pane.children as El[]).map((el) => el.props["data-testid"])])).toEqual([["detail", "col col--detail", ["the-review"]]]);
-    expect(handed).toEqual([["freshness", "strip", "stream-line"]]);
+    expect(handed).toEqual([["freshness", "foot-band", "stream-line", "strip"]]);
     expect([withId(one, "health"), withId(one, "root-title")]).toEqual([[], []]);
   });
 

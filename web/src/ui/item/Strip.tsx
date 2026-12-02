@@ -21,8 +21,8 @@
 // (core/item/strip.ts, stripHolds): the region then says `data-holding`, by
 // which the sheet gives it the strip's box at its tallest and the pointer,
 // with a line in it or with nothing. So a press aimed at the Undo as the
-// hold ends is the strip's still, and reaches no row of a list the strip is
-// laid over.
+// hold ends is the strip's still. Since J95 nothing stands under the strip
+// that such a press could reach: the rule is kept as a second defence.
 //
 // And a finger's tap on the region that is not on its Undo ends at the
 // region (look/tapEnds.ts, `tapTaken`, the notice's rule too): no click
@@ -36,11 +36,10 @@
 // where it came down on the Undo, the region's one button, and nothing's
 // otherwise; it is never a row's.
 //
-// The frame places it (Frame.tsx): under what is pinned in the one pane
-// under 700 CSS pixels, which on an item is the top of the item, and at the
-// top of the detail column from there. In the list's own pane the sheet lays
-// it over the list's foot, where it takes no room from the rows: none of its
-// steps moves a row.
+// The frame places it (Frame.tsx; J95): in the foot band, after the notice,
+// at the foot of the one pane under 700 CSS pixels and of the detail from
+// there. The band's room is there always, so none of the strip's steps
+// moves a row or a control.
 import { useSignal } from "@preact/signals";
 import type { VNode } from "preact";
 import { useEffect, useRef } from "preact/hooks";

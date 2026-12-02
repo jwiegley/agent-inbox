@@ -47,7 +47,7 @@ import {
   middleOf, noticeSaid, open, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, SETTLE_MS, setVisibility, standInClipboard,
   stopClock, takeCutLines, takeSelectReports, watch, WRITE_WAIT_MS,
 } from "./support/page";
-import { movedSince, outsideTheWindow, refuse, SCANNER_SILENT, standsAtRest, STILL_PX, unheardFreshness, whatStands } from "./support/parity";
+import { movedSince, noticeInTheBand, outsideTheWindow, refuse, SCANNER_SILENT, standsAtRest, unheardFreshness, whatStands } from "./support/parity";
 
 // How long after an Undo the steward's pane is read again: longer than the hold that was undone.
 const AFTER_UNDO_MS = 8_000;
@@ -775,9 +775,9 @@ test("theStripsUndoBringsTheItemBackWhileTheFilterIsOpen", async ({ page, profil
 // control moves under a finger but by a drawing of its own screen). The frame pins the freshness line, the notice
 // and a failed pairing's line in the one pane, over the item, and each took a row of its own there: with the
 // context behind its button, where the panel flows from the pane's top, the notice's coming pushed the question
-// and every option down, its going let them up again, and so did a freshness line whose words wrapped. The notice
-// is laid over the top of the panel now and takes no row, and the freshness line keeps a row of one height, over
-// which a line that wraps lies. In a window 479 px tall, dev-menu's question open: Chat about this is refused by
+// and every option down, its going let them up again, and so did a freshness line whose words wrapped. Task 17 laid
+// the notice over the top of the panel; since J95 it stands in the foot band, under the panel, whose room is there
+// always, and the freshness line keeps a row of one height, over which a line that wraps lies. In a window 479 px tall, dev-menu's question open: Chat about this is refused by
 // the test in hera's own form, whose line the page shows as its passing notice for 2 s; and the page's syncs are
 // given a health that says the scanner silent and the notifications down, by which the freshness line gains two
 // segments and wraps. Every option is read before, while and after each line stands.
@@ -807,8 +807,8 @@ test("noLineMovesAnOptionAsItComesAndGoes", async ({ page, profile, guard }, inf
     await expect(notice).toHaveText(CHAT_REFUSED.line);
     const under = await whatStands(page, OPTIONS, PANEL);
     expect([under.notice, under.noticeHeight > 0], "the notice stands, with its height, in the reading of the options").toEqual([CHAT_REFUSED.line, true]);
-    // It is laid over the top of the panel, which with the context behind is the pane's scroller, and the panel is where it stood.
-    expect(Math.abs(under.noticeTop - under.scrollerTop), "how far the notice's top stands from the panel's, of " + JSON.stringify(under)).toBeLessThanOrEqual(STILL_PX);
+    // It stands in the foot band, under the panel, which with the context behind is the pane's scroller, and the band and the panel are where they stood (J95).
+    expect(noticeInTheBand(before, under), "the notice inside the band, and the band where it stood, of " + JSON.stringify([before, under])).toBe(true);
     expect(under.scrollerTop, "the panel's top under the notice").toBe(before.scrollerTop);
     expect(movedSince(before, under), "the options that moved as the notice came, from " + JSON.stringify(before)).toEqual([]);
     await expect(notice).toHaveText("", { timeout: NOTICE_GONE_MS });

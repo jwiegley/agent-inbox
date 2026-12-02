@@ -63,8 +63,9 @@ export function offersUndoOfHold(strip: Strip | null, holdId: string | null): bo
 // The strip's place, where it is drawn, as far as the pointer goes. While
 // the strip offers its Undo, a press there is the Undo's. The Undo goes by
 // the page's clock or by hera's word, never by John's hand: a press aimed at
-// it as it goes would land on what the strip stood over, which is a row of
-// the list wherever the strip is laid over the list's foot. So for
+// it as it goes would land on what the strip stood over, which was a row of
+// the list while the strip was laid over the list's foot (until J95; it
+// stands in the foot band now, over nothing, and the rule is kept). So for
 // SETTLE_MS after the strip lost its Undo, whether it emptied or a line
 // without one took its place, the place is still the strip's: the screen
 // draws it with the box it had, and it takes the press (Strip.tsx,

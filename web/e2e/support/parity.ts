@@ -311,6 +311,9 @@ export interface Stands {
   freshnessHeight: number;
   // Where the top of the pane's scroller stands, the first element that `scroller` names; 0 where none was named.
   scrollerTop: number;
+  // The foot band (J95), where the lines that pass stand: where its top stands in the window and how tall it is; 0 where the page draws none.
+  bandTop: number;
+  bandHeight: number;
   // How wide the window is.
   width: number;
   // Where each element that the selector names stands in the window, as its left, its top, its width and its
@@ -325,6 +328,7 @@ function standsIn(asked: { selector: string; scroller: string | null }): Stands 
   const heightOf = (found: Element | null): number => found?.getBoundingClientRect().height ?? 0;
   const topOf = (found: Element | null): number => found?.getBoundingClientRect().top ?? 0;
   const notice = document.querySelector('[data-testid="stream-line"]'), failed = document.querySelector('[data-testid="pair-failed"]');
+  const band = document.querySelector('[data-testid="foot-band"]');
   const boxes: Record<string, number[]> = {}, met = new Map<string, number>();
   for (const control of document.querySelectorAll(selector)) {
     const key = control.getAttribute("data-key");
@@ -338,18 +342,28 @@ function standsIn(asked: { selector: string; scroller: string | null }): Stands 
     notice: notice?.textContent ?? "", noticeTop: topOf(notice), noticeHeight: heightOf(notice),
     failed: failed?.textContent ?? "", failedTop: topOf(failed), failedHeight: heightOf(failed),
     freshnessHeight: heightOf(document.querySelector('[data-testid="freshness"]')),
-    scrollerTop: asked.scroller === null ? 0 : topOf(document.querySelector(asked.scroller)), width: window.innerWidth, boxes,
+    scrollerTop: asked.scroller === null ? 0 : topOf(document.querySelector(asked.scroller)), bandTop: topOf(band), bandHeight: heightOf(band),
+    width: window.innerWidth, boxes,
   };
 }
 
 // The page as it stands: the passing notice's words, top and height, a
 // failed pairing's line's, the freshness line's height, the top of the
-// pane's scroller where `scroller` names it, the window's width, and the box
+// pane's scroller where `scroller` names it, the foot band's top and
+// height, the window's width, and the box
 // of every element that `selector` names, whether or not its scroller shows
 // it. All of it is read in one pass in the page: a case that reads the
 // controls while a line stands asserts the line's words in the same reading.
 export function whatStands(page: Page, selector: string, scroller: string | null = null): Promise<Stands> {
   return page.evaluate(standsIn, { selector, scroller });
+}
+
+// Whether the notice of `stands` lies inside the foot band, to half a CSS
+// pixel, and the band is where it stands in `before` and as tall (J95): the
+// band's room is there always, and a line that comes takes none of its own.
+export function noticeInTheBand(before: Stands, stands: Stands): boolean {
+  const inside = stands.noticeTop >= stands.bandTop - STILL_PX && stands.noticeTop + stands.noticeHeight <= stands.bandTop + stands.bandHeight + STILL_PX;
+  return inside && stands.bandHeight > 0 && stands.bandTop === before.bandTop && stands.bandHeight === before.bandHeight;
 }
 
 // The controls of `stands` that reach outside the window, to its left or

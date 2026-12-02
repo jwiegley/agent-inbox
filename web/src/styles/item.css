@@ -29,41 +29,22 @@
   max-width: calc(100% - var(--s-5) - var(--s-5));
 }
 
-/* The undo strip stands over a freshness line whose words wrap past its
-   room (base.css, .freshness-room), in that room's own layer, after which
-   it stands in the page: so its Undo is never under the line's last words.
-   The layer is under the bar's, whose menu hangs over both. */
-.item > .strip {
-  z-index: var(--z-sticky);
+/* The foot band (base.css, .foot-band; J95) is the screen's last part,
+   under the panel: the frame hands it with what is pinned, which the screen
+   draws before what scrolls, and the sheet puts it at the foot. */
+.item > .foot-band {
+  order: 1;
 }
 
 /* An item that does not fit its pane is one page (the owner's words of
-   2026-11-30: under the undo strip a risky item of two long options left
-   the next item's header and question a sliver; and a question of six
-   lines over three long options was cut above a panel that scrolled in
-   itself). The screen reads the heights and says so of itself, `data-flow`
-   (core/item/layout.ts): the panel is then drawn in what scrolls, after
-   the context, a part of the page with a rule over it, on the page's own
-   ground, and with no scroll of its own. The undo strip is laid over the
-   pane's foot, as over a list's (base.css), and what scrolls keeps the
-   strip's room at its end, with a strip or without: the strip's coming
-   and going changes no box, and the page's last control can be scrolled
-   clear of it. */
-.item[data-flow="true"] {
-  position: relative;
-}
-
-.item[data-flow="true"] > .strip {
-  position: absolute;
-  inset-inline: 0;
-  bottom: 0;
-}
-
-.item[data-flow="true"] > .item-scroll {
-  padding-bottom: calc(var(--inset-b) + 3 * var(--s-3) + 2.75rem + 0.25rem);
-  scroll-padding-bottom: calc(var(--inset-b) + 3 * var(--s-3) + 2.75rem + 0.25rem);
-}
-
+   2026-11-30: a risky item of two long options left the next item's header
+   and question a sliver; and a question of six lines over three long
+   options was cut above a panel that scrolled in itself). The screen reads
+   the heights and says so of itself, `data-flow` (core/item/layout.ts): the
+   panel is then drawn in what scrolls, after the context, a part of the
+   page with a rule over it, on the page's own ground, and with no scroll of
+   its own. What scrolls ends above the foot band, so the page's last
+   control can be scrolled clear of everything. */
 .item-scroll > .panel {
   padding: var(--s-5) 0 0;
   border-top: 1px solid var(--line);
@@ -71,13 +52,14 @@
 }
 
 /* An item that fits keeps its panel pinned under what scrolls. The pinned
-   panel is never taller than the pane under the bar, the freshness line's
-   room and the strip's room, a ceiling for the drawing before the heights
-   are read, which an item that fits never meets. The strip's room is
-   counted whether the strip stands or not, here and in the screen's own
-   sum, so that its coming and going changes the panel's size by nothing,
-   and moves no option under a finger. Where the context is behind the
-   panel (below), the panel has the pane and its own rule. */
+   panel is never taller than the pane under the bar and the freshness
+   line's room and over the foot band, a ceiling for the drawing before the
+   heights are read, which an item that fits never meets. The band's room is
+   one height always, here and in the screen's own sum (`STRIP_ROOM_REM` of
+   core/item/layout.ts), so that a line's coming and going there changes the
+   panel's size by nothing, and moves no option under a finger. Where the
+   context is behind the panel (below), the panel has the pane and its own
+   rule. */
 .item:not([data-context-behind="true"]) > .panel {
   max-height: calc(100% - 3rem - 2.75rem - (3 * var(--s-3) + 2.75rem + 0.25rem));
   overflow-y: auto;
@@ -421,30 +403,20 @@
    the context is in front, the panel keeps only the row that holds the
    button, which puts it back.
 
-   While the context is behind, the panel flows from the pane's top, under
-   what the frame pins there, and the undo strip is the last of that: in
-   flow, each of its steps, its coming, the bar of its hold, its Undo's
-   going, the outcome and its emptying, would move the question and every
-   option under the finger, with no change of what can be answered and so no
-   wait. So the pane is a grid whose rows are named by what stands in them,
-   and the strip's row is a room of one height always, the strip at its
-   tallest (the room the list's scroller keeps at its foot for it under 700,
-   base.css): the strip stands in that room, covers neither the question nor
-   an option, and the panel's box never changes. What the frame pins here
-   besides under 700 takes no room that can change either (base.css,
-   .freshness-room and .laid-over): the freshness line's room has the row
-   over the strip's, one height always, and the part that holds the notice
-   and a failed pairing's line stands in the panel's own row, at its top,
-   with no height, so that the two are laid over the panel's head and move
-   neither the question nor an option. Beside a list the frame hands the
-   strip alone, and the room's row is empty and has no height. With the
-   context in front the panel is the pane's last, at its foot, the pane is
-   the column it is, in which the same two parts take no room that can
-   change, and none of the grid applies. */
+   While the context is behind, the pane is a grid whose rows are named by
+   what stands in them: the bar, the freshness line's room under 700, one
+   height always (base.css, .freshness-room), the panel, which takes the
+   rest and scrolls in itself, and the foot band (base.css, .foot-band), one
+   height always, where the lines that pass come and go: none of them moves
+   the question or an option. A failed pairing's line stands in the panel's
+   own row, at its top, with no height (.laid-over), so that it is laid over
+   the panel's head. With the context in front the panel is the pane's last
+   but the band, the pane is the column it is, and none of the grid
+   applies. */
 .item[data-context-behind="true"] {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto calc(3 * var(--s-3) + 2.75rem + 0.25rem) minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
 }
 
 .item[data-context-behind="true"] > .bar {
@@ -455,28 +427,27 @@
   grid-row: 2;
 }
 
-.item[data-context-behind="true"] > .strip {
-  grid-row: 3;
-  align-self: start;
-}
-
 .item[data-context-behind="true"] > .item-scroll {
   display: none;
 }
 
 .item[data-context-behind="true"] > .panel {
-  grid-area: 4 / 1;
+  grid-area: 3 / 1;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 
-/* What is laid over the panel: in the panel's own cell, at its top. Each of
-   the two says its column with its row: two parts that named a row alone
-   would be placed side by side, the second in a column of its own. */
+/* What is laid over the panel: in the panel's own cell, at its top. It says
+   its column with its row: two parts that named a row alone would be placed
+   side by side, the second in a column of its own. */
 .item[data-context-behind="true"] > .laid-over {
-  grid-area: 4 / 1;
+  grid-area: 3 / 1;
   align-self: start;
+}
+
+.item[data-context-behind="true"] > .foot-band {
+  grid-row: 4;
 }
 
 .item[data-context-front="true"] > .panel > :not(.item-bar),

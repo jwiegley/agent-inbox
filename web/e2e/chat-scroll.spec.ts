@@ -71,7 +71,7 @@ import {
   ACT_WAIT_MS, alter, dump, FRAMES_MS, HOLD_S, letPass, member, openStream, RECORDED_WAIT_MS, ROW_WAIT_MS, setHold, SETTLE_MS, stopClock, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
-import { movedSince, outsideTheWindow, refuse, SCANNER_SILENT, standsAtRest, unheardFreshness, whatStands } from "./support/parity";
+import { movedSince, noticeInTheBand, outsideTheWindow, refuse, SCANNER_SILENT, standsAtRest, unheardFreshness, whatStands } from "./support/parity";
 
 // The sessions of the fleet that these tests chat with.
 const MENU = "dev-menu";
@@ -1004,8 +1004,9 @@ test("aShowMoreWhereJohnReadsLeavesTheReadingInPlace", async ({ fresh }, info) =
 });
 
 // The pre-flight ruling D5: what stands above the chat's list takes no room
-// from it. The undo strip is laid over a room of its own between the bar and
-// the list, so none of its steps, its coming, the bar of its hold, its
+// from it. The undo strip stood in a room of its own between the bar and the
+// list, and since J95 stands in the foot band, the screen's last row, whose
+// room is there always, so none of its steps, its coming, the bar of its hold, its
 // Undo's going, the outcome and its emptying, moves a message, and Send
 // again under a message of John's stands still under the finger throughout.
 // With the list scrolled away from its end and Send again in view, the
@@ -1076,8 +1077,8 @@ test("theUndoStripMovesNoSendAgainOfTheList", async ({ fresh }, info) => {
 // room already held to). The frame pins the freshness line, the notice and a failed pairing's line in the one
 // pane, over the chat, and each took a row of the chat's grid there: the notice's coming took its height from the
 // list, whose every message, with Undo and Send again under John's own, then stood elsewhere under the finger, and
-// so did a freshness line whose words wrapped. The notice is laid over the top of the list now and takes no row,
-// and the freshness line keeps a row of one height, over which a line that wraps lies. The stage is dev-menu's
+// so did a freshness line whose words wrapped. Task 17 laid the notice over the top of the list; since J95 it
+// stands in the foot band, under the chat's bottom, and the freshness line keeps a row of one height, over which a line that wraps lies. The stage is dev-menu's
 // chat, long and at its end, with the session's question pinned over the composer: Chat about this on that
 // question, which in the session's own chat opens nothing, is refused by the test in hera's own form, whose line
 // the page shows as its passing notice for 2 s; and the page's syncs are given a health that says the scanner
@@ -1108,8 +1109,8 @@ test("noLineAboveTheChatsListMovesIt", async ({ fresh, guard }, info) => {
       await expect(notice).toHaveText(CHAT_REFUSED.line);
       const under = await whatStands(page, watched, scroller);
       expect([under.notice, under.noticeHeight > 0], "the notice stands, with its height, in the reading of the list").toEqual([CHAT_REFUSED.line, true]);
-      // It is laid over the top of the list.
-      expect(Math.abs(under.noticeTop - under.scrollerTop), "how far the notice's top stands from the list's, of " + JSON.stringify(under)).toBeLessThanOrEqual(STILL_PX);
+      // It stands in the foot band, under the chat's bottom, and the band is where it stood (J95).
+      expect(noticeInTheBand(before, under), "the notice inside the band, and the band where it stood, of " + JSON.stringify([before, under])).toBe(true);
       expect(movedSince(before, under), "what moved as the notice came, from " + JSON.stringify(before)).toEqual([]);
       await expect(notice).toHaveText("", { timeout: NOTICE_GONE_MS });
       await expect(chat).toBeEnabled();

@@ -312,8 +312,9 @@ describe("base.css", () => {
   // every segment of the freshness line gives way and is cut at its end, as
   // the look cuts a one-line text elsewhere; the words themselves are in the
   // page whole. Nothing else between the list's bar and its scroller takes a
-  // room that can change: the notice, the strip and a failed pairing's line
-  // are laid over the scroller (theListsPaneLaysTheNoticeAndTheStripOverItsScroller).
+  // room that can change: a failed pairing's line is laid over the scroller,
+  // and the notice and the strip stand in the foot band
+  // (theListsPaneKeepsTheFootBandUnderItsScrollerAndLaysNoLineThatPassesOverIt).
   it("theListsHeadIsOneLineAlways", () => {
     expectDecls(base, ".col--list > .bar > .root-title", { "display": "flex", "align-items": "baseline" });
     expectDecls(base, ".col--list > .bar > .root-title > .display", { "flex": "none", "white-space": "nowrap" });
@@ -524,53 +525,52 @@ describe("base.css", () => {
     });
   });
 
-  // The list's pane (the coordinator's ruling Q25; 4.9, 4.11): what passes
-  // over the list takes no room from it. The notice line and, under 700, the
+  // The list's pane (the coordinator's ruling Q25; 4.9, 4.11; and J95): what
+  // passes takes no room from the list. The notice line and, under 700, the
   // undo strip stood between the list's bar and its scroller, and took their
   // room only while they had something to say, so that each step of either
-  // moved every row under a finger. The pane is a grid whose last row is the
-  // scroller's, and the two stand in that row with it: the notice at its top,
-  // over everything of the list, on the pane's own ground; the strip at its
-  // foot, under a menu of the list's; and the scroller keeps a room at its
-  // foot, always, as tall as the strip at its tallest. From 700 the strip is
-  // the detail's, and the list keeps no room for it.
-  it("theListsPaneLaysTheNoticeAndTheStripOverItsScroller", () => {
+  // moved every row under a finger; Q25 laid them over the scroller, the
+  // notice at its top and the strip at its foot. Since J95 neither is laid
+  // over anything a control can stand in: under 700 the pane's last row is
+  // the foot band, one height always, where the two come and go, and the
+  // scroller ends above it; from 700 the band is the detail's, and the list's
+  // scroller is its pane's last part. A failed pairing's line, which stays
+  // and carries a link, is laid over the scroller's top still.
+  it("theListsPaneKeepsTheFootBandUnderItsScrollerAndLaysNoLineThatPassesOverIt", () => {
     const TWO = "(min-width: 700px)";
-    expectDecls(base, ".col--list", { "display": "grid", "grid-template-columns": "minmax(0, 1fr)", "grid-template-rows": "auto auto minmax(0, 1fr)" });
+    expectDecls(base, ".col--list", { "display": "grid", "grid-template-columns": "minmax(0, 1fr)", "grid-template-rows": "auto auto minmax(0, 1fr) auto" });
     expectDecls(base, ".col--list > .bar", { "grid-row": "1" });
     expectDecls(base, ".col--list > .freshness", { "grid-row": "2" });
-    // The scroller, the notice, a failed pairing's line and the strip share the one cell: none of the three takes a row of its own, whose height would be the list's loss.
-    for (const part of [".scroll", ".notice", ".failed", ".strip"]) expectDecls(base, ".col--list > " + part, { "grid-area": "3 / 1" });
-    expectDecls(base, ".col--list > .notice", { "align-self": "start", "z-index": "var(--z-notice)", "background-color": "var(--bg)", "border-bottom": "1px solid var(--line)" });
-    expectDecls(base, ".col--list > .notice", { "background-color": "var(--surface)" }, TWO);
-    // A failed pairing's line is laid as the notice is (Q28), under it where both stand, and under the pill.
+    // The scroller and a failed pairing's line share the one cell: the line takes no row of its own, whose height would be the list's loss. The foot
+    // band has the row under them (J95), one height always.
+    for (const part of [".scroll", ".failed"]) expectDecls(base, ".col--list > " + part, { "grid-area": "3 / 1" });
+    expectDecls(base, ".col--list > .foot-band", { "grid-row": "4" });
+    // A failed pairing's line is laid over the scroller's top (Q28).
     expectDecls(base, ".col--list > .failed", { "align-self": "start", "z-index": "var(--z-bar)", "background-color": "var(--bg)", "border-bottom": "1px solid var(--line)" });
     expectDecls(base, ".col--list > .failed", { "background-color": "var(--surface)" }, TWO);
-    expectDecls(base, ".col--list > .strip", { "align-self": "end", "z-index": "var(--z-bar)" });
-    // The room at the scroller's foot is the strip at its tallest: its padding twice, a control's least height, the space under it, and the bar of the hold.
-    const room = "3 * var(--s-3) + 2.75rem + 0.25rem";
-    expectDecls(base, ".col--list > .scroll--last", { "padding-bottom": "calc(var(--inset-b) + " + room + ")", "scroll-padding-bottom": "calc(var(--inset-b) + " + room + ")" });
-    expectDecls(base, ".col--list > .scroll--last", { "padding-bottom": "var(--inset-b)", "scroll-padding-bottom": "var(--inset-b)" }, TWO);
-    // In each rule the room a row is brought clear of is the room the scroller keeps: the keys count a row as seen only above the scroller's padding
-    // (clearOfItsFoot), and a row that J brought into view flush with the foot, on a device with a bottom inset, would never count as seen.
-    for (const media of [undefined, TWO])
-      expect(decl(base, ".col--list > .scroll--last", "scroll-padding-bottom", media), media ?? "under 700").toBe(decl(base, ".col--list > .scroll--last", "padding-bottom", media));
-    expect([decl(base, ".strip", "padding"), decl(base, ".strip", "gap"), decl(base, ".btn", "min-height"), decl(base, ".strip progress", "height")])
-      .toEqual(["var(--s-3) var(--s-5)", "var(--s-3) var(--s-4)", "2.75rem", "0.25rem"]);
-    // No rule of the list's pane gives the notice or the strip a height, a margin or a place of its own outside the scroller's cell, by which it would take room again.
+    // Neither the notice nor the strip is the list's own child any more: no rule lays either over the list.
     const all = rules(base);
-    for (const rule of all.filter((one) => /\.col--list > \.(?:notice|failed|strip)(?![\w-])/.test(one.selector)))
+    expect(all.filter((one) => /\.col--list > \.(?:notice|strip)(?![\w-])/.test(one.selector)).map((one) => one.selector)).toEqual([]);
+    // Under 700 the scroller ends above the band and keeps no room at its foot; beside a detail it is the pane's last part, and keeps the bottom inset.
+    expect([decl(base, ".col--list > .scroll", "padding-bottom"), decl(base, ".col--list > .scroll", "scroll-padding-bottom")]).toEqual([null, null]);
+    expect(decl(base, ".col--list > .scroll", "scroll-padding-top")).toBe("calc(2 * var(--s-3) + 1.3 * var(--fs-2) + 1px)");
+    expectDecls(base, ".col--list > .scroll--last", { "padding-bottom": "var(--inset-b)", "scroll-padding-bottom": "var(--inset-b)" }, TWO);
+    expect(all.filter((one) => one.selector === ".col--list > .scroll--last" && one.media === null)).toEqual([]);
+    // The room a row is brought clear of is the room the scroller keeps: the keys count a row as seen only above the scroller's padding
+    // (clearOfItsFoot), and a row that J brought into view flush with the foot, on a device with a bottom inset, would never count as seen.
+    expect(decl(base, ".col--list > .scroll--last", "scroll-padding-bottom", TWO)).toBe(decl(base, ".col--list > .scroll--last", "padding-bottom", TWO));
+    // No rule of the list's pane gives a failed pairing's line a height, a margin or a place of its own outside the scroller's cell, by which it would take room again.
+    for (const rule of all.filter((one) => /\.col--list > \.failed(?![\w-])/.test(one.selector)))
       for (const property of Object.keys(rule.decls)) expect(/^(?:position|height|min-height|margin|flex|grid-row|inset|top|bottom)/.test(property), rule.selector + " { " + property + " }").toBe(false);
     // What changes at 700 stands after the rule it changes, whose weight it has.
     const at = (selector: string, media: string | null = null): number => all.findIndex((rule) => rule.selector === selector && rule.media === media);
-    for (const selector of [".col--list > .scroll--last", ".col--list > .notice", ".col--list > .failed"]) expect(at(selector, TWO), selector).toBeGreaterThan(at(selector));
+    expect(at(".col--list > .failed", TWO)).toBeGreaterThan(at(".col--list > .failed"));
     // An empty strip is in the page still, for a reader's software to be told of its first line: it has no box to speak of, and takes no pointer, and no rule takes it out of the page.
     expectDecls(base, ".strip:empty", { "border": "0", "padding": "0", "pointer-events": "none" });
     expect([decl(base, ".strip:empty", "display"), decl(base, ".strip:empty", "visibility")]).toEqual([null, null]);
-    // And so is an empty notice (Q28), whose rule stands after the list's pane's, which gives a notice its edge.
+    // And so is an empty notice (Q28).
     expectDecls(base, ".notice:empty", { "border": "0", "padding": "0", "pointer-events": "none" });
     expect([decl(base, ".notice:empty", "display"), decl(base, ".notice:empty", "visibility")]).toEqual([null, null]);
-    expect(at(".notice:empty")).toBeGreaterThan(at(".col--list > .notice"));
   });
 
   // Sheets (4.6), the notice line (4.9), the undo strip (4.11), the pinned
@@ -579,7 +579,7 @@ describe("base.css", () => {
   // leaves and at most 85% of it, a centred dialog from 700, the scrim its own
   // backdrop. A notice, a strip, a proposal slot and a replies strip take no
   // room while they are empty; the strip by having no box, since it stays in
-  // the page (theListsPaneLaysTheNoticeAndTheStripOverItsScroller). A tone is
+  // the page (theListsPaneKeepsTheFootBandUnderItsScrollerAndLaysNoLineThatPassesOverIt). A tone is
   // a colour beside its words.
   it("sheetsNoticesTheStripThePanelAndTheReplies", () => {
     const WIDE = "(min-width: 700px)";
@@ -694,38 +694,34 @@ describe("base.css", () => {
   // away from its end keeps its place by its top. So nothing that stands
   // above the list may change the list's box while it comes, steps or goes:
   // the screen is a grid whose rows are named by what stands in them, and the
-  // strip's row is a room of one height always, the strip at its tallest,
-  // the measure the list's pane keeps at its scroller's foot for it. The
-  // strip is laid over that room. And the line under the composer has the
-  // room of one line always, cut at its end, so that neither the composer nor
-  // Send moves when it comes or goes. Under 700 the frame pins the freshness
-  // line, the notice and a failed pairing's line here too (W7's Task 17):
-  // the line's room has a row, of the room's own height, and the part that
-  // holds the other two stands in the list's row, at its top, with no height
-  // (aDetailsOnePaneKeepsTheFreshnessLinesRoomAndLaysTheLinesThatPassOverItsScroller).
+  // lines that pass stand in the foot band, its last row, one height always
+  // (J95). And the line under the composer has the room of one line always,
+  // so that neither the composer nor Send moves when it comes or goes. Under
+  // 700 the frame pins the freshness line and a failed pairing's line here
+  // too (W7's Task 17): the line's room has a row, of the room's own height,
+  // and the part that holds the other stands in the list's row, at its top,
+  // with no height
+  // (aDetailsOnePaneKeepsTheFreshnessLinesRoomAndLaysAFailedPairingsLineOverItsScroller).
   it("nothingAboveTheChatsListTakesRoomFromItAndTheLineUnderTheComposerKeepsItsRoom", () => {
-    const room = "3 * var(--s-3) + 2.75rem + 0.25rem";
     expectDecls(chat, ".chat", { "flex": "1", "min-height": "0", "display": "grid", "grid-template-columns": "minmax(0, 1fr)",
-      "grid-template-rows": "auto auto calc(" + room + ") minmax(4.5rem, 1fr) minmax(0, auto)" });
-    for (const [part, row] of [[".bar", "1"], [".freshness-room", "2"], [".strip", "3"], [".chat-bottom", "5"]] as const)
+      "grid-template-rows": "auto auto minmax(4.5rem, 1fr) minmax(0, auto) auto" });
+    for (const [part, row] of [[".bar", "1"], [".freshness-room", "2"], [".chat-bottom", "4"], [".foot-band", "5"]] as const)
       expectDecls(chat, ".chat > " + part, { "grid-row": row });
     // The list and what is laid over it share the one cell, each by its row and its column: a part that named the row alone would be placed in a column of its own beside the other.
-    for (const part of [".chat-list", ".laid-over"]) expectDecls(chat, ".chat > " + part, { "grid-area": "4 / 1" });
+    for (const part of [".chat-list", ".laid-over"]) expectDecls(chat, ".chat > " + part, { "grid-area": "3 / 1" });
     expect([decl(chat, ".chat > .chat-list", "grid-row"), decl(chat, ".chat > .laid-over", "grid-row")]).toEqual([null, null]);
     expectDecls(chat, ".chat > .laid-over", { "align-self": "start" });
-    // The room is the one the list's pane keeps for the strip, and the item's screen with the context behind: the strip's padding twice, a control's least height, the space under it, and the bar of the hold.
-    expect(decl(base, ".col--list > .scroll--last", "padding-bottom")).toBe("calc(var(--inset-b) + " + room + ")");
-    expect(decl(readText("src/styles/item.css"), '.item[data-context-behind="true"]', "grid-template-rows")).toBe("auto auto calc(" + room + ") minmax(0, 1fr)");
-    // The strip stands at the top of its room, over the list's head where it is ever taller than the room, and no rule of the chat's gives it a height, a margin or a place by which it would take room again.
-    expectDecls(chat, ".chat > .strip", { "align-self": "start", "z-index": "var(--z-bar)" });
+    // The lines that pass stand in the foot band, the screen's last row (J95): no rule of the chat's places a strip, and none gives the band a
+    // height, a margin or a place by which it would take room that can change.
     const own = rules(chat);
-    for (const rule of own.filter((one) => /\.strip(?![\w-])/.test(one.selector)))
+    expect(own.filter((one) => /\.strip(?![\w-])/.test(one.selector)).map((one) => one.selector)).toEqual([]);
+    for (const rule of own.filter((one) => /\.foot-band(?![\w-])/.test(one.selector)))
       for (const property of Object.keys(rule.decls)) expect(/^(?:position|height|min-height|margin|flex|inset|top|bottom)/.test(property), rule.selector + " { " + property + " }").toBe(false);
     // The list is the pane's scroller, which keeps its scroll to itself (base.css), and the browser's own anchoring is off: the place kept is the screen's own.
     expectDecls(chat, ".chat > .chat-list", { "overflow-anchor": "none" });
     expectDecls(base, ".scroll", { "flex": "1", "min-height": "0", "overflow-y": "auto", "overscroll-behavior": "contain" });
     // The screen's rows, and what stands above the list, are the same at every width: no rule of them stands under a condition.
-    expect(own.filter((one) => one.media !== null && (one.selector === ".chat" || /^\.chat > \.(?:bar|freshness-room|laid-over|strip)(?![\w-])/.test(one.selector)))).toEqual([]);
+    expect(own.filter((one) => one.media !== null && (one.selector === ".chat" || /^\.chat > \.(?:bar|freshness-room|laid-over|foot-band)(?![\w-])/.test(one.selector)))).toEqual([]);
     // The line under the composer: one line's room at the least, and a longer line whole, cut nowhere: hera's reason for a send it
     // refused was cut at the column's end on a phone (John's item of 2026-11-30). The reason that stands is whole too, in the
     // colour of what needs him.
@@ -736,17 +732,15 @@ describe("base.css", () => {
   });
 
   // The chat's bar's menu (the parity pass's Task 24): it hangs from the
-  // bar's end, as an item's does from its bar. On a chat the strip stands in
-  // the bar's own layer and comes after the bar, so the bar takes the menu's
-  // layer for as long as its menu is open, by the state it says, and at no
-  // other time: the strip's own layer is as it was.
-  it("theChatsMenuHangsFromItsBarAndStandsOverTheStripWhileItIsOpen", () => {
+  // bar's end, as an item's does from its bar. The bar takes the menu's layer
+  // for as long as its menu is open, by the state it says, and at no other
+  // time, so that the menu stands over whatever is under the bar.
+  it("theChatsMenuHangsFromItsBarAndStandsOverWhatIsUnderItWhileItIsOpen", () => {
     expectDecls(chat, ".chat > .bar", { "grid-row": "1", "position": "relative" });
     expect(decl(chat, ".chat > .bar", "z-index")).toBeNull();
     expectDecls(chat, '.chat > .bar[data-menu="true"]', { "z-index": "var(--z-menu)" });
     expectDecls(chat, ".chat > .bar > .menu", { "position": "absolute", "top": "100%", "inset-inline-end": "var(--s-5)", "max-width": "calc(100% - var(--s-5) - var(--s-5))" });
-    expect([Number(decl(readText("src/styles/tokens.css"), ":root", "--z-menu")) > Number(decl(readText("src/styles/tokens.css"), ":root", "--z-bar")),
-      decl(chat, ".chat > .strip", "z-index")]).toEqual([true, "var(--z-bar)"]);
+    expect(Number(decl(readText("src/styles/tokens.css"), ":root", "--z-menu")) > Number(decl(readText("src/styles/tokens.css"), ":root", "--z-bar"))).toBe(true);
     // The item's own menu hangs the same way.
     expectDecls(readText("src/styles/item.css"), ".item > .bar > .menu", { "position": "absolute", "top": "100%", "inset-inline-end": "var(--s-5)",
       "max-width": "calc(100% - var(--s-5) - var(--s-5))" });
@@ -757,31 +751,27 @@ describe("base.css", () => {
   // Digest start writes, so nothing that stands above its scroller may
   // change the scroller's box while it comes, steps or goes. The screen is a
   // grid whose rows are named by what stands in them, as the chat's is, and
-  // the strip's row is the same room of one height always, at both widths:
-  // the strip the frame hands in is laid over it. Its foot is the look's
-  // panel, which adds the bottom inset itself. A panel in a card stands in
-  // the page's flow, and gives up the inset it adds as a screen's last part.
-  // Under 700 the freshness line's room has a row, and the part that holds
-  // the notice and a failed pairing's line stands in the scroller's row, at
-  // its top, with no height (W7's Task 17).
-  it("aSideScreenKeepsTheStripsRoomAndItsPanelsStandInThePagesFlow", () => {
+  // the lines that pass stand in the foot band, its last row, one height
+  // always, at both widths (J95). Its foot is the look's panel, over the
+  // band. A panel in a card stands in the page's flow, and gives up the inset
+  // it adds as a screen's last part. Under 700 the freshness line's room has
+  // a row, and the part that holds a failed pairing's line stands in the
+  // scroller's row, at its top, with no height (W7's Task 17).
+  it("aSideScreenKeepsTheFootBandAsItsLastRowAndItsPanelsStandInThePagesFlow", () => {
     const side = readText("src/styles/side.css");
-    const room = "3 * var(--s-3) + 2.75rem + 0.25rem";
     expectDecls(side, ".side", { "flex": "1", "min-height": "0", "display": "grid", "grid-template-columns": "minmax(0, 1fr)",
-      "grid-template-rows": "auto auto calc(" + room + ") minmax(0, 1fr) auto" });
-    // The measure is the chat's own, and the list's pane's.
-    expect(decl(chat, ".chat", "grid-template-rows")).toContain("calc(" + room + ")");
-    expect(decl(base, ".col--list > .scroll--last", "padding-bottom")).toBe("calc(var(--inset-b) + " + room + ")");
-    for (const [part, row] of [[".bar", "1"], [".freshness-room", "2"], [".strip", "3"], [".panel", "5"]] as const)
+      "grid-template-rows": "auto auto minmax(0, 1fr) auto auto" });
+    for (const [part, row] of [[".bar", "1"], [".freshness-room", "2"], [".panel", "4"], [".foot-band", "5"]] as const)
       expectDecls(side, ".side > " + part, { "grid-row": row });
     // The scroller, the pane's wrap in its place, and what is laid over either share the one cell, each by its row and its column.
-    for (const part of [".side-scroll", ".pane-wrap", ".laid-over"]) expectDecls(side, ".side > " + part, { "grid-area": "4 / 1" });
+    for (const part of [".side-scroll", ".pane-wrap", ".laid-over"]) expectDecls(side, ".side > " + part, { "grid-area": "3 / 1" });
     expect([".side-scroll", ".pane-wrap", ".laid-over"].map((part) => decl(side, ".side > " + part, "grid-row"))).toEqual([null, null, null]);
     expectDecls(side, ".side > .laid-over", { "align-self": "start" });
-    // The strip stands at the top of its room, and no rule of the screen's gives it a height, a margin or a place by which it would take room again.
-    expectDecls(side, ".side > .strip", { "align-self": "start", "z-index": "var(--z-bar)" });
+    // The lines that pass stand in the foot band (J95): no rule of the screen's places a strip, and none gives the band a height, a margin or a
+    // place by which it would take room that can change.
     const own = rules(side);
-    for (const rule of own.filter((one) => /\.strip(?![\w-])/.test(one.selector)))
+    expect(own.filter((one) => /\.strip(?![\w-])/.test(one.selector)).map((one) => one.selector)).toEqual([]);
+    for (const rule of own.filter((one) => /\.foot-band(?![\w-])/.test(one.selector)))
       for (const property of Object.keys(rule.decls)) expect(/^(?:position|height|min-height|margin|flex|inset|top|bottom)/.test(property), rule.selector + " { " + property + " }").toBe(false);
     // The rows are the same at every width: no rule of the Fleet's sheet stands under a condition.
     expect(own.filter((one) => one.media !== null)).toEqual([]);
@@ -802,23 +792,22 @@ describe("base.css", () => {
 
   // A detail's one pane under 700 (W7's Task 17; the rulings Q25 and Q28,
   // which did the same for the list's pane): the frame pins the freshness
-  // line, the notice and a failed pairing's line there, over a screen whose
-  // controls write, and each took a row in flow, so that the notice's coming
-  // and going, a failed pairing's line and a freshness line whose words
-  // wrapped each moved those controls under the finger. The freshness line
-  // stands in a room now, one height always, its one line's: a line that
-  // wraps is taller than the room and lies over what is under it, on the
-  // pane's own ground, under the strip where one stands and over what
-  // scrolls. And the notice and a failed pairing's line stand in one part
-  // that has no height, the last of what is pinned, so that they are laid
-  // over the top of the pane's scroller, each on the pane's ground with a
-  // rule under it, as over the list. The two parts are the base's, and work
-  // in a pane that is a column and in a screen that is a grid, which says
-  // their rows itself. The list's pane is not touched.
-  it("aDetailsOnePaneKeepsTheFreshnessLinesRoomAndLaysTheLinesThatPassOverItsScroller", () => {
+  // line and a failed pairing's line there, over a screen whose controls
+  // write, and each took a row in flow, so that a failed pairing's line and
+  // a freshness line whose words wrapped each moved those controls under the
+  // finger. The freshness line stands in a room now, one height always, its
+  // one line's: a line that wraps is taller than the room and lies over what
+  // is under it, on the pane's own ground, over what scrolls. And a failed
+  // pairing's line stands in one part that has no height, the last of what
+  // is pinned, so that it is laid over the top of the pane's scroller, on the
+  // pane's ground with a rule under it, as over the list. The notice stood
+  // there with it until J95, and stands in the foot band. The two parts are
+  // the base's, and work in a pane that is a column and in a screen that is
+  // a grid, which says their rows itself.
+  it("aDetailsOnePaneKeepsTheFreshnessLinesRoomAndLaysAFailedPairingsLineOverItsScroller", () => {
     const all = rules(base);
     const naming = (name: string): unknown[] => all.filter((one) => new RegExp("\\." + name + "(?![\\w-])").test(one.selector)).map((one) => [one.selector, one.media, one.decls]);
-    // The room: the line's one line, which is a control's least height; over what scrolls and under a bar, its menu and a strip.
+    // The room: the line's one line, which is a control's least height; over what scrolls and under a bar and its menu.
     expect(naming("freshness-room")).toEqual([
       [".freshness-room", null, { "flex": "none", "height": "2.75rem", "z-index": "var(--z-sticky)" }],
       [".freshness-room > .freshness", null, { "background-color": "var(--bg)" }],
@@ -826,38 +815,37 @@ describe("base.css", () => {
     expect(decl(base, ".freshness", "min-height")).toBe(decl(base, ".freshness-room", "height"));
     const layers = readText("src/styles/tokens.css");
     expect(["--z-sticky", "--z-bar", "--z-notice"].map((layer) => Number(decl(layers, ":root", layer)))).toEqual([10, 20, 60]);
-    expect([decl(base, ".bar", "z-index"), decl(base, ".strip-room > .strip", "z-index"), decl(chat, ".chat > .strip", "z-index"), decl(readText("src/styles/side.css"), ".side > .strip", "z-index")])
-      .toEqual(["var(--z-bar)", "var(--z-bar)", "var(--z-bar)", "var(--z-bar)"]);
-    // What is laid over the scroller: one part of no height, over everything of the pane, whose two lines each stand on the pane's ground with a rule under them.
+    expect(decl(base, ".bar", "z-index")).toBe("var(--z-bar)");
+    // What is laid over the scroller: one part of no height, over everything of the pane, whose one line, a failed pairing's, stands on the pane's
+    // ground with a rule under it. The notice stood there too until J95, and stands in the foot band.
     const ground = { "background-color": "var(--bg)", "border-bottom": "1px solid var(--line)" };
     expect(naming("laid-over")).toEqual([
       [".laid-over", null, { "flex": "none", "height": "0", "z-index": "var(--z-notice)" }],
-      [".laid-over > .notice", null, ground],
       [".laid-over > .failed", null, ground],
       [".laid-over > .failed", null, { "margin": "0", "padding-block": "var(--s-2)", "padding-inline": "max(var(--s-5), env(safe-area-inset-left)) max(var(--s-5), env(safe-area-inset-right))" }],
     ]);
     // A failed pairing's line has there the measures it has as a pane's own part.
     for (const property of ["margin", "padding-block", "padding-inline"]) expect(decl(base, ".laid-over > .failed", property), property).toBe(decl(base, ".col > .failed", property));
-    // An empty notice has no box there either: its rule stands after the one that gives a notice its ground and its rule.
+    // An empty notice has no box in the band either: its rule stands after the one that gives a notice its padding.
     const at = (selector: string): number => all.findIndex((rule) => rule.selector === selector && rule.media === null);
-    expect(at(".notice:empty")).toBeGreaterThan(at(".laid-over > .notice"));
+    expect(at(".notice:empty")).toBeGreaterThan(at(".notice"));
     // Neither part is positioned, and no sheet of a screen gives either a height, a margin or a look of its own: a screen that is a grid says the row of each, and that the second keeps to its row's top.
     const sheets = listFiles("src/styles").filter((file) => file.endsWith(".css") && file !== "base.css");
     const others = sheets.flatMap((file) => rules(readText("src/styles/" + file)).filter((one) => /\.(?:freshness-room|laid-over)(?![\w-])/.test(one.selector))
       .map((one) => [file, one.selector, one.media, one.decls]));
     expect(others).toEqual([
       ["chat.css", ".chat > .freshness-room", null, { "grid-row": "2" }],
-      ["chat.css", ".chat > .laid-over", null, { "grid-area": "4 / 1", "align-self": "start" }],
+      ["chat.css", ".chat > .laid-over", null, { "grid-area": "3 / 1", "align-self": "start" }],
       ["item.css", '.item[data-context-behind="true"] > .freshness-room', null, { "grid-row": "2" }],
-      ["item.css", '.item[data-context-behind="true"] > .laid-over', null, { "grid-area": "4 / 1", "align-self": "start" }],
+      ["item.css", '.item[data-context-behind="true"] > .laid-over', null, { "grid-area": "3 / 1", "align-self": "start" }],
       ["side.css", ".side > .freshness-room", null, { "grid-row": "2" }],
-      ["side.css", ".side > .laid-over", null, { "grid-area": "4 / 1", "align-self": "start" }],
+      ["side.css", ".side > .laid-over", null, { "grid-area": "3 / 1", "align-self": "start" }],
     ]);
     // In each of the three the part's cell is its scroller's own, by row and by column: the chat's list, the item's panel with the context
     // behind, a side screen's scroller. Parts that named the row alone would be placed side by side, the scroller in a column of its own
     // that takes the pane's width from every other part.
     expect([decl(chat, ".chat > .chat-list", "grid-area"), decl(readText("src/styles/item.css"), '.item[data-context-behind="true"] > .panel', "grid-area"),
-      decl(readText("src/styles/side.css"), ".side > .side-scroll", "grid-area")]).toEqual(["4 / 1", "4 / 1", "4 / 1"]);
+      decl(readText("src/styles/side.css"), ".side > .side-scroll", "grid-area")]).toEqual(["3 / 1", "3 / 1", "3 / 1"]);
     for (const [file, screen] of [["chat.css", ".chat"], ["item.css", '.item[data-context-behind="true"]'], ["side.css", ".side"]] as const)
       expect(decl(readText("src/styles/" + file), screen, "grid-template-columns"), file).toBe("minmax(0, 1fr)");
     // No sheet lays the notice, a failed pairing's line or the freshness line out as a screen's own child any more: only the list's pane and the base's own classes name them.
@@ -865,46 +853,55 @@ describe("base.css", () => {
     expect(stale).toEqual([]);
   });
 
-  // The frame's own detail pane, where Health and Settings stand (W5's fix
-  // wave, X13): their controls write, Remove and Move of a quick reply at
-  // once and with no undo, so no step of the undo strip may move them. The
-  // pane is the base's plain column, and the frame hands it the strip inside
-  // a room: one height always, with a strip or without, the measure a side
-  // screen, a chat and the list's scroller keep for it; the strip is laid at
-  // the room's top and takes its width. The room is two rules of the base's,
-  // layout alone, the same at every width. The list's pane and a whole pane
-  // are not touched: no rule selects the strip as the detail pane's own child.
-  it("theFramesOwnDetailPaneKeepsTheStripsRoom", () => {
+  // The foot band (J95, the owner's ruling of 2026-12-01; before it W5's fix
+  // wave, X13, which kept a room for the strip at the top of the frame's own
+  // detail pane, and the rooms a side screen, a chat, the item's screen and
+  // the list's scroller each kept for it): every line that comes for a
+  // moment and goes again, the notice and the undo strip, stands in one band
+  // at the foot of the pane that has it, a room of one height always, with a
+  // line or without. Nothing above it moves when a line comes, steps or goes,
+  // and no line is laid over a place where a control can stand.
+  it("theFootBandIsOneRoomOfOneHeightOnEveryScreen", () => {
     const room = "3 * var(--s-3) + 2.75rem + 0.25rem";
-    const all = rules(base);
-    // The room's rules are these two and no more, declaration for declaration, and neither stands under a condition.
-    // They are gathered from every sheet under src/styles, not from the base alone (the residual round's E6): a
-    // sheet that loads after the base, as a screen's own does, would change the room's height by a rule of its own.
+    // J95: the band's rules are these and no more, declaration for declaration, gathered from every sheet under src/styles and not from the base
+    // alone (the residual round's E6): a sheet that loads after the base, as a screen's own does, would change the room's height by a rule of its
+    // own. A screen's sheet says where the band stands in it, its last row or its last place, and nothing else of it.
     const sheets = listFiles("src/styles").filter((file) => file.endsWith(".css"));
-    expect(sheets).toEqual(expect.arrayContaining(["base.css", "chat.css", "health.css", "settings.css", "side.css"]));
-    const naming = sheets.flatMap((file) => rules(readText("src/styles/" + file)).filter((one) => /\.strip-room(?![\w-])/.test(one.selector))
+    expect(sheets).toEqual(expect.arrayContaining(["base.css", "chat.css", "health.css", "item.css", "settings.css", "side.css"]));
+    const naming = sheets.flatMap((file) => rules(readText("src/styles/" + file)).filter((one) => /\.foot-band(?![\w-])/.test(one.selector))
       .map((one) => [file, one.selector, one.media, one.decls]));
     expect(naming).toEqual([
-      ["base.css", ".strip-room", null, { "flex": "none", "display": "flex", "align-items": "flex-start", "height": "calc(" + room + ")" }],
-      ["base.css", ".strip-room > .strip", null, { "flex": "1", "min-width": "0", "z-index": "var(--z-bar)" }],
+      ["base.css", ".col--list > .foot-band", null, { "grid-row": "4" }],
+      ["base.css", ".foot-band", null, { "flex": "none", "box-sizing": "content-box", "display": "grid", "grid-template": "minmax(0, 1fr) / minmax(0, 1fr)",
+        "height": "calc(" + room + ")", "padding-bottom": "var(--inset-band)", "border-top": "1px solid var(--line)", "background-color": "var(--bg)", "overflow": "hidden" }],
+      ["base.css", ".foot-band > .strip", null, { "grid-area": "1 / 1", "min-width": "0" }],
+      ["base.css", ".foot-band > .notice", null, { "grid-area": "1 / 1", "min-width": "0" }],
+      ["base.css", ".foot-band > .strip", null, { "align-self": "start" }],
+      ["base.css", ".foot-band > .notice", null, { "align-self": "start", "box-sizing": "border-box", "max-height": "100%", "z-index": "1", "background-color": "var(--bg)" }],
+      ["chat.css", ".chat > .foot-band", null, { "grid-row": "5" }],
+      ["item.css", ".item > .foot-band", null, { "order": "1" }],
+      ["item.css", '.item[data-context-behind="true"] > .foot-band', null, { "grid-row": "4" }],
+      ["side.css", ".side > .foot-band", null, { "grid-row": "5" }],
     ]);
-    // The height is the very measure the other panes keep, compared as text: a side screen's row, the chat's, the item's with the context behind, and the room at the foot of the list's scroller.
-    const height = decl(base, ".strip-room", "height")!;
-    expect(decl(readText("src/styles/side.css"), ".side", "grid-template-rows")).toContain(" " + height + " ");
-    expect(decl(chat, ".chat", "grid-template-rows")).toContain(" " + height + " ");
-    expect(decl(readText("src/styles/item.css"), '.item[data-context-behind="true"]', "grid-template-rows")).toContain(" " + height + " ");
-    expect(decl(base, ".col--list > .scroll--last", "padding-bottom")).toBe("calc(var(--inset-b) + " + height.slice("calc(".length));
-    // And it is the strip at its tallest: its padding twice, a control's least height, the space under it, and the bar of the hold.
+    // The height is the strip at its tallest: its padding twice, a control's least height, the space under it, and the bar of the hold. It is the
+    // measure the item's own fit counts (core/item/layout.ts).
     expect([decl(base, ".strip", "padding"), decl(base, ".strip", "gap"), decl(base, ".btn", "min-height"), decl(base, ".strip progress", "height")])
       .toEqual(["var(--s-3) var(--s-5)", "var(--s-3) var(--s-4)", "2.75rem", "0.25rem"]);
-    // Layout alone: neither rule names a colour, a size of type, a frame or a corner.
-    for (const rule of all.filter((one) => /\.strip-room(?![\w-])/.test(one.selector)))
-      for (const property of Object.keys(rule.decls))
-        expect(/^(?:color|background|border|font|box-shadow|outline)/.test(property), rule.selector + " { " + property + " }").toBe(false);
-    // An empty strip in the room has no box, as everywhere: the room stands empty and takes no pointer of a control's.
+    expect(decl(readText("src/styles/item.css"), '.item:not([data-context-behind="true"]) > .panel', "max-height")).toBe("calc(100% - 3rem - 2.75rem - (" + room + "))");
+    // The band is each grid's last row, a track of its own height, under the screen's own foot: the chat's bottom, a side screen's panel, the item's panel.
+    expect(decl(chat, ".chat", "grid-template-rows")).toBe("auto auto minmax(4.5rem, 1fr) minmax(0, auto) auto");
+    expect(decl(readText("src/styles/side.css"), ".side", "grid-template-rows")).toBe("auto auto minmax(0, 1fr) auto auto");
+    expect(decl(readText("src/styles/item.css"), '.item[data-context-behind="true"]', "grid-template-rows")).toBe("auto auto minmax(0, 1fr) auto");
+    // Its inset is its own: nothing under 700, where the navigation takes the bottom inset, and the inset from there, where the detail it ends
+    // adds none of its own.
+    expect([decl(base, ".app", "--inset-band"), decl(base, ".app", "--inset-band", "(min-width: 700px)"), decl(base, ".col--detail", "--inset-b", "(min-width: 700px)")])
+      .toEqual(["0px", "env(safe-area-inset-bottom)", "0px"]);
+    // No room is kept for the strip anywhere else, and nothing lays a strip or a notice over a scroller: the old rooms' classes and rules are gone.
+    const stale = sheets.flatMap((file) => rules(readText("src/styles/" + file))
+      .filter((one) => /\.strip-room(?![\w-])|(?:\.col--list|\.chat|\.side|\.item(?:\[[^\]]*\])?|\.laid-over) > \.(?:strip|notice)(?![\w-])/.test(one.selector)).map((one) => file + " " + one.selector));
+    expect(stale).toEqual([]);
+    // An empty strip in the band has no box, as everywhere: the band stands empty and takes no pointer of a control's.
     expectDecls(base, ".strip:empty", { "border": "0", "padding": "0", "pointer-events": "none" });
-    // No whole pane and no list is touched by it: the strip is selected inside the room alone, never as the detail pane's own child.
-    expect(all.filter((one) => /\.col--detail\b.*\.strip(?![\w-])/.test(one.selector)).map((one) => one.selector)).toEqual([]);
   });
 
   // The inspector's pane (S11; the fleet plan's ruling E31). Its column is
@@ -1018,11 +1015,10 @@ describe("base.css", () => {
   // itself and the browser's anchoring off. The chips, the replies' strip
   // and the panel with the composer never shrink, so the composer, Send and
   // the way out stay in the pane however many questions are pinned.
-  it("theChatsBottomIsTheScreensLastRowAndItsPartsStandOneUnderAnother", () => {
-    expectDecls(chat, ".chat > .chat-bottom", { "grid-row": "5", "min-width": "0", "min-height": "0", "display": "flex", "flex-direction": "column" });
-    // It is the grid's last row: five tracks, the bar's, the freshness line's room's, the strip's room, the list's and its own.
-    expect(decl(chat, ".chat", "grid-template-rows")).toBe("auto auto calc(3 * var(--s-3) + 2.75rem + 0.25rem) minmax(4.5rem, 1fr) minmax(0, auto)");
-    expect(decl(chat, ".chat", "grid-template-rows")?.endsWith(" minmax(4.5rem, 1fr) minmax(0, auto)")).toBe(true);
+  it("theChatsBottomIsTheScreensLastRowButTheFootBandAndItsPartsStandOneUnderAnother", () => {
+    expectDecls(chat, ".chat > .chat-bottom", { "grid-row": "4", "min-width": "0", "min-height": "0", "display": "flex", "flex-direction": "column" });
+    // It is the grid's last row but the foot band's (J95): five tracks, the bar's, the freshness line's room's, the list's, its own and the band's.
+    expect(decl(chat, ".chat", "grid-template-rows")).toBe("auto auto minmax(4.5rem, 1fr) minmax(0, auto) auto");
     // The region of the pinned questions: these five declarations, under its own selector and under no condition, and no other.
     const pins = rules(chat).filter((one) => /\.chat-pins(?![\w-])/.test(one.selector));
     expect(pins.map((one) => [one.selector, one.media, one.decls])).toEqual([[".chat-pins", null,

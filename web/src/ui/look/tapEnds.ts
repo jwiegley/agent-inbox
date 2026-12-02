@@ -1,11 +1,13 @@
 // A finger's tap that ends at the line it came down on (the parity pass,
-// Task 18): the one rule of the lines that are laid over a list and take
-// the pointer there, the undo strip (ui/item/Strip.tsx) and the notice
-// (Notice.tsx).
+// Task 18): the one rule of the two lines that pass and take the pointer
+// where they stand, the undo strip (ui/item/Strip.tsx) and the notice
+// (Notice.tsx). Since J95 both stand in the foot band, right under a
+// pane's scroller, and no longer over a list: a row can still end within a
+// finger's reach of either, so the rule stands.
 //
 // WebKit gives a tap's click to a control near the finger where what the
 // finger is on takes no click, and a control under that among them. Such a
-// line is laid over the rows of a list and takes no click on its own
+// line was laid over the rows of a list and takes no click on its own
 // ground: so a tap on it within a finger's reach of its edge opened the row
 // under it (e2e/stream.spec.ts, aPressAsTheHoldEndsReachesNoRow and
 // aPressOnTheNoticeReachesNoRow). The line ends the touch as the finger
