@@ -5491,9 +5491,13 @@ are gone.
 - **What follows is the list's next row** (`ItemPager.next`, `onwardFrom`
   of `src/core/stream/pass.ts`). The pass walks the stream in the order
   the list shows it: the stream's screen tells the session the order of
-  what it draws at each drawing (`InboxSession.listed`, of
-  `StableStream.places`), and that order stays as last said while no list
-  is drawn, as in one pane while an item's screen is in front. From the
+  what it draws (`InboxSession.listed`, of `StableStream.places`), in a
+  layout effect as the drawing is committed and only where the order is
+  another than the one last told, so that no drawing writes to what a
+  drawing reads (`theListsOrderIsToldTheSessionAsTheDrawingIsCommittedAndOnlyWhenItIsAnother`
+  of `test/ui/stream.test.ts`); and that order stays as last said while
+  no list is drawn, as in one pane while an item's screen is in front.
+  From the
   item shown the pass goes to the row under it, and after the last to the
   first that is left. The item shown keeps its place for that though the
   stream has it no more, as it has an item no longer once a write to it is
