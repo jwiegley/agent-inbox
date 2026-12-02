@@ -404,7 +404,8 @@ export class ItemScreenModel {
     if (live && !idle) for (const id of slots) this.#read(id, holding);
 
     const id = this.#pager.current;
-    const item = id === null ? null : this.#itemOf(id);
+    const held = id === null ? null : this.#itemOf(id);
+    const item = id === null || held === null ? null : this.#withItsContext(id, held);
     let screen: ShownScreen | null = null, shown: Shown<Item> | null = null;
     let face: Face = { id, version: null, bar: null };
     // John is on another item than the form whose step he answered: its next step is his to take. And no other item is the one he acted on.
@@ -915,6 +916,26 @@ export class ItemScreenModel {
   #itemOf(id: string): Item | null {
     this.#heedMarks(id);
     return this.#marked(id) ?? this.#copies.shown(id, this.#session.stored(id));
+  }
+
+  // `item`, the item `id` as the screen is to show it, with the context of
+  // the whole copy the model holds of it where `item` is a newer snapshot
+  // (J91: nothing on screen goes and comes back by itself). A snapshot
+  // carries no context, and each word hera says of an item, its hold, its
+  // sending, its record, is a newer snapshot than the copy the screen read:
+  // until the copy is read again, the screen would draw the item without its
+  // context, and then with it again, and everything under the context would
+  // move twice. So while the snapshot is shown over a copy hera served under
+  // the same digest, the copy's context stays, and the copy read next
+  // replaces it, with a context or with none. Where the model holds no copy,
+  // as after a purge, the snapshot stands without one, as it did. Never for a
+  // snapshot marked as superseded, which is not the item as hera holds it,
+  // nor for a withheld one, whose text is the text cache's to give.
+  #withItsContext(id: string, item: Item): Item {
+    if (item.context !== null || item.superseded || item.withheld || item !== this.#session.stored(id)) return item;
+    const copy = this.#copies.shown(id, null);
+    if (copy === null || copy.context === null || !sameServedDigest(copy, item)) return item;
+    return { ...item, context: copy.context, context_format: copy.context_format };
   }
 
   // Lets go of the whole copy of `id` where the session has marked the item

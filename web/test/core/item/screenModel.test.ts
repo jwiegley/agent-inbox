@@ -772,6 +772,29 @@ describe("the item screen's model: this client's own", () => {
     expect([readsOf(PERMISSION), readsOf(NOTICE)]).toEqual([1, 1]);
   });
 
+  // J91: nothing on screen goes and comes back by itself. A newer snapshot of the item, which carries no context, is drawn with the context of the
+  // whole copy held, under the same digest, until the copy is read again; the copy read then is shown as it comes, with a context or with none.
+  it("aNewerSnapshotKeepsTheContextOfTheCopyHeldUntilItsWholeReadComes", async () => {
+    const m = await opened(POLL);
+    const context = (): string | null => m.view.get().screen!.content.context;
+    const rev = item("c17-poll").rev;
+    expect([context(), readsOf(POLL)]).toEqual(["THE POLL'S CONTEXT", 1]);
+    const asked = gate(f, "GET", wholeOf(POLL), whole("c17-poll", "A NEWER CONTEXT", { rev: rev + 1 }));
+    await session.changed(changeWith(mirrored(item("c17-poll", { context: null, rev: rev + 1 }))));
+    m.refresh();
+    expect([context(), m.view.get().screen!.item.rev]).toEqual(["THE POLL'S CONTEXT", rev + 1]);
+    asked.open();
+    await settle();
+    expect([context(), readsOf(POLL)]).toEqual(["A NEWER CONTEXT", 2]);
+    // The copy read next has no context: the screen shows none.
+    f.on("GET", wholeOf(POLL), { status: 200, json: { item: { ...(JSON.parse(fixture("c17-poll")) as Record<string, unknown>), context: null, rev: rev + 2 } } });
+    await session.changed(changeWith(mirrored(item("c17-poll", { context: null, rev: rev + 2 }))));
+    m.refresh();
+    expect(context()).toBe("A NEWER CONTEXT");
+    await settle();
+    expect([context(), m.view.get().screen!.item.rev]).toEqual([null, rev + 2]);
+  });
+
   // Mark read stays as an answer does, goes on at his Next, and the pass counts the asker that still waits (S4.7, S5.7).
   it("markReadStaysNextGoesOnAndTheTimeLogClosesEachItemWithWhatJohnDid", async () => {
     const m = await opened(POLL);
