@@ -676,8 +676,18 @@ export const answerInThePane = "Answer at the terminal.";
 // C11.1 (`needs_pane`); Lines.swift. The needs-the-pane bar's heading, above the reason.
 export const answerInThePaneHeading = "Answer at the terminal";
 
-// C11.1 (`not_answerable`); Lines.swift. Why an escape shows disabled, in the words hera gives the escapes it disables itself (C1.2).
-export const needsThePaneForNow = "The inbox cannot answer this yet: the director's router is not approved";
+// C11.1 (`not_answerable`), as hera words it since J99 (vocab.py's
+// `at_terminal` and `where_of`): why an escape shows disabled where the page
+// itself says so, in the words hera gives what it disables itself (C1.2). It
+// names the terminal to answer at: the session by its title, `the session`
+// for one the page may name no title of, a Positron item's among them, and
+// then its host, left out where there is none. Where hera's own line is on
+// the item, that is shown, and this only where there is none
+// (item/answerBar.ts, `atTheTerminal`).
+export function needsThePaneForNow(title: string | null, host: string | null): string {
+  const named = title === null || title === "" ? "the session" : title;
+  return "Answer at the terminal: " + (host === null || host === "" ? named : named + " on " + host);
+}
 
 // C11.2; Lines.swift. The line of an item refused while its question is open, until the pane is read again.
 export const changedInThePane = "Changed at the terminal: re-reading";

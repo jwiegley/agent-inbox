@@ -316,7 +316,7 @@ describe("RowContractTests.swift", () => {
   // all with its buttons, then More options; and under them one line of why,
   // the reason the disabled options share or the item's `needs_pane` mark.
   it("aRowListsTheOptionsItHasNoButtonForWithTheirOneReason", () => {
-    const served = "The inbox cannot answer this yet: the director's router is not approved";
+    const served = "Answer at the terminal: ares-pipeline on hera";
     const off = (key: string, label: string | null, reason: string | null = served): ItemOption => ({ ...option(key, label, { enabled: false }), disabled_reason: reason });
     // The owner's item: two options, each disabled, and the mark: both are listed, with hera's reason, and there is no button.
     const paused = actions(marked("c17-poll", { needs_pane: "Needs the pane for now" }, { options: [off("1", "Yes, finish the checkpoint"), off("2", "Keep paused")] }));

@@ -11,7 +11,7 @@ import { firstLine } from "../stream/row";
 import { hasUnknownValues } from "../wire/item";
 import type { Answer, Escape, Item, ItemOption } from "../wire/item";
 import { deviceCanAct, isRefusing } from "./canAct";
-import { chatAction, replyAction } from "./escapeAction";
+import { atTheTerminal, chatAction, replyAction } from "./escapeAction";
 import { isTypedAnswer } from "./replyText";
 
 // One option as a button: on the answer bar, in its "More options" sheet, and
@@ -163,13 +163,13 @@ function appAnswerOnItsWay(item: Item): Answer | null {
   return answer.receipt.state === "held" || answer.receipt.state === "sending" ? answer : null;
 }
 
-// `escape` as a button titled `title`: enabled only when the gateway enables
-// it and the app carries it out, `carried`; an enabled one the app does not
-// carry out reads `Needs the pane for now`, and a disabled one the gateway's
-// reason.
-function escapeButton(escape: Escape, title: string, carried: boolean): EscapeButton {
+// `escape` of `item` as a button titled `title`: enabled only when the
+// gateway enables it and the app carries it out, `carried`; an enabled one
+// the app does not carry out says where the item is answered (atTheTerminal),
+// and a disabled one the gateway's reason.
+function escapeButton(item: Item, escape: Escape, title: string, carried: boolean): EscapeButton {
   if (!escape.enabled) return { title, enabled: false, reason: escape.reason };
-  if (!carried) return { title, enabled: false, reason: L.needsThePaneForNow };
+  if (!carried) return { title, enabled: false, reason: atTheTerminal(item) };
   return { title, enabled: true, reason: null };
 }
 
@@ -177,20 +177,20 @@ function escapeButton(escape: Escape, title: string, carried: boolean): EscapeBu
 function replyButton(item: Item): EscapeButton | null {
   const escape = item.escapes.reply;
   if (escape === null) return null;
-  return escapeButton(escape, escape.via === "steward-condition" ? L.replyWithCondition : L.reply, replyAction(item) !== "none");
+  return escapeButton(item, escape, escape.via === "steward-condition" ? L.replyWithCondition : L.reply, replyAction(item) !== "none");
 }
 
 // `item`'s Chat: enabled exactly when chatAction gives it an action.
 function chatButton(item: Item): EscapeButton | null {
   const escape = item.escapes.chat;
   if (escape === null) return null;
-  return escapeButton(escape, escape.via === "no-then-chat" ? L.chatAfterNo : L.chatAction, chatAction(item) !== "none");
+  return escapeButton(item, escape, escape.via === "no-then-chat" ? L.chatAfterNo : L.chatAction, chatAction(item) !== "none");
 }
 
 // `item`'s More, which goes by the conductor.
 function moreButton(item: Item): EscapeButton | null {
   const escape = item.escapes.more;
-  return escape === null ? null : escapeButton(escape, L.more, escape.via === "conductor");
+  return escape === null ? null : escapeButton(item, escape, L.more, escape.via === "conductor");
 }
 
 // True for a risky or a protected item, which is answered only by a deliberate tap on the item screen (S6.7).
@@ -256,7 +256,7 @@ function settledLine(item: Item): string {
 //    control stands alone. More is enabled only when the gateway enables it and
 //    its `via` is the conductor. An enabled escape the app does not carry
 //    out, a `via` the contracts list for it or none, shows disabled with
-//    `Needs the pane for now`; a disabled one keeps the gateway's reason. A
+//    where the item is answered; a disabled one keeps the gateway's reason. A
 //    `via` outside the escape's own list is a value this build does not
 //    know, which rule 3 has sent to the pane.
 export function answerBar(item: Item, shownVersion: Item | null, size: TypeSize, local: LocalState, about: Item | null = null): AnswerBar {

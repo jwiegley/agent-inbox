@@ -270,7 +270,7 @@ describe("a detail's open items as panels: the plan's own cases", () => {
   // each receipt's line as hera sent it, `Sent` and then `Applied`, and the
   // panel's bar says where the answer is, with no Next of its own.
   it("anAnswerOnAStewardsDetailIsSentThenApplied", async () => {
-    const SENT = "Sent \u00B7 the steward applies it at its next turn";
+    const SENT = "Sent to ingest-steward";
     const asked = served("steward-nix-ready");
     const b = await synced([asked]);
     b.f.on("GET", wholeOf(QUESTION), whole("steward-nix-ready", "THE QUESTION'S CONTEXT"));

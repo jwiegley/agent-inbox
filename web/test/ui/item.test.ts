@@ -213,7 +213,7 @@ describe("what scrolls: the header, the context and the Options block (S6.2)", (
 
   it("theScreenIsTheQuestionItsContextItsOptionsAndATerminalsCaptureShutUnderThem", () => {
     const base = item("c17-poll").options![0]!;
-    const served = "The inbox cannot answer this yet: the director's router is not approved";
+    const served = "Answer at the terminal: ares-pipeline on hera";
     const off = (key: string, label: string, description: string | null) => ({ ...base, key, label, description, recommended: false, enabled: false, disabled_reason: served });
     const order = (drawn: Node[]): string[] => all(drawn, (el) => ["panel-question", "item-context", "item-options", "item-options-reason", "item-capture", "item-capture-toggle"]
       .includes(String(el.props["data-testid"]))).map((el) => String(el.props["data-testid"]));

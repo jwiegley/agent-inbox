@@ -802,7 +802,7 @@ describe("AnswerFlowContractTests.swift", () => {
     const cases: [string, string, StripTone][] = [
       ["recorded", RECORDED, "success"], ["applied", "\u2713 Applied", "success"],
       ["unconfirmed", "\u26A0 Unconfirmed: check the pane", "warning"], ["uncertain", UNCERTAIN, "warning"],
-      ["sent", "Sent \u00B7 the steward applies it at its next turn", "neutral"],
+      ["sent", "Sent to ingest-steward", "neutral"],
       ["awaiting_confirmation", "Sent; the display has not caught up", "neutral"], ["refused", "Not sent: item changed", "neutral"],
       ["not_applied", "Default applied 17:00Z: hold; your 1 was not applied", "neutral"],
       ["dropped", "Not sent: already answered in the pane (2)", "neutral"],
@@ -1571,7 +1571,7 @@ const held = (result: FlowResult): boolean => result.type === "held";
 // built as the Swift test reads it off its store, and fed as a sync feeds it.
 describe("SettledAnswerContractTests.swift", () => {
   const QUESTION = "stq:nix-steward:nix-4";
-  const SENT_LINE = "Sent \u00B7 the steward applies it at its next turn";
+  const SENT_LINE = "Sent to ingest-steward";
 
   // The steward's question of fleet-basic with the answer `A` under `receipt`, given by `by`.
   function answered(change: Partial<Item>, receipt: Receipt, answerId: string, over: Partial<Answer> = {}): Item {
@@ -2198,7 +2198,7 @@ describe("the answer flow: this client's own", () => {
     await w.clock.advance(3000); w.flow.tick(w.clock.now());
     const kept = w.flow.strip.get();
     expect(kept).toMatchObject({ text: withoutUndo(POLL_LINE), undoable: false });
-    w.flow.itemsChanged([settled(POLL, newUuid(), "sent", "Sent \u00B7 the steward applies it at its next turn")], null);
+    w.flow.itemsChanged([settled(POLL, newUuid(), "sent", "Sent to ingest-steward")], null);
     expect([w.flow.strip.get(), sending(w), [...w.flow.itemsToWatch]]).toEqual([kept, [POLL], []]);
   });
 
@@ -2334,7 +2334,7 @@ describe("the answer flow: this client's own", () => {
     const w = await world();
     w.f.on("POST", answerOf(STQ), accepted(H, { target: STQ }));
     await w.flow.answer(show(sample(STQ)), "A", null, "screen");
-    w.flow.itemsChanged([settled(STQ, firstAnswerId(w.f), "sent", "Sent \u00B7 the steward applies it at its next turn")], null);
+    w.flow.itemsChanged([settled(STQ, firstAnswerId(w.f), "sent", "Sent to ingest-steward")], null);
     expect([...w.flow.itemsToWatch]).toEqual([STQ]);
     await w.clock.advance(2000); w.flow.tick(w.clock.now());
     w.flow.itemsChanged([settled(STQ, newUuid(), "applied", "\u2713 Applied")], null);

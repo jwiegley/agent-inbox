@@ -358,7 +358,7 @@ test("anItemThatNeedsThePaneOffersNoAnswer", async ({ fresh }) => {
 test("aTerminalsQuestionIsSaidOnceWithItsOptionsListedAndItsCaptureShut", async ({ fresh, guard }, info) => {
   const page = await paired(fresh, "capture");
   const poll = sample("c17-poll");
-  const served = "The inbox cannot answer this yet: the director's router is not approved";
+  const served = "Answer at the terminal: ares-pipeline on hera";
   const ask = "Finish the checkpoint before the session is paused?";
   const capture = ask + "\n\nThe checkpoint holds six segments, two of them unwritten.\n\n  1. Yes, finish the checkpoint\n  2. Keep paused\n\nContext (6 lines) - ctrl+e expand";
   const option = (key: string, label: string, description: string | null) => ({ key, label, description, recommended: false, enabled: false, disabled_reason: served });

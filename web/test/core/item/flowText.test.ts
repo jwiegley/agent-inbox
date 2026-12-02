@@ -145,7 +145,10 @@ const ACCEPTED = { hold_id: H, due_at: "2026-11-07T22:20:08.000Z", op: "answer",
 
 // The lines the cases name more than once.
 const NOT_SENT = "Not sent \u00B7 Send", UNCERTAIN = "Uncertain: check the session", OFFLINE = "Offline", RECORDED = "\u2713 Recorded";
-const ONE_LINE = "One line only: no line break or tab.", NEEDS_PANE = "The inbox cannot answer this yet: the director's router is not approved", PANE = "Answer at the terminal.";
+const ONE_LINE = "One line only: no line break or tab.", NEEDS_PANE = "Answer at the terminal: ares-pipeline on hera", PANE = "Answer at the terminal.";
+// Where the item `of` is answered, as the flow says it of an escape this app does not carry: hera's words for the same, of the item's own
+// session and host (lines.ts, needsThePaneForNow). NEEDS_PANE above is such a line as hera serves one, on an escape or in a refusal.
+const at = (of: Item): string => "Answer at the terminal: " + String(of.asker.title) + " on " + of.asker.host;
 const CHANGED = "Item changed: look again.", TOO_LATE = "Too late to undo: already sent.", ASKS_COMMAND = "Send as a command?";
 const MISMATCH = "Not sent: the typed text did not match; nothing entered", UNCONFIRMED = "\u26A0 Unconfirmed: check the pane";
 const REPLIED = "Replied \u00B7 ares-pipeline \u00B7 Undo", CHAT_HELD = "Chat \u00B7 ares-pipeline \u00B7 Undo";
@@ -385,7 +388,7 @@ describe("Reply, the held Chat and the other writes: the plan's own cases", () =
 
   it("aStewardsConditionTravelsOnTheAnswerCall", async () => {
     const steward = new ItemCopies().show(item("steward-ready"));
-    expect(await flow.reply(steward, "only on the staging lock")).toEqual({ type: "refused", line: NEEDS_PANE });   // no Reply call carries a letter
+    expect(await flow.reply(steward, "only on the staging lock")).toEqual({ type: "refused", line: at(steward.item) });   // no Reply call carries a letter
     f.on("POST", "/v1/items/stq:ingest-steward:ingest-2/answer", { status: 202, json: { ...ACCEPTED, target: "stq:ingest-steward:ingest-2" } });
     await flow.answer(steward, "A", "only on the staging lock", "screen");
     expect(f.requests.length).toBe(1);
@@ -597,7 +600,7 @@ describe("ReplyFlowContractTests.swift", () => {
 
   it("aStewardsReplyIsNotThisCall", async () => {
     const w = await world();
-    expect(await w.flow.reply(show(dialog(STQ)), "A if green")).toEqual(refusedWith(NEEDS_PANE));
+    expect(await w.flow.reply(show(dialog(STQ)), "A if green")).toEqual(refusedWith(at(dialog(STQ))));
     expect([w.f.requests, draftOf(w, STQ)?.text]).toEqual([[], "A if green"]);
     const disabled = withReply(dialog(POLL), { enabled: false, via: null, reason: "Answer in Discord for now" });
     expect(await w.flow.reply(show(disabled), "x")).toEqual(refusedWith("Answer in Discord for now"));
@@ -1437,7 +1440,7 @@ describe("HeldChatFlowContractTests.swift", () => {
 
   it("aViaThisCallDoesNotCarryNeedsThePane", async () => {
     const w = await world();
-    expect(await w.flow.heldChat(show(dialog(STQ)), null, false)).toEqual(notHeld(refusedWith(NEEDS_PANE)));
+    expect(await w.flow.heldChat(show(dialog(STQ)), null, false)).toEqual(notHeld(refusedWith(at(dialog(STQ)))));
     const disabled = withChat(dialog(PERMISSION), { enabled: false, via: null, reason: "Answer in Discord for now" });
     expect((await w.flow.heldChat(show(disabled), FAST_TESTS, false)).result).toEqual(refusedWith("Answer in Discord for now"));
     expect([draftOf(w, PERMISSION)?.text, draftOf(w, STQ)]).toEqual([FAST_TESTS, null]);
@@ -1445,7 +1448,7 @@ describe("HeldChatFlowContractTests.swift", () => {
     // A text that does not fit the item's via: a No, then chat sheet on what
     // is now Chat about this keeps its text, and No, then chat with no text
     // has nothing to send.
-    expect((await w.flow.heldChat(show(dialog(POLL)), FAST_TESTS, false)).result).toEqual(refusedWith(NEEDS_PANE));
+    expect((await w.flow.heldChat(show(dialog(POLL)), FAST_TESTS, false)).result).toEqual(refusedWith(at(dialog(POLL))));
     expect([draftOf(w, POLL)?.form, draftOf(w, POLL)?.text]).toEqual(["noThenChat", FAST_TESTS]);
     const other = await world();
     expect((await other.flow.heldChat(show(dialog(PERMISSION)), null, false)).result).toEqual(refusedWith("Nothing to send."));
@@ -3128,7 +3131,7 @@ describe("Reply, the held Chat and the other writes: this client's own", () => {
     expect(await w.flow.openChat(steward)).toEqual(refusedWith(OFFLINE));
     expect(w.flow.strip.get()).toBeNull();
     // A Chat that types into the session is no call of this kind, nor is one hera disabled.
-    expect(await w.flow.openChat(dialog(POLL))).toEqual(refusedWith(NEEDS_PANE));
+    expect(await w.flow.openChat(dialog(POLL))).toEqual(refusedWith(at(dialog(POLL))));
     expect(await w.flow.openChat(withChat(steward, { enabled: false, via: null, reason: "Answer in Discord for now" }))).toEqual(refusedWith("Answer in Discord for now"));
     expect(posts(w.f).length).toBe(3);
   });
