@@ -42,6 +42,7 @@ import asyncio
 import json
 import re
 import sqlite3
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 
@@ -363,18 +364,55 @@ def _served(db: sqlite3.Connection, events: list[dict]) -> list[dict]:
     """`events` as they are served (C2.1, C1.6): an `item` event's snapshot through `model.snapshot`, which withholds it
     when it is Positron's, and is taken as Positron's while its item is now (`_withheld_now`), and withheld as it
     stands while its item is gone, which the gateway can tell nothing of, its `positron` as it was written; a `message`
-    event's message withheld while its chat is Positron's or gone; `hold` and `roster` events as they were written."""
+    event's message withheld while its chat is Positron's or gone; `hold` and `roster` events as they were written.
+
+    Every event carries `changed` (C2.1; J91), null on one that is no `item` event. An `item` event's is the item's
+    keys whose values differ from the version before, both as they are served here, in the item's own order and
+    without `seq` and `rev`, which every version changes; an empty list for a version that changes nothing a
+    snapshot carries, as one whose `context` alone changed; and null for an item's first version and where the log
+    no longer holds the version before (C2.5). It is made at each serve from the log itself and stored nowhere, so
+    a page of events that begins after the version before says the same as one that holds both."""
     positron, gone = _withheld_now(db, events)
-    served = []
+
+    def shown(data: dict) -> dict:
+        return withhold(data) if data["id"] in gone else snapshot(
+            {**data, "positron": data["positron"] or data["id"] in positron})
+
+    served, last = [], {}  # each item's newest version met so far in `events`, as served
     for event in events:
         data = event["data"]
         if event["type"] == "item":
-            data = withhold(data) if data["id"] in gone else snapshot(
-                {**data, "positron": data["positron"] or data["id"] in positron})
-        elif event["type"] == "message" and data["chat_id"] in positron | gone:
+            data = shown(data)
+            before = last.get(data["id"])
+            if before is None and data["rev"] > 1:
+                before = _version_before(db, data["id"], event["seq"], shown)
+            last[data["id"]] = data
+            served.append({**event, "data": data, "changed": _changed(before, data)})
+            continue
+        if event["type"] == "message" and data["chat_id"] in positron | gone:
             data = withhold_message(data)
-        served.append({**event, "data": data})
+        served.append({**event, "data": data, "changed": None})
     return served
+
+
+_EVERY_VERSION = ("seq", "rev")  # the keys that differ in every version of an item, which `changed` never names
+
+
+def _version_before(db: sqlite3.Connection, item_id: str, seq: int, shown: Callable[[dict], dict]) -> dict | None:
+    """The snapshot of the item's `item` event before the one at `seq`, as `shown` serves it; None where the log
+    holds none, which compaction may have deleted (C2.5)."""
+    row = db.execute("SELECT data FROM events WHERE target = ? AND type = 'item' AND seq < ? ORDER BY seq DESC LIMIT 1",
+                     (item_id, seq)).fetchone()
+    return None if row is None else shown(json.loads(row["data"]))
+
+
+def _changed(before: dict | None, data: dict) -> list[str] | None:
+    """C2.1's `changed` of the snapshot `data` against `before`, the version before it as served: the keys whose
+    values differ, in `data`'s order, less `seq` and `rev`; None where `before` is none, or is not the version
+    directly before, an older one that compaction left."""
+    if before is None or before["rev"] != data["rev"] - 1:
+        return None
+    return [key for key in data if key not in _EVERY_VERSION and (key not in before or before[key] != data[key])]
 
 
 def _withheld_now(db: sqlite3.Connection, events: list[dict]) -> tuple[set[str], set[str]]:

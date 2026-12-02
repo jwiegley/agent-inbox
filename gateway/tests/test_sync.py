@@ -273,6 +273,72 @@ def test_every_event_is_served_withheld_while_its_item_is_positrons_now_or_gone(
     assert (events[3]["withheld"], events[3]["ask"], events[3]["display_digest"]) == (False, "Run the tests?",
                                                                                      kept["display_digest"])
 
+# J91, the design's point 6: each `item` event says which of its item's keys changed from the version before, so
+# that a page can tell a version that changes what it shows from one that does not, without inferring it.
+
+OTHER = ("roster", None)  # what `changes` says of an event that is no item's: its `changed` is null
+
+
+def versions(tmp_path):
+    """An item written four times, seq 1 to 4: new; its words changed; closed; and its context alone changed. On
+    the development gateway, where a sync raises no notice of the device's build."""
+    ctx = make_ctx(tmp_path, "dev")
+    one = add(ctx, 1)
+    two = put_item(ctx.db, {**one, "ask": "Run them all?"}, NOW + 1.0, ctx.tag_key)
+    three = put_item(ctx.db, {**two, "state": "answered", "stream": None}, NOW + 2.0, ctx.tag_key)
+    put_item(ctx.db, {**three, "context": "more of the pane"}, NOW + 3.0, ctx.tag_key)
+    enrol(ctx)                                                    # seq 5 and 6, the roster's
+    return ctx
+
+
+def changes(ctx, after=0, limit=500):
+    return {e["seq"]: e["changed"] if e["type"] == "item" else (e["type"], e["changed"])
+            for e in sync_body(ctx, roster(ctx.db)[0], after, limit, 0)["events"]}
+
+
+def test_an_item_event_names_the_keys_that_changed_from_the_version_before_and_null_for_a_new_item(tmp_path):
+    ctx = versions(tmp_path)
+    assert changes(ctx) == {1: None, 2: ["ask", "display_digest"], 3: ["state", "stream"], 4: [],
+                            5: OTHER, 6: OTHER}                   # `seq` and `rev` never: every version changes them
+    events = sync_body(ctx, roster(ctx.db)[0], 0, 500, 0)["events"]
+    assert all(list(event) == ["seq", "at", "type", "data", "changed"] for event in events)   # C0.2: on every event
+    assert events_after(ctx.db, 0, 500)[1].keys() == {"seq", "at", "type", "data"}   # nothing of it is stored
+
+
+def test_the_keys_that_changed_are_the_same_wherever_a_page_of_events_begins_and_on_the_stream(tmp_path):
+    ctx = versions(tmp_path)
+    assert changes(ctx, after=1, limit=1) == {2: ["ask", "display_digest"]}   # the version before is not in the page
+    assert changes(ctx, after=2) == {3: ["state", "stream"], 4: [], 5: OTHER, 6: OTHER}
+    device = roster(ctx.db)[0]["device_id"]
+    paged = reads._page(ctx, device, device + ".sig", 1)                      # as a stream sends them
+    assert [e["changed"] for e in paged] == [["ask", "display_digest"], ["state", "stream"], [], None, None]
+    frame = sse_event(paged[0]).decode()
+    assert json.loads(frame.split("data: ", 1)[1])["changed"] == ["ask", "display_digest"]
+
+
+def test_a_version_whose_version_before_the_log_no_longer_holds_says_null(tmp_path):
+    ctx = versions(tmp_path)
+    ctx.db.execute("DELETE FROM events WHERE seq = 2")            # as compaction deletes an old version (C2.5)
+    assert changes(ctx) == {1: None, 3: None, 4: [], 5: OTHER, 6: OTHER}
+
+
+def test_the_keys_that_changed_are_those_of_the_item_as_it_is_served(tmp_path):
+    ctx = make_ctx(tmp_path, "dev")
+    one = add(ctx, 1, positron=True)
+    two = put_item(ctx.db, {**one, "ask": "Run them all?"}, NOW + 1.0, ctx.tag_key)
+    put_item(ctx.db, {**two, "positron": False}, NOW + 2.0, ctx.tag_key)       # the store says it is no longer Positron's
+    enrol(ctx)
+    # The first two were written withheld, and the log holds no word of them: no key says which words changed, and
+    # the digest, which is served, says that they did. The third is served with its words, which the version
+    # before it did not carry.
+    served = changes(ctx)
+    assert (served[1], served[2]) == (None, ["display_digest"])
+    assert served[3] == ["positron", "withheld", "ask", "options"]
+    put_item(ctx.db, {**get_item(ctx.db, one["id"]), "positron": True}, NOW + 3.0, ctx.tag_key)
+    # Positron's now: every version is served withheld, and none differs from the one before but by the digest
+    assert [said for said in changes(ctx).values() if said != OTHER] == [None, ["display_digest"], [], []]
+
+
 def test_counts_take_the_hosts_whose_last_listing_failed_as_unreachable(tmp_path):
     ctx = make_ctx(tmp_path)
     for n, host, run_ in ((1, "hera", "blocking"), (2, "clio", "blocking"), (3, "clio", "rest"), (4, "hera", "rest")):
