@@ -14,7 +14,7 @@ from agent_inbox.readers.catalog import HostState
 from agent_inbox.route import LINES, TAIL, Routes, closed, routed
 from agent_inbox.routercopy import COPY_KEY
 from agent_inbox.store import events_after, get_item, put_item, txn
-from agent_inbox.vocab import ANSWER_IN_PANE, NEEDS_PANE_FOR_NOW
+from agent_inbox.vocab import ANSWER_IN_PANE, at_terminal
 from tests.helpers import make_ctx, run
 from tests.test_engine_withdraw import ROW, T0, settle, snap
 
@@ -137,13 +137,19 @@ def test_a_positron_items_line_names_no_title_and_one_with_no_host_names_none(tm
 
 def test_a_card_shaped_while_the_copy_lacks_r1_says_the_terminal_and_never_the_router(tmp_path):
     card = question(CARD, reply=None)
-    for one in card["options"]:
-        one.update(enabled=False, disabled_reason=NEEDS_PANE_FOR_NOW)
-    card["marks"]["needs_pane"] = NEEDS_PANE_FOR_NOW
-    assert "router" in NEEDS_PANE_FOR_NOW                            # the shaper's own line, which named it
-    shown = routed(NO_COPY, ctx_of(), card, NOW)
+    # amended for the coordinator's ruling of 2026-12-02 (J99): the shaper's own line, which named the router until
+    # then, is this line now, and what the route writes over it is the same words
     line = "Answer at the terminal: ares-pipeline on hera"
+    assert at_terminal(card["asker"], card["positron"]) == line
+    for one in card["options"]:
+        one.update(enabled=False, disabled_reason=line)
+    card["marks"]["needs_pane"] = line
+    shown = routed(NO_COPY, ctx_of(), card, NOW)
     assert reasons(shown) == {line} and shown["marks"]["needs_pane"] == line
+    assert routed(Routes(off=True), ctx_of(), card, NOW)["marks"]["needs_pane"] == (
+        "Answers are switched off on hera. " + line)                 # and it follows the cause, as its own line does
+    opened = routed(OPEN, ctx_of(), card, NOW)                       # a copy with R1 since: offered again
+    assert all(one["enabled"] for one in opened["options"]) and opened["marks"]["needs_pane"] is None
 
 
 def test_what_a_questions_own_shaper_says_is_the_terminals_is_left_as_it_says(tmp_path):
@@ -171,7 +177,7 @@ def test_every_line_ends_by_naming_the_terminal_and_names_nothing_of_the_gateway
         assert said.endswith(TAIL + "ares-pipeline on hera"), cause
         assert not any(word in said.lower() for word in ("refresh", "copy", "path", "router", "drift", "approve")), cause
         assert route.is_line(said)
-    for shapers in (ANSWER_IN_PANE, NEEDS_PANE_FOR_NOW, "Several questions: answer at the terminal",
+    for shapers in (ANSWER_IN_PANE, "Several questions: answer at the terminal",
                     "Answer at the terminal or on Discord: the steward has not read the app's label yet", None, 5):
         assert not route.is_line(shapers)
 
@@ -254,3 +260,67 @@ def test_a_question_that_no_tick_shapes_again_is_rerouted_all_the_same(tmp_path)
     engine.sources = snap([ROW], changed=False, now=T0 + 20)
     run(engine.tick())
     assert live(get_item(ctx.db, asked["id"])) == ["1", "2"] and get_item(ctx.db, asked["id"])["marks"]["needs_pane"] is None
+
+
+# The coordinator's rulings of 2026-12-02 on J99: a steward question's More and Drop are route-checked like its
+# options, and the line of a disabled escape, `not_answerable`'s, says what to do and where.
+
+STQ = "stq:nix-steward:nix-4"
+BARE = "Answer at the terminal: nix-steward on hera"
+
+
+def steward_question(**escapes):
+    item = question(STQ, "steward", title="nix-steward", reply="steward-condition")
+    on = {"enabled": True, "via": "conductor", "reason": None}
+    item["escapes"].update(chat=dict(on), more=dict(on), drop=dict(on))
+    item["escapes"].update(escapes)
+    return item
+
+
+def offered(item):
+    return {name: (one["enabled"], one["reason"]) for name, one in item["escapes"].items() if one is not None}
+
+
+def test_a_stewards_more_and_drop_are_offered_only_while_the_conductor_path_can_type_them(tmp_path):
+    asked = steward_question()
+    shown = routed(NO_COPY, ctx_of(), asked, NOW)                    # as production stands
+    assert live(shown) == ["1", "2"] and shown["marks"]["needs_pane"] is None   # its options go by the own way
+    assert offered(shown) == {"reply": (True, None), "chat": (True, None), "more": (False, BARE),
+                              "drop": (False, BARE)}
+    assert routed(NO_COPY, ctx_of(), shown, NOW) is shown            # twice is once
+    assert routed(OPEN, ctx_of(), asked, NOW) is asked
+    assert routed(OPEN, ctx_of(), shown, NOW) == asked               # the path goes on: offered again
+    assert routed(Routes(router=True, conductor=False), ctx_of(), asked, NOW) == shown
+    paused = routed(OPEN, ctx_of(paused=("0a1b2c3d-1794000000",)), asked, NOW)
+    line = "Answers to this session are paused for ten minutes. " + BARE
+    assert live(paused) == [] and offered(paused) == {"reply": (False, line), "chat": (True, None),
+                                                      "more": (False, line), "drop": (False, line)}
+    off = routed(Routes(off=True), ctx_of(), shown, NOW)             # the cause changes: each line follows it
+    assert {reason for _, reason in offered(off).values()} == {None, "Answers are switched off on hera. " + BARE}
+
+
+def test_an_escape_that_its_shaper_withheld_is_never_offered_by_the_route(tmp_path):
+    gate = "Answer at the terminal or on Discord: the steward has not read the app's label yet"
+    gated = steward_question(drop={"enabled": False, "via": "conductor", "reason": gate},
+                             reply={"enabled": False, "via": "steward-condition", "reason": BARE})  # no options' Reply
+    for routes in (OPEN, NO_COPY, Routes(off=True)):
+        shown = routed(routes, ctx_of(), gated, NOW)
+        assert shown["escapes"]["drop"] == gated["escapes"]["drop"], routes
+        assert shown["escapes"]["reply"] == gated["escapes"]["reply"], routes   # its bare line is the shaper's own
+        assert routed(OPEN, ctx_of(), shown, NOW)["escapes"]["reply"]["enabled"] is False
+    pane = question(CARD)
+    pane["escapes"]["reply"] = {"enabled": False, "via": None, "reason": "Answer at the terminal: ares-pipeline on hera"}
+    assert routed(OPEN, ctx_of(), pane, NOW) is pane                 # no route carries it: via null
+    closed_card = routed(NO_COPY, ctx_of(), question(CARD, reply="router-text"), NOW)
+    assert offered(closed_card)["reply"] == (False, "Answer at the terminal: ares-pipeline on hera")
+    assert offered(routed(OPEN, ctx_of(), closed_card, NOW))["reply"] == (True, None)   # the route's own bare line
+
+
+def test_the_refusal_names_the_terminal_to_answer_at(tmp_path):
+    from agent_inbox.vocab import error_body, not_answerable
+    status, body = error_body(not_answerable(question(CARD)), "America/Los_Angeles")
+    assert (status, body["error"]["code"], body["error"]["reason"], body["error"]["args"]) == (
+        422, "not_answerable", "Answer at the terminal: ares-pipeline on hera.", {"where": "ares-pipeline on hera"})
+    secret = question(CARD, title="positron-eval", positron=True)
+    assert error_body(not_answerable(secret), "America/Los_Angeles")[1]["error"]["reason"] == (
+        "Answer at the terminal: the session on hera.")

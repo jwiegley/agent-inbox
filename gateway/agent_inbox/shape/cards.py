@@ -28,7 +28,7 @@ from agent_inbox.readers.catalog import Session, is_positron
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.scanstate import host_of
 from agent_inbox.sanitize import sanitize, strip_ansi
-from agent_inbox.shape.common import asker_block
+from agent_inbox.shape.common import asker_block, names_terminal
 from agent_inbox.shape.escapes import card_escapes, permission_options
 # The menu's escapes and C8.2's normalization are shape.risk's, imported and never copied, so that the cards and the
 # risk report drop the same options (ruling s1120-8).
@@ -289,6 +289,7 @@ def _question(snapshot: dict) -> str:
     return _PI_CONTEXT_HINT.sub("", question) or question
 
 
+@names_terminal
 def shape_card(row: RouterRow, *, join: JoinResult | None, session: Session | None, positron_hosts: tuple[str, ...],
                first_id: str | None = None, first_created: float | None = None, capture: str | None = None,
                caps: Capabilities = NONE, bound: bool = False) -> dict:

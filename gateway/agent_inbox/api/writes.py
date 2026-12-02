@@ -137,7 +137,8 @@ from agent_inbox.shape import escapes
 from agent_inbox.shape.steward import GATE_LINE
 from agent_inbox.store import (accepted_under, first_record_naming, get_item, items_by_ids, put_item, return_at,
                                set_return_at, txn)
-from agent_inbox.vocab import ANSWER_IN_PANE, HELD_UNTITLED, REASONS, RECEIPTS, GatewayError, error_body, line
+from agent_inbox.vocab import (ANSWER_IN_PANE, HELD_UNTITLED, REASONS, RECEIPTS, GatewayError, error_body, line,
+                               not_answerable)
 from agent_inbox.withdrawal import OPEN_ROWS, steward_outcome
 
 ANSWER_PATHS = ("screen", "swipe", "keyboard")  # C3.3: where on the device the answer was given
@@ -588,7 +589,7 @@ def _check_item(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
     if _taken(item, row, files, now, db=ctx.db):
         raise _already_answered(ctx.db, item, row, files, now)
     if item["kind"] not in _ANSWERABLE:
-        raise GatewayError("not_answerable")
+        raise not_answerable(item)
     mark = item["marks"]["needs_pane"]
     chosen = next((option for option in item["options"] or () if option["key"] == given["choice"]), None)
     if mark is not None:
@@ -1244,7 +1245,7 @@ def _steward_question(ctx: Context, item_id: str, files: StewardFiles | None, no
     if item is None:
         raise GatewayError("not_found")
     if not item_id.startswith("stq:"):
-        raise GatewayError("not_answerable")
+        raise not_answerable(item)
     if _taken(item, None, files, now):
         raise _already_answered(ctx.db, item, None, files, now)
     return item

@@ -16,8 +16,8 @@
     {"key": "3", "label": "Neither: leave café as is", "description": "Stop and report back",
      "recommended": false, "enabled": true, "disabled_reason": null}
   ],
-  "escapes": {"reply": {"enabled": false, "via": null, "reason": "The inbox cannot answer this yet: the director's router is not approved"},
-              "chat": {"enabled": false, "via": null, "reason": "The inbox cannot answer this yet: the director's router is not approved"},
+  "escapes": {"reply": {"enabled": false, "via": null, "reason": "Answer at the terminal: ares-pipeline on hera"},
+              "chat": {"enabled": false, "via": null, "reason": "Answer at the terminal: ares-pipeline on hera"},
               "more": null, "drop": null},
   "blocking": {"value": true, "how": "modal", "blocks": null},
   "time_sensitive": {"value": false, "how": null},

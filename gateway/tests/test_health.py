@@ -340,14 +340,18 @@ def test_router_drift_while_the_guard_reports_drift_or_a_path_is_paused_and_rout
     for path in ("discussion", "router"):
         ctx.switches.pause_path(path, "router_drift", T0)
     check(h, T0 + 5)
+    # amended for the coordinator's ruling of 2026-12-02 (J99): the notice says what it is and what to do, where it
+    # read `Router store changed: answers paused on router, discussion until you approve the refresh`
     assert notices(ctx)["pipe:router-drift:1"] == (
-        "Router store changed: answers paused on router, discussion until you approve the refresh")
+        "The director's router copy on hera is not approved, so cards and replies to a discussion are answered at "
+        "the terminal. To approve it, at hera's terminal: agent-inbox approve-router")
     ctx.switches.resume_path("router")
     ctx.switches.resume_path("discussion")
     ctx.copy.state.update(drift=True)  # a reading of drift whose pause the guard has not settled yet
     check(h, T0 + 10)
     assert notices(ctx)["pipe:router-drift:1"] == (
-        "Router store changed: answers paused on router until you approve the refresh")
+        "The director's router copy on hera is not approved, so cards are answered at the terminal. "
+        "To approve it, at hera's terminal: agent-inbox approve-router")
     ctx.copy.state.update(drift=False, commits_since=0, files_changed=0)
     check(h, T0 + 15)
     assert notices(ctx) == {}
@@ -366,8 +370,9 @@ def test_before_the_first_approval_the_drift_notice_names_every_path_paused_thou
                                                                         "r8": False, "no_then_chat": False,
                                                                         "handover": False}
     check(Health(ctx), T0)
-    assert notices(ctx) == {"pipe:router-drift:1": "Router store changed: answers paused on router, discussion, "
-                                                   "conductor until you approve the refresh"}
+    assert notices(ctx) == {"pipe:router-drift:1": (
+        "The director's router copy on hera is not approved, so cards, declared polls and replies to a discussion "
+        "are answered at the terminal. To approve it, at hera's terminal: agent-inbox approve-router")}
 
 
 def test_the_breaker_notice_is_raised_at_the_trip_and_cleared_once_the_breaker_is_reset(tmp_path):

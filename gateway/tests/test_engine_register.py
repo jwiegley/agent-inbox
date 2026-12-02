@@ -1763,7 +1763,7 @@ def test_a_session_named_only_by_the_scanner_gets_a_pane_chat(tmp_path):
     fleet.tick([PROSE_PAGE])
     chat = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
     assert (chat["source"], chat["chat"]["route"], chat["stream"]) == ("conductor", "pane", "rest")
-    assert chat["escapes"]["chat"] == {"enabled": False, "via": None, "reason": "The inbox cannot answer this yet: the director's router is not approved"}
+    assert chat["escapes"]["chat"] == {"enabled": False, "via": None, "reason": "Answer at the terminal: the session on hera"}
     assert (chat["marks"]["needs_pane"], chat["asker"]["session_id"], chat["asker"]["title"]) == (
         ANSWER_IN_PANE, PROSE_SESSION, "dev-prose")
     assert not [i for i in open_ids(fleet.ctx) if i.startswith("page:")]

@@ -28,7 +28,7 @@ from agent_inbox.sanitize import sanitize, strip_ansi
 # it and the floor under its risk are the cards', imported and never copied.
 from agent_inbox.shape.cards import FLOORS, PERMISSION_ASK, permission_command
 from agent_inbox.shape.chats import around_ask, prose_parts, quick_replies
-from agent_inbox.shape.common import asker_block, chat_block, needs_pane_escape
+from agent_inbox.shape.common import asker_block, chat_block, names_terminal, needs_pane_escape
 from agent_inbox.shape.escapes import session_chat_escape
 from agent_inbox.shape.risk import assess
 from agent_inbox.vocab import ANSWER_IN_PANE
@@ -147,6 +147,7 @@ def prose_message(page: Page, chat_id: str, at: float) -> tuple[str, dict]:
     return f"prose:{page.key}", message
 
 
+@names_terminal
 def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str, ...], first_seen: float,
                form: str | None = None, bound: bool = False) -> dict:
     """The `page:` item of a page that has no `question_id` and no `discussion_id`: all of it but `seq`, `rev`,
@@ -278,6 +279,7 @@ def shape_pipe(check: str, episode: int, ask: str, now: float, gateway_name: str
     return item
 
 
+@names_terminal
 def shape_missed_menu(session: Session, *, minutes: int, pane_text: str | None, positron_hosts: tuple[str, ...],
                       first_seen: float) -> dict:
     """The `menu:<session>` item of a menu that the scanner did not read (§4.3 row 19): all of it but `seq`, `rev`,

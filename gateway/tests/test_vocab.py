@@ -257,7 +257,7 @@ def test_placeholders_are_the_python_names_the_callers_pass():
                  + list(NOTICE_ASKS.values()) + list(CONTROL_EFFECTS.values())
                  + list(REPLACEMENTS.values()) + [text for texts in NOTIFICATION.values() for text in texts])
     assert set().union(*map(placeholders, templates)) == {
-        "key", "secs", "via", "default", "hhmm", "time", "time_s", "title", "n", "m", "path", "host", "effect", "age",
+        "key", "secs", "via", "default", "hhmm", "time", "time_s", "title", "n", "m", "where", "host", "effect", "age",
         "decision", "steward", "topic", "name", "q_id", "cause", "date", "what", "reason", "kind", "label", "by"}
 
 def test_gateway_error_carries_its_parts():
@@ -284,7 +284,8 @@ def test_line_needs_a_value_for_every_placeholder_but_a_zero_is_one():
     assert line("Too many requests: wait {n} s.", TZ, n=0) == "Too many requests: wait 0 s."
 
 SAMPLE = {"key": "A", "device": "iPhone", "hhmm": "17:00", "default": "hold", "n": 7, "path": "router",
-          "title": "ares-pipeline", "host": "clio", "effect": "pause nix-steward: it stops nudging and offering"}
+          "title": "ares-pipeline", "host": "clio", "effect": "pause nix-steward: it stops nudging and offering",
+          "where": "the session on clio"}  # `not_answerable`'s, as its callers compose it (`vocab.where_of`)
 
 @pytest.mark.parametrize("code", REFUSALS)
 def test_every_refusal_makes_its_body(code):

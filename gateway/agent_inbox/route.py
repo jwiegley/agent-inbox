@@ -40,13 +40,14 @@ from typing import TYPE_CHECKING
 
 from agent_inbox.copycaps import Capabilities
 from agent_inbox.logrule import log_event
-from agent_inbox.vocab import NEEDS_PANE_FOR_NOW
+from agent_inbox.vocab import ANSWER_AT, where_of
 
 if TYPE_CHECKING:  # the context holds the engine that reads this
     from agent_inbox.context import Context
 
 QUESTIONS = ("poll", "yesno")  # the kinds of item that are answered by an option
-TAIL = "Answer at the terminal: "  # what every line of this module ends with, before the session and its host
+TAIL = ANSWER_AT  # `Answer at the terminal: `, what every line of this module ends with, before the session and host
+STEWARD_TYPED = ("more", "drop")  # a steward question's escapes that the `conductor` path types (C8.6), not its own way
 # C1.9's lines, by the cause that closes the route; `{where}` is the session and its host (`_where`)
 LINES = {
     "no_route": TAIL + "{where}",
@@ -109,68 +110,91 @@ def is_line(text: object) -> bool:
 
 
 def _where(item: dict) -> str:
-    """The session and its host, as the line names them: `<title> on <host>`; `the session on <host>` for a Positron
-    item, whose title no served form carries (C1.6), and for one with no title; and the host left out where the item
-    names none."""
+    """The session and its host, as the line names them (`vocab.where_of`)."""
+    return where_of(item["asker"], item["positron"])
+
+
+def _cause(routes: Routes, ctx: "Context", item: dict, way: str, now: float) -> str | None:
+    """Why nothing can be delivered to `item` by `way` now, None where it can: in the answer call's own order (the
+    design's 12.7, check 3), the kill switch, the breaker, the route itself, the session's pause, its host's reach."""
     asker = item["asker"]
-    title = None if item["positron"] else asker.get("title")
-    host = asker.get("host")
-    named = title or "the session"
-    return named if not host else f"{named} on {host}"
+    if routes.off:
+        return "writes_disabled"
+    if routes.tripped:
+        return "breaker_tripped"
+    if (way == "router" and not routes.router) or (way == "conductor" and not routes.conductor):
+        return "no_route"
+    if asker.get("session_id") is not None and ctx.switches.target_paused(asker["session_id"], now):
+        return "target_paused"
+    if asker.get("host") in routes.unreachable:
+        return "host_unreachable"
+    return None
+
+
+def _line(cause: str | None, item: dict) -> str | None:
+    return None if cause is None else LINES[cause].format(where=_where(item), host=item["asker"].get("host"))
 
 
 def closed(routes: Routes, ctx: "Context", item: dict, now: float) -> tuple[str, str] | None:
     """Why no answer to `item` can be delivered now, as its cause and the line that says what John can do; None
     where its route is open, for an item that is no question in the stream, and for one that its own shaper marks
-    as the terminal's already. In the answer call's own order (the design's 12.7, check 3): the kill switch, the
-    breaker, the route itself, the session's pause, its host's reach."""
+    as the terminal's already, by a mark that is no line of this form (`_cause`)."""
     if item["kind"] not in QUESTIONS or item["stream"] is None:
         return None
     way = via(item)
     mark = item["marks"]["needs_pane"]
-    if way is None or (mark is not None and mark != NEEDS_PANE_FOR_NOW and not is_line(mark)):
+    if way is None or (mark is not None and not is_line(mark)):
         return None
-    asker = item["asker"]
-    if routes.off:
-        cause = "writes_disabled"
-    elif routes.tripped:
-        cause = "breaker_tripped"
-    elif (way == "router" and not routes.router) or (way == "conductor" and not routes.conductor):
-        cause = "no_route"
-    elif asker.get("session_id") is not None and ctx.switches.target_paused(asker["session_id"], now):
-        cause = "target_paused"
-    elif asker.get("host") in routes.unreachable:
-        cause = "host_unreachable"
-    else:
-        return None
-    return cause, LINES[cause].format(where=_where(item), host=asker.get("host"))
+    cause = _cause(routes, ctx, item, way, now)
+    return None if cause is None else (cause, _line(cause, item))
+
+
+def _escape(escape: object, line: str | None, bare_is_ours: bool) -> None:
+    """One escape of an item, in place, by the line that closes its route, None where the route is open: an enabled
+    one is disabled under the line, and one that this module disabled is given the line as it now reads, or
+    enabled again. An escape that no route carries, its `via` null, is its shaper's for good. So is one disabled
+    with the bare line, TAIL and the session, where `bare_is_ours` is false: a route that is never closed for want
+    of a copy writes only lines that begin with their cause, so the bare one there is the shaper's own
+    (`shape.common.needs_pane_escape`), and enabling it would offer what the shaper withheld."""
+    if not isinstance(escape, dict) or escape.get("via") is None:
+        return
+    reason = escape.get("reason")
+    ours = is_line(reason) and (bare_is_ours or not reason.startswith(TAIL))
+    if line is not None and (escape.get("enabled") or ours):
+        escape.update(enabled=False, reason=line)
+    elif line is None and ours:
+        escape.update(enabled=True, reason=None)
 
 
 def routed(routes: Routes, ctx: "Context", item: dict, now: float) -> dict:
     """`item` as it is offered now: as its source shaped it where its route is open, and with every option and its
     typed answer's escape disabled under the one line, which is its `marks.needs_pane` too, where the route is
-    closed. `item` may be as shaped or as stored with an earlier line: what this module wrote before is taken off
-    first, so the outcome is the same either way, and `item` itself is given back where nothing differs."""
+    closed. A steward question's More and Drop go by another route than its options, the `conductor` path's typed
+    operations (C8.6), which the gateway's own way does not carry: they are disabled under that route's line while
+    it is closed, whatever the options' route does (John's J99: nothing is offered that cannot be delivered).
+    `item` may be as shaped or as stored with an earlier line: what this module wrote before is taken off first, so
+    the outcome is the same either way, and `item` itself is given back where nothing differs."""
     if item["kind"] not in QUESTIONS or item["stream"] is None:
         return item
     found = closed(routes, ctx, item, now)
     out = copy.deepcopy(item)
     line = None if found is None else found[1]
     for option in out["options"] or ():
-        ours = is_line(option.get("disabled_reason")) or option.get("disabled_reason") == NEEDS_PANE_FOR_NOW
-        if line is not None and (option["enabled"] or ours):
+        if line is not None and (option["enabled"] or is_line(option.get("disabled_reason"))):
             option.update(enabled=False, disabled_reason=line)
         elif line is None and is_line(option.get("disabled_reason")):
             option.update(enabled=True, disabled_reason=None)
     mark = out["marks"]["needs_pane"]
-    if line is not None and (mark is None or mark == NEEDS_PANE_FOR_NOW or is_line(mark)):
+    if line is not None and (mark is None or is_line(mark)):
         out["marks"]["needs_pane"] = line
     elif line is None and is_line(mark):
         out["marks"]["needs_pane"] = None
-    reply = (out.get("escapes") or {}).get("reply")
-    if isinstance(reply, dict):  # a typed answer goes by the same route; one that its shaper disabled stays its own
-        if line is not None and (reply.get("enabled") or is_line(reply.get("reason"))):
-            reply.update(enabled=False, reason=line)
-        elif line is None and is_line(reply.get("reason")):
-            reply.update(enabled=True, reason=None)
+    way, escapes = via(item), out.get("escapes") or {}
+    # a typed answer goes by the options' route; one that its shaper disabled stays its own
+    _escape(escapes.get("reply"), line, way in ("router", "conductor"))
+    if way == "own":
+        typed = _line(_cause(routes, ctx, item, "conductor", now), item)
+        for name in STEWARD_TYPED:
+            if (escapes.get(name) or {}).get("via") == "conductor":
+                _escape(escapes[name], typed, True)
     return item if out == item else out

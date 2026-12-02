@@ -37,7 +37,7 @@ from tests.test_transcript_watch import answer_call, answer_receipt
 GONE = dict(outcome="pending")                         # a `question` read that shows the session at work on something new
 IDENTITY = {"session": ARES, "tool": "claude"}         # the launcher's identity of ARES, as a send's baseline keeps it
 SEND = "5d2c8e1f-6b10-4c1d-8b8e-0f8e5a529a77"          # the id of the send that `sent_row` makes
-NEEDS_PANE = {"enabled": False, "via": None, "reason": "The inbox cannot answer this yet: the director's router is not approved"}       # C1.2: an escape present and disabled
+NEEDS_PANE = {"enabled": False, "via": None, "reason": "Answer at the terminal: ares-pipeline on hera"}       # C1.2: an escape present and disabled
 SESSIONS_CHAT = {"enabled": True, "via": "conductor", "reason": None}                  # the session's chat, by the direct route
 READS = ("output", "identity", "question")
 FAILED = {"test_the_close_for_johns_message_and_the_drop_of_its_hold_are_one_transaction": ["withdraw.failed"]}   # its evidence is made to fail

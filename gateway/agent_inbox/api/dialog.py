@@ -89,7 +89,7 @@ from agent_inbox.piasks import is_native
 from agent_inbox.sanitize import exact_line, looks_like_command, one_line, reads_as_empty
 from agent_inbox.shape.piask import NATIVE_TEXT
 from agent_inbox.store import IN_FLIGHT_STATES, get_item, put_item, put_message, txn
-from agent_inbox.vocab import DELIVERY, HELD_UNTITLED, SENDING_LINE, GatewayError, line
+from agent_inbox.vocab import DELIVERY, HELD_UNTITLED, SENDING_LINE, GatewayError, line, not_answerable
 
 # C1.2's vias of a held Chat (CC-46): the receipt's code of each (C11.2), and the snapshot's mark of the row it chooses
 # (C8.1), `escapes.chat` or `one_time.no`, as the router's op chooses it (`executors.router.op_payload`).
@@ -133,12 +133,12 @@ async def accept_reply(ctx: Context, request: web.Request, device_id: str, item_
         raise _already_answered(ctx.db, item, row, files, now)
     escape = item["escapes"]["reply"] or {}
     if not escape.get("enabled"):
-        raise GatewayError("not_answerable")
+        raise not_answerable(item)
     if escape.get("via") == "steward-condition":
         raise GatewayError("use_answer_bar")
     own = escape.get("via") == NATIVE_TEXT and is_native(item)  # typed by the gateway itself (C8.19)
     if escape.get("via") != "router-text" and not own:
-        raise GatewayError("not_answerable")
+        raise not_answerable(item)
     if digest != item["display_digest"]:
         ctx.switches.note_digest_mismatch(now)
         raise GatewayError("item_changed")
