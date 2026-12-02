@@ -1230,18 +1230,35 @@ describe("base.css", () => {
     // for less motion it does not slide.
     expectDecls(base, '.row[data-swiping="true"]', { "translate": "none" }, REDUCED);
     // Every rule that gives something a transition says in that block what the transition becomes.
-    const moving = all.filter((rule) => rule.media !== REDUCED && Object.keys(rule.decls).some((property) => property.startsWith("transition")));
-    // Since J91 no row leaves while the list is shown, and nothing of the sheet moves by a transition.
+    const named = all.filter((rule) => rule.media !== REDUCED && Object.keys(rule.decls).some((property) => property.startsWith("transition")));
+    // Since J91 no row leaves while the list is shown, and nothing of the sheet moves by a transition. The rules that name one are a row's own
+    // buttons' and its age's, and each names a step of no length that comes half of --t-1 later, or none: the buttons go and the age comes back that
+    // long after the row lost the focus and the pointer, at once and whole, so that the frame in which a shut menu has taken both out of the row
+    // paints nothing of it (John's word of 2026-12-02: the page flickers as he presses its buttons). A step moves nothing, and is the same for a
+    // reader who asked for less motion.
+    const STEP = /^(?:opacity|visibility) 0s linear calc\(var\(--t-1\) \/ 2\)$/;
+    expect(named.map((rule) => [rule.selector, rule.media, Object.keys(rule.decls).filter((property) => property.startsWith("transition")), rule.decls["transition"]])).toEqual([
+      [".row-actions", null, ["transition"], "opacity 0s linear calc(var(--t-1) / 2)"],
+      [".row:focus-within .row-actions", null, ["transition"], "none"],
+      [".row:focus-within:has(> .row-actions) .row-age", null, ["transition"], "none"],
+      [".row:has(> .row-actions) .row-age", null, ["transition"], "visibility 0s linear calc(var(--t-1) / 2)"],
+      [".row:hover .row-actions", HOVER, ["transition"], "none"],
+      [".row:hover:has(> .row-actions) .row-age", HOVER, ["transition"], "none"],
+    ]);
+    const moving = named.filter((rule) => rule.decls["transition"] !== "none" && !STEP.test(rule.decls["transition"] ?? ""));
     expect(moving.map((rule) => rule.selector)).toEqual([]);
     for (const rule of moving) expect(at(rule.selector, REDUCED), rule.selector).toBeGreaterThan(-1);
     expect(motionFaults(base)).toEqual([]);
+    // Each rule that shows the buttons, and each that hides the age, does so at once: it stands after the rule that names the step.
+    expect(at(".row:focus-within .row-actions")).toBeGreaterThan(at(".row-actions"));
+    expect(at(".row:hover .row-actions", HOVER)).toBeGreaterThan(at(".row-actions"));
 
     // A row's own buttons are shown under a pointer that hovers and while the
     // focus is in the row. They are hidden by opacity alone, never taken out
     // of the page, so that Tab reaches them always.
     // They take a pointer where they are shown, and nowhere else: every rule
     // that shows them gives the pointer back, and no other rule does.
-    expectDecls(base, ".row:hover .row-actions", { "opacity": "1", "pointer-events": "auto" }, HOVER);
+    expectDecls(base, ".row:hover .row-actions", { "opacity": "1", "pointer-events": "auto", "transition": "none" }, HOVER);
     // A row under the pointer does not read as the selected one (the screens'
     // review, U14): the soft fill on a row is the selection's, the row the
     // keys act on, so the row's own control takes no fill from the pointer.
@@ -1264,10 +1281,12 @@ describe("base.css", () => {
     // the age, under the same condition and for a row that has such buttons alone; the age keeps its room, by its
     // visibility, and no other rule of the sheet touches the visibility of an age.
     expect(all.filter((one) => one.selector.endsWith(".row-age") && "visibility" in one.decls).map((rule) => [rule.selector, rule.media, rule.decls])).toEqual([
-      [".row:focus-within:has(> .row-actions) .row-age", null, { "visibility": "hidden" }],
-      [".row:hover:has(> .row-actions) .row-age", HOVER, { "visibility": "hidden" }]]);
-    expect(all.filter((one) => one.selector.includes(".row-actions") && !one.selector.endsWith(".row-actions")).map((rule) => rule.selector))
-      .toEqual([".row:focus-within:has(> .row-actions) .row-age", ".row:hover:has(> .row-actions) .row-age"]);
+      [".row:focus-within:has(> .row-actions) .row-age", null, { "visibility": "hidden", "transition": "none" }],
+      [".row:hover:has(> .row-actions) .row-age", HOVER, { "visibility": "hidden", "transition": "none" }]]);
+    // The third rule of an age with such buttons names its step alone (above), and no visibility.
+    expect(all.filter((one) => one.selector.includes(".row-actions") && !one.selector.endsWith(".row-actions")).map((rule) => [rule.selector, Object.keys(rule.decls)]))
+      .toEqual([[".row:focus-within:has(> .row-actions) .row-age", ["visibility", "transition"]], [".row:has(> .row-actions) .row-age", ["transition"]],
+        [".row:hover:has(> .row-actions) .row-age", ["visibility", "transition"]]]);
     // A dimmed row dims every text of it, a mark in its tone among them: its
     // rule has a tone's weight and stands after the tones'. A tone's rule
     // stands after the rule whose colour it changes.
