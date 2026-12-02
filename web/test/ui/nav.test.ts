@@ -8,7 +8,7 @@ import { cleanHistoryState, pushRoute } from "../../src/core/app/routes";
 import type { HistoryPort, HistoryState } from "../../src/core/app/routes";
 import { NoticeBoard } from "../../src/core/notice";
 import { Frame } from "../../src/ui/Frame";
-import { Nav } from "../../src/ui/Nav";
+import { Nav, NavToggle } from "../../src/ui/Nav";
 import { TestClock } from "../support/clock";
 import { readText } from "../support/node";
 import { all, byTestId, expand, textOf } from "../support/vnode";
@@ -138,6 +138,64 @@ describe("the navigation", () => {
     const root = shell.indexOf('data-testid="app"');
     expect(root).toBeGreaterThan(-1);
     expect(shell.slice(root)).toMatch(/^[^\n]*>\n\s*\{framed && <Nav /);
+  });
+});
+
+// J102 (the owner's ruling of 2026-12-02): one control at the head of the
+// list hides the navigation at the page's side and shows it again. The
+// choice and its keeping are core's (navPane.ts, with its tests); how the
+// root without the navigation is laid out is the sheet's
+// (theNavigationHiddenGivesItsColumnToTheListAndTheDetailFrom700 of
+// test/policy/sheets.test.ts); and a browser holds the whole of it
+// (theNavigationIsHiddenShownAndRememberedFromTheListsHead of
+// e2e/navpane.spec.ts). Here: the control, where the frame puts it, and
+// what the root says.
+describe("the navigation's control (J102)", () => {
+  const notices = new NoticeBoard(new TestClock(0));
+
+  it("theControlIsAnIconButtonUnderItsNameThatSaysWhichWayTheChoiceStands", () => {
+    const turned: number[] = [];
+    const [shown] = expand(NavToggle({ shown: true, onToggle: () => turned.push(1) })) as [El];
+    expect([shown.tag, shown.props["data-testid"], shown.props["aria-label"], shown.props["aria-pressed"]]).toEqual(["button", "nav-toggle", "Sidebar", "true"]);
+    expect(all([shown], (e) => e.props["data-icon"] === "sidebar")).toHaveLength(1);
+    (shown.props.onClick as (event: unknown) => void)({ detail: 1 });
+    expect(turned).toEqual([1]);
+    const [hidden] = expand(NavToggle({ shown: false, onToggle: () => undefined })) as [El];
+    expect(hidden.props["aria-pressed"]).toBe("false");
+  });
+
+  it("theFramePutsItAtTheEndOfTheListsBarBesideTheHeadingOnEveryRouteFrom700", () => {
+    const toggle = NavToggle({ shown: true, onToggle: () => undefined });
+    for (const layout of ["two", "three"] as const) {
+      for (const name of ["stream", "history", "fleet", "health", "settings"] as const) {
+        const drawn = expand(Frame({ notices, layout, route: { name }, freshness: null, navToggle: toggle })) as El[];
+        const bar = all([byTestId(drawn, "list")], (e) => e.props.class === "bar")[0]!;
+        // The heading says which root is shown, and the control stands after it, among the bar's actions.
+        expect(bar.children.map((child) => (child as El).props.class), layout + " " + name).toEqual(["root-title", "bar-actions"]);
+        expect(all([bar], (e) => e.props["data-testid"] === "nav-toggle"), layout + " " + name).toHaveLength(1);
+        expect(all(drawn, (e) => e.props["data-testid"] === "nav-toggle"), "one control in the page").toHaveLength(1);
+      }
+    }
+    // The list's heading carries the stream's count, so the head says which section is shown and how much of it waits, with the navigation hidden or not.
+    const stream = expand(Frame({ notices, layout: "two", route: { name: "stream" }, freshness: null, navToggle: toggle, streamTitle: "Inbox 4 \u00B7 2 on clio" })) as El[];
+    expect(textOf(byTestId(stream, "stream-title"))).toBe("Inbox 4 \u00B7 2 on clio");
+    // With none handed in, as in one column, the bar is the heading alone.
+    const one = expand(Frame({ notices, layout: "one", route: { name: "stream" }, freshness: null })) as El[];
+    expect(all(one, (e) => e.props["data-testid"] === "nav-toggle" || e.props.class === "bar-actions")).toEqual([]);
+  });
+
+  it("theRootOffersItFrom700SaysTheChoiceAndReadsItBeforeTheMount", () => {
+    const shell = readText("src/ui/App.tsx"), start = readText("src/main.tsx");
+    expect(shell).toContain("const turnNav = (): void => nav.turn(layout.value);");
+    expect(shell).toContain("const navHidden = navHiddenIn(layout.value, signalOf(nav.hidden).value);");
+    expect(shell).toContain("const navToggle = framed && navChoiceOffered(layout.value)\n    && <NavToggle shown={!navHidden} onToggle={turnNav} />;");
+    expect(shell).toContain('data-nav={framed && navHidden ? "hidden" : undefined}');
+    // The navigation is the one tree in every layout still: hidden, it is in the page and the sheet does not draw it.
+    expect(shell).toContain("{framed && <Nav current={rootOf(shown)}");
+    // Read once, with the theme, before anything is drawn; and from the page's own database, since no source may use the browser's synchronous storage.
+    expect(start.indexOf("await nav.start();")).toBeGreaterThan(start.indexOf("await theme.start();"));
+    expect(start.indexOf("await nav.start();")).toBeLessThan(start.indexOf("render(<App "));
+    expect(start).toContain("const nav = new NavPane({ read: () => navHiddenKept(db), keep: (hidden) => keepNavHidden(db, hidden) });");
   });
 });
 

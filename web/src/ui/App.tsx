@@ -65,6 +65,8 @@ import type { InboxApp } from "../core/app/inboxApp";
 import { KeyReader } from "../core/app/keyMap";
 import type { KeyAction } from "../core/app/keyMap";
 import { layoutFor } from "../core/app/layout";
+import { navChoiceOffered, navHiddenIn } from "../core/app/navPane";
+import type { NavPane } from "../core/app/navPane";
 import type { Layout } from "../core/app/layout";
 import { badges, focusesHeading, plainClick, rootOf, rootStep, titleCount } from "../core/app/nav";
 import type { Root } from "../core/app/nav";
@@ -92,7 +94,7 @@ import { hearWorker } from "../ports";
 import { Frame } from "./Frame";
 import { FreshnessLine } from "./FreshnessLine";
 import { Icon } from "./Icon";
-import { Nav } from "./Nav";
+import { Nav, NavToggle } from "./Nav";
 import { signalOf } from "./cells";
 import { HealthScreen } from "./health/HealthScreen";
 import { ReviewScreen } from "./health/ReviewScreen";
@@ -119,6 +121,8 @@ export interface AppProps {
   app: InboxApp;
   // The theme on the page, started before the mount. Settings' screen shows its choice and changes it.
   theme: ThemeController;
+  // The navigation's choice, shown or hidden (J102), started before the mount as the theme is.
+  nav: NavPane;
   // The page's one notice board (the look's addendum, 4.9). The frame draws
   // its notice under the freshness line; a screen gives it what has no home of its own.
   notices: NoticeBoard;
@@ -136,7 +140,7 @@ function routeOf(pathname: string): Route {
   return parseRoute(pathname) ?? { name: "stream" };
 }
 
-export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
+export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProps) {
   const route = useSignal<Route>(routeOf(location.pathname));
   // What the entry's state holds, as it may be trusted (routes.ts): the
   // identifiers of the screen and, for a screen pushed over an item, its word.
@@ -416,6 +420,14 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
     inspecting.value = !inspecting.value;
   };
   const inspectorSwitch: InspectorSwitch = { offered: () => inspectorOffered(layout.value, route.value.name, fits.value), toggle: turnInspector };
+  // The navigation at the page's side, shown or hidden (J102; core's
+  // navPane.ts): the device's own choice, read before the mount as the
+  // theme is and kept at each turn, and the page is right without it. The
+  // control at the head of the list turns it wherever the navigation stands
+  // at the side, which is from 700; in one column the choice is not
+  // offered, changes nothing and is not turned. It has no key of its own:
+  // the three lists have theirs, and the palette, whatever the choice.
+  const turnNav = (): void => nav.turn(layout.value);
   // The row of the stream the keys act on, as the stream's screen says: the
   // inspector follows it where the detail shows no item.
   const selected = useSignal<string | null>(null);
@@ -826,10 +838,20 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
   // lets go of it for good. The palette is handed the screen in front under
   // the key map's name, whose keys' actions it lists.
   const standing = over === null ? null : over.drawn(covered.value || !framed);
+  // The navigation is hidden where John chose so and it stands at the page's
+  // side (navHiddenIn): the root says so, by which the sheet gives its column
+  // to the list and the detail and draws neither the navigation nor the
+  // pane under it (base.css). The navigation is in the page all the same,
+  // the one tree in every layout. Its control stands at the head of the
+  // list, which every route draws from 700, and says which way the choice
+  // stands.
+  const navHidden = navHiddenIn(layout.value, signalOf(nav.hidden).value);
+  const navToggle = framed && navChoiceOffered(layout.value)
+    && <NavToggle shown={!navHidden} onToggle={turnNav} />;
   return (
-    <div class="app" data-testid="app" data-phase={phase} data-layout={layout.value} data-route={shown} data-covered={covered.value ? "true" : undefined} data-type={type.value} data-inspector={inspector === false ? undefined : "true"}>
+    <div class="app" data-testid="app" data-phase={phase} data-layout={layout.value} data-route={shown} data-covered={covered.value ? "true" : undefined} data-type={type.value} data-inspector={inspector === false ? undefined : "true"} data-nav={framed && navHidden ? "hidden" : undefined}>
       {framed && <Nav current={rootOf(shown)} badges={badges(counts, signalOf(app.alarms).value.length)} onGo={go} />}
-      {framed && <Frame notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} streamTitle={streamTitle} history={historyList} health={healthDetail} review={reviewOver} settings={settingsDetail} item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} />}
+      {framed && <Frame notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} streamTitle={streamTitle} history={historyList} health={healthDetail} review={reviewOver} settings={settingsDetail} item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} navToggle={navToggle} />}
       {/* A pairing screen has no pane: it is a scroller of its own, which takes the whole of the root. */}
       {pairing && <PairScreen app={app} freshness={freshness} />}
       {standing?.sheet === "keys" && <KeyMapSheet opener={standing.opener} onClose={() => void over?.shut()} />}

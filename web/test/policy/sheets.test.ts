@@ -924,6 +924,30 @@ describe("base.css", () => {
     expectDecls(base, ".strip:empty", { "border": "0", "padding": "0", "pointer-events": "none" });
   });
 
+  // The navigation hidden (J102): from 700 the root that says so is the list
+  // and the detail, the list at its own token's width and the detail the
+  // rest, with no column for the navigation; neither the navigation nor the
+  // pane under it is drawn; and with the inspector, its column stands at the
+  // detail's end as ever. Nothing under 700 reads the attribute, so the bar
+  // at a phone's foot stands whatever the device keeps; and the rules change
+  // the grid and what is drawn, and nothing else.
+  it("theNavigationHiddenGivesItsColumnToTheListAndTheDetailFrom700", () => {
+    const TWO = "(min-width: 700px)", THREE = "(min-width: 1100px)";
+    const hidden = rules(base).filter((rule) => rule.selector.includes("data-nav"));
+    expect(hidden.map((rule) => [rule.selector, rule.media, rule.decls])).toEqual([
+      ['.app[data-nav="hidden"]', TWO, { "grid-template": '"list detail" minmax(0, 1fr) / var(--w-list) minmax(0, 1fr)' }],
+      ['.app[data-nav="hidden"] > .nav', TWO, { "display": "none" }],
+      ['.app[data-nav="hidden"] > .col--side', TWO, { "display": "none" }],
+      ['.app[data-nav="hidden"][data-inspector="true"]', THREE, { "grid-template": '"list detail inspector" minmax(0, 1fr) / var(--w-list) minmax(0, 1fr) var(--w-inspector)' }],
+    ]);
+    // The list is as wide as it is with the navigation shown: the same token in both grids.
+    expect(decl(base, ".app", "grid-template", TWO)).toContain("var(--w-list) minmax(0, 1fr)");
+    // The rules stand after the grid's own of 700 and of 1,100, whose selectors weigh less or the same.
+    const order = rules(base).map((rule) => rule.selector + "@" + String(rule.media));
+    expect(order.indexOf('.app[data-nav="hidden"]@' + TWO)).toBeGreaterThan(order.indexOf('.app[data-inspector="true"]@' + THREE));
+    expect(order.indexOf('.app[data-nav="hidden"] > .nav@' + TWO)).toBeGreaterThan(order.indexOf(':root[data-keyboard="open"] .nav@' + TWO));
+  });
+
   // The inspector's pane (S11; the fleet plan's ruling E31). Its column is
   // one rule of the base's, under the base's own 1,100 condition and on the
   // root's attribute: that rule changes the grid's columns and nothing else,
@@ -935,8 +959,10 @@ describe("base.css", () => {
   // fills, and adds it.
   it("theInspectorIsAFourthColumnOfTheRootsGridAndItsSheetHoldsLayoutAlone", () => {
     const THREE = "(min-width: 1100px)";
+    // One rule more since J102, for the root that draws no navigation at its side: the same column, in the grid that has none for the navigation (below).
     const column = rules(base).filter((rule) => rule.selector.includes("data-inspector"));
-    expect(column.map((rule) => [rule.selector, rule.media, Object.keys(rule.decls)])).toEqual([['.app[data-inspector="true"]', THREE, ["grid-template"]]]);
+    expect(column.map((rule) => [rule.selector, rule.media, Object.keys(rule.decls)])).toEqual([
+      ['.app[data-inspector="true"]', THREE, ["grid-template"]], ['.app[data-nav="hidden"][data-inspector="true"]', THREE, ["grid-template"]]]);
     const template = column[0]!.decls["grid-template"]!;
     // The same two rows and the same three columns as the root has from 1,100, and one column more, at the inspector's token.
     expect(template).toBe(decl(base, ".app", "grid-template", THREE)!.replace(/ detail"/g, ' detail inspector"') + " var(--w-inspector)");

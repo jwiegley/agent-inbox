@@ -5872,6 +5872,64 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   waits (`queued`) are still core's (`src/core/stream/row.ts`,
   `rowActions.ts`), though the list draws no such row.
 
+### The navigation hidden, since J102
+
+John's ruling J102 (2026-12-02): "make it so that I can collapse that
+leftmost pane and then just have two panes: the inbox on the left and the
+selected item on the right. Otherwise, it just wastes valuable horizontal
+real estate."
+
+- **One control hides the navigation's column, and shows it again.** From
+  700 the navigation stands at the page's side, a rail of icons up to
+  1,099 and from 1,100 the head of the sidebar over the pane that holds
+  what a root puts there. An icon button at the end of the list's bar
+  (`nav-toggle`, named `Sidebar`, `aria-pressed` while the navigation is
+  shown; `NavToggle` of `src/ui/Nav.tsx`) hides that whole column, rail or
+  sidebar alike: one choice, one mechanism. The root then says
+  `data-nav="hidden"`, and the sheet gives the grid to the list and the
+  detail, the list at its own width and the detail the rest, and draws
+  neither the navigation nor the pane under it (`base.css`). The
+  navigation is in the page all the same, the one tree in every layout.
+- **The list's head says where he is.** The bar the control stands in
+  holds the heading of the root that is shown, which on the Inbox carries
+  the stream's count (`Inbox 4`), so nothing was added for it. There is no
+  second navigation: the other roots are reached by showing the navigation
+  again, and the three lists by their keys (`G` then `I`, `R` or `F`,
+  Cmd-1 to Cmd-3) and by the palette besides. With the navigation hidden
+  the Fleet's four entries of the sidebar are not drawn either; the
+  Fleet's list holds every section itself.
+- **The choice is the device's, and the first drawing has it.** It is one
+  record of the page's database, `nav-hidden` in the store `settings`,
+  beside John's settings and apart from them, kept only while the
+  navigation is hidden (`src/core/store/navChoice.ts`). It is read once,
+  with the theme, before the page is mounted (`NavPane` of
+  `src/core/app/navPane.ts`, `src/main.tsx`), so a page loaded with the
+  navigation hidden never draws it first. The coordinator asked for the
+  browser's `localStorage`; the sources' policy P1 has no source use the
+  browser's synchronous storage (`test/policy/sources.test.ts`), and the
+  design keeps every choice in the database (7.3), so it is kept there. A
+  database that cannot be read or written keeps none: the navigation is
+  shown, and a choice made holds for the page's life. The record goes
+  with the other stores when a pairing ends.
+- **Nothing changes on a phone.** Under 700 the navigation is the bar at
+  the foot: the control is not drawn, the choice is not read, and the root
+  never says it.
+- **Not built: a key.** `[` is free on every screen, but a key is a row of
+  the key map and an entry of the palette, each asked of the map on every
+  screen, a phone's among them, where the entry would do nothing.
+- **Held by** the cases of `test/core/app/navPane.test.ts` (the choice,
+  its keeping and a store that fails; the record beside the settings);
+  `theNavigationHiddenGivesItsColumnToTheListAndTheDetailFrom700` of
+  `test/policy/sheets.test.ts`; the three cases of "the navigation's
+  control (J102)" in `test/ui/nav.test.ts`; and in the browser, in the two
+  desktop projects, `theNavigationIsHiddenShownAndRememberedFromTheListsHead`
+  of `e2e/navpane.spec.ts`, which hides it, reads the list at the window's
+  edge as wide as it was and the detail to the window's other edge, loads
+  the page again and reads the same, does so at 800 wide where the
+  navigation is a rail, reads the bar at the foot under 700, and shows it
+  again; with `onAPhoneTheNavigationStandsAtTheFootAndHasNoSuchControl` in
+  the two phone projects.
+
 ### The Inbox page since J82
 
 John's ruling J82 (2026-11-29): the Inbox page holds only what is current
