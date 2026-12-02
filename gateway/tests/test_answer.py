@@ -451,9 +451,12 @@ def test_an_item_that_left_its_hold_before_it_fell_due_is_sent_nothing(tmp_path)
 # The switches, before the item.
 
 @pytest.mark.parametrize("cause", ["no_copy", "paused"])
-def test_no_approved_router_copy_pauses_answers_to_cards_and_to_a_steward_by_its_own_path(tmp_path, cause):
+def test_no_approved_router_copy_pauses_answers_to_cards_and_takes_a_stewards_all_the_same(tmp_path, cause):
     # Amended for the whole-branch review's F16: a steward answer is typed through the copy on the `conductor` path,
     # so it meets that path's check at the call, as every other conductor-route write does (§12.7 check 3, C3.3).
+    # Amended again for John's J99 (2026-12-01): a steward's question is no longer refused for want of the copy,
+    # `Answers paused on conductor until you approve the refresh`, a line he could not act on: the gateway types
+    # that answer itself (C8.17), so the call takes it and holds it.
     ctx, d, _ = setup(tmp_path)
     if cause == "no_copy":
         ctx.copy = None
@@ -467,14 +470,15 @@ def test_no_approved_router_copy_pauses_answers_to_cards_and_to_a_steward_by_its
             got = await r.json()
             assert (r.status, got["error"]["code"], got["error"]["reason"]) == (
                 503, "router_drift", "Answers paused on router until you approve the refresh.")
-            r = await post_to(c, d, "stq:nix-steward:nix-4", choice="A", display_digest=digest)
+            r = await post_to(c, d, "stq:nix-steward:nix-4", choice="A", display_digest=digest,
+                              answer_id="6a1d2c3b-4e5f-4a6b-8c7d-9e0f1a2b3c4d")
             got = await r.json()
-            assert (r.status, got["error"]["code"], got["error"]["args"], got["error"]["reason"]) == (
-                503, "router_drift", {"path": "conductor"}, "Answers paused on conductor until you approve the refresh.")
+            assert (r.status, got["op"], got["receipt"]["state"]) == (202, "answer", "held")
     run(go())
-    assert ctx.db.execute("SELECT count(*) FROM holds").fetchone()[0] == 0
-    assert ctx.db.execute("SELECT count(*) FROM answers").fetchone()[0] == 0
-    assert get_item(ctx.db, "stq:nix-steward:nix-4")["state"] == "open"
+    assert ctx.db.execute("SELECT count(*) FROM holds").fetchone()[0] == 1          # the steward's alone
+    assert [row["target"] for row in ctx.db.execute("SELECT target FROM answers")] == ["stq:nix-steward:nix-4"]
+    assert get_item(ctx.db, "stq:nix-steward:nix-4")["state"] == "held"
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "open"
 
 
 def test_a_paused_conductor_path_leaves_answers_to_cards_alone(tmp_path):
