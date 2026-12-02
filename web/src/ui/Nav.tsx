@@ -10,6 +10,7 @@ import { routePath } from "../core/app/routes";
 import * as L from "../core/lines";
 import { Icon } from "./Icon";
 import { Badge } from "./look/Badge";
+import { Button } from "./look/Button";
 
 export interface NavProps {
   // The root whose entry is current; null where the page shows no root.
@@ -66,4 +67,19 @@ export function Nav(props: NavProps): VNode {
       </ul>
     </nav>
   );
+}
+
+export interface NavToggleProps {
+  // Whether the navigation is shown at the page's side.
+  shown: boolean;
+  // Hides it, or shows it again.
+  onToggle: () => void;
+}
+
+// The button that hides the navigation at the page's side and shows it again
+// (J102), for the end of the list's bar: an icon button of the look under
+// its own name, which says which way the choice stands. The page draws it
+// only where the navigation stands at the side, from 700.
+export function NavToggle({ shown, onToggle }: NavToggleProps): VNode {
+  return <Button variants={["icon", "quiet"]} icon="sidebar" name={L.sidebar} pressed={shown} testid="nav-toggle" onClick={onToggle} />;
 }

@@ -1276,6 +1276,9 @@ export const couldNotCopy = "Could not copy.";
 // Lines.swift. The control that shows and hides the inspector.
 export const inspector = "Inspector";
 
+// J102. The control at the head of the list that hides the navigation at the page's side, and shows it again.
+export const sidebar = "Sidebar";
+
 // Lines.swift. The Fleet's search field.
 export const search = "Search";
 

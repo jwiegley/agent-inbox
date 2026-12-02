@@ -875,7 +875,7 @@ describe("the app's root (3.2, 4.15)", () => {
   // The freshness line is the frame's on a paired page, and the pairing
   // screen's otherwise, which places it at its top: once, wherever it is.
   it("theFreshnessLineIsHandedToTheFrameAndToThePairingScreen", () => {
-    expect(shell).toContain("<Frame notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} streamTitle={streamTitle} history={historyList} health={healthDetail} review={reviewOver} settings={settingsDetail} item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} />");
+    expect(shell).toContain("<Frame notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} streamTitle={streamTitle} history={historyList} health={healthDetail} review={reviewOver} settings={settingsDetail} item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} navToggle={navToggle} />");
     expect(shell).toContain("{pairing && <PairScreen app={app} freshness={freshness} />}");
     expect(shell.match(/freshness=\{freshness\}/g)).toHaveLength(2);
     expect(shell.match(/<FreshnessLine /g)).toHaveLength(1);
@@ -893,7 +893,7 @@ describe("the app's root (3.2, 4.15)", () => {
   // The theme's controller goes to Settings' screen, which holds its setting
   // (test/ui/settings.test.ts); the frame is handed none of it.
   it("theThemeIsHandedToSettingsScreen", () => {
-    expect(shell).toContain("export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {");
+    expect(shell).toContain("export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProps) {");
     expect(shell.match(/theme=\{theme\}/g)).toHaveLength(1);
     expect(shell).toContain("<SettingsScreen app={app} session={session} theme={theme} hidden={covered.value} now={now} timeZone={timeZone} dispatch={dispatch} />");
     expect(readText("src/ui/Frame.tsx")).not.toMatch(/\btheme\b|ThemeSetting|ThisDevice/);
@@ -907,7 +907,7 @@ describe("the app's root (3.2, 4.15)", () => {
     const main = readText("src/main.tsx");
     expect(main.match(/new NoticeBoard\(/g)).toHaveLength(1);
     expect(main).toMatch(/const notices = new NoticeBoard\(\{ setTimeout: [^\n]*, clearTimeout: [^\n]* \}\);\n/);
-    expect(main).toContain("render(<App app={app} theme={theme} notices={notices} screen={screen} now={now} timeZone={timeZone} />, root);");
+    expect(main).toContain("render(<App app={app} theme={theme} nav={nav} notices={notices} screen={screen} now={now} timeZone={timeZone} />, root);");
     expect(main.indexOf("new NoticeBoard(")).toBeLessThan(main.indexOf("render(<App "));
   });
 });

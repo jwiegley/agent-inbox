@@ -201,6 +201,7 @@ const constants: [string, string][] = [
   ["copied", "Copied"],
   ["couldNotCopy", "Could not copy."],
   ["inspector", "Inspector"],
+  ["sidebar", "Sidebar"],
   ["search", "Search"],
   ["back", "Back"],
   ["paneOpenElsewhere", "The terminal view is open in another window."],

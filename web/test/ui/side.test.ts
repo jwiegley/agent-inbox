@@ -1058,7 +1058,7 @@ describe("the Fleet's screen is wired to core and holds no rule (Q24)", () => {
     expect(shell).toContain("const inFrontNow = (): KeyFronted | null => frontOf(route.value.name, streamKeys.current, itemKeys.current,");
     expect(shell).toContain("{ fleet: fleetKeys.current, top: sideKeys.current, screen: sideScreenOf(entry.value), layout: layout.value },\n    { history: historyKeys.current, health: plainKeys.current, settings: plainKeys.current, review: reviewKeys.current });");
     expect(shell).toContain("keys={fleetKeys}");
-    expect(shell).toContain("fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} />}");
+    expect(shell).toContain("fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} navToggle={navToggle} />}");
   });
 });
 
@@ -1197,7 +1197,7 @@ describe("the details are wired to core and hold no rule (Q24)", () => {
     // Each is also told which item it stands over, as core says (itemUnder; the fix wave's X10).
     expect(shell.match(/push=\{push\} over=\{overHere\} onBack=\{back\} under=\{itemUnder\(route\.value, inFront\.value\)\} pinned=\{pinned\} keys=\{sideKeys\} \/>;/g)).toHaveLength(3);
     expect(shell).toContain('if (route.value.name === "fleet") push({ name: "fleet" }, state);\n    else pushOver(state);');
-    expect(shell).toContain("item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} />}");
+    expect(shell).toContain("item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} navToggle={navToggle} />}");
     expect(shell).toContain("over={pushOver} side={side} onBack={back} onGone={toStream}");
     // An item's screen draws the side screen the page hands it in its own place, the pane's among them, and nothing of its own there.
     expect(itemScreen).toContain('if (covering !== null) return <>{typeof props.side === "function" && props.side(props.pinned)}</>;');

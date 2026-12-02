@@ -156,6 +156,11 @@ export interface FrameProps {
   // the inspector is offered, for the bar of the frame's own detail pane;
   // nothing elsewhere.
   inspectorToggle?: ComponentChildren;
+  // The button that hides the navigation at the page's side and shows it
+  // again (J102), which the app draws from 700, for the end of the list's
+  // bar, beside the heading that says which root is shown; nothing in one
+  // column.
+  navToggle?: ComponentChildren;
 }
 
 // The routes whose screen stands in the detail (section 8's table); every other route's stands in the list.
@@ -189,7 +194,7 @@ function Pane(props: { which: "side" | "list" | "detail"; testid: string; head?:
   );
 }
 
-export function Frame({ notices, layout, route, freshness, failed, strip, stream, streamTitle, item, fleet, history, health, review, settings, side, fleetNav, inspector, inspectorToggle }: FrameProps): VNode {
+export function Frame({ notices, layout, route, freshness, failed, strip, stream, streamTitle, item, fleet, history, health, review, settings, side, fleetNav, inspector, inspectorToggle, navToggle }: FrameProps): VNode {
   // The heading of the route's root, by the label its entry in the navigation
   // shows. The pairing route is no root's, and has none. The stream's root
   // has its own test id, and after its name what follows the name in the
@@ -272,10 +277,13 @@ export function Frame({ notices, layout, route, freshness, failed, strip, stream
   const listed = route.name === "stream" || route.name === "item" ? stream : onFleet ? fleet : onHistory ? history : null;
   // The bar of the frame's own detail pane holds the inspector's button, at its end, where the app handed one.
   const toggles = inspectorToggle !== undefined && inspectorToggle !== null && inspectorToggle !== false;
+  // The list's bar: the heading, and at its end the navigation's button, where the app handed one.
+  const hides = navToggle !== undefined && navToggle !== null && navToggle !== false;
+  const listHead = hides ? <>{heading}<div class="bar-actions">{navToggle}</div></> : heading;
   return (
     <>
       {layout === "three" && <Pane which="side" testid="sidebar">{onFleet ? fleetNav : null}</Pane>}
-      <Pane key="list" which="list" testid="list" head={heading} pinned={pinned}>
+      <Pane key="list" which="list" testid="list" head={listHead} pinned={pinned}>
         {listed}
       </Pane>
       {whole !== null ? wholePane(whole, band) : (

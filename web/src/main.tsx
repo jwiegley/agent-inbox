@@ -15,6 +15,7 @@
 import "./styles/tokens.css";
 import { render } from "preact";
 import { InboxApp } from "./core/app/inboxApp";
+import { NavPane } from "./core/app/navPane";
 import { ScreenHolder } from "./core/app/over";
 import { codeFromLocation } from "./core/app/pairLink";
 import { parseRoute, replaceWithPath } from "./core/app/routes";
@@ -23,6 +24,7 @@ import { storeCouldNotBeRead } from "./core/lines";
 import { faultReport } from "./core/net/sync";
 import { NoticeBoard } from "./core/notice";
 import { openDb } from "./core/store/db";
+import { keepNavHidden, navHiddenKept } from "./core/store/navChoice";
 import { SettingsStore } from "./core/store/settings";
 import { isBundleId } from "./core/wire/ids";
 import { makeInboxPolicy } from "./policy";
@@ -108,6 +110,9 @@ async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<v
   // scheme, since nothing synchronous may hold the choice (7.3, 6.1).
   const theme = new ThemeController(browserThemePort(document), new SettingsStore(db));
   await theme.start();
+  // The choice of the navigation, shown or hidden (J102), is read with it, so that the first drawing has it.
+  const nav = new NavPane({ read: () => navHiddenKept(db), keep: (hidden) => keepNavHidden(db, hidden) });
+  await nav.start();
   const now = (): number => Date.now();
   const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
   // What the page shows now, which only its screens know (9.3): the app asks
@@ -164,7 +169,7 @@ async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<v
 
   // The one notice board of the page: the frame draws its line, and a screen shows on it what has no home of its own.
   const notices = new NoticeBoard({ setTimeout: setTimer, clearTimeout: clearTimer });
-  render(<App app={app} theme={theme} notices={notices} screen={screen} now={now} timeZone={timeZone} />, root);
+  render(<App app={app} theme={theme} nav={nav} notices={notices} screen={screen} now={now} timeZone={timeZone} />, root);
   document.addEventListener("visibilitychange", () => app.setVisible(document.visibilityState === "visible"));
   // A page restored from the back-forward cache was frozen with its stream,
   // and that stream is not to be trusted: the app is told the page was
