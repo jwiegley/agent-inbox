@@ -5497,7 +5497,12 @@ are gone.
   drawing reads (`theListsOrderIsToldTheSessionAsTheDrawingIsCommittedAndOnlyWhenItIsAnother`
   of `test/ui/stream.test.ts`); and that order stays as last said while
   no list is drawn, as in one pane while an item's screen is in front.
-  From the
+  That the stream's page goes on answering with an arrival under NEW, a
+  blocking item and nothing opened beside it is held for ten seconds by
+  `theStreamWithAnArrivalAndNothingOpenedStaysAnsweringForTenSeconds` of
+  `e2e/stable.spec.ts`, in every project and in Firefox
+  (`e2e/firefox/firefox.config.ts`, which runs the suite's specs in a
+  desktop Firefox as the four projects run them). From the
   item shown the pass goes to the row under it, and after the last to the
   first that is left. The item shown keeps its place for that though the
   stream has it no more, as it has an item no longer once a write to it is
