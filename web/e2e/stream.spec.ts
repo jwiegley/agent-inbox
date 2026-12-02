@@ -2616,12 +2616,15 @@ test("aDelayedAnswerKeepsTheRowsButtonsBusyUntilItLands", async ({ page, profile
     await expect(page.getByTestId("strip-undo")).toBeVisible();
     await page.waitForTimeout(NOTHING_SENT_MS);
     expect(answers(), "hera has not answered the answer that is held back").toEqual([]);
-    await expect(strip.locator("progress"), "the bar of a hold that hera has not named").toHaveCount(0);
+    // The bar stands whole from the tap, hera having named no hold, so that the strip is as tall at its first drawing as it is through the hold (Strip.tsx, `holdBar`).
+    const bar = strip.locator("progress");
+    await expect(bar, "the bar of a hold that hera has not named").toBeVisible();
+    expect(await bar.evaluate((drawn: HTMLProgressElement) => [drawn.value, drawn.max]), "whole, at the length of the setting's hold").toEqual([HOLD_S * 1_000, HOLD_S * 1_000]);
     await expect(row, "the row of an answer on its way").toHaveCount(0);
   } finally {
     await held.release();
   }
-  // It has landed: the strip reads the answer still, now with the bar of its hold, and then hera's record of it.
+  // It has landed: the strip reads the answer still, its bar now the hold's own, and then hera's record of it.
   await expect.poll(answers, { message: "hera's answer once the answer was let go", timeout: WRITE_WAIT_MS }).toEqual([202]);
   await expect(strip.locator("progress")).toBeVisible();
   await expect(line).toHaveText("Answered A \u00B7 dev-prose");
