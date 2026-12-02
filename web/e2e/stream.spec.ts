@@ -104,6 +104,10 @@ const LATER = "dev-menu (later)";
 const SECOND_WORD_MS = 12_000;
 // The least height a test gives its window while it makes the list longer than its scroller.
 const LEAST_WINDOW_PX = 240;
+// The most turns of the wheel a test makes to bring such a list to its top, and how long the list must stand
+// where it is after a turn to be read as still.
+const WHEEL_TURNS_MOST = 8;
+const WHEEL_STILL_MS = 250;
 // A tag that names no item, the line the page then shows, and the browser's own line for hera's 404.
 const NO_SUCH_TAG = "0000000000000000";
 const NO_ITEM_LINE = "No item for that link.";
@@ -2280,7 +2284,20 @@ test("aDigitWritesFromTheStreamOnlyWithTheFocusInTheSelectedRowAndTheRowInView",
   const box = await scrollerOf(page).boundingBox();
   if (box === null) throw new Error("the list is not drawn");
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.wheel(0, -4 * size.height);
+  // One turn of the wheel scrolls a list by no more than about a page of it in Firefox, however long the turn (seen
+  // 2026-12-02: 145 px of a box of 191 for a turn of 3,600), and by the whole turn in the other engines. So the wheel
+  // is turned until the list stands at its top, each turn awaited by what it does to the list and then until the list
+  // stands still, so that no turn's scroll comes after the digits below.
+  for (let turns = 0, at = await offset(); at > 0; turns += 1) {
+    expect(turns, "the turns of the wheel that bring the list to its top").toBeLessThan(WHEEL_TURNS_MOST);
+    await page.mouse.wheel(0, -4 * size.height);
+    await expect.poll(offset, "the list wheeled toward its top").toBeLessThan(at);
+    for (let read = await offset(); ; read = at) {
+      await page.waitForTimeout(WHEEL_STILL_MS);
+      at = await offset();
+      if (at === read) break;
+    }
+  }
   await expect.poll(offset, "the list wheeled to its top").toBe(0);
   expect(await standsInTheList(page, lower), "the selected row, wheeled away").toBe("out");
   await expect(lowerControl).toBeFocused();

@@ -38,6 +38,9 @@ import {
 const NOTICE_GONE_MS = 10_000;
 // How long the strip has to empty once its Undo was pressed: the outcome's own time, and the settle after it.
 const STRIP_GONE_MS = 20_000;
+// How many seconds a page is asked for, one question a second, and how long each answer may take, in the case that holds the page to answering.
+const STAYS_S = 10;
+const ANSWERS_MS = 3_000;
 // How long a pane is left to show that an answer undone inside its hold of HOLD_S seconds was never typed.
 const AFTER_UNDO_MS = 6_000;
 // How long a case of this file may take: the fleet's own times, a card's and a pass's, more than once.
@@ -541,6 +544,50 @@ test("anAnswerOnTheItemsScreenShowsTheNextItemAndASecondPressAnswersNothing", as
   } finally {
     settleMenu();
   }
+});
+
+// The page stays answering (the coordinator's word of 2026-12-02 13:22: a
+// WebKit at a desktop's size, on the live site, drew the list with its NEW
+// section and then answered nothing, its main thread busy). The stream is
+// open on a device of the test's own, with no item opened, so that the place
+// beside the list is empty where there is one; a blocking question arrives
+// after the list's first drawing and stands under NEW. For ten seconds from
+// then, second by second, the page answers a question put to it within
+// ANSWERS_MS, its body holds words, the row stands, and nothing was written
+// to the console or thrown. In every project.
+test("theStreamWithAnArrivalAndNothingOpenedStaysAnsweringForTenSeconds", async ({ fresh, guard }, info) => {
+  test.setTimeout(STABLE_TEST_MS);
+  await answerMenuInThePane();
+  openForm("dev-menu");
+  const typed = typedIn("dev-prose");
+  await new Promise((resolve) => setTimeout(resolve, SECOND_WORD_MS));
+  const { page } = await ownDevice(fresh, 0);
+  await expect(question(page, "dev-menu")).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(page.getByTestId("item")).toHaveCount(0);
+  const asked = "ask:" + declare("dev-prose", ["--ask", "Keep the page answering for " + info.project.name + "?", ...KEEP_OR_NOT]);
+  scan();
+  const arrival = rowOf(page, asked);
+  await expect(arrival).toBeVisible({ timeout: ROW_WAIT_MS });
+  expect((await drawn(page)).at(-1), "the arrival is the list's last row, under NEW").toEqual({ id: asked, section: "new" });
+  // What the page says of itself, or `null` where it has not answered in ANSWERS_MS.
+  const asks = (): Promise<{ words: number; rows: number; row: boolean } | null> => Promise.race([
+    page.evaluate((id) => ({ words: document.body.innerText.trim().length, rows: document.querySelectorAll('[data-testid="row"]').length,
+      row: document.querySelector('[data-testid="row"][data-item="' + id + '"]') !== null }), asked),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), ANSWERS_MS)),
+  ]);
+  for (let second = 0; second <= STAYS_S; second += 1) {
+    const said = await asks();
+    expect(said, "the page answers, " + String(second) + " s after the arrival").not.toBeNull();
+    expect([said !== null && said.words > 0, said !== null && said.rows > 0, said?.row], "the page holds its list, " + String(second) + " s after the arrival").toEqual([true, true, true]);
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+  }
+  await expect(page.getByTestId("item"), "nothing was opened by itself").toHaveCount(0);
+  expect([guard.errors, guard.console], "nothing thrown, and nothing written to the console").toEqual([[], []]);
+  // The question is answered from its row, so that it stands for no later test.
+  await waitedOut(page, LIST_SETTLE_MS);
+  await arrival.hover();
+  await rowButton(arrival, "answer:A").click();
+  await typedOnce("dev-prose", typed, KEPT);
 });
 
 // J104 and J91, the coordinator's ruling of 2026-12-02: "the pane he is
