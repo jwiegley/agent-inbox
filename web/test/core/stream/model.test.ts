@@ -224,21 +224,6 @@ describe("the stream's model: the plan's cases", () => {
     expect(model.orderedIds).toEqual([b.id, c.id, a.id, e.id, d.id]);
   });
 
-  it("holdingKeepsWhatJohnSees", () => {
-    const a = mk(1, "blocking", 3, "hera"), b = mk(2, "rest", 9, "hera"), n1 = mk(6, "blocking", 1, "hera"), n2 = mk(7, "rest", 1, "hera");
-    model.update([a, b], counts, null, NO_MARKS);
-    model.setHolding(true, "touch");
-    model.update([b, n1, n2], counts, null, NO_MARKS);                    // a left; two arrived
-    expect(model.displayedIds).toEqual([b.id]);                           // the departure applied at once, the arrivals wait
-    expect(model.orderedIds).toEqual([n1.id, n2.id, b.id]);               // the newest first, each in its place
-    expect(model.view.get().pill).toBe("1 new blocking \u2191");
-    expect([...model.departedSince(1)]).toEqual([a.id]);
-    model.setHolding(true, "scroll"); model.setHolding(false, "touch");
-    expect(model.displayedIds).toEqual([b.id]);                           // any holder holds
-    model.setHolding(false, "scroll");
-    expect([model.displayedIds, model.view.get().pill]).toEqual([[n1.id, n2.id, b.id], null]);
-  });
-
   it("filtersNeverHideSilently", async () => {
     model.update([mk(1, "blocking", 3, "hera"), mk(2, "blocking", 4, "andoria-08"), mk(3, "rest", 5, "hera")], counts, null, NO_MARKS);
     model.setFilter({ kinds: [], host: "andoria-08", group: null, steward: null, topic: null, riskyOnly: false });
@@ -291,25 +276,6 @@ describe("StreamModelTests.swift", () => {
     expect(view(m).filter).toBeNull();
   });
 
-  // Only the arrival is held; the change shows at once, and orderedIds is the true order.
-  it("holdingKeepsWhatJohnSees", () => {
-    const m = modelOf();
-    m.setHolding(true);
-    const items = basicItems();
-    const first = items[0];
-    if (first === undefined) throw new Error("the sample stream-basic is empty");
-    const changed: Item = { ...first, rev: 2, ask: "Changed?" };
-    const late: Item = { ...changed, id: "qna:0a0a0a0a0a0a", tag: "0a0a0a0a0a0a0a0a" };
-    m.update([changed, ...items.slice(1), late], countsNow(), basicHealth(), marks({}));
-    expect(shownItem(m, first.id)?.rev).toBe(2);
-    expect(view(m).pill).toBe("1 new blocking \u2191");
-    expect(m.displayedIds).not.toContain("qna:0a0a0a0a0a0a");
-    expect(m.orderedIds).toContain("qna:0a0a0a0a0a0a");
-    m.releaseHeld();
-    expect(shownItem(m, first.id)?.rev).toBe(2);
-    expect(view(m).pill).toBeNull();
-    expect(m.displayedIds).toContain("qna:0a0a0a0a0a0a");
-  });
 });
 
 describe("StreamModelContractTests.swift", () => {
@@ -395,10 +361,6 @@ describe("StreamModelContractTests.swift", () => {
     expect(rows(view(m).sections.notices)).toEqual([NEW_PAGE, ...NOTICES, "clio:page:00112233445566778899aabbccddeeff"]);
     expect(m.orderedIds).not.toContain("qna:4a5b6c7d8e9f");
     expect(m.orderedIds).not.toContain("qna:e1e2e3e4e5e6");
-    const held = modelOf();
-    held.setHolding(true);
-    update(held, [...basicItems(), later]);
-    expect(view(held).pill).toBe("1 new \u2191");
   });
 
   // The Swift's notSentHeadsEachRunThatHasAnyAndIsNoItem, under J82's rule:
@@ -536,165 +498,27 @@ describe("StreamModelContractTests.swift", () => {
 
   // Holding (S5.7): only arrivals are held
 
-  it("arrivalsInTheRestAloneReadNew", () => {
-    const m = modelOf();
-    m.setHolding(true);
-    const two = [arrival("page:0123456789abcdef0123456789abcdef", NEW_PAGE), arrival("chat:48d63b54-1793914207", NEW_CHAT)];
-    update(m, [...basicItems(), ...two]);
-    expect(view(m).pill).toBe("2 new \u2191");
-    expect(m.displayedIds).not.toContain(NEW_PAGE);
-    expect(m.displayedIds).not.toContain(NEW_CHAT);
-    update(m, [...basicItems(), ...two, arrival("qna:2b3b5c56de32", "qna:0c0c0c0c0c0c")]);
-    expect(view(m).pill).toBe("1 new blocking \u2191");
-    m.setHolding(false);
-    expect(view(m).pill).toBeNull();
-    expect(m.displayedIds).toEqual(expect.arrayContaining([NEW_PAGE, NEW_CHAT, "qna:0c0c0c0c0c0c"]));
-  });
-
-  // The pass and the pager take orderedIds, so it holds nothing back: it is the order a model that never held would show.
-  it("theTrueOrderHasTheHeldArrivalsInPlaceAndTheShownOrderLacksThem", () => {
-    const m = modelOf();
-    m.setHolding(true);
-    const arrivals = [arrival("qna:2b3b5c56de32", "qna:0c0c0c0c0c0c", { since: NEWEST }), arrival("page:0123456789abcdef0123456789abcdef", NEW_PAGE, { since: NEWEST })];
-    update(m, [...basicItems(), ...arrivals]);
-    expect(m.orderedIds).toEqual(modelOf({ items: [...basicItems(), ...arrivals] }).orderedIds);
-    // What was asked last stands first in its section: the question at the head of the list, the notice at the head of the notices.
-    expect([m.orderedIds[0], m.orderedIds[m.orderedIds.indexOf(NEW_PAGE) + 1]]).toEqual(["qna:0c0c0c0c0c0c", "page:0123456789abcdef0123456789abcdef"]);
-    expect([m.displayedIds, view(m).pill]).toEqual([modelOf().orderedIds, "1 new blocking \u2191"]);
-    m.releaseHeld();
-    expect([m.displayedIds, view(m).pill]).toEqual([m.orderedIds, null]);
-  });
-
-  it("whileHoldingADepartureAndTheDevicesOwnMarksApplyAtOnceWithTheNewNumbers", () => {
-    const m = modelOf();
-    m.setHolding(true);
-    const fewer: Counts = { unread: 9, blocking: 5, rest: 4, badge: 4, check: 0, unreachable: { clio: 2 }, questions: 5, chats: 2, notices: 2 };
-    const own = marks({ sending: ["qna:4a5b6c7d8e9f"], notSent: { blocking: 2 } });
-    update(m, changing("qna:2b3b5c56de32", { stream: null }), { counts: fewer, local: own });
-    const left = modelOf().orderedIds.filter((id) => id !== "qna:2b3b5c56de32" && id !== "qna:4a5b6c7d8e9f");
-    expect([m.displayedIds, m.orderedIds]).toEqual([left, left]);
-    expect([rows(view(m).sections.questions)[0], view(m).pill]).toEqual(["notSent:2", null]);
-    // Only the row that left the stream departed; the device's own answer took the other away.
-    expect(departed(m)).toEqual(new Set(["qna:2b3b5c56de32"]));
-    expect(numbers(view(m))).toEqual(["Inbox 9 \u00B7 2 on clio", "QUESTIONS 5", "CHATS 2", "NOTICES 2"]);
-  });
-
-  // Hera takes the item of a write of this device's out of the stream,
-  // `held`, while its hold lasts, a Mark read's as an answer's; an Undo gives
-  // it back. It is the device's own mark lifted, so its row comes back in
-  // place at once though the list holds, the mark lifted before the item came
-  // back or with it, and whether the list held when it left or not. An item
-  // that left with no mark of the device's on it, and comes back, is still an
-  // arrival.
-  it("whileHoldingARowHeraHeldForTheDevicesOwnWriteComesBackAtOnce", () => {
-    const notice = "page:0123456789abcdef0123456789abcdef", poll = "qna:2b3b5c56de32";
-    const marked = marks({ sending: [notice] });
-    // Held, as hera gives it while the hold lasts (an item settled out of the stream is let go).
-    const held = (): Item[] => changing(notice, { stream: null, state: "held" });
-    for (const holdingWhenItLeft of [false, true]) {
-      const m = modelOf();
-      m.setHolding(holdingWhenItLeft);
-      update(m, basicItems(), { local: marked });
-      update(m, held(), { local: marked });
-      m.setHolding(true);
-      update(m, held());
-      update(m, changing(poll, { stream: null }));
-      update(m, basicItems());
-      expect([m.displayedIds, view(m).pill], "holding when it left: " + holdingWhenItLeft)
-        .toEqual([modelOf().orderedIds.filter((id) => id !== poll), "1 new blocking \u2191"]);
-    }
-  });
-
-  // Once a write of this device's has applied, its mark lifted and its item
-  // settled out of the stream, a later return of the item, as a Mark read's
-  // after its hours, is an arrival while the list holds, not the device's own
-  // mark lifted. While its item is still `held` or `sending`, it is kept, as
-  // for an Undo.
-  it("whileHoldingAnItemWhoseWriteAppliedComesBackAsAnArrival", () => {
-    const notice = "page:0123456789abcdef0123456789abcdef";
-    const marked = marks({ sending: [notice] });
-    const m = modelOf();
-    update(m, basicItems());
-    m.setHolding(true);
-    update(m, changing(notice, { stream: null, state: "held" }), { local: marked });
-    update(m, changing(notice, { stream: null, state: "held" }));
-    expect(m.awaitingReturn, "held: kept, its Undo may give it back").toEqual(new Set([notice]));
-    update(m, changing(notice, { stream: null, state: "marked_read" }));
-    expect(m.awaitingReturn).toEqual(new Set());
-    update(m, basicItems());
-    expect(m.displayedIds).toEqual(modelOf().orderedIds.filter((id) => id !== notice));
-    expect(view(m).pill).not.toBeNull();
-    m.setHolding(false);
-    expect([m.displayedIds, view(m).pill]).toEqual([modelOf().orderedIds, null]);
-  });
-
-  // The stream holds its arrivals while any holder holds, a finger on the
-  // list or the list scrolled away from its top; a holder that lets go
-  // releases nothing while another still holds, and the last to let go
-  // releases them.
-  it("arrivalsAreHeldWhileAnyHolderHolds", () => {
-    const m = modelOf();
-    update(m, changing("qna:2b3b5c56de32", { stream: null }));
-    m.setHolding(true, "window A");
-    m.setHolding(true, "window B");
-    update(m, basicItems());
-    expect(view(m).pill).toBe("1 new blocking \u2191");
-    m.setHolding(false, "window B");
-    expect(view(m).pill, "window A still holds").toBe("1 new blocking \u2191");
-    m.setHolding(false, "window B");
-    expect(view(m).pill).toBe("1 new blocking \u2191");
-    m.setHolding(false, "window A");
-    expect([view(m).pill, m.displayedIds]).toEqual([null, modelOf().orderedIds]);
-  });
-
-  // A row the `sending` mark took away comes back in place at once when the
-  // mark is lifted (Undo, or a refusal): it never left the stream. An item
-  // that left the stream and comes back is an arrival, held like any other.
-  it("whileHoldingALiftedSendingMarkReturnsItsRowAndAReturnToTheStreamIsHeld", () => {
-    const m = modelOf();
-    m.setHolding(true);
-    update(m, changing("qna:2b3b5c56de32", { stream: null }), { local: marks({ sending: ["qna:4a5b6c7d8e9f"] }) });
-    update(m, basicItems());
-    expect(m.displayedIds).toEqual(modelOf().orderedIds.filter((id) => id !== "qna:2b3b5c56de32"));
-    expect(m.orderedIds).toEqual(modelOf().orderedIds);
-    expect([view(m).pill, departed(m).size]).toEqual(["1 new blocking \u2191", 0]);
-    m.setHolding(false);
-    expect([m.displayedIds, view(m).pill]).toEqual([modelOf().orderedIds, null]);
-  });
-
-  // A change to an item shown is no arrival: its row shows the new version at once, in its own place.
-  it("whileHoldingAChangedItemShowsItsNewVersionInItsOwnRow", () => {
-    const m = modelOf();
-    m.setHolding(true);
-    const changed = changing("qna:9f3c0d1e2a4b", { rev: 2, ask: "Restart it now?" });
-    update(m, [...changed, arrival("qna:2b3b5c56de32", "qna:0c0c0c0c0c0c")]);
-    const shown = view(m).sections.questions.flatMap((row) => (row.type === "item" && row.item.id === "qna:9f3c0d1e2a4b" ? [row.item] : []));
-    expect(shown.map((one) => [one.rev, one.ask])).toEqual([[2, "Restart it now?"]]);
-    expect([m.displayedIds, view(m).pill, departed(m).size]).toEqual([modelOf().orderedIds, "1 new blocking \u2191", 0]);
-  });
-
   // The departures of an update are the rows shown when it came whose items
-  // left the stream in it. A row the filter hides, a held arrival and a row
-  // the `sending` mark took away were not shown, so their leaving names
-  // nothing; each update names only its own.
+  // left the stream in it. A row the filter hides and a row the `sending`
+  // mark took away were not shown, so their leaving names nothing; each
+  // update names only its own.
   it("departedNamesOnlyTheShownRowsWhoseItemsLeftTheStreamInTheLastUpdate", () => {
     const m = modelOf();
     m.setFilter(f({ host: "andoria-08" }));
     // qna:7d0e4b1c9a2f is on hera, so the filter hides its row.
     update(m, without("qna:7d0e4b1c9a2f", "qna:9f3c0d1e2a4b"));
-    expect([departed(m), m.displayedIds]).toEqual([new Set(["qna:9f3c0d1e2a4b"]), ["qna:4a5b6c7d8e9f"]]);
-    m.setHolding(true);
+    expect([departed(m), m.orderedIds]).toEqual([new Set(["qna:9f3c0d1e2a4b"]), ["qna:4a5b6c7d8e9f"]]);
+    // The `sending` mark takes the one row left: its item is in the stream still, and nothing departed.
     const sending = marks({ sending: ["qna:4a5b6c7d8e9f"] });
-    const late = arrival("qna:4a5b6c7d8e9f", "qna:0e0e0e0e0e0e");
-    update(m, [...without("qna:7d0e4b1c9a2f", "qna:9f3c0d1e2a4b"), late], { local: sending });
-    expect([departed(m).size, m.displayedIds, view(m).pill]).toEqual([0, [], "1 new blocking \u2191"]);
-    // The answer is applied, and the arrival is closed elsewhere before John saw it.
+    update(m, without("qna:7d0e4b1c9a2f", "qna:9f3c0d1e2a4b"), { local: sending });
+    expect([departed(m).size, m.orderedIds]).toEqual([0, []]);
+    // The answer is applied: the item leaves the stream, and no row of it was shown then.
     update(m, without("qna:7d0e4b1c9a2f", "qna:9f3c0d1e2a4b", "qna:4a5b6c7d8e9f"), { local: sending });
-    expect([departed(m).size, view(m).pill]).toEqual([0, null]);
+    expect(departed(m).size).toBe(0);
     m.setFilter(null);
     update(m, without("qna:7d0e4b1c9a2f", "qna:9f3c0d1e2a4b", "qna:4a5b6c7d8e9f", "stq:nix-steward:nix-4"));
     expect(departed(m)).toEqual(new Set(["stq:nix-steward:nix-4"]));
-    expect(m.displayedIds).not.toContain("stq:nix-steward:nix-4");
+    expect(m.orderedIds).not.toContain("stq:nix-steward:nix-4");
   });
 
   // The screen reads every update's departures since the generation it last
@@ -734,8 +558,7 @@ describe("StreamModelContractTests.swift", () => {
   });
 
   // An item that leaves the stream and comes back before the screen reads has
-  // not left it, whether it shows again at once or waits behind the pill as
-  // an arrival.
+  // not left it.
   it("aDepartureThatComesBackBeforeTheScreenReadsIsNone", () => {
     const m = modelOf();
     const read = view(m).generation;
@@ -743,25 +566,19 @@ describe("StreamModelContractTests.swift", () => {
     update(m, elsewhere);
     update(m, basicItems());
     expect(m.departedSince(read)).toEqual(new Set());
-    expect(m.displayedIds).toContain("qna:9f3c0d1e2a4b");
-    m.setHolding(true);
-    update(m, elsewhere);
-    update(m, basicItems());
-    expect([m.departedSince(read).size, view(m).pill]).toEqual([0, "1 new blocking \u2191"]);
-    expect(m.displayedIds).not.toContain("qna:9f3c0d1e2a4b");
+    expect(m.orderedIds).toContain("qna:9f3c0d1e2a4b");
   });
 
   // The rows' items in the stream's true order, pinned id by id, since
   // orderedIds is the rows' own ids and comparing the two held whatever the
   // order: the questions, the chats, then the notices, each newest first
-  // with its unreachable group's items last; a held arrival in its place
-  // though it is not displayed; and the filter's rows alone.
+  // with its unreachable group's items last; an arrival in its place; and
+  // the filter's rows alone.
   it("theRowsItemsAreTheStreamsTrueOrder", () => {
     const m = modelOf();
     expect([m.rows.map((one) => one.id), m.orderedIds]).toEqual([ORDER, ORDER]);
-    m.setHolding(true);
     update(m, [...basicItems(), arrival("qna:2b3b5c56de32", "qna:0c0c0c0c0c0c", { since: NEWEST })]);
-    expect([m.rows.map((one) => one.id), m.displayedIds]).toEqual([["qna:0c0c0c0c0c0c", ...ORDER], ORDER]);
+    expect([m.rows.map((one) => one.id), m.orderedIds]).toEqual([["qna:0c0c0c0c0c0c", ...ORDER], ["qna:0c0c0c0c0c0c", ...ORDER]]);
     m.setFilter(f({ host: "andoria-08" }));
     expect(m.rows.map((one) => one.id)).toEqual(["qna:9f3c0d1e2a4b", "qna:4a5b6c7d8e9f"]);
   });
@@ -774,10 +591,10 @@ describe("StreamModelContractTests.swift", () => {
     const clio = ["qna:c1c2c3c4c5c6", "page:00112233445566778899aabbccddeeff"];
     const open = new Set(["unreachable-questions-clio", "unreachable-notices-clio"]);
     const none = new Set<string>();
-    expect(m.displayedIds).toEqual(expect.arrayContaining(clio));
-    expect(m.keyedIds(none)).toEqual(m.displayedIds.filter((id) => !clio.includes(id)));
-    expect(m.keyedIds(open)).toEqual(m.displayedIds);
-    expect(m.keyedIds(new Set(["unreachable-notices-clio"]))).toEqual(m.displayedIds.filter((id) => id !== "qna:c1c2c3c4c5c6"));
+    expect(m.orderedIds).toEqual(expect.arrayContaining(clio));
+    expect(m.keyedIds(none)).toEqual(m.orderedIds.filter((id) => !clio.includes(id)));
+    expect(m.keyedIds(open)).toEqual(m.orderedIds);
+    expect(m.keyedIds(new Set(["unreachable-notices-clio"]))).toEqual(m.orderedIds.filter((id) => id !== "qna:c1c2c3c4c5c6"));
     // J from the last question before clio's group: the chats' first row
     // while the group is closed, clio's item once it is open; K back from the
     // chats' first row likewise.
@@ -792,78 +609,14 @@ describe("StreamModelContractTests.swift", () => {
     expect(m.keyTarget("next", "page:0123456789abcdef0123456789abcdef", none)).toBeNull();
   });
 
-  it("theNewestHeldUpdateIsTheOneShown", () => {
-    const m = modelOf();
-    m.setHolding(true);
-    update(m, [...basicItems(), arrival("qna:2b3b5c56de32", "qna:0c0c0c0c0c0c")]);
-    expect(view(m).pill).toBe("1 new blocking \u2191");
-    const page = arrival("page:0123456789abcdef0123456789abcdef", NEW_PAGE);
-    update(m, [...basicItems(), page]);
-    expect(view(m).pill).toBe("1 new \u2191");
-    update(m, basicItems());
-    expect(view(m).pill).toBeNull();
-    update(m, [...basicItems(), page]);
-    m.releaseHeld();
-    expect(m.displayedIds).toContain(NEW_PAGE);
-    expect(m.displayedIds).not.toContain("qna:0c0c0c0c0c0c");
-    expect(view(m).pill).toBeNull();
-  });
-
-  it("releasingShowsWhatIsHeldAndKeepsHolding", () => {
-    const m = modelOf();
-    m.setHolding(true);
-    update(m, [...basicItems(), arrival("qna:2b3b5c56de32", "qna:0c0c0c0c0c0c")]);
-    m.releaseHeld();
-    expect(m.displayedIds).toContain("qna:0c0c0c0c0c0c");
-    expect(view(m).pill).toBeNull();
-    const shown = m.displayedIds;
-    update(m, [...basicItems(), arrival("qna:2b3b5c56de32", "qna:0c0c0c0c0c0c"), arrival("qna:9f3c0d1e2a4b", "qna:0d0d0d0d0d0d")]);
-    expect([view(m).pill, m.displayedIds]).toEqual(["1 new blocking \u2191", shown]);
-    m.releaseHeld();
-    m.releaseHeld();
-    expect(m.displayedIds).toContain("qna:0d0d0d0d0d0d");
-    expect(view(m).pill).toBeNull();
-    // Arrivals that left before the next hold are gone: holding again and letting go shows the newest update.
-    m.setHolding(false);
-    update(m, basicItems());
-    m.setHolding(true);
-    m.setHolding(false);
-    expect([m.displayedIds, view(m).pill]).toEqual([modelOf().orderedIds, null]);
-  });
-
-  // A filter set while holding narrows the rows shown and the true order alike; the bar counts the rows shown.
-  it("aFilterWhileHoldingNarrowsTheShownRowsAndTheTrueOrder", () => {
-    const m = modelOf();
-    m.setHolding(true);
-    update(m, [...basicItems(), arrival("qna:4a5b6c7d8e9f", "qna:0e0e0e0e0e0e")]);
-    m.setFilter(f({ host: "andoria-08" }));
-    expect([m.displayedIds, view(m).pill]).toEqual([["qna:9f3c0d1e2a4b", "qna:4a5b6c7d8e9f"], "1 new blocking \u2191"]);
-    expect(m.orderedIds).toEqual(["qna:9f3c0d1e2a4b", "qna:0e0e0e0e0e0e", "qna:4a5b6c7d8e9f"]);
-    expect(view(m).filterBar).toBe("Filtered: andoria-08 \u00B7 9 hidden (5 blocking) \u00B7 Clear");
-    m.setHolding(false);
-    expect(m.displayedIds).toEqual(["qna:9f3c0d1e2a4b", "qna:0e0e0e0e0e0e", "qna:4a5b6c7d8e9f"]);
-    expect(view(m).filterBar).toBe("Filtered: andoria-08 \u00B7 9 hidden (5 blocking) \u00B7 Clear");
-  });
-
-  it("anArrivalOnAnUnreachableHostIsHeldAndJoinsItsGroup", () => {
-    const m = modelOf();
-    m.setHolding(true);
-    const late = arrival("qna:c1c2c3c4c5c6", "qna:0f0f0f0f0f0f", { since: "2026-11-07T21:30:00.000Z" });
-    update(m, [...basicItems(), late]);
-    expect([view(m).pill, rows(view(m).sections.questions).at(-1)]).toEqual(["1 new blocking \u2191", "clio:qna:c1c2c3c4c5c6"]);
-    expect(m.orderedIds).toContain("qna:0f0f0f0f0f0f");
-    expect(m.displayedIds).not.toContain("qna:0f0f0f0f0f0f");
-    m.setHolding(false);
-    expect(rows(view(m).sections.questions).at(-1)).toBe("clio:qna:0f0f0f0f0f0f,qna:c1c2c3c4c5c6");
-  });
 });
 
 describe("the stream's model: this client's own", () => {
   it("aNewModelShowsNothingAndNoNumber", () => {
     const m = new StreamModel(() => T0);
-    expect(view(m)).toEqual({ sections: { questions: [], chats: [], notices: [] }, pill: null, title: "Inbox",
+    expect(view(m)).toEqual({ sections: { questions: [], chats: [], notices: [] }, title: "Inbox",
       headers: { questions: "QUESTIONS", chats: "CHATS", notices: "NOTICES" }, filter: null, filterBar: null, generation: 0 });
-    expect([m.orderedIds, m.rows, m.displayedIds, m.isHolding, m.awaitingReturn.size, m.departedSince(0).size]).toEqual([[], [], [], false, 0, 0]);
+    expect([m.orderedIds, m.rows, m.departedSince(0).size]).toEqual([[], [], 0]);
     expect(m.keyTarget("open", null, new Set())).toBeNull();
   });
 
@@ -885,15 +638,11 @@ describe("the stream's model: this client's own", () => {
     expect(tellings(() => m.expireFilter(T0 + FILTER_IDLE_MS - 1))).toBe(0);
     expect(tellings(() => m.expireFilter(T0 + FILTER_IDLE_MS))).toBe(1);
     expect(tellings(() => m.expireFilter(T0 + 2 * FILTER_IDLE_MS))).toBe(0);
-    expect(tellings(() => m.setHolding(true))).toBe(0);
-    expect(m.isHolding).toBe(true);
+    // An arrival is one change more, shown with the update that brings it (J91: the model holds nothing back).
     expect(tellings(() => update(m, [...basicItems(), arrival("qna:2b3b5c56de32", "qna:0c0c0c0c0c0c")]))).toBe(1);
-    expect(tellings(() => m.releaseHeld())).toBe(1);
-    expect(tellings(() => m.releaseHeld())).toBe(0);
+    expect(m.orderedIds).toContain("qna:0c0c0c0c0c0c");
     expect(tellings(() => update(m, [...basicItems(), arrival("qna:2b3b5c56de32", "qna:0d0d0d0d0d0d")]))).toBe(1);
-    expect(tellings(() => m.setHolding(false))).toBe(1);
-    expect(tellings(() => m.setHolding(false))).toBe(0);
-    expect([m.isHolding, view(m).generation]).toEqual([false, 3]);
+    expect(view(m).generation).toBe(3);
   });
 
   // A row is one of three, and its id says which: an item's own, a group's by its section and host, the outbox's one row.
@@ -909,9 +658,9 @@ describe("the stream's model: this client's own", () => {
 
   // J82: a section is of a kind and of no run. A chat hera marks blocking
   // stands with the chats, a question of the rest with the questions and a
-  // blocking notice with the notices; the pill and the filter's bar still
-  // count by the run, in whichever section the item shows.
-  it("theSectionIsTheKindsAndThePillAndTheBarCountBlockingByTheRun", () => {
+  // blocking notice with the notices; the filter's bar still counts by the
+  // run, in whichever section the item shows.
+  it("theSectionIsTheKindsAndTheBarCountsBlockingByTheRun", () => {
     const items = [...changing("chat:48d63b54-1793914207", { stream: "blocking" }).map((one) => (one.id === "qna:9f3c0d1e2a4b" ? { ...one, stream: "rest" } : one))];
     const m = modelOf({ items });
     expect(m.orderedIds).toEqual(ORDER);
@@ -920,13 +669,9 @@ describe("the stream's model: this client's own", () => {
     m.setFilter(f({ kinds: ["chat", "notice"] }));
     expect(view(m).filterBar).toBe("Filtered: CHAT, NOTICE \u00B7 7 hidden (6 blocking) \u00B7 Clear");
     m.setFilter(null);
-    m.setHolding(true);
+    // A chat that arrives blocking stands first among the chats, at once.
     const chat = arrival("chat:48d63b54-1793914207", NEW_CHAT, { stream: "blocking", since: NEWEST });
-    update(m, [...items, arrival("qna:2b3b5c56de32", "qna:0c0c0c0c0c0c", { stream: "rest" })]);
-    expect(view(m).pill).toBe("1 new \u2191");
     update(m, [...items, arrival("qna:2b3b5c56de32", "qna:0c0c0c0c0c0c", { stream: "rest" }), chat]);
-    expect(view(m).pill).toBe("1 new blocking \u2191");
-    m.setHolding(false);
     expect(rows(view(m).sections.chats)).toEqual([NEW_CHAT, ...CHATS]);
   });
 
@@ -952,72 +697,9 @@ describe("the stream's model: this client's own", () => {
     expect([view(m).generation, [...m.departedSince(0)]]).toEqual([DEPARTURES_KEPT + 2, []]);
   });
 
-  // A row hera took for a write of this device's is awaited only until it
-  // comes back into the stream: when it leaves again with no mark of the
-  // device's on it and comes back while the list holds, it is an arrival.
-  it("aRowThatCameBackIsAwaitedNoLonger", () => {
-    const notice = "page:0123456789abcdef0123456789abcdef";
-    const m = modelOf();
-    m.setHolding(true);
-    update(m, changing(notice, { stream: null, state: "held" }), { local: marks({ sending: [notice] }) });
-    expect(m.awaitingReturn).toEqual(new Set([notice]));
-    update(m, basicItems());                                            // the Undo gave it back
-    expect([m.displayedIds, view(m).pill, m.awaitingReturn.size]).toEqual([ORDER, null, 0]);
-    update(m, without(notice));
-    update(m, basicItems());
-    expect([m.displayedIds, view(m).pill]).toEqual([ORDER.filter((id) => id !== notice), "1 new \u2191"]);
-  });
-
-  // While the list does not hold, a row hera took is awaited only while the
-  // device's mark is on it, since every row shows then: once the mark has
-  // lifted, a hold that begins later takes its return for an arrival.
-  it("aRowTakenWhileTheListDidNotHoldIsAwaitedOnlyWhileItsMarkIsOn", () => {
-    const notice = "page:0123456789abcdef0123456789abcdef";
-    const held = (): Item[] => changing(notice, { stream: null, state: "held" });
-    const m = modelOf();
-    update(m, held(), { local: marks({ sending: [notice] }) });
-    expect(m.awaitingReturn).toEqual(new Set([notice]));
-    update(m, held());
-    expect(m.awaitingReturn).toEqual(new Set());
-    m.setHolding(true);
-    update(m, basicItems());
-    expect([m.displayedIds, view(m).pill]).toEqual([ORDER.filter((id) => id !== notice), "1 new \u2191"]);
-  });
-
-  // W7's Task 15 (M11): a snapshot may show an item settled out of the
-  // stream while the device's mark is still on it, since the flow lifts its
-  // mark only once its own call has ended. Until the mark lifts the write is
-  // not known here to have applied, so the item is held as the device's own.
-  // Where the mark then lifts on an item still settled, the write applied:
-  // the item is awaited no longer, and its later return, while the list
-  // holds, is an arrival. Where the mark lifts as the item comes back, as
-  // when hera refused the write, it is the device's own mark lifted, and the
-  // row is back in its place at once.
-  it("aSnapshotSettledWhileTheDevicesMarkIsOnIsHeldUntilTheMarkLifts", () => {
-    const notice = "page:0123456789abcdef0123456789abcdef";
-    const marked = marks({ sending: [notice] });
-    const settled = (): Item[] => changing(notice, { stream: null, state: "marked_read" });
-    const m = modelOf();
-    m.setHolding(true);
-    update(m, basicItems(), { local: marked });
-    update(m, settled(), { local: marked });
-    expect(m.awaitingReturn, "settled under the mark: held").toEqual(new Set([notice]));
-    update(m, settled());
-    expect(m.awaitingReturn, "the mark lifted on a settled item: let go").toEqual(new Set());
-    update(m, basicItems());
-    expect([m.displayedIds, view(m).pill]).toEqual([ORDER.filter((id) => id !== notice), "1 new \u2191"]);
-    // The mark lifts as the item comes back.
-    const refused = modelOf();
-    refused.setHolding(true);
-    update(refused, basicItems(), { local: marked });
-    update(refused, settled(), { local: marked });
-    update(refused, basicItems());
-    expect([refused.displayedIds, view(refused).pill, refused.awaitingReturn.size]).toEqual([ORDER, null, 0]);
-  });
-
   // What a filter's sheet offers its choices from (S5.5): the items of the
-  // newest update whatever the filter hides, in the stream's true order, the
-  // held arrivals among them and the items being sent left out, as the rows are.
+  // newest update whatever the filter hides, in the stream's true order, an
+  // arrival among them and the items being sent left out, as the rows are.
   it("theUnfilteredItemsAreTheTrueOrderWhateverTheFilterHides", () => {
     const m = modelOf();
     expect(m.unfiltered.map((one) => one.id)).toEqual(ORDER);
@@ -1027,8 +709,7 @@ describe("the stream's model: this client's own", () => {
     expect(m.unfiltered.map((one) => one.id)).toEqual(ORDER);
     m.setFilter(f({ kinds: ["no-such-kind"] }));
     expect([m.rows, m.unfiltered.map((one) => one.id)]).toEqual([[], ORDER]);
-    // An arrival held behind the pill is among them, as it is in the true order; an item being sent is not.
-    m.setHolding(true);
+    // An arrival is among them, as it is in the true order; an item being sent is not.
     update(m, [...basicItems(), arrival("page:0123456789abcdef0123456789abcdef", NEW_PAGE)], { local: marks({ sending: ["qna:2b3b5c56de32"] }) });
     expect(m.unfiltered.map((one) => one.id).sort()).toEqual([...ORDER.filter((id) => id !== "qna:2b3b5c56de32"), NEW_PAGE].sort());
     expect(new StreamModel(() => T0).unfiltered).toEqual([]);

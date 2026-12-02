@@ -351,7 +351,7 @@ describe("a row's writes are made on the row as it is drawn (U4)", () => {
     expect(screen.calls.map((call) => [call.op, call.id])).toEqual([["read", POSITRON]]);
     // The item is sending and its row leaves: the drawing that follows, the session's copies unchanged, holds the row no more.
     screen.draw();
-    expect([screen.model.displayedIds, screen.rowCopies.get(POSITRON)?.ask, screen.rows.item(POSITRON), screen.rows.grouped(POSITRON)]).toEqual([[SECOND], "Retry the shard on gpu-7?", null, false]);
+    expect([screen.model.orderedIds, screen.rowCopies.get(POSITRON)?.ask, screen.rows.item(POSITRON), screen.rows.grouped(POSITRON)]).toEqual([[SECOND], "Retry the shard on gpu-7?", null, false]);
     await screen.end();
     screen.pass(5_000);
     screen.rows.act(POSITRON, { type: "read" }, MENU);

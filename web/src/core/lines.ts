@@ -225,12 +225,12 @@ export function noticesHeader(n: number | null): string {
   return n === null ? "NOTICES" : "NOTICES " + n;
 }
 
-// C11.7; Lines.swift. The pill over held arrivals when any of them is blocking.
+// C11.7; Lines.swift. The native list's pill over held arrivals when any of them is blocking. The web list holds no arrival back and draws no pill (J91): the line is the contracts', kept to the letter.
 export function newBlocking(n: number): string {
   return n + " new blocking \u2191";
 }
 
-// C11.7; Lines.swift. The pill over held arrivals when none of them is blocking.
+// C11.7; Lines.swift. That pill when none of them is blocking; kept as the line above is.
 export function newArrivals(n: number): string {
   return n + " new \u2191";
 }

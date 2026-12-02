@@ -228,7 +228,7 @@ export const deletes = (f: ScriptedFetch): string[] => f.requests.filter((reques
 // The session's marks and rows, as arrays.
 export const sending = (b: Bench): string[] => [...b.session.local.get().sending];
 export const queued = (b: Bench): string[] => [...b.session.local.get().queued];
-export const displayed = (b: Bench): string[] => b.session.stream.displayedIds;
+export const displayed = (b: Bench): string[] => b.session.stream.orderedIds;
 export const generation = (b: Bench): number => b.session.stream.view.get().generation;
 
 // Every record of the store `name`, and the time log's records.
