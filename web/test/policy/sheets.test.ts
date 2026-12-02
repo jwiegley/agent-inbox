@@ -130,6 +130,13 @@ describe("base.css", () => {
   // The base (2.3, 2.4, 3.2, 11): the page that never scrolls, the type, the focus ring and the five classes.
   it("theBaseOfTheSheet", () => {
     expectDecls(base, "html", { "height": "100%", "overflow": "hidden", "background-color": "var(--bg)" });
+    // What an engine still draws of a control by itself is drawn in the accent, and selected text in the pane's two colours, a pair the tokens'
+    // test measures, both opaque in both themes: so a selection reads the same on every ground, whatever colour its text had (audit 3, row 11).
+    expectDecls(base, "html", { "accent-color": "var(--accent)" });
+    expect(rules(base).filter((rule) => rule.selector.endsWith("::selection")).map((rule) => [rule.selector, rule.media, rule.decls])).toEqual([
+      ["::selection", null, { "background-color": "var(--pane-sel)", "color": "var(--pane-fg)" }],
+      [".pane ::selection", null, { "background-color": "var(--pane-sel)" }],
+    ]);
     expectDecls(base, "body", {
       "height": "100%", "overflow": "hidden", "margin": "0", "background-color": "var(--bg)", "color": "var(--text)",
       "font-family": "var(--font-ui)", "font-size": "var(--fs-3)", "line-height": "1.45", "font-weight": "400",
@@ -260,6 +267,8 @@ describe("base.css", () => {
       "grid-template": '"nav list detail inspector" auto "side list detail inspector" minmax(0, 1fr) / var(--w-side) var(--w-list) minmax(0, 1fr) var(--w-inspector)',
     }, THREE);
     expectDecls(base, ".scroll", { "flex": "1", "min-height": "0", "overflow-y": "auto", "overscroll-behavior": "contain" });
+    // Where a scrollbar takes room the room is kept always: a list that first grows past its pane makes no row narrower (audit 3, row 14).
+    expectDecls(base, ".scroll", { "scrollbar-gutter": "stable" });
     expectDecls(base, ".scroll--last", { "padding-bottom": "var(--inset-b)" });
     expectDecls(base, ".bar", {
       "flex": "none", "display": "flex", "align-items": "center", "min-height": "3rem", "background-color": "var(--surface)",

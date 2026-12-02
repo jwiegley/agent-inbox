@@ -1490,7 +1490,7 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toMatch(/if \(covered\) \{\n\s+return \(\n\s+<div class="stream" data-testid="stream" data-covered="true" ref=\{list\}>\n\s+<div class="stream-cover">\n\s+<Button variants=\{\["row"\]\} testid="stream-cover" onClick=\{uncover\}>\{L\.listIdle\}<\/Button>/);
     expect(text).not.toMatch(/onPointerDown=\{uncover\}/);
     expect(rules(readText("src/styles/stream.css")).filter((rule) => rule.selector.includes("stream-cover")).map((rule) => [rule.selector, rule.decls])).toEqual([
-      [".stream-cover > .btn", { "min-height": "70vh", "justify-content": "center", "text-align": "center", "color": "var(--text-muted)" }]]);
+      [".stream-cover > .btn", { "min-height": "70dvh", "justify-content": "center", "text-align": "center", "color": "var(--text-muted)" }]]);
     expect(text).toMatch(/else if \(under\.filter !== view\.filter \|\| under\.purges !== purges \|\| \(under\.hidden && !hidden\)\) \{\n\s+stable\.reopen\(\);/);
     expect(text).toMatch(/const refresh = \(\): void => \{\n\s+stable\.reopen\(\);\n\s+refreshed\.value \+= 1;\n\s+list\.current\?\.closest\("\.scroll"\)\?\.scrollTo\(\{ top: 0 \}\);\n\s+\};/);
     expect(text).toContain('<Button variants={["quiet"]} testid="stream-refresh" onClick={refresh}>{L.refreshList}</Button>');
