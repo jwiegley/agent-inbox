@@ -971,8 +971,8 @@ class PiNative:
           `screen-unread`;
         - a dialog that is none of one question with a typed answer's row that holds nothing, tabs among them:
           `unknown`, `screen-unfit`, and the question is left to the director's card;
-        - a dialog whose question, header or a label the script's code does not hold verbatim: `unknown`,
-          `screen-unwitnessed`;
+        - a dialog whose question, header or a label the script's code does not hold, white space apart
+          (`readers.claudenative.witnessed`): `unknown`, `screen-unwitnessed`;
         - a dialog seen so for the first time, or another than the last look showed: `unknown`, `screen-once`;
         - the same dialog as the look before, under the same script and count of answers: `pending`, with the
           question as the screen draws it (`executors.claudebox.asked_on`), marked as read from the screen, its
