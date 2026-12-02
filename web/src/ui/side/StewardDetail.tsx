@@ -48,7 +48,9 @@ import type { ConductorRow } from "../../core/side/rows";
 import { openFleetChat } from "../../core/side/screens";
 import type { FleetShown } from "../../core/side/shown";
 import { signalOf } from "../cells";
+import { waitDrawn } from "../keys";
 import { Button } from "../look/Button";
+import type { Busy } from "../look/Button";
 import { Markdown } from "../markdown/Markdown";
 import { DetailFoot, DetailLine, DetailSection, SideFrame, useHeadingFocus, useShownNow, useSideKeys } from "./DetailParts";
 import type { SideProps } from "./DetailParts";
@@ -85,17 +87,19 @@ export function StewardStatus({ row }: { row: ConductorRow }): VNode {
 // word (`DetailPanels.digestWaits`): through that same moment, and for as
 // long as a Digest of this tab's is out for the steward, on its way or in
 // its hold, so that a Digest is sent once and one Undo is the whole of it;
-// and by `busy`, while a write of the detail's is under way. Its press is
-// handed on with its event, whose count core judges. The second button does
-// nothing more while its read is on its way.
-export function StewardDigests(props: { digest: DigestShown; waits: boolean; digestWaits: boolean; busy: boolean; origin: string;
+// and by `busy`, while a write of the detail's is under way. Where either
+// waits only for that moment, with no write and no Digest behind the wait
+// (`DetailPanels.digestSettles`), it is drawn as ready (Button.tsx,
+// `settling`). Its press is handed on with its event, whose count core
+// judges. The second button does nothing more while its read is on its way.
+export function StewardDigests(props: { digest: DigestShown; waits: boolean; digestWaits: Busy; busy: boolean; origin: string;
   onDigest: (event: MouseEvent) => void; onRead: () => void }): VNode {
   const { digest } = props;
   return (
     <DetailSection title={L.stewardDigest}>
       <div class="side-acts">
-        <Button testid="steward-digest" busy={props.digestWaits || props.busy} onClick={props.onDigest}>{L.stewardDigest}</Button>
-        <Button testid="steward-read-digest" busy={props.waits} disabled={digest.reading} onClick={props.onRead}>{L.readDigest}</Button>
+        <Button testid="steward-digest" busy={props.busy || props.digestWaits} onClick={props.onDigest}>{L.stewardDigest}</Button>
+        <Button testid="steward-read-digest" busy={props.waits && "settling"} disabled={digest.reading} onClick={props.onRead}>{L.readDigest}</Button>
       </div>
       {digest.text !== null && (
         <div class="item-context" data-testid="steward-digest-text">
@@ -121,7 +125,7 @@ export interface StewardDetailDrawnProps {
   // Digest that is out for the steward; and whether a write of the detail's is under way.
   panels: readonly DetailPanel[];
   waits: boolean;
-  digestWaits: boolean;
+  digestWaits: Busy;
   busy: boolean;
   hands: PanelHands;
   // Digest, given its press.
@@ -143,7 +147,7 @@ export function StewardDetailDrawn(props: StewardDetailDrawnProps): VNode {
   const { shown } = props;
   return (
     <SideFrame testid="steward-detail" steward={props.name} title={props.title} heading={props.heading} onBack={props.onBack} pinned={props.pinned}
-      foot={<DetailFoot chat={props.chat} waits={props.waits || props.busy} />} sheet={props.sheet}>
+      foot={<DetailFoot chat={props.chat} waits={waitDrawn(props.busy, props.waits)} />} sheet={props.sheet}>
       {shown.row !== null && (
         <DetailSection title={L.status}>
           <StewardStatus row={shown.row} />
@@ -247,7 +251,7 @@ export function StewardDetail(props: StewardDetailProps): VNode {
 
   return (
     <StewardDetailDrawn name={name} title={detailHeading(what, null)} shown={shown} line={line} panels={open.shown} waits={open.waits}
-      digestWaits={open.panels.digestWaits(name)} busy={open.busy} hands={open.hands} onDigest={digest} onReadDigest={readDigest} chat={chat} origin={location.origin}
+      digestWaits={open.panels.digestSettles(name) ? "settling" : open.panels.digestWaits(name)} busy={open.busy} hands={open.hands} onDigest={digest} onReadDigest={readDigest} chat={chat} origin={location.origin}
       onBack={props.onBack} heading={heading} pinned={props.pinned} sheet={open.sheet} />
   );
 }

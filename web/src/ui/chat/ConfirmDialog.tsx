@@ -47,7 +47,10 @@ export interface ConfirmationProps {
   ids: ConfirmationIds;
   // Which of a caller's questions this is, in the client's own word, where the caller has more than one; the body says it.
   prompt?: string;
-  // The act waits, as core says: it is drawn waiting and takes no press.
+  // The act waits, as core says, and takes no press. Every such wait is a
+  // settle time, begun as the question opened or as what it stands over
+  // moved (core/app/asked.ts; a chat's bottom): no write is behind it, and
+  // the act is drawn as ready meanwhile (Button.tsx, `settling`).
   waits: boolean;
   // The control that asked, which takes the focus back; without one, the browser's own return stands.
   opener?: HTMLElement | null;
@@ -65,7 +68,7 @@ export function Confirmation(props: ConfirmationProps): VNode {
   return (
     <Sheet kind="confirm" title={L.confirm} opener={props.opener ?? null} focus={props.ids.cancel} onClose={props.onCancel} actions={[
       <Button key="cancel" testid={props.ids.cancel} onClick={props.onCancel}>{L.cancel}</Button>,
-      <Button key="confirm" variants={["danger"]} testid={props.ids.action} busy={props.waits} onClick={props.onConfirm}>{props.action}</Button>,
+      <Button key="confirm" variants={["danger"]} testid={props.ids.action} busy={props.waits && "settling"} onClick={props.onConfirm}>{props.action}</Button>,
     ]}>
       <div data-testid={props.ids.root} data-prompt={props.prompt}>
         <p data-testid={props.ids.question}>{props.question}</p>

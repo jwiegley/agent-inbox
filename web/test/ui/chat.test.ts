@@ -466,7 +466,10 @@ describe("the chat's list", () => {
     press(byTestId(nodes, "send-again"));
     expect(done).toEqual(["again:" + john]);
     const held = region({ rows: new Map([[john, { undo: true, sendAgain: false }]]), waits: true });
-    expect([byTestId(held.nodes, "message-undo").props.disabled, withId(held.nodes, "send-again")]).toEqual([true, []]);
+    expect([byTestId(held.nodes, "message-undo").props.disabled, byTestId(held.nodes, "message-undo").props["data-settling"], withId(held.nodes, "send-again")]).toEqual([true, undefined, []]);
+    // A wait that is the list's settle time alone takes no press either, and is drawn as ready (Button.tsx, `settling`).
+    const settling = byTestId(region({ rows: new Map([[john, { undo: true, sendAgain: false }]]), waits: "settling" }).nodes, "message-undo");
+    expect([settling.props.disabled, settling.props["aria-busy"], settling.props["data-settling"]]).toEqual([true, "true", "true"]);
     // A folded message's Show more names that message, and one John opened is drawn whole.
     const folded = chatEntries(discussion, "UTC");
     expect(folded.filter((entry) => entry.type === "message" && entry.folded).map((entry) => entry.type === "message" && entry.message.message_id)).toEqual(["m-995"]);
@@ -517,7 +520,7 @@ describe("the chat's list", () => {
     // What the list's controls offer and whether they wait is asked in the drawing, of core's record, and the list is handed both as the record
     // gave them: its controls are drawn waiting by core's answer and nothing else (the fix wave's m23).
     expect(screen).toContain("const offered = controls.drawn(entries, strip, id);");
-    expect(screen).toContain("rows={offered.rows} waits={offered.waits}");
+    expect(screen).toContain('rows={offered.rows} waits={offered.settles ? "settling" : offered.waits}');
     expect(screen.match(/\bwaits=\{/g)).toEqual(["waits={", "waits={"]);
     expect(screen).toContain("<ConfirmDialog prompt={stood.prompt} waits={view.waits}");
     expect(screen).not.toMatch(/offersUndoOfHold|delivery\.resend/);
@@ -642,7 +645,7 @@ describe("the chat's pinned bottom", () => {
     const note = (word: string) => (): void => {
       done.push(word);
     };
-    const nodes = expand(ChatBottom({ view, replies: { words: [], disabled: false }, sending: false, tapWord: (word) => note("word:" + word), onSend: note("send"),
+    const nodes = expand(ChatBottom({ view, replies: { words: [], disabled: false, settling: false }, sending: false, tapWord: (word) => note("word:" + word), onSend: note("send"),
       onTyped: (text) => {
         done.push("typed:" + text);
         return text;
@@ -712,6 +715,10 @@ describe("the chat's pinned bottom", () => {
     // It is drawn waiting where core's view says that Send itself waits: the model has just joined a text to one the composer held (the fix wave's W7).
     expect(held(byTestId(bottom(viewOf({ draft: "x\ny", bottom: { type: "send" }, waits: true, sendWaits: true })).nodes, "send"))).toEqual([true, "true"]);
     expect(held(byTestId(bottom(viewOf({ draft: "x\ny", bottom: { type: "send" }, sendWaits: true })).nodes, "send"))).toEqual([true, "true"]);
+    // That wait is a settle time, with no send behind it, and Send is drawn as ready through it; while a send is under way it is drawn waiting.
+    const settles = (view: ChatView, sending: boolean = false): unknown => byTestId(bottom(view, { sending }).nodes, "send").props["data-settling"];
+    expect([settles(viewOf({ draft: "x\ny", bottom: { type: "send" }, sendWaits: true })), settles(viewOf({ draft: "x\ny", bottom: { type: "send" }, sendWaits: true }), true),
+      settles(viewOf({ draft: "x", bottom: { type: "send" } }), true), settles(viewOf({ draft: "x", bottom: { type: "send" } }))]).toEqual(["true", undefined, undefined, undefined]);
   });
 
   // John's item of 2026-11-30: while a switch of hera's stands against the chat's sends, the composer says the reason
@@ -773,6 +780,9 @@ describe("the chat's pinned bottom", () => {
     // The bottom has just moved (D4): what stands under the composer is drawn waiting, and takes no press.
     expect(held(byTestId(bottom(viewOf({ bottom: { type: "next" }, waits: true })).nodes, "chat-next"))).toEqual([true, "true"]);
     expect(held(byTestId(bottom(viewOf({ waits: true })).nodes, "done-for-now"))).toEqual([true, "true"]);
+    // No write is behind that wait: each is drawn as ready through it (Button.tsx, `settling`), so that what comes to the chat by itself dims nothing (John's word of 2026-12-02).
+    expect([byTestId(bottom(viewOf({ bottom: { type: "next" }, waits: true })).nodes, "chat-next").props["data-settling"], byTestId(bottom(viewOf({ waits: true })).nodes, "done-for-now").props["data-settling"],
+      byTestId(bottom(viewOf({ bottom: { type: "next" } })).nodes, "chat-next").props["data-settling"]]).toEqual(["true", "true", undefined]);
   });
 
   it("theChatsOwnChipsStandOverTheComposerEachAButtonOfItsWord", () => {
@@ -787,6 +797,10 @@ describe("the chat's pinned bottom", () => {
     // The chips wait with the bottom, and while a send of the bottom's is under way: all of them together.
     for (const over of [{ view: viewOf({ quickReplies: ["Yes", "No"], waits: true }) }, { view: viewOf({ quickReplies: ["Yes", "No"] }), sending: true }])
       expect(withId(bottom(over.view, { sending: over.sending === true }).nodes, "chip").map(held)).toEqual([[true, "true"], [true, "true"]]);
+    // Where the bottom's wait is all that holds them they are drawn as ready; a send under way is drawn.
+    const settling = (view: ChatView, sending: boolean = false): unknown[] => withId(bottom(view, { sending }).nodes, "chip").map((el) => el.props["data-settling"]);
+    expect([settling(viewOf({ quickReplies: ["Yes", "No"], waits: true })), settling(viewOf({ quickReplies: ["Yes", "No"], waits: true }), true), settling(viewOf({ quickReplies: ["Yes", "No"] }), true),
+      settling(viewOf({ quickReplies: ["Yes", "No"] }))]).toEqual([["true", "true"], [undefined, undefined], [undefined, undefined], [undefined, undefined]]);
     // With no word there is no row.
     expect(expand(Chips({ words: [], busy: false, tap: () => () => undefined }))).toEqual([]);
   });
@@ -801,14 +815,14 @@ describe("the chat's pinned bottom", () => {
     expect(withId(bottom(viewOf({ quickReplies: ["Yes", "No"], bottom: { type: "next" }, entries: sentOn })).nodes, "chip").map(held)).toEqual([[undefined, undefined],
       [undefined, undefined]]);
     const source = readText("src/ui/chat/ChatBottom.tsx");
-    expect(source).toContain("<Chips words={view.quickReplies} busy={chipsWait(view, props.sending)} tap={props.tapWord} />");
+    expect(source).toContain('<Chips words={view.quickReplies} busy={chipsSettle(view, props.sending) ? "settling" : chipsWait(view, props.sending)} tap={props.tapWord} />');
     expect(source).not.toMatch(/showsAHold|entries/);
   });
 
   it("johnsOwnRepliesAreAGroupOfChipsThatIsAlwaysThereAndHoldsNothingWithNoReply", () => {
-    const empty = expand(Replies({ words: [], disabled: false, tap: () => () => undefined }));
+    const empty = expand(Replies({ words: [], disabled: false, settling: false, tap: () => () => undefined }));
     expect(empty).toEqual([{ tag: "div", props: { "class": "replies", "role": "group", "aria-label": "Quick replies", "data-testid": "replies" }, children: [] }]);
-    const { nodes, done } = bottom(viewOf(), { replies: { words: ["Go ahead", "Not now"], disabled: false } });
+    const { nodes, done } = bottom(viewOf(), { replies: { words: ["Go ahead", "Not now"], disabled: false, settling: false } });
     expect(ids(nodes)).toEqual(["chat-bottom", "chat-pins", "replies", "reply", "reply", "composer", "send", "chat-line", "done-for-now"]);
     const replies = withId(nodes, "reply");
     expect(replies.map((el) => [el.tag, el.props.class, el.props["data-word"], textOf(el), el.props.disabled])).toEqual([
@@ -816,8 +830,11 @@ describe("the chat's pinned bottom", () => {
     press(replies[0]!);
     expect(done).toEqual(["word:Go ahead"]);
     // Where core says they take no tap, every one is disabled, and stands all the same.
-    const off = withId(bottom(viewOf({ draft: "x", bottom: { type: "send" } }), { replies: { words: ["Go ahead", "Not now"], disabled: true } }).nodes, "reply");
-    expect(off.map((el) => [el.props["data-word"], el.props.disabled])).toEqual([["Go ahead", true], ["Not now", true]]);
+    const off = withId(bottom(viewOf({ draft: "x", bottom: { type: "send" } }), { replies: { words: ["Go ahead", "Not now"], disabled: true, settling: false } }).nodes, "reply");
+    expect(off.map((el) => [el.props["data-word"], el.props.disabled, el.props["data-settling"]])).toEqual([["Go ahead", true, undefined], ["Not now", true, undefined]]);
+    // Where core says they take none only for the bottom's settle time, they are disabled and drawn as ready (base.css, the settling button).
+    const settling = withId(bottom(viewOf({ waits: true }), { replies: { words: ["Go ahead", "Not now"], disabled: true, settling: true } }).nodes, "reply");
+    expect(settling.map((el) => [el.props.disabled, el.props["data-settling"]])).toEqual([[true, "true"], [true, "true"]]);
   });
 
   it("aChatThatTakesNoTextHasItsLineTheReasonThePaneAndItsLeavingInTheComposersPlace", () => {
@@ -881,6 +898,7 @@ describe("the chat's pinned bottom", () => {
     // Both writes wait with the bottom.
     const waiting = bottom({ ...page, waits: true }).nodes;
     expect([held(byTestId(waiting, "chat-noise")), held(byTestId(waiting, "done-for-now"))]).toEqual([[true, "true"], [true, "true"]]);
+    expect([byTestId(waiting, "chat-noise").props["data-settling"], byTestId(waiting, "done-for-now").props["data-settling"]]).toEqual(["true", "true"]);
   });
 
   it("theConfirmationIsASheetThatAsksInHerasWordsAndOpensOnCancel", () => {
@@ -911,6 +929,9 @@ describe("the chat's pinned bottom", () => {
     expect(state(expand(given(dialog({ type: "command" }, true)).actions))).toEqual([[undefined, undefined], [true, "true"]]);
     expect(state(expand(given(dialog({ type: "control", name: "pause", effect: "pause" }, true)).actions))).toEqual([[undefined, undefined], [true, "true"]]);
     expect(state(acts)).toEqual([[undefined, undefined], [undefined, undefined]]);
+    // That wait is a settle time: the act takes no press through it and is drawn as ready (Button.tsx, `settling`), in every confirmation of the client's.
+    expect([byTestId(expand(given(dialog({ type: "command" }, true)).actions), "confirm-send").props["data-settling"], byTestId(acts, "confirm-send").props["data-settling"]]).toEqual(["true", undefined]);
+    expect(readText("src/ui/chat/ConfirmDialog.tsx")).toContain('testid={props.ids.action} busy={props.waits && "settling"} onClick={props.onConfirm}');
   });
 
   // The screen's wiring of the bottom, read from its text: each press goes
@@ -1081,6 +1102,11 @@ describe("the questions pinned over a chat's composer", () => {
     expect(controls(panels([pinnedOf(card())]).nodes)).toEqual([[undefined, undefined], [undefined, undefined], [undefined, undefined], [undefined, undefined], [undefined, undefined]]);
     for (const waiting of [panels([pinnedOf(card(), { waits: true })]).nodes, panels([pinnedOf(card())], true).nodes])
       expect(controls(waiting)).toEqual([[true, "true"], [true, "true"], [true, "true"], [true, "true"], [true, "true"]]);
+    // The list's wait is a settle time and is drawn as ready; a write of the bottom's under way is drawn, the list's wait beside it or not (waitDrawn of ui/keys.ts).
+    const settling = (nodes: Node[]): unknown[] => [...withId(nodes, "option"), byTestId(nodes, "escape-reply"), byTestId(nodes, "escape-chat")].map((el) => el.props["data-settling"]);
+    expect(settling(panels([pinnedOf(card(), { waits: true })]).nodes)).toEqual(["true", "true", "true", "true", "true"]);
+    for (const drawn of [panels([pinnedOf(card())], true).nodes, panels([pinnedOf(card(), { waits: true })], true).nodes])
+      expect(settling(drawn)).toEqual([undefined, undefined, undefined, undefined, undefined]);
   });
 
   it("aQuestionThatLeftTheStreamHasItsLineAndNextWhichIsTheChatsWayOnWhileItsPanelIsWhole", () => {
@@ -1160,15 +1186,16 @@ describe("the questions pinned over a chat's composer", () => {
     // A question that is neither risky nor protected draws them plain; and while its controls wait, or a write of the screen's is under way, the options wait.
     const plain = pinnedOf(card());
     expect(given(QuestionSheet({ open: { ...base, kind: "more-options", options }, question: plain, busy: false, ...hands })).risky).toBe(false);
-    for (const [waiting, busy] of [[pinnedOf(card(), { waits: true }), false], [plain, true]] as const)
-      expect(given(QuestionSheet({ open: { ...base, kind: "more-options", options }, question: waiting, busy, ...hands })).busy).toBe(true);
+    for (const [waiting, busy, drawn] of [[pinnedOf(card(), { waits: true }), false, "settling"], [plain, true, true], [pinnedOf(card(), { waits: true }), true, true]] as const)
+      expect(given(QuestionSheet({ open: { ...base, kind: "more-options", options }, question: waiting, busy, ...hands })).busy).toBe(drawn);
     // A steward's letters and condition: the letter sheet, on the question and the options of the version on screen, its Send waiting with the question's controls.
     const steward = pinnedOf(item("steward-ready"));
     const condition = new ConditionSheet({ answer: () => Promise.resolve(null) }, () => steward.shown);
     const letters = QuestionSheet({ open: { ...base, itemId: steward.id, kind: "condition", condition }, question: steward, busy: false, ...hands });
     expect([letters.type === ConditionDrawn, given(letters).sheet === condition, given(letters).question, given(letters).options === steward.shown!.item.options, given(letters).waits])
       .toEqual([true, true, steward.screen.content.question, true, false]);
-    expect(given(QuestionSheet({ open: { ...base, itemId: steward.id, kind: "condition", condition }, question: { ...steward, waits: true }, busy: false, ...hands })).waits).toBe(true);
+    expect(given(QuestionSheet({ open: { ...base, itemId: steward.id, kind: "condition", condition }, question: { ...steward, waits: true }, busy: false, ...hands })).waits).toBe("settling");
+    expect(given(QuestionSheet({ open: { ...base, itemId: steward.id, kind: "condition", condition }, question: steward, busy: true, ...hands })).waits).toBe(true);
     (given(letters).onSend as () => void)();
     (given(letters).onCancel as () => void)();
     expect(done.slice(2)).toEqual(["send", "close"]);
@@ -1191,7 +1218,7 @@ describe("the questions pinned over a chat's composer", () => {
     const hands: PinnedHands = { answer: () => undefined, showNewVersion: () => undefined, next: () => undefined, reply: () => undefined, chat: () => undefined,
       moreOptions: () => undefined, pane: () => undefined };
     const nothing = (): void => undefined;
-    const [bottom] = expand(ChatBottom({ view, replies: { words: [], disabled: false }, sending: false, pinned: h(PinnedQuestions, { questions: [pinnedOf(card()), pinnedOf(dialog())], sending: false, hands }),
+    const [bottom] = expand(ChatBottom({ view, replies: { words: [], disabled: false, settling: false }, sending: false, pinned: h(PinnedQuestions, { questions: [pinnedOf(card()), pinnedOf(dialog())], sending: false, hands }),
       tapWord: () => nothing, onSend: nothing, onTyped: (text) => text, onFocus: nothing, onBlur: nothing, onLeave: nothing, onNext: nothing, onNotAQuestion: nothing, onPane: null })) as [El];
     expect((bottom.children as El[]).map((el) => [el.tag, el.props.class])).toEqual([["div", "chat-pins"], ["div", "chips"], ["div", "replies"], ["section", "panel"]]);
     const pins = bottom.children[0] as El;
@@ -1220,7 +1247,7 @@ describe("the questions pinned over a chat's composer", () => {
     // And when John begins or ends writing, or the size of type changes.
     expect(pinned).toMatch(/useEffect\(\(\) => \{\n\s+if \(list !== null && model !== null\) list\.refresh\(model\.chat, writing\);\n\s+\}, \[list, model, writing, size\]\);/);
     // No pinned option is armed, no Context button is offered, and Next is handed only where core offers it.
-    expect(pinned).toContain("armedKey={null} contextOffered={false} contextFront={false} busy={question.waits || sending}");
+    expect(pinned).toContain("armedKey={null} contextOffered={false} contextFront={false} busy={waitDrawn(sending, question.waits)}");
     expect(pinned).toContain("next: offersNext(question) ? hands.next : null,");
     expect(pinned).toContain("notAQuestion: null,");
     // The drawing keeps nothing and waits for nothing: the hook alone holds the list.
@@ -1287,7 +1314,7 @@ describe("a Positron chat's screen once its session has closed", () => {
       children: [
         h(ListRegion, { entries: view.entries, liveLine: view.liveLine, name: view.title, timeZone: "UTC", origin: ORIGIN, atEnd: true, opened: new Set<string>(),
           rows: new Map<string, RowControls>(), waits: false, onShowMore: nothing, onUndo: nothing, sendAgain: () => nothing }),
-        h(ChatBottom, { view, replies: { words: [], disabled: false }, sending: false, tapWord: () => nothing, onSend: nothing, onTyped: (text: string) => text,
+        h(ChatBottom, { view, replies: { words: [], disabled: false, settling: false }, sending: false, tapWord: () => nothing, onSend: nothing, onTyped: (text: string) => text,
           onFocus: nothing, onBlur: nothing, onLeave: nothing, onNext: nothing, onNotAQuestion: nothing, onPane: nothing }),
       ] }));
   }

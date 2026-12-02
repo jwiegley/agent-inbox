@@ -644,6 +644,11 @@ describe("a session's detail (S10.6)", () => {
     expect(foot(sessionDetail(model, IDS.andoria))).toEqual([[undefined, undefined], [undefined, undefined]]);
     expect(foot(sessionDetail(model, IDS.andoria, T0, { waits: true }))).toEqual([[true, "true"], [true, "true"]]);
     expect(foot(sessionDetail(model, IDS.andoria, T0, { busy: true }))).toEqual([[true, "true"], [true, "true"]]);
+    // The detail's wait alone is a settle time, and both are drawn as ready through it (Button.tsx, `settling`); a write under way is drawn, that wait beside it or not.
+    const settling = (drawn: El[]): unknown[] => ["detail-pane", "detail-chat"].map((id) => byTestId(drawn, id).props["data-settling"]);
+    expect([settling(sessionDetail(model, IDS.andoria, T0, { waits: true })), settling(sessionDetail(model, IDS.andoria, T0, { busy: true })),
+      settling(sessionDetail(model, IDS.andoria, T0, { waits: true, busy: true })), settling(sessionDetail(model, IDS.andoria))])
+      .toEqual([["true", "true"], [undefined, undefined], [undefined, undefined], [undefined, undefined]]);
     // Not yet listed: disabled, and not said busy unless the detail waits too.
     expect(foot(sessionDetail(model, IDS.andoria, T0, { pane: null, chat: null }))).toEqual([[true, undefined], [true, undefined]]);
     expect(foot(sessionDetail(model, IDS.andoria, T0, { pane: null, chat: null, waits: true }))).toEqual([[true, "true"], [true, "true"]]);
@@ -749,6 +754,9 @@ describe("a detail's open items (S10.5, S10.6)", () => {
     const held = withId(drawnOf(waiting, done), "option");
     expect(held.length).toBeGreaterThan(1);
     expect(held.map((option) => [option.props.disabled, option.props["aria-busy"]])).toEqual(held.map(() => [true, "true"]));
+    // That wait is a settle time: they are drawn as ready through it, unless a write of the detail's is under way.
+    expect([held.map((option) => option.props["data-settling"]), withId(drawnOf(waiting, done, true), "option").map((option) => option.props["data-settling"])])
+      .toEqual([held.map(() => "true"), held.map(() => undefined)]);
     await b.clock.advance(SETTLE_MS);
     const free = withId(drawnOf(panels.view.get(), done), "option");
     expect([panels.view.get()[0]!.waits, free.map((option) => [option.props.disabled, option.props["aria-busy"]])]).toEqual([false, free.map(() => [undefined, undefined])]);
@@ -863,6 +871,12 @@ describe("a steward's detail (S10.5, S10.6)", () => {
     expect(controls(steward(shown, { ...hands, busy: true }))).toEqual([["button", "Digest", true, "true"], ["button", "Read DIGEST.md", undefined, undefined]]);
     // The fix wave's X1: while a Digest of this tab's is out for the steward, on its way or in its hold, Digest waits, drawn so; Read DIGEST.md does not.
     expect(controls(steward(shown, { ...hands, digestWaits: true }))).toEqual([["button", "Digest", true, "true"], ["button", "Read DIGEST.md", undefined, undefined]]);
+    // A wait that is the settle time alone is drawn as ready (Button.tsx, `settling`): Read DIGEST.md's always, and Digest's where core says no Digest is out
+    // (`digestSettles`); a write of the detail's under way, or a Digest that is out, is drawn.
+    const settling = (drawn: El[]): unknown[] => ["steward-digest", "steward-read-digest"].map((id) => byTestId(drawn, id).props["data-settling"]);
+    expect([settling(steward(shown, { ...hands, waits: true, digestWaits: "settling" })), settling(steward(shown, { ...hands, waits: true, digestWaits: true })),
+      settling(steward(shown, { ...hands, digestWaits: "settling", busy: true })), settling(free)])
+      .toEqual([["true", "true"], [undefined, "true"], [undefined, undefined], [undefined, undefined]]);
     // And the steward's foot: Chat waits with the detail's controls and while a write of the detail's is under way (X2); a Digest's hold does not hold it.
     const chatOf = (drawn: El[]): unknown[] => [byTestId(drawn, "detail-chat").props.disabled, byTestId(drawn, "detail-chat").props["aria-busy"]];
     expect([chatOf(free), chatOf(steward(shown, { waits: true })), chatOf(steward(shown, { busy: true })), chatOf(steward(shown, { digestWaits: true }))])
@@ -963,6 +977,10 @@ describe("the parts of a side screen (3.2)", () => {
     // While the detail waits both are drawn busy, which is disabled (the fix wave's X2).
     const [waiting] = expand(DetailFoot({ pane: () => undefined, chat: () => undefined, waits: true })) as [El];
     expect(["detail-pane", "detail-chat"].map((id) => [byTestId([waiting], id).props.disabled, byTestId([waiting], id).props["aria-busy"]])).toEqual([[true, "true"], [true, "true"]]);
+    // A settle time is said as busy too, and drawn as ready; a control that is not yet listed is not said to settle, and stays drawn out of reach.
+    const [settling] = expand(DetailFoot({ pane: null, chat: () => undefined, waits: "settling" })) as [El];
+    expect(["detail-pane", "detail-chat"].map((id) => [byTestId([settling], id).props.disabled, byTestId([settling], id).props["aria-busy"], byTestId([settling], id).props["data-settling"]]))
+      .toEqual([[true, "true", undefined], [true, "true", "true"]]);
   });
 });
 
@@ -1132,7 +1150,7 @@ describe("the details are wired to core and hold no rule (Q24)", () => {
     for (const [name, text] of [["session", session], ["steward", steward]] as const) expect(text, name).toContain("under: props.under, back: props.onBack });");
     expect(shell.match(/under=\{itemUnder\(route\.value, inFront\.value\)\}/g)).toHaveLength(3);
     // A panel is drawn as a chat's pinned panel is: nothing armed, no Context button, never collapsed, waiting while the list says so.
-    expect(items).toContain("<Panel screen={panel.screen} armedKey={null} contextOffered={false} contextFront={false} busy={panel.waits || busy} collapsed={null}");
+    expect(items).toContain("<Panel screen={panel.screen} armedKey={null} contextOffered={false} contextFront={false} busy={waitDrawn(busy, panel.waits)} collapsed={null}");
     expect(items).toContain("next: panel.next === null ? null : () => hands.markRead(panel.id),");
     expect(items).toContain("notAQuestion: null,");
   });
@@ -1150,10 +1168,10 @@ describe("the details are wired to core and hold no rule (Q24)", () => {
     }
     expect(session).toContain("const pane = paneOf === null ? null : (event: MouseEvent): void => {\n"
       + '    if (open.panels.mayOpen(event.detail)) props.over({ ...stateFor({ type: "pane", sessionId: paneOf.sessionId }, state) });\n  };');
-    expect(session).toContain("foot={<DetailFoot pane={props.pane} chat={props.chat} waits={props.waits || props.busy} />}");
-    expect(steward).toContain("foot={<DetailFoot chat={props.chat} waits={props.waits || props.busy} />}");
+    expect(session).toContain("foot={<DetailFoot pane={props.pane} chat={props.chat} waits={waitDrawn(props.busy, props.waits)} />}");
+    expect(steward).toContain("foot={<DetailFoot chat={props.chat} waits={waitDrawn(props.busy, props.waits)} />}");
     expect(session).toContain("panels={open.shown} waits={open.waits} busy={open.busy}");
-    expect(steward).toContain("panels={open.shown} waits={open.waits}\n      digestWaits={open.panels.digestWaits(name)} busy={open.busy}");
+    expect(steward).toContain('panels={open.shown} waits={open.waits}\n      digestWaits={open.panels.digestSettles(name) ? "settling" : open.panels.digestWaits(name)} busy={open.busy}');
     expect(parts).toContain('<Button icon="pane" testid="detail-pane" disabled={pane === null} busy={waits} onClick={pane ?? undefined}>');
     expect(parts).toContain('<Button variants={["primary"]} icon="chat" testid="detail-chat" disabled={chat === null} busy={waits} onClick={chat ?? undefined}>');
     expect(topic).toContain('onSteward={(name) => props.over({ ...stateFor({ type: "steward", name }) })}');
@@ -1162,9 +1180,9 @@ describe("the details are wired to core and hold no rule (Q24)", () => {
     // DIGEST.md is the model's read.
     expect(steward).toContain("const digest = (event: MouseEvent): void => open.run(() => open.panels.digest(name, event.detail));");
     expect(steward).toContain("void signalOf(session.flow.digests).value;");
-    expect(steward).toContain("digestWaits={open.panels.digestWaits(name)}");
-    expect(steward).toContain('<Button testid="steward-digest" busy={props.digestWaits || props.busy} onClick={props.onDigest}>');
-    expect(steward).toContain('<Button testid="steward-read-digest" busy={props.waits} disabled={digest.reading} onClick={props.onRead}>');
+    expect(steward).toContain('digestWaits={open.panels.digestSettles(name) ? "settling" : open.panels.digestWaits(name)}');
+    expect(steward).toContain('<Button testid="steward-digest" busy={props.busy || props.digestWaits} onClick={props.onDigest}>');
+    expect(steward).toContain('<Button testid="steward-read-digest" busy={props.waits && "settling"} disabled={digest.reading} onClick={props.onRead}>');
     expect(steward).toContain("const readDigest = (): void => void fleet.readDigest(name);");
     // The page's key listener finds a side screen by one taker, made of core's record of what stands over it; what a key does is sideKey's (keys.test.ts).
     expect(parts).toContain("const taker = takerOf(over, { armed: () => false, act: (action) => sideKey(action, taking.current) });");

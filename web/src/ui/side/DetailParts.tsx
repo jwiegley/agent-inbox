@@ -27,6 +27,7 @@ import type { JsonValue } from "../../core/wire/json";
 import { sideKey, takerOf } from "../keys";
 import type { KeyTaker, SideHands } from "../keys";
 import { Button } from "../look/Button";
+import type { Busy } from "../look/Button";
 import { Markdown } from "../markdown/Markdown";
 import { flag } from "./SessionRow";
 
@@ -128,9 +129,11 @@ export function DetailLine({ line, testid }: { line: string | null; testid: stri
 // In one column the foot stands where the lowest rows of the Fleet's list
 // stood a frame before, so both are drawn busy, and take nothing, while
 // `waits`: the detail's controls wait, its first drawing among it, or a
-// write or an opening of the detail's is under way. Each press is handed on
-// with its event, whose count core judges (`DetailPanels.mayOpen`).
-export function DetailFoot({ pane, chat, waits }: { pane?: ((event: MouseEvent) => void) | null; chat: ((event: MouseEvent) => void) | null; waits: boolean }): VNode {
+// write or an opening of the detail's is under way. A wait that is only the
+// controls' settle time is drawn as ready (Button.tsx, `settling`). Each
+// press is handed on with its event, whose count core judges
+// (`DetailPanels.mayOpen`).
+export function DetailFoot({ pane, chat, waits }: { pane?: ((event: MouseEvent) => void) | null; chat: ((event: MouseEvent) => void) | null; waits: Busy }): VNode {
   return (
     <footer class="panel">
       <div class="side-foot">

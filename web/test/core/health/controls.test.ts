@@ -55,11 +55,14 @@ describe("Acknowledge, and its wait (5.5; the pre-flight's F12)", () => {
     acks.drew([CHAIN, DEVICE]);
     // The list has just come under the pointer: each Acknowledge waits, and takes no press.
     expect([acks.waits(CHAIN), acks.waits(DEVICE), acks.waitsFor()]).toEqual([true, true, SETTLE_MS]);
+    // No acknowledgement is behind that wait: each is drawn as ready. An alarm that is not drawn settles nothing.
+    expect([acks.settles(CHAIN), acks.settles(DEVICE), acks.settles("another")]).toEqual([true, true, false]);
     expect(acks.run(CHAIN, 1, hera.acknowledge)).toBe(false);
     clock.advance(SETTLE_MS - 1);
     expect([acks.waits(CHAIN), acks.waitsFor(), acks.run(CHAIN, 1, hera.acknowledge)]).toEqual([true, 1, false]);
     clock.advance(1);
     expect([acks.waits(CHAIN), acks.waits(DEVICE), acks.waitsFor()]).toEqual([false, false, null]);
+    expect([acks.settles(CHAIN), acks.settles(DEVICE)]).toEqual([false, false]);
     expect(acks.run(CHAIN, 1, hera.acknowledge)).toBe(true);
     expect(hera.asked).toEqual([CHAIN]);
   });
@@ -108,6 +111,8 @@ describe("Acknowledge, and its wait (5.5; the pre-flight's F12)", () => {
     expect(acks.run(CHAIN, 1, hera.acknowledge)).toBe(true);
     // Its control waits from the press itself, before anything is awaited; a second press starts nothing.
     expect([acks.waits(CHAIN), acks.waits(DEVICE), [...acks.busy.get()]]).toEqual([true, false, [CHAIN]]);
+    // An acknowledgement under way is no settle time: its control is drawn waiting.
+    expect(acks.settles(CHAIN)).toBe(false);
     expect(acks.run(CHAIN, 1, hera.acknowledge)).toBe(false);
     expect(acks.run(DEVICE, 1, hera.acknowledge)).toBe(true);
     expect(hera.asked).toEqual([CHAIN, DEVICE]);

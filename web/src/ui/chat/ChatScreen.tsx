@@ -204,7 +204,7 @@ export interface ChatScreenProps {
 const NO_ENTRIES: readonly ChatEntry[] = [];
 
 // John's own replies of a chat that has no model yet.
-const NO_REPLIES: OwnReplies = { words: [], disabled: false };
+const NO_REPLIES: OwnReplies = { words: [], disabled: false, settling: false };
 
 // The control a press was made on.
 function pressed(event: MouseEvent): HTMLElement | null {
@@ -698,7 +698,7 @@ export function ChatScreen(props: ChatScreenProps): VNode {
       rootRef={root} onFocused={(part) => writing.focused(part)} onPressed={(part) => writing.pressed(part)} onReleased={() => writing.released()}>
       <MessageList drawn={drawn} list={list} scroll={scroll} entries={entries} listed={listed} firstUnread={view?.firstUnreadId ?? null}
         liveLine={view?.liveLine ?? null}
-        name={view?.title ?? title} timeZone={timeZone} origin={location.origin} atEnd={standing.value} rows={offered.rows} waits={offered.waits}
+        name={view?.title ?? title} timeZone={timeZone} origin={location.origin} atEnd={standing.value} rows={offered.rows} waits={offered.settles ? "settling" : offered.waits}
         onUndo={undo} onSendAgain={sendAgain} listRef={listEl} onNearTop={() => void model?.loadEarlier()} onMoved={() => controls.moved()}
         onStanding={(atEnd) => {
           standing.value = atEnd;

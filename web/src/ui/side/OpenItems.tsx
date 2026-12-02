@@ -61,6 +61,7 @@ import { signalOf } from "../cells";
 import { QuestionSheet } from "../chat/PinnedQuestions";
 import type { BarActions } from "../item/AnswerBar";
 import { Panel } from "../item/Panel";
+import { waitDrawn } from "../keys";
 import { flag } from "./SessionRow";
 
 // How often the ages on the panels are read again: an age is in whole minutes at its finest.
@@ -361,7 +362,7 @@ export function OpenItems({ title, panels, busy, hands }: OpenItemsProps): VNode
             onClick={(event) => hands.open(panel.id, event)}>
             <span class="btn-label">{navigationTitle(panel.screen.item)}</span>
           </a>
-          <Panel screen={panel.screen} armedKey={null} contextOffered={false} contextFront={false} busy={panel.waits || busy} collapsed={null}
+          <Panel screen={panel.screen} armedKey={null} contextOffered={false} contextFront={false} busy={waitDrawn(busy, panel.waits)} collapsed={null}
             actions={actionsOf(panel, hands)} />
         </div>
       ))}

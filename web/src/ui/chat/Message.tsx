@@ -49,6 +49,7 @@ import * as L from "../../core/lines";
 import type { ChatMessage } from "../../core/wire/events";
 import { parseWireTime } from "../../core/wire/time";
 import { Button } from "../look/Button";
+import type { Busy } from "../look/Button";
 import { Time } from "../look/Time";
 import { Markdown } from "../markdown/Markdown";
 import { flag } from "../side/SessionRow";
@@ -63,9 +64,9 @@ export interface MessageProps {
   origin: string;
   // Whether John has opened the message whole, where it is folded.
   opened: boolean;
-  // The controls that stand under the message, and whether they wait.
+  // The controls that stand under the message, and whether they wait, and for what (Button.tsx, `Busy`).
   controls: RowControls;
-  busy: boolean;
+  busy: Busy;
   // Show more's press.
   onShowMore: () => void;
   // The press of Undo under the message.

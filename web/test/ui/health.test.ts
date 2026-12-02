@@ -124,6 +124,11 @@ describe("the device's alarms (5.5; the addendum, 4.4)", () => {
     // The rewind's control waits by the same word of core's.
     const three = expand(Alarms({ alarms: model(HEALTH, THREE).alarms, waits: (id) => id === "rewind:905", onAct: () => undefined })) as El[];
     expect([withId(three, "alarm-ack").map(held), withId(three, "alarm-pair").map(held)]).toEqual([[[undefined, undefined], [undefined, undefined]], [[true, "true"]]]);
+    // A wait that is the list's settle time alone, with no acknowledgement behind it, takes no press and is drawn as ready (Button.tsx, `settling`); one
+    // whose acknowledgement is under way is drawn waiting. The screen asks core which it is (`AlarmAcks.settles`).
+    const settling = expand(Alarms({ alarms: model(HEALTH, TWO).alarms, waits: (id) => (id === "chain:41" ? "settling" : true), onAct: () => undefined })) as El[];
+    expect(withId(settling, "alarm-ack").map((el) => [...held(el), el.props["data-settling"]])).toEqual([[true, "true", "true"], [true, "true", undefined]]);
+    expect(readText("src/ui/health/HealthScreen.tsx")).toContain('waits={(id) => (acks.settles(id) ? "settling" : acks.waits(id))}');
   });
 });
 
@@ -378,6 +383,8 @@ describe("Reload, and the question before it drops a Positron draft (9.3; the pr
     const acts = (waits: boolean): Node[] => expand(given(ReloadConfirm({ asked: asked({ waits }), opener: null, onConfirm: () => undefined, onCancel: () => undefined })).actions);
     const state = (of: Node[]): unknown[] => [held(byTestId(of, "reload-cancel")), held(byTestId(of, "reload-confirm"))];
     expect([state(acts(true)), state(acts(false))]).toEqual([[[undefined, undefined], [true, "true"]], [[undefined, undefined], [undefined, undefined]]]);
+    // The act's wait is the settle time from the question's opening: drawn as ready through it.
+    expect([byTestId(acts(true), "reload-confirm").props["data-settling"], byTestId(acts(false), "reload-confirm").props["data-settling"]]).toEqual(["true", undefined]);
   });
 });
 

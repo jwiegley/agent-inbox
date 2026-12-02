@@ -52,6 +52,7 @@ import { ConditionSheet } from "../item/ConditionSheet";
 import { MoreOptionsSheet } from "../item/MoreOptionsSheet";
 import { Panel } from "../item/Panel";
 import { ReplySheet } from "../item/ReplySheet";
+import { waitDrawn } from "../keys";
 import { flag } from "../side/SessionRow";
 
 // How often the ages on the panels are read again: an age is in whole minutes at its finest.
@@ -186,7 +187,7 @@ export function PinnedQuestions({ questions, sending, hands }: PinnedQuestionsPr
         return (
           <div class="pinned" key={question.id} data-testid="pinned" data-item={question.id} data-bar={bar.type} data-collapsed={flag(question.collapsed !== null)}
             data-positron={flag(question.positron)}>
-            <Panel screen={{ ...question.screen, bar }} armedKey={null} contextOffered={false} contextFront={false} busy={question.waits || sending}
+            <Panel screen={{ ...question.screen, bar }} armedKey={null} contextOffered={false} contextFront={false} busy={waitDrawn(sending, question.waits)}
               collapsed={question.collapsed} actions={actionsOf(question, hands)} />
           </div>
         );
@@ -221,7 +222,7 @@ export interface QuestionSheetProps {
 // and a letter's Send are drawn waiting, as core refuses them.
 export function QuestionSheet({ open, question, busy, onSend, onCommand, onAnswer, onClose }: QuestionSheetProps): VNode {
   const asked = question?.screen.content.question ?? null;
-  const waits = busy || question?.waits === true;
+  const waits = waitDrawn(busy, question?.waits === true);
   switch (open.kind) {
     case "reply":
     case "no-then-chat":

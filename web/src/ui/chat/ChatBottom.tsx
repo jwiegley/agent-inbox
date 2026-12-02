@@ -41,7 +41,10 @@
 // says that Send itself waits (`view.sendWaits`: the model has just joined
 // a text to one the composer held, or this screen's first drawing of the
 // chat armed Send by text John did not type in it). John's own replies take
-// no tap where core's own rule says so (the same file).
+// no tap where core's own rule says so (the same file). A control that waits
+// only because the bottom moved a moment ago, with no write behind the wait,
+// is drawn as ready meanwhile (Button.tsx, `settling`): what comes to the
+// chat by itself dims nothing under it.
 //
 // The bottom's root says that it is the chat's bottom (`data-part`, read by
 // part.ts): a press or the focus on anything in it, while John writes, does
@@ -52,7 +55,7 @@
 import type { ComponentChildren, Ref, VNode } from "preact";
 import { leaveWord, offersNotAQuestion } from "../../core/chat/bottom";
 import type { ChatView } from "../../core/chat/model";
-import { chipsWait } from "../../core/chat/replies";
+import { chipsSettle, chipsWait } from "../../core/chat/replies";
 import type { OwnReplies } from "../../core/chat/replies";
 import * as L from "../../core/lines";
 import { Button } from "../look/Button";
@@ -103,7 +106,7 @@ function Standing({ reason }: { reason: string | null }): VNode | null {
 
 // The leaving of the chat, named by the view, which says what it writes.
 function Leave({ view, onLeave }: { view: ChatView; onLeave: () => void }): VNode {
-  return <Button testid="done-for-now" data={{ leave: leaveWord(view.id) }} busy={view.waits} onClick={onLeave}>{view.leaveTitle}</Button>;
+  return <Button testid="done-for-now" data={{ leave: leaveWord(view.id) }} busy={view.waits && "settling"} onClick={onLeave}>{view.leaveTitle}</Button>;
 }
 
 export function ChatBottom(props: ChatBottomProps): VNode {
@@ -112,8 +115,8 @@ export function ChatBottom(props: ChatBottomProps): VNode {
   return (
     <div class="chat-bottom" data-testid="chat-bottom" data-part="bottom">
       <div class="chat-pins" data-testid="chat-pins">{props.pinned}</div>
-      <Chips words={view.quickReplies} busy={chipsWait(view, props.sending)} tap={props.tapWord} />
-      <Replies words={props.replies.words} disabled={props.replies.disabled} tap={props.tapWord} />
+      <Chips words={view.quickReplies} busy={chipsSettle(view, props.sending) ? "settling" : chipsWait(view, props.sending)} tap={props.tapWord} />
+      <Replies words={props.replies.words} disabled={props.replies.disabled} settling={props.replies.settling} tap={props.tapWord} />
       {bottom.type === "needsPane" ? (
         <section class="panel">
           <Line line={view.line} />
@@ -123,7 +126,7 @@ export function ChatBottom(props: ChatBottomProps): VNode {
           </div>
           <div class="chat-acts">
             {view.offersPane && props.onPane !== null && <Button variants={["primary"]} icon="pane" testid="chat-bottom-pane" onClick={props.onPane}>{L.pane}</Button>}
-            {offersNotAQuestion(view) && <Button variants={["quiet"]} testid="chat-noise" busy={view.waits} onClick={props.onNotAQuestion}>{L.notAQuestionAction}</Button>}
+            {offersNotAQuestion(view) && <Button variants={["quiet"]} testid="chat-noise" busy={view.waits && "settling"} onClick={props.onNotAQuestion}>{L.notAQuestionAction}</Button>}
             <Leave view={view} onLeave={props.onLeave} />
           </div>
         </section>
@@ -135,7 +138,7 @@ export function ChatBottom(props: ChatBottomProps): VNode {
           <Line line={view.line} />
           <div class="chat-acts">
             {bottom.type === "doneForNow" && <Leave view={view} onLeave={props.onLeave} />}
-            {bottom.type === "next" && <Button variants={["primary"]} testid="chat-next" busy={view.waits} onClick={props.onNext}>{L.next}</Button>}
+            {bottom.type === "next" && <Button variants={["primary"]} testid="chat-next" busy={view.waits && "settling"} onClick={props.onNext}>{L.next}</Button>}
           </div>
         </section>
       )}

@@ -9,7 +9,8 @@ import { describe, expect, it } from "vitest";
 import { chatEntries } from "../../../src/core/chat/entries";
 import { ChatModel } from "../../../src/core/chat/model";
 import type { ChatView } from "../../../src/core/chat/model";
-import { chipsWait, ownReplies, watchOwnReplies } from "../../../src/core/chat/replies";
+import { chipsSettle, chipsWait, ownReplies, watchOwnReplies } from "../../../src/core/chat/replies";
+import type { OwnReplies } from "../../../src/core/chat/replies";
 import { AnswerFlow } from "../../../src/core/item/answerFlow";
 import { GatewayClient } from "../../../src/core/net/client";
 import { Cell } from "../../../src/core/observe";
@@ -48,15 +49,15 @@ function johns(state: string): ChatMessage {
 
 describe("John's own quick replies", () => {
   it("theStripIsHisListInItsOrderWhileNothingOfAQuestionsOwnStands", () => {
-    expect(ownReplies(view(), false, LIST, false)).toEqual({ words: LIST, disabled: false });
+    expect(ownReplies(view(), false, LIST, false)).toEqual({ words: LIST, disabled: false, settling: false });
     // The list is handed on as it is, and never the list itself.
     expect(ownReplies(view(), false, LIST, false).words).not.toBe(LIST);
     // Nothing while the chat shows chips of its own, while a pinned panel offers options, and for an empty list.
     expect(ownReplies(view({ quickReplies: ["Yes", "No"] }), false, LIST, false).words).toEqual([]);
     expect(ownReplies(view(), true, LIST, false).words).toEqual([]);
-    expect(ownReplies(view(), false, [], false)).toEqual({ words: [], disabled: false });
+    expect(ownReplies(view(), false, [], false)).toEqual({ words: [], disabled: false, settling: false });
     // A Positron chat has the strip as any other: the list is John's own.
-    expect(ownReplies(view({ positron: true }), false, LIST, false)).toEqual({ words: LIST, disabled: false });
+    expect(ownReplies(view({ positron: true }), false, LIST, false)).toEqual({ words: LIST, disabled: false, settling: false });
   });
 
   it("theChipsTakeNoTapWhileTheComposerHoldsTextASendIsOnItsWayTheBottomWaitsOrTheChatTakesNoText", () => {
@@ -81,6 +82,23 @@ describe("John's own quick replies", () => {
     // The words stand all the same: a strip that takes no tap is drawn so, and not taken away.
     expect(ownReplies(view({ waits: true }), false, LIST, false).words).toEqual(LIST);
   });
+
+  // John's word of 2026-12-02 (the page flickers at each update): a strip that takes no tap only because the bottom moved a moment ago is drawn as ready.
+  it("theStripSettlesOnlyWhereTheBottomsWaitIsAllThatHoldsIt", () => {
+    const settling = (over: Partial<ChatView>, sending: boolean = false): boolean => ownReplies(view(over), false, LIST, sending).settling;
+    expect([settling({}), settling({ waits: true }), settling({ waits: true, bottom: { type: "next" } })]).toEqual([false, true, true]);
+    // Anything else that holds the strip is drawn, the bottom's wait beside it or not: his text, a send, a hold, the outbox, a chat that takes no text, a switch.
+    expect(settling({ waits: true, draft: "And the cache size?", bottom: { type: "send" } })).toBe(false);
+    expect(settling({ waits: true }, true)).toBe(false);
+    expect(settling({ waits: true, entries: chatEntries([...handover.slice(0, 2), johns("in_hold")], "UTC") })).toBe(false);
+    expect(settling({ waits: true, queued: true })).toBe(false);
+    expect(settling({ waits: true, bottom: { type: "needsPane", reason: "Answer at the terminal." } })).toBe(false);
+    expect(settling({ waits: true, listed: false, entries: [] })).toBe(false);
+    expect(settling({ waits: true, standing: "Answers paused on hera." })).toBe(false);
+    // A strip that is not drawn, or has no word, settles nothing.
+    expect([ownReplies(view({ waits: true }), true, LIST, false), ownReplies(view({ waits: true }), false, [], false)])
+      .toEqual([{ words: [], disabled: false, settling: false }, { words: [], disabled: false, settling: false }]);
+  });
 });
 
 // The fix wave's W3, rule (2): the chat's own chips, hera's words, are held
@@ -103,7 +121,12 @@ describe("the chat's own chips", () => {
     expect(chipsWait(view({ ...chips, queued: true }), false)).toBe(true);
     // And while a switch of hera's stands against the chat's sends: a chip's word would go nowhere, and neither would one of John's own.
     expect(chipsWait(view({ ...chips, standing: "Answers paused on hera." }), false)).toBe(true);
-    expect(ownReplies(view({ standing: "Answers paused on hera." }), false, LIST, false)).toEqual({ words: LIST, disabled: true });
+    // They settle, and are drawn as ready, only where the bottom's wait is all that holds them.
+    expect([chipsSettle(view(chips), false), chipsSettle(view({ ...chips, waits: true }), false)]).toEqual([false, true]);
+    expect([chipsSettle(view({ ...chips, waits: true }), true), chipsSettle(view({ ...chips, waits: true, queued: true }), false),
+      chipsSettle(view({ ...chips, waits: true, standing: "Answers paused on hera." }), false),
+      chipsSettle(view({ ...chips, waits: true, entries: chatEntries([...handover.slice(0, 2), johns("in_hold")], "UTC") }), false)]).toEqual([false, false, false, false]);
+    expect(ownReplies(view({ standing: "Answers paused on hera." }), false, LIST, false)).toEqual({ words: LIST, disabled: true, settling: false });
   });
 });
 
@@ -137,15 +160,15 @@ describe("John's own quick replies under a chat's model", () => {
   it("theStripTakesNoTapForASettleTimeAfterAnAgentMessageJoins", async () => {
     const { model, clock } = await modelOf(rawMessagesOf(CHAT).slice(0, 2));
     await clock.advance(SETTLE_MS);
-    const strip = (): { words: string[]; disabled: boolean } => ownReplies(model.view.get(), false, LIST, false);
-    expect([model.view.get().quickReplies, strip()]).toEqual([[], { words: LIST, disabled: false }]);
+    const strip = (): OwnReplies => ownReplies(model.view.get(), false, LIST, false);
+    expect([model.view.get().quickReplies, strip()]).toEqual([[], { words: LIST, disabled: false, settling: false }]);
     // An agent message joins, with no chips of the chat's own: the strip stands, and takes no tap until the bottom has had its time.
     model.changed({ messages: [handover[3]!], resynced: false, unread: false });
-    expect([model.view.get().waits, strip()]).toEqual([true, { words: LIST, disabled: true }]);
+    expect([model.view.get().waits, strip()]).toEqual([true, { words: LIST, disabled: true, settling: true }]);
     await clock.advance(SETTLE_MS - 1);
     expect(strip().disabled).toBe(true);
     await clock.advance(1);
-    expect(strip()).toEqual({ words: LIST, disabled: false });
+    expect(strip()).toEqual({ words: LIST, disabled: false, settling: false });
   });
 
   // W7's Task 22 (the fix wave's m25, second half): John's list is one for every chat, and its editor stands in
@@ -156,9 +179,9 @@ describe("John's own quick replies under a chat's model", () => {
     const { model, clock } = await modelOf(rawMessagesOf(CHAT).slice(0, 2));
     await clock.advance(SETTLE_MS);
     const settings = new Cell<Settings>({ ...DEFAULT_SETTINGS, quick_replies: LIST });
-    const strip = (): { words: string[]; disabled: boolean } => ownReplies(model.view.get(), false, settings.get().quick_replies, false);
+    const strip = (): OwnReplies => ownReplies(model.view.get(), false, settings.get().quick_replies, false);
     const unwatch = watchOwnReplies(settings, () => model.ownRepliesChanged());
-    expect([model.view.get().waits, strip()]).toEqual([false, { words: LIST, disabled: false }]);
+    expect([model.view.get().waits, strip()]).toEqual([false, { words: LIST, disabled: false, settling: false }]);
     const until = model.still.until;
     // Another setting, and the same words in a list of its own: nothing of the strip changed.
     settings.set({ ...settings.get(), hold_seconds: 5 });
@@ -168,11 +191,11 @@ describe("John's own quick replies under a chat's model", () => {
     await clock.advance(1000);
     const edited = ["Hold on", ...LIST.slice(1)];
     settings.set({ ...settings.get(), quick_replies: edited });
-    expect([model.view.get().waits, model.still.until, strip()]).toEqual([true, clock.now() + SETTLE_MS, { words: edited, disabled: true }]);
+    expect([model.view.get().waits, model.still.until, strip()]).toEqual([true, clock.now() + SETTLE_MS, { words: edited, disabled: true, settling: true }]);
     await clock.advance(SETTLE_MS - 1);
     expect(strip().disabled).toBe(true);
     await clock.advance(1);
-    expect([model.view.get().waits, strip()]).toEqual([false, { words: edited, disabled: false }]);
+    expect([model.view.get().waits, strip()]).toEqual([false, { words: edited, disabled: false, settling: false }]);
     // A reply taken out, and the order turned, are changes; and a screen that has gone is told of none.
     settings.set({ ...settings.get(), quick_replies: edited.slice(1) });
     expect(model.view.get().waits).toBe(true);

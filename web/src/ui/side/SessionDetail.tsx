@@ -44,6 +44,7 @@ import type { FleetRow } from "../../core/side/rows";
 import { openFleetChat, stateFor } from "../../core/side/screens";
 import type { FleetShown } from "../../core/side/shown";
 import { signalOf } from "../cells";
+import { waitDrawn } from "../keys";
 import { Time } from "../look/Time";
 import { Markdown } from "../markdown/Markdown";
 import { DetailFoot, DetailLine, DetailSection, LastResponse, SideFrame, useHeadingFocus, useShownNow, useSideKeys } from "./DetailParts";
@@ -113,7 +114,7 @@ export function SessionDetailDrawn(props: SessionDetailDrawnProps): VNode {
   const { row, doing, response } = props;
   return (
     <SideFrame testid="session-detail" sessionId={props.id} positron={row !== null && row.positron} title={props.title} heading={props.heading} onBack={props.onBack}
-      pinned={props.pinned} foot={<DetailFoot pane={props.pane} chat={props.chat} waits={props.waits || props.busy} />} sheet={props.sheet}>
+      pinned={props.pinned} foot={<DetailFoot pane={props.pane} chat={props.chat} waits={waitDrawn(props.busy, props.waits)} />} sheet={props.sheet}>
       {row !== null && <SessionHead row={row} timeZone={props.timeZone} />}
       <DetailLine line={props.line} testid="detail-line" />
       {doing !== null && (

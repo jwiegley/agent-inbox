@@ -27,12 +27,13 @@ import type { VNode } from "preact";
 import type { HealthAcknowledged, HealthAlarm } from "../../core/health/screen";
 import * as L from "../../core/lines";
 import { Button } from "../look/Button";
+import type { Busy } from "../look/Button";
 
 export interface AlarmsProps {
   // The alarms that stand, in their order.
   alarms: readonly HealthAlarm[];
-  // Whether the control of the alarm of an id waits, as core says.
-  waits: (id: string) => boolean;
+  // Whether the control of the alarm of an id waits, as core says, and for what (Button.tsx, `Busy`).
+  waits: (id: string) => Busy;
   // The control of the alarm of that id was pressed, by a click of that count, 0 for a press of the keyboard.
   onAct: (id: string, clicks: number) => void;
 }

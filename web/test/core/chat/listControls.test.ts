@@ -77,15 +77,22 @@ describe("the stillness of the list's write controls", () => {
     const clock = new TestClock(), list = controls(clock);
     const first = list.drawn(entriesOf(handover), null, CHAT);
     expect([...first.rows]).toEqual([[held.message_id, { undo: false, sendAgain: true }]]);
-    expect([first.waits, clock.pending]).toEqual([true, 1]);
+    // The wait is the settle time's alone, with no write of the list's under way: its controls are drawn as ready.
+    expect([first.waits, first.settles, clock.pending]).toEqual([true, true, 1]);
     // Drawn again meanwhile, the same controls still wait, and to the same end.
     await clock.advance(SETTLE_MS - 1);
     expect([list.drawn(entriesOf(handover), null, CHAT).waits, list.changes.get(), clock.pending]).toEqual([true, 0, 1]);
     // Once the time is over the list is told to draw again, and nothing waits.
     await clock.advance(1);
     expect([list.changes.get(), clock.pending]).toEqual([1, 0]);
-    expect(list.drawn(entriesOf(handover), null, CHAT).waits).toBe(false);
+    expect([list.drawn(entriesOf(handover), null, CHAT).waits, list.drawn(entriesOf(handover), null, CHAT).settles]).toEqual([false, false]);
     expect(clock.pending).toBe(0);
+    // A write of the list's under way is no settle time: its controls wait, and are drawn so.
+    let end: () => void = () => undefined;
+    const writing = list.run(() => new Promise<void>((resolve) => { end = resolve; }));
+    expect([list.drawn(entriesOf(handover), null, CHAT).waits, list.drawn(entriesOf(handover), null, CHAT).settles]).toEqual([true, false]);
+    end();
+    await writing;
   });
 
   // The hold of a message ends and hera holds it unsent: Send again comes
