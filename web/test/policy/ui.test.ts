@@ -142,9 +142,10 @@ describe("what section 8 asks of every control", () => {
   });
 
   it("theStripIsALiveRegionThatIsAlwaysThere", () => {
+    // Its role makes it a region that speaks politely; it says no `aria-live` besides, which would say the same twice (the polish wave's audit 2, row 12).
     const strip = readText("src/ui/item/Strip.tsx");
-    expect(strip).toMatch(/aria-live="polite"/);
-    expect(strip).toMatch(/role="status"/);
+    expect(strip).toMatch(/<div class="strip" role="status" /);
+    expect(strip).not.toMatch(/aria-live=/);
   });
 
   // The design, 7.7 point 2: what a message names is read from the list as
