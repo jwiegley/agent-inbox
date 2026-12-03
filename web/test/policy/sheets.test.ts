@@ -1345,8 +1345,12 @@ describe("base.css", () => {
     // up to its width in one frame. It is opted into, under no-preference, so that a reader who asked for less motion never has it and the
     // block for such a reader has nothing of it to undo; and the row under the finger has none.
     const MOVING = "(prefers-reduced-motion: no-preference)";
+    // And three that fade, by John's ruling J114 of 2026-12-02 ("Sheets and menus fade in instead of flashing on"): a menu, a sheet and a sheet's
+    // scrim come over --t-1 from nothing, their opacity alone, opted into as the row's motion is. Nothing slides or grows, and nothing fades out.
+    const FADES = [".menu", ".sheet", ".sheet::backdrop"], FADE = "opacity var(--t-1) var(--ease)";
     expect(named.map((rule) => [rule.selector, rule.media, Object.keys(rule.decls).filter((property) => property.startsWith("transition")), rule.decls["transition"]])).toEqual([
       [WAIT[0], null, ["transition"], WAIT[1]],
+      ...FADES.map((selector) => [selector, MOVING, ["transition"], FADE]),
       [".row-actions", null, ["transition"], "opacity 0s linear calc(var(--t-1) / 2)"],
       [".row:focus-within .row-actions", null, ["transition"], "none"],
       [".row:focus-within:has(> .row-actions) .row-age", null, ["transition"], "none"],
@@ -1357,13 +1361,20 @@ describe("base.css", () => {
       [".row:hover:has(> .row-actions) .row-age", HOVER, ["transition"], "none"],
     ]);
     const moving = named.filter((rule) => rule.decls["transition"] !== "none" && !STEP.test(rule.decls["transition"] ?? "")
-      && !(rule.selector === WAIT[0] && rule.decls["transition"] === WAIT[1]));
+      && !(rule.selector === WAIT[0] && rule.decls["transition"] === WAIT[1]) && !(FADES.includes(rule.selector) && rule.media === MOVING && rule.decls["transition"] === FADE));
     expect(moving.map((rule) => [rule.selector, rule.media])).toEqual([[".row", MOVING]]);
+    // A fade is of the opacity, over the cross-fade's time, and of nothing else; and each of the three starts from nothing by a starting style at
+    // the sheet's top, which is an element's first drawing's alone: so one that is drawn again while it stands does not fade again, and an engine
+    // without it, or a reader who asked for less motion, for whom no rule names the transition, has the thing at once.
+    for (const selector of FADES) expect(Object.keys(all.find((rule) => rule.selector === selector && rule.media === MOVING)?.decls ?? {}), selector).toEqual(["transition"]);
+    const starting = [...base.replace(/\/\*[\s\S]*?\*\//g, " ").matchAll(/@starting-style\s*\{((?:[^{}]*\{[^{}]*\})*)\s*\}/g)].map((match) => rules(match[1] ?? ""));
+    expect(starting).toEqual([FADES.map((selector) => ({ selector, media: null, decls: { opacity: "0" } }))]);
+    expect(all.filter((rule) => FADES.includes(rule.selector) && "opacity" in rule.decls)).toEqual([]);
     // A rule that moves something either stands under no-preference, or says in the block for less motion what it becomes.
     for (const rule of moving.filter((one) => one.media !== MOVING)) expect(at(rule.selector, REDUCED), rule.selector).toBeGreaterThan(-1);
     // The one that moves moves a row's place alone, and only a row that a finger has let go of: the row under the finger has none, by the rule after it.
     expect(at('.row[data-swiping="true"]', MOVING)).toBeGreaterThan(at(".row", MOVING));
-    expect(all.filter((rule) => rule.media === MOVING).map((rule) => rule.selector)).toEqual([".row", '.row[data-swiping="true"]']);
+    expect(all.filter((rule) => rule.media === MOVING).map((rule) => rule.selector)).toEqual([...FADES, ".row", '.row[data-swiping="true"]']);
     expect(motionFaults(base)).toEqual([]);
     // Each rule that shows the buttons, and each that hides the age, does so at once: it stands after the rule that names the step.
     expect(at(".row:focus-within .row-actions")).toBeGreaterThan(at(".row-actions"));
