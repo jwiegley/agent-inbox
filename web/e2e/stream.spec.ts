@@ -3530,6 +3530,10 @@ test("aRowsMenuWithNoRoomUnderItHangsAboveItsRow", async ({ fresh }, info) => {
       await lift();
     }
     await expect(page.getByTestId("row-menu")).toHaveCount(0);
+    // Once the shut is painted, a frame later, the control that opened the menu has the focus again (StreamScreen.tsx),
+    // and a control given the focus is brought into view: the list is scrolled from here only after that has run, or
+    // the focus would bring it back to its end (Firefox, one run in ten).
+    await waitedOut(page, 0);
 
     // The first row, at the list's top: its menu has room under it, and hangs there.
     await scroller.evaluate((one) => { one.scrollTop = 0; });
