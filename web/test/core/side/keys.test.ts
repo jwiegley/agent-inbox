@@ -10,10 +10,10 @@
 // the plan's own, both here.
 import { describe, expect, it } from "vitest";
 import type { KeyAction } from "../../../src/core/app/keyMap";
-import { layoutFor } from "../../../src/core/app/layout";
+import { THREE_FROM_EM } from "../../../src/core/app/layout";
 import type { Layout } from "../../../src/core/app/layout";
 import { headerLines } from "../../../src/core/item/headerLine";
-import { INSPECTOR_REST_MS, INSPECTOR_ROOM, InspectorRest, inspected, inspectorDrawn, inspectorFits, inspectorOffered, inspectorShowsPane } from "../../../src/core/side/inspector";
+import { INSPECTOR_FROM_EM, INSPECTOR_QUERY, INSPECTOR_REST_MS, INSPECTOR_ROOM, InspectorRest, inspected, inspectorDrawn, inspectorOffered, inspectorShowsPane } from "../../../src/core/side/inspector";
 import { FleetSelection, chatArrives, detailTopOf, fleetKeyEffect, fleetSearch, keyHolder } from "../../../src/core/side/keys";
 import type { DetailTop, FleetSearch, ListScreen } from "../../../src/core/side/keys";
 import { keyRows, makeSections } from "../../../src/core/side/sections";
@@ -403,20 +403,23 @@ describe("the plan's own cases", () => {
   // P3 of W4's fix wave (with m18): the inspector is offered only where the
   // detail keeps its floor beside it, 28rem (plan Task 23). With the sheet's
   // widths, the sidebar's 13.75rem, the list's clamp(20rem, 32vw, 26rem) and
-  // the inspector's 22rem, at 16 CSS pixels a rem as the layout's own 700
-  // and 1,100 are counted, that is a window from 1,436 CSS pixels wide.
+  // the inspector's 22rem, that is a window from 89.75 em wide: 1,436 CSS
+  // pixels at 16 an em, as the layout's own 700 and 1,100 are counted. Since
+  // the Agenda look's stage 3 the page asks the browser that one width as a
+  // media query, in em, where it asks the layout's two, and counts no pixel.
   it("theInspectorFitsOnlyWhereTheDetailKeepsItsFloor", () => {
-    expect([1_435, 1_436, 1_440, 1_100, Number.NaN].map(inspectorFits)).toEqual([false, true, true, false, false]);
-    // The room, written out: at 1,436 the list has reached its greatest width, and the detail keeps exactly its floor.
     const R = INSPECTOR_ROOM;
-    expect(R).toEqual({ remPx: 16, sideRem: 13.75, listLeastRem: 20, listVw: 32, listMostRem: 26, inspectorRem: 22, detailFloorRem: 28 });
-    expect(1_436 - (R.sideRem + R.listMostRem + R.inspectorRem) * R.remPx).toBe(R.detailFloorRem * R.remPx);
-    expect(1_436 * R.listVw / 100).toBeGreaterThan(R.listMostRem * R.remPx);
-    // Every width under the floor's has not the room and every one from it has: there is one threshold, and the list's clamp makes no second.
-    for (let width = 0; width <= 2_600; width += 1) expect(inspectorFits(width), String(width)).toBe(width >= 1_436);
-    expect([inspectorFits(1_435.99), inspectorFits(-1), inspectorFits(Number.POSITIVE_INFINITY), inspectorFits(Number.NEGATIVE_INFINITY)]).toEqual([false, false, true, false]);
-    // In the window where the layout first has three columns the detail would keep 176 px beside it: the fault the floor is there for.
-    expect(1_100 - (R.sideRem + 1_100 * R.listVw / 100 / R.remPx + R.inspectorRem) * R.remPx).toBe(176);
+    expect(R).toEqual({ sideRem: 13.75, listLeastRem: 20, listVw: 32, listMostRem: 26, inspectorRem: 22, detailFloorRem: 28 });
+    expect([INSPECTOR_FROM_EM, INSPECTOR_FROM_EM * 16, INSPECTOR_QUERY]).toEqual([89.75, 1_436, "(min-width: 89.75em)"]);
+    // The room, written out, with the list as wide as its clamp makes it in a window `em` wide: what is left to the detail, in em.
+    const detail = (em: number): number => em - R.sideRem - Math.min(Math.max(R.listLeastRem, em * R.listVw / 100), R.listMostRem) - R.inspectorRem;
+    // At the least width the list has reached its greatest, and the detail keeps exactly its floor.
+    expect(INSPECTOR_FROM_EM * R.listVw / 100).toBeGreaterThan(R.listMostRem);
+    expect(detail(INSPECTOR_FROM_EM)).toBe(R.detailFloorRem);
+    // Every width under it leaves the detail less than its floor and every one from it leaves the floor or more: there is one threshold, and the list's clamp makes no second, so one query asks it.
+    for (let px = 0; px <= 2_600; px += 1) expect(detail(px / 16) >= R.detailFloorRem, String(px)).toBe(px / 16 >= INSPECTOR_FROM_EM);
+    // In the window where the layout first has three columns the detail would keep 11 em, 176 px, beside it: the fault the floor is there for.
+    expect(detail(THREE_FROM_EM) * 16).toBe(176);
   });
 
   // The end-to-end desktop projects run in a window 1,440 CSS pixels wide
@@ -428,11 +431,13 @@ describe("the plan's own cases", () => {
     const desktop = /const desktop = \{ viewport: \{ width: (\d+), height: \d+ \}/.exec(readText("playwright.config.ts"));
     expect(desktop?.[1]).toBe("1440");
     const width = Number(desktop?.[1]);
-    expect([inspectorFits(width), inspectorOffered(layoutFor(width), "stream", inspectorFits(width)), inspectorOffered(layoutFor(width), "item", inspectorFits(width))]).toEqual([true, true, true]);
+    // At 16 CSS pixels an em, which a browser of the projects starts from, that window has the room, and is of three columns.
+    const fits = (px: number): boolean => px / 16 >= INSPECTOR_FROM_EM;
+    expect([fits(width), width / 16 >= THREE_FROM_EM, inspectorOffered("three", "stream", fits(width)), inspectorOffered("three", "item", fits(width))]).toEqual([true, true, true, true]);
     const R = INSPECTOR_ROOM;
-    expect(width - (R.sideRem + R.listMostRem + R.inspectorRem) * R.remPx).toBe(452);
+    expect(width - (R.sideRem + R.listMostRem + R.inspectorRem) * 16).toBe(452);
     // The clause the browser case adds: a window one pixel under the floor's is three columns still, and is offered none.
-    expect([layoutFor(1_435), inspectorOffered(layoutFor(1_435), "stream", inspectorFits(1_435)), inspectorOffered(layoutFor(900), "stream", inspectorFits(900))]).toEqual(["three", false, false]);
+    expect([1_435 / 16 >= THREE_FROM_EM, inspectorOffered("three", "stream", fits(1_435)), inspectorOffered("two", "stream", fits(900))]).toEqual([true, false, false]);
   });
 
   it("theOfferTakesTheLayoutTheRouteAndTheFit", () => {

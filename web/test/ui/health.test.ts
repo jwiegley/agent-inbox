@@ -178,7 +178,7 @@ describe("Health's view (section 8; C10.1)", () => {
   // keeps the room of two lines of the page's type whatever it holds; from 700 it is as tall as what it holds. A third
   // line is the limit. The count of what a sync could not read is said in that part, under the line, in the
   // History's words and its look, only while there is one: it comes and goes inside the same room.
-  it("theLinesPartKeepsTheRoomOfTwoLinesUnder700AndHoldsTheCountOfWhatCouldNotBeRead", () => {
+  it("theLinesPartKeepsTheRoomOfTwoLinesInANarrowDetailAndHoldsTheCountOfWhatCouldNotBeRead", () => {
     const partOf = (screen: HealthScreenModel): El => {
       const [head] = all(viewOf(screen).nodes, (el) => el.props.class === "health-head");
       const parts = head!.children as El[];
@@ -190,11 +190,11 @@ describe("Health's view (section 8; C10.1)", () => {
     const counted = partOf({ ...model(HEALTH, TWO), unreadable: "2 items could not be read" });
     expect((counted.children as El[]).map((el) => [el.tag, el.props.class, el.props["data-testid"], textOf(el)])).toEqual([
       ["p", undefined, "health-freshness", "Live \u00B7 synced 0 s ago \u00B7 2 alarms \u00B7 clio unreachable 1h"], ["p", "row-mark", "health-unreadable", "2 items could not be read"]]);
-    // The room: two lines of the page's type, whose line height is the base's, under 700 alone.
+    // The room: two lines of the page's type, whose line height is the base's, in a detail under 28rem wide alone.
     const sheet = readText("src/styles/health.css");
     const laid = rules(sheet).filter((rule) => /\.health-freshness(?![\w-])/.test(rule.selector));
     expect(laid.map((rule) => [rule.selector, rule.media, rule.decls])).toEqual([[".health-freshness", null, { "min-height": "calc(2 * 1.45em)" }],
-      [".health-freshness", "(min-width: 700px)", { "min-height": "0" }]]);
+      [".health-freshness", "@container detail (min-width: 28rem)", { "min-height": "0" }]]);
     expect(decl(readText("src/styles/base.css"), "body", "line-height")).toBe("1.45");
     // The screen hands core the count as the app keeps it.
     expect(readText("src/ui/health/HealthScreen.tsx")).toContain("unreadable: signalOf(app.unreadable).value,");
@@ -491,17 +491,22 @@ describe("where the frame places Health (section 8; the pre-flight's F9 and F11)
 // Health's own sheet holds where its parts stand, and nothing of how they
 // look: that is the base's, on the tokens (the addendum, 12.2).
 describe("Health's sheet (section 8; the addendum, 12.2)", () => {
-  const sheet = readText("src/styles/health.css"), TWO = "(min-width: 700px)";
+  // The width that decides is the detail's own, the pane the screen stands in, and not the window's (the Agenda
+  // look's plan, stage 3): beside a list the detail of a window 700 wide is 19rem, narrower than a phone, and a
+  // label's column of at least 8rem left the value no room there.
+  const sheet = readText("src/styles/health.css"), TWO = "@container detail (min-width: 28rem)";
 
-  it("aRowsLabelStandsOverItsValueAndBesideItFrom700", () => {
-    // Under 700 one column: the label, the value and the note one under another.
+  it("aRowsLabelStandsOverItsValueAndBesideItInADetailOf28Rem", () => {
+    // In a narrow detail one column: the label, the value and the note one under another.
     expectDecls(sheet, ".health-row", { "display": "grid", "grid-template-columns": "minmax(0, 1fr)" });
-    // From 700 two: the label beside its value, the note under the value, and a row that is a line by itself across both.
+    // From 28rem two: the label beside its value, the note under the value, and a row that is a line by itself across both.
     expectDecls(sheet, ".health-row", { "grid-template-columns": "minmax(8rem, 14rem) minmax(0, 1fr)", "column-gap": "var(--s-5)", "align-items": "baseline" }, TWO);
     expectDecls(sheet, ".health-row > .health-note", { "grid-column": "2" }, TWO);
     expectDecls(sheet, ".health-row > .health-value:first-child", { "grid-column": "1 / -1" }, TWO);
-    // The one condition of the sheet is that width, written from the narrow up.
+    // The one condition of the sheet is that width, written from the narrow up, and the pane it is asked of is a container by the base's word.
     expect([...new Set(rules(sheet).map((rule) => rule.media))]).toEqual([null, TWO]);
+    const base = readText("src/styles/base.css");
+    expect([decl(base, ".col--detail", "container"), decl(base, ".col--list", "container")]).toEqual(["detail / inline-size", "list / inline-size"]);
   });
 
   it("theScreenIsOneColumnOfReadingWhoseLongWordsBreak", () => {

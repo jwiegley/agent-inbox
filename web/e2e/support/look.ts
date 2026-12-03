@@ -585,7 +585,7 @@ const PANE: Screen = {
 // The inspector: the fourth pane, beside dev-menu's item, shown by its key
 // and ready once it has rested on the item's session and drawn that
 // session's word and its pane. It is offered only where the window has room
-// for it beside the detail, from 1,436 CSS pixels (inspectorFits of
+// for it beside the detail, from 1,436 CSS pixels (INSPECTOR_FROM_EM of
 // src/core/side/inspector.ts): the desktop projects' window is 1,440 wide,
 // four over, and a phone's never shows it. While it stands it reads the
 // fleet's snapshot, its session's detail every 30 s and that session's pane

@@ -203,7 +203,7 @@ The page asks for persistent storage at the pairing tap, a user gesture, and rea
 | P2 | Trusted Types are required, and one policy exists, `inbox`, with `createScriptURL` alone, which returns `/sw.js` and throws for anything else | The header of P4; `e2e/policy.spec.ts` assigns to `innerHTML` in the page and expects the browser's refusal (Chromium, and WebKit where it enforces); every end-to-end test runs under the header and fails on a console policy violation |
 | P3 | Markdown is parsed to a typed tree and drawn as DOM nodes by the client's own code. Links: scheme `https` only (D4 as the coordinator amended it on the drafter's objection: the native app made only `https` links tappable, `app/AgentInbox/Views/MarkdownView.swift:13-16`; any other link is drawn as its text), never the page's own origin (the native rule against the app's own scheme, `core/Item/MarkdownBlocks.swift:73-85`); drawn with their host beside them; `target="_blank"`, `rel="noopener noreferrer"`; `href` set from `new URL(...).href` in one function, `core/markdown/links.ts`, the only place an `href` is assigned. Images are links, never fetched | `links.test.ts` with a table of hostile links (`javascript:`, `data:`, `blob:`, a mixed-case scheme, a scheme after white space or control characters, the own origin, a credential in the authority); `sources.test.ts` allows `.href =` in that one file |
 | P4 | Every response carries the headers below | `gateway/tests/test_headers.py`: every route, every refusal status and the stream's first bytes |
-| P5 | The page requests nothing from another origin: system fonts, no analytics, no CDN | `connect-src 'self'` and `default-src 'none'`; `e2e/policy.spec.ts` fails on any request whose host is not the gateway's |
+| P5 | The page requests nothing from another origin: no font service (system fonts until 2026-12-02; since then the one face of the page's own bundle, under `font-src 'self'`), no analytics, no CDN | `connect-src 'self'` and `default-src 'none'`; `e2e/policy.spec.ts` fails on any request whose host is not the gateway's |
 | P6 | The index is `no-cache`; assets are content-hashed and `immutable`; every `/v1/` response is `no-store` | `test_headers.py` |
 | P7 | The dependency tree is small and fixed: run-time `preact` and `@preact/signals` only (D5); a lockfile; `ignore-scripts=true`; built in nix from the lockfile's hash | `web/test/policy/deps.test.ts`: `dependencies` equals that list; the nix build has no network |
 | P8 | The service worker never reads the key, never calls `/v1/`, and caches only the build's own files | `sw.test.ts` on its route classifier; `sources.test.ts`: `sw.ts` imports nothing from `core/` but the push payload's type and check |
@@ -214,7 +214,7 @@ The page asks for persistent storage at the pairing tap, a user gesture, and rea
 
 ```
 Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:;
-  connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';
+  font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';
   frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types inbox
 X-Content-Type-Options: nosniff
 Referrer-Policy: no-referrer
@@ -648,7 +648,7 @@ In `web/`: `npm run build` is `tsc --noEmit && vite build && node scripts/stamp.
 
 ### 12.2 How the gateway finds the bundle
 
-`web_root` in `gateway.toml` names a directory that holds `index.html`, `build.json`, `sw.js`, `manifest.webmanifest`, `assets/` and `icons/`. In production the gateway reads the file table once at its start, refuses to start in `loopback` mode without a whole bundle, and serves from memory. In development it defaults to the checkout's `web/dist` and looks each file up as it is asked, so `vite build --watch` shows at the next reload. Types are fixed by extension: `.html`, `.js`, `.css`, `.json`, `.webmanifest`, `.png`; any other file is not served.
+`web_root` in `gateway.toml` names a directory that holds `index.html`, `build.json`, `sw.js`, `manifest.webmanifest`, `assets/` and `icons/`. In production the gateway reads the file table once at its start, refuses to start in `loopback` mode without a whole bundle, and serves from memory. In development it defaults to the checkout's `web/dist` and looks each file up as it is asked, so `vite build --watch` shows at the next reload. Types are fixed by extension: `.html`, `.js`, `.css`, `.json`, `.webmanifest`, `.png`, and since 2026-12-02 `.woff2`; any other file is not served.
 
 ### 12.3 The requests to the other repositories, and the packaging brief
 

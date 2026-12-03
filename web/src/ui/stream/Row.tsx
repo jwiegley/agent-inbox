@@ -239,7 +239,7 @@ export function Row(props: RowProps): VNode {
     >
       {controls !== undefined && picked !== null && (
         <label class="stream-pick">
-          <input type="checkbox" data-testid="select-box" aria-label={shown.accessibilityLabel} checked={picked}
+          <input type="checkbox" class="check" data-testid="select-box" aria-label={shown.accessibilityLabel} checked={picked}
             onChange={() => controls.onPick(row.itemId, !picked)} />
         </label>
       )}

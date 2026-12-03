@@ -4,7 +4,7 @@
 // three links: 9.1's two, the manifest's and the touch icon's, and the tab's
 // icon (W7's Task 29).
 import { describe, expect, it } from "vitest";
-import { parseTokens } from "../support/css";
+import { decl, parseTokens } from "../support/css";
 import { listFiles, readText } from "../support/node";
 import { scanHtml, scriptsOf } from "./scan";
 
@@ -52,6 +52,16 @@ describe("index.html (P10, P5)", () => {
     expect(html.match(/name="theme-color"/g)).toHaveLength(2);
   });
 
+  // The index says which schemes the page has before any sheet has come, so that the engine's own canvas is the system's scheme from the first
+  // frame and a dark page does not begin white (audit 3, row 9). It names both, as the tokens' root does, and stands in the head before every link.
+  it("theIndexNamesBothColourSchemesBeforeAnySheetArrives", () => {
+    const html = readText("index.html");
+    expect(html.match(/<meta name="color-scheme"[^>]*>/g)).toEqual(['<meta name="color-scheme" content="light dark">']);
+    expect(decl(readText("src/styles/tokens.css"), ":root", "color-scheme")).toBe("light dark");
+    expect(html.indexOf('<meta name="color-scheme"')).toBeGreaterThan(html.indexOf("<head>"));
+    expect(html.indexOf('<meta name="color-scheme"')).toBeLessThan(html.indexOf("<link"));
+  });
+
   // HTML reads the names of its elements and attributes without regard to
   // case, so what the index may not hold is found in any case (P5 of the
   // closing wave; the same two functions read the index the build emits).
@@ -69,7 +79,7 @@ describe("index.html (P10, P5)", () => {
     ];
     // Each is found on the line it was planted at; a name on a line of its own is found from the white space before it.
     for (const [line, rule] of cases)
-      expect(scanHtml("index.html", planted(line)), line).toEqual([{ file: "index.html", line: 16, rule }]);
+      expect(scanHtml("index.html", planted(line)), line).toEqual([{ file: "index.html", line: 17, rule }]);
     expect(scanHtml("index.html", planted('<iframe SrcDoc="x">')).map((f) => f.rule)).toEqual(["iframe", "srcdoc"]);
     for (const line of ["<script>window.x = 1;</script>", "<SCRIPT>window.x = 1;</SCRIPT>", '<Script src="/x.js"></Script>'])
       expect(scriptsOf(planted(line)), line).toHaveLength(2);

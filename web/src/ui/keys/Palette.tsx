@@ -79,8 +79,8 @@ export function PaletteView({ screen, text, onTyped, onEntered, onChoose }: Pale
         event.preventDefault();
         onEntered();
       }}>
-        <input type="text" class="field" data-testid="palette-field" aria-label={L.search} placeholder={L.search} autocomplete="off" autocapitalize="off" spellcheck={false}
-          value={text} onInput={(event) => onTyped(event.currentTarget.value)} />
+        <input type="text" class="field" data-testid="palette-field" aria-label={L.search} placeholder={L.search} autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck={false}
+          enterkeyhint="go" value={text} onInput={(event) => onTyped(event.currentTarget.value)} />
       </form>
       <div role="status">
         {screen.line !== null && <p class="quote" data-tone="attention" data-testid="palette-line">{screen.line}</p>}

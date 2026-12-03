@@ -32,7 +32,7 @@ describe("a menu's keys", () => {
     const [item] = expand(Button({ variants: ["row"], menu: "item", children: "Copy id" })) as [El];
     expect(item.props).toEqual({ type: "button", role: "menuitem", tabindex: -1, class: "btn btn--row" });
     const [opener] = expand(Button({ variants: ["icon", "quiet"], menu: "opener", icon: "more", name: "More", expanded: false })) as [El];
-    expect(opener.props).toEqual({ type: "button", "aria-haspopup": "menu", class: "btn btn--icon btn--quiet", "aria-expanded": "false", "aria-label": "More" });
+    expect(opener.props).toEqual({ type: "button", "aria-haspopup": "menu", class: "btn btn--icon btn--quiet", "aria-expanded": "false", "aria-label": "More", title: "More" });
     // Any other button says neither.
     const [plain] = expand(Button({ children: "Reply" })) as [El];
     expect(Object.keys(plain.props)).toEqual(["type", "class"]);

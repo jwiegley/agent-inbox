@@ -14,7 +14,8 @@
 //   comes at the end. The screen asks it for a fresh open at John's own
 //   Refresh, at a change of the filter, when the page is shown again after
 //   it was hidden, and at a purge; and takes of it again once a wait of its
-//   own has had its time;
+//   own has had its time. A page put away and shown again keeps its rows
+//   drawn through that fresh open;
 // - which unreachable hosts' groups John has opened, each shut at first;
 // - which pointers are down on the list (stream/pointers.ts), for the swipe
 //   and the list's stillness;
@@ -109,6 +110,11 @@ import type { SwipeSlot } from "./SwipeRow";
 // How often the rows' ages are read again. An age is in whole minutes at its finest.
 const AGE_TICK_MS = 10_000;
 
+// Whether two orders of the list name the same items in the same places.
+function sameOrder(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((id, place) => id === b[place]);
+}
+
 export interface StreamScreenProps {
   // The app, of which the screen reads the connection alone: when a sync last ended.
   app: InboxApp;
@@ -179,6 +185,16 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     swipeAnswer: (shown, key, full) => session.swipeAnswer(shown, key, full),
     write: (op, shown) => session.flow.write(op, shown),
   }, now), [session, now]);
+  // A press on a row's own button that the list's stillness refused though
+  // the row had stood its settle time, under a pointer at rest or as a later
+  // click of a double click, is never silent (John's word of 2026-12-02): the
+  // page's passing notice says that the list moved, for its 2 s, anew at each
+  // such press, and nothing else on the screen changes. The row takes the
+  // next press on it (stream/stillness.ts, `refused`).
+  useEffect(() => writes.still.refused.subscribe(() => {
+    session.line.set(null);
+    session.line.set(L.listMoved);
+  }), [writes, session]);
   // What stands over the list: the filter, the review, and the menu of a
   // row, which is the menu of the version of the row it was opened on.
   // Core's record, which judges a menu by the rows as they were last drawn.
@@ -245,8 +261,22 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   const under = openedUnder.current;
   if (under === null || under.stable !== stable) openedUnder.current = { stable, filter: view.filter, purges, hidden };
   else if (under.filter !== view.filter || under.purges !== purges || (under.hidden && !hidden)) {
-    stable.reopen();
-    if (under.purges !== purges && session.idled && !hidden) idleCover.current = true;
+    // The purge of a page that is put away, and that page shown again, are
+    // fresh opens of a list that stays drawn (stable.ts, `reopen(true)`): its
+    // rows stand, a Positron row of its first line alone, until hera has been
+    // heard and the list is sorted anew, and no row is made a second time.
+    // A filter that changed, and the purge of ten idle minutes with what
+    // comes of it, let go of every row; so does a page shown again under
+    // the idle cover, which had none.
+    const idlePurge = under.purges !== purges && session.idled && !hidden;
+    const keeps = under.filter === view.filter && !idlePurge && !idleCover.current;
+    stable.reopen(keeps);
+    // A row's menu and the key selection are of the list as it was drawn, and go with it though its rows stay.
+    if (keeps) {
+      over.reopened();
+      selection.reopened();
+    }
+    if (idlePurge) idleCover.current = true;
     if (under.hidden && !hidden) idleCover.current = false;
     openedUnder.current = { stable, filter: view.filter, purges, hidden };
   } else under.hidden = hidden;
@@ -673,11 +703,25 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // to its place or to a newer version. And the screen is drawn again once
   // the first wait that runs has had its time, by a timer that an earlier
   // end brings forward.
+  //
+  // The stillness is first told which items a write of John's own holds, on
+  // its way or in the outbox: a drawing whose rows left for those alone is
+  // his own doing, and the rows that close up under his pointer wait their
+  // settle time and no longer (stream/stillness.ts, `marked`).
+  writes.still.marked(new Set([...local.sending, ...local.queued]));
   writes.drew(screen, (id) => stable.nthOf(id));
   // And the session is told the order of what the list draws, which the pass
   // of an item's screen goes on through (J104; the session's `listed`): of a
-  // list that has drawn, and as it was last drawn while the list gathers.
-  if (stable.drawn) session.listed = stable.places;
+  // list that has drawn, and as it was last drawn while the list gathers. It
+  // is told as the drawing is committed, never in the drawing itself, and
+  // only where the order is another than the one it holds (the
+  // coordinator's rule of 2026-12-02: a drawing writes to nothing that a
+  // drawing reads). `listed` is a plain member that no drawing reads: only
+  // the model of an item's screen does, when it goes on.
+  const places = stable.drawn ? stable.places : null;
+  useLayoutEffect(() => {
+    if (places !== null && !sameOrder(session.listed, places)) session.listed = places;
+  });
   // A row's write that begins or ends draws the screen again, as a wait that has had its time does.
   void signalOf(writes.busy).value;
   void settled.value;
@@ -818,20 +862,25 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
         {filtering && <FilterSheet layout={layout} choices={filterChoices(stream.unfiltered)} filter={view.filter} onChange={(filter) => stream.setFilter(filter)} onDone={shut} />}
       </div>
       {screen.filterBar !== null && <FilterBar line={screen.filterBar} onClear={() => stream.setFilter(null)} />}
-      {screen.sections.map(({ section, header, rows }) => {
-        // A section with no row has no header.
-        if (rows.length === 0) return null;
-        const parts = headerParts(header);
-        return (
-          <section class="stream-run" key={section} data-section={section}>
-            <h2 class="run-head label" data-section={section} data-testid={"section-" + section}>
-              {parts.words}
-              {parts.count !== null && <span class="run-head-count">{parts.count}</span>}
-            </h2>
-            <ul class="stream-rows">{rows.map((row) => draw(row))}</ul>
-          </section>
-        );
-      })}
+      {/* One list for every section, each section's head a row of it over its rows: a row that a fresh open
+          sorts into another section, as one under NEW into its own, is then moved, where under a list of its
+          section's own it was taken away and made anew (the flicker probe of 2026-12-02). */}
+      <ul class="stream-rows stream-list">
+        {screen.sections.flatMap(({ section, header, rows }) => {
+          // A section with no row has no header.
+          if (rows.length === 0) return [];
+          const parts = headerParts(header);
+          return [
+            <li class="run-head label" key={"head:" + section} data-section={section} data-testid={"section-" + section}>
+              <h2>
+                {parts.words}
+                {parts.count !== null && <span class="run-head-count">{parts.count}</span>}
+              </h2>
+            </li>,
+            ...rows.map((row) => draw(row)),
+          ];
+        })}
+      </ul>
       {screen.gathering && <p class="empty" data-testid="stream-gathering">{L.gatheringList}</p>}
       {screen.clear !== null && <EndLine line={screen.clear} />}
       {reviewing && <ReviewSheet flow={session.flow} lines={local.reviewLines} onClose={shut} />}

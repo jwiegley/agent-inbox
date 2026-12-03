@@ -44,8 +44,10 @@ export function Unpaired({ app, paired = false }: UnpairedProps) {
           type="text"
           // A one-time code is nothing for the browser to remember or to correct.
           autocomplete="off"
+          autocorrect="off"
           autocapitalize="none"
           spellcheck={false}
+          enterkeyhint="go"
           onPaste={(event) => {
             // The pasted text itself, whatever the field held; it still lands in the field, where John sees what was read.
             const text = event.clipboardData?.getData("text/plain") ?? "";

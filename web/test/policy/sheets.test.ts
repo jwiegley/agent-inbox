@@ -95,12 +95,12 @@ describe("the readers of this file, on planted text", () => {
       expect(motionFaults(block(bad)), bad).toEqual([fault]);
     // Outside the block the same declarations are the sheet's own business.
     expect(motionFaults(".a { animation: spin 1s infinite; transition-duration: var(--t-2); }")).toEqual([]);
-    expect(motionFaults("@media (min-width: 700px) { .a { animation: spin 1s infinite; } }")).toEqual([]);
+    expect(motionFaults("@media (min-width: 43.75em) { .a { animation: spin 1s infinite; } }")).toEqual([]);
   });
 
   it("aFieldInSmallerTypeIsAFaultAtAnyWidth", () => {
     for (const ok of [".field { font-size: var(--fs-4); }", ".field { color: var(--text); }", ".field-label { font-size: var(--fs-2); }", ".field-status { font-size: var(--fs-2); }",
-      "@media (min-width: 700px) { .field { font-size: var(--fs-4); } }", "input { font-size: var(--fs-4); }", "textarea { font-size: var(--fs-5); }", "input { font: inherit; }",
+      "@media (min-width: 43.75em) { .field { font-size: var(--fs-4); } }", "input { font-size: var(--fs-4); }", "textarea { font-size: var(--fs-5); }", "input { font: inherit; }",
       ".input-like { font-size: var(--fs-1); }", "#select { font-size: var(--fs-1); }", ".btn { font-size: var(--fs-3); }"])
       expect(smallFields(ok), ok).toEqual([]);
     for (const [bad, fault] of [
@@ -109,13 +109,13 @@ describe("the readers of this file, on planted text", () => {
       [".field { font-size: inherit; }", ".field { font-size: inherit }"],
       [".edit-row > .field { font-size: var(--fs-2); }", ".edit-row > .field { font-size: var(--fs-2) }"],
       ["textarea.field { font-size: var(--fs-3); }", "textarea.field { font-size: var(--fs-3) }"],
-      ["@media (min-width: 700px) { .field { font-size: var(--fs-3); } }", ".field (min-width: 700px) { font-size: var(--fs-3) }"],
-      ["@media (min-width: 1100px) { .pair .field:disabled { font-size: var(--fs-1); } }", ".pair .field:disabled (min-width: 1100px) { font-size: var(--fs-1) }"],
+      ["@media (min-width: 43.75em) { .field { font-size: var(--fs-3); } }", ".field (min-width: 43.75em) { font-size: var(--fs-3) }"],
+      ["@media (min-width: 68.75em) { .pair .field:disabled { font-size: var(--fs-1); } }", ".pair .field:disabled (min-width: 68.75em) { font-size: var(--fs-1) }"],
       ["input { font-size: var(--fs-3); }", "input { font-size: var(--fs-3) }"],
       ["textarea { font-size: var(--fs-2); }", "textarea { font-size: var(--fs-2) }"],
       ["select { font-size: inherit; }", "select { font-size: inherit }"],
       ['.pair input[type="text"] { font-size: var(--fs-1); }', '.pair input[type="text"] { font-size: var(--fs-1) }'],
-      ["@media (min-width: 700px) { button, input { font-size: var(--fs-3); } }", "input (min-width: 700px) { font-size: var(--fs-3) }"],
+      ["@media (min-width: 43.75em) { button, input { font-size: var(--fs-3); } }", "input (min-width: 43.75em) { font-size: var(--fs-3) }"],
     ] as const)
       expect(smallFields(bad), bad).toEqual([fault]);
   });
@@ -130,6 +130,13 @@ describe("base.css", () => {
   // The base (2.3, 2.4, 3.2, 11): the page that never scrolls, the type, the focus ring and the five classes.
   it("theBaseOfTheSheet", () => {
     expectDecls(base, "html", { "height": "100%", "overflow": "hidden", "background-color": "var(--bg)" });
+    // What an engine still draws of a control by itself is drawn in the accent, and selected text in the pane's two colours, a pair the tokens'
+    // test measures, both opaque in both themes: so a selection reads the same on every ground, whatever colour its text had (audit 3, row 11).
+    expectDecls(base, "html", { "accent-color": "var(--accent)" });
+    expect(rules(base).filter((rule) => rule.selector.endsWith("::selection")).map((rule) => [rule.selector, rule.media, rule.decls])).toEqual([
+      ["::selection", null, { "background-color": "var(--pane-sel)", "color": "var(--pane-fg)" }],
+      [".pane ::selection", null, { "background-color": "var(--pane-sel)" }],
+    ]);
     expectDecls(base, "body", {
       "height": "100%", "overflow": "hidden", "margin": "0", "background-color": "var(--bg)", "color": "var(--text)",
       "font-family": "var(--font-ui)", "font-size": "var(--fs-3)", "line-height": "1.45", "font-weight": "400",
@@ -188,7 +195,7 @@ describe("base.css", () => {
   // leaves; the head of the sidebar from 1,100. The current entry has a ring
   // besides its fill, and the glow in dark alone.
   it("theNavigationInItsThreeLayouts", () => {
-    const RAIL = "(min-width: 700px)", SIDE = "(min-width: 1100px)";
+    const RAIL = "(min-width: 43.75em)", SIDE = "(min-width: 68.75em)";
     expectDecls(base, ".badge", {
       "display": "inline-flex", "align-items": "center", "justify-content": "center", "min-width": "1.25rem", "height": "1.25rem",
       "padding": "0 var(--s-3)", "border-radius": "var(--r-pill)", "font-size": "var(--fs-1)", "font-weight": "600", "line-height": "1",
@@ -240,7 +247,7 @@ describe("base.css", () => {
   // grid of the navigation and the panes; a pane as a column whose one child
   // scrolls; a bar; the root heading; the freshness line and its dot; the cover.
   it("theFrameAndItsPanes", () => {
-    const TWO = "(min-width: 700px)", THREE = "(min-width: 1100px)";
+    const TWO = "(min-width: 43.75em)", THREE = "(min-width: 68.75em)";
     expectDecls(base, ".app", {
       "position": "fixed", "inset-inline": "0", "top": "var(--vvt, 0px)", "height": "var(--vvh, 100dvh)", "overflow": "hidden", "display": "grid",
       "grid-template": '"main" minmax(0, 1fr) "nav" auto / minmax(0, 1fr)', "--inset-b": "0px",
@@ -260,6 +267,8 @@ describe("base.css", () => {
       "grid-template": '"nav list detail inspector" auto "side list detail inspector" minmax(0, 1fr) / var(--w-side) var(--w-list) minmax(0, 1fr) var(--w-inspector)',
     }, THREE);
     expectDecls(base, ".scroll", { "flex": "1", "min-height": "0", "overflow-y": "auto", "overscroll-behavior": "contain" });
+    // Where a scrollbar takes room the room is kept always: a list that first grows past its pane makes no row narrower (audit 3, row 14).
+    expectDecls(base, ".scroll", { "scrollbar-gutter": "stable" });
     expectDecls(base, ".scroll--last", { "padding-bottom": "var(--inset-b)" });
     expectDecls(base, ".bar", {
       "flex": "none", "display": "flex", "align-items": "center", "min-height": "3rem", "background-color": "var(--surface)",
@@ -357,6 +366,11 @@ describe("base.css", () => {
     // One that only waits its settle time is drawn as it is when ready, by the rule after it and nothing but its strength (John's word of 2026-12-02).
     expectDecls(base, '.btn[data-settling="true"]:disabled', { "opacity": "1" });
     expectDecls(base, '.btn[data-armed="true"]', { "background-color": "var(--danger)", "color": "var(--on-danger)", "border-color": "var(--danger)" });
+    // The focus ring on the armed fill is the fill's own text colour (audit 1, row 14): the page's ring is the accent's, inside the edge, which
+    // the danger's fill all but hides, and on-danger on danger is a pair the tokens' test holds. The rule changes the ring's colour and nothing else.
+    expect(rules(base).filter((rule) => rule.selector === '.btn[data-armed="true"]:focus-visible').map((rule) => [rule.media, rule.decls]))
+      .toEqual([[null, { "outline-color": "var(--on-danger)" }]]);
+    expect([decl(base, ":focus-visible", "outline"), decl(base, '.btn[data-armed="true"]', "background-color")]).toEqual(["2px solid var(--accent)", "var(--danger)"]);
     expectDecls(base, ".btn-label", { "overflow-wrap": "anywhere" });
     expectDecls(base, '[aria-expanded="true"] > .icon[data-icon="disclose"]', { "rotate": "90deg" });
 
@@ -382,8 +396,32 @@ describe("base.css", () => {
     expectDecls(base, ".btn--danger:hover", { "background-color": "color-mix(in srgb, var(--danger) 22%, var(--raised))" }, HOVER);
     const all = rules(base);
     expect(all.filter((rule) => rule.selector.includes(":hover") && rule.media !== HOVER).map((rule) => rule.selector)).toEqual([]);
-    // Hover and focus take no transition.
-    for (const rule of all.filter((one) => one.selector.includes(".btn")))
+    // Pressed down, where the device hovers and nowhere else (audit 1, row 2): the fill the button has under the pointer and a ring inside its edge,
+    // in the colour of its own boundary, so no fill is a new one. A disabled button shows no press, and under a finger none is drawn: there a
+    // press is not told from the start of a scroll or a swipe until the finger has moved. A row takes the selection's fill for the press, whole,
+    // and its control no fill and no ring; the pill keeps its fill and its shadow.
+    const PRESS = ":active:where(:not(:disabled))";
+    expect(all.filter((rule) => rule.selector.includes(":active")).map((rule) => [rule.selector, rule.media, rule.decls])).toEqual([
+      [".btn" + PRESS, HOVER, { "background-color": "var(--accent-soft)", "box-shadow": "inset 0 0 0 2px var(--line-strong)" }],
+      [".btn--primary" + PRESS, HOVER, { "background-color": "var(--accent)", "box-shadow": "inset 0 0 0 2px var(--on-accent)" }],
+      [".btn--danger" + PRESS, HOVER, { "background-color": "color-mix(in srgb, var(--danger) 22%, var(--raised))", "box-shadow": "inset 0 0 0 2px var(--danger)" }],
+      [".row:has(> .btn--row:active:not(:disabled))", HOVER, { "background-color": "var(--accent-soft)" }],
+      [".row > .btn--row:active", HOVER, { "background-color": "transparent", "box-shadow": "none" }],
+      [".pill" + PRESS, HOVER, { "background-color": "var(--accent)", "box-shadow": "inset 0 0 0 2px var(--on-accent), var(--shadow-pop)" }],
+    ]);
+    // A press's fill is its hover's own, each for each.
+    for (const variant of [".btn", ".btn--primary", ".btn--danger"])
+      expect(decl(base, variant + PRESS, "background-color", HOVER), variant).toBe(decl(base, variant + ":hover", "background-color", HOVER));
+    // Hover, press and focus take no transition. The one transition a button's rule names is the wait before a write under way is drawn at half
+    // strength (audit 1, row 3): a step of no length, --t-wait later, into the wait alone, so that a write hera answers sooner dims nothing.
+    const BUSY = '.btn[data-writing="true"]:disabled';
+    expect(all.filter((one) => one.selector === BUSY).map((one) => [one.media, one.decls])).toEqual([[null, { "transition": "opacity 0s linear var(--t-wait)" }]]);
+    expect(decl(readText("src/styles/tokens.css"), ":root", "--t-wait")).toBe("400ms");
+    // The wait is for a button that says it waits for its write and for nothing else, which the look's Button alone says: one that is out of
+    // reach for a reason of its own is busy too while its bar settles, and is at half strength from the frame it is drawn in.
+    expect(readText("src/ui/look/Button.tsx")).toContain('attributes["data-writing"] = props.busy === true && props.disabled !== true ? "true" : undefined;');
+    expect(all.filter((one) => one.selector.includes("aria-busy")).map((one) => one.selector)).toEqual([]);
+    for (const rule of all.filter((one) => one.selector.includes(".btn") && one.selector !== BUSY))
       for (const property of Object.keys(rule.decls)) expect(property.startsWith("transition"), rule.selector + " { " + property + " }").toBe(false);
 
     // A state stands over a hover: its rule has a hover rule's weight and comes
@@ -391,12 +429,21 @@ describe("base.css", () => {
     const at = (selector: string, media: string | null): number => all.findIndex((rule) => rule.selector === selector && rule.media === media);
     const lastHover = Math.max(...[".btn:hover", ".btn--primary:hover", ".btn--danger:hover"].map((selector) => at(selector, HOVER)));
     for (const state of ['.btn[aria-pressed="true"]', '.btn[data-armed="true"]']) expect(at(state, null), state).toBeGreaterThan(lastHover);
+    // A press stands over a hover and under a state, in the same way: each of its rules has a hover rule's weight, by `:where`, stands after the
+    // hover rules, and before the states'. So an armed option that is pressed keeps the danger's fill under its text.
+    const presses = [".btn", ".btn--primary", ".btn--danger"].map((variant) => at(variant + PRESS, HOVER));
+    expect(Math.min(...presses)).toBeGreaterThan(lastHover);
+    for (const state of ['.btn[aria-pressed="true"]', '.btn[data-armed="true"]']) expect(at(state, null), state).toBeGreaterThan(Math.max(...presses));
+    expect(at(".pill" + PRESS, HOVER)).toBeGreaterThan(at(".pill:hover", HOVER));
 
-    // A disabled button is its own look at half strength: no rule that reaches one gives it another fill or colour.
+    // A disabled button is its own look at half strength: no rule that reaches one gives it another fill or colour. A rule of a press reaches none:
+    // it names the disabled only to leave them out.
     const disabled = all.filter((rule) => rule.selector.includes(":disabled") && (rule.selector.includes(".btn") || /(?<![\w.#-])button(?![\w-])/.test(rule.selector))
-      && !rule.selector.includes(":not(.btn)"));
-    expect(disabled.map((rule) => [rule.selector, rule.media])).toEqual([[".btn:disabled", null], ['.btn[data-settling="true"]:disabled', null]]);
+      && !rule.selector.includes(":not(.btn)") && !rule.selector.includes(":active"));
+    expect(disabled.map((rule) => [rule.selector, rule.media])).toEqual([[".btn:disabled", null], ['.btn[data-settling="true"]:disabled', null], [BUSY, null]]);
     expect(Object.keys(all.find((rule) => rule.selector === '.btn[data-settling="true"]:disabled')?.decls ?? {})).toEqual(["opacity"]);
+    // Every rule of a press leaves the disabled out, but the one that takes the fill and the ring from a row's own control, which gives none.
+    expect(all.filter((rule) => rule.selector.includes(":active") && !rule.selector.includes(":not(:disabled)")).map((rule) => rule.selector)).toEqual([".row > .btn--row:active"]);
     for (const property of ["background", "background-color", "color", "border-color"]) expect(decl(base, ".btn:disabled", property), property).toBeNull();
 
     // Each dot but the idle one is solid: no other rule takes the fill from a dot.
@@ -430,6 +477,50 @@ describe("base.css", () => {
     expectDecls(base, ".field-label", { "display": "block", "font-size": "var(--fs-2)", "color": "var(--text-muted)" });
     expectDecls(base, ".field-status", { "font-size": "var(--fs-2)", "color": "var(--text-muted)" });
     expectDecls(base, '.field-status[data-tone="danger"]', { "color": "var(--danger)" });
+    // A checkbox (audit 2, row 4; audit 3, row 12): one box of the look's own in every engine, as large as an icon, a well as a field is; checked, the
+    // accent's fill with a tick in its text colour, a pair the tokens' test holds, so the state is a shape besides a colour. These are its rules
+    // and no more: none animates it, and none gives it a control's size, which is its label's.
+    expect(rules(base).filter((rule) => /\.check(?![\w-])/.test(rule.selector)).map((rule) => [rule.selector, rule.media, rule.decls])).toEqual([
+      [".check", null, { "appearance": "none", "flex": "none", "display": "inline-grid", "place-content": "center", "width": "1.25rem", "height": "1.25rem", "margin": "0",
+        "border": "1px solid var(--line-strong)", "border-radius": "var(--r-1)", "background-color": "var(--bg)" }],
+      [".check::before", null, { "content": '""', "width": "0.75rem", "height": "0.75rem", "clip-path": "polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0, 43% 62%)" }],
+      [".check:checked", null, { "background-color": "var(--accent)", "border-color": "var(--accent)" }],
+      [".check:checked::before", null, { "background-color": "var(--on-accent)" }],
+      [".check:focus-visible", null, { "outline-color": "var(--text-strong)", "outline-offset": "2px" }],
+      [".check:disabled", null, { "opacity": "0.5" }],
+      [".check:checked::before", "(forced-colors: active)", { "background-color": "CanvasText" }],
+    ]);
+    // The box is an icon's size, and its focus ring the recommended button's, outside its edge: the checked fill would hide the page's own.
+    expect([decl(base, ".check", "width"), decl(base, ".check", "height")]).toEqual([decl(base, ".icon", "width"), decl(base, ".icon", "height")]);
+    expect([decl(base, ".check:focus-visible", "outline-color"), decl(base, ".check:focus-visible", "outline-offset")])
+      .toEqual([decl(base, ".btn--primary:focus-visible", "outline-color"), decl(base, ".btn--primary:focus-visible", "outline-offset")]);
+    // Every checkbox the page draws is that box, and its label a control's height: no sheet sizes a checkbox itself.
+    const sources = listFiles("src").filter((file) => file.endsWith(".tsx")).map((file) => readText("src/" + file)).join("\n");
+    expect(sources.match(/type="checkbox"/g)).toHaveLength(5);
+    expect(sources.match(/<input type="checkbox" class="check" /g)).toHaveLength(5);
+    for (const file of listFiles("src/styles").filter((one) => one.endsWith(".css")))
+      expect(rules(readText("src/styles/" + file)).filter((rule) => /(?<![\w.#-])input(?![\w-])/.test(rule.selector) && !rule.selector.includes('[type="range"]')
+        && rule.selector !== "input").map((rule) => rule.selector), file).toEqual([]);
+    expectDecls(readText("src/styles/settings.css"), ".settings-check", { "min-height": "2.75rem" });
+    for (const label of [".stream-check", ".stream-pick"]) expectDecls(readText("src/styles/stream.css"), label, { "display": "inline-flex", "align-items": "center", "min-height": "2.75rem" });
+    expectDecls(readText("src/styles/stream.css"), ".stream-pick", { "justify-content": "center", "min-width": "2.75rem" });
+    // A range (audit 2, row 5): its track and its thumb are the page's, on the tokens, in WebKit and in Firefox alike, each engine's part in a rule
+    // of its own. The track is the boundary's colour, which the tokens' test holds to 3:1 on every ground, and the thumb the accent's, as large
+    // as an icon and centred on the track by half of what it is taller by. No part of the track is filled, which in WebKit would take a style
+    // set from script; and no rule of it names an outline, so its focus ring is the page's own.
+    const track = { "height": "0.25rem", "border-radius": "var(--r-pill)", "background-color": "var(--line-strong)" };
+    const thumb = { "width": "1.25rem", "height": "1.25rem", "border": "0", "border-radius": "var(--r-pill)", "background-color": "var(--accent)" };
+    expect(rules(base).filter((rule) => /\.range(?![\w-])/.test(rule.selector)).map((rule) => [rule.selector, rule.media, rule.decls])).toEqual([
+      [".range", null, { "appearance": "none", "padding": "0", "border": "0", "background-color": "transparent" }],
+      [".range::-webkit-slider-runnable-track", null, track],
+      [".range::-webkit-slider-thumb", null, { "appearance": "none", "width": thumb.width, "height": thumb.height, "margin-top": "-0.5rem", "border": "0",
+        "border-radius": thumb["border-radius"], "background-color": thumb["background-color"] }],
+      [".range::-moz-range-track", null, track],
+      [".range::-moz-range-thumb", null, thumb],
+    ]);
+    expect((parseFloat(track.height) - parseFloat(thumb.height)) / 2).toBe(parseFloat(decl(base, ".range::-webkit-slider-thumb", "margin-top") ?? ""));
+    for (const file of listFiles("src/styles").filter((one) => one.endsWith(".css")))
+      expect(rules(readText("src/styles/" + file)).filter((rule) => /::-(?:webkit-slider|moz-range)/.test(rule.selector) && !rule.selector.startsWith(".range::")).map((rule) => rule.selector), file).toEqual([]);
     expectDecls(base, ".seg", { "display": "inline-flex", "border": "1px solid var(--line-strong)", "border-radius": "var(--r-1)", "overflow": "hidden" });
     expectDecls(base, ".seg > .btn", { "border": "0", "border-radius": "0", "border-inline-start": "1px solid var(--line-strong)", "font-weight": "400" });
     expectDecls(base, ".seg > .btn:first-child", { "border-inline-start": "0" });
@@ -540,7 +631,7 @@ describe("base.css", () => {
   // scroller is its pane's last part. A failed pairing's line, which stays
   // and carries a link, is laid over the scroller's top still.
   it("theListsPaneKeepsTheFootBandUnderItsScrollerAndLaysNoLineThatPassesOverIt", () => {
-    const TWO = "(min-width: 700px)";
+    const TWO = "(min-width: 43.75em)";
     expectDecls(base, ".col--list", { "display": "grid", "grid-template-columns": "minmax(0, 1fr)", "grid-template-rows": "auto auto minmax(0, 1fr) auto" });
     expectDecls(base, ".col--list > .bar", { "grid-row": "1" });
     expectDecls(base, ".col--list > .freshness", { "grid-row": "2" });
@@ -585,7 +676,7 @@ describe("base.css", () => {
   // the page (theListsPaneKeepsTheFootBandUnderItsScrollerAndLaysNoLineThatPassesOverIt). A tone is
   // a colour beside its words.
   it("sheetsNoticesTheStripThePanelAndTheReplies", () => {
-    const WIDE = "(min-width: 700px)";
+    const WIDE = "(min-width: 43.75em)";
     expectDecls(base, ".sheet", {
       "position": "fixed", "margin": "0", "inset-inline": "0", "top": "calc(var(--vvt, 0px) + var(--vvh, 100dvh))", "bottom": "auto", "translate": "0 -100%",
       "width": "100%", "max-width": "none", "max-height": "calc(var(--vvh, 100dvh) * 0.85)", "overflow-y": "auto", "overscroll-behavior": "contain",
@@ -697,7 +788,8 @@ describe("base.css", () => {
       expect(decl(chat, rule.selector, "overscroll-behavior"), rule.selector).toBe("contain");
     // The chat's sheet, the stream's, the item's, the Fleet's, the History's, Health's, Settings' and the two sheets' of the keys stand on the tokens and the base: each is imported after them, and before the app.
     const imports = [...readText("src/main.tsx").matchAll(/^import\s[^;]*?"([^"]+)";$/gm)].map((match) => match[1]);
-    expect(imports.filter((path) => path?.endsWith(".css"))).toEqual(["./styles/tokens.css", "./styles/base.css", "./styles/chat.css", "./styles/stream.css", "./styles/item.css",
+    // The faces' sheet stands with the tokens: it gives no element anything, and where it stands among the sheets changes nothing (the Agenda look's plan, stage 1).
+    expect(imports.filter((path) => path?.endsWith(".css"))).toEqual(["./styles/tokens.css", "./styles/fonts.css", "./styles/base.css", "./styles/chat.css", "./styles/stream.css", "./styles/item.css",
       "./styles/side.css", "./styles/history.css", "./styles/health.css", "./styles/settings.css", "./styles/keys.css"]);
   });
 
@@ -915,7 +1007,7 @@ describe("base.css", () => {
     expect(decl(readText("src/styles/item.css"), '.item[data-context-behind="true"]', "grid-template-rows")).toBe("auto auto minmax(0, 1fr) auto");
     // Its inset is its own: nothing under 700, where the navigation takes the bottom inset, and the inset from there, where the detail it ends
     // adds none of its own.
-    expect([decl(base, ".app", "--inset-band"), decl(base, ".app", "--inset-band", "(min-width: 700px)"), decl(base, ".col--detail", "--inset-b", "(min-width: 700px)")])
+    expect([decl(base, ".app", "--inset-band"), decl(base, ".app", "--inset-band", "(min-width: 43.75em)"), decl(base, ".col--detail", "--inset-b", "(min-width: 43.75em)")])
       .toEqual(["0px", "env(safe-area-inset-bottom)", "0px"]);
     // No room is kept for the strip anywhere else, and nothing lays a strip or a notice over a scroller: the old rooms' classes and rules are gone.
     const stale = sheets.flatMap((file) => rules(readText("src/styles/" + file))
@@ -933,7 +1025,7 @@ describe("base.css", () => {
   // at a phone's foot stands whatever the device keeps; and the rules change
   // the grid and what is drawn, and nothing else.
   it("theNavigationHiddenGivesItsColumnToTheListAndTheDetailFrom700", () => {
-    const TWO = "(min-width: 700px)", THREE = "(min-width: 1100px)";
+    const TWO = "(min-width: 43.75em)", THREE = "(min-width: 68.75em)";
     const hidden = rules(base).filter((rule) => rule.selector.includes("data-nav"));
     expect(hidden.map((rule) => [rule.selector, rule.media, rule.decls])).toEqual([
       ['.app[data-nav="hidden"]', TWO, { "grid-template": '"list detail" minmax(0, 1fr) / var(--w-list) minmax(0, 1fr)' }],
@@ -959,7 +1051,7 @@ describe("base.css", () => {
   // a session's pane, the inspector's last, is a column the look's wrap
   // fills, and adds it.
   it("theInspectorIsAFourthColumnOfTheRootsGridAndItsSheetHoldsLayoutAlone", () => {
-    const THREE = "(min-width: 1100px)";
+    const THREE = "(min-width: 68.75em)";
     // One rule more since J102, for the root that draws no navigation at its side: the same column, in the grid that has none for the navigation (below).
     const column = rules(base).filter((rule) => rule.selector.includes("data-inspector"));
     expect(column.map((rule) => [rule.selector, rule.media, Object.keys(rule.decls)])).toEqual([
@@ -996,7 +1088,7 @@ describe("base.css", () => {
   });
 
   // P3 of W4's fix wave: whether the inspector is offered is counted in core
-  // (inspectorFits of core/side/inspector.ts), from the width of the window
+  // (INSPECTOR_FROM_EM of core/side/inspector.ts), from the width of the window
   // and the widths of the columns beside the detail. Those widths are the
   // sheet's: the numbers core counts with are tokens.css's own declarations,
   // and the columns of the root's grid with the inspector are those tokens
@@ -1008,9 +1100,9 @@ describe("base.css", () => {
     expect(decl(tokens, ":root", "--w-side")).toBe(String(R.sideRem) + "rem");
     expect(decl(tokens, ":root", "--w-list")).toBe("clamp(" + String(R.listLeastRem) + "rem, " + String(R.listVw) + "vw, " + String(R.listMostRem) + "rem)");
     expect(decl(tokens, ":root", "--w-inspector")).toBe(String(R.inspectorRem) + "rem");
-    expect([R.detailFloorRem, R.remPx]).toEqual([28, 16]);
+    expect(R.detailFloorRem).toBe(28);
     // The four columns the count is of, in the grid's own words: the sidebar, the list, the detail with what is left, the inspector.
-    const template = decl(base, '.app[data-inspector="true"]', "grid-template", "(min-width: 1100px)")!;
+    const template = decl(base, '.app[data-inspector="true"]', "grid-template", "(min-width: 68.75em)")!;
     expect(template.slice(template.indexOf("/") + 1).trim()).toBe("var(--w-side) var(--w-list) minmax(0, 1fr) var(--w-inspector)");
     // The root's font size is the browser's own, which the layout's widths count as 16 CSS pixels: no sheet sets one on the root.
     const onRoot = [...rules(tokens), ...rules(base)].filter((rule) => isTheRoot(rule.selector) && Object.keys(rule.decls).some((property) => property === "font-size" || property === "font"));
@@ -1028,8 +1120,8 @@ describe("base.css", () => {
   // what an on-screen keyboard leaves, and the base's panel adds the bottom
   // inset: the chat's sheet says neither again, and nothing of it stands
   // under a condition of width. Nothing of the chat is animated: its sheet
-  // names no animation and no transition, and the working dot's is the
-  // base's, which a reader who asked for less motion does not get.
+  // names no animation and no transition, and the base's working dot is a
+  // still mark.
   it("theChatsListIsTheBoxItsRowsAreMeasuredInAndTheChatIsOneLayoutAtEveryWidth", () => {
     expectDecls(chat, ".chat > .chat-list", { "position": "relative", "overflow-anchor": "none" });
     expectDecls(base, ".msg-text", { "max-width": "var(--w-read)" });
@@ -1137,7 +1229,7 @@ describe("base.css", () => {
   // with no frame and John's a tinted block; the pane is a box that scrolls
   // in itself, and its pill floats beside it, never inside it.
   it("rowsTablesMessagesAndThePane", () => {
-    const WIDE = "(min-width: 700px)", HOVER = "(hover: hover)";
+    const WIDE = "(min-width: 43.75em)", HOVER = "(hover: hover)";
     expectDecls(base, ".row", {
       "position": "relative", "min-height": "4rem", "padding": "var(--s-4) var(--s-5)", "border-bottom": "1px solid var(--line)", "touch-action": "pan-y",
     });
@@ -1211,10 +1303,9 @@ describe("base.css", () => {
     expectDecls(base, '.msg-delivery[data-tone="danger"]', { "color": "var(--danger)" });
     expectDecls(base, ".msg-divider", { "display": "flex", "align-items": "center", "gap": "var(--s-4)", "font-size": "var(--fs-1)", "color": "var(--text-muted)" });
     expectDecls(base, ".msg-live", { "font-size": "var(--fs-2)", "color": "var(--working)" });
-    expectDecls(base, ".working-dot", {
-      "width": "0.5rem", "height": "0.5rem", "border-radius": "var(--r-pill)", "background-color": "var(--working)",
-      "animation": "working calc(var(--t-2) * 8) var(--ease) infinite alternate",
-    });
+    // The working dot is a still mark (audit 1, row 7): it pulsed for as long as a session worked, which no press of John's began.
+    expectDecls(base, ".working-dot", { "width": "0.5rem", "height": "0.5rem", "border-radius": "var(--r-pill)", "background-color": "var(--working)" });
+    expect(Object.keys(rules(base).find((rule) => rule.selector === ".working-dot")?.decls ?? {}).filter((property) => /^(?:animation|transition|opacity)/.test(property))).toEqual([]);
 
     expectDecls(base, ".pane-wrap", { "position": "relative", "flex": "1", "min-height": "0", "display": "flex", "flex-direction": "column" });
     expectDecls(base, ".pane", {
@@ -1236,7 +1327,7 @@ describe("base.css", () => {
     const all = rules(base);
     const at = (selector: string, media: string | null = null): number => all.findIndex((rule) => rule.selector === selector && rule.media === media);
 
-    // The row being swiped moves by the root's --swipe; for a reader who asked
+    // The row being swiped moves by its own --swipe; for a reader who asked
     // for less motion it does not slide.
     expectDecls(base, '.row[data-swiping="true"]', { "translate": "none" }, REDUCED);
     // Every rule that gives something a transition says in that block what the transition becomes.
@@ -1246,18 +1337,33 @@ describe("base.css", () => {
     // long after the row lost the focus and the pointer, at once and whole, so that the frame in which a shut menu has taken both out of the row
     // paints nothing of it (John's word of 2026-12-02: the page flickers as he presses its buttons). A step moves nothing, and is the same for a
     // reader who asked for less motion.
+    // One more since the audit of 2026-12-02 (audit 1, row 3), and a step too: the wait before a button whose write is under way is drawn at half
+    // strength, of no length and --t-wait later, in that one rule alone (buttonsTagsAndChips).
     const STEP = /^(?:opacity|visibility) 0s linear calc\(var\(--t-1\) \/ 2\)$/;
+    const WAIT = ['.btn[data-writing="true"]:disabled', "opacity 0s linear var(--t-wait)"] as const;
+    // And one that moves, since the same audit (its row 6): a row that a finger lets go of goes back to its place over --t-2, where it jumped by
+    // up to its width in one frame. It is opted into, under no-preference, so that a reader who asked for less motion never has it and the
+    // block for such a reader has nothing of it to undo; and the row under the finger has none.
+    const MOVING = "(prefers-reduced-motion: no-preference)";
     expect(named.map((rule) => [rule.selector, rule.media, Object.keys(rule.decls).filter((property) => property.startsWith("transition")), rule.decls["transition"]])).toEqual([
+      [WAIT[0], null, ["transition"], WAIT[1]],
       [".row-actions", null, ["transition"], "opacity 0s linear calc(var(--t-1) / 2)"],
       [".row:focus-within .row-actions", null, ["transition"], "none"],
       [".row:focus-within:has(> .row-actions) .row-age", null, ["transition"], "none"],
       [".row:has(> .row-actions) .row-age", null, ["transition"], "visibility 0s linear calc(var(--t-1) / 2)"],
+      [".row", MOVING, ["transition"], "translate var(--t-2) var(--ease)"],
+      ['.row[data-swiping="true"]', MOVING, ["transition"], "none"],
       [".row:hover .row-actions", HOVER, ["transition"], "none"],
       [".row:hover:has(> .row-actions) .row-age", HOVER, ["transition"], "none"],
     ]);
-    const moving = named.filter((rule) => rule.decls["transition"] !== "none" && !STEP.test(rule.decls["transition"] ?? ""));
-    expect(moving.map((rule) => rule.selector)).toEqual([]);
-    for (const rule of moving) expect(at(rule.selector, REDUCED), rule.selector).toBeGreaterThan(-1);
+    const moving = named.filter((rule) => rule.decls["transition"] !== "none" && !STEP.test(rule.decls["transition"] ?? "")
+      && !(rule.selector === WAIT[0] && rule.decls["transition"] === WAIT[1]));
+    expect(moving.map((rule) => [rule.selector, rule.media])).toEqual([[".row", MOVING]]);
+    // A rule that moves something either stands under no-preference, or says in the block for less motion what it becomes.
+    for (const rule of moving.filter((one) => one.media !== MOVING)) expect(at(rule.selector, REDUCED), rule.selector).toBeGreaterThan(-1);
+    // The one that moves moves a row's place alone, and only a row that a finger has let go of: the row under the finger has none, by the rule after it.
+    expect(at('.row[data-swiping="true"]', MOVING)).toBeGreaterThan(at(".row", MOVING));
+    expect(all.filter((rule) => rule.media === MOVING).map((rule) => rule.selector)).toEqual([".row", '.row[data-swiping="true"]']);
     expect(motionFaults(base)).toEqual([]);
     // Each rule that shows the buttons, and each that hides the age, does so at once: it stands after the rule that names the step.
     expect(at(".row:focus-within .row-actions")).toBeGreaterThan(at(".row-actions"));
@@ -1318,13 +1424,13 @@ describe("base.css", () => {
       && Object.keys(rule.decls).some((property) => /^(?:background|border|box-shadow|outline)/.test(property)));
     expect(framed.map((rule) => rule.selector)).toEqual([".msg pre", '.msg[data-from="john"] .msg-text']);
 
-    // The one animation of the sheet is the working dot's, and it moves the
-    // dot's opacity alone; under reduced motion the floor at the sheet's end stops it.
-    const keyframes = [...base.matchAll(/@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*)\s*\}/g)];
-    expect(keyframes.map((match) => match[1])).toEqual(["working"]);
-    expect([...new Set([...(keyframes[0]?.[2] ?? "").matchAll(/([a-z-]+)\s*:/g)].map((match) => match[1]))]).toEqual(["opacity"]);
-    expect(all.filter((rule) => rule.media !== REDUCED && Object.keys(rule.decls).some((property) => property.startsWith("animation"))).map((rule) => rule.selector))
-      .toEqual([".working-dot"]);
+    // The sheet has no animation: the working dot's, its one, is gone (audit 1, row 7), and no sheet under src/styles holds a keyframe or names an
+    // animation, but the floor at the base's end, which stops whatever a later rule would bring for a reader who asked for less motion.
+    for (const file of listFiles("src/styles").filter((one) => one.endsWith(".css"))) {
+      const sheet = readText("src/styles/" + file);
+      expect(sheet.replace(/\/\*[\s\S]*?\*\//g, " "), file).not.toMatch(/@(?:-[a-z]+-)?keyframes/);
+      expect(rules(sheet).filter((rule) => rule.media !== REDUCED && Object.keys(rule.decls).some((property) => property.startsWith("animation"))).map((rule) => rule.selector), file).toEqual([]);
+    }
     expect(decl(base, "*", "animation", REDUCED)).toBe("none !important");
 
     // The pill is a button with a class beside its own: its rule stands after
@@ -1347,7 +1453,7 @@ describe("base.css", () => {
   // its fill; and a tone, which is a colour, changes nothing else.
   it("everyStateRuleHasASignBesidesColour", () => {
     const SIGNS: [string, string][] = [['.btn[aria-pressed="true"]', "box-shadow"], ['.nav-entry[aria-current="page"]', "box-shadow"], ['.seg > .btn[aria-pressed="true"]', "font-weight"],
-      [".btn:disabled", "opacity"], [".field:disabled", "opacity"], ['.row[data-run="blocking"]', "box-shadow"], ['.row[data-arrived="true"]', "outline"],
+      [".btn:disabled", "opacity"], [".field:disabled", "opacity"], [".check:disabled", "opacity"], [".check::before", "clip-path"], ['.row[data-run="blocking"]', "box-shadow"], ['.row[data-arrived="true"]', "outline"],
       ['.tag[data-dot="idle"] .tag-dot', "background-color"], ['.freshness[data-state="live"] .freshness-dot', "background-color"], ['.table th[aria-sort="none"] .icon', "opacity"]];
     for (const [selector, property] of SIGNS) expect(decl(base, selector, property), selector).not.toBeNull();
     expect(decl(base, '.tag[data-dot="idle"] .tag-dot', "background-color")).toBe("transparent");          // a ring where the others are solid
@@ -1361,8 +1467,25 @@ describe("base.css", () => {
         expect(property, rule.selector + " { " + property + " }").toMatch(/^(?:color|background-color|border(?:-[a-z]+)*-color)$/);
   });
 
+  // How lines are broken (audit 3, row 15): a short heading's lines are of an even length, the question's, a sheet's title's and the context's
+  // headings'; and prose is broken so that no word is left alone on a last line, a message's text and the context's paragraphs and entries. An
+  // engine that knows neither wraps as before. These are the rules that say so, and no other: balancing leaves holes in a thing with a box of
+  // its own, a button, a tag, a chip or a card, and each costs the engine more than plain wrapping, so none is given to everything.
+  it("linesAreBalancedInHeadingsAndPrettyInProseAndNowhereElse", () => {
+    const naming = listFiles("src/styles").filter((file) => file.endsWith(".css")).flatMap((file) => rules(readText("src/styles/" + file))
+      .filter((rule) => Object.keys(rule.decls).some((property) => property.startsWith("text-wrap"))).map((rule) => [file, rule.selector, rule.media, rule.decls["text-wrap"]]));
+    expect(naming).toEqual([
+      ["base.css", ".sheet-title", null, "balance"],
+      ["base.css", ".panel-question", null, "balance"],
+      ["base.css", ".msg-text", null, "pretty"],
+      ...["h3", "h4", "h5", "h6"].map((heading) => ["item.css", ".item-context " + heading, null, "balance"]),
+      ["item.css", ".item-context p", null, "pretty"],
+      ["item.css", ".item-context li", null, "pretty"],
+    ]);
+  });
+
   it("theSheetsCarryWhatW2sTestReads", () => {
-    for (const needed of ["@media (prefers-reduced-motion: reduce)", "touch-action: pan-y", "min-height: 2.75rem", "@media (min-width: 700px)", "@media (min-width: 1100px)"])
+    for (const needed of ["@media (prefers-reduced-motion: reduce)", "touch-action: pan-y", "min-height: 2.75rem", "@media (min-width: 43.75em)", "@media (min-width: 68.75em)"])
       expect(base, needed).toContain(needed);
   });
 
@@ -1375,8 +1498,8 @@ describe("base.css", () => {
   it("theBottomInsetIsAddedOnce", () => {
     const users = rules(base).filter((r) => Object.values(r.decls).some((v) => v.includes("env(safe-area-inset-bottom)"))).map((r) => r.selector + (r.media ? " " + r.media : ""));
     // The pairing screen has no navigation under it, so it adds the inset itself.
-    for (const user of users) expect([".nav", ".app (min-width: 700px)", ".sheet", ".pair"], user).toContain(user);
-    expect(users).toEqual(expect.arrayContaining([".nav", ".app (min-width: 700px)", ".pair"]));
+    for (const user of users) expect([".nav", ".app (min-width: 43.75em)", ".sheet", ".pair"], user).toContain(user);
+    expect(users).toEqual(expect.arrayContaining([".nav", ".app (min-width: 43.75em)", ".pair"]));
     // It is the root's own scroller, and stands in none that would add the inset again.
     expect(decl(base, ".pair", "padding-bottom")).toBe("env(safe-area-inset-bottom)");
     expect(readText("src/ui/App.tsx")).toContain("{pairing && <PairScreen app={app} freshness={freshness} />}");

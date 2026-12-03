@@ -2,8 +2,8 @@
    the reset, the type, the focus ring and the classes every screen shares.
    Every colour, size of type and radius here is a token of tokens.css, which
    main.tsx imports first; lengths are rem, but the 1px of a border and of
-   what is hidden, the 2px of the focus ring and of the ring of a row arrived
-   at, and the 3px of the bar at the start of a quote, of the strip, of a
+   what is hidden, the 2px of the focus ring, of the ring of a button that is
+   pressed down and of the ring of a row arrived at, and the 3px of the bar at the start of a quote, of the strip, of a
    panel's command and proposal and of a blocking row; nothing is fetched.
    test/policy/look.test.ts scans this sheet, and test/policy/sheets.test.ts
    pins what each class must hold. */
@@ -48,11 +48,14 @@ select {
 }
 
 /* The page never scrolls (3.2): each pane scrolls by itself. The root's size
-   of type is never set, so that 1rem is the reader's. */
+   of type is never set, so that 1rem is the reader's. What an engine still
+   draws of a control by itself, it draws in the accent, where it knows the
+   property. */
 html {
   height: 100%;
   overflow: hidden;
   background-color: var(--bg);
+  accent-color: var(--accent);
 }
 
 /* The type (2.3): rows and controls are the body's; prose, labels and
@@ -77,6 +80,14 @@ time {
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
+}
+
+/* Selected text, anywhere on the page: the pane's own two colours, both
+   opaque in both themes, so that a selection reads the same on every ground,
+   a filled button's and a tag's among them, whatever colour the text had. */
+::selection {
+  background-color: var(--pane-sel);
+  color: var(--pane-fg);
 }
 
 /* Visually hidden: not drawn, and still read out. */
@@ -250,7 +261,7 @@ time {
 
 /* From 700: a rail at the page's side, the mark above the entries. A keyboard
    takes nothing of a rail, so it stays. */
-@media (min-width: 700px) {
+@media (min-width: 43.75em) {
   .nav {
     flex-direction: column;
     border-top: 0;
@@ -284,7 +295,7 @@ time {
 
 /* From 1,100: the head of the sidebar. The brand has its name, and an entry
    is one line: the icon, the label, and the count as its last cell. */
-@media (min-width: 1100px) {
+@media (min-width: 68.75em) {
   .nav-brand {
     justify-content: flex-start;
     gap: var(--s-4);
@@ -345,12 +356,15 @@ time {
 }
 
 /* The one child of a pane that scrolls. Its scroll is its own: none is handed
-   on to the page, so nothing pulls to refresh and the page has no rubber band. */
+   on to the page, so nothing pulls to refresh and the page has no rubber band.
+   Where a scrollbar takes room, the room is kept for it always, so that no
+   row is made narrower by the list first growing past its pane. */
 .scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
 
 /* The last scroller of a screen with no pinned part under it. */
@@ -373,6 +387,17 @@ time {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto minmax(0, 1fr) auto;
+  container: list / inline-size;
+}
+
+/* The detail's pane, and the list's above, are containers by their names:
+   what stands in a pane is laid out by the pane's own width, which is not
+   the window's (a detail beside a list is narrower than a phone at a window
+   of 700), by `@container list` and `@container detail` in rem. A sheet is
+   in the top layer and a menu is anchored inside its pane, so neither is
+   cut or moved by it (seen in three engines, 2026-12-02). */
+.col--detail {
+  container: detail / inline-size;
 }
 
 .col--list > .bar {
@@ -636,7 +661,7 @@ time {
 
 /* From 700: the rail, the list and the detail, side by side. A rail takes
    nothing of the foot, so what is pinned there adds the inset. */
-@media (min-width: 700px) {
+@media (min-width: 43.75em) {
   .app {
     grid-template: "nav list detail" minmax(0, 1fr) / var(--w-rail) var(--w-list) minmax(0, 1fr);
     --inset-b: env(safe-area-inset-bottom);
@@ -675,7 +700,7 @@ time {
 }
 
 /* From 1,100: the sidebar's column is the navigation over the pane sidebar. */
-@media (min-width: 1100px) {
+@media (min-width: 68.75em) {
   .app {
     grid-template: "nav list detail" auto "side list detail" minmax(0, 1fr) / var(--w-side) var(--w-list) minmax(0, 1fr);
   }
@@ -699,7 +724,7 @@ time {
    navigation, rail or sidebar's head, nor the pane under it is drawn. The
    list keeps its width, and the detail takes what is freed. Under 700 the
    root never says so, and the bar at the foot stands. */
-@media (min-width: 700px) {
+@media (min-width: 43.75em) {
   .app[data-nav="hidden"] {
     grid-template: "list detail" minmax(0, 1fr) / var(--w-list) minmax(0, 1fr);
   }
@@ -710,7 +735,7 @@ time {
   }
 }
 
-@media (min-width: 1100px) {
+@media (min-width: 68.75em) {
   .app[data-nav="hidden"][data-inspector="true"] {
     grid-template: "list detail inspector" minmax(0, 1fr) / var(--w-list) minmax(0, 1fr) var(--w-inspector);
   }
@@ -800,6 +825,32 @@ time {
   .btn--danger:hover {
     background-color: color-mix(in srgb, var(--danger) 22%, var(--raised));
   }
+
+  /* Pressed down, there too: the fill it has under the pointer and a ring
+     inside its edge, at once and with no transition, so that a press that
+     was taken is told from one that was not: a disabled button, one that
+     waits its settle time among them, shows none. The ring is in the colour
+     of the button's own boundary: the strong line's; on the accent's fill,
+     its text's; on a risky one, the danger's. No fill here is a new one, so
+     every text on it is measured already. These rules have a hover rule's
+     weight and stand after it, and before the states', which stand over
+     them: an armed option keeps its fill while it is pressed. Under a
+     finger nothing is drawn: there a press is not told from the start of a
+     scroll or a swipe until the finger has moved. */
+  .btn:active:where(:not(:disabled)) {
+    background-color: var(--accent-soft);
+    box-shadow: inset 0 0 0 2px var(--line-strong);
+  }
+
+  .btn--primary:active:where(:not(:disabled)) {
+    background-color: var(--accent);
+    box-shadow: inset 0 0 0 2px var(--on-accent);
+  }
+
+  .btn--danger:active:where(:not(:disabled)) {
+    background-color: color-mix(in srgb, var(--danger) 22%, var(--raised));
+    box-shadow: inset 0 0 0 2px var(--danger);
+  }
 }
 
 /* Pressed: the soft fill and, so that it is not told by colour alone, a ring inside the edge. */
@@ -828,12 +879,34 @@ time {
   opacity: 1;
 }
 
+/* A button whose write is under way is drawn at half strength only once the
+   write has been under way for --t-wait: a step, later, and no fade. A write
+   that hera answers sooner dims nothing, so the buttons of a bar do not dim
+   and come back at each press. The step is taken into the wait alone: a
+   button that comes out of it, to ready or to its settle time, is at full
+   strength at once, since neither of those rules names a transition. It is
+   for a button that waits for its write and for nothing else, which the
+   button says (Button.tsx, `data-writing`): one that is out of reach for a
+   reason of its own is at half strength from the frame it is drawn in,
+   though it says it is busy too while its bar waits a settle time. This is
+   the one transition a button's rule may name. */
+.btn[data-writing="true"]:disabled {
+  transition: opacity 0s linear var(--t-wait);
+}
+
 /* Armed by the keyboard (4.1): the danger's fill under its own text. The
    confirming control beside it and the words read out are the item's own. */
 .btn[data-armed="true"] {
   background-color: var(--danger);
   color: var(--on-danger);
   border-color: var(--danger);
+}
+
+/* The armed option is the one the keyboard is on, and the page's focus ring
+   is the accent's, inside the edge, where the danger's fill all but hides it
+   (1.01:1 in light, 1.44:1 in dark). On that fill the ring is its text's. */
+.btn[data-armed="true"]:focus-visible {
+  outline-color: var(--on-danger);
 }
 
 /* The disclosure's icon points down while what its control opens is open. */
@@ -990,6 +1063,114 @@ time {
   color: var(--danger);
 }
 
+/* A checkbox (4.5): the page's own box in every engine, where each engine
+   drew its own, and stretched to a control's size. A well, as a field is: the
+   page's fill inside the boundary of a control, as large as an icon. Checked,
+   it is the accent's fill with a tick in the accent's text colour, so the
+   state is a shape besides a colour; the tick is a clipped box, since
+   nothing is fetched. Nothing of it is animated. Its focus ring stands
+   outside its edge, in the strong text's colour, as the recommended
+   button's does: the page's own, the accent's inside the edge, would be
+   hidden by the checked fill. What a press lands on is its label, which
+   its screen's sheet makes a control's height (.settings-check,
+   .stream-check, .stream-pick). */
+.check {
+  appearance: none;
+  flex: none;
+  display: inline-grid;
+  place-content: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-1);
+  background-color: var(--bg);
+}
+
+.check::before {
+  content: "";
+  width: 0.75rem;
+  height: 0.75rem;
+  clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0, 43% 62%);
+}
+
+.check:checked {
+  background-color: var(--accent);
+  border-color: var(--accent);
+}
+
+.check:checked::before {
+  background-color: var(--on-accent);
+}
+
+.check:focus-visible {
+  outline-color: var(--text-strong);
+  outline-offset: 2px;
+}
+
+/* Disabled: the box's own look at half strength, as a field's. */
+.check:disabled {
+  opacity: 0.5;
+}
+
+/* Where the system takes the page's colours for its own, the tick is in the
+   system's text colour, so that it is still seen on whatever fill the box
+   is then given. */
+@media (forced-colors: active) {
+  .check:checked::before {
+    background-color: CanvasText;
+  }
+}
+
+/* A range (4.5): the hold's. The page draws its two parts itself, on the
+   tokens, since each engine's own slider differs from the other's and from
+   the page: a track in the boundary's colour, which is 3:1 on every ground,
+   and a round thumb, as large as an icon, in the accent. The input itself
+   is the room a press lands in, and draws nothing; its height is its
+   screen's sheet's. The parts are the engines' own pseudo-elements, WebKit's
+   and Firefox's, each in a rule of its own: a list with a name an engine
+   does not know would void the whole rule. WebKit's thumb is centred on the
+   track by its margin, half of what it is taller by; Firefox centres its
+   own. No part of the track is filled: WebKit has no part for it, and what
+   would stand in for one is a style set from script. Nothing here names an
+   outline, so the focus ring is the page's own. */
+.range {
+  appearance: none;
+  padding: 0;
+  border: 0;
+  background-color: transparent;
+}
+
+.range::-webkit-slider-runnable-track {
+  height: 0.25rem;
+  border-radius: var(--r-pill);
+  background-color: var(--line-strong);
+}
+
+.range::-webkit-slider-thumb {
+  appearance: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin-top: -0.5rem;
+  border: 0;
+  border-radius: var(--r-pill);
+  background-color: var(--accent);
+}
+
+.range::-moz-range-track {
+  height: 0.25rem;
+  border-radius: var(--r-pill);
+  background-color: var(--line-strong);
+}
+
+.range::-moz-range-thumb {
+  width: 1.25rem;
+  height: 1.25rem;
+  border: 0;
+  border-radius: var(--r-pill);
+  background-color: var(--accent);
+}
+
 /* A row of the quick replies' editor (8): a field, and after it its icon
    buttons. The field takes what the buttons leave. */
 .edit-row {
@@ -1139,7 +1320,7 @@ time {
 }
 
 /* From 700 it is a card again, at the page's centre. */
-@media (min-width: 700px) {
+@media (min-width: 43.75em) {
   .pair > .card {
     max-width: 28rem;
     margin: 4rem auto;
@@ -1233,6 +1414,7 @@ time {
   line-height: 1.3;
   color: var(--text-strong);
   overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 
 .sheet-body {
@@ -1249,7 +1431,7 @@ time {
 
 /* From 700 a sheet is a dialog at the page's centre, 12% from the top, and
    its actions are a row at its end. */
-@media (min-width: 700px) {
+@media (min-width: 43.75em) {
   .sheet {
     inset-inline: auto;
     left: 50%;
@@ -1495,7 +1677,10 @@ time {
   margin-top: var(--s-4);
 }
 
-/* The question: whole up to six lines, then it scrolls in its own region. */
+/* The question: whole up to six lines, then it scrolls in its own region.
+   Its lines are of an even length, where the engine can make them so: the
+   same number of lines, and no word broken that was whole, so the panel is
+   as tall as it was. */
 .panel-question {
   font-size: var(--fs-5);
   font-weight: 600;
@@ -1505,6 +1690,7 @@ time {
   overflow-y: auto;
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 
 /* The command, or the protected action, of a risky item: a quote in the
@@ -1749,10 +1935,28 @@ time {
   outline-offset: -2px;
 }
 
-/* The row under the finger moves by the root's --swipe, which viewport.ts
-   alone writes (3.3, 14). */
+/* The row under the finger moves by its own --swipe, which viewport.ts
+   alone writes, on that row (3.3, 14). */
 .row[data-swiping="true"] {
   translate: var(--swipe, 0px) 0;
+}
+
+/* The release: a row that a finger lets go of with nothing committed goes
+   back to its place over --t-2, where it jumped back by up to its own width
+   in one frame. It is a short motion that answers his own lifting of the
+   finger, and the one transition of the sheet that moves anything; it is
+   opted into, for a reader who has not asked for less motion, so that the
+   floor at the sheet's end has nothing of it to undo. Under the finger the
+   row has no transition, and follows it at once. What the release leaves
+   at the row's edge holds still meanwhile (stream.css). */
+@media (prefers-reduced-motion: no-preference) {
+  .row {
+    transition: translate var(--t-2) var(--ease);
+  }
+
+  .row[data-swiping="true"] {
+    transition: none;
+  }
 }
 
 /* A run heading (4.3), a section's head of the fleet and a day's head of the
@@ -1858,7 +2062,7 @@ time {
   color: var(--text-muted);
 }
 
-@media (min-width: 700px) {
+@media (min-width: 43.75em) {
   .table {
     display: table;
   }
@@ -1890,12 +2094,15 @@ time {
   font-variant-numeric: tabular-nums;
 }
 
-/* The text: prose in a column of reading, a long word broken where it must be. */
+/* The text: prose in a column of reading, a long word broken where it must
+   be, and its lines broken so that no word is left alone on a paragraph's
+   last one, where the engine knows how. */
 .msg-text {
   font-size: var(--fs-4);
   line-height: 1.55;
   max-width: var(--w-read);
   overflow-wrap: anywhere;
+  text-wrap: pretty;
 }
 
 /* The question a message ends with. */
@@ -1983,8 +2190,10 @@ time {
   color: var(--working);
 }
 
-/* The working dot: with the strip's bar, the one mark that moves. It moves
-   its opacity alone, and for a reader who asked for less motion not at all. */
+/* The working dot: a still mark in the working colour. It pulsed for as long
+   as a session worked, which was motion that no press of John's began and
+   that never ended while he read; the words beside it say what the session
+   is doing, and the dot only marks the line. */
 .working-dot {
   display: inline-block;
   flex: none;
@@ -1992,17 +2201,6 @@ time {
   height: 0.5rem;
   border-radius: var(--r-pill);
   background-color: var(--working);
-  animation: working calc(var(--t-2) * 8) var(--ease) infinite alternate;
-}
-
-@keyframes working {
-  from {
-    opacity: 1;
-  }
-
-  to {
-    opacity: 0.35;
-  }
 }
 
 /* The pane as a log (4.14). The wrap takes what its column leaves and places
@@ -2115,6 +2313,18 @@ kbd {
     background-color: transparent;
   }
 
+  /* A row pressed down takes the selection's fill, whole, for the press: it
+     is the row that the press opens. Its control keeps no fill and no ring
+     of its own, under the pointer or pressed by a key. */
+  .row:has(> .btn--row:active:not(:disabled)) {
+    background-color: var(--accent-soft);
+  }
+
+  .row > .btn--row:active {
+    background-color: transparent;
+    box-shadow: none;
+  }
+
   .table th[aria-sort="none"]:hover .icon {
     opacity: 1;
   }
@@ -2122,14 +2332,21 @@ kbd {
   .pill:hover {
     background-color: var(--accent);
   }
+
+  /* Pressed down the pill keeps its fill and its shadow too, and takes the
+     ring of the recommended button, which it is drawn as. */
+  .pill:active:where(:not(:disabled)) {
+    background-color: var(--accent);
+    box-shadow: inset 0 0 0 2px var(--on-accent), var(--shadow-pop);
+  }
 }
 
 /* For a reader who asked for less motion (2.4): nothing is animated. A rule
    that gives something a transition says here what that transition becomes,
    a cross-fade of --t-1 or none; this block stays the sheet's last, and the
    test holds every rule in it to that. The floor is marked important so that
-   no rule above, whatever it selects by, brings an animation back: the
-   working dot stands still. The strip's countdown is motion too, and is not
+   no rule above, whatever it selects by, brings an animation back; the
+   sheet names none. The strip's countdown is motion, and is not
    drawn. A row that leaves is a cross-fade; and the row under the finger
    does not slide, so that its buttons appear in place. */
 @media (prefers-reduced-motion: reduce) {

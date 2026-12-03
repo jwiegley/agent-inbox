@@ -937,7 +937,8 @@ export function scanDigestRead(file: string, text: string): Finding[] {
 }
 
 // 6.1 and the look-and-feel addendum's 3.3 and 14: script writes a style in
-// one file, on the root, by setProperty of three custom properties. So a
+// one file, by setProperty of three custom properties, two on the root and
+// the third on the row being swiped. So a
 // member of an element's style is named nowhere else (rule `style-write`:
 // `.style.` or `.style[`, however it is spaced, with `?.`, or with the style
 // as a quoted key); in that file a `setProperty(` names one of the three as a
@@ -1005,7 +1006,10 @@ function sheetOf(text: string): string {
 // in lower case, its value with white space collapsed, and the index its
 // property begins at; and each at-rule's own text (`@media (min-width:
 // 700px)`, `@import url(x.css)`) with its index.
-interface Declaration { property: string; value: string; at: number }
+// A declaration knows the block it stands in: `within` is that block's own
+// prelude (a selector, or an at-rule as `@font-face`), empty at the top, and
+// `block` the index that prelude begins at; and `end` is where its text ends.
+interface Declaration { property: string; value: string; at: number; end: number; within: string; block: number }
 interface AtRule { text: string; at: number }
 
 // The sheet is split at `{`, `}` and `;`. What ends at `{` is a selector or an
@@ -1017,6 +1021,7 @@ interface AtRule { text: string; at: number }
 function readSheet(code: string): { declarations: Declaration[]; atRules: AtRule[] } {
   const declarations: Declaration[] = [];
   const atRules: AtRule[] = [];
+  const open: { prelude: string; at: number }[] = [];   // the blocks that stand open, the innermost last
   let from = 0;
   for (let i = 0; i <= code.length; i += 1) {
     const c = i === code.length ? "}" : code[i];
@@ -1028,14 +1033,48 @@ function readSheet(code: string): { declarations: Declaration[]; atRules: AtRule
     if (part.startsWith("@")) atRules.push({ text: part.replace(/\s+/g, " "), at });
     else if (c !== "{" && part.indexOf(":") > 0) {
       const colon = part.indexOf(":");
-      declarations.push({ property: part.slice(0, colon).trim().toLowerCase(), value: part.slice(colon + 1).replace(/\s+/g, " ").trim(), at });
+      const inner = open.at(-1);
+      declarations.push({ property: part.slice(0, colon).trim().toLowerCase(), value: part.slice(colon + 1).replace(/\s+/g, " ").trim(), at, end: at + part.length,
+        within: inner?.prelude ?? "", block: inner?.at ?? -1 });
     }
+    if (c === "{") open.push({ prelude: part.replace(/\s+/g, " "), at });
+    else if (c === "}") open.pop();
   }
   return { declarations, atRules };
 }
 
 // The one sheet that may hold a colour (the look-and-feel addendum, 2 and 10.1).
 const TOKENS_FILE = "src/styles/tokens.css";
+
+// The one sheet that may declare a face, and fetch one (the Agenda look's
+// plan, stage 1). A face's block holds descriptors, which are no
+// declarations of a rule: these ten and no other. One source of a face, as
+// the sheet's own text has it, is the bundled file by its place from the
+// sheet, a WOFF2 file directly under fonts/ named in lower case, or a local
+// face by its name; so nothing is fetched from another origin, from a path
+// of the page's, or inline.
+const FONTS_FILE = "src/styles/fonts.css";
+const FACE = /^@font-face$/i;
+const FACE_DESCRIPTORS: readonly string[] = ["font-family", "src", "font-weight", "font-style", "font-display", "unicode-range", "size-adjust", "ascent-override",
+  "descent-override", "line-gap-override"];
+const FACE_SOURCE = /^(?:url\("\.\.\/\.\.\/fonts\/[a-z0-9][a-z0-9-]*\.woff2"\) format\("woff2"\)|local\("[A-Za-z0-9][A-Za-z0-9 -]*"\))$/;
+const FETCH = /(?<![\w-])url\(/gi;
+
+// The containers (the Agenda look's plan, stage 3): the list's pane and the
+// detail's, each declared once, in the base, by its own name over its inline
+// size; and a query of one, which names the pane and a least width in rem.
+const BASE_FILE = "src/styles/base.css";
+const CONTAINERS: Readonly<Record<string, string>> = { ".col--list": "list / inline-size", ".col--detail": "detail / inline-size" };
+const CONTAINER_PROPERTY = /^container(?:-type|-name)?$/;
+const CONTAINER_QUERY = /^@container (?:list|detail) \(min-width: \d+(?:\.\d+)?rem\)$/i;
+
+// A media query's width or height (stage 3; audit 3, row 13): each length a
+// query names of the window is in em, the measure the page's columns are
+// counted in. One that names a width or a height in any other unit, or by a
+// range (`width >= ...`), is found.
+const QUERY_SIZE = /(?<![\w-])(?:(?:min-|max-)?(?:width|height|inline-size|block-size))\s*(?::|[<>]=?|=)\s*([^)\s]+)/gi;
+const QUERY_SIZE_IN_EM = /^\d+(?:\.\d+)?em$/i;
+const QUERY_RANGE = /(?<![\w-])(?:width|height|inline-size|block-size)\s*(?:[<>]=?|=)/i;
 
 // W2-28: sizes are rem. The five properties, each with its sides and its two
 // axes; and a length in px, which may be 1px, or none at all (0px), and no other.
@@ -1087,7 +1126,20 @@ function declarationRules(file: string, { property, value }: Declaration): strin
 // `line-height` or a `letter-spacing` outside its scale (rule `off-scale`);
 // and an `@media` that names `max-width`, the widths being written from the
 // narrow up (rule `max-width-query`). The tokens' file is let off the colour
-// rule alone. A finding is on the line its declaration, or its at-rule, begins.
+// rule alone. And the faces (the Agenda look's plan, stage 1): an
+// `@font-face` in any sheet but fonts.css, and in that sheet a descriptor
+// that is none of a face's ten (rule `font-face`); a face that fetches and is
+// not `font-display: optional`, and any other word for a face's display
+// (rule `font-display`). In that sheet alone a `url(` is let be, where it
+// stands in the `src` of a face whose every source is of FACE_SOURCE's
+// form. And the containers (stage 3): a `container` declared anywhere but
+// by the list's pane and the detail's in the base, each as CONTAINERS has it
+// (rule `container`); and an `@container` that does not name one of the two
+// and a least width in rem, a width held from above among them, which is a
+// `max-width-query` as a media query's is (rule `container-query`). And a
+// media query that names a width or a height of the window in a unit other
+// than em, or by a range (rule `px-query`). A finding is on the line its
+// declaration, or its at-rule, begins.
 // Not seen: a size of type, a weight or a line height given by the `font`
 // shorthand; a width held from above by a range (`(width < 700px)`); and a
 // token's name given a value outside the tokens' file (`--fs-3: 2rem`, or a
@@ -1096,11 +1148,35 @@ export function scanCss(file: string, text: string): Finding[] {
   if (!file.endsWith(".css")) return [];
   const code = sheetOf(text);
   const { declarations, atRules } = readSheet(code);
-  const findings = findAll(file, code, [{ rule: "css-fetch", pattern: /(?<![\w-])url\(/gi }, { rule: "css-fetch", pattern: /@import(?![\w-])/gi }]);
-  for (const declaration of declarations)
-    for (const rule of declarationRules(file, declaration)) findings.push({ file, line: lineAt(text, declaration.at), rule });
-  for (const { text: rule, at } of atRules)
-    if (/^@media(?![\w-])/i.test(rule) && /(?<![\w-])max-width(?![\w-])/i.test(rule)) findings.push({ file, line: lineAt(text, at), rule: "max-width-query" });
+  const findings = findAll(file, code, [{ rule: "css-fetch", pattern: /@import(?![\w-])/gi }]);
+  // The sources of a face that are let be: read from the sheet's own text, since the scan's copy has every quoted name blanked.
+  const sources = (declaration: Declaration): string[] => {
+    const whole = text.slice(declaration.at, declaration.end);
+    return whole.slice(whole.indexOf(":") + 1).split(",").map((source) => source.replace(/\s+/g, " ").trim());
+  };
+  const letBe = file !== FONTS_FILE ? [] : declarations.filter((declaration) => FACE.test(declaration.within) && declaration.property === "src"
+    && sources(declaration).every((source) => FACE_SOURCE.test(source)));
+  for (const match of code.matchAll(FETCH))
+    if (!letBe.some((declaration) => match.index >= declaration.at && match.index < declaration.end)) findings.push({ file, line: lineAt(text, match.index), rule: "css-fetch" });
+  for (const declaration of declarations) {
+    const broken = !FACE.test(declaration.within) ? declarationRules(file, declaration)
+      : [...(FACE_DESCRIPTORS.includes(declaration.property) ? [] : ["font-face"]), ...(declaration.property === "font-display" && declaration.value !== "optional" ? ["font-display"] : [])];
+    if (CONTAINER_PROPERTY.test(declaration.property)
+      && !(file === BASE_FILE && declaration.property === "container" && Object.hasOwn(CONTAINERS, declaration.within) && CONTAINERS[declaration.within] === declaration.value))
+      broken.push("container");
+    for (const rule of broken) findings.push({ file, line: lineAt(text, declaration.at), rule });
+  }
+  for (const { text: rule, at } of atRules) {
+    if (/^@(?:media|container)(?![\w-])/i.test(rule) && /(?<![\w-])max-width(?![\w-])/i.test(rule)) findings.push({ file, line: lineAt(text, at), rule: "max-width-query" });
+    if (/^@container(?![\w-])/i.test(rule) && !CONTAINER_QUERY.test(rule)) findings.push({ file, line: lineAt(text, at), rule: "container-query" });
+    if (/^@media(?![\w-])/i.test(rule) && (QUERY_RANGE.test(rule) || [...rule.matchAll(QUERY_SIZE)].some((size) => !QUERY_SIZE_IN_EM.test(String(size[1])))))
+      findings.push({ file, line: lineAt(text, at), rule: "px-query" });
+    if (!FACE.test(rule)) continue;
+    const own = declarations.filter((declaration) => declaration.block === at);
+    if (file !== FONTS_FILE) findings.push({ file, line: lineAt(text, at), rule: "font-face" });
+    else if (own.some((declaration) => declaration.property === "src" && /(?<![\w-])url\(/i.test(declaration.value)) && !own.some((declaration) => declaration.property === "font-display"))
+      findings.push({ file, line: lineAt(text, at), rule: "font-display" });
+  }
   return findings.sort((a, b) => a.line - b.line);
 }
 

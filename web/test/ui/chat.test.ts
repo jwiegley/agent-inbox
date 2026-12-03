@@ -114,6 +114,9 @@ describe("the chat's bar (3.2)", () => {
     const anchor = byTestId([bar], "chat-new-window");
     expect([anchor.tag, anchor.props.href, anchor.props.target, anchor.props.rel, anchor.props["aria-label"]])
       .toEqual(["a", "/item/" + TAG, "_blank", "noopener", "Open in New Window"]);
+    // It is an icon alone, as the bar's icon buttons are, and shows its name to a pointer that rests on it as they do (audit 2, row 11).
+    expect([anchor.props.class, anchor.props.title]).toEqual(["btn btn--icon btn--quiet", "Open in New Window"]);
+    expect([byTestId([bar], "chat-back").props.title, byTestId([bar], "chat-more").props.title]).toEqual(["Inbox", "More"]);
     expect(anchor.props.onClick).toBeUndefined();
     expect(textOf(bar)).toBe("archive-migrate");
   });

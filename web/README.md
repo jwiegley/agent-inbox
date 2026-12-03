@@ -1737,10 +1737,10 @@ four, with the cases of the parity pass's Task 33 in them; and
 | `theKeysOfTheStream` | stream | the design's section 8, the stream's keys: J, K, Return, a digit and Y on the selected row, and none while a field has the focus | desktop |
 | `aHeldDigitAnswersOnce` | stream | section 8: a key held down acts once | desktop |
 | `aReturnHeldOnMoreOpensItsMenuAndPressesNothing` | stream | section 8, for the focused control's own press: Return held on a row's More and on the item's More opens the menu once, with the focus on an item that starts no write, Open pane on the row and Copy id on the item; its repeats, which are sent once that item has the focus, press nothing there | desktop |
-| `aSecondPressAnswersNoRowThatMovedUp` | stream | S5.7, read for the pointer, under J100, on dev-menu's question and a declared poll, the list filtered to the two: a double click on a row's Mark read, and on its answer, is one request; the row that was pressed is gone at the press, the row under it has moved up with a control of its own where the pressed one stood, drawn waiting, and the second click does nothing; nor does a press of its own there inside the list's settle time, nor one after it while the pointer has not moved over the row; after a real move of the pointer one press answers it; an Undo of the Mark read brings the first row back where it stood, above the second | desktop |
+| `aSecondPressAnswersNoRowThatMovedUp` | stream | S5.7, read for the pointer, under J100, on dev-menu's question and a declared poll, the list filtered to the two: a double click on a row's Mark read, and on its answer, is one request; the row that was pressed is gone at the press, the row under it has moved up with a control of its own where the pressed one stood, drawn waiting, and the second click does nothing; nor does a press of its own there inside the list's settle time; 400 ms after the row came up, past its settle time, a press where the pointer rests answers it, with no move of the pointer (John's word of 2026-12-02: the row his own answer brought up); an Undo of the Mark read brings the first row back where it stood, above the second | desktop |
 | `aQuestionChangedUnderAPointerTakesNothingForItsSettleTimeAndIsThenAnsweredAsItReads` | stream | 7.6 on the list: a row drawn anew for a version under another digest shuts its open menu, drops the key selection and takes neither a press nor a digit for the changed row's settle time; after that time a digit still writes nothing, pressed twice, no row being selected, and a click answers with the digest of the version as the row then read, which hera refuses 409 `item_changed`; and once J has selected the refused row again the digit answers it, by the path `keyboard` and under that same digest, refused as the click's was (the rest of case 18 of the reviews' list, by the parity pass's Task 32) | desktop |
 | `aPositronRowsTextComesIntoItsRowAndEveryRowWaitsItsSettleTime` | stream | C1.6 on the list, under J100 (until J82 `aPositronRowsAnswersTakeNoPressAimedAtItsOpen`, then `aPositronRowsAnswersTakeNoPressAimedAtTheRowUnderItNorDoesThatRowWhereItComesToStand`; under J91 `aPositronRowsTextMovesNoRowUnderAPointerAndItsWholeRowAtTheEndTakesNothingForItsSettleTime`, when the row drawn without its text was closed and a second row made): the page hidden and shown with the rows' text held back, the list is opened anew and the Positron row comes at its end of its first line alone; the pointer at rest on the answer of a declared poll above it, the text is let go: it comes into the row where it stands, one row of the item at the top it had, taller by its line and its answers; the poll under the pointer has not moved, and waits all the same, as every row that stays does when one grows: a press there answers nothing inside the list's settle time, and after it one press answers it; a digit on the Positron row, the focus in it, only selects it while its words are new; the poll, answered, is gone, the Positron row comes up and takes nothing for the list's settle time (`LIST_SETTLE_MS`), and after it one press answers it | desktop |
-| `aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress` | stream | the ruling Q8b under J100, on dev-menu's question and a declared poll, the list filtered to the polls of the fleet's own group, which are then its last rows, and the window made so short that the list, at its end, comes back by its last row's height when that row leaves: the last row's answer, one of its option buttons, takes that row out; the row above slides down under the pointer at rest, its own answer where the pressed one stood, drawn waiting; a press there answers nothing, inside the list's settle time and after it, and after a real move of the pointer one press answers it | desktop |
+| `aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress` | stream | the ruling Q8b under J100, on dev-menu's question and a declared poll, the list filtered to the polls of the fleet's own group, which are then its last rows, and the window made so short that the list, at its end, comes back by its last row's height when that row leaves: the last row's answer, one of its option buttons, takes that row out; the row above slides down under the pointer at rest, its own answer where the pressed one stood, drawn waiting; a press there answers nothing inside the list's settle time; the settle time over, a press where the pointer rests answers the row, which his own answer brought there (John's word of 2026-12-02) | desktop |
 | `theUndoStripMovesNoRowWhateverBecomesOfIt` | stream | the ruling Q25 for the undo strip, on dev-menu's question and a declared poll beside the steward's, the list filtered to its polls: two answers under the stopped clock, by a full swipe on a phone and by the row's own button under a pointer, the hold ended by hera's word and by the page's tick before hera's receipt; read after every change of the document, no row and no option of an open item moves but by the answered row's own leaving, the strip goes through each of its steps, on a phone it is never taller than the room at the scroller's foot, a press where it stands over a row reaches neither the row nor a button of it, and the list's end stands clear of it; and the empty strip is a status with no height | all four |
 | `theUndoStripMovesNoOptionWhileTheItemsContextIsBehind` | stream | the ruling Q29, in a window 479 px tall, where the item's panel offers its Context button and flows from the pane's top, under the stopped clock: dev-menu's question answered on the item's screen, after which the pass is on a declared poll under the strip of the answer just made, and dev-menu's next question answered by its row's own button while the poll's item is open beside the list; read after every change of the document, the panel, its question and each option stand where they stood through every step of the strip, its coming among them. On a phone, 390 by 479, the item is the one pane: the first answer alone is made, and at every state that draws the strip its foot stands no lower than the panel's top (the parity pass's Task 17) | all four: both answers in the desktop projects, the first in the phone ones |
 | `theNoticeLineMovesNoRowAsItComesAndGoes` | stream | the ruling Q25 for the notice line: a link that names no item brings the stream with `No item for that link.`, hera's answer for the tag held back until the page is watched; each row stands where it stands in the stream with no notice, while the line is there and once it has gone | all four |
@@ -3527,6 +3527,7 @@ minute and a half in a desktop one.
 | `aLettersSendGoesOnAndARefusedSendKeepsItsSheet` | zz-steward | the letter sheet's Send: refused by hera, 409 `item_changed`, it leaves the sheet, the letter, the condition and hera's line, and no answer in the time log; taken, it moves the pass on and leaves one record, answered, with the letter and the path `screen`; undone inside its hold | all four |
 | `dropsConfirmationOpensOnCancelAndReturnThereDropsNothing` | zz-steward | S6.9, case 14 of the reviews' list, its focus half: Drop chosen from the steward question's menu opens its confirmation with the focus on Cancel, and Return there closes it with no request; a Drop, were one ever sent, is cut on its way and still noted | desktop |
 | `underMoreOptionsAndUnderDropsConfirmationADigitAndESendNothing` | zz-steward | section 8, case 11 of the reviews' list, its Drop half, and the rest of case 14, by the parity pass's Task 31: with Drop's confirmation open over the steward's question a digit and E write nothing and the confirmation stands; Escape closes it, nothing dropped, the item stays, and the focus is on the item's More, which opened the menu Drop was chosen from; every write to the question, were one ever sent, is cut on its way and still noted | desktop |
+| `aConfirmedDropTakesItsRowAndItsScreenAndAnUndoPutsBothBack` | zz-steward | J100 and J104 on a Drop, by the ruling of 2026-12-02, on a device of the test's own under a hold of 5 s: Drop is chosen from the menu of the steward's question and confirmed; the strip reads `Drop \u00B7 dev-1` with Undo, the item's screen has gone on from the question, and beside the list its row is gone; the Undo, inside the hold, has hera cancel it, brings the screen back to the question, which takes a Reply again, and leaves the list as it stood. The one write is the Drop, and nothing reaches the steward's pane | all four |
 | `theStewardsQuestionFromMoreToApplied` | zz-steward | the steward's question: More, the letter sheet that sends nothing without a letter, Drop's confirmation cancelled, then a letter with its condition, which hera takes, and its two receipts on the strip: sent to the steward, then applied | chromium-desktop |
 | `aStewardsLetterWithAConditionIsSentFromItsDetailsPanel` | zz-steward | John's J60 (the parity pass's Task 24), behind the tests that spend `dev-1`: the steward asks again (`askSteward`), and on its detail of the Fleet the new question's panel carries its two letters and `Reply (letter, condition)`, and no More, no Chat, no Not a question and no More options; Reply opens the letter sheet over the detail, on the question as the panel shows it, its Send waiting for a letter; a letter and a condition, sent, are one answer that holds both, 202, by the path `screen`; the sheet goes and the detail stands; the fleet closes the question as the test ends (`dropSteward`) | chromium-desktop |
 | `aLetterAndAConditionOutliveTheBrowsersBack` | zz-steward | S6.4 and C3.3, case 31 of the reviews' list, its personal half, by the parity pass's Task 34, behind the tests that spend `dev-1`, on a device of the test's own: the steward asks again; on the question's own screen Reply is opened, the letter B chosen and the condition `only until the fixture lands` typed; the browser's Back, with the sheet open, leaves the item for `/stream`, with no item and no sheet; the item opened again from its row, Reply shows B chosen, A not, and the condition as typed; no write to any item was made; the fleet closes the question as the test ends | chromium-desktop |
@@ -3902,11 +3903,23 @@ number of its own:
   be answered on the item's screen changed, its first drawing, a move of
   the pass and Show new version among them, neither a tap nor a key answers,
   and the options are drawn disabled and busy.
-- **A real move of the pointer.** One of a row's own buttons acts on a click
-  only once the pointer has really moved over that row since it came to its
-  place: a row that came under a pointer at rest takes no click, however
-  long it stands there. Playwright's `click` on a row's button moves the
-  mouse there, and the row must be hovered first (`row.hover()`), since the
+- **A real move of the pointer, or the row's rest time.** One of a row's
+  own buttons acts on a click at once only if the pointer has really moved
+  over that row since it came to its place. A row that another hand
+  brought under a pointer at rest (hera's word that a row left, an arrival
+  that moves rows, the list's first drawing) takes no click for `REST_MS`,
+  600 ms from its coming (`src/core/stream/stillness.ts`), and then takes
+  one with no move. A row that John's own press brought there, his answer,
+  Mark read or Drop taking the row above it out, takes his click from its
+  settle time's end, with no move and whatever the click's count: the
+  screen tells the stillness which rows his writes hold (`marked`). A
+  press that is refused by the pointer's rest, or as a later click of a
+  double click, on a row that has stood its settle time is said on the
+  page's notice (`The list moved. Press again.`), and the next press on
+  that row is taken. Before John's word of 2026-12-02 a row that came
+  under a pointer at rest took no click however long it stood, and said
+  nothing. Playwright's `click` on a row's button moves the mouse
+  there, and the row must be hovered first (`row.hover()`), since the
   buttons take no pointer until it is. A later click of a double click is
   refused by its count besides.
 - **The focus a stream key needs.** A digit, Y, N and E write from the
@@ -3979,7 +3992,9 @@ number of its own:
   line over the alarms on a narrow phone and moved each Acknowledge with
   it. Since the fix wave's Task 55 that copy stands in a part of its own
   (`health-freshness` of `src/styles/health.css`), which under 700 keeps
-  the room of two lines whatever it holds, so that a second line's coming
+  the room of two lines whatever it holds (since the Agenda look's stage 3
+  the width is the detail pane's own, under 28rem, and no longer the
+  window's: the pane is a container), so that a second line's coming
   and going moves no Acknowledge: `aLongerLineOnHealthMovesNoAcknowledge`
   of `e2e/health.spec.ts`, in the phone projects, stages the line on one
   line, on two and, by the stage's `longer`, on three. Two limits stay,
@@ -4672,7 +4687,7 @@ it stands, the gallery's or the app's:
 | `literal(page, holders)` | With the hostile fixture on screen (`HOSTILE`): every element that `holders` selects has it as text; the body holds no `img`, `iframe` or `script`; no link leaves the origin without `rel="noopener noreferrer"` and `target="_blank"`; and a real click on each such link opens a page with no opener while this page stays where it is |
 | `WIDTHS` | The widths a screen is tried at: 320, 390, 700, 1,100 and 1,440 |
 | `SCREENS` | The table of the app's own screens, each a `Screen`: its `name`, `open(page)`, which brings a page to it by a paced load and returns once it is ready to be read, and `quiet`; and, on the rows that need them, `desktopOnly`, for a screen that only a wide window shows, and `fleet`, for a screen of a session of the fixture fleet. Fifteen rows. The five roots, `stream`, `history`, `fleet`, `health` and `settings`, each opened by its path and ready once `root-title` reads its label and its own screen stands, the History only once its first page is read; `review`, the router review, which is no root: Health's own button pushes it over Health, and it is ready once hera has answered its one read, awaited from before the press, and the screen has drawn the copy's files or hera's line, or, for a review with nothing to compare (hera's answer before any copy is approved, and so in every run without the fixture fleet), neither. And the nine of W7's Task 11, none of which has a path a page could be loaded at whole, so each is opened as John opens it, from a paced load of the stream: `item`, `dev-menu`'s question from its row (the fleet asked for the menu first, `openForm`); `chat`, `dev-prose`'s chat from its row, ready once a page of its messages has come; `session`, `dev-menu`'s detail from its row of the Fleet, ready once its own read has brought its last response; `steward`, `dev-steward`'s detail from its row, ready once its two digests are offered; `topic`, `+dev-fleet` from its row; `pane`, `dev-menu`'s pane by Pane on its detail, ready once this view reads it and its text is drawn; `inspector` (`desktopOnly`), shown by its key beside `dev-menu`'s item and ready once it has rested on the item's session and drawn that session's word and its pane; `keys`, the key map's sheet, by `?` over the stream; and `palette`, by Cmd-K over the stream, ready once hera has answered the one read of the fleet's snapshot it makes as it opens. The two sheets are opened by their keys in the phone projects too, and not from Settings: no row but `settings` draws a `select`. The nine stand before `settings`, which stays the last row: two tests of `look.spec.ts` open every row in order and then read Settings as the screen in front. Each row's comment says what its screen reads while it stands, and `quiet` follows: the four other roots, `review`, `item`, `chat`, `keys` and `palette` are quiet, each reading once at the most as it is shown; `fleet` reads its snapshot and its rows' lines, and `session`, `steward`, `topic`, `pane` and `inspector` read on over it (a detail every 30 s, a pane every 2 s). A row that pressed a control with the pointer takes the pointer off it, to the window's corner, before it returns: a screen is read at rest, and under a pointer that hovers a button's soft fill is the pointer's state and no boundary of the screen's. What the review shows is the conductor repository's own commits and diffs on the day, so no row and no assertion reads a commit, a file's name or a diff's text |
-| `screensFor(project)` | The rows of `SCREENS` that a project of this run can show, in the table's order: every row but a `desktopOnly` one in a phone project, and but the `fleet` rows in a run without the fixture fleet (`INBOX_E2E_NO_FLEET=1`). Every test of `look.spec.ts` that opens every screen opens these. The inspector is offered from 1,436 CSS pixels (`inspectorFits` of `src/core/side/inspector.ts`); the desktop projects' window is 1,440 wide, four over |
+| `screensFor(project)` | The rows of `SCREENS` that a project of this run can show, in the table's order: every row but a `desktopOnly` one in a phone project, and but the `fleet` rows in a run without the fixture fleet (`INBOX_E2E_NO_FLEET=1`). Every test of `look.spec.ts` that opens every screen opens these. The inspector is offered from 1,436 CSS pixels (`INSPECTOR_FROM_EM` of `src/core/side/inspector.ts`); the desktop projects' window is 1,440 wide, four over |
 | `atRest(page, name)` | The screen `name`, a row of `SCREENS` that a sweep has just opened, has begun no request for a tick and a half of the page, 1.5 s, within 20 s. A screen begins its first reads at the session's next tick, and a sweep that left it sooner would leave by a load that falls on one of them: WebKit refuses that read with a line of its own, which the guard takes for the load's own only where it has seen a read of that URL's form before, and so not where the sweep is its worker's first test (seen once in `webkit-desktop`, `/v1/stewards/dev-steward`, in a sweep of `e2e/parity.spec.ts`). The two sweeps of `e2e/parity.spec.ts` call it through `inFront`, and since the fix wave's Task 57 so do the four tests of `e2e/look.spec.ts` that stay on no row for a tick, before they read a row and leave it: `noWidthScrollsThePage`, `theShellMeetsTheFloors`, `theStoresHoldExactlyWhatTheSpecLists` and `theConsoleIsWhatTheTestProvoked`. `anIdlePageAsksOnlyForItsStream` leaves each row alone for 30 s and needs none |
 | `idle(page, seconds, allowed?)` | With no input for that time the page began no request whose path no expression of `allowed` matches: none at all by default, since the stream is open already and its keepalives are bytes of that one answer. **Counted in the browser alone**: the development gateway's `gateway.log` holds no line for a request it answers (its lines are the server's and the engine's own events, and aiohttp's access log is off), so there is nothing of them to count there |
 | `fits(page)` | At each of `WIDTHS`, the window's height kept: the app's root names that width's layout (`one` at 320 and 390, `two` at 700, `three` at 1,100 and 1,440); neither the document nor the body holds more than the window shows, across or down; every label of the navigation fits its entry; no visible control is under 44 by 44. The window is given back its size |
@@ -5489,9 +5504,19 @@ are gone.
 - **What follows is the list's next row** (`ItemPager.next`, `onwardFrom`
   of `src/core/stream/pass.ts`). The pass walks the stream in the order
   the list shows it: the stream's screen tells the session the order of
-  what it draws at each drawing (`InboxSession.listed`, of
-  `StableStream.places`), and that order stays as last said while no list
-  is drawn, as in one pane while an item's screen is in front. From the
+  what it draws (`InboxSession.listed`, of `StableStream.places`), in a
+  layout effect as the drawing is committed and only where the order is
+  another than the one last told, so that no drawing writes to what a
+  drawing reads (`theListsOrderIsToldTheSessionAsTheDrawingIsCommittedAndOnlyWhenItIsAnother`
+  of `test/ui/stream.test.ts`); and that order stays as last said while
+  no list is drawn, as in one pane while an item's screen is in front.
+  That the stream's page goes on answering with an arrival under NEW, a
+  blocking item and nothing opened beside it is held for ten seconds by
+  `theStreamWithAnArrivalAndNothingOpenedStaysAnsweringForTenSeconds` of
+  `e2e/stable.spec.ts`, in every project and in Firefox
+  (`e2e/flicker/flicker.config.ts`, whose Firefox project runs the
+  suite's specs in a desktop Firefox as the four projects run them). From
+  the
   item shown the pass goes to the row under it, and after the last to the
   first that is left. The item shown keeps its place for that though the
   stream has it no more, as it has an item no longer once a write to it is
@@ -5535,9 +5560,11 @@ are gone.
 - **A write made elsewhere on the page** on the item shown, as an answer
   from its row in the list beside it, takes the screen on in the same way
   (`#takenElsewhere`): the device's mark came on the item while it stood
-  free of one. A write to any other item changes nothing in the detail;
-  its Undo, his own press on the strip, brings the detail to the item of
-  the write, as the strip's Undo always did (S6.6).
+  free of one. A write to any other item changes nothing in the detail,
+  and neither does its Undo (the coordinator's ruling of 2026-12-02: "the
+  pane he is reading must not be taken from him by an Undo pressed for a
+  different item"): the row comes back into the list where it stood. The
+  Undo brings the detail back only to an item it went on from.
 - **Where a Next still stands**: on a notice, whose one act it is, and on
   an item that closed by another hand while he read it, each in the bar
   itself (`bar-next`). A notice's Next marks it read and goes on in the
@@ -5558,18 +5585,32 @@ are gone.
 - **The chevrons and J, K move without answering**, in the list's order:
   down to the row under the item shown, round to the top, each item
   passed once in a pass; up to the row over it.
-- **A Drop's row stays in the list through its hold.** The flow marks no
-  item for a Drop, and hera keeps the question in the stream until the
-  hold is over: the item's screen goes on at the press and its pass
-  passes over the question meanwhile (`#left`), but the list shows the
-  row until hera lets it go.
+- **A Drop's row leaves at the confirmed Drop**, as any row he has dealt
+  with does (J100). The flow marks the question from the press (a Drop's
+  write names its item, as a Mark read's does, in
+  `src/core/item/answerFlow.ts`), though hera keeps it in the stream until
+  the hold is over; the item's screen goes on at the press, and an Undo
+  puts the row back where it stood and brings the screen back to it. Held
+  in the browser, in all four projects, by
+  `aConfirmedDropTakesItsRowAndItsScreenAndAnUndoPutsBothBack` of
+  `e2e/zz-steward.spec.ts`.
+- **The strip names the answered option by its label** (the owner's word
+  of 2026-12-02: `Answered Birch \u00B7 inbox-selftest-live`, where it
+  read `Answered 2`), in the list's strip and the item's: `optionSaid` of
+  `src/core/lines.ts` gives the label's first line, whole up to 28
+  characters and past that cut at a word's end with an ellipsis, and the
+  key only where an option has no label. hera's held line names the key,
+  so the device's line stands through the hold where it names a label
+  (`ownLine`), as a form's step's does; a Positron item withheld holds no
+  label, and its line names the key. A form's step reads `Chosen
+  {label}` in the same way.
 - **Held by** the cases of `test/core/item/screenModel.test.ts`, among
   them `anItemIsLoadedWholeAndItsVersionIsWhatEveryWriteCarries`,
   `thePassGoesOnInTheListsOwnOrderRoundToItsTopAndEndsAtHisActWhenNoneIsLeft`,
   `anUndoBringsThePassBackToTheItem`,
   `after409ItemChangedThePassStaysWhereItWentAndTheItemReadsChangedWhenHeComesBack`,
   `anAnswerFromTheItemsRowTakesTheScreenOnAndItsUndoBringsItBack`,
-  `anAnswerFromAnotherItemsRowMovesNothingAndItsUndoBringsTheScreenToThatItem`,
+  `anAnswerFromAnotherItemsRowMovesNothingAndNeitherDoesItsUndo`,
   `aDropGoesOnAndThePassPassesOverItsQuestionThroughItsHold`,
   `markReadGoesOnAndTheTimeLogClosesEachItemWithWhatJohnDid`,
   `theItemThatFollowsAnAnswerTakesNoneUntilItHasStood` and, of a form's
@@ -5598,7 +5639,9 @@ are gone.
   `e2e/form.spec.ts`, `aHeldReplyGoesOnAndIsLoggedAnswered` of
   `e2e/dialog.spec.ts` and
   `aLettersSendGoesOnAndARefusedSendKeepsItsSheet` of
-  `e2e/zz-steward.spec.ts`.
+  `e2e/zz-steward.spec.ts`; and, in the desktop projects,
+  `anUndoOfAnAnswerFromAnotherRowPutsTheRowBackAndLeavesTheItemBesideIt`
+  of `e2e/stable.spec.ts`.
 
 ### An answer hera keeps since J90
 
@@ -5824,9 +5867,15 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   refused or undone; and it is taken out no more once hera's counts have
   been heard with the item out of the stream. hera sends an item's event
   before the counts that follow from it, and in between the number he read
-  at his press does not go back up. Every number is the gateway's still:
-  nothing counts rows. The app's badge on the device's own icon is hera's
-  number as it was sent.
+  at his press does not go back up. By the same order of hera's words an
+  item that was taken out here, and that hera's counts were then heard
+  without, is put into them from when hera's event brings it back into
+  the stream, at his Undo of a write hera held or at hera's refusal of
+  one, until hera's counts are next heard (`including`): its row and the
+  numbers come back in one drawing, where the numbers followed a frame
+  later (the flicker probe of 2026-12-02, in Firefox and WebKit). Every
+  number is the gateway's still: nothing counts rows. The app's badge on
+  the device's own icon is hera's number as it was sent.
 - **A fresh open, and nothing else, sorts the list.** At a fresh open the
   list takes the model's rows as they stand: the sections that have a row,
   in the page's order, each newest `since` first (J94; below). A fresh open is
@@ -5840,7 +5889,37 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
 - **A row is its item's, and one.** A row's identity in the list is its
   item's id (`ItemSlot.key`), at every open: an item has one row at the
   most, and a row that still stands after a Refresh or a change of the
-  filter is the same row to the page, not one made anew.
+  filter is the same row to the page, not one made anew. The sections are
+  one list for that, each section's head a row of it over its rows
+  (`.stream-list` of `src/ui/stream/StreamScreen.tsx`): a row that a
+  fresh open sorts into another section, as one under `NEW` into its own,
+  is moved, where under a list of its section's own it was taken away and
+  made anew. A head stays at the scroller's top while its section's rows
+  pass under it, and the next section's head takes its place there.
+- **A page put away and shown again keeps its rows** (the coordinator's
+  word of 2026-12-02: "keep the drawn rows through the reopen when a
+  hidden page is shown again; no pass through Loading"). The page that is
+  hidden purges its Positron text, and that purge and the page's showing
+  again each owe the list a fresh open, whose first drawing waits for
+  hera's word and for the rows' text. A list that drew nothing meanwhile
+  took every row away, said `Loading`, and made each row anew: twice,
+  once under the cover and once before his eyes. So for those two the
+  list stays drawn (`StableStream.reopen(true)`): its rows stand where
+  they stood, each of its item as that stands now, a Positron row of its
+  first line alone since its text is gone (C1.6), and nothing new is put
+  at the end, until hera has been heard and every row is whole, or
+  `GATHER_MS` have passed; then the list is sorted anew in one drawing. A
+  row that stood is placed in that sort whether its text is in hand or
+  not, and its text comes into it where it stands. A row's open menu and
+  the key selection are of the list as it was drawn, and go with it as
+  they did (`StreamOver.reopened`, `StreamSelection.reopened`). A change
+  of the filter, John's Refresh, the idle purge with its cover, and a
+  page shown again under that cover let go of every row, as before. Held
+  by `aListThatStaysDrawnThroughAFreshOpenKeepsItsRowsUntilItIsSortedAnew`
+  and its three neighbours in `test/core/stream/stable.test.ts`, and by
+  the probe's two windows, `the page put away` and `the page shown again`
+  (`e2e/flicker/flicker.probe.ts`), which read no row drawn by new nodes
+  where every row was.
 - **The first drawing waits until it is whole.** A list that has drawn
   nothing says `Loading` (`stream-gathering`) and draws no row until hera
   has been heard since the page opened, or is not being asked (a backoff),
@@ -5892,7 +5971,10 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   row since. So a second press where the answered row stood, the second
   click of a double click or the bounce of a switch, answers no other
   question; and a pointer left at rest answers nothing on the row that
-  slid under it, however long it rests there. A finger's tap is a pointer
+  slid under it, however long it rests there (since 2026-12-02 for
+  `REST_MS`, 600 ms, and no longer, and for the settle time alone where
+  his own press moved the row: "A real move of the pointer, or the row's
+  rest time", above). A finger's tap is a pointer
   moved onto the row it lands on, and only the row's wait holds it. Its
   tests drive it with a list in which rows are also sorted in above
   others, `test/support/movingList.ts`, which is the client's own drawing
@@ -7038,7 +7120,7 @@ after a purge, whatever screen the pane was opened from.
 
 **The inspector** (`inspector.ts`; `Inspector.tsx`; S11). In a window at
 least 1,436 CSS pixels wide, where the detail keeps its floor of 28rem
-beside it (`inspectorFits`, counted from the sheet's own widths), on the
+beside it (`INSPECTOR_FROM_EM`, counted from the sheet's own widths, in em), on the
 stream and on an item's route, I and a button in the detail's bar show and
 hide a fourth pane, whose switch is the tab's own. In a narrower window of
 three panes, from 1,100, there is no button, the key is the browser's, and
@@ -9570,6 +9652,7 @@ earlier one).
   for. Revoking the device ends it (C3.1, "The first record binds", its last
   sentences; the re-review's finding R-gateway-1).
 - **A third line on Health, and the count beside the line.** Under 700
+  (in a detail pane under 28rem wide, since the Agenda look's stage 3)
   Health's own copy of the first line keeps the room of two lines since the
   fix wave's Task 55. A third line, as when the notifications are down and
   the scanner is silent at once on a phone 390 wide, moves each Acknowledge

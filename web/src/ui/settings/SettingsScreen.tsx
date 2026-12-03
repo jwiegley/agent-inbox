@@ -94,7 +94,7 @@ const SWIPE_FOOTER_ID = "settings-full-swipe-footer";
 
 // Settings, drawn of core's one value, in its order: each setting its name,
 // in the label style, over its control. The hold's line is its range's
-// label; the full swipe is the browser's own select, under its label and
+// label, and the range says its value with its unit; the full swipe is the browser's own select, under its label and
 // over its footer, with why it turned off as a note; the storage line, the
 // path and the hint are text; and the foot holds the export, the two
 // buttons of the key map and the palette and, after them, Reload. Reload is
@@ -111,10 +111,10 @@ export function SettingsView({ screen, theme, replies, push, reload, exporting, 
       {hold !== null && (
         <section class="setting">
           <label class="label" for={HOLD_ID} data-testid="hold-value">{hold.line}</label>
-          <input type="range" id={HOLD_ID} data-testid="hold" min={HOLD_RANGE.min} max={HOLD_RANGE.max} step={HOLD_RANGE.step} value={hold.value}
-            onInput={(event) => onHold(event.currentTarget.value)} />
+          <input type="range" class="range" id={HOLD_ID} data-testid="hold" min={HOLD_RANGE.min} max={HOLD_RANGE.max} step={HOLD_RANGE.step} value={hold.value}
+            aria-valuetext={hold.said} onInput={(event) => onHold(event.currentTarget.value)} />
           <label class="settings-check">
-            <input type="checkbox" data-testid="double-hold" checked={hold.doubled} onChange={(event) => onDouble(event.currentTarget.checked)} />
+            <input type="checkbox" class="check" data-testid="double-hold" checked={hold.doubled} onChange={(event) => onDouble(event.currentTarget.checked)} />
             <span>{L.doubleTheHold}</span>
           </label>
         </section>

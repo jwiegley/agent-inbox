@@ -52,7 +52,7 @@ const REST: Record<string, string> = {
   "--z-sticky": "10", "--z-bar": "20", "--z-pill": "30", "--z-menu": "40",
   "--z-scrim": "50", "--z-sheet": "51", "--z-notice": "60", "--z-cover": "100",
   "--w-rail": "4.75rem", "--w-side": "13.75rem", "--w-list": "clamp(20rem, 32vw, 26rem)", "--w-read": "46rem", "--w-inspector": "22rem",
-  "--t-1": "100ms", "--t-2": "180ms", "--ease": "cubic-bezier(0.2, 0.8, 0.2, 1)",
+  "--t-1": "100ms", "--t-2": "180ms", "--ease": "cubic-bezier(0.2, 0.8, 0.2, 1)", "--t-wait": "400ms",
 };
 
 describe("the reader of the sheets, on planted text", () => {
@@ -69,6 +69,11 @@ describe("the reader of the sheets, on planted text", () => {
     "  .a { margin: 1rem; }",
     "}",
     ".a { color: var(--accent); }",
+    '@font-face { font-family: "A; B"; src: local("A"),',
+    '  local("B"); font-weight: 400  700 }',
+    "@container detail (min-width:   28rem) {",
+    "  .a { margin: 2rem; }",
+    "}",
     "",
   ].join("\n");
 
@@ -78,15 +83,27 @@ describe("the reader of the sheets, on planted text", () => {
       { selector: '.b > .c[data-x="1,2"]:is(.d, .e)', media: null, decls: { margin: "0 auto", color: "var(--text)" } },
       { selector: ".a", media: "(min-width: 700px)", decls: { margin: "1rem" } },
       { selector: ".a", media: null, decls: { color: "var(--accent)" } },
+      // A face is read as a rule under the at-rule's own name, its descriptors as declarations: one for each block, in the sheet's order.
+      { selector: "@font-face", media: null, decls: { "font-family": '"A; B"', src: 'local("A"), local("B")', "font-weight": "400 700" } },
+      // A rule of a container's block says so where a rule of a media block says its condition: the block's own words, whole (the Agenda look's plan, stage 3).
+      { selector: ".a", media: "@container detail (min-width: 28rem)", decls: { margin: "2rem" } },
     ]);
+    expect(() => rules("@container detail (min-width: 28rem) { @media (min-width: 43.75em) { .a { margin: 0; } } }")).toThrow();
+    expect(() => rules("@media (min-width: 43.75em) { @container detail (min-width: 28rem) { .a { margin: 0; } } }")).toThrow();
+    expect(() => rules("@font-face { src: local(\"A\");")).toThrow();
+    expect(() => rules("@font-face { .a { color: red; } }")).toThrow();
     expect(() => rules(".a { color: red;")).toThrow();
     expect(() => rules("@supports (color: red) { .a { color: red; } }")).toThrow();
+    // A starting style at the sheet's top is passed over, as a keyframe is: it is what a transition begins from, and no rule of the page at rest.
+    expect(rules("@starting-style { .a { opacity: 0; } }\n.a { opacity: 1; }")).toEqual([{ selector: ".a", media: null, decls: { opacity: "1" } }]);
+    expect(() => rules("@media (min-width: 700px) { @starting-style { .a { opacity: 0; } } }")).toThrow();
   });
 
   it("aDeclarationIsTheLastMatchingRulesAndTheMediaIsItsOwn", () => {
     expect(decl(planted, ".a", "color")).toBe("var(--accent)");
     expect(decl(planted, ".a", "margin")).toBe("0 auto");
     expect(decl(planted, ".a", "margin", "(min-width: 700px)")).toBe("1rem");
+    expect(decl(planted, ".a", "margin", "@container detail (min-width: 28rem)")).toBe("2rem");
     expect(decl(planted, ".a", "color", "(min-width: 700px)")).toBeNull();
     expect(decl(planted, ".gone", "color")).toBeNull();
     expectDecls(planted, ".a", { margin: "0  auto", color: "var(--accent)" });
@@ -123,7 +140,7 @@ describe("the tokens (2, 10.1)", () => {
     for (const [name, light, dark] of COLOURS) expect([name, t.light[name], t.dark[name]]).toEqual([name, light, dark]);
     for (const [name, value] of Object.entries(REST)) expect([name, t.light[name], t.dark[name]]).toEqual([name, value, value]);
     expect(decl(css, ":root", "--fs-6")).toBe("1.1875rem");
-    expect(decl(css, ":root", "--fs-6", "(min-width: 700px)")).toBe("1.375rem");
+    expect(decl(css, ":root", "--fs-6", "(min-width: 43.75em)")).toBe("1.375rem");
     expect(Object.keys(t.light).sort()).toEqual([...COLOURS.map((r) => r[0]), ...Object.keys(REST), "--fs-6", ...(t.form === "B" ? ["--glow-nav", "--glow-text"] : [])].sort());
     expect(Object.keys(t.dark).sort()).toEqual(Object.keys(t.light).sort());
   });
@@ -202,6 +219,9 @@ describe("the tokens (2, 10.1)", () => {
 
   it("everyBoundaryIsAtLeastThree", () => {
     for (const theme of THEMES) {
+      // The focus ring of an armed option stands on the danger's fill, in that fill's text colour: the accent's ring there is 1.01:1 and 1.44:1.
+      expect(contrast(c(theme, "accent"), c(theme, "danger")), theme + ": the accent's ring on the danger's fill").toBeLessThan(3);
+      expect(contrast(c(theme, "on-danger"), c(theme, "danger")), theme + ": the armed option's ring on the danger's fill").toBeGreaterThanOrEqual(3);
       const pairs = boundaryPairs(theme).sort((a, b) => a[1] - b[1]);
       console.log(theme + ": lowest boundary " + pairs[0]![0] + " " + pairs[0]![1].toFixed(2));
       for (const [name, ratio] of pairs) expect(ratio, theme + ": " + name).toBeGreaterThanOrEqual(3);

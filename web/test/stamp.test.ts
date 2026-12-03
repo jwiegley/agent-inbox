@@ -174,6 +174,7 @@ describe("stamp (9.3)", () => {
   it("aFileOutOfTheGatewaysFormStopsTheStamp", () => {
     const outOfForm = [
       "assets/sub/a.js", "assets/a.js.map", "assets/a.svg", "assets/-a.js", "assets/a b.js",
+      "assets/a.woff", "assets/a.ttf", "assets/a.otf",                 // a font is WOFF2 and no other kind
       "other/a.js", "a.js", "icons/sub/i.png", "assets/" + "a".repeat(126) + ".js",
     ];
     expect(outOfForm.at(-1)?.slice("assets/".length).length).toBe(129);
@@ -188,6 +189,8 @@ describe("stamp (9.3)", () => {
     const dir = build();
     writeText(dir + "/icons/icon-192.png", "png\n");
     writeText(dir + "/manifest.webmanifest", "{}\n");
-    expect(stamp(dir, BOTH_OWED).files).toEqual(["/assets/a.js", "/assets/b.css", "/icons/icon-192.png", "/manifest.webmanifest"]);
+    // The page's own font is a file of the build as a script and a sheet are (the Agenda look's plan, stage 1).
+    writeText(dir + "/assets/inbox-sans-Bx3k9.woff2", "wOF2\n");
+    expect(stamp(dir, BOTH_OWED).files).toEqual(["/assets/a.js", "/assets/b.css", "/assets/inbox-sans-Bx3k9.woff2", "/icons/icon-192.png", "/manifest.webmanifest"]);
   });
 });

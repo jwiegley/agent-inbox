@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { isTextField, KEYBOARD_MIN_PX, measure, REMEASURE_MS, setSwipe, watchViewport } from "../../src/ui/viewport";
 import type { ViewportEnv } from "../../src/ui/viewport";
 import { TestClock } from "../support/clock";
+import { readText } from "../support/node";
 
 type Target = "window" | "document" | "visualViewport";
 type Focused = { tagName: string; type?: string; isContentEditable?: boolean } | null;
@@ -236,11 +237,19 @@ describe("the phone keyboard rule", () => {
     expect([root.props, root.attrs, clock.pending]).toEqual([{ "--vvh": "844px", "--vvt": "0px" }, {}, 0]);
   });
 
-  it("aSwipesOffsetIsWrittenOnTheRootInWholePixels", () => {
-    setSwipe(100.4, root); expect(root.props["--swipe"]).toBe("100px");
-    setSwipe(-56.6, root); expect(root.props["--swipe"]).toBe("-57px");
-    setSwipe(-0.4, root); expect(root.props["--swipe"]).toBe("0px");     // no signed zero
-    setSwipe(null, root); expect([root.props, root.attrs]).toEqual([{ "--swipe": "0px" }, {}]);
+  // The offset is written on the element it is handed, the row being swiped, and the function names no element of its own (audit 1, row 5): it
+  // stood on the document's root, where each move of the finger had every element of the page styled again.
+  it("aSwipesOffsetIsWrittenOnTheRowItIsHandedInWholePixels", () => {
+    const row = root;
+    setSwipe(100.4, row); expect(row.props["--swipe"]).toBe("100px");
+    setSwipe(-56.6, row); expect(row.props["--swipe"]).toBe("-57px");
+    setSwipe(-0.4, row); expect(row.props["--swipe"]).toBe("0px");     // no signed zero
+    expect([row.props, row.attrs]).toEqual([{ "--swipe": "0px" }, {}]);
+    // The end of a swipe is no offset to write: the row keeps its last one, which the release's motion starts from (audit 1, row 6).
+    const text = readText("src/ui/viewport.ts");
+    expect(text).toContain("export function setSwipe(px: number, row: HTMLElement): void {");
+    expect(text).not.toContain("document.documentElement");
+    expect(readText("src/main.tsx").match(/setSwipe/g)).toBeNull();
   });
 
   it("whatCountsAsATextField", () => {

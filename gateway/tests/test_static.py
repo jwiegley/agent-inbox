@@ -82,6 +82,42 @@ def test_nothing_outside_the_bundles_listed_files_is_ever_served(tmp_path, env):
     run(go())
 
 
+FONT = "inbox-sans-0a1b2c3d.woff2"
+NO_FONTS = ["inbox-sans-0a1b2c3d.woff", "inbox-sans-0a1b2c3d.ttf", "inbox-sans-0a1b2c3d.otf", "inbox-sans-0a1b2c3d.eot"]
+
+
+def with_fonts(root, listed):
+    """Write a font of each kind under the bundle's `assets/`, and list `listed` of them in `build.json`."""
+    for name in (FONT, *NO_FONTS):
+        (root / "assets" / name).write_bytes(b"wOF2, and no more of a font")
+    build = json.loads((root / "build.json").read_text())
+    build["files"] += ["/assets/" + name for name in listed]
+    (root / "build.json").write_text(json.dumps(build))
+
+
+@pytest.mark.parametrize("env", ["prod", "dev"])
+def test_the_bundles_font_is_served_as_woff2_and_no_other_kind_of_font_is(tmp_path, env):
+    ctx = served(tmp_path, env)
+    with_fonts(ctx.cfg.web_root, [FONT])
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await c.get("/assets/" + FONT)
+            assert (r.status, r.headers["Content-Type"], r.headers["Cache-Control"], await r.read()) == (
+                200, "font/woff2", static.IMMUTABLE, b"wOF2, and no more of a font")
+            for name in NO_FONTS:
+                r = await c.get("/assets/" + name)
+                assert (r.status, (await r.json())["error"]["code"]) == (404, "not_found"), name
+    run(go())
+
+
+@pytest.mark.parametrize("name", NO_FONTS)
+def test_a_build_json_that_lists_a_font_of_another_kind_stops_production(tmp_path, name):
+    ctx = served(tmp_path)
+    with_fonts(ctx.cfg.web_root, [FONT, name])
+    with pytest.raises(static.BundleError, match=r"files\[4\] is not /assets/<name>"):
+        build_app(ctx)
+
+
 @pytest.mark.parametrize("gone", ["index.html", "build.json", "sw.js", "manifest.webmanifest", "assets/" + ASSET,
                                   "icons/icon-192.png"])
 def test_production_refuses_a_bundle_that_is_not_whole_and_development_serves_what_is_there(tmp_path, gone):

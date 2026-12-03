@@ -6,9 +6,11 @@
    a corner, and nothing is fetched. A button's and a field's least size
    (.btn, .field) are base.css's too.
 
-   The browser's own controls, the range, the two checkboxes and the select,
-   have no class of the look: each is given here the box a control must have,
-   2.75rem at the least each way, as layout, and nothing of how it is drawn.
+   The browser's own select has no class of the look: it is given here the
+   box a control must have, 2.75rem at the least each way, as layout, and
+   nothing of how it is drawn. A checkbox is the look's own box (.check of
+   base.css), and its label here is what a press lands on; the range's two
+   parts are the look's own too (.range), and its room is given here.
 
    The screen stands in the detail's pane, which is the one pane under 700
    CSS pixels. It is one column at every width, so it is one layout: nothing
@@ -60,13 +62,6 @@
   align-items: center;
   gap: var(--s-4);
   min-height: 2.75rem;
-}
-
-.settings-check > input {
-  flex: none;
-  width: 2.75rem;
-  height: 2.75rem;
-  margin: 0;
 }
 
 /* The hold's range: as wide as its setting, up to a width a thumb crosses

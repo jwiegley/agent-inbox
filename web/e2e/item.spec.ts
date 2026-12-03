@@ -44,7 +44,8 @@ import { declare, fleet, openForm, paneHolds, paneText, scan, typedIn, typedOnce
 import { uniqueName } from "./support/gateway";
 import {
   ACT_WAIT_MS, alter, backToTheStream, chatNeedsThePane, dump, FRAMES_MS, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, join, letPass, listedIds, live, longStream,
-  member, middleOf, nextOf, noticeSaid, onlyQuestions, open, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, SETTLE_MS, setVisibility, standInClipboard,
+  member, middleOf, nextOf, noticeSaid, onlyQuestions, open, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, saidBy, SETTLE_MS, setVisibility,
+  standInClipboard,
   stopClock, takeCutLines, takeSelectReports, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import { movedSince, noticeInTheBand, outsideTheWindow, refuse, SCANNER_SILENT, standsAtRest, unheardFreshness, whatStands } from "./support/parity";
@@ -142,7 +143,7 @@ test("anOptionTapShowsTheNextItemAtOnceAndIsHeldThenRecorded", async ({ page, gu
   // At the tap: the item under it in the list, with its own question, and the strip of the answer he gave, with its Undo.
   await expect(item).toHaveAttribute("data-item", String(follows));
   await expect(page.getByTestId("panel-question")).not.toHaveText("");
-  await expect(line).toHaveText("Answered 2 \u00B7 dev-menu");
+  await expect(line).toHaveText("Answered Permissive \u00B7 dev-menu");
   await expect(page.getByTestId("strip-undo")).toBeVisible();
   await expect(nexts, "no Next after an answer").toHaveCount(0);
   await expect(line).toHaveText("\u2713 Recorded", { timeout: RECORDED_WAIT_MS });
@@ -164,8 +165,9 @@ test("anUndoInsideTheHoldSendsNothing", async ({ page, profile }, info) => {
   // The strip's Undo, and in the desktop projects Z, each on an answer of its own.
   const undos = info.project.name.endsWith("-phone") ? ["strip"] : ["strip", "z"];
   for (const [count, by] of undos.entries()) {
+    const said = await saidBy(option(page, "A"));
     await page.getByTestId("option").and(page.locator('[data-key="A"]')).click();
-    await expect(line).toHaveText("Answered A \u00B7 dev-steward");
+    await expect(line).toHaveText("Answered " + said + " \u00B7 dev-steward");
     await expect.poll(() => seen.responses("POST", "/answer").length, { timeout: WRITE_WAIT_MS }).toBe(count + 1);
     const hold = member(seen.responses("POST", "/answer")[count]?.json, "hold_id");
     if (by === "z") await page.keyboard.press("z");
@@ -415,7 +417,7 @@ test("anItemsMenuIsShutByAHiddenPageAndByAPaneAndADigitThenAnswers", async ({ fr
     await expect(option(page, key)).toBeEnabled({ timeout: WRITE_WAIT_MS });
     await page.waitForTimeout(HAND_MS);
     await page.keyboard.press(key);
-    await expect(page.getByTestId("strip-line")).toHaveText("Answered " + key + " \u00B7 dev-menu");
+    await expect(page.getByTestId("strip-line")).toHaveText("Answered " + (key === "1" ? "Strict" : "Permissive") + " \u00B7 dev-menu");
     await expect.poll(answers).toEqual(sent.map((one) => [one, "keyboard"]));
     await expect.poll(() => seen.responses("POST", "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual(sent.map(() => 202));
     await undo.click();
@@ -766,7 +768,7 @@ test("theStripsUndoBringsTheItemBackWhileTheFilterIsOpen", async ({ page, profil
   const answeredUnderTheFilter = async (count: number): Promise<string> => {
     await expect(option(page, "1")).toBeEnabled({ timeout: WRITE_WAIT_MS });
     await option(page, "1").click();
-    await expect(line).toHaveText("Answered 1 \u00B7 dev-menu");
+    await expect(line).toHaveText("Answered Strict \u00B7 dev-menu");
     // The screen goes on from the item at the tap (J104).
     await expect(page.locator('[data-testid="item"][data-item="' + id + '"]'), "the pass has moved on").toHaveCount(0);
     await expect.poll(() => answers().map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual(Array.from({ length: count }, () => 202));

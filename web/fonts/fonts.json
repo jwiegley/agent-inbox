@@ -1,0 +1,28 @@
+{
+  "family": "Inbox Sans",
+  "source": {
+    "package": "nixpkgs#ibm-plex.sans-variable",
+    "file": "fonts/complete/ttf/IBM Plex Sans Var-Roman.ttf",
+    "version": "Version 3.000",
+    "fonttools": "4.63.0",
+    "brotli": "1.2.1"
+  },
+  "axes": {
+    "wght": [
+      400,
+      700
+    ],
+    "wdth": 100
+  },
+  "unicodeRange": "U+0020-007E, U+00A0-017F, U+02C6, U+02DA, U+02DC, U+2010-2015, U+2018-201A, U+201C-201E, U+2020-2022, U+2026, U+2030, U+2032-2033, U+2039-203A, U+2044, U+20AC, U+2122, U+2190-2199, U+21A9-21AA, U+21B0-21B3, U+21B6-21B7, U+21BA-21BB, U+21C4, U+21C6, U+2212, U+2215, U+2248, U+2260, U+2264-2265",
+  "files": {
+    "inbox-sans.woff2": {
+      "bytes": 39000,
+      "sha256": "075c3cba50df83857e4f9dcc76026443e4ab18f5030ad21068fb32c31c0fbdc9"
+    },
+    "LICENSE.txt": {
+      "bytes": 4456,
+      "sha256": "7e6b2818edbd8f6a01ae80641cc8f16a51080d08fb4e532be3a0b6f74adb07da"
+    }
+  }
+}

@@ -34,7 +34,7 @@ import { STORES, openDb, requested } from "../../../src/core/store/db";
 import { DraftStore } from "../../../src/core/store/drafts";
 import { Outbox } from "../../../src/core/store/outbox";
 import { TimingLog } from "../../../src/core/store/timing";
-import { LIST_SETTLE_MS } from "../../../src/core/stream/stillness";
+import { LIST_SETTLE_MS, REST_MS } from "../../../src/core/stream/stillness";
 import { decodeHealth } from "../../../src/core/wire/health";
 import type { Health } from "../../../src/core/wire/health";
 import { decodeItem } from "../../../src/core/wire/item";
@@ -1307,26 +1307,33 @@ describe("the stillness of the history's rows (the pre-flight's F12)", () => {
     expect(historyPlaces(view(b))).toEqual({ places: 2, rows: [] });
   });
 
-  it("a row that comes up under the pointer takes no press until it has stood and the pointer has moved over it", async () => {
+  it("a row that comes up under the pointer takes no press until it has stood, and none of a pointer at rest until its rest time has passed", async () => {
     const b = await shown(), rows = new HistoryRows(b.clock.now);
     rows.drew(view(b));
     expect([rows.waits(READ), rows.taken(READ, BUTTON)]).toEqual([true, null]);
     await b.clock.advance(LIST_SETTLE_MS);
-    expect([rows.waits(READ), rows.taken(READ, BUTTON), rows.still.waitsFor(b.clock.now())]).toEqual([false, null, null]);
+    expect([rows.waits(READ), rows.still.waitsFor(b.clock.now())]).toEqual([false, null]);
     rows.still.pointer(READ, 10, 300);
     rows.still.pointer(READ, 11, 300);
     expect(rows.taken(READ, BUTTON)?.id).toBe(READ);
-    expect(rows.taken(READ, { by: "button", clicks: 2 }), "the second click of a double click").toBeNull();
+    // The second click of a double click is refused, and counted; the press after it is taken, whatever its count (stream/stillness.ts).
+    expect([rows.taken(READ, { by: "button", clicks: 2 }), rows.still.refused.get()]).toEqual([null, 1]);
+    expect(rows.taken(READ, { by: "button", clicks: 3 })?.id).toBe(READ);
 
     // The row above leaves: the row comes up to its place, under a pointer at rest.
     b.model.departed([{ ...sample("history-decision"), rev: 4, stream: "rest", reason: null }]);
     rows.drew(view(b));
     rows.still.pointer(READ, 11, 300);
     expect([rows.waits(READ), rows.taken(READ, BUTTON), rows.taken(READ, { by: "menu", clicks: 1 })]).toEqual([true, null, null]);
-    expect(rows.still.waitsFor(b.clock.now())).toBe(LIST_SETTLE_MS);
+    expect([rows.still.waitsFor(b.clock.now()), rows.still.refused.get()]).toEqual([LIST_SETTLE_MS, 1]);
+    // Its settle time over, the click of the pointer at rest is refused and counted; the one after it is taken.
     await b.clock.advance(LIST_SETTLE_MS);
-    expect([rows.waits(READ), rows.taken(READ, BUTTON)]).toEqual([false, null]);
-    rows.still.pointer(READ, 12, 300);
+    expect([rows.waits(READ), rows.taken(READ, BUTTON), rows.still.refused.get()]).toEqual([false, null, 2]);
+    expect(rows.taken(READ, BUTTON)?.id).toBe(READ);
+    // A row that was not pressed: refused until the rest time has passed, taken then with no move, and at once where the pointer moves over it.
+    await b.clock.advance(REST_MS - LIST_SETTLE_MS - 1);
+    expect(rows.taken(ANSWERED, BUTTON)).toBeNull();
+    await b.clock.advance(1);
     expect(rows.taken(READ, BUTTON)?.id).toBe(READ);
     // A key on the row is held by no place.
     expect(rows.taken(ANSWERED, { by: "key" })?.id).toBe(ANSWERED);

@@ -515,9 +515,9 @@ test("reducedMotionDrawsNoCountdownBarAndMovesNothing", async ({ page }) => {
   await openGallery(page);
   const bar = inState("strip-undoable", "progress"), dot = inState("msg-live", ".working-dot");
   const undo = page.locator(inState("strip-undoable", "button"));
-  // As it stands the bar of the hold is drawn and the working dot moves.
+  // As it stands the bar of the hold is drawn; the working dot is a still mark at every preference (audit 1, row 7).
   expect(await computed(page, bar, "display")).not.toBe("none");
-  expect(await computed(page, dot, "animation-name")).toBe("working");
+  expect(await computed(page, dot, "animation-name")).toBe("none");
   await page.emulateMedia({ reducedMotion: "reduce" });
   expect(await computed(page, bar, "display")).toBe("none");
   await expect(page.locator(bar)).toBeHidden();

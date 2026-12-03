@@ -149,6 +149,8 @@ describe("the Fleet's list (S10.1)", () => {
     expect([search.tag, search.props.type, search.props["aria-label"], search.props.value, search.props.class]).toEqual(["input", "search", "Search", "", "field"]);
     // The browser is told to keep, complete and check nothing of the words sought (W5's fix wave, X16), as the History's search and the palette's field are.
     expect([search.props.autocomplete, search.props.autocapitalize, search.props.spellcheck]).toEqual(["off", "off", false]);
+    // Nor to correct it, which a phone does by a word of its own (audit 2, row 14): a host's name is no word of a dictionary.
+    expect(search.props.autocorrect).toBe("off");
     (search.props.onInput as (event: unknown) => void)({ currentTarget: { value: "nix" } });
     // The sections, each under its name, in the list's order; each heading is one a script can give the focus.
     const sections = withId(drawn, "fleet-section");
@@ -1071,7 +1073,7 @@ describe("the Fleet's screen is wired to core and holds no rule (Q24)", () => {
     expect(screenText).toContain('search: (clear) => {\n        if (clear) kept.query.set("");\n        else field?.blur();\n      },');
     // The list draws one field, a search's, in its head.
     const head = files[1]!;
-    expect([head.match(/<input /g)?.length, head.includes('<input type="search" class="field" data-testid="fleet-search" aria-label={L.search} placeholder={L.search} autocomplete="off" autocapitalize="off" spellcheck={false}')]).toEqual([1, true]);
+    expect([head.match(/<input /g)?.length, head.includes('<input type="search" class="field" data-testid="fleet-search" aria-label={L.search} placeholder={L.search} autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck={false}')]).toEqual([1, true]);
     expect(files.filter((text) => /<input |<textarea |<select /.test(text))).toEqual([head]);
   });
 
@@ -1858,14 +1860,20 @@ describe("the inspector is wired to core and holds no rule (Q24)", () => {
 
   // P3 of W4's fix wave: the three readers of the offer, the switch the key
   // listener is handed, the button and the drawing, each take whether the
-  // window has the room, which the root reads of the window's width where
-  // it reads the layout: at its start and at each resize. Whether a width
-  // has the room is core's (inspectorFits, held in test/core/side/
-  // keys.test.ts); the root counts nothing.
+  // window has the room, which the root asks the browser where it asks the
+  // layout: at its start, and whenever the answer changes. Which width has
+  // the room is core's (INSPECTOR_QUERY, held in test/core/side/
+  // keys.test.ts); the root counts nothing, and since the Agenda look's
+  // stage 3 reads no width in pixels: each is a media query the browser
+  // answers, and tells of only when its answer changes.
   it("theRootReadsTheWindowsRoomWhereItReadsTheLayoutAndHandsItToEveryReaderOfTheOffer", () => {
-    expect(shell).toContain("const fits = useSignal(inspectorFits(window.innerWidth));");
-    expect(shell).toContain("      layout.value = layoutFor(window.innerWidth);\n      fits.value = inspectorFits(window.innerWidth);");
-    expect([shell.match(/inspectorFits\(/g)?.length, shell.match(/layoutFor\(/g)?.length]).toEqual([2, 2]);
+    expect(shell).toContain("const fits = useSignal(window.matchMedia(INSPECTOR_QUERY).matches);");
+    expect(shell).toContain("      layout.value = layoutOf(two.matches, three.matches);\n      fits.value = room.matches;");
+    expect(shell).toContain('    for (const asked of [two, three, room]) asked.addEventListener("change", widthChanged);');
+    // And asked again at each resize, with the size of type: an engine tells of a changed answer only when it next looks at its queries, which a resize makes it do.
+    expect(shell).toContain("    const resized = (): void => {\n      widthChanged();\n      type.value = typeSizeFor(parseFloat(getComputedStyle(document.documentElement).fontSize));\n    };");
+    expect(shell).toContain('      for (const asked of [two, three, room]) asked.removeEventListener("change", widthChanged);');
+    expect([shell.match(/window\.matchMedia\(/g)?.length, shell.match(/layoutOf\(/g)?.length, shell.match(/widthChanged\(\)/g)?.length, shell.match(/innerWidth/g)]).toEqual([6, 2, 1, null]);
     // No reader of the offer is left that does not take the room, and the root names no width of its own.
     expect([shell.match(/inspectorOffered\(/g)?.length, shell.match(/inspectorOffered\([^)]*, fits\.value\)/g)?.length]).toEqual([2, 2]);
     expect([shell.match(/inspectorDrawn\(/g)?.length, shell.match(/inspectorDrawn\([^)]*, fits\.value\)/g)?.length]).toEqual([1, 1]);

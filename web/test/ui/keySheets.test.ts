@@ -135,6 +135,8 @@ describe("the command palette (section 8; S11)", () => {
     expect([field.tag, field.props.type, field.props.class, field.props["aria-label"], field.props.placeholder, field.props.value]).toEqual(["input", "text", "field", "Search", "Search", "ares"]);
     // The browser neither completes nor corrects what is looked for.
     expect([field.props.autocomplete, field.props.autocapitalize, field.props.spellcheck]).toEqual(["off", "off", false]);
+    // A phone is told so in its own word too, and its Return key reads as what Return does here, which is to go to the entry (audit 2, row 14).
+    expect([field.props.autocorrect, field.props.enterkeyhint]).toEqual(["off", "go"]);
     (field.props.onInput as (event: unknown) => void)({ currentTarget: { value: "aresp" } });
     expect(noted).toEqual([["typed", "aresp"]]);
   });

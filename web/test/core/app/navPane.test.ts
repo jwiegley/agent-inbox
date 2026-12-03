@@ -4,7 +4,7 @@
 // before the page is mounted, and the page right without it.
 import { IDBFactory } from "fake-indexeddb";
 import { describe, expect, it } from "vitest";
-import { layoutFor } from "../../../src/core/app/layout";
+import type { Layout } from "../../../src/core/app/layout";
 import { NavPane, navChoiceOffered, navHiddenIn } from "../../../src/core/app/navPane";
 import type { NavChoicePort } from "../../../src/core/app/navPane";
 import { openDb, requested } from "../../../src/core/store/db";
@@ -35,8 +35,7 @@ function freshDb(): Promise<IDBDatabase> {
 
 describe("the navigation, shown or hidden (J102)", () => {
   it("theChoiceIsOfferedWhereverTheNavigationStandsAtThePagesSide", () => {
-    expect([699, 700, 1099, 1100, 1920].map((width) => [layoutFor(width), navChoiceOffered(layoutFor(width))])).toEqual([
-      ["one", false], ["two", true], ["two", true], ["three", true], ["three", true]]);
+    expect((["one", "two", "three"] as const).map((layout: Layout) => [layout, navChoiceOffered(layout)])).toEqual([["one", false], ["two", true], ["three", true]]);
     // Hidden only where it is offered: a phone's bar at the foot stands whatever the device keeps.
     expect((["one", "two", "three"] as const).map((layout) => [navHiddenIn(layout, true), navHiddenIn(layout, false)])).toEqual([[false, false], [true, false], [true, false]]);
   });

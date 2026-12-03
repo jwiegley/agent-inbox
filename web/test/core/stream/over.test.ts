@@ -76,6 +76,19 @@ describe("what stands over the list", () => {
     expect([over.toggleMenu(A, 3), over.drawn(false, "two").menu]).toEqual([true, A]);
   });
 
+  // A list opened anew with its rows kept (stable.ts, `reopen(true)`): a row's menu is of the list as it was drawn before, and goes with
+  // it, though its row is drawn still and for the same version. The filter stays, and no change is told: the screen says so in a drawing.
+  it("aRowsMenuGoesWithAListOpenedAnewThoughItsRowStays", () => {
+    const { over, changes } = overOf(new Map([[A, 2]]));
+    over.toggleMenu(A, 2);
+    const before = changes();
+    over.reopened();
+    expect([over.covers(), over.drawn(false, "two"), changes()]).toEqual([false, { filter: false, review: false, menu: null }, before]);
+    over.toggleFilter();
+    over.reopened();
+    expect(over.drawn(false, "two")).toEqual({ filter: true, review: false, menu: null });
+  });
+
   // The screens' review, N9: a sheet is a modal dialog, which the browser
   // draws above the cover of a hidden page, so the drawing that covers the
   // root draws none and lets go of it; a panel of the list's own stays.

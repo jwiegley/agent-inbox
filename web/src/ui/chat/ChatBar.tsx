@@ -55,7 +55,7 @@ export function ChatBar({ title, tag, onBack, onPane, inspector, menuOpen, onMen
       <div class="bar-actions">
         {inspector}
         {onPane !== null && <Button variants={["icon", "quiet"]} icon="pane" name={L.pane} testid="chat-pane" onClick={onPane} />}
-        <a class="btn btn--icon btn--quiet" data-testid="chat-new-window" href={routePath({ name: "item", tag })} target="_blank" rel="noopener" aria-label={newWindow}>
+        <a class="btn btn--icon btn--quiet" data-testid="chat-new-window" href={routePath({ name: "item", tag })} target="_blank" rel="noopener" aria-label={newWindow} title={newWindow}>
           <Icon name="window" />
         </a>
         <Button variants={["icon", "quiet"]} menu="opener" icon="more" name={L.more} testid="chat-more" expanded={menuOpen} onClick={onMenu} />

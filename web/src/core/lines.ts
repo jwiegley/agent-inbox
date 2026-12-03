@@ -366,6 +366,10 @@ export const topic = "Topic";
 // Lines.swift.
 export const riskyOnly = "Risky only";
 
+// Own (the audit of 2026-12-02 against the web guidance, its second part's row 15; to be entered in C11.7 with the ruling). The first choice of
+// each of the filter's four selects, a host, a group, a steward and a topic: that part narrows nothing. It had no word, and so no name.
+export const any = "Any";
+
 // Lines.swift. The filter bar's word for a filter on risky items.
 export const riskyFilterWord = "risky";
 
@@ -781,14 +785,31 @@ function held(word: string, title: string | null): string {
   return (title === null ? [word, undo] : [word, title, undo]).join(" \u00B7 ");
 }
 
-// C11.2: an answer in its hold.
-export function answered(key: string, title: string): string {
-  return "Answered " + key + " \u00B7 " + title + " \u00B7 Undo";
+// How many characters of an option's label the strip says at the most (`optionSaid`), and the least it keeps where it
+// cuts at a word's end: the strip is one line, with the asker's title and Undo after the label.
+const SAID_MOST = 28;
+const SAID_LEAST = 12;
+
+// Own (the owner's word of 2026-12-02: the strip named the answered option by its number, `Answered 2`, where he
+// knows it by its label, `Answered Birch`). What the strip names an answered option by: the first line of its
+// `label`, whole up to SAID_MOST characters, and past that cut at the end of the last word that fits, or at SAID_MOST
+// less one where no word ends after SAID_LEAST, with an ellipsis; and its `key` where it has no label, or an empty one.
+export function optionSaid(key: string, label: string | null): string {
+  const line = (label ?? "").split("\n")[0]?.trim() ?? "";
+  if (line === "") return key;
+  if (line.length <= SAID_MOST) return line;
+  const cut = line.slice(0, SAID_MOST - 1), words = cut.lastIndexOf(" ");
+  return (words >= SAID_LEAST ? cut.slice(0, words) : cut).trimEnd() + "\u2026";
 }
 
-// Own (C8.18; the owner's word of 2026-11-30). A form's question in its hold: the option chosen, which question of how many it is of, and the title. `step` counts from 1, and `questions` is the form's questions without its review.
-export function chosenStep(key: string, step: number, questions: number, title: string): string {
-  return "Chosen " + key + " \u00B7 question " + step + " of " + questions + " \u00B7 " + title + " \u00B7 Undo";
+// C11.2: an answer in its hold. `said` is what names the option: its label as the strip says it, or its key (`optionSaid`).
+export function answered(said: string, title: string): string {
+  return "Answered " + said + " \u00B7 " + title + " \u00B7 Undo";
+}
+
+// Own (C8.18; the owner's word of 2026-11-30). A form's question in its hold: the option chosen, by what names it (`optionSaid`), which question of how many it is of, and the title. `step` counts from 1, and `questions` is the form's questions without its review.
+export function chosenStep(said: string, step: number, questions: number, title: string): string {
+  return "Chosen " + said + " \u00B7 question " + step + " of " + questions + " \u00B7 " + title + " \u00B7 Undo";
 }
 
 // Own (C8.18; the owner's word of 2026-11-30). A form's review of one option in its hold: what the tap does.
@@ -1005,6 +1026,15 @@ export const moveUp = "Move up";
 
 // C11.12: the quick replies' editor, its control that moves a reply one place down.
 export const moveDown = "Move down";
+
+// Own (the audit of 2026-12-02 against the web guidance, its second part's row 16; to be entered in C11.7 with the ruling). The name of the
+// field of the reply at a place of the quick replies' editor, `place` counted from 1: each row's field was named `Quick replies`, as the group is.
+export function quickReplyAt(place: number): string {
+  return "Quick reply " + place;
+}
+
+// Own (the same row; to be entered in C11.7 with the ruling). The name of the editor's field of a new reply, which was named `Add`, as its button is.
+export const newQuickReply = "New quick reply";
 
 // C11.12: the quick replies' editor's status line, `n` the replies kept of the 12 the list holds.
 export function quickRepliesCount(n: number): string {
@@ -1308,6 +1338,11 @@ export const copied = "Copied";
 // C11.7; John's decisions J46 (2026-11-22) and J62 (2026-11-24). What a pane's Copy reads, in the button's place, for about 2 seconds after a copy the browser refused or could not make, and what the page's notice line reads for about 2 seconds after `Copy id` on a row, an item or a chat, by the same outcome.
 export const couldNotCopy = "Could not copy.";
 
+// The coordinator's wording, for John's word of 2026-12-02. What the page's notice line reads for about 2 seconds after a press on a row's own button that
+// the list's stillness refused though the row had stood its settle time: the row had just come under a pointer at rest, or the press was a later click of a
+// double click (core/stream/stillness.ts, `refused`). The row takes the next press on it.
+export const listMoved = "The list moved. Press again.";
+
 // Lines.swift. The control that shows and hides the inspector.
 export const inspector = "Inspector";
 
@@ -1509,7 +1544,7 @@ export function stateSince(state: string, since: string | null, cause: string | 
   return state + (since === null ? "" : " since " + since) + (cause === null ? "" : ": " + cause);
 }
 
-// Lines.swift. A number of seconds, as the scanner's silence; `noValue` for null.
+// Lines.swift. A number of seconds, as the scanner's silence, and as the hold's range says its own value; `noValue` for null.
 export function seconds(n: number | null): string {
   return n === null ? noValue : n + " s";
 }

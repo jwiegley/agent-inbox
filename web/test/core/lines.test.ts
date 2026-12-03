@@ -62,6 +62,10 @@ const constants: [string, string][] = [
   ["keysPane", "Terminal view"],
   ["quickReplies", "Quick replies"],
   ["add", "Add"],
+  // The audit of 2026-12-02 against the web guidance (its second part, rows 15 and 16): two names of controls that had none of their own. The
+  // words are this client's, to be entered in C11.7 with the ruling.
+  ["any", "Any"],
+  ["newQuickReply", "New quick reply"],
   ["remove", "Remove"],
   ["moveUp", "Move up"],
   ["moveDown", "Move down"],
@@ -199,6 +203,7 @@ const constants: [string, string][] = [
   // John's decisions J46 (2026-11-22) and J62 (2026-11-24), in C11.7: what a pane's Copy reads for about 2 seconds after a copy, and what the page's notice line reads for about 2 seconds after `Copy id` on a row, an item or a chat, by the same two outcomes.
   ["copied", "Copied"],
   ["couldNotCopy", "Could not copy."],
+  ["listMoved", "The list moved. Press again."],
   ["inspector", "Inspector"],
   ["sidebar", "Sidebar"],
   ["search", "Search"],
@@ -331,6 +336,7 @@ describe("the lines this client composes", () => {
     expect([L.healthBadgeUnit(1), L.healthBadgeUnit(2), L.healthBadgeUnit(0)]).toEqual(["device alarm", "device alarms", "device alarms"]);
     expect(L.armed("Yes, allow once")).toBe("Armed: Yes, allow once. Return to confirm.");
     expect([L.quickRepliesCount(0), L.quickRepliesCount(12)]).toEqual(["0 of 12", "12 of 12"]);
+    expect([L.quickReplyAt(1), L.quickReplyAt(12)]).toEqual(["Quick reply 1", "Quick reply 12"]);
     expect(L.quickReplyTooLong(41)).toBe("Not added: at most 40 characters, this one has 41.");
   });
 
@@ -440,6 +446,13 @@ describe("the lines this client composes", () => {
 
   it("the strip's lines", () => {
     expect(L.answered("1", "ares-pipeline")).toBe("Answered 1 \u00B7 ares-pipeline \u00B7 Undo");
+    // The owner's word of 2026-12-02: the strip names the answered option by its label, `Answered Birch`, cut with an ellipsis where it is long, and by its key only where it has none.
+    expect(L.answered(L.optionSaid("2", "Birch"), "inbox-selftest-live")).toBe("Answered Birch \u00B7 inbox-selftest-live \u00B7 Undo");
+    expect([L.optionSaid("2", null), L.optionSaid("2", ""), L.optionSaid("2", "  "), L.optionSaid("A", "seed backlog")]).toEqual(["2", "2", "2", "seed backlog"]);
+    // Whole up to 28 characters; past that, cut at the end of the last word that fits, and in a word where none ends late enough.
+    expect([L.optionSaid("1", "Both files, in one migration"), L.optionSaid("1", "Both files, in one migration now"), L.optionSaid("1", "Write the migration for both files"),
+      L.optionSaid("1", "Supercalifragilisticexpialidocious"), L.optionSaid("1", "Reconsider the-whole-approach-from-scratch"), L.optionSaid("1", "Yes\nand push it")])
+      .toEqual(["Both files, in one migration", "Both files, in one\u2026", "Write the migration for\u2026", "Supercalifragilisticexpiali\u2026", "Reconsider the-whole-approa\u2026", "Yes"]);
     // A form's steps in their hold (C8.18; John's word of 2026-11-30): a question's choice says which question it is of, and the review that it submits.
     expect([L.chosenStep("2", 1, 2, "ares-pipeline"), L.submittingAnswers("ares-pipeline")])
       .toEqual(["Chosen 2 \u00B7 question 1 of 2 \u00B7 ares-pipeline \u00B7 Undo", "Submitting answers \u00B7 ares-pipeline \u00B7 Undo"]);

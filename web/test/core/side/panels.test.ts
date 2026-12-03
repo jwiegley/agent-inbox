@@ -260,7 +260,7 @@ describe("a detail's open items as panels: the plan's own cases", () => {
     expect(await panels.questions.tapOption(POLL, "1")).toEqual({ type: "held", holdId: H });
     expect(bodiesTo(b.f, answerOf(POLL))).toMatchObject([{ path: "screen", choice: "1", display_digest: "3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a" }]);
     expect(only(panels).shown!.item.display_digest).toBe(POLL_DIGEST);
-    expect(b.session.flow.strip.get()).toMatchObject({ text: "Answered 1 \u00B7 ares-pipeline \u00B7 Undo", undoable: true });
+    expect(b.session.flow.strip.get()).toMatchObject({ text: "Answered File (2) only \u00B7 ares-pipeline \u00B7 Undo", undoable: true });
     await b.session.flow.undo();
     expect(deletes(b.f)).toEqual([holdOf(H)]);
     panels.close();

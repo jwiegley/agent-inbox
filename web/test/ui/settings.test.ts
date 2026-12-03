@@ -105,6 +105,8 @@ describe("Settings' view (section 8)", () => {
     const { nodes, noted } = viewOf(model());
     const range = byTestId(nodes, "hold"), line = byTestId(nodes, "hold-value");
     expect([range.tag, range.props.type, range.props.min, range.props.max, range.props.step, range.props.value]).toEqual(["input", "range", "0", "5", "1", "3"]);
+    // It is the look's range, and says its value with its unit, as core's line for a number of seconds has it (audit 2, row 5).
+    expect([range.props.class, range.props["aria-valuetext"]]).toEqual(["range", "3 s"]);
     // The line is the range's label, by the range's id: so it names it, and says its value in words.
     expect([line.tag, line.props.class, textOf(line), line.props.for === range.props.id, typeof range.props.id]).toEqual(["label", "label", "Hold 3 s", true, "string"]);
     (range.props.onInput as (event: unknown) => void)({ currentTarget: { value: "5" } });
@@ -116,6 +118,7 @@ describe("Settings' view (section 8)", () => {
     expect(noted).toEqual([["hold", "5"], ["double", true]]);
     const other = viewOf(model({ settings: { ...DEFAULT_SETTINGS, hold_seconds: 0, double_hold: true } })).nodes;
     expect([textOf(byTestId(other, "hold-value")), byTestId(other, "hold").props.value, byTestId(other, "double-hold").props.checked]).toEqual(["Hold 0 s", "0", true]);
+    expect(byTestId(other, "hold").props["aria-valuetext"]).toBe("0 s");
   });
 
   it("theFullSwipeIsASelectOfThreeUnderItsNameOverItsFooter", () => {
@@ -290,7 +293,14 @@ describe("the quick replies' editor (the addendum, section 8)", () => {
     const rows = withId(nodes, "reply-row");
     expect(rows.map((row) => [row.tag, row.props.class, row.props["data-index"]])).toEqual([["li", "edit-row", 0], ["li", "edit-row", 1], ["li", "edit-row", 2]]);
     expect(rows.map((row) => { const field = byTestId([row], "reply-field"); return [field.tag, field.props.type, field.props.class, field.props.value, field.props["aria-label"]]; }))
-      .toEqual([["input", "text", "field", "On it", "Quick replies"], ["input", "text", "field", "Go ahead", "Quick replies"], ["input", "text", "field", "Show me the diff", "Quick replies"]]);
+      .toEqual([["input", "text", "field", "On it", "Quick reply 1"], ["input", "text", "field", "Go ahead", "Quick reply 2"], ["input", "text", "field", "Show me the diff", "Quick reply 3"]]);
+    // No two fields of the editor have one name, and none has the group's (audit 2, row 16); and a row's three buttons, which are named alike on
+    // every row, are each described by their own row's field, so that each says which reply it moves or removes.
+    const fields = rows.map((row) => byTestId([row], "reply-field"));
+    expect(new Set([...fields.map((field) => field.props["aria-label"]), byTestId(nodes, "reply-new").props["aria-label"], "Quick replies"]).size).toBe(5);
+    expect(new Set(fields.map((field) => field.props.id)).size).toBe(3);
+    expect(rows.map((row, at) => ["reply-up", "reply-down", "reply-remove"].map((id) => byTestId([row], id).props["aria-describedby"] === fields[at]!.props.id)))
+      .toEqual([[true, true, true], [true, true, true], [true, true, true]]);
     const buttons = (row: El): El[] => ["reply-up", "reply-down", "reply-remove"].map((id) => byTestId([row], id));
     expect(buttons(rows[1]!).map((button) => [button.tag, button.props.class, button.props["aria-label"], textOf(button)])).toEqual([
       ["button", "btn btn--icon btn--quiet", "Move up", ""], ["button", "btn btn--icon btn--quiet", "Move down", ""], ["button", "btn btn--icon btn--quiet", "Remove", ""]]);
@@ -310,7 +320,8 @@ describe("the quick replies' editor (the addendum, section 8)", () => {
   it("aNewReplyIsAFieldWithAddWhoseReturnIsTheFieldsOwn", () => {
     const { nodes, noted } = editorOf(DRAWN);
     const fresh = byTestId(nodes, "reply-new"), add = byTestId(nodes, "reply-add");
-    expect([fresh.tag, fresh.props.type, fresh.props.class, fresh.props.value, fresh.props["aria-label"]]).toEqual(["input", "text", "field", "Later", "Add"]);
+    // The field has a name of its own, where it had its button's; and Return in it, which adds the reply, says so on a phone's keyboard.
+    expect([fresh.tag, fresh.props.type, fresh.props.class, fresh.props.value, fresh.props["aria-label"], fresh.props.enterkeyhint]).toEqual(["input", "text", "field", "Later", "New quick reply", "done"]);
     expect([add.tag, add.props.type, add.props.class, textOf(add)]).toEqual(["button", "button", "btn", "Add"]);
     // The two are one form, a row of the editor: Return in its one field submits it, and the page keeps the submission.
     const [form] = all(nodes, (el) => el.tag === "form");
@@ -489,13 +500,16 @@ describe("Settings' sheet (section 8; the addendum, 12.2)", () => {
   });
 
   it("eachNativeControlHasAControlsBox", () => {
-    expectDecls(sheet, ".settings-check > input", { "width": "2.75rem", "height": "2.75rem", "flex": "none" });
+    // A checkbox is the look's own box (audit 2, row 4): what a press lands on is its label, a control's height, and the sheet gives the box nothing.
+    expect(rules(sheet).filter((rule) => rule.selector.includes(".settings-check")).map((rule) => rule.selector)).toEqual([".settings-check"]);
     expectDecls(sheet, ".settings-check", { "display": "flex", "align-items": "center", "min-height": "2.75rem" });
+    // The range's room is the sheet's, and its two parts the base's (.range): the one range of the screen carries that class.
     expectDecls(sheet, '.settings input[type="range"]', { "width": "100%", "min-height": "2.75rem" });
+    expect(readText("src/ui/settings/SettingsScreen.tsx")).toContain('<input type="range" class="range" id={HOLD_ID} ');
     expectDecls(sheet, ".settings select", { "min-width": "2.75rem", "min-height": "2.75rem", "max-width": "100%" });
     // Both checkboxes are drawn in that label, and the range and the select inside the screen.
     const view = readText("src/ui/settings/SettingsScreen.tsx"), push = readText("src/ui/settings/PushControl.tsx");
-    for (const text of [view, push]) expect(text).toMatch(/<label class="settings-check">\n\s+<input type="checkbox" /);
+    for (const text of [view, push]) expect(text).toMatch(/<label class="settings-check">\n\s+<input type="checkbox" class="check" /);
     expect((view + push).match(/type="checkbox"/g)).toHaveLength(2);
     expect([view.match(/<input type="range" /g), view.match(/<select /g)].map((found) => found?.length)).toEqual([1, 1]);
   });

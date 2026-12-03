@@ -40,7 +40,7 @@ export function FleetHeader({ header, line, query, onQuery }: FleetHeaderProps):
       <p class="fleet-header row-mark" data-testid="fleet-header">{header}</p>
       <div class="fleet-line row-mark" role="status">{line !== null && <span data-testid="fleet-line">{line}</span>}</div>
       <div class="fleet-search">
-        <input type="search" class="field" data-testid="fleet-search" aria-label={L.search} placeholder={L.search} autocomplete="off" autocapitalize="off" spellcheck={false} value={query}
+        <input type="search" class="field" data-testid="fleet-search" aria-label={L.search} placeholder={L.search} autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck={false} value={query}
           onInput={(event) => onQuery(event.currentTarget.value)} />
       </div>
     </>

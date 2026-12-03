@@ -146,22 +146,22 @@
   flex-basis: 100%;
 }
 
-/* A checkbox with its words: one thing to press. The checkbox is the
-   browser's own, and 2.75rem each way as every control is. */
+/* A checkbox with its words: one thing to press. The box is the look's own
+   (.check of base.css), and the label is what a press lands on: 2.75rem tall
+   as every control is. A row's own checkbox has no words beside it, so its
+   label is that wide too, with the box at its middle. */
 .stream-check,
 .stream-pick {
   flex: none;
   display: inline-flex;
   align-items: center;
   gap: var(--s-3);
+  min-height: 2.75rem;
 }
 
-.stream-check > input,
-.stream-pick > input {
-  flex: none;
-  width: 2.75rem;
-  height: 2.75rem;
-  margin: 0;
+.stream-pick {
+  justify-content: center;
+  min-width: 2.75rem;
 }
 
 /* While notices are picked, a notice's row is its checkbox and then its
@@ -182,9 +182,10 @@
    idle minutes the list's place holds one control and no row, so that his
    first press after it lands on no row; the press shows the list anew. The
    control is as tall as most of the window, so that a press aimed at any
-   row he remembers finds it, and reads at its middle. */
+   row he remembers finds it, and reads at its middle. The window is the one
+   that is shown now, which a phone's own bars make shorter and taller. */
 .stream-cover > .btn {
-  min-height: 70vh;
+  min-height: 70dvh;
   justify-content: center;
   text-align: center;
   color: var(--text-muted);
@@ -289,10 +290,44 @@
   }
 }
 
+/* The release (base.css, .row): while the row goes back to its place, what
+   the release left at its edge holds still at the list's edge, where a tap
+   finds it at once. It is the row's child and would ride back with the row;
+   so it is moved against the row by the same measure over the same time,
+   from the offset the row was let go at, and the two cancel. The buttons
+   are made at the release, and an element has no style to start a
+   transition from in the frame it is made in: the starting style gives it
+   one, the row's last offset, which the row still carries (SwipeRow.tsx).
+   Where a reader asked for less motion the row does not move, nothing here
+   names a transition, and the starting style starts nothing. */
+@media (prefers-reduced-motion: no-preference) {
+  .row > .stream-swipe {
+    transition: translate var(--t-2) var(--ease);
+  }
+
+  .row[data-swiping="true"] > .stream-swipe {
+    transition: none;
+  }
+}
+
+@starting-style {
+  .row > .stream-swipe {
+    translate: calc(0px - var(--swipe, 0px)) 0;
+  }
+}
+
 /* A row swiped past the list's edge is cut there: the list grows no wider
    for it, and nothing scrolls sideways. */
 .stream-rows {
   overflow-x: clip;
+}
+
+/* A section's head is a row of the stream's one list (.run-head, .label),
+   and its words a heading in it, set as the head is. The head stays at the
+   top of the scroller while its section's rows pass under it, and the next
+   section's head takes its place there. */
+.stream-list > .run-head > h2 {
+  font: inherit;
 }
 
 /* A row's menu hangs under the row's own buttons, at the row's end. */
