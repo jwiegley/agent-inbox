@@ -42,7 +42,7 @@ export function PushBlock({ drawn, onToggle, onTest }: PushBlockProps): VNode {
       {drawn.install !== null && <p class="quote" data-testid="push-install">{drawn.install}</p>}
       {toggle !== null && (
         <label class="settings-check">
-          <input type="checkbox" data-testid="push-toggle" checked={toggle.on} disabled={toggle.disabled} aria-busy={flag(toggle.busy)}
+          <input type="checkbox" class="check" data-testid="push-toggle" checked={toggle.on} disabled={toggle.disabled} aria-busy={flag(toggle.busy)}
             onChange={(event) => {
               onToggle();
               event.currentTarget.checked = toggle.on;
