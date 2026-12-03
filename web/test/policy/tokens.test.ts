@@ -26,6 +26,7 @@ const COLOURS: readonly (readonly [string, string, string])[] = [
   ["--accent", "#0b6b4f", "#5fd3a6"],
   ["--accent-soft", "#e1efe9", "#1c3a30"],
   ["--on-accent", "#ffffff", "#0f221b"],
+  ["--row-selected", "#ffffff", "#1c3a30"],
   ["--attention", "#8a4a00", "#f2b25c"],
   ["--danger", "#ae251d", "#ff8a80"],
   ["--on-danger", "#ffffff", "#15171a"],
@@ -49,7 +50,7 @@ const REST: Record<string, string> = {
   "--font-mono": "ui-monospace, Menlo, Consolas, monospace",
   "--fs-meta": "0.8125rem", "--fs-ui": "0.9375rem", "--fs-read": "1rem", "--fs-title": "1.25rem", "--fs-display": "1.25rem",
   "--lh-tight": "1.3", "--lh-ui": "1.45", "--lh-read": "1.55",
-  "--row-min": "3rem", "--row-pad-block": "var(--s-3)", "--row-pad-inline": "var(--s-5)", "--col-kind": "5rem", "--col-age": "2.5rem", "--band-h": "4.125rem",
+  "--row-min": "3rem", "--row-pad-block": "var(--s-3)", "--row-pad-inline": "var(--s-5)", "--col-kind": "calc(0.5rem + 2 * var(--s-2) + 4.3 * var(--fs-meta))", "--col-age": "2.5rem", "--band-h": "4.125rem",
   "--s-1": "0.125rem", "--s-2": "0.25rem", "--s-3": "0.375rem", "--s-4": "0.5rem",
   "--s-5": "0.75rem", "--s-6": "1rem", "--s-7": "1.25rem", "--s-8": "1.5rem",
   "--r-1": "0.125rem", "--r-2": "0.1875rem", "--r-3": "0.25rem", "--r-4": "0.375rem", "--r-pill": "62rem",
@@ -146,11 +147,15 @@ describe("the tokens (2, 10.1)", () => {
     for (const [name, light, dark] of COLOURS) expect([name, t.light[name], t.dark[name]]).toEqual([name, light, dark]);
     for (const [name, value] of Object.entries(REST)) expect([name, t.light[name], t.dark[name]]).toEqual([name, value, value]);
     // A control's least side by the pointer (the plan's stage 4): 1.75rem under a pointer that is fine, a mouse's, and 2.75rem, 44 CSS pixels, under one that
-    // is coarse, a finger's. It is the one token with a second value, and the one media query of the sheet.
+    // is coarse, a finger's. A bar's least height goes with it (stage 5): that control with a little room about it, 2.25rem, and the 3rem it was under a
+    // finger. They are the two tokens with a second value, in the one media query of the sheet.
     expect(decl(css, ":root", "--control-min")).toBe("1.75rem");
     expect(decl(css, ":root", "--control-min", "(pointer: coarse)")).toBe("2.75rem");
-    expect(rules(css).filter((rule) => rule.media !== null).map((rule) => [rule.selector, rule.media, rule.decls])).toEqual([[":root", "(pointer: coarse)", { "--control-min": "2.75rem" }]]);
-    expect(Object.keys(t.light).sort()).toEqual([...COLOURS.map((r) => r[0]), ...Object.keys(REST), "--control-min", ...(t.form === "B" ? ["--glow-nav", "--glow-text"] : [])].sort());
+    expect(decl(css, ":root", "--bar-min")).toBe("2.25rem");
+    expect(decl(css, ":root", "--bar-min", "(pointer: coarse)")).toBe("3rem");
+    expect(rules(css).filter((rule) => rule.media !== null).map((rule) => [rule.selector, rule.media, rule.decls]))
+      .toEqual([[":root", "(pointer: coarse)", { "--control-min": "2.75rem", "--bar-min": "3rem" }]]);
+    expect(Object.keys(t.light).sort()).toEqual([...COLOURS.map((r) => r[0]), ...Object.keys(REST), "--control-min", "--bar-min", ...(t.form === "B" ? ["--glow-nav", "--glow-text"] : [])].sort());
     expect(Object.keys(t.dark).sort()).toEqual(Object.keys(t.light).sort());
   });
 
@@ -198,6 +203,8 @@ describe("the tokens (2, 10.1)", () => {
       for (const [x, steps] of Object.entries(TINTS)) for (const p of steps) out.push([x + " on its " + p + "% tint over " + s, contrast(c(theme, x), mix(c(theme, x), p, surface))]);
     }
     out.push(["danger on its 22% tint over raised", contrast(c(theme, "danger"), mix(c(theme, "danger"), 22, c(theme, "raised")))]);
+    // The selected row's own ground (stage 5), under every text a row draws: its name, its quiet words, the accent, a deadline's and a risky mark's.
+    for (const x of ON_SOFT) out.push([x + " on the selected row", contrast(c(theme, x), c(theme, "row-selected"))]);
     out.push(["on-accent on accent", contrast(c(theme, "on-accent"), c(theme, "accent"))], ["on-accent on attention", contrast(c(theme, "on-accent"), c(theme, "attention"))],
              ["on-danger on danger", contrast(c(theme, "on-danger"), c(theme, "danger"))], ["pane-fg on pane-bg", contrast(c(theme, "pane-fg"), c(theme, "pane-bg"))],
              ["pane-fg on pane-sel", contrast(c(theme, "pane-fg"), c(theme, "pane-sel"))]);
@@ -223,6 +230,8 @@ describe("the tokens (2, 10.1)", () => {
       for (const x of BOUNDARIES) out.push([x + " on " + s, contrast(over(c(theme, x), surface), surface)]);
       out.push(["line-strong on soft over " + s, contrast(over(c(theme, "line-strong"), soft), soft)]);
     }
+    // A quick answer's boundary, and the accent's bar and ring, on the selected row's ground.
+    for (const x of ["line-strong", "accent"] as const) out.push([x + " on the selected row", contrast(c(theme, x), c(theme, "row-selected"))]);
     return out;
   }
 

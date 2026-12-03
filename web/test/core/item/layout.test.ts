@@ -31,7 +31,7 @@ describe("an item's screen as one page", () => {
     expect(tokens).toContain("--s-3: 0.375rem;");
     expect(tokens).toContain("  --band-h: " + String(STRIP_ROOM_REM) + "rem;");
     expect(base).toContain("  height: var(--band-h);");
-    expect(item).toContain("  max-height: calc(100% - 3rem - var(--control-min) - var(--band-h));");
+    expect(item).toContain("  max-height: calc(100% - var(--bar-min) - var(--control-min) - var(--band-h));");
   });
 
   // A long context under a short panel is no reason for a page: the options stay in reach while the context scrolls
