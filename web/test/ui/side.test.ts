@@ -780,7 +780,8 @@ describe("a detail's open items (S10.5, S10.6)", () => {
     const [steward, needs] = withId(drawnOf(panels.view.get(), done), "detail-panel") as [El, El];
     const controls = (card: El): string[] => all([card], (el) => typeof el.props["data-testid"] === "string").map((el) => String(el.props["data-testid"]))
       .filter((id) => id.startsWith("escape-") || id.startsWith("bar-") || id === "more-options");
-    expect([controls(steward), textOf(byTestId([steward], "escape-reply"))]).toEqual([["bar-options", "escape-reply"], "Reply (letter, condition)"]);
+    // (The bar's first part is the room of its offline line, f53bd2d8, which is no control.)
+    expect([controls(steward), textOf(byTestId([steward], "escape-reply"))]).toEqual([["bar-offline-room", "bar-options", "escape-reply"], "Reply (letter, condition)"]);
     // A panel that needs the pane: its reason and the Pane, and no Not a question.
     expect([needs.props["data-bar"], controls(needs)]).toEqual(["needsPane", ["bar-reason", "bar-pane"]]);
     press(byTestId([steward], "escape-reply"));

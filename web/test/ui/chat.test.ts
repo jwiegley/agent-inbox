@@ -1085,7 +1085,8 @@ describe("the questions pinned over a chat's composer", () => {
     // Each box holds the item screen's panel, whole: the question, the default line, the proposal's slot and the bar.
     const [first, second] = nodes as [El, El];
     expect((first.children as El[]).map((el) => [el.tag, el.props.class, el.props["data-testid"]])).toEqual([["section", "panel", "panel"]]);
-    expect(ids([first])).toEqual(["pinned", "panel", "panel-question", "panel-default", "panel-proposal", "bar", "bar-options", "option", "option", "option", "escape-reply", "escape-chat"]);
+    // The bar holds the room of its offline line before its options, whether the line is said or not (f53bd2d8), so that nothing moves when it comes.
+    expect(ids([first])).toEqual(["pinned", "panel", "panel-question", "panel-default", "panel-proposal", "bar", "bar-offline-room", "bar-options", "option", "option", "option", "escape-reply", "escape-chat"]);
     expect([textOf(byTestId([first], "panel-question")), byTestId([first], "panel-question").props["data-cut"]]).toEqual(["Write the migration for file (2) only, or both?", undefined]);
     // The dialog's command is whole on its panel, and every option is in the danger's outline: a tap is the deliberate act, and no option is armed.
     expect(ids([second])).toContain("panel-command");
@@ -1111,7 +1112,7 @@ describe("the questions pinned over a chat's composer", () => {
     const { nodes } = panels([pinnedOf(card(), { collapsed: { command: null, wholeQuestion: false } }), pinnedOf(of, { collapsed: { command: of.command, wholeQuestion: true } })]);
     const [first, second] = nodes as [El, El];
     expect([first.props["data-collapsed"], second.props["data-collapsed"]]).toEqual(["true", "true"]);
-    expect(ids([first])).toEqual(["pinned", "panel", "panel-question", "bar", "bar-options", "option", "option", "option", "escape-reply", "escape-chat"]);
+    expect(ids([first])).toEqual(["pinned", "panel", "panel-question", "bar", "bar-offline-room", "bar-options", "option", "option", "option", "escape-reply", "escape-chat"]);
     expect(byTestId([first], "panel-question").props["data-cut"]).toBe("true");
     // The dialog's question stays whole, and its command with it.
     expect([byTestId([second], "panel-question").props["data-cut"], textOf(byTestId([second], "panel-command"))]).toEqual([undefined, of.command!.text]);

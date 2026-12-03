@@ -1183,16 +1183,18 @@ describe("the frame's place for the item (3.2)", () => {
     // Between the two stands the clearing of the pane at an empty Inbox (58b301de): beside the list only, on an item's route, once the Inbox lists
     // nothing and no write of his is on its way or queued; never under a form's step, which the item's own model ends; after a wait, and not from
     // under his typing; by the way to the stream's own route.
-    expect(shell).toContain("if (session === null || marksNow === null || layout.value === \"one\" || route.value.name !== \"item\" || streamListed !== 0 || !listedUnderIt.current) return undefined;\n"
+    expect(shell).toContain("if (session === null || marksNow === null || layout.value === \"one\" || route.value.name !== \"item\" || streamListed !== 0) return undefined;\n"
+      + "    if (!stoodOverRows.current.had) return undefined;\n"
       + "    if (marksNow.sending.size > 0 || marksNow.queued.size > 0) return undefined;\n"
       + "    if (frontId !== null && session.stored(frontId)?.form != null) return undefined;");
     expect(shell).toContain("if (typing) timer = setTimeout(clear, INBOX_ZERO_CLEAR_MS);\n      else toStream();");
     expect(shell).toContain("timer = setTimeout(clear, INBOX_ZERO_CLEAR_MS);\n    return () => clearTimeout(timer);");
     expect(shell.match(/INBOX_ZERO_CLEAR_MS/g)).toHaveLength(3);
-    // And only where the Inbox listed something while this item's route stood: a screen opened at an empty Inbox, from the Read list, the Fleet or
-    // a link, is not taken from him (in the browser: aScreenOpenedAtAnEmptyInboxStandsAndOneTheInboxEmptiedUnderIsCleared of e2e/item.spec.ts).
-    expect(shell).toContain("const listedUnderIt = useRef(false);\n  if (route.value.name !== \"item\") listedUnderIt.current = false;\n"
-      + "  else if (streamListed !== null && streamListed > 0) listedUnderIt.current = true;");
+    // And only where the Inbox listed something while the item in front stood: a screen opened at an empty Inbox, from the Read list, the Fleet
+    // or a link, is not taken from him (in the browser: aScreenOpenedAtAnEmptyInboxStandsAndOneTheInboxEmptiedUnderIsCleared of e2e/item.spec.ts).
+    expect(shell).toContain("const stoodOverRows = useRef<{ id: string | null; had: boolean }>({ id: null, had: false });\n"
+      + "  if (stoodOverRows.current.id !== frontId) stoodOverRows.current = { id: frontId, had: false };\n"
+      + "  if (frontId !== null && (streamListed ?? 0) > 0) stoodOverRows.current.had = true;");
     // The entry follows the pass: what it is owed and what it is replaced with are core's (passOwed and passStep), written by the one writer that replaces an entry,
     // and the route's tag follows with it, while the pass, and so the item's screen's model, stays.
     expect(shell).toContain("const owed = passOwed(route.value, entry.value, saidUnder(inFront.value, beganTag, passCount));");

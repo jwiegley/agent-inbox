@@ -245,7 +245,7 @@ export function upheld(before: StableRows, after: StableRows): { rows: StableRow
 // rows after it. So the rows of what was that have no other row after them, the run of them at the list's end, and
 // every row when all are such, are not drawn: `rows` without them, and `gone`, their keys. One with any other row
 // after it, an item's, a group's or the row of the answers not sent, stands until the list is opened anew. (John,
-// 2026-12-03: "when I get to inbox zero, the screen should be likewise clear" and "I should never see entries in
+// 2026-12-03, of an Inbox he has answered all of: "the screen should be likewise clear"; and "I should never see entries in
 // the inbox that I cannot interact with": a list whose last rows had all been taken read no `Nothing waiting`.)
 // A row hera reads again is its item's row, drawn as it was for the moment, and is no row of what was here.
 export function trailed(rows: StableRows): { rows: StableRows; gone: string[] } {

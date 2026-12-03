@@ -190,7 +190,9 @@ describe("the stream's screen", () => {
   });
 
   // John's word of 2026-12-03 (what he sees does not change under him): a row whose item hera took stands on as a row of what was,
-  // drawn as it was with a line that says so, and is no item's; the list is not clear while one stands. A fresh open keeps none.
+  // drawn as it was with a line that says so, and is no item's, while a row he can still press stands after it. The rows of what
+  // was at the list's end, and all of them once every row is one, leave by themselves (98875a4d: nothing would come up under his
+  // pointer if they went, and a list whose last rows had all been taken read no `Nothing waiting`): the list is clear then.
   it("aRowWhoseItemHeraTookStandsAsARowOfWhatWasAndTheListReadsClearOnlyOnceItHasGone", () => {
     const poll = item("c17-poll"), notice = item("notice-stall");
     const { model, list } = listOf([poll, notice]);
@@ -206,10 +208,10 @@ describe("the stream's screen", () => {
     expect([screen.sections.map((one) => [one.section, one.rows.map((row) => row.type)]), screen.clear]).toEqual([[["questions", ["was"]], ["notices", ["item"]]], null]);
     expect(was?.type === "was" && drawn?.type === "item" ? [was.itemId, was.stale, was.line, was.row, was.actions, was.key === POLL] : null)
       .toEqual([POLL, "gone", "No longer waiting", drawn?.type === "item" ? drawn.row : null, drawn?.type === "item" ? drawn.actions : null, false]);
-    // The last row of an item goes too: its row stands, and the stream is not clear.
+    // The last row of an item goes too: no row is left that he could press, so neither row of what was is drawn, and the stream is clear.
     model.update([], counts, null, NO_MARKS);
     const none = streamScreen({ ...p, view: model.view.get() });
-    expect([none.sections.flatMap((one) => one.rows.map((row) => row.type)), none.clear]).toEqual([["was", "was"], null]);
+    expect([none.sections.flatMap((one) => one.rows.map((row) => row.type)), none.clear]).toEqual([[], "Nothing waiting \u00B7 synced 14:20:05"]);
     // A fresh open, as his Refresh makes: no row of what was is kept, and the stream is clear.
     list.reopen();
     const fresh = streamScreen({ ...p, view: model.view.get() });
