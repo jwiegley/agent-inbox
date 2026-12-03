@@ -605,8 +605,15 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   // under a screen that covers the item.
   const marksNow = session === null ? null : signalOf(session.flow.marks).value;
   const frontId = inFront.value?.id ?? null;
+  // Only a screen the Inbox emptied under: one that stood while the Inbox still listed something. A screen he opened
+  // when it was already empty, a row of Read, a chat or an item from the Fleet, a link's item, is his to keep (found
+  // in a browser by polish-b, 2026-12-03: such a screen was replaced by the stream 1.5 s after he opened it).
+  const stoodOverRows = useRef<{ id: string | null; had: boolean }>({ id: null, had: false });
+  if (stoodOverRows.current.id !== frontId) stoodOverRows.current = { id: frontId, had: false };
+  if (frontId !== null && (streamListed ?? 0) > 0) stoodOverRows.current.had = true;
   useEffect(() => {
     if (session === null || marksNow === null || layout.value === "one" || route.value.name !== "item" || streamListed !== 0) return undefined;
+    if (!stoodOverRows.current.had) return undefined;
     if (marksNow.sending.size > 0 || marksNow.queued.size > 0) return undefined;
     if (frontId !== null && session.stored(frontId)?.form != null) return undefined;
     let timer: ReturnType<typeof setTimeout>;
