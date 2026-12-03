@@ -2,7 +2,8 @@
 // 4.12): what the pinned panel offers under the question, one drawing for
 // each bar core gives (item/answerBar.ts).
 //
-// - options: the offline line over them while hera cannot be reached; the
+// - options: the offline line over them while hera cannot be reached, in
+//   room that is there always (OfflineRoom); the
 //   option buttons in the bar's layout, each with its key, its whole label
 //   and the first line of its description, the recommended one filled and
 //   marked, every one in the danger's outline on a risky or protected item,
@@ -198,6 +199,21 @@ function NotDelivered({ about }: { about: Undelivered }): VNode | null {
   );
 }
 
+// The room of the line that says what an answer does while hera cannot be reached, over the options, with the line
+// in it while she cannot. The room is there always, as tall as the taller of the two lines it may hold, each laid
+// out in it unseen: on a phone whose network drops and returns the line came and went in room of its own, and every
+// option stood a line lower while hera was lost, the first where the second had stood (read in webkit-phone,
+// 2026-12-03, under John's hard stop of that day: nothing under his pointer changes but by his own act).
+function OfflineRoom({ line }: { line: string | null }): VNode {
+  return (
+    <div class="item-bar-offline" data-testid="bar-offline-room">
+      <p class="quote" aria-hidden="true">{L.offlineSends}</p>
+      <p class="quote" aria-hidden="true">{L.riskyOutbox}</p>
+      {line !== null && <p class="quote" data-tone="attention" data-testid="bar-offline">{line}</p>}
+    </div>
+  );
+}
+
 export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, contextFront, busy, actions }: AnswerBarProps): VNode {
   switch (bar.type) {
     case "options": {
@@ -206,7 +222,7 @@ export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, 
       const shared = sharedEscapeReason([bar.more, bar.reply, bar.chat]);
       return (
         <div class="item-bar" data-testid="bar">
-          {offlineLine !== null && <p class="quote" data-tone="attention" data-testid="bar-offline">{offlineLine}</p>}
+          <OfflineRoom line={offlineLine} />
           <Options buttons={buttons} layout={bar.style} itemId={itemId} risky={bar.armed} armedKey={armedKey} disabled={false} busy={busy} submit={bar.submit}
             onAnswer={actions.answer} />
           <p class="vh" aria-live="assertive">{armed === null ? null : L.armed(armed.label)}</p>
