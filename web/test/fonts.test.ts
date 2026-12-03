@@ -8,8 +8,14 @@
 // src/styles/fonts.css: the one face it fetches, as the record has it; the
 // fallback's two local faces with the measures of fonts/README.md; and the
 // one token, which names the bundled family under the root's mark alone.
+// And the wait at the page's start (src/fonts.ts), over stand-ins for the
+// browser's fonts and with the test's clock: which face a load is drawn in is
+// decided once, by whether the bundled face came within the wait.
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import { FACES_ATTRIBUTE, FACES_BUNDLED, FACES_WAIT_MS, FIRST_FACES, browserFaces, facesInTime, markBundled } from "../src/fonts";
+import type { FacePort } from "../src/fonts";
+import { TestClock, settle } from "./support/clock";
 import { rules } from "./support/css";
 import { listFiles, readBytes, readText } from "./support/node";
 
@@ -136,5 +142,104 @@ describe("the faces' sheet (styles/fonts.css)", () => {
       expect(text, file).not.toContain(record().family);
       expect(text, file).not.toContain("@font-face");
     }
+  });
+});
+
+describe("the wait for the page's faces at its start (src/fonts.ts)", () => {
+  type Faces = readonly { readonly status: string }[];
+  const LOADED: Faces = [{ status: "loaded" }];
+
+  // The browser's fonts, held: each font asked for is kept, and answered when the test says.
+  function held(): { port: FacePort; asked: string[]; answer(faces: Faces): void; fail(): void } {
+    const asked: string[] = [];
+    const waiting: { resolve(faces: Faces): void; reject(error: Error): void }[] = [];
+    return {
+      asked,
+      port: { load: (font) => { asked.push(font); return new Promise<Faces>((resolve, reject) => { waiting.push({ resolve, reject }); }); } },
+      answer: (faces) => { for (const one of waiting.splice(0)) one.resolve(faces); },
+      fail: () => { for (const one of waiting.splice(0)) one.reject(new Error("the load failed")); },
+    };
+  }
+
+  it("aFaceThatComesWithinTheWaitIsInTimeAndLeavesNoTimer", async () => {
+    const clock = new TestClock(), fonts = held();
+    const waited = facesInTime(fonts.port, clock);
+    expect(fonts.asked).toEqual([...FIRST_FACES]);                  // asked for at once, each face once
+    await clock.advance(FACES_WAIT_MS - 1);
+    fonts.answer(LOADED);
+    expect(await waited).toBe(true);
+    expect(clock.pending).toBe(0);
+    expect(FACES_WAIT_MS).toBe(300);
+  });
+
+  it("aFaceThatComesAfterTheWaitIsLateWhateverItThenAnswers", async () => {
+    const clock = new TestClock(), fonts = held();
+    let known: boolean | null = null;
+    void facesInTime(fonts.port, clock).then((inTime) => { known = inTime; });
+    await clock.advance(FACES_WAIT_MS - 1);
+    expect(known).toBeNull();                                       // the first drawing waits this long, and no longer
+    await clock.advance(1);
+    expect(known).toBe(false);
+    fonts.answer(LOADED);                                           // it came, and the answer stands
+    await settle();
+    expect(known).toBe(false);
+    expect(clock.pending).toBe(0);
+  });
+
+  // What is no loaded face is the fallback's load at once, with no wait left behind: a font that names no face of
+  // the sheet, a face that failed, one still loading among those found, a load that rejects, and one that throws.
+  it("whatIsNoLoadedFaceIsNotInTimeAndIsNotWaitedFor", async () => {
+    const answers: Faces[] = [[], [{ status: "error" }], [{ status: "loaded" }, { status: "loading" }], [{ status: "unloaded" }]];
+    for (const answer of answers) {
+      const clock = new TestClock(), fonts = held();
+      const waited = facesInTime(fonts.port, clock);
+      fonts.answer(answer);
+      expect(await waited, JSON.stringify(answer)).toBe(false);
+      expect(clock.pending).toBe(0);
+    }
+    const clock = new TestClock(), fonts = held();
+    const waited = facesInTime(fonts.port, clock);
+    fonts.fail();
+    expect(await waited).toBe(false);
+    expect(await facesInTime({ load: () => { throw new SyntaxError("no such font"); } }, clock)).toBe(false);
+    expect(clock.pending).toBe(0);
+    // A browser that gives the document no fonts is asked nothing, and sets no timer.
+    expect(await facesInTime(null, clock)).toBe(false);
+    expect(clock.pending).toBe(0);
+  });
+
+  it("everyFaceMustComeWithinTheOneWait", async () => {
+    const two = ['1rem "A"', '700 1rem "A"'];
+    const clock = new TestClock();
+    const asked: string[] = [];
+    const first: FacePort = { load: (font) => { asked.push(font); return font === two[0] ? Promise.resolve(LOADED) : new Promise<Faces>(() => undefined); } };
+    let known: boolean | null = null;
+    void facesInTime(first, clock, two, 50).then((inTime) => { known = inTime; });
+    await clock.advance(49);
+    expect([asked, known]).toEqual([two, null]);
+    await clock.advance(1);
+    expect(known).toBe(false);
+    expect(await facesInTime({ load: () => Promise.resolve(LOADED) }, clock, two, 50)).toBe(true);
+    expect(clock.pending).toBe(0);
+  });
+
+  it("theDocumentsFontsAreThePortAndADocumentWithoutThemIsNone", async () => {
+    expect(browserFaces({})).toBeNull();
+    // The load is the set's own method: it is called on the set, with the font and nothing else.
+    const set = { asked: [] as unknown[][], load(this: { asked: unknown[][] }, ...given: unknown[]): Promise<Faces> { this.asked.push(given); return Promise.resolve(LOADED); } };
+    const port = browserFaces({ fonts: set });
+    expect(await port?.load('1rem "A"')).toEqual(LOADED);
+    expect(set.asked).toEqual([['1rem "A"']]);
+  });
+
+  // The names the page's start and the sheet share: the face asked for is the sheet's fetched family, and the mark is the attribute its token is selected on.
+  it("theMarkAndTheFaceAreTheSheetsOwn", () => {
+    const written: [string, string][] = [];
+    markBundled({ setAttribute: (name, value) => { written.push([name, value]); } });
+    expect(written).toEqual([[FACES_ATTRIBUTE, FACES_BUNDLED]]);
+    const sheet = rules(readText("src/styles/fonts.css"));
+    expect(sheet.map((rule) => rule.selector)).toContain(":root[" + FACES_ATTRIBUTE + '="' + FACES_BUNDLED + '"]');
+    expect(FIRST_FACES).toEqual(['1rem "' + record().family + '"']);
+    expect(sheet.filter((rule) => rule.selector === "@font-face" && rule.decls.src?.includes("url(")).map((rule) => rule.decls["font-family"])).toEqual(['"' + record().family + '"']);
   });
 });
