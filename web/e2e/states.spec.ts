@@ -767,8 +767,9 @@ test("anUnreachableHostsItemsGatherAndTakeNoAnswer", async ({ fresh }) => {
     await expect(group).toHaveText(/^clio unreachable since \d\d:\d\d \u00B7 1 item$/);
     await expect(group).toHaveAttribute("aria-expanded", "false");
   }
-  // The title counts the items the Inbox lists, clio's two among them (J126, John's word of 2026-12-03), and names no host: until that day it ended ` \u00B7 2 on clio`, by the gateway's counts.
-  await expect(page.getByTestId("stream-title")).toHaveText(/^Inbox \d+$/);
+  // The title counts the items the Inbox lists, clio's two among them, and names the host with its two (J126, John's word of 2026-12-03): both counted
+  // from the rows, where until that day they were the gateway's counts.
+  await expect(page.getByTestId("stream-title")).toHaveText(/^Inbox \d+ \u00B7 2 on clio$/);
   await expect(menu).toHaveCount(0);
   await expect(rowOf(page, CLIO_NOTICE)).toHaveCount(0);
 

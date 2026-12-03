@@ -203,7 +203,8 @@ export function itemsCouldNotBeRead(n: number): string {
 
 // The stream (S5)
 
-// S5.3, C2.6; Lines.swift. The list's heading from the gateway's counts: each unreachable host by its name, in code unit order, and the word alone before the first sync.
+// S5.3, C2.6; Lines.swift. The list's heading: how many items it lists, then each unreachable host by its name with how many of them are its own, in code unit
+// order, and the word alone before the first sync. The numbers were the gateway's counts; since J126 the stream's model counts them from the list's rows.
 export function inboxTitle(unread: number | null, unreachable: Readonly<Record<string, number>>): string {
   if (unread === null) return inbox;
   const hosts = Object.entries(unreachable).sort(([a], [b]) => byCodeUnit(a, b));
