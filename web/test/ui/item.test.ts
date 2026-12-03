@@ -870,8 +870,10 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     // The screen draws what the bar is now over its head, only for such a bar, with its own hands: Next and Show new version are his to press there.
     const text = readText("src/ui/item/ItemScreen.tsx");
     expect(text).toContain('{screen !== null && kept !== null && kept.seen && (\n        <div key="was" class="item-was" data-testid="item-was">\n          <AnswerBar bar={screen.bar} itemId={screen.item.id} '
-      + "offlineLine={screen.offlineLine} armedKey={null} contextOffered={false} contextFront={false} busy={holds} actions={actions} />");
-    expect(text.indexOf('class="item-was"')).toBeLessThan(text.indexOf("{props.pinned}\n      <div key={shownId"));
+      + "offlineLine={screen.offlineLine} armedKey={null} contextOffered={false} contextFront={false} busy={holds}\n            actions={kept.step ? { ...actions, next: null } : actions} />");
+    // It stands directly under the screen's own bar, before everything else of the screen: what is pinned, the title and its lines, the panel, and what scrolls.
+    const at = text.indexOf('class="item-was"');
+    expect([at > text.indexOf("<ItemBar position="), at < text.indexOf("{props.pinned}\n"), at < text.indexOf('<Context part="top"')]).toEqual([true, true, true]);
     // The sheet: the part has no height, and its bar is laid over what is under it and takes no room.
     const sheet = rules(readText("src/styles/item.css")).filter((rule) => /\.item-was/.test(rule.selector)).map((rule) => [rule.selector, rule.decls]);
     expect(sheet.slice(0, 2)).toEqual([
