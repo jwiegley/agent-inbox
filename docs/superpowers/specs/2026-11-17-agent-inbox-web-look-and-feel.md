@@ -446,7 +446,7 @@ These were settled while the look layer was planned (`docs/superpowers/plans/202
 
 - Tokens the sections above imply and do not name: `--ease`; the z-order tokens from `--z-sticky` to `--z-cover`; and, in the two-block form of the tokens file only, `--glow-text` and `--glow-nav`. Their values are the look plan's tokens table.
 - Dark `--danger` is `#ff7480`: the first value failed this document's own floor of 4.5:1 on a hovered danger button.
-- The properties set through the CSSOM on the root are three: the two of the viewport rule and `--swipe`, the offset of the row being swiped, written by the viewport module's `setSwipe`; the swiped row is marked `data-swiping="true"`. No other script writes a style.
+- The properties set through the CSSOM are three: on the root, the two of the viewport rule; and on the row being swiped, `--swipe`, its offset, written by the viewport module's `setSwipe` (on the root too until 2026-12-02, where each move of the finger restyled the whole page); the swiped row is marked `data-swiping="true"`. No other script writes a style.
 - The Inbox entry's badge, the page's title and the app badge all carry `counts.badge`.
 - The pane's pill reads `Latest`. The words this document asked of C11 stand as the look plan's Task 4 lists them, approved by the coordinator, in the contracts' new section 11.12.
 - A tap on a labelled option of a risky or protected item answers under the hold with no second confirmation, as the system design's 6.7 has it; only the keyboard path arms. Every option of such an item carries the danger outline; the armed look belongs to the keyboard path.

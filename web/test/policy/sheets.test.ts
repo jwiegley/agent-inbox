@@ -1320,7 +1320,7 @@ describe("base.css", () => {
     const all = rules(base);
     const at = (selector: string, media: string | null = null): number => all.findIndex((rule) => rule.selector === selector && rule.media === media);
 
-    // The row being swiped moves by the root's --swipe; for a reader who asked
+    // The row being swiped moves by its own --swipe; for a reader who asked
     // for less motion it does not slide.
     expectDecls(base, '.row[data-swiping="true"]', { "translate": "none" }, REDUCED);
     // Every rule that gives something a transition says in that block what the transition becomes.

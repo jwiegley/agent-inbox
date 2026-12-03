@@ -1177,9 +1177,13 @@ describe("a swipe on a row (S5.6)", () => {
     const text = readText("src/ui/stream/SwipeRow.tsx");
     // The holder is told of a touch with the row's measured width.
     expect(text).toContain("holder.down(event, row.getBoundingClientRect().width);");
-    // The offset is the root's --swipe, by the one module that writes a style; the row is marked by its attribute, in Row.
+    // The offset is the row's own --swipe, by the one module that writes a style, on the row the touch came down on and on no other element (audit
+    // 1, row 5: on the root, each move of the finger restyled the whole page); the row is marked by its attribute, in Row.
     expect(text).toContain('import { setSwipe } from "../viewport";');
-    expect(text).toContain("setOffset: (px) => setSwipe(px),");
+    expect(text).toMatch(/setOffset: \(px\) => \{\n\s+if \(element\.current !== null\) setSwipe\(px, element\.current\);\n\s+\},/);
+    expect(text).toMatch(/const down = \(event: PointerEvent\): void => \{\n\s+const row = event\.currentTarget, target = event\.target;\n[^\n]+\n\s+element\.current = row;\n\s+holder\.down\(/);
+    expect(text.match(/setSwipe\(/g)).toHaveLength(1);
+    expect(text).not.toContain("documentElement");
     expect(text).not.toMatch(/\.style\b|style=|setProperty|setAttribute|matchMedia/);
     // The row's four events go to the holder; a touch that begins on what stands over the row is not the row's.
     expect(text).toContain("onPointerMove: (event) => holder.move(event), onPointerUp: (event) => holder.up(event), onPointerCancel: (event) => holder.cancel(event),");
