@@ -637,18 +637,25 @@ describe("the list while it is shown (J91, J100)", () => {
     expect(heard.take().gathering).toBe(false);
   });
 
-  it("textThatComesToARowDrawnWithoutItComesIntoTheRowWhereItStands", () => {
+  // A row that was never drawn whole has no box to keep: with its text it would be taller where it stands, by its line and its answers, and
+  // every row under it would move by no press of his (the hard rule of 2026-12-03). So the row that stands stands as it was, of its first line
+  // alone and inert, and the item's whole row is at the end. A row that was whole before, and whose text went at a purge, takes its text back
+  // into the box it had (aPurgeTakesTheRowsTextAndLeavesEachRowAtItsPlace).
+  it("textThatComesToARowNeverDrawnWholeLeavesThatRowAsItWasAndItsWholeRowIsAtTheEnd", () => {
     const bench = new Bench();
     const withheld = (item: Item): Item => ({ ...item, positron: true, withheld: true, ask: null, options: null });
     const whole = basicItems().find((item) => item.id === poll)!;
     bench.alter(poll, withheld);
     const before = bench.take();
-    expect(slotOf(before, poll).row.line).toBeNull();
+    const at = keys(before).indexOf(poll);
+    expect([slotOf(before, poll).row.line, slotOf(before, poll).whole]).toEqual([null, false]);
     // The copy with its text is in hand now.
     bench.copies.set(poll, { ...whole, positron: true });
     const after = bench.take();
-    expect([keys(after), after.appended]).toEqual([keys(before), []]);
-    expect([slotOf(after, poll).row.line, slotOf(after, poll).nth]).toEqual([whole.ask, 2]);
+    expect([was(after), after.appended.map((slot) => slot.key), keys(after).length]).toEqual([[[poll, "changed", at]], [poll], keys(before).length + 1]);
+    const stood = all(after)[at];
+    expect(stood?.type === "item" ? [stood.row.line, stood.whole] : null, "the row that stood, as it was").toEqual([null, false]);
+    expect([slotOf(after, poll).row.line, slotOf(after, poll).whole]).toEqual([whole.ask, true]);
   });
 
   it("aRowWhoseTextIsOnItsWayAgainStandsAsItWasDrawn", () => {
