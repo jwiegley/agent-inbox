@@ -1048,6 +1048,65 @@ time {
   color: var(--danger);
 }
 
+/* A checkbox (4.5): the page's own box in every engine, where each engine
+   drew its own, and stretched to a control's size. A well, as a field is: the
+   page's fill inside the boundary of a control, as large as an icon. Checked,
+   it is the accent's fill with a tick in the accent's text colour, so the
+   state is a shape besides a colour; the tick is a clipped box, since
+   nothing is fetched. Nothing of it is animated. Its focus ring stands
+   outside its edge, in the strong text's colour, as the recommended
+   button's does: the page's own, the accent's inside the edge, would be
+   hidden by the checked fill. What a press lands on is its label, which
+   its screen's sheet makes a control's height (.settings-check,
+   .stream-check, .stream-pick). */
+.check {
+  appearance: none;
+  flex: none;
+  display: inline-grid;
+  place-content: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-1);
+  background-color: var(--bg);
+}
+
+.check::before {
+  content: "";
+  width: 0.75rem;
+  height: 0.75rem;
+  clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0, 43% 62%);
+}
+
+.check:checked {
+  background-color: var(--accent);
+  border-color: var(--accent);
+}
+
+.check:checked::before {
+  background-color: var(--on-accent);
+}
+
+.check:focus-visible {
+  outline-color: var(--text-strong);
+  outline-offset: 2px;
+}
+
+/* Disabled: the box's own look at half strength, as a field's. */
+.check:disabled {
+  opacity: 0.5;
+}
+
+/* Where the system takes the page's colours for its own, the tick is in the
+   system's text colour, so that it is still seen on whatever fill the box
+   is then given. */
+@media (forced-colors: active) {
+  .check:checked::before {
+    background-color: CanvasText;
+  }
+}
+
 /* A row of the quick replies' editor (8): a field, and after it its icon
    buttons. The field takes what the buttons leave. */
 .edit-row {

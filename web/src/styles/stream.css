@@ -126,22 +126,22 @@
   flex-basis: 100%;
 }
 
-/* A checkbox with its words: one thing to press. The checkbox is the
-   browser's own, and 2.75rem each way as every control is. */
+/* A checkbox with its words: one thing to press. The box is the look's own
+   (.check of base.css), and the label is what a press lands on: 2.75rem tall
+   as every control is. A row's own checkbox has no words beside it, so its
+   label is that wide too, with the box at its middle. */
 .stream-check,
 .stream-pick {
   flex: none;
   display: inline-flex;
   align-items: center;
   gap: var(--s-3);
+  min-height: 2.75rem;
 }
 
-.stream-check > input,
-.stream-pick > input {
-  flex: none;
-  width: 2.75rem;
-  height: 2.75rem;
-  margin: 0;
+.stream-pick {
+  justify-content: center;
+  min-width: 2.75rem;
 }
 
 /* While notices are picked, a notice's row is its checkbox and then its

@@ -473,6 +473,33 @@ describe("base.css", () => {
     expectDecls(base, ".field-label", { "display": "block", "font-size": "var(--fs-2)", "color": "var(--text-muted)" });
     expectDecls(base, ".field-status", { "font-size": "var(--fs-2)", "color": "var(--text-muted)" });
     expectDecls(base, '.field-status[data-tone="danger"]', { "color": "var(--danger)" });
+    // A checkbox (audit 2, row 4; audit 3, row 12): one box of the look's own in every engine, as large as an icon, a well as a field is; checked, the
+    // accent's fill with a tick in its text colour, a pair the tokens' test holds, so the state is a shape besides a colour. These are its rules
+    // and no more: none animates it, and none gives it a control's size, which is its label's.
+    expect(rules(base).filter((rule) => /\.check(?![\w-])/.test(rule.selector)).map((rule) => [rule.selector, rule.media, rule.decls])).toEqual([
+      [".check", null, { "appearance": "none", "flex": "none", "display": "inline-grid", "place-content": "center", "width": "1.25rem", "height": "1.25rem", "margin": "0",
+        "border": "1px solid var(--line-strong)", "border-radius": "var(--r-1)", "background-color": "var(--bg)" }],
+      [".check::before", null, { "content": '""', "width": "0.75rem", "height": "0.75rem", "clip-path": "polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0, 43% 62%)" }],
+      [".check:checked", null, { "background-color": "var(--accent)", "border-color": "var(--accent)" }],
+      [".check:checked::before", null, { "background-color": "var(--on-accent)" }],
+      [".check:focus-visible", null, { "outline-color": "var(--text-strong)", "outline-offset": "2px" }],
+      [".check:disabled", null, { "opacity": "0.5" }],
+      [".check:checked::before", "(forced-colors: active)", { "background-color": "CanvasText" }],
+    ]);
+    // The box is an icon's size, and its focus ring the recommended button's, outside its edge: the checked fill would hide the page's own.
+    expect([decl(base, ".check", "width"), decl(base, ".check", "height")]).toEqual([decl(base, ".icon", "width"), decl(base, ".icon", "height")]);
+    expect([decl(base, ".check:focus-visible", "outline-color"), decl(base, ".check:focus-visible", "outline-offset")])
+      .toEqual([decl(base, ".btn--primary:focus-visible", "outline-color"), decl(base, ".btn--primary:focus-visible", "outline-offset")]);
+    // Every checkbox the page draws is that box, and its label a control's height: no sheet sizes a checkbox itself.
+    const sources = listFiles("src").filter((file) => file.endsWith(".tsx")).map((file) => readText("src/" + file)).join("\n");
+    expect(sources.match(/type="checkbox"/g)).toHaveLength(5);
+    expect(sources.match(/<input type="checkbox" class="check" /g)).toHaveLength(5);
+    for (const file of listFiles("src/styles").filter((one) => one.endsWith(".css")))
+      expect(rules(readText("src/styles/" + file)).filter((rule) => /(?<![\w.#-])input(?![\w-])/.test(rule.selector) && !rule.selector.includes('[type="range"]')
+        && rule.selector !== "input").map((rule) => rule.selector), file).toEqual([]);
+    expectDecls(readText("src/styles/settings.css"), ".settings-check", { "min-height": "2.75rem" });
+    for (const label of [".stream-check", ".stream-pick"]) expectDecls(readText("src/styles/stream.css"), label, { "display": "inline-flex", "align-items": "center", "min-height": "2.75rem" });
+    expectDecls(readText("src/styles/stream.css"), ".stream-pick", { "justify-content": "center", "min-width": "2.75rem" });
     expectDecls(base, ".seg", { "display": "inline-flex", "border": "1px solid var(--line-strong)", "border-radius": "var(--r-1)", "overflow": "hidden" });
     expectDecls(base, ".seg > .btn", { "border": "0", "border-radius": "0", "border-inline-start": "1px solid var(--line-strong)", "font-weight": "400" });
     expectDecls(base, ".seg > .btn:first-child", { "border-inline-start": "0" });
@@ -1392,7 +1419,7 @@ describe("base.css", () => {
   // its fill; and a tone, which is a colour, changes nothing else.
   it("everyStateRuleHasASignBesidesColour", () => {
     const SIGNS: [string, string][] = [['.btn[aria-pressed="true"]', "box-shadow"], ['.nav-entry[aria-current="page"]', "box-shadow"], ['.seg > .btn[aria-pressed="true"]', "font-weight"],
-      [".btn:disabled", "opacity"], [".field:disabled", "opacity"], ['.row[data-run="blocking"]', "box-shadow"], ['.row[data-arrived="true"]', "outline"],
+      [".btn:disabled", "opacity"], [".field:disabled", "opacity"], [".check:disabled", "opacity"], [".check::before", "clip-path"], ['.row[data-run="blocking"]', "box-shadow"], ['.row[data-arrived="true"]', "outline"],
       ['.tag[data-dot="idle"] .tag-dot', "background-color"], ['.freshness[data-state="live"] .freshness-dot', "background-color"], ['.table th[aria-sort="none"] .icon', "opacity"]];
     for (const [selector, property] of SIGNS) expect(decl(base, selector, property), selector).not.toBeNull();
     expect(decl(base, '.tag[data-dot="idle"] .tag-dot', "background-color")).toBe("transparent");          // a ring where the others are solid

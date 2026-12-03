@@ -78,7 +78,7 @@ export function FilterForm({ choices, filter, onChange, onDone }: FilterFormProp
           const icon = Object.hasOwn(KIND_ICONS, kind) ? KIND_ICONS[kind] : undefined;
           return (
             <label class="stream-check" key={kind}>
-              <input type="checkbox" data-testid="filter-kind" data-kind={kind} checked={on.kinds.includes(kind)} onChange={() => toggleKind(kind)} />
+              <input type="checkbox" class="check" data-testid="filter-kind" data-kind={kind} checked={on.kinds.includes(kind)} onChange={() => toggleKind(kind)} />
               {icon !== undefined && <Icon name={icon} />}
               <span class="tag tag--kind">{L.kindTag(kind)}</span>
             </label>
@@ -109,7 +109,7 @@ export function FilterForm({ choices, filter, onChange, onDone }: FilterFormProp
         );
       })}
       <label class="stream-check">
-        <input type="checkbox" data-testid="filter-risky" checked={on.riskyOnly} onChange={() => onChange(orNone({ ...on, riskyOnly: !on.riskyOnly }))} />
+        <input type="checkbox" class="check" data-testid="filter-risky" checked={on.riskyOnly} onChange={() => onChange(orNone({ ...on, riskyOnly: !on.riskyOnly }))} />
         <span>{L.riskyOnly}</span>
       </label>
       <div class="sheet-actions">

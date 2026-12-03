@@ -489,13 +489,14 @@ describe("Settings' sheet (section 8; the addendum, 12.2)", () => {
   });
 
   it("eachNativeControlHasAControlsBox", () => {
-    expectDecls(sheet, ".settings-check > input", { "width": "2.75rem", "height": "2.75rem", "flex": "none" });
+    // A checkbox is the look's own box (audit 2, row 4): what a press lands on is its label, a control's height, and the sheet gives the box nothing.
+    expect(rules(sheet).filter((rule) => rule.selector.includes(".settings-check")).map((rule) => rule.selector)).toEqual([".settings-check"]);
     expectDecls(sheet, ".settings-check", { "display": "flex", "align-items": "center", "min-height": "2.75rem" });
     expectDecls(sheet, '.settings input[type="range"]', { "width": "100%", "min-height": "2.75rem" });
     expectDecls(sheet, ".settings select", { "min-width": "2.75rem", "min-height": "2.75rem", "max-width": "100%" });
     // Both checkboxes are drawn in that label, and the range and the select inside the screen.
     const view = readText("src/ui/settings/SettingsScreen.tsx"), push = readText("src/ui/settings/PushControl.tsx");
-    for (const text of [view, push]) expect(text).toMatch(/<label class="settings-check">\n\s+<input type="checkbox" /);
+    for (const text of [view, push]) expect(text).toMatch(/<label class="settings-check">\n\s+<input type="checkbox" class="check" /);
     expect((view + push).match(/type="checkbox"/g)).toHaveLength(2);
     expect([view.match(/<input type="range" /g), view.match(/<select /g)].map((found) => found?.length)).toEqual([1, 1]);
   });

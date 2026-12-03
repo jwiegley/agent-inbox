@@ -114,7 +114,7 @@ export function SettingsView({ screen, theme, replies, push, reload, exporting, 
           <input type="range" id={HOLD_ID} data-testid="hold" min={HOLD_RANGE.min} max={HOLD_RANGE.max} step={HOLD_RANGE.step} value={hold.value}
             onInput={(event) => onHold(event.currentTarget.value)} />
           <label class="settings-check">
-            <input type="checkbox" data-testid="double-hold" checked={hold.doubled} onChange={(event) => onDouble(event.currentTarget.checked)} />
+            <input type="checkbox" class="check" data-testid="double-hold" checked={hold.doubled} onChange={(event) => onDouble(event.currentTarget.checked)} />
             <span>{L.doubleTheHold}</span>
           </label>
         </section>
