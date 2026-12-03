@@ -23,6 +23,8 @@ describe("the rows of a list closing up", () => {
     // Under half a pixel is no move; and a measure that is no number moves nothing.
     expect(slideBy([{ was: 200.4, top: 200, bottom: 264, within: -1 }, { was: 200.5, top: 200, bottom: 264, within: -1 }, { was: Number.NaN, top: 200, bottom: 264, within: -1 }], BOX)).toEqual([0, 0.5, 0]);
     expect(slideBy([], BOX)).toEqual([]);
+    // A section's head kept at the scroller's top, measured where it is drawn, before and after: it stands, and the rows under it slide past it.
+    expect(slideBy([{ was: 100, top: 100, bottom: 136, within: -1 }, { was: 180, top: 116, bottom: 180, within: -1 }, { was: 244, top: 180, bottom: 244, within: -1 }], BOX)).toEqual([0, 64, 64]);
   });
 
   it("aBlockThatSlidesTakesWhatItHoldsWithIt", () => {
