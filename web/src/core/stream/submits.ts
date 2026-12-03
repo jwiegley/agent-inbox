@@ -19,3 +19,21 @@ export function submitOnly(item: Item): string | null {
   const only = options[0];
   return options.length === 1 && only !== undefined && only.enabled ? only.key : null;
 }
+
+// Where an answer stands once it has come to nothing (C1.2's receipt.state):
+// taken back by his Undo, dropped with its hold, refused, not known to have
+// arrived, or not delivered. A step that hera took reads `sent` or
+// `recorded`, and is none of them.
+const CAME_BACK: ReadonlySet<string> = new Set(["cancelled", "dropped", "refused", "uncertain", "not_applied", "unconfirmed", "undelivered"]);
+
+// Whether the open item `item` carries an answer that came to nothing: on a
+// review, its submit was undone or was not delivered, or the step before it
+// was refused and hera put the item at the review by itself (C8.18's
+// `other_step`, where the review shows other answers than he chose). Such a
+// review is no one's to submit by itself: it is a row with its button on
+// every page and every device, whichever of them made the answer, and for
+// as long as it is open. hera says it with the item, so a page that was put
+// away while he took the submit back reads it too when it is shown again.
+export function cameBack(item: Item): boolean {
+  return item.state === "open" && item.answer !== null && CAME_BACK.has(item.answer.receipt.state);
+}

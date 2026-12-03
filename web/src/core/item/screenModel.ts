@@ -167,7 +167,7 @@ import type { InboxSession } from "../app/session";
 import { sameServedDigest } from "../digest";
 import { endOfStream, openAgain, tryingAgain } from "../lines";
 import type { AnswerPath } from "../net/endpoints";
-import { submitOnly } from "../stream/submits";
+import { cameBack, submitOnly } from "../stream/submits";
 
 // How long a form's step he answered stands while its next step has not come: hera serves one within 4 to 9 s where there is one.
 const STEP_WAIT_MS = 15_000;
@@ -378,8 +378,9 @@ export class ItemScreenModel {
   // stream calls for once a pass has ended (the pager's `due`) is not taken, to the item that followed in the list or
   // to the form's own late step, since it would put another question's buttons where the step's stood, seconds after
   // his press and by no act of his. A move back to an item whose write he undid is taken as ever, and any item shown
-  // again ends this.
-  #ended = false;
+  // again ends this. It is that form's id, null otherwise: the Undo of the submit the session made of that form
+  // moves nothing here either (`undo`), since its review is then a row of the list, with its button.
+  #ended: string | null = null;
   // Whether the model's own `undo` is asking the flow: the session's word of that Undo is then the model's own to take (`#undoneElsewhere`).
   #undoing = false;
   // The bar last drawn with controls, of the item it was drawn for: what the screen keeps in place once he has acted on that item (`view.kept`).
@@ -450,7 +451,7 @@ export class ItemScreenModel {
     this.#letGo();
     let walk = this.#walk();
     const move = this.#pager.due(walk);
-    if (move !== null && !(this.#ended && move.type === "on")) {
+    if (move !== null && !(this.#ended !== null && move.type === "on")) {
       const left = this.#pager.current;
       this.#go(move.id, move.type === "on", false);
       if (move.type === "back") this.#close(left, "left");
@@ -480,7 +481,7 @@ export class ItemScreenModel {
     if (this.#stood !== id) this.#stood = null;
     if (id !== null) {
       this.#closedOut = false;
-      this.#ended = false;
+      this.#ended = null;
     }
     if (item !== null) {
       let version = this.#copies.show(item);
@@ -548,9 +549,13 @@ export class ItemScreenModel {
   // served at another step than `shown`, the version on screen, and takes
   // an answer there: it is in its run again, no write of the device's is on
   // its way to it, and its digest is another.
+  //
+  // A review whose text has not come, a Positron form's, is not taken yet:
+  // whether it has Submit answers alone, which the session then submits and
+  // this screen never draws (`#endStep`), is known only once it is read.
   #steppedOn(item: Item, shown: Item): boolean {
     return this.#stepping === item.id && item.form !== null && item.stream !== null && !this.#writing.has(item.id)
-      && !this.#session.local.get().sending.has(item.id) && !sameServedDigest(shown, item);
+      && !this.#session.local.get().sending.has(item.id) && !sameServedDigest(shown, item) && !(item.form.review && item.withheld);
   }
 
   // The copy the device holds of the question that `notice` is about, where
@@ -1028,8 +1033,11 @@ export class ItemScreenModel {
     if (target === this.#answered) this.#answered = null;
     // A form's step he took back is answered no longer: what its item changes to next is his to take.
     if (target === this.#stepping) this.#stepping = null;
-    // Whether this screen went on from the item of the write: the pass comes back to no other.
-    const mine = target === this.#written || this.#left.has(target);
+    // Whether this screen went on from the item of the write: the pass comes back to no other. Nor to a form whose
+    // steps ended the pass here: the write undone is then the submit the session made of its review, which he never
+    // saw on this screen, and the review is a row of the list from now, at its end, with its button. Until
+    // 2026-12-03's browser run the pane came back to the form's last question, long answered, under `Changed`.
+    const mine = (target === this.#written || this.#left.has(target)) && target !== this.#ended;
     // The walk takes an item he went on from again as the stream gives it.
     if (this.#left.delete(target)) this.#pager.settled(target);
     // And the item he acted on is his to answer again where it stands: from the drawing in which it is, and not from this one. hera's cancelling of the hold
@@ -1053,7 +1061,7 @@ export class ItemScreenModel {
     if (this.#closed || this.#undoing || (target !== this.#written && !this.#left.has(target))) return;
     if (this.#left.delete(target)) this.#pager.settled(target);
     const item = this.#session.stored(target);
-    if (item !== null && item.kind !== "chat") this.#pager.returnTo(target);
+    if (item !== null && item.kind !== "chat" && target !== this.#ended) this.#pager.returnTo(target);
     this.refresh();
   }
 
@@ -1305,8 +1313,9 @@ export class ItemScreenModel {
   #endStep(): void {
     const id = this.#stepping;
     if (id === null || id !== this.#pager.current || this.#writing.has(id)) return;
-    const stream = this.#session.stream, item = this.#session.stored(id);
-    const submitted = this.#session.autoSubmits(id) || (item !== null && submitOnly(item) !== null && !stream.unsubmitted.has(id));
+    // The item as the screen holds it, read whole where it has been: a Positron review says what it offers only there.
+    const stream = this.#session.stream, item = this.#itemOf(id);
+    const submitted = this.#session.autoSubmits(id) || (item !== null && submitOnly(item) !== null && !stream.unsubmitted.has(id) && !cameBack(item));
     const waited = this.#deps.now() - this.#steppingSince >= STEP_WAIT_MS;
     if (!submitted && (!waited || stream.orderedIds.includes(id))) return;
     this.#stepping = null;
@@ -1317,7 +1326,7 @@ export class ItemScreenModel {
     this.#go(null, true, true);
     if (this.#pager.current === null) {
       this.#closedOut = true;
-      this.#ended = true;
+      this.#ended = id;
     }
   }
 

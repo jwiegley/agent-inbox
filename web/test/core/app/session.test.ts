@@ -4078,3 +4078,102 @@ describe("one session for a pairing: a read refused for its rate is asked once m
     expect(sentTo(b.f, "POST", answerOf(POLL)), "the answer went once; it is John's to give again").toHaveLength(1);
   });
 });
+
+// J135 (John, 2026-12-03): a form's review whose one button is Submit answers is no row, and the session submits it.
+// What a browser run of that day found, held here: which of his pages makes the submit, what becomes of a review
+// whose submit came to nothing, and a Positron form's review, whose options are not in the snapshot the stream keeps.
+describe("a form's review with Submit answers alone", () => {
+  const REVIEW = { step: 3, steps: 3, review: true };
+  const SUBMIT = { key: "1", label: "Submit answers", description: null, recommended: false, enabled: true, disabled_reason: null };
+  // The routine poll as that review, with the keys of `over` in place of its own.
+  const review = (over: Partial<Item> = {}): Item => sample(POLL, { ask: "Submit these answers?", form: REVIEW, options: [SUBMIT], ...over });
+  const submits = (b: Bench): Record<string, unknown>[] => bodiesTo(b.f, answerOf(POLL));
+
+  it("aPageThatDidNotAnswerTheLastQuestionWaitsAndSubmitsOnlyAReviewThatIsOpenStill", async () => {
+    // Two pages of his, neither of which stepped to the review: each waits its own time, between 2 s and 3.5 s.
+    const first = await bench(), second = await bench();
+    for (const b of [first, second]) {
+      b.f.on("POST", answerOf(POLL), accepted(H, "answer", POLL));
+      await live(b);
+      await b.session.changed(page([review(), sample(PERMISSION)]));
+      await settle();
+      // No row for it, and nothing sent at the sight of it.
+      expect([displayed(b).includes(POLL), b.session.stream.submits.map((one) => one.id), submits(b)]).toEqual([false, [POLL], []]);
+      await b.clock.advance(1_900);
+      await settle();
+      expect(submits(b)).toEqual([]);
+    }
+    // The other page of his submitted meanwhile: hera's word takes the review out of the first page's stream, which then sends nothing.
+    await first.session.changed(frame(review({ rev: 2, state: "held", stream: null })));
+    await first.clock.advance(5_000);
+    await settle();
+    expect(submits(first)).toEqual([]);
+    // The second page's review is open still when its wait ends: it submits, once, as a tap on the button would.
+    await second.clock.advance(1_700);
+    await settle();
+    expect(submits(second).map((body) => [body.choice, body.path])).toEqual([["1", "screen"]]);
+    expect(second.session.autoSubmits(POLL)).toBe(true);
+    await second.clock.advance(5_000);
+    await settle();
+    expect(submits(second)).toHaveLength(1);
+  });
+
+  it("thePageHeAnsweredTheLastQuestionOnSubmitsAtOnce", async () => {
+    const b = await bench();
+    await live(b);
+    const SECOND = { step: 2, steps: 3, review: false };
+    const question = sample(POLL, { form: SECOND });
+    await b.session.changed(page([question, sample(PERMISSION)]));
+    await settle();
+    b.f.on("POST", answerOf(POLL), accepted(H, "answer", POLL));
+    expect((await b.session.flow.answer(show(question), "1", null, "screen")).type).toBe("held");
+    const answerId = String(submits(b)[0]?.answer_id);
+    b.f.on("POST", answerOf(POLL), accepted(H2, "answer", POLL));
+    await b.clock.advance(3_000);
+    // hera chose it in the dialog, and the item is open again at its review.
+    await b.session.changed(change({ items: [POLL], snapshots: [review({ rev: 2, display_digest: "2".repeat(64),
+      answer: answerOfDevice(answerId, { state: "sent", code: "chosen", text: "\u2713 Chosen 2 of 2", at: "2026-11-07T22:20:08.000Z" }, { path: "screen" }) })],
+      holds: [hold(H, "answer", POLL, "applied")] }));
+    await settle();
+    expect(submits(b).map((body) => body.choice)).toEqual(["1", "1"]);
+    expect([displayed(b).includes(POLL), b.session.autoSubmits(POLL)]).toEqual([false, true]);
+  });
+
+  // An Undo of the submit, a hold dropped, a refusal: hera serves the review open again with that answer on it, to
+  // every page. None submits it again, the page that was put away at the time among them; it is a row with its button.
+  it("aReviewWhoseAnswerCameToNothingIsARowOnEveryPageAndIsNotSubmittedAgain", async () => {
+    for (const state of ["cancelled", "dropped", "refused", "uncertain"]) {
+      const b = await bench();
+      b.f.on("POST", answerOf(POLL), accepted(H, "answer", POLL));
+      await live(b);
+      const undone = review({ rev: 3, answer: answerOfDevice(newUuid(), { state, code: null, text: null, at: "2026-11-07T22:20:08.000Z" }, { device_id: "0f0e0d0c0b0a" }) });
+      await b.session.changed(page([undone, sample(PERMISSION)]));
+      await settle();
+      await b.clock.advance(10_000);
+      await settle();
+      expect([state, displayed(b).includes(POLL), b.session.stream.submits, submits(b)]).toEqual([state, true, [], []]);
+    }
+  });
+
+  // A Positron form's review is kept without its options, so the snapshot does not say that it has the one button:
+  // until 2026-12-03 it was a row for good, with Submit answers once its text had come. It is submitted once the
+  // copy read of it says so, and is a row until then.
+  it("aPositronReviewIsSubmittedOnceItsTextHasCome", async () => {
+    const b = await bench({ rowsAtOnce: true });
+    const kept = sample(POSITRON, { form: REVIEW });
+    const read = { ...fetchedPositron(), form: REVIEW, options: [SUBMIT] };
+    const reading = gate(b.f, "GET", ITEMS, { status: 200, json: { items: [read] } });
+    b.f.on("POST", answerOf(POSITRON), accepted(H, "answer", POSITRON));
+    await live(b);
+    await b.session.changed(page([kept, sample(PERMISSION)]));
+    await settle();
+    // Its text is asked for, and until it comes it is a row like any, which nothing answers.
+    expect([displayed(b).includes(POSITRON), b.session.stream.submits, bodiesTo(b.f, answerOf(POSITRON))]).toEqual([true, [], []]);
+    reading.open();
+    await settle();
+    expect([displayed(b).includes(POSITRON), b.session.stream.submits.map((one) => one.id)]).toEqual([false, [POSITRON]]);
+    await b.clock.advance(3_600);
+    await settle();
+    expect(bodiesTo(b.f, answerOf(POSITRON)).map((body) => [body.choice, body.path])).toEqual([["1", "screen"]]);
+  });
+});

@@ -23,7 +23,7 @@ import * as L from "../lines";
 import { Cell } from "../observe";
 import type { Health } from "../wire/health";
 import type { Item } from "../wire/item";
-import { submitOnly } from "./submits";
+import { cameBack, submitOnly } from "./submits";
 import type { Counts } from "../wire/sync";
 import { filterLabel, filterMatches } from "./filter";
 import type { StreamFilter } from "./filter";
@@ -121,7 +121,8 @@ function byNewestThenId(a: Item, b: Item): number {
 // gather in one row for each host at its end, hosts by name, and the
 // questions are headed by the row of the answers not sent, where there are
 // any, those of both runs as one.
-function arrange(items: readonly Item[], counts: Counts | null, health: Health | null, local: LocalState, unsubmitted: ReadonlySet<string>): Arranged {
+function arrange(items: readonly Item[], counts: Counts | null, health: Health | null, local: LocalState, unsubmitted: ReadonlySet<string>,
+  whole: (item: Item) => Item): Arranged {
   const down = (health?.hosts ?? []).filter((host) => !host.reachable);
   const downHosts = [...new Set(down.map((host) => host.host))].sort(L.byCodeUnit);
   // John's word of 2026-12-03 (J123): "I should never see entries in the inbox that I cannot interact with, unless
@@ -138,8 +139,10 @@ function arrange(items: readonly Item[], counts: Counts | null, health: Health |
   // session's chat and prose question has it; c93a801b read it as the conductor's and hid them all for 21 minutes.
   const said = (item: Item): boolean => item.asker.conductor !== null || item.asker.steward !== null;
   const answerable = items.filter((item) => item.stream !== null && !said(item) && (sectionOf(item) === "notices" || item.marks.needs_pane === null));
-  // A review whose one button is Submit answers is submitted for him and is no row (submits.ts), unless that failed.
-  const submits = answerable.filter((item) => submitOnly(item) !== null && !unsubmitted.has(item.id));
+  // A review whose one button is Submit answers is submitted for him and is no row (submits.ts), unless that failed
+  // or was undone, here or on another device. A Positron review is held without its options, so whether it has the
+  // one button is read off the copy the session has read of it (`whole`): until that has come it is a row like any.
+  const submits = answerable.filter((item) => submitOnly(whole(item)) !== null && !unsubmitted.has(item.id) && !cameBack(item));
   const inStream = answerable.filter((item) => !submits.includes(item));
   const listed = inStream.filter((item) => !local.sending.has(item.id)).sort(byNewestThenId);
   const notSent = local.notSent.blocking + local.notSent.rest;
@@ -220,6 +223,11 @@ export class StreamModel {
   // The ids of the reviews the session could not submit by itself, or whose submit he undid: they are rows, with their button (submits.ts).
   readonly unsubmitted = new Set<string>();
 
+  // The copy the session holds of `item` with its text, where it has one of that version; the item itself otherwise.
+  // The session sets it (app/session.ts): a Positron item is kept without its options, and only its read copy says
+  // whether a review has Submit answers alone.
+  whole: (item: Item) => Item = (item) => item;
+
   // The items of the newest update that are no rows because the session submits them by itself.
   get submits(): Item[] {
     return this.#latest.submits;
@@ -236,7 +244,7 @@ export class StreamModel {
   // drawn.
   update(items: readonly Item[], counts: Counts | null, health: Health | null, local: LocalState): void {
     const wasShown = this.orderedIds;
-    const latest = arrange(items, counts, health, local, this.unsubmitted);
+    const latest = arrange(items, counts, health, local, this.unsubmitted, this.whole);
     this.#latest = latest;
     this.#generation += 1;
     for (const [id, left] of this.#departures)
