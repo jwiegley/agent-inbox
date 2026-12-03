@@ -911,6 +911,7 @@ sources").
 |---|---|
 | `aRestartedGatewayBringsAFreshSnapshot` (restart) | phase 2B's row 7, its restart (the gateway's row 6). With the Fleet open, each snapshot reaches the page with its `fleet_rev` raised by 1,000,000 until the gateway is gone, so that the page holds a revision that no gateway of a run comes to. `stopServing()`: within 50 s the freshness line begins `Offline`. `dev-idle` is set `running` while no gateway runs. `startServing()`: within 60 s the line begins `Live` and `dev-idle` reads `Working`, `turn running`, in the document that stood before the stop; every snapshot that the new gateway served has a revision below the one the page held. The fleet is put back in a `finally`, and the gateway started there where the test failed between its stop and its start |
 | `aPairedPageNeverReadsUnpairedAcrossARestart` | the terminal runbook's row of a pairing that outlives a restart, in the web's form. The worker's page at the stream, live; a recorder made by `page.evaluate` keeps every value that `data-phase` of `app` takes, at each change of the document, a value replaced within one turn of the page among them. `restartGateway()`: with no load the page opens its stream anew and reads live, and the phases are `paired` alone. Then the page is loaded again, the recorder in the new document from its first moment (`page.addInitScript`): live, Health's `device-id` reads the worker's device, the last phase is `paired`, and neither record holds `unpaired` |
+| `hisReloadWhileNoGatewayListensWaitsForOneAndLoadsThePage` | the fast path's gap (2026-12-03): the second bundle served under the worker's page at the stream, which reads `Update ready`; `serve` stopped, and the line reads `Offline`; `freshness-update` pressed: it is drawn waiting, and for 2 s the page asks for no document and is the document it was; `serve` started on the second bundle: the page is loaded once, after that start, and is the second bundle's page, live, with no update to read. The page has no service worker, so a load made into the gap would have been the browser's own error. The first bundle is served again and the page loaded on it at the end |
 | `aChangeIsReviewedAndApprovedAndAnswersGoOn` (review-approve) | `reviewChange()` makes one commit on what is approved, in development's stand-in for the conductor's repository. The review shows that commit, and for `director/notify_discord.py` a diff that is one text node and holds the added line; `Approve <seven characters>?`; confirmed, one `POST /v1/router/approve` with `{"commit": <the head, whole>, "write_id"}`, answered 200 with that commit; the review, read again, offers no Approve and no line; Health's `Router copy` reads those seven characters after a sync; and `dev-menu`'s menu, asked anew, takes option 1, 202, the strip reads `\u2713 Recorded` and the pane `Using Strict (Recommended) for the evaluation.`: the copy approved from the page runs |
 | `theLogHoldsNoWordOfAPositronSessionOrOfASearch` (gateway-log) | the gateway runbook's row 8 of phase 2B. The log's text holds none of the words the spec lists, each with where it comes from: `dev-positron` and `fixture evaluation`, the runbook's own two; every question, label and consequence that a spec declares for `dev-positron`, `lane nine` of the parity pass's Task 37 among them; what a spec types for a Positron item or chat; `kept across a resize` and `zqxj-kept-nowhere`; and every word a spec types into `history-search`. **A spec that declares for `dev-positron` anew, or types other words into a search, adds them to that list** |
 | `noLoopFailedAndNothingFailedToShape` | no line whose event is `server.loop_failed`, `shape.failed` or `fleet.refresh_failed` |
@@ -3087,6 +3088,7 @@ proof that the first bundle is served again.
 | `aTabHeLooksAtReloadsForNothingByItselfAndUpdateReadyIsOnePress` | John's ruling of 2026-12-03. The same tab, shown and live, the second bundle served under it: it hears by its stream, its worker comes to wait, and it is not loaded again and writes no record; `freshness-update`, the button `Update ready`, has come at the end of the line, after the line's own end, within its height, inside the window and the one control at its own middle; the box of the list's pane, of its bar, its line, its scroller, the foot band and each row is where it was before the button came; one press of it, drawn waiting from the press, loads the second bundle's page at `/stream`, and the record is still unwritten | all four |
 | `aTabShownAgainReloadsBeforeHeCanHaveAPointerOnIt` | the tab put away, the second bundle served, and the tab shown again with no pointer on it and no input: it looks at hera's build list at once and is the second bundle's page, at `/stream`, its record written | all four |
 | `aTabShownAgainUnderHisPointerStaysAndReloadsOnceItIsPutAway` | the same showing with a pointer's move in the same turn: the page is live, reads `Update ready`, offers the button in its place and, two seconds on, was not loaded again and has no record; put away again it is the second bundle's page at once | all four |
+| `aPageLoadedFromTheWorkersKeptIndexOfAnEarlierBuildLoadsItselfAnewOnce` | a cold start that hera did not answer: the second bundle served, and the worker's own request for `/stream` failed once at a route of the test's, so that the page opened anew is the first bundle's, from the worker's cache. Loaded in front with no pointer on it, it looks at hera's build list at its start and loads itself anew: two loads in all, both asked for by the worker, the page the second bundle's at `/stream`, its record written | chromium-desktop |
 | `aTabOnAnItemsPageReloadsByItselfAndShowsThatItem` | every route since the ruling: `dev-menu`'s question open on its own page, the tab put away, the second bundle served, and the tab shown again with no pointer on it: the second bundle's page, at the item's own address, with that item on its screen | all four |
 | `aFieldThatHoldsTextKeepsATabFromReloadingByItself` | Settings with half a quick reply typed into `reply-new`, which no store holds: the same putting away and showing leaves the page the page it was, reading `Update ready`, the field holding its text; the field emptied and the page put away, it is the second bundle's page, on Settings | all four |
 | `aNewBundleIsWhatTheNextNavigationLoads` | Review Focus 1. With the page put away, so that it hears nothing, and the second bundle served: the first bundle's worker is the active one, its cache stands whole and the index it keeps is the first bundle's, read before the navigation; `goto("/history")` is that worker's to answer, and the page is the second bundle's at once. The second bundle's worker then installs and takes over as it comes to wait, with no load of the page and no sync made for it (the parity pass's Task 29): the one cache is the second's | all four |
@@ -8544,9 +8546,9 @@ by itself** (John's ruling of 2026-12-03: "If there is a button under my
 cursor, there should never, ever, be any way in which the content under that
 cursor can change without me explicitly changing it"; until it a tab on the
 stream's root reloaded as it heard, shown or not). A tab reloads by itself
-only while it is hidden, or in the moment after it was shown again, which
-ends at his first input, a pointer's move among them, at a pointer found
-resting on the page, and after a second (`app/unseen.ts`); shown, it reads
+only while it is hidden, or in the moment after it was shown again or
+loaded, which ends at his first input, a pointer's move among them, at a
+pointer found resting on the page, and after a second (`app/unseen.ts`); shown, it reads
 `Update ready`, and that segment is a button at the end of the freshness
 line, in a place the line keeps free always, which reloads as Settings' and
 Health's Reload do (`FreshnessLine.tsx`; on a phone's item page, whose bar
@@ -8565,9 +8567,16 @@ already waits (the worker's look for an update then finds nothing newer, and
 no other moment would follow); and the page's own, whenever hera has just
 named its bundle: a hidden page has no stream, so it looks at hera's build
 list (`GET /build.json`, `net/served.ts`) as it is hidden and every 20 s
-after, and a page that is shown again looks at once, beside its sync. At a
+after, and a page that is shown again, or has just started, looks at once,
+beside its sync. So a page that the worker answered with its kept index of
+an earlier build, hera not having answered the navigation within 3 s, is
+loaded anew in the moment after its load, once. At a
 moment of its own a tab asks no worker to take over first and reloads under
-the worker it has, which answers the load with the network's index. **One tab a browser reloads by itself for a
+the worker it has, which answers the load with the network's index. John's
+own Reload first gives hera its time to answer a look, 10 s at the most
+(`REACH_MS`): the gateway is started anew at each deploy, and a load made
+into that second or two would leave a page without a worker on the
+browser's own error. **One tab a browser reloads by itself for a
 bundle**: the record `reloaded` of the store `marks` is the browser's, and a
 tab that finds the bundle it heard already in it stays. That departs from
 7.8's row, by which each tab reloads with nothing to lose, and fails toward

@@ -197,6 +197,12 @@ const TAKEN: Connection = { ...NO_CONNECTION, fault: "internal" };
 // What a session is opened on where the cache could not be read, and was emptied: nothing, and no sync yet.
 const NO_CACHE: CacheSnapshot = { cursor: 0, items: [], counts: null, health: null, roster: null, syncedAt: null };
 
+// How long John's Reload waits for hera to answer a look before it loads the
+// page all the same, and how long it lets pass between two looks: a gateway
+// that is started anew at a deploy listens again within a second or two.
+export const REACH_MS = 10_000;
+const REACH_STEP_MS = 500;
+
 // The steps of a pairing that is under way, from a code's offer to John's confirmation at hera: a reload would drop it.
 const PAIRING_UNDER_WAY: readonly PairingStep["name"][] = ["ready", "posting", "confirm"];
 
@@ -399,6 +405,7 @@ export class InboxApp {
       loses: () => this.#loses(),
       drops: () => this.#inForce?.session.reloadDrops() ?? null,
       unseen: () => this.#unseen.now(),
+      reached: () => this.#reached(),
       reload: this.#fn.reload,
       // The browser's record, in the store `marks` of the page's own database (store/marks.ts).
       reloadedFor: { get: () => reloadedFor(env.db), set: (bundle) => setReloadedFor(env.db, bundle, Math.round(this.#fn.now())) },
@@ -450,7 +457,6 @@ export class InboxApp {
   async start(visible: boolean): Promise<void> {
     this.#visible = visible;
     this.#unseen.began(visible);
-    if (!visible) this.#lookLater();
     await this.#readPersistent();
     try {
       await new Cache(this.#db).pruneStale(this.#fn.now());
@@ -458,6 +464,12 @@ export class InboxApp {
       // The same failure meets the read of the cache below, which then shows nothing.
     }
     await this.#oneAtATime(() => this.#open());
+    // The page's first look at hera's build list, now that it is known what
+    // the page holds: a page that was loaded from a worker's kept index, an
+    // earlier build's, hears so within the moment after its load, in which
+    // it may still reload by itself; and a page that was loaded hidden
+    // looks on from here.
+    this.#updatesAt(this.#visible);
     await this.pairing.resume();
   }
 
@@ -495,8 +507,8 @@ export class InboxApp {
     this.#unseen.input();
   }
 
-  // What the watch of updates is owed at a change of the page's visibility
-  // (9.3): a look at hera's build list, at once. Hidden, the page looks
+  // What the watch of updates is owed at the page's start and at a change
+  // of its visibility (9.3): a look at hera's build list, at once. Hidden, the page looks
   // again from then on, every HIDDEN_LOOK_MS, and each look that hera
   // answers is the tab's own moment, the first among them, for an update it
   // had already heard of. Shown, those looks end, and the one made now
@@ -527,6 +539,26 @@ export class InboxApp {
   async #look(): Promise<void> {
     const served = this.#served;
     if (served !== null) await this.#heard(await served().catch(() => null));
+  }
+
+  // Resolves once hera answers a look at its build list, and REACH_MS after
+  // its first look at the latest, for John's Reload (`reached` of
+  // app/update.ts): at once while hera is there, as it is but for the
+  // moments of its own restart, and at once on a page that is handed no
+  // look. It never rejects.
+  async #reached(): Promise<void> {
+    const served = this.#served;
+    if (served === null) return;
+    const until = this.#fn.now() + REACH_MS;
+    for (;;) {
+      if ((await served().catch(() => null)) !== null) return;
+      if (this.#fn.now() + REACH_STEP_MS > until) return;
+      try {
+        await this.#fn.sleep(REACH_STEP_MS, new AbortController().signal);
+      } catch {
+        return;
+      }
+    }
   }
 
   // The watch of updates hears `bundle`, hera's own word of what it serves,
@@ -913,6 +945,8 @@ export class InboxApp {
     // waits for John at hera are each under way: the code is the page's
     // memory alone, its link having left the address at the start.
     const pairing = PAIRING_UNDER_WAY.includes(this.pairing.step.get().name);
+    // Before the key store has been read nothing is known of what the page holds, an outbox's entries among it.
+    if (this.phase.get() === "starting") return { route: screen.route, overRoot: screen.overRoot, sheetOpen: screen.sheetOpen, holdRunning: true, composerHasText: false, outboxEmpty: false };
     if (session !== undefined) {
       const lost = await session.loses(screen);
       return pairing ? { ...lost, holdRunning: true } : lost;

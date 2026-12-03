@@ -93,10 +93,13 @@ export async function stopServing(): Promise<void> {
 // printed, and leaves no serve of this worker's running: the one that did not come to serve is stopped, by this
 // worker's own handle of it, which is all that the teardown's stop does in a worker that started no loop and no
 // fake push service; the file then names a process that is gone, as it does after a stop.
-export async function startServing(): Promise<void> {
+//
+// With `bundle`, the gateway is awaited until it serves that bundle and not the run's own: for a test that put
+// another bundle into the served directory while no gateway ran (support/bundle.ts).
+export async function startServing(bundle?: string): Promise<void> {
   const env = readEnv();
   try {
-    await startServe(env.stateDir, env.origin, env.bundle, (pid) => { writeEnv(envPath(), { ...readEnv(), servePid: pid }); });
+    await startServe(env.stateDir, env.origin, bundle ?? env.bundle, (pid) => { writeEnv(envPath(), { ...readEnv(), servePid: pid }); });
   } catch (error) {
     await stopGateway(env.stateDir, false);
     throw error;

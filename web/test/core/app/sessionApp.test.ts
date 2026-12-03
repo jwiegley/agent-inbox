@@ -376,14 +376,15 @@ describe("the app's wiring of one pairing's badge, updates and push", () => {
       let reloads = 0;
       // The page's look at hera's build list, which names the bundle hera serves: a hidden page's way to hear, and the word its own moment follows.
       const served = (): Promise<string | null> => Promise.resolve(SERVED);
-      const app = await started({ reload: () => { reloads += 1; }, served });
+      // Loaded in front under his pointer, which rests on the page: the moment after a load, in which a page may still reload by itself, is none.
+      const app = await started({ reload: () => { reloads += 1; }, served, pointerRests: () => true });
       expect([app.update.state.get(), reloads, await marked(b.db, "reloaded")]).toEqual(["ready", 0, undefined]);
       app.setVisible(false);
       await settle();
       expect([app.update.state.get(), reloads, await marked(b.db, "reloaded")]).toEqual(["ready", 1, { bundle: SERVED, at: T0 }]);
       // Another tab of the browser hears the same bundle afterwards: the record says a tab has reloaded for it, hidden or shown.
       let others = 0;
-      const other = open({ db: await openDb(b.factory), reload: () => { others += 1; }, served });
+      const other = open({ db: await openDb(b.factory), reload: () => { others += 1; }, served, pointerRests: () => true });
       await other.start(true);
       await settle();
       other.setVisible(false);
@@ -397,7 +398,7 @@ describe("the app's wiring of one pairing's badge, updates and push", () => {
       // cannot have a pointer on it: hidden, it reloads. Until then only the stream's root reloaded by itself.
       b.f.on("GET", "/v1/sync", page({ next: 1001, head: 1001, health: serving(SERVED) }));
       let reloads = 0;
-      const elsewhere = await started({ reload: () => { reloads += 1; }, served, screen: () => ({ route: "history", overRoot: false, sheetOpen: false }) });
+      const elsewhere = await started({ reload: () => { reloads += 1; }, served, pointerRests: () => true, screen: () => ({ route: "history", overRoot: false, sheetOpen: false }) });
       expect([elsewhere.update.state.get(), reloads, await marked(b.db, "reloaded")]).toEqual(["ready", 0, undefined]);
       elsewhere.setVisible(false);
       await settle();
@@ -414,7 +415,7 @@ describe("the app's wiring of one pairing's badge, updates and push", () => {
       // The stream's root in front, and a Reply's text in a sheet of the session's: the session says what the screen cannot.
       b = await setUp();
       b.f.on("GET", "/v1/sync", ONE_ITEM());
-      const app = await started({ reload: () => { reloads += 1; }, served });
+      const app = await started({ reload: () => { reloads += 1; }, served, pointerRests: () => true });
       app.session.get()!.flow.keepTyping("Rename only", item("c17-poll"), "reply");
       b.streams[0]!.push(healthFrame(serving(SERVED)));
       await settle();

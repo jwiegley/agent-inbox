@@ -16,8 +16,11 @@
 // can say of a mouse though it has not moved (`rests`): what is under it is
 // not to change.
 //
-// A page that was loaded in front was never shown again, and has no such
-// moment: its first drawing is already under his eyes.
+// A page that was loaded in front has the same moment after its load: it
+// has only just been drawn, and where the index it was loaded from was a
+// worker's kept one, an earlier build's, as it is when hera does not answer
+// a navigation in time (sw/handlers.ts), what he opened is to be the build
+// hera serves all the same.
 //
 // Nothing here is kept beyond the page, and nothing asks hera.
 
@@ -42,10 +45,10 @@ export class Unseen {
     this.#rests = rests;
   }
 
-  // The page's start: whether it was loaded in front. A page loaded in front has no moment after it.
+  // The page's start: whether it was loaded in front. A page loaded in front has its moment from now, as one that was shown again.
   began(visible: boolean): void {
     this.#hidden = !visible;
-    this.#shownAt = null;
+    this.#shownAt = visible ? this.#now() : null;
   }
 
   // The page's visibility changed. Shown after it was hidden, its moment begins now; told again what it was told last, nothing changes.

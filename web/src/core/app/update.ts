@@ -33,31 +33,34 @@
 // under that cursor can change without me explicitly changing it"). A reload
 // draws the page anew and may sort its list (J94), so a tab reloads by
 // itself only while John cannot have a pointer on it (`unseen`): while the
-// page is hidden, and for the moment after it was shown again, until his
-// first input or a second at the most (app/unseen.ts). A page that he looks
-// at reloads for nothing by itself, whatever its route, the stream's root
-// included, which until this ruling reloaded once under his eyes: it reads
-// `Update ready`, and the reload is his one press, on that segment of the
-// freshness line, in Settings or in Health.
+// page is hidden, and for the moment after it was shown again or loaded,
+// until his first input or a second at the most (app/unseen.ts). A page
+// that he looks at reloads for nothing by itself, whatever its route, the
+// stream's root included, which until this ruling reloaded once under his
+// eyes: it reads `Update ready`, and the reload is his one press, on that
+// segment of the freshness line, in Settings or in Health.
 //
 // And only a tab that has nothing to lose reloads by itself, hidden or
 // shown, whatever its route: no sheet is open, no hold is running and no
-// write or pairing is on its way, no composer and no other field holds text,
-// and the outbox is empty (`nothingToLose`). Such a tab makes its test, while its state is `ready`,
-// at each of its moments. Three are the worker's: when a new worker comes
-// to wait, when the controller changes (as it does for every tab once one
-// of them let the waiting worker take over), and when a bundle is first
-// heard while a worker already waits, since the worker's look for an update
-// then finds nothing newer. A page without a service worker has none of
-// them, and makes the same test once, when the bundle is first heard; so
-// does a page whose registration failed (`registered` of the port). The
-// others are the page's own, which the app tells (`moment`): as the page
-// is hidden; at each look it makes at hera's build list while it is hidden,
-// every twenty seconds, so that a tab whose hold has run out, or whose
-// outbox has emptied, since it was put away reloads then; and when hera's
-// bundle is heard after the page was shown again. A test made while John
-// may have a pointer on the page ends at once, with nothing asked of the
-// worker or of the record.
+// write or pairing is on its way, no composer and no other field holds
+// text, and the outbox is empty (`nothingToLose`). Such a tab makes its
+// test, while its state is `ready`, at each of its moments. Three are the
+// worker's: when a new worker comes to wait, when the controller changes
+// (as it does for every tab once one of them let the waiting worker take
+// over), and when a bundle is first heard while a worker already waits,
+// since the worker's look for an update then finds nothing newer. A page
+// without a service worker has none of them, and makes the same test once,
+// when the bundle is first heard; so does a page whose registration failed
+// (`registered` of the port). The others are the page's own, which the app
+// tells (`moment`) whenever hera has just named its bundle: to the look
+// that a page makes at hera's build list as it is hidden and every twenty
+// seconds while it stays so, by which a tab whose hold has run out, or
+// whose outbox has emptied, since it was put away reloads then; and to a
+// sync, a frame or a look after the page was shown again or loaded, the
+// look that it makes at its start among them, by which a page that a
+// worker answered with its kept index of an earlier build is loaded anew
+// at once. A test made while John may have a pointer on the page ends at
+// once, with nothing asked of the worker or of the record.
 //
 // At a moment of the page's own a tab reloads under the worker it has, and
 // asks no worker to take over first, whether one waits or none has come:
@@ -115,8 +118,9 @@
 // nothing by itself. While either is held the watch asks (`asking`),
 // says which of the two it asks about (`asked`: the Positron draft where
 // both are held), and goes on only at `confirm`. It asks a waiting worker
-// to take over, by the name of the bundle heard last, waits for that, and
-// reloads; `busy` is true from his tap or his confirmation until the page
+// to take over, by the name of the bundle heard last, waits for that,
+// gives hera its time to answer where hera is not heard at that moment
+// (`reached`), and reloads; `busy` is true from his tap or his confirmation until the page
 // is told to reload, and a second tap does nothing meanwhile. His Reload
 // neither reads nor writes the record.
 //
@@ -207,6 +211,11 @@ export type UpdateState = "current" | "ready";
 // - unseen: whether John cannot have a pointer on the page now: it is
 //   hidden, or was shown a moment ago and has had no input of his since
 //   (app/unseen.ts). Only then does a tab reload by itself.
+// - reached: resolves once hera has answered the page just now, or once its
+//   own wait for that is over, whichever is first: John's Reload awaits it,
+//   so that a load is not made into the second or two in which hera is
+//   being started again, where a page without a worker would be left on
+//   the browser's own error. Nothing is waited for where none is handed.
 // - reload: reloads the page.
 // - reloadedFor: the browser's record of the bundle a tab last reloaded for by itself.
 // - onFault: handed what a listener of a cell throws, and what a dep of a
@@ -218,6 +227,7 @@ export interface UpdateDeps {
   loses: () => Promise<LoseInputs>;
   drops: () => ReloadDrop | null;
   unseen: () => boolean;
+  reached?: () => Promise<void>;
   reload: () => void;
   reloadedFor: { get(): Promise<string | null>; set(bundle: string): Promise<void> };
   onFault?: (error: unknown) => void;
@@ -370,9 +380,14 @@ export class UpdateWatch {
   // awaited, then the page reloads, whatever the takeover came to: his
   // Reload, unlike the tab's own, loads also where the worker still waits
   // after the port's wait. Before hera named any bundle no worker is asked.
+  // Between the two hera is given its time to answer (`reached`): the
+  // gateway is started anew at every deploy, within a second or two, and a
+  // load made into that gap finds no index but a worker's kept one.
   async #go(): Promise<void> {
     this.#set(this.busy, true);
     if (this.#named !== null) await this.#takeOver(this.#named);
+    if (this.#stopped) return;
+    await this.#reached();
     if (this.#stopped) return;
     this.#left = true;
     try {
@@ -448,6 +463,15 @@ export class UpdateWatch {
     } catch (error) {
       this.#fault(error);
       return false;
+    }
+  }
+
+  // Resolves once hera has answered, or the wait for it is over (`reached` of the deps). What it rejects with is handed on: his Reload goes all the same.
+  async #reached(): Promise<void> {
+    try {
+      await this.#deps.reached?.();
+    } catch (error) {
+      this.#fault(error);
     }
   }
 

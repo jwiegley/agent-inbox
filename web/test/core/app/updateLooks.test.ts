@@ -8,7 +8,7 @@
 // page of these tests has no pairing and no worker, and has nothing to lose
 // unless a test says what.
 import { beforeEach, describe, expect, it } from "vitest";
-import { HIDDEN_LOOK_MS } from "../../../src/core/app/inboxApp";
+import { HIDDEN_LOOK_MS, REACH_MS } from "../../../src/core/app/inboxApp";
 import type { InboxApp } from "../../../src/core/app/inboxApp";
 import { SHOWN_GRACE_MS } from "../../../src/core/app/unseen";
 import { reloadedFor } from "../../../src/core/store/marks";
@@ -42,6 +42,14 @@ function page(): InboxApp {
   });
 }
 
+// A page loaded in front, started, and past the moment after its load, in which it looked once: the counts begin at nought from here.
+async function inFront(app: InboxApp = page()): Promise<InboxApp> {
+  await app.start(true);
+  await b.clock.advance(SHOWN_GRACE_MS);
+  looks = 0; reloads = 0;
+  return app;
+}
+
 beforeEach(async () => {
   b = await setUp();
   serves = BUNDLE; looks = 0; reloads = 0; held = null; rests = false;
@@ -49,8 +57,7 @@ beforeEach(async () => {
 
 describe("a hidden page (9.3; 2026-12-03)", () => {
   it("aHiddenPageLooksEveryTwentySecondsAndReloadsForTheBundleItHears", async () => {
-    const app = page();
-    await app.start(true);
+    const app = await inFront();
     app.setVisible(false); await settle();
     // One look as it is hidden, and the next HIDDEN_LOOK_MS after it.
     expect([looks, reloads]).toEqual([1, 0]);
@@ -64,18 +71,17 @@ describe("a hidden page (9.3; 2026-12-03)", () => {
     expect(HIDDEN_LOOK_MS).toBe(20_000);
   });
 
-  it("aPageLoadedHiddenLooksToo", async () => {
+  it("aPageLoadedHiddenLooksAtItsStartAndOnFromThere", async () => {
     const app = page();
+    await app.start(false); await settle();
+    expect([looks, reloads]).toEqual([1, 0]);
     serves = NEW;
-    await app.start(false);
     await b.clock.advance(HIDDEN_LOOK_MS);
-    expect([looks, reloads]).toEqual([1, 1]);
-    void app;
+    expect([looks, reloads, app.update.state.get()]).toEqual([2, 1, "ready"]);
   });
 
   it("aPageThatHeardOfTheUpdateWhileShownReloadsAsItIsHidden", async () => {
-    const app = page();
-    await app.start(true);
+    const app = await inFront();
     await app.update.heard(NEW); await app.update.moment();
     expect([reloads, app.update.state.get()]).toEqual([0, "ready"]);
     serves = NEW;
@@ -84,8 +90,7 @@ describe("a hidden page (9.3; 2026-12-03)", () => {
   });
 
   it("a build list that cannot be read changes nothing, and the page looks again", async () => {
-    const app = page();
-    await app.start(true);
+    const app = await inFront();
     serves = null;
     app.setVisible(false); await b.clock.advance(HIDDEN_LOOK_MS);
     expect([looks, reloads, app.update.state.get()]).toEqual([2, 0, "current"]);
@@ -96,8 +101,7 @@ describe("a hidden page (9.3; 2026-12-03)", () => {
   // The tab's own moment follows hera's own word alone: a page that knows of the update, and cannot reach hera
   // as it is hidden, makes no load that hera could not answer, and reloads at the look that hera answers.
   it("aHiddenPageThatCannotReachHeraDoesNotReloadUntilHeraAnswers", async () => {
-    const app = page();
-    await app.start(true);
+    const app = await inFront();
     await app.update.heard(NEW);
     serves = null;
     app.setVisible(false); await settle();
@@ -112,7 +116,7 @@ describe("a hidden page (9.3; 2026-12-03)", () => {
     let sheetOpen = true;
     const app = makeApp(b, { served: () => { looks += 1; return Promise.resolve(NEW); }, reload: () => { reloads += 1; },
       screen: () => ({ route: "stream", overRoot: false, sheetOpen }) });
-    await app.start(true);
+    await inFront(app);
     app.setVisible(false);
     await b.clock.advance(HIDDEN_LOOK_MS);
     expect([looks, reloads, app.update.state.get()]).toEqual([2, 0, "ready"]);
@@ -125,10 +129,12 @@ describe("a hidden page (9.3; 2026-12-03)", () => {
   // root, and what it draws anew is under no pointer.
   it("aHiddenPageReloadsWhateverItsRouteAndWhateverStandsOverItsRoot", async () => {
     for (const [route, overRoot] of [["item", true], ["history", false], ["fleet", true], ["health", false], ["settings", false], ["pair", false]] as const) {
-      b = await setUp(); reloads = 0; looks = 0;
-      const app = makeApp(b, { served: () => { looks += 1; return Promise.resolve(NEW); }, reload: () => { reloads += 1; },
+      b = await setUp();
+      let names: string = BUNDLE;
+      const app = makeApp(b, { served: () => { looks += 1; return Promise.resolve(names); }, reload: () => { reloads += 1; },
         screen: () => ({ route, overRoot, sheetOpen: false, typing: false }) });
-      await app.start(true);
+      await inFront(app);
+      names = NEW;
       app.setVisible(false); await settle();
       expect([looks, reloads], route).toEqual([1, 1]);
     }
@@ -139,7 +145,7 @@ describe("a hidden page (9.3; 2026-12-03)", () => {
     let typing = true;
     const app = makeApp(b, { served: () => { looks += 1; return Promise.resolve(NEW); }, reload: () => { reloads += 1; },
       screen: () => ({ route: "history", overRoot: false, sheetOpen: false, typing }) });
-    await app.start(true);
+    await inFront(app);
     app.setVisible(false); await settle();
     expect([looks, reloads, app.update.state.get()]).toEqual([1, 0, "ready"]);
     typing = false;
@@ -150,8 +156,7 @@ describe("a hidden page (9.3; 2026-12-03)", () => {
   // A code that was offered is the page's memory alone, its link having left the address at the page's start: a
   // reload would drop the pairing John began.
   it("aPairingUnderWayKeepsAHiddenPage", async () => {
-    const app = page();
-    await app.start(true);
+    const app = await inFront();
     await app.offerCode("day6-mTEWr8OgGabwfPAjg");
     expect(app.pairing.step.get().name).toBe("ready");
     serves = NEW;
@@ -162,7 +167,7 @@ describe("a hidden page (9.3; 2026-12-03)", () => {
 
   it("a page that is handed no look makes none, and sets no timer for one", async () => {
     const app = makeApp(b);
-    await app.start(true);
+    await app.start(true); await settle();
     const before = b.clock.pending;
     app.setVisible(false); await settle();
     expect(b.clock.pending).toBe(before);
@@ -171,8 +176,7 @@ describe("a hidden page (9.3; 2026-12-03)", () => {
 
 describe("a page that is shown again (9.3; 2026-12-03)", () => {
   it("aPageShownAgainLooksAtOnceAndReloadsBeforeHeCanHaveAPointerOnIt", async () => {
-    const app = page();
-    await app.start(true);
+    const app = await inFront();
     app.setVisible(false); await settle();
     serves = NEW;
     app.setVisible(true); await settle();
@@ -180,8 +184,7 @@ describe("a page that is shown again (9.3; 2026-12-03)", () => {
   });
 
   it("theLooksOfAHiddenPageEndWhenItIsShown", async () => {
-    const app = page();
-    await app.start(true);
+    const app = await inFront();
     app.setVisible(false); await b.clock.advance(HIDDEN_LOOK_MS);
     app.setVisible(true); await settle();
     expect(looks).toBe(3);
@@ -190,8 +193,7 @@ describe("a page that is shown again (9.3; 2026-12-03)", () => {
   });
 
   it("hisFirstInputKeepsThePageHeIsShown", async () => {
-    const app = page();
-    await app.start(true);
+    const app = await inFront();
     app.setVisible(false); await settle();
     serves = NEW;
     // He touches the page as it is shown, before the look has answered.
@@ -205,8 +207,7 @@ describe("a page that is shown again (9.3; 2026-12-03)", () => {
   });
 
   it("aLookThatAnswersAfterTheMomentReloadsNothing", async () => {
-    const app = page();
-    await app.start(true);
+    const app = await inFront();
     app.setVisible(false); await settle();
     serves = NEW;
     let letGo: () => void = () => undefined;
@@ -218,26 +219,94 @@ describe("a page that is shown again (9.3; 2026-12-03)", () => {
   });
 
   it("aPointerThatRestsOnThePageKeepsIt", async () => {
-    const app = page();
-    await app.start(true);
+    const app = await inFront();
     app.setVisible(false); await settle();
     serves = NEW; rests = true;
     app.setVisible(true); await settle();
     expect([looks, reloads, app.update.state.get()]).toEqual([2, 0, "ready"]);
   });
 
-  it("aPageLoadedInFrontReloadsForNothingByItself", async () => {
-    const app = page();
-    await app.start(true);
+  it("aPageLoadedInFrontReloadsForNothingByItselfOnceTheMomentAfterItsLoadIsOver", async () => {
+    const app = await inFront();
     await app.update.heard(NEW); await app.update.moment();
     await b.clock.advance(60_000);
     expect([reloads, looks, app.update.state.get(), await reloadedFor(b.db)]).toEqual([0, 0, "ready", null]);
   });
 
-  it("told that it is visible while it is, the page makes no look", async () => {
+  // A page that was loaded from a worker's kept index, an earlier build's, as it is when hera did not answer the
+  // navigation in time: it looks once at its start, hears, and is loaded anew before he can have a pointer on it.
+  it("aPageLoadedInFrontFromAnEarlierBuildsIndexLooksOnceAndReloadsInTheMomentAfterItsLoad", async () => {
+    serves = NEW;
     const app = page();
-    await app.start(true);
+    await app.start(true); await settle();
+    expect([looks, reloads, app.update.state.get(), await reloadedFor(b.db)]).toEqual([1, 1, "ready", NEW]);
+  });
+
+  it("an input of his in the moment after the load keeps the page he opened, which reads that an update is ready", async () => {
+    serves = NEW;
+    let letGo: () => void = () => undefined;
+    held = new Promise((resolve) => { letGo = resolve; });
+    const app = page();
+    await app.start(true); await settle();
+    app.touched(); letGo(); await settle();
+    expect([looks, reloads, app.update.state.get()]).toEqual([1, 0, "ready"]);
+  });
+
+  // The record holds a page that the reload brought back on the earlier build once more, hera's index and its
+  // word of the bundle disagreeing, or the index kept by a worker again: no page reloads twice for a bundle.
+  it("aPageBroughtBackOnTheEarlierBuildByItsReloadDoesNotReloadAgain", async () => {
+    serves = NEW;
+    await page().start(true); await settle();
+    expect(reloads).toBe(1);
+    await page().start(true); await settle();
+    expect([reloads, looks]).toEqual([1, 2]);
+  });
+
+  it("told that it is visible while it is, the page makes no look", async () => {
+    const app = await inFront();
     app.setVisible(true); await settle();
     expect(looks).toBe(0);
+  });
+});
+
+// The gateway is started anew at every deploy, within a second or two (the
+// fast path): a load made into that gap finds no index, and a page without a
+// worker would be left on the browser's own error. His Reload looks first,
+// and waits for hera to answer.
+describe("John's Reload while hera is being started again (9.3; 2026-12-03)", () => {
+  it("hisReloadGoesAtOnceWhileHeraAnswers", async () => {
+    const app = await inFront();
+    await app.update.reloadAsked();
+    expect([looks, reloads]).toEqual([1, 1]);
+  });
+
+  it("hisReloadWaitsUntilHeraAnswersAgain", async () => {
+    const app = await inFront();
+    serves = null;
+    const asked = app.update.reloadAsked(); await settle();
+    expect([looks, reloads, app.update.busy.get()]).toEqual([1, 0, true]);
+    // hera is gone for two seconds: a look every half second, and no load.
+    await b.clock.advance(2_000);
+    expect([looks, reloads, app.update.busy.get()]).toEqual([5, 0, true]);
+    serves = BUNDLE;
+    await b.clock.advance(500); await asked;
+    expect([looks, reloads, app.update.busy.get()]).toEqual([6, 1, false]);
+  });
+
+  it("hisReloadGoesAllTheSameOnceHeraHasNotAnsweredForTenSeconds", async () => {
+    const app = await inFront();
+    serves = null;
+    const asked = app.update.reloadAsked();
+    await b.clock.advance(REACH_MS - 1_000);
+    expect(reloads).toBe(0);
+    await b.clock.advance(1_000); await asked;
+    expect([reloads, app.update.busy.get(), REACH_MS]).toEqual([1, false, 10_000]);
+  });
+
+  it("a page that is handed no look reloads at his press at once", async () => {
+    const app = makeApp(b, { reload: () => { reloads += 1; } });
+    await app.start(true); await settle();
+    await app.update.reloadAsked();
+    expect(reloads).toBe(1);
   });
 });

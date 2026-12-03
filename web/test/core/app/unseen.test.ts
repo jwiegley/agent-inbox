@@ -13,12 +13,27 @@ function made(rests: () => boolean = () => false): { unseen: Unseen; at: (ms: nu
 }
 
 describe("whether John cannot have a pointer on the page (2026-12-03)", () => {
-  it("aPageLoadedInFrontIsSeenFromItsStart", () => {
-    const { unseen } = made();
+  // A page that was loaded in front has only just been drawn: it has the same moment as one shown again, in which
+  // a page loaded from a worker's kept index, an earlier build's, may still be loaded anew.
+  it("aPageLoadedInFrontHasTheMomentOfOneShownAgain", () => {
+    const { unseen, at } = made();
     // Until its start says how it was loaded, a page counts as hidden: nothing of it has been drawn.
     expect(unseen.now()).toBe(true);
     unseen.began(true);
+    expect(unseen.now()).toBe(true);
+    at(SHOWN_GRACE_MS - 1);
+    expect(unseen.now()).toBe(true);
+    at(SHOWN_GRACE_MS);
     expect(unseen.now()).toBe(false);
+  });
+
+  it("anInputOrARestingPointerEndsTheMomentAfterALoadToo", () => {
+    const touched = made();
+    touched.unseen.began(true); touched.unseen.input();
+    expect(touched.unseen.now()).toBe(false);
+    const rested = made(() => true);
+    rested.unseen.began(true);
+    expect(rested.unseen.now()).toBe(false);
   });
 
   it("aPageLoadedHiddenIsUnseenUntilItIsShown", () => {
@@ -73,7 +88,7 @@ describe("whether John cannot have a pointer on the page (2026-12-03)", () => {
 
   it("toldAgainWhatItWasToldLastChangesNothing", () => {
     const { unseen, at } = made();
-    unseen.began(true);
+    unseen.began(true); unseen.input();
     // Shown while shown is no showing again, and begins no moment.
     unseen.setVisible(true);
     expect(unseen.now()).toBe(false);
