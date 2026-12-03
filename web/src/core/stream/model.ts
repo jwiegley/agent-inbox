@@ -131,11 +131,12 @@ function arrange(items: readonly Item[], counts: Counts | null, health: Health |
   // care about interacting with sessions." What a steward or a conductor says, a chat's line or a notice, is no row
   // of the Inbox; it is read on that steward's or conductor's own screen in the Fleet. A question of theirs that he
   // can answer stays, since a lane or a decision waits on it.
-  // And at about 12:54 PST, after a conductor's chat about a session reached him all the same (its asker is that session,
-  // and only its `source` names the conductor): "Just omit all conductor and steward messages altogether." So nothing
-  // a steward or a conductor asks or says is a row: by its asker or by its source, a question of theirs too, which
-  // an hour before he had kept (J131).
-  const said = (item: Item): boolean => item.asker.conductor !== null || item.asker.steward !== null || item.source === "conductor" || item.source === "steward";
+  // And at about 12:54 PST: "Just omit all conductor and steward messages altogether." So nothing a steward or a
+  // conductor asks or says is a row, a question of theirs too, which an hour before he had kept (J131). They are
+  // known by their asker, which every item of theirs carries (shape/chats.py `shape_conductor_chat`, the `stq:`
+  // questions). NOT by `source`: "conductor" is the wire's name for the gateway's direct route, and every ordinary
+  // session's chat and prose question has it; c93a801b read it as the conductor's and hid them all for 21 minutes.
+  const said = (item: Item): boolean => item.asker.conductor !== null || item.asker.steward !== null;
   const answerable = items.filter((item) => item.stream !== null && !said(item) && (sectionOf(item) === "notices" || item.marks.needs_pane === null));
   // A review whose one button is Submit answers is submitted for him and is no row (submits.ts), unless that failed.
   const submits = answerable.filter((item) => submitOnly(item) !== null && !unsubmitted.has(item.id));
