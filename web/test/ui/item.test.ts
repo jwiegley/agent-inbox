@@ -1137,6 +1137,8 @@ describe("the frame's place for the item (3.2)", () => {
     // The header's first line has even gaps: the asker's button brings no room at its sides. And the bar's count is small and quiet.
     expect(of(".item-head-first > .btn")).toEqual({ "padding-inline": "0" });
     expect(of(".item > .bar > .bar-title")).toEqual({ "font-size": "var(--fs-meta)", "font-weight": "400", "color": "var(--text-muted)" });
+    // On a phone's item page (J116) the bar's parts stand a step closer, which is the room a count of three digits each side needs at 375 wide.
+    expect(of('.app[data-pushed="true"] .item > .bar')).toEqual({ "gap": "var(--s-3)" });
     // A quiet act under the options is in the accent's ink.
     expect(of(".item-escapes .btn--quiet")).toEqual({ "color": "var(--accent)" });
   });
