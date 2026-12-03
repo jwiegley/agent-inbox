@@ -102,7 +102,7 @@ export function FilterForm({ choices, filter, onChange, onDone }: FilterFormProp
           <div class="stream-filter-part" key={part}>
             <label class="field-label" for={id}>{label}</label>
             <select class="field" id={id} data-testid={id} value={String(set === null ? 0 : offered.indexOf(set) + 1)} disabled={offered.length === 0 ? true : undefined} onChange={choose}>
-              <option value="0" />
+              <option value="0">{L.any}</option>
               {offered.map((value, index) => <option key={value} value={String(index + 1)}>{word(value)}</option>)}
             </select>
           </div>

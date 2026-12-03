@@ -13,7 +13,9 @@
 // is never judged. Return in the field of a new reply adds it, as Add does:
 // the two are a form of that one field, whose submission the page keeps. A
 // row is keyed by its place, so a field is the same element whatever reply
-// stands in it. A function of its props, which calls no hook.
+// stands in it. Each field is named by its place, the new reply's by its own
+// name, and a row's three buttons, named alike on every row, are each
+// described by their row's field. A function of its props, which calls no hook.
 import type { VNode } from "preact";
 import * as L from "../../core/lines";
 import type { RepliesDrawn } from "../../core/settings/screen";
@@ -43,6 +45,12 @@ export interface QuickRepliesProps {
 const LABEL_ID = "quick-replies-label";
 const STATUS_ID = "quick-replies-status";
 
+// The id of the field of the row at a place, by which the row's three buttons say which reply they move or remove:
+// the three are named alike on every row, and a field that says more of a button says its text.
+function fieldId(index: number): string {
+  return "quick-reply-" + String(index);
+}
+
 export function QuickReplies({ drawn, onTyped, onEntered, onAdd, onRowTyped, onRowChanged, onMove, onRemove }: QuickRepliesProps): VNode {
   // The rows' wait is their settle time and nothing else (core/settings/screen.ts): its buttons take no press, and are drawn as ready.
   const wait: Busy = drawn.waits && "settling";
@@ -52,14 +60,15 @@ export function QuickReplies({ drawn, onTyped, onEntered, onAdd, onRowTyped, onR
       <ul class="settings-replies">
         {drawn.rows.map((row) => (
           <li class="edit-row" key={row.index} data-testid="reply-row" data-index={row.index}>
-            <input class="field" type="text" data-testid="reply-field" aria-label={L.quickReplies} value={row.text}
+            <input class="field" type="text" id={fieldId(row.index)} data-testid="reply-field" aria-label={L.quickReplyAt(row.index + 1)} value={row.text}
               onInput={(event) => onRowTyped(row.index, event.currentTarget.value)} onChange={(event) => onRowChanged(row.index, event.currentTarget.value)} />
             {/* The first reply does not move up, nor the last down: that button is disabled, and never waits. */}
-            <Button variants={["icon", "quiet"]} icon="up" name={L.moveUp} testid="reply-up" disabled={row.first} busy={!row.first && wait}
+            <Button variants={["icon", "quiet"]} icon="up" name={L.moveUp} testid="reply-up" describedBy={fieldId(row.index)} disabled={row.first} busy={!row.first && wait}
               onClick={(event) => onMove(row.index, true, event.detail)} />
-            <Button variants={["icon", "quiet"]} icon="down" name={L.moveDown} testid="reply-down" disabled={row.last} busy={!row.last && wait}
+            <Button variants={["icon", "quiet"]} icon="down" name={L.moveDown} testid="reply-down" describedBy={fieldId(row.index)} disabled={row.last} busy={!row.last && wait}
               onClick={(event) => onMove(row.index, false, event.detail)} />
-            <Button variants={["icon", "quiet"]} icon="close" name={L.remove} testid="reply-remove" busy={wait} onClick={(event) => onRemove(row.index, event.detail)} />
+            <Button variants={["icon", "quiet"]} icon="close" name={L.remove} testid="reply-remove" describedBy={fieldId(row.index)} busy={wait}
+              onClick={(event) => onRemove(row.index, event.detail)} />
           </li>
         ))}
       </ul>
@@ -67,7 +76,7 @@ export function QuickReplies({ drawn, onTyped, onEntered, onAdd, onRowTyped, onR
         event.preventDefault();
         onEntered();
       }}>
-        <input class="field" type="text" data-testid="reply-new" aria-label={L.add} aria-describedby={STATUS_ID} value={drawn.fresh}
+        <input class="field" type="text" data-testid="reply-new" aria-label={L.newQuickReply} aria-describedby={STATUS_ID} enterkeyhint="done" value={drawn.fresh}
           onInput={(event) => onTyped(event.currentTarget.value)} />
         <Button testid="reply-add" busy={wait} onClick={(event) => onAdd(event.detail)}>{L.add}</Button>
       </form>

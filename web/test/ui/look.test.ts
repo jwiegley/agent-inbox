@@ -551,6 +551,9 @@ describe("the pairing screens (4.3 to 4.5)", () => {
     expect(unpaired).toContain('<p data-testid="unpaired">{L.notPaired}</p>');
     expect(unpaired).toMatch(/<label class="field-label" for=\{FIELD_ID\}>\s*\{L\.pasteHint\}\s*<\/label>\s*<input\s+ref=\{field\}\s+class="field"\s+id=\{FIELD_ID\}\s+data-testid="pair-paste"\s+type="text"/);
     expect(unpaired.match(/<input\b/g)).toHaveLength(1);
+    // A one-time code is nothing for the browser to remember, to capitalise, to check or, on a phone, to correct; and Return in the field, which
+    // reads the code, says on a phone's keyboard that it goes on (audit 2, row 14).
+    expect(unpaired).toMatch(/autocomplete="off"\s+autocorrect="off"\s+autocapitalize="none"\s+spellcheck=\{false\}\s+enterkeyhint="go"/);
   });
 
   // Over a paired page that asked to be paired again (J51; the plan's

@@ -62,6 +62,10 @@ const constants: [string, string][] = [
   ["keysPane", "Terminal view"],
   ["quickReplies", "Quick replies"],
   ["add", "Add"],
+  // The audit of 2026-12-02 against the web guidance (its second part, rows 15 and 16): two names of controls that had none of their own. The
+  // words are this client's, to be entered in C11.7 with the ruling.
+  ["any", "Any"],
+  ["newQuickReply", "New quick reply"],
   ["remove", "Remove"],
   ["moveUp", "Move up"],
   ["moveDown", "Move down"],
@@ -324,6 +328,7 @@ describe("the lines this client composes", () => {
     expect([L.healthBadgeUnit(1), L.healthBadgeUnit(2), L.healthBadgeUnit(0)]).toEqual(["device alarm", "device alarms", "device alarms"]);
     expect(L.armed("Yes, allow once")).toBe("Armed: Yes, allow once. Return to confirm.");
     expect([L.quickRepliesCount(0), L.quickRepliesCount(12)]).toEqual(["0 of 12", "12 of 12"]);
+    expect([L.quickReplyAt(1), L.quickReplyAt(12)]).toEqual(["Quick reply 1", "Quick reply 12"]);
     expect(L.quickReplyTooLong(41)).toBe("Not added: at most 40 characters, this one has 41.");
   });
 

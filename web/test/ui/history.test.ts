@@ -202,6 +202,8 @@ describe("the History's list (S5.4; section 8)", () => {
     // The browser is told to keep, complete and check nothing of the words (W5's fix wave, X16), as the palette's field and the pairing's are:
     // without it an engine may save the field's value with the entry it keeps for a tab's restore, beyond the page's own stores and every purge.
     expect([field.props.autocomplete, field.props.autocapitalize, field.props.spellcheck]).toEqual(["off", "off", false]);
+    // Nor to correct them, which a phone does by a word of its own (audit 2, row 14): what is searched for is a name as often as a word.
+    expect(field.props.autocorrect).toBe("off");
     (field.props.onInput as (event: unknown) => void)({ currentTarget: { value: " nix-" } });
     expect(noted.typed).toEqual([" nix-"]);
     // John's words are in the field's value and nowhere else on the page: no other element, and no other attribute, holds them.
