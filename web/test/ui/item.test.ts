@@ -1194,7 +1194,9 @@ describe("the frame's place for the item (3.2)", () => {
     expect(rules(sheet).find((rule) => rule.selector === behind + " > .foot-band")?.decls).toEqual({ "grid-row": "4" });
     // The panel and what is laid over it share the one cell, each by its row and its column: a part that named the row alone would be
     // placed in a column of its own beside the other.
-    expect(rules(sheet).find((rule) => rule.selector === behind + " > .panel")?.decls).toEqual({ "grid-area": "3 / 1", "min-height": "0", "overflow-y": "auto", "overscroll-behavior": "contain" });
+    // And it brings no rule under itself there (J121 rules the panel off under itself): it reaches down to the band, whose own rule is the one under it, and two would stand as one heavier rule.
+    expect(rules(sheet).find((rule) => rule.selector === behind + " > .panel")?.decls).toEqual({ "grid-area": "3 / 1", "min-height": "0", "overflow-y": "auto", "overscroll-behavior": "contain", "border-bottom": "0" });
+    expect(decl(readText("src/styles/base.css"), ".foot-band", "border-top")).toBe("1px solid var(--line)");
     expect(rules(sheet).find((rule) => rule.selector === behind + " > .laid-over")?.decls).toEqual({ "grid-area": "3 / 1", "align-self": "start" });
     // No rule of the item's places a strip any more: the strip is the band's.
     expect(rules(sheet).filter((rule) => /\.strip(?![\w-])/.test(rule.selector)).map((rule) => rule.selector)).toEqual([]);

@@ -589,11 +589,16 @@
   display: none;
 }
 
+/* The panel has the pane down to the foot band there, whose own rule is the
+   rule under it: the panel brings none of its own, or the two would stand
+   one on the other as one heavier rule (J121, where the panel is ruled off
+   under itself). */
 .item[data-context-behind="true"] > .panel {
   grid-area: 3 / 1;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  border-bottom: 0;
 }
 
 /* What is laid over the panel: in the panel's own cell, at its top. It says
