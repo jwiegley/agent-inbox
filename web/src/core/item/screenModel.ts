@@ -167,6 +167,7 @@ import type { InboxSession } from "../app/session";
 import { sameServedDigest } from "../digest";
 import { endOfStream, openAgain, tryingAgain } from "../lines";
 import type { AnswerPath } from "../net/endpoints";
+import { REST_MS } from "../stream/stillness";
 import { cameBack, submitOnly } from "../stream/submits";
 
 // How long a form's step he answered stands while its next step has not come: hera serves one within 4 to 9 s where there is one.
@@ -358,6 +359,8 @@ export class ItemScreenModel {
   #stepping: string | null = null;
   // When he answered that step, by the screen's clock.
   #steppingSince = 0;
+  // The form whose next step the screen drew in place of the one he answered, and when (`#waiting`); null before any.
+  #stepped: { id: string; at: number } | null = null;
   // The item on screen that John made a write on and that stands for it: a form's question he answered, and the item a sheet's Send is out for.
   #stood: string | null = null;
   // The item a text sheet's Send is out for, from its press until the screen says what the Send came to (`sheetSending`).
@@ -492,6 +495,7 @@ export class ItemScreenModel {
         this.#stood = null;
         this.#armed = null;
         if (this.#answered === id) this.#answered = null;
+        this.#stepped = { id: item.id, at: this.#deps.now() };
       }
       screen = shownScreen({ item, version: version.item, nowMs: this.#deps.now(), timeZone: this.#deps.timeZone, size: this.#deps.size(),
         local: this.#session.local.get(), offline: !live, about: this.#aboutOf(item, live && !idle) });
@@ -537,7 +541,8 @@ export class ItemScreenModel {
     this.#free = id !== null && !marks.sending.has(id) && !marks.queued.has(id) ? id : null;
     // The view is made anew once the wait has had its time: by one timer, which is set again while the wait still runs.
     if (waits && this.#settling === null) {
-      const left = Math.max(0, this.#changedAt + SETTLE_MS - this.#deps.now());
+      const stepped = this.#stepped !== null && this.#stepped.id === id ? this.#stepped.at + REST_MS : 0;
+      const left = Math.max(0, Math.max(this.#changedAt + SETTLE_MS, stepped) - this.#deps.now());
       this.#settling = { id: this.#deps.setTimeout(() => {
         this.#settling = null;
         this.refresh();
@@ -634,10 +639,21 @@ export class ItemScreenModel {
   // changed less than SETTLE_MS ago by the page's clock. A clock that reads
   // before the change was set back: the wait begins anew from what it reads
   // now, so that it never lasts longer than its time.
+  //
+  // And a form's next step, drawn in place of the one he answered, waits
+  // REST_MS from its drawing, the list's time for a row that came under a
+  // pointer at rest by another hand (stream/stillness.ts): its buttons come
+  // by themselves, seconds after his press, where the others stood, and a
+  // press 300 ms later was aimed before he could have read them (the
+  // browser run of 2026-12-03: a press at rest 292 ms after the second
+  // question was drawn answered it; the lead's ruling of that day).
   #waiting(): boolean {
     const now = this.#deps.now();
     if (now < this.#changedAt) this.#changedAt = now;
-    return now - this.#changedAt < SETTLE_MS;
+    const stepped = this.#stepped;
+    if (stepped !== null && (stepped.id !== this.#pager.current || now - stepped.at >= REST_MS)) this.#stepped = null;
+    else if (stepped !== null && now < stepped.at) stepped.at = now;
+    return now - this.#changedAt < SETTLE_MS || this.#stepped !== null;
   }
 
   // A tap or a click on the labelled button of the option `key` (S6.7): it
