@@ -1118,6 +1118,55 @@ time {
   }
 }
 
+/* A range (4.5): the hold's. The page draws its two parts itself, on the
+   tokens, since each engine's own slider differs from the other's and from
+   the page: a track in the boundary's colour, which is 3:1 on every ground,
+   and a round thumb, as large as an icon, in the accent. The input itself
+   is the room a press lands in, and draws nothing; its height is its
+   screen's sheet's. The parts are the engines' own pseudo-elements, WebKit's
+   and Firefox's, each in a rule of its own: a list with a name an engine
+   does not know would void the whole rule. WebKit's thumb is centred on the
+   track by its margin, half of what it is taller by; Firefox centres its
+   own. No part of the track is filled: WebKit has no part for it, and what
+   would stand in for one is a style set from script. Nothing here names an
+   outline, so the focus ring is the page's own. */
+.range {
+  appearance: none;
+  padding: 0;
+  border: 0;
+  background-color: transparent;
+}
+
+.range::-webkit-slider-runnable-track {
+  height: 0.25rem;
+  border-radius: var(--r-pill);
+  background-color: var(--line-strong);
+}
+
+.range::-webkit-slider-thumb {
+  appearance: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin-top: -0.5rem;
+  border: 0;
+  border-radius: var(--r-pill);
+  background-color: var(--accent);
+}
+
+.range::-moz-range-track {
+  height: 0.25rem;
+  border-radius: var(--r-pill);
+  background-color: var(--line-strong);
+}
+
+.range::-moz-range-thumb {
+  width: 1.25rem;
+  height: 1.25rem;
+  border: 0;
+  border-radius: var(--r-pill);
+  background-color: var(--accent);
+}
+
 /* A row of the quick replies' editor (8): a field, and after it its icon
    buttons. The field takes what the buttons leave. */
 .edit-row {

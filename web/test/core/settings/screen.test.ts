@@ -35,7 +35,7 @@ const SHOWN: SettingsShown = { settings: DEFAULT_SETTINGS, roster: ROSTER, ownDe
 describe("Settings' screen as one value (section 8)", () => {
   it("theScreenIsTheSettingsTheRosterTheStorageThePathAndTheHint", () => {
     expect(settingsScreen(SHOWN)).toEqual({
-      hold: { value: "3", line: "Hold 3 s", doubled: false },
+      hold: { value: "3", line: "Hold 3 s", said: "3 s", doubled: false },
       swipe: { value: "automatic", choices: [{ value: "on", label: "On" }, { value: "off", label: "Off" }, { value: "automatic", label: "Automatic" }],
         footer: "A full swipe still marks a notice read or a chat done for now.", trip: null },
       devices: [
@@ -54,7 +54,7 @@ describe("Settings' screen as one value (section 8)", () => {
 
   it("theHoldAndTheFullSwipeAreJohnsSettingsAsTheyStand", () => {
     const screen = settingsScreen({ ...SHOWN, settings: { ...TRIPPED, hold_seconds: 0, double_hold: true } });
-    expect(screen.hold).toEqual({ value: "0", line: "Hold 0 s", doubled: true });
+    expect(screen.hold).toEqual({ value: "0", line: "Hold 0 s", said: "0 s", doubled: true });
     expect([screen.swipe!.value, screen.swipe!.trip]).toEqual(["automatic", "Full swipe turned off: 2 of 60 corrected"]);
     // Under `on` and `off` a trip kept beside them says nothing.
     for (const full_swipe of ["on", "off"] as const) {

@@ -59,8 +59,9 @@ export interface SettingsShown {
   timeZone: string;
 }
 
-// The hold: the range's value, its line, which names the range too, and whether the hold is doubled.
-export interface HoldSetting { value: string; line: string; doubled: boolean }
+// The hold: the range's value, its line, which names the range too, the value as the range says it to a reader's software, with its unit, and
+// whether the hold is doubled.
+export interface HoldSetting { value: string; line: string; said: string; doubled: boolean }
 
 // The full swipe: the choice in force, the three with their words, the footer, and why it turned off, or null.
 export interface SwipeSetting { value: FullSwipe; choices: readonly { value: FullSwipe; label: string }[]; footer: string; trip: string | null }
@@ -83,7 +84,8 @@ export interface SettingsScreenModel {
 export function settingsScreen(shown: SettingsShown): SettingsScreenModel {
   const { settings, roster, ownDeviceId, persistent } = shown;
   return {
-    hold: settings === null ? null : { value: String(settings.hold_seconds), line: L.hold(settings.hold_seconds), doubled: settings.double_hold },
+    hold: settings === null ? null : { value: String(settings.hold_seconds), line: L.hold(settings.hold_seconds), said: L.seconds(settings.hold_seconds),
+      doubled: settings.double_hold },
     swipe: settings === null ? null : { value: settings.full_swipe, choices: FULL_SWIPES.map((value) => ({ value, label: L.fullSwipeSetting(value) })),
       footer: L.fullSwipeFooter, trip: fullSwipeTripLine(settings) },
     devices: roster === null || ownDeviceId === null ? null : deviceRows(roster, ownDeviceId, shown.nowMs, shown.timeZone),
