@@ -18,7 +18,7 @@
   flex: 1;
   min-width: 0;
   display: grid;
-  grid-template-columns: 6.5rem minmax(0, 1fr);
+  grid-template-columns: var(--col-kind) minmax(0, 1fr);
   column-gap: var(--s-4);
   row-gap: var(--s-2);
   align-items: baseline;
@@ -156,12 +156,12 @@
   display: inline-flex;
   align-items: center;
   gap: var(--s-3);
-  min-height: 2.75rem;
+  min-height: var(--control-min);
 }
 
 .stream-pick {
   justify-content: center;
-  min-width: 2.75rem;
+  min-width: var(--control-min);
 }
 
 /* While notices are picked, a notice's row is its checkbox and then its
@@ -206,7 +206,7 @@
   flex-wrap: wrap;
   gap: var(--s-4);
   padding-block-start: var(--s-3);
-  padding-inline: calc(6.5rem + var(--s-4) + var(--s-5)) var(--s-5);
+  padding-inline: calc(var(--col-kind) + var(--s-4) + var(--row-pad-inline)) var(--row-pad-inline);
 }
 
 .row-options > .btn {
@@ -220,7 +220,7 @@
    press on them is no answer. */
 .row-listed {
   padding-block-start: var(--s-3);
-  padding-inline: calc(6.5rem + var(--s-4) + var(--s-5)) var(--s-5);
+  padding-inline: calc(var(--col-kind) + var(--s-4) + var(--row-pad-inline)) var(--row-pad-inline);
   overflow-wrap: anywhere;
 }
 
@@ -235,7 +235,7 @@
 .stream .row-actions {
   flex-wrap: wrap;
   justify-content: flex-end;
-  max-width: calc(100% - var(--s-5) - var(--s-5));
+  max-width: calc(100% - var(--row-pad-inline) - var(--row-pad-inline));
 }
 
 /* What a swipe leaves at the edge of the row it came from (S5.6): while the
@@ -333,8 +333,8 @@
 /* A row's menu hangs under the row's own buttons, at the row's end. */
 .row > .menu {
   position: absolute;
-  top: calc(var(--s-4) + 2.75rem);
-  inset-inline-end: var(--s-5);
+  top: calc(var(--row-pad-block) + var(--control-min));
+  inset-inline-end: var(--row-pad-inline);
 }
 
 /* Where the list's scroller would cut it at its foot, it hangs above those

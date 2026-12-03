@@ -168,8 +168,8 @@ describe("Health's view (section 8; C10.1)", () => {
     expect(Reload({ testid: "health-reload", offered: false, busy: false, onReload: () => undefined })).toBeNull();
     // The row is a control's least height, whatever it holds; and no rule gives it another under a condition.
     const laid = rules(readText("src/styles/health.css")).filter((rule) => /\.health-reload(?![\w-])/.test(rule.selector));
-    expect(laid.map((rule) => [rule.selector, rule.media, rule.decls])).toEqual([[".health-reload", null, { "min-height": "2.75rem" }]]);
-    expect(decl(readText("src/styles/base.css"), ".btn", "min-height")).toBe("2.75rem");
+    expect(laid.map((rule) => [rule.selector, rule.media, rule.decls])).toEqual([[".health-reload", null, { "min-height": "var(--control-min)" }]]);
+    expect(decl(readText("src/styles/base.css"), ".btn", "min-height")).toBe("var(--control-min)");
   });
 
   // The ruling on Task 17's finding (2026-11-24), built by the fix wave's Task 55 (Review Focus 4). Health's own line
@@ -193,9 +193,9 @@ describe("Health's view (section 8; C10.1)", () => {
     // The room: two lines of the page's type, whose line height is the base's, in a detail under 28rem wide alone.
     const sheet = readText("src/styles/health.css");
     const laid = rules(sheet).filter((rule) => /\.health-freshness(?![\w-])/.test(rule.selector));
-    expect(laid.map((rule) => [rule.selector, rule.media, rule.decls])).toEqual([[".health-freshness", null, { "min-height": "calc(2 * 1.45em)" }],
+    expect(laid.map((rule) => [rule.selector, rule.media, rule.decls])).toEqual([[".health-freshness", null, { "min-height": "calc(2 * var(--lh-ui) * 1em)" }],
       [".health-freshness", "@container detail (min-width: 28rem)", { "min-height": "0" }]]);
-    expect(decl(readText("src/styles/base.css"), "body", "line-height")).toBe("1.45");
+    expect(decl(readText("src/styles/base.css"), "body", "line-height")).toBe("var(--lh-ui)");
     // The screen hands core the count as the app keeps it.
     expect(readText("src/ui/health/HealthScreen.tsx")).toContain("unreadable: signalOf(app.unreadable).value,");
   });
@@ -512,7 +512,7 @@ describe("Health's sheet (section 8; the addendum, 12.2)", () => {
   });
 
   it("theScreenIsOneColumnOfReadingWhoseLongWordsBreak", () => {
-    expectDecls(sheet, ".health", { "display": "grid", "grid-template-columns": "minmax(0, 1fr)", "max-width": "var(--w-read)", "overflow-wrap": "anywhere" });
+    expectDecls(sheet, ".health", { "display": "grid", "grid-template-columns": "minmax(0, 1fr)", "max-width": "var(--measure)", "overflow-wrap": "anywhere" });
     // The line whole: nothing of the sheet holds it, or anything of the screen, to one line or cuts it.
     for (const rule of rules(sheet))
       for (const property of ["white-space", "text-overflow", "overflow", "-webkit-line-clamp"]) expect(rule.decls[property], rule.selector + " { " + property + " }").toBeUndefined();

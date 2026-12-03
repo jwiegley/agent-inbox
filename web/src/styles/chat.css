@@ -239,8 +239,8 @@
    rows it needs, and is cut nowhere. */
 .chat-line {
   flex: none;
-  min-height: 1.45em;
-  line-height: 1.45;
+  min-height: calc(var(--lh-ui) * 1em);
+  line-height: var(--lh-ui);
   overflow-wrap: anywhere;
 }
 
@@ -249,7 +249,7 @@
    of what needs John. */
 .chat-standing {
   flex: none;
-  line-height: 1.45;
+  line-height: var(--lh-ui);
   color: var(--attention);
   overflow-wrap: anywhere;
 }

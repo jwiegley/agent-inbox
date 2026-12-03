@@ -62,14 +62,14 @@ function namesATextControl(selector: string): boolean {
 
 // The rules that would set a field in type smaller than 1rem (2.3, 4.5),
 // each as its selector, its media and its declaration: a rule of the class
-// `field` whose size of type is not `var(--fs-4)`, and a rule of an element
+// `field` whose size of type is not `var(--fs-read)`, and a rule of an element
 // that takes text whose size is under it. At 1rem iOS does not zoom on focus.
 function smallFields(css: string): string[] {
   const faults: string[] = [];
   for (const rule of rules(css)) {
     const size = rule.decls["font-size"];
     if (size === undefined) continue;
-    const held = namesTheField(rule.selector) ? size === "var(--fs-4)" : namesATextControl(rule.selector) ? /^var\(--fs-[456]\)$/.test(size) : true;
+    const held = namesTheField(rule.selector) ? size === "var(--fs-read)" : namesATextControl(rule.selector) ? /^var\(--fs-(?:read|title|display)\)$/.test(size) : true;
     if (!held) faults.push(rule.selector + (rule.media === null ? "" : " " + rule.media) + " { font-size: " + size + " }");
   }
   return faults;
@@ -99,23 +99,23 @@ describe("the readers of this file, on planted text", () => {
   });
 
   it("aFieldInSmallerTypeIsAFaultAtAnyWidth", () => {
-    for (const ok of [".field { font-size: var(--fs-4); }", ".field { color: var(--text); }", ".field-label { font-size: var(--fs-2); }", ".field-status { font-size: var(--fs-2); }",
-      "@media (min-width: 43.75em) { .field { font-size: var(--fs-4); } }", "input { font-size: var(--fs-4); }", "textarea { font-size: var(--fs-5); }", "input { font: inherit; }",
-      ".input-like { font-size: var(--fs-1); }", "#select { font-size: var(--fs-1); }", ".btn { font-size: var(--fs-3); }"])
+    for (const ok of [".field { font-size: var(--fs-read); }", ".field { color: var(--text); }", ".field-label { font-size: var(--fs-meta); }", ".field-status { font-size: var(--fs-meta); }",
+      "@media (min-width: 43.75em) { .field { font-size: var(--fs-read); } }", "input { font-size: var(--fs-read); }", "textarea { font-size: var(--fs-title); }", "input { font: inherit; }",
+      ".input-like { font-size: var(--fs-meta); }", "#select { font-size: var(--fs-meta); }", ".btn { font-size: var(--fs-ui); }"])
       expect(smallFields(ok), ok).toEqual([]);
     for (const [bad, fault] of [
-      [".field { font-size: var(--fs-3); }", ".field { font-size: var(--fs-3) }"],
-      [".field { font-size: var(--fs-5); }", ".field { font-size: var(--fs-5) }"],
+      [".field { font-size: var(--fs-ui); }", ".field { font-size: var(--fs-ui) }"],
+      [".field { font-size: var(--fs-title); }", ".field { font-size: var(--fs-title) }"],
       [".field { font-size: inherit; }", ".field { font-size: inherit }"],
-      [".edit-row > .field { font-size: var(--fs-2); }", ".edit-row > .field { font-size: var(--fs-2) }"],
-      ["textarea.field { font-size: var(--fs-3); }", "textarea.field { font-size: var(--fs-3) }"],
-      ["@media (min-width: 43.75em) { .field { font-size: var(--fs-3); } }", ".field (min-width: 43.75em) { font-size: var(--fs-3) }"],
-      ["@media (min-width: 68.75em) { .pair .field:disabled { font-size: var(--fs-1); } }", ".pair .field:disabled (min-width: 68.75em) { font-size: var(--fs-1) }"],
-      ["input { font-size: var(--fs-3); }", "input { font-size: var(--fs-3) }"],
-      ["textarea { font-size: var(--fs-2); }", "textarea { font-size: var(--fs-2) }"],
+      [".edit-row > .field { font-size: var(--fs-meta); }", ".edit-row > .field { font-size: var(--fs-meta) }"],
+      ["textarea.field { font-size: var(--fs-ui); }", "textarea.field { font-size: var(--fs-ui) }"],
+      ["@media (min-width: 43.75em) { .field { font-size: var(--fs-ui); } }", ".field (min-width: 43.75em) { font-size: var(--fs-ui) }"],
+      ["@media (min-width: 68.75em) { .pair .field:disabled { font-size: var(--fs-meta); } }", ".pair .field:disabled (min-width: 68.75em) { font-size: var(--fs-meta) }"],
+      ["input { font-size: var(--fs-ui); }", "input { font-size: var(--fs-ui) }"],
+      ["textarea { font-size: var(--fs-meta); }", "textarea { font-size: var(--fs-meta) }"],
       ["select { font-size: inherit; }", "select { font-size: inherit }"],
-      ['.pair input[type="text"] { font-size: var(--fs-1); }', '.pair input[type="text"] { font-size: var(--fs-1) }'],
-      ["@media (min-width: 43.75em) { button, input { font-size: var(--fs-3); } }", "input (min-width: 43.75em) { font-size: var(--fs-3) }"],
+      ['.pair input[type="text"] { font-size: var(--fs-meta); }', '.pair input[type="text"] { font-size: var(--fs-meta) }'],
+      ["@media (min-width: 43.75em) { button, input { font-size: var(--fs-ui); } }", "input (min-width: 43.75em) { font-size: var(--fs-ui) }"],
     ] as const)
       expect(smallFields(bad), bad).toEqual([fault]);
   });
@@ -139,19 +139,18 @@ describe("base.css", () => {
     ]);
     expectDecls(base, "body", {
       "height": "100%", "overflow": "hidden", "margin": "0", "background-color": "var(--bg)", "color": "var(--text)",
-      "font-family": "var(--font-ui)", "font-size": "var(--fs-3)", "line-height": "1.45", "font-weight": "400",
+      "font-family": "var(--font-ui)", "font-size": "var(--fs-ui)", "line-height": "var(--lh-ui)", "font-weight": "400",
     });
     expectDecls(base, ":focus-visible", { "outline": "2px solid var(--accent)", "outline-offset": "-2px" });
-    expectDecls(base, ".label", {
-      "font-size": "var(--fs-2)", "font-weight": "600", "letter-spacing": "0.04em", "text-transform": "uppercase",
-      "color": "var(--text-muted)", "line-height": "1.3",
-    });
-    expectDecls(base, ".display", {
-      "font-family": "var(--font-display)", "font-weight": "700", "text-transform": "uppercase", "letter-spacing": "0.08em",
-      "line-height": "1.3", "color": "var(--text-strong)",
-    });
+    expectDecls(base, ".label", { "font-size": "var(--fs-meta)", "font-weight": "600", "color": "var(--text-muted)", "line-height": "var(--lh-tight)" });
+    expectDecls(base, ".display", { "font-weight": "700", "line-height": "var(--lh-tight)", "color": "var(--text-strong)" });
+    // The Agenda look's plan, stage 2 (audit 3, row 6): no rule of any sheet sets a text in capitals or tracks it. A label is told by its size, its weight and its
+    // quiet colour, and reads in the case it was written in.
+    for (const file of listFiles("src/styles").filter((name) => name.endsWith(".css")))
+      for (const rule of rules(readText("src/styles/" + file)))
+        for (const property of ["text-transform", "letter-spacing", "font-variant-caps"]) expect(rule.decls[property], file + " " + rule.selector + " { " + property + " }").toBeUndefined();
     expectDecls(base, ".num", { "font-variant-numeric": "tabular-nums", "text-align": "end" });
-    expectDecls(base, ".mono", { "font-family": "var(--font-mono)", "font-size": "var(--fs-2)" });
+    expectDecls(base, ".mono", { "font-family": "var(--font-mono)", "font-size": "var(--fs-meta)" });
     expectDecls(base, "time", { "font-variant-numeric": "tabular-nums" });
     expectDecls(base, ".vh", {
       "position": "absolute", "width": "1px", "height": "1px", "overflow": "hidden", "clip-path": "inset(50%)", "white-space": "nowrap",
@@ -198,7 +197,7 @@ describe("base.css", () => {
     const RAIL = "(min-width: 43.75em)", SIDE = "(min-width: 68.75em)";
     expectDecls(base, ".badge", {
       "display": "inline-flex", "align-items": "center", "justify-content": "center", "min-width": "1.25rem", "height": "1.25rem",
-      "padding": "0 var(--s-3)", "border-radius": "var(--r-pill)", "font-size": "var(--fs-1)", "font-weight": "600", "line-height": "1",
+      "padding": "0 var(--s-3)", "border-radius": "var(--r-pill)", "font-size": "var(--fs-meta)", "font-weight": "600", "line-height": "1",
       "font-variant-numeric": "tabular-nums",
     });
     expectDecls(base, '.badge[data-tone="attention"]', { "background-color": "var(--attention)", "color": "var(--on-accent)" });
@@ -209,12 +208,12 @@ describe("base.css", () => {
     });
     expectDecls(base, ':root[data-keyboard="open"] .nav', { "display": "none" });
     expectDecls(base, ".nav-brand", { "display": "none" });
-    expectDecls(base, ".nav-brand-name", { "display": "none", "font-size": "var(--fs-3)" });
+    expectDecls(base, ".nav-brand-name", { "display": "none", "font-size": "var(--fs-ui)" });
     expectDecls(base, ".nav-list", { "display": "flex", "flex": "1", "margin": "0", "padding": "0", "list-style": "none" });
     expectDecls(base, ".nav-item", { "flex": "1", "position": "relative" });
     expectDecls(base, ".nav-entry", {
       "display": "flex", "flex-direction": "column", "align-items": "center", "justify-content": "center", "min-height": "3.25rem",
-      "font-size": "var(--fs-1)", "text-decoration": "none", "border-radius": "var(--r-2)", "color": "var(--text)",
+      "font-size": "var(--fs-meta)", "text-decoration": "none", "border-radius": "var(--r-2)", "color": "var(--text)",
     });
     expectDecls(base, ".nav-entry .icon", { "color": "var(--accent)" });
     expectDecls(base, '.nav-entry[aria-current="page"]', {
@@ -235,7 +234,7 @@ describe("base.css", () => {
 
     expectDecls(base, ".nav-brand-name", { "display": "inline" }, SIDE);
     expectDecls(base, ".nav-entry", {
-      "flex-direction": "row", "justify-content": "flex-start", "gap": "var(--s-4)", "min-height": "2.75rem", "padding": "0 var(--s-5)", "font-size": "var(--fs-3)",
+      "flex-direction": "row", "justify-content": "flex-start", "gap": "var(--s-4)", "min-height": "var(--control-min)", "padding": "0 var(--s-5)", "font-size": "var(--fs-ui)",
     }, SIDE);
     expectDecls(base, ".nav .badge", { "top": "50%", "inset-inline-start": "auto", "inset-inline-end": "var(--s-5)", "translate": "0 -50%" }, SIDE);
 
@@ -276,16 +275,16 @@ describe("base.css", () => {
       "padding-inline": "max(var(--s-5), env(safe-area-inset-left)) max(var(--s-5), env(safe-area-inset-right))", "z-index": "var(--z-bar)",
     });
     expectDecls(base, ".bar-title", {
-      "font-size": "var(--fs-5)", "font-weight": "600", "color": "var(--text-strong)", "white-space": "nowrap", "overflow": "hidden", "text-overflow": "ellipsis",
+      "font-size": "var(--fs-title)", "font-weight": "600", "color": "var(--text-strong)", "white-space": "nowrap", "overflow": "hidden", "text-overflow": "ellipsis",
     });
     expectDecls(base, ".root-title", { "flex": "1", "min-width": "0" });
     expectDecls(base, ".root-title .display", {
-      "font-size": "var(--fs-6)", "text-shadow": "0 0 0.625rem light-dark(transparent, color-mix(in srgb, var(--accent) 45%, transparent))",
+      "font-size": "var(--fs-display)", "text-shadow": "0 0 0.625rem light-dark(transparent, color-mix(in srgb, var(--accent) 45%, transparent))",
     });
-    expectDecls(base, ".root-title-rest", { "font-size": "var(--fs-3)", "font-weight": "400", "color": "var(--text-muted)", "font-variant-numeric": "tabular-nums" });
-    expectDecls(base, ".freshness", { "flex": "none", "font-size": "var(--fs-2)", "color": "var(--text-muted)", "font-variant-numeric": "tabular-nums" });
+    expectDecls(base, ".root-title-rest", { "font-size": "var(--fs-ui)", "font-weight": "400", "color": "var(--text-muted)", "font-variant-numeric": "tabular-nums" });
+    expectDecls(base, ".freshness", { "flex": "none", "font-size": "var(--fs-meta)", "color": "var(--text-muted)", "font-variant-numeric": "tabular-nums" });
     // On a paired page the whole line is the control that opens Health, an anchor (4.10; the pre-flight's F10): as tall as a control, and not underlined.
-    expectDecls(base, ".freshness", { "min-height": "2.75rem", "text-decoration": "none" });
+    expectDecls(base, ".freshness", { "min-height": "var(--control-min)", "text-decoration": "none" });
     expectDecls(base, ".freshness-dot", { "width": "0.5rem", "height": "0.5rem", "border-radius": "var(--r-pill)", "border": "1px solid var(--attention)" });
     expectDecls(base, '.freshness[data-state="live"] .freshness-dot', { "background-color": "var(--ok)", "border-color": "var(--ok)" });
     expectDecls(base, '.freshness:not([data-state="live"])', { "color": "var(--attention)" });
@@ -347,8 +346,8 @@ describe("base.css", () => {
   it("buttonsTagsAndChips", () => {
     const HOVER = "(hover: hover)";
     expectDecls(base, ".btn", {
-      "display": "inline-flex", "align-items": "center", "justify-content": "center", "gap": "var(--s-4)", "min-height": "2.75rem", "min-width": "2.75rem",
-      "padding": "var(--s-4) var(--s-5)", "font-size": "var(--fs-3)", "font-weight": "600", "line-height": "1.45", "border": "1px solid var(--line-strong)",
+      "display": "inline-flex", "align-items": "center", "justify-content": "center", "gap": "var(--s-4)", "min-height": "var(--control-min)", "min-width": "var(--control-min)",
+      "padding": "var(--s-4) var(--s-5)", "font-size": "var(--fs-ui)", "font-weight": "600", "line-height": "var(--lh-ui)", "border": "1px solid var(--line-strong)",
       "border-radius": "var(--r-1)", "background-color": "var(--raised)", "color": "var(--text-strong)",
     });
     expectDecls(base, ".btn--primary", { "background-color": "var(--accent)", "color": "var(--on-accent)", "border-color": "transparent" });
@@ -357,7 +356,7 @@ describe("base.css", () => {
       "color": "var(--danger)", "border-color": "var(--danger)", "background-color": "color-mix(in srgb, var(--danger) 12%, var(--raised))",
     });
     expectDecls(base, ".btn--quiet", { "border-color": "transparent", "background-color": "transparent" });
-    expectDecls(base, ".btn--icon", { "width": "2.75rem", "height": "2.75rem", "padding": "0" });
+    expectDecls(base, ".btn--icon", { "width": "var(--control-min)", "height": "var(--control-min)", "padding": "0" });
     expectDecls(base, ".btn--row", {
       "width": "100%", "justify-content": "flex-start", "text-align": "start", "border-color": "transparent", "border-radius": "0", "background-color": "transparent",
     });
@@ -375,10 +374,10 @@ describe("base.css", () => {
     expectDecls(base, '[aria-expanded="true"] > .icon[data-icon="disclose"]', { "rotate": "90deg" });
 
     expectDecls(base, ".tag", {
-      "display": "inline-flex", "align-items": "center", "gap": "var(--s-2)", "font-size": "var(--fs-1)", "padding": "0.0625rem var(--s-3)",
+      "display": "inline-flex", "align-items": "center", "gap": "var(--s-2)", "font-size": "var(--fs-meta)", "padding": "0.0625rem var(--s-3)",
       "border-radius": "var(--r-2)", "background-color": "var(--accent-soft)", "color": "var(--text-strong)",
     });
-    expectDecls(base, ".tag--kind", { "font-family": "var(--font-mono)", "text-transform": "uppercase", "letter-spacing": "0.04em" });
+    expectDecls(base, ".tag--kind", { "font-family": "var(--font-mono)" });
     for (const tone of ["ok", "attention", "danger", "working", "info"])
       expectDecls(base, '.tag[data-tone="' + tone + '"]', { "color": "var(--" + tone + ")", "background-color": "color-mix(in srgb, var(--" + tone + ") 18%, var(--surface))" });
     expectDecls(base, ".tag-dot", {
@@ -470,12 +469,12 @@ describe("base.css", () => {
   // alone; a quote is a bar at its start, in the colour of its tone.
   it("fieldsSegmentsMenusCardsAndQuotes", () => {
     expectDecls(base, ".field", {
-      "width": "100%", "min-height": "2.75rem", "padding": "var(--s-4) var(--s-5)", "font-size": "var(--fs-4)", "line-height": "1.45",
+      "width": "100%", "min-height": "var(--control-min)", "padding": "var(--s-4) var(--s-5)", "font-size": "var(--fs-read)", "line-height": "var(--lh-ui)",
       "border": "1px solid var(--line-strong)", "border-radius": "var(--r-1)", "background-color": "var(--bg)", "color": "var(--text-strong)",
     });
     expectDecls(base, ".field:disabled", { "opacity": "0.5" });
-    expectDecls(base, ".field-label", { "display": "block", "font-size": "var(--fs-2)", "color": "var(--text-muted)" });
-    expectDecls(base, ".field-status", { "font-size": "var(--fs-2)", "color": "var(--text-muted)" });
+    expectDecls(base, ".field-label", { "display": "block", "font-size": "var(--fs-meta)", "color": "var(--text-muted)" });
+    expectDecls(base, ".field-status", { "font-size": "var(--fs-meta)", "color": "var(--text-muted)" });
     expectDecls(base, '.field-status[data-tone="danger"]', { "color": "var(--danger)" });
     // A checkbox (audit 2, row 4; audit 3, row 12): one box of the look's own in every engine, as large as an icon, a well as a field is; checked, the
     // accent's fill with a tick in its text colour, a pair the tokens' test holds, so the state is a shape besides a colour. These are its rules
@@ -501,9 +500,9 @@ describe("base.css", () => {
     for (const file of listFiles("src/styles").filter((one) => one.endsWith(".css")))
       expect(rules(readText("src/styles/" + file)).filter((rule) => /(?<![\w.#-])input(?![\w-])/.test(rule.selector) && !rule.selector.includes('[type="range"]')
         && rule.selector !== "input").map((rule) => rule.selector), file).toEqual([]);
-    expectDecls(readText("src/styles/settings.css"), ".settings-check", { "min-height": "2.75rem" });
-    for (const label of [".stream-check", ".stream-pick"]) expectDecls(readText("src/styles/stream.css"), label, { "display": "inline-flex", "align-items": "center", "min-height": "2.75rem" });
-    expectDecls(readText("src/styles/stream.css"), ".stream-pick", { "justify-content": "center", "min-width": "2.75rem" });
+    expectDecls(readText("src/styles/settings.css"), ".settings-check", { "min-height": "var(--control-min)" });
+    for (const label of [".stream-check", ".stream-pick"]) expectDecls(readText("src/styles/stream.css"), label, { "display": "inline-flex", "align-items": "center", "min-height": "var(--control-min)" });
+    expectDecls(readText("src/styles/stream.css"), ".stream-pick", { "justify-content": "center", "min-width": "var(--control-min)" });
     // A range (audit 2, row 5): its track and its thumb are the page's, on the tokens, in WebKit and in Firefox alike, each engine's part in a rule
     // of its own. The track is the boundary's colour, which the tokens' test holds to 3:1 on every ground, and the thumb the accent's, as large
     // as an icon and centred on the track by half of what it is taller by. No part of the track is filled, which in WebKit would take a style
@@ -538,7 +537,7 @@ describe("base.css", () => {
     expectDecls(base, ".pair", {
       "grid-column": "1 / -1", "grid-row": "1 / -1", "overflow-y": "auto", "overscroll-behavior": "contain", "padding-bottom": "env(safe-area-inset-bottom)",
     });
-    expectDecls(base, ".pair-code", { "font-size": "var(--fs-5)", "font-weight": "600", "color": "var(--text-strong)", "font-variant-numeric": "tabular-nums" });
+    expectDecls(base, ".pair-code", { "font-size": "var(--fs-title)", "font-weight": "600", "color": "var(--text-strong)", "font-variant-numeric": "tabular-nums" });
 
     const all = rules(base);
     const at = (selector: string): number => all.findIndex((rule) => rule.selector === selector && rule.media === null);
@@ -570,7 +569,7 @@ describe("base.css", () => {
   // of it says less in any media block, and no rule of an element that takes
   // text sets it in smaller type. Under 1rem iOS zooms the page on focus.
   it("aFieldIsSixteenPixelsAtEveryWidth", () => {
-    expect(decl(base, ".field", "font-size")).toBe("var(--fs-4)");
+    expect(decl(base, ".field", "font-size")).toBe("var(--fs-read)");
     expect(smallFields(base)).toEqual([]);
     // The reset gives a control the type of what holds it, by `font` alone; the size is the class's.
     for (const control of ["input", "textarea", "select"]) expect(rules(base).filter((rule) => rule.selector === control).map((rule) => rule.decls), control).toEqual([{ "font": "inherit" }]);
@@ -647,7 +646,7 @@ describe("base.css", () => {
     expect(all.filter((one) => /\.col--list > \.(?:notice|strip)(?![\w-])/.test(one.selector)).map((one) => one.selector)).toEqual([]);
     // Under 700 the scroller ends above the band and keeps no room at its foot; beside a detail it is the pane's last part, and keeps the bottom inset.
     expect([decl(base, ".col--list > .scroll", "padding-bottom"), decl(base, ".col--list > .scroll", "scroll-padding-bottom")]).toEqual([null, null]);
-    expect(decl(base, ".col--list > .scroll", "scroll-padding-top")).toBe("calc(2 * var(--s-3) + 1.3 * var(--fs-2) + 1px)");
+    expect(decl(base, ".col--list > .scroll", "scroll-padding-top")).toBe("calc(2 * var(--s-3) + var(--lh-tight) * var(--fs-meta) + 1px)");
     expectDecls(base, ".col--list > .scroll--last", { "padding-bottom": "var(--inset-b)", "scroll-padding-bottom": "var(--inset-b)" }, TWO);
     expect(all.filter((one) => one.selector === ".col--list > .scroll--last" && one.media === null)).toEqual([]);
     // The room a row is brought clear of is the room the scroller keeps: the keys count a row as seen only above the scroller's padding
@@ -690,12 +689,12 @@ describe("base.css", () => {
     }, WIDE);
     expectDecls(base, ".sheet::backdrop", { "background-color": "var(--scrim)" });
     expectDecls(base, ".sheet-head", { "display": "flex", "align-items": "center", "justify-content": "space-between" });
-    expectDecls(base, ".sheet-title", { "font-size": "var(--fs-5)", "font-weight": "600", "color": "var(--text-strong)" });
+    expectDecls(base, ".sheet-title", { "font-size": "var(--fs-title)", "font-weight": "600", "color": "var(--text-strong)" });
     expectDecls(base, ".sheet-actions", { "display": "flex", "flex-direction": "column", "gap": "var(--s-3)" });
     expectDecls(base, ".sheet-actions", { "flex-direction": "row", "justify-content": "flex-end" }, WIDE);
 
     expectDecls(base, ".notice", {
-      "flex": "none", "font-size": "var(--fs-2)", "padding": "var(--s-3) var(--s-6)", "max-height": "calc(4 * 1.45em)", "overflow-y": "auto",
+      "flex": "none", "font-size": "var(--fs-meta)", "padding": "var(--s-3) var(--s-6)", "max-height": "calc(4 * var(--lh-ui) * 1em)", "overflow-y": "auto",
       "overscroll-behavior": "contain", "color": "var(--text)",
     });
     expectDecls(base, '.notice[data-tone="success"]', { "color": "var(--ok)" });
@@ -710,12 +709,12 @@ describe("base.css", () => {
     // A line that followed the strip's Undo stands where it stood beside it (John's word of 2026-12-02): the strip keeps its box at its tallest, the
     // band's own height, its rows packed at the box's start, and the Undo's place stands in it, a control's least height and no width, the gap before
     // it taken back, so that the line is centred as it was beside the button.
-    expectDecls(base, '.strip[data-kept="true"]', { "min-height": "calc(3 * var(--s-3) + 2.75rem + 0.25rem)", "align-content": "start" });
+    expectDecls(base, '.strip[data-kept="true"]', { "min-height": "var(--band-h)", "align-content": "start" });
     expect(decl(base, '.strip[data-kept="true"]', "min-height")).toBe(decl(base, ".foot-band", "height"));
-    expectDecls(base, ".strip-undo-place", { "flex": "none", "width": "0", "min-height": "2.75rem", "margin-inline-start": "calc(-1 * var(--s-4))" });
+    expectDecls(base, ".strip-undo-place", { "flex": "none", "width": "0", "min-height": "var(--control-min)", "margin-inline-start": "calc(-1 * var(--s-4))" });
     expect([decl(base, ".strip-undo-place", "min-height"), decl(base, ".strip", "gap")]).toEqual([decl(base, ".btn", "min-height"), "var(--s-3) var(--s-4)"]);
     expectDecls(base, ".strip-line", {
-      "font-size": "var(--fs-3)", "display": "-webkit-box", "-webkit-line-clamp": "2", "-webkit-box-orient": "vertical", "overflow": "hidden",
+      "font-size": "var(--fs-ui)", "display": "-webkit-box", "-webkit-line-clamp": "2", "-webkit-box-orient": "vertical", "overflow": "hidden",
     });
     // The bar of the hold is drawn by the page, in both engines and both
     // themes alike: the element gives up the engine's own look and is the
@@ -735,26 +734,26 @@ describe("base.css", () => {
       "flex": "none", "background-color": "var(--surface)", "border-top": "1px solid var(--line)",
       "padding": "var(--s-5) var(--s-6) calc(var(--s-5) + var(--inset-b))",
     });
-    expectDecls(base, ".panel > *", { "max-width": "var(--w-read)" });
+    expectDecls(base, ".panel > *", { "max-width": "var(--measure)" });
     expectDecls(base, ".panel-question", {
-      "font-size": "var(--fs-5)", "font-weight": "600", "line-height": "1.3", "color": "var(--text-strong)", "max-height": "calc(6 * 1.3em)",
+      "font-size": "var(--fs-title)", "font-weight": "600", "line-height": "var(--lh-tight)", "color": "var(--text-strong)", "max-height": "calc(6 * 1.3em)",
       "overflow-y": "auto", "overscroll-behavior": "contain",
     });
     expectDecls(base, ".panel-command", {
-      "font-family": "var(--font-mono)", "font-size": "var(--fs-2)", "white-space": "pre-wrap", "overflow-wrap": "anywhere",
+      "font-family": "var(--font-mono)", "font-size": "var(--fs-meta)", "white-space": "pre-wrap", "overflow-wrap": "anywhere",
       "border-inline-start": "3px solid var(--danger)", "padding": "var(--s-3) var(--s-5)",
     });
-    expectDecls(base, ".panel-default", { "font-size": "var(--fs-2)", "color": "var(--text-muted)" });
+    expectDecls(base, ".panel-default", { "font-size": "var(--fs-meta)", "color": "var(--text-muted)" });
     expectDecls(base, '.panel-default[data-tone="attention"]', { "color": "var(--attention)" });
     expectDecls(base, ".panel-proposal", { "border-inline-start": "3px solid var(--line-strong)", "padding": "var(--s-3) var(--s-5)" });
     expectDecls(base, ".panel-proposal:empty", { "display": "none" });
-    expectDecls(base, ".panel-proposal-text", { "max-height": "calc(4 * 1.55em)", "overflow-y": "auto", "overscroll-behavior": "contain" });
+    expectDecls(base, ".panel-proposal-text", { "max-height": "calc(4 * var(--lh-read) * 1em)", "overflow-y": "auto", "overscroll-behavior": "contain" });
     // A row of the options is as tall as what it holds at the width it has now: WebKit keeps an `auto` row's first height when the window's width changes.
     expectDecls(base, ".panel-options", { "display": "grid", "gap": "var(--s-3)", "grid-template-columns": "minmax(0, 1fr)", "grid-auto-rows": "min-content" });
     expectDecls(base, '.panel-options[data-style="sideBySide"]', { "grid-template-columns": "minmax(0, 1fr) minmax(0, 1fr)" });
     expectDecls(base, '.app[data-type="large"] .panel-options[data-style="sideBySide"]', { "grid-template-columns": "minmax(0, 1fr)" });
     expectDecls(base, ".panel-options .btn", { "justify-content": "flex-start", "text-align": "start" });
-    expectDecls(base, ".option-reason", { "font-size": "var(--fs-2)", "color": "var(--text-muted)" });
+    expectDecls(base, ".option-reason", { "font-size": "var(--fs-meta)", "color": "var(--text-muted)" });
 
     // The strip's chips keep their own heights: a short reply's chip is not drawn as tall as the one beside it whose reply wraps.
     expectDecls(chat, ".replies", {
@@ -829,9 +828,9 @@ describe("base.css", () => {
     // The line under the composer: one line's room at the least, and a longer line whole, cut nowhere: hera's reason for a send it
     // refused was cut at the column's end on a phone (John's item of 2026-11-30). The reason that stands is whole too, in the
     // colour of what needs him.
-    expectDecls(chat, ".chat-line", { "flex": "none", "min-height": "1.45em", "line-height": "1.45", "overflow-wrap": "anywhere" });
+    expectDecls(chat, ".chat-line", { "flex": "none", "min-height": "calc(var(--lh-ui) * 1em)", "line-height": "var(--lh-ui)", "overflow-wrap": "anywhere" });
     for (const cut of ["height", "white-space", "overflow", "text-overflow"]) expect(decl(chat, ".chat-line", cut), cut).toBeNull();
-    expectDecls(chat, ".chat-standing", { "flex": "none", "line-height": "1.45", "color": "var(--attention)", "overflow-wrap": "anywhere" });
+    expectDecls(chat, ".chat-standing", { "flex": "none", "line-height": "var(--lh-ui)", "color": "var(--attention)", "overflow-wrap": "anywhere" });
     for (const cut of ["height", "max-height", "white-space", "overflow", "text-overflow"]) expect(decl(chat, ".chat-standing", cut), cut).toBeNull();
   });
 
@@ -865,8 +864,8 @@ describe("base.css", () => {
     const side = readText("src/styles/side.css");
     // The room of a session's last line is two lines of the row's type, at which the line is cut, with the line or without it: a row is never taller
     // or shorter for its line, and none under it moves when the line comes or changes (John's word of 2026-12-02).
-    expectDecls(side, ".fleet-last-room", { "display": "block", "min-height": "calc(2 * 1.45 * var(--fs-3))" });
-    expect([decl(base, ".row-line", "-webkit-line-clamp"), decl(base, ".row-line", "font-size"), decl(base, "body", "line-height")]).toEqual(["2", "var(--fs-3)", "1.45"]);
+    expectDecls(side, ".fleet-last-room", { "display": "block", "min-height": "calc(2 * var(--lh-ui) * var(--fs-ui))" });
+    expect([decl(base, ".row-line", "-webkit-line-clamp"), decl(base, ".row-line", "font-size"), decl(base, "body", "line-height")]).toEqual(["2", "var(--fs-ui)", "var(--lh-ui)"]);
     expectDecls(side, ".side", { "flex": "1", "min-height": "0", "display": "grid", "grid-template-columns": "minmax(0, 1fr)",
       "grid-template-rows": "auto auto minmax(0, 1fr) auto auto" });
     for (const [part, row] of [[".bar", "1"], [".freshness-room", "2"], [".panel", "4"], [".foot-band", "5"]] as const)
@@ -917,7 +916,7 @@ describe("base.css", () => {
     const naming = (name: string): unknown[] => all.filter((one) => new RegExp("\\." + name + "(?![\\w-])").test(one.selector)).map((one) => [one.selector, one.media, one.decls]);
     // The room: the line's one line, which is a control's least height; over what scrolls and under a bar and its menu.
     expect(naming("freshness-room")).toEqual([
-      [".freshness-room", null, { "flex": "none", "height": "2.75rem", "z-index": "var(--z-sticky)" }],
+      [".freshness-room", null, { "flex": "none", "height": "var(--control-min)", "z-index": "var(--z-sticky)" }],
       [".freshness-room > .freshness", null, { "background-color": "var(--bg)" }],
     ]);
     expect(decl(base, ".freshness", "min-height")).toBe(decl(base, ".freshness-room", "height"));
@@ -970,7 +969,9 @@ describe("base.css", () => {
   // line or without. Nothing above it moves when a line comes, steps or goes,
   // and no line is laid over a place where a control can stand.
   it("theFootBandIsOneRoomOfOneHeightOnEveryScreen", () => {
-    const room = "3 * var(--s-3) + 2.75rem + 0.25rem";
+    // The room is one token, `--band-h`, since the Agenda look's stage 2: the strip at its tallest, its padding thrice (3 * 0.375rem), a control of 2.75rem and
+    // the hold's bar (0.25rem), 4.125rem, which no density changes.
+    expect([decl(readText("src/styles/tokens.css"), ":root", "--band-h"), 3 * 0.375 + 2.75 + 0.25]).toEqual(["4.125rem", 4.125]);
     // J95: the band's rules are these and no more, declaration for declaration, gathered from every sheet under src/styles and not from the base
     // alone (the residual round's E6): a sheet that loads after the base, as a screen's own does, would change the room's height by a rule of its
     // own. A screen's sheet says where the band stands in it, its last row or its last place, and nothing else of it.
@@ -981,7 +982,7 @@ describe("base.css", () => {
     expect(naming).toEqual([
       ["base.css", ".col--list > .foot-band", null, { "grid-row": "4" }],
       ["base.css", ".foot-band", null, { "flex": "none", "box-sizing": "content-box", "display": "grid", "grid-template": "minmax(0, 1fr) / minmax(0, 1fr)",
-        "height": "calc(" + room + ")", "padding-bottom": "var(--inset-band)", "border-top": "1px solid var(--line)", "background-color": "var(--bg)", "overflow": "hidden" }],
+        "height": "var(--band-h)", "padding-bottom": "var(--inset-band)", "border-top": "1px solid var(--line)", "background-color": "var(--bg)", "overflow": "hidden" }],
       ["base.css", ".foot-band > .strip", null, { "grid-area": "1 / 1", "min-width": "0" }],
       ["base.css", ".foot-band > .notice", null, { "grid-area": "1 / 1", "min-width": "0" }],
       ["base.css", ".foot-band > .strip", null, { "align-self": "start" }],
@@ -999,8 +1000,8 @@ describe("base.css", () => {
     // The height is the strip at its tallest: its padding twice, a control's least height, the space under it, and the bar of the hold. It is the
     // measure the item's own fit counts (core/item/layout.ts).
     expect([decl(base, ".strip", "padding"), decl(base, ".strip", "gap"), decl(base, ".btn", "min-height"), decl(base, ".strip progress", "height")])
-      .toEqual(["var(--s-3) var(--s-5)", "var(--s-3) var(--s-4)", "2.75rem", "0.25rem"]);
-    expect(decl(readText("src/styles/item.css"), '.item:not([data-context-behind="true"]) > .panel', "max-height")).toBe("calc(100% - 3rem - 2.75rem - (" + room + "))");
+      .toEqual(["var(--s-3) var(--s-5)", "var(--s-3) var(--s-4)", "var(--control-min)", "0.25rem"]);
+    expect(decl(readText("src/styles/item.css"), '.item:not([data-context-behind="true"]) > .panel', "max-height")).toBe("calc(100% - 3rem - var(--control-min) - var(--band-h))");
     // The band is each grid's last row, a track of its own height, under the screen's own foot: the chat's bottom, a side screen's panel, the item's panel.
     expect(decl(chat, ".chat", "grid-template-rows")).toBe("auto auto minmax(4.5rem, 1fr) minmax(0, auto) auto");
     expect(decl(readText("src/styles/side.css"), ".side", "grid-template-rows")).toBe("auto auto minmax(0, 1fr) auto auto");
@@ -1162,8 +1163,8 @@ describe("base.css", () => {
   // still mark.
   it("theChatsListIsTheBoxItsRowsAreMeasuredInAndTheChatIsOneLayoutAtEveryWidth", () => {
     expectDecls(chat, ".chat > .chat-list", { "position": "relative", "overflow-anchor": "none" });
-    expectDecls(base, ".msg-text", { "max-width": "var(--w-read)" });
-    expect(decl(readText("src/styles/tokens.css"), ":root", "--w-read")).toBe("46rem");
+    expectDecls(base, ".msg-text", { "max-width": "var(--measure)" });
+    expect(decl(readText("src/styles/tokens.css"), ":root", "--measure")).toBe("46rem");
     const own = rules(chat);
     expect(own.filter((one) => /\.chat-list|\.msg(?![\w-])/.test(one.selector) && Object.keys(one.decls).some((property) => /^(?:width|max-width|min-width)$/.test(property)))).toEqual([]);
     expectDecls(chat, '.app[data-type="large"] .chat-bottom > .chips', { "flex-wrap": "wrap", "overflow-x": "visible" });
@@ -1269,7 +1270,7 @@ describe("base.css", () => {
   it("rowsTablesMessagesAndThePane", () => {
     const WIDE = "(min-width: 43.75em)", HOVER = "(hover: hover)";
     expectDecls(base, ".row", {
-      "position": "relative", "min-height": "4rem", "padding": "var(--s-4) var(--s-5)", "border-bottom": "1px solid var(--line)", "touch-action": "pan-y",
+      "position": "relative", "min-height": "var(--row-min)", "padding": "var(--row-pad-block) var(--row-pad-inline)", "border-bottom": "1px solid var(--line)", "touch-action": "pan-y",
     });
     // The bar of a blocking row is drawn inside its edge and takes no room (J91): a row whose run changes where it stands keeps its box.
     expectDecls(base, '.row[data-run="blocking"]', { "box-shadow": "inset 3px 0 0 var(--attention)" });
@@ -1281,14 +1282,14 @@ describe("base.css", () => {
     expectDecls(base, '.row[data-arrived="true"]', { "outline": "2px solid var(--accent)", "outline-offset": "-2px" });
     expectDecls(base, '.row[data-swiping="true"]', { "translate": "var(--swipe, 0px) 0" });
     expectDecls(base, ".row-name", {
-      "font-size": "var(--fs-3)", "font-weight": "600", "color": "var(--text-strong)", "white-space": "nowrap", "overflow": "hidden", "text-overflow": "ellipsis",
+      "font-size": "var(--fs-ui)", "font-weight": "600", "color": "var(--text-strong)", "white-space": "nowrap", "overflow": "hidden", "text-overflow": "ellipsis",
     });
     expectDecls(base, ".row-host", { "color": "var(--text-muted)" });
-    expectDecls(base, ".row-age", { "font-size": "var(--fs-1)", "color": "var(--text-muted)", "font-variant-numeric": "tabular-nums", "text-align": "end" });
+    expectDecls(base, ".row-age", { "font-size": "var(--fs-meta)", "color": "var(--text-muted)", "font-variant-numeric": "tabular-nums", "text-align": "end" });
     expectDecls(base, ".row-line", {
-      "font-size": "var(--fs-3)", "color": "var(--text)", "display": "-webkit-box", "-webkit-line-clamp": "2", "-webkit-box-orient": "vertical", "overflow": "hidden",
+      "font-size": "var(--fs-ui)", "color": "var(--text)", "display": "-webkit-box", "-webkit-line-clamp": "2", "-webkit-box-orient": "vertical", "overflow": "hidden",
     });
-    expectDecls(base, ".row-mark", { "font-size": "var(--fs-2)", "color": "var(--text-muted)" });
+    expectDecls(base, ".row-mark", { "font-size": "var(--fs-meta)", "color": "var(--text-muted)" });
     // A row's parts stand inside the row's control, a button, whose weight is
     // 600 and which the row variant leaves as it is. The name alone keeps
     // that weight (4.3); the host, the age, the line and the marks each say
@@ -1301,7 +1302,7 @@ describe("base.css", () => {
     expectDecls(base, ".row-dot", { "width": "0.5rem", "height": "0.5rem", "border-radius": "var(--r-pill)", "background-color": "var(--accent)" });
     // A row's own buttons take no pointer while they are not shown: a tap on
     // the end of a row, where they stand unseen, is the row's.
-    expectDecls(base, ".row-actions", { "position": "absolute", "inset-inline-end": "var(--s-5)", "top": "var(--s-4)", "opacity": "0", "pointer-events": "none" });
+    expectDecls(base, ".row-actions", { "position": "absolute", "inset-inline-end": "var(--row-pad-inline)", "top": "var(--row-pad-block)", "opacity": "0", "pointer-events": "none" });
     expectDecls(base, ".row:focus-within .row-actions", { "opacity": "1", "pointer-events": "auto" });
     expectDecls(base, ".run-head", {
       "position": "sticky", "top": "0", "z-index": "var(--z-sticky)", "background-color": "var(--surface)", "padding": "var(--s-3) var(--s-5)",
@@ -1311,11 +1312,11 @@ describe("base.css", () => {
 
     expectDecls(base, ".table", { "display": "block", "width": "100%", "border-collapse": "collapse" });
     expectDecls(base, ".table", { "display": "table" }, WIDE);
-    expectDecls(base, ".table td", { "display": "block", "font-size": "var(--fs-3)" });
-    expectDecls(base, ".table td", { "display": "table-cell", "height": "2.75rem", "border-bottom": "1px solid var(--line)" }, WIDE);
+    expectDecls(base, ".table td", { "display": "block", "font-size": "var(--fs-ui)" });
+    expectDecls(base, ".table td", { "display": "table-cell", "height": "var(--control-min)", "border-bottom": "1px solid var(--line)" }, WIDE);
     expectDecls(base, ".table th", {
-      "position": "sticky", "top": "0", "z-index": "var(--z-sticky)", "background-color": "var(--surface)", "text-align": "start", "font-size": "var(--fs-2)",
-      "font-weight": "600", "letter-spacing": "0.04em", "text-transform": "uppercase", "color": "var(--text-muted)",
+      "position": "sticky", "top": "0", "z-index": "var(--z-sticky)", "background-color": "var(--surface)", "text-align": "start", "font-size": "var(--fs-meta)",
+      "font-weight": "600", "color": "var(--text-muted)",
     });
     for (const sorted of ['.table th[aria-sort="ascending"]', '.table th[aria-sort="descending"]']) expectDecls(base, sorted, { "color": "var(--text-strong)" });
     expectDecls(base, '.table th[aria-sort="ascending"] .icon [data-part="down"]', { "display": "none" });
@@ -1325,22 +1326,22 @@ describe("base.css", () => {
     expectDecls(base, '.table tr[data-grey="true"] td', { "color": "var(--text-muted)" });
 
     expectDecls(base, ".msg + .msg", { "margin-block-start": "var(--s-7)" });
-    expectDecls(base, ".msg-name", { "font-size": "var(--fs-3)", "font-weight": "600", "color": "var(--text-strong)" });
-    expectDecls(base, ".msg-time", { "font-size": "var(--fs-1)", "color": "var(--text-muted)", "font-variant-numeric": "tabular-nums" });
-    expectDecls(base, ".msg-text", { "font-size": "var(--fs-4)", "line-height": "1.55", "max-width": "var(--w-read)", "overflow-wrap": "anywhere" });
+    expectDecls(base, ".msg-name", { "font-size": "var(--fs-ui)", "font-weight": "600", "color": "var(--text-strong)" });
+    expectDecls(base, ".msg-time", { "font-size": "var(--fs-meta)", "color": "var(--text-muted)", "font-variant-numeric": "tabular-nums" });
+    expectDecls(base, ".msg-text", { "font-size": "var(--fs-read)", "line-height": "var(--lh-read)", "max-width": "var(--measure)", "overflow-wrap": "anywhere" });
     expectDecls(base, ".msg-ask", { "font-weight": "600" });
     expectDecls(base, ".msg pre", {
-      "background-color": "var(--pane-bg)", "color": "var(--pane-fg)", "font-family": "var(--font-mono)", "font-size": "var(--fs-2)", "overflow-x": "auto",
+      "background-color": "var(--pane-bg)", "color": "var(--pane-fg)", "font-family": "var(--font-mono)", "font-size": "var(--fs-meta)", "overflow-x": "auto",
     });
     expectDecls(base, '.msg[data-from="john"] .msg-text', {
       "width": "fit-content", "max-width": "80%", "margin-inline-start": "auto", "background-color": "var(--accent-soft)",
       "border-radius": "var(--r-3) var(--r-3) var(--r-1) var(--r-3)", "padding": "var(--s-4) var(--s-5)", "white-space": "pre-wrap",
     });
-    expectDecls(base, ".msg-delivery", { "font-size": "var(--fs-2)", "text-align": "end", "color": "var(--text-muted)" });
+    expectDecls(base, ".msg-delivery", { "font-size": "var(--fs-meta)", "text-align": "end", "color": "var(--text-muted)" });
     expectDecls(base, '.msg-delivery[data-tone="attention"]', { "color": "var(--attention)" });
     expectDecls(base, '.msg-delivery[data-tone="danger"]', { "color": "var(--danger)" });
-    expectDecls(base, ".msg-divider", { "display": "flex", "align-items": "center", "gap": "var(--s-4)", "font-size": "var(--fs-1)", "color": "var(--text-muted)" });
-    expectDecls(base, ".msg-live", { "font-size": "var(--fs-2)", "color": "var(--working)" });
+    expectDecls(base, ".msg-divider", { "display": "flex", "align-items": "center", "gap": "var(--s-4)", "font-size": "var(--fs-meta)", "color": "var(--text-muted)" });
+    expectDecls(base, ".msg-live", { "font-size": "var(--fs-meta)", "color": "var(--working)" });
     // The working dot is a still mark (audit 1, row 7): it pulsed for as long as a session worked, which no press of John's began.
     expectDecls(base, ".working-dot", { "width": "0.5rem", "height": "0.5rem", "border-radius": "var(--r-pill)", "background-color": "var(--working)" });
     expect(Object.keys(rules(base).find((rule) => rule.selector === ".working-dot")?.decls ?? {}).filter((property) => /^(?:animation|transition|opacity)/.test(property))).toEqual([]);
@@ -1351,16 +1352,16 @@ describe("base.css", () => {
       "color": "var(--pane-fg)", "border": "1px solid var(--line-strong)", "border-radius": "var(--r-2)", "padding": "var(--s-4) var(--s-5)",
     });
     expectDecls(base, ".pane pre", {
-      "margin": "0", "font-family": "var(--font-mono)", "font-size": "var(--fs-2)", "line-height": "1.45", "white-space": "pre", "tab-size": "8", "user-select": "text",
+      "margin": "0", "font-family": "var(--font-mono)", "font-size": "var(--fs-meta)", "line-height": "var(--lh-ui)", "white-space": "pre", "tab-size": "8", "user-select": "text",
     });
     expectDecls(base, ".pane ::selection", { "background-color": "var(--pane-sel)" });
-    expectDecls(base, ".pane-as-of", { "font-size": "var(--fs-2)", "font-variant-numeric": "tabular-nums" });
+    expectDecls(base, ".pane-as-of", { "font-size": "var(--fs-meta)", "font-variant-numeric": "tabular-nums" });
     expectDecls(base, ".pill", {
       "position": "absolute", "inset-inline-end": "var(--s-5)", "bottom": "var(--s-5)", "z-index": "var(--z-pill)", "background-color": "var(--accent)",
       "color": "var(--on-accent)", "border-color": "transparent", "border-radius": "var(--r-pill)", "box-shadow": "var(--shadow-pop)",
     });
-    expectDecls(base, "kbd", { "font-family": "var(--font-mono)", "font-size": "var(--fs-2)", "border": "1px solid var(--line-strong)", "border-radius": "var(--r-1)", "padding": "0 var(--s-3)" });
-    expectDecls(base, ".empty", { "color": "var(--text-muted)", "font-size": "var(--fs-3)", "padding": "var(--s-8) var(--s-6)" });
+    expectDecls(base, "kbd", { "font-family": "var(--font-mono)", "font-size": "var(--fs-meta)", "border": "1px solid var(--line-strong)", "border-radius": "var(--r-1)", "padding": "0 var(--s-3)" });
+    expectDecls(base, ".empty", { "color": "var(--text-muted)", "font-size": "var(--fs-ui)", "padding": "var(--s-8) var(--s-6)" });
 
     const all = rules(base);
     const at = (selector: string, media: string | null = null): number => all.findIndex((rule) => rule.selector === selector && rule.media === media);
@@ -1534,14 +1535,18 @@ describe("base.css", () => {
   });
 
   it("theSheetsCarryWhatW2sTestReads", () => {
-    for (const needed of ["@media (prefers-reduced-motion: reduce)", "touch-action: pan-y", "min-height: 2.75rem", "@media (min-width: 43.75em)", "@media (min-width: 68.75em)"])
+    for (const needed of ["@media (prefers-reduced-motion: reduce)", "touch-action: pan-y", "min-height: var(--control-min)", "@media (min-width: 43.75em)", "@media (min-width: 68.75em)"])
       expect(base, needed).toContain(needed);
   });
 
+  // A control's least side is one token, `--control-min` (the Agenda look's plan, stage 2), which is 2.75rem, 44 CSS pixels: every control class takes its
+  // height from it, or from a length of at least that.
   it("everyControlClassIsAtLeastFortyFourPixels", () => {
-    expect(decl(base, ".btn", "min-height")).toBe("2.75rem"); expect(decl(base, ".btn", "min-width")).toBe("2.75rem"); expect(decl(base, ".field", "min-height")).toBe("2.75rem");
+    const LEAST = "var(--control-min)";
+    expect(decl(readText("src/styles/tokens.css"), ":root", "--control-min")).toBe("2.75rem");
+    expect(decl(base, ".btn", "min-height")).toBe(LEAST); expect(decl(base, ".btn", "min-width")).toBe(LEAST); expect(decl(base, ".field", "min-height")).toBe(LEAST);
     for (const r of rules(base).filter((r) => /\.btn|\.chip|\.field|\.nav-entry/.test(r.selector)))
-      for (const p of ["height", "min-height"]) if (r.decls[p] !== undefined && r.decls[p] !== "auto") expect(parseFloat(r.decls[p]!), r.selector + " " + p).toBeGreaterThanOrEqual(2.75);
+      for (const p of ["height", "min-height"]) if (r.decls[p] !== undefined && r.decls[p] !== "auto" && r.decls[p] !== LEAST) expect(parseFloat(r.decls[p]!), r.selector + " " + p).toBeGreaterThanOrEqual(2.75);
   });
 
   it("theBottomInsetIsAddedOnce", () => {

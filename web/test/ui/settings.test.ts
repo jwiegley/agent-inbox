@@ -492,7 +492,7 @@ describe("Settings' sheet (section 8; the addendum, 12.2)", () => {
   const sheet = readText("src/styles/settings.css");
 
   it("theScreenIsOneColumnOfReadingWhoseLongWordsBreakAtEveryWidth", () => {
-    expectDecls(sheet, ".settings", { "display": "grid", "grid-template-columns": "minmax(0, 1fr)", "max-width": "var(--w-read)", "overflow-wrap": "anywhere" });
+    expectDecls(sheet, ".settings", { "display": "grid", "grid-template-columns": "minmax(0, 1fr)", "max-width": "var(--measure)", "overflow-wrap": "anywhere" });
     // One layout: nothing stands under a condition, and nothing is cut or held to one line, a fingerprint least of all.
     expect([...new Set(rules(sheet).map((rule) => rule.media))]).toEqual([null]);
     for (const rule of rules(sheet))
@@ -502,11 +502,11 @@ describe("Settings' sheet (section 8; the addendum, 12.2)", () => {
   it("eachNativeControlHasAControlsBox", () => {
     // A checkbox is the look's own box (audit 2, row 4): what a press lands on is its label, a control's height, and the sheet gives the box nothing.
     expect(rules(sheet).filter((rule) => rule.selector.includes(".settings-check")).map((rule) => rule.selector)).toEqual([".settings-check"]);
-    expectDecls(sheet, ".settings-check", { "display": "flex", "align-items": "center", "min-height": "2.75rem" });
+    expectDecls(sheet, ".settings-check", { "display": "flex", "align-items": "center", "min-height": "var(--control-min)" });
     // The range's room is the sheet's, and its two parts the base's (.range): the one range of the screen carries that class.
-    expectDecls(sheet, '.settings input[type="range"]', { "width": "100%", "min-height": "2.75rem" });
+    expectDecls(sheet, '.settings input[type="range"]', { "width": "100%", "min-height": "var(--control-min)" });
     expect(readText("src/ui/settings/SettingsScreen.tsx")).toContain('<input type="range" class="range" id={HOLD_ID} ');
-    expectDecls(sheet, ".settings select", { "min-width": "2.75rem", "min-height": "2.75rem", "max-width": "100%" });
+    expectDecls(sheet, ".settings select", { "min-width": "var(--control-min)", "min-height": "var(--control-min)", "max-width": "100%" });
     // Both checkboxes are drawn in that label, and the range and the select inside the screen.
     const view = readText("src/ui/settings/SettingsScreen.tsx"), push = readText("src/ui/settings/PushControl.tsx");
     for (const text of [view, push]) expect(text).toMatch(/<label class="settings-check">\n\s+<input type="checkbox" class="check" /);
