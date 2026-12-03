@@ -384,7 +384,8 @@
 }
 
 /* The star of the recommended option, on its line: the accent's. */
-.panel-options .item-option-mark {
+.panel-options .item-option-mark,
+.item-sheet-options .item-option-mark {
   color: var(--accent);
 }
 
@@ -505,7 +506,20 @@
 .item-sheet-options {
   display: flex;
   flex-direction: column;
-  gap: var(--s-3);
+  gap: 0;
+  border-top: 1px solid var(--line);
+}
+
+/* A risky item's options are boxes there too, apart from one another, with
+   no rule over the first; and a disabled option's reason stands inside
+   that option's rule. */
+.item-sheet-options > .btn--danger ~ .btn--danger {
+  margin-top: var(--s-3);
+}
+
+.item-sheet-options > .option-reason {
+  padding: 0 var(--s-3) var(--s-3);
+  border-bottom: 1px solid var(--line);
 }
 
 .item-sheet-options .btn {
