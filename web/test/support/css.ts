@@ -2,10 +2,11 @@
 // themes, and the arithmetic of colour the palette is measured by (the
 // look-and-feel addendum, 10.1). It reads the CSS this project writes and no
 // more: style rules, `@media` blocks one deep, `@container` blocks one deep
-// (the Agenda look's plan, stage 3), `@keyframes`, which it passes over, and
-// `@font-face`, whose descriptors it gives as a rule's declarations under the
-// selector `@font-face` (stage 1). Anything else it throws on, so that a
-// sheet it cannot read fails a test instead of passing one.
+// (the Agenda look's plan, stage 3), `@keyframes` and a `@starting-style` at
+// the sheet's top, which it passes over, and `@font-face`, whose descriptors
+// it gives as a rule's declarations under the selector `@font-face` (stage 1).
+// Anything else it throws on, so that a sheet it cannot read fails a test
+// instead of passing one.
 import { expect } from "vitest";
 
 // One selector's declarations in one place of a sheet: `media` is the
@@ -85,7 +86,8 @@ function readRules(text: string, from: number, media: string | null, out: Rule[]
       // A statement of its own, as `@charset`: it is no rule.
       if (!prelude.startsWith("@")) throw new Error("a declaration outside a rule: " + prelude);
       i = stop + 1;
-    } else if (/^@(-[a-z]+-)?keyframes\s/.test(prelude)) {
+    } else if (/^@(-[a-z]+-)?keyframes\s/.test(prelude) || (prelude === "@starting-style" && media === null)) {
+      // Neither holds a rule of the page at rest: a keyframe is an animation's, and a starting style is what a transition begins from.
       i = afterBlock(text, stop);
     } else if (/^@media\s/.test(prelude)) {
       if (media !== null) throw new Error("an @media block inside another block is not read: " + prelude);
@@ -119,7 +121,7 @@ function readRules(text: string, from: number, media: string | null, out: Rule[]
 }
 
 // The rules of a sheet, in its order: comments dropped, one rule for each
-// selector of a selector list, `@keyframes` blocks passed over.
+// selector of a selector list, `@keyframes` and `@starting-style` blocks passed over.
 export function rules(css: string): Rule[] {
   const text = css.replace(/\/\*[\s\S]*?\*\//g, " ");
   const out: Rule[] = [];

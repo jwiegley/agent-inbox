@@ -290,6 +290,32 @@
   }
 }
 
+/* The release (base.css, .row): while the row goes back to its place, what
+   the release left at its edge holds still at the list's edge, where a tap
+   finds it at once. It is the row's child and would ride back with the row;
+   so it is moved against the row by the same measure over the same time,
+   from the offset the row was let go at, and the two cancel. The buttons
+   are made at the release, and an element has no style to start a
+   transition from in the frame it is made in: the starting style gives it
+   one, the row's last offset, which the row still carries (SwipeRow.tsx).
+   Where a reader asked for less motion the row does not move, nothing here
+   names a transition, and the starting style starts nothing. */
+@media (prefers-reduced-motion: no-preference) {
+  .row > .stream-swipe {
+    transition: translate var(--t-2) var(--ease);
+  }
+
+  .row[data-swiping="true"] > .stream-swipe {
+    transition: none;
+  }
+}
+
+@starting-style {
+  .row > .stream-swipe {
+    translate: calc(0px - var(--swipe, 0px)) 0;
+  }
+}
+
 /* A row swiped past the list's edge is cut there: the list grows no wider
    for it, and nothing scrolls sideways. */
 .stream-rows {

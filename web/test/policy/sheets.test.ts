@@ -1337,19 +1337,29 @@ describe("base.css", () => {
     // strength, of no length and --t-wait later, in that one rule alone (buttonsTagsAndChips).
     const STEP = /^(?:opacity|visibility) 0s linear calc\(var\(--t-1\) \/ 2\)$/;
     const WAIT = ['.btn[aria-busy="true"]:not([data-settling="true"]):disabled', "opacity 0s linear var(--t-wait)"] as const;
+    // And one that moves, since the same audit (its row 6): a row that a finger lets go of goes back to its place over --t-2, where it jumped by
+    // up to its width in one frame. It is opted into, under no-preference, so that a reader who asked for less motion never has it and the
+    // block for such a reader has nothing of it to undo; and the row under the finger has none.
+    const MOVING = "(prefers-reduced-motion: no-preference)";
     expect(named.map((rule) => [rule.selector, rule.media, Object.keys(rule.decls).filter((property) => property.startsWith("transition")), rule.decls["transition"]])).toEqual([
       [WAIT[0], null, ["transition"], WAIT[1]],
       [".row-actions", null, ["transition"], "opacity 0s linear calc(var(--t-1) / 2)"],
       [".row:focus-within .row-actions", null, ["transition"], "none"],
       [".row:focus-within:has(> .row-actions) .row-age", null, ["transition"], "none"],
       [".row:has(> .row-actions) .row-age", null, ["transition"], "visibility 0s linear calc(var(--t-1) / 2)"],
+      [".row", MOVING, ["transition"], "translate var(--t-2) var(--ease)"],
+      ['.row[data-swiping="true"]', MOVING, ["transition"], "none"],
       [".row:hover .row-actions", HOVER, ["transition"], "none"],
       [".row:hover:has(> .row-actions) .row-age", HOVER, ["transition"], "none"],
     ]);
     const moving = named.filter((rule) => rule.decls["transition"] !== "none" && !STEP.test(rule.decls["transition"] ?? "")
       && !(rule.selector === WAIT[0] && rule.decls["transition"] === WAIT[1]));
-    expect(moving.map((rule) => rule.selector)).toEqual([]);
-    for (const rule of moving) expect(at(rule.selector, REDUCED), rule.selector).toBeGreaterThan(-1);
+    expect(moving.map((rule) => [rule.selector, rule.media])).toEqual([[".row", MOVING]]);
+    // A rule that moves something either stands under no-preference, or says in the block for less motion what it becomes.
+    for (const rule of moving.filter((one) => one.media !== MOVING)) expect(at(rule.selector, REDUCED), rule.selector).toBeGreaterThan(-1);
+    // The one that moves moves a row's place alone, and only a row that a finger has let go of: the row under the finger has none, by the rule after it.
+    expect(at('.row[data-swiping="true"]', MOVING)).toBeGreaterThan(at(".row", MOVING));
+    expect(all.filter((rule) => rule.media === MOVING).map((rule) => rule.selector)).toEqual([".row", '.row[data-swiping="true"]']);
     expect(motionFaults(base)).toEqual([]);
     // Each rule that shows the buttons, and each that hides the age, does so at once: it stands after the rule that names the step.
     expect(at(".row:focus-within .row-actions")).toBeGreaterThan(at(".row-actions"));

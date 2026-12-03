@@ -94,6 +94,9 @@ describe("the reader of the sheets, on planted text", () => {
     expect(() => rules("@font-face { .a { color: red; } }")).toThrow();
     expect(() => rules(".a { color: red;")).toThrow();
     expect(() => rules("@supports (color: red) { .a { color: red; } }")).toThrow();
+    // A starting style at the sheet's top is passed over, as a keyframe is: it is what a transition begins from, and no rule of the page at rest.
+    expect(rules("@starting-style { .a { opacity: 0; } }\n.a { opacity: 1; }")).toEqual([{ selector: ".a", media: null, decls: { opacity: "1" } }]);
+    expect(() => rules("@media (min-width: 700px) { @starting-style { .a { opacity: 0; } } }")).toThrow();
   });
 
   it("aDeclarationIsTheLastMatchingRulesAndTheMediaIsItsOwn", () => {

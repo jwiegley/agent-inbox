@@ -1932,6 +1932,24 @@ time {
   translate: var(--swipe, 0px) 0;
 }
 
+/* The release: a row that a finger lets go of with nothing committed goes
+   back to its place over --t-2, where it jumped back by up to its own width
+   in one frame. It is a short motion that answers his own lifting of the
+   finger, and the one transition of the sheet that moves anything; it is
+   opted into, for a reader who has not asked for less motion, so that the
+   floor at the sheet's end has nothing of it to undo. Under the finger the
+   row has no transition, and follows it at once. What the release leaves
+   at the row's edge holds still meanwhile (stream.css). */
+@media (prefers-reduced-motion: no-preference) {
+  .row {
+    transition: translate var(--t-2) var(--ease);
+  }
+
+  .row[data-swiping="true"] {
+    transition: none;
+  }
+}
+
 /* A run heading (4.3), a section's head of the fleet and a day's head of the
    history: one element of this class and the label style. It stays at the
    top of its scroller while its run is under it. */

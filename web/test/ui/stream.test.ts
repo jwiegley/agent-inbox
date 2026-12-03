@@ -1257,7 +1257,9 @@ describe("a swipe on a row (S5.6)", () => {
     // The offset is the row's own --swipe, by the one module that writes a style, on the row the touch came down on and on no other element (audit
     // 1, row 5: on the root, each move of the finger restyled the whole page); the row is marked by its attribute, in Row.
     expect(text).toContain('import { setSwipe } from "../viewport";');
-    expect(text).toMatch(/setOffset: \(px\) => \{\n\s+if \(element\.current !== null\) setSwipe\(px, element\.current\);\n\s+\},/);
+    // It is written while the finger moves and left on the row when the touch ends, the holder's `null`: the sheets read it only while the row is
+    // marked, and the release's motion starts from it (audit 1, row 6).
+    expect(text).toMatch(/setOffset: \(px\) => \{\n\s+if \(px !== null && element\.current !== null\) setSwipe\(px, element\.current\);\n\s+\},/);
     expect(text).toMatch(/const down = \(event: PointerEvent\): void => \{\n\s+const row = event\.currentTarget, target = event\.target;\n[^\n]+\n\s+element\.current = row;\n\s+holder\.down\(/);
     expect(text.match(/setSwipe\(/g)).toHaveLength(1);
     expect(text).not.toContain("documentElement");
@@ -1304,6 +1306,20 @@ describe("a swipe on a row (S5.6)", () => {
     // While the row moves, what stands at its edge is moved back by as much; under reduced motion the row does not move, and neither does it.
     expect(of('.row[data-swiping="true"] > .stream-swipe')).toEqual({ translate: "calc(0px - var(--swipe, 0px)) 0" });
     expect(of('.row[data-swiping="true"] > .stream-swipe', "(prefers-reduced-motion: reduce)")).toEqual({ translate: "none" });
+    // The release (audit 1, row 6): while the row goes back to its place, what the release left at its edge is moved against it by the same measure
+    // over the same time, and so holds still, where a tap finds it at once. It is opted into, for a reader who has not asked for less motion;
+    // under the finger it has no transition; and since the buttons are made at the release, their starting style is the row's last offset.
+    const MOVING = "(prefers-reduced-motion: no-preference)";
+    expect(of(".row > .stream-swipe", MOVING)).toEqual({ transition: "translate var(--t-2) var(--ease)" });
+    expect(of('.row[data-swiping="true"] > .stream-swipe', MOVING)).toEqual({ transition: "none" });
+    expect(sheet.filter((rule) => Object.keys(rule.decls).some((property) => property.startsWith("transition") || property.startsWith("animation"))).map((rule) => [rule.selector, rule.media]))
+      .toEqual([[".row > .stream-swipe", MOVING], ['.row[data-swiping="true"] > .stream-swipe', MOVING]]);
+    const starting = [...readText("src/styles/stream.css").replace(/\/\*[\s\S]*?\*\//g, " ").matchAll(/@starting-style\s*\{\s*([^{}]+?)\s*\{\s*([^{}]+?)\s*\}\s*\}/g)];
+    expect(starting.map((match) => [match[1], match[2]])).toEqual([[".row > .stream-swipe", "translate: calc(0px - var(--swipe, 0px)) 0;"]]);
+    // The two move by one measure: the row's own transition is the same, value for value, and what starts the edge is what holds it under the finger.
+    const moving = rules(readText("src/styles/base.css")).filter((rule) => rule.media === MOVING).map((rule) => [rule.selector, rule.decls]);
+    expect(moving).toEqual([[".row", { transition: "translate var(--t-2) var(--ease)" }], ['.row[data-swiping="true"]', { transition: "none" }]]);
+    expect(starting[0]?.[2]).toBe("translate: " + String(of('.row[data-swiping="true"] > .stream-swipe')?.translate) + ";");
     // The label wraps and is never cut.
     expect(of(".stream-swipe-label")).toEqual({ "font-weight": "600", "color": "var(--text-strong)", "overflow-wrap": "anywhere" });
     // A row swiped past the list's edge makes the list no wider.
