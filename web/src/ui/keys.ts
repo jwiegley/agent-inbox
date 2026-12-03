@@ -551,10 +551,15 @@ export function keyDown(active: ActiveElement | null, press: KeyPress, front: Ke
 // The listener's whole reading of a `keydown` event. A key of a text being
 // composed, as an input method's keys and a dead key's are, is not read at
 // all: not by the page's reader, whose wait for `G`'s letter it would end,
-// and by no screen (the look-and-feel addendum, section 7). Any other event
-// is read as its press (pressOf, keyDown).
-export function keyEvent(event: Parameters<typeof pressOf>[0], active: ActiveElement | null, front: KeyFronted | null, inspector?: InspectorSwitch, page?: PageKeys): boolean {
-  if (event.isComposing) return false;
+// and by no screen (the look-and-feel addendum, section 7). Safari sends the
+// Return that ends a composition after the composition's own end, so that
+// the event says it is no part of one: its key code is then 229, the code
+// of a key an input method took, and an event of that code is not read
+// either (the polish wave's audit 2, row 13; the guide's check for Safari).
+// Any other event is read as its press (pressOf, keyDown).
+export function keyEvent(event: Parameters<typeof pressOf>[0] & { keyCode?: number }, active: ActiveElement | null, front: KeyFronted | null, inspector?: InspectorSwitch,
+  page?: PageKeys): boolean {
+  if (event.isComposing || event.keyCode === 229) return false;
   return keyDown(active, pressOf(event), front, inspector, page);
 }
 
