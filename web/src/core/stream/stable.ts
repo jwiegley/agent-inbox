@@ -248,7 +248,11 @@ export class StableStream {
       if (!whole && !waited) return NOTHING;
       this.#placed = this.#place(now, input);
       this.#askedAt = null;
-    } else this.#follow(this.#placed, now, input);
+    } else {
+      const before = new Set(this.#all().map((slot) => slot.key));
+      this.#follow(this.#placed, now, input);
+      this.#lateAtTheEnd(this.#placed, now, before);
+    }
     const placed = this.#placed;
     const draw = (keys: readonly string[]): Slot[] => keys.flatMap((key) => {
       const was = this.#stale.get(key);
@@ -396,13 +400,10 @@ export class StableStream {
   // What became of each place, and what there is to put at the end.
   #follow(placed: Placed, now: Current, input: StableInput): void {
     const every = (): string[] => [...placed.sections.flatMap((one) => one.keys), ...placed.appended];
-    // A row that stood and that a write of this device's has now: John has just dealt with it. It goes at once (J100),
-    // and every row of what was goes with it, at his own press.
-    if (every().some((key) => this.#stood.has(key) && !now.rows.has(key) && mayReturn(key, input))) {
-      for (const one of placed.sections) one.keys = one.keys.filter((key) => !this.#stale.has(key));
-      placed.appended = placed.appended.filter((key) => !this.#stale.has(key));
-      this.#stale.clear();
-    }
+    // A row of what was stands until a fresh open (John's word of 2026-12-03, the second of that day: "If there is a
+    // button under my cursor, there should never, ever, be any way in which the content under that cursor can change
+    // without me explicitly changing it"). It left at his next answer until then, and so the rows closed up by more
+    // than the one row he had dealt with, and what came under his pointer was not the row he was reaching for.
     // Each place: kept for a row that is drawn, for a row of what was, and for a row that may come back as it was. A
     // row that stood and whose item hera took stands on as it was; so does one that offers answers and now reads or
     // offers otherwise, and its item's new form is put at the end.
@@ -430,6 +431,24 @@ export class StableStream {
     }
     // An item that has a row no more is waited for no more.
     for (const id of [...this.#firstSeen.keys()]) if (now.rows.get(id)?.type !== "item") this.#firstSeen.delete(id);
+  }
+
+  // The hard rule (John, 2026-12-03: "Don't EVER insert new items above existing items. ALWAYS place them at the end
+  // of the list."): a row that the last drawing did not show is drawn after every row that it did show, whatever
+  // brought it: an arrival, an answer hera refused or could not deliver, a question's next step under its item's id,
+  // an Undo. A place that is kept for a row that is away (mayReturn) is kept for the item's screen to go on by; the
+  // row itself, when it comes, comes at the end. Only a fresh open sorts.
+  #lateAtTheEnd(placed: Placed, now: Current, before: ReadonlySet<string>): void {
+    // A row of what was is the row that stood, under a key of its own: it stands where its row stood.
+    const stood = (key: string): boolean => before.has(key) || before.has(this.#stale.get(key)?.id ?? key);
+    const comes = (key: string): boolean => !stood(key) && (this.#stale.has(key) || now.rows.has(key));
+    const late: string[] = [];
+    for (const one of placed.sections) {
+      late.push(...one.keys.filter(comes));
+      one.keys = one.keys.filter((key) => !comes(key));
+    }
+    late.push(...placed.appended.filter(comes));
+    placed.appended = [...placed.appended.filter((key) => !comes(key)), ...late];
   }
 
   // The row of the key `key` as it was last drawn, while hera reads the question of `item` again: of a row that
