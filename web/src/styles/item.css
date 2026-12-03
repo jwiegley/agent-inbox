@@ -146,8 +146,9 @@
 
 .item-context pre {
   padding: var(--s-4) var(--s-5);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r-2);
+  border: 0;
+  border-inline-start: 2px solid var(--line);
+  border-radius: 0;
   background-color: var(--pane-bg);
   color: var(--pane-fg);
   font-family: var(--font-mono);
@@ -302,13 +303,16 @@
 }
 
 /* The Options block: every option, its key before its label, its whole
-   description under them with its own line breaks. */
+   description under them with its own line breaks. Ruled lines, as the
+   options that are pressed are: a rule over the first and one under each. */
 .item-option-list {
   margin-top: var(--s-3);
+  border-top: 1px solid var(--line);
 }
 
-.item-option-list > li + li {
-  margin-top: var(--s-4);
+.item-option-list > li {
+  padding: var(--s-3);
+  border-bottom: 1px solid var(--line);
 }
 
 .item-option-head {
@@ -325,11 +329,33 @@
 
 /* An option's parts, in the block and on its button: the key keeps its
    width, the label is in the weight of a name, and the mark of the
-   recommended one stands at the far end. */
+   recommended one stands at the far end. The key stands in a box of its
+   own, the accent on its soft fill, as a key of the keyboard does: it is
+   what he presses, on the keys or with the line it heads. On the accent's
+   fill the box is that fill's text colour; on a risky option it has no
+   fill, and is the danger's, as the option's words are. */
 .item-option-key {
   flex: none;
+  min-width: 1.5rem;
+  padding-inline: var(--s-2);
+  border-radius: var(--r-1);
   font-family: var(--font-mono);
   font-weight: 600;
+  text-align: center;
+}
+
+.item-option-head > .item-option-key,
+.btn:not(.btn--danger) .item-option-key {
+  background-color: var(--accent-soft);
+  color: var(--accent);
+}
+
+.btn.btn--primary .item-option-key {
+  background-color: var(--on-accent);
+}
+
+.item-option-list > li[data-enabled="false"] .item-option-key {
+  color: var(--text-muted);
 }
 
 .item-option-label {
@@ -368,6 +394,28 @@
   overflow-wrap: anywhere;
 }
 
+/* In a detail of 34rem or more an option is one line: its key, its label
+   in a column of one width, and its description beside the label, the
+   descriptions of the options standing under one another. In a narrower
+   one the description stands under its label, as above. An option with no
+   description has the line for its label. */
+@container detail (min-width: 34rem) {
+  .panel-options .item-option-text {
+    flex-direction: row;
+    align-items: baseline;
+    gap: var(--s-4);
+  }
+
+  .panel-options .item-option-label:not(:last-child) {
+    flex: 0 0 12rem;
+  }
+
+  .panel-options .item-option-detail {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
 /* The bar's parts stand one under another, as the panel's do. */
 .item-bar > * + * {
   margin-top: var(--s-4);
@@ -380,6 +428,12 @@
   flex-wrap: wrap;
   align-items: flex-start;
   gap: var(--s-3) var(--s-4);
+}
+
+/* A quiet act of that row is in the accent's ink: words that can be pressed,
+   with no boundary to say so. */
+.item-escapes .btn--quiet {
+  color: var(--accent);
 }
 
 /* A sheet over the item (S6.4, S6.9): the question, the letters and the
