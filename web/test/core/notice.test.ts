@@ -204,6 +204,61 @@ describe("the notice board (4.9)", () => {
     expect(board.view.get()).toEqual(NONE);
   });
 
+  // The polish wave's audit 1, row 13: no notice has its time behind a sheet's scrim. While a sheet stands over the page the board gives way as it does to the
+  // strip's Undo, by the same waiting: the notice shown waits, the latest given waits, a success has its four seconds from the moment it shows.
+  it("theBoardGivesWayToASheetAsToTheUndoAndShowsTheNoticeOnceNeitherStands", async () => {
+    board.show("Offline", "warning");
+    const shown = board.view.get();
+    board.yieldTo(true, "sheet");
+    expect(board.view.get()).toEqual(NONE);
+    board.yieldTo(true, "sheet");
+    board.yieldTo(false, "sheet");
+    expect(board.view.get()).toBe(shown);
+    board.clear();
+
+    // A success given under the sheet is shown when the sheet has gone, for four seconds from then.
+    board.yieldTo(true, "sheet");
+    board.show("Copied", "success");
+    await clock.advance(10 * SUCCESS_LAPSE_MS);
+    expect(board.view.get()).toEqual(NONE);
+    board.yieldTo(false, "sheet");
+    expect(board.view.get()).toEqual({ text: "Copied", tone: "success" });
+    await clock.advance(SUCCESS_LAPSE_MS - 1);
+    expect(board.view.get().text).toBe("Copied");
+    await clock.advance(1);
+    expect(board.view.get()).toEqual(NONE);
+
+    // The two are counted apart, and the notice waits for both: a sheet that goes while the Undo stands shows nothing, and neither does an Undo that goes under a sheet.
+    board.show("Not sent", "neutral");
+    const kept = board.view.get();
+    board.yieldTo(true, "sheet");
+    board.yieldTo(true);
+    board.yieldTo(false, "sheet");
+    expect(board.view.get()).toEqual(NONE);
+    board.yieldTo(false);
+    expect(board.view.get()).toBe(kept);
+    board.yieldTo(true);
+    board.yieldTo(true, "sheet");
+    board.yieldTo(false);
+    expect(board.view.get()).toEqual(NONE);
+    board.yieldTo(false, "sheet");
+    expect(board.view.get()).toBe(kept);
+    // A word for the Undo says nothing of the sheet: the default is the Undo's, as every caller before the sheet's wrote it.
+    board.yieldTo(true, "sheet");
+    board.yieldTo(false, "undo");
+    expect(board.view.get()).toEqual(NONE);
+    board.yieldTo(false, "sheet");
+    expect(board.view.get()).toBe(kept);
+    board.clear();
+
+    // A condition that ends under the sheet takes its notice away unseen, as under the Undo.
+    board.yieldTo(true, "sheet");
+    const end = board.showWhile("Copied", "success");
+    end();
+    board.yieldTo(false, "sheet");
+    expect(board.view.get()).toEqual(NONE);
+  });
+
   it("theBoardKeepsTimeByWhatItIsGivenAlone", () => {
     const calls: unknown[][] = [];
     const given = new NoticeBoard({

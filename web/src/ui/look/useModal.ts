@@ -33,6 +33,10 @@
 //   too, so that no sheet stands in core's record with its dialog shut.
 // - The dialog is closed when its component goes, its listeners first, so
 //   that this closing asks nothing.
+// - The hook counts the sheets that stand open (`sheetsOpen`), for the one
+//   thing of the page that must know of every sheet whoever opened it: the
+//   notice, which waits while any stands (the polish wave's audit 1, row 13;
+//   ui/App.tsx). Every sheet of the app opens here, so the count is whole.
 //
 // A caller that does more as its sheet opens and goes, as an item's sheet
 // does with the focus, does it in a layout effect of its own after this
@@ -40,7 +44,11 @@
 // are written.
 import type { RefObject } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
+import { Cell } from "../../core/observe";
 import { ScrimPress } from "./scrimPress";
+
+// How many sheets stand open now: one more from the commit that opens a sheet, and one fewer from the one in which its component goes.
+export const sheetsOpen = new Cell<number>(0);
 
 export function useModal(ref: RefObject<HTMLDialogElement>, onClose: () => void): void {
   // The newest `onClose`, so that the listeners made once call the one of the latest drawing.
@@ -64,7 +72,9 @@ export function useModal(ref: RefObject<HTMLDialogElement>, onClose: () => void)
     el.addEventListener("pointerdown", pressed);
     el.addEventListener("click", clicked);
     if (!el.open) el.showModal();
+    sheetsOpen.set(sheetsOpen.get() + 1);
     return () => {
+      sheetsOpen.set(Math.max(0, sheetsOpen.get() - 1));
       el.removeEventListener("cancel", cancelled);
       el.removeEventListener("close", closed);
       el.removeEventListener("pointerdown", pressed);
