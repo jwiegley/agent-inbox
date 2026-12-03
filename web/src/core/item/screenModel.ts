@@ -1325,7 +1325,7 @@ export class ItemScreenModel {
     const stream = this.#session.stream, item = this.#itemOf(id);
     const submitted = this.#session.autoSubmits(id) || (item !== null && submitOnly(item) !== null && !stream.unsubmitted.has(id) && !cameBack(item));
     const waited = this.#deps.now() - this.#steppingSince >= STEP_WAIT_MS;
-    if (!submitted && (!waited || stream.orderedIds.includes(id))) return;
+    if (!submitted && !this.#closedElsewhere(id, item) && (!waited || stream.orderedIds.includes(id))) return;
     this.#stepping = null;
     this.#stood = null;
     if (this.#answered === id) this.#answered = null;
@@ -1336,6 +1336,21 @@ export class ItemScreenModel {
       this.#closedOut = true;
       this.#ended = id;
     }
+  }
+
+  // Whether the form `id`, whose step he answered here, was closed by an answer that is not that step's: it is out of
+  // the stream under an answer hera made of its own (`policy`: the gateway submits a review that has Submit answers
+  // alone as it takes the last question's answer, executors/ownsubmit.py, and the item never comes back into its run),
+  // or, with no write of this device's out to it, under one given at its terminal, by another channel or on another
+  // device. No next step comes of that, and the pass ends at once and not at the end of STEP_WAIT_MS. Between two
+  // ordinary steps the item is out of the stream for a moment too, some seconds where hera is slow: under his own
+  // answer, by the app on this device, which is none of these, so the step waits on.
+  #closedElsewhere(id: string, item: Item | null): boolean {
+    const answer = item === null || item.stream !== null ? null : item.answer;
+    if (answer === null) return false;
+    if (answer.by === "policy") return true;
+    const marks = this.#session.flow.marks.get();
+    return !marks.sending.has(id) && !marks.queued.has(id) && (answer.by !== "app" || answer.device_id !== this.#session.deviceId);
   }
 
   // The screen goes on from `id` where it is still the item shown, once hera
