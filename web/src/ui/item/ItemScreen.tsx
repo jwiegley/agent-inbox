@@ -150,6 +150,8 @@ const AGE_TICK_MS = 60_000;
 const SHORT_WINDOW = 480;
 // The id of the line a pass ends on, which the bar's down chevron and More name as why they cannot be pressed while it is drawn (ItemBar's `idleReason`).
 const END_LINE_ID = "item-end-line";
+// Whether the pane says a line where the pass has ended. It does not, since John's word of 2026-12-03 (J126).
+const NOTHING_AT_THE_END: boolean = false;
 
 export interface ItemScreenProps {
   // The app, of which the screen reads the connection alone: whether hera is heard, and when it last was.
@@ -840,7 +842,8 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         {screen !== null && paged && panel}
         {screen !== null && <Context part="body" screen={screen} keptBar={kept?.bar ?? null} timeZone={timeZone} origin={location.origin} onSession={asker} captureOpen={shownId !== null && captureOf.value === shownId}
           onCapture={() => { captureOf.value = captureOf.value === shownId ? null : shownId; }} />}
-        {screen === null && endLine !== null && !leaves && (
+        {/* John's word of 2026-12-03 (J126): "If the inbox is empty, there should be no content on the right". */}
+        {NOTHING_AT_THE_END && screen === null && endLine !== null && !leaves && (
           <div class="item-end">
             <p class="empty" id={END_LINE_ID} data-testid="end-line">{endLine}</p>
             {leavesSomethingToReview(endLine) && <Button variants={["primary"]} testid="end-review" onClick={back}>{L.review}</Button>}

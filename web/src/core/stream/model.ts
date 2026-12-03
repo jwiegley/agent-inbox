@@ -57,8 +57,11 @@ export function rowId(row: StreamRow): string {
 export interface StreamView {
   // Each section's rows: the newest update's, under the filter.
   sections: Record<Section, StreamRow[]>;
-  // inboxTitle's line, from the newest counts: the unread count, then each unreachable host's.
+  // inboxTitle's line: how many items the Inbox lists, then each unreachable host's.
   title: string;
+  // How many items the Inbox lists, whatever the filter: the number of its title and of its badge (John's word of
+  // 2026-12-03: "If the inbox is empty, there should be no content on the right and no badge"). Null before hera's first word.
+  listed: number | null;
   // Each section's header, from the newest counts: the words alone before
   // the first sync, and for a gateway that sends the section no number.
   headers: Record<Section, string>;
@@ -324,12 +327,17 @@ export class StreamModel {
       filterBar = L.filtered(filterLabel(filter), hidden.length, blocking(hidden));
     }
 
-    // A section's number is the gateway's, and none where it sent none (C2.6): rows are never counted in its place.
+    // Every number is counted from the rows the Inbox lists (John's word of 2026-12-03: a badge of 1 stood over an
+    // empty list). Until then a section's number was the gateway's (C2.6), which counts items the Inbox no longer
+    // lists: one answered and held, one that can only be answered at its terminal, what a steward merely says.
     const counts = latest.counts;
+    const of = (section: Section): number | null => (counts === null ? null : itemsOf(shown[section]).length);
+    const listed = counts === null ? null : itemsOf(inOrder(shown)).length;
     return {
       sections: eachSection(shown, (rows) => under(filter, rows)),
-      title: L.inboxTitle(counts?.unread ?? null, counts?.unreachable ?? {}),
-      headers: { questions: L.questionsHeader(counts?.questions ?? null), chats: L.chatsHeader(counts?.chats ?? null), notices: L.noticesHeader(counts?.notices ?? null) },
+      title: L.inboxTitle(listed, {}),
+      listed,
+      headers: { questions: L.questionsHeader(of("questions")), chats: L.chatsHeader(of("chats")), notices: L.noticesHeader(of("notices")) },
       filter,
       filterBar,
       generation: this.#generation,

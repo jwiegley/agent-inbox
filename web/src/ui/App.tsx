@@ -582,6 +582,8 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   };
   // The stream of the session in force, as it now reads.
   const streamTitle = session === null ? null : signalOf(session.stream.view).value.title;
+  // How many items the Inbox lists: the number of its badge and of the page's title (John's word of 2026-12-03).
+  const streamListed = session === null ? null : signalOf(session.stream.view).value.listed;
   // The tag of the item the path names, and the arrival owed to the tag the
   // page was opened at: a link's, whose row the stream arrives at, once (the
   // look's addendum, section 6). It is kept for the page's life, here and not
@@ -676,7 +678,7 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   });
   void sideTitled.value;
   const positronOnScreen = positronTitled(itemIsPositron, sideScreenOf(entry.value), session === null ? null : session.fleet);
-  const title = pageTitle(titleCount(counts), positronOnScreen);
+  const title = pageTitle(session === null ? titleCount(counts) : streamListed, positronOnScreen);
   useLayoutEffect(() => {
     document.title = title;
   }, [title]);
@@ -897,7 +899,7 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
     && <NavToggle shown={!navHidden} onToggle={turnNav} />;
   return (
     <div class="app" data-testid="app" data-phase={phase} data-layout={layout.value} data-route={shown} data-covered={covered.value ? "true" : undefined} data-type={type.value} data-inspector={inspector === false ? undefined : "true"} data-nav={framed && navHidden ? "hidden" : undefined} data-pushed={pushed ? "true" : undefined}>
-      {framed && <Nav current={rootOf(shown)} badges={badges(counts, signalOf(app.alarms).value.length)} onGo={go} />}
+      {framed && <Nav current={rootOf(shown)} badges={session === null ? badges(counts, signalOf(app.alarms).value.length) : { ...badges(counts, signalOf(app.alarms).value.length), stream: streamListed ?? 0 }} onGo={go} />}
       {framed && <Frame notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} streamTitle={streamTitle} history={historyList} health={healthDetail} review={reviewOver} settings={settingsDetail} item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} navToggle={navToggle} />}
       {/* A pairing screen has no pane: it is a scroller of its own, which takes the whole of the root. */}
       {pairing && <PairScreen app={app} freshness={freshness} />}
