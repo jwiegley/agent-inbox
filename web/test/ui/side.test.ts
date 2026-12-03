@@ -1038,9 +1038,10 @@ describe("the Fleet's screen is wired to core and holds no rule (Q24)", () => {
   // fleetScreen.test.ts), and so is the selection's life through a purge
   // (FleetSelection.follow). Here only that the screen tells core of its
   // mount, asks it after each drawing and does what it says; no behaviour
-  // rests on these lines.
+  // rests on these lines. Each before the browser paints (the polish wave's
+  // audit 1, row 1), so that the list is first seen at the row.
   it("aListMadeAnewAsksCoreForItsPlaceAfterEachDrawing", () => {
-    expect(screenText).toContain("useEffect(() => kept.place.made(), [kept]);");
+    expect(screenText).toContain("useLayoutEffect(() => kept.place.made(), [kept]);");
     expect(screenText).toContain("const step = kept.place.step({ selected: kept.selection.selected.get(), rows: screen.keyRows, held: screen.held, focusNowhere: active === null || active === document.body });");
     expect(screenText).toContain('if (step.focus) row?.querySelector("button")?.focus({ preventScroll: true });');
     expect(screenText).toContain('row?.scrollIntoView({ block: "center" });');

@@ -63,6 +63,7 @@ import {
 } from "./support/page";
 import { refreshList, sectionOf } from "./support/page";
 import { holdBack, refuse } from "./support/parity";
+import { placeFrames, watchPlace, watchPlaceFromLoad } from "./support/placed";
 
 // In the page: every state of the row of the item `id` from now on, in
 // order, each as `<data-swiping>||<its line>`, and `gone` while the list
@@ -3331,7 +3332,10 @@ test("theThirtiethRowIsInViewAndSelectedAfterBack", async ({ fresh }, info) => {
     await expect(item).toHaveAttribute("data-item", thirtieth);
     await expect(page.getByTestId("stream")).toHaveCount(0);
 
-    // Back: the list anew, the row's group open again, and the row in view and selected.
+    // Back: the list anew, the row's group open again, and the row in view and selected. And in every frame
+    // that shows the list anew: no frame is drawn with the list at its top, its group shut or its row below the
+    // window, before it stands at his row (the polish wave's audit 1, row 1; support/placed.ts).
+    await watchPlace(page, { list: '[data-testid="stream"]', rows: '[data-testid="group"], li[data-item]', row: 'li[data-item="' + thirtieth + '"]' });
     await page.getByTestId("item-back").tap();
     await expect(item).toHaveCount(0);
     await expect(page.getByTestId("stream")).toBeVisible();
@@ -3339,6 +3343,10 @@ test("theThirtiethRowIsInViewAndSelectedAfterBack", async ({ fresh }, info) => {
     await expect(row, "the row John came back from is selected").toHaveAttribute("data-selected", "true");
     await expect(row, "and in view").toBeInViewport();
     await expect(selected).toHaveCount(1);
+    await page.waitForTimeout(FRAMES_MS);
+    const frames = await placeFrames(page);
+    expect(frames.length, "the frames that drew the list anew").toBeGreaterThan(0);
+    expect(frames.filter((frame) => !frame.seen), "the frames that drew the list anew without his row in view, of " + JSON.stringify(frames.slice(0, 6))).toEqual([]);
 
     // A touch on the list, which opens nothing: the mark of his place is gone.
     const lift = await holdPointer(page, group, true);
@@ -3349,6 +3357,43 @@ test("theThirtiethRowIsInViewAndSelectedAfterBack", async ({ fresh }, info) => {
     expect(itemWrites(seen), "nothing was written to any item").toEqual([]);
   } finally {
     await page.unroute(STREAMS, unanswered);
+    await end();
+  }
+});
+
+// The row a link brought the page to (the look-and-feel addendum, section 6; `LinkArrival` of
+// src/core/stream/screen.ts), beside its item, on a desktop: the page is loaded at the link of the last row of a
+// long list, which stands below the window. The list's first drawing with rows stands at that row already, in the
+// same frame: no frame is drawn with the list at its top first (the polish wave's audit 1, row 1). The row is
+// ringed, as before. This test guards that frame and proves nothing of the change that made the arrival a layout
+// effect: it held before it too, in Chromium and in WebKit, since a page that loads draws more than once before
+// its first frame and a drawing's waiting effects run before the next drawing. The return to a row on a phone,
+// above, and the Fleet's (fleet.spec.ts) are the ones that fail with the place taken after the paint.
+test("theRowALinkBroughtThePageToIsInViewInTheListsFirstFrame", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: the list beside its item");
+  test.setTimeout(STILLNESS_TEST_MS);
+  const { page } = await pairIn(fresh, uniqueName("linked"));
+  const end = await longStream(page, LONG_ROWS);
+  try {
+    // The list's last row is the notice asked first (J82, J94): the first of longStream's, by its id and its tag.
+    // The page holds it from its first sync on, at the stream: hera holds none of the joined items, and would be
+    // asked for one the page does not hold.
+    const id = "page:" + "1".padStart(32, "0"), tag = "1".padStart(16, "0"), row = rowOf(page, id);
+    await openStream(page);
+    await expect(row).toHaveCount(1, { timeout: ROW_WAIT_MS });
+    await expect(row, "the list's last row stands below the window").not.toBeInViewport();
+    await watchPlaceFromLoad(page, { list: '[data-testid="stream"]', rows: "li[data-item]", row: 'li[data-item="' + id + '"]' });
+    await paced(page);
+    await page.goto("/item/" + tag);
+    await expect(page.getByTestId("item")).toHaveAttribute("data-item", id, { timeout: LIVE_WAIT_MS });
+    await expect(row, "the row the link names is ringed").toHaveAttribute("data-arrived", "true", { timeout: ROW_WAIT_MS });
+    await expect(row).toBeInViewport();
+    await page.waitForTimeout(FRAMES_MS);
+    const frames = await placeFrames(page);
+    expect(frames.length, "the frames that drew the list with rows").toBeGreaterThan(0);
+    expect(frames[frames.length - 1]?.top ?? 0, "how far the list stands from its top at the row").toBeGreaterThan(0);
+    expect(frames.filter((frame) => !frame.seen), "the frames that drew the list without the link's row in view, of " + JSON.stringify(frames.slice(0, 6))).toEqual([]);
+  } finally {
     await end();
   }
 });
