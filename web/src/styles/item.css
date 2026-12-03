@@ -112,6 +112,7 @@
    every other part of the line. */
 .item-head-first > .btn {
   padding-inline: 0;
+  font-size: inherit;
 }
 
 /* The item's place in the list, in its bar: a count, small and quiet, and
@@ -306,9 +307,15 @@
 }
 
 /* A terminal's raw capture, under the options: shut until its label is
-   pressed, and opened in place. */
+   pressed, and opened in place. Its label is no heavier than the text about
+   it, and begins at the column's edge. */
 .item-capture {
   margin-block-start: var(--s-5);
+}
+
+.item-capture > .btn {
+  padding-inline: 0;
+  font-weight: 400;
 }
 
 /* The Options block: every option, its key before its label, its whole
@@ -340,8 +347,9 @@
    width, the label is in the weight of a name, and the mark of the
    recommended one stands at the far end. The key stands in a box of its
    own, the accent on its soft fill, as a key of the keyboard does: it is
-   what he presses, on the keys or with the line it heads. On the accent's
-   fill the box is that fill's text colour; on a risky option it has no
+   what he presses, on the keys or with the line it heads. The recommended
+   option's box is the accent's fill, its key in that fill's text colour,
+   which with its star is how it is told; on a risky option the key has no
    fill, and is the danger's, as the option's words are. */
 .item-option-key {
   flex: none;
@@ -360,7 +368,13 @@
 }
 
 .btn.btn--primary .item-option-key {
-  background-color: var(--on-accent);
+  background-color: var(--accent);
+  color: var(--on-accent);
+}
+
+/* The star of the recommended option, on its line: the accent's. */
+.panel-options .item-option-mark {
+  color: var(--accent);
 }
 
 .item-option-list > li[data-enabled="false"] .item-option-key {
@@ -440,8 +454,10 @@
 }
 
 /* A quiet act of that row is in the accent's ink: words that can be pressed,
-   with no boundary to say so. */
+   with no boundary to say so. Its room at its sides is an option's own, so
+   that the first of them begins where the options' keys begin. */
 .item-escapes .btn--quiet {
+  padding-inline: var(--s-3);
   color: var(--accent);
 }
 

@@ -1919,10 +1919,27 @@ time {
   box-shadow: inset 0 -1px 0 var(--line);
 }
 
-/* The recommended option keeps the accent's fill, across the whole line. */
+/* The recommended option is told by its star and by its key, whose box is
+   the accent's fill (item.css), and has the soft fill across its line and
+   no more: the accent's whole fill is for an answer he has made, and a line
+   that had it read as chosen already. Its words are the page's ink. Under a
+   pointer and pressed down it keeps the soft fill, where the recommended
+   act elsewhere keeps the accent's: these two rules stand over the
+   buttons' own of those states, which would set the accent under ink. */
 :where(.panel-options) .btn--primary {
-  background-color: var(--accent);
-  box-shadow: none;
+  background-color: var(--accent-soft);
+  color: var(--text-strong);
+}
+
+@media (hover: hover) {
+  .panel-options .btn--primary:hover {
+    background-color: var(--accent-soft);
+  }
+
+  .panel-options .btn--primary:active:where(:not(:disabled)) {
+    background-color: var(--accent-soft);
+    box-shadow: inset 0 0 0 2px var(--line-strong);
+  }
 }
 
 /* Every option of a risky or protected item keeps the danger's outline: a
