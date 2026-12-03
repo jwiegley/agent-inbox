@@ -5512,8 +5512,9 @@ are gone.
   blocking item and nothing opened beside it is held for ten seconds by
   `theStreamWithAnArrivalAndNothingOpenedStaysAnsweringForTenSeconds` of
   `e2e/stable.spec.ts`, in every project and in Firefox
-  (`e2e/firefox/firefox.config.ts`, which runs the suite's specs in a
-  desktop Firefox as the four projects run them). From the
+  (`e2e/flicker/flicker.config.ts`, whose Firefox project runs the
+  suite's specs in a desktop Firefox as the four projects run them). From
+  the
   item shown the pass goes to the row under it, and after the last to the
   first that is left. The item shown keeps its place for that though the
   stream has it no more, as it has an item no longer once a write to it is
