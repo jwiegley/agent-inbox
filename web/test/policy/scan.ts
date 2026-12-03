@@ -937,12 +937,13 @@ export function scanDigestRead(file: string, text: string): Finding[] {
 }
 
 // 6.1 and the look-and-feel addendum's 3.3 and 14: script writes a style in
-// one file, by setProperty of four custom properties, two on the root, the
-// third on the row being swiped and the fourth on the room at the foot of
-// the Inbox's list (src/ui/look/extent.ts). So a
+// one file, by setProperty of five custom properties, two on the root, the
+// third on the row being swiped, the fourth on the room at the foot of the
+// Inbox's list (src/ui/look/extent.ts) and the fifth on a row whose text is
+// away (src/ui/look/keptBox.ts). So a
 // member of an element's style is named nowhere else (rule `style-write`:
 // `.style.` or `.style[`, however it is spaced, with `?.`, or with the style
-// as a quoted key); in that file a `setProperty(` names one of the four as a
+// as a quoted key); in that file a `setProperty(` names one of the five as a
 // plain string in either quote (rule `style-property`); and no file makes a
 // sheet from script: a style element, by createElement, by Preact's `h` or by
 // JSX, a constructed sheet, a rule inserted, a style's whole text (rule
@@ -955,11 +956,11 @@ export function scanDigestRead(file: string, text: string): Finding[] {
 // element it is written on; setProperty named as a quoted key; a style element
 // made by createElementNS or under a capitalised alias.
 export const STYLE_WRITE_FILE = "src/ui/viewport.ts";
-export const STYLE_PROPERTIES = ["--vvh", "--vvt", "--swipe", "--held"] as const;
+export const STYLE_PROPERTIES = ["--vvh", "--vvt", "--swipe", "--held", "--kept"] as const;
 
 const STYLE_MEMBER: Rule = { rule: "style-write", pattern: /(?:\.\s*style|\[\s*["'`]style["'`]\s*\])\s*(?:\?\.|\.|\[)/g };
 const SET_PROPERTY = /(?<![\w$])setProperty\s*\(/g;
-// What follows `setProperty(` where it is one of the four: the name, in one quote, and the comma after it.
+// What follows `setProperty(` where it is one of the five: the name, in one quote, and the comma after it.
 const ALLOWED_PROPERTY = new RegExp("^\\s*([\"'])(?:" + STYLE_PROPERTIES.join("|") + ")\\1\\s*,");
 const STYLE_ELEMENT: readonly Rule[] = [
   { rule: "style-element", pattern: /(?<![\w$])(?:createElement|h)\s*\(\s*["'`]style["'`]/gi },

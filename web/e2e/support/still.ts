@@ -51,8 +51,9 @@ function taken(name: string): FrameRead[] {
 // list's order; `changed`, each change of a row that stood, in a line: its box moved or resized, its words or a
 // control's label read otherwise, or the row went, or the order of the rows that stood changed; `came`, the items of
 // the rows that came since, in the order they stand in at the end; `last`, every row's item at the end, in order;
-// and `stale`, what each row of what was says became of its item, at the end.
-export interface Watched { frames: number; stood: string[]; changed: string[]; came: string[]; last: string[]; stale: Record<string, string> }
+// and `stale`, what each row of what was says became of its item, at the end. `moved` are those of `changed` that
+// are of a row's box or of the rows' order, and not of what a row reads alone.
+export interface Watched { frames: number; stood: string[]; changed: string[]; moved: string[]; came: string[]; last: string[]; stale: Record<string, string> }
 
 // The watch begins on the list of `page`; the function given back ends it and says what it saw. A frame that draws
 // no row of the list at all, as one in which the list is out of the page, is a change of every row that stood.
@@ -64,7 +65,7 @@ export async function watchRows(page: Page): Promise<() => Promise<Watched>> {
     const frames = await page.evaluate(taken, KEPT);
     const first = frames[0];
     if (first === undefined) throw new Error("the watch read no frame");
-    const stood = first.rows.map((row) => row[0]), changed: string[] = [];
+    const stood = first.rows.map((row) => row[0]), changed: string[] = [], moved: string[] = [];
     const was = new Map(first.rows.map((row) => [row[0], row]));
     const gone = new Set<string>();
     for (const frame of frames) {
@@ -76,12 +77,14 @@ export async function watchRows(page: Page): Promise<() => Promise<Watched>> {
         if (before === undefined) continue;
         if (row === undefined) {
           changed.push(String(frame.t) + " ms: the row of " + id + " is not drawn");
+          moved.push(String(frame.t) + " ms: the row of " + id + " is not drawn");
           gone.add(id);
           continue;
         }
         const what: string[] = [];
         if (Math.abs(before[1] - row[1]) > 0.5) what.push("its top " + String(before[1]) + " -> " + String(row[1]));
         if (Math.abs(before[2] - row[2]) > 0.5) what.push("its height " + String(before[2]) + " -> " + String(row[2]));
+        if (what.length > 0) moved.push(String(frame.t) + " ms: the row of " + id + ": " + what.join("; "));
         if (before[3] !== row[3]) what.push("its words [" + before[3] + "] -> [" + row[3] + "]");
         if (before[4] !== row[4]) what.push("its controls [" + before[4] + "] -> [" + row[4] + "]");
         if (what.length > 0) {
@@ -89,9 +92,12 @@ export async function watchRows(page: Page): Promise<() => Promise<Watched>> {
           was.set(id, row);
         }
       }
-      if (order.join(" ") !== expected.filter((id) => !gone.has(id)).join(" ")) changed.push(String(frame.t) + " ms: the order of the rows that stood: " + order.join(" "));
+      if (order.join(" ") !== expected.filter((id) => !gone.has(id)).join(" ")) {
+        changed.push(String(frame.t) + " ms: the order of the rows that stood: " + order.join(" "));
+        moved.push(String(frame.t) + " ms: the order of the rows that stood: " + order.join(" "));
+      }
     }
     const end = frames.at(-1)?.rows.map((row) => row[0]) ?? [];
-    return { frames: frames.length, stood, changed: [...new Set(changed)], came: end.filter((id) => !stood.includes(id)), last: end, stale: frames.at(-1)?.stale ?? {} };
+    return { frames: frames.length, stood, changed: [...new Set(changed)], moved: [...new Set(moved)], came: end.filter((id) => !stood.includes(id)), last: end, stale: frames.at(-1)?.stale ?? {} };
   };
 }

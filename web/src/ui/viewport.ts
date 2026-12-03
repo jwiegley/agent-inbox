@@ -1,11 +1,12 @@
 // The phone keyboard rule (the look-and-feel addendum, 3.3), the offset of a
-// swiped row (its section 14), and the room held at the foot of the Inbox's
-// list. This is the one file under src that writes a style from script, and
-// it writes four custom properties and nothing else: on the document's root,
-// --vvh and --vvt, the height and the top of what the keyboard leaves of the
-// page; on the row being swiped, --swipe; and on the room at the list's
-// foot, --held. The sheets read them with their own fallbacks, so a browser
-// where nothing is written keeps a whole page.
+// swiped row (its section 14), the room held at the foot of the Inbox's list,
+// and the height a row keeps while its text is away. This is the one file
+// under src that writes a style from script, and it writes five custom
+// properties and nothing else: on the document's root, --vvh and --vvt, the
+// height and the top of what the keyboard leaves of the page; on the row
+// being swiped, --swipe; on the room at the list's foot, --held; and on a
+// row whose text is away, --kept. The sheets read them with their own
+// fallbacks, so a browser where nothing is written keeps a whole page.
 //
 // While a text field has focus the root ends at the visual viewport's bottom,
 // which is the keyboard's top, and the root says whether a keyboard is open by
@@ -170,4 +171,12 @@ export function setSwipe(px: number, row: HTMLElement): void {
 // Nothing is kept here.
 export function setHeld(px: number, room: HTMLElement): void {
   room.style.setProperty("--held", pixels(px));
+}
+
+// The height a row of the Inbox's list keeps while its text is away, in
+// pixels to a hundredth (look/keptBox.ts says when a row keeps one); 0 for a
+// row that keeps none. It is written on the row itself, whose least height
+// the sheet makes of it. Nothing is kept here.
+export function setKept(px: number, row: HTMLElement): void {
+  row.style.setProperty("--kept", String(Math.round(px * 100) / 100) + "px");
 }

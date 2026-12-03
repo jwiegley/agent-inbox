@@ -89,7 +89,7 @@ function itemRow(items: Item[], id: string, local: LocalState = NO_MARKS): Extra
 function presented(of: Item, local: LocalState): Extract<ScreenRow, { type: "item" }> {
   const row = presentRow(of, local, T0, LA);
   return { type: "item", key: of.id, itemId: of.id, row, state: null, positron: of.positron, item: of, grouped: false, run: of.stream === "blocking" ? "blocking" : "rest",
-    actions: rowActions(of, local, true, false) };
+    actions: rowActions(of, local, true, false), whole: true };
 }
 
 // What a row is given beside its row, where a test does not turn on it.
@@ -193,7 +193,7 @@ describe("a row of the stream (S5.2)", () => {
     const sent = (): Promise<{ type: "held" }> => Promise.resolve({ type: "held" });
     const controls = rowControls(live, { writes: new RowWrites({ answer: sent, swipeAnswer: sent, write: sent }, () => T0), menuId: null, picked: null }, { onAct: () => undefined, onMenu: () => undefined, onPick: () => undefined });
     const [before] = expand(Row({ ...PLAIN, row: live, controls })) as [El];
-    const was: Extract<ScreenRow, { type: "was" }> = { type: "was", key: "was:1:" + of.id, itemId: of.id, stale: "gone", line: L.rowGone, row: live.row, item: of, run: live.run, actions: live.actions };
+    const was: Extract<ScreenRow, { type: "was" }> = { type: "was", key: "was:1:" + of.id, itemId: of.id, stale: "gone", line: L.rowGone, row: live.row, item: of, run: live.run, actions: live.actions, whole: true };
     const [li] = expand(WasRow({ row: was, kind: "poll", since: PLAIN.since, timeZone: LA, picking: false })) as [El];
     // The same parts with the same words: the title, the line, the kind, and each option's button by its label.
     const words = (el: El): unknown[] => ["row-kind", "row-title", "row-host", "row-age", "row-line"].map((id) => textOf(byTestId([el], id)));

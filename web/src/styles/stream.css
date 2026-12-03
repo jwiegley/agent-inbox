@@ -346,6 +346,14 @@
   bottom: calc(100% - var(--s-4));
 }
 
+/* A row whose text is away keeps the height it had while it was drawn whole
+   (src/ui/look/keptBox.ts): the script says how tall, on the row itself, and
+   a row it says nothing of is as tall as any row is at the least. So the
+   text comes back into room that is there, and no row under it moves. */
+.stream .row[data-withheld="true"] {
+  min-height: max(4rem, var(--kept, 0px));
+}
+
 /* What became of the item of a row that stands as it was (Row.tsx's WasRow):
    one line where the row's age stands, at the end of its first line, laid
    over the row and taking no room, so that the row is the box it was. It

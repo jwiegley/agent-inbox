@@ -12,7 +12,7 @@ import type { Page } from "@playwright/test";
 import { expect, pairIn, test } from "./fixtures";
 import { answerMenuInThePane, declare, menuOf, openForm, paneKeys, scan, settleMenu } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
-import { goOffline, goOnline, LIST_SETTLE_MS, openStream, question, ROW_WAIT_MS, rowButton, rowOf, sectionOf, setVisibility, takeCutLines, waitedOut, WRITE_WAIT_MS } from "./support/page";
+import { goOffline, goOnline, LIST_SETTLE_MS, openStream, question, refreshList, ROW_WAIT_MS, rowButton, rowOf, sectionOf, setVisibility, takeCutLines, waitedOut, WRITE_WAIT_MS } from "./support/page";
 import { watchRows } from "./support/still";
 import type { Watched } from "./support/still";
 
@@ -170,4 +170,56 @@ test("aQuestionThatChangesLeavesItsRowAsItWasAndItsNewFormAtTheEnd", async ({ fr
   } finally {
     settleMenu();
   }
+});
+
+// A Positron row keeps its box while its text is away (src/ui/look/keptBox.ts). The page lets go of every Positron
+// text when it is put away (C1.6) and asks for it again when it is shown; since the list stands through that, the
+// row was drawn of its first line alone meanwhile, shorter by its line and its options, and every row under it
+// stood higher and came down again as the text returned. Here the text is held back while the page is put away and
+// shown again, and then let go: the Positron row reads its first line alone and then its text again, which is the
+// one thing the purge takes; no row, that one among them, has another box in any frame, and no other row reads
+// otherwise.
+test("aPositronRowKeepsItsBoxWhileItsTextIsAwayAndNoRowUnderItMoves", async ({ fresh }) => {
+  test.setTimeout(240_000);
+  const { page } = await pairIn(fresh, uniqueName("still"));
+  // The rows' reads of Positron text, each of which waits for what the test holds it back by at that time, if anything.
+  let holding: Promise<void> | null = null;
+  await page.route((url) => url.pathname === "/v1/items" && url.searchParams.has("ids"), async (route) => {
+    if (holding !== null) await holding;
+    await route.continue();
+  });
+  const id = "ask:" + declare("dev-positron", ["--ask", "Keep the Positron row's box while its text is away?", ...KEEP_OR_NOT]);
+  scan();
+  await openStream(page);
+  const row = rowOf(page, id);
+  // The Positron row is drawn whole, with rows under it. It may have come while the list was shown, at the end and
+  // out of view, where the page reads no text for it: his Refresh sorts it into the questions, the newest of them
+  // and so the first, once hera has said both of its revisions.
+  await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
+  await page.waitForTimeout(SECOND_WORD_MS);
+  await row.scrollIntoViewIfNeeded();
+  await expect(rowButton(row, "answer:A")).toBeVisible({ timeout: ROW_WAIT_MS });
+  await refreshList(page);
+  await row.scrollIntoViewIfNeeded();
+  await expect(rowButton(row, "answer:A")).toBeVisible({ timeout: ROW_WAIT_MS });
+  await waitedOut(page, LIST_SETTLE_MS);
+  expect(await page.locator('[data-testid="row"][data-item="' + id + '"] ~ [data-testid="row"]').count(), "the rows under the Positron row").toBeGreaterThan(0);
+  const end = await watchRows(page);
+  let letGo: () => void = () => undefined;
+  holding = new Promise<void>((resolve) => { letGo = resolve; });
+  await setVisibility(page, "hidden");
+  await setVisibility(page, "visible");
+  // Its text is away: the row offers no answer, and is a Positron item's of its first line alone.
+  await expect(rowButton(row, "answer:A")).toHaveCount(0, { timeout: ROW_WAIT_MS });
+  await page.waitForTimeout(2_000);
+  holding = null;
+  letGo();
+  await expect(rowButton(row, "answer:A")).toBeVisible({ timeout: ROW_WAIT_MS });
+  await page.waitForTimeout(AFTER_MS);
+  const seen = await end();
+  expect(seen.frames, "the frames read").toBeGreaterThan(10);
+  expect(seen.moved, "the rows whose box changed, or whose order did").toEqual([]);
+  expect(seen.changed.filter((line) => !line.includes("the row of " + id + ": its ")), "what changed of any row but the Positron row").toEqual([]);
+  expect(seen.changed.length, "the Positron row read otherwise while its text was away").toBeGreaterThan(0);
+  expect(seen.last, "the rows at the end, as they stood").toEqual(seen.stood);
 });

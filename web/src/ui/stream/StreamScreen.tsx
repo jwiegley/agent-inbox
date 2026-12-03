@@ -95,6 +95,7 @@ import { escapeOrder, pickedBatch, picksAfter, takerOf } from "../keys";
 import type { KeyTaker } from "../keys";
 import { Button } from "../look/Button";
 import { lastHand } from "../look/hand";
+import { forget, keepBoxes } from "../look/keptBox";
 import { menuKeys } from "../look/menuKeys";
 import { afterDrawing, beforeHisRowLeaves, letGoAsItScrolls } from "../look/extent";
 import { beforeLeaving, closeUp } from "../look/slide";
@@ -681,6 +682,11 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // is in the page, before the rows close up, which they do only in a scroller that stood still. The room is let go as he scrolls.
   const keeping = useRef(false);
   keeping.current = beforeHisRowLeaves(list.current, (id) => local.sending.has(id) || local.queued.has(id));
+  // A Positron row keeps its box while its text is away (look/keptBox.ts): held before the list's own extent is
+  // settled and before the rows close up, since it says how tall a row is. A height is of one width of the list.
+  const boxes = useRef(new Map<string, number>());
+  useLayoutEffect(() => forget(boxes.current), [layout]);
+  useLayoutEffect(() => keepBoxes(list.current, boxes.current));
   useLayoutEffect(() => afterDrawing(list.current, keeping.current));
   useLayoutEffect(() => closeUp(list.current, closing.current));
   useEffect(() => letGoAsItScrolls(() => list.current), []);
