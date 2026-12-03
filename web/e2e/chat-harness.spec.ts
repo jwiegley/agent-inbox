@@ -160,7 +160,9 @@ test("aLongChatScrolls", async ({ page }, info) => {
       .toEqual(Array.from({ length: BEFORE }, (_, at) => "m-" + String(BEFORE_FROM + at)));
     const heights = await list.evaluate((element) => ({ whole: element.scrollHeight, shown: element.clientHeight }));
     expect(heights.whole, "the list holds more than it shows").toBeGreaterThan(heights.shown);
-    expect((await box(list)).height, "the list's box is what it shows").toBeGreaterThanOrEqual(heights.shown);
+    // What it shows is the engine's whole number of pixels for a box that need not be one (seen: 674.97 against 675, the composer under the
+    // list being a field of 33.2 CSS pixels with a fine pointer in the Agenda look): the two agree to the half pixel a rounding takes.
+    expect((await box(list)).height, "the list's box is what it shows").toBeGreaterThanOrEqual(heights.shown - 0.5);
     // And it scrolls as John scrolls it, by a wheel or by a finger: back, from where it opened, or on where it opened at its top.
     const from = await listTop(page);
     const by = from >= SCROLLED_PX ? -SCROLLED_PX : SCROLLED_PX;
