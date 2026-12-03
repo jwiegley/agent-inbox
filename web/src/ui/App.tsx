@@ -598,8 +598,8 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   // every route but an item's, and on an item's never. The path's tag,
   // `shownTag`, is the item's in front once the entry has followed the pass.
   const beganTag = walked.value.tag;
-  // John, 2026-12-03 (J126, said again at about 13:25): "when I get to "inbox zero", the screen should be likewise
-  // clear." Beside the list, an item's or a chat's screen that still stands when the Inbox lists nothing, with no
+  // John, 2026-12-03 (J126, said again at about 13:25): once he has answered all the Inbox lists, "the screen should
+  // be likewise clear." Beside the list, an item's or a chat's screen that still stands when the Inbox lists nothing, with no
   // write of his on its way or queued, is left for the stream's own route, whose pane is empty. A form's steps are
   // the item's own screen's to end (screenModel's `#endStep`), and nothing is taken from under his typing or from
   // under a screen that covers the item.
