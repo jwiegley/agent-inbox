@@ -8,6 +8,8 @@
 //   its field and let go over the scrim.
 // - Audit 2, row 7: a control that cannot be pressed names a line that says
 //   why, drawn beside it, and that line's coming and going move nothing.
+// - Audit 1, row 13: the page's notice waits while a sheet stands open, and
+//   is shown when the sheet has gone.
 // - Audit 2, row 6: in Firefox the value of the hold's bar is the look's
 //   accent, as it is in the other engines, and not Firefox's own blue.
 // - Audit 2, row 9: a menu moves by Up, Down, Home and End, which reach
@@ -26,7 +28,10 @@ import { readEnv } from "./support/env";
 import { openForm } from "./support/fleet";
 import { openGallery } from "./support/gallery";
 import { uniqueName } from "./support/gateway";
-import { HAND_MS, itemWrites, join, LIST_SETTLE_MS, longStream, open, openItem, openStream, question, ROW_START, ROW_WAIT_MS, rowOf, waitedOut, watch, WRITE_WAIT_MS } from "./support/page";
+import {
+  FRAMES_MS, HAND_MS, itemWrites, join, letPass, LIST_SETTLE_MS, longStream, noticeSaid, open, openItem, openStream, question, ROW_START, ROW_WAIT_MS, rowOf, standInClipboard, stopClock,
+  waitedOut, watch, WRITE_WAIT_MS,
+} from "./support/page";
 
 // What a test types into a Reply that it never sends.
 const TYPED = "Kept in the sheet";
@@ -34,6 +39,8 @@ const TYPED = "Kept in the sheet";
 const NOTICES = 3;
 // How far a box may stand from where it stood and count as still: a box's edges fall between pixels.
 const STILL_PX = 0.5;
+// How much of a stopped clock is let pass for the session's passing line to go: it stands for 2 s, and the session takes it away at its next tick, a second apart.
+const GONE_MS = 4_000;
 
 test.beforeEach(() => {
   test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
@@ -314,4 +321,49 @@ test("theHoldsBarIsTheAccentInFirefox", async ({ page, browserName }) => {
     expect(colours.value, theme + ": the value's colour, of " + JSON.stringify(colours)).toBe(colours.accent);
     expect(colours.value, theme + ": the value is told from its track").not.toBe(colours.track);
   }
+});
+
+// Audit 1, row 13 (`NoticeBoard.yieldTo` of src/core/notice.ts with `sheet`; `sheetsOpen` of
+// src/ui/look/useModal.ts), on a device of the test's own whose clock is the test's, stopped once the item stands,
+// so that the passing line's 2 s are the test's to spend. Copy id of the item's menu says `Copied` on the page's
+// notice. The item's Reply is opened while it says so: under the sheet the notice shows nothing, for as long as
+// the sheet stands; closed half a second later, the notice says `Copied` again, and goes when the line's own time
+// is over. The clipboard is the test's stand-in, and nothing is written to any item.
+test("aNoticeWaitsWhileASheetStandsAndIsShownWhenItCloses", async ({ fresh }) => {
+  await fresh.clock.install();
+  openForm("dev-menu");
+  const seen = watch(fresh);
+  const { page } = await pairIn(fresh, uniqueName("waits"));
+  await openStream(page);
+  const id = await openItem(page, "dev-menu");
+  const reply = page.getByTestId("escape-reply"), sheet = page.getByTestId("sheet"), notice = page.getByTestId("foot-band").getByTestId("stream-line");
+  await expect(reply).toBeEnabled({ timeout: WRITE_WAIT_MS });
+  const taken = await standInClipboard(page, true), said = await noticeSaid(page);
+  await stopClock(page);
+
+  // Copy id: the notice says what became of the copy.
+  await page.getByTestId("item-menu").click();
+  await letPass(page, FRAMES_MS);
+  await page.getByTestId("menu-copy").click();
+  await letPass(page, FRAMES_MS);
+  await expect.poll(taken, "what Copy id put on the clipboard").toEqual([id]);
+  await expect(notice).toHaveText("Copied");
+
+  // The Reply's sheet, opened while the notice says so: the notice shows nothing under it.
+  await reply.click();
+  await letPass(page, FRAMES_MS);
+  await expect(sheet).toHaveAttribute("data-sheet", "reply");
+  await expect(notice, "no notice is shown behind a sheet").toHaveText("");
+  await letPass(page, HAND_MS / 2);
+  await expect(notice).toHaveText("");
+
+  // The sheet closed: the notice that waited is shown, and goes when its own time is over.
+  await page.getByTestId("sheet-cancel").click();
+  await letPass(page, FRAMES_MS);
+  await expect(sheet).toHaveCount(0);
+  await expect(notice, "the notice that waited is shown once the sheet has gone").toHaveText("Copied");
+  await letPass(page, GONE_MS);
+  await expect(notice).toHaveText("");
+  expect(await said(), "what the notice said, from before the copy").toEqual([["", "neutral"], ["Copied", "success"], ["", "neutral"], ["Copied", "success"], ["", "neutral"]]);
+  expect(itemWrites(seen), "nothing was written to any item").toEqual([]);
 });

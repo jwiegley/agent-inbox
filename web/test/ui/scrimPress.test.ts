@@ -73,4 +73,22 @@ describe("a press on a sheet's scrim", () => {
     expect(hook.indexOf('el.removeEventListener("close", closed);')).toBeLessThan(hook.indexOf("if (el.open) el.close();"));
     expect(hook).toContain("if (press.click(event.target === el, event, el.getBoundingClientRect())) close.current();");
   });
+
+  // The hook counts the sheets that stand open, one more as it opens a
+  // dialog and one fewer as its component goes, and the page's notice waits
+  // while any stands (the polish wave's audit 1, row 13; the waiting is
+  // core's, test/core/notice.test.ts). Every sheet of the app opens by this
+  // hook, so the count is of them all.
+  it("theHookCountsTheSheetsThatStandOpenAndTheNoticeWaitsForThem", () => {
+    const hook = readText("src/ui/look/useModal.ts");
+    expect(hook).toContain("export const sheetsOpen = new Cell<number>(0);");
+    expect(hook).toContain("    if (!el.open) el.showModal();\n    sheetsOpen.set(sheetsOpen.get() + 1);\n    return () => {\n      sheetsOpen.set(Math.max(0, sheetsOpen.get() - 1));");
+    expect(hook.match(/sheetsOpen\.set\(/g)).toHaveLength(2);
+    const app = readText("src/ui/App.tsx");
+    expect(app).toContain('const heed = (open: number): void => notices.yieldTo(open > 0, "sheet");\n    heed(sheetsOpen.get());\n    const unsubscribe = sheetsOpen.subscribe(heed);');
+    expect(app).toContain('      unsubscribe();\n      notices.yieldTo(false, "sheet");');
+    // No component opens a dialog but through the hook: the only showModal of the page's sources is its own.
+    const sources = listFiles("src").filter((file) => file.endsWith(".ts") || file.endsWith(".tsx")).map((file) => "src/" + file);
+    expect(sources.filter((file) => /\.showModal\(/.test(readText(file)))).toEqual(["src/ui/look/useModal.ts"]);
+  });
 });

@@ -105,6 +105,7 @@ import { actOn, backGoes, frontOf, inFrontOf, keyEvent, passCounted, reviewTaker
 import type { InspectorSwitch, KeyFronted, KeyTaker, PageKeys, PaletteTaker, SaidUnder } from "./keys";
 import { KeyMapSheet } from "./keys/KeyMapSheet";
 import { Palette } from "./keys/Palette";
+import { sheetsOpen } from "./look/useModal";
 import { PairFailed, PairScreen } from "./pair/PairScreen";
 import { SettingsScreen } from "./settings/SettingsScreen";
 import { FleetNav } from "./side/FleetNav";
@@ -707,6 +708,20 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
       notices.yieldTo(false);
     };
   }, [session, notices]);
+
+  // And no notice has its time behind a sheet's scrim (the polish wave's
+  // audit 1, row 13): while any sheet stands open, as the one hook that
+  // opens a sheet counts them, the board gives way as it does to the Undo,
+  // and the notice that waits is shown once the sheet has gone.
+  useEffect(() => {
+    const heed = (open: number): void => notices.yieldTo(open > 0, "sheet");
+    heed(sheetsOpen.get());
+    const unsubscribe = sheetsOpen.subscribe(heed);
+    return () => {
+      unsubscribe();
+      notices.yieldTo(false, "sheet");
+    };
+  }, [notices]);
 
   const phase = signalOf(app.phase).value;
   const step = signalOf(app.pairing.step).value;
