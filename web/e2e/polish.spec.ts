@@ -37,7 +37,7 @@ import { answerMenuInThePane, openForm } from "./support/fleet";
 import { openGallery } from "./support/gallery";
 import { uniqueName } from "./support/gateway";
 import {
-  answersOf, FRAMES_MS, HAND_MS, HOLD_S, itemWrites, join, letPass, LIST_SETTLE_MS, listedIds, longStream, member, noticeSaid, onlyQuestions, open, openItem, openStream, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf,
+  answersOf, FRAMES_MS, HAND_MS, HOLD_S, itemWrites, join, letPass, LIST_SETTLE_MS, listedIds, longStream, member, noticeSaid, onlyQuestions, open, openItem, openStream, question, RECORDED_WAIT_MS, refreshList, ROW_START, ROW_WAIT_MS, rowOf,
   standInClipboard, stopClock, takeSelectReports, waitedOut, watch, WRITE_WAIT_MS,
 } from "./support/page";
 
@@ -55,6 +55,11 @@ const NOTHING_SENT_MS = 1_500;
 const SECOND_WORD_MS = 12_000;
 // How long the frames of a list are read for after a row left it: past the slide and the list's settle time.
 const SLID_MS = 700;
+// How many notices make a list longer than its scroller, so that it can be scrolled and stays where it was scrolled to when a row leaves it; and how far
+// the list is scrolled past a section's head, at the least, for the head to be kept at the scroller's top.
+const MANY_NOTICES = 30, PAST_THE_HEAD_PX = 24;
+// How many polls a test joins above the fleet's questions (longStream), so that a question of the fleet's is not the list's first row.
+const POLLS_ABOVE = 2;
 // How much of a stopped clock is let pass for the session's passing line to go: it stands for 2 s, and the session takes it away at its next tick, a second apart.
 const GONE_MS = 4_000;
 
@@ -532,14 +537,16 @@ test("returnInTheLetterSheetsFieldSendsOnceALetterIsChosen", async ({ fresh }) =
 
 // One frame of a list as a row leaves it: the page's time; whether the row that leaves is in the page; where the
 // row under it begins, null while that row is not drawn; whether an animation runs on that row; and whether a
-// press on that row where it is drawn reaches it.
-interface SlidFrame { t: number; there: boolean; top: number | null; moving: boolean; takes: boolean }
+// press on that row where it is drawn reaches it. And of the head of the list's first section, which is kept at
+// the scroller's top while its rows pass under it (base.css's .run-head): how far its top stands from the
+// scroller's, null where the list has none, and whether an animation runs on it.
+interface SlidFrame { t: number; there: boolean; top: number | null; moving: boolean; takes: boolean; head: number | null; headMoving: boolean }
 
 // In the page: from the next animation frame on, each frame's reading of the row of `gone` and of the row of
 // `under`, kept under `window[name]` until it is taken (support/placed.ts says why a frame's callback reads what
 // that frame shows).
 function watchRows(p: { name: string; gone: string; under: string }): void {
-  const frames: { t: number; there: boolean; top: number | null; moving: boolean; takes: boolean }[] = [];
+  const frames: { t: number; there: boolean; top: number | null; moving: boolean; takes: boolean; head: number | null; headMoving: boolean }[] = [];
   Reflect.set(window, p.name, frames);
   const row = (id: string): Element | null => [...document.querySelectorAll('[data-testid="row"]')].find((one) => one.getAttribute("data-item") === id) ?? null;
   const read = (): void => {
@@ -547,7 +554,11 @@ function watchRows(p: { name: string; gone: string; under: string }): void {
     const under = row(p.under), box = under?.getBoundingClientRect() ?? null;
     // Whether a press on the row as it is drawn, a little under its top edge, reaches it.
     const takes = under !== null && box !== null && under.contains(document.elementFromPoint(box.left + box.width / 2, box.top + Math.min(12, box.height / 2)));
-    frames.push({ t: performance.now(), there: row(p.gone) !== null, top: box === null ? null : box.top, moving: under !== null && under.getAnimations().length > 0, takes });
+    const head = document.querySelector('[data-testid="stream"] .stream-list > .run-head'), scroller = head?.closest(".scroll") ?? null;
+    frames.push({
+      t: performance.now(), there: row(p.gone) !== null, top: box === null ? null : box.top, moving: under !== null && under.getAnimations().length > 0, takes,
+      head: head === null || scroller === null ? null : head.getBoundingClientRect().top - scroller.getBoundingClientRect().top, headMoving: head !== null && head.getAnimations().length > 0,
+    });
     requestAnimationFrame(read);
   };
   requestAnimationFrame(read);
@@ -568,7 +579,7 @@ async function framesAs(page: Page, gone: string, under: string, leave: () => Pr
   const frames = await page.evaluate((key): SlidFrame[] => {
     const kept: unknown = Reflect.get(window, key);
     Reflect.set(window, key, null);
-    return Array.isArray(kept) ? kept.map((one: SlidFrame) => ({ t: one.t, there: one.there, top: one.top, moving: one.moving, takes: one.takes })) : [];
+    return Array.isArray(kept) ? kept.map((one: SlidFrame) => ({ t: one.t, there: one.there, top: one.top, moving: one.moving, takes: one.takes, head: one.head, headMoving: one.headMoving })) : [];
   }, name);
   return { frames, top: was.y, height: left.height, scrolled: [before, await scrolled()] };
 }
@@ -618,6 +629,8 @@ test("theRowsUnderARowHeAnsweredSlideUpAndOnlyThen", async ({ page, profile }, i
   await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
   await expect(question(page, "dev-permission")).toBeVisible({ timeout: ROW_WAIT_MS });
   await page.waitForTimeout(SECOND_WORD_MS);
+  // A question that came while the list was shown stands under NEW, at the list's end, until his Refresh sorts it into its section (J91).
+  await refreshList(page);
   const gone = (await menu.getAttribute("data-item")) ?? "";
   // The row under dev-menu's, whichever it is.
   const under = async (): Promise<string> => {
@@ -671,4 +684,69 @@ test("theRowsUnderARowHeAnsweredSlideUpAndOnlyThen", async ({ page, profile }, i
   const taken = afterItLeft(await framesAs(page, gone, await under(), answerMenuInThePane), "an answer at the terminal");
   expect(taken.filter((frame) => frame.moving || frame.left > STILL_PX), "the frames in which the row under it is anywhere but at its end").toEqual([]);
   expect(seen.responses("POST", "/answer"), "the page sent its two answers, and no third").toHaveLength(2);
+});
+
+// J114 where the list is scrolled and a section's head is kept at its scroller's top (the stream's sections are one
+// list, each head a row of it that stays at the top while its section's rows pass under it): dev-menu's question
+// answered from its row, in a list made longer than its scroller by joined notices, with two joined polls above
+// the question, and scrolled past the head of its first section until the question's row stands just under it. The rows under the answered row slide up as they do in a list at rest; the head
+// stands at the scroller's top in every frame, before the press, through the slide and after it, and no animation
+// is made on it: a head that is kept there came to stand no higher, and the slide draws only what did. The
+// scroller stands where it was scrolled to. The answer is undone.
+test("aHeadKeptAtTheListsTopStaysThereWhileTheRowsUnderItSlideUp", async ({ fresh }, info) => {
+  test.setTimeout(240_000);
+  const phone = info.project.name.endsWith("-phone");
+  const { page } = await pairIn(fresh, uniqueName("slides"));
+  // Two polls stand above the fleet's questions. A browser that anchors its scrolling (Chromium, Firefox) holds what is seen of a scrolled list in place
+  // when the row at its top goes, by scrolling the list back by that row's height; the list's scroller then stands elsewhere, and nothing slides (slide.ts).
+  // With rows above the answered one, what is anchored stays, and the scroller with it.
+  const end = await longStream(page, MANY_NOTICES, POLLS_ABOVE);
+  try {
+    openForm("dev-menu");
+    openForm("dev-permission");
+    await openStream(page, HOLD_S);
+    const menu = question(page, "dev-menu"), undo = page.getByTestId("strip-undo");
+    await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+    await expect(question(page, "dev-permission")).toBeVisible({ timeout: ROW_WAIT_MS });
+    await expect.poll(() => page.getByTestId("row").count(), { message: "the rows of the long list", timeout: ROW_WAIT_MS }).toBeGreaterThan(MANY_NOTICES);
+    await page.waitForTimeout(SECOND_WORD_MS);
+    // His Refresh sorts a question that came while the list was shown into the list's first section (J91), over the notices.
+    await refreshList(page);
+    const gone = (await menu.getAttribute("data-item")) ?? "";
+    const ids = await listedIds(page), under = ids[ids.indexOf(gone) + 1];
+    if (under === undefined) throw new Error("no row stands under dev-menu's: " + JSON.stringify(ids));
+    // The list scrolled past the head of its first section, so far that the head is kept at the scroller's top and dev-menu's row stands in view under it,
+    // wherever in its section the row is: a press on it then scrolls nothing. The list has far more under it than the scroller shows.
+    const scrolledTo = await menu.evaluate((row, past) => {
+      const head = row.closest(".stream-list")?.querySelector(":scope > .run-head") ?? null, scroller = row.closest(".scroll");
+      if (head === null || scroller === null) throw new Error("the list has no head, or stands in no scroller");
+      const frame = scroller.getBoundingClientRect(), natural = (one: Element): number => one.getBoundingClientRect().top - frame.top + scroller.scrollTop;
+      scroller.scrollTop = Math.max(natural(head) + past, natural(row) - head.getBoundingClientRect().height - past);
+      return { top: scroller.scrollTop, room: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop };
+    }, PAST_THE_HEAD_PX);
+    expect(scrolledTo.top, "the list is scrolled").toBeGreaterThanOrEqual(PAST_THE_HEAD_PX);
+    expect(scrolledTo.room, "the list has more under it than a row's height, so that it stays where it is scrolled to").toBeGreaterThan(400);
+    await waitedOut(page, LIST_SETTLE_MS);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    const read = await framesAs(page, gone, under, async () => {
+      const option = answersOf(menu).first();
+      await expect(option).toBeEnabled({ timeout: WRITE_WAIT_MS });
+      if (phone) return option.tap();
+      await menu.hover();
+      await option.click();
+    });
+    expect(read.scrolled, "the scroller stands where it was scrolled to, " + String(scrolledTo.top) + ", before the press and after the slide").toEqual([scrolledTo.top, scrolledTo.top]);
+    const slid = afterItLeft(read, "his answer in a scrolled list");
+    expect(slid.filter((frame) => frame.moving).length, "the frames in which the row under it slides").toBeGreaterThan(0);
+    expect(slid.filter((frame) => frame.left > 1 && frame.left < (slid[0]?.left ?? 0) - 1).length, "the frames that show the row under it between where it stood and where it ends").toBeGreaterThan(0);
+    // The head, in every frame read: at the scroller's top, with no animation on it.
+    expect(read.frames.length, "the frames read").toBeGreaterThan(0);
+    expect(read.frames.filter((frame) => frame.head === null || Math.abs(frame.head) > STILL_PX || frame.headMoving).map((frame) => ({ head: frame.head, moving: frame.headMoving })),
+      "the frames in which the head is anywhere but at the scroller's top, or is animated").toEqual([]);
+    await undo.click();
+    await expect(menu).toBeVisible({ timeout: WRITE_WAIT_MS });
+    await expect(undo).toHaveCount(0, { timeout: WRITE_WAIT_MS });
+  } finally {
+    await end();
+  }
 });
