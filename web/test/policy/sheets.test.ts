@@ -294,9 +294,10 @@ describe("base.css", () => {
     });
     expectDecls(base, ".root-title", { "flex": "1", "min-width": "0", "font-size": "var(--fs-ui)" });
     expectDecls(base, ".root-title .display", { "font-size": "var(--fs-ui)", "font-weight": "600" });
-    // The control that folds the navigation away, at the list's head, is a plain icon while the navigation shows: its rule has the pressed rule's
-    // weight, by `:where`, and stands after it; under a pointer it takes any button's fill.
-    const FOLD = ':where(.col--list > .bar > .bar-actions) > .btn[aria-pressed="true"]';
+    // A control at a bar's end that shows a part of the page and hides it, the navigation from the list's head and the inspector from the detail's,
+    // is a plain icon while that part shows: its rule has the pressed rule's weight, by `:where`, and stands after it; under a pointer it takes
+    // any button's fill.
+    const FOLD = ':where(.bar > .bar-actions) > .btn[aria-pressed="true"]';
     expectDecls(base, FOLD, { "background-color": "transparent", "box-shadow": "none" });
     expectDecls(base, FOLD + ":hover", { "background-color": "var(--accent-soft)" }, "(hover: hover)");
     const order = rules(base).map((one) => one.selector);
@@ -428,6 +429,8 @@ describe("base.css", () => {
       [".btn--danger" + PRESS, HOVER, { "background-color": "color-mix(in srgb, var(--danger) 22%, var(--raised))", "box-shadow": "inset 0 0 0 2px var(--danger)" }],
       // The recommended option of an item's panel, which is drawn on the soft fill and not on the accent's (the Agenda look's stage 5): any button's press.
       [".panel-options .btn--primary" + PRESS, HOVER, { "background-color": "var(--accent-soft)", "box-shadow": "inset 0 0 0 2px var(--line-strong)" }],
+      // And of the sheet of every option, whose options are drawn as the panel's are.
+      [".item-sheet-options .btn--primary" + PRESS, HOVER, { "background-color": "var(--accent-soft)", "box-shadow": "inset 0 0 0 2px var(--line-strong)" }],
       [".row:has(> .btn--row:active:not(:disabled))", HOVER, { "background-color": "var(--row-selected)", "box-shadow": "inset 3px 0 0 var(--accent)" }],
       [".row > .btn--row:active", HOVER, { "background-color": "transparent", "box-shadow": "none" }],
       [".pill" + PRESS, HOVER, { "background-color": "var(--accent)", "box-shadow": "inset 0 0 0 2px var(--on-accent), var(--shadow-pop)" }],
@@ -493,7 +496,7 @@ describe("base.css", () => {
   // alone; a quote is a bar at its start, in the colour of its tone.
   it("fieldsSegmentsMenusCardsAndQuotes", () => {
     expectDecls(base, ".field", {
-      "width": "100%", "min-height": "var(--control-min)", "padding": "var(--s-4) var(--s-5)", "font-size": "var(--fs-read)", "line-height": "var(--lh-ui)",
+      "width": "100%", "min-height": "var(--control-min)", "padding": "var(--s-2) var(--s-5)", "font-size": "var(--fs-read)", "line-height": "var(--lh-ui)",
       "border": "1px solid var(--line-strong)", "border-radius": "var(--r-1)", "background-color": "var(--bg)", "color": "var(--text-strong)",
     });
     expectDecls(base, ".field:disabled", { "opacity": "0.5" });
@@ -549,11 +552,16 @@ describe("base.css", () => {
     expectDecls(base, ".seg > .btn:first-child", { "border-inline-start": "0" });
     expectDecls(base, '.seg > .btn[aria-pressed="true"]', { "font-weight": "600" });
     expectDecls(base, ".menu", {
-      "min-width": "13.75rem", "background-color": "var(--raised)", "border": "1px solid var(--line-strong)", "border-radius": "var(--r-2)",
+      "min-width": "13.75rem", "background-color": "var(--raised)", "border": "1px solid var(--line)", "border-radius": "var(--r-2)",
       "box-shadow": "var(--shadow-pop)", "z-index": "var(--z-menu)",
     });
     expectDecls(base, '.menu [data-tone="danger"]', { "color": "var(--danger)" });
-    expectDecls(base, ".card", { "border": "1px solid var(--line)", "border-radius": "var(--r-3)", "background-color": "var(--raised)", "padding": "var(--s-5) var(--s-6)" });
+    // A card is a section of its page and no box (the Agenda look's stage 6): the page's own ground, a rule under it, and no room at its sides. The pairing
+    // screen's one card is a box still, from 700, where it stands alone at the page's centre.
+    expectDecls(base, ".card", { "border": "0", "border-bottom": "1px solid var(--line)", "border-radius": "0", "background-color": "transparent", "padding": "var(--s-5) 0" });
+    expectDecls(base, ".pair > .card", { "border": "1px solid var(--line)", "border-radius": "var(--r-3)", "background-color": "var(--raised)" }, "(min-width: 43.75em)");
+    // One setting is ruled off from the next.
+    expectDecls(base, ".setting + .setting", { "border-top": "1px solid var(--line)" });
     expectDecls(base, ".quote", { "border-inline-start": "3px solid var(--line-strong)", "padding": "var(--s-3) var(--s-5)" });
     for (const tone of ["attention", "danger", "ok"]) expectDecls(base, '.quote[data-tone="' + tone + '"]', { "border-inline-start-color": "var(--" + tone + ")" });
     expectDecls(base, ".quote--raised", { "background-color": "var(--raised)", "border-radius": "var(--r-1)" });
@@ -938,8 +946,8 @@ describe("base.css", () => {
     expectDecls(base, ".scroll--last", { "padding-bottom": "var(--inset-b)" });
     // The foot is the look's panel, which adds the inset; a panel in a card adds none, and reaches the card's edges.
     expect(decl(base, ".panel", "padding")).toBe("var(--s-5) var(--s-6) calc(var(--s-5) + var(--inset-b))");
-    expectDecls(side, ".side .card > .panel", { "margin": "var(--s-4) calc(-1 * var(--s-6)) calc(-1 * var(--s-5))", "padding-block-end": "var(--s-5)" });
-    expectDecls(base, ".card", { "padding": "var(--s-5) var(--s-6)" });
+    expectDecls(side, ".side .card > .panel", { "margin": "var(--s-4) 0 calc(-1 * var(--s-5))", "padding-inline": "0", "padding-block-end": "var(--s-5)" });
+    expectDecls(base, ".card", { "padding": "var(--s-5) 0" });
     expectDecls(side, ".side .card", { "overflow": "hidden" });
     // What the screen's own classes hold is layout alone: none of them names a colour, a size of type, a frame or a corner.
     for (const rule of own.filter((one) => /\.side(?![\w])/.test(one.selector) || /\.side-/.test(one.selector)))
@@ -1376,7 +1384,7 @@ describe("base.css", () => {
     expectDecls(base, '.table th[aria-sort="ascending"] .icon [data-part="down"]', { "display": "none" });
     expectDecls(base, '.table th[aria-sort="descending"] .icon [data-part="up"]', { "display": "none" });
     expectDecls(base, '.table th[aria-sort="none"] .icon', { "opacity": "0" });
-    expectDecls(base, '.table tr[data-selected="true"]', { "background-color": "var(--accent-soft)" });
+    expectDecls(base, '.table tr[data-selected="true"]', { "background-color": "var(--row-selected)", "box-shadow": "inset 3px 0 0 var(--accent)" });
     expectDecls(base, '.table tr[data-grey="true"] td', { "color": "var(--text-muted)" });
 
     expectDecls(base, ".msg + .msg", { "margin-block-start": "var(--s-7)" });

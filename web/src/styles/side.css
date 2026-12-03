@@ -254,6 +254,7 @@
    add (.scroll--last), and its last part keeps the space under it. */
 .side > .side-scroll {
   grid-area: 3 / 1;
+  padding-block-start: var(--s-5);
   padding-inline: var(--s-6);
   overflow-wrap: anywhere;
 }
@@ -343,7 +344,8 @@
 }
 
 .side .card > .panel {
-  margin: var(--s-4) calc(-1 * var(--s-6)) calc(-1 * var(--s-5));
+  margin: var(--s-4) 0 calc(-1 * var(--s-5));
+  padding-inline: 0;
   padding-block-end: var(--s-5);
 }
 
@@ -419,6 +421,8 @@
    screen's rows stay as they are. */
 .side > .bar:has(> .pane-note) {
   flex-wrap: wrap;
+  row-gap: var(--s-1);
+  padding-block-start: calc(env(safe-area-inset-top) + var(--s-2));
 }
 
 .pane-note {

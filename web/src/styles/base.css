@@ -932,18 +932,19 @@ time {
   box-shadow: inset 0 0 0 1px var(--line-strong);
 }
 
-/* The control at the list's head that folds the navigation away is a plain
-   icon while the navigation shows: what it says is on the page beside it,
-   the navigation itself, and in its name and its pressed state for a
-   reader's software. It stands after the rule above, of whose weight it is,
-   and under a pointer it takes the fill that any button takes. */
-:where(.col--list > .bar > .bar-actions) > .btn[aria-pressed="true"] {
+/* A control at a bar's end that shows a part of the page and hides it, the
+   navigation from the list's head and the inspector from the detail's, is a
+   plain icon while that part shows: what it says is on the page beside it,
+   the part itself, and in its name and its pressed state for a reader's
+   software. It stands after the rule above, of whose weight it is, and
+   under a pointer it takes the fill that any button takes. */
+:where(.bar > .bar-actions) > .btn[aria-pressed="true"] {
   background-color: transparent;
   box-shadow: none;
 }
 
 @media (hover: hover) {
-  :where(.col--list > .bar > .bar-actions) > .btn[aria-pressed="true"]:hover {
+  :where(.bar > .bar-actions) > .btn[aria-pressed="true"]:hover {
     background-color: var(--accent-soft);
   }
 }
@@ -1115,7 +1116,7 @@ time {
   display: block;
   width: 100%;
   min-height: var(--control-min);
-  padding: var(--s-4) var(--s-5);
+  padding: var(--s-2) var(--s-5);
   font-size: var(--fs-read);
   line-height: var(--lh-ui);
   border: 1px solid var(--line-strong);
@@ -1307,6 +1308,11 @@ time {
   padding: var(--s-5) var(--s-6);
 }
 
+/* One setting is ruled off from the next. */
+.setting + .setting {
+  border-top: 1px solid var(--line);
+}
+
 /* A menu (4.7): the panel an icon button opens, raised over the page; its
    items are row buttons, one under another. Where it stands is its opener's
    to say. Nothing of an item shows outside its corners. */
@@ -1316,7 +1322,7 @@ time {
   min-width: 13.75rem;
   overflow: hidden;
   background-color: var(--raised);
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--line);
   border-radius: var(--r-2);
   box-shadow: var(--shadow-pop);
   z-index: var(--z-menu);
@@ -1333,12 +1339,15 @@ time {
 }
 
 /* A card (4.3): a thing that stands alone, and never holds a card. Its parts
-   stand one under another, with a space between each and the next. */
+   stand one under another, with a space between each and the next. In the
+   Agenda look it is a section of its page and no box: it stands on the
+   page's own ground, with a rule under it. */
 .card {
-  border: 1px solid var(--line);
-  border-radius: var(--r-3);
-  background-color: var(--raised);
-  padding: var(--s-5) var(--s-6);
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background-color: transparent;
+  padding: var(--s-5) 0;
 }
 
 .card > * + * {
@@ -1411,7 +1420,7 @@ time {
   .pair > .card {
     max-width: 28rem;
     margin: 4rem auto;
-    border-color: var(--line);
+    border: 1px solid var(--line);
     border-radius: var(--r-3);
     background-color: var(--raised);
     padding-inline: var(--s-6);
@@ -1959,6 +1968,39 @@ time {
   border-top-color: transparent;
 }
 
+/* The sheet of every option (item.css, .item-sheet-options) draws its
+   options as the panel does: the same four rules, of the same weight. */
+:where(.item-sheet-options) .btn {
+  padding: var(--s-3);
+  border-color: transparent;
+  border-radius: 0;
+  background-color: transparent;
+  box-shadow: inset 0 -1px 0 var(--line);
+}
+
+:where(.item-sheet-options) .btn--primary {
+  background-color: var(--accent-soft);
+  color: var(--text-strong);
+}
+
+@media (hover: hover) {
+  .item-sheet-options .btn--primary:hover {
+    background-color: var(--accent-soft);
+  }
+
+  .item-sheet-options .btn--primary:active:where(:not(:disabled)) {
+    background-color: var(--accent-soft);
+    box-shadow: inset 0 0 0 2px var(--line-strong);
+  }
+}
+
+:where(.item-sheet-options) .btn--danger {
+  border-color: var(--danger);
+  border-radius: var(--r-1);
+  background-color: color-mix(in srgb, var(--danger) 12%, var(--raised));
+  box-shadow: none;
+}
+
 /* The line that says why an option is disabled, under it: inside the rule
    of the option it speaks of, which is then under the reason. */
 .panel-options > .btn:has(+ .option-reason) {
@@ -2249,9 +2291,12 @@ time {
   opacity: 1;
 }
 
-/* The selected row; it says so in its attribute for a reader of the page. */
+/* The selected row, drawn as a list's selected row is (.row, above): its own
+   ground and the accent's bar at its start; it says so in its attribute for
+   a reader of the page. */
 .table tr[data-selected="true"] {
-  background-color: var(--accent-soft);
+  background-color: var(--row-selected);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 
 /* A grey row: one last read some time ago, which says when in its own words. */
@@ -2311,7 +2356,7 @@ time {
    and scrolls sideways in itself, handing that scroll to nothing. */
 .msg pre {
   padding: var(--s-4) var(--s-5);
-  border-radius: var(--r-2);
+  border-inline-start: 2px solid var(--line);
   background-color: var(--pane-bg);
   color: var(--pane-fg);
   font-family: var(--font-mono);
