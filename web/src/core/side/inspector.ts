@@ -62,28 +62,31 @@ export class InspectorRest {
 // widths of the columns that stand beside the detail in the layout of three
 // with the inspector, as the sheet lays them out (tokens.css: `--w-side`
 // 13.75rem, `--w-list` clamp(20rem, 32vw, 26rem), `--w-inspector` 22rem;
-// test/policy/sheets.test.ts holds these numbers to those declarations), the
-// floor the detail keeps beside an open inspector, 28rem, and the CSS pixels
-// a rem is counted as, 16, as the layout's own 700 and 1,100 are.
-export const INSPECTOR_ROOM = { remPx: 16, sideRem: 13.75, listLeastRem: 20, listVw: 32, listMostRem: 26, inspectorRem: 22, detailFloorRem: 28 } as const;
+// test/policy/sheets.test.ts holds these numbers to those declarations), and
+// the floor the detail keeps beside an open inspector, 28rem.
+export const INSPECTOR_ROOM = { sideRem: 13.75, listLeastRem: 20, listVw: 32, listMostRem: 26, inspectorRem: 22, detailFloorRem: 28 } as const;
 
-// Whether a window `widthCssPx` CSS pixels wide has the room for the
-// inspector: the width less the sidebar, the list, as wide as its clamp
-// makes it at that width, and the inspector's own column leaves the detail
-// at least its floor. With the sheet's widths that is a window from 1,436
-// CSS pixels wide, where the detail keeps 448: under it an item's screen
-// beside the inspector would stand in a column narrower than a phone (176
-// px in a window of 1,100). A width that is no number has not the room.
-export function inspectorFits(widthCssPx: number): boolean {
-  const R = INSPECTOR_ROOM;
-  const list = Math.min(Math.max(R.listLeastRem * R.remPx, widthCssPx * R.listVw / 100), R.listMostRem * R.remPx);
-  return widthCssPx - R.sideRem * R.remPx - list - R.inspectorRem * R.remPx >= R.detailFloorRem * R.remPx;
-}
+// The least width of a window, in em, that has the room for the inspector:
+// the sidebar, the list at its greatest width, the inspector's own column
+// and the detail's floor, 89.75. The list has reached its greatest width by
+// then (32% of 89.75 is more than 26), and every narrower window leaves the
+// detail less than its floor whatever the list's clamp makes of it, so the
+// room is one threshold and one question (test/core/side/keys.test.ts counts
+// it out). At 16 CSS pixels an em that is a window from 1,436 wide, where
+// the detail keeps 448: under it an item's screen beside the inspector
+// would stand in a column narrower than a phone (176 px in a window of
+// 1,100).
+export const INSPECTOR_FROM_EM = INSPECTOR_ROOM.sideRem + INSPECTOR_ROOM.listMostRem + INSPECTOR_ROOM.inspectorRem + INSPECTOR_ROOM.detailFloorRem;
+
+// That width as the page asks it of the browser, beside the layout's two
+// (core/app/layout.ts): a media query in em, which follows the size of type
+// a reader's browser starts from as the columns it counts do.
+export const INSPECTOR_QUERY = "(min-width: " + String(INSPECTOR_FROM_EM) + "em)";
 
 // Whether the inspector is offered: in the layout of the sidebar, the list
 // and the detail alone, there on the stream and on an item's screen, whose
 // selected item it follows, and only in a window that has the room for it
-// beside the detail (`fits`: inspectorFits of the window's width). On every
+// beside the detail (`fits`: what INSPECTOR_QUERY answers). On every
 // other route, and in a window without the room, its key and its switch are
 // no part of the page: the key is the browser's and no button is drawn.
 export function inspectorOffered(layout: Layout, route: Route["name"], fits: boolean): boolean {

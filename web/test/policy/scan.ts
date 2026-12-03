@@ -1067,6 +1067,14 @@ const CONTAINERS: Readonly<Record<string, string>> = { ".col--list": "list / inl
 const CONTAINER_PROPERTY = /^container(?:-type|-name)?$/;
 const CONTAINER_QUERY = /^@container (?:list|detail) \(min-width: \d+(?:\.\d+)?rem\)$/i;
 
+// A media query's width or height (stage 3; audit 3, row 13): each length a
+// query names of the window is in em, the measure the page's columns are
+// counted in. One that names a width or a height in any other unit, or by a
+// range (`width >= ...`), is found.
+const QUERY_SIZE = /(?<![\w-])(?:(?:min-|max-)?(?:width|height|inline-size|block-size))\s*(?::|[<>]=?|=)\s*([^)\s]+)/gi;
+const QUERY_SIZE_IN_EM = /^\d+(?:\.\d+)?em$/i;
+const QUERY_RANGE = /(?<![\w-])(?:width|height|inline-size|block-size)\s*(?:[<>]=?|=)/i;
+
 // W2-28: sizes are rem. The five properties, each with its sides and its two
 // axes; and a length in px, which may be 1px, or none at all (0px), and no other.
 const PX_PROPERTY = /^(?:font-size|line-height|(?:padding|margin)(?:-[a-z-]+)?|(?:row-|column-)?gap)$/;
@@ -1127,8 +1135,10 @@ function declarationRules(file: string, { property, value }: Declaration): strin
 // by the list's pane and the detail's in the base, each as CONTAINERS has it
 // (rule `container`); and an `@container` that does not name one of the two
 // and a least width in rem, a width held from above among them, which is a
-// `max-width-query` as a media query's is (rule `container-query`). A
-// finding is on the line its declaration, or its at-rule, begins.
+// `max-width-query` as a media query's is (rule `container-query`). And a
+// media query that names a width or a height of the window in a unit other
+// than em, or by a range (rule `px-query`). A finding is on the line its
+// declaration, or its at-rule, begins.
 // Not seen: a size of type, a weight or a line height given by the `font`
 // shorthand; a width held from above by a range (`(width < 700px)`); and a
 // token's name given a value outside the tokens' file (`--fs-3: 2rem`, or a
@@ -1158,6 +1168,8 @@ export function scanCss(file: string, text: string): Finding[] {
   for (const { text: rule, at } of atRules) {
     if (/^@(?:media|container)(?![\w-])/i.test(rule) && /(?<![\w-])max-width(?![\w-])/i.test(rule)) findings.push({ file, line: lineAt(text, at), rule: "max-width-query" });
     if (/^@container(?![\w-])/i.test(rule) && !CONTAINER_QUERY.test(rule)) findings.push({ file, line: lineAt(text, at), rule: "container-query" });
+    if (/^@media(?![\w-])/i.test(rule) && (QUERY_RANGE.test(rule) || [...rule.matchAll(QUERY_SIZE)].some((size) => !QUERY_SIZE_IN_EM.test(String(size[1])))))
+      findings.push({ file, line: lineAt(text, at), rule: "px-query" });
     if (!FACE.test(rule)) continue;
     const own = declarations.filter((declaration) => declaration.block === at);
     if (file !== FONTS_FILE) findings.push({ file, line: lineAt(text, at), rule: "font-face" });

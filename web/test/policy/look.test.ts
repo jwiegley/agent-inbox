@@ -51,9 +51,9 @@ describe("the scans of the look, on planted text", () => {
     expect(scanCss("src/styles/base.css", ".a { border-top-left-radius: 50%; }")).toHaveLength(1);
     for (const line of [".a { font-weight: 500; }", ".a { line-height: 1.5; }", ".a { letter-spacing: 0.02em; }", ".a { font-weight: bold; }"])
       expect(scanCss("src/styles/base.css", line), line).toEqual([expect.objectContaining({ rule: "off-scale" })]);
-    expect(scanCss("src/styles/base.css", "@media (max-width: 699px) { .a { margin: 0; } }")).toEqual([expect.objectContaining({ rule: "max-width-query" })]);
+    expect(scanCss("src/styles/base.css", "@media (max-width: 43.74em) { .a { margin: 0; } }")).toEqual([expect.objectContaining({ rule: "max-width-query" })]);
     expect(scanCss("src/styles/base.css", ".a { font-size: var(--fs-3); border-radius: var(--r-4) var(--r-4) 0 0; font-weight: 600; line-height: 1.45; "
-      + "letter-spacing: 0.04em; max-width: var(--w-read); } @media (min-width: 700px) { .a { margin: 0; } }")).toEqual([]);
+      + "letter-spacing: 0.04em; max-width: var(--w-read); } @media (min-width: 43.75em) { .a { margin: 0; } }")).toEqual([]);
   });
 
   it("everyMemberOfEachScaleIsLetBeAndNothingElse", () => {
@@ -76,7 +76,7 @@ describe("the scans of the look, on planted text", () => {
       expect(rulesOf(bad), bad).toEqual(["off-scale"]);
     // A finding names its file, its line and its rule; and the width that is held is the query's, never a declaration's.
     expect(scanCss(sheet, ".a {\n  margin: 0;\n  font-weight: 500;\n}\n")).toEqual([{ file: sheet, line: 3, rule: "off-scale" }]);
-    expect(scanCss(sheet, ".a { margin: 0; }\n@media (min-width: 700px) and (max-width: 1099px) {\n  .a { max-width: 20rem; }\n}\n"))
+    expect(scanCss(sheet, ".a { margin: 0; }\n@media (min-width: 43.75em) and (max-width: 68.74em) {\n  .a { max-width: 20rem; }\n}\n"))
       .toEqual([{ file: sheet, line: 2, rule: "max-width-query" }]);
   });
 
@@ -88,7 +88,7 @@ describe("the scans of the look, on planted text", () => {
     expect(rulesOf(":root { font-size: 100%; }")).toEqual(["type-literal"]);
     expect(rulesOf(".a { border-radius: 0.5rem; }")).toEqual(["radius-literal"]);
     expect(rulesOf(".a { font-weight: 500; }")).toEqual(["off-scale"]);
-    expect(rulesOf("@media (max-width: 699px) { :root { --fs-6: 1.1875rem; } }")).toEqual(["max-width-query"]);
+    expect(rulesOf("@media (max-width: 43.74em) { :root { --fs-6: 1.1875rem; } }")).toEqual(["max-width-query"]);
     expect(rulesOf(":root { padding: 4px; }")).toEqual(["px-size"]);
     expect(rulesOf("@import url(more.css);")).toEqual(["css-fetch", "css-fetch"]);
   });
@@ -152,6 +152,25 @@ describe("the scans of the look, on planted text", () => {
     expect(found(fonts, ".a {\n  font-weight: 400 700;\n}\n")).toEqual([[2, "off-scale"]]);
     // The rest of the sheet is held as any sheet is.
     expect(found(fonts, ":root {\n  --face-ui: system-ui;\n  color: #fff;\n  font-size: 1rem;\n}\n")).toEqual([[3, "colour-literal"], [4, "type-literal"]]);
+  });
+
+  // The Agenda look's plan, stage 3 (audit 3, row 13): the page's columns
+  // are in rem, which is the reader's own size of type, so a width that a
+  // media query asks is in em, the same measure, and never in px: at a size
+  // of type that is not 16 CSS pixels a px width would change the layout at
+  // another number of characters than the columns were counted for. What a
+  // query asks besides a width (a hover, a motion, a scheme) is let be.
+  it("aMediaQuerysWidthIsInEm", () => {
+    const sheet = "src/styles/base.css";
+    const found = (text: string): [number, string][] => scanCss(sheet, text).map((one) => [one.line, one.rule]);
+    for (const ok of ["@media (min-width: 43.75em)", "@media (min-width: 68.75em)", "@media (hover: hover)", "@media (prefers-reduced-motion: reduce)",
+      "@media (min-width: 43.75em) and (hover: hover)", "@media (pointer: coarse)"])
+      expect(found(".a { margin: 0; }\n" + ok + " {\n  .a { margin: 1rem; }\n}\n"), ok).toEqual([]);
+    for (const bad of ["@media (min-width: 700px)", "@media (min-width: 1100px)", "@media (min-width:700px)", "@media (MIN-WIDTH: 700PX)", "@media (min-height: 600px)",
+      "@media (width >= 700px)", "@media (min-width: 43.75em) and (min-height: 600px)", "@media (min-width: 43.75rem)", "@media (min-width: 70vw)"])
+      expect(found(".a { margin: 0; }\n" + bad + " {\n  .a { margin: 1rem; }\n}\n"), bad).toEqual([[2, "px-query"]]);
+    // A width in a rule is no query's: the sheets' own 1px lines and a box's width stand.
+    expect(found("@media (min-width: 43.75em) {\n  .a { border: 1px solid; width: 44px; }\n}\n")).toEqual([]);
   });
 
   // The Agenda look's plan, stage 3: what stands in a pane is laid out by the

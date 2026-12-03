@@ -250,7 +250,7 @@ time {
 
 /* From 700: a rail at the page's side, the mark above the entries. A keyboard
    takes nothing of a rail, so it stays. */
-@media (min-width: 700px) {
+@media (min-width: 43.75em) {
   .nav {
     flex-direction: column;
     border-top: 0;
@@ -284,7 +284,7 @@ time {
 
 /* From 1,100: the head of the sidebar. The brand has its name, and an entry
    is one line: the icon, the label, and the count as its last cell. */
-@media (min-width: 1100px) {
+@media (min-width: 68.75em) {
   .nav-brand {
     justify-content: flex-start;
     gap: var(--s-4);
@@ -647,7 +647,7 @@ time {
 
 /* From 700: the rail, the list and the detail, side by side. A rail takes
    nothing of the foot, so what is pinned there adds the inset. */
-@media (min-width: 700px) {
+@media (min-width: 43.75em) {
   .app {
     grid-template: "nav list detail" minmax(0, 1fr) / var(--w-rail) var(--w-list) minmax(0, 1fr);
     --inset-b: env(safe-area-inset-bottom);
@@ -686,7 +686,7 @@ time {
 }
 
 /* From 1,100: the sidebar's column is the navigation over the pane sidebar. */
-@media (min-width: 1100px) {
+@media (min-width: 68.75em) {
   .app {
     grid-template: "nav list detail" auto "side list detail" minmax(0, 1fr) / var(--w-side) var(--w-list) minmax(0, 1fr);
   }
@@ -710,7 +710,7 @@ time {
    navigation, rail or sidebar's head, nor the pane under it is drawn. The
    list keeps its width, and the detail takes what is freed. Under 700 the
    root never says so, and the bar at the foot stands. */
-@media (min-width: 700px) {
+@media (min-width: 43.75em) {
   .app[data-nav="hidden"] {
     grid-template: "list detail" minmax(0, 1fr) / var(--w-list) minmax(0, 1fr);
   }
@@ -721,7 +721,7 @@ time {
   }
 }
 
-@media (min-width: 1100px) {
+@media (min-width: 68.75em) {
   .app[data-nav="hidden"][data-inspector="true"] {
     grid-template: "list detail inspector" minmax(0, 1fr) / var(--w-list) minmax(0, 1fr) var(--w-inspector);
   }
@@ -1145,7 +1145,7 @@ time {
 }
 
 /* From 700 it is a card again, at the page's centre. */
-@media (min-width: 700px) {
+@media (min-width: 43.75em) {
   .pair > .card {
     max-width: 28rem;
     margin: 4rem auto;
@@ -1255,7 +1255,7 @@ time {
 
 /* From 700 a sheet is a dialog at the page's centre, 12% from the top, and
    its actions are a row at its end. */
-@media (min-width: 700px) {
+@media (min-width: 43.75em) {
   .sheet {
     inset-inline: auto;
     left: 50%;
@@ -1857,7 +1857,7 @@ time {
   color: var(--text-muted);
 }
 
-@media (min-width: 700px) {
+@media (min-width: 43.75em) {
   .table {
     display: table;
   }

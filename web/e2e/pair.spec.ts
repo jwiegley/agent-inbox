@@ -290,18 +290,85 @@ test("theLayoutFollowsTheWidth", async ({ page }, info) => {
   await expect(page.getByTestId("sidebar")).toHaveCount(0);
 });
 
+// The Agenda look's plan, stage 3: the layout is what the sheets' own two
+// questions of the window's width answer, in em, so script and sheet change
+// it at the same width whatever size of type a browser starts from. Here
+// Chromium is told to start from 20 CSS pixels where it starts from 16, and
+// the page is loaded so: a window 800 wide is then 40 em, under the 43.75 at
+// which the list and the detail stand side by side, and both the root's
+// word and the sheet's own rules say one column, where a count in pixels
+// said two; the two columns come at 875, which is 43.75 em there. Only
+// Chromium takes the size from a test (its own protocol). A size changed
+// under an open page is followed at the page's next resize, not before: the
+// engine tells of no changed answer until then.
+test("theLayoutIsCountedInEmOfTheSizeOfTypeTheBrowserStartsFrom", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "Chromium alone is told its default size of type by a test");
+  const whole = page.viewportSize();
+  if (whole === null) throw new Error("the project gives no viewport");
+  const app = page.getByTestId("app");
+  // What the sheet says of the layout: the navigation is a bar at the foot, a row, in one column, and a column at the side from two.
+  const sheet = (): Promise<string> => page.locator(".nav").evaluate((nav) => getComputedStyle(nav).flexDirection);
+  const session = await page.context().newCDPSession(page);
+  try {
+    await page.setViewportSize({ width: 800, height: whole.height });
+    await page.goto("/stream");
+    await expect(app).toHaveAttribute("data-layout", "two");
+    expect(await sheet()).toBe("column");
+    // Loaded at 20: one column, by script and by sheet, from the first drawing.
+    await session.send("Page.setFontSizes", { fontSizes: { standard: 20 } });
+    await page.reload();
+    await expect(app).toBeVisible();
+    expect(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize)).toBe("20px");
+    await expect(app).toHaveAttribute("data-layout", "one");
+    expect(await sheet()).toBe("row");
+    await page.setViewportSize({ width: 874, height: whole.height });
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(874);
+    await expect(app).toHaveAttribute("data-layout", "one");
+    await page.setViewportSize({ width: 875, height: whole.height });
+    await expect(app).toHaveAttribute("data-layout", "two");
+    expect(await sheet()).toBe("column");
+    // Back at 16 under the open page, and a resize: 800 is two columns again.
+    await session.send("Page.setFontSizes", { fontSizes: { standard: 16 } });
+    await page.setViewportSize({ width: 800, height: whole.height });
+    await expect(app).toHaveAttribute("data-layout", "two");
+    await page.setViewportSize({ width: 699, height: whole.height });
+    await expect(app).toHaveAttribute("data-layout", "one");
+    expect(await sheet()).toBe("row");
+  } finally {
+    await session.send("Page.setFontSizes", { fontSizes: { standard: 16 } });
+    await session.detach();
+    await page.setViewportSize(whole);
+  }
+});
+
 // Beyond the brief's list: the gap that theLayoutFollowsTheWidth found in
 // WebKit, where a viewport set as soon as the layout showed was now and then
 // told to the window before the page listened, and the layout stayed as it
-// was first read. Here the window narrows, and says so, at the moment the
-// page has first drawn itself, which is always before it listens.
+// was first read. Here the window narrows at the moment the page has first
+// drawn itself, which is always before it listens, and no listener is told:
+// the browser's answers to the page's questions of the width (media queries
+// in em, since the Agenda look's stage 3) are staged, a window 1,440 wide
+// until the app is drawn and one 800 wide from then on, at 16 CSS pixels an
+// em. The page asks again once it listens, and follows.
 test("aWidthThatChangedBeforeThePageListenedIsFollowed", async ({ page }) => {
   await page.addInitScript(() => {
+    const real = window.matchMedia.bind(window);
+    let width = 1440;
+    const staged = (query: string): boolean | null => {
+      const asked = /^\(min-width: ([\d.]+)em\)$/.exec(query);
+      return asked === null ? null : width >= Number(asked[1]) * 16;
+    };
+    const quiet = (): void => undefined;
+    window.matchMedia = (query: string): MediaQueryList => {
+      if (staged(query) === null) return real(query);
+      const answer = { media: query, onchange: null, addEventListener: quiet, removeEventListener: quiet, addListener: quiet, removeListener: quiet, dispatchEvent: () => false,
+        get matches(): boolean { return staged(query) === true; } };
+      return answer as unknown as MediaQueryList;
+    };
     const drawn = new MutationObserver(() => {
       if (document.querySelector('[data-testid="app"]') === null) return;
       drawn.disconnect();
-      Object.defineProperty(window, "innerWidth", { configurable: true, get: () => 800 });
-      window.dispatchEvent(new Event("resize"));
+      width = 800;
     });
     drawn.observe(document, { childList: true, subtree: true });
   });
