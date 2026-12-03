@@ -2,8 +2,8 @@
    the reset, the type, the focus ring and the classes every screen shares.
    Every colour, size of type and radius here is a token of tokens.css, which
    main.tsx imports first; lengths are rem, but the 1px of a border and of
-   what is hidden, the 2px of the focus ring and of the ring of a row arrived
-   at, and the 3px of the bar at the start of a quote, of the strip, of a
+   what is hidden, the 2px of the focus ring, of the ring of a button that is
+   pressed down and of the ring of a row arrived at, and the 3px of the bar at the start of a quote, of the strip, of a
    panel's command and proposal and of a blocking row; nothing is fetched.
    test/policy/look.test.ts scans this sheet, and test/policy/sheets.test.ts
    pins what each class must hold. */
@@ -825,6 +825,32 @@ time {
   .btn--danger:hover {
     background-color: color-mix(in srgb, var(--danger) 22%, var(--raised));
   }
+
+  /* Pressed down, there too: the fill it has under the pointer and a ring
+     inside its edge, at once and with no transition, so that a press that
+     was taken is told from one that was not: a disabled button, one that
+     waits its settle time among them, shows none. The ring is in the colour
+     of the button's own boundary: the strong line's; on the accent's fill,
+     its text's; on a risky one, the danger's. No fill here is a new one, so
+     every text on it is measured already. These rules have a hover rule's
+     weight and stand after it, and before the states', which stand over
+     them: an armed option keeps its fill while it is pressed. Under a
+     finger nothing is drawn: there a press is not told from the start of a
+     scroll or a swipe until the finger has moved. */
+  .btn:active:where(:not(:disabled)) {
+    background-color: var(--accent-soft);
+    box-shadow: inset 0 0 0 2px var(--line-strong);
+  }
+
+  .btn--primary:active:where(:not(:disabled)) {
+    background-color: var(--accent);
+    box-shadow: inset 0 0 0 2px var(--on-accent);
+  }
+
+  .btn--danger:active:where(:not(:disabled)) {
+    background-color: color-mix(in srgb, var(--danger) 22%, var(--raised));
+    box-shadow: inset 0 0 0 2px var(--danger);
+  }
 }
 
 /* Pressed: the soft fill and, so that it is not told by colour alone, a ring inside the edge. */
@@ -851,6 +877,17 @@ time {
    a reason of its own, keep the half strength above. */
 .btn[data-settling="true"]:disabled {
   opacity: 1;
+}
+
+/* A button whose write is under way is drawn at half strength only once the
+   write has been under way for --t-wait: a step, later, and no fade. A write
+   that hera answers sooner dims nothing, so the buttons of a bar do not dim
+   and come back at each press. The step is taken into the wait alone: a
+   button that comes out of it, to ready or to its settle time, is at full
+   strength at once, since neither of those rules names a transition. This
+   is the one transition a button's rule may name. */
+.btn[aria-busy="true"]:not([data-settling="true"]):disabled {
+  transition: opacity 0s linear var(--t-wait);
 }
 
 /* Armed by the keyboard (4.1): the danger's fill under its own text. The
@@ -2128,12 +2165,31 @@ kbd {
     background-color: transparent;
   }
 
+  /* A row pressed down takes the selection's fill, whole, for the press: it
+     is the row that the press opens. Its control keeps no fill and no ring
+     of its own, under the pointer or pressed by a key. */
+  .row:has(> .btn--row:active:not(:disabled)) {
+    background-color: var(--accent-soft);
+  }
+
+  .row > .btn--row:active {
+    background-color: transparent;
+    box-shadow: none;
+  }
+
   .table th[aria-sort="none"]:hover .icon {
     opacity: 1;
   }
 
   .pill:hover {
     background-color: var(--accent);
+  }
+
+  /* Pressed down the pill keeps its fill and its shadow too, and takes the
+     ring of the recommended button, which it is drawn as. */
+  .pill:active:where(:not(:disabled)) {
+    background-color: var(--accent);
+    box-shadow: inset 0 0 0 2px var(--on-accent), var(--shadow-pop);
   }
 }
 

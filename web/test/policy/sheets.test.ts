@@ -391,8 +391,28 @@ describe("base.css", () => {
     expectDecls(base, ".btn--danger:hover", { "background-color": "color-mix(in srgb, var(--danger) 22%, var(--raised))" }, HOVER);
     const all = rules(base);
     expect(all.filter((rule) => rule.selector.includes(":hover") && rule.media !== HOVER).map((rule) => rule.selector)).toEqual([]);
-    // Hover and focus take no transition.
-    for (const rule of all.filter((one) => one.selector.includes(".btn")))
+    // Pressed down, where the device hovers and nowhere else (audit 1, row 2): the fill the button has under the pointer and a ring inside its edge,
+    // in the colour of its own boundary, so no fill is a new one. A disabled button shows no press, and under a finger none is drawn: there a
+    // press is not told from the start of a scroll or a swipe until the finger has moved. A row takes the selection's fill for the press, whole,
+    // and its control no fill and no ring; the pill keeps its fill and its shadow.
+    const PRESS = ":active:where(:not(:disabled))";
+    expect(all.filter((rule) => rule.selector.includes(":active")).map((rule) => [rule.selector, rule.media, rule.decls])).toEqual([
+      [".btn" + PRESS, HOVER, { "background-color": "var(--accent-soft)", "box-shadow": "inset 0 0 0 2px var(--line-strong)" }],
+      [".btn--primary" + PRESS, HOVER, { "background-color": "var(--accent)", "box-shadow": "inset 0 0 0 2px var(--on-accent)" }],
+      [".btn--danger" + PRESS, HOVER, { "background-color": "color-mix(in srgb, var(--danger) 22%, var(--raised))", "box-shadow": "inset 0 0 0 2px var(--danger)" }],
+      [".row:has(> .btn--row:active:not(:disabled))", HOVER, { "background-color": "var(--accent-soft)" }],
+      [".row > .btn--row:active", HOVER, { "background-color": "transparent", "box-shadow": "none" }],
+      [".pill" + PRESS, HOVER, { "background-color": "var(--accent)", "box-shadow": "inset 0 0 0 2px var(--on-accent), var(--shadow-pop)" }],
+    ]);
+    // A press's fill is its hover's own, each for each.
+    for (const variant of [".btn", ".btn--primary", ".btn--danger"])
+      expect(decl(base, variant + PRESS, "background-color", HOVER), variant).toBe(decl(base, variant + ":hover", "background-color", HOVER));
+    // Hover, press and focus take no transition. The one transition a button's rule names is the wait before a write under way is drawn at half
+    // strength (audit 1, row 3): a step of no length, --t-wait later, into the wait alone, so that a write hera answers sooner dims nothing.
+    const BUSY = '.btn[aria-busy="true"]:not([data-settling="true"]):disabled';
+    expect(all.filter((one) => one.selector === BUSY).map((one) => [one.media, one.decls])).toEqual([[null, { "transition": "opacity 0s linear var(--t-wait)" }]]);
+    expect(decl(readText("src/styles/tokens.css"), ":root", "--t-wait")).toBe("400ms");
+    for (const rule of all.filter((one) => one.selector.includes(".btn") && one.selector !== BUSY))
       for (const property of Object.keys(rule.decls)) expect(property.startsWith("transition"), rule.selector + " { " + property + " }").toBe(false);
 
     // A state stands over a hover: its rule has a hover rule's weight and comes
@@ -400,12 +420,21 @@ describe("base.css", () => {
     const at = (selector: string, media: string | null): number => all.findIndex((rule) => rule.selector === selector && rule.media === media);
     const lastHover = Math.max(...[".btn:hover", ".btn--primary:hover", ".btn--danger:hover"].map((selector) => at(selector, HOVER)));
     for (const state of ['.btn[aria-pressed="true"]', '.btn[data-armed="true"]']) expect(at(state, null), state).toBeGreaterThan(lastHover);
+    // A press stands over a hover and under a state, in the same way: each of its rules has a hover rule's weight, by `:where`, stands after the
+    // hover rules, and before the states'. So an armed option that is pressed keeps the danger's fill under its text.
+    const presses = [".btn", ".btn--primary", ".btn--danger"].map((variant) => at(variant + PRESS, HOVER));
+    expect(Math.min(...presses)).toBeGreaterThan(lastHover);
+    for (const state of ['.btn[aria-pressed="true"]', '.btn[data-armed="true"]']) expect(at(state, null), state).toBeGreaterThan(Math.max(...presses));
+    expect(at(".pill" + PRESS, HOVER)).toBeGreaterThan(at(".pill:hover", HOVER));
 
-    // A disabled button is its own look at half strength: no rule that reaches one gives it another fill or colour.
+    // A disabled button is its own look at half strength: no rule that reaches one gives it another fill or colour. A rule of a press reaches none:
+    // it names the disabled only to leave them out.
     const disabled = all.filter((rule) => rule.selector.includes(":disabled") && (rule.selector.includes(".btn") || /(?<![\w.#-])button(?![\w-])/.test(rule.selector))
-      && !rule.selector.includes(":not(.btn)"));
-    expect(disabled.map((rule) => [rule.selector, rule.media])).toEqual([[".btn:disabled", null], ['.btn[data-settling="true"]:disabled', null]]);
+      && !rule.selector.includes(":not(.btn)") && !rule.selector.includes(":active"));
+    expect(disabled.map((rule) => [rule.selector, rule.media])).toEqual([[".btn:disabled", null], ['.btn[data-settling="true"]:disabled', null], [BUSY, null]]);
     expect(Object.keys(all.find((rule) => rule.selector === '.btn[data-settling="true"]:disabled')?.decls ?? {})).toEqual(["opacity"]);
+    // Every rule of a press leaves the disabled out, but the one that takes the fill and the ring from a row's own control, which gives none.
+    expect(all.filter((rule) => rule.selector.includes(":active") && !rule.selector.includes(":not(:disabled)")).map((rule) => rule.selector)).toEqual([".row > .btn--row:active"]);
     for (const property of ["background", "background-color", "color", "border-color"]) expect(decl(base, ".btn:disabled", property), property).toBeNull();
 
     // Each dot but the idle one is solid: no other rule takes the fill from a dot.
@@ -1254,8 +1283,12 @@ describe("base.css", () => {
     // long after the row lost the focus and the pointer, at once and whole, so that the frame in which a shut menu has taken both out of the row
     // paints nothing of it (John's word of 2026-12-02: the page flickers as he presses its buttons). A step moves nothing, and is the same for a
     // reader who asked for less motion.
+    // One more since the audit of 2026-12-02 (audit 1, row 3), and a step too: the wait before a button whose write is under way is drawn at half
+    // strength, of no length and --t-wait later, in that one rule alone (buttonsTagsAndChips).
     const STEP = /^(?:opacity|visibility) 0s linear calc\(var\(--t-1\) \/ 2\)$/;
+    const WAIT = ['.btn[aria-busy="true"]:not([data-settling="true"]):disabled', "opacity 0s linear var(--t-wait)"] as const;
     expect(named.map((rule) => [rule.selector, rule.media, Object.keys(rule.decls).filter((property) => property.startsWith("transition")), rule.decls["transition"]])).toEqual([
+      [WAIT[0], null, ["transition"], WAIT[1]],
       [".row-actions", null, ["transition"], "opacity 0s linear calc(var(--t-1) / 2)"],
       [".row:focus-within .row-actions", null, ["transition"], "none"],
       [".row:focus-within:has(> .row-actions) .row-age", null, ["transition"], "none"],
@@ -1263,7 +1296,8 @@ describe("base.css", () => {
       [".row:hover .row-actions", HOVER, ["transition"], "none"],
       [".row:hover:has(> .row-actions) .row-age", HOVER, ["transition"], "none"],
     ]);
-    const moving = named.filter((rule) => rule.decls["transition"] !== "none" && !STEP.test(rule.decls["transition"] ?? ""));
+    const moving = named.filter((rule) => rule.decls["transition"] !== "none" && !STEP.test(rule.decls["transition"] ?? "")
+      && !(rule.selector === WAIT[0] && rule.decls["transition"] === WAIT[1]));
     expect(moving.map((rule) => rule.selector)).toEqual([]);
     for (const rule of moving) expect(at(rule.selector, REDUCED), rule.selector).toBeGreaterThan(-1);
     expect(motionFaults(base)).toEqual([]);

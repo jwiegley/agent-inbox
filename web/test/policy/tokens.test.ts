@@ -52,7 +52,7 @@ const REST: Record<string, string> = {
   "--z-sticky": "10", "--z-bar": "20", "--z-pill": "30", "--z-menu": "40",
   "--z-scrim": "50", "--z-sheet": "51", "--z-notice": "60", "--z-cover": "100",
   "--w-rail": "4.75rem", "--w-side": "13.75rem", "--w-list": "clamp(20rem, 32vw, 26rem)", "--w-read": "46rem", "--w-inspector": "22rem",
-  "--t-1": "100ms", "--t-2": "180ms", "--ease": "cubic-bezier(0.2, 0.8, 0.2, 1)",
+  "--t-1": "100ms", "--t-2": "180ms", "--ease": "cubic-bezier(0.2, 0.8, 0.2, 1)", "--t-wait": "400ms",
 };
 
 describe("the reader of the sheets, on planted text", () => {
