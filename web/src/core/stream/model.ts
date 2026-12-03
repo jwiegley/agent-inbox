@@ -121,7 +121,12 @@ function arrange(items: readonly Item[], counts: Counts | null, health: Health |
   // John's word of 2026-12-03 (J123): "I should never see entries in the inbox that I cannot interact with, unless
   // they are critical notices." An item that can only be answered at its terminal (`marks.needs_pane`) offers him
   // nothing here but a look at the terminal: it is no row of the Inbox. A notice is told to him whatever it offers.
-  const inStream = items.filter((item) => item.stream !== null && (sectionOf(item) === "notices" || item.marks.needs_pane === null));
+  // And of the same morning (J125): "99% of the time, messages from stewards or conductors are just uninteresting. I
+  // care about interacting with sessions." What a steward or a conductor says, a chat's line or a notice, is no row
+  // of the Inbox; it is read on that steward's or conductor's own screen in the Fleet. A question of theirs that he
+  // can answer stays, since a lane or a decision waits on it.
+  const said = (item: Item): boolean => (item.asker.conductor !== null || item.asker.steward !== null) && sectionOf(item) !== "questions";
+  const inStream = items.filter((item) => item.stream !== null && !said(item) && (sectionOf(item) === "notices" || item.marks.needs_pane === null));
   const listed = inStream.filter((item) => !local.sending.has(item.id)).sort(byNewestThenId);
   const notSent = local.notSent.blocking + local.notSent.rest;
 
