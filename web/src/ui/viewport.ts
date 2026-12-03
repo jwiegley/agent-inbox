@@ -173,10 +173,14 @@ export function setHeld(px: number, room: HTMLElement): void {
   room.style.setProperty("--held", pixels(px));
 }
 
-// The height a row of the Inbox's list keeps while its text is away, in
-// pixels to a hundredth (look/keptBox.ts says when a row keeps one); 0 for a
-// row that keeps none. It is written on the row itself, whose least height
-// the sheet makes of it. Nothing is kept here.
+// The height a row of the Inbox's list keeps while its text is away, or
+// while it reads otherwise than it stood, in pixels to a hundredth
+// (look/keptBox.ts says when a row keeps one); 0 for a row that keeps none,
+// from which the property is taken, so that the sheet's rules for such a
+// row hold it to nothing. It is written on the row itself, whose least
+// height, and for a held row its greatest, the sheet makes of it. Nothing
+// is kept here.
 export function setKept(px: number, row: HTMLElement): void {
-  row.style.setProperty("--kept", String(Math.round(px * 100) / 100) + "px");
+  if (px > 0) row.style.setProperty("--kept", String(Math.round(px * 100) / 100) + "px");
+  else row.style.removeProperty("--kept");
 }

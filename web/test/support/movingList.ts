@@ -232,7 +232,7 @@ export function movingScreen(p: { view: StreamView; drawn: DrawnStream; local: L
   const itemRow = (item: Item, grouped: boolean): Extract<ScreenRow, { type: "item" }> => {
     const from = shown(item), row = presentRow(from, p.local, p.nowMs, p.timeZone);
     return { type: "item", key: p.drawn.keyOf(item.id), itemId: item.id, row, state: rowState(row.dimmed, row.unopened), positron: item.positron, item: from, grouped,
-      run: runOf(item), actions: rowActions(from, p.local, true, grouped), whole: true };
+      run: runOf(item), actions: rowActions(from, p.local, true, grouped), whole: true, held: false };
   };
   const screenRow = ({ id, content }: DrawnRow): ScreenRow => {
     switch (content.type) {

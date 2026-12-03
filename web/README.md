@@ -1773,9 +1773,11 @@ four, with the cases of the parity pass's Task 33 in them; and
 | `returnInTheLetterSheetsFieldSendsOnceALetterIsChosen` | polish | the same for the letter sheet of `dev-steward`'s question, on a device of the test's own: with a condition typed and no letter chosen, Return sends nothing and the sheet stands under `Choose a letter first.`; with the letter A chosen, Return in the field sends one answer, A with the condition by the path `screen`, and the sheet closes; the answer is undone inside its hold | all four, and Firefox |
 | `aPagePutAwayAndShownAgainMovesNoRowAndWhatCameMeanwhileIsAtTheEnd` | still | John's word of 2026-12-03 (what he sees never changes under him; what is new goes to the end), read at every animation frame: the page put away for 2 s and shown again with nothing new, and put away, a poll declared meanwhile, and shown again: no row that stood has another box, other words or another label on a control in any frame, and the poll stands after every row, under `NEW` (on main's source before the change it fails: four rows down a row's height, 91 ms after the page is shown) | webkit-phone, chromium-desktop |
 | `heraLostAndFoundAgainMovesNoRowAndWhatCameMeanwhileIsAtTheEnd` | still | the same with hera lost and found again, dev-menu's question having come meanwhile: the rows stand through both, and the question is at the end, under `NEW` | webkit-phone, chromium-desktop |
-| `aRowHeraTakesStandsAsItWasAndGoesAtHisNextAnswer` | still | the same rule for a row hera takes, dev-menu's question answered at its terminal with a declared poll under it, read at every animation frame: no row that stood has another box, other words or another label in any frame; the row is a row of what was, every control of it disabled, reading `No longer waiting`; and at his own answer on the poll, the poll goes at once and the row of what was with it | webkit-phone, chromium-desktop |
+| `aRowHeraTakesStandsAsItWasThroughHisNextAnswer` | still | the same rule for a row hera takes, dev-menu's question answered at its terminal with a declared poll under it, read at every animation frame: no row that stood has another box, other words or another label in any frame; the row is a row of what was, every control of it disabled, reading `No longer waiting`; at his own answer on the poll, the poll goes at once and the row of what was with it; and in the frames after it, while the session's chat says what he answered, no row has another box: the chat's row keeps the one it had (`data-held`), and no engine moves the scroller | webkit-phone, chromium-desktop |
 | `aQuestionThatChangesLeavesItsRowAsItWasAndItsNewFormAtTheEnd` | still | the same for a question that changes under its item's id, the first step of dev-menu's form answered at its terminal: the row that stood stands as it was, reading the first step's words and `Changed: see the end`, and the item's row with the second step's words is at the end, under `NEW` | webkit-phone, chromium-desktop |
 | `aPositronRowKeepsItsBoxWhileItsTextIsAwayAndNoRowUnderItMoves` | still | the same rule for a Positron row whose text the page let go of when it was put away (C1.6), the read of the text held for 2 s by the test's own route: with the row above four others, the page is put away and shown again, and in no frame has a row another box or the rows another order; the row offers no answer meanwhile and is whole again at the end (without `keepBoxes` it fails: the row 154 px to 64 px at 38 ms, four rows 90 px up, and down again at 2 s) | webkit-phone, chromium-desktop |
+| `anItemsOptionsStandAsTheyWereWhenItsQuestionChangesAndTheNewOnesComeAtHisPress` | still | the same rule on an item's own page, every control of its panel read at every animation frame (`watchPanel`): the first step of dev-menu's form answered at its terminal while its page is open: no control of the panel has another box or other words in any frame, each is disabled, `Changed` with Show new version is laid over the screen's head and reaches no control, and his press there brings the second step's options | webkit-phone, chromium-desktop |
+| `anItemsOptionsStandAsTheyWereWhenHeraTakesItAndItsLineIsOverTheScreensHead` | still | the same for dev-menu's question answered at its terminal while its page is open: the options stand as they were, disabled, and the line the item closed on, with its Next, is over the screen's head (without `kept.seen` the options go and the bar's first control stands 107 px lower) | webkit-phone, chromium-desktop |
 | `theRowsUnderARowHeAnsweredSlideUpAndOnlyThen` | polish | John's J114 (2026-12-02; audit 1, rows 10 and 12; `src/ui/look/slide.ts`), on dev-menu's question answered from its row by its first option, a click and on a phone a tap, read frame by frame: the row is in no frame after the press's; the row under it is drawn from where it stood to a row's height higher through places between, never back down, and stands at its end with no animation left on it before the list's settle time is over; in every frame of the slide a press where the row is drawn reaches nothing of it, and at its end reaches it; the scroller stands still. The same answer for a reader who asked for less motion, and the question answered at its terminal, which is no press of his on this page: the row under it is in two places only, and nothing is animated | all four |
 | `aHeadKeptAtTheListsTopStaysThereWhileTheRowsUnderItSlideUp` | polish | J114 in a list that is scrolled, with the stream's sections one list and a section's head kept at the scroller's top: thirty notices joined and two polls above the fleet's questions, the list scrolled past the head of its first section until dev-menu's row stands just under it, and that question answered from its row; the rows under it slide up as in a list at rest, the head stands at the scroller's top in every frame, before the press, through the slide and after it, with no animation on it, and the scroller stands where it was scrolled to | all four |
 | `aRowHeAnsweredAtTheListsEndMovesNoRowOverItAndHisUndoPutsEveryRowBack` | polish | the list keeps its extent when a row he dealt with leaves it (`src/ui/look/extent.ts`; the browser pass of 2026-12-02, where a list scrolled to its end was brought back by its browser at his answer, the rows over the answered one coming down, and his Undo put the row back into a list that stood elsewhere), on dev-menu's question answered from its row with the hold at 5 s, two joined polls above it, in a window made so short that the list is 48 pixels longer than its scroller, and scrolled to its end: at his answer the scroller stands where it stood and is scrolled by nothing, no row over the answered one moves, the row under it slides up a row's height and ends there (J114, which was skipped here before), the list is as long as what is shown of it by the room at its foot, `.stream-held`, in which nothing is drawn, and the foot band is where it was; his Undo puts every row and the scroller where they stood and lets the room go; answered again and scrolled up by hand, every row is drawn lower by exactly what was scrolled, the room is shorter by as much, and the list scrolls no further down than it stands, and at its top it fits its scroller; undone again; and the question answered at its terminal with the list at its end holds nothing, the scroller brought back as before | all four; Firefox |
@@ -5983,8 +5985,11 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   item's mark) is drawn as it was meanwhile, with hera's line in that
   place, and is the row it was once hera has read, where it then asks the
   same. A row of what was is no item's: it carries no `data-item`, no key
-  moves through it and no write is of it. It leaves at his next own
-  action on the list, in the drawing that takes out a row he has just
+  moves through it and no write is of it. Of a Positron item it is kept
+  through a purge as the row of that item without its text, made anew of
+  the item's withheld form, so that no word of it is drawn or kept
+  (C1.6; a row's shape is kept as a mark of its words, `markOf`, and
+  never as the words). It leaves at his next own action on the list, in the drawing that takes out a row he has just
   dealt with, when the rows under both close up as they do after any
   answer of his (J100, J114), and at any fresh open. A row that offers no
   answer, a chat's or a notice's, reads its item's new words where it
@@ -6019,6 +6024,73 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   `aPositronRowKeepsItsBoxWhileItsTextIsAwayAndNoRowUnderItMoves` of
   `e2e/still.spec.ts`, which fails without `keepBoxes` with the lines
   above.
+- **A row that offers no answer and reads otherwise keeps the box it
+  had** (the same word of John's, 2026-12-03). Such a row, a chat's or a
+  notice's, reads its item's new words where it stands, and its line is
+  one line or two by them: read in `webkit-phone`, the chat's row of the
+  session whose poll he had just answered grew from 104 px to 127 px four
+  seconds after his press, and where it then shrank again at the list's
+  end the scroller came back and every row came down 43 px. The kept
+  order says of a row that it is `held` while it is drawn in another
+  shape than the one it was first drawn whole in (`#boxes` in
+  `src/core/stream/stable.ts`), and the screen holds a held row to the
+  height it had, its least and its greatest (`data-held`;
+  `src/ui/look/keptBox.ts`, which now keeps every row's height and not a
+  Positron row's alone; `stream.css`): what the new words would take past
+  it is not drawn. The row is let go where the list is opened anew, and
+  at no press of his (his second word of 2026-12-03: nothing under his
+  pointer changes but by his own act on it). A row whose own menu is open
+  is not held.
+  And a row that comes to offer answers is no such row: it stands as it
+  was, a row of what was, and its item's row is at the end
+  (`#asksOtherwise`). Held by
+  `aRowThatOffersNoAnswerAndReadsOtherwiseKeepsItsBoxUntilTheListIsOpenedAnew` and
+  `aRowThatComesToOfferAnswersStandsAsItWasAndItsNewRowIsAtTheEnd` of
+  `test/core/stream/stable.test.ts`, `test/ui/keptBox.test.ts`, and in
+  the browser by `aRowHeraTakesStandsAsItWasThroughHisNextAnswer` of
+  `e2e/still.spec.ts`, which reads every frame after his answer.
+- **No engine anchors the list's scroller** (`.scroll:has(> .stream)`,
+  `overflow-anchor: none`, in `stream.css`). Read in Playwright's WebKit
+  with every write of the page traced: at each step of the undo strip's
+  bar, ten times a second, the scroller of a scrolled list went from 287
+  to 288 and back, and every row with it, with nothing written by the
+  page. It is the engine's own anchoring, correcting by a pixel at each
+  layout what it had corrected at the last where the rows stand between
+  pixels; it stopped in the frame the scroller was told not to be
+  anchored. What the anchoring was for the page does itself, alike in
+  every engine (the parts above and the kept extent): no row goes from
+  above what is shown, since a row of what was stands until the list is
+  opened anew. Held by the
+  same browser case, in which the rows moved 113 times in two seconds
+  before, and by the sheet's pin in `test/ui/above.test.ts`.
+- **An option he sees on an item's page is not moved, relabelled or taken
+  from under him** (the same word of John's, 2026-12-03). An item whose
+  question was answered at its terminal while its page was open lost its
+  options in one drawing, and the panel was laid out anew around the line
+  that took their place: read frame by frame in `webkit-phone`, the first
+  control of the bar stood 107 px lower 1.7 s after the answer. The screen
+  kept the bar he pressed on only under his own act (`ItemView.kept`).
+  It now keeps the bar he saw whenever the item offers it no longer by no
+  press of his there, hera reading the question again, the item asking
+  another question under its id, or closed by another hand: `kept.seen`,
+  by which the panel draws that bar where it stood, each control disabled
+  with the words it had and out of reach (`Panel.tsx`), and draws nothing
+  over it. What the item's bar is now, its line and the one button it may
+  have (`Changed`, with Show new version; the line it closed on, with
+  Next), the screen lays over its own head: a part of no height directly
+  under its bar (`item-was` in `ItemScreen.tsx` and `item.css`), over the
+  freshness line's room and the top of what scrolls, where no option
+  stands and nothing is moved by its coming. The options are his again
+  where they stood once hera has read the same question, and the new ones
+  come at his own press on Show new version. A purge takes the kept bar of
+  a Positron item, since its words are that item's text (C1.6): such an
+  item's page is still laid out anew when its text goes and comes back.
+  Held by `theBarHeSawIsKeptSeenWhileTheItemOffersItNoLongerByNoPressOfHis`
+  of `test/core/item/screenModel.test.ts`,
+  `theBarHeSawIsKeptSeenAndInertWhenTheItemOffersItNoLongerByNoPressOfHis`
+  of `test/ui/item.test.ts`, and in the browser by the two cases of
+  `e2e/still.spec.ts` that read every control of the panel at every
+  animation frame (`watchPanel` of `e2e/support/still.ts`).
 - **The first drawing waits until it is whole.** A list that has drawn
   nothing says `Loading` (`stream-gathering`) and draws no row until hera
   has been heard since the page opened, or is not being asked (a backoff),

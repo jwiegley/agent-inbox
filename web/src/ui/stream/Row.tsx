@@ -218,7 +218,7 @@ export function WasRow({ row, kind, since, timeZone, picking }: WasRowProps): VN
   const shown = row.row, own = rowButtons(row.actions), listed = row.actions.listed, lineId = "row-was-" + row.key;
   return (
     <li class="row" data-testid="row" data-stale={row.stale} data-was={row.itemId} data-kind={kind ?? undefined} data-run={row.run} data-dimmed="true" data-picking={flag(picking)}
-      data-positron={flag(row.item.positron)} data-withheld={flag(!row.whole)}>
+      data-positron={flag(row.item.positron)} data-withheld={flag(!row.whole)} data-held={flag(row.held)}>
       {picking && (
         <label class="stream-pick">
           <input type="checkbox" class="check" aria-label={shown.accessibilityLabel} disabled />
@@ -302,6 +302,7 @@ export function Row(props: RowProps): VNode {
       data-run={row.run}
       data-positron={flag(row.positron)}
       data-withheld={flag(!row.whole)}
+      data-held={flag(row.held)}
       data-unopened={flag(shown.unopened)}
       data-dimmed={flag(shown.dimmed !== null)}
       data-selected={flag(props.selected)}

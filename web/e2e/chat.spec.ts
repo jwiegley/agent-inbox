@@ -259,7 +259,7 @@ function withhold(reason: string): void {
 
 // The notice of dev-limited's hold for `reason`, opened from its row: its id.
 function openNotice(page: Page, reason: string): Promise<string> {
-  return open(page, page.locator('[data-testid="row"][data-kind="notice"]').filter({ hasText: reason }).last(), "notice");
+  return open(page, page.locator('[data-testid="row"][data-item][data-kind="notice"]').filter({ hasText: reason }).last(), "notice");
 }
 
 // A message sent in dev-limited's chat, which is on screen, pushed over the notice `notice`, and the chat then left

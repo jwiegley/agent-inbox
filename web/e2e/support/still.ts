@@ -52,8 +52,10 @@ function taken(name: string): FrameRead[] {
 // control's label read otherwise, or the row went, or the order of the rows that stood changed; `came`, the items of
 // the rows that came since, in the order they stand in at the end; `last`, every row's item at the end, in order;
 // and `stale`, what each row of what was says became of its item, at the end. `moved` are those of `changed` that
-// are of a row's box or of the rows' order, and not of what a row reads alone.
-export interface Watched { frames: number; stood: string[]; changed: string[]; moved: string[]; came: string[]; last: string[]; stale: Record<string, string> }
+// are of a row's box or of the rows' order, and not of what a row reads alone; and `tops`, where each row that stood
+// had the top of its box in the first frame, by its item.
+export interface Watched { frames: number; stood: string[]; changed: string[]; moved: string[]; came: string[]; last: string[]; stale: Record<string, string>;
+  tops: Record<string, number> }
 
 // The watch begins on the list of `page`; the function given back ends it and says what it saw. A frame that draws
 // no row of the list at all, as one in which the list is out of the page, is a change of every row that stood.
@@ -98,6 +100,84 @@ export async function watchRows(page: Page): Promise<() => Promise<Watched>> {
       }
     }
     const end = frames.at(-1)?.rows.map((row) => row[0]) ?? [];
-    return { frames: frames.length, stood, changed: [...new Set(changed)], moved: [...new Set(moved)], came: end.filter((id) => !stood.includes(id)), last: end, stale: frames.at(-1)?.stale ?? {} };
+    return { frames: frames.length, stood, changed: [...new Set(changed)], moved: [...new Set(moved)], came: end.filter((id) => !stood.includes(id)), last: end, stale: frames.at(-1)?.stale ?? {},
+      tops: Object.fromEntries(first.rows.map((row) => [row[0], row[1]])) };
+  };
+}
+
+// The same watch for an item's own page: every control of its pinned panel, the options and the buttons under them,
+// each by its place among them, with its box in the window and its words, at every animation frame; and the box of
+// what the item's bar says now, where the screen lays that over its head (`item-was`, src/ui/item/ItemScreen.tsx).
+type ControlRead = [name: string, top: number, left: number, height: number, words: string];
+interface PanelFrame { t: number; controls: ControlRead[]; was: [top: number, bottom: number, words: string] | null }
+
+const KEPT_PANEL = "__stillPanel";
+
+function beginPanel(name: string): void {
+  const frames: PanelFrame[] = [];
+  Reflect.set(window, name, frames);
+  const since = performance.now();
+  const read = (): void => {
+    if (Reflect.get(window, name) !== frames) return;
+    const controls: ControlRead[] = [];
+    document.querySelectorAll('[data-testid="item"] [data-testid="panel"] button').forEach((one, at) => {
+      const box = one.getBoundingClientRect();
+      controls.push([String(at) + " " + (one.getAttribute("data-testid") ?? ""), Math.round(box.top * 10) / 10, Math.round(box.left * 10) / 10, Math.round(box.height * 10) / 10,
+        (one.textContent ?? "").trim()]);
+    });
+    const over = document.querySelector('[data-testid="item-was"] > *'), box = over?.getBoundingClientRect();
+    frames.push({ t: Math.round(performance.now() - since), controls,
+      was: over === null || box === undefined ? null : [Math.round(box.top * 10) / 10, Math.round(box.bottom * 10) / 10, (over.textContent ?? "").trim()] });
+    requestAnimationFrame(read);
+  };
+  requestAnimationFrame(read);
+}
+
+function takenPanel(name: string): PanelFrame[] {
+  const kept: unknown = Reflect.get(window, name);
+  Reflect.set(window, name, null);
+  return Array.isArray(kept) ? kept.map((one: PanelFrame) => ({ t: one.t, controls: one.controls.map((row): ControlRead => [row[0], row[1], row[2], row[3], row[4]]),
+    was: one.was === null ? null : [one.was[0], one.was[1], one.was[2]] })) : [];
+}
+
+// What a watch of an item's panel saw: `frames`, how many were read; `stood`, the controls of its first frame, each
+// with its words; `changed`, each change of a control that stood, in a line: its box moved or resized, its words
+// read otherwise, or it is not drawn; `covered`, each frame's line in which what is laid over the screen's head
+// reaches down to a control of the panel; and `said`, the words laid over the head at the end, null with none.
+export interface WatchedPanel { frames: number; stood: string[]; changed: string[]; covered: string[]; said: string | null }
+
+export async function watchPanel(page: Page): Promise<() => Promise<WatchedPanel>> {
+  await page.evaluate(beginPanel, KEPT_PANEL);
+  await page.evaluate(() => new Promise<void>((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done())); }));
+  return async (): Promise<WatchedPanel> => {
+    const frames = await page.evaluate(takenPanel, KEPT_PANEL);
+    const first = frames[0];
+    if (first === undefined) throw new Error("the watch read no frame");
+    const was = new Map(first.controls.map((one) => [one[0], one]));
+    const changed: string[] = [], covered: string[] = [];
+    for (const frame of frames) {
+      const now = new Map(frame.controls.map((one) => [one[0], one]));
+      for (const [name, before] of was) {
+        const one = now.get(name);
+        if (one === undefined) {
+          changed.push(String(frame.t) + " ms: " + name + " is not drawn");
+          was.delete(name);
+          continue;
+        }
+        const what: string[] = [];
+        if (Math.abs(before[1] - one[1]) > 0.5) what.push("its top " + String(before[1]) + " -> " + String(one[1]));
+        if (Math.abs(before[2] - one[2]) > 0.5) what.push("its left " + String(before[2]) + " -> " + String(one[2]));
+        if (Math.abs(before[3] - one[3]) > 0.5) what.push("its height " + String(before[3]) + " -> " + String(one[3]));
+        if (before[4] !== one[4]) what.push("its words [" + before[4] + "] -> [" + one[4] + "]");
+        if (what.length > 0) {
+          changed.push(String(frame.t) + " ms: " + name + ": " + what.join("; "));
+          was.set(name, one);
+        }
+      }
+      for (const name of now.keys()) if (!first.controls.some((one) => one[0] === name)) changed.push("a control came: " + name);
+      const over = frame.was;
+      if (over !== null) for (const one of frame.controls) if (one[1] < over[1] && one[1] + one[3] > over[0]) covered.push(String(frame.t) + " ms: " + one[0]);
+    }
+    return { frames: frames.length, stood: first.controls.map((one) => one[0] + ": " + one[4]), changed: [...new Set(changed)], covered, said: frames.at(-1)?.was?.[2] ?? null };
   };
 }

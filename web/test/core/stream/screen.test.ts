@@ -16,6 +16,7 @@ import { NO_MARKS } from "../../../src/core/stream/local";
 import { StreamModel } from "../../../src/core/stream/model";
 import { rowActions } from "../../../src/core/stream/rowActions";
 import { headerParts, LinkArrival, returnStep, ReturnPlace, rowOfTag, standsAsSheet, stillWhere, streamScreen, titleRest } from "../../../src/core/stream/screen";
+import type { ScreenRow } from "../../../src/core/stream/screen";
 import { GATHER_MS, StableStream } from "../../../src/core/stream/stable";
 import { decodeHealth } from "../../../src/core/wire/health";
 import { decodeItem } from "../../../src/core/wire/item";
@@ -81,6 +82,19 @@ describe("the stream's screen", () => {
     expect(opened).toMatchObject({ type: "item", key: POLL, state: null, row: { unopened: false } });
     // The filter's bar is the model's own, and a section with no row is not there.
     expect([streamScreen(p).sections.map((r) => r.section), streamScreen(p).filterBar]).toEqual([["questions", "notices"], null]);
+  });
+
+  // A row that offers no answer and reads otherwise than when it came to stand says so (stable.ts's `held`), by which the screen holds it to the box it had.
+  it("aRowThatReadsOtherwiseThanItStoodSaysThatItIsHeld", () => {
+    const notice = item("notice-stall");
+    const { model, list } = listOf([item("c17-poll"), notice]);
+    const drawn = (): Extract<ScreenRow, { type: "item" }> | undefined => streamScreen({ ...PLAIN, view: model.view.get(), list }).sections.flatMap((one) => one.rows)
+      .flatMap((row) => (row.type === "item" && row.itemId === notice.id ? [row] : []))[0];
+    const first = drawn();
+    expect([first?.held, first?.whole]).toEqual([false, true]);
+    model.update([item("c17-poll"), { ...notice, rev: notice.rev + 1, ask: (notice.ask ?? "") + " And it says more now." }], counts, null, NO_MARKS);
+    const later = drawn();
+    expect([later?.held, later?.row.line === first?.row.line], "in other words, held to its box").toEqual([true, false]);
   });
 
   it("anEmptyStreamReadsClearOnlyAfterASync", () => {

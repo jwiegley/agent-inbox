@@ -48,8 +48,10 @@ import type { ItemSlot, Slot, StableStream, Stale } from "./stable";
 export type ItemRow = { type: "item"; key: string; itemId: string; row: RowPresentation; state: string | null; positron: boolean; item: Item; grouped: boolean; run: Run;
   actions: RowActions;
   // Whether the row is drawn of its item's text: false for a Positron row whose text is away, which the screen holds to the height it had (ui/look/keptBox.ts).
-  whole: boolean };
-export type WasRow = { type: "was"; key: string; itemId: string; stale: Stale; line: string; row: RowPresentation; item: Item; run: Run; actions: RowActions; whole: boolean };
+  // And whether it reads otherwise than when it came to stand (stable.ts, `held`), which the screen holds to that height too.
+  whole: boolean; held: boolean };
+export type WasRow = { type: "was"; key: string; itemId: string; stale: Stale; line: string; row: RowPresentation; item: Item; run: Run; actions: RowActions; whole: boolean;
+  held: boolean };
 export type ScreenRow = ItemRow | WasRow | { type: "group"; key: string; host: string; line: string; open: boolean; rows: ItemRow[] } | { type: "review"; key: string; line: string };
 
 // The screen. The sections that had a row at the list's fresh open, in the
@@ -196,12 +198,12 @@ export function streamScreen(p: { view: StreamView; list: StableStream; local: L
     shown: (item) => mergeDisplay(item, p.rowCopies.get(item.id) ?? null), ready: p.ready ?? ((): boolean => true), stored: p.stored ?? ((): null => null),
   });
   const itemRow = (slot: ItemSlot): ItemRow => ({ type: "item", key: slot.key, itemId: slot.id, row: slot.row, state: rowState(slot.row.dimmed, slot.row.unopened),
-    positron: slot.item.positron, item: slot.item, grouped: slot.grouped, run: slot.run, actions: slot.actions, whole: slot.whole });
+    positron: slot.item.positron, item: slot.item, grouped: slot.grouped, run: slot.run, actions: slot.actions, whole: slot.whole, held: slot.held });
   const screenRow = (slot: Slot): ScreenRow => {
     switch (slot.type) {
       case "item":
         return slot.stale === null ? itemRow(slot)
-          : { type: "was", key: slot.key, itemId: slot.id, stale: slot.stale, line: slot.stale === "gone" ? rowGone : slot.stale === "changed" ? rowChanged : changedInThePane, row: slot.row, item: slot.item, run: slot.run, actions: slot.actions, whole: slot.whole };
+          : { type: "was", key: slot.key, itemId: slot.id, stale: slot.stale, line: slot.stale === "gone" ? rowGone : slot.stale === "changed" ? rowChanged : changedInThePane, row: slot.row, item: slot.item, run: slot.run, actions: slot.actions, whole: slot.whole, held: slot.held };
       case "group": {
         const since = slot.since === null ? null : parseWireTime(slot.since);
         const open = p.openGroups.has(slot.key);

@@ -34,8 +34,8 @@ import { readEnv } from "./support/env";
 import { MENU_OPEN, openForm, paneKeys, paneText, scan } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
-  ACT_WAIT_MS, alter, answersOf, backToTheStream, HAND_MS, itemWrites, join, member, middleOf, open, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_START,
-  ROW_WAIT_MS, rowButton, rowOf, takeSelectReports, watch,
+  ACT_WAIT_MS, alter, answersOf, backToTheStream, HAND_MS, itemWrites, join, member, middleOf, open, openItem, openStream, option, optionsStandInert, question,
+  RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowButton, rowOf, takeSelectReports, watch,
 } from "./support/page";
 
 // Every opening of the page's stream.
@@ -782,9 +782,9 @@ test("anItemResolvedWhileReadKeepsItsTextUnderItsReason", async ({ page, profile
   await expect(item).toHaveAttribute("data-bar", "resolved", { timeout: ROW_WAIT_MS });
   await expect(item).toHaveAttribute("data-item", id);
   await expect(page.getByTestId("bar-line")).toHaveText(/^(?:Answered at the terminal|Question gone)/);
-  // The question still shows, with no answer to tap, and Next goes on.
+  // The question still shows, its options as they stood and none of them taking a tap (his word of 2026-12-03), and Next goes on.
   await expect(asked).toHaveText(MENU_QUESTION);
-  await expect(page.getByTestId("option")).toHaveCount(0);
+  await optionsStandInert(page);
   // An item that closed by another hand while he read it keeps its screen, and its bar's own Next goes on (J104).
   await expect(page.getByTestId("band-next"), "the foot band holds no Next").toHaveCount(0);
   await page.getByTestId("bar-next").click();

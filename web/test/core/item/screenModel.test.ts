@@ -428,10 +428,11 @@ describe("the item screen's model: the plan's own cases", () => {
       await session.changed(page([step(FIRST, POLL_ASK, { rev: 3 }), ...others]));
       await settle(); m.refresh();
       expect([m.view.get().screen!.bar.type, m.view.get().kept]).toEqual(["options", null]);
-      // And an item that leaves the stream afterwards, by no press of his, is not the one he acted on: its bar is not kept.
+      // And an item that leaves the stream afterwards, by no press of his, is not the one he acted on: the bar he sees is kept in its
+      // place seen, each control of it inert where it stood (his word of 2026-12-03), and not under a line of his own act.
       await session.changed(page([{ ...held, rev: 4 }, ...others]));
       await settle(); m.refresh();
-      expect([m.view.get().screen!.bar.type, m.view.get().kept]).toEqual(["resolved", null]);
+      expect([m.view.get().screen!.bar.type, m.view.get().kept]).toEqual(["resolved", { bar: live, armedKey: null, offlineLine: null, seen: true }]);
       m.close(); await settle();
     });
 
@@ -642,6 +643,39 @@ describe("the item screen's model: the plan's own cases", () => {
     m.close();
   });
 
+  // John's word of 2026-12-03, from his phone: "If I see an option presented to me on the screen, what I see should never ever change until
+  // I've answered or moved on." An item whose bar offered its options on this screen and offers none now by no press of his here: hera reads
+  // its question again, it asks another question under its id, it is answered at its terminal. The bar he saw is kept each time, `seen`: the
+  // screen draws it where it stood, inert. It is kept no longer once the item offers its options again, the same or, at his own press on
+  // Show new version, the new ones.
+  it("theBarHeSawIsKeptSeenWhileTheItemOffersItNoLongerByNoPressOfHis", async () => {
+    const m = await opened(POLL);
+    const live = m.view.get().screen!.bar, poll = session.stored(POLL)!;
+    expect([live.type, m.view.get().kept]).toEqual(["options", null]);
+    const seen = { bar: live, armedKey: null, offlineLine: null, seen: true };
+    const now = async (it: Item): Promise<[string, unknown]> => {
+      await session.changed(changeWith(it));
+      await settle(); m.refresh();
+      return [m.view.get().screen!.bar.type, m.view.get().kept];
+    };
+    // hera reads the question again: the bar is its line, and the options stand.
+    expect(await now({ ...poll, rev: poll.rev + 1, marks: { ...poll.marks, rereading: true } })).toEqual(["settled", seen]);
+    // It asks the same after all: the options are his again, and nothing is kept.
+    expect(await now({ ...poll, rev: poll.rev + 2 })).toEqual(["options", null]);
+    // It asks another question under its id: the bar says that it changed, and the options he saw stand, not the new ones.
+    const other = { ...poll, rev: poll.rev + 3, ask: "Another question?", display_digest: "9".repeat(64) };
+    f.on("GET", wholeOf(POLL), { status: 200, json: { item: other } });
+    expect(await now(other)).toEqual(["changed", seen]);
+    // His own press takes the new version, and nothing is kept under it.
+    m.takeNewVersion();
+    expect([m.view.get().screen!.bar.type, m.view.get().screen!.content.question, m.view.get().kept]).toEqual(["options", "Another question?", null]);
+    // Answered at its terminal: the line it closed on, and the options he saw last, the new version's, stand.
+    const last = m.view.get().screen!.bar;
+    expect(await now({ ...other, rev: poll.rev + 4, stream: null, state: "answered", reason: { code: "answered", text: "Answered at the terminal", at: "2026-11-07T22:20:06.000Z" } }))
+      .toEqual(["resolved", { bar: last, armedKey: null, offlineLine: null, seen: true }]);
+    m.close(); await settle();
+  });
+
   // Review Focus 4.
   it("aPurgeTakesThePositronTextOffTheScreen", async () => {
     await synced([item("c17-positron")]);
@@ -659,6 +693,11 @@ describe("the item screen's model: the plan's own cases", () => {
       ["options", "Retry the shard on gpu-7?", "SHARD CONTEXT WORDS", "Retry the shard on gpu-7?", true, "Positron item"]);
     session.purge(); m.refresh();
     expect([m.view.get().screen!.bar.type, m.view.get().shown, m.view.get().screen!.content.question, m.view.get().screen!.content.context]).toEqual(["loading", null, null, null]);
+    // Nothing of the bar he saw is kept through it, though a bar he sees is kept for any other item that ceases to offer it: its options' words are the text the purge takes.
+    expect(m.view.get().kept).toBeNull();
+    await session.changed(changeWith({ ...session.stored(POSITRON)!, stream: null, state: "answered", reason: { code: "answered", text: "Answered at the terminal", at: "2026-11-07T22:20:06.000Z" } }));
+    m.refresh();
+    expect([m.view.get().screen!.bar.type, m.view.get().kept]).toEqual(["resolved", null]);
     await settle();
     m.close();
   });
@@ -1963,7 +2002,7 @@ describe("the item screen's model: an answer given through a sheet", () => {
     const sending = sheet.send();
     await settle();
     // The Send is out: the item's bar is the line of the Send, and the bar he pressed on stands where it stood.
-    expect([sheet.state.get().sending, m.view.get().screen!.bar.type, m.view.get().kept]).toEqual([true, "settled", { bar: live, armedKey: null, offlineLine: null }]);
+    expect([sheet.state.get().sending, m.view.get().screen!.bar.type, m.view.get().kept]).toEqual([true, "settled", { bar: live, armedKey: null, offlineLine: null, seen: false }]);
     answers({ status: 202, json: { ...ACCEPTED, target: STEWARD } });
     await sending; await settle();
     // Taken: the screen has gone on, and keeps nothing of the bar he pressed on.
@@ -2110,7 +2149,7 @@ describe("the item screen's model: an answer given through a sheet", () => {
     const sent = sheet.send();
     await settle(); m.refresh();
     // The Send is out: the item's bar is the line of the Send, and the bar he pressed on stands where it stood.
-    expect([sheet.state.get().sending, m.view.get().screen!.bar.type, m.view.get().kept]).toEqual([true, "settled", { bar: live, armedKey: null, offlineLine: null }]);
+    expect([sheet.state.get().sending, m.view.get().screen!.bar.type, m.view.get().kept]).toEqual([true, "settled", { bar: live, armedKey: null, offlineLine: null, seen: false }]);
     open();
     await sent; await settle();
     m.sheetEnded(POLL, "sent", null);

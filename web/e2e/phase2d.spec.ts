@@ -58,8 +58,8 @@ import {
 import { restoreFleet, setFleet } from "./support/fleetPage";
 import { pauseGateway, resumeGateway, uniqueName } from "./support/gateway";
 import {
-  ACT_WAIT_MS, backToTheStream, dump, HOLD_S, itemWrites, member, open, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf,
-  saidBy, setVisibility, watch, WRITE_WAIT_MS,
+  ACT_WAIT_MS, backToTheStream, dump, HOLD_S, itemWrites, member, open, openItem, openStream, option, optionsStandInert, question, RECORDED_WAIT_MS, ROW_WAIT_MS,
+  rowOf, saidBy, setVisibility, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
 
@@ -516,7 +516,8 @@ test("row6ThePollLeavesWhenTheSessionMovesOn", async ({ page, profile }, info) =
   await expect(item).toHaveAttribute("data-bar", "resolved", { timeout: ROW_WAIT_MS });
   await expect(item).toHaveAttribute("data-item", id);
   await expect(page.getByTestId("bar-line")).toHaveText(RESOLVED_IN_SESSION);
-  await expect(page.getByTestId("option")).toHaveCount(0);
+  // The options he saw stand as they were, and none takes a press (his word of 2026-12-03).
+  await optionsStandInert(page);
   await expect(page.getByTestId("bar-next")).toBeVisible();
   expect(itemWrites(seen), "nothing was written from the page").toEqual([]);
   expect(typedIn(PROSE), "the lines typed into dev-prose's pane").toEqual(typed);
@@ -575,7 +576,8 @@ test("row8ADeclarationBesideAMenuIsOneCard", async ({ fresh }, info) => {
   await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
   await expect(mark).toHaveText(CLOCK, { timeout: ROW_WAIT_MS });
   const titled = page.getByTestId("row-title").and(page.getByText(MENU, { exact: true }));
-  await expect(page.locator('[data-testid="row"]:is([data-kind="poll"], [data-kind="yesno"])').filter({ has: titled })).toHaveCount(1);
+  // One row of the session's that is an item's: a row of what was, of a question the session asked before, is no item's and stands until his next act on the list.
+  await expect(page.locator('[data-testid="row"][data-item]:is([data-kind="poll"], [data-kind="yesno"])').filter({ has: titled })).toHaveCount(1);
   await expect(row).toHaveAttribute("data-item", /^qna:/);
   await expect(page.locator('[data-testid="row"][data-item^="ask:"]').filter({ has: titled })).toHaveCount(0);
   await expect(row.getByTestId("row-kind")).toHaveText("POLL");
@@ -627,10 +629,10 @@ test("row9AMenuAnsweredInThePaneLeavesByThatLine", async ({ page, profile }) => 
   } finally {
     resumeLoop();
   }
-  // Open on screen, the card shows the line with Next, and no option is left to tap.
+  // Open on screen, the card shows the line with Next, and no option takes a tap: each stands as it was, disabled (his word of 2026-12-03).
   await expect(item).toHaveAttribute("data-item", id);
   await expect(page.getByTestId("bar-line")).toHaveText(ANSWERED_IN_PANE);
-  await expect(page.getByTestId("option")).toHaveCount(0);
+  await optionsStandInert(page);
   await expect(page.getByTestId("bar-next")).toBeVisible();
   await paneHolds(MENU, STRICT_TAKEN);
   expect(itemWrites(seen), "nothing was written from the page").toEqual([]);
@@ -734,7 +736,7 @@ test("row11AHoldIsANoticeAndItsEndReadsInTheHistory", async ({ page, profile }) 
     scan();
 
     // `NOTICE . dev-limited . hera` in the rest, its text the hold's reason and hera's own tail, not in the badge.
-    const notice = page.locator('[data-testid="row"][data-kind="notice"]').filter({ hasText: HOLD_REASON }).last();
+    const notice = page.locator('[data-testid="row"][data-item][data-kind="notice"]').filter({ hasText: HOLD_REASON }).last();
     await expect(notice).toBeVisible({ timeout: ROW_WAIT_MS });
     await expect(notice).toHaveAttribute("data-run", "rest");
     await expect(notice.getByTestId("row-kind")).toHaveText("NOTICE");
