@@ -1095,13 +1095,13 @@ const COLOUR = new RegExp("#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?![\\w-])"
   + "|(?<![\\w-])(?:" + COLOUR_NAMES.join("|") + ")(?![\\w(-])", "i");
 
 // The type's sizes, the corners and the three scales (2.3, 2.4).
-const FONT_SIZE = /^(?:var\(--fs-[1-6]\)|inherit)$/;
+const FONT_SIZE = /^(?:var\(--fs-(?:meta|ui|read|title|display)\)|inherit)$/;
 const RADIUS_PROPERTY = /^border-(?:(?:top|bottom|start|end)-(?:left|right|start|end)-)?radius$/;
 const RADIUS_PART = /^(?:0|var\(--r-[a-z0-9-]+\))$/;
 const SCALES: Readonly<Record<string, readonly string[]>> = {
   "font-weight": ["400", "600", "700", "inherit"],
-  "line-height": ["1", "1.3", "1.45", "1.55", "inherit"],
-  "letter-spacing": ["0.04em", "0.08em", "normal"],
+  "line-height": ["1", "var(--lh-tight)", "var(--lh-ui)", "var(--lh-read)", "inherit"],
+  "letter-spacing": ["normal"],
 };
 
 // The rules a declaration breaks, each once, whatever it holds twice.
@@ -1122,7 +1122,7 @@ function declarationRules(file: string, { property, value }: Declaration): strin
 // 1px (rule `px-size`); and `url(` and `@import`, wherever they stand, since
 // nothing is fetched but the bundle (rule `css-fetch`). And the look's: a
 // colour written out in any sheet but the tokens' (rule `colour-literal`); a
-// `font-size` that is not one of `var(--fs-1)` to `var(--fs-6)` or `inherit`
+// `font-size` that is not one of the five role tokens, `var(--fs-meta)` to `var(--fs-display)`, or `inherit`
 // (rule `type-literal`); a `border-radius`, or one corner's, with a part that
 // is not `0` or a `var(--r-...)` (rule `radius-literal`); a `font-weight`, a
 // `line-height` or a `letter-spacing` outside its scale (rule `off-scale`);
@@ -1144,7 +1144,7 @@ function declarationRules(file: string, { property, value }: Declaration): strin
 // declaration, or its at-rule, begins.
 // Not seen: a size of type, a weight or a line height given by the `font`
 // shorthand; a width held from above by a range (`(width < 700px)`); and a
-// token's name given a value outside the tokens' file (`--fs-3: 2rem`, or a
+// token's name given a value outside the tokens' file (`--fs-ui: 2rem`, or a
 // `--r-` of the sheet's own).
 export function scanCss(file: string, text: string): Finding[] {
   if (!file.endsWith(".css")) return [];

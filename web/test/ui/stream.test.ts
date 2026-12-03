@@ -684,9 +684,9 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     // column, the gap after it and the control's own inset, which are the row's own (.stream-row, .btn), and apart
     // by the gap of the row's columns, half a rem, so that each is a target of its own. No rule of a width changes it.
     expect(of(".row-options")).toEqual({
-      "display": "flex", "flex-wrap": "wrap", "gap": "var(--s-4)", "padding-block-start": "var(--s-3)", "padding-inline": "calc(6.5rem + var(--s-4) + var(--s-5)) var(--s-5)",
+      "display": "flex", "flex-wrap": "wrap", "gap": "var(--s-4)", "padding-block-start": "var(--s-3)", "padding-inline": "calc(var(--col-kind) + var(--s-4) + var(--row-pad-inline)) var(--row-pad-inline)",
     });
-    expect(of(".stream-row")?.["grid-template-columns"]).toBe("6.5rem minmax(0, 1fr)");
+    expect(of(".stream-row")?.["grid-template-columns"]).toBe("var(--col-kind) minmax(0, 1fr)");
     expect(of(".stream-row")?.["column-gap"]).toBe("var(--s-4)");
     expect(of(".row-options > .btn")).toEqual({ "max-width": "100%", "text-align": "start" });
     expect(sheet.filter((rule) => rule.selector === ".row-options").map((rule) => rule.media)).toEqual([null]);
