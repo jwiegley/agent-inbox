@@ -66,8 +66,8 @@ body {
   background-color: var(--bg);
   color: var(--text);
   font-family: var(--font-ui);
-  font-size: var(--fs-3);
-  line-height: 1.45;
+  font-size: var(--fs-ui);
+  line-height: var(--lh-ui);
   font-weight: 400;
 }
 
@@ -100,25 +100,20 @@ time {
   white-space: nowrap;
 }
 
-/* The label style (2.3): run headings, table heads, section heads. The
-   capitals are the sheet's alone; the text stays as it was written. */
+/* The label style (2.3): run headings, table heads, section heads. A label
+   is told by its size, its weight and its quiet colour, in its own case. */
 .label {
-  font-size: var(--fs-2);
+  font-size: var(--fs-meta);
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--text-muted);
-  line-height: 1.3;
+  line-height: var(--lh-tight);
 }
 
 /* The display treatment (11): the brand's name and a root heading's name, and
    nowhere else. Its size is the place's own. */
 .display {
-  font-family: var(--font-display);
   font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  line-height: 1.3;
+  line-height: var(--lh-tight);
   color: var(--text-strong);
 }
 
@@ -131,7 +126,7 @@ time {
 /* Pane text, a command, an id. */
 .mono {
   font-family: var(--font-mono);
-  font-size: var(--fs-2);
+  font-size: var(--fs-meta);
 }
 
 /* An icon (9): drawn by Icon.tsx in the colour of what holds it. Its size is
@@ -163,7 +158,7 @@ time {
   height: 1.25rem;
   padding: 0 var(--s-3);
   border-radius: var(--r-pill);
-  font-size: var(--fs-1);
+  font-size: var(--fs-meta);
   font-weight: 600;
   line-height: 1;
   font-variant-numeric: tabular-nums;
@@ -225,7 +220,7 @@ time {
 
 .nav-brand-name {
   display: none;
-  font-size: var(--fs-3);
+  font-size: var(--fs-ui);
 }
 
 .nav-list {
@@ -248,7 +243,7 @@ time {
   align-items: center;
   justify-content: center;
   min-height: 3.25rem;
-  font-size: var(--fs-1);
+  font-size: var(--fs-meta);
   text-decoration: none;
   border-radius: var(--r-2);
   color: var(--text);
@@ -329,9 +324,9 @@ time {
     flex-direction: row;
     justify-content: flex-start;
     gap: var(--s-4);
-    min-height: 2.75rem;
+    min-height: var(--control-min);
     padding: 0 var(--s-5);
-    font-size: var(--fs-3);
+    font-size: var(--fs-ui);
   }
 
   .nav .badge {
@@ -494,7 +489,7 @@ time {
    under the heading. The scroller keeps no room there: it is only where a
    row is brought to. */
 .col--list > .scroll {
-  scroll-padding-top: calc(2 * var(--s-3) + 1.3 * var(--fs-2) + 1px);
+  scroll-padding-top: calc(2 * var(--s-3) + var(--lh-tight) * var(--fs-meta) + 1px);
 }
 
 /* A detail's one pane under 700, the frame's own and a whole pane's, an
@@ -515,7 +510,7 @@ time {
    that hangs from one. */
 .freshness-room {
   flex: none;
-  height: 2.75rem;
+  height: var(--control-min);
   z-index: var(--z-sticky);
 }
 
@@ -569,7 +564,7 @@ time {
 .bar-title {
   flex: 1;
   min-width: 0;
-  font-size: var(--fs-5);
+  font-size: var(--fs-title);
   font-weight: 600;
   color: var(--text-strong);
   white-space: nowrap;
@@ -595,18 +590,18 @@ time {
   flex: 1;
   min-width: 0;
   padding-block: var(--s-3);
-  font-size: var(--fs-6);
-  line-height: 1.3;
+  font-size: var(--fs-display);
+  line-height: var(--lh-tight);
 }
 
 /* The glow is behind the name, and in dark alone. */
 .root-title .display {
-  font-size: var(--fs-6);
+  font-size: var(--fs-display);
   text-shadow: 0 0 0.625rem light-dark(transparent, color-mix(in srgb, var(--accent) 45%, transparent));
 }
 
 .root-title-rest {
-  font-size: var(--fs-3);
+  font-size: var(--fs-ui);
   font-weight: 400;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
@@ -623,11 +618,11 @@ time {
   flex: none;
   display: flex;
   align-items: center;
-  min-height: 2.75rem;
+  min-height: var(--control-min);
   gap: var(--s-3);
   padding-block: var(--s-2);
   padding-inline: max(var(--s-5), env(safe-area-inset-left)) max(var(--s-5), env(safe-area-inset-right));
-  font-size: var(--fs-2);
+  font-size: var(--fs-meta);
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
   text-decoration: none;
@@ -804,12 +799,12 @@ time {
   align-items: center;
   justify-content: center;
   gap: var(--s-4);
-  min-height: 2.75rem;
-  min-width: 2.75rem;
+  min-height: var(--control-min);
+  min-width: var(--control-min);
   padding: var(--s-4) var(--s-5);
-  font-size: var(--fs-3);
+  font-size: var(--fs-ui);
   font-weight: 600;
-  line-height: 1.45;
+  line-height: var(--lh-ui);
   border: 1px solid var(--line-strong);
   border-radius: var(--r-1);
   background-color: var(--raised);
@@ -849,8 +844,8 @@ time {
 
 /* A square that holds an icon alone; its name is its aria-label. */
 .btn--icon {
-  width: 2.75rem;
-  height: 2.75rem;
+  width: var(--control-min);
+  height: var(--control-min);
   padding: 0;
 }
 
@@ -974,7 +969,7 @@ time {
   display: inline-flex;
   align-items: center;
   gap: var(--s-2);
-  font-size: var(--fs-1);
+  font-size: var(--fs-meta);
   padding: 0.0625rem var(--s-3);
   border-radius: var(--r-2);
   background-color: var(--accent-soft);
@@ -984,8 +979,6 @@ time {
 /* The kind of a row's item. Its capitals are the sheet's alone. */
 .tag--kind {
   font-family: var(--font-mono);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
 
 /* A tag that can lie on a selected row, or on a row of a table, has an opaque
@@ -1082,10 +1075,10 @@ time {
 .field {
   display: block;
   width: 100%;
-  min-height: 2.75rem;
+  min-height: var(--control-min);
   padding: var(--s-4) var(--s-5);
-  font-size: var(--fs-4);
-  line-height: 1.45;
+  font-size: var(--fs-read);
+  line-height: var(--lh-ui);
   border: 1px solid var(--line-strong);
   border-radius: var(--r-1);
   background-color: var(--bg);
@@ -1101,7 +1094,7 @@ time {
 .field-label {
   display: block;
   margin-bottom: var(--s-2);
-  font-size: var(--fs-2);
+  font-size: var(--fs-meta);
   color: var(--text-muted);
 }
 
@@ -1109,7 +1102,7 @@ time {
    the server said, the reason. */
 .field-status {
   margin-top: var(--s-2);
-  font-size: var(--fs-2);
+  font-size: var(--fs-meta);
   color: var(--text-muted);
 }
 
@@ -1388,7 +1381,7 @@ time {
 
 /* The comparison code, in the line that says where to confirm it. */
 .pair-code {
-  font-size: var(--fs-5);
+  font-size: var(--fs-title);
   font-weight: 600;
   color: var(--text-strong);
   font-variant-numeric: tabular-nums;
@@ -1505,9 +1498,9 @@ time {
 
 .sheet-title {
   min-width: 0;
-  font-size: var(--fs-5);
+  font-size: var(--fs-title);
   font-weight: 600;
-  line-height: 1.3;
+  line-height: var(--lh-tight);
   color: var(--text-strong);
   overflow-wrap: anywhere;
   text-wrap: balance;
@@ -1555,10 +1548,10 @@ time {
 .notice {
   flex: none;
   box-sizing: content-box;
-  font-size: var(--fs-2);
-  line-height: 1.45;
+  font-size: var(--fs-meta);
+  line-height: var(--lh-ui);
   padding: var(--s-3) var(--s-6);
-  max-height: calc(4 * 1.45em);
+  max-height: calc(4 * var(--lh-ui) * 1em);
   overflow-y: auto;
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
@@ -1622,7 +1615,7 @@ time {
    its pointer. The height is the foot band's, so a held strip moves nothing
    that a strip with its Undo did not. */
 .strip[data-holding="true"] {
-  min-height: calc(3 * var(--s-3) + 2.75rem + 0.25rem);
+  min-height: var(--band-h);
 }
 
 .strip[data-holding="true"]:empty {
@@ -1640,14 +1633,14 @@ time {
    they are with the bar under them. So from the tap to the outcome's going
    the words stay at one place. */
 .strip[data-kept="true"] {
-  min-height: calc(3 * var(--s-3) + 2.75rem + 0.25rem);
+  min-height: var(--band-h);
   align-content: start;
 }
 
 .strip-undo-place {
   flex: none;
   width: 0;
-  min-height: 2.75rem;
+  min-height: var(--control-min);
   margin-inline-start: calc(-1 * var(--s-4));
 }
 
@@ -1685,7 +1678,7 @@ time {
   box-sizing: content-box;
   display: grid;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-  height: calc(3 * var(--s-3) + 2.75rem + 0.25rem);
+  height: var(--band-h);
   padding-bottom: var(--inset-band);
   border-top: 1px solid var(--line);
   background-color: var(--bg);
@@ -1714,7 +1707,7 @@ time {
 .strip-line {
   flex: 1;
   min-width: 0;
-  font-size: var(--fs-3);
+  font-size: var(--fs-ui);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -1769,7 +1762,7 @@ time {
 }
 
 .panel > * {
-  max-width: var(--w-read);
+  max-width: var(--measure);
 }
 
 .panel > * + * {
@@ -1781,9 +1774,9 @@ time {
    same number of lines, and no word broken that was whole, so the panel is
    as tall as it was. */
 .panel-question {
-  font-size: var(--fs-5);
+  font-size: var(--fs-title);
   font-weight: 600;
-  line-height: 1.3;
+  line-height: var(--lh-tight);
   color: var(--text-strong);
   max-height: calc(6 * 1.3em);
   overflow-y: auto;
@@ -1798,7 +1791,7 @@ time {
    sets a height on it or hides what does not fit. */
 .panel-command {
   font-family: var(--font-mono);
-  font-size: var(--fs-2);
+  font-size: var(--fs-meta);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   border-inline-start: 3px solid var(--danger);
@@ -1807,7 +1800,7 @@ time {
 
 /* The default line; a deadline is in the attention's colour, beside its words. */
 .panel-default {
-  font-size: var(--fs-2);
+  font-size: var(--fs-meta);
   color: var(--text-muted);
 }
 
@@ -1817,7 +1810,7 @@ time {
 
 /* The step of a question that is one of several. */
 .panel-step {
-  font-size: var(--fs-2);
+  font-size: var(--fs-meta);
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -1838,8 +1831,8 @@ time {
 
 /* A proposal's text: whole up to four lines, then it scrolls in its own region. */
 .panel-proposal-text {
-  line-height: 1.55;
-  max-height: calc(4 * 1.55em);
+  line-height: var(--lh-read);
+  max-height: calc(4 * var(--lh-read) * 1em);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -1873,7 +1866,7 @@ time {
 
 /* The reason a disabled option is disabled, under it. */
 .option-reason {
-  font-size: var(--fs-2);
+  font-size: var(--fs-meta);
   color: var(--text-muted);
 }
 
@@ -1883,8 +1876,8 @@ time {
    across a row is the row's own, and a scroll along the list the browser's. */
 .row {
   position: relative;
-  min-height: 4rem;
-  padding: var(--s-4) var(--s-5);
+  min-height: var(--row-min);
+  padding: var(--row-pad-block) var(--row-pad-inline);
   border-bottom: 1px solid var(--line);
   touch-action: pan-y;
 }
@@ -1892,7 +1885,7 @@ time {
 /* The name: one line, cut with an ellipsis. */
 .row-name {
   min-width: 0;
-  font-size: var(--fs-3);
+  font-size: var(--fs-ui);
   font-weight: 600;
   color: var(--text-strong);
   white-space: nowrap;
@@ -1911,7 +1904,7 @@ time {
 
 /* The age, at the far end. */
 .row-age {
-  font-size: var(--fs-1);
+  font-size: var(--fs-meta);
   font-weight: 400;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
@@ -1920,7 +1913,7 @@ time {
 
 /* The row's line: two lines of it, and a long word broken where it must be. */
 .row-line {
-  font-size: var(--fs-3);
+  font-size: var(--fs-ui);
   font-weight: 400;
   color: var(--text);
   display: -webkit-box;
@@ -1936,7 +1929,7 @@ time {
   display: inline-flex;
   align-items: center;
   gap: var(--s-2);
-  font-size: var(--fs-2);
+  font-size: var(--fs-meta);
   font-weight: 400;
   color: var(--text-muted);
 }
@@ -1968,8 +1961,8 @@ time {
    and opens it. Each rule that shows them gives the pointer back. */
 .row-actions {
   position: absolute;
-  inset-inline-end: var(--s-5);
-  top: var(--s-4);
+  inset-inline-end: var(--row-pad-inline);
+  top: var(--row-pad-block);
   display: flex;
   gap: var(--s-2);
   opacity: 0;
@@ -2090,7 +2083,7 @@ time {
 .table td {
   display: block;
   padding: var(--s-2) var(--s-5);
-  font-size: var(--fs-3);
+  font-size: var(--fs-ui);
 }
 
 /* A head cell: the label style on the surface, kept at the top of its
@@ -2103,11 +2096,9 @@ time {
   padding: 0;
   background-color: var(--surface);
   text-align: start;
-  font-size: var(--fs-2);
+  font-size: var(--fs-meta);
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  line-height: 1.3;
+  line-height: var(--lh-tight);
   color: var(--text-muted);
 }
 
@@ -2120,9 +2111,7 @@ time {
 .table th .btn {
   flex-direction: row-reverse;
   justify-content: flex-end;
-  font-size: var(--fs-2);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: var(--fs-meta);
   color: inherit;
 }
 
@@ -2168,7 +2157,7 @@ time {
 
   .table td {
     display: table-cell;
-    height: 2.75rem;
+    height: var(--control-min);
     padding: var(--s-3) var(--s-5);
     border-bottom: 1px solid var(--line);
   }
@@ -2182,13 +2171,13 @@ time {
 }
 
 .msg-name {
-  font-size: var(--fs-3);
+  font-size: var(--fs-ui);
   font-weight: 600;
   color: var(--text-strong);
 }
 
 .msg-time {
-  font-size: var(--fs-1);
+  font-size: var(--fs-meta);
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -2197,9 +2186,9 @@ time {
    be, and its lines broken so that no word is left alone on a paragraph's
    last one, where the engine knows how. */
 .msg-text {
-  font-size: var(--fs-4);
-  line-height: 1.55;
-  max-width: var(--w-read);
+  font-size: var(--fs-read);
+  line-height: var(--lh-read);
+  max-width: var(--measure);
   overflow-wrap: anywhere;
   text-wrap: pretty;
 }
@@ -2217,8 +2206,8 @@ time {
   background-color: var(--pane-bg);
   color: var(--pane-fg);
   font-family: var(--font-mono);
-  font-size: var(--fs-2);
-  line-height: 1.45;
+  font-size: var(--fs-meta);
+  line-height: var(--lh-ui);
   overflow-x: auto;
   overscroll-behavior-x: contain;
 }
@@ -2245,7 +2234,7 @@ time {
   align-items: center;
   justify-content: flex-end;
   gap: var(--s-2) var(--s-3);
-  font-size: var(--fs-2);
+  font-size: var(--fs-meta);
   text-align: end;
   color: var(--text-muted);
 }
@@ -2261,7 +2250,7 @@ time {
 /* Its buttons are small in their type and their sides, and as tall as any button. */
 .msg-delivery .btn {
   padding: 0 var(--s-4);
-  font-size: var(--fs-2);
+  font-size: var(--fs-meta);
 }
 
 /* A divider, and a muted line: its words at the centre, a rule to each side. */
@@ -2269,7 +2258,7 @@ time {
   display: flex;
   align-items: center;
   gap: var(--s-4);
-  font-size: var(--fs-1);
+  font-size: var(--fs-meta);
   color: var(--text-muted);
 }
 
@@ -2285,7 +2274,7 @@ time {
   display: flex;
   align-items: center;
   gap: var(--s-3);
-  font-size: var(--fs-2);
+  font-size: var(--fs-meta);
   color: var(--working);
 }
 
@@ -2332,8 +2321,8 @@ time {
 .pane pre {
   margin: 0;
   font-family: var(--font-mono);
-  font-size: var(--fs-2);
-  line-height: 1.45;
+  font-size: var(--fs-meta);
+  line-height: var(--lh-ui);
   white-space: pre;
   tab-size: 8;
   user-select: text;
@@ -2346,7 +2335,7 @@ time {
 /* The line over the box that says when the pane was read. */
 .pane-as-of {
   flex: none;
-  font-size: var(--fs-2);
+  font-size: var(--fs-meta);
   font-variant-numeric: tabular-nums;
 }
 
@@ -2376,7 +2365,7 @@ time {
 /* A key, in the key help (7). */
 kbd {
   font-family: var(--font-mono);
-  font-size: var(--fs-2);
+  font-size: var(--fs-meta);
   border: 1px solid var(--line-strong);
   border-radius: var(--r-1);
   padding: 0 var(--s-3);
@@ -2387,7 +2376,7 @@ kbd {
    nothing is drawn in the place of what is not there yet, and nothing turns. */
 .empty {
   color: var(--text-muted);
-  font-size: var(--fs-3);
+  font-size: var(--fs-ui);
   padding: var(--s-8) var(--s-6);
 }
 
