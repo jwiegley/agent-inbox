@@ -266,7 +266,8 @@ describe("what says John is at the page (2026-12-03)", () => {
     const win = (matches: boolean): { matchMedia: (query: string) => { matches: boolean } } => ({ matchMedia: (query) => { asked.push(query); return { matches }; } });
     const doc = (under: unknown): { querySelector: (selector: string) => unknown } => ({ querySelector: (selector) => (selector === ":hover" ? under : null) });
     expect(pointerRests(win(true), doc({}))).toBe(true);
-    expect(asked).toEqual(["(hover: hover) and (pointer: fine)"]);
+    // Any pointer of the device that hovers, so that a tablet's trackpad counts beside its fingers.
+    expect(asked).toEqual(["(any-hover: hover) and (any-pointer: fine)"]);
     // A mouse that is outside the page has nothing under it.
     expect(pointerRests(win(true), doc(null))).toBe(false);
     // A phone's finger leaves `:hover` on what it tapped, and is not there: its page has no resting pointer.
