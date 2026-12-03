@@ -1775,6 +1775,7 @@ four, with the cases of the parity pass's Task 33 in them; and
 | `heraLostAndFoundAgainMovesNoRowAndWhatCameMeanwhileIsAtTheEnd` | still | the same with hera lost and found again, dev-menu's question having come meanwhile: the rows stand through both, and the question is at the end, under `NEW` | webkit-phone, chromium-desktop |
 | `aRowHeraTakesStandsAsItWasAndGoesAtHisNextAnswer` | still | the same rule for a row hera takes, dev-menu's question answered at its terminal with a declared poll under it, read at every animation frame: no row that stood has another box, other words or another label in any frame; the row is a row of what was, every control of it disabled, reading `No longer waiting`; and at his own answer on the poll, the poll goes at once and the row of what was with it | webkit-phone, chromium-desktop |
 | `aQuestionThatChangesLeavesItsRowAsItWasAndItsNewFormAtTheEnd` | still | the same for a question that changes under its item's id, the first step of dev-menu's form answered at its terminal: the row that stood stands as it was, reading the first step's words and `Changed: see the end`, and the item's row with the second step's words is at the end, under `NEW` | webkit-phone, chromium-desktop |
+| `aPositronRowKeepsItsBoxWhileItsTextIsAwayAndNoRowUnderItMoves` | still | the same rule for a Positron row whose text the page let go of when it was put away (C1.6), the read of the text held for 2 s by the test's own route: with the row above four others, the page is put away and shown again, and in no frame has a row another box or the rows another order; the row offers no answer meanwhile and is whole again at the end (without `keepBoxes` it fails: the row 154 px to 64 px at 38 ms, four rows 90 px up, and down again at 2 s) | webkit-phone, chromium-desktop |
 | `theRowsUnderARowHeAnsweredSlideUpAndOnlyThen` | polish | John's J114 (2026-12-02; audit 1, rows 10 and 12; `src/ui/look/slide.ts`), on dev-menu's question answered from its row by its first option, a click and on a phone a tap, read frame by frame: the row is in no frame after the press's; the row under it is drawn from where it stood to a row's height higher through places between, never back down, and stands at its end with no animation left on it before the list's settle time is over; in every frame of the slide a press where the row is drawn reaches nothing of it, and at its end reaches it; the scroller stands still. The same answer for a reader who asked for less motion, and the question answered at its terminal, which is no press of his on this page: the row under it is in two places only, and nothing is animated | all four |
 | `aHeadKeptAtTheListsTopStaysThereWhileTheRowsUnderItSlideUp` | polish | J114 in a list that is scrolled, with the stream's sections one list and a section's head kept at the scroller's top: thirty notices joined and two polls above the fleet's questions, the list scrolled past the head of its first section until dev-menu's row stands just under it, and that question answered from its row; the rows under it slide up as in a list at rest, the head stands at the scroller's top in every frame, before the press, through the slide and after it, with no animation on it, and the scroller stands where it was scrolled to | all four |
 | `aRowHeAnsweredAtTheListsEndMovesNoRowOverItAndHisUndoPutsEveryRowBack` | polish | the list keeps its extent when a row he dealt with leaves it (`src/ui/look/extent.ts`; the browser pass of 2026-12-02, where a list scrolled to its end was brought back by its browser at his answer, the rows over the answered one coming down, and his Undo put the row back into a list that stood elsewhere), on dev-menu's question answered from its row with the hold at 5 s, two joined polls above it, in a window made so short that the list is 48 pixels longer than its scroller, and scrolled to its end: at his answer the scroller stands where it stood and is scrolled by nothing, no row over the answered one moves, the row under it slides up a row's height and ends there (J114, which was skipped here before), the list is as long as what is shown of it by the room at its foot, `.stream-held`, in which nothing is drawn, and the foot band is where it was; his Undo puts every row and the scroller where they stood and lets the room go; answered again and scrolled up by hand, every row is drawn lower by exactly what was scrolled, the room is shorter by as much, and the list scrolls no further down than it stands, and at its top it fits its scroller; undone again; and the question answered at its terminal with the list at its end holds nothing, the scroller brought back as before | all four; Firefox |
@@ -5988,6 +5989,31 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   and its neighbours in `test/core/stream/stable.test.ts`, by
   `aRowOfWhatWasIsTheRowItWasInertWithItsLine` of `test/ui/stream.test.ts`,
   and in the browser by two more cases of `e2e/still.spec.ts`.
+- **A Positron row keeps its box while its text is away** (the same word
+  of John's, 2026-12-03). The page lets go of every Positron text when it
+  is put away (C1.6) and asks for it again when it is shown; since the list
+  now stands through that, such a row was drawn of its first line alone
+  for the time the read took, and of its text after it. Read frame by
+  frame in `webkit-phone` with the read held for 2 s: the row 154 px tall
+  became 64 px at 38 ms, and the four rows under it stood 90 px higher,
+  then came down again as the text returned, 2 s later. The height a
+  Positron row has while it is drawn whole is now kept by its item
+  (`src/ui/look/keptBox.ts`, a number and nothing of the text), and a row
+  of that item drawn without its text is held to that height by one custom
+  property on the row, `--kept`, which `viewport.ts`'s `setKept` writes
+  and `stream.css` makes the row's least height
+  (`.stream .row[data-withheld="true"]`). The text then comes into room
+  that is there, and no row under it moves. A row says by `data-withheld`
+  that its text is away, and a slot is `whole` only when it is not
+  (`stable.ts`, `#item`), so that a row drawn of one line is never taken
+  for the row whose options he saw. The heights are forgotten where the
+  layout changes. Held by `test/ui/keptBox.test.ts`,
+  `aKeptRowsHeightIsWrittenOnTheRowItIsHandedToAHundredthOfAPixel` of
+  `test/ui/viewport.test.ts`, the five properties of
+  `test/policy/look.test.ts`, and in the browser by
+  `aPositronRowKeepsItsBoxWhileItsTextIsAwayAndNoRowUnderItMoves` of
+  `e2e/still.spec.ts`, which fails without `keepBoxes` with the lines
+  above.
 - **The first drawing waits until it is whole.** A list that has drawn
   nothing says `Loading` (`stream-gathering`) and draws no row until hera
   has been heard since the page opened, or is not being asked (a backoff),

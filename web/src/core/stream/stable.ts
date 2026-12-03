@@ -110,7 +110,8 @@ export const READY_WAIT_MS = 3_000;
 // drawn of, and `shape` what its box is made by (shapeOf).
 export interface ItemSlot {
   type: "item"; key: string; id: string; nth: number; item: Item; grouped: boolean; run: Run; row: RowPresentation; actions: RowActions; shape: string;
-  // Whether the row is drawn of an item whose text is in hand; and, for a row of what was, what became of its item:
+  // Whether the row is drawn of its item's text: false for a Positron item's whose text is away, or on its way.
+  // And, for a row of what was, what became of its item:
   // `gone`, hera took it; `changed`, it reads or offers otherwise now, and its new form stands at the list's end.
   whole: boolean; stale: Stale | null;
 }
@@ -351,7 +352,7 @@ export class StableStream {
     const shape = shapeOf(row, actions), counted = this.#shapes.get(item.id);
     const nth = counted === undefined ? 1 : counted.shape === null || counted.shape === shape ? counted.nth : counted.nth + 1;
     this.#shapes.set(item.id, { nth, shape });
-    const slot: ItemSlot = { type: "item", key: item.id, id: item.id, nth, item: from, grouped, run: runOf(item), row, actions, shape, whole: input.ready(item), stale: null };
+    const slot: ItemSlot = { type: "item", key: item.id, id: item.id, nth, item: from, grouped, run: runOf(item), row, actions, shape, whole: !from.withheld && input.ready(item), stale: null };
     this.#last.set(item.id, slot);
     return slot;
   }
@@ -453,6 +454,8 @@ export class StableStream {
   #asksOtherwise(last: ItemSlot, item: Item, input: StableInput): boolean {
     if (!last.whole || !input.ready(item) || !offersAnswers(last.actions)) return false;
     const from = input.shown(item);
+    // A Positron item whose text is away is drawn of its first line alone: the same row, without its text.
+    if (from.withheld) return false;
     return shapeOf(presentRow(from, input.local, input.nowMs, input.timeZone), rowActions(from, input.local, input.fullSwipe, last.grouped)) !== last.shape;
   }
 }

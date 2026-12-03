@@ -2,7 +2,7 @@
 // counts as a text field, what one measurement gives, what the watch writes on
 // the root and when it measures again, and the offset of a swiped row.
 import { beforeEach, describe, expect, it } from "vitest";
-import { isTextField, KEYBOARD_MIN_PX, measure, REMEASURE_MS, setHeld, setSwipe, watchViewport } from "../../src/ui/viewport";
+import { isTextField, KEYBOARD_MIN_PX, measure, REMEASURE_MS, setHeld, setKept, setSwipe, watchViewport } from "../../src/ui/viewport";
 import type { ViewportEnv } from "../../src/ui/viewport";
 import { TestClock } from "../support/clock";
 import { readText } from "../support/node";
@@ -261,6 +261,17 @@ describe("the phone keyboard rule", () => {
     expect([room.props, room.attrs]).toEqual([{ "--held": "0px" }, {}]);
     expect(readText("src/ui/viewport.ts")).toContain("export function setHeld(px: number, room: HTMLElement): void {");
     expect(readText("src/main.tsx").match(/setHeld/g)).toBeNull();
+  });
+
+  // The height a row keeps while its text is away (look/keptBox.ts): written on the row it is handed, to a hundredth of a pixel, since
+  // a row's height is seldom a whole number of them and a row held a part of one short would move every row under it.
+  it("aKeptRowsHeightIsWrittenOnTheRowItIsHandedToAHundredthOfAPixel", () => {
+    const row = root;
+    setKept(154.296875, row); expect(row.props["--kept"]).toBe("154.3px");
+    setKept(183, row); expect(row.props["--kept"]).toBe("183px");
+    setKept(0, row);
+    expect([row.props, row.attrs]).toEqual([{ "--kept": "0px" }, {}]);
+    expect(readText("src/ui/viewport.ts")).toContain("export function setKept(px: number, row: HTMLElement): void {");
   });
 
   it("whatCountsAsATextField", () => {
