@@ -1113,13 +1113,15 @@ describe("the frame's place for the item (3.2)", () => {
   it("theOptionsAreRuledLinesWithTheirKeysInBoxes", () => {
     const sheet = rules(readText("src/styles/item.css"));
     const of = (selector: string, media: string | null = null): Record<string, string> | undefined => sheet.find((rule) => rule.selector === selector && rule.media === media)?.decls;
-    // The key: a box of one least width, in the mono face; the accent on its soft fill, and on the recommended option's fill that fill's text colour
-    // under the accent. A risky option's key has no box and takes the option's own colour, the danger's.
+    // The key: a box of one least width, in the mono face; the accent on its soft fill, and on the recommended option the accent's fill under that
+    // fill's text colour, which with the star, in the accent's ink, is how that option is told. A risky option's key has no box and takes the
+    // option's own colour, the danger's.
     expect(of(".item-option-key")).toEqual({ "flex": "none", "min-width": "1.5rem", "padding-inline": "var(--s-2)", "border-radius": "var(--r-1)",
       "font-family": "var(--font-mono)", "font-weight": "600", "text-align": "center" });
     expect(of(".item-option-head > .item-option-key")).toEqual({ "background-color": "var(--accent-soft)", "color": "var(--accent)" });
     expect(of(".btn:not(.btn--danger) .item-option-key")).toEqual({ "background-color": "var(--accent-soft)", "color": "var(--accent)" });
-    expect(of(".btn.btn--primary .item-option-key")).toEqual({ "background-color": "var(--on-accent)" });
+    expect(of(".btn.btn--primary .item-option-key")).toEqual({ "background-color": "var(--accent)", "color": "var(--on-accent)" });
+    expect(of(".panel-options .item-option-mark")).toEqual({ "color": "var(--accent)" });
     const order = sheet.map((rule) => rule.selector);
     expect(order.indexOf(".btn.btn--primary .item-option-key")).toBeGreaterThan(order.indexOf(".btn:not(.btn--danger) .item-option-key"));
     expect(sheet.filter((rule) => rule.selector.includes(".btn--danger") && rule.selector.includes(".item-option-key") && !rule.selector.includes(":not(")).map((rule) => rule.selector)).toEqual([]);
@@ -1135,12 +1137,15 @@ describe("the frame's place for the item (3.2)", () => {
     // Pane text of the context: the pane's ground, a bar at its start, no frame and no corner.
     expect(of(".item-context pre")).toMatchObject({ "border": "0", "border-inline-start": "2px solid var(--line)", "border-radius": "0", "background-color": "var(--pane-bg)" });
     // The header's first line has even gaps: the asker's button brings no room at its sides. And the bar's count is small and quiet.
-    expect(of(".item-head-first > .btn")).toEqual({ "padding-inline": "0" });
+    expect(of(".item-head-first > .btn")).toEqual({ "padding-inline": "0", "font-size": "inherit" });
     expect(of(".item > .bar > .bar-title")).toEqual({ "font-size": "var(--fs-meta)", "font-weight": "400", "color": "var(--text-muted)" });
     // On a phone's item page (J116) the bar's parts stand a step closer, which is the room a count of three digits each side needs at 375 wide.
     expect(of('.app[data-pushed="true"] .item > .bar')).toEqual({ "gap": "var(--s-3)" });
-    // A quiet act under the options is in the accent's ink.
-    expect(of(".item-escapes .btn--quiet")).toEqual({ "color": "var(--accent)" });
+    // A quiet act under the options is in the accent's ink, and has an option's own room at its sides: the first begins where the keys begin.
+    expect(of(".item-escapes .btn--quiet")).toEqual({ "padding-inline": "var(--s-3)", "color": "var(--accent)" });
+    expect(readText("src/styles/base.css")).toContain(":where(.panel-options) .btn {\n  padding: var(--s-3);");
+    // The capture's label is no heavier than the text about it, and begins at the column's edge.
+    expect(of(".item-capture > .btn")).toEqual({ "padding-inline": "0", "font-weight": "400" });
   });
 
   // The item's own sheet lays out and names no colour of its own: every

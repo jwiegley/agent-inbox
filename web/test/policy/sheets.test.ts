@@ -426,6 +426,8 @@ describe("base.css", () => {
       [".btn" + PRESS, HOVER, { "background-color": "var(--accent-soft)", "box-shadow": "inset 0 0 0 2px var(--line-strong)" }],
       [".btn--primary" + PRESS, HOVER, { "background-color": "var(--accent)", "box-shadow": "inset 0 0 0 2px var(--on-accent)" }],
       [".btn--danger" + PRESS, HOVER, { "background-color": "color-mix(in srgb, var(--danger) 22%, var(--raised))", "box-shadow": "inset 0 0 0 2px var(--danger)" }],
+      // The recommended option of an item's panel, which is drawn on the soft fill and not on the accent's (the Agenda look's stage 5): any button's press.
+      [".panel-options .btn--primary" + PRESS, HOVER, { "background-color": "var(--accent-soft)", "box-shadow": "inset 0 0 0 2px var(--line-strong)" }],
       [".row:has(> .btn--row:active:not(:disabled))", HOVER, { "background-color": "var(--row-selected)", "box-shadow": "inset 3px 0 0 var(--accent)" }],
       [".row > .btn--row:active", HOVER, { "background-color": "transparent", "box-shadow": "none" }],
       [".pill" + PRESS, HOVER, { "background-color": "var(--accent)", "box-shadow": "inset 0 0 0 2px var(--on-accent), var(--shadow-pop)" }],
@@ -784,7 +786,14 @@ describe("base.css", () => {
     // every state of a button, which has two, stands over them: under a pointer, pressed, armed and disabled an option is drawn as a button is.
     expectDecls(base, ":where(.panel-options) .btn", { "padding": "var(--s-3)", "border-color": "transparent", "border-radius": "0", "background-color": "transparent",
       "box-shadow": "inset 0 -1px 0 var(--line)" });
-    expectDecls(base, ":where(.panel-options) .btn--primary", { "background-color": "var(--accent)", "box-shadow": "none" });
+    // The recommended option is not drawn as chosen: the soft fill across its line, under the page's ink, and its rule as every option's; the
+    // accent's whole fill is for an answer he has made. Under a pointer and pressed down it keeps the soft fill, over the buttons' own rules of
+    // those states, which would set the accent's fill under ink.
+    expectDecls(base, ":where(.panel-options) .btn--primary", { "background-color": "var(--accent-soft)", "color": "var(--text-strong)" });
+    expect(decl(base, ":where(.panel-options) .btn--primary", "box-shadow")).toBeNull();
+    expectDecls(base, ".panel-options .btn--primary:hover", { "background-color": "var(--accent-soft)" }, "(hover: hover)");
+    expectDecls(base, ".panel-options .btn--primary:active:where(:not(:disabled))", { "background-color": "var(--accent-soft)", "box-shadow": "inset 0 0 0 2px var(--line-strong)" },
+      "(hover: hover)");
     expectDecls(base, ":where(.panel-options) .btn--danger", { "border-color": "var(--danger)", "border-radius": "var(--r-1)",
       "background-color": "color-mix(in srgb, var(--danger) 12%, var(--raised))", "box-shadow": "none" });
     expectDecls(base, ".panel-options > .btn--danger ~ .btn--danger", { "margin-top": "var(--s-3)" });
