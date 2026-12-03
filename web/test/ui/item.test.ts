@@ -206,7 +206,7 @@ describe("what scrolls: the header, the context and the Options block (S6.2)", (
     // for the drawing before the heights are read, which an item that fits never meets. The band's room in that sum is the band's
     // own height (base.css, .foot-band).
     expect(declsOf('.item:not([data-context-behind="true"]) > .panel')).toEqual({
-      "max-height": "calc(100% - 3rem - var(--control-min) - var(--band-h))", "overflow-y": "auto", "overscroll-behavior": "contain" });
+      "max-height": "calc(100% - var(--bar-min) - var(--control-min) - var(--band-h))", "overflow-y": "auto", "overscroll-behavior": "contain" });
     expect(decl(readText("src/styles/base.css"), ".foot-band", "height")).toBe("var(--band-h)");
   });
 

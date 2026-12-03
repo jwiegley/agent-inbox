@@ -274,6 +274,7 @@
   padding-block-end: var(--row-pad-block);
   padding-inline: calc(var(--col-kind) + var(--s-4) + var(--row-pad-inline)) var(--row-pad-inline);
   overflow-wrap: anywhere;
+  color: var(--text-muted);
 }
 
 .row-listed-options {

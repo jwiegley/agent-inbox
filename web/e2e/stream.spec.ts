@@ -122,8 +122,9 @@ const NOTICE_TURNS = 3;
 // Every sync of the page, and every opening of its stream.
 const SYNCS = "**/v1/sync*";
 const STREAMS = "**/v1/stream*";
-// Three hosts out of reach, as a sync's counts name them, and for how many seconds the scanner is then said to have been silent.
-const HOSTS_DOWN = { "clio": 2, "dev-host-a": 3, "dev-host-b": 1 };
+// Four hosts out of reach, as a sync's counts name them (three were no longer than a phone's list is wide once the Agenda look set the heading's
+// name at a row's size), and for how many seconds the scanner is then said to have been silent.
+const HOSTS_DOWN = { "clio": 2, "dev-host-a": 3, "dev-host-b": 1, "dev-host-c": 4 };
 const SILENT_S = 720;
 
 // The path of the write `verb` of the item `id`.
@@ -2533,7 +2534,7 @@ test("aRowUnderItsMenuTheFiltersPanelOrTheReviewTakesNoAnsweringKey", async ({ f
 // carries hera's counts, and the freshness line a segment for each thing amiss: each wrapped where its words were
 // longer than the list is wide, and every row stood lower by a line. Each keeps to one line now, cut at its end, its
 // whole text still in the page. The longest wording the fleet can be made to give, by a sync whose health says the
-// scanner silent and the notifications down and whose counts name three hosts out of reach, the stream's opening
+// scanner silent and the notifications down and whose counts name four hosts out of reach, the stream's opening
 // held so that the line reads Offline besides; and the shortest, Live. And the notice line is in the page while it
 // is empty, with no height; and a failed pairing's line, which stands over the list, takes no room from it.
 test("theListsHeadingAndItsFreshnessLineKeepToOneLineAndMoveNoRow", async ({ page, guard, browserName }, info) => {
@@ -2586,7 +2587,7 @@ test("theListsHeadingAndItsFreshnessLineKeepToOneLineAndMoveNoRow", async ({ pag
   await expect(line).toContainText("Scanner silent " + String(SILENT_S / 60) + " min", { timeout: LIVE_WAIT_MS });
   // The whole of each text is in the page, for a reader's software, though the screen cuts it.
   await expect(line).toHaveText(/^Offline.* \u00B7 Scanner silent 12 min: the stream may be incomplete \u00B7 Notifications down since \d\d:\d\d$/);
-  await expect(title).toHaveText(/^Inbox \d+ \u00B7 2 on clio \u00B7 3 on dev-host-a \u00B7 1 on dev-host-b$/);
+  await expect(title).toHaveText(/^Inbox \d+ \u00B7 2 on clio \u00B7 3 on dev-host-a \u00B7 1 on dev-host-b \u00B7 4 on dev-host-c$/);
   const long = await drawn();
 
   // And the shortest again: hera's own sync and stream.
