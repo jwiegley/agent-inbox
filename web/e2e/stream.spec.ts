@@ -3594,12 +3594,20 @@ test("aRowsMenuWithNoRoomUnderItHangsAboveItsRow", async ({ fresh }, info) => {
         const lift = await swipe(row, box.x + box.width - 40, -96);
         await lift();
         // The buttons a swipe leaves come in from beyond the row's end, over a moment. A tap asked for while More
-        // still stands outside the window has Playwright bring it into view by itself, and that scrolls the list:
-        // seen in chromium-phone on 2026-12-03, the list 125 px down before any menu stood, with nothing of the
-        // page's holding the focus (More at x 400 to 430 of a window 390 wide as the swipe lifted). So the tap
-        // waits until More stands whole in the window.
-        await expect(row.getByTestId("swipe-more")).toBeInViewport({ ratio: 1 });
-        await row.getByTestId("swipe-more").tap();
+        // still moves finds it not stable, and Playwright's next try brings its target into view by an alignment of
+        // its own, which scrolls the list: seen in chromium-phone on 2026-12-03, the list 125 px down before any
+        // menu stood, with nothing of the page's holding the focus (More at x 400 to 430 of a window 390 wide as
+        // the swipe lifted; Playwright's log: "element is not stable", "retrying tap action", "scrolling into
+        // view"). So the tap waits until More stands whole in the window and has stood still.
+        const more = row.getByTestId("swipe-more");
+        await expect(more).toBeInViewport({ ratio: 1 });
+        let was = -1;
+        await expect.poll(async () => {
+          const now = (await more.boundingBox())?.x ?? -1, still = now === was;
+          was = now;
+          return still;
+        }, { message: "More stands still at the row's end", intervals: [100] }).toBe(true);
+        await more.tap();
       } else {
         await row.hover();
         await row.getByTestId("row-more").click();
