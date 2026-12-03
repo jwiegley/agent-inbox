@@ -35,7 +35,7 @@ import type { LocalState } from "./local";
 // - read: marks a notice or a question read.
 // - doneForNow: a chat's Read: closes it until the agent writes again.
 // - chat, openPane, notAQuestion, copyId.
-export type RowAction = { type: "answer"; key: string; title: string; label: string; recommended: boolean; submit?: true } | { type: "more" } | { type: "open" }
+export type RowAction = { type: "answer"; key: string; title: string; label: string; recommended: boolean; submit?: true; danger?: true } | { type: "more" } | { type: "open" }
   | { type: "read" } | { type: "doneForNow" } | { type: "chat" } | { type: "openPane" } | { type: "notAQuestion" } | { type: "copyId" };
 
 // The action's accessible name (S5.6): `Answer 1: File (2) only, recommended`, `Mark read`, `Copy id`.
@@ -109,6 +109,13 @@ function mayAct(item: Item, local: LocalState, hostUnreachable: boolean): boolea
   return deviceCanAct(item) && item.risk.level === "routine" && !onItsWay && !hostUnreachable;
 }
 
+// Whether the row's own buttons may answer the item: as mayAct, whatever the item's risk. A button is a deliberate
+// tap on the option's own words, as on the item's screen.
+function buttonsMayAct(item: Item, local: LocalState, hostUnreachable: boolean): boolean {
+  const onItsWay = local.sending.has(item.id) || local.queued.has(item.id);
+  return deviceCanAct(item) && !onItsWay && !hostUnreachable;
+}
+
 // Whether the item is a question a row could answer, apart from what the
 // device holds and how risky it is: a poll or yes/no that is open, or refused
 // while it is still in the stream; that is not being re-read; and that has an
@@ -132,16 +139,24 @@ export function rowActions(item: Item, local: LocalState, fullSwipeEnabled: bool
   let leading: RowAction[] = [{ type: "open" }];
   let leadingFullSwipe = false;
   let shown: RowAction[] = [];
-  if (may && hasAnswerableQuestion(item)) {
-    const options = (item.options ?? []).filter((option) => option.enabled);
+  // The row's option buttons: on a risky or protected item too (John, 2026-12-03: a row never lists options it gives
+  // no button for; J123). Its button is the deliberate tap that the item's own screen takes, by the path `screen`,
+  // and is drawn in the danger's outline (`danger`); a swipe and a key still answer a routine item only.
+  if (buttonsMayAct(item, local, hostUnreachable) && hasAnswerableQuestion(item)) {
+    const enabled = (item.options ?? []).filter((option) => option.enabled);
     // The row's option buttons keep the producer's order, the order a digit
     // answers in, whatever the full swipe puts first on its edge.
     const submits = item.form !== null && item.form.review && (item.options ?? []).length === 1;
-    shown = options.slice(0, ROW_OPTIONS_MOST).map((option): RowAction => {
+    const danger = item.risk.level !== "routine";
+    shown = enabled.slice(0, ROW_OPTIONS_MOST).map((option): RowAction => {
       const label = option.label ?? option.key;
-      return { type: "answer", key: option.key, title: label, label, recommended: option.recommended, ...(submits ? { submit: true as const } : {}) };
+      return { type: "answer", key: option.key, title: label, label, recommended: option.recommended, ...(submits ? { submit: true as const } : {}),
+        ...(danger ? { danger: true as const } : {}) };
     });
-    if (options.length > ROW_OPTIONS_MOST) shown.push({ type: "more" });
+    if (enabled.length > ROW_OPTIONS_MOST) shown.push({ type: "more" });
+  }
+  if (may && hasAnswerableQuestion(item)) {
+    const options = (item.options ?? []).filter((option) => option.enabled);
     // Only the full swipe commits the recommended option, so only then does
     // it go first; the producer's order is kept for everything else.
     const recommended = fullSwipeEnabled ? options.findIndex((option) => option.recommended) : -1;

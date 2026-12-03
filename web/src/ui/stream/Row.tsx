@@ -185,7 +185,7 @@ function ActionButton({ action, busy, swiped, onAct }: { action: RowAction; busy
   const testid = swiped === true ? "swipe-action" : "row-action";
   if (action.type === "answer") {
     return (
-      <Button variants={action.recommended || action.submit === true ? ["primary"] : []} name={rowActionName(action)} testid={testid} data={data} busy={waits} onClick={act}>
+      <Button variants={action.danger === true ? ["danger"] : action.recommended || action.submit === true ? ["primary"] : []} name={rowActionName(action)} testid={testid} data={data} busy={waits} onClick={act}>
         {action.title}
       </Button>
     );
@@ -253,7 +253,7 @@ export function WasRow({ row, kind, since, timeZone, picking }: WasRowProps): VN
       {own.options.length > 0 && (
         <div class="row-options" data-testid="row-options">
           {own.options.map((action) => (
-            <Button key={actionCode(action)} variants={action.type === "answer" && (action.recommended || action.submit === true) ? ["primary"] : []} name={rowActionName(action)}
+            <Button key={actionCode(action)} variants={action.type === "answer" && action.danger === true ? ["danger"] : action.type === "answer" && (action.recommended || action.submit === true) ? ["primary"] : []} name={rowActionName(action)}
               testid="row-action" data={{ action: actionCode(action) }} disabled>
               {action.type === "answer" ? action.title : rowActionName(action)}
             </Button>
