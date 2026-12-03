@@ -1000,10 +1000,12 @@ test("aSecondPressAnswersNoRowThatMovedUp", async ({ fresh, guard, browserName }
   if (pressed === null || below === null || leaves === null) throw new Error("a row's first option is not drawn");
   // Where the second row's first option will stand once the first row has left: higher by that row's height. The
   // two rows' lines may wrap to another number of lines, as an engine's own widths have it, so the two options need
-  // not stand at one height in their rows: the press is made at a point inside both, where they share one.
+  // not stand at one height in their rows: the press is made at a point inside both, where they share one. With a fine pointer a quick
+  // answer is 28 CSS pixels tall (--control-min) and a row's line of marks about 23 with its gap, so two rows that differ by that one
+  // line share 5 of them down: the press is at the middle of what they share, and they must share more than 4.
   const from = Math.max(pressed.y, below.y - leaves.height), to = Math.min(pressed.y + pressed.height, below.y - leaves.height + below.height);
   const left = Math.max(pressed.x, below.x), right = Math.min(pressed.x + pressed.width, below.x + below.width);
-  expect([to - from > 8, right - left > 8], "the two rows' first options stand at one place, one after the other: " + JSON.stringify({ pressed, below, leaves })).toEqual([true, true]);
+  expect([to - from > 4, right - left > 8], "the two rows' first options stand at one place, one after the other: " + JSON.stringify({ pressed, below, leaves })).toEqual([true, true]);
   point = { x: (left + right) / 2, y: (from + to) / 2 };
   await page.mouse.dblclick(point.x, point.y);
   await expect(upper).toHaveCount(0);

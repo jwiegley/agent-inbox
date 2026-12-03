@@ -2,10 +2,9 @@
    12.2): where the parts of the stream's screen stand. How a row, a tag, a
    mark, a run heading and the empty line look is base.css's, on the
    tokens; nothing here names a colour, a size of type or a corner, and
-   nothing is fetched. A row's least height of 4rem, its touch action, the two
-   lines its line is cut to and the least size of a control are base.css's
-   too (.row, .row-line, .btn), and so is a run heading's keeping to the top
-   of its scroller (.run-head). */
+   nothing is fetched. A row's least height, its touch action and the least
+   size of a control are base.css's too (.row, .btn), and so is a run
+   heading's keeping to the top of its scroller (.run-head). */
 
 /* An unreachable host's row and the outbox's: a row of the list, with the rule under it. */
 .stream-group {
@@ -24,6 +23,21 @@
   align-items: baseline;
 }
 
+/* A row of the stream is its control from edge to edge: the row's own
+   padding is the control's there, so that a press anywhere on the row's
+   lines, to the list's very edge, opens it, and the rule under the row is
+   as wide as the list. The control is as tall as a row is at least, so
+   that a row of one line has no strip under its control that opens
+   nothing. */
+.stream-rows > .row {
+  padding: 0;
+}
+
+.stream-rows > .row > .btn--row {
+  min-height: var(--row-min);
+  padding: var(--row-pad-block) var(--row-pad-inline);
+}
+
 /* The kind's column: the unopened dot's place, the kind's tag, and the mark
    of a risky item after it. */
 .stream-row-kind {
@@ -32,6 +46,15 @@
   align-items: baseline;
   gap: var(--s-2);
   min-width: 0;
+}
+
+/* The kind's word stands in its column with no box of its own: the column
+   says what it is, and the rows' lines are what he reads. */
+.stream-row-kind > .tag--kind {
+  padding: 0;
+  background: none;
+  color: var(--text-muted);
+  font-weight: 600;
 }
 
 /* The dot's place is kept on a row that has none, so that the tag stands at
@@ -64,6 +87,22 @@
 .stream-row-head > .row-age {
   flex: none;
   margin-inline-start: auto;
+}
+
+/* The age's column is of one width on every row, the widest age's ("365d"),
+   so that the names end at one edge down the list. */
+.stream-row-head > .row-age {
+  width: var(--col-age);
+}
+
+/* A row's line is one line here, cut with an ellipsis at the row's end, in
+   the quieter text: the list is where he finds an item, and its page where
+   he reads it. */
+.stream-row > .row-line {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-muted);
 }
 
 /* Line two, and under it the marks, each a word that wraps with the others. */
@@ -178,6 +217,12 @@
   min-width: 0;
 }
 
+/* The checkbox keeps clear of the list's edge, which the row's control
+   reaches otherwise. */
+.stream-rows > .row[data-picking="true"] {
+  padding-inline-start: var(--s-3);
+}
+
 /* The idle cover (J91; the ruling of 2026-12-01): from the purge of ten
    idle minutes the list's place holds one control and no row, so that his
    first press after it lands on no row; the press shows the list anew. The
@@ -206,12 +251,18 @@
   flex-wrap: wrap;
   gap: var(--s-4);
   padding-block-start: var(--s-3);
+  padding-block-end: var(--row-pad-block);
   padding-inline: calc(var(--col-kind) + var(--s-4) + var(--row-pad-inline)) var(--row-pad-inline);
 }
 
+/* A quick answer is a small button: the smaller type and a hair of padding,
+   and never under the least size of a control either way (.btn), which
+   follows the pointer. */
 .row-options > .btn {
   max-width: 100%;
   text-align: start;
+  font-size: var(--fs-meta);
+  padding: var(--s-1) var(--s-4);
 }
 
 /* The options a row lists and has no button for (the owner's ruling of
@@ -220,6 +271,7 @@
    press on them is no answer. */
 .row-listed {
   padding-block-start: var(--s-3);
+  padding-block-end: var(--row-pad-block);
   padding-inline: calc(var(--col-kind) + var(--s-4) + var(--row-pad-inline)) var(--row-pad-inline);
   overflow-wrap: anywhere;
 }

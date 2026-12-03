@@ -9,8 +9,8 @@ import { ICONS as LOOK } from "../src/ui/icons";
 import { parseColour, parseTokens } from "./support/css";
 import { listFiles, readBytes, readText } from "./support/node";
 
-const GROUND = [10, 11, 14];
-const INK = [245, 241, 232];
+const GROUND = [21, 23, 26];
+const INK = [245, 245, 242];
 
 // The three bytes of the pixel that holds the grid point (x, y): the mark's
 // own middle, (12, 14), is the image's, and a unit of the grid is 0.75 * size / 24 pixels.
