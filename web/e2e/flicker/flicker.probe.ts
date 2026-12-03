@@ -197,9 +197,14 @@ test("aReplysSheetOpenedTypedAndSentAndARowMarkedRead", async ({ fresh }, info) 
     await page.getByTestId("nav-stream").click();
     await menu.waitFor();
   } else {
-    const others = page.locator('[data-testid="row"]:not([data-item="' + ((await menu.getAttribute("data-item")) ?? "") + '"])');
-    for (let place = (await others.count()) - 1; place >= 0; place -= 1) {
-      const other = others.nth(place);
+    // Each of the other rows is named by its own item and not by its place, from the last up: a row that comes or
+    // goes between the hover and the press then puts no other row under the name, whose own buttons, not under the
+    // pointer, would take no press (base.css, .row-actions).
+    const ids = await page.locator('[data-testid="row"]:not([data-item="' + ((await menu.getAttribute("data-item")) ?? "") + '"])')
+      .evaluateAll((all) => all.map((row) => row.getAttribute("data-item") ?? ""));
+    for (const id of ids.reverse()) {
+      const other = page.locator('[data-testid="row"][data-item="' + id + '"]');
+      if ((await other.count()) === 0) continue;
       await other.hover();
       const read = rowButton(other, "read");
       if (!(await read.isVisible().catch(() => false))) continue;
