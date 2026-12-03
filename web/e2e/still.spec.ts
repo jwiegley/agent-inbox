@@ -449,3 +449,69 @@ test("anItemsOptionsStandWhileThePageIsPutAwayAndWhileHeraIsLostAndFound", async
   expect(panel.changed, "what changed of any control of the panel").toEqual([]);
 });
 
+// A second tap where he has just answered (John's ruling of 2026-12-03, by box, on the numbers of that day: "Keep
+// 300 ms"). His answer takes its row at the press (J100), and the rows under it come up into its place (J114). For
+// the slide's time no row takes a pointer, and a row that came to its place takes no write for the list's settle
+// time, 300 ms in all (LIST_SETTLE_MS of src/core/stream/stillness.ts): a second tap at the same point inside that
+// time answers nothing. From then on the row that stands there is his to answer, and a tap there answers it: his
+// choice, so that tap, read, tap in one place works. This case pins both sides, so that nobody lengthens or shortens
+// the time unasked: the test's own poll over another poll of the test's, a second tap at once, which sends nothing;
+// and then, with the first poll asked anew, a second tap past the time, which answers the poll that came up.
+test("aSecondTapWhereHeAnsweredAnswersNothingInsideTheSettleTimeAndTheRowNowThereAfterIt", async ({ fresh }) => {
+  test.setTimeout(300_000);
+  openForm("dev-menu");
+  const { page } = await pairIn(fresh, uniqueName("still"));
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    const found = /\/v1\/items\/([^/]+)\/answer$/.exec(new URL(request.url()).pathname);
+    if (request.method() === "POST" && found !== null) sent.push(decodeURIComponent(found[1] ?? ""));
+  });
+  await atTheList(page);
+  const press = (x: number, y: number): Promise<void> => (test.info().project.name.includes("phone") ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
+  // In the page: each press as it comes down, with its time and the row and control under it.
+  await page.evaluate(() => {
+    const kept: [number, string][] = [];
+    Reflect.set(window, "__stillTaps", kept);
+    window.addEventListener("pointerdown", (event) => {
+      const control = document.elementFromPoint(event.clientX, event.clientY)?.closest("button") ?? null, row = control?.closest('[data-testid="row"]') ?? null;
+      kept.push([performance.now(), (row?.getAttribute("data-item") ?? "no row") + " " + (control?.getAttribute("data-action") ?? "no control") + (control !== null && control.disabled ? " disabled" : "")]);
+    }, { capture: true });
+  });
+  const taps = (): Promise<[number, string][]> => page.evaluate(() => Reflect.get(window, "__stillTaps") as [number, string][]);
+  // The poll that comes up: another session's, of the same shape, so that its first answer stands where the first poll's stood.
+  const under = "ask:" + declare("dev-positron", ["--ask", "Is this the poll that comes up under his second tap?", ...KEEP_OR_NOT]);
+  scan();
+  // His poll, the newest and so the first of a list opened anew, with the other directly under it; and the point of its first answer.
+  const twoTaps = async (wait: number): Promise<{ asked: string; gap: number; second: string }> => {
+    const asked = "ask:" + declare("dev-prose", ["--ask", "Is this the poll he answers, " + String(wait) + " ms before his second tap?", ...KEEP_OR_NOT]);
+    scan();
+    await expect(rowOf(page, asked)).toBeVisible({ timeout: ROW_WAIT_MS });
+    await expect(rowOf(page, under)).toBeVisible({ timeout: ROW_WAIT_MS });
+    await page.waitForTimeout(SECOND_WORD_MS);
+    await refreshList(page);
+    await expect(rowButton(rowOf(page, under), "answer:A")).toBeVisible({ timeout: ROW_WAIT_MS });
+    await waitedOut(page, LIST_SETTLE_MS);
+    const order = await page.locator('[data-testid="stream"] [data-testid="row"]').evaluateAll((rows) => rows.map((row) => row.getAttribute("data-item")));
+    expect(order.slice(0, 2), "his poll first, and the other poll under it").toEqual([asked, under]);
+    const box = await rowButton(rowOf(page, asked), "answer:A").boundingBox();
+    if (box === null) throw new Error("his poll's first answer has no box");
+    const before = (await taps()).length;
+    await press(box.x + box.width / 2, box.y + box.height / 2);
+    await page.waitForTimeout(wait);
+    await press(box.x + box.width / 2, box.y + box.height / 2);
+    const made = (await taps()).slice(before);
+    await page.waitForTimeout(2_000);
+    return { asked, gap: Math.round((made[1]?.[0] ?? 0) - (made[0]?.[0] ?? 0)), second: made[1]?.[1] ?? "" };
+  };
+  // At once: inside the settle time, where the machine is quick enough to tap twice in it.
+  const early = await twoTaps(60);
+  test.skip(early.gap >= LIST_SETTLE_MS - 40, "the second tap came " + String(early.gap) + " ms after the first: this machine cannot tap twice inside the settle time now");
+  expect([sent, early.second.endsWith(" answer:A") && !early.second.endsWith("disabled") ? early.second : "nothing that takes a press"],
+    "what a second tap " + String(early.gap) + " ms after his answer sent, and what it landed on").toEqual([[early.asked], "nothing that takes a press"]);
+  await expect(rowOf(page, under), "the poll that came up stands, unanswered").toBeVisible();
+  // Past the settle time: the row that stands there now is answered.
+  const late = await twoTaps(LIST_SETTLE_MS + 120);
+  expect(late.gap, "the second tap's time after the first").toBeGreaterThanOrEqual(LIST_SETTLE_MS);
+  expect([sent, late.second], "what a second tap " + String(late.gap) + " ms after his answer sent, and what it landed on").toEqual([[early.asked, late.asked, under], under + " answer:A"]);
+});
+

@@ -121,6 +121,15 @@ function settled(items: Item[], health: Health | null = null): List {
   return list;
 }
 
+
+// John's ruling of 2026-12-03, by box, on what a second tap at the same place lands on after an answer (nothing at 110 ms, the row that came up
+// from 310 ms on, by touch and by mouse): "Keep 300 ms". The time is his, and is changed by nobody unasked.
+describe("the list's settle time is John's", () => {
+  it("aRowThatCameToItsPlaceTakesNoWriteFor300Ms", () => {
+    expect(LIST_SETTLE_MS).toBe(300);
+  });
+});
+
 describe("the list's stillness after its own rows move (U13)", () => {
   // The review's probe (row-leaves-394): a press of the first row's `1` marks
   // its item sending, the row leaves in the same drawing, and the second row
