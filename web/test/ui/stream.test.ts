@@ -1502,7 +1502,7 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
 
   it("theScreenDrawsTheListAsItStandsAndOpensItAnewOnlyWhereThatIsOwed", () => {
     expect(text).toContain("const stable = useMemo(() => new StableStream(), [session]);");
-    expect(text.match(/stable\.reopen\(\);/g)).toHaveLength(2);
+    expect(text.match(/stable\.reopen\(\);/g)).toHaveLength(3);
     // The idle cover (the ruling of 2026-12-01): the purge of ten idle minutes, and no other, puts it in the list's place; it goes at his own press's
     // click, at a key of the list's, which does nothing else, and when the page is shown again; and while it stands the list draws it and no row.
     expect(text).toContain("const idlePurge = under.purges !== purges && session.idled && !hidden;");
@@ -1514,14 +1514,16 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).not.toMatch(/onPointerDown=\{uncover\}/);
     expect(rules(readText("src/styles/stream.css")).filter((rule) => rule.selector.includes("stream-cover")).map((rule) => [rule.selector, rule.decls])).toEqual([
       [".stream-cover > .btn", { "min-height": "70dvh", "justify-content": "center", "text-align": "center", "color": "var(--text-muted)" }]]);
-    // A fresh open is owed at a change of the filter, at a purge, and when the page is shown again. The purge of a page that is put away and that
-    // page shown again keep the list's rows drawn through it (stable.ts, `reopen(true)`): not a filter that changed, nor the idle purge with its
-    // cover, nor a page shown again under that cover.
+    // A fresh open is asked for only where nothing of the list is painted (John's word of 2026-12-03; stable.ts): at a filter that changed, at
+    // the purge of ten idle minutes, whose cover takes the list's place, and at a page shown again under that cover. A page put away and shown
+    // again asks nothing of a list that stood, and the purge of a page that is put away takes the rows' text alone.
     expect(text).toMatch(/else if \(under\.filter !== view\.filter \|\| under\.purges !== purges \|\| \(under\.hidden && !hidden\)\) \{\n/);
-    expect(text).toContain("    const keeps = under.filter === view.filter && !idlePurge && !idleCover.current;\n    stable.reopen(keeps);");
+    expect(text).toContain("    if (under.filter !== view.filter || idlePurge || idleCover.current) stable.reopen();\n    else if (under.purges !== purges) stable.purged();\n"
+      + "    if (idlePurge) idleCover.current = true;\n    if (under.hidden && !hidden) idleCover.current = false;");
     expect(text.match(/stable\.reopen\(/g), "the three places a fresh open is asked for").toHaveLength(3);
-    // A row's menu and the key selection go with the list as it was drawn, though its rows stay: each is told in the drawing, and sets no cell there.
-    expect(text).toContain("    if (keeps) {\n      over.reopened();\n      selection.reopened();\n    }\n    if (idlePurge) idleCover.current = true;\n    if (under.hidden && !hidden) idleCover.current = false;");
+    expect(text.match(/stable\.purged\(/g)).toHaveLength(1);
+    // Neither a row's menu nor the key selection is told of a page shown again: the list they are of stands as it was drawn.
+    expect(text).not.toMatch(/over\.reopened\(\)|selection\.reopened\(\)/);
     expect(text).toMatch(/const refresh = \(\): void => \{\n\s+stable\.reopen\(\);\n\s+refreshed\.value \+= 1;\n\s+list\.current\?\.closest\("\.scroll"\)\?\.scrollTo\(\{ top: 0 \}\);\n\s+\};/);
     expect(text).toContain('<Button variants={["quiet"]} testid="stream-refresh" onClick={refresh}>{L.refreshList}</Button>');
     // The list is taken in the drawing, by core's one function, with what only the screen knows: whether hera is heard, whether a row's text is on
