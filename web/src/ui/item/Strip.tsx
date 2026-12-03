@@ -42,16 +42,18 @@
 // moves a row or a control.
 import { useSignal } from "@preact/signals";
 import type { VNode } from "preact";
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import type { InboxSession } from "../../core/app/session";
 import { holdMs } from "../../core/item/hold";
 import { FREE_PLACE, stripHeldMs, stripHolds, stripLine, stripPlace } from "../../core/item/strip";
 import type { Strip as StripValue } from "../../core/item/strip";
 import * as L from "../../core/lines";
+import { focusAtShut } from "../../core/stream/over";
 import { signalOf } from "../cells";
 import { Button } from "../look/Button";
 import { tapTaken } from "../look/tapEnds";
 import { useSettled } from "../look/useSettled";
+import { focusHome, undoHandsTheFocusOn } from "./focusHome";
 
 // How often the bar of a hold is drawn again while the hold runs.
 const BAR_TICK_MS = 100;
@@ -149,5 +151,16 @@ export function Strip({ session, now, onUndo }: StripProps): VNode {
   const heldMs = stripHeldMs(place.current, read);
   // It is drawn again once the place's settle time has passed: each drawing sets the timer anew (the look's one hook).
   useSettled(() => (heldMs > 0 ? heldMs : null));
+  // An Undo that goes while it has the focus leaves the focus on nothing:
+  // it is handed to the question on screen, or to the selected row
+  // (focusHome.ts; the polish wave's audit 1, row 15). Whether the Undo has
+  // it is read here, as the drawing begins, while the button it is about to
+  // take out of the page is still there; the focus is handed on once the
+  // drawing is in the page, before the browser paints it.
+  const undoFocused = document.activeElement?.getAttribute("data-testid") === "strip-undo";
+  const offered = strip !== null && strip.undoable;
+  useLayoutEffect(() => {
+    if (undoHandsTheFocusOn({ hadFocus: undoFocused, offered, focusNowhere: focusAtShut(document.activeElement, document.body) === "nowhere" })) focusHome(document)?.focus({ preventScroll: true });
+  });
   return <StripRegion strip={strip} bar={holdBar(strip, whole, at.value)} onUndo={onUndo} holding={stripHolds(place.current, read)} kept={place.current.followed} />;
 }
