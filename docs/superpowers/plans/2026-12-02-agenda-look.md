@@ -156,6 +156,19 @@ Built on `work/agenda-4`, with a list of corrections to stage 4 that the first p
 
 ## Stage 6: the remaining screens
 
+Built on `work/agenda-6`, after four corrections to stage 5 (the recommended option is told by its key's box in the accent's fill and its star, on the soft fill and no band of the accent; More, Reply and Chat begin where the keys begin; the asker's name is its neighbours' size; the capture's label is its neighbours' weight). What stage 6 built, each a change of a shared rule and none of a screen's markup:
+
+- **A card is a section and no box** (`.card`): the page's own ground, a rule under it, no corner and no room at its sides. So Health's groups, a session's and a steward's open items and Settings' device are ruled sections of their page. The pairing screen's one card is a box still from 700, where it stands alone at the page's centre. A panel in a card (`.side .card > .panel`) gives up the negative margins that reached a box's edges.
+- **One setting is ruled off from the next** (`.setting + .setting`).
+- **A field** is its line with `--s-2` over and under it: 33 CSS pixels with a fine pointer where it was 41 beside buttons of 28, and a control's 44 with a coarse one as before.
+- **The selected row of a table**, the Fleet's, is drawn as a list's: `--row-selected` and the accent's bar.
+- **A menu's edge is `--line`**, with the one shadow; a sheet keeps the `--line-strong` it had.
+- **The sheet of every option** draws its options as the panel does: ruled lines, keys in boxes, the recommended one on the soft fill, a risky item's as boxes.
+- **A control at a bar's end that shows and hides a part of the page**, the inspector's as the navigation's, is a plain icon while that part shows.
+- **A side screen's scroller** has room over its first part; the terminal view's bar, which is two lines, has room over its first.
+- **Pane text in a chat's message** has the bar at its start, as in an item's context.
+- **Left as they were, and why.** John's own message in a chat keeps its soft fill at the line's end: it has no frame, and its test measures where it stands. A state's tag keeps its tint. Settings' one select is the engine's own (it carries no class of the look, and its screen's test holds its markup). The History's rows keep `.row`'s inset: the fixture fleet has no handled item, so none was drawn to look at.
+
 - **Files.** `side.css` (the Fleet's table and a session's detail), `history.css`, `health.css`, `settings.css`, `chat.css`, `keys.css`, and in `base.css` sheets, menus, dialogs, fields, the segmented control, tags, the notice, the pairing screens. Each to the same rules: a list is ruled rows on subgrid tracks with fixed columns for what repeats; a group of settings is a ruled section with its label at `--fs-meta`, 600, muted; a table's head is that label and its rows are ruled; a chat message is text in the reading column with its sender as a label, not a bubble with a frame; a sheet and a menu are `--raised` with a `--line` border and the one shadow.
 - **Pinned by.** `sheets.test.ts` and each screen's `test/ui/*.test.ts`; `gallery.test.ts` (every state still drawn); in the browser `e2e/gallery.spec.ts`, then each screen's own spec, one project at a time, and the screenshot matrix taken anew (`e2e/screenshots`, with its README's table).
 - **Look at in a browser.** Every root in both themes at 390 and 1440; the Fleet with a stale row; Health with a fault; Settings' quick replies' editor; a chat with a long message and code; the filter sheet and a row's menu; the pairing code.
