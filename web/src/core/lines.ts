@@ -207,7 +207,8 @@ export function itemsCouldNotBeRead(n: number): string {
 export function inboxTitle(unread: number | null, unreachable: Readonly<Record<string, number>>): string {
   if (unread === null) return inbox;
   const hosts = Object.entries(unreachable).sort(([a], [b]) => byCodeUnit(a, b));
-  return hosts.reduce((title, [name, n]) => title + " \u00B7 " + n + " on " + name, inbox + " " + unread);
+  // An empty Inbox says the word alone, no zero (John's choice of 2026-12-03, J133).
+  return hosts.reduce((title, [name, n]) => title + " \u00B7 " + n + " on " + name, unread === 0 ? inbox : inbox + " " + unread);
 }
 
 // J82, S5.1. The header of the page's first section, the questions. `n` is the gateway's `counts.questions`, and null leaves the number out: before the first sync, and for a gateway that sends none.
@@ -293,7 +294,7 @@ export function notSentAnswer(key: string, givenAt: string): string {
 
 // C11.7. The line of a stream with nothing left. `timeS` is the {time_s} of C11.0, from hms.
 export function streamClear(timeS: string): string {
-  return "Stream clear \u00B7 synced " + timeS;
+  return "Nothing waiting \u00B7 synced " + timeS;
 }
 
 // C11.7. The first words of the line that ends a pass; the segments below follow it.
