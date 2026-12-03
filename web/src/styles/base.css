@@ -1448,7 +1448,10 @@ time {
    the engine's look and is the track, in the line colour; the engine's bar
    inside it adds nothing to that; and the value is the accent. The two
    parts are the engines' own pseudo-elements, which WebKit and Chromium
-   name alike, each in a rule of its own. */
+   name alike, each in a rule of its own. Firefox has one part, the value,
+   under a name of its own, and its track is the element: left unnamed, the
+   value was Firefox's own blue (seen 2026-12-02, rgb(0, 100, 180) on the
+   look's amber). */
 .strip progress {
   flex: none;
   display: block;
@@ -1464,6 +1467,10 @@ time {
 }
 
 .strip progress::-webkit-progress-value {
+  background-color: var(--accent);
+}
+
+.strip progress::-moz-progress-bar {
   background-color: var(--accent);
 }
 

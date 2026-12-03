@@ -634,9 +634,11 @@ describe("base.css", () => {
     expectDecls(base, ".strip progress::-webkit-progress-bar", { "background-color": "transparent" });
     expectDecls(base, ".strip progress::-webkit-progress-value", { "background-color": "var(--accent)" });
     expect(decl(base, ".strip progress", "accent-color")).toBeNull();
+    // Firefox names the value by a pseudo-element of its own, and draws it in its own blue where the sheet says nothing (the polish wave's audit 2, row 6).
+    expectDecls(base, ".strip progress::-moz-progress-bar", { "background-color": "var(--accent)" });
     // Each pseudo-element of an engine stands in a rule of its own: a list with a name an engine does not know would void the whole rule.
-    expect(rules(base).filter((rule) => rule.selector.includes("::-webkit-progress")).map((rule) => rule.selector)).toEqual([
-      ".strip progress::-webkit-progress-bar", ".strip progress::-webkit-progress-value"]);
+    expect(rules(base).filter((rule) => /::-(?:webkit|moz)-progress/.test(rule.selector)).map((rule) => rule.selector)).toEqual([
+      ".strip progress::-webkit-progress-bar", ".strip progress::-webkit-progress-value", ".strip progress::-moz-progress-bar"]);
 
     expectDecls(base, ".panel", {
       "flex": "none", "background-color": "var(--surface)", "border-top": "1px solid var(--line)",
