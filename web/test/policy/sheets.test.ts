@@ -414,9 +414,13 @@ describe("base.css", () => {
       expect(decl(base, variant + PRESS, "background-color", HOVER), variant).toBe(decl(base, variant + ":hover", "background-color", HOVER));
     // Hover, press and focus take no transition. The one transition a button's rule names is the wait before a write under way is drawn at half
     // strength (audit 1, row 3): a step of no length, --t-wait later, into the wait alone, so that a write hera answers sooner dims nothing.
-    const BUSY = '.btn[aria-busy="true"]:not([data-settling="true"]):disabled';
+    const BUSY = '.btn[data-writing="true"]:disabled';
     expect(all.filter((one) => one.selector === BUSY).map((one) => [one.media, one.decls])).toEqual([[null, { "transition": "opacity 0s linear var(--t-wait)" }]]);
     expect(decl(readText("src/styles/tokens.css"), ":root", "--t-wait")).toBe("400ms");
+    // The wait is for a button that says it waits for its write and for nothing else, which the look's Button alone says: one that is out of
+    // reach for a reason of its own is busy too while its bar settles, and is at half strength from the frame it is drawn in.
+    expect(readText("src/ui/look/Button.tsx")).toContain('attributes["data-writing"] = props.busy === true && props.disabled !== true ? "true" : undefined;');
+    expect(all.filter((one) => one.selector.includes("aria-busy")).map((one) => one.selector)).toEqual([]);
     for (const rule of all.filter((one) => one.selector.includes(".btn") && one.selector !== BUSY))
       for (const property of Object.keys(rule.decls)) expect(property.startsWith("transition"), rule.selector + " { " + property + " }").toBe(false);
 
@@ -1333,7 +1337,7 @@ describe("base.css", () => {
     // One more since the audit of 2026-12-02 (audit 1, row 3), and a step too: the wait before a button whose write is under way is drawn at half
     // strength, of no length and --t-wait later, in that one rule alone (buttonsTagsAndChips).
     const STEP = /^(?:opacity|visibility) 0s linear calc\(var\(--t-1\) \/ 2\)$/;
-    const WAIT = ['.btn[aria-busy="true"]:not([data-settling="true"]):disabled', "opacity 0s linear var(--t-wait)"] as const;
+    const WAIT = ['.btn[data-writing="true"]:disabled', "opacity 0s linear var(--t-wait)"] as const;
     // And one that moves, since the same audit (its row 6): a row that a finger lets go of goes back to its place over --t-2, where it jumped by
     // up to its width in one frame. It is opted into, under no-preference, so that a reader who asked for less motion never has it and the
     // block for such a reader has nothing of it to undo; and the row under the finger has none.

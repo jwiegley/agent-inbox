@@ -92,13 +92,22 @@ describe("a button (4.1)", () => {
     const [plain] = expand(Button({ children: "Reply" })) as [El];
     expect([plain.tag, plain.props, textOf(plain)]).toEqual(["button", { type: "button", class: "btn" }, "Reply"]);
     const [busy] = expand(Button({ variants: ["primary"], busy: true, testid: "send", children: "Send" })) as [El];
-    expect(busy.props).toEqual({ type: "button", class: "btn btn--primary", disabled: true, "aria-busy": "true", "data-testid": "send" });
+    // A button whose write is under way, and that is out of reach for nothing else, says so besides (`data-writing`), by which the sheet draws it at
+    // half strength only once the write has been under way for a while.
+    expect(busy.props).toEqual({ type: "button", class: "btn btn--primary", disabled: true, "aria-busy": "true", "data-writing": "true", "data-testid": "send" });
     // A button that only waits its settle time is disabled and busy as one whose write is under way is, and says besides that it settles, by which the sheet
     // draws it as ready (John's word of 2026-12-02). One that is disabled for a reason of its own does not say so: it stays out of reach, and is drawn so.
     const [settling] = expand(Button({ variants: ["primary"], busy: "settling", testid: "option", children: "Strict" })) as [El];
     expect(settling.props).toEqual({ type: "button", class: "btn btn--primary", disabled: true, "aria-busy": "true", "data-settling": "true", "data-testid": "option" });
     const [out] = expand(Button({ disabled: true, busy: "settling", data: { settling: "no" }, children: "Chat" })) as [El];
     expect(out.props).toEqual({ type: "button", class: "btn", disabled: true, "aria-busy": "true" });
+    // Nor does it say that it waits for a write, with one under way or with its bar only settling: it is drawn at half strength from its first
+    // frame, where the sheet's wait would draw it ready for a moment and then dim it (seen by the flicker probe: a Chat that hera serves disabled,
+    // on the item shown after an answer, at full strength at 41 ms and at half at 457 ms).
+    for (const waits of [true, "settling"] as const)
+      expect((expand(Button({ disabled: true, busy: waits, data: { writing: "no", settling: "no" }, children: "Chat" }))[0] as El).props, String(waits))
+        .toEqual({ type: "button", class: "btn", disabled: true, "aria-busy": "true" });
+    expect((expand(Button({ busy: "settling", children: "Chat" }))[0] as El).props["data-writing"]).toBeUndefined();
     const [ready] = expand(Button({ busy: false, data: { settling: "true" }, children: "Chat" })) as [El];
     expect(ready.props).toEqual({ type: "button", class: "btn" });
     const [pressed] = expand(Button({ pressed: false, children: "Dark" })) as [El];
