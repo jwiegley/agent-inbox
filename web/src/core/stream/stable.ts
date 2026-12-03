@@ -36,31 +36,34 @@
 //   its text comes into it where it stands. A row whose text is on its way
 //   again, as after hera's next word of its item, is drawn as it was last
 //   drawn meanwhile, so that it does not shrink and grow.
-// - `reopen` is the fresh open: John's own Refresh, his own filter, the page
-//   shown again after it was hidden, the purge, and the idle cover's lift.
-//   The next taking sorts the list anew. A row is its item's, by the item's
-//   id, at every open: one that still stands is the same row.
+// - `reopen` is the fresh open, and is made only where nothing of the list
+//   is painted: John's own Refresh, his own filter, the idle cover's lift,
+//   and his return to the list from another screen, which makes this record
+//   anew. The next taking sorts the list, before the first frame that shows
+//   a row of it. A row is its item's, by the item's id, at every open: one
+//   that still stands is the same row.
 //
 // The record presents each row too: in the words of this drawing, with the
 // actions of this drawing. What it keeps of a row between drawings, for one
 // whose text is on its way again, is held in memory for as long as the row
-// is drawn and no longer; `reopen` lets go of every one, a Positron row's
-// text among them (C1.6), and keeps of a row only how many shapes it has
-// been drawn in.
+// is drawn and no longer; `reopen` and `purged` let go of every one, a
+// Positron row's text among them (C1.6), and keep of a row only how many
+// shapes it has been drawn in.
 //
-// A fresh open of a list that stays drawn (`reopen(true)`; John's word of
-// 2026-12-02 on what flickers, and the coordinator's with it: "keep the
-// drawn rows through the reopen when a hidden page is shown again; no pass
-// through Loading"). The page that is put away, and the one shown again,
-// owe the list a fresh open, and the first drawing of a fresh open waits for
-// hera's word and for its rows' text. A list that drew nothing meanwhile
-// lost every row and made each anew a moment later. So such a list goes on
-// drawing the rows it has, each at its place and of its item as that stands
-// now, while it waits, for GATHER_MS at the most: a Positron row whose text
-// went at the purge is drawn of its first line alone (C1.6), and nothing new
-// is put at the end. Then the list is sorted anew in one drawing. A row that
-// stood is placed there whether its text is in hand or not: it is on the
-// list already, and its text comes into it where it stands.
+// A list that is painted is never sorted anew (John's word of 2026-12-03,
+// from his phone: "If I see an option presented to me on the screen, what I
+// see should never ever change until I've answered or moved on. This means
+// that any new or changed items should always be inserted at the end, never
+// at the position I'm currently viewing"). Until that day the page shown
+// again after it was hidden owed the list a fresh open, which sorted what
+// had come meanwhile into its section: a question that arrived while his
+// phone was put away stood at the list's top a moment after he had the
+// list before him again, and every row under it a row's height lower, under
+// his finger. So a page put away and shown again asks nothing of this
+// record: the rows stand, in their order, and what came meanwhile is at the
+// end, as an arrival is. The purge of a page that is put away takes the
+// rows' text (`purged`) and nothing else: each row stands at its place, a
+// Positron row of its first line alone, and its text comes into it there.
 import type { Item } from "../wire/item";
 import { runOf, SECTIONS } from "./local";
 import type { LocalState, Run, Section } from "./local";
@@ -163,28 +166,30 @@ export class StableStream {
   readonly #shapes = new Map<string, { nth: number; shape: string | null }>();
   // The list's order by its items, as the last taking that drew had it (`places`).
   #places: readonly string[] = [];
-  // A fresh open is owed to a list that goes on drawing its rows until it is made (`reopen(true)`).
-  #owed = false;
 
   // The next taking is a fresh open: the list is sorted anew, and every row
-  // kept as it was drawn is let go of. With `keep`, a list that has an order
-  // goes on drawing its rows where they stand until the fresh open can be
-  // made, and is sorted anew then (the head of this file); one that has none
-  // gathers, as without it.
-  reopen(keep = false): void {
-    if (keep && this.#placed !== null) this.#owed = true;
-    else {
-      this.#placed = null;
-      this.#drawn = NOTHING;
-      this.#owed = false;
-    }
+  // kept as it was drawn is let go of. It is the screen's to ask only where
+  // no row of the list is painted (the head of this file).
+  reopen(): void {
+    this.#placed = null;
+    this.#drawn = NOTHING;
     this.#askedAt = null;
-    this.#firstSeen.clear();
-    this.#last.clear();
+    this.purged();
     for (const counted of this.#shapes.values()) counted.shape = null;
   }
 
-  // Whether the list has an order: false from a reopen until a taking has drawn it, and true through one that keeps its rows.
+  // The rows' text was purged: every row kept as it was drawn is let go of,
+  // and the waits for a row's text begin anew. The list's order stands, and
+  // so does each row at its place. What a row was last drawn in is kept: a
+  // row that reads otherwise in the next drawing, its text gone or its
+  // question another, is in its next shape, and what was opened, selected
+  // or pressed on it as it read goes with the shape it was of.
+  purged(): void {
+    this.#firstSeen.clear();
+    this.#last.clear();
+  }
+
+  // Whether the list has an order: false from a reopen until a taking has drawn it.
   get drawn(): boolean {
     return this.#placed !== null;
   }
@@ -195,18 +200,13 @@ export class StableStream {
   // puts what is new at the end.
   take(input: StableInput): StableRows {
     const now = current(input);
-    if (this.#placed === null || this.#owed) {
+    if (this.#placed === null) {
       this.#askedAt ??= input.nowMs;
       const waited = !(input.nowMs - this.#askedAt < GATHER_MS) || input.nowMs < this.#askedAt;
       const whole = input.settled && [...now.rows.values()].every((row) => row.type !== "item" || input.ready(row.item));
-      if (whole || waited) {
-        // The rows that stand, of a list that stayed drawn, keep a place whether they are whole or not.
-        const stood = this.#placed === null ? [] : [...this.#placed.sections.flatMap((one) => one.keys), ...this.#placed.appended];
-        this.#placed = this.#place(now, input, new Set(stood));
-        this.#askedAt = null;
-        this.#owed = false;
-      } else if (this.#placed === null) return NOTHING;
-      // Else the list as it stood, meanwhile: its rows where they are, and nothing new at its end.
+      if (!whole && !waited) return NOTHING;
+      this.#placed = this.#place(now, input);
+      this.#askedAt = null;
     } else this.#follow(this.#placed, now, input);
     const placed = this.#placed;
     const draw = (keys: readonly string[]): Slot[] => keys.flatMap((key) => {
@@ -242,7 +242,7 @@ export class StableStream {
   // the list until it is whole. null while nothing waits.
   waitsFor(nowMs: number): number | null {
     const waits: number[] = [];
-    if ((this.#placed === null || this.#owed) && this.#askedAt !== null) waits.push(this.#askedAt + GATHER_MS - nowMs);
+    if (this.#placed === null && this.#askedAt !== null) waits.push(this.#askedAt + GATHER_MS - nowMs);
     for (const seen of this.#firstSeen.values()) waits.push(seen + READY_WAIT_MS - nowMs);
     if (waits.length === 0) return null;
     return Math.max(1, Math.min(...waits));
@@ -331,14 +331,13 @@ export class StableStream {
 
   // The model's rows as they stand, each section's in its order: the fresh
   // open. A row that is not whole yet is left out, and comes at the end
-  // once it is (#follow); but one of `stood`, the rows of a list that stayed
-  // drawn, is placed as it is, since it is drawn already.
-  #place(now: Current, input: StableInput, stood: ReadonlySet<string>): Placed {
+  // once it is (#follow).
+  #place(now: Current, input: StableInput): Placed {
     const sections: { section: Section; keys: string[] }[] = [];
     for (const section of SECTIONS) {
       const keys = now.order[section].filter((key) => {
         const row = now.rows.get(key);
-        return row !== undefined && (row.type !== "item" || stood.has(key) || this.#mayDraw(row.item, input));
+        return row !== undefined && (row.type !== "item" || this.#mayDraw(row.item, input));
       });
       if (keys.length > 0) sections.push({ section, keys });
     }

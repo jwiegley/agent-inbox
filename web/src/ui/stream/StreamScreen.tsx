@@ -243,10 +243,8 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
 
   // The model's rows as they stand. What the list draws of them is the
   // stable list's to say, in the drawing itself, further down: here the
-  // screen only asks it for a fresh open where one is owed (J91): at a
-  // change of the filter, John's own or the idle clock's; at a purge, which
-  // takes every Positron text the rows were drawn of; and when the page is
-  // shown again after it was hidden.
+  // screen only asks it for a fresh open where one is owed (J91), and tells
+  // it of a purge, which takes every Positron text the rows were drawn of.
   //
   // The idle cover (J91; the coordinator's ruling of 2026-12-01: "an
   // idle-purged list is covered, his tap on the cover only lifts it, and what
@@ -265,21 +263,14 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   const under = openedUnder.current;
   if (under === null || under.stable !== stable) openedUnder.current = { stable, filter: view.filter, purges, hidden };
   else if (under.filter !== view.filter || under.purges !== purges || (under.hidden && !hidden)) {
-    // The purge of a page that is put away, and that page shown again, are
-    // fresh opens of a list that stays drawn (stable.ts, `reopen(true)`): its
-    // rows stand, a Positron row of its first line alone, until hera has been
-    // heard and the list is sorted anew, and no row is made a second time.
-    // A filter that changed, and the purge of ten idle minutes with what
-    // comes of it, let go of every row; so does a page shown again under
-    // the idle cover, which had none.
+    // A fresh open is made only where nothing of the list is painted (John's word of 2026-12-03; stable.ts): at a
+    // filter that changed, at the purge of ten idle minutes, which puts the cover in the list's place, and when the
+    // page is shown again under that cover, which had no row. A page that is put away and shown again, the list
+    // having stood, asks nothing of the list: its rows stand in their order, and what came meanwhile is at its end.
+    // The purge of a page that is put away takes the rows' text, and each row stands at its place.
     const idlePurge = under.purges !== purges && session.idled && !hidden;
-    const keeps = under.filter === view.filter && !idlePurge && !idleCover.current;
-    stable.reopen(keeps);
-    // A row's menu and the key selection are of the list as it was drawn, and go with it though its rows stay.
-    if (keeps) {
-      over.reopened();
-      selection.reopened();
-    }
+    if (under.filter !== view.filter || idlePurge || idleCover.current) stable.reopen();
+    else if (under.purges !== purges) stable.purged();
     if (idlePurge) idleCover.current = true;
     if (under.hidden && !hidden) idleCover.current = false;
     openedUnder.current = { stable, filter: view.filter, purges, hidden };

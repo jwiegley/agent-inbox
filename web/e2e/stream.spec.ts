@@ -1075,21 +1075,25 @@ test("aQuestionChangedUnderAPointerTakesNothingForItsSettleTimeAndIsThenAnswered
   await row.hover();
   await row.getByTestId("row-more").click();
   await expect(row.getByTestId("row-menu")).toBeVisible();
-  // A page that is hidden and shown, as when John comes back to its tab, syncs anew, and its list is one opened
-  // anew (J91): with nothing changed, the row stands in it, its menu shut.
+  // A page that is hidden and shown, as when John comes back to its tab, syncs anew, and its list stands as it
+  // stood (his word of 2026-12-03; src/core/stream/stable.ts): with nothing changed, the row stands in it, its menu
+  // open as he left it, and the key selection on it.
   await setVisibility(page, "hidden");
   await setVisibility(page, "visible");
   await live(page);
   await expect(row).toBeVisible();
+  await expect(row.getByTestId("row-menu")).toBeVisible();
+  await expect(row).toHaveAttribute("data-selected", "true");
+  // Escape shuts the menu, and the row's More has the focus again, the row selected still: the change below is of a
+  // row with no menu open, as it was while a page shown again shut one.
+  await page.keyboard.press("Escape");
   await expect(page.getByTestId("row-menu")).toHaveCount(0);
-  // The key selection is of one row of one drawing of the list, and went with it.
-  await expect(row).not.toHaveAttribute("data-selected", "true");
+  await expect(row).toHaveAttribute("data-selected", "true");
   // A Positron row that another case left in the list loses its text as the page is hidden and has it back as the
   // page is shown, taller by its line and its options: every row is then held for the list's settle time (J82), as
   // one that has just come to its place, its menu and the selection untouched. That wait is no part of this case.
   await waitedOut(page, LIST_SETTLE_MS);
-  // The pointer comes to rest on the row's first answer, in the list as it now stands: a list opened anew is sorted
-  // anew, so a row may stand elsewhere than it did.
+  // The pointer comes to rest on the row's first answer, in the list as it stands.
   await row.hover();
   // The point is taken once the list stands.
   let point = { x: 0, y: 0 };
@@ -1115,6 +1119,10 @@ test("aQuestionChangedUnderAPointerTakesNothingForItsSettleTimeAndIsThenAnswered
   // the key selection is dropped, and a digit does nothing.
   await expect(row.getByTestId("row-menu")).toHaveCount(0);
   expect(await buttonAt(row, point), "the answer under the pointer, drawn waiting").toEqual({ action: "answer:1", ...WAITING });
+  // The selection is followed once the drawing is painted, a frame later, which under the stopped clock is let pass:
+  // until 2026-12-03 it had gone already, with the list that a page shown again opened anew.
+  await letPass(page, FRAMES_MS);
+  expect(await buttonAt(row, point), "the answer under the pointer, waiting still").toEqual({ action: "answer:1", ...WAITING });
   await expect(selected).toHaveCount(0);
   await page.keyboard.press("1");
   await pressAtRest(page);
@@ -1169,10 +1177,9 @@ test("aQuestionChangedUnderAPointerTakesNothingForItsSettleTimeAndIsThenAnswered
 // J91): its line and its answers come into the row, which is the same row of the same item, and no second row is
 // made for it. The integration pass of J82 found a row taking a press at once that had come to stand elsewhere as
 // another grew, and every row that stays is held whenever a row grows (src/core/stream/stillness.ts). The page is
-// hidden and shown, as when John comes back to its tab, with the rows' text held back: the list stays drawn
-// through that fresh open (src/core/stream/stable.ts, `reopen(true)`), the Positron row of its first line alone
-// where it stood, and is sorted anew once it has been waited for (GATHER_MS), the Positron row among the
-// questions as it is. The pointer comes to rest on the answer of a row that stands above it, and the text is let go:
+// hidden and shown, as when John comes back to its tab, with the rows' text held back: the list stands
+// (src/core/stream/stable.ts, `purged`), each row at its place, the Positron row of its first line alone where it
+// stood. The pointer comes to rest on the answer of a row that stands above it, and the text is let go:
 // the Positron row reads its text where it stood, taller; the row under the pointer has not moved, and waits all
 // the same, as every row does when one grows, and takes no press until its time has passed; and a digit on the
 // Positron row, the focus in it, only selects it while its words are new.
@@ -1187,7 +1194,7 @@ test("aPositronRowsTextComesIntoItsRowAndEveryRowWaitsItsSettleTime", async ({ f
   const { page } = await pairIn(fresh, uniqueName("positron"));
   const typed = { prose: typedIn("dev-prose"), positron: typedIn("dev-positron") };
   // The Positron session's question, which stands in the list before the test's own poll is asked: the poll is
-  // then the newer of the two, and stands over the Positron row once the list is sorted anew (J94).
+  // then the newer of the two, and stands over the Positron row once his Refresh has sorted the list (J94).
   const id = "ask:" + declare("dev-positron", ["--ask", "Keep the fixture shard as it is?", ...KEEP_OR_NOT, "--blocking"]);
   scan();
   // The rows' reads of Positron text, each of which waits for what the test holds it back by at that time, if anything.
@@ -1211,11 +1218,14 @@ test("aPositronRowsTextComesIntoItsRowAndEveryRowWaitsItsSettleTime", async ({ f
   await page.waitForTimeout(SECOND_WORD_MS);
   await expect(answersOf(row)).not.toHaveCount(0, { timeout: ROW_WAIT_MS });
   expect(await sectionOf(under), "the section the declared poll came in").toBe("new");
+  // His own Refresh sorts the poll into its section, over the Positron row (J91, J94): a list that stands is sorted
+  // by nothing else (his word of 2026-12-03; src/core/stream/stable.ts).
+  await refreshList(page);
+  await expect(under).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(answersOf(row)).not.toHaveCount(0, { timeout: ROW_WAIT_MS });
 
   // The page is hidden and shown: the Positron text is gone, and it is asked for again, and held back. The list
-  // stays drawn, the Positron row a Positron item's, of its first line alone, with no answer; and once its text has
-  // been waited for the list is sorted anew, the declared poll and the Positron row among its questions, with
-  // nothing at its end.
+  // stands, each row at its place, the Positron row a Positron item's, of its first line alone, with no answer.
   let letGo: () => void = () => undefined;
   holding = new Promise<void>((resolve) => { letGo = resolve; });
   const before = reads;
@@ -3253,8 +3263,8 @@ test("noCountShowsInTheTitleAsAPersonalItemOpensOverAPositronItem", async ({ fre
 // From 700 the filter is a panel of the list's own, and a row's menu is one in every layout with a pointer that
 // hovers: neither is a modal dialog, so the cover lies over each as over the rest of the page. In the desktop
 // projects the case reads that: under the cover the panel is in the page still, with no dialog open, and shown
-// again it stands open as John left it. A row's menu is of one drawing of the list, which is opened anew when the
-// page is shown again (J91): shown again, the row stands and no menu is open.
+// again it stands open as John left it. So does a row's menu, since his word of 2026-12-03: the list stands through
+// a page put away and shown again (src/core/stream/stable.ts), and its row's menu with it.
 //
 // The answer that waited is discarded unsent, so that dev-menu's question stands in its pane as it stood. An
 // item's own sheets are held by the test of this name in item.spec.ts.
@@ -3333,12 +3343,13 @@ test("theCoverShutsEveryDialogAndNoneReopens", async ({ fresh, guard, browserNam
     await expect(dialogs, "a row's menu is no modal dialog").toHaveCount(0);
     await hide();
     await expect(dialogs).toHaveCount(0);
-    // Since J91 the list is opened anew when the page is shown again, and a row's menu is of one drawing of the
-    // list: the question's row stands, and no row's menu is open.
+    // The list stands through a page shown again, and the row's menu with it, open as he left it; Escape shuts it.
     await show();
     await expect(page.getByTestId("row").first()).toBeVisible({ timeout: ROW_WAIT_MS });
-    await expect(page.getByTestId("row-menu"), "shown again, no row's menu is open").toHaveCount(0);
+    await expect(rowMenu, "shown again, the row's menu stands as it stood").toBeVisible();
     await expect(dialogs).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("row-menu")).toHaveCount(0);
   }
 
   // dev-menu's answer is discarded under the review, and was never sent: its question stands in its pane as it stood.
