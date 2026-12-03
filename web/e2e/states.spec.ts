@@ -331,29 +331,32 @@ test("aStewardThatHasNotReadItsLabelsOffersMoreAndThePane", async ({ fresh }) =>
   await expect(page.getByTestId("bar-pane")).toBeEnabled();
 });
 
-test("anItemThatNeedsThePaneOffersNoAnswer", async ({ fresh }) => {
+// J123 (John's word of 2026-12-03: "I should never see entries in the inbox that I cannot interact with, unless they are critical notices"):
+// an item hera marks as answered at its terminal alone is no row of the Inbox, where until that day its row said `answer at the
+// terminal` and its screen read hera's line in the answers' place. The same poll under another id, with no such mark, is a row beside
+// it; the Inbox's title counts the rows it lists, so the marked one is in no number either.
+test("anItemThatNeedsThePaneIsNoRowOfTheInbox", async ({ fresh }) => {
   const page = await paired(fresh, "pane");
   const poll = sample("c17-poll");
-  await join(page, [await digested({ ...poll, marks: { ...objectOf(poll["marks"]), needs_pane: NEEDS_PANE } })]);
+  const plain = { ...poll, id: SECOND.id, tag: SECOND.tag, native: { ...objectOf(poll["native"]), router_id: SECOND.router } };
+  await join(page, [await digested({ ...poll, marks: { ...objectOf(poll["marks"]), needs_pane: NEEDS_PANE } }), await digested(plain)]);
   await openStream(page);
-  const row = rowOf(page, POLL);
-  // The row says so, and offers no answer.
-  await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
-  await expect(row.getByTestId("row-mark")).toHaveText(["answer at the terminal"]);
-  await expect(answersOf(row)).toHaveCount(0);
-  // And the item's screen reads hera's line in the answers' place.
-  await open(page, row, "needsPane");
-  await expect(page.getByTestId("bar-reason")).toHaveText(NEEDS_PANE);
-  await expect(page.getByTestId("option")).toHaveCount(0);
+  await expect(rowOf(page, SECOND.id)).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(answersOf(rowOf(page, SECOND.id))).toHaveCount(3);
+  await expect(rowOf(page, POLL)).toHaveCount(0);
+  const rows = await page.getByTestId("row").count();
+  await expect(page.getByTestId("stream-title")).toHaveText("Inbox " + String(rows));
 });
 
 // The owner's ruling of 2026-11-30, on a question of a terminal's dialog that he met on his phone: its screen said
 // the question twice, listed no option and sent him to a pane he could do nothing in. Such an item, as hera serves
 // one: its context a terminal's raw capture, which repeats the question and the options, and its two options each
-// disabled under hera's reason. Its row lists the options in plain words with the one reason, and no button. Its
-// screen says the question once, as its heading; lists both options, the first with its description, and under
-// them the reason; keeps the capture under them, shut, until its label is pressed, which opens it in place; and
-// offers the terminal's view under that name. With INBOX_E2E_SHOTS naming a directory, the screen is pictured
+// disabled under hera's reason. Until J123 its row listed the options in plain words with the one reason, and no
+// button; since John's word of 2026-12-03 ("I should never see entries in the inbox that I cannot interact with")
+// such an item, which hera marks `needs_pane`, is no row of the Inbox, and its screen is come to by a link to its
+// tag. The screen says the question once, as its heading; lists both options, the first with its description, and
+// under them the reason; keeps the capture under them, shut, until its label is pressed, which opens it in place;
+// and offers the terminal's view under that name. With INBOX_E2E_SHOTS naming a directory, the screen is pictured
 // there in each colour scheme, shut and open, for a reader to look at.
 test("aTerminalsQuestionIsSaidOnceWithItsOptionsListedAndItsCaptureShut", async ({ fresh, guard }, info) => {
   const page = await paired(fresh, "capture");
@@ -366,13 +369,14 @@ test("aTerminalsQuestionIsSaidOnceWithItsOptionsListedAndItsCaptureShut", async 
     options: [option("1", "Yes, finish the checkpoint", "Writes the two segments, then stops."), option("2", "Keep paused", null)],
     marks: { ...objectOf(poll["marks"]), needs_pane: NEEDS_PANE } })]);
   await openStream(page);
-  const row = rowOf(page, POLL);
-  await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
-  await expect(row.getByTestId("row-listed-option")).toHaveText(["Yes, finish the checkpoint", "Keep paused"]);
-  await expect(row.getByTestId("row-listed-reason")).toHaveText(served);
-  await expect(answersOf(row)).toHaveCount(0);
-  await open(page, row, "needsPane");
+  // The Inbox has drawn its list, and lists no row of the item.
+  await expect(page.getByTestId("stream-title")).toHaveText(/^Inbox \d+$/, { timeout: ROW_WAIT_MS });
+  await expect(rowOf(page, POLL)).toHaveCount(0);
+  // Its screen, by the link to its tag.
+  await page.goto("/item/" + String(poll["tag"]));
   const item = page.getByTestId("item"), box = item.getByTestId("item-capture"), label = item.getByTestId("item-capture-toggle");
+  await expect(item).toHaveAttribute("data-item", POLL, { timeout: ROW_WAIT_MS });
+  await expect(item).toHaveAttribute("data-bar", "needsPane");
   await expect(item.getByTestId("panel-question")).toHaveText([ask]);
   await expect(item.locator('[data-testid="item-options"] li')).toHaveText([/^1Yes, finish the checkpointWrites the two segments, then stops\.$/, /^2Keep paused$/]);
   await expect(item.getByTestId("item-options-reason")).toHaveText(served);
@@ -382,8 +386,9 @@ test("aTerminalsQuestionIsSaidOnceWithItsOptionsListedAndItsCaptureShut", async 
   await expect(label).toHaveText("Terminal capture");
   await expect(label).toHaveAttribute("aria-expanded", "false");
   await expect(box.getByTestId("item-context")).toHaveCount(0);
-  // The order down the page: the question, the options, their reason, the capture's label, and then the bar with the marks and the other actions.
-  const tops = await item.evaluate((root) => ["panel-question", "item-options", "item-options-reason", "item-capture-toggle", "bar"]
+  // The order down the page (J124, John's word of 2026-12-03: "Title, Metadata, Buttons, Description"): the question, the header's lines, the bar with the
+  // marks and the other actions, and then the options, their reason and the capture's label. Until that day the bar stood last, at the pane's foot.
+  const tops = await item.evaluate((root) => ["panel-question", "item-header", "bar", "item-options", "item-options-reason", "item-capture-toggle"]
     .map((id) => Math.round(root.querySelector('[data-testid="' + id + '"]')?.getBoundingClientRect().top ?? -1)));
   expect([tops.every((top) => top >= 0), tops], "each part is drawn, one under another").toEqual([true, [...tops].sort((a, b) => a - b)]);
   expect(new Set(tops).size).toBe(tops.length);
@@ -413,9 +418,10 @@ test("aTerminalsQuestionIsSaidOnceWithItsOptionsListedAndItsCaptureShut", async 
 
 // John's word of 2026-11-30, as he met it on a phone, 390 by 664: a question of six lines over three options whose
 // descriptions run to seven lines each. The scrolling part showed the header and four lines of the question, cut,
-// over a panel that scrolled in itself. Such an item is one page: the header, the whole question, and then the
-// options as buttons in the flow, one scroller for all of it, the panel a part of the page with no scroll of its
-// own. It is come to here as the next item of a pass, with the undo strip standing: the strip stands in the foot
+// over a panel that scrolled in itself. Such an item is one page: the whole question, the header's lines (J124,
+// his word of 2026-12-03: "Title, Metadata, Buttons, Description"; the header stood over the question until then),
+// and then the options as buttons in the flow, one scroller for all of it, the panel a part of the page with no
+// scroll of its own. It is come to here as the next item of a pass, with the undo strip standing: the strip stands in the foot
 // band (J95), the pane's last part, and takes no room over the item, so that its going moves nothing; the question
 // reads whole from the top; and at the page's end the last option and what stands under it are clear of the strip,
 // and take a press once the item has stood. An item that fits keeps its panel pinned, as the poll before it does in a taller window, and
@@ -453,7 +459,7 @@ test("aLongItemReadsAsOnePageFromItsQuestionToItsOptions", async ({ fresh, guard
   await takeSelectReports(guard, browserName, 1);
   await open(page, row, "options");
   const item = page.getByTestId("item");
-  // In the project's own window, 844 tall, the poll of three short options fits: its panel is pinned under what scrolls.
+  // In the project's own window, 844 tall, the poll of three short options fits: its panel is pinned, under the title and over what scrolls (J124).
   await expect(item).not.toHaveAttribute("data-flow", "true");
   expect(await item.evaluate((root) => root.querySelector(":scope > .panel") !== null), "an item that fits keeps its panel pinned").toBe(true);
   // A window too short for it, 560 tall: the same poll fits no longer, and the screen follows the window by itself. It did so at 664 until J116 (John's
@@ -488,7 +494,7 @@ test("aLongItemReadsAsOnePageFromItsQuestionToItsOptions", async ({ fresh, guard
     return { inPage: panel.parentElement === scroller, panelScrolls: panel.scrollHeight > panel.clientHeight + 1 || ["auto", "scroll"].includes(getComputedStyle(panel).overflowY),
       pageScrolls: scroller.scrollHeight > scroller.clientHeight, lines: Math.round(ask.height / parseFloat(getComputedStyle(asked).lineHeight)),
       headWhole: head.top >= box.top && head.bottom <= box.bottom, askWhole: ask.top >= box.top && ask.bottom <= Math.min(box.bottom, strip.top),
-      order: [head.top, ask.top, ...all.map((one) => one.top), escapes.top].map(Math.round), scrollerTop: Math.round(box.top), roomTop: Math.round(room),
+      order: [ask.top, head.top, ...all.map((one) => one.top), escapes.top].map(Math.round), scrollerTop: Math.round(box.top), roomTop: Math.round(room),
       stripInBand: Math.abs(band.bottom - pane.bottom) <= 1 && strip.height > 0 && strip.top >= band.top - 1 && strip.bottom <= band.bottom + 1 && box.bottom <= band.top + 1, wide: document.documentElement.scrollWidth > window.innerWidth || scroller.scrollWidth > scroller.clientWidth,
       lastClear: last !== undefined && last.bottom <= strip.top + 1 && last.top >= box.top, escapesClear: escapes.bottom <= strip.top + 1 };
   });
@@ -496,7 +502,7 @@ test("aLongItemReadsAsOnePageFromItsQuestionToItsOptions", async ({ fresh, guard
   expect([top.inPage, top.panelScrolls, top.pageScrolls, top.wide], "one scroller holds the panel, which scrolls in nothing of its own: " + JSON.stringify(top)).toEqual([true, false, true, false]);
   expect(top.lines, "the question runs to six lines or so").toBeGreaterThanOrEqual(5);
   expect([top.headWhole, top.askWhole], "the header and the whole question read from the top, over the strip: " + JSON.stringify(top)).toEqual([true, true]);
-  expect(top.order, "the header, the question, each option and what is under them, one under another").toEqual([...top.order].sort((a, b) => a - b));
+  expect(top.order, "the question, the header, each option and what is under them, one under another").toEqual([...top.order].sort((a, b) => a - b));
   // The strip takes no room over the item: what scrolls begins right under the bar, where an item's page in one column has no room for the
   // freshness line (J116), and ends above the foot band, the pane's last part, in which the strip stands.
   expect([top.stripInBand, Math.abs(top.scrollerTop - top.roomTop) <= 1], "the strip stands in the band at the pane's foot: " + JSON.stringify(top)).toEqual([true, true]);
@@ -583,9 +589,11 @@ test("aTypedAnswerGoesFromTheReplySheetAsOneLine", async ({ fresh, guard }) => {
 
 // C8.18's review (John's word of 2026-11-30): the last step of a session's own call of several questions asks
 // `Submit these answers?` with one option. Its row says that it is the review; its screen says the question once,
-// lists every question with its answer under it, plainly, and offers the one button that submits, filled, under
-// the word `Review`. hera holds no such item, so nothing is pressed. With INBOX_E2E_SHOTS it is pictured.
-test("aFormsReviewListsTheAnswersOverOneSubmit", async ({ fresh, guard }, info) => {
+// offers the one button that submits, filled, under the word `Review`, and under the button lists every question
+// with its answer under it, plainly (J124, John's word of 2026-12-03: "Title, Metadata, Buttons, Description"; the
+// answers stood over the button until then). hera holds no such item, so nothing is pressed. With INBOX_E2E_SHOTS
+// it is pictured.
+test("aFormsReviewListsTheAnswersUnderOneSubmit", async ({ fresh, guard }, info) => {
   const page = await paired(fresh, "review");
   const poll = sample("c17-poll");
   const context = ["**All 2 questions**", "1. Which lanes should the evaluation cover? **All lanes**\n2. Which records should the evaluation keep? **Failures only**"].join("\n\n");
@@ -609,10 +617,14 @@ test("aFormsReviewListsTheAnswersOverOneSubmit", async ({ fresh, guard }, info) 
   await expect(submit).toHaveText(/Submit answers/);
   await expect(submit).toHaveClass(/btn--primary/);
   await expect(submit).toBeEnabled();
-  // The answers stand over the button, each in view.
-  const tops = await item.evaluate((root) => ["panel-question", "item-context", "panel-step", "option"]
+  // The question, then the step and the button, then the answers, each in view.
+  const tops = await item.evaluate((root) => ["panel-question", "panel-step", "option", "item-context"]
     .map((id) => Math.round(root.querySelector('[data-testid="' + id + '"]')?.getBoundingClientRect().top ?? -1)));
-  expect([tops.every((top) => top >= 0), tops], "the question, the answers, the step and the button, one under another").toEqual([true, [...tops].sort((a, b) => a - b)]);
+  expect([tops.every((top) => top >= 0), tops], "the question, the step, the button and the answers, one under another").toEqual([true, [...tops].sort((a, b) => a - b)]);
+  expect(await item.evaluate((root) => {
+    const scroller = root.querySelector(".item-scroll")?.getBoundingClientRect(), last = root.querySelector('[data-testid="item-context"]')?.getBoundingClientRect();
+    return scroller !== undefined && last !== undefined && last.bottom <= scroller.bottom;
+  }), "the answers are in view under the button").toBe(true);
   const shots = process.env["INBOX_E2E_SHOTS"] ?? "";
   if (shots !== "") {
     await page.screenshot({ path: shots + "/" + info.project.name + "-review.png", caret: "initial" });
@@ -624,8 +636,8 @@ test("aFormsReviewListsTheAnswersOverOneSubmit", async ({ fresh, guard }, info) 
 // C8.16's previews (John's word of 2026-11-30): a question whose options have previews serves them in its context,
 // each a fenced block under its option's number and label, up to 60 lines. On a phone a preview keeps its lines and
 // scrolls sideways in itself, so that neither the page nor what scrolls is wider than the window; and however long
-// the context is, it scrolls above the panel, whose options stay on the screen and take a press. With
-// INBOX_E2E_SHOTS it is pictured.
+// the context is, it scrolls under the panel (J124: the description last), whose options stay on the screen and
+// take a press. With INBOX_E2E_SHOTS it is pictured.
 test("anOptionsPreviewsScrollInThemselvesAndLeaveTheOptionsInReach", async ({ fresh, guard }, info) => {
   test.skip(!info.project.name.endsWith("-phone"), "the phone projects: one column");
   const page = await paired(fresh, "previews");
@@ -674,9 +686,10 @@ test("anOptionsPreviewsScrollInThemselvesAndLeaveTheOptionsInReach", async ({ fr
 // and that next item is a risky poll of two long options. A
 // routine poll and, right after it in the stream, a protected one whose options run long; hera's answer to the
 // first is the test's own, a hold of thirty seconds, so that the strip stands. The strip stood over the item then,
-// in a room at the pane's top; since J95 it stands in the foot band, under the panel. Over it the next item's
-// header and its question read whole, in what scrolls; its panel is capped under them; and nothing of the header
-// is cut by the panel. With INBOX_E2E_SHOTS it is pictured, for a reader to look at.
+// in a room at the pane's top; since J95 it stands in the foot band, the pane's last part. Over it the next item's
+// question and its header read whole, right under the bar (J124: the title and its metadata first); its panel is
+// capped under them, with what scrolls under the panel; and nothing of the question or the header is cut by the
+// panel. With INBOX_E2E_SHOTS it is pictured, for a reader to look at.
 test("theNextItemReadsUnderTheUndoStripOnAPhone", async ({ fresh, guard, browserName }, info) => {
   test.skip(!info.project.name.endsWith("-phone"), "the phone projects: one column, the strip in the band under the item");
   const page = await paired(fresh, "strip");
@@ -717,12 +730,13 @@ test("theNextItemReadsUnderTheUndoStripOnAPhone", async ({ fresh, guard, browser
       return found.getBoundingClientRect();
     };
     const scroller = part(".item-scroll"), head = part('[data-testid="item-header"]'), asked = part('[data-testid="panel-question"]'), strip = part('[data-testid="strip"]');
-    const panel = part(":scope > .panel"), band = part(":scope > .foot-band");
-    return { scroller: scroller.height, stripUnderPanel: strip.top >= panel.bottom - 1 && strip.top >= band.top - 1 && strip.bottom <= band.bottom + 1, headWhole: head.top >= scroller.top && head.bottom <= scroller.bottom,
-      askWhole: asked.top >= scroller.top && asked.bottom <= scroller.bottom };
+    const panel = part(":scope > .panel"), band = part(":scope > .foot-band"), bar = part(":scope > .bar");
+    return { scroller: scroller.height, inOrder: bar.bottom <= asked.top + 1 && asked.bottom <= head.top + 1 && head.bottom <= panel.top + 1 && Math.abs(panel.bottom - scroller.top) <= 1,
+      stripInBand: strip.top >= scroller.bottom - 1 && strip.top >= band.top - 1 && strip.bottom <= band.bottom + 1, headWhole: head.top >= bar.bottom - 1 && head.bottom <= panel.top + 1 && head.height > 0,
+      askWhole: asked.top >= bar.bottom - 1 && asked.bottom <= panel.top + 1 && asked.height > 0 };
   });
-  expect(read.scroller, "what scrolls keeps seven rems over the panel: " + JSON.stringify(read)).toBeGreaterThanOrEqual(7 * rem - 1);
-  expect([read.stripUnderPanel, read.headWhole, read.askWhole], "the header and the question read whole, the strip in the band under the panel: " + JSON.stringify(read)).toEqual([true, true, true]);
+  expect(read.scroller, "what scrolls keeps seven rems under the panel: " + JSON.stringify(read)).toBeGreaterThanOrEqual(7 * rem - 1);
+  expect([read.inOrder, read.stripInBand, read.headWhole, read.askWhole], "the question and the header read whole over the panel, what scrolls under it, the strip in the band: " + JSON.stringify(read)).toEqual([true, true, true, true]);
   const shots = process.env["INBOX_E2E_SHOTS"] ?? "";
   if (shots !== "") {
     for (const colorScheme of ["light", "dark"] as const) {
@@ -753,7 +767,8 @@ test("anUnreachableHostsItemsGatherAndTakeNoAnswer", async ({ fresh }) => {
     await expect(group).toHaveText(/^clio unreachable since \d\d:\d\d \u00B7 1 item$/);
     await expect(group).toHaveAttribute("aria-expanded", "false");
   }
-  await expect(page.getByTestId("stream-title")).toHaveText(/ \u00B7 2 on clio$/);
+  // The title counts the items the Inbox lists, clio's two among them (J126, John's word of 2026-12-03), and names no host: until that day it ended ` \u00B7 2 on clio`, by the gateway's counts.
+  await expect(page.getByTestId("stream-title")).toHaveText(/^Inbox \d+$/);
   await expect(menu).toHaveCount(0);
   await expect(rowOf(page, CLIO_NOTICE)).toHaveCount(0);
 
@@ -792,7 +807,7 @@ test("anItemResolvedWhileReadKeepsItsTextUnderItsReason", async ({ page, profile
   expect(itemWrites(seen), "nothing was written from the page").toEqual([]);
 });
 
-test("aQuestionMarkedReadIsCountedAtTheEndOfThePass", async ({ page, guard, browserName }) => {
+test("aQuestionMarkedReadLeavesAndThePassEndsOnNoLine", async ({ page, guard, browserName }) => {
   openForm("dev-permission");
   openForm("dev-menu");
   try {
@@ -819,13 +834,16 @@ test("aQuestionMarkedReadIsCountedAtTheEndOfThePass", async ({ page, guard, brow
     await expect(page.locator('[data-testid="item"][data-item="' + id + '"]'), "the screen went on from the question marked read").toHaveCount(0);
     await expect(item, "another question is shown").toHaveAttribute("data-item", /./);
     for (let skips = 0; skips < 40 && (await end.count()) === 0; skips += 1) {
-      const shown = await item.getAttribute("data-item");
+      const shown = (await item.count()) === 0 ? null : await item.getAttribute("data-item");
       if (shown === null) break;
       await page.getByTestId("item-next").click();
-      await expect(item).not.toHaveAttribute("data-item", shown);
+      await expect(page.locator('[data-testid="item"][data-item="' + shown + '"]')).toHaveCount(0);
     }
-    // The line the pass ends on counts it, once hera holds the mark.
-    await expect(end).toHaveText(/^End of stream \u00B7 .*1 marked read, still waiting$/, { timeout: RECORDED_WAIT_MS });
+    // The pass has ended, and the pane says nothing of it (J126, John's word of 2026-12-03: "If the inbox is empty, there should be no content on the
+    // right"): no question, no option and no line. Until that day a line stood there and counted the question, `1 marked read, still waiting`.
+    await expect(page.locator('[data-testid="item"][data-item]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="panel-question"], [data-testid="option"], [data-testid="end-review"]')).toHaveCount(0);
+    await expect(end).toHaveCount(0);
     await takeSelectReports(guard, browserName, 1);
   } finally {
     // A question marked read is out of the stream for every test after this one: its dialog is answered in its pane.

@@ -1262,6 +1262,25 @@ describe("the questions pinned over a chat's composer: what a pinned panel offer
       expect(pinnedBar(only())).toEqual({ type: "needsPane", reason: "Needs the pane until the router can answer this dialog" });
       expect([questions.opens(PERMISSION, "reply"), questions.moreOptions(PERMISSION), await questions.tapOption(PERMISSION, "1"), posts()]).toEqual([null, null, null, []]);
     });
+
+    // John's words of 2026-12-03 took two kinds of item out of the Inbox's list: one that needs its terminal (J123: "I should never see
+    // entries in the inbox that I cannot interact with") and whatever a steward or a conductor asks or says (J125: "Just omit all conductor
+    // and steward messages altogether"). Both are words of the Inbox, and the stream's model says where a steward's are read instead: "on
+    // that steward's or conductor's own screen". The pinned questions were read off the Inbox's own list, so for some hours a steward's
+    // question was pinned over its chat no more, and nothing on the page answered it. A chat's screen pins what its asker asks, a row or not
+    // (`unlisted` of the stream's model).
+    it("whatTheInboxListsForNoRowIsStillPinnedOverItsAskersChat", async () => {
+      const steward = item("steward-ready", { context: null });
+      await synced([stewardChat(), steward]);
+      f.on("GET", wholeOf(STEWARD_QUESTION), whole("steward-ready", "THE QUESTION'S CONTEXT"));
+      await drawn(stewardChat());
+      expect([session.stream.orderedIds, session.stream.unlisted.map((one) => one.id).sort(), only().id]).toEqual([[], [CHAT, STEWARD_QUESTION].sort(), STEWARD_QUESTION]);
+      const needs = permission({ marks: { ...permission().marks, needs_pane: "Needs the pane until the router can answer this dialog" } });
+      await synced([chatItem(), needs]);
+      f.on("GET", wholeOf(PERMISSION), whole("permission-r8", "THE DIALOG'S CONTEXT", { asker: { ...item("permission-r8").asker, session_id: SESSION }, marks: needs.marks }));
+      await drawn(chatItem());
+      expect([session.stream.orderedIds, session.stream.unlisted.map((one) => one.id), only().id]).toEqual([[CHAT], [PERMISSION], PERMISSION]);
+    });
   });
 
   it("everyOtherBarIsPinnedAsItIs", async () => {

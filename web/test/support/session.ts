@@ -46,14 +46,41 @@ export function item(name: string, overrides: Partial<Item> = {}): Item {
 // What the sample stream-basic holds: its events, and the counts and the health its sync serves.
 const BASIC = JSON.parse(fixture("stream-basic")) as { events: { seq: number; item: string }[]; counts: unknown; health: unknown };
 
+// A sample as a row of the Inbox. Since John's words of 2026-12-03 five of
+// stream-basic's eleven samples are no rows of the Inbox as the sample
+// serves them: the permission dialog and the prose page, which hera marks
+// `needs_pane` (J123: "I should never see entries in the inbox that I cannot
+// interact with, unless they are critical notices"); and the stall's notice,
+// which a conductor says, and the two stewards' questions (J125: "messages
+// from stewards or conductors are just uninteresting", and an hour on: "Just
+// omit all conductor and steward messages altogether"). A test whose subject
+// is another rule takes all eleven as rows: the mark gone, as hera serves
+// the item once it can be answered here, and the asker's conductor and
+// steward gone, which is all the list reads of them. A steward's question
+// keeps its `source` and its escapes, which are what its bar, its letter
+// sheet and its Drop read: those cases hold the screen a link to such an
+// item still opens, on a row hera does not serve. The rule itself is held on
+// the samples as they are (test/core/stream/model.test.ts).
+export function listable(one: Item): Item {
+  const marks = one.marks.needs_pane === null ? one.marks : { ...one.marks, needs_pane: null };
+  const theirs = one.asker.conductor !== null || one.asker.steward !== null;
+  return { ...one, marks, asker: theirs ? { ...one.asker, conductor: null, steward: null } : one.asker };
+}
+
 // The items of stream-basic as a sync serves them, in the order of its
 // events: each event's sample with the event's seq as its own and no context
 // (Fixtures.streamBasicItems).
-export const STREAM: Item[] = BASIC.events.map((entry) => {
+export const SERVED: Item[] = BASIC.events.map((entry) => {
   const event = decodeEvent(parseJson(JSON.stringify(itemEvent(entry.seq, entry.item, { context: null }))));
   if (event.payload.type !== "item") throw new Error("the sample " + entry.item + " did not read as an item");
   return event.payload.item;
 });
+
+// The same eleven, each as a row of the Inbox (`listable`): what the benches
+// here sync and their cases name, so that a case of the session, the flow or
+// a screen has every sample in the list it walks. `SERVED` is the sample as
+// it is.
+export const STREAM: Item[] = SERVED.map(listable);
 export const COUNTS = decodeCounts(parseJson(JSON.stringify(BASIC.counts)));
 export const HEALTH = decodeHealth(parseJson(JSON.stringify(BASIC.health)));
 

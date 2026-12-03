@@ -80,7 +80,7 @@ const UNPROCESSABLE_LINE = "Failed to load resource: the server responded with a
 const NOTICE_GONE_MS = 8_000;
 // How many notices a test joins to its page's syncs, so that the list is longer than its scroller (support/page.ts, longStream).
 const LONG_ROWS = 30;
-// How many questions the case of the double tap joins above its own poll, so that the poll's row can be brought to the pane's foot (longStream).
+// How many questions the case of the double tap joins above its own poll, so that the list can be scrolled either way to bring the poll's row where an option stands (longStream).
 const ABOVE_ROWS = 6;
 // How long hera has to say a question just declared a second time: its item comes at one revision and goes to the
 // next within seconds, in the runs seen within some ten of the declaration.
@@ -196,7 +196,28 @@ test("theItemScreenReadsAsTheDesignDrawsIt", async ({ page }, info) => {
   await expect(page.getByTestId("panel-question")).toHaveText("Which policy should be used for this evaluation?");
   await expect(page.getByTestId("panel-default")).toHaveText("No deadline. The session waits.");
   await expect(options.first()).toHaveAttribute("data-recommended", "true");
-  // The menu's context is a terminal's raw capture: it stands under the options, shut, and opens in place at its label (the owner's ruling of 2026-11-30).
+  // The order of the screen (John's words of 2026-12-03; J121: "I want the buttons to be at the very top with the description and clarification below", and
+  // J124: "I want the order to be: Title, Metadata, Buttons, Description"): right under the bar the question and then the header's lines, in a part of their
+  // own; under it the panel with the answers; and under the panel what scrolls. The answers come after the title and before the description in the
+  // document too, whose order Tab follows.
+  const order = await page.getByTestId("item").evaluate((root) => {
+    const boxOf = (found: Element | null): DOMRect => {
+      if (found === null) throw new Error("the item's screen lacks a part");
+      return found.getBoundingClientRect();
+    };
+    const bar = boxOf(root.querySelector(":scope > .bar")), top = boxOf(root.querySelector(":scope > .item-top")), panel = boxOf(root.querySelector(":scope > .panel"));
+    const scroller = root.querySelector(":scope > .item-scroll"), asked = root.querySelector('[data-testid="panel-question"]'), head = root.querySelector('[data-testid="item-header"]');
+    const first = root.querySelector('[data-testid="option"]'), capture = root.querySelector('[data-testid="item-capture-toggle"]');
+    const follows = (a: Element | null, b: Element | null): boolean => a !== null && b !== null && (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    return {
+      theTitleUnderTheBar: Math.abs(top.top - bar.bottom) <= 1, theQuestionOverTheHeader: boxOf(asked).bottom <= boxOf(head).top + 1 && boxOf(head).bottom <= top.bottom + 1,
+      thePanelUnderTheTitle: Math.abs(panel.top - top.bottom) <= 1, whatScrollsUnderThePanel: Math.abs(boxOf(scroller).top - panel.bottom) <= 1,
+      theDescriptionInWhatScrolls: capture !== null && scroller !== null && scroller.contains(capture) && boxOf(capture).top >= panel.bottom,
+      inTheDocument: follows(asked, head) && follows(head, first) && follows(first, capture),
+    };
+  });
+  expect(order).toEqual({ theTitleUnderTheBar: true, theQuestionOverTheHeader: true, thePanelUnderTheTitle: true, whatScrollsUnderThePanel: true, theDescriptionInWhatScrolls: true, inTheDocument: true });
+  // The menu's context is a terminal's raw capture: it stands under the panel, shut, and opens in place at its label (the owner's ruling of 2026-11-30).
   await expect(page.getByTestId("item-context")).toHaveCount(0);
   await expect(page.getByTestId("item-capture-toggle")).toHaveAttribute("aria-expanded", "false");
   await page.getByTestId("item-capture-toggle").click();
@@ -258,9 +279,12 @@ test("aNoticeIsReadAndThePassGoesOn", async ({ page, guard, browserName }, info)
       await expect(page.locator('[data-testid="item"][data-item="' + shown + '"]')).toHaveCount(0);
     }
     // Since J92 the fleet's stall makes no notice, so this test's own may be the one notice of the stream: the pass then ends
-    // at his own Next. Beside a list the detail reads the line the pass ended on; in one pane the screen gives way to the list (J104).
+    // at his own Next. In one pane the screen gives way to the list (J104). Beside a list the detail shows no item and says no line
+    // of the pass's end (J126, John's word of 2026-12-03: "If the inbox is empty, there should be no content on the right"); until
+    // that day it read `End of stream` or `Stream clear` there.
     if (info.project.name.endsWith("-phone") && (await item.count()) === 0) await expect(page).toHaveURL(STREAM_URL);
-    else await expect(end).toHaveText(/^(?:End of stream|Stream clear)/);
+    else await expect(page.locator('[data-testid="item"][data-item], [data-testid="panel-question"], [data-testid="end-review"]')).toHaveCount(0);
+    await expect(end).toHaveCount(0);
     await takeSelectReports(guard, browserName, 1);
   } finally {
     fleet(["set", "dev-limited", "hold=none"]);
@@ -549,21 +573,23 @@ test("anItemJustDrawnTakesNoTapUntilItsWaitIsOver", async ({ fresh, guard, brows
 });
 
 // What case 24 of the reviews' list still owed: the literal double tap (S6.5; the design, section 8: `SETTLE_MS`
-// of src/core/settle.ts). In one column the item's screen stands in the list's place, its options at the foot of
-// the pane, where a row low in the list stood a moment before: the second tap of a double tap on such a row lands
-// on an option of the item that the first tap opened. A long list, and a routine poll of the test's own in it,
-// whose two options stand side by side at the foot of its screen: the screen is opened once, to read where they
-// stand, and left; the list is then scrolled until the poll's row stands where one of them stood, and the point of
-// the taps is inside both. Since J82 the questions are the list's first section and a poll just asked is its first
-// row, which no scroll brings to the pane's foot: so the long list has six questions above the poll's
-// (ABOVE_ROWS), which hera does not hold and no tap of the test touches. And a question's row has its options
-// under its lines, each a button that answers at a tap: the first tap is the one that opens the row, so it is
-// aimed inside the row's own control, its lines, and the list is scrolled by that control's box.
+// of src/core/settle.ts). In one column the item's screen stands in the list's place, its options under its title
+// and its metadata, near the head of the pane, since John's words of 2026-12-03 (J121, J124: "Title, Metadata,
+// Buttons, Description"; they stood at the pane's foot before, when this was the case of a low row), where a row
+// high in the list stood a moment before: the second tap of a double tap on such a row lands on an option of the
+// item that the first tap opened. A long list, and a routine poll of the test's own in it, whose two options stand
+// side by side on its screen: the screen is opened once, to read where they stand, and left; the list is then
+// scrolled until the poll's row stands where one of them stood, and the point of the taps is inside both, in what
+// the list shows of the row: its box inside the scroller's, clear of a section's head that is kept at the
+// scroller's top. The long list has six questions above the poll's (ABOVE_ROWS), which hera does not hold and no
+// tap of the test touches, so that the list can be scrolled to bring the row there. And a question's row has its
+// options under its lines, each a button that answers at a tap: the first tap is the one that opens the row, so it
+// is aimed inside the row's own control, its lines, and the list is scrolled by that control's box.
 // Under the page's stopped clock the row is tapped there, and 150 ms of that clock later,
 // inside the item's wait, the same point is tapped again: the item's screen stands by then, the option stands
 // under the tap, and nothing is written. Once the wait has had its time one tap there answers, by the screen's
 // path, and the poll's session takes it.
-test("aDoubleTapOnALowRowAnswersNothing", async ({ fresh }, info) => {
+test("aDoubleTapOnAHighRowAnswersNothing", async ({ fresh }, info) => {
   test.skip(!info.project.name.endsWith("-phone"), "the phone projects: a finger, and the item's screen in the list's place");
   test.setTimeout(WAIT_TEST_MS);
   // The clock is the test's own from before the first page of the profile.
@@ -593,7 +619,8 @@ test("aDoubleTapOnALowRowAnswersNothing", async ({ fresh }, info) => {
     await backToTheStream(page);
     await expect(row).toBeVisible();
     // The list is scrolled until the middle of the row's own control stands at the middle of an option's place, or
-    // as near to it as the list goes; and the tap is aimed at the middle of what that control and that place share.
+    // as near to it as the list goes; and the tap is aimed at the middle of what that place shares with what the
+    // list shows of that control: its box inside the scroller's, under a section's head that is kept over it.
     let aim: { key: string; x: number; y: number } | null = null;
     const placed: unknown[] = [];
     for (const one of stand) {
@@ -603,7 +630,9 @@ test("aDoubleTapOnALowRowAnswersNothing", async ({ fresh }, info) => {
         const box = element.getBoundingClientRect();
         scroller.scrollTop += (box.top + box.bottom) / 2 - middle;
         const stands = element.getBoundingClientRect();
-        return { top: stands.top, bottom: stands.bottom };
+        // A head stands over a row's control only while it is kept at the scroller's top: in the list's flow the two are one after the other.
+        const heads = [...scroller.querySelectorAll(".run-head")].map((head) => head.getBoundingClientRect()).filter((head) => head.bottom > stands.top && head.top < stands.bottom);
+        return { top: Math.max(stands.top, scroller.getBoundingClientRect().top, ...heads.map((head) => head.bottom)), bottom: Math.min(stands.bottom, scroller.getBoundingClientRect().bottom) };
       }, (one.top + one.bottom) / 2);
       placed.push(now);
       const top = Math.max(now.top, one.top), bottom = Math.min(now.bottom, one.bottom);
@@ -1148,7 +1177,9 @@ test("aColdItemGoesBackToTheStreamInItsOwnEntry", async ({ fresh, guard, browser
     await page.keyboard.press("Escape");
     await inItsOwnEntry(were, "Escape");
 
-    // Review, at the end of the pass, which the list's filter holds to the polls: every move of the walk is the entry's own.
+    // The end of the pass, which the list's filter holds to the polls: every move of the walk is the entry's own. Until J126 a line
+    // stood at the end with a Review that went back in the entry; since John's word of 2026-12-03 ("If the inbox is empty, there
+    // should be no content on the right") the pane says nothing there, and the way back is the bar's.
     were = await cold();
     await onlyPolls(page);
     const end = page.getByTestId("end-line");
@@ -1158,10 +1189,11 @@ test("aColdItemGoesBackToTheStreamInItsOwnEntry", async ({ fresh, guard, browser
       await page.getByTestId("item-next").click();
       await expect(item).not.toHaveAttribute("data-item", at);
     }
-    await expect(end).toHaveText(/^End of stream/);
+    await expect(page.locator('[data-testid="item"][data-item], [data-testid="end-review"]')).toHaveCount(0);
+    await expect(end).toHaveCount(0);
     expect([await entries(), member(await state(), "item_id")], "the walk to the pass's end wrote no entry, and the entry gained no item").toEqual([were, undefined]);
-    await page.getByTestId("end-review").click();
-    await inItsOwnEntry(were, "Review");
+    await page.getByTestId("item-back").click();
+    await inItsOwnEntry(were, "the way back from the pass's end");
     await takeSelectReports(guard, browserName, 1);
   }
   expect(itemWrites(seen), "nothing was written to any item").toEqual([]);
@@ -1223,4 +1255,69 @@ test("aNewItemsDepthStartsAtItsOwn", async ({ fresh, guard, browserName }) => {
   }
   expect(itemWrites(seen), "nothing was written to any item").toEqual([]);
   await takeSelectReports(guard, browserName, 1);
+});
+
+// How long the page lets an item's screen stand beside an Inbox that lists nothing before it clears the pane (INBOX_ZERO_CLEAR_MS of src/ui/App.tsx).
+const ZERO_CLEAR_MS = 1_500;
+
+// John, 2026-12-03: "When I respond to everything in the inbox and its cleared out, there should be nothing showing in the pane on the right.
+// Instead, I keep seeing the last thing displayed there with no way to make it go away." Beside the list, an item's screen that still stands
+// once the Inbox has emptied under it gives way to the stream's own route, whose pane is empty (58b301de). As first served the page did that for
+// every item's route at an empty Inbox, so that with nothing waiting a row of the Read list, a chat from the Fleet or an item by its link was
+// taken from him 1.5 s after he opened it. A screen opened while the Inbox is already empty stands.
+//
+// The Inbox is emptied for this profile alone, and hera's items are left as they are: from `hidden.on` every item hera serves it is one a
+// conductor says, which is no row of the Inbox (J125), the ones the page already holds served again so.
+test("aScreenOpenedAtAnEmptyInboxStandsAndOneTheInboxEmptiedUnderIsCleared", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: the list beside the item");
+  test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
+  const hidden = { on: false }, known = new Map<string, Record<string, unknown>>();
+  const theirs = (item: Record<string, unknown>): Record<string, unknown> => ({ ...item, asker: { ...objectOf(item["asker"]), conductor: "director" } });
+  const json = (route: Route, status: number, body: unknown): Promise<void> => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+  await fresh.route("**/v1/sync*", async (route) => {
+    const response = await route.fetch();
+    if (!response.ok()) return route.fulfill({ response });
+    const sync = objectOf(await response.json()), next = Number(sync["next"]);
+    const events = (Array.isArray(sync["events"]) ? sync["events"] as unknown[] : []).map((one) => objectOf(one));
+    for (const event of events) if (event["type"] === "item") known.set(String(objectOf(event["data"])["id"]), objectOf(event["data"]));
+    if (!hidden.on) return json(route, response.status(), sync);
+    const brought = new Set(events.filter((event) => event["type"] === "item").map((event) => String(objectOf(event["data"])["id"])));
+    const own = events.map((event) => (event["type"] === "item" ? { ...event, data: theirs(objectOf(event["data"])) } : event));
+    const again = [...known.values()].filter((item) => !brought.has(String(item["id"])))
+      .map((item, place) => ({ seq: next + 1 + place, at: sync["server_time"], type: "item", data: { ...theirs(item), rev: Number(item["rev"]) + 1, seq: next + 1 + place, context: null } }));
+    return json(route, response.status(), { ...sync, events: [...own, ...again] });
+  });
+  await fresh.route("**/v1/items/*", async (route) => {
+    if (route.request().method() !== "GET" || !hidden.on) return route.continue();
+    const response = await route.fetch();
+    if (!response.ok()) return route.fulfill({ response });
+    const read = objectOf(await response.json());
+    return json(route, response.status(), read["item"] === undefined || read["item"] === null ? read : { ...read, item: theirs(objectOf(read["item"])) });
+  });
+  const { page } = await pairIn(fresh, uniqueName("zero"));
+  await openStream(page);
+  const item = page.getByTestId("item"), shown = page.locator('[data-testid="item"][data-item]');
+  const id = await openItem(page, "dev-menu");
+  const path = new URL(page.url()).pathname;
+  expect(path, "the item's own path").toMatch(ITEM_PATH);
+  await page.waitForTimeout(HAND_MS);
+
+  // The Inbox empties under the screen, by no press on the item: the pane is cleared, and the path is the stream's.
+  // The page asks hera anew when it comes back to the front.
+  hidden.on = true;
+  await setVisibility(page, "hidden");
+  await setVisibility(page, "visible");
+  // The Inbox counts no row, and says its word alone (J133); the rows that stood are rows of what was, until a fresh open (J117).
+  await expect(page.getByTestId("stream-title")).toHaveText("Inbox", { timeout: ROW_WAIT_MS });
+  await expect(page.locator('[data-testid="row"][data-was="' + id + '"]'), "the row of what was").toHaveCount(1);
+  await expect(page).toHaveURL(STREAM_URL);
+  await expect(shown, "no item is shown beside the list").toHaveCount(0);
+
+  // The same item by its link, opened while the Inbox lists nothing: it stands, well past the time the clearing takes.
+  await page.goto(path);
+  await expect(item).toHaveAttribute("data-item", id, { timeout: ROW_WAIT_MS });
+  await expect(page.getByTestId("stream-clear")).toBeVisible({ timeout: ROW_WAIT_MS });
+  await page.waitForTimeout(3 * ZERO_CLEAR_MS);
+  expect(new URL(page.url()).pathname, "the path, three clearing times on").toBe(path);
+  await expect(item).toHaveAttribute("data-item", id);
 });

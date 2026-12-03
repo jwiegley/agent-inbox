@@ -808,7 +808,9 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     expect(text).toContain("next: () => current?.next(),");
     // And in one pane a pass that ended at his act gives way to the list, by the way back, with no line of an end drawn meanwhile.
     expect(text).toContain("const leaves = props.single === true && view?.closedOut === true;\n  useLayoutEffect(() => {\n    if (leaves) page.current.onBack();\n  }, [leaves]);");
-    expect(text).toContain("{screen === null && endLine !== null && !leaves && (");
+    // Since J126 no line of an end is drawn in two panes either (John's word of 2026-12-03: "If the inbox is empty, there should be no content on the right").
+    expect(text).toContain("{NOTHING_AT_THE_END && screen === null && endLine !== null && !leaves && (");
+    expect(text).toContain("const NOTHING_AT_THE_END: boolean = false;");
     expect(text).not.toMatch(/NextRoom|band-next|next-room/);
     expect(sheet).not.toMatch(/item-next|5\.5rem/);
   });
@@ -1176,7 +1178,21 @@ describe("the frame's place for the item (3.2)", () => {
     expect(shell).toContain("const walked = useSignal<PassAt>(passAt({ tag: null, count: 0 }, route.peek(), route.peek(), false));");
     expect(shell).toContain("walked.value = passAt(walked.value, route.value, to, newPass);\n    route.value = to;\n    entry.value = cleanHistoryState(history.state);");
     expect(shell.match(/passAt\(/g)).toHaveLength(2);
-    expect(shell).toContain("const beganTag = walked.value.tag;\n  const passCount = walked.value.count;");
+    expect(shell).toContain("  const beganTag = walked.value.tag;\n");
+    expect(shell).toContain("  const passCount = walked.value.count;\n");
+    // Between the two stands the clearing of the pane at an empty Inbox (58b301de): beside the list only, on an item's route, once the Inbox lists
+    // nothing and no write of his is on its way or queued; never under a form's step, which the item's own model ends; after a wait, and not from
+    // under his typing; by the way to the stream's own route.
+    expect(shell).toContain("if (session === null || marksNow === null || layout.value === \"one\" || route.value.name !== \"item\" || streamListed !== 0 || !listedUnderIt.current) return undefined;\n"
+      + "    if (marksNow.sending.size > 0 || marksNow.queued.size > 0) return undefined;\n"
+      + "    if (frontId !== null && session.stored(frontId)?.form != null) return undefined;");
+    expect(shell).toContain("if (typing) timer = setTimeout(clear, INBOX_ZERO_CLEAR_MS);\n      else toStream();");
+    expect(shell).toContain("timer = setTimeout(clear, INBOX_ZERO_CLEAR_MS);\n    return () => clearTimeout(timer);");
+    expect(shell.match(/INBOX_ZERO_CLEAR_MS/g)).toHaveLength(3);
+    // And only where the Inbox listed something while this item's route stood: a screen opened at an empty Inbox, from the Read list, the Fleet or
+    // a link, is not taken from him (in the browser: aScreenOpenedAtAnEmptyInboxStandsAndOneTheInboxEmptiedUnderIsCleared of e2e/item.spec.ts).
+    expect(shell).toContain("const listedUnderIt = useRef(false);\n  if (route.value.name !== \"item\") listedUnderIt.current = false;\n"
+      + "  else if (streamListed !== null && streamListed > 0) listedUnderIt.current = true;");
     // The entry follows the pass: what it is owed and what it is replaced with are core's (passOwed and passStep), written by the one writer that replaces an entry,
     // and the route's tag follows with it, while the pass, and so the item's screen's model, stays.
     expect(shell).toContain("const owed = passOwed(route.value, entry.value, saidUnder(inFront.value, beganTag, passCount));");

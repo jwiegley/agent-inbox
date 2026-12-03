@@ -286,7 +286,10 @@ const AHEAD_MS = 3_600_000;
 // itself is one that was marked read and stands in no run, with an id, a
 // tag and a dedupe key of its own, numbered from 1, a `since` a second after
 // the one before it, and the digest that is its own by the client's own
-// function (C5.1). They are items of the host `hera`, which a gateway
+// function (C5.1). Each is said by its session alone: the sample's asker is
+// a conductor's, and what a steward or a conductor says is no row of the
+// Inbox since J125 (John's word of 2026-12-03), so a list made of the sample
+// as it is would be no longer than before. They are items of the host `hera`, which a gateway
 // without the fixture fleet reports as out of reach, their rows then
 // gathered under its group and not drawn: a test of them needs the fleet.
 // hera holds none of them, so a test sends no write for one. The function
@@ -309,6 +312,7 @@ export async function longStream(page: Page, rows: number, questions: number = 0
     const item = {
       ...sample, id: "page:" + number.padStart(32, "0"), tag: number.padStart(16, "0"), since: new Date(since + place * BETWEEN_ROWS_MS).toISOString(),
       native: { ...objectOf(sample["native"]), dedupe_key: number.padStart(64, "0") }, state: "open", stream: "rest", reason: null,
+      asker: { ...objectOf(sample["asker"]), conductor: null, steward: null },
     };
     return { ...item, display_digest: await digestOf({ item }) };
   }));

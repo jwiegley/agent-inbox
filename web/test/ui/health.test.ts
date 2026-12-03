@@ -439,7 +439,8 @@ describe("the freshness line as the control that opens Health (C10.2; the addend
     expect(shell.match(/<FreshnessLine /g)).toHaveLength(2);
     // A plain click is the page's, and goes to Health by the root's own push, with no load; any other is the browser's.
     expect(shell).toMatch(/const openHealth = \(event: MouseEvent\): void => \{\n\s+if \(!plainClick\(event\)\) return;\n\s+event\.preventDefault\(\);\n\s+push\(\{ name: "health" \}, \{ v: 1 \}\);\n\s+\};/);
-    expect(shell).toContain("badges={badges(counts, signalOf(app.alarms).value.length)}");
+    // The badge of Health is the alarms that stand, on a paired page and an unpaired one; the Inbox's, on a paired page, is how many items it lists (J126).
+    expect(shell).toContain("badges={session === null ? badges(counts, signalOf(app.alarms).value.length) : { ...badges(counts, signalOf(app.alarms).value.length), stream: streamListed ?? 0 }}");
     expect(shell).not.toContain("badges(counts, 0)");
   });
 });

@@ -42,6 +42,7 @@ import { decodeCounts } from "../../../src/core/wire/sync";
 import { T0 } from "../../support/keys";
 import { fixture } from "../../support/node";
 import { itemEvent } from "../../support/pages";
+import { listable } from "../../support/session";
 
 // T0 is 2026-11-07T22:20:05Z, the clock the samples are read at; 14:20:05 in Los Angeles.
 const LA = "America/Los_Angeles";
@@ -53,11 +54,14 @@ const BASIC = parseJson(fixture("stream-basic")) as { events: { seq: number; ite
 // The sample's items as a sync serves them, in the order of its events, its
 // answered poll out of the stream among them: each event's sample with the
 // event's seq as its own and no context, read by decodeEvent
-// (Fixtures.streamBasicItems).
+// (Fixtures.streamBasicItems). Each is taken as a row of the Inbox
+// (support/session.ts's `listable`): three of the eleven are none as the
+// sample serves them, since J123 and J125 (John's words of 2026-12-03), and
+// the pass walks what the Inbox lists.
 const ITEMS: readonly Item[] = BASIC.events.map((entry) => {
   const event = decodeEvent(parseJson(JSON.stringify(itemEvent(entry.seq, entry.item, { context: null }))));
   if (event.payload.type !== "item") throw new Error("the sample " + entry.item + " did not read as an item");
-  return event.payload.item;
+  return listable(event.payload.item);
 });
 
 // The sample's stream in its true order: the blocking run, clio's poll at its
@@ -330,7 +334,7 @@ describe("ItemPagerContractTests.swift", () => {
     const clear = walk(pager, { order: [poll] });
     expect(pager.hasEnded(clear)).toBe(true);
     expect(pager.due(clear)).toBeNull();
-    expect(lineOf(pager, clear, T0)).toBe("Stream clear \u00B7 synced 14:20:05");
+    expect(lineOf(pager, clear, T0)).toBe("Nothing waiting \u00B7 synced 14:20:05");
 
     // The flow has sent it, and it is sending: the pass stays ended.
     pager.settled(poll);
@@ -500,8 +504,8 @@ describe("ItemPagerContractTests.swift", () => {
     const empty = walk(pager, { order: [] });
     expect(pager.hasEnded(empty)).toBe(true);
     expect(lineOf(pager, empty, null)).toBeNull();
-    expect(lineOf(pager, empty, T0)).toBe("Stream clear \u00B7 synced 14:20:05");
-    expect(pager.endLine(empty, () => null, T0, "Europe/Zurich")).toBe("Stream clear \u00B7 synced 23:20:05");
+    expect(lineOf(pager, empty, T0)).toBe("Nothing waiting \u00B7 synced 14:20:05");
+    expect(pager.endLine(empty, () => null, T0, "Europe/Zurich")).toBe("Nothing waiting \u00B7 synced 23:20:05");
     // Something is left: the line needs no time.
     const left = walk(pager, { order: [clioPoll, clioNotice] });
     expect(lineOf(pager, left, null)).toBe("End of stream \u00B7 2 on clio");
@@ -518,7 +522,7 @@ describe("ItemPagerContractTests.swift", () => {
     pager.show(null);
     const empty = walk(pager, { order: [] });
     expect([pager.hasEnded(empty), lineOf(pager, empty, null)]).toEqual([true, null]);
-    expect(lineOf(pager, empty, T0 + 4_000)).toBe("Stream clear \u00B7 synced 14:20:09");
+    expect(lineOf(pager, empty, T0 + 4_000)).toBe("Nothing waiting \u00B7 synced 14:20:09");
     // While the pass goes on there is no line, whatever sync has ended.
     const going = new ItemPager(poll);
     expect(lineOf(going, walk(going, { order: [] }), T0)).toBeNull();

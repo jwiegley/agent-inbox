@@ -13,7 +13,10 @@ describe("the navigation's rules", () => {
   it("theTitleCarriesTheBadgeCount", () => {
     expect(titleCount({ unread: 44, blocking: 12, rest: 32, badge: 9, check: 1, unreachable: { clio: 11 } })).toBe(9);     // not the 44 unread
     expect(titleCount(null)).toBeNull();
-    expect(readText("src/ui/App.tsx")).toContain("pageTitle(titleCount(");
+    // Since J126 (John's word of 2026-12-03: "If the inbox is empty, there should be ... no badge") the gateway's count titles a page that
+    // has no session only; a paired page's title carries how many items its Inbox lists, and so does the Inbox's badge.
+    expect(readText("src/ui/App.tsx")).toContain("pageTitle(session === null ? titleCount(counts) : streamListed, positronOnScreen)");
+    expect(readText("src/ui/App.tsx")).toContain("stream: streamListed ?? 0 }");
     expect(readText("src/ui/App.tsx")).not.toMatch(/pageTitle\([^)]*unread/);
   });
 
