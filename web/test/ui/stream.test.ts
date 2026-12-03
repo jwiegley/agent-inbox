@@ -1480,10 +1480,11 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
 
   it("theScreenDrawsTheListAsItStandsAndOpensItAnewOnlyWhereThatIsOwed", () => {
     expect(text).toContain("const stable = useMemo(() => new StableStream(), [session]);");
-    expect(text.match(/stable\.reopen\(\);/g)).toHaveLength(3);
+    expect(text.match(/stable\.reopen\(\);/g)).toHaveLength(2);
     // The idle cover (the ruling of 2026-12-01): the purge of ten idle minutes, and no other, puts it in the list's place; it goes at his own press's
     // click, at a key of the list's, which does nothing else, and when the page is shown again; and while it stands the list draws it and no row.
-    expect(text).toContain("if (under.purges !== purges && session.idled && !hidden) idleCover.current = true;");
+    expect(text).toContain("const idlePurge = under.purges !== purges && session.idled && !hidden;");
+    expect(text).toContain("if (idlePurge) idleCover.current = true;");
     expect(text).toContain("if (under.hidden && !hidden) idleCover.current = false;");
     expect(text).toMatch(/const uncover = \(\): void => \{\n\s+if \(!idleCover\.current\) return;\n\s+idleCover\.current = false;\n\s+stable\.reopen\(\);\n\s+refreshed\.value \+= 1;/);
     expect(text).toMatch(/if \(idleCover\.current\) \{\n\s+uncover\(\);\n\s+return true;\n\s+\}/);
@@ -1491,7 +1492,14 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).not.toMatch(/onPointerDown=\{uncover\}/);
     expect(rules(readText("src/styles/stream.css")).filter((rule) => rule.selector.includes("stream-cover")).map((rule) => [rule.selector, rule.decls])).toEqual([
       [".stream-cover > .btn", { "min-height": "70vh", "justify-content": "center", "text-align": "center", "color": "var(--text-muted)" }]]);
-    expect(text).toMatch(/else if \(under\.filter !== view\.filter \|\| under\.purges !== purges \|\| \(under\.hidden && !hidden\)\) \{\n\s+stable\.reopen\(\);/);
+    // A fresh open is owed at a change of the filter, at a purge, and when the page is shown again. The purge of a page that is put away and that
+    // page shown again keep the list's rows drawn through it (stable.ts, `reopen(true)`): not a filter that changed, nor the idle purge with its
+    // cover, nor a page shown again under that cover.
+    expect(text).toMatch(/else if \(under\.filter !== view\.filter \|\| under\.purges !== purges \|\| \(under\.hidden && !hidden\)\) \{\n/);
+    expect(text).toContain("    const keeps = under.filter === view.filter && !idlePurge && !idleCover.current;\n    stable.reopen(keeps);");
+    expect(text.match(/stable\.reopen\(/g), "the three places a fresh open is asked for").toHaveLength(3);
+    // A row's menu and the key selection go with the list as it was drawn, though its rows stay: each is told in the drawing, and sets no cell there.
+    expect(text).toContain("    if (keeps) {\n      over.reopened();\n      selection.reopened();\n    }\n    if (idlePurge) idleCover.current = true;\n    if (under.hidden && !hidden) idleCover.current = false;");
     expect(text).toMatch(/const refresh = \(\): void => \{\n\s+stable\.reopen\(\);\n\s+refreshed\.value \+= 1;\n\s+list\.current\?\.closest\("\.scroll"\)\?\.scrollTo\(\{ top: 0 \}\);\n\s+\};/);
     expect(text).toContain('<Button variants={["quiet"]} testid="stream-refresh" onClick={refresh}>{L.refreshList}</Button>');
     // The list is taken in the drawing, by core's one function, with what only the screen knows: whether hera is heard, whether a row's text is on
@@ -1821,11 +1829,16 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toContain("const screen = streamScreen({");
     expect(text).toContain('<div class="stream" data-testid="stream" data-gathering={screen.gathering ? "true" : undefined} ref={list} onPointerDown={pressed} onPointerMove={seen} onContextMenu={menuAsked} onFocusIn={focusTaken}>');
     // J82: a section's heading says which section it is, and is found by it; the screen draws the sections of the one value in its order.
-    expect(text).toContain('<h2 class="run-head label" data-section={section} data-testid={"section-" + section}>');
-    expect(text).toContain('<section class="stream-run" key={section} data-section={section}>');
-    expect(text).toContain("{screen.sections.map(({ section, header, rows }) => {");
+    // The sections are one list, each section's head a row of it, keyed, over its rows: a row that a fresh open sorts into another
+    // section is moved, since it stays a child of the same list, where under a list of its section's own it was made anew.
+    expect(text).toContain('<li class="run-head label" key={"head:" + section} data-section={section} data-testid={"section-" + section}>');
+    expect(text).toContain('<ul class="stream-rows stream-list">\n        {screen.sections.flatMap(({ section, header, rows }) => {');
+    expect(text).toContain("            ...rows.map((row) => draw(row)),\n          ];");
+    expect(text).not.toMatch(/<section|stream-run/);
+    expect(text.match(/class="stream-rows/g), "the one list of the stream's rows").toHaveLength(1);
     expect(text).not.toMatch(/"run-" \+|data-run=/);
-    expect(text).toContain("if (rows.length === 0) return null;");
+    expect(text).toContain("if (rows.length === 0) return [];");
+    expect(readText("src/styles/stream.css")).toContain(".stream-list > .run-head > h2 {\n  font: inherit;\n}");
     expect(text).toContain("{screen.clear !== null && <EndLine line={screen.clear} />}");
     expect(text).toContain("row.scrollIntoView({ block: \"center\" });");
     expect(text).toContain("}, ARRIVED_FOR_MS);");

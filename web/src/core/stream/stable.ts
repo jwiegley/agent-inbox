@@ -47,6 +47,20 @@
 // is drawn and no longer; `reopen` lets go of every one, a Positron row's
 // text among them (C1.6), and keeps of a row only how many shapes it has
 // been drawn in.
+//
+// A fresh open of a list that stays drawn (`reopen(true)`; John's word of
+// 2026-12-02 on what flickers, and the coordinator's with it: "keep the
+// drawn rows through the reopen when a hidden page is shown again; no pass
+// through Loading"). The page that is put away, and the one shown again,
+// owe the list a fresh open, and the first drawing of a fresh open waits for
+// hera's word and for its rows' text. A list that drew nothing meanwhile
+// lost every row and made each anew a moment later. So such a list goes on
+// drawing the rows it has, each at its place and of its item as that stands
+// now, while it waits, for GATHER_MS at the most: a Positron row whose text
+// went at the purge is drawn of its first line alone (C1.6), and nothing new
+// is put at the end. Then the list is sorted anew in one drawing. A row that
+// stood is placed there whether its text is in hand or not: it is on the
+// list already, and its text comes into it where it stands.
 import type { Item } from "../wire/item";
 import { runOf, SECTIONS } from "./local";
 import type { LocalState, Run, Section } from "./local";
@@ -133,7 +147,7 @@ interface Placed { sections: { section: Section; keys: string[] }[]; appended: s
 const NOTHING: StableRows = { gathering: true, sections: [], appended: [] };
 
 export class StableStream {
-  // The order as placed; null from a reopen until the next taking that draws.
+  // The order as placed; null from a reopen that keeps no row until the next taking that draws.
   #placed: Placed | null = null;
   // What the last taking drew, by which the keys walk the list.
   #drawn: StableRows = NOTHING;
@@ -149,19 +163,28 @@ export class StableStream {
   readonly #shapes = new Map<string, { nth: number; shape: string | null }>();
   // The list's order by its items, as the last taking that drew had it (`places`).
   #places: readonly string[] = [];
+  // A fresh open is owed to a list that goes on drawing its rows until it is made (`reopen(true)`).
+  #owed = false;
 
   // The next taking is a fresh open: the list is sorted anew, and every row
-  // kept as it was drawn is let go of.
-  reopen(): void {
-    this.#placed = null;
-    this.#drawn = NOTHING;
+  // kept as it was drawn is let go of. With `keep`, a list that has an order
+  // goes on drawing its rows where they stand until the fresh open can be
+  // made, and is sorted anew then (the head of this file); one that has none
+  // gathers, as without it.
+  reopen(keep = false): void {
+    if (keep && this.#placed !== null) this.#owed = true;
+    else {
+      this.#placed = null;
+      this.#drawn = NOTHING;
+      this.#owed = false;
+    }
     this.#askedAt = null;
     this.#firstSeen.clear();
     this.#last.clear();
     for (const counted of this.#shapes.values()) counted.shape = null;
   }
 
-  // Whether the list has an order: false from a reopen until a taking has drawn it.
+  // Whether the list has an order: false from a reopen until a taking has drawn it, and true through one that keeps its rows.
   get drawn(): boolean {
     return this.#placed !== null;
   }
@@ -172,13 +195,18 @@ export class StableStream {
   // puts what is new at the end.
   take(input: StableInput): StableRows {
     const now = current(input);
-    if (this.#placed === null) {
+    if (this.#placed === null || this.#owed) {
       this.#askedAt ??= input.nowMs;
       const waited = !(input.nowMs - this.#askedAt < GATHER_MS) || input.nowMs < this.#askedAt;
       const whole = input.settled && [...now.rows.values()].every((row) => row.type !== "item" || input.ready(row.item));
-      if (!whole && !waited) return NOTHING;
-      this.#placed = this.#place(now, input);
-      this.#askedAt = null;
+      if (whole || waited) {
+        // The rows that stand, of a list that stayed drawn, keep a place whether they are whole or not.
+        const stood = this.#placed === null ? [] : [...this.#placed.sections.flatMap((one) => one.keys), ...this.#placed.appended];
+        this.#placed = this.#place(now, input, new Set(stood));
+        this.#askedAt = null;
+        this.#owed = false;
+      } else if (this.#placed === null) return NOTHING;
+      // Else the list as it stood, meanwhile: its rows where they are, and nothing new at its end.
     } else this.#follow(this.#placed, now, input);
     const placed = this.#placed;
     const draw = (keys: readonly string[]): Slot[] => keys.flatMap((key) => {
@@ -214,7 +242,7 @@ export class StableStream {
   // the list until it is whole. null while nothing waits.
   waitsFor(nowMs: number): number | null {
     const waits: number[] = [];
-    if (this.#placed === null && this.#askedAt !== null) waits.push(this.#askedAt + GATHER_MS - nowMs);
+    if ((this.#placed === null || this.#owed) && this.#askedAt !== null) waits.push(this.#askedAt + GATHER_MS - nowMs);
     for (const seen of this.#firstSeen.values()) waits.push(seen + READY_WAIT_MS - nowMs);
     if (waits.length === 0) return null;
     return Math.max(1, Math.min(...waits));
@@ -303,13 +331,14 @@ export class StableStream {
 
   // The model's rows as they stand, each section's in its order: the fresh
   // open. A row that is not whole yet is left out, and comes at the end
-  // once it is (#follow).
-  #place(now: Current, input: StableInput): Placed {
+  // once it is (#follow); but one of `stood`, the rows of a list that stayed
+  // drawn, is placed as it is, since it is drawn already.
+  #place(now: Current, input: StableInput, stood: ReadonlySet<string>): Placed {
     const sections: { section: Section; keys: string[] }[] = [];
     for (const section of SECTIONS) {
       const keys = now.order[section].filter((key) => {
         const row = now.rows.get(key);
-        return row !== undefined && (row.type !== "item" || this.#mayDraw(row.item, input));
+        return row !== undefined && (row.type !== "item" || stood.has(key) || this.#mayDraw(row.item, input));
       });
       if (keys.length > 0) sections.push({ section, keys });
     }

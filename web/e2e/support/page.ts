@@ -487,11 +487,14 @@ export function row(page: Page, title: string, kinds?: readonly string[]): Locat
 // rows went with the old fleet's store, and each stands until it is answered,
 // marked or withdrawn. Such a card is older than anything the new fleet asks,
 // and an answer to it is refused, Not sent, with nothing typed into the pane.
+const UNDER_NEW = '[data-testid="section-new"]';
 export function question(page: Page, title: string): Locator {
   const named = page.getByTestId("row-title").and(page.getByText(title, { exact: true }));
   const kinds = ":is(" + QUESTION_KINDS.map((kind) => '[data-kind="' + kind + '"]').join(", ") + ")";
-  const sorted = page.locator('section:not([data-section="new"]) [data-testid="row"]' + kinds).filter({ has: named }).first();
-  const came = page.locator('section[data-section="new"] [data-testid="row"]' + kinds).filter({ has: named });
+  // The list is one list, each section's head a row of it over its rows: a row under NEW is one after NEW's head, or in a group after it.
+  const row = '[data-testid="row"]' + kinds;
+  const sorted = page.locator(row + ":not(" + UNDER_NEW + " ~ *, " + UNDER_NEW + " ~ * *)").filter({ has: named }).first();
+  const came = page.locator(UNDER_NEW + " ~ " + row + ", " + UNDER_NEW + " ~ li " + row).filter({ has: named });
   // NEW stands after every section, so the last of the two together is the last under NEW where there is one.
   return sorted.or(came).last();
 }
@@ -499,7 +502,12 @@ export function question(page: Page, title: string): Locator {
 // The section a row of the list stands in: `questions`, `chats`, `notices`,
 // or `new` for one that came while the list was shown (J91).
 export function sectionOf(found: Locator): Promise<string | null> {
-  return found.evaluate((one) => one.closest("section")?.getAttribute("data-section") ?? null);
+  return found.evaluate((one) => {
+    // The list is one list, each section's head a row of it: a row's section is that of the last head before it.
+    let at = one.closest(".stream-list > li");
+    while (at !== null && !at.classList.contains("run-head")) at = at.previousElementSibling;
+    return at?.getAttribute("data-section") ?? null;
+  });
 }
 
 // John's own Refresh (J91): the list is drawn anew, sorted into its
@@ -507,7 +515,7 @@ export function sectionOf(found: Locator): Promise<string | null> {
 // it to go: a row John has dealt with is gone at his press (J100).
 export async function refreshList(page: Page): Promise<void> {
   await page.getByTestId("stream-refresh").click();
-  await expect(page.locator('section[data-section="new"]')).toHaveCount(0);
+  await expect(page.getByTestId("section-new")).toHaveCount(0);
 }
 
 // Where a row's own control is pressed: at its start. Under a pointer that

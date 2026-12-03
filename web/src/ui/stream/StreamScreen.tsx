@@ -14,7 +14,8 @@
 //   comes at the end. The screen asks it for a fresh open at John's own
 //   Refresh, at a change of the filter, when the page is shown again after
 //   it was hidden, and at a purge; and takes of it again once a wait of its
-//   own has had its time;
+//   own has had its time. A page put away and shown again keeps its rows
+//   drawn through that fresh open;
 // - which unreachable hosts' groups John has opened, each shut at first;
 // - which pointers are down on the list (stream/pointers.ts), for the swipe
 //   and the list's stillness;
@@ -257,8 +258,22 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   const under = openedUnder.current;
   if (under === null || under.stable !== stable) openedUnder.current = { stable, filter: view.filter, purges, hidden };
   else if (under.filter !== view.filter || under.purges !== purges || (under.hidden && !hidden)) {
-    stable.reopen();
-    if (under.purges !== purges && session.idled && !hidden) idleCover.current = true;
+    // The purge of a page that is put away, and that page shown again, are
+    // fresh opens of a list that stays drawn (stable.ts, `reopen(true)`): its
+    // rows stand, a Positron row of its first line alone, until hera has been
+    // heard and the list is sorted anew, and no row is made a second time.
+    // A filter that changed, and the purge of ten idle minutes with what
+    // comes of it, let go of every row; so does a page shown again under
+    // the idle cover, which had none.
+    const idlePurge = under.purges !== purges && session.idled && !hidden;
+    const keeps = under.filter === view.filter && !idlePurge && !idleCover.current;
+    stable.reopen(keeps);
+    // A row's menu and the key selection are of the list as it was drawn, and go with it though its rows stay.
+    if (keeps) {
+      over.reopened();
+      selection.reopened();
+    }
+    if (idlePurge) idleCover.current = true;
     if (under.hidden && !hidden) idleCover.current = false;
     openedUnder.current = { stable, filter: view.filter, purges, hidden };
   } else under.hidden = hidden;
@@ -827,20 +842,25 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
         {filtering && <FilterSheet layout={layout} choices={filterChoices(stream.unfiltered)} filter={view.filter} onChange={(filter) => stream.setFilter(filter)} onDone={shut} />}
       </div>
       {screen.filterBar !== null && <FilterBar line={screen.filterBar} onClear={() => stream.setFilter(null)} />}
-      {screen.sections.map(({ section, header, rows }) => {
-        // A section with no row has no header.
-        if (rows.length === 0) return null;
-        const parts = headerParts(header);
-        return (
-          <section class="stream-run" key={section} data-section={section}>
-            <h2 class="run-head label" data-section={section} data-testid={"section-" + section}>
-              {parts.words}
-              {parts.count !== null && <span class="run-head-count">{parts.count}</span>}
-            </h2>
-            <ul class="stream-rows">{rows.map((row) => draw(row))}</ul>
-          </section>
-        );
-      })}
+      {/* One list for every section, each section's head a row of it over its rows: a row that a fresh open
+          sorts into another section, as one under NEW into its own, is then moved, where under a list of its
+          section's own it was taken away and made anew (the flicker probe of 2026-12-02). */}
+      <ul class="stream-rows stream-list">
+        {screen.sections.flatMap(({ section, header, rows }) => {
+          // A section with no row has no header.
+          if (rows.length === 0) return [];
+          const parts = headerParts(header);
+          return [
+            <li class="run-head label" key={"head:" + section} data-section={section} data-testid={"section-" + section}>
+              <h2>
+                {parts.words}
+                {parts.count !== null && <span class="run-head-count">{parts.count}</span>}
+              </h2>
+            </li>,
+            ...rows.map((row) => draw(row)),
+          ];
+        })}
+      </ul>
       {screen.gathering && <p class="empty" data-testid="stream-gathering">{L.gatheringList}</p>}
       {screen.clear !== null && <EndLine line={screen.clear} />}
       {reviewing && <ReviewSheet flow={session.flow} lines={local.reviewLines} onClose={shut} />}

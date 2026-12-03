@@ -138,9 +138,12 @@ async function within(inner: Locator, outer: Locator): Promise<boolean> {
 
 // The ids of the rows the list draws, in the order drawn, each with the section it stands in.
 function drawn(page: Page): Promise<{ id: string; section: string }[]> {
-  return page.evaluate(() => [...document.querySelectorAll('[data-testid="row"]')].map((el) => ({
-    id: el.getAttribute("data-item") ?? "", section: el.closest("section")?.getAttribute("data-section") ?? "",
-  })));
+  return page.evaluate(() => [...document.querySelectorAll('[data-testid="row"]')].map((el) => {
+    // The list is one list, each section's head a row of it: a row's section is that of the last head before it.
+    let at = el.closest(".stream-list > li");
+    while (at !== null && !at.classList.contains("run-head")) at = at.previousElementSibling;
+    return { id: el.getAttribute("data-item") ?? "", section: at?.getAttribute("data-section") ?? "" };
+  }));
 }
 
 // The boxes of `all` that are the list's own controls, and those of the rows that stand above the row of the item `id`: what stays where it is
@@ -658,7 +661,7 @@ test("aQuestionThatChangedReadsItsNewWordsWhereItStands", async ({ fresh }) => {
     await expect(rowOf(page, id).getByTestId("row-line"), "the row reads the second step's words").not.toHaveText(firstStep ?? "", { timeout: ROW_WAIT_MS });
     const now = await drawn(page);
     expect(now.filter((row) => row.id === id), "one row of the item, in the section it stood in").toEqual([was]);
-    await expect(page.locator('section[data-section="new"] [data-testid="row"][data-item="' + id + '"]'), "nothing came to the list's end for it").toHaveCount(0);
+    await expect(page.locator('[data-testid="section-new"] ~ [data-testid="row"][data-item="' + id + '"]'), "nothing came to the list's end for it").toHaveCount(0);
     const after = await boxes(page);
     expect(moved(stays, after), "the rows above it, and the list's head, once the question changed").toEqual([]);
     expect([after["row " + id + " #1"]?.x, after["row " + id + " #1"]?.y], "the row stands where it stood").toEqual([before["row " + id + " #1"]?.x, before["row " + id + " #1"]?.y]);

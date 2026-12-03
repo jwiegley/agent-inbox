@@ -93,6 +93,30 @@ describe("the stream's selection and its keys (section 8)", () => {
     expect(sel.selected.get()).toBeNull();
   });
 
+  // A list opened anew with its rows kept (stable.ts, `reopen(true)`): the selection is of the list as it was drawn, and goes with it,
+  // when it is next followed and not as the open is told, which is inside a drawing. One made after that stays.
+  it("theSelectionGoesWithAListOpenedAnewThoughItsRowStays", () => {
+    const poll = item("c17-poll"), permission = item("d3-permission"), notice = item("notice-stall");
+    const { model } = modelOf([poll, permission, notice]);
+    const sel = new StreamSelection(), none = new Set<string>();
+    sel.selected.set(PERMISSION);
+    sel.follow(model, none, still);
+    sel.reopened();
+    expect(sel.selected.get(), "nothing is set as the open is told").toBe(PERMISSION);
+    sel.follow(model, none, still);
+    expect(sel.selected.get()).toBeNull();
+    sel.selected.set(PERMISSION);
+    sel.follow(model, none, still);
+    expect(sel.selected.get()).toBe(PERMISSION);
+    // Told while nothing is selected, it clears nothing that is selected afterwards.
+    sel.selected.set(null);
+    sel.reopened();
+    sel.follow(model, none, still);
+    sel.selected.set(PERMISSION);
+    sel.follow(model, none, still);
+    expect(sel.selected.get()).toBe(PERMISSION);
+  });
+
   // J and K walk the rows the keys move through and stop at either end: a
   // press past an end does nothing, and the selection stays where it was.
   it("theSelectionMovesThroughTheRowsAndStopsAtEitherEnd", () => {
