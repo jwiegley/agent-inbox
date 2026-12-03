@@ -104,6 +104,19 @@ export function clearOfItsFoot(box: Span, room: number): Span {
   return { top: box.top, bottom: box.bottom - (room > 0 ? room : 0) };
 }
 
+// Where a row's menu hangs, by its box as it hangs under its row's buttons,
+// `below`, and the scroller's box less the room at its foot, `box`: under
+// them while it has room there, within a pixel; above them where it has
+// none under and its box as it would hang above, `above`, begins within the
+// scroller's box; and under them where it is cut either way, since the list
+// scrolls down to a menu that hangs under its row and never up past its own
+// top. `above` is asked only where the menu is cut under, since the page
+// lays itself out to answer. A measure that is no number moves nothing.
+export function menuHangs(below: Span, above: () => Span, box: Span): "below" | "above" {
+  if (!(below.bottom > box.bottom + EDGE)) return "below";
+  return above().top >= box.top - EDGE ? "above" : "below";
+}
+
 // The id of the item whose row reads as selected, one row at most: the row
 // of the item the detail shows, `shown`, while it shows one, since the keys
 // are then that item's screen's; otherwise the keys' own row, `keyed`.

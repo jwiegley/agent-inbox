@@ -282,6 +282,15 @@
   inset-inline-end: var(--s-5);
 }
 
+/* Where the list's scroller would cut it at its foot, it hangs above those
+   buttons instead, its foot at their top: the screen says so before the
+   menu is first painted (RowMenu.tsx's placeRowMenu), and the list is not
+   scrolled to show it. */
+.row > .menu[data-place="above"] {
+  top: auto;
+  bottom: calc(100% - var(--s-4));
+}
+
 /* The review of the answers not sent: each answer under its title, with its
    two acts side by side under it. */
 .stream-review-list {

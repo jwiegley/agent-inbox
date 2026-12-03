@@ -100,6 +100,7 @@ import { Group } from "./Group";
 import { ReviewRow } from "./ReviewRow";
 import { ReviewSheet } from "./ReviewSheet";
 import { rowControls } from "./Row";
+import { placeRowMenu } from "./RowMenu";
 import { SwipeRow } from "./SwipeRow";
 import type { SwipeSlot } from "./SwipeRow";
 
@@ -739,6 +740,8 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // painted, a frame after the shut, and a row that a key gave the focus in
   // that frame keeps it, as does a control that was pressed to shut a panel.
   const what = menuId !== null ? "menu:" + menuId : filtering ? (standsAsSheet("filter", layout) ? "sheet" : "panel") : reviewing ? "sheet" : null;
+  // A row's menu is hung where it has room, before it is painted (RowMenu.tsx's placeRowMenu).
+  useLayoutEffect(() => placeRowMenu(list.current), [what]);
   useEffect(() => {
     if (what === null) {
       if (focusGoesBack(focusAtShut(document.activeElement, document.body))) opener.current?.focus();

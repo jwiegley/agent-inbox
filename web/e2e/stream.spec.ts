@@ -3397,3 +3397,76 @@ test("theRowALinkBroughtThePageToIsInViewInTheListsFirstFrame", async ({ fresh }
     await end();
   }
 });
+
+// A row's menu with no room under its row (the polish wave's audit 2, row 1; `menuHangs` of
+// src/core/stream/selection.ts, `placeRowMenu` of src/ui/stream/RowMenu.tsx): in a long list scrolled to its end,
+// the menu of the last row would hang below the scroller's foot, where the list cuts it. It hangs above the row's
+// buttons instead, whole within the scroller's box, and opening it scrolls the list by nothing and makes it no
+// longer; and so by a right click, with a mouse. The menu of the list's first row, which has room, hangs under
+// its row as before. On a phone the menu is opened by the More a swipe from the row's end leaves.
+test("aRowsMenuWithNoRoomUnderItHangsAboveItsRow", async ({ fresh }, info) => {
+  test.setTimeout(STILLNESS_TEST_MS);
+  const phone = info.project.name.endsWith("-phone");
+  const { page } = await pairIn(fresh, uniqueName("hangs"));
+  const end = await longStream(page, LONG_ROWS);
+  try {
+    await openStream(page);
+    const rows = page.getByTestId("row"), scroller = scrollerOf(page);
+    await expect.poll(() => rows.count(), { message: "the rows of the long list", timeout: ROW_WAIT_MS }).toBeGreaterThanOrEqual(LONG_ROWS);
+    await waitedOut(page, LIST_SETTLE_MS);
+    // The menu of `row`, opened by its More: under a pointer that hovers, or left by a swipe from the row's end.
+    const openMenu = async (row: Locator): Promise<void> => {
+      if (phone) {
+        const box = await row.boundingBox();
+        if (box === null) throw new Error("the row is not drawn");
+        // Past one button's width (SWIPE_BUTTON_PX of src/core/stream/swipe.ts), so that the lift leaves the buttons showing.
+        const lift = await swipe(row, box.x + box.width - 40, -96);
+        await lift();
+        await row.getByTestId("swipe-more").tap();
+      } else {
+        await row.hover();
+        await row.getByTestId("row-more").click();
+      }
+      await expect(row.getByTestId("row-menu")).toBeVisible();
+    };
+    // Where the open menu stands against its scroller's box, and where the scroller stands.
+    const stands = (): Promise<{ place: string | null; cutBelow: number; cutAbove: number; top: number; height: number }> => page.getByTestId("row-menu").evaluate((menu) => {
+      const box = menu.closest(".scroll");
+      if (box === null) throw new Error("the menu stands in no scroller");
+      const own = menu.getBoundingClientRect(), frame = box.getBoundingClientRect();
+      return { place: menu.getAttribute("data-place"), cutBelow: Math.max(0, own.bottom - frame.bottom), cutAbove: Math.max(0, frame.top - own.top), top: box.scrollTop, height: box.scrollHeight };
+    });
+    const scrolled = (): Promise<{ top: number; height: number }> => scroller.evaluate((one) => ({ top: one.scrollTop, height: one.scrollHeight }));
+
+    // The last row, at the list's end: its menu hangs above it, whole, and the list neither moved nor grew.
+    expect(await toTheListsEnd(page), "how far the list is scrolled at its end").toBeGreaterThan(0);
+    const before = await scrolled();
+    await openMenu(rows.last());
+    const low = await stands();
+    expect(low, "the last row's menu, of " + JSON.stringify(before)).toEqual({ place: "above", cutBelow: 0, cutAbove: 0, top: before.top, height: before.height });
+    await expect(rows.last().getByTestId("row-menu")).toBeInViewport({ ratio: 1 });
+    if (!phone) {
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("row-menu")).toHaveCount(0);
+      // And by a right click on the row.
+      await rows.last().getByTestId("row-open").click({ button: "right", position: ROW_START });
+      await expect(rows.last().getByTestId("row-menu")).toBeVisible();
+      expect(await stands(), "the last row's menu by a right click").toEqual({ place: "above", cutBelow: 0, cutAbove: 0, top: before.top, height: before.height });
+      await page.keyboard.press("Escape");
+    } else {
+      // A touch away from the menu shuts it.
+      const lift = await holdPointer(page, page.getByTestId("stream-refresh"), true);
+      await lift();
+    }
+    await expect(page.getByTestId("row-menu")).toHaveCount(0);
+
+    // The first row, at the list's top: its menu has room under it, and hangs there.
+    await scroller.evaluate((one) => { one.scrollTop = 0; });
+    await expect.poll(() => scroller.evaluate((one) => one.scrollTop)).toBe(0);
+    await openMenu(rows.first());
+    const high = await stands();
+    expect({ place: high.place, cutBelow: high.cutBelow, top: high.top }, "the first row's menu").toEqual({ place: null, cutBelow: 0, top: 0 });
+  } finally {
+    await end();
+  }
+});
