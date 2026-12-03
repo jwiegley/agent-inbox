@@ -208,8 +208,9 @@ describe("what scrolls: the header, the context and the Options block (S6.2)", (
     expect([declsOf(".item-top"), declsOf(".item-scroll > .item-top"), declsOf(".item-top > *"), declsOf(".item-top > * + *"), declsOf(".item-top > .item-ask"), declsOf(".item-scroll > .item-top + .panel")])
       .toEqual([{ "flex": "none", "padding": "var(--s-5) var(--s-6) 0" }, { "padding": "0" }, { "max-width": "var(--measure)" }, { "margin-top": "var(--s-3)" }, { "margin-block": "0" },
         { "margin-top": "var(--s-3)" }]);
-    // While the context is behind the panel the grid has no row for that part, and it is behind with the rest.
-    expect(declsOf('.item[data-context-behind="true"] > .item-top')).toEqual({ "display": "none" });
+    // While the context is behind the panel that part says its row in the pane's grid, the second, which an item's page keeps no freshness
+    // line's room in (J116): the question and the header's lines stand over the answers in a short window too.
+    expect(declsOf('.item[data-context-behind="true"] > .item-top')).toEqual({ "grid-row": "2" });
     for (const scrolls of ["overflow", "overflow-y", "max-height", "height"]) expect(declsOf(".item-scroll > .panel")?.[scrolls], scrolls).toBeUndefined();
     // The pinned panel is never taller than the pane under the bar and the freshness line's room and over the foot band: a ceiling
     // for the drawing before the heights are read, which an item that fits never meets. The band's room in that sum is the band's

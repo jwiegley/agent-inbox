@@ -98,11 +98,14 @@
   margin-block: 0;
 }
 
-/* While the context is behind the panel (below), the panel has the pane,
-   and the question and the header's lines are behind it with the rest: the
-   grid has no row for them. */
+/* While the context is behind the panel (below), the pane is a grid whose
+   parts say their rows, and this part says its own: the second, under the
+   bar and over the panel, which is the row of the freshness line's room,
+   and an item's page has no such room (J116: the line is in its bar). So
+   the order is the same in a short window: the question, the header's
+   lines, the answers. */
 .item[data-context-behind="true"] > .item-top {
-  display: none;
+  grid-row: 2;
 }
 
 /* An item that fits keeps its panel pinned over what scrolls. The pinned
