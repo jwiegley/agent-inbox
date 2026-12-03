@@ -319,7 +319,9 @@ test("everyControlHasANameOnEveryScreen", async ({ page, guard, browserName }, i
       const title = await menu.getByTestId("row-title").textContent();
       expect(title).toBe(MENU);
       expect(await menu.getByTestId("row-open").getAttribute("aria-label"), "the name of the row's own control").toContain(title);
-      await expect(page.getByTestId("strip")).toHaveAttribute("aria-live", "polite");
+      // The strip's role makes it a region that speaks politely; it says no `aria-live` besides (src/ui/item/Strip.tsx).
+      await expect(page.getByTestId("strip")).toHaveAttribute("role", "status");
+      await expect(page.getByTestId("strip")).not.toHaveAttribute("aria-live");
     }
     expect(await unnamedControls(page), "the controls of the screen `" + one.name + "` that have no name").toEqual([]);
     swept.push(one.name);
