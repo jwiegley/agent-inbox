@@ -8,7 +8,10 @@
 //
 // The field keeps what was typed or pasted, a line break and a text past
 // 300 characters among them: Send refuses such a condition with the line
-// that says why, under the field, and nothing is cut. Cmd-Return and
+// that says why, under the field, and nothing is cut. Return in the field
+// sends, as a press on Send does (John's J115, of 2026-12-02;
+// returnSends.ts), and does nothing while Send waits for a letter;
+// Shift-Return is a line break, which Send refuses. Cmd-Return and
 // Ctrl-Return send, from anywhere in the sheet, on a letter as in the field,
 // by the page's one key listener (ui/keys.ts); Escape and Cancel close the
 // sheet. A question pinned over a chat and a detail's panel open the same
@@ -34,6 +37,7 @@ import { signalOf } from "../cells";
 import { Button } from "../look/Button";
 import type { Busy } from "../look/Button";
 import { describedBy, ReasonRoom } from "../look/Reason";
+import { returnStep } from "./returnSends";
 import { Sheet } from "./Sheet";
 
 // The id of the line under the letters that says why Send cannot be pressed.
@@ -53,7 +57,7 @@ export interface ConditionSheetProps {
   // The controls under the sheet wait, and Send with them: over a pinned question and over a detail's panel, for the settle time after what
   // they stand in moved, and while a write of that screen's is under way. An item's own screen says nothing here.
   waits?: Busy;
-  // Send. Cmd-Return and Ctrl-Return are the page's key listener's, which asks the screen for the same.
+  // Send: the button's press, and Return in the field. Cmd-Return and Ctrl-Return are the page's key listener's, which asks the screen for the same.
   onSend: () => void;
   // Cancel, Escape, the scrim and the close button.
   onCancel: () => void;
@@ -64,6 +68,14 @@ export function ConditionSheet({ sheet, question, options, opener, waits, onSend
   const letters = options.filter((option) => option.enabled);
   // Why Send cannot be pressed: no letter is chosen yet (the polish wave's audit 2, row 7).
   const why = state.letter === null ? L.chooseALetter : null;
+  // Whether the Send button can be pressed in this drawing, by which Return in the field sends or does nothing (returnSends.ts).
+  const canSend = state.letter !== null && !state.sending && (waits ?? false) === false;
+  const keyed = (event: KeyboardEvent): void => {
+    const step = returnStep(event, canSend);
+    if (step === "leave") return;
+    event.preventDefault();
+    if (step === "send") onSend();
+  };
   const typed = (event: Event): void => {
     const field = event.currentTarget;
     if (!(field instanceof HTMLTextAreaElement)) return;
@@ -100,7 +112,8 @@ export function ConditionSheet({ sheet, question, options, opener, waits, onSend
         <div class="item-sheet-field">
           <label class="field-label" for="sheet-text-condition">{L.condition}</label>
           <textarea class="field" id="sheet-text-condition" data-testid="sheet-text" autocomplete="off" rows={2} value={state.text} readOnly={state.sending}
-            aria-describedby={state.line !== null ? LINE_ID : undefined} aria-invalid={state.line !== null ? "true" : undefined} aria-busy={state.sending ? "true" : undefined} onInput={typed} />
+            aria-describedby={state.line !== null ? LINE_ID : undefined} aria-invalid={state.line !== null ? "true" : undefined} aria-busy={state.sending ? "true" : undefined}
+            enterkeyhint="send" onKeyDown={keyed} onInput={typed} />
           {/* Why a Send was refused: in a region that stands in the sheet from the start, so that a reader of the page hears the line as it comes into
               it, and the field names the line as what says more of it (the polish wave's audit 2, row 12). */}
           <div role="status">

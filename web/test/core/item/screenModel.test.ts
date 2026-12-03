@@ -924,6 +924,26 @@ describe("the item screen's model: this client's own", () => {
       [POLL, "read", null, null], [PERMISSION, "skipped", null, null], [NOTICE, "left", null, null], [NOTICE, "left", null, null], [NOTICE, "left", null, null]]);
   });
 
+  // J104 takes the screen on at a press that the flow took. A press the flow refuses at the tap makes no write: a risky item while hera
+  // is not reachable is answered when it is (C11.1's `risky_outbox`). The item is in the list still, and the screen stays on it under
+  // the strip's line, where it went on to the next item and left him to find his way back (outbox.spec's aRiskyAnswerOfflineIsRefusedAtTheTap).
+  it("aPressTheFlowRefusesAtTheTapLeavesTheScreenOnItsItem", async () => {
+    const m = await opened(PERMISSION);
+    session.connectionChanged("backoff", CONNECTION);
+    live = false;
+    m.refresh();
+    expect(await m.tapOption("1")).toEqual({ type: "refused", line: "Offline: answer it when hera is reachable." });
+    expect([m.view.get().id, posts(), session.flow.marks.get().queued.size]).toEqual([PERMISSION, [], 0]);
+    // hera is heard again: the same press answers, and the screen goes on at it.
+    session.connectionChanged("live", CONNECTION);
+    live = true;
+    m.refresh();
+    f.on("POST", wholeOf(PERMISSION) + "/answer", { status: 202, json: { ...ACCEPTED, target: PERMISSION } });
+    const answering = m.tapOption("1");
+    expect(m.view.get().id, "the screen goes on at the press").toBe(NOTICE);
+    expect((await answering)!.type).toBe("held");
+  });
+
   // A tap answers a risky item under its hold, with no arming (S6.7); a key not on the bar, and a bar with no options, answer nothing.
   it("aTapAnswersARiskyItemAndNothingAnswersWhatTheBarDoesNotOffer", async () => {
     const m = await opened(PERMISSION);

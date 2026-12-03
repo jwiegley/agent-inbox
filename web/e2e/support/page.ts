@@ -424,7 +424,13 @@ export async function stopClock(page: Page): Promise<void> {
 }
 
 // The stopped clock of the page moved on by `ms`, its timers that fall due run; it stands again after.
+//
+// One thing of the page runs by no clock of the page's: the list closing up after a row that left by his own
+// press (J114, src/ui/look/slide.ts), an animation the engine times itself, SLIDE_MS long, on whose way a row
+// takes no pointer. Under a clock that runs it is over well inside the shortest wait a test lets pass here, the
+// list's settle time; so it is waited out first, by the engine's time, and the time let pass holds it as it would.
 export async function letPass(page: Page, ms: number): Promise<void> {
+  await expect.poll(() => page.evaluate(() => (document.querySelector('[data-testid="stream"]')?.getAnimations({ subtree: true }) ?? []).filter((one) => one.constructor === Animation).length), { intervals: [25] }).toBe(0);
   await page.clock.runFor(ms);
 }
 

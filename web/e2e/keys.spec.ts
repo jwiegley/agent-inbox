@@ -58,8 +58,8 @@ import { openSessionChat, ownDevice } from "./support/chat";
 import { readEnv } from "./support/env";
 import { openForm } from "./support/fleet";
 import { lastFleet, noteFleet, openFleet, openSession } from "./support/fleetPage";
-import { ACT_WAIT_MS, HAND_MS, HOLD_S, itemWrites, letPass, member, open, openItem, openStream, question, ROW_START, ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS, stopClock,
-  waitedOut, watch, WRITE_WAIT_MS } from "./support/page";
+import { ACT_WAIT_MS, HAND_MS, HOLD_S, itemWrites, letPass, member, onlyQuestions, open, openItem, openStream, question, ROW_START, ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS, stopClock,
+  takeSelectReports, waitedOut, watch, WRITE_WAIT_MS } from "./support/page";
 import { holdBack } from "./support/parity";
 
 // The sessions of the fleet whose questions the tests select, open and reply to, by their titles.
@@ -613,10 +613,13 @@ test("commandOneToThreeActWhereThePageReceivesThem", async ({ fresh }, info) => 
 // entry is written. The row of the item the pass left behind is then
 // another path's, a new entry, from which Back is the item the pass had come
 // to; and a reload shows that item, with the list one Back away as before.
-// It writes nothing: J leaves its item unread.
-test("theEntryFollowsThePassAndAReloadShowsTheItemItCameTo", async ({ page }, info) => {
+// It writes nothing: J leaves its item unread. Since J104 the pass goes on to the row under the one shown, in the
+// list's order, and after the last to the first that is left; the list is held to its questions, so that the row
+// it comes to is an item's and no chat's, whose screen is its own.
+test("theEntryFollowsThePassAndAReloadShowsTheItemItCameTo", async ({ page, guard, browserName }, info) => {
   test.skip(onAPhone(info), "the desktop projects: a keyboard");
   await twoQuestions(page);
+  await onlyQuestions(page);
   const item = page.getByTestId("item");
   const first = await open(page, question(page, MENU));
   const opened = await entryOf(page);
@@ -652,6 +655,7 @@ test("theEntryFollowsThePassAndAReloadShowsTheItemItCameTo", async ({ page }, in
   await atHand(page);
   await page.keyboard.press("Escape");
   await shows(page, "stream", "Escape on the item a reload showed");
+  await takeSelectReports(guard, browserName, 1);
 });
 
 // W7's Task 19 (W4's and W5's parked item): `G` then `F` and Cmd-3 did
