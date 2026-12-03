@@ -27,6 +27,7 @@ import { ItemOver } from "../../../src/core/item/over";
 import { GatewayClient } from "../../../src/core/net/client";
 import type { Connection, SyncChange } from "../../../src/core/net/sync";
 import { SETTLE_MS } from "../../../src/core/settle";
+import { REST_MS } from "../../../src/core/stream/stillness";
 import { Cache } from "../../../src/core/store/cache";
 import type { CacheSnapshot } from "../../../src/core/store/cache";
 import { openDb } from "../../../src/core/store/db";
@@ -326,9 +327,9 @@ describe("the item screen's model: the plan's own cases", () => {
       const v = m.view.get();
       expect([v.id, v.screen!.bar.type, v.screen!.content.question, v.screen!.content.step, v.shown!.item.ask, v.screen!.content.context, v.kept])
         .toEqual([POLL, "options", SECOND_ASK, "Question 2 of 2", SECOND_ASK, "THE SECOND STEP'S CONTEXT", null]);
-      // The receipt's line shows on the strip, and nothing waits but the new step's own settle time.
+      // The receipt's line shows on the strip, and nothing waits but the new step's own time: the list's REST_MS, since it came under his pointer by hera's hand.
       expect(session.flow.strip.get()).toMatchObject({ text: CHOSEN, tone: "success", undoable: false });
-      await clock.advance(SETTLE_MS);
+      await clock.advance(REST_MS);
       expect(m.view.get().waits).toBe(false);
       // The second question's tap is one more answer, under that step's digest, and the item stays again.
       const G = "7a2d1b4f-3c5e-4f60-9b0c-1d2e3f4a5b6c";
@@ -349,8 +350,25 @@ describe("the item screen's model: the plan's own cases", () => {
       m.refresh();
       // The second tap of a double tap on the first question's option answers nothing of the second.
       expect([m.view.get().screen!.content.question, m.view.get().waits, await m.tapOption("1"), posts().length]).toEqual([SECOND_ASK, true, null, 1]);
+      // Nor does a press at rest once the settle time of any other change has passed (a browser, 2026-12-03: one 292 ms after
+      // the second question was drawn answered it): the step that came in place waits the list's REST_MS, by the model's own
+      // timer, and takes a tap or a key from then.
+      expect([SETTLE_MS < REST_MS, REST_MS]).toEqual([true, 600]);
+      await clock.advance(SETTLE_MS);
+      expect([m.view.get().waits, await m.tapOption("1"), await m.key({ type: "choose", index: 0 }), posts().length]).toEqual([true, null, null, 1]);
+      await clock.advance(REST_MS - SETTLE_MS - 1);
+      expect([m.view.get().waits, await m.tapOption("1"), posts().length]).toEqual([true, null, 1]);
+      await clock.advance(1);
+      expect(m.view.get().waits).toBe(false);
+      const G = "7a2d1b4f-3c5e-4f60-9b0c-1d2e3f4a5b6c";
+      f.on("POST", ANSWER, { status: 202, json: { ...ACCEPTED, hold_id: G } });
+      expect([await m.tapOption("1"), posts().length]).toEqual([{ type: "held", holdId: G }, 2]);
+      // Another item he goes to himself waits its own settle time and no longer.
+      m.skip();
+      expect([m.view.get().id, m.view.get().waits]).toEqual([PERMISSION, true]);
       await clock.advance(SETTLE_MS);
       expect(m.view.get().waits).toBe(false);
+      m.close(); await settle();
     });
 
     // An answer hera keeps and tries again (J90) takes the form out of the stream: there is no step to wait for. The question
