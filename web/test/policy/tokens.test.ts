@@ -69,6 +69,8 @@ describe("the reader of the sheets, on planted text", () => {
     "  .a { margin: 1rem; }",
     "}",
     ".a { color: var(--accent); }",
+    '@font-face { font-family: "A; B"; src: local("A"),',
+    '  local("B"); font-weight: 400  700 }',
     "",
   ].join("\n");
 
@@ -78,7 +80,11 @@ describe("the reader of the sheets, on planted text", () => {
       { selector: '.b > .c[data-x="1,2"]:is(.d, .e)', media: null, decls: { margin: "0 auto", color: "var(--text)" } },
       { selector: ".a", media: "(min-width: 700px)", decls: { margin: "1rem" } },
       { selector: ".a", media: null, decls: { color: "var(--accent)" } },
+      // A face is read as a rule under the at-rule's own name, its descriptors as declarations: one for each block, in the sheet's order.
+      { selector: "@font-face", media: null, decls: { "font-family": '"A; B"', src: 'local("A"), local("B")', "font-weight": "400 700" } },
     ]);
+    expect(() => rules("@font-face { src: local(\"A\");")).toThrow();
+    expect(() => rules("@font-face { .a { color: red; } }")).toThrow();
     expect(() => rules(".a { color: red;")).toThrow();
     expect(() => rules("@supports (color: red) { .a { color: red; } }")).toThrow();
   });

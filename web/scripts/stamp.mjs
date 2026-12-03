@@ -15,7 +15,8 @@
 // The gateway's side is `load_bundle` and `_file` of its api/static.py, and
 // the two agree. A name is of the gateway's form when it is one of the files
 // at the root, or lies directly under assets/ or icons/, is spelt as NAME has
-// it and ends in one of the six extensions; so `files` holds only
+// it and ends in one of the seven extensions (the gateway's TYPES; the seventh
+// is the page's own font, a WOFF2 file); so `files` holds only
 // /manifest.webmanifest, /assets/<name> and /icons/<name>, each a file of
 // the bundle under exactly that spelling, since the names are the
 // directory's own listing. The gateway serves a link that resolves to a file
@@ -46,7 +47,7 @@ const AT_THE_ROOT = ["/index.html", "/sw.js", "/manifest.webmanifest"];
 export const OWED = Object.freeze([]);
 const IN_A_DIRECTORY = /^\/(?:assets|icons)\/([^/]+)$/;
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-const EXTENSION = /\.(?:html|js|css|json|webmanifest|png)$/;
+const EXTENSION = /\.(?:html|js|css|json|webmanifest|png|woff2)$/;
 
 /**
  * Every regular file under a directory, as paths from it with a leading "/".
