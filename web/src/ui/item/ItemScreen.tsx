@@ -831,11 +831,13 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         idleReason={screen === null && endLine !== null && !leaves ? END_LINE_ID : undefined}
         menu={screen === null ? [] : itemMenu(screen.item)} menuOpen={menuShown} onMenu={toggleMenu} busy={holds} onAct={act} inspector={props.inspector} status={props.status} />
       {props.pinned}
+      {/* John's word of 2026-12-03 (J121): the answers stand first, at the very top, and what the question says is under them. */}
+      {screen !== null && !paged && panel}
       <div key={shownId ?? "none"} class={screen === null ? "scroll scroll--last item-scroll" : "scroll item-scroll"} ref={scroller} onScroll={scrolled}>
+        {/* One page: the panel first, in what scrolls. */}
+        {screen !== null && paged && panel}
         {screen !== null && <Context screen={screen} keptBar={kept?.bar ?? null} timeZone={timeZone} origin={location.origin} onSession={asker} captureOpen={shownId !== null && captureOf.value === shownId}
           onCapture={() => { captureOf.value = captureOf.value === shownId ? null : shownId; }} />}
-        {/* One page: the panel after the context, in what scrolls. */}
-        {screen !== null && paged && panel}
         {screen === null && endLine !== null && !leaves && (
           <div class="item-end">
             <p class="empty" id={END_LINE_ID} data-testid="end-line">{endLine}</p>
@@ -843,7 +845,6 @@ export function ItemScreen(props: ItemScreenProps): VNode {
           </div>
         )}
       </div>
-      {screen !== null && !paged && panel}
       {drawSheet()}
     </div>
   );
