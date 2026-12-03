@@ -165,14 +165,18 @@ export function watchEveryInput(target: { addEventListener: (type: string, liste
   for (const type of EVERY_INPUT) target.addEventListener(type, noted, { capture: true, passive: true });
 }
 
-// The media query that holds where the first pointer of the device is one that rests on what it points at: a mouse, and no finger.
-const RESTING_POINTER = "(hover: hover) and (pointer: fine)";
+// The media query that holds where a pointer of the device is one that rests on what it points at: a mouse or a
+// trackpad, the first pointer of a desk's computer and a second one of a tablet that has one attached, and no finger.
+const RESTING_POINTER = "(any-hover: hover) and (any-pointer: fine)";
 
 // Whether a pointer rests on the page now, as far as the browser says: the
-// device's first pointer is one that hovers, and an element of the page is
-// under it. A phone's page has none, whatever it last touched: a finger
-// leaves `:hover` on what it tapped, and is no longer there. A window that
-// answers no media query, and a document that cannot be asked, has none.
+// device has a pointer that hovers, and an element of the page is under
+// one. A phone's page has none, whatever it last touched: a finger leaves
+// `:hover` on what it tapped, and is no longer there. A tablet with a
+// trackpad is taken to have one wherever `:hover` holds, a finger's last
+// tap among it: nothing then reloads by itself in the moment after a
+// showing, which is the side to err on. A window that answers no media
+// query, and a document that cannot be asked, has none.
 export function pointerRests(win: { matchMedia?: (query: string) => { matches: boolean } }, doc: { querySelector: (selector: string) => unknown }): boolean {
   try {
     return win.matchMedia?.(RESTING_POINTER).matches === true && doc.querySelector(":hover") !== null;
