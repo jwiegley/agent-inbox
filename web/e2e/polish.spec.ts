@@ -56,8 +56,10 @@ const SECOND_WORD_MS = 12_000;
 // How long the frames of a list are read for after a row left it: past the slide and the list's settle time.
 const SLID_MS = 700;
 // How many notices make a list longer than its scroller, so that it can be scrolled and stays where it was scrolled to when a row leaves it; and how far
-// the list is scrolled past a section's head for the head to be kept at the scroller's top.
+// the list is scrolled past a section's head, at the least, for the head to be kept at the scroller's top.
 const MANY_NOTICES = 30, PAST_THE_HEAD_PX = 24;
+// How many polls a test joins above the fleet's questions (longStream), so that a question of the fleet's is not the list's first row.
+const POLLS_ABOVE = 2;
 // How much of a stopped clock is let pass for the session's passing line to go: it stands for 2 s, and the session takes it away at its next tick, a second apart.
 const GONE_MS = 4_000;
 
@@ -686,8 +688,8 @@ test("theRowsUnderARowHeAnsweredSlideUpAndOnlyThen", async ({ page, profile }, i
 
 // J114 where the list is scrolled and a section's head is kept at its scroller's top (the stream's sections are one
 // list, each head a row of it that stays at the top while its section's rows pass under it): dev-menu's question
-// answered from its row, in a list made longer than its scroller by joined notices and scrolled a little past the
-// head of its first section. The rows under the answered row slide up as they do in a list at rest; the head
+// answered from its row, in a list made longer than its scroller by joined notices, with two joined polls above
+// the question, and scrolled past the head of its first section until the question's row stands just under it. The rows under the answered row slide up as they do in a list at rest; the head
 // stands at the scroller's top in every frame, before the press, through the slide and after it, and no animation
 // is made on it: a head that is kept there came to stand no higher, and the slide draws only what did. The
 // scroller stands where it was scrolled to. The answer is undone.
@@ -695,7 +697,10 @@ test("aHeadKeptAtTheListsTopStaysThereWhileTheRowsUnderItSlideUp", async ({ fres
   test.setTimeout(240_000);
   const phone = info.project.name.endsWith("-phone");
   const { page } = await pairIn(fresh, uniqueName("slides"));
-  const end = await longStream(page, MANY_NOTICES);
+  // Two polls stand above the fleet's questions. A browser that anchors its scrolling (Chromium, Firefox) holds what is seen of a scrolled list in place
+  // when the row at its top goes, by scrolling the list back by that row's height; the list's scroller then stands elsewhere, and nothing slides (slide.ts).
+  // With rows above the answered one, what is anchored stays, and the scroller with it.
+  const end = await longStream(page, MANY_NOTICES, POLLS_ABOVE);
   try {
     openForm("dev-menu");
     openForm("dev-permission");
@@ -710,11 +715,13 @@ test("aHeadKeptAtTheListsTopStaysThereWhileTheRowsUnderItSlideUp", async ({ fres
     const gone = (await menu.getAttribute("data-item")) ?? "";
     const ids = await listedIds(page), under = ids[ids.indexOf(gone) + 1];
     if (under === undefined) throw new Error("no row stands under dev-menu's: " + JSON.stringify(ids));
-    // The list scrolled a little past the head of its first section: the head is kept at the scroller's top, and the list has far more under it than the scroller shows.
-    const scrolledTo = await page.getByTestId("stream").evaluate((list, past) => {
-      const head = list.querySelector(".stream-list > .run-head"), scroller = list.closest(".scroll");
+    // The list scrolled past the head of its first section, so far that the head is kept at the scroller's top and dev-menu's row stands in view under it,
+    // wherever in its section the row is: a press on it then scrolls nothing. The list has far more under it than the scroller shows.
+    const scrolledTo = await menu.evaluate((row, past) => {
+      const head = row.closest(".stream-list")?.querySelector(":scope > .run-head") ?? null, scroller = row.closest(".scroll");
       if (head === null || scroller === null) throw new Error("the list has no head, or stands in no scroller");
-      scroller.scrollTop = head.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop + past;
+      const frame = scroller.getBoundingClientRect(), natural = (one: Element): number => one.getBoundingClientRect().top - frame.top + scroller.scrollTop;
+      scroller.scrollTop = Math.max(natural(head) + past, natural(row) - head.getBoundingClientRect().height - past);
       return { top: scroller.scrollTop, room: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop };
     }, PAST_THE_HEAD_PX);
     expect(scrolledTo.top, "the list is scrolled").toBeGreaterThanOrEqual(PAST_THE_HEAD_PX);
@@ -728,7 +735,7 @@ test("aHeadKeptAtTheListsTopStaysThereWhileTheRowsUnderItSlideUp", async ({ fres
       await menu.hover();
       await option.click();
     });
-    expect(read.scrolled, "the scroller stands where it was scrolled to, before the press and after the slide").toEqual([scrolledTo.top, scrolledTo.top]);
+    expect(read.scrolled, "the scroller stands where it was scrolled to, " + String(scrolledTo.top) + ", before the press and after the slide").toEqual([scrolledTo.top, scrolledTo.top]);
     const slid = afterItLeft(read, "his answer in a scrolled list");
     expect(slid.filter((frame) => frame.moving).length, "the frames in which the row under it slides").toBeGreaterThan(0);
     expect(slid.filter((frame) => frame.left > 1 && frame.left < (slid[0]?.left ?? 0) - 1).length, "the frames that show the row under it between where it stood and where it ends").toBeGreaterThan(0);

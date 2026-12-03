@@ -31,8 +31,11 @@
 //   write of this device has (`leaves`), and only a block that came to
 //   stand higher is drawn from where it stood;
 // - where the list's scroller stands elsewhere after the drawing than before
-//   it, as at the list's end, where the scroller comes back by the row's
-//   height: the blocks did not then move by what was measured;
+//   it: at the list's end, where the scroller comes back by the row's
+//   height, and in a scrolled list whose top row went, where a browser that
+//   anchors its scrolling (Chromium, Firefox) scrolls back by that height to
+//   hold what is seen in place. The blocks did not then move by what was
+//   measured;
 // - for a reader who asked for less motion, which is asked of the browser
 //   before anything is measured or animated;
 // - a block the scroller shows nothing of, before or after;
