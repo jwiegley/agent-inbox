@@ -1107,14 +1107,15 @@ describe("base.css", () => {
       [':root[data-keyboard="open"] .app[data-pushed="true"]', null, { "--inset-band": "0px" }],
       ['.app[data-pushed="true"] .bar-actions', null, { "gap": "var(--s-1)" }],
     ]);
-    expectDecls(base, ".foot-band", { "box-sizing": "content-box", "height": "calc(3 * var(--s-3) + 2.75rem + 0.25rem)", "padding-bottom": "var(--inset-band)" });
+    expectDecls(base, ".foot-band", { "box-sizing": "content-box", "height": "var(--band-h)", "padding-bottom": "var(--inset-band)" });
     expect(decl(base, ".app", "--inset-band")).toBe("0px");
     expect(all.filter((rule) => rule.selector.includes("freshness--bar")).map((rule) => [rule.selector, rule.media, rule.decls])).toEqual([
-      [".freshness--bar", null, { "flex-direction": "column", "justify-content": "center", "gap": "var(--s-2)", "width": "2.75rem", "padding": "0", "font-size": "var(--fs-1)" }],
+      [".freshness--bar", null, { "flex-direction": "column", "justify-content": "center", "gap": "var(--s-2)", "width": "2.75rem", "padding": "0", "font-size": "var(--fs-meta)" }],
       [".freshness--bar > .freshness-seg", null, { "max-width": "100%", "white-space": "nowrap", "overflow": "hidden", "text-overflow": "ellipsis" }],
     ]);
     // It is the line's element still: a control's least height, the dot's own rules and the state's colours are the line's, and its own rule stands after the line's, whose weight it has.
-    expect([decl(base, ".freshness", "min-height"), decl(base, ".freshness", "flex"), decl(base, ".freshness--bar", "width")]).toEqual(["2.75rem", "none", "2.75rem"]);
+    // Its width is its word's room, 2.75rem, under either pointer (the Agenda look: a control's least side is 1.75rem with a fine one, which holds no word).
+    expect([decl(base, ".freshness", "min-height"), decl(base, ".freshness", "flex"), decl(base, ".freshness--bar", "width")]).toEqual(["var(--control-min)", "none", "2.75rem"]);
     const order = all.map((rule) => rule.selector);
     expect(order.indexOf(".freshness--bar")).toBeGreaterThan(order.indexOf(".freshness"));
     expect(order.indexOf(".freshness--bar")).toBeGreaterThan(order.indexOf('.freshness[data-state="unpaired"]'));

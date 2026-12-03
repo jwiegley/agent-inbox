@@ -133,6 +133,15 @@
   color: var(--text-muted);
 }
 
+/* On an item's page in one column (J116) the bar holds Back, the count and
+   five controls, and a phone 375 wide left a count of three digits each side
+   a pixel short. The bar's parts stand a step closer there, which is its
+   room (measured in WebKit and Chromium: `888 of 888` needs 64 CSS pixels
+   and has 67 at 375, 82 at 390; two digits each side have theirs from 357). */
+.app[data-pushed="true"] .item > .bar {
+  gap: var(--s-3);
+}
+
 /* The word the context adds to the item's risk. */
 .item-head-mark {
   color: var(--danger);
