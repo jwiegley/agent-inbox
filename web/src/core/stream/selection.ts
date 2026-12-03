@@ -131,6 +131,8 @@ export class StreamSelection {
   #followed: { id: string; moves: number } | null = null;
   // The id of the row John came back to, while the selection is still that mark of his place; null once the selection has moved, or a press let it go.
   #returned: string | null = null;
+  // The list was opened anew since the selection was last followed (`reopened`).
+  #reopened = false;
 
   constructor() {
     // A selection that moves, by a key or by the focus, is no mark of the place any more, wherever it comes to rest.
@@ -145,14 +147,25 @@ export class StreamSelection {
   // anew for a version with another digest since it was last followed.
   // `movesOf` gives how many times an item's version has moved, as the drawn
   // stream counts them (digestMovesOf). The screen calls it after each
-  // drawing.
+  // drawing. A selection made before the list was opened anew with its rows
+  // kept (`reopened`) is cleared too: it is of one drawing of the list, and
+  // goes with it, as it went when a fresh open made every row anew.
   follow(model: KeyedRows, openGroups: ReadonlySet<string>, movesOf: (id: string) => number): void {
-    const selected = this.selected.get(), before = this.#followed;
+    const selected = this.selected.get(), before = this.#followed, fresh = this.#reopened;
     this.#followed = null;
+    this.#reopened = false;
     if (selected === null) return;
     const moves = movesOf(selected);
-    if (!model.keyedIds(openGroups).includes(selected) || (before !== null && before.id === selected && before.moves !== moves)) return this.selected.set(null);
+    if (fresh || !model.keyedIds(openGroups).includes(selected) || (before !== null && before.id === selected && before.moves !== moves)) return this.selected.set(null);
     this.#followed = { id: selected, moves };
+  }
+
+  // The list is opened anew while its rows stay drawn (stable.ts,
+  // `reopen(true)`). The screen says so in the drawing that asks for that
+  // open; the selection is cleared when it is next followed, after the
+  // drawing, and nothing is set here.
+  reopened(): void {
+    this.#reopened = true;
   }
 
   // The row of the item `id` took the focus, by Tab or by a press: it is the

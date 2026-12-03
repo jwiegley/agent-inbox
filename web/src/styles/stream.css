@@ -322,6 +322,14 @@
   overflow-x: clip;
 }
 
+/* A section's head is a row of the stream's one list (.run-head, .label),
+   and its words a heading in it, set as the head is. The head stays at the
+   top of the scroller while its section's rows pass under it, and the next
+   section's head takes its place there. */
+.stream-list > .run-head > h2 {
+  font: inherit;
+}
+
 /* A row's menu hangs under the row's own buttons, at the row's end. */
 .row > .menu {
   position: absolute;
