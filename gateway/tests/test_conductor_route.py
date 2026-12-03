@@ -2834,11 +2834,14 @@ def arrivals_of(ctx, item_id=None):
 
 
 def test_the_chat_that_the_reply_to_his_own_message_brings_back_arrives_again_for_the_notifier_once(tmp_path):
-    # The review of 8c4abc88, finding 7: the answer he waited for is notified as an arrival is.
+    # The review of 8c4abc88, finding 7: the answer he waited for is notified as an arrival is. The chat here is
+    # stored as an ordinary session's, its asker naming no conductor and no steward: a steward's own never
+    # arrives (the test after this one).
     ctx, d = sent_message(tmp_path)
     chat = close(get_item(ctx.db, STEWARD_CHAT), "resolved_elsewhere", "moved_on", float(NOW), ctx.cfg.tz)
     blocking = {"value": True, "how": "declared", "blocks": None}      # a chat that notifies, as a declaration makes one
-    put_item(ctx.db, {**chat, "blocking": blocking}, float(NOW), ctx.tag_key)
+    put_item(ctx.db, {**chat, "blocking": blocking, "asker": {**chat["asker"], "conductor": None, "steward": None}},
+             float(NOW), ctx.tag_key)
     assert arrivals_of(ctx) == []
     ctx.run = answering(ctx.calls, transcript=completed("Paused."))
     assert run(match_replies(ctx, NOW + 30)) == 1
@@ -2847,6 +2850,21 @@ def test_the_chat_that_the_reply_to_his_own_message_brings_back_arrives_again_fo
     tick_once(ctx, NOW + 35)
     tick_once(ctx, NOW + 40)
     assert arrivals_of(ctx) == [("waiting", NOW + 30)]                 # once: no later tick arrives it again
+
+
+def test_a_stewards_own_chat_that_his_message_brings_back_does_not_arrive_for_the_notifier(tmp_path):
+    # John's word of 2026-12-03: "Just omit all conductor and steward messages altogether." The reply is in the
+    # chat, and the chat in its run for the Fleet's steward screen; nothing notifies of it.
+    ctx, d = sent_message(tmp_path)
+    chat = close(get_item(ctx.db, STEWARD_CHAT), "resolved_elsewhere", "moved_on", float(NOW), ctx.cfg.tz)
+    assert (chat["asker"]["steward"], chat["asker"]["conductor"]) == ("nix-steward", "nix-steward")
+    put_item(ctx.db, {**chat, "blocking": {"value": True, "how": "declared", "blocks": None}}, float(NOW),
+             ctx.tag_key)
+    ctx.run = answering(ctx.calls, transcript=completed("Paused."))
+    assert run(match_replies(ctx, NOW + 30)) == 1
+    assert get_item(ctx.db, STEWARD_CHAT)["stream"] == "blocking"
+    tick_once(ctx, NOW + 35)
+    assert arrivals_of(ctx) == []
 
     ctx, d = sent_message(tmp_path / "quiet")                          # a chat that does not notify takes no arrival
     chat = close(get_item(ctx.db, STEWARD_CHAT), "resolved_elsewhere", "moved_on", float(NOW), ctx.cfg.tz)

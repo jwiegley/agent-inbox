@@ -86,6 +86,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from agent_inbox import copycaps, route, stewardlines
+from agent_inbox.executors import ownsubmit
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
 from agent_inbox.currency import Currency
@@ -522,12 +523,21 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         (`shape.declared.overlay`, `declared.standing`; C8.12), a card only while its current router row is the one
         that the declaration matched, so that every shaping of them that the engine stores carries what was
         declared, and no shaper learns of declarations. And every question is written as its route offers it now
-        (`route.routed`; C1.9): its options live only where the gateway can deliver an answer."""
+        (`route.routed`; C1.9): its options live only where the gateway can deliver an answer.
+
+        And a form's review whose one option submits it is not written `open` at all: the gateway takes it to
+        submit by itself (`executors.ownsubmit`; John's word of 2026-12-03), writes it `sending` with its own
+        answer, and hands that answer on, so that no tick leaves such a review in its run: one that a gateway
+        before this rule stored, one that comes back, and one whose route opens again."""
         if item["id"].startswith(("chat:", "qna:")):
             item = overlay(item, standing(self.ctx.db, item["id"]))
         if self._routes is not None:  # offered only where its answer can be delivered now (J99; `route`)
             item = route.routed(self._routes, self.ctx, item, now)
-        written = put_item(self.ctx.db, item, now, self.ctx.tag_key)
+        with txn(self.ctx.db):
+            own = ownsubmit.take(self.ctx, item, now)
+            written = put_item(self.ctx.db, item if own is None else own, now, self.ctx.tag_key)
+        if own is not None:
+            ownsubmit.dispatch(self.ctx, written)
         if stored is None:
             self._report["created"] += 1
         elif written["rev"] != stored["rev"]:

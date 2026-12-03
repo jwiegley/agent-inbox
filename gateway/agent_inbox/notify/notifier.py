@@ -447,7 +447,8 @@ class Notifier:
 
         An `item` row's is its item's own notification, the item read from the store by its tag as it now stands, at
         the row's level: in one transaction the nonces issued before under the tag are voided (C7.5) and the body's
-        own are issued, their hashes kept for the audit. None for an item that is gone or has left the stream, and
+        own are issued, their hashes kept for the audit. None for an item that is gone or has left the stream, or
+        that a conductor or a steward asks or says (`policy.card_item`), and
         the nonces issued under the tag are voided then too: those of a body that was posted and never recorded as
         accepted, which may be on the phone all the same, and which a close could not void, the item having no
         `notifications` row to be found by (C7.5; M4 and M10 of the whole-branch review). The notice of an
@@ -469,12 +470,11 @@ class Notifier:
             return Composed(compose_clear(row["tag"])) if wanted else None
         if row["what"] == "replacement":
             return self._replacement(row)
-        stored = db.execute("SELECT data FROM items WHERE tag = ? AND stream IS NOT NULL", (row["tag"],)).fetchone()
-        if stored is None:
+        item = policy.card_item(db, row["tag"])
+        if item is None:
             with txn(db):
                 nonces.void_tag(db, row["tag"])
             return None
-        item = json.loads(stored["data"])
         digest = item["display_digest"]
         if policy.withholds_host(self.ctx, item):  # a Positron host's notice goes as a Positron item does
             item = {**item, "positron": True}
