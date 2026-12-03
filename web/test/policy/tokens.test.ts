@@ -38,12 +38,16 @@ const COLOURS: readonly (readonly [string, string, string])[] = [
   ["--shadow", "rgb(0 0 0 / 0.3)", "rgb(0 0 0 / 0.3)"],
 ];
 
-// The rest (2.3, 2.4, 14), the same in both themes; --fs-6 has two values by the width and is read apart.
+// The rest (2.3, 2.4, 14), the same in both themes; --fs-display has two values by the width and is read apart. The type is by role and the density is
+// tokens since the Agenda look's stage 2, each at the value the sheets' literals had: the five sizes, the three line heights, a control's least side, a
+// row's least height and its inset, the kind's column, the foot band's one height, and a column of reading.
 const REST: Record<string, string> = {
   "--font-ui": 'system-ui, -apple-system, "Segoe UI", sans-serif',
+  "--font-read": "var(--font-ui)",
   "--font-mono": "ui-monospace, Menlo, Consolas, monospace",
-  "--font-display": "var(--font-ui)",
-  "--fs-1": "0.75rem", "--fs-2": "0.8125rem", "--fs-3": "0.9375rem", "--fs-4": "1rem", "--fs-5": "1.125rem",
+  "--fs-meta": "0.8125rem", "--fs-ui": "0.9375rem", "--fs-read": "1rem", "--fs-title": "1.125rem",
+  "--lh-tight": "1.3", "--lh-ui": "1.45", "--lh-read": "1.55",
+  "--control-min": "2.75rem", "--row-min": "4rem", "--row-pad-block": "var(--s-4)", "--row-pad-inline": "var(--s-5)", "--col-kind": "6.5rem", "--band-h": "4.125rem",
   "--s-1": "0.125rem", "--s-2": "0.25rem", "--s-3": "0.375rem", "--s-4": "0.5rem",
   "--s-5": "0.75rem", "--s-6": "1rem", "--s-7": "1.25rem", "--s-8": "1.5rem",
   "--r-1": "0.375rem", "--r-2": "0.5rem", "--r-3": "0.75rem", "--r-4": "1rem", "--r-pill": "62rem",
@@ -51,7 +55,7 @@ const REST: Record<string, string> = {
   "--shadow-sheet": "0 -0.5rem 1.5rem var(--shadow)",
   "--z-sticky": "10", "--z-bar": "20", "--z-pill": "30", "--z-menu": "40",
   "--z-scrim": "50", "--z-sheet": "51", "--z-notice": "60", "--z-cover": "100",
-  "--w-rail": "4.75rem", "--w-side": "13.75rem", "--w-list": "clamp(20rem, 32vw, 26rem)", "--w-read": "46rem", "--w-inspector": "22rem",
+  "--w-rail": "4.75rem", "--w-side": "13.75rem", "--w-list": "clamp(20rem, 32vw, 26rem)", "--w-inspector": "22rem", "--measure": "46rem",
   "--t-1": "100ms", "--t-2": "180ms", "--ease": "cubic-bezier(0.2, 0.8, 0.2, 1)", "--t-wait": "400ms",
 };
 
@@ -136,9 +140,9 @@ describe("the tokens (2, 10.1)", () => {
   it("everyTokenOfTheAddendumIsThereWithItsValue", () => {
     for (const [name, light, dark] of COLOURS) expect([name, t.light[name], t.dark[name]]).toEqual([name, light, dark]);
     for (const [name, value] of Object.entries(REST)) expect([name, t.light[name], t.dark[name]]).toEqual([name, value, value]);
-    expect(decl(css, ":root", "--fs-6")).toBe("1.1875rem");
-    expect(decl(css, ":root", "--fs-6", "(min-width: 43.75em)")).toBe("1.375rem");
-    expect(Object.keys(t.light).sort()).toEqual([...COLOURS.map((r) => r[0]), ...Object.keys(REST), "--fs-6", ...(t.form === "B" ? ["--glow-nav", "--glow-text"] : [])].sort());
+    expect(decl(css, ":root", "--fs-display")).toBe("1.1875rem");
+    expect(decl(css, ":root", "--fs-display", "(min-width: 43.75em)")).toBe("1.375rem");
+    expect(Object.keys(t.light).sort()).toEqual([...COLOURS.map((r) => r[0]), ...Object.keys(REST), "--fs-display", ...(t.form === "B" ? ["--glow-nav", "--glow-text"] : [])].sort());
     expect(Object.keys(t.dark).sort()).toEqual(Object.keys(t.light).sort());
   });
 

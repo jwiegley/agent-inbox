@@ -89,6 +89,8 @@ Sizes are `rem`, as W2-28's scan requires; the root's size is never set, so 1rem
 
 The label style (run headings, table heads, section heads): `--fs-2`, 600, `0.04em`, capitals, `--text-muted`. A field's `1rem` is the 16 CSS pixel rule that keeps iOS from zooming on focus.
 
+(Since the Agenda look's stage 2, 2026-12-02, `docs/superpowers/plans/2026-12-02-agenda-look.md`: the sizes are named by role, `--fs-meta` (0.8125rem, which takes `--fs-1` and `--fs-2`), `--fs-ui`, `--fs-read`, `--fs-title` and `--fs-display`; the three line heights are `--lh-tight`, `--lh-ui` and `--lh-read`; `--font-display` is gone and `--font-read` names what an agent said. No sheet sets capitals or tracking: a label is `--fs-meta`, 600, `--text-muted`, in the case it was written in; the words that are capitals in `lines.ts`, a kind's tag and the stream's section names, stay so. A control's least side, a row's least height and inset, the kind's column, the foot band's height and a column of reading are tokens too: `--control-min`, `--row-min`, `--row-pad-block` and `--row-pad-inline`, `--col-kind`, `--band-h`, `--measure`.)
+
 ### 2.4 Space, shape, depth, motion
 
 | Token | Value |
