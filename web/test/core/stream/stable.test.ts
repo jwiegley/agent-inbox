@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import { NO_MARKS } from "../../../src/core/stream/local";
 import type { LocalState, Run, Section } from "../../../src/core/stream/local";
 import { StreamModel } from "../../../src/core/stream/model";
-import { GATHER_MS, READY_WAIT_MS, shapeOf, StableStream, upheld } from "../../../src/core/stream/stable";
+import { GATHER_MS, READY_WAIT_MS, shapeOf, StableStream, trailed, upheld } from "../../../src/core/stream/stable";
 import type { ItemSlot, Slot, StableRows } from "../../../src/core/stream/stable";
 import { presentRow } from "../../../src/core/stream/row";
 import { rowActions } from "../../../src/core/stream/rowActions";
@@ -491,6 +491,31 @@ describe("the list while it is shown (J91, J100)", () => {
     expect([keys(bench.take()).includes(yesno), bench.list.places.includes(yesno)], "while hera holds it, with this device's marks gone").toEqual([false, true]);
   });
 
+  // John, 2026-12-03: "when I get to inbox zero, the screen should be likewise clear" and "I should never see entries in the inbox that I
+  // cannot interact with". A row of what was stands so that nothing under it moves; with no row after it there is nothing to move, and it
+  // leaves by itself: at once where it is the list's last row, and in the drawing that takes the last row after it.
+  it("aRowOfWhatWasWithNoRowAfterItLeavesByItselfAndTheListIsClearAtInboxZero", () => {
+    const bench = new Bench();
+    const before = bench.take();
+    const order = keys(before), last = order.at(-1)!, first = order[0]!;
+    expect(all(before).every((slot) => slot.type === "item"), "the sample's rows are items' rows").toBe(true);
+    // hera takes the list's last row: nothing stands after it, and it is gone.
+    bench.leave(last, "Answered at the terminal");
+    const ended = bench.take();
+    expect([keys(ended), was(ended)]).toEqual([order.slice(0, -1), []]);
+    // hera takes the first: every other row stands after it, and it stands as it was.
+    bench.leave(first, "Answered at the terminal");
+    expect(was(bench.take())).toEqual([[first, "gone", 0]]);
+    // He answers every row that is left, one by one. The row of what was stands for as long as one of them stands after it, and goes with the last.
+    const rest = order.slice(1, -1);
+    rest.forEach((key, at) => {
+      bench.local = marks({ sending: rest.slice(0, at + 1) });
+      const pressed = bench.take();
+      expect([live(pressed), was(pressed).length], "after his answer to " + key).toEqual([rest.slice(at + 1), at + 1 < rest.length ? 1 : 0]);
+    });
+    expect(keys(bench.take()), "inbox zero: the list holds no row").toEqual([]);
+  });
+
   it("aChangeThatLeavesTheRowsBoxAsItIsUpdatesItsWordsInPlace", () => {
     const bench = new Bench();
     const before = bench.take();
@@ -869,11 +894,11 @@ describe("the list while it is shown (J91, J100)", () => {
 
 // The rule as one function of two drawings (`upheld`), which every taking but a fresh open ends on.
 describe("nothing is drawn before a row that stood, and no two rows that stood change places", () => {
-  const item = (key: string, id: string = key, stale: ItemSlot["stale"] = null): ItemSlot => {
-    const of = basicItems()[0]!;
-    // A stand-in for a row's slot: the rule reads its key, its item's id and what became of it, and nothing else.
-    return { type: "item", key, id, nth: 1, item: of, grouped: false, run: "rest", row: presentRow(of, NO_MARKS, T0, LA), actions: rowActions(of, NO_MARKS, true, false), shape: "", whole: true, stale, held: false };
-  };
+  // A stand-in for a row's slot: the rule reads its key, its item's id and what became of it, and nothing else. The rest is one sample's, made once.
+  const of = basicItems()[0]!;
+  const sample: ItemSlot = { type: "item", key: "", id: "", nth: 1, item: of, grouped: false, run: "rest", row: presentRow(of, NO_MARKS, T0, LA), actions: rowActions(of, NO_MARKS, true, false),
+    shape: "", whole: true, stale: null, held: false };
+  const item = (key: string, id: string = key, stale: ItemSlot["stale"] = null): ItemSlot => ({ ...sample, key, id, stale });
   const list = (sections: [Section, string[]][], appended: string[], stale: Record<string, string> = {}): StableRows => {
     const slot = (key: string): Slot => (key in stale ? item(key, stale[key], "changed") : item(key));
     return { gathering: false, sections: sections.map(([section, keys]) => ({ section, slots: keys.map(slot) })), appended: appended.map(slot) };
@@ -914,6 +939,24 @@ describe("nothing is drawn before a row that stood, and no two rows that stood c
     expect(drawn(again.rows)).toEqual([[["questions", ["a", "was:7:b", "c"]]], ["d", "e", "b"]]);
     // A section whose rows have all gone is not drawn.
     expect(drawn(upheld(before, list([], ["d", "e"])).rows)).toEqual([[], ["d", "e"]]);
+  });
+
+  // What may leave by itself: a row of what was with no other row after it. Its going moves nothing that can be pressed.
+  it("theRowsOfWhatWasAtTheListsEndLeaveAndOneWithAnotherRowAfterItStands", () => {
+    const stale = { "was:1:a": "a", "was:2:c": "c", "was:3:d": "d", "was:4:e": "e" };
+    // One with a row after it stands; the run at the end goes, what came since first and then the end of the last section.
+    const mixed = trailed(list([["questions", ["was:1:a", "b", "was:2:c"]], ["chats", ["was:3:d"]]], ["was:4:e"], stale));
+    expect([drawn(mixed.rows), mixed.gone]).toEqual([[[["questions", ["was:1:a", "b"]]], []], ["was:4:e", "was:3:d", "was:2:c"]]);
+    // A row at the end that is no row of what was holds every row before it.
+    const held = list([["questions", ["was:1:a", "b"]]], ["was:4:e", "f"], stale);
+    expect([trailed(held).rows === held, trailed(held).gone]).toEqual([true, []]);
+    // Every row a row of what was: the list is clear.
+    expect(drawn(trailed(list([["questions", ["was:1:a"]], ["chats", ["was:3:d"]]], ["was:4:e"], stale)).rows)).toEqual([[], []]);
+    // A row hera reads again is its item's row, and holds as any other; a list that gathers is left as it is.
+    const reading: StableRows = { gathering: false, sections: [{ section: "questions", slots: [item("was:1:a", "a", "gone"), item("b", "b", "reading")] }], appended: [] };
+    expect(trailed(reading).gone).toEqual([]);
+    const gathering: StableRows = { gathering: true, sections: [], appended: [] };
+    expect(trailed(gathering).rows).toBe(gathering);
   });
 
   // Whatever a taking makes: a thousand drawings made by chance, each against the one before it.
