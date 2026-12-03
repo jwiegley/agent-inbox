@@ -47,6 +47,7 @@ from typing import TYPE_CHECKING
 
 from agent_inbox.clock import parse_ts
 from agent_inbox.health import Notices
+from agent_inbox.lifecycle import SAID_SQL, said
 from agent_inbox.model import group_of, summary_tag, tag_of
 from agent_inbox.notify import nonces
 from agent_inbox.notify.compose import carries_nonce, compose_summary
@@ -122,9 +123,12 @@ _OF_ONE_WRITE = ("receipt", "delivery")  # the lines whose text is one write's o
 def level_of(item: dict, unsent: tuple[str, ...] = (_HA_DOWN,)) -> str | None:
     """Whether `item` notifies, and as what, by C7.8's table: `time-sensitive` while its `time_sensitive.value` is
     true; else `blocking` while its `blocking.value` is true and it is a `poll`, a `yesno` or a `chat`; else None.
-    None too for an item out of the unread stream, and for one whose id begins with one of `unsent`, the notices
-    that no carrier is on to carry (`Dispatcher.unsent`): an `ha-down` notice alone, unless given."""
-    if item["stream"] is None or item["id"].startswith(unsent):
+    None too for an item out of the unread stream, for one whose id begins with one of `unsent`, the notices
+    that no carrier is on to carry (`Dispatcher.unsent`): an `ha-down` notice alone, unless given; and for whatever
+    a conductor or a steward asks or says (`lifecycle.said`; John's word of 2026-12-03), a question, a chat or a
+    notice, time-sensitive or not: it never arrives, so it takes no card, no place and no part in a summary, and
+    one that waited from before falls due as one that notifies no longer."""
+    if item["stream"] is None or said(item) or item["id"].startswith(unsent):
         return None
     if item["time_sensitive"]["value"]:
         return "time-sensitive"
@@ -561,9 +565,9 @@ def join_queued(ctx: Context, sender: Sender, now: float) -> None:
         if row["level"] == "time-sensitive" or (stands is not None and stands["count"] > 0):
             continue
         sender.drop(tag=row["tag"], what="item")
-        stored = db.execute("SELECT data FROM items WHERE tag = ? AND stream IS NOT NULL", (row["tag"],)).fetchone()
+        stored = card_item(db, row["tag"])
         if stored is not None:
-            join_summary(ctx, sender, json.loads(stored["data"]), now)
+            join_summary(ctx, sender, stored, now)
             joined = True
         else:
             nonces.void_tag(db, row["tag"])
@@ -633,8 +637,8 @@ def repage(ctx: Context, sender: Dispatcher, now: float, *, after: int = 0) -> N
         for item in turned:
             marked = bool(item["marks"]["still_open"])
             db.execute("UPDATE ha_arrivals SET still_open = ? WHERE item_id = ?", (int(marked), item["id"]))
-            if not marked or item["stream"] is None or not _carded(db, item["tag"]):
-                continue
+            if not marked or item["stream"] is None or said(item) or not _carded(db, item["tag"]):
+                continue  # and nothing of a conductor's or a steward's is paged again, though its card stood before
             if not any(sender.follows(item)):  # Home Assistant's yes or no, and the devices: no carrier, no place
                 continue
             level = _place(ctx, item, now, mode)
@@ -667,6 +671,7 @@ def refresh_changed(ctx: Context, sender: Sender, now: float) -> None:
                       "AND ha_queue.what = 'item') AS queued "
                       "FROM notifications JOIN items ON items.id = notifications.item_id "
                       "WHERE notifications.result = 'sent' AND items.stream IS NOT NULL "
+                      f"AND NOT {SAID_SQL} "  # a card of a conductor's or a steward's from before stays as it is
                       "AND items.display_digest != notifications.display_digest "
                       "ORDER BY items.seq").fetchall()
     changed = [row for row in rows if (row["live"] or not row["queued"]) and carries_nonce(json.loads(row["buttons"]))]
@@ -891,10 +896,22 @@ def summary(ctx: Context, now: float) -> dict | None:
 
 def summarized(db: sqlite3.Connection) -> list[sqlite3.Row]:
     """The items that joined the summary and are still in the unread stream (C7.8), each as its `host`, whether it
-    is Positron's (`positron`) and the moment it joined (`joined_at`)."""
+    is Positron's (`positron`) and the moment it joined (`joined_at`). One that a conductor or a steward asks or
+    says (`lifecycle.said`), having joined before its asker named one, is counted no more."""
     return db.execute("SELECT items.host, items.positron, notifications.first_at AS joined_at FROM notifications "
                       "JOIN items ON items.id = notifications.item_id "
-                      "WHERE notifications.result = 'summarized' AND items.stream IS NOT NULL").fetchall()
+                      "WHERE notifications.result = 'summarized' AND items.stream IS NOT NULL "
+                      f"AND NOT {SAID_SQL}").fetchall()
+
+
+def card_item(db: sqlite3.Connection, tag: str) -> dict | None:
+    """The item under `tag`, whole, while a card may be made of it: it is in the unread stream and is not one that
+    a conductor or a steward asks or says (`lifecycle.said`); else None. The one reading for every body that is
+    made at its post, Home Assistant's and a push's, and for a queued card that an outage turns into a join: a
+    row queued for an item that has left the stream, or that is theirs, is dropped unposted."""
+    row = db.execute("SELECT data FROM items WHERE tag = ? AND stream IS NOT NULL", (tag,)).fetchone()
+    item = None if row is None else json.loads(row["data"])
+    return None if item is None or said(item) else item
 
 
 def _carded(db: sqlite3.Connection, tag: str) -> bool:

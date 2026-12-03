@@ -1,0 +1,207 @@
+"""The review of a form is the gateway's own to submit (the contracts' C8.18, "The review is the gateway's own";
+John's word of 2026-12-03: "I never want to see an Inbox entry whose only button is \"Submit answers\". This should
+always be automatically submitted whenever it occurs, so that I don't have to click that in the Inbox.").
+
+A session's own call of several questions is one item, answered a question at a time (`executors.nativeform`), and
+its last step, the review, asks one thing: to submit what the steps chose. The page submits such a review by itself
+while it is open and shown (web/src/core/stream/submits.ts). This module does it with no page at all: wherever the
+gateway is about to store such an item `open`, it stores it `sending` instead, with an answer of its own, and hands
+that answer to the native executor, the one path that a device's answer to the same item takes into the session's
+pane. So the review is never in a run of the stream, never counted and never notified of.
+
+**Which item** (`submit_only`). Exactly this, and nothing near it:
+
+- the item of a session's own call, a `page:` item that names its `native.tool_use_id`, of kind `poll` or `yesno`:
+  the one item that the native executor carries. A router card's review has two options, and is not this;
+- a form at its review, `form.review` true, in state `open`;
+- with one option and no more, enabled, keyed `1` and labelled `Submit answers`, as its shaper alone writes it
+  (`shape.piask.shape_form`): the label is the gateway's own fixed word, and it holds a Positron item's too;
+- `routine`: a risky or a protected item is his to answer, with his unlock (no review is either as the shaper
+  assesses one, since a word of the context protects nothing; the rule stands all the same);
+- with no `marks.needs_pane`: the route is open (`route.routed` disables the option and sets the mark while the
+  kill switch, the breaker, the session's pause or its host's reach closes it);
+- and not one that a conductor or a steward asks (`lifecycle.said`): theirs are left as they are, served on their
+  own screens and answered there.
+
+**The answer** (`take`) is the gateway's own act and says so. The item's `answer` is `by` `policy`, the one of
+C1.2's values for an answer given on John's standing word, with no device, no via, no path and no hold. A hold is
+his three seconds to take a tap back; this is no tap, no device is there to offer the Undo, and each choice that
+the review submits had its own hold when he made it. The audit keeps the acceptance as `own-submit`, and the
+executor's own `native-answer` records, the `calling` one and its outcome, all under the gateway's pseudo device
+(`receipts.GATEWAY_DEVICE`), which is no device of the roster and has no row of `answers`. The switches are asked
+as the answer call asks them (`api.writes._check_switches`), so nothing is typed while answers are off.
+
+**Once.** A review is tried once as it reads: what was tried is kept in the store (`meta.own_submits`: by item id,
+a hash of the review as it stood and the tries so far), and a review that reads the same is not tried again,
+whatever became of the item's answer since, his own Undo of a later tap among it. How it reads is what it shows
+him, its display document (C5.1) and its context, which lists each question's answer; the display digest alone
+would not do, since every review of one call has the same ask and the same option. A review that reads otherwise,
+as where the dialog showed other answers than the item did and the item was put there (`nativeform`'s
+`other_step`), is a new one; and no call is tried more than TRIES_MOST times. The hash is of the gateway's own
+making and names no word.
+
+**Where the delivery fails** the item is an ordinary question, `open` in its run with its button: the gateway's
+answer is not kept for another try (C8.21 is for an answer of John's; `native._write`), the receipt on the item says
+why, and the page, or he, answers it as any other. An Enter that is never confirmed is `uncertain`, as his own is.
+A task that a stop cuts off is settled by the next start, or the next tick, as any native answer cut off is
+(`native.settle_cut_off`): `Not sent` where no key was sent, `uncertain` where one may have been.
+"""
+import asyncio
+import copy
+import json
+import sqlite3
+
+from agent_inbox.audit import append_audit, audit_body
+from agent_inbox.canonical import canonical_json, sha256_hex
+from agent_inbox.clock import ts
+from agent_inbox.context import Context
+from agent_inbox.executors import native
+from agent_inbox.ids import new_uuid
+from agent_inbox.lifecycle import said, stream_of
+from agent_inbox.logrule import log_event
+from agent_inbox.model import display_digest, display_doc
+from agent_inbox.receipts import GATEWAY_DEVICE, OWN_BY, as_write, holds_answer, new_receipt
+from agent_inbox.store import get_item, meta_get, meta_set, txn
+from agent_inbox.vocab import RECEIPTS, SUBMIT_ANSWERS, GatewayError, line
+
+AUDIT_OP = "own-submit"  # the audit's record of a review that the gateway took to submit by itself
+TRIED = "own_submits"  # meta's key: by item id, `{"reading": <the review's hash>, "tries": <n>}`, oldest first
+TRIED_MOST = 200  # and no more of them than this: the oldest are dropped
+TRIES_MOST = 3  # the tries of one call at the most, however often its review comes to read otherwise
+_KINDS = ("poll", "yesno")
+_SUBMIT_KEY = "1"  # the review's one option, as its shaper keys it
+
+
+def submit_only(item: dict) -> str | None:
+    """The key of the one option of `item` that submits its form, where `item` is a review that the gateway
+    submits by itself (the module's "Which item"); None for any other item."""
+    if not item["id"].startswith("page:") or (item.get("native") or {}).get("tool_use_id") is None:
+        return None
+    if item["kind"] not in _KINDS or item["state"] != "open":
+        return None
+    form = item["form"]
+    if form is None or form.get("review") is not True:
+        return None
+    if said(item) or item["risk"]["level"] != "routine" or item["marks"]["needs_pane"] is not None:
+        return None
+    options = item["options"] or []
+    if len(options) != 1:
+        return None
+    only = options[0]
+    if only["enabled"] is not True or only["key"] != _SUBMIT_KEY or only["label"] != SUBMIT_ANSWERS:
+        return None
+    return only["key"]
+
+
+def _tried(db: sqlite3.Connection) -> dict[str, dict]:
+    """What the store keeps of the reviews tried, by item id, oldest first; none where the value is out of its
+    form, which costs one try more of a review that stands."""
+    try:
+        kept = json.loads(meta_get(db, TRIED) or "{}")
+    except ValueError:
+        return {}
+    if not isinstance(kept, dict) or not all(
+            isinstance(one, dict) and isinstance(one.get("reading"), str) and type(one.get("tries")) is int
+            for one in kept.values()):
+        return {}
+    return kept
+
+
+def _reading(item: dict) -> str:
+    """How the review `item` reads, as one hash (the module's "Once"): of its display document and its context."""
+    return sha256_hex(canonical_json({"display": display_doc(item), "context": item["context"]}))
+
+
+def _writable(ctx: Context, item: dict, now: float) -> bool:
+    """Whether the answer call would take an answer to `item` now, by its switches (12.7's check 3): the kill
+    switch, the breaker, the session's pause and its host's reach."""
+    from agent_inbox.api import writes  # the answer call's own check; its module reads the executors
+    try:
+        writes._check_switches(ctx, item["id"], item, now)
+    except GatewayError as refusal:
+        log_event("ownsubmit.paused", target=item["id"], code=refusal.code)
+        return False
+    return True
+
+
+def take(ctx: Context, item: dict, now: float) -> dict | None:
+    """`item`, as it is about to be stored, taken by the gateway to submit by itself, as a copy: `sending`, out of
+    the stream, with the gateway's own answer (the module's "The answer"); None for an item that is not such a
+    review (`submit_only`), for one that was tried already as it reads or TRIES_MOST times ("Once"), while the
+    switches refuse an answer to it, and where no event loop runs to carry the answer.
+
+    In the caller's transaction, with the write of the item that it returns: the try is kept and the acceptance
+    recorded here, so that they stand or fall with that write. The caller then hands the stored item to
+    `dispatch`, once its transaction is over."""
+    key = submit_only(item)
+    if key is None:
+        return None
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+    db, item_id = ctx.db, item["id"]
+    out = copy.deepcopy(item)
+    reading = _reading(out)
+    tried = _tried(db)
+    before = tried.pop(item_id, None)
+    tries = 1 if before is None else before["tries"] + 1
+    if before is not None and (before["reading"] == reading or before["tries"] >= TRIES_MOST):
+        return None
+    if not _writable(ctx, item, now):
+        return None
+    answer_id, given_at = new_uuid(), ts(now)
+    receipt = new_receipt("sending", None, line(RECEIPTS[("sending", None)], ctx.cfg.tz, key=key), now)
+    out.update(state="sending", reason=None, answer={
+        "answer_id": answer_id, "by": OWN_BY, "device_id": None, "via": None, "path": None, "choice": key,
+        "condition": None, "text": None, "given_at": given_at, "hold_id": None, "due_at": None, "receipt": receipt,
+        "decision": None})
+    out["stream"] = stream_of(out)
+    tried[item_id] = {"reading": reading, "tries": tries}
+    with txn(db):
+        meta_set(db, TRIED, json.dumps(dict(list(tried.items())[-TRIED_MOST:]), separators=(",", ":")))
+        append_audit(db, audit_body(AUDIT_OP, now, device_id=GATEWAY_DEVICE, answer_id=answer_id, target=item_id,
+                                    verdict="accepted", display_digest=display_digest(out), tries=tries), now)
+    log_event("ownsubmit.taken", target=item_id, answer=answer_id, tries=tries)
+    return out
+
+
+def dispatch(ctx: Context, item: dict) -> None:
+    """Hand the answer of `item`, a review as `take` returned it and the caller stored it, to a task of its own,
+    which the context keeps until it ends, as it keeps the task of an answer accepted from a notification
+    (`Context.ha_tasks`): a stop waits for it with the loops. From this moment the answer is this process's
+    (`native._SENDING`), so that the tick's settle of answers cut off, which may come before the task has begun,
+    passes over it."""
+    write = as_write(item["answer"])
+    answer_id = write["answer_id"]
+    native._SENDING[(GATEWAY_DEVICE, answer_id)] = ctx.clock.monotonic()
+    task = asyncio.get_running_loop().create_task(_carry(ctx, item["id"], write))
+    ctx.ha_tasks[answer_id] = task
+    task.add_done_callback(lambda ended: ctx.ha_tasks.pop(answer_id, None))
+
+
+async def _carry(ctx: Context, item_id: str, write: dict) -> None:
+    """The task of one answer of the gateway's own: `write`, carried to the session's dialog by the native
+    executor, which writes the outcome (`native.send_native_answer`), while the item still holds it in `sending`.
+    A failure of the executor's is logged by its error's class alone, and what it left is settled at once from the
+    audit, as a start settles a native answer cut off (`native.settle_cut_off`). A task that a stop cancels settles
+    nothing: the next start does."""
+    answer_id = write["answer_id"]
+    try:
+        item = get_item(ctx.db, item_id)
+        if item is None or item["state"] != "sending" or not holds_answer(item, GATEWAY_DEVICE, answer_id):
+            log_event("ownsubmit.not_sent", target=item_id, answer=answer_id)
+            return
+        await native.send_native_answer(ctx, item, write)
+    except Exception as error:
+        log_event("ownsubmit.failed", target=item_id, answer=answer_id, error=type(error).__name__.lower())
+        native._SENDING.pop((GATEWAY_DEVICE, answer_id), None)
+        try:
+            left = get_item(ctx.db, item_id)
+            if left is not None:
+                native.settle_cut_off(ctx, left, ctx.clock.now())
+        except Exception as again:
+            log_event("ownsubmit.settle_failed", target=item_id, answer=answer_id, error=type(again).__name__.lower())
+    finally:
+        native._SENDING.pop((GATEWAY_DEVICE, answer_id), None)
+        ctx.bus.notify()

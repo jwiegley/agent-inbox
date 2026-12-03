@@ -9,7 +9,7 @@ import json
 import pytest
 
 from agent_inbox.engine import Engine
-from agent_inbox.executors import native
+from agent_inbox.executors import native, ownsubmit
 from agent_inbox.formsteps import Progress, read_forms
 from agent_inbox.readers import claudenative, pinative
 from agent_inbox.readers.pinative import judge
@@ -45,6 +45,14 @@ PI_ID = native_id(PI_SID, "call_1")
 def no_waits(monkeypatch):
     monkeypatch.setattr(native, "SETTLE_S", 0)
     monkeypatch.setattr(native, "CONFIRM_EVERY_S", 0)
+
+
+@pytest.fixture(autouse=True)
+def the_review_left_to_him(monkeypatch):
+    """These are John's own taps, the review's among them: the path that his tap on `Submit answers` takes where
+    the gateway's own submit of a review was not delivered, or is not its to make. That submit is switched off
+    here, so that a review stands open for the tap; `test_own_submit` has it on."""
+    monkeypatch.setattr(ownsubmit, "submit_only", lambda item: None)
 
 
 class Tabbed(Dialog):

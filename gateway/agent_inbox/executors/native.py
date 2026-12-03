@@ -106,7 +106,8 @@ from agent_inbox.readers.catalog import REMOTE_TIMEOUT_S, Session
 from agent_inbox.readers.pinative import Asked
 from agent_inbox.readers.scanstate import HERA
 from agent_inbox import redelivery
-from agent_inbox.receipts import as_write, holds_answer, line_receipt, new_receipt, record_receipt, with_receipt
+from agent_inbox.receipts import (GATEWAY_DEVICE, as_write, holds_answer, line_receipt, new_receipt, record_receipt,
+                                  with_receipt)
 from agent_inbox.sanitize import NATIVE_TEXT_MOST
 from agent_inbox.shape import claudeask, escapes
 from agent_inbox.shape.piask import NATIVE_TEXT, answerable, native_id, served
@@ -880,15 +881,23 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *
     questions, kept in the record and, for `chosen`, said by the receipt; `progress`, where the dialog was seen to
     stand, is kept in the same transaction (`formsteps.write_form`), and the item is written as `shaped` shapes
     it there, so that it never shows a step that the store does not keep. `more` is what else the outcome's
-    record keeps, counts and never words: of a typed answer (C8.19), the characters typed and the Backspaces."""
+    record keeps, counts and never words: of a typed answer (C8.19), the characters typed and the Backspaces.
+
+    Where the outcome leaves the item `open` at a review that the gateway submits by itself (`ownsubmit`; John's
+    word of 2026-12-03), as the last question's `chosen` does, the item is written `sending` with the gateway's own
+    answer instead, in this transaction, and that answer handed on once it is over: the review is never stored
+    in its run. And an answer of the gateway's own that was not sent is not kept for another try, which C8.21
+    gives to an answer of John's: its item goes back `open` with its button, an ordinary question."""
+    from agent_inbox.executors import ownsubmit  # which builds on this module
     device_id, answer_id, db = answer["device_id"], answer["answer_id"], ctx.db
     receipt = _receipt(ctx, outcome, why, now, pointer, step)
+    own = None
     with txn(db):
         stored = get_item(db, item_id)
         if progress is not None:
             write_form(db, item_id, progress)
         if stored is not None and stored["state"] == "sending" and holds_answer(stored, device_id, answer_id):
-            if _kept_for_another_try(outcome, why):
+            if _kept_for_another_try(outcome, why) and device_id != GATEWAY_DEVICE:
                 # Nothing was entered: the answer is John's still, and is tried again (C8.21)
                 receipt = redelivery.keep(ctx, stored, answer, _MISMATCH if outcome == _MISMATCH else why or "unbegun",
                                           now, n=pointer)
@@ -898,7 +907,9 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *
                 if shaped is not None and moved["state"] == "open":
                     from agent_inbox.engine import merge  # the engine's module, which reads this one
                     moved = merge(moved, shaped())
-                put_item(db, with_receipt(moved, device_id, answer_id, receipt), now, ctx.tag_key)
+                moved = with_receipt(moved, device_id, answer_id, receipt)
+                own = ownsubmit.take(ctx, moved, now)
+                stored = put_item(db, moved if own is None else own, now, ctx.tag_key)
         elif stored is not None:
             log_event("native.settled_elsewhere", target=item_id, answer=answer_id)
         record_receipt(db, device_id, answer_id, receipt, unsettled_only=True)
@@ -908,6 +919,8 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *
                                         **({} if arrows is None else {"arrows": arrows}),
                                         **({} if step is None else {"step": step[0]}), **(more or {})), now)
         kept = _kept(db, device_id, answer_id)
+    if own is not None:
+        ownsubmit.dispatch(ctx, stored)
     ctx.bus.notify()
     return receipt if kept is None else kept
 

@@ -80,7 +80,9 @@ class Context:
     # the `answer_id`, each from its start until it ends: a stop waits for them with the loops
     # (`server._wind_down`), and the settle of what such a task left passes over one still at work. And the answers
     # whose task failed and whose settle failed too, each with its item, kept for the intake's next look
-    # (`api.ha.settle_left`). Neither outlives the process: a start settles what a stop left from the store.
+    # (`api.ha.settle_left`). Neither outlives the process: a start settles what a stop left from the store. The
+    # tasks of the gateway's own answers, a form's review that it submits by itself, are kept here too, by their
+    # `answer_id` (`executors.ownsubmit.dispatch`), so that a stop waits for them as for the others.
     ha_tasks: dict[str, asyncio.Task] = field(default_factory=dict)
     ha_unsettled: dict[str, str] = field(default_factory=dict)
     # True once a production gateway in `loopback` mode took a request that carried no forwarded address (C0.7,

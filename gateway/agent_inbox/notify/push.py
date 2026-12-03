@@ -68,7 +68,7 @@ from typing import TYPE_CHECKING
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
 from agent_inbox.health import Notices
-from agent_inbox.lifecycle import counts
+from agent_inbox.lifecycle import SAID_SQL, counts
 from agent_inbox.logrule import Sha256, log_event
 from agent_inbox.model import summary_tag
 from agent_inbox.notify import policy, pushcall, webpush
@@ -508,11 +508,13 @@ class PushSender:
     def _joined(self, device_id: str) -> list[sqlite3.Row]:
         """The items that joined the device's summary and are still in the unread stream, those that its own
         `summarized` rows name, each as its `host`, whether it is Positron's (`positron`) and the moment it joined
-        (`joined_at`): for the device what `policy.summarized` is for Home Assistant."""
+        (`joined_at`): for the device what `policy.summarized` is for Home Assistant, and like it without what a
+        conductor or a steward asks or says."""
         return self.ctx.db.execute(
             "SELECT items.host, items.positron, push_cards.first_at AS joined_at FROM push_cards "
             "JOIN items ON items.id = push_cards.item_id WHERE push_cards.device_id = ? "
-            "AND push_cards.result = 'summarized' AND items.stream IS NOT NULL", (device_id,)).fetchall()
+            f"AND push_cards.result = 'summarized' AND items.stream IS NOT NULL AND NOT {SAID_SQL}",
+            (device_id,)).fetchall()
 
     def _summary_age(self, device_id: str, now: float) -> float | None:
         """How long ago, at `now`, the device accepted its latest summary, by its row of `push_cards` under the
@@ -618,13 +620,12 @@ class PushSender:
         line is the one Home Assistant's body is held to; and the item's page as its path. A Positron item's is an
         empty title and `Positron item` (C1.6), and so is the notice of an unreachable host whose name is withheld
         (`policy.withholds_host`), as in `Notifier._compose`. None for an item that is gone or has left the unread
-        stream. No nonce is issued: the composer is given a placeholder for each (`_no_nonce`)."""
+        stream, or that a conductor or a steward asks or says (`policy.card_item`). No nonce is issued: the composer
+        is given a placeholder for each (`_no_nonce`)."""
         ctx = self.ctx
-        stored = ctx.db.execute("SELECT data FROM items WHERE tag = ? AND stream IS NOT NULL",
-                                (row["tag"],)).fetchone()
-        if stored is None:
+        item = policy.card_item(ctx.db, row["tag"])
+        if item is None:
             return None
-        item = json.loads(stored["data"])
         if policy.withholds_host(ctx, item):  # a Positron host's notice goes as a Positron item does
             item = {**item, "positron": True}
         made = compose_item(item, level=row["level"], key=ctx.tag_key, tz=ctx.cfg.tz, issue=_no_nonce,
@@ -798,11 +799,9 @@ class PushSender:
             if row["level"] == "time-sensitive" or (stands is not None and stands["count"] > 0):
                 continue
             db.execute("DELETE FROM push_queue WHERE id = ?", (row["id"],))
-            stored = db.execute("SELECT data FROM items WHERE tag = ? AND stream IS NOT NULL",
-                                (row["tag"],)).fetchone()
+            stored = policy.card_item(db, row["tag"])
             if stored is not None:
-                self.join(device_id, json.loads(stored["data"]), now, decision=row["decision"],
-                          counts=bool(row["counts"]))
+                self.join(device_id, stored, now, decision=row["decision"], counts=bool(row["counts"]))
 
     def _end_outage(self, device_id: str, now: float) -> None:
         """In the caller's transaction: the device's open outage ends at `now`, `outage_open` 0, `failed_at` null,

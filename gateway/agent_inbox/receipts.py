@@ -9,7 +9,13 @@ later one). Both writes belong in the caller's transaction.
 An answer and a message from a notification serve no device (C1.2, C2.2), and the store keeps their writes under the
 pseudo device (C7.7): `writer_of` names the device that a served answer's or message's row of `answers`, its audit
 records and its call in flight are keyed by, and `as_write` gives an item's own answer as the executors take a write,
-so that a settle that starts from what an item serves finds what the executor wrote."""
+so that a settle that starts from what an item serves finds what the executor wrote.
+
+The gateway's own answer is the third kind (`executors.ownsubmit`; John's word of 2026-12-03): the submit of a form's
+review, which no device gave and no notification carried. Its item's `answer` is `by` `policy`, the one of C1.2's
+values for an answer that John's standing word gave, with no device; its audit records and its call in flight are
+keyed by the gateway's own pseudo device (GATEWAY_DEVICE), and it has no row of `answers`, since no device replays
+it."""
 import copy
 import json
 import sqlite3
@@ -24,6 +30,11 @@ _UNSETTLED = ("held", "sending", "retrying")
 # The pseudo device (C0.5, C7.7): the `device_id` under which `answers` keeps an answer or a reply that John gave from
 # a notification, which no enrolled device signed. It is never a row of `devices`.
 HA_DEVICE = "ha"
+# The gateway's own pseudo device: the `device_id` of the audit records of an answer that the gateway gave by
+# itself, the submit of a form's review (`executors.ownsubmit`), and of that answer as an executor takes it. It is
+# never a row of `devices`, never a row of `answers`, and never served: the item's own answer names no device.
+GATEWAY_DEVICE = "gateway"
+OWN_BY = "policy"  # C1.2's `by` of an item's answer that the gateway gave by itself, on John's standing word
 
 
 def new_receipt(state: str, code: str | None, text: str | None, now: float) -> dict:
@@ -40,9 +51,12 @@ def line_receipt(state: str, code: str | None, now: float, tz: str, **args: obje
 def writer_of(record: dict) -> str | None:
     """The device under which the store keeps the write that `record` came from, `record` an item's `answer` (C1.2)
     or one of John's messages (C2.2): the pseudo device for one from a notification, an answer `by` `ha` or a message
-    `via` `ha`, each of which serves a `device_id` of null (C7.7); else its `device_id`."""
+    `via` `ha`, each of which serves a `device_id` of null (C7.7); the gateway's own for an answer that it gave by
+    itself, `by` `policy` (GATEWAY_DEVICE); else its `device_id`."""
     if record.get("by") == "ha" or record.get("via") == "ha":
         return HA_DEVICE
+    if record.get("by") == OWN_BY:
+        return GATEWAY_DEVICE
     return record.get("device_id")
 
 
@@ -58,7 +72,10 @@ def as_write(answer: dict) -> dict:
     """An item's own `answer` as the executors take a write, whose `device_id` and `path` name its row of `answers`
     and its reply: for an answer from a notification, `by` `ha`, a copy with the pseudo device as its `device_id` and
     its `via`, `iphone` or `watch`, as its `path`, so that `executors.router.reply_of` of the three is C8.2's
-    `app:ha:<via>:<answer_id>`; any other answer as it is. The item's own answer is left as it is served."""
+    `app:ha:<via>:<answer_id>`; for the gateway's own, `by` `policy`, a copy with its pseudo device as its
+    `device_id` (GATEWAY_DEVICE); any other answer as it is. The item's own answer is left as it is served."""
+    if answer.get("by") == OWN_BY:
+        return {**answer, "device_id": GATEWAY_DEVICE}
     if answer.get("by") != "ha":
         return answer
     return {**answer, "device_id": HA_DEVICE, "path": answer["via"]}
@@ -67,7 +84,8 @@ def as_write(answer: dict) -> dict:
 def holds_answer(item: dict, device_id: str | None, answer_id: str | None) -> bool:
     """Whether the item's answer is the one `device_id` gave under `answer_id`; never for an `answer_id` of None,
     which names no answer. An answer from Home Assistant has no device (C1.2), and is asked for by either spelling:
-    with no device, as a router row's winner names it, or with the pseudo device, as its write does (`writer_of`)."""
+    with no device, as a router row's winner names it, or with the pseudo device, as its write does (`writer_of`);
+    and so is the gateway's own."""
     answer = item["answer"]
     return (answer_id is not None and answer is not None and answer.get("answer_id") == answer_id
             and device_id in (answer.get("device_id"), writer_of(answer)))
