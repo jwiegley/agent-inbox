@@ -227,9 +227,12 @@ test("row13TheKeys", async ({ page, profile }, info) => {
   await page.keyboard.press("r");
   await expect(sheet).toHaveAttribute("data-sheet", "reply");
   await expect(field).toBeFocused();
-  // The sheet opens on the item's draft, where an earlier test left one.
-  await field.fill("");
-  await page.keyboard.type(REPLY);
+  // The sheet opens on the item's draft, where an earlier test left one, and that draft comes a moment after the
+  // sheet where the flow has yet to read it from the store (TextSheet's `#found`): an empty field emptied again is no
+  // change, so the sheet went on waiting, the draft came into it, and the keys typed after it stood behind the draft
+  // (seen once under load, 2026-12-02: the text twice). The field is given its whole text at once, which is a
+  // change whatever stood there, and ends the wait.
+  await field.fill(REPLY);
   await page.keyboard.press("Escape");
   await expect(sheet).toHaveCount(0);
   await page.keyboard.press("r");
