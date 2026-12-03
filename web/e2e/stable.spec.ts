@@ -639,11 +639,12 @@ test("anUndoOfAnAnswerFromAnotherRowPutsTheRowBackAndLeavesTheItemBesideIt", asy
   }
 });
 
-// A question that changed, by an answer at the terminal to the step before
-// it, reads its new words where it stands (J100): it is the same row of the
-// same item, in its section, and no second row comes for it. The rows above
-// it do not move; the row itself is as tall as its new words make it.
-test("aQuestionThatChangedReadsItsNewWordsWhereItStands", async ({ fresh }) => {
+// A question that changed, by an answer at the terminal to the step before it, leaves its row as it was (John's
+// word of 2026-12-03: what he sees does not change under him; src/core/stream/stable.ts): the row that stood is a
+// row of what was, where it stood and as tall, reading the first step's words and saying that it changed; the
+// item's own row, with the second step's words, is at the list's end under NEW. The rows above do not move. Until
+// that day the row read its new words where it stood (J100). e2e/still.spec.ts reads the same at every frame.
+test("aQuestionThatChangedLeavesItsRowAsItWasAndReadsItsNewWordsAtTheEnd", async ({ fresh }) => {
   test.setTimeout(STABLE_TEST_MS);
   await answerMenuInThePane();
   menuOf("form");
@@ -654,17 +655,20 @@ test("aQuestionThatChangedReadsItsNewWordsWhereItStands", async ({ fresh }) => {
     await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
     const id = (await menu.getAttribute("data-item")) ?? "";
     const firstStep = await menu.getByTestId("row-line").textContent();
-    const before = await boxes(page), stays = aboveAndTools(before, id), was = (await drawn(page)).find((row) => row.id === id);
+    const before = await boxes(page), stays = aboveAndTools(before, id), stood = await menu.boundingBox();
     // The form's first question is answered in its pane: the item is at its second step, under the same id.
     paneKeys("dev-menu", ["Enter"]);
     scan();
-    await expect(rowOf(page, id).getByTestId("row-line"), "the row reads the second step's words").not.toHaveText(firstStep ?? "", { timeout: ROW_WAIT_MS });
-    const now = await drawn(page);
-    expect(now.filter((row) => row.id === id), "one row of the item, in the section it stood in").toEqual([was]);
-    await expect(page.locator('[data-testid="section-new"] ~ [data-testid="row"][data-item="' + id + '"]'), "nothing came to the list's end for it").toHaveCount(0);
-    const after = await boxes(page);
-    expect(moved(stays, after), "the rows above it, and the list's head, once the question changed").toEqual([]);
-    expect([after["row " + id + " #1"]?.x, after["row " + id + " #1"]?.y], "the row stands where it stood").toEqual([before["row " + id + " #1"]?.x, before["row " + id + " #1"]?.y]);
+    const was = page.locator('[data-testid="row"][data-was="' + id + '"]');
+    await expect(was, "the row of what was").toBeVisible({ timeout: ROW_WAIT_MS });
+    await expect(was.getByTestId("row-line"), "it reads the first step's words").toHaveText(firstStep ?? "");
+    await expect(was.getByTestId("row-stale")).toHaveText(L.rowChanged);
+    expect(await was.boundingBox(), "the row of what was stands where the row stood, as tall").toEqual(stood);
+    const anew = rowOf(page, id);
+    await expect(anew, "one row of the item").toHaveCount(1);
+    await expect(anew.getByTestId("row-line"), "the item's row reads the second step's words").not.toHaveText(firstStep ?? "");
+    await expect(page.locator('[data-testid="section-new"] ~ [data-testid="row"][data-item="' + id + '"]'), "the item's row came to the list's end").toHaveCount(1);
+    expect(moved(stays, await boxes(page)), "the rows above it, and the list's head, once the question changed").toEqual([]);
   } finally {
     settleMenu();
   }

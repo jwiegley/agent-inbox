@@ -121,6 +121,16 @@ function keys(rows: StableRows): string[] {
   return all(rows).map((slot) => slot.key);
 }
 
+// The keys of the rows that are their items' still, in the order drawn: no row of what was.
+function live(rows: StableRows): string[] {
+  return all(rows).flatMap((slot) => (slot.type === "item" && slot.stale !== null && slot.stale !== "reading" ? [] : [slot.key]));
+}
+
+// The rows of what was, in the order drawn: each by its item, what became of it, and its place among the rows.
+function was(rows: StableRows): [string, string, number][] {
+  return all(rows).flatMap((slot, place): [string, string, number][] => (slot.type === "item" && slot.stale !== null ? [[slot.id, slot.stale, place]] : []));
+}
+
 function slotOf(rows: StableRows, key: string): ItemSlot {
   const found = all(rows).flatMap((slot) => (slot.type === "item" ? [slot] : slot.type === "group" ? slot.items : [])).find((slot) => slot.key === key);
   if (found === undefined) throw new Error("no row " + key);
@@ -168,19 +178,36 @@ describe("the list while it is shown (J91, J100)", () => {
   });
 
   // J100: "it should disappear from being shown in the inbox immediately. It should not be grayed out and kept there".
-  it("aRowWhoseItemLeftIsGoneAtOnceAndNothingIsKeptInItsPlace", () => {
+  // John's word of 2026-12-03: what he sees does not change under him. A row that stood and whose item hera took stands on, as it was
+  // last drawn, a row of what was: the rows under it do not come up. It is no item's row: no key is its, and it has no shape to count.
+  it("aRowWhoseItemHeraTookStandsAsItWasUntilHisOwnPressAndThenGoesWithTheRowHeDealtWith", () => {
     const bench = new Bench();
-    const before = keys(bench.take());
-    // Answered at the terminal, with hera's reason: the row is not drawn, the rows under it come up, and nothing stands at the end.
+    const first = bench.take();
+    const before = keys(first), at = before.indexOf(poll), drawn = slotOf(first, poll);
+    // Answered at the terminal, with hera's reason: the row stands where it stood, as it was drawn, and nothing stands at the end.
     bench.leave(poll, "Answered at the terminal: 2");
     const after = bench.take();
-    expect(keys(after)).toEqual(before.filter((key) => key !== poll));
-    expect(after.appended).toEqual([]);
-    expect(bench.list.nthOf(poll), "an item with no row").toBe(0);
-    // With no reason written, as at hera's receipt of this device's own answer: the same. And nothing waits to be looked at again.
+    expect([live(after), was(after), after.appended]).toEqual([before.filter((key) => key !== poll), [[poll, "gone", at]], []]);
+    const stale = all(after)[at];
+    expect(stale?.type === "item" ? [stale.row, stale.actions, stale.item, stale.shape, stale.key === poll] : null, "the row as it was last drawn, under a key of its own")
+      .toEqual([drawn.row, drawn.actions, drawn.item, drawn.shape, false]);
+    expect([bench.list.nthOf(poll), bench.list.keyedIds(new Set()).includes(poll), bench.list.places.includes(poll)], "an item with no row of its own").toEqual([0, false, false]);
+    // With no reason written: the same, and it stands at its place too. Nothing waits to be looked at again, and time moves neither.
     bench.leave(yesno, null);
-    expect(keys(bench.take())).toEqual(before.filter((key) => key !== poll && key !== yesno));
+    bench.now += 60_000;
+    const both = bench.take();
+    expect([live(both), was(both).map(([id, what]) => [id, what]).sort()]).toEqual([before.filter((key) => key !== poll && key !== yesno), [[poll, "gone"], [yesno, "gone"]].sort()]);
+    expect(keys(both).length, "no row has gone").toBe(before.length);
     expect(bench.list.waitsFor(bench.now)).toBeNull();
+    // His own press on another row: that row goes at once (J100), and the rows of what was go with it, in the same drawing.
+    const other = live(both).find((key) => all(both).some((slot) => slot.type === "item" && slot.key === key));
+    if (other === undefined) throw new Error("no row is left to press");
+    bench.local = marks({ sending: [other], lines: [[other, "Sending"]] });
+    const pressed = bench.take();
+    expect([keys(pressed), was(pressed)]).toEqual([before.filter((key) => key !== poll && key !== yesno && key !== other), []]);
+    // Undone: his row is back where it stood, and no row of what was with it.
+    bench.local = NO_MARKS;
+    expect(keys(bench.take())).toEqual(before.filter((key) => key !== poll && key !== yesno));
   });
 
   it("aRowThisDevicesWriteTookIsGoneAtThePressAndStandsWhereItStoodOnceTheWriteIsUndoneOrRefused", () => {
@@ -302,25 +329,60 @@ describe("the list while it is shown (J91, J100)", () => {
     const before = keys(bench.take());
     bench.leave(poll, "Answered at the terminal: 2");
     bench.take();
-    // The item is back in the stream, as it was.
+    // The item is back in the stream, as it was: its row is at the end, an arrival, and the row of what was stands where it stood.
     bench.items = basicItems();
     const after = bench.take();
-    expect(keys(after).slice(0, -1)).toEqual(before.filter((key) => key !== poll));
-    expect(after.appended.map((slot) => slot.key)).toEqual([poll]);
+    expect(live(after).slice(0, -1)).toEqual(before.filter((key) => key !== poll));
+    expect([after.appended.map((slot) => slot.key), was(after)]).toEqual([[poll], [[poll, "gone", before.indexOf(poll)]]]);
     expect(bench.list.nthOf(poll)).toBe(1);
+    // A fresh open keeps no row of what was.
+    bench.list.reopen();
+    const fresh = bench.take();
+    expect([was(fresh), [...keys(fresh)].sort()]).toEqual([[], [...before].sort()]);
   });
 
-  it("aRowWhoseItemChangedReadsTheNewWordsWhereItStands", () => {
+  // A row that offers answers and whose item asks otherwise now: the row stands as it was, a row of what was, and the item's row is at
+  // the end with the new words (John's word of 2026-12-03). Until then the row read its new words where it stood, its answers under
+  // his finger answering another question.
+  it("aRowThatOffersAnswersAndWhoseItemAsksOtherwiseStandsAsItWasAndTheNewRowIsAtTheEnd", () => {
     const bench = new Bench();
     const before = bench.take();
+    const at = keys(before).indexOf(poll), drawn = slotOf(before, poll);
     bench.alter(poll, changed);
     const after = bench.take();
-    expect([keys(after), after.appended]).toEqual([keys(before), []]);
+    expect([live(after), was(after)]).toEqual([[...keys(before).filter((key) => key !== poll), poll], [[poll, "changed", at]]]);
+    expect(after.appended.map((slot) => slot.key)).toEqual([poll]);
+    const stale = all(after)[at];
+    expect(stale?.type === "item" ? [stale.row.line, stale.actions, stale.item.display_digest] : null, "the row of what was reads and offers what it did")
+      .toEqual([drawn.row.line, drawn.actions, drawn.item.display_digest]);
     const row = slotOf(after, poll);
     expect([row.row.line, row.item.display_digest]).toEqual(["Another question altogether?", "sha256:" + "ab".repeat(32)]);
-    // It is the same row, drawn in a second shape: by that the stillness holds its writes, and its menu and the key selection let go of it.
-    expect([row.key, row.nth, bench.list.nthOf(poll)]).toEqual([poll, 2, 2]);
-    expect(row.shape).not.toBe(slotOf(before, poll).shape);
+    // The item's row is in its second shape: by that the stillness holds its writes, and a menu or the key selection made on the row before let go of it.
+    expect([row.key, row.stale, row.nth, bench.list.nthOf(poll)]).toEqual([poll, null, 2, 2]);
+    expect(row.shape).not.toBe(drawn.shape);
+    // It changes again: the row at the end stood, and stands as it was too; the item's row is after it.
+    bench.alter(poll, (item) => ({ ...changed(item), ask: "A third question?" }));
+    const third = bench.take();
+    expect([was(third).map(([id, what]) => [id, what]), third.appended.at(-1)?.key, bench.list.nthOf(poll)]).toEqual([[[poll, "changed"], [poll, "changed"]], poll, 3]);
+    // A change that leaves the row's shape alone, as a later revision of the same words, is drawn where the row stands.
+    const same = new Bench();
+    const one = same.take();
+    same.alter(poll, (item) => ({ ...item, rev: item.rev + 1 }));
+    const two = same.take();
+    expect([keys(two), was(two), slotOf(two, poll).nth]).toEqual([keys(one), [], 1]);
+  });
+
+  // A row that offers no answer, a chat's or a notice's, reads its item's new words where it stands, as before: nothing of it is
+  // pressed for an answer.
+  it("aRowThatOffersNoAnswerReadsItsNewWordsWhereItStands", () => {
+    const bench = new Bench();
+    const before = bench.take();
+    const plain = all(before).flatMap((slot) => (slot.type === "item" && !slot.item.positron && slot.row.line !== null && slot.actions.listed === null && slot.actions.options.length === 0 ? [slot] : []))[0];
+    if (plain === undefined) throw new Error("the fixture has no row with a line and without an answer");
+    bench.alter(plain.id, (item) => ({ ...item, rev: item.rev + 1, ask: (item.ask ?? "") + " (said more)" }));
+    const after = bench.take();
+    expect([keys(after), was(after), after.appended]).toEqual([keys(before), [], []]);
+    expect([slotOf(after, plain.id).row.line === plain.row.line, slotOf(after, plain.id).nth], "the row reads other words, in its next shape").toEqual([false, 2]);
   });
 
   it("aChangeThatLeavesTheRowsBoxAsItIsUpdatesItsWordsInPlace", () => {
@@ -356,25 +418,38 @@ describe("the list while it is shown (J91, J100)", () => {
   });
 
   // A question answered at the terminal is first read again by hera, and then leaves: its row says so where it stands, and is then gone.
-  it("aRowWhoseItemHeraReadsAgainSaysSoWhereItStandsAndIsThenGoneOrAsItWas", () => {
+  it("aRowWhoseItemHeraReadsAgainIsDrawnAsItWasMeanwhileAndIsThenTheRowItWasOrARowOfWhatWas", () => {
     const bench = new Bench();
     const before = bench.take();
-    bench.alter(poll, (item) => ({ ...item, rev: item.rev + 1, marks: { ...item.marks, rereading: true } }));
-    const reading = bench.take();
-    expect([keys(reading), reading.appended]).toEqual([keys(before), []]);
-    expect(slotOf(reading, poll).item.marks.rereading).toBe(true);
-    // It stood as it was: the row reads as it read, where it stands.
+    const at = keys(before).indexOf(poll), drawn = slotOf(before, poll);
+    const reading = (item: Item): Item => ({ ...item, rev: item.rev + 1, marks: { ...item.marks, rereading: true } });
+    bench.alter(poll, reading);
+    const meanwhile = bench.take();
+    // The row is the item's still, at its place under its id, drawn as it was and marked as being read again: its mark's line is not drawn into it.
+    expect([keys(meanwhile), meanwhile.appended]).toEqual([keys(before), []]);
+    const held = slotOf(meanwhile, poll);
+    expect([held.stale, held.row, held.actions, held.shape, held.nth]).toEqual(["reading", drawn.row, drawn.actions, drawn.shape, 1]);
+    expect([bench.list.keyedIds(new Set()).includes(poll), bench.list.places.includes(poll)], "no key is the row's meanwhile; its place is the item's").toEqual([false, true]);
+    // It stood as it was: the row is the one it was, in the shape it had.
     const stood = new Bench();
     const first = stood.take();
-    stood.alter(poll, (item) => ({ ...item, rev: item.rev + 1, marks: { ...item.marks, rereading: true } }));
+    stood.alter(poll, reading);
     stood.take();
     stood.alter(poll, (item) => ({ ...item, rev: item.rev + 1, marks: { ...item.marks, rereading: false } }));
     const again = stood.take();
-    expect([keys(again), slotOf(again, poll).row, again.appended]).toEqual([keys(first), slotOf(first, poll).row, []]);
-    // It was answered there: gone, and nothing comes at the end.
+    expect([keys(again), slotOf(again, poll).row, slotOf(again, poll).stale, slotOf(again, poll).nth, again.appended]).toEqual([keys(first), slotOf(first, poll).row, null, 1, []]);
+    // It asks otherwise once read: a row of what was, and the item's row at the end.
+    const other = new Bench();
+    const start = other.take();
+    other.alter(poll, reading);
+    other.take();
+    other.alter(poll, (item) => ({ ...changed(item), marks: { ...item.marks, rereading: false } }));
+    const asked = other.take();
+    expect([was(asked), asked.appended.map((slot) => slot.key), keys(asked).length]).toEqual([[[poll, "changed", keys(start).indexOf(poll)]], [poll], keys(start).length + 1]);
+    // It was answered there: a row of what was where it stood, and nothing at the end.
     bench.leave(poll, "Answered at the terminal: 2");
     const gone = bench.take();
-    expect([keys(gone), gone.appended]).toEqual([keys(before).filter((key) => key !== poll), []]);
+    expect([live(gone), was(gone), gone.appended]).toEqual([keys(before).filter((key) => key !== poll), [[poll, "gone", at]], []]);
   });
 
   it("aRowIsNotDrawnUntilItsTextIsInHandAndTheFirstDrawingWaitsForIt", () => {
@@ -472,12 +547,14 @@ describe("the list while it is shown (J91, J100)", () => {
     bench.alter(poll, changed);
     bench.items = [...bench.items, older];
     const shown = bench.take();
-    expect([shown.appended.map((slot) => slot.key), bench.list.nthOf(poll)]).toEqual([[older.id], 2]);
+    // The row hera took and the row that asks otherwise stand as they were; the changed item's row and the one that came are at the end.
+    expect([shown.appended.map((slot) => slot.key), bench.list.nthOf(poll), was(shown).map(([id, what]) => [id, what]).sort()])
+      .toEqual([[poll, older.id], 2, [[poll, "changed"], [yesno, "gone"]].sort()]);
     bench.list.reopen();
     expect(bench.list.drawn).toBe(false);
     const again = bench.take();
-    // What came since is sorted into its section, and nothing stands at the end.
-    expect(again.appended).toEqual([]);
+    // What came since is sorted into its section, nothing stands at the end, and no row of what was is kept.
+    expect([again.appended, was(again)]).toEqual([[], []]);
     expect([...keys(again)].sort()).toEqual([...fresh.filter((id) => id !== yesno), older.id].sort());
     expect(keys(again)).not.toEqual(keys(shown));
     // The changed row is the row it was: the same key, and still in its second shape, so that nothing of it is taken for a new row's.
@@ -575,8 +652,8 @@ describe("the list while it is shown (J91, J100)", () => {
     bench.leave(yesno, null);
     bench.alter(poll, changed);
     bench.take();
-    // The row that left takes no key, and the changed one takes them where it stands.
-    expect(drawn()).toEqual(ids.filter((id) => id !== yesno));
+    // The row that left takes no key, as a row of what was; nor does the row that asks otherwise, whose item's own row takes them at the end.
+    expect(drawn()).toEqual([...ids.filter((id) => id !== yesno && id !== poll), poll]);
     expect(bench.list.keyTarget("next", drawn()[0] ?? null, new Set())).toBe(drawn()[1]);
     expect(bench.list.keyTarget("previous", drawn()[0] ?? null, new Set())).toBeNull();
     expect(bench.list.keyTarget("open", yesno, new Set()), "a row that is gone is no place: the first row is").toBe(drawn()[0]);
@@ -610,9 +687,10 @@ describe("the list while it is shown (J91, J100)", () => {
     expect(down.size).toBeGreaterThan(0);
     const away = all(before).flatMap((slot) => (slot.type === "item" && down.has(slot.item.asker.host) ? [slot.id] : []));
     expect(away.length).toBeGreaterThan(0);
-    // No one can answer them: their rows are gone from the places they had, and each host's group, which holds them, is an arrival.
+    // No one can answer them: their rows stand as they were, rows of what was, and each host's group, which holds them, is an arrival.
     const after = bench.take();
-    expect(keys(after).slice(0, keys(before).length - away.length)).toEqual(keys(before).filter((key) => !away.includes(key)));
+    expect(live(after).slice(0, keys(before).length - away.length)).toEqual(keys(before).filter((key) => !away.includes(key)));
+    expect(was(after).map(([id, what]) => [id, what]).sort()).toEqual(away.map((id) => [id, "changed"]).sort());
     expect(after.appended.every((slot) => slot.type === "group")).toBe(true);
     expect(after.appended.flatMap((slot) => (slot.type === "group" ? slot.items.map((item) => item.id) : [])).sort()).toEqual([...away].sort());
     // At a fresh open the groups stand in their sections, as the model has them.

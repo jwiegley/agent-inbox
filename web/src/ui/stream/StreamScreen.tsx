@@ -106,7 +106,7 @@ import { FilterSheet } from "./FilterSheet";
 import { Group } from "./Group";
 import { ReviewRow } from "./ReviewRow";
 import { ReviewSheet } from "./ReviewSheet";
-import { rowControls } from "./Row";
+import { rowControls, WasRow } from "./Row";
 import { placeRowMenu } from "./RowMenu";
 import { SwipeRow } from "./SwipeRow";
 import type { SwipeSlot } from "./SwipeRow";
@@ -834,6 +834,11 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
           <SwipeRow key={row.key} row={row} kind={stored?.kind ?? row.item.kind} since={stored?.since ?? row.item.since} selected={row.itemId === marked}
             arrived={row.itemId === arrived.value} timeZone={timeZone} onOpen={open} controls={controls} slot={swipes} onSwipeAnswer={swipeAnswer} />
         );
+      }
+      case "was": {
+        // A row of what was: as it was last drawn, inert (Row.tsx's WasRow).
+        const stored = session.stored(row.itemId);
+        return <WasRow key={row.key} row={row} kind={stored?.kind ?? row.item.kind} since={stored?.since ?? row.item.since} timeZone={timeZone} picking={picked !== null} />;
       }
       case "group":
         return <Group key={row.key} group={row} onToggle={toggle}>{row.rows.map((inner) => draw(inner))}</Group>;

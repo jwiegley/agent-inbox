@@ -498,7 +498,8 @@ export function question(page: Page, title: string): Locator {
   const named = page.getByTestId("row-title").and(page.getByText(title, { exact: true }));
   const kinds = ":is(" + QUESTION_KINDS.map((kind) => '[data-kind="' + kind + '"]').join(", ") + ")";
   // The list is one list, each section's head a row of it over its rows: a row under NEW is one after NEW's head, or in a group after it.
-  const row = '[data-testid="row"]' + kinds;
+  // A row of what was (src/core/stream/stable.ts) is no item's row and carries no `data-item`: a session's question is asked by a row of its item.
+  const row = '[data-testid="row"][data-item]' + kinds;
   const sorted = page.locator(row + ":not(" + UNDER_NEW + " ~ *, " + UNDER_NEW + " ~ * *)").filter({ has: named }).first();
   const came = page.locator(UNDER_NEW + " ~ " + row + ", " + UNDER_NEW + " ~ li " + row).filter({ has: named });
   // NEW stands after every section, so the last of the two together is the last under NEW where there is one.

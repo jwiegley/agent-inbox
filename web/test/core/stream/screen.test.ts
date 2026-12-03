@@ -171,22 +171,49 @@ describe("the stream's screen", () => {
 
   });
 
-  // J100: a row whose item left the stream is drawn no more, at once, whatever hera says became of it: no row is kept for it, and where it
-  // was the last the stream reads clear.
-  it("aRowWhoseItemLeftIsNotDrawnAndAListLeftWithNoneReadsClear", () => {
+  // John's word of 2026-12-03 (what he sees does not change under him): a row whose item hera took stands on as a row of what was,
+  // drawn as it was with a line that says so, and is no item's; the list is not clear while one stands. A fresh open keeps none.
+  it("aRowWhoseItemHeraTookStandsAsARowOfWhatWasAndTheListReadsClearOnlyOnceItHasGone", () => {
     const poll = item("c17-poll"), notice = item("notice-stall");
     const { model, list } = listOf([poll, notice]);
     const left: Item = { ...poll, stream: null, reason: { code: "answered_in_pane", text: "Answered at the terminal: 2", at: formatWireTime(T0) } };
     const p = { ...PLAIN, list, stored: (id: string): Item | null => (id === POLL ? left : null) };
-    expect(streamScreen({ ...p, view: model.view.get() }).sections.map((one) => [one.section, one.rows.map((row) => row.key)])).toEqual([["questions", [POLL]], ["notices", [notice.id]]]);
+    const first = streamScreen({ ...p, view: model.view.get() });
+    expect(first.sections.map((one) => [one.section, one.rows.map((row) => row.key)])).toEqual([["questions", [POLL]], ["notices", [notice.id]]]);
+    const drawn = first.sections[0]?.rows[0];
     model.update([notice], counts, null, NO_MARKS);
     const screen = streamScreen({ ...p, view: model.view.get() });
-    // The section left with no row is not there, and nothing stands at the end.
-    expect([screen.sections.map((one) => [one.section, one.rows.map((row) => row.key)]), screen.clear]).toEqual([[["notices", [notice.id]]], null]);
-    // The last row goes too, with no snapshot of it in the store: the stream is clear, with no fresh open asked for.
+    // The row stands in its section, as it was drawn: its words and its actions are the ones it had.
+    const was = screen.sections[0]?.rows[0];
+    expect([screen.sections.map((one) => [one.section, one.rows.map((row) => row.type)]), screen.clear]).toEqual([[["questions", ["was"]], ["notices", ["item"]]], null]);
+    expect(was?.type === "was" && drawn?.type === "item" ? [was.itemId, was.stale, was.line, was.row, was.actions, was.key === POLL] : null)
+      .toEqual([POLL, "gone", "No longer waiting", drawn?.type === "item" ? drawn.row : null, drawn?.type === "item" ? drawn.actions : null, false]);
+    // The last row of an item goes too: its row stands, and the stream is not clear.
     model.update([], counts, null, NO_MARKS);
     const none = streamScreen({ ...p, view: model.view.get() });
-    expect([none.sections, none.clear]).toEqual([[], "Stream clear \u00B7 synced 14:20:05"]);
+    expect([none.sections.flatMap((one) => one.rows.map((row) => row.type)), none.clear]).toEqual([["was", "was"], null]);
+    // A fresh open, as his Refresh makes: no row of what was is kept, and the stream is clear.
+    list.reopen();
+    const fresh = streamScreen({ ...p, view: model.view.get() });
+    expect([fresh.sections, fresh.clear]).toEqual([[], "Stream clear \u00B7 synced 14:20:05"]);
+  });
+
+  // A row that offers answers and whose item asks otherwise, and one whose question hera reads again: each is a row of what was, with its line.
+  it("aRowThatAsksOtherwiseAndARowReadAgainSayWhatBecameOfThem", () => {
+    const poll = item("c17-poll"), notice = item("notice-stall");
+    const { model, list } = listOf([poll, notice]);
+    const p = { ...PLAIN, list };
+    streamScreen({ ...p, view: model.view.get() });
+    model.update([{ ...poll, rev: poll.rev + 1, marks: { ...poll.marks, rereading: true } }, notice], counts, null, NO_MARKS);
+    const reading = streamScreen({ ...p, view: model.view.get() }).sections[0]?.rows[0];
+    expect(reading?.type === "was" ? [reading.key, reading.itemId, reading.stale, reading.line] : null).toEqual([POLL, POLL, "reading", "Changed at the terminal: re-reading"]);
+    model.update([{ ...poll, rev: poll.rev + 2, ask: "Another question altogether?", display_digest: "sha256:" + "ab".repeat(32) }, notice], counts, null, NO_MARKS);
+    const asked = streamScreen({ ...p, view: model.view.get() });
+    const stale = asked.sections[0]?.rows[0];
+    expect(stale?.type === "was" ? [stale.itemId, stale.stale, stale.line, stale.row.line] : null).toEqual([POLL, "changed", "Changed: see the end", poll.ask]);
+    // The item's own row is under NEW, at the end, with the new words.
+    const last = asked.sections.at(-1);
+    expect([last?.section, last?.rows.map((row) => (row.type === "item" ? [row.itemId, row.row.line] : null))]).toEqual(["new", [[POLL, "Another question altogether?"]]]);
   });
 
   // The row John's own write has taken, the mark of this device's alone, is not drawn either, and is back where it stood once the mark lifts.
