@@ -16,10 +16,13 @@ import type { Item } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import { T0 } from "../../support/keys";
 import { fixture, webSample } from "../../support/node";
+import { listable } from "../../support/session";
 
+// The sample is taken as a row of the Inbox (support/session.ts's `listable`): three of stream-basic's samples are no
+// rows as they are served, since J123 and J125 (John's words of 2026-12-03), and the cases here hold another rule.
 // A decoded sample, with the keys of `overrides` in place of its own.
 function item(name: string, overrides: Partial<Item> = {}): Item {
-  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
+  return { ...listable(decodeItem(parseJson(fixture(name)))), ...overrides };
 }
 
 const POLL = "qna:2b3b5c56de32", PERMISSION = "qna:9f3c0d1e2a4b", NOTICE = "page:0123456789abcdef0123456789abcdef", CLIO_MENU = "qna:c1c2c3c4c5c6";

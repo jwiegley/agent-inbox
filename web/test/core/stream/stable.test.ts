@@ -1,8 +1,15 @@
 // The list as it stands while it is shown (J91, the owner's ruling of
 // 2026-12-01, as J100 of 2026-12-02 turned it; src/core/stream/stable.ts):
 // no row is sorted into the list while it is shown, what comes is put at
-// its end, and a row whose item John has dealt with, or that closed by
-// another hand, is gone at once, with nothing kept in its place. Each test
+// its end, and a row whose item John has dealt with is gone at once, with
+// nothing kept in its place. And the hard rule (J117, his word of
+// 2026-12-03: "Don't EVER insert new items above existing items. ALWAYS
+// place them at the end of the list. If there is a button under my cursor,
+// there should never, ever, be any way in which the content under that
+// cursor can change without me explicitly changing it"): a row the last
+// drawing did not show is drawn after every row it did, whatever brings it,
+// an Undo, a refusal, a discard, a question's next step; and a row of what
+// was stands until a fresh open, where it left at his next answer. Each test
 // is over a real StreamModel on the sample stream-basic, its events read by
 // decodeEvent as a sync serves them, and asks one thing of the list: where
 // each row stands after something happened, and what it reads.
@@ -180,7 +187,7 @@ describe("the list while it is shown (J91, J100)", () => {
   // J100: "it should disappear from being shown in the inbox immediately. It should not be grayed out and kept there".
   // John's word of 2026-12-03: what he sees does not change under him. A row that stood and whose item hera took stands on, as it was
   // last drawn, a row of what was: the rows under it do not come up. It is no item's row: no key is its, and it has no shape to count.
-  it("aRowWhoseItemHeraTookStandsAsItWasUntilHisOwnPressAndThenGoesWithTheRowHeDealtWith", () => {
+  it("aRowWhoseItemHeraTookStandsAsItWasUntilAFreshOpenWhateverHePresses", () => {
     const bench = new Bench();
     const first = bench.take();
     const before = keys(first), at = before.indexOf(poll), drawn = slotOf(first, poll);
@@ -199,18 +206,24 @@ describe("the list while it is shown (J91, J100)", () => {
     expect([live(both), was(both).map(([id, what]) => [id, what]).sort()]).toEqual([before.filter((key) => key !== poll && key !== yesno), [[poll, "gone"], [yesno, "gone"]].sort()]);
     expect(keys(both).length, "no row has gone").toBe(before.length);
     expect(bench.list.waitsFor(bench.now)).toBeNull();
-    // His own press on another row: that row goes at once (J100), and the rows of what was go with it, in the same drawing.
+    // His own press on another row: that row goes at once (J100), and it alone. The rows of what was stand (the hard rule: they left
+    // with it until 2026-12-03, and the rows then closed up by more than the one row he had dealt with).
     const other = live(both).find((key) => all(both).some((slot) => slot.type === "item" && slot.key === key));
     if (other === undefined) throw new Error("no row is left to press");
     bench.local = marks({ sending: [other], lines: [[other, "Sending"]] });
     const pressed = bench.take();
-    expect([keys(pressed), was(pressed)]).toEqual([before.filter((key) => key !== poll && key !== yesno && key !== other), []]);
-    // Undone: his row is back where it stood, and no row of what was with it.
+    expect([keys(pressed), was(pressed).map(([id, what]) => [id, what]).sort()]).toEqual([keys(both).filter((key) => key !== other), [[poll, "gone"], [yesno, "gone"]].sort()]);
+    // Undone: his row is back, after every row that stood, and the rows of what was stand still.
     bench.local = NO_MARKS;
-    expect(keys(bench.take())).toEqual(before.filter((key) => key !== poll && key !== yesno));
+    const undone = bench.take();
+    expect([keys(undone), undone.appended.map((slot) => slot.key), was(undone).length]).toEqual([[...keys(pressed), other], [other], 2]);
+    // A fresh open: the rows of what was are gone, and the list is sorted.
+    bench.list.reopen();
+    const fresh = bench.take();
+    expect([keys(fresh), was(fresh), fresh.appended]).toEqual([before.filter((key) => key !== poll && key !== yesno), [], []]);
   });
 
-  it("aRowThisDevicesWriteTookIsGoneAtThePressAndStandsWhereItStoodOnceTheWriteIsUndoneOrRefused", () => {
+  it("aRowThisDevicesWriteTookIsGoneAtThePressAndComesBackAtTheListsEndOnceTheWriteIsUndoneOrRefused", () => {
     const bench = new Bench();
     const before = bench.take();
     const was = slotOf(before, poll);
@@ -220,11 +233,15 @@ describe("the list while it is shown (J91, J100)", () => {
     const sent = bench.take();
     expect(keys(sent)).toEqual(keys(before).filter((key) => key !== poll));
     expect(bench.list.keyedIds(new Set()), "no key moves to a row that is not drawn").not.toContain(poll);
-    // Undone within the hold, or refused by hera: the mark lifts with the item in the stream still, and the row stands where it stood, as it was.
+    // Undone within the hold, or refused by hera: the mark lifts with the item in the stream still, and the row is back as it was, after every
+    // row that stood (the hard rule; it stood where it had stood until 2026-12-03, over the rows that had closed up).
     bench.local = NO_MARKS;
     const undone = bench.take();
-    expect([keys(undone), undone.appended]).toEqual([keys(before), []]);
-    expect(slotOf(undone, poll)).toEqual(was);
+    expect([keys(undone), undone.appended.map((slot) => slot.key)]).toEqual([[...keys(sent), poll], [poll]]);
+    expect([slotOf(undone, poll).row, slotOf(undone, poll).actions, slotOf(undone, poll).item, slotOf(undone, poll).stale]).toEqual([was.row, was.actions, was.item, null]);
+    // A fresh open sorts it into its place again.
+    bench.list.reopen();
+    expect(keys(bench.take())).toEqual(keys(before));
     // Sent for good: the item leaves, and no row of it is left.
     bench.local = marks({ sending: [poll], lines: [[poll, "Sending 2"]] });
     bench.take();
@@ -257,7 +274,7 @@ describe("the list while it is shown (J91, J100)", () => {
     expect(bench.list.places).toEqual(drawn.filter((id) => id !== poll));
   });
 
-  it("aRowWhoseWriteHeraHoldsComesBackWhereItStoodAtAnUndoAndAsAnArrivalOnceTheWriteIsApplied", () => {
+  it("aRowWhoseWriteHeraHoldsComesBackAtTheListsEndAtAnUndoAndOnceTheWriteIsApplied", () => {
     const bench = new Bench();
     const before = bench.take();
     // The Mark read is on its way, then hera has it and holds it: the item is out of the stream, in the state `held`, its mark of a write on its
@@ -268,35 +285,35 @@ describe("the list while it is shown (J91, J100)", () => {
     bench.local = NO_MARKS;
     const waiting = bench.take();
     expect([keys(waiting), waiting.appended]).toEqual([keys(before).filter((key) => key !== poll), []]);
-    // Undone: the item is back as it was, and its row stands where it stood, with nothing at the end.
+    // Undone: the item is back as it was, and its row comes after every row that stood (the hard rule).
     bench.items = basicItems();
     const back = bench.take();
-    expect([keys(back), back.appended]).toEqual([keys(before), []]);
-    expect(slotOf(back, poll)).toEqual(slotOf(before, poll));
+    expect([keys(back), back.appended.map((slot) => slot.key)]).toEqual([[...keys(waiting), poll], [poll]]);
+    expect([slotOf(back, poll).row, slotOf(back, poll).actions, slotOf(back, poll).item]).toEqual([slotOf(before, poll).row, slotOf(before, poll).actions, slotOf(before, poll).item]);
 
-    // A hold this device knows no write for, as another device's: the same. Its time passes with nothing undone, the write is applied, and the
-    // row's place is forgotten: should the item come back, it is an arrival.
+    // A hold this device knows no write for, as another device's: the same. Its time passes with nothing undone, the write is applied, and
+    // should the item come back, it is an arrival: after every row that stands, the one that came back before it among them.
     bench.hold(yesno);
-    expect(keys(bench.take())).toEqual(keys(before).filter((key) => key !== yesno));
+    expect(keys(bench.take())).toEqual(keys(back).filter((key) => key !== yesno));
     bench.applied(yesno, "Answered: no");
     bench.take();
     bench.items = basicItems();
     const again = bench.take();
-    expect([keys(again).slice(0, -1), again.appended.map((slot) => slot.key)]).toEqual([keys(before).filter((key) => key !== yesno), [yesno]]);
+    expect([keys(again), again.appended.map((slot) => slot.key)]).toEqual([[...keys(back).filter((key) => key !== yesno), yesno], [poll, yesno]]);
   });
 
-  it("anAnswerQueuedWithNoNetworkTakesItsRowAndADiscardPutsItBackWhereItStood", () => {
+  it("anAnswerQueuedWithNoNetworkTakesItsRowAndADiscardPutsItBackAtTheListsEnd", () => {
     const bench = new Bench();
     const before = bench.take();
     bench.local = marks({ queued: [poll] });
     const after = bench.take();
     expect([keys(after), after.appended]).toEqual([keys(before).filter((key) => key !== poll), []]);
     expect(bench.list.keyedIds(new Set())).not.toContain(poll);
-    // The answer is discarded from the review: the question is his to answer again, where it stood.
+    // The answer is discarded from the review: the question is his to answer again, after every row that stood (the hard rule).
     bench.local = NO_MARKS;
     const back = bench.take();
-    expect([keys(back), back.appended]).toEqual([keys(before), []]);
-    expect(slotOf(back, poll)).toEqual(slotOf(before, poll));
+    expect([keys(back), back.appended.map((slot) => slot.key)]).toEqual([[...keys(after), poll], [poll]]);
+    expect([slotOf(back, poll).row, slotOf(back, poll).actions, slotOf(back, poll).item]).toEqual([slotOf(before, poll).row, slotOf(before, poll).actions, slotOf(before, poll).item]);
     // At a fresh open with the answer queued, the row is not drawn either.
     bench.local = marks({ queued: [poll] });
     bench.list.reopen();
@@ -713,6 +730,72 @@ describe("the list while it is shown (J91, J100)", () => {
     for (const id of group.ids.slice(1)) bench.leave(id, null);
     const none = bench.take();
     expect([groups(none).some((one) => one.key === group.key), keys(none)]).toEqual([false, keys(before).filter((key) => key !== group.key)]);
+  });
+
+  // The hard rule itself (J117, John's word of 2026-12-03: "Don't EVER insert new items above existing items. ALWAYS place them
+  // at the end of the list. If there is a button under my cursor, there should never, ever, be any way in which the content under
+  // that cursor can change without me explicitly changing it"). Over many sequences of what can happen to a list that is shown, his
+  // own press and its Undo or refusal, an answer queued and discarded, an item hera takes and one it gives back, a question that
+  // asks its next step under its own id, an arrival, a hold that is undone, the answers not sent, time that passes, each drawing is
+  // held against the one before it: every row that was drawn and is drawn still stands in the same order among those rows, and no
+  // row that was not drawn stands before any that was. A row is the same row while its key is the same, and a row of what was is
+  // the row its item's stood as. Only a fresh open sorts, and none is made here.
+  it("noDrawingPutsARowBeforeARowThatStoodOrChangesTheOrderOfThoseThatStood", () => {
+    // What a drawing shows, top to bottom: each row by what it is the row of.
+    const drawn = (rows: StableRows): { key: string; of: string }[] => all(rows).map((slot) => ({ key: slot.key, of: slot.type === "item" && slot.stale !== null && slot.stale !== "reading" ? "was:" + slot.id : slot.key }));
+    // A sequence of numbers that is the same at every run, from `seed`.
+    const numbers = (seed: number): (() => number) => {
+      let state = seed;
+      return () => {
+        state = (Math.imul(state, 1103515245) + 12345) & 0x7fffffff;
+        return state;
+      };
+    };
+    let steps = 0, returns = 0, arrivals = 0;
+    for (let seed = 1; seed <= 40; seed += 1) {
+      const next = numbers(seed), pick = <T,>(of: readonly T[]): T | undefined => (of.length === 0 ? undefined : of[next() % of.length]);
+      const bench = new Bench();
+      let before = drawn(bench.take());
+      const sending = new Set<string>(), queued = new Set<string>();
+      let made = 0, notSent = 0;
+      for (let turn = 0; turn < 60; turn += 1) {
+        const inStream = bench.items.map((item) => item.id), away = basicItems().filter((item) => !inStream.includes(item.id));
+        const free = inStream.filter((id) => !sending.has(id) && !queued.has(id));
+        switch (next() % 11) {
+          case 0: case 1: { const id = pick(free); if (id !== undefined) sending.add(id); break; }                       // his press: the write is on its way
+          case 2: { const id = pick([...sending]); if (id !== undefined) sending.delete(id); break; }                   // undone, or refused
+          case 3: { const id = pick(free); if (id !== undefined) queued.add(id); break; }                               // queued with no network
+          case 4: { const id = pick([...queued]); if (id !== undefined) queued.delete(id); break; }                     // discarded
+          case 5: { const id = pick(inStream); if (id !== undefined) { bench.leave(id, next() % 2 === 0 ? "Answered at the terminal: 1" : null); sending.delete(id); queued.delete(id); } break; }
+          case 6: { const one = pick(away); if (one !== undefined) { bench.items = [...bench.items, one]; bench.stored.delete(one.id); } break; }   // hera gives it back
+          case 7: { const id = pick(inStream); if (id !== undefined) bench.alter(id, changed); break; }                 // its next step, under its own id
+          case 8: { made += 1; const first = basicItems()[next() % basicItems().length]!;
+            bench.items = [...bench.items, { ...first, id: "qna:" + String(seed).padStart(6, "0") + String(made).padStart(6, "0"), tag: String(seed * 1000 + made).padStart(16, "0"),
+              since: next() % 2 === 0 ? "2020-01-01T00:00:00.000Z" : "2030-01-01T00:00:00.000Z" }];
+            arrivals += 1; break; }
+          case 9: { const id = pick(inStream); if (id !== undefined) { bench.hold(id); sending.delete(id); queued.delete(id); } break; }   // hera holds a write on it
+          default: notSent = next() % 3; bench.now += (next() % 5) * 1_000;                                              // the answers not sent, and time
+        }
+        bench.local = { ...marks({ sending: [...sending], queued: [...queued], notSent: { blocking: notSent, rest: 0 }, lines: [...sending].map((id) => [id, "Sending"]) }) };
+        const after = drawn(bench.take());
+        // Each row that stood and stands: as the row of what was that its item's row became, where it did (its item's new form is then
+        // another row, under the item's own key), and else by its key.
+        const place = (row: { key: string; of: string }): number => {
+          const became = after.findIndex((one) => one.of === "was:" + row.of && before.every((stood) => stood.key !== one.key));
+          return became !== -1 ? became : after.findIndex((one) => one.key === row.key);
+        };
+        const stood = before.map(place).filter((at) => at !== -1);
+        const said = "seed " + String(seed) + ", turn " + String(turn) + ": " + JSON.stringify({ before: before.map((one) => one.of), after: after.map((one) => one.of) });
+        expect(stood, "the rows that stood keep their order, " + said).toEqual([...stood].sort((a, b) => a - b));
+        const came = after.map((_, at) => at).filter((at) => !stood.includes(at));
+        if (stood.length > 0 && came.length > 0) expect(Math.min(...came), "no row comes before a row that stood, " + said).toBeGreaterThan(Math.max(...stood));
+        returns += came.filter((at) => before.every((one) => one.of !== after[at]!.of) && basicItems().some((item) => item.id === after[at]!.key)).length;
+        steps += 1;
+        before = after;
+      }
+    }
+    // The sequences did bring rows back, and new ones: the case is of something.
+    expect([steps, returns > 100, arrivals > 100]).toEqual([2400, true, true]);
   });
 
   it("theShapeOfARowIsWhatItsBoxIsMadeBy", () => {

@@ -1,6 +1,7 @@
 // The stream's model (S5; J82): three sections by kind, each newest `since`
-// first, the gateway's numbers, the filter, and the arrivals held behind the
-// pill. Three groups of tests.
+// first, what is a row of the Inbox and what is none (J123, J125), the
+// numbers, counted from those rows since J126 where they were the
+// gateway's, and the filter. Three groups of tests.
 //
 // Since J82 the web's stream is laid out by what an item is, the questions,
 // the chats and the notices, where the Swift's has a blocking run and the
@@ -43,6 +44,7 @@ import { TestClock } from "../../support/clock";
 import { T0 } from "../../support/keys";
 import { fixture } from "../../support/node";
 import { itemEvent } from "../../support/pages";
+import { listable } from "../../support/session";
 
 // The sample stream-basic: the log's events, each naming the sample of its
 // item, and the counts and the health every sync serves beside them.
@@ -51,12 +53,19 @@ const BASIC = parseJson(fixture("stream-basic")) as { events: { seq: number; ite
 // The sample's items as a sync serves them, in the order of its events: each
 // event's sample with the event's seq as its own and no context, read by
 // decodeEvent (Fixtures.streamBasicItems).
-function basicItems(): Item[] {
+function servedItems(): Item[] {
   return BASIC.events.map((entry) => {
     const event = decodeEvent(parseJson(JSON.stringify(itemEvent(entry.seq, entry.item, { context: null }))));
     if (event.payload.type !== "item") throw new Error("the sample " + entry.item + " did not read as an item");
     return event.payload.item;
   });
+}
+
+// The same eleven, each as a row of the Inbox (support/session.ts's `listable`: three of them are none as the sample
+// serves them, since J123 and J125). The cases here that hold another rule than those two take the eleven so; the
+// cases of the two rules take them as served.
+function basicItems(): Item[] {
+  return servedItems().map(listable);
 }
 
 // The sample's counts, as a gateway older than J82 sends them: with no number for a section.
@@ -210,7 +219,8 @@ describe("the stream's model: the plan's cases", () => {
     expect(ids(v.sections.chats)).toEqual([e.id, d.id]);
     expect(ids(v.sections.notices)).toEqual([h.id, u.id, "unreachable-notices-clio"]);
     expect(model.orderedIds).toEqual([a.id, b.id, c.id, e.id, d.id, h.id, u.id, g.id]);
-    expect(numbers(v)).toEqual(["Inbox 44 \u00B7 11 on clio", "QUESTIONS 9", "CHATS 3", "NOTICES 32"]);   // counts', never the rows'
+    // The rows', and never the gateway's counts' (J126, John's word of 2026-12-03: a badge of 1 stood over an empty list): the eight listed, an unreachable host's among them.
+    expect([numbers(v), v.listed]).toEqual([["Inbox 8", "QUESTIONS 3", "CHATS 2", "NOTICES 3"], 8]);
     expect(model.keyedIds(new Set())).toEqual([a.id, b.id, e.id, d.id, h.id, u.id]);                // a closed group's rows take no key
     expect(model.keyedIds(new Set(["unreachable-questions-clio"]))).toEqual([a.id, b.id, c.id, e.id, d.id, h.id, u.id]);
     expect([model.keyTarget("next", null, new Set()), model.keyTarget("next", a.id, new Set()), model.keyTarget("previous", a.id, new Set())]).toEqual([a.id, b.id, null]);
@@ -229,7 +239,7 @@ describe("the stream's model: the plan's cases", () => {
     model.setFilter({ kinds: [], host: "andoria-08", group: null, steward: null, topic: null, riskyOnly: false });
     const v = model.view.get();
     expect(v.filterBar).toBe("Filtered: andoria-08 \u00B7 2 hidden (1 blocking) \u00B7 Clear");
-    expect(numbers(v)).toEqual(["Inbox 44 \u00B7 11 on clio", "QUESTIONS 9", "CHATS 3", "NOTICES 32"]);   // a filter changes no number
+    expect([numbers(v), v.listed]).toEqual([["Inbox 3", "QUESTIONS 3", "CHATS 0", "NOTICES 0"], 3]);   // the three listed: a filter changes no number
     await clock.advance(FILTER_IDLE_MS - 1); model.expireFilter(clock.now()); expect(model.view.get().filter).not.toBeNull();
     await clock.advance(1); model.expireFilter(clock.now()); expect(model.view.get().filter).toBeNull();
   });
@@ -253,7 +263,7 @@ describe("StreamModelTests.swift", () => {
     expect(ids(v.sections.questions)).toEqual([...QUESTIONS, 'clio:["qna:c1c2c3c4c5c6"]']);
     expect(ids(v.sections.chats)).toEqual(CHATS);
     expect(ids(v.sections.notices)).toEqual([...NOTICES, 'clio:["page:00112233445566778899aabbccddeeff"]']);
-    expect(numbers(v)).toEqual(["Inbox 11 \u00B7 2 on clio", "QUESTIONS 7", "CHATS 2", "NOTICES 2"]);
+    expect(numbers(v)).toEqual(["Inbox 11", "QUESTIONS 7", "CHATS 2", "NOTICES 2"]);
   });
 
   it("localMarks", () => {
@@ -268,7 +278,7 @@ describe("StreamModelTests.swift", () => {
     m.setFilter(f({ host: "andoria-08" }));
     expect(m.orderedIds).toEqual(["qna:9f3c0d1e2a4b", "qna:4a5b6c7d8e9f"]);
     expect(view(m).filterBar).toBe("Filtered: andoria-08 \u00B7 9 hidden (5 blocking) \u00B7 Clear");
-    expect(view(m).title).toBe("Inbox 11 \u00B7 2 on clio");
+    expect(view(m).title).toBe("Inbox 11");
     m.touched(T0);
     m.expireFilter(T0 + 599_000);
     expect(view(m).filter).not.toBeNull();
@@ -302,7 +312,7 @@ describe("StreamModelContractTests.swift", () => {
     expect(rows(view(m).sections.chats)).toEqual(CHATS);
     expect(rows(view(m).sections.notices)).toEqual([...NOTICES, "clio:page:00112233445566778899aabbccddeeff"]);
     expect(m.orderedIds).toEqual(ORDER);                                // eleven: the answered item is in no run
-    expect(numbers(view(m))).toEqual(["Inbox 11 \u00B7 2 on clio", "QUESTIONS 7", "CHATS 2", "NOTICES 2"]);
+    expect(numbers(view(m))).toEqual(["Inbox 11", "QUESTIONS 7", "CHATS 2", "NOTICES 2"]);
   });
 
   // Order and groups
@@ -394,36 +404,75 @@ describe("StreamModelContractTests.swift", () => {
 
   // Numbers
 
+  // The Swift's name, and until J126 the web's rule (C2.6). John's word of 2026-12-03, with a badge of 1 over an empty
+  // list: "If the inbox is empty, there should be no content on the right and no badge." Every number shown is now
+  // counted from the items the Inbox lists, whatever the gateway's counts say: the title, each section's header and
+  // `listed`, which the badge and the page's title take. The gateway's counts still say one thing, that hera has
+  // spoken: before its first word no number is shown. (The title named each unreachable host with the gateway's
+  // number of its items until then; it names none now, and their rows stand in their groups as before.)
   it("everyNumberShownIsTheGatewaysCounts", () => {
     const counts: Counts = { unread: 44, blocking: 12, rest: 32, badge: 9, check: 1, unreachable: { clio: 11, ares: 3 }, questions: 13, chats: 21, notices: 10 };
+    // Ten are listed: the eleven less the one this device's own answer is out for, which leaves at the press (J100).
     const m = modelOf({ counts, local: marks({ sending: ["qna:2b3b5c56de32"] }) });
-    expect(numbers(view(m))).toEqual(["Inbox 44 \u00B7 3 on ares \u00B7 11 on clio", "QUESTIONS 13", "CHATS 21", "NOTICES 10"]);
-    // The bar's numbers are the rows the filter hides, of the 10 shown without it; the title stays the gateway's.
+    expect([numbers(view(m)), view(m).listed]).toEqual([["Inbox 10", "QUESTIONS 6", "CHATS 2", "NOTICES 2"], 10]);
+    // The bar's numbers are the rows the filter hides, of the 10 shown without it; a filter changes no number of the list's.
     m.setFilter(f({ host: "andoria-08" }));
     expect(view(m).filterBar).toBe("Filtered: andoria-08 \u00B7 8 hidden (4 blocking) \u00B7 Clear");
-    expect(numbers(view(m))).toEqual(["Inbox 44 \u00B7 3 on ares \u00B7 11 on clio", "QUESTIONS 13", "CHATS 21", "NOTICES 10"]);
-    expect(view(modelOf({ counts: { unread: 11, blocking: 7, rest: 4, badge: 6, check: 0, unreachable: {} } })).title).toBe("Inbox 11");
+    expect([numbers(view(m)), view(m).listed]).toEqual([["Inbox 10", "QUESTIONS 6", "CHATS 2", "NOTICES 2"], 10]);
+    expect(view(modelOf({ counts: { unread: 3, blocking: 1, rest: 2, badge: 1, check: 0, unreachable: {} } })).title).toBe("Inbox 11");
+    // An empty list reads 0, and is no null: the badge and the title then show no number (ui/App.tsx).
+    expect([numbers(view(modelOf({ items: [], counts }))), view(modelOf({ items: [], counts })).listed]).toEqual([["Inbox 0", "QUESTIONS 0", "CHATS 0", "NOTICES 0"], 0]);
     const unsynced = modelOf({ counts: null });
-    expect(numbers(view(unsynced))).toEqual(["Inbox", "QUESTIONS", "CHATS", "NOTICES"]);
+    expect([numbers(view(unsynced)), view(unsynced).listed]).toEqual([["Inbox", "QUESTIONS", "CHATS", "NOTICES"], null]);
     expect(unsynced.orderedIds).toHaveLength(11);
   });
 
-  // J82: a gateway older than the sections sends their headers no number,
-  // and so do the counts a device kept from one. Each header then reads its
-  // words alone, as before the first sync: the rows are there and in their
-  // order, the title keeps the gateway's own number, and no row is counted
-  // in a number's place, since what the list shows is not what the stream
-  // holds while arrivals wait or a filter is on. One number sent is shown by
-  // itself, and a 0 is a number.
+  // John's words of 2026-12-03, on the sample as hera serves it. J123: "I should never see entries in the inbox that
+  // I cannot interact with, unless they are critical notices." An item hera marks `needs_pane` is no row, a question
+  // or a chat; a notice is a row whatever it is marked. J125: "99% of the time, messages from stewards or conductors
+  // are just uninteresting. I care about interacting with sessions." A chat's line or a notice whose asker is a
+  // steward or a conductor is no row; a question of theirs is, since a lane or a decision waits on it. Eight of the
+  // sample's eleven are rows, and every number counts those eight.
+  it("anItemThatNeedsItsTerminalAndWhatAStewardOrAConductorMerelySaysAreNoRows", () => {
+    const NEEDS_PANE = ["qna:9f3c0d1e2a4b", "page:fedcba9876543210fedcba9876543210"], SAID = ["page:0123456789abcdef0123456789abcdef"];
+    const served = servedItems(), of = (id: string): Item => served.find((one) => one.id === id) ?? item(id);
+    expect(served.filter((one) => one.marks.needs_pane !== null).map((one) => one.id).sort()).toEqual([...NEEDS_PANE].sort());
+    expect([of(SAID[0] ?? "").kind, of(SAID[0] ?? "").asker.conductor]).toEqual(["notice", "director"]);
+    const m = modelOf({ items: served });
+    expect(m.orderedIds).toEqual(ORDER.filter((id) => !NEEDS_PANE.includes(id) && !SAID.includes(id)));
+    expect([numbers(view(m)), view(m).listed]).toEqual([["Inbox 8", "QUESTIONS 6", "CHATS 1", "NOTICES 1"], 8]);
+    // A steward's questions are rows: both of the sample's.
+    expect(m.orderedIds.filter((id) => id.startsWith("stq:"))).toEqual(["stq:nix-steward:nix-4", "stq:ingest-steward:ingest-2"]);
+    // One item more at a time, beside the sample's eleven as rows: which is listed.
+    const lists = (one: Item): boolean => modelOf({ items: [...basicItems(), one] }).orderedIds.includes(one.id);
+    const session = item("chat:48d63b54-1793914207").asker, pane = { ...item("qna:2b3b5c56de32").marks, needs_pane: "Answer at the terminal" };
+    // J123: a question and a chat that need the terminal are none; a notice that does is one.
+    expect([lists(arrival("qna:2b3b5c56de32", "qna:0c0c0c0c0c0c")), lists(arrival("qna:2b3b5c56de32", "qna:0c0c0c0c0c0c", { marks: pane }))]).toEqual([true, false]);
+    expect([lists(arrival("chat:48d63b54-1793914207", NEW_CHAT)), lists(arrival("chat:48d63b54-1793914207", NEW_CHAT, { marks: pane }))]).toEqual([true, false]);
+    expect(lists(arrival("page:0123456789abcdef0123456789abcdef", NEW_PAGE, { marks: pane }))).toBe(true);
+    // J125: a chat's line and a notice that a steward or a conductor says are none; the same from a session are; and a steward's question is one.
+    for (const asker of [{ ...session, steward: "nix-steward" }, { ...session, conductor: "director" }, { ...session, steward: "nix-steward", conductor: "nix-steward" }]) {
+      expect([lists(arrival("chat:48d63b54-1793914207", NEW_CHAT, { asker })), lists(arrival("page:0123456789abcdef0123456789abcdef", NEW_PAGE, { asker }))], JSON.stringify(asker)).toEqual([false, false]);
+      expect(lists(arrival("qna:2b3b5c56de32", "qna:0c0c0c0c0c0c", { asker })), JSON.stringify(asker)).toBe(true);
+    }
+    expect([session.steward, session.conductor, lists(arrival("page:0123456789abcdef0123456789abcdef", NEW_PAGE, { asker: session }))]).toEqual([null, null, true]);
+    // And such a steward's question that needs its terminal is none, by the first rule.
+    expect(lists(arrival("stq:nix-steward:nix-4", "stq:nix-steward:nix-9", { marks: pane }))).toBe(false);
+  });
+
+  // J82 had a header read its words alone where the gateway sent its section no number, an older gateway's counts
+  // and those a device kept from one, since no row was counted in a number's place. Since J126 every header counts
+  // its own rows, so what the gateway sends for a section, a number, none or a 0, changes no header: the test keeps
+  // its name for the port's map, and holds that.
   it("aGatewayThatSendsNoSectionCountsLeavesTheHeadersTheirWordsAlone", () => {
+    const counted = ["Inbox 11", "QUESTIONS 7", "CHATS 2", "NOTICES 2"];
     const older = modelOf({ counts: basicCounts() });
-    expect(numbers(view(older))).toEqual(["Inbox 11 \u00B7 2 on clio", "QUESTIONS", "CHATS", "NOTICES"]);
+    expect(numbers(view(older))).toEqual(counted);
     expect([older.orderedIds, view(older).sections]).toEqual([ORDER, view(modelOf()).sections]);
-    expect(numbers(view(modelOf({ counts: { ...basicCounts(), chats: 2 } })))).toEqual(["Inbox 11 \u00B7 2 on clio", "QUESTIONS", "CHATS 2", "NOTICES"]);
-    expect(numbers(view(modelOf({ counts: { ...basicCounts(), questions: 0, chats: 0, notices: 0 } })))).toEqual(["Inbox 11 \u00B7 2 on clio", "QUESTIONS 0", "CHATS 0", "NOTICES 0"]);
-    // The next counts, from a gateway that sends them, give each header its number.
+    expect(numbers(view(modelOf({ counts: { ...basicCounts(), chats: 9 } })))).toEqual(counted);
+    expect(numbers(view(modelOf({ counts: { ...basicCounts(), questions: 0, chats: 0, notices: 0 } })))).toEqual(counted);
     update(older, basicItems());
-    expect(numbers(view(older))).toEqual(["Inbox 11 \u00B7 2 on clio", "QUESTIONS 7", "CHATS 2", "NOTICES 2"]);
+    expect(numbers(view(older))).toEqual(counted);
   });
 
   // Filters
@@ -469,7 +518,7 @@ describe("StreamModelContractTests.swift", () => {
     m.setFilter(f({ group: "my-sessions" }));
     expect(rows(view(m).sections.questions)).toEqual(["qna:9f3c0d1e2a4b", "qna:4a5b6c7d8e9f", "qna:2b3b5c56de32", "clio:qna:c1c2c3c4c5c6"]);
     expect(view(m).filterBar).toBe("Filtered: my-sessions \u00B7 4 hidden (3 blocking) \u00B7 Clear");
-    expect(numbers(view(m))).toEqual(["Inbox 11 \u00B7 2 on clio", "QUESTIONS 7", "CHATS 2", "NOTICES 2"]);
+    expect(numbers(view(m))).toEqual(["Inbox 11", "QUESTIONS 7", "CHATS 2", "NOTICES 2"]);
     m.setFilter(null);
     expect(view(m).filterBar).toBeNull();
     expect(view(m).sections).toEqual(view(modelOf()).sections);
@@ -614,7 +663,7 @@ describe("StreamModelContractTests.swift", () => {
 describe("the stream's model: this client's own", () => {
   it("aNewModelShowsNothingAndNoNumber", () => {
     const m = new StreamModel(() => T0);
-    expect(view(m)).toEqual({ sections: { questions: [], chats: [], notices: [] }, title: "Inbox",
+    expect(view(m)).toEqual({ sections: { questions: [], chats: [], notices: [] }, title: "Inbox", listed: null,
       headers: { questions: "QUESTIONS", chats: "CHATS", notices: "NOTICES" }, filter: null, filterBar: null, generation: 0 });
     expect([m.orderedIds, m.rows, m.departedSince(0).size]).toEqual([[], [], 0]);
     expect(m.keyTarget("open", null, new Set())).toBeNull();

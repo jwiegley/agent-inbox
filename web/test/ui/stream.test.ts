@@ -53,15 +53,18 @@ import type { SwipeDrawn, SwipePoint, SwipeSlot } from "../../src/ui/stream/Swip
 import { T0 } from "../support/keys";
 import { rules } from "../support/css";
 import { fixture, readText } from "../support/node";
+import { listable } from "../support/session";
 import { all, byTestId, expand, textOf } from "../support/vnode";
 import type { El } from "../support/vnode";
 
 const LA = "America/Los_Angeles";
 const POLL = "qna:2b3b5c56de32", PERMISSION = "qna:9f3c0d1e2a4b";
 
+// The sample is taken as a row of the Inbox (support/session.ts's `listable`): three of stream-basic's samples are no
+// rows as they are served, since J123 and J125 (John's words of 2026-12-03), and the cases here hold another rule.
 // A decoded sample, with the keys of `overrides` in place of its own.
 function item(name: string, overrides: Partial<Item> = {}): Item {
-  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
+  return { ...listable(decodeItem(parseJson(fixture(name)))), ...overrides };
 }
 
 const counts = { unread: 11, blocking: 7, rest: 4, badge: 6, check: 0, unreachable: { clio: 2 }, questions: 7, chats: 2, notices: 2 };
@@ -725,12 +728,18 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
   // because they cannot be pressed. It lists them in plain words where the
   // option buttons would stand, with no button among them, and under them
   // the one line of why; a question it answers keeps its buttons and lists
-  // its disabled options after them.
+  // its disabled options after them. Since J123 (John's word of 2026-12-03:
+  // "I should never see entries in the inbox that I cannot interact with")
+  // an item hera marks `needs_pane` is no row at all, which is how such an
+  // item most often came; a row whose options hera serves disabled without
+  // that mark, its Reply or its Chat or its Mark read still his, is drawn so.
   it("aRowListsTheOptionsThatCannotBePressedInPlainWordsWithTheirReason", () => {
     const served = "Answer at the terminal: ares-pipeline on hera";
     const base = item("c17-poll").options![0]!;
     const off = (key: string, label: string) => ({ ...base, key, label, recommended: false, enabled: false, disabled_reason: served });
-    const paused = item("c17-poll", { options: [off("1", "Yes, finish the checkpoint"), off("2", "Keep paused")], marks: { ...item("c17-poll").marks, needs_pane: "Needs the pane for now" } });
+    const paused = item("c17-poll", { options: [off("1", "Yes, finish the checkpoint"), off("2", "Keep paused")] });
+    // The same item marked `needs_pane` is no row of the list.
+    expect(() => itemRow([{ ...paused, marks: { ...paused.marks, needs_pane: "Needs the pane for now" } }], POLL)).toThrow("no row of " + POLL);
     const [li] = expand(Row({ ...PLAIN, row: itemRow([paused], POLL), controls: controlsOf(paused) })) as [El];
     const listed = byTestId([li], "row-listed");
     expect([listed.tag, listed.props.class, li.children.indexOf(listed), all([li], (el) => el.props.class === "row-options")]).toEqual(["div", "row-listed", 2, []]);
@@ -748,10 +757,13 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     expect(all(expand(Row({ ...PLAIN, row: itemRow([plain], POLL), controls: controlsOf(plain) })), (el) => el.props["data-testid"] === "row-listed")).toEqual([]);
   });
 
+  // John's word of 2026-12-03, 11:04 (98af9b4b): a risky or protected item's row has its option buttons, in the danger's outline, where it
+  // listed its options in plain words and offered Open alone: "A row never shows what he cannot act on" (J123). Open stands after them.
   it("aRiskyRowOffersOpenAndAStewardsItsChat", () => {
     const risky = item("d3-permission");
     const [li] = expand(Row({ ...PLAIN, row: itemRow([risky], PERMISSION), controls: controlsOf(risky) })) as [El];
     expect(buttons(li).map((button) => [button.props["data-action"], button.props.class, textOf(button), button.props["aria-label"]])).toEqual([
+      ["answer:1", "btn btn--danger", "Yes", "Answer 1: Yes"], ["answer:2", "btn btn--danger", "No", "Answer 2: No"],
       ["open", "btn btn--quiet", "Open", undefined], ["read", "btn btn--icon btn--quiet", "", "Mark read"]]);
     const steward = item("c17-steward");
     const [asked] = expand(Row({ ...PLAIN, row: itemRow([steward], steward.id), controls: controlsOf(steward) })) as [El];
@@ -786,15 +798,17 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
       expect(all([opened], (el) => el.props["data-testid"] === "menu-item").map((entry) => [entry.props["data-action"], textOf(entry)]).slice(3, 5), String(count))
         .toEqual([["more", "More options"], ["read", "Mark read"]]);
     }
-    // A row that may not be answered from the list has no option button and no holder for one: the risky row above, and a row whose answer waits in the outbox.
-    expect(all([li], (el) => el.props.class === "row-options")).toEqual([]);
+    // The risky row above has a holder of its own two options since 98af9b4b, each in the danger's outline. A row that may not be answered from the list
+    // has no option button and no holder for one: a row whose answer waits in the outbox.
+    expect(shown(li).map((part) => (part as unknown[]).slice(1, 3))).toEqual([["answer:1", "btn btn--danger"], ["answer:2", "btn btn--danger"]]);
     const inOutbox = item("c17-poll");
     const [queuedRow] = expand(Row({ ...PLAIN, row: presented(inOutbox, { ...NO_MARKS, queued: new Set([POLL]) }),
       controls: { ...controlsOf(inOutbox), actions: rowActions(inOutbox, { ...NO_MARKS, queued: new Set([POLL]) }, true, false) } })) as [El];
     expect([all([queuedRow], (el) => el.props.class === "row-options"), buttons(queuedRow).map((button) => button.props["data-action"]), all([queuedRow], (el) => el.props["data-testid"] === "row-mark").map(textOf)])
       .toEqual([[], ["open", "read"], ["queued"]]);
     // A chat's Done for now is no button of its row (the pre-flight's D16): its menu has it, under its words, a write that waits with the row's.
-    const chat = item("c17-steward", { id: "chat:48d63b54-1793914207", kind: "chat", options: null });
+    // A session's chat: a steward's own line is no row of the Inbox since J125 (John's word of 2026-12-03).
+    const chat = item("c17-steward", { id: "chat:48d63b54-1793914207", kind: "chat", options: null, asker: item("chat-discussion").asker });
     const actions = rowActions(chat, NO_MARKS, true, false);
     expect(actions.trailing.map((action) => action.type)).toContain("doneForNow");
     const acted: [string, RowAction, RowPress][] = [];
@@ -1658,7 +1672,9 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     // The line's tone is core's to say (passingTone of app/copyId.ts; J62): the word of a copy the browser took is no warning.
     expect(shell).toContain('end = line === null ? null : notices.showWhile(line, passingTone(line));');
     expect(shell).toContain("const unsubscribe = session.line.subscribe(show);");
-    expect(shell).toContain("const title = pageTitle(titleCount(counts), positronOnScreen);");
+    // Since J126 (John's word of 2026-12-03: a badge of 1 stood over an empty list) a paired page's number is how many items its Inbox lists (StreamView.listed); the gateway's badge count is an unpaired page's alone.
+    expect(shell).toContain("const title = pageTitle(session === null ? titleCount(counts) : streamListed, positronOnScreen);");
+    expect(shell).toContain("const streamListed = session === null ? null : signalOf(session.stream.view).value.listed;");
     // The stream's rows answer for the item the path names until its screen has said, by core's judgement of the title (positronInFront of app/routes.ts, held by routes.test.ts).
     expect(shell).toContain("positronInFront(route.value, saidUnder(inFront.value, beganTag, passCount), session.stream.rows, inFront.value);");
   });

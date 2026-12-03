@@ -42,6 +42,7 @@ import { decodeCounts } from "../../../src/core/wire/sync";
 import { T0 } from "../../support/keys";
 import { fixture } from "../../support/node";
 import { itemEvent } from "../../support/pages";
+import { listable } from "../../support/session";
 
 // T0 is 2026-11-07T22:20:05Z, the clock the samples are read at; 14:20:05 in Los Angeles.
 const LA = "America/Los_Angeles";
@@ -53,11 +54,14 @@ const BASIC = parseJson(fixture("stream-basic")) as { events: { seq: number; ite
 // The sample's items as a sync serves them, in the order of its events, its
 // answered poll out of the stream among them: each event's sample with the
 // event's seq as its own and no context, read by decodeEvent
-// (Fixtures.streamBasicItems).
+// (Fixtures.streamBasicItems). Each is taken as a row of the Inbox
+// (support/session.ts's `listable`): three of the eleven are none as the
+// sample serves them, since J123 and J125 (John's words of 2026-12-03), and
+// the pass walks what the Inbox lists.
 const ITEMS: readonly Item[] = BASIC.events.map((entry) => {
   const event = decodeEvent(parseJson(JSON.stringify(itemEvent(entry.seq, entry.item, { context: null }))));
   if (event.payload.type !== "item") throw new Error("the sample " + entry.item + " did not read as an item");
-  return event.payload.item;
+  return listable(event.payload.item);
 });
 
 // The sample's stream in its true order: the blocking run, clio's poll at its

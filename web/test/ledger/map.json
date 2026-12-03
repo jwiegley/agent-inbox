@@ -1363,7 +1363,7 @@
       "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. Every update applies at once now; the numbers are held by everyNumberShownIsTheGatewaysCounts."
     },
     "whileHoldingARowHeraHeldForTheDevicesOwnWriteComesBackAtOnce": {
-      "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. A row hera holds for the device's own write is held by aRowWhoseWriteHeraHoldsComesBackWhereItStoodAtAnUndoAndAsAnArrivalOnceTheWriteIsApplied of test/core/stream/stable.test.ts."
+      "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. A row hera holds for the device's own write is held by aRowWhoseWriteHeraHoldsComesBackAtTheListsEndAtAnUndoAndOnceTheWriteIsApplied of test/core/stream/stable.test.ts."
     },
     "whileHoldingAnItemWhoseWriteAppliedComesBackAsAnArrival": {
       "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. An item that comes back is held by aRowThatLeftForGoodComesBackAsAnArrival of test/core/stream/stable.test.ts."
@@ -1372,7 +1372,7 @@
       "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. No holder holds anything: anArrivalComesAfterEverythingDrawnWhereverItWouldSort of test/core/stream/stable.test.ts holds where an arrival goes."
     },
     "whileHoldingALiftedSendingMarkReturnsItsRowAndAReturnToTheStreamIsHeld": {
-      "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. A row whose mark lifts is held by aRowThisDevicesWriteTookIsGoneAtThePressAndStandsWhereItStoodOnceTheWriteIsUndoneOrRefused of test/core/stream/stable.test.ts."
+      "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. A row whose mark lifts is held by aRowThisDevicesWriteTookIsGoneAtThePressAndComesBackAtTheListsEndOnceTheWriteIsUndoneOrRefused of test/core/stream/stable.test.ts."
     },
     "whileHoldingAChangedItemShowsItsNewVersionInItsOwnRow": {
       "none": "J91 (the owner's ruling of 2026-12-01): the web list holds no arrival back and draws no pill; an arrival comes at the list's own end (src/core/stream/stable.ts), so the model's holding and its pill were removed with their tests. A changed item is held by aRowThatOffersAnswersAndWhoseItemAsksOtherwiseStandsAsItWasAndTheNewRowIsAtTheEnd of test/core/stream/stable.test.ts."
@@ -1397,13 +1397,13 @@
       ]
     },
     "aRowWhoseItemLeavesWhileAFingerIsDownStaysWhereItWasReadingItsReason": {
-      "none": "J100 (the owner's ruling of 2026-12-02): a row whose item John has dealt with, or that closed by another hand, is gone from the web client's list at once (src/core/stream/stable.ts), and nothing is kept in its place. No row is kept reading its reason, finger down or not, which `aRowWhoseItemHeraTookStandsAsItWasUntilHisOwnPressAndThenGoesWithTheRowHeDealtWith` of `test/core/stream/stable.test.ts` holds; what became of an item is read on its own page and in the history."
+      "none": "J100 (the owner's ruling of 2026-12-02): a row whose item John has dealt with, or that closed by another hand, is gone from the web client's list at once (src/core/stream/stable.ts), and nothing is kept in its place. No row is kept reading its reason, finger down or not, which `aRowWhoseItemHeraTookStandsAsItWasUntilAFreshOpenWhateverHePresses` of `test/core/stream/stable.test.ts` holds; what became of an item is read on its own page and in the history."
     },
     "aRowKeptWithNoStoredItemReadsTheItemAsLastDrawn": {
-      "none": "J100 (the owner's ruling of 2026-12-02): a row whose item John has dealt with, or that closed by another hand, is gone from the web client's list at once (src/core/stream/stable.ts), and nothing is kept in its place. No row is kept, so none reads an item as it was last drawn; `aRowWhoseItemHeraTookStandsAsItWasUntilHisOwnPressAndThenGoesWithTheRowHeDealtWith` of `test/core/stream/stable.test.ts` holds that a row goes whether or not the store holds its item."
+      "none": "J100 (the owner's ruling of 2026-12-02): a row whose item John has dealt with, or that closed by another hand, is gone from the web client's list at once (src/core/stream/stable.ts), and nothing is kept in its place. No row is kept, so none reads an item as it was last drawn; `aRowWhoseItemHeraTookStandsAsItWasUntilAFreshOpenWhateverHePresses` of `test/core/stream/stable.test.ts` holds that a row goes whether or not the store holds its item."
     },
     "aRowWhoseItemLeavesWithNoFingerDownGoesAtOnceAndTheRowsBelowMoveUpUnchanged": {
-      "none": "John's word of 2026-12-03 (what he sees does not change under him): in the web client a row that stood and whose item hera took does not go, and the rows below it do not move up. It stands as it was last drawn, a row of what was, until his own next press on the list (src/core/stream/stable.ts), which aRowWhoseItemHeraTookStandsAsItWasUntilHisOwnPressAndThenGoesWithTheRowHeDealtWith of test/core/stream/stable.test.ts holds."
+      "none": "John's word of 2026-12-03 (what he sees does not change under him): in the web client a row that stood and whose item hera took does not go, and the rows below it do not move up. It stands as it was last drawn, a row of what was, until a fresh open of the list (the hard rule of the same day, J117: until then it left at his own next press; src/core/stream/stable.ts), which aRowWhoseItemHeraTookStandsAsItWasUntilAFreshOpenWhateverHePresses of test/core/stream/stable.test.ts holds."
     },
     "aRowInsideAnUnreachableHostsGroupLeavesAtOnce": {
       "as": [
