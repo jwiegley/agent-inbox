@@ -64,7 +64,7 @@ import { pairingInFront } from "../core/app/inboxApp";
 import type { InboxApp } from "../core/app/inboxApp";
 import { KeyReader } from "../core/app/keyMap";
 import type { KeyAction } from "../core/app/keyMap";
-import { layoutFor } from "../core/app/layout";
+import { layoutOf, THREE_QUERY, TWO_QUERY } from "../core/app/layout";
 import { navChoiceOffered, navHiddenIn } from "../core/app/navPane";
 import type { NavPane } from "../core/app/navPane";
 import type { Layout } from "../core/app/layout";
@@ -85,7 +85,7 @@ import type { TypeSize } from "../core/item/answerBar";
 import type { NoticeBoard } from "../core/notice";
 import { positronTitled } from "../core/side/detailScreens";
 import { fleetListInFront, FleetKept } from "../core/side/fleetScreen";
-import { inspectorDrawn, inspectorFits, inspectorOffered } from "../core/side/inspector";
+import { INSPECTOR_QUERY, inspectorDrawn, inspectorOffered } from "../core/side/inspector";
 import { itemUnder, sideScreenOf, topKey } from "../core/side/screens";
 import { LinkArrival, ReturnPlace } from "../core/stream/screen";
 import { selectedRow } from "../core/stream/selection";
@@ -161,12 +161,16 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
     route.value = to;
     entry.value = cleanHistoryState(history.state);
   };
-  const layout = useSignal<Layout>(layoutFor(window.innerWidth));
+  // The layout is what the sheets' own two questions of the window's width
+  // answer (core/app/layout.ts): the browser is asked them, in em, and no
+  // width is read in pixels, so the script's layout is the sheets' at every
+  // size of type.
+  const layout = useSignal<Layout>(layoutOf(window.matchMedia(TWO_QUERY).matches, window.matchMedia(THREE_QUERY).matches));
   // Whether the window has the room for the inspector beside the detail
-  // (inspectorFits of core): read of the same width, at the same two places.
-  // It changes only as the width crosses that one threshold, so the root is
-  // not drawn again at every pixel of a resize.
-  const fits = useSignal(inspectorFits(window.innerWidth));
+  // (INSPECTOR_QUERY of core): a third question of the same width, asked at
+  // the same two places. Its answer changes only as the width crosses that
+  // one threshold, so the root is not drawn again at every pixel of a resize.
+  const fits = useSignal(window.matchMedia(INSPECTOR_QUERY).matches);
   // The size of type the page is read at (S6.2; section 8): `large` from
   // twice the root's font size a browser starts from. It is read off the
   // root at the start and at each resize, which a zoom of the page is too.
@@ -181,13 +185,24 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
       app.session.get()?.inputNoted();
       stand(routeOf(location.pathname), false);
     };
+    // The three questions of the width tell when an answer changes, which is
+    // at their thresholds. They are asked again at each resize too, where
+    // the size of type is read: an engine tells of a changed answer only
+    // when it next looks at its queries, and an answer that changed with no
+    // resize (the browser's own size of type, changed under an open page) is
+    // found at the next one (seen in Chromium, 2026-12-02).
+    const two = window.matchMedia(TWO_QUERY), three = window.matchMedia(THREE_QUERY), room = window.matchMedia(INSPECTOR_QUERY);
+    const widthChanged = (): void => {
+      layout.value = layoutOf(two.matches, three.matches);
+      fits.value = room.matches;
+    };
     const resized = (): void => {
-      layout.value = layoutFor(window.innerWidth);
-      fits.value = inspectorFits(window.innerWidth);
+      widthChanged();
       type.value = typeSizeFor(parseFloat(getComputedStyle(document.documentElement).fontSize));
     };
     window.addEventListener("popstate", moved);
     window.addEventListener("resize", resized);
+    for (const asked of [two, three, room]) asked.addEventListener("change", widthChanged);
     // The width and the size of type were read when the page was first drawn,
     // which is before this listens: a resize in between was told to no one, so
     // they are read again.
@@ -195,6 +210,7 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
     return () => {
       window.removeEventListener("popstate", moved);
       window.removeEventListener("resize", resized);
+      for (const asked of [two, three, room]) asked.removeEventListener("change", widthChanged);
     };
   }, [app, route, layout, fits, type]);
 

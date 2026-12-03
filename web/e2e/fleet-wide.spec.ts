@@ -84,7 +84,7 @@ const PANE_WATCH_MS = 4 * PANE_EVERY_MS;
 const PANE_READS_LEAST = 3, PANE_READS_MOST = 5;
 // Two windows that are not offered the inspector: one of the two-pane layout, under 1,100 CSS pixels; and one of
 // three panes that is a pixel narrower than the 1,436 from which the detail keeps its 28rem beside the inspector
-// (inspectorFits of src/core/side/inspector.ts). The desktop projects' own window, 1,440 wide, is offered it.
+// (INSPECTOR_FROM_EM of src/core/side/inspector.ts). The desktop projects' own window, 1,440 wide, is offered it.
 const NOT_OFFERED: readonly { width: number; height: number; layout: string }[] = [
   { width: 900, height: 900, layout: "two" }, { width: 1_435, height: 900, layout: "three" },
 ];

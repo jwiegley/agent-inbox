@@ -137,7 +137,7 @@ describe("the tokens (2, 10.1)", () => {
     for (const [name, light, dark] of COLOURS) expect([name, t.light[name], t.dark[name]]).toEqual([name, light, dark]);
     for (const [name, value] of Object.entries(REST)) expect([name, t.light[name], t.dark[name]]).toEqual([name, value, value]);
     expect(decl(css, ":root", "--fs-6")).toBe("1.1875rem");
-    expect(decl(css, ":root", "--fs-6", "(min-width: 700px)")).toBe("1.375rem");
+    expect(decl(css, ":root", "--fs-6", "(min-width: 43.75em)")).toBe("1.375rem");
     expect(Object.keys(t.light).sort()).toEqual([...COLOURS.map((r) => r[0]), ...Object.keys(REST), "--fs-6", ...(t.form === "B" ? ["--glow-nav", "--glow-text"] : [])].sort());
     expect(Object.keys(t.dark).sort()).toEqual(Object.keys(t.light).sort());
   });

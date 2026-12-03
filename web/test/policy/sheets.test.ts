@@ -95,12 +95,12 @@ describe("the readers of this file, on planted text", () => {
       expect(motionFaults(block(bad)), bad).toEqual([fault]);
     // Outside the block the same declarations are the sheet's own business.
     expect(motionFaults(".a { animation: spin 1s infinite; transition-duration: var(--t-2); }")).toEqual([]);
-    expect(motionFaults("@media (min-width: 700px) { .a { animation: spin 1s infinite; } }")).toEqual([]);
+    expect(motionFaults("@media (min-width: 43.75em) { .a { animation: spin 1s infinite; } }")).toEqual([]);
   });
 
   it("aFieldInSmallerTypeIsAFaultAtAnyWidth", () => {
     for (const ok of [".field { font-size: var(--fs-4); }", ".field { color: var(--text); }", ".field-label { font-size: var(--fs-2); }", ".field-status { font-size: var(--fs-2); }",
-      "@media (min-width: 700px) { .field { font-size: var(--fs-4); } }", "input { font-size: var(--fs-4); }", "textarea { font-size: var(--fs-5); }", "input { font: inherit; }",
+      "@media (min-width: 43.75em) { .field { font-size: var(--fs-4); } }", "input { font-size: var(--fs-4); }", "textarea { font-size: var(--fs-5); }", "input { font: inherit; }",
       ".input-like { font-size: var(--fs-1); }", "#select { font-size: var(--fs-1); }", ".btn { font-size: var(--fs-3); }"])
       expect(smallFields(ok), ok).toEqual([]);
     for (const [bad, fault] of [
@@ -109,13 +109,13 @@ describe("the readers of this file, on planted text", () => {
       [".field { font-size: inherit; }", ".field { font-size: inherit }"],
       [".edit-row > .field { font-size: var(--fs-2); }", ".edit-row > .field { font-size: var(--fs-2) }"],
       ["textarea.field { font-size: var(--fs-3); }", "textarea.field { font-size: var(--fs-3) }"],
-      ["@media (min-width: 700px) { .field { font-size: var(--fs-3); } }", ".field (min-width: 700px) { font-size: var(--fs-3) }"],
-      ["@media (min-width: 1100px) { .pair .field:disabled { font-size: var(--fs-1); } }", ".pair .field:disabled (min-width: 1100px) { font-size: var(--fs-1) }"],
+      ["@media (min-width: 43.75em) { .field { font-size: var(--fs-3); } }", ".field (min-width: 43.75em) { font-size: var(--fs-3) }"],
+      ["@media (min-width: 68.75em) { .pair .field:disabled { font-size: var(--fs-1); } }", ".pair .field:disabled (min-width: 68.75em) { font-size: var(--fs-1) }"],
       ["input { font-size: var(--fs-3); }", "input { font-size: var(--fs-3) }"],
       ["textarea { font-size: var(--fs-2); }", "textarea { font-size: var(--fs-2) }"],
       ["select { font-size: inherit; }", "select { font-size: inherit }"],
       ['.pair input[type="text"] { font-size: var(--fs-1); }', '.pair input[type="text"] { font-size: var(--fs-1) }'],
-      ["@media (min-width: 700px) { button, input { font-size: var(--fs-3); } }", "input (min-width: 700px) { font-size: var(--fs-3) }"],
+      ["@media (min-width: 43.75em) { button, input { font-size: var(--fs-3); } }", "input (min-width: 43.75em) { font-size: var(--fs-3) }"],
     ] as const)
       expect(smallFields(bad), bad).toEqual([fault]);
   });
@@ -188,7 +188,7 @@ describe("base.css", () => {
   // leaves; the head of the sidebar from 1,100. The current entry has a ring
   // besides its fill, and the glow in dark alone.
   it("theNavigationInItsThreeLayouts", () => {
-    const RAIL = "(min-width: 700px)", SIDE = "(min-width: 1100px)";
+    const RAIL = "(min-width: 43.75em)", SIDE = "(min-width: 68.75em)";
     expectDecls(base, ".badge", {
       "display": "inline-flex", "align-items": "center", "justify-content": "center", "min-width": "1.25rem", "height": "1.25rem",
       "padding": "0 var(--s-3)", "border-radius": "var(--r-pill)", "font-size": "var(--fs-1)", "font-weight": "600", "line-height": "1",
@@ -240,7 +240,7 @@ describe("base.css", () => {
   // grid of the navigation and the panes; a pane as a column whose one child
   // scrolls; a bar; the root heading; the freshness line and its dot; the cover.
   it("theFrameAndItsPanes", () => {
-    const TWO = "(min-width: 700px)", THREE = "(min-width: 1100px)";
+    const TWO = "(min-width: 43.75em)", THREE = "(min-width: 68.75em)";
     expectDecls(base, ".app", {
       "position": "fixed", "inset-inline": "0", "top": "var(--vvt, 0px)", "height": "var(--vvh, 100dvh)", "overflow": "hidden", "display": "grid",
       "grid-template": '"main" minmax(0, 1fr) "nav" auto / minmax(0, 1fr)', "--inset-b": "0px",
@@ -540,7 +540,7 @@ describe("base.css", () => {
   // scroller is its pane's last part. A failed pairing's line, which stays
   // and carries a link, is laid over the scroller's top still.
   it("theListsPaneKeepsTheFootBandUnderItsScrollerAndLaysNoLineThatPassesOverIt", () => {
-    const TWO = "(min-width: 700px)";
+    const TWO = "(min-width: 43.75em)";
     expectDecls(base, ".col--list", { "display": "grid", "grid-template-columns": "minmax(0, 1fr)", "grid-template-rows": "auto auto minmax(0, 1fr) auto" });
     expectDecls(base, ".col--list > .bar", { "grid-row": "1" });
     expectDecls(base, ".col--list > .freshness", { "grid-row": "2" });
@@ -585,7 +585,7 @@ describe("base.css", () => {
   // the page (theListsPaneKeepsTheFootBandUnderItsScrollerAndLaysNoLineThatPassesOverIt). A tone is
   // a colour beside its words.
   it("sheetsNoticesTheStripThePanelAndTheReplies", () => {
-    const WIDE = "(min-width: 700px)";
+    const WIDE = "(min-width: 43.75em)";
     expectDecls(base, ".sheet", {
       "position": "fixed", "margin": "0", "inset-inline": "0", "top": "calc(var(--vvt, 0px) + var(--vvh, 100dvh))", "bottom": "auto", "translate": "0 -100%",
       "width": "100%", "max-width": "none", "max-height": "calc(var(--vvh, 100dvh) * 0.85)", "overflow-y": "auto", "overscroll-behavior": "contain",
@@ -914,7 +914,7 @@ describe("base.css", () => {
     expect(decl(readText("src/styles/item.css"), '.item[data-context-behind="true"]', "grid-template-rows")).toBe("auto auto minmax(0, 1fr) auto");
     // Its inset is its own: nothing under 700, where the navigation takes the bottom inset, and the inset from there, where the detail it ends
     // adds none of its own.
-    expect([decl(base, ".app", "--inset-band"), decl(base, ".app", "--inset-band", "(min-width: 700px)"), decl(base, ".col--detail", "--inset-b", "(min-width: 700px)")])
+    expect([decl(base, ".app", "--inset-band"), decl(base, ".app", "--inset-band", "(min-width: 43.75em)"), decl(base, ".col--detail", "--inset-b", "(min-width: 43.75em)")])
       .toEqual(["0px", "env(safe-area-inset-bottom)", "0px"]);
     // No room is kept for the strip anywhere else, and nothing lays a strip or a notice over a scroller: the old rooms' classes and rules are gone.
     const stale = sheets.flatMap((file) => rules(readText("src/styles/" + file))
@@ -932,7 +932,7 @@ describe("base.css", () => {
   // at a phone's foot stands whatever the device keeps; and the rules change
   // the grid and what is drawn, and nothing else.
   it("theNavigationHiddenGivesItsColumnToTheListAndTheDetailFrom700", () => {
-    const TWO = "(min-width: 700px)", THREE = "(min-width: 1100px)";
+    const TWO = "(min-width: 43.75em)", THREE = "(min-width: 68.75em)";
     const hidden = rules(base).filter((rule) => rule.selector.includes("data-nav"));
     expect(hidden.map((rule) => [rule.selector, rule.media, rule.decls])).toEqual([
       ['.app[data-nav="hidden"]', TWO, { "grid-template": '"list detail" minmax(0, 1fr) / var(--w-list) minmax(0, 1fr)' }],
@@ -958,7 +958,7 @@ describe("base.css", () => {
   // a session's pane, the inspector's last, is a column the look's wrap
   // fills, and adds it.
   it("theInspectorIsAFourthColumnOfTheRootsGridAndItsSheetHoldsLayoutAlone", () => {
-    const THREE = "(min-width: 1100px)";
+    const THREE = "(min-width: 68.75em)";
     // One rule more since J102, for the root that draws no navigation at its side: the same column, in the grid that has none for the navigation (below).
     const column = rules(base).filter((rule) => rule.selector.includes("data-inspector"));
     expect(column.map((rule) => [rule.selector, rule.media, Object.keys(rule.decls)])).toEqual([
@@ -995,7 +995,7 @@ describe("base.css", () => {
   });
 
   // P3 of W4's fix wave: whether the inspector is offered is counted in core
-  // (inspectorFits of core/side/inspector.ts), from the width of the window
+  // (INSPECTOR_FROM_EM of core/side/inspector.ts), from the width of the window
   // and the widths of the columns beside the detail. Those widths are the
   // sheet's: the numbers core counts with are tokens.css's own declarations,
   // and the columns of the root's grid with the inspector are those tokens
@@ -1007,9 +1007,9 @@ describe("base.css", () => {
     expect(decl(tokens, ":root", "--w-side")).toBe(String(R.sideRem) + "rem");
     expect(decl(tokens, ":root", "--w-list")).toBe("clamp(" + String(R.listLeastRem) + "rem, " + String(R.listVw) + "vw, " + String(R.listMostRem) + "rem)");
     expect(decl(tokens, ":root", "--w-inspector")).toBe(String(R.inspectorRem) + "rem");
-    expect([R.detailFloorRem, R.remPx]).toEqual([28, 16]);
+    expect(R.detailFloorRem).toBe(28);
     // The four columns the count is of, in the grid's own words: the sidebar, the list, the detail with what is left, the inspector.
-    const template = decl(base, '.app[data-inspector="true"]', "grid-template", "(min-width: 1100px)")!;
+    const template = decl(base, '.app[data-inspector="true"]', "grid-template", "(min-width: 68.75em)")!;
     expect(template.slice(template.indexOf("/") + 1).trim()).toBe("var(--w-side) var(--w-list) minmax(0, 1fr) var(--w-inspector)");
     // The root's font size is the browser's own, which the layout's widths count as 16 CSS pixels: no sheet sets one on the root.
     const onRoot = [...rules(tokens), ...rules(base)].filter((rule) => isTheRoot(rule.selector) && Object.keys(rule.decls).some((property) => property === "font-size" || property === "font"));
@@ -1136,7 +1136,7 @@ describe("base.css", () => {
   // with no frame and John's a tinted block; the pane is a box that scrolls
   // in itself, and its pill floats beside it, never inside it.
   it("rowsTablesMessagesAndThePane", () => {
-    const WIDE = "(min-width: 700px)", HOVER = "(hover: hover)";
+    const WIDE = "(min-width: 43.75em)", HOVER = "(hover: hover)";
     expectDecls(base, ".row", {
       "position": "relative", "min-height": "4rem", "padding": "var(--s-4) var(--s-5)", "border-bottom": "1px solid var(--line)", "touch-action": "pan-y",
     });
@@ -1361,7 +1361,7 @@ describe("base.css", () => {
   });
 
   it("theSheetsCarryWhatW2sTestReads", () => {
-    for (const needed of ["@media (prefers-reduced-motion: reduce)", "touch-action: pan-y", "min-height: 2.75rem", "@media (min-width: 700px)", "@media (min-width: 1100px)"])
+    for (const needed of ["@media (prefers-reduced-motion: reduce)", "touch-action: pan-y", "min-height: 2.75rem", "@media (min-width: 43.75em)", "@media (min-width: 68.75em)"])
       expect(base, needed).toContain(needed);
   });
 
@@ -1374,8 +1374,8 @@ describe("base.css", () => {
   it("theBottomInsetIsAddedOnce", () => {
     const users = rules(base).filter((r) => Object.values(r.decls).some((v) => v.includes("env(safe-area-inset-bottom)"))).map((r) => r.selector + (r.media ? " " + r.media : ""));
     // The pairing screen has no navigation under it, so it adds the inset itself.
-    for (const user of users) expect([".nav", ".app (min-width: 700px)", ".sheet", ".pair"], user).toContain(user);
-    expect(users).toEqual(expect.arrayContaining([".nav", ".app (min-width: 700px)", ".pair"]));
+    for (const user of users) expect([".nav", ".app (min-width: 43.75em)", ".sheet", ".pair"], user).toContain(user);
+    expect(users).toEqual(expect.arrayContaining([".nav", ".app (min-width: 43.75em)", ".pair"]));
     // It is the root's own scroller, and stands in none that would add the inset again.
     expect(decl(base, ".pair", "padding-bottom")).toBe("env(safe-area-inset-bottom)");
     expect(readText("src/ui/App.tsx")).toContain("{pairing && <PairScreen app={app} freshness={freshness} />}");
