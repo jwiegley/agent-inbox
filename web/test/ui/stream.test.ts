@@ -1317,7 +1317,7 @@ describe("a swipe on a row (S5.6)", () => {
     const starting = [...readText("src/styles/stream.css").replace(/\/\*[\s\S]*?\*\//g, " ").matchAll(/@starting-style\s*\{\s*([^{}]+?)\s*\{\s*([^{}]+?)\s*\}\s*\}/g)];
     expect(starting.map((match) => [match[1], match[2]])).toEqual([[".row > .stream-swipe", "translate: calc(0px - var(--swipe, 0px)) 0;"]]);
     // The two move by one measure: the row's own transition is the same, value for value, and what starts the edge is what holds it under the finger.
-    const moving = rules(readText("src/styles/base.css")).filter((rule) => rule.media === MOVING).map((rule) => [rule.selector, rule.decls]);
+    const moving = rules(readText("src/styles/base.css")).filter((rule) => rule.media === MOVING && rule.selector.startsWith(".row")).map((rule) => [rule.selector, rule.decls]);
     expect(moving).toEqual([[".row", { transition: "translate var(--t-2) var(--ease)" }], ['.row[data-swiping="true"]', { transition: "none" }]]);
     expect(starting[0]?.[2]).toBe("translate: " + String(of('.row[data-swiping="true"] > .stream-swipe')?.translate) + ";");
     // The label wraps and is never cut.

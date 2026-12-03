@@ -257,7 +257,15 @@ function measure(p: Asked): Measured {
 // every boundary against 3, by `measure` above. `measured` is how many
 // elements were held to a floor; a failure names its element by its test id
 // or its class and the first 40 characters of its text.
+// What comes by a fade has come (J114): a sheet, its scrim and a menu are under their full strength for the cross-fade's
+// time after they are opened, and the measure leaves out what is faded with what holds it. So every transition that
+// runs in the page is awaited to its end before anything is measured; one that was cut short has ended too.
+async function come(page: Page): Promise<void> {
+  await page.evaluate(() => Promise.all(document.getAnimations().map((one) => one.finished.then(() => undefined, () => undefined))).then(() => undefined));
+}
+
 export async function contrast(page: Page): Promise<Contrast> {
+  await come(page);
   const found = await page.evaluate(measure, {
     text: TEXT_SELECTORS, boundary: BOUNDARY_SELECTORS, textFloor: TEXT_FLOOR, boundaryFloor: BOUNDARY_FLOOR, ringed: null, filled: null, pair: null,
   });
@@ -267,6 +275,7 @@ export async function contrast(page: Page): Promise<Contrast> {
 // `measure` asked of the one element `target` alone, for its ring or for its
 // fill: no text and no boundary of the page is measured with it.
 async function measuredOf(page: Page, target: Locator, what: "ring" | "fill"): Promise<Measured> {
+  await come(page);
   const element = await target.elementHandle();
   try {
     return await page.evaluate(measure, {
