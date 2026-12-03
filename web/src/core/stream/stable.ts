@@ -240,6 +240,28 @@ export function upheld(before: StableRows, after: StableRows): { rows: StableRow
   return { rows, refused: flat(rows).filter((slot, at) => where.get(slot) !== at).length };
 }
 
+// What leaves by itself, in the same terms: a row may go with no press of his where its going moves nothing that can
+// be pressed, and only there. A row of what was takes no press; and the rows that would come up if it went are the
+// rows after it. So the rows of what was that have no other row after them, the run of them at the list's end, and
+// every row when all are such, are not drawn: `rows` without them, and `gone`, their keys. One with any other row
+// after it, an item's, a group's or the row of the answers not sent, stands until the list is opened anew. (John,
+// 2026-12-03: "when I get to inbox zero, the screen should be likewise clear" and "I should never see entries in
+// the inbox that I cannot interact with": a list whose last rows had all been taken read no `Nothing waiting`.)
+// A row hera reads again is its item's row, drawn as it was for the moment, and is no row of what was here.
+export function trailed(rows: StableRows): { rows: StableRows; gone: string[] } {
+  if (rows.gathering) return { rows, gone: [] };
+  const was = (slot: Slot | undefined): slot is ItemSlot => slot !== undefined && slot.type === "item" && slot.stale !== null && slot.stale !== "reading";
+  const sections = rows.sections.map((one) => ({ section: one.section, slots: [...one.slots] })), appended = [...rows.appended];
+  const gone: string[] = [];
+  // From the list's end back: what came since first, then each section from the last.
+  const parts = [appended, ...sections.map((one) => one.slots).reverse()];
+  for (const part of parts) {
+    while (was(part.at(-1))) gone.push(part.pop()?.key ?? "");
+    if (part.length > 0) break;
+  }
+  return gone.length === 0 ? { rows, gone } : { rows: { gathering: false, sections: sections.filter((one) => one.slots.length > 0), appended }, gone };
+}
+
 // The order the list keeps: each section's row keys as placed at the fresh open, and the keys of what came since.
 interface Placed { sections: { section: Section; keys: string[] }[]; appended: string[] }
 
@@ -353,7 +375,15 @@ export class StableStream {
     // The rule itself, last, over whatever the steps above made (`upheld`): against the list as it was last drawn, where there is one.
     const held = fresh ? { rows: made, refused: 0 } : upheld(this.#drawn, made);
     this.#refused = held.refused;
-    this.#drawn = held.rows;
+    // And the rows of what was at the list's end leave by themselves: nothing that can be pressed stands after them (`trailed`).
+    const left = trailed(held.rows);
+    if (left.gone.length > 0) {
+      const gone = new Set(left.gone);
+      for (const one of placed.sections) one.keys = one.keys.filter((key) => !gone.has(key));
+      placed.appended = placed.appended.filter((key) => !gone.has(key));
+      for (const key of gone) this.#stale.delete(key);
+    }
+    this.#drawn = left.rows;
     this.#places = [...placed.sections.flatMap((one) => one.keys), ...placed.appended].flatMap((key) => {
       if (this.#stale.has(key)) return [];
       const row = now.rows.get(key);

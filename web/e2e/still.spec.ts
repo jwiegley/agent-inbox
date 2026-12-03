@@ -10,7 +10,7 @@
 // in any frame, and what came stands after every row that stood.
 import type { Page } from "@playwright/test";
 import { expect, pairIn, test } from "./fixtures";
-import { answerMenuInThePane, declare, menuOf, openForm, paneKeys, scan, settleMenu } from "./support/fleet";
+import { answerMenuInThePane, declare, later, menuOf, openForm, paneKeys, scan, settleMenu } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import { goOffline, goOnline, LIST_SETTLE_MS, open, openStream, question, refreshList, ROW_WAIT_MS, rowButton, rowOf, sectionOf, setVisibility, takeCutLines, waitedOut, WRITE_WAIT_MS } from "./support/page";
 import { watchPanel, watchPoint, watchRows } from "./support/still";
@@ -305,6 +305,47 @@ test("whatStandsUnderARestingPointerIsChangedByNoHandButHis", async ({ fresh, gu
   } finally {
     settleMenu();
   }
+});
+
+// What leaves by itself (stable.ts, `trailed`): a row of what was with no other row after it. Its going moves
+// nothing that can be pressed, and John's word of 2026-12-03 is that he never sees entries he cannot interact with.
+// The test's poll comes at the list's end, and its session moves on: hera takes the poll, whose row would stand as it
+// was with a row after it, and here, the list's last, is gone. A pointer rests meanwhile on dev-menu's first answer,
+// over it: the control under it is the same in every frame, and no row that stands has another box.
+test("aRowOfWhatWasAtTheListsEndLeavesByItselfAndNothingUnderAPointerMoves", async ({ fresh }) => {
+  test.setTimeout(240_000);
+  openForm("dev-menu");
+  const { page } = await pairIn(fresh, uniqueName("still"));
+  await atTheList(page);
+  const asked = "ask:" + declare("dev-prose", ["--ask", "Does the row of what was at the list's end leave by itself?", ...KEEP_OR_NOT]);
+  scan();
+  const poll = rowOf(page, asked);
+  await expect(poll).toBeVisible({ timeout: ROW_WAIT_MS });
+  await page.waitForTimeout(SECOND_WORD_MS);
+  await waitedOut(page, LIST_SETTLE_MS);
+  expect(await page.locator('[data-testid="stream"] [data-testid="row"]').last().getAttribute("data-item"), "the list's last row").toBe(asked);
+  const menu = question(page, "dev-menu");
+  await menu.scrollIntoViewIfNeeded();
+  const box = await rowButton(menu, "answer:1").boundingBox();
+  if (box === null) throw new Error("dev-menu's first answer has no box");
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await waitedOut(page, LIST_SETTLE_MS);
+  const endPoint = await watchPoint(page, x, y), endRows = await watchRows(page);
+  // The session moves on, and hera takes its poll.
+  later("dev-prose", "Never mind.", { unposted: true });
+  scan();
+  await expect(poll, "the poll's own row").toHaveCount(0, { timeout: ROW_WAIT_MS + 30_000 });
+  await page.waitForTimeout(AFTER_MS);
+  const point = await endPoint(), rows = await endRows();
+  await expect(page.locator('[data-testid="row"][data-was="' + asked + '"]'), "no row of what was stands at the list's end").toHaveCount(0);
+  expect([point.changed, point.replaced, point.takes], "what changed under the pointer").toEqual([[], [], true]);
+  // The poll's row is gone, and with it any row that hera took with it and that then stood last, as the session's chat does once it asks nothing
+  // more: the rows that stand are the first of those that stood, in their order, and none of them has another box in any frame.
+  expect(rows.moved.filter((line) => !line.endsWith(" is not drawn")), "what moved of the rows that stand").toEqual([]);
+  expect(rows.last.length, "the rows that stand").toBeLessThan(rows.stood.length);
+  expect(rows.last, "the rows that stand, the first of those that stood").toEqual(rows.stood.slice(0, rows.last.length));
+  expect(await page.locator('[data-testid="stream"] [data-testid="row"]').last().getAttribute("data-item"), "the list's last row is an item's own").not.toBeNull();
 });
 
 // The same rule on an item's own page (src/ui/item/Panel.tsx, `kept.seen`): an option he can see is never moved,
