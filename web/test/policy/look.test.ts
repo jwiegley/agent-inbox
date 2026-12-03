@@ -154,6 +154,31 @@ describe("the scans of the look, on planted text", () => {
     expect(found(fonts, ":root {\n  --face-ui: system-ui;\n  color: #fff;\n  font-size: 1rem;\n}\n")).toEqual([[3, "colour-literal"], [4, "type-literal"]]);
   });
 
+  // The Agenda look's plan, stage 3: what stands in a pane is laid out by the
+  // pane's width. A container's query names one of the two panes and a least
+  // width in rem, written from the narrow up as a media query is; and the two
+  // panes are the only containers there are.
+  it("aContainersQueryNamesAPaneAndALeastWidthInRem", () => {
+    const sheet = "src/styles/health.css";
+    const found = (text: string): [number, string][] => scanCss(sheet, text).map((one) => [one.line, one.rule]);
+    for (const ok of ["@container detail (min-width: 28rem)", "@container list (min-width: 24rem)", "@container detail (min-width: 22.5rem)", "@container  detail  (min-width:  28rem)"])
+      expect(found(".a { margin: 0; }\n" + ok + " {\n  .a { margin: 1rem; }\n}\n"), ok).toEqual([]);
+    for (const bad of ["@container (min-width: 28rem)", "@container side (min-width: 28rem)", "@container detail (min-width: 448px)", "@container detail (min-width: 28em)",
+      "@container detail (inline-size >= 28rem)", "@container detail (min-height: 28rem)", "@container detail (min-width: 28rem) and (min-width: 40rem)",
+      "@container detail style(--density: compact)", "@container detail (min-width: 28cqi)"])
+      expect(found(".a { margin: 0; }\n" + bad + " {\n  .a { margin: 1rem; }\n}\n"), bad).toEqual([[2, "container-query"]]);
+    // A width held from above is found as a media query's is, and is no query of the form besides.
+    expect(found("@container detail (max-width: 28rem) {\n  .a { margin: 1rem; }\n}\n")).toEqual([[1, "max-width-query"], [1, "container-query"]]);
+    // A container is declared by the two panes, each by its own name over its inline size, in the base, and by nothing else anywhere.
+    const base = "src/styles/base.css";
+    const declared = (file: string, text: string): [number, string][] => scanCss(file, text).map((one) => [one.line, one.rule]);
+    expect(declared(base, ".col--list {\n  container: list / inline-size;\n}\n.col--detail {\n  container: detail / inline-size;\n}\n")).toEqual([]);
+    for (const bad of [".col--list { container: detail / inline-size; }", ".col--detail { container: detail / size; }", ".panel { container: panel / inline-size; }",
+      ".col--list { container-type: inline-size; }", ".col--detail { container-name: detail; }", ".col--side { container: side / inline-size; }"])
+      expect(declared(base, bad), bad).toEqual([[1, "container"]]);
+    expect(declared(sheet, ".col--list { container: list / inline-size; }")).toEqual([[1, "container"]]);
+  });
+
   it("styleIsWrittenFromScriptInOneFileOnOneElementForThreeProperties", () => {
     for (const line of ["el.style.height = h;", 'el.style["height"] = h;', 'row.style.setProperty("--swipe", x);'])
       expect(scanStyleWrite("src/ui/stream/SwipeRow.tsx", line), line).toEqual([expect.objectContaining({ rule: "style-write" })]);

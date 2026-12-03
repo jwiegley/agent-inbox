@@ -3981,7 +3981,9 @@ number of its own:
   line over the alarms on a narrow phone and moved each Acknowledge with
   it. Since the fix wave's Task 55 that copy stands in a part of its own
   (`health-freshness` of `src/styles/health.css`), which under 700 keeps
-  the room of two lines whatever it holds, so that a second line's coming
+  the room of two lines whatever it holds (since the Agenda look's stage 3
+  the width is the detail pane's own, under 28rem, and no longer the
+  window's: the pane is a container), so that a second line's coming
   and going moves no Acknowledge: `aLongerLineOnHealthMovesNoAcknowledge`
   of `e2e/health.spec.ts`, in the phone projects, stages the line on one
   line, on two and, by the stage's `longer`, on three. Two limits stay,
@@ -9600,6 +9602,7 @@ earlier one).
   for. Revoking the device ends it (C3.1, "The first record binds", its last
   sentences; the re-review's finding R-gateway-1).
 - **A third line on Health, and the count beside the line.** Under 700
+  (in a detail pane under 28rem wide, since the Agenda look's stage 3)
   Health's own copy of the first line keeps the room of two lines since the
   fix wave's Task 55. A third line, as when the notifications are down and
   the scanner is silent at once on a phone 390 wide, moves each Acknowledge

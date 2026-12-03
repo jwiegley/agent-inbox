@@ -5,9 +5,12 @@
    a corner, and nothing is fetched. A control's least size (.btn) is
    base.css's too.
 
-   The screen stands in the detail's pane, which is the one pane under 700
-   CSS pixels: so it is written for one column first, a row's label over its
-   value, and from 700 the label stands beside the value.
+   The screen stands in the detail's pane, which is the one pane of a narrow
+   window and stands beside the list in a wider one, where it may be the
+   narrower of the two: so it is written for one column first, a row's label
+   over its value, and the label stands beside the value where the pane
+   itself is 28rem wide or more (the pane is a container: base.css,
+   .col--detail).
 
    After Health's rules stand those of the router review (S12.1), which is
    pushed over Health: where a commit's and a file's parts stand. Its frame,
@@ -38,12 +41,12 @@
 
 /* The line's part, the head's first: the line whole, and under it how many
    items a sync could not read, while there are any. The line stands over
-   the alarms, whose Acknowledge takes a press at once, and under 700 its
-   segments wrap as they come: so the part keeps the room of two lines of
+   the alarms, whose Acknowledge takes a press at once, and in a narrow pane
+   its segments wrap as they come: so the part keeps the room of two lines of
    the page's type (base.css, body) whatever it holds, and a second line's
-   coming and going moves none of them. A third line is the limit. From 700
-   the line has the width for its segments, and the part is as tall as what
-   it holds. */
+   coming and going moves none of them. A third line is the limit. In a pane
+   of 28rem the line has the width for its segments, and the part is as tall
+   as what it holds. */
 .health-freshness {
   min-height: calc(2 * 1.45em);
 }
@@ -123,11 +126,13 @@
   overscroll-behavior-y: auto;
 }
 
-/* From 700 the line's part keeps no room beyond what it holds, and the label
-   stands beside its value, in a column of one width through every section;
-   a note stands under the value, and a row that is a line by itself keeps
-   the whole row. */
-@media (min-width: 700px) {
+/* In a detail of 28rem or more the line's part keeps no room beyond what it
+   holds, and the label stands beside its value, in a column of one width
+   through every section; a note stands under the value, and a row that is a
+   line by itself keeps the whole row. The width asked is the pane's own: at
+   a window of 700 the detail beside the list is 19rem, and the label's
+   column left a value 36 px there while this was the window's to say. */
+@container detail (min-width: 28rem) {
   .health-freshness {
     min-height: 0;
   }
