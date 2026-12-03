@@ -5,8 +5,8 @@
 // by itself for the bundle it hears of; a page that is shown again looks
 // once, at once, and reloads only in the moment before John can have a
 // pointer on it; and a page he looks at reloads for nothing by itself. The
-// page of these tests has no pairing, no worker, and shows the stream's
-// root: it has nothing to lose.
+// page of these tests has no pairing and no worker, and has nothing to lose
+// unless a test says what.
 import { beforeEach, describe, expect, it } from "vitest";
 import { HIDDEN_LOOK_MS } from "../../../src/core/app/inboxApp";
 import type { InboxApp } from "../../../src/core/app/inboxApp";
@@ -119,6 +119,45 @@ describe("a hidden page (9.3; 2026-12-03)", () => {
     sheetOpen = false;
     await b.clock.advance(HIDDEN_LOOK_MS);
     expect([looks, reloads]).toEqual([3, 1]);
+  });
+
+  // Since the ruling a tab reloads by itself on every route: a reload keeps the route and what stands over its
+  // root, and what it draws anew is under no pointer.
+  it("aHiddenPageReloadsWhateverItsRouteAndWhateverStandsOverItsRoot", async () => {
+    for (const [route, overRoot] of [["item", true], ["history", false], ["fleet", true], ["health", false], ["settings", false], ["pair", false]] as const) {
+      b = await setUp(); reloads = 0; looks = 0;
+      const app = makeApp(b, { served: () => { looks += 1; return Promise.resolve(NEW); }, reload: () => { reloads += 1; },
+        screen: () => ({ route, overRoot, sheetOpen: false, typing: false }) });
+      await app.start(true);
+      app.setVisible(false); await settle();
+      expect([looks, reloads], route).toEqual([1, 1]);
+    }
+  });
+
+  // A field of the page that holds text, whichever screen's: the History's search, a quick reply half written.
+  it("aFieldThatHoldsTextKeepsAHiddenPageUntilItIsEmpty", async () => {
+    let typing = true;
+    const app = makeApp(b, { served: () => { looks += 1; return Promise.resolve(NEW); }, reload: () => { reloads += 1; },
+      screen: () => ({ route: "history", overRoot: false, sheetOpen: false, typing }) });
+    await app.start(true);
+    app.setVisible(false); await settle();
+    expect([looks, reloads, app.update.state.get()]).toEqual([1, 0, "ready"]);
+    typing = false;
+    await b.clock.advance(HIDDEN_LOOK_MS);
+    expect([looks, reloads]).toEqual([2, 1]);
+  });
+
+  // A code that was offered is the page's memory alone, its link having left the address at the page's start: a
+  // reload would drop the pairing John began.
+  it("aPairingUnderWayKeepsAHiddenPage", async () => {
+    const app = page();
+    await app.start(true);
+    await app.offerCode("day6-mTEWr8OgGabwfPAjg");
+    expect(app.pairing.step.get().name).toBe("ready");
+    serves = NEW;
+    app.setVisible(false); await settle();
+    await b.clock.advance(HIDDEN_LOOK_MS);
+    expect([looks, reloads, app.update.state.get()]).toEqual([2, 0, "ready"]);
   });
 
   it("a page that is handed no look makes none, and sets no timer for one", async () => {

@@ -74,6 +74,19 @@ export async function setVisibility(page: Page, state: "hidden" | "visible"): Pr
   }, { name: VISIBILITY, value: state });
 }
 
+// The page is told that it is shown again with John at it: in the same turn
+// as the showing, a pointer moves over it. A page that is shown again with
+// no input of his may reload by itself for an update in the moment after
+// (src/core/app/unseen.ts); under his pointer it stays the page it was,
+// which is what a test that goes on to read that page needs of it.
+export async function shownAtHisHand(page: Page): Promise<void> {
+  await page.evaluate((name) => {
+    Reflect.set(window, name, "visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    document.dispatchEvent(new Event("pointermove"));
+  }, VISIBILITY);
+}
+
 // What every call to hera meets while the page's context is offline.
 function cut(route: Route): Promise<void> {
   return route.abort("internetdisconnected");

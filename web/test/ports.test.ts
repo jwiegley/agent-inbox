@@ -12,7 +12,10 @@
 // the test's clock for the one wait; push over a stand-in for the window;
 // the badge over one for the browser; and what the page hears of its worker.
 import { describe, expect, it } from "vitest";
-import { browserBadge, browserChannel, browserLocks, browserPush, browserWorker, copyText, hearWorker, installedWindow, keepRegistration, pointerRests, registerWorker, watchEveryInput, watchInput } from "../src/ports";
+import {
+  browserBadge, browserChannel, browserLocks, browserPush, browserWorker, copyText, fieldHoldsText, hearWorker, installedWindow, keepRegistration, listOffset, pointerRests, putListAt,
+  registerWorker, watchEveryInput, watchInput,
+} from "../src/ports";
 import { TestClock, settle } from "./support/clock";
 import { readText } from "./support/node";
 
@@ -273,6 +276,68 @@ describe("what says John is at the page (2026-12-03)", () => {
     expect(pointerRests(win(true), { querySelector: () => { throw new Error("no selector"); } })).toBe(false);
     // main.tsx hands the app the window's and the document's own answer.
     expect(readText("src/main.tsx")).toContain("pointerRests: () => pointerRests(window, document),");
+  });
+});
+
+// What a reload keeps and what keeps a tab from one (the design, 9.3; John's
+// ruling of 2026-12-03, since which a tab reloads by itself on every route):
+// a field of the page that holds text keeps the tab, whichever screen's it
+// is; and the list's place goes through the reload in the entry's state.
+describe("what a reload of the page's own keeps (9.3; 2026-12-03)", () => {
+  const fields = (values: unknown[]): { asked: string[]; querySelectorAll: (selector: string) => Iterable<unknown> } => {
+    const asked: string[] = [];
+    return { asked, querySelectorAll: (selector) => { asked.push(selector); return values.map((value) => ({ value })); } };
+  };
+
+  it("aFieldThatHoldsTextIsSomethingToLoseWhicheverFieldItIs", () => {
+    const none = fields(["", ""]);
+    expect(fieldHoldsText(none)).toBe(false);
+    // The fields that take typed text, and no range, checkbox or choice, which hold a value always.
+    expect(none.asked).toEqual(['textarea, input[type="text"], input[type="search"], input:not([type])']);
+    expect(fieldHoldsText(fields([]))).toBe(false);
+    expect(fieldHoldsText(fields(["", "sinope"]))).toBe(true);
+    expect(fieldHoldsText(fields([" "]))).toBe(true);
+    // What is no text is none; and a document that cannot be asked is taken to hold some.
+    expect(fieldHoldsText(fields([7, null, undefined]))).toBe(false);
+    expect(fieldHoldsText({ querySelectorAll: () => { throw new Error("no selector"); } })).toBe(true);
+    // main.tsx says it with what the root says of the page, at each asking.
+    expect(readText("src/main.tsx")).toContain("screen: () => ({ ...screen.now(), typing: fieldHoldsText(document) }),");
+  });
+
+  it("theListsPlaceIsItsScrollersOffsetAndAListAtItsTopHasNone", () => {
+    const asked: string[] = [];
+    const doc = (scroller: unknown): { querySelector: (selector: string) => unknown } => ({ querySelector: (selector) => { asked.push(selector); return scroller; } });
+    expect(listOffset(doc({ scrollTop: 240.4, scrollHeight: 2000, clientHeight: 600 }))).toBe(240);
+    expect(asked).toEqual(['[data-testid="list"] > .scroll']);
+    expect(listOffset(doc({ scrollTop: 0, scrollHeight: 2000, clientHeight: 600 }))).toBeNull();
+    // A page that draws no list, as an item's page in one column, has no place to keep.
+    expect(listOffset(doc(null))).toBeNull();
+    expect(listOffset(doc({}))).toBeNull();
+  });
+
+  it("theListIsPutBackOnceItIsTallEnoughToStandThere", () => {
+    const scroller = { scrollTop: 0, scrollHeight: 600, clientHeight: 600 };
+    const doc = { querySelector: (): unknown => scroller };
+    // Its rows are not drawn yet: nothing is set, and the caller asks again at the page's next change.
+    expect([putListAt(doc, 240), scroller.scrollTop]).toEqual([false, 0]);
+    scroller.scrollHeight = 839;
+    expect([putListAt(doc, 240), scroller.scrollTop]).toEqual([false, 0]);
+    scroller.scrollHeight = 840;
+    expect([putListAt(doc, 240), scroller.scrollTop]).toEqual([true, 240]);
+    // No list on the page: not yet.
+    expect(putListAt({ querySelector: () => null }, 240)).toBe(false);
+  });
+
+  it("thePagesStartTakesThePlaceOutOfTheEntryAndPutsTheListThereAsItsRowsAreDrawn", () => {
+    const main = readText("src/main.tsx");
+    // Taken out at once, so that it is this load's alone.
+    expect(main).toContain("const listWas = kept.scroll ?? null;");
+    expect(main).toContain("if (listWas !== null) replaceWithPath(history, location.pathname, { ...kept, scroll: undefined });");
+    // Put back in the turn of the page's own change, which is before the browser paints it; ended by his input and by a time.
+    expect(main).toMatch(/const watching = new MutationObserver\(\(\) => \{\n\s+if \(putListAt\(document, listWas\)\) done\(\);\n\s+\}\);/);
+    expect(main).toContain("watching.observe(root, { childList: true, subtree: true });");
+    expect(main).toContain("watchEveryInput(document, done);");
+    expect(main.indexOf("watching.observe(")).toBeLessThan(main.indexOf("render(<App "));
   });
 });
 
@@ -1015,7 +1080,9 @@ describe("the browser's side of updates, push and the badge: its wiring", () => 
     expect(main).toContain("worker: registering === null ? null : browserWorker(registering.registration, { setTimeout: setTimer, clearTimeout: clearTimer }),");
     expect(main).toContain("pushPort: browserPush(registering === null ? null : registering.registration, { setTimeout: setTimer, clearTimeout: clearTimer }),");
     expect(main).toContain("badge: browserBadge(),");
-    expect(main).toContain("reload: () => location.reload(),");
+    // The reload is the browser's own, told once, after the list's place was put into the entry's state for the page that comes (2026-12-03).
+    expect(main).toMatch(/reload: \(\) => \{\n\s+const offset = listOffset\(document\);\n\s+if \(offset !== null\) replaceWithPath\(history, location\.pathname, \{ \.\.\.cleanHistoryState\(history\.state\), scroll: offset \}\);\n\s+location\.reload\(\);\n\s+\},/);
+    expect(main.match(/location\.reload\(/g)).toHaveLength(1);
     expect(main).toContain("void registerWorker(registering.container, policy.scriptUrl() as unknown as string, (line) => console.error(line));");
     expect(main.match(/registerWorker\(/g)).toHaveLength(1);
     const kept = main.indexOf("keepRegistration("), made = main.indexOf("new InboxApp("), started = main.indexOf("await app.start("), registered = main.indexOf("void registerWorker(");

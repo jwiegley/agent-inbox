@@ -354,7 +354,7 @@ describe("the two sheets and the page's keys: their wiring", () => {
   // 9.3; ruling F2: the page's start makes the holder, the app asks it, and the root fills it while it stands.
   it("theRootTellsTheAppWhatThePageShowsThroughTheHolderThePagesStartMade", () => {
     expect(main).toContain("const screen = new ScreenHolder();");
-    expect(main).toContain("screen: () => screen.now(),");
+    expect(main).toContain("screen: () => ({ ...screen.now(), typing: fieldHoldsText(document) }),");
     expect(main).toContain("render(<App app={app} theme={theme} nav={nav} notices={notices} screen={screen} now={now} timeZone={timeZone} />, root);");
     expect(main.indexOf("const screen = new ScreenHolder();")).toBeLessThan(main.indexOf("new InboxApp("));
     expect(main).not.toContain('route: "stream", overRoot: false');

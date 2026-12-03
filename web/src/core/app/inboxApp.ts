@@ -197,6 +197,9 @@ const TAKEN: Connection = { ...NO_CONNECTION, fault: "internal" };
 // What a session is opened on where the cache could not be read, and was emptied: nothing, and no sync yet.
 const NO_CACHE: CacheSnapshot = { cursor: 0, items: [], counts: null, health: null, roster: null, syncedAt: null };
 
+// The steps of a pairing that is under way, from a code's offer to John's confirmation at hera: a reload would drop it.
+const PAIRING_UNDER_WAY: readonly PairingStep["name"][] = ["ready", "posting", "confirm"];
+
 // How often a hidden page looks at the build's list hera serves: the engine
 // follows no stream while the page is hidden (7.4), and a tab that is put
 // away is to be the build hera serves when John comes back to it.
@@ -900,12 +903,21 @@ export class InboxApp {
   // What a reload would lose now, for the watch of updates: the session's
   // word over what the page shows (`InboxSession.loses`). With no pairing in
   // force there is no session, and nothing of one to lose: no hold, no
-  // composer and no outbox, so the page's own three decide.
+  // composer and no outbox, so what the page shows decides, a field of it
+  // that holds text among it. And a pairing under way counts as a write on
+  // its way, with a session or without.
   async #loses(): Promise<LoseInputs> {
     const screen = this.#fn.screen();
     const session = this.#inForce?.session;
-    if (session !== undefined) return session.loses(screen);
-    return { route: screen.route, overRoot: screen.overRoot, sheetOpen: screen.sheetOpen, holdRunning: false, composerHasText: false, outboxEmpty: true };
+    // A code that was offered, a pairing that is being posted and one that
+    // waits for John at hera are each under way: the code is the page's
+    // memory alone, its link having left the address at the start.
+    const pairing = PAIRING_UNDER_WAY.includes(this.pairing.step.get().name);
+    if (session !== undefined) {
+      const lost = await session.loses(screen);
+      return pairing ? { ...lost, holdRunning: true } : lost;
+    }
+    return { route: screen.route, overRoot: screen.overRoot, sheetOpen: screen.sheetOpen, holdRunning: pairing, composerHasText: screen.typing === true, outboxEmpty: true };
   }
 
   // The one door through which a pairing's push is opened (the pre-flight's
