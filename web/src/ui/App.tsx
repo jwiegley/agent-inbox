@@ -105,6 +105,7 @@ import { actOn, backGoes, frontOf, inFrontOf, keyEvent, passCounted, reviewTaker
 import type { InspectorSwitch, KeyFronted, KeyTaker, PageKeys, PaletteTaker, SaidUnder } from "./keys";
 import { KeyMapSheet } from "./keys/KeyMapSheet";
 import { Palette } from "./keys/Palette";
+import { watchHand } from "./look/hand";
 import { sheetsOpen } from "./look/useModal";
 import { PairFailed, PairScreen } from "./pair/PairScreen";
 import { SettingsScreen } from "./settings/SettingsScreen";
@@ -266,6 +267,10 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   // look's addendum, 3.3). It is kept on the document's root, the element that
   // `:root` in the sheets and the theme's attribute are on.
   useEffect(() => watchViewport(document.documentElement), []);
+
+  // By which hand he last did something on the page, a key or a pointer, for every screen that gives the focus back to the control that opened
+  // a menu: after a pointer that focus moves nothing (look/hand.ts).
+  useEffect(() => watchHand(), []);
 
   // One of the roots, by its entry of the navigation or by its keys: a new
   // history entry at the root's path, whose state holds nothing yet, and no

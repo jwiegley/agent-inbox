@@ -1313,7 +1313,7 @@ describe("the questions pinned over a chat's composer", () => {
     expect(screen).toContain("const copyChatId = (): void => {\n    over.shutMenu();\n    void copyId(id, copyText, session.line);\n  };");
     expect(screen.match(/copyId\(/g)).toHaveLength(1);
     expect(screen).not.toContain("copyText(");
-    expect(screen).toContain("if (focusGoesBack(focusAtShut(document.activeElement, document.body))) menuOpener.current?.focus();\n      menuOpener.current = null;");
+    expect(screen).toContain("if (focusGoesBack(focusAtShut(document.activeElement, document.body))) menuOpener.current?.focus({ preventScroll: !openerComesIntoView(lastHand()) });\n      menuOpener.current = null;");
     expect(screen).toContain("menuOpen={menuShown} onMenu={toggleMenu} onCopyId={copyChatId}");
     expect(screen).toContain("pinned={<PinnedQuestions questions={questions} sending={sending} hands={hands} />}");
     // The item's screen hands the chat's screen the app and the size of type.

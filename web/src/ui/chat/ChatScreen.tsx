@@ -146,13 +146,14 @@ import { Writing } from "../../core/chat/writing";
 import type { ChatPart } from "../../core/chat/writing";
 import type { TypeSize } from "../../core/item/answerBar";
 import { ConditionSheet as Condition, TextSheet } from "../../core/item/sheets";
-import { focusAtShut, focusGoesBack } from "../../core/stream/over";
+import { focusAtShut, focusGoesBack, openerComesIntoView } from "../../core/stream/over";
 import type { Item } from "../../core/wire/item";
 import type { JsonValue } from "../../core/wire/json";
 import { copyText } from "../../ports";
 import { signalOf } from "../cells";
 import { chatKey } from "../keys";
 import type { ChatTaker } from "../keys";
+import { lastHand } from "../look/hand";
 import { menuKeys } from "../look/menuKeys";
 import { flag } from "../side/SessionRow";
 import { ChatBar } from "./ChatBar";
@@ -466,7 +467,8 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   const menuShown = stood.menu;
   useEffect(() => {
     if (!menuShown) {
-      if (focusGoesBack(focusAtShut(document.activeElement, document.body))) menuOpener.current?.focus();
+      // The control is brought into view only where a key shut the menu: after a pointer the focus moves nothing (over.ts's openerComesIntoView, of look/hand.ts's last hand).
+      if (focusGoesBack(focusAtShut(document.activeElement, document.body))) menuOpener.current?.focus({ preventScroll: !openerComesIntoView(lastHand()) });
       menuOpener.current = null;
       return undefined;
     }

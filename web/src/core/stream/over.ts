@@ -44,6 +44,22 @@ export function focusGoesBack(where: FocusAtShut): boolean {
   return where === "nowhere";
 }
 
+// By which hand what stood over the list was shut: a key, as Escape and an
+// entry chosen by Return, or a pointer, as a press outside it, a press on an
+// entry, and the wheel that scrolled the list under it before either.
+export type Hand = "key" | "pointer";
+
+// Whether the control that takes the focus back is brought into view with
+// it: after a key, yes, since the keyboard's place must be seen; after a
+// pointer, no. A list can be scrolled while a row's menu stands open, and
+// the control that opened the menu then stands out of view: the focus given
+// to it with nothing said brought the list back to that row as the menu
+// shut, a move of the list that no press asked for (John's report of the
+// page jumping; the coordinator's word of 2026-12-03).
+export function openerComesIntoView(by: Hand): boolean {
+  return by === "key";
+}
+
 // Where the focus stands, of what a screen reads off the page as it comes to
 // give the focus back: `active`, the element that has the focus, null for
 // none, and `body`, the page's body, which has it once the element that had

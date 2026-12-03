@@ -3486,6 +3486,89 @@ test("theRowALinkBroughtThePageToIsInViewInTheListsFirstFrame", async ({ fresh }
   }
 });
 
+// A row's menu shut by a pointer moves no list (John's report of the page jumping; the coordinator's word of
+// 2026-12-03). The control that opened a menu takes the focus back once the menu has shut, and a control given the
+// focus is brought into view: where he had scrolled the list away from that row with its menu open, the list came
+// back to the row as the menu shut, by a press that asked for no such thing. In a list of joined notices, far
+// longer than its scroller, the first row's menu is opened by its More and the list turned away by the wheel.
+//
+// A press outside the menu, on the foot band, which takes no focus: the menu shuts, the row's More has the focus
+// again, and the list stands where the wheel left it. Opened again and turned away again, and shut by Escape: the
+// row's More has the focus and is brought into view, since the keyboard's place must be seen
+// (src/core/stream/over.ts's openerComesIntoView; src/ui/look/hand.ts). And the filter's panel, beside a detail,
+// whose button stands in the list too: shut by a press outside it, the list stands.
+test("aRowsMenuShutByAPointerLeavesTheListWhereHeScrolledItAndEscapeBringsItsRowBack", async ({ fresh, guard, browserName }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a wheel, and a pointer that hovers");
+  test.setTimeout(STILLNESS_TEST_MS);
+  const { page } = await pairIn(fresh, uniqueName("shut"));
+  const end = await longStream(page, LONG_ROWS);
+  try {
+    await openStream(page);
+    const rows = page.getByTestId("row"), scroller = scrollerOf(page), first = rows.first(), more = first.getByTestId("row-more");
+    await expect.poll(() => rows.count(), { message: "the rows of the long list", timeout: ROW_WAIT_MS }).toBeGreaterThanOrEqual(LONG_ROWS);
+    await waitedOut(page, LIST_SETTLE_MS);
+    const scrolled = (): Promise<number> => scroller.evaluate((one) => one.scrollTop);
+    // Which control has the focus, by its test id and the item of the row it stands in; null while none has.
+    const focused = (): Promise<{ id: string | null; item: string | null } | null> => page.evaluate(() => {
+      const active = document.activeElement;
+      return active === null || active === document.body ? null : { id: active.getAttribute("data-testid"), item: active.closest("[data-item]")?.getAttribute("data-item") ?? null };
+    });
+    const item = (await first.getAttribute("data-item")) ?? "";
+    // With the list at its top, the first row's menu opened by its More, or the filter's panel by its button; and the
+    // list turned away by the wheel, under what stands open, until it has stood still: how far it then stands.
+    const openedAndTurnedAway = async (what: "menu" | "panel" = "menu"): Promise<number> => {
+      const opener = what === "menu" ? more : page.getByTestId("filter-open"), opened = what === "menu" ? first.getByTestId("row-menu") : page.getByTestId("filter-sheet");
+      await scroller.evaluate((one) => { one.scrollTop = 0; });
+      await expect.poll(scrolled).toBe(0);
+      await waitedOut(page, 0);
+      if (what === "menu") await first.hover();
+      await opener.click();
+      await expect(opened).toBeVisible();
+      // The wheel is turned with the pointer over the list, lower down: where it rested on the More it had pressed, WebKit turned no list by it (seen 2026-12-03).
+      const box = await scroller.boundingBox();
+      if (box === null) throw new Error("the list's scroller is not drawn");
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.75);
+      await page.mouse.wheel(0, 600);
+      await expect.poll(scrolled, { message: "the list turned by the wheel" }).toBeGreaterThan(100);
+      let at = await scrolled();
+      await expect.poll(async () => { const was = at; at = await scrolled(); return at === was; }, { message: "the list stands still", intervals: [150] }).toBe(true);
+      await expect(opened, "what was opened stands open while the list is turned").toHaveCount(1);
+      await expect(opener, "the control that opened it is out of view").not.toBeInViewport();
+      return at;
+    };
+
+    // Shut by a press outside it, on a part that takes no focus: the focus is the opener's, and the list has not moved.
+    const away = await openedAndTurnedAway();
+    await page.getByTestId("foot-band").click({ position: { x: 4, y: 4 } });
+    await expect(page.getByTestId("row-menu")).toHaveCount(0);
+    await expect.poll(focused, { message: "the control with the focus once the menu has shut by a press" }).toEqual({ id: "row-more", item });
+    await waitedOut(page, 0);
+    expect(await scrolled(), "the list, after a press shut the menu").toBe(away);
+    await expect(more).not.toBeInViewport();
+
+    // Shut by Escape: the focus is the opener's, and the opener is brought into view.
+    const again = await openedAndTurnedAway();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("row-menu")).toHaveCount(0);
+    await expect.poll(focused, { message: "the control with the focus once Escape has shut the menu" }).toEqual({ id: "row-more", item });
+    await expect(more, "the row's More, after Escape").toBeInViewport();
+    expect(await scrolled(), "the list, after Escape shut the menu").toBeLessThan(again);
+
+    // The filter's panel, which the same rule shuts and whose button stands in the list: shut by a press outside it, the
+    // button has the focus again and the list has not moved.
+    const third = await openedAndTurnedAway("panel");
+    await page.getByTestId("foot-band").click({ position: { x: 4, y: 4 } });
+    await expect(page.getByTestId("filter-sheet")).toHaveCount(0);
+    await expect.poll(focused, { message: "the control with the focus once the panel has shut by a press" }).toEqual({ id: "filter-open", item: null });
+    await waitedOut(page, 0);
+    expect(await scrolled(), "the list, after a press shut the filter's panel").toBe(third);
+    // The filter's form was drawn once: WebKit's own reports for its selects are taken out of the guard.
+    await takeSelectReports(guard, browserName, 1);
+  } finally {
+    await end();
+  }
+});
+
 // A row's menu with no room under its row (the polish wave's audit 2, row 1; `menuHangs` of
 // src/core/stream/selection.ts, `placeRowMenu` of src/ui/stream/RowMenu.tsx): in a long list scrolled to its end,
 // the menu of the last row would hang below the scroller's foot, where the list cuts it. It hangs above the row's

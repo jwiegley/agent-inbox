@@ -1412,7 +1412,7 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(text).toContain("root.current?.querySelector<HTMLElement>('[data-testid=\"panel-question\"]')?.focus({ preventScroll: true });");
     // W7's Task 16. Once the menu has shut, the control that opened it takes the focus back only where core's rule gives it (stream/over.ts's focusGoesBack, on where
     // the focus stands as the screen comes to it, focusAtShut: both held by over.test.ts), as the stream's does, and never whatever has the focus.
-    expect(text).toContain("if (focusGoesBack(focusAtShut(document.activeElement, document.body))) opener.current?.focus();\n      opener.current = null;");
+    expect(text).toContain("if (focusGoesBack(focusAtShut(document.activeElement, document.body))) opener.current?.focus({ preventScroll: !openerComesIntoView(lastHand()) });\n      opener.current = null;");
     expect(text).not.toMatch(/^\s+opener\.current\?\.focus\(\);$/m);
     // And the context's scroller is its item's own, a new element for each item by its key, which opens at its own top: the screen moves no scroller to its top, so no
     // item is first drawn at the offset of the one before, and none is told of a depth that was the other's (N15; its case in a browser is Task 33's).

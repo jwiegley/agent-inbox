@@ -1821,7 +1821,7 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toMatch(/row\?\.querySelector\("button"\)\?\.focus\(\);\n\s+row\?\.scrollIntoView\(\{ block: "nearest" \}\);/);
     // The control that opened what stood over the list takes the focus back only where core's rule gives it (stream/over.ts's focusGoesBack, held by over.test.ts),
     // on where the focus stands as the screen comes to it, read off the page there: nowhere while no element has it, or the page's body.
-    expect(text).toContain("if (focusGoesBack(focusAtShut(document.activeElement, document.body))) opener.current?.focus();\n      opener.current = null;");
+    expect(text).toContain("if (focusGoesBack(focusAtShut(document.activeElement, document.body))) opener.current?.focus({ preventScroll: !openerComesIntoView(lastHand()) });\n      opener.current = null;");
     expect(text).not.toMatch(/"nowhere"|"elsewhere"/);
     expect(text).not.toMatch(/^\s+opener\.current\?\.focus\(\);$/m);
     // A row that takes the focus takes the selection.

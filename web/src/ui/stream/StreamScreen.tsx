@@ -79,7 +79,7 @@ import { paneSession } from "../../core/item/canAct";
 import * as L from "../../core/lines";
 import { filterChoices } from "../../core/stream/choices";
 import type { StreamFilter } from "../../core/stream/filter";
-import { focusAtShut, focusGoesBack, StreamOver } from "../../core/stream/over";
+import { focusAtShut, focusGoesBack, openerComesIntoView, StreamOver } from "../../core/stream/over";
 import { PointersDown } from "../../core/stream/pointers";
 import type { RowAction } from "../../core/stream/rowActions";
 import { RowWrites } from "../../core/stream/rowWrites";
@@ -94,6 +94,7 @@ import { signalOf } from "../cells";
 import { escapeOrder, pickedBatch, picksAfter, takerOf } from "../keys";
 import type { KeyTaker } from "../keys";
 import { Button } from "../look/Button";
+import { lastHand } from "../look/hand";
 import { menuKeys } from "../look/menuKeys";
 import { afterDrawing, beforeHisRowLeaves, letGoAsItScrolls } from "../look/extent";
 import { beforeLeaving, closeUp } from "../look/slide";
@@ -808,7 +809,8 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   useLayoutEffect(() => placeRowMenu(list.current), [what]);
   useEffect(() => {
     if (what === null) {
-      if (focusGoesBack(focusAtShut(document.activeElement, document.body))) opener.current?.focus();
+      // The control is brought into view only where a key shut the menu: after a pointer the focus moves nothing (over.ts's openerComesIntoView, of look/hand.ts's last hand).
+      if (focusGoesBack(focusAtShut(document.activeElement, document.body))) opener.current?.focus({ preventScroll: !openerComesIntoView(lastHand()) });
       opener.current = null;
       return undefined;
     }

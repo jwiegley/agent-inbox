@@ -4,7 +4,7 @@
 // screen opens and shuts them there and draws what it says. The tests are
 // this plan's own.
 import { describe, expect, it } from "vitest";
-import { focusAtShut, focusGoesBack, StreamOver } from "../../../src/core/stream/over";
+import { focusAtShut, focusGoesBack, openerComesIntoView, StreamOver } from "../../../src/core/stream/over";
 
 // A record over rows whose versions have moved as `moves` says, by item id; a row that is not drawn is not in it.
 function overOf(moves: Map<string, number>): { over: StreamOver; changes: () => number } {
@@ -121,6 +121,14 @@ describe("what stands over the list", () => {
   it("theOpenerTakesTheFocusBackOnlyWhereTheShuttingLeftItNowhere", () => {
     expect(focusGoesBack("nowhere")).toBe(true);
     expect(focusGoesBack("elsewhere")).toBe(false);
+  });
+
+  // The control that takes the focus back is brought into view with it only where a key shut what stood over the list, Escape or an entry chosen by Return:
+  // the keyboard's place must be seen. After a pointer, a press outside, a press on an entry, the wheel under it, the focus moves nothing: he may have
+  // scrolled the list away from the row while its menu stood open, and the list stays where he scrolled it (the coordinator's word of 2026-12-03).
+  it("theOpenerIsBroughtIntoViewOnlyWhereAKeyShutIt", () => {
+    expect(openerComesIntoView("key")).toBe(true);
+    expect(openerComesIntoView("pointer")).toBe(false);
   });
 
   // W7's Task 16: the menu of an item's screen gives its opener, the bar's More, the focus back by the same rule, and not whatever has the focus. Where the
