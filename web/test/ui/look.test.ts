@@ -107,6 +107,11 @@ describe("a button (4.1)", () => {
     expect(armed.props).toEqual({ type: "button", class: "btn btn--danger", "data-armed": "true", "data-key": "1", "data-recommended": "false" });
     const [icon] = expand(Button({ variants: ["icon", "quiet"], icon: "close", name: "Close" })) as [El];
     expect([icon.props.class, icon.props["aria-label"], (icon.children[0] as El).props["data-icon"], icon.children.length]).toEqual(["btn btn--icon btn--quiet", "Close", "close", 1]);
+    // A square that holds an icon alone shows no word, so its name is also its title, which the browser shows a pointer that rests on it (audit 2,
+    // row 11); a button that shows its label has none, a named one among them.
+    expect(icon.props.title).toBe("Close");
+    for (const worded of [Button({ name: "Close", children: "x" }), Button({ variants: ["quiet"], icon: "close", name: "Close", children: "Close" }), Button({ children: "Send" })])
+      expect((expand(worded)[0] as El).props.title).toBeUndefined();
     expect(() => Button({ variants: ["icon"], icon: "close" })).toThrow("icon button without a name");
     expect(readText("src/ui/look/Button.tsx")).not.toMatch(/useState|useEffect|useRef|style=/);
   });
@@ -695,7 +700,7 @@ describe("a sheet (4.6)", () => {
     expect(headings.map((heading) => [heading.props, textOf(heading)])).toEqual([[{ "class": "sheet-title", "id": "sheet-title-reply" }, "Reply"]]);
     const buttons = all(tree, (el) => el.tag === "button");
     expect(buttons.map((button) => button.props)).toEqual([
-      { "type": "button", "class": "btn btn--icon btn--quiet", "aria-label": "Close", "data-testid": "sheet-close", "onClick": close }]);
+      { "type": "button", "class": "btn btn--icon btn--quiet", "aria-label": "Close", "title": "Close", "data-testid": "sheet-close", "onClick": close }]);
     expect((buttons[0]!.children as El[]).map((child) => [child.tag, child.props["data-icon"]])).toEqual([["svg", "close"]]);
     expect(body.children).toEqual([]);
     expect(all(tree, (el) => el.tag === "footer")).toEqual([]);
