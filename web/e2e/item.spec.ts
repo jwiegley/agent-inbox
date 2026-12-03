@@ -196,7 +196,25 @@ test("theItemScreenReadsAsTheDesignDrawsIt", async ({ page }, info) => {
   await expect(page.getByTestId("panel-question")).toHaveText("Which policy should be used for this evaluation?");
   await expect(page.getByTestId("panel-default")).toHaveText("No deadline. The session waits.");
   await expect(options.first()).toHaveAttribute("data-recommended", "true");
-  // The menu's context is a terminal's raw capture: it stands under the options, shut, and opens in place at its label (the owner's ruling of 2026-11-30).
+  // J121 (John's word of 2026-12-03: "I want the buttons to be at the very top with the description and clarification below -- the opposite as it is now"): the
+  // panel stands right under the bar, its answers over the header and the question, which are what scrolls; and the answers come before them in the document,
+  // whose order Tab follows.
+  const order = await page.getByTestId("item").evaluate((root) => {
+    const boxOf = (found: Element | null): DOMRect => {
+      if (found === null) throw new Error("the item's screen lacks a part");
+      return found.getBoundingClientRect();
+    };
+    const bar = boxOf(root.querySelector(":scope > .bar")), panel = boxOf(root.querySelector(":scope > .panel")), scroller = boxOf(root.querySelector(":scope > .item-scroll"));
+    const first = root.querySelector('[data-testid="option"]'), head = root.querySelector('[data-testid="item-header"]'), asked = boxOf(root.querySelector('[data-testid="panel-question"]'));
+    const lowest = Math.max(...[...root.querySelectorAll('[data-testid="option"], .item-escapes')].map((one) => one.getBoundingClientRect().bottom));
+    return {
+      thePanelUnderTheBar: Math.abs(panel.top - bar.bottom) <= 1, whatScrollsUnderThePanel: Math.abs(scroller.top - panel.bottom) <= 1, theAnswersOverTheHeader: lowest <= boxOf(head).top,
+      theQuestionUnderTheHeaderInView: asked.top >= boxOf(head).bottom - 1 && asked.bottom <= scroller.bottom,
+      theAnswersFirstInTheDocument: first !== null && head !== null && (first.compareDocumentPosition(head) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+    };
+  });
+  expect(order).toEqual({ thePanelUnderTheBar: true, whatScrollsUnderThePanel: true, theAnswersOverTheHeader: true, theQuestionUnderTheHeaderInView: true, theAnswersFirstInTheDocument: true });
+  // The menu's context is a terminal's raw capture: it stands under the question, shut, and opens in place at its label (the owner's ruling of 2026-11-30).
   await expect(page.getByTestId("item-context")).toHaveCount(0);
   await expect(page.getByTestId("item-capture-toggle")).toHaveAttribute("aria-expanded", "false");
   await page.getByTestId("item-capture-toggle").click();
