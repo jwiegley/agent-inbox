@@ -100,6 +100,24 @@ describe("the service worker's handlers (9.2, 9.3)", () => {
     expect(await caches.keys()).toEqual([]);
   });
 
+  // The page's own font (the Agenda look's plan, stage 1) is a file of the
+  // build like any other: the list names it, install asks hera for it and
+  // puts it, and the sheet's request for it is answered from the cache with
+  // nothing asked of the network. So a page under the worker has its face
+  // without a round trip, which is what lets its start wait for the face.
+  it("aFontOfTheBuildIsPutAtInstallAndAnsweredFromTheCache", async () => {
+    const font = "/assets/inbox-sans-Bx3k9.woff2";
+    const withFont = fakeNet({ ...good, "/build.json": () => json({ bundle: B, files: ["/assets/a.js", font, "/manifest.webmanifest"] }),
+      [font]: () => new Response("wOF2", { status: 200, headers: { "content-type": "font/woff2" } }) });
+    await install({ ...deps, fetch: withFont.fetch });
+    expect(withFont.asked).toEqual(["/build.json", "/", "/assets/a.js", font, "/manifest.webmanifest"]);
+    expect(caches.paths("inbox-" + B).sort()).toEqual(["/assets/a.js", font, "/index.html", "/manifest.webmanifest"]);
+    const offline = fakeNet({});
+    const answer = await respond(request(font, "cors"), { ...deps, fetch: offline.fetch });
+    expect([await answer?.text(), answer?.headers.get("content-type")]).toEqual(["wOF2", "font/woff2"]);
+    expect(offline.asked).toEqual([]);
+  });
+
   // The fix wave's X12 (m32): the network answers 200 for every handled
   // path, so that each handler has an answer of the network's in hand that
   // it could keep, and keeps none. Before, no handled request here ever got

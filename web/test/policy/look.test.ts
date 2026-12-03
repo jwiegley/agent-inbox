@@ -113,6 +113,47 @@ describe("the scans of the look, on planted text", () => {
     expect(scanCss(sheet, '.a { color: var(--text); }\n@import "x.css";\n')).toEqual([{ file: sheet, line: 2, rule: "css-fetch" }]);
   });
 
+  // The Agenda look's plan, stage 1: one sheet declares the page's faces
+  // and fetches the one file of them, a WOFF2 file of fonts/ by its place
+  // from the sheet, as `optional`, so that no engine swaps it in over drawn
+  // text. Everywhere else a face is a finding and a fetch is a finding still.
+  it("aFaceIsDeclaredInTheFontsSheetAloneAndFetchedFromFontsAsOptional", () => {
+    const fonts = "src/styles/fonts.css", other = "src/styles/base.css";
+    const face = (...lines: string[]): string => "@font-face {\n" + lines.map((line) => "  " + line + ";\n").join("") + "}\n";
+    const fetched = ['font-family: "Inbox Sans"', 'src: url("../../fonts/inbox-sans.woff2") format("woff2")', "font-weight: 400 700", "font-style: normal",
+      "font-display: optional", "unicode-range: U+0020-007E, U+2190-2199"];
+    const local = ['font-family: "Inbox Sans Fallback"', 'src: local("Helvetica Neue"), local("HelveticaNeue-Bold"), local("Arial")', "font-weight: 700", "font-style: normal",
+      "size-adjust: 98.19%", "ascent-override: 104.38%", "descent-override: 28.01%", "line-gap-override: 0%"];
+    const found = (file: string, text: string): [number, string][] => scanCss(file, text).map((one) => [one.line, one.rule]);
+    expect(found(fonts, face(...fetched) + face(...local) + ':root { --face-ui: "Inbox Sans Fallback", system-ui, sans-serif; }\n'
+      + ':root[data-faces="bundled"] { --face-ui: "Inbox Sans", "Inbox Sans Fallback", system-ui, sans-serif; }\n')).toEqual([]);
+    // In any other sheet, the tokens' among them, a face is a finding, and its fetch another.
+    expect(found(other, face(...fetched))).toEqual([[1, "font-face"], [3, "css-fetch"]]);
+    expect(found("src/styles/tokens.css", face(...local))).toEqual([[1, "font-face"]]);
+    // What the one sheet may fetch is that form and no other: each of these is a fetch as it was before.
+    for (const src of ['url("../../fonts/a.woff") format("woff")', 'url("../../fonts/a.ttf") format("truetype")', 'url("../../fonts/a.woff2")',
+      'url(../../fonts/a.woff2) format("woff2")', 'url("https://fonts.example/a.woff2") format("woff2")', 'url("//fonts.example/a.woff2") format("woff2")',
+      'url("/assets/a.woff2") format("woff2")', 'url("../../fonts/../src/a.woff2") format("woff2")', 'url("../../fonts/sub/a.woff2") format("woff2")',
+      'url("../fonts/a.woff2") format("woff2")', 'url("data:font/woff2;base64,AAAA") format("woff2")', 'URL("../../fonts/a.woff2") format("woff2")',
+      'url("../../fonts/a.woff2") format("woff2"), url("https://fonts.example/a.woff2") format("woff2")', 'local("Arial"), url("x.woff2")'])
+      expect(found(fonts, face('font-family: "A"', "src: " + src, "font-display: optional")).filter((one) => one[1] === "css-fetch").length, src).toBeGreaterThanOrEqual(1);
+    expect(found(fonts, face('font-family: "A"', 'src: url("../../fonts/a.woff2") format("woff2")', "font-display: optional"))).toEqual([]);
+    // And only as a face's source: the same words in a rule, and an import, fetch.
+    expect(found(fonts, '.a {\n  background: url("../../fonts/a.woff2") format("woff2");\n}\n')).toEqual([[2, "css-fetch"]]);
+    expect(found(fonts, '.a {\n  src: url("../../fonts/a.woff2") format("woff2");\n}\n')).toEqual([[2, "css-fetch"]]);
+    expect(found(fonts, '@import url("../../fonts/a.woff2");\n')).toEqual([[1, "css-fetch"], [1, "css-fetch"]]);
+    // A face that is fetched is `optional`: any other word, and no word at all, is a finding. A local face says none.
+    for (const display of ["swap", "fallback", "block", "auto"])
+      expect(found(fonts, face(...fetched.map((line) => line.replace("optional", display)))), display).toEqual([[6, "font-display"]]);
+    expect(found(fonts, face(...fetched.filter((line) => !line.startsWith("font-display"))))).toEqual([[1, "font-display"]]);
+    expect(found(fonts, face(...local, "font-display: swap"))).toEqual([[10, "font-display"]]);
+    // A face holds its own descriptors and nothing else; and a descriptor is no declaration: the weights of a face are a range, which a rule's weight is not.
+    expect(found(fonts, face(...local, "font-size: 2rem", "color: red"))).toEqual([[10, "font-face"], [11, "font-face"]]);
+    expect(found(fonts, ".a {\n  font-weight: 400 700;\n}\n")).toEqual([[2, "off-scale"]]);
+    // The rest of the sheet is held as any sheet is.
+    expect(found(fonts, ":root {\n  --face-ui: system-ui;\n  color: #fff;\n  font-size: 1rem;\n}\n")).toEqual([[3, "colour-literal"], [4, "type-literal"]]);
+  });
+
   it("styleIsWrittenFromScriptInOneFileOnOneElementForThreeProperties", () => {
     for (const line of ["el.style.height = h;", 'el.style["height"] = h;', 'row.style.setProperty("--swipe", x);'])
       expect(scanStyleWrite("src/ui/stream/SwipeRow.tsx", line), line).toEqual([expect.objectContaining({ rule: "style-write" })]);
@@ -209,6 +250,7 @@ describe("the project's own sheets", () => {
     const sheets = listFiles("src").map((f) => "src/" + f).filter((f) => f.endsWith(".css"));
     expect(sheets).toContain("src/styles/tokens.css");
     expect(sheets).toContain("src/styles/base.css");
+    expect(sheets).toContain("src/styles/fonts.css");
     expect(sheets.flatMap((f) => scanCss(f, readText(f)))).toEqual([]);
   });
 });

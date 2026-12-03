@@ -695,7 +695,8 @@ describe("base.css", () => {
       expect(decl(chat, rule.selector, "overscroll-behavior"), rule.selector).toBe("contain");
     // The chat's sheet, the stream's, the item's, the Fleet's, the History's, Health's, Settings' and the two sheets' of the keys stand on the tokens and the base: each is imported after them, and before the app.
     const imports = [...readText("src/main.tsx").matchAll(/^import\s[^;]*?"([^"]+)";$/gm)].map((match) => match[1]);
-    expect(imports.filter((path) => path?.endsWith(".css"))).toEqual(["./styles/tokens.css", "./styles/base.css", "./styles/chat.css", "./styles/stream.css", "./styles/item.css",
+    // The faces' sheet stands with the tokens: it gives no element anything, and where it stands among the sheets changes nothing (the Agenda look's plan, stage 1).
+    expect(imports.filter((path) => path?.endsWith(".css"))).toEqual(["./styles/tokens.css", "./styles/fonts.css", "./styles/base.css", "./styles/chat.css", "./styles/stream.css", "./styles/item.css",
       "./styles/side.css", "./styles/history.css", "./styles/health.css", "./styles/settings.css", "./styles/keys.css"]);
   });
 

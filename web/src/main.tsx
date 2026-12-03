@@ -13,6 +13,8 @@
 
 // The tokens come before every other sheet: the others are written on them (the look-and-feel addendum, 2).
 import "./styles/tokens.css";
+// The page's own faces, and the token that names them (the Agenda look's plan, stage 1). No sheet uses it yet.
+import "./styles/fonts.css";
 import { render } from "preact";
 import { InboxApp } from "./core/app/inboxApp";
 import { NavPane } from "./core/app/navPane";

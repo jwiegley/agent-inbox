@@ -1,0 +1,62 @@
+/* The page's own face (the Agenda look's plan, stage 1): the one sheet that
+   declares a face, and the one that fetches anything. It holds three faces
+   and one token, and gives no element a font: until the look's tokens name
+   `--face-ui`, the page is drawn as it was.
+
+   "Inbox Sans" is the bundled file, fonts/inbox-sans.woff2 (IBM Plex Sans'
+   variable roman, weights 400 to 700; fonts/README.md). It is `optional`:
+   no engine swaps it in over text that is already drawn. Its range is the
+   file's own characters, as fonts/fonts.json records them, so a character
+   the file lacks never waits on it.
+
+   "Inbox Sans Fallback" is a local face scaled to it: Helvetica Neue, which
+   every Apple system has, or Arial, at the size at which English text is as
+   wide as in the bundled face, and with that face's ascent and descent
+   (the measures are in fonts/README.md). So the page is laid out alike
+   whichever of the two it is drawn in.
+
+   Which it is drawn in is decided once, before the first drawing: the start
+   of the page waits a moment for the bundled face (src/fonts.ts) and writes
+   `data-faces="bundled"` on the root only when it came in time. A face that
+   came late is named by no rule on that load, so text never changes its face
+   while it is on screen. */
+@font-face {
+  font-family: "Inbox Sans";
+  src: url("../../fonts/inbox-sans.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: optional;
+  unicode-range: U+0020-007E, U+00A0-017F, U+02C6, U+02DA, U+02DC, U+2010-2015, U+2018-201A, U+201C-201E, U+2020-2022, U+2026, U+2030, U+2032-2033, U+2039-203A, U+2044, U+20AC, U+2122, U+2190-2199, U+21A9-21AA, U+21B0-21B3, U+21B6-21B7, U+21BA-21BB, U+21C4, U+21C6, U+2212, U+2215, U+2248, U+2260, U+2264-2265;
+}
+
+@font-face {
+  font-family: "Inbox Sans Fallback";
+  src: local("Helvetica Neue"), local("HelveticaNeue"), local("Arial"), local("ArialMT");
+  font-weight: 400;
+  font-style: normal;
+  size-adjust: 99.96%;
+  ascent-override: 102.54%;
+  descent-override: 27.51%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "Inbox Sans Fallback";
+  src: local("Helvetica Neue Bold"), local("HelveticaNeue-Bold"), local("Arial Bold"), local("Arial-BoldMT");
+  font-weight: 700;
+  font-style: normal;
+  size-adjust: 98.19%;
+  ascent-override: 104.38%;
+  descent-override: 28.01%;
+  line-gap-override: 0%;
+}
+
+/* The family the look's text is set in: the fallback, and after it the
+   system's own; the bundled face before both where it came in time. */
+:root {
+  --face-ui: "Inbox Sans Fallback", system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+:root[data-faces="bundled"] {
+  --face-ui: "Inbox Sans", "Inbox Sans Fallback", system-ui, -apple-system, "Segoe UI", sans-serif;
+}
