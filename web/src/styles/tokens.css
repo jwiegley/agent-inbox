@@ -98,10 +98,12 @@
   --w-read: 46rem;
   --w-inspector: 22rem;
 
-  /* Motion: a cross-fade; a row leaving, a sheet or a pushed screen arriving; and their easing. */
+  /* Motion: a cross-fade; a row leaving, a sheet or a pushed screen arriving; and their easing.
+     And a wait that moves nothing: how long a write may be under way before its button is drawn as waiting. */
   --t-1: 100ms;
   --t-2: 180ms;
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --t-wait: 400ms;
 }
 
 /* The root heading is larger from the width of two columns. */
