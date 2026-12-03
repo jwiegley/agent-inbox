@@ -3286,7 +3286,8 @@ describe("InboxAppContractTests.swift", () => {
     await b.session.chatOpenedOn(POLL);
     // The steward's question as it left the stream: answered A, which led to the decision D-3 (the sample history-decision's answer and reason).
     const decided = item("history-decision");
-    const left = sample(STQ, { stream: null, state: "answered", seq: 1013, rev: 2, reason: decided.reason, answer: decided.answer });
+    // The History names its steward, as hera serves it: the test's row of it in the stream does not (`listable`).
+    const left = sample(STQ, { stream: null, state: "answered", seq: 1013, rev: 2, reason: decided.reason, answer: decided.answer, asker: item("steward-ready").asker });
     b.f.on("POST", "/v1/decisions/ingest-steward/D-3/undo", accepted(H3, "undo-decision", STQ));
     expect((await b.session.history.undoDecision(left)).type).toBe("held");
     await b.clock.advance(601_000);

@@ -91,13 +91,13 @@ describe("the stream's screen", () => {
     const model = new StreamModel(() => T0), list = new StableStream();
     const p = { ...PLAIN, view: model.view.get(), list, synced: false };
     expect(streamScreen(p).clear).toBeNull();
-    expect(streamScreen({ ...p, synced: true }).clear).toBe("Stream clear \u00B7 synced 14:20:05");
+    expect(streamScreen({ ...p, synced: true }).clear).toBe("Nothing waiting \u00B7 synced 14:20:05");
     expect(streamScreen({ ...p, synced: true }).sections).toEqual([]);
     // A sync that ended at no time the page knows says nothing.
     expect(streamScreen({ ...p, synced: true, lastSyncedMs: null }).clear).toBeNull();
     // The same once an update has brought no item.
     model.update([], counts, null, NO_MARKS);
-    expect(streamScreen({ ...p, view: model.view.get(), synced: true }).clear).toBe("Stream clear \u00B7 synced 14:20:05");
+    expect(streamScreen({ ...p, view: model.view.get(), synced: true }).clear).toBe("Nothing waiting \u00B7 synced 14:20:05");
   });
 
   // Nothing is left only when nothing is: a list that has drawn nothing yet, and a filter that hides every row, are not a clear stream.
@@ -199,7 +199,7 @@ describe("the stream's screen", () => {
     // A fresh open, as his Refresh makes: no row of what was is kept, and the stream is clear.
     list.reopen();
     const fresh = streamScreen({ ...p, view: model.view.get() });
-    expect([fresh.sections, fresh.clear]).toEqual([[], "Stream clear \u00B7 synced 14:20:05"]);
+    expect([fresh.sections, fresh.clear]).toEqual([[], "Nothing waiting \u00B7 synced 14:20:05"]);
   });
 
   // A row that offers answers and whose item asks otherwise, and one whose question hera reads again: each is a row of what was, with its line.

@@ -1254,25 +1254,32 @@ describe("the questions pinned over a chat's composer: what a pinned panel offer
       // No press on the panel sends anything by itself: Reply opens its sheet, Chat and More options open nothing here, and no Chat is held.
       expect([questions.opens(STEWARD_QUESTION, "reply"), questions.opens(STEWARD_QUESTION, "chat"), questions.moreOptions(STEWARD_QUESTION),
         await questions.chatAbout(STEWARD_QUESTION), posts()]).toEqual(["letterSheet", null, null, null, []]);
-    });
-
-    // Until J123 a question that needs the pane was pinned over its session's chat under the bar of its own screen, which is its reason alone
-    // (`needsPane`). The pinned questions are read off the stream's own list (questions.ts, `#open`), and since J123 (John's word of 2026-12-03:
-    // "I should never see entries in the inbox that I cannot interact with") that list holds no item marked `needs_pane`: so such a question is
-    // pinned over its chat no more, and nothing on that screen answers it. This holds what the page does now; whether a chat should still say
-    // that its session waits at its terminal was put to the coordinator the same day.
-    it("aQuestionThatNeedsThePaneIsPinnedOverItsChatNoMore", async () => {
+      // A question that needs the pane is pinned under the bar of its own screen, which is its reason alone: Not a question is a hand of that screen's.
       const needs = permission({ marks: { ...permission().marks, needs_pane: "Needs the pane until the router can answer this dialog" } });
       await synced([chatItem(), needs]);
       f.on("GET", wholeOf(PERMISSION), whole("permission-r8", "THE DIALOG'S CONTEXT", { asker: { ...item("permission-r8").asker, session_id: SESSION }, marks: needs.marks }));
       await drawn(chatItem());
-      expect(questions.view.get()).toEqual([]);
+      expect(pinnedBar(only())).toEqual({ type: "needsPane", reason: "Needs the pane until the router can answer this dialog" });
       expect([questions.opens(PERMISSION, "reply"), questions.moreOptions(PERMISSION), await questions.tapOption(PERMISSION, "1"), posts()]).toEqual([null, null, null, []]);
-      // The same question without the mark is pinned, and answers.
-      await synced([chatItem(), permission()]);
-      f.on("GET", wholeOf(PERMISSION), whole("permission-r8", "THE DIALOG'S CONTEXT", { asker: { ...item("permission-r8").asker, session_id: SESSION } }));
+    });
+
+    // John's words of 2026-12-03 took two kinds of item out of the Inbox's list: one that needs its terminal (J123: "I should never see
+    // entries in the inbox that I cannot interact with") and whatever a steward or a conductor asks or says (J125: "Just omit all conductor
+    // and steward messages altogether"). Both are words of the Inbox, and the stream's model says where a steward's are read instead: "on
+    // that steward's or conductor's own screen". The pinned questions were read off the Inbox's own list, so for some hours a steward's
+    // question was pinned over its chat no more, and nothing on the page answered it. A chat's screen pins what its asker asks, a row or not
+    // (`unlisted` of the stream's model).
+    it("whatTheInboxListsForNoRowIsStillPinnedOverItsAskersChat", async () => {
+      const steward = item("steward-ready", { context: null });
+      await synced([stewardChat(), steward]);
+      f.on("GET", wholeOf(STEWARD_QUESTION), whole("steward-ready", "THE QUESTION'S CONTEXT"));
+      await drawn(stewardChat());
+      expect([session.stream.orderedIds, session.stream.unlisted.map((one) => one.id).sort(), only().id]).toEqual([[], [CHAT, STEWARD_QUESTION].sort(), STEWARD_QUESTION]);
+      const needs = permission({ marks: { ...permission().marks, needs_pane: "Needs the pane until the router can answer this dialog" } });
+      await synced([chatItem(), needs]);
+      f.on("GET", wholeOf(PERMISSION), whole("permission-r8", "THE DIALOG'S CONTEXT", { asker: { ...item("permission-r8").asker, session_id: SESSION }, marks: needs.marks }));
       await drawn(chatItem());
-      expect(questions.view.get().map((q) => [q.id, pinnedBar(q).type])).toEqual([[PERMISSION, "options"]]);
+      expect([session.stream.orderedIds, session.stream.unlisted.map((one) => one.id), only().id]).toEqual([[CHAT], [PERMISSION], PERMISSION]);
     });
   });
 

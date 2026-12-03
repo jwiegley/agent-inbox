@@ -1104,7 +1104,17 @@ describe("the frame's place for the item (3.2)", () => {
     expect(shell).toContain("const walked = useSignal<PassAt>(passAt({ tag: null, count: 0 }, route.peek(), route.peek(), false));");
     expect(shell).toContain("walked.value = passAt(walked.value, route.value, to, newPass);\n    route.value = to;\n    entry.value = cleanHistoryState(history.state);");
     expect(shell.match(/passAt\(/g)).toHaveLength(2);
-    expect(shell).toContain("const beganTag = walked.value.tag;\n  const passCount = walked.value.count;");
+    expect(shell).toContain("  const beganTag = walked.value.tag;\n");
+    expect(shell).toContain("  const passCount = walked.value.count;\n");
+    // Between the two stands the clearing of the pane at an empty Inbox (58b301de): beside the list only, on an item's route, once the Inbox lists
+    // nothing and no write of his is on its way or queued; never under a form's step, which the item's own model ends; after a wait, and not from
+    // under his typing; by the way to the stream's own route.
+    expect(shell).toContain("if (session === null || marksNow === null || layout.value === \"one\" || route.value.name !== \"item\" || streamListed !== 0) return undefined;\n"
+      + "    if (marksNow.sending.size > 0 || marksNow.queued.size > 0) return undefined;\n"
+      + "    if (frontId !== null && session.stored(frontId)?.form != null) return undefined;");
+    expect(shell).toContain("if (typing) timer = setTimeout(clear, INBOX_ZERO_CLEAR_MS);\n      else toStream();");
+    expect(shell).toContain("timer = setTimeout(clear, INBOX_ZERO_CLEAR_MS);\n    return () => clearTimeout(timer);");
+    expect(shell.match(/INBOX_ZERO_CLEAR_MS/g)).toHaveLength(3);
     // The entry follows the pass: what it is owed and what it is replaced with are core's (passOwed and passStep), written by the one writer that replaces an entry,
     // and the route's tag follows with it, while the pass, and so the item's screen's model, stays.
     expect(shell).toContain("const owed = passOwed(route.value, entry.value, saidUnder(inFront.value, beganTag, passCount));");

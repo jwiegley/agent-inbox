@@ -5561,11 +5561,14 @@ are gone.
   agent's, and one he passed with a chevron are passed over, as before.
   The header's `3 of 4` counts in the same order.
 - **With none left the pass ends at his act** (`view.closedOut`). Beside
-  a list the detail reads the line the pass ended on, `Stream clear` with
-  the time of the sync or what is left, as the list's own empty state
-  does; in one pane the screen gives way to the list, by the way back
-  (`single` of `src/ui/item/ItemScreen.tsx`). A pass that a chevron ends
-  reads its line in every layout, as before.
+  a list the detail read the line the pass ended on, the list's own
+  empty line with the time of the sync or what is left, until John's
+  word of 2026-12-03 (J126: "If the inbox is empty, there should be no
+  content on the right"): the pane says nothing there now
+  (`NOTHING_AT_THE_END` of `src/ui/item/ItemScreen.tsx`), and the model
+  still holds the line (`view.endLine`). In one pane the screen gives way
+  to the list, by the way back (`single` there). A pass that a chevron
+  ends draws no line either.
 - **What he did is the strip's to say**, in the foot band, with its Undo
   through the hold, as for an answer from a row. His Undo brings the
   screen back to the item once the stream has it again, with its options
@@ -5651,10 +5654,10 @@ are gone.
   `aDropGoesOnAndThePassPassesOverItsQuestionThroughItsHold`,
   `markReadGoesOnAndTheTimeLogClosesEachItemWithWhatJohnDid`,
   `theItemThatFollowsAnAnswerTakesNoneUntilItHasStood` and, of a form's
-  steps, which go on at the press as every answer does since J126,
-  `aQuestionsTapGoesOnAtThePressAndItsNextStepIsARowHeOpensAgain`,
-  `anUndoneStepComesBackAsAnyUndoneAnswerDoesAndKeepsNoBar` and
-  `theReviewsTapLeavesTheItemAsAnyAnswerDoes`; by
+  steps, `aQuestionsTapStaysOnTheItemAndItsNextStepIsTakenByItself`,
+  `anUndoneStepKeepsItsBarInItsPlaceUntilItIsHisToAnswerAgain`,
+  `theReviewsTapLeavesTheItemAsAnyAnswerDoes` and
+  `aStepWhoseNextOneDoesNotComeEndsThePassAndGoesOnToNoOtherItem`; by
   `nextIsTheItemAfterTheOneShownRoundToTheTopAndTheItemAheadIsThatItemOnACopyOfThePass`
   and `theWalkIsInTheListsOwnOrderAndWhatTheListHasNotDrawnComesAfterIt`
   of `test/core/item/pager.test.ts`;
@@ -6009,33 +6012,49 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   marks `needs_pane` is no row, a question or a chat; a notice is a row
   whatever it is marked. J125: "99% of the time, messages from stewards
   or conductors are just uninteresting. I care about interacting with
-  sessions": a chat's line or a notice whose asker is a steward or a
-  conductor is no row; a question of theirs is. J126: "If the inbox is
-  empty, there should be no content on the right and no badge": the
+  sessions", and an hour on: "Just omit all conductor and steward
+  messages altogether": nothing whose asker is a steward or a conductor
+  is a row, a question of theirs too. The asker alone says so, never the
+  item's `source`, since `conductor` is the wire's name for the gateway's
+  direct route, which every session's chat carries. The same day: "I
+  never want to see an Inbox entry whose only button is "Submit
+  answers"": a form's review with that one option is no row, and the
+  session submits it for him (`src/core/stream/submits.ts`); it is a row
+  after all where that submit was refused or undone. J126: "If the inbox
+  is empty, there should be no content on the right and no badge": the
   title, each section's number, the Inbox's badge and the page's title
   count the items the Inbox lists (`StreamView.listed`), where they were
   the gateway's counts (C2.6); the title names no unreachable host any
-  more, and those hosts' rows stand in their groups. The rule is the
-  stream model's (`arrange` of `src/core/stream/model.ts`), and what
-  reads that model follows it: the list, the pass an item's screen
-  walks, the keys' palette, the filter's choices, and the questions
-  pinned over a chat's composer, so that a question that needs its
-  terminal is pinned over its session's chat no more. A Fleet detail's
-  panels are of the fleet's own items and draw such an item still, under
-  its `needsPane` bar. By J126, too, a form's question goes on at the
-  press as every answer does, its next step a row at the list's end when
-  hera serves it, and an item's pane says no line where the pass has
-  ended. Held by
-  `anItemThatNeedsItsTerminalAndWhatAStewardOrAConductorMerelySaysAreNoRows`
+  more, and those hosts' rows stand in their groups. With no row the
+  heading is `Inbox` alone, no zero, and the list's line reads `Nothing
+  waiting` with the time of the sync (J133). The rule is the stream
+  model's (`arrange` of `src/core/stream/model.ts`), and what reads that
+  model's list follows it: the list, the pass an item's screen walks,
+  the keys' palette and the filter's choices, whose Steward therefore
+  offers nothing. It is a rule of the Inbox: a chat's own screen still
+  pins what its asker asks over its composer, a steward's question and
+  one that needs its terminal among them (`unlisted` of the model, read
+  by `src/core/chat/questions.ts`), and a Fleet detail's panels are of
+  the fleet's own items and draw such an item still, under its
+  `needsPane` bar. A form's question stays on its screen once he has
+  answered it and its next step is taken there (J129, "Stay on the box",
+  after J126 had sent the screen on at every step); a step whose next one
+  does not come, because the session submitted the review or nothing
+  came within 15 s, ends the pass. An item's pane says no line where the
+  pass has ended, and beside the list a screen that still stands 1.5 s
+  after the Inbox has emptied, with no write of his out, gives way to the
+  empty pane (`src/ui/App.tsx`). Held by
+  `anItemThatNeedsItsTerminalAndWhatAStewardOrAConductorAsksOrSaysAreNoRows`
   and `everyNumberShownIsTheGatewaysCounts` (the Swift's name) of
   `test/core/stream/model.test.ts`, `aDetailsPersonalPanelsAskHeraForNothing`
   of `test/core/side/panels.test.ts`,
-  `aQuestionThatNeedsThePaneIsPinnedOverItsChatNoMore` of
-  `test/core/chat/questions.test.ts`, and the cases of a form's steps in
-  `test/core/item/screenModel.test.ts`. Three of the sample stream's
-  eleven items are no rows as the sample serves them; a unit case whose
-  subject is another rule takes them as rows (`listable` of
-  `test/support/session.ts`).
+  `whatTheInboxListsForNoRowIsStillPinnedOverItsAskersChat` of
+  `test/core/chat/questions.test.ts`, the cases of a form's steps in
+  `test/core/item/screenModel.test.ts`, and the source's own words in
+  `theScreenResolvesItsTagMakesOneModelAndWritesNoHistoryOfItsOwn` of
+  `test/ui/item.test.ts`. Five of the sample stream's eleven items are no
+  rows as the sample serves them; a unit case whose subject is another
+  rule takes them as rows (`listable` of `test/support/session.ts`).
 - **A Positron row keeps its box while its text is away** (the same word
   of John's, 2026-12-03). The page lets go of every Positron text when it
   is put away (C1.6) and asks for it again when it is shown; since the list

@@ -420,8 +420,9 @@ describe("StreamModelContractTests.swift", () => {
     expect(view(m).filterBar).toBe("Filtered: andoria-08 \u00B7 8 hidden (4 blocking) \u00B7 Clear");
     expect([numbers(view(m)), view(m).listed]).toEqual([["Inbox 10", "QUESTIONS 6", "CHATS 2", "NOTICES 2"], 10]);
     expect(view(modelOf({ counts: { unread: 3, blocking: 1, rest: 2, badge: 1, check: 0, unreachable: {} } })).title).toBe("Inbox 11");
-    // An empty list reads 0, and is no null: the badge and the title then show no number (ui/App.tsx).
-    expect([numbers(view(modelOf({ items: [], counts }))), view(modelOf({ items: [], counts })).listed]).toEqual([["Inbox 0", "QUESTIONS 0", "CHATS 0", "NOTICES 0"], 0]);
+    // An empty list is 0 rows, and is no null: the badge and the page's title then show no number (ui/App.tsx), and
+    // the heading says its word alone, with no zero (John's choice of 2026-12-03, J133).
+    expect([numbers(view(modelOf({ items: [], counts }))), view(modelOf({ items: [], counts })).listed]).toEqual([["Inbox", "QUESTIONS 0", "CHATS 0", "NOTICES 0"], 0]);
     const unsynced = modelOf({ counts: null });
     expect([numbers(view(unsynced)), view(unsynced).listed]).toEqual([["Inbox", "QUESTIONS", "CHATS", "NOTICES"], null]);
     expect(unsynced.orderedIds).toHaveLength(11);
@@ -430,19 +431,21 @@ describe("StreamModelContractTests.swift", () => {
   // John's words of 2026-12-03, on the sample as hera serves it. J123: "I should never see entries in the inbox that
   // I cannot interact with, unless they are critical notices." An item hera marks `needs_pane` is no row, a question
   // or a chat; a notice is a row whatever it is marked. J125: "99% of the time, messages from stewards or conductors
-  // are just uninteresting. I care about interacting with sessions." A chat's line or a notice whose asker is a
-  // steward or a conductor is no row; a question of theirs is, since a lane or a decision waits on it. Eight of the
-  // sample's eleven are rows, and every number counts those eight.
-  it("anItemThatNeedsItsTerminalAndWhatAStewardOrAConductorMerelySaysAreNoRows", () => {
-    const NEEDS_PANE = ["qna:9f3c0d1e2a4b", "page:fedcba9876543210fedcba9876543210"], SAID = ["page:0123456789abcdef0123456789abcdef"];
+  // are just uninteresting. I care about interacting with sessions." And an hour on, after a conductor's chat was
+  // listed all the same: "Just omit all conductor and steward messages altogether." So nothing whose asker is a
+  // steward or a conductor is a row, a question of theirs too, which the morning's rule had kept. Six of the
+  // sample's eleven are rows, and every number counts those six.
+  it("anItemThatNeedsItsTerminalAndWhatAStewardOrAConductorAsksOrSaysAreNoRows", () => {
+    const NEEDS_PANE = ["qna:9f3c0d1e2a4b", "page:fedcba9876543210fedcba9876543210"];
+    const THEIRS = ["stq:nix-steward:nix-4", "stq:ingest-steward:ingest-2", "page:0123456789abcdef0123456789abcdef"];
     const served = servedItems(), of = (id: string): Item => served.find((one) => one.id === id) ?? item(id);
     expect(served.filter((one) => one.marks.needs_pane !== null).map((one) => one.id).sort()).toEqual([...NEEDS_PANE].sort());
-    expect([of(SAID[0] ?? "").kind, of(SAID[0] ?? "").asker.conductor]).toEqual(["notice", "director"]);
+    expect(served.filter((one) => one.asker.steward !== null || one.asker.conductor !== null).map((one) => one.id).sort()).toEqual([...THEIRS].sort());
+    expect(THEIRS.map((id) => [of(id).kind, of(id).asker.steward, of(id).asker.conductor]))
+      .toEqual([["poll", "nix-steward", "nix-steward"], ["poll", "ingest-steward", "ingest-steward"], ["notice", null, "director"]]);
     const m = modelOf({ items: served });
-    expect(m.orderedIds).toEqual(ORDER.filter((id) => !NEEDS_PANE.includes(id) && !SAID.includes(id)));
-    expect([numbers(view(m)), view(m).listed]).toEqual([["Inbox 8", "QUESTIONS 6", "CHATS 1", "NOTICES 1"], 8]);
-    // A steward's questions are rows: both of the sample's.
-    expect(m.orderedIds.filter((id) => id.startsWith("stq:"))).toEqual(["stq:nix-steward:nix-4", "stq:ingest-steward:ingest-2"]);
+    expect(m.orderedIds).toEqual(ORDER.filter((id) => !NEEDS_PANE.includes(id) && !THEIRS.includes(id)));
+    expect([numbers(view(m)), view(m).listed]).toEqual([["Inbox 6", "QUESTIONS 4", "CHATS 1", "NOTICES 1"], 6]);
     // One item more at a time, beside the sample's eleven as rows: which is listed.
     const lists = (one: Item): boolean => modelOf({ items: [...basicItems(), one] }).orderedIds.includes(one.id);
     const session = item("chat:48d63b54-1793914207").asker, pane = { ...item("qna:2b3b5c56de32").marks, needs_pane: "Answer at the terminal" };
@@ -450,14 +453,19 @@ describe("StreamModelContractTests.swift", () => {
     expect([lists(arrival("qna:2b3b5c56de32", "qna:0c0c0c0c0c0c")), lists(arrival("qna:2b3b5c56de32", "qna:0c0c0c0c0c0c", { marks: pane }))]).toEqual([true, false]);
     expect([lists(arrival("chat:48d63b54-1793914207", NEW_CHAT)), lists(arrival("chat:48d63b54-1793914207", NEW_CHAT, { marks: pane }))]).toEqual([true, false]);
     expect(lists(arrival("page:0123456789abcdef0123456789abcdef", NEW_PAGE, { marks: pane }))).toBe(true);
-    // J125: a chat's line and a notice that a steward or a conductor says are none; the same from a session are; and a steward's question is one.
-    for (const asker of [{ ...session, steward: "nix-steward" }, { ...session, conductor: "director" }, { ...session, steward: "nix-steward", conductor: "nix-steward" }]) {
-      expect([lists(arrival("chat:48d63b54-1793914207", NEW_CHAT, { asker })), lists(arrival("page:0123456789abcdef0123456789abcdef", NEW_PAGE, { asker }))], JSON.stringify(asker)).toEqual([false, false]);
-      expect(lists(arrival("qna:2b3b5c56de32", "qna:0c0c0c0c0c0c", { asker })), JSON.stringify(asker)).toBe(true);
-    }
+    // A chat's line, a notice and a question that a steward or a conductor says or asks are none; the same from a session are.
+    for (const asker of [{ ...session, steward: "nix-steward" }, { ...session, conductor: "director" }, { ...session, steward: "nix-steward", conductor: "nix-steward" }])
+      expect([lists(arrival("chat:48d63b54-1793914207", NEW_CHAT, { asker })), lists(arrival("page:0123456789abcdef0123456789abcdef", NEW_PAGE, { asker })),
+        lists(arrival("qna:2b3b5c56de32", "qna:0c0c0c0c0c0c", { asker }))], JSON.stringify(asker)).toEqual([false, false, false]);
     expect([session.steward, session.conductor, lists(arrival("page:0123456789abcdef0123456789abcdef", NEW_PAGE, { asker: session }))]).toEqual([null, null, true]);
-    // And such a steward's question that needs its terminal is none, by the first rule.
-    expect(lists(arrival("stq:nix-steward:nix-4", "stq:nix-steward:nix-9", { marks: pane }))).toBe(false);
+    // The asker alone decides, and never the item's `source`: "conductor" is the wire's name for the gateway's direct
+    // route, which every ordinary session's chat and prose question carries. c93a801b read it as the conductor's own
+    // and for 21 minutes no session's chat was a row (d839fdae).
+    const direct = arrival("chat:48d63b54-1793914207", NEW_CHAT, { source: "conductor", asker: session });
+    expect([direct.source, lists(direct), lists({ ...direct, id: "chat:0d0d0d0d-1793914299", source: "steward" })]).toEqual(["conductor", true, true]);
+    // A steward's question as the sample serves it is none, with the mark that it needs its terminal or without.
+    const theirs = of("stq:nix-steward:nix-4");
+    expect([lists({ ...theirs, id: "stq:nix-steward:nix-9" }), lists({ ...theirs, id: "stq:nix-steward:nix-9", marks: pane })]).toEqual([false, false]);
   });
 
   // J82 had a header read its words alone where the gateway sent its section no number, an older gateway's counts
@@ -487,7 +495,9 @@ describe("StreamModelContractTests.swift", () => {
     expect(shown(f({ kinds: ["yesno", "chat"] }))).toEqual(["qna:9f3c0d1e2a4b", "qna:4a5b6c7d8e9f", ...CHATS]);
     expect(shown(f({ group: "conductor" }))).toEqual(["stq:nix-steward:nix-4", "stq:ingest-steward:ingest-2",
       "page:0123456789abcdef0123456789abcdef"]);
-    expect(shown(f({ steward: "nix-steward" }))).toEqual(["stq:nix-steward:nix-4"]);
+    // A steward's name narrows to nothing: no item with a steward for its asker is a row (J125), and the test's own
+    // rows of the stewards' questions have that mark taken off (`listable`). Their topic they keep.
+    expect(shown(f({ steward: "nix-steward" }))).toEqual([]);
     expect(shown(f({ topic: "ingest" }))).toEqual(["stq:ingest-steward:ingest-2"]);
     expect(shown(f({ riskyOnly: true }))).toEqual(["qna:9f3c0d1e2a4b", "qna:4a5b6c7d8e9f", "qna:7d0e4b1c9a2f"]);
     expect(shown(f({ kinds: ["poll"], host: "hera", group: "conductor" }))).toEqual(["stq:nix-steward:nix-4", "stq:ingest-steward:ingest-2"]);
@@ -776,8 +786,9 @@ describe("the stream's model: this client's own", () => {
 
   // A part that is null does not narrow, and an item must match every part that is set.
   it("anItemMatchesWhenEveryPartThatIsSetDoes", () => {
-    const steward = item("stq:nix-steward:nix-4");
-    expect(filterMatches(f(), steward)).toBe(true);
+    // The steward's question as hera serves it, which is no row of the Inbox now (J125): the filter's own reading of an item is held on it all the same.
+    const steward = servedItems().find((one) => one.id === "stq:nix-steward:nix-4") ?? item("stq:nix-steward:nix-4");
+    expect([steward.asker.steward, filterMatches(f(), steward)]).toEqual(["nix-steward", true]);
     expect(filterMatches(f({ kinds: ["poll"], host: "hera", group: "conductor", steward: "nix-steward", topic: "nix-config" }), steward)).toBe(true);
     for (const part of [{ kinds: ["chat"] }, { host: "clio" }, { group: "my-sessions" }, { steward: "ingest-steward" }, { topic: "ingest" }, { riskyOnly: true }])
       expect(filterMatches(f({ kinds: ["poll"], host: "hera", group: "conductor", steward: "nix-steward", topic: "nix-config", ...part }), steward),

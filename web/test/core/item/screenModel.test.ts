@@ -49,17 +49,19 @@ const ORIGIN = "http://127.0.0.1:7444";
 const DEVICE = "7c1e2b9a40d3";
 
 // A decoded sample, with the keys of `overrides` in place of its own. The sample is taken as a row of the Inbox
-// (support/session.ts's `listable`): the cases' notice is notice-stall, which a conductor says and the Inbox lists no
-// more as it is served (J125, John's word of 2026-12-03). The cases here hold the screen's pass over three kinds of
-// item, a notice among them, and no rule of what is listed, so their notice is the same one as a session says it.
+// (support/session.ts's `listable`): the cases' notice is notice-stall, which a conductor says, and their stewards'
+// questions are a steward's, and the Inbox lists neither as it is served (J125, John's words of 2026-12-03). The
+// cases here hold the screen's pass over three kinds of item, a notice among them, and a steward's letter and Drop,
+// and no rule of what is listed: so their notice is the same one as a session says it, and a steward's question
+// keeps its `source` and its escapes, by which its screen knows it, on a row hera does not serve.
 function item(name: string, overrides: Partial<Item> = {}): Item {
   return { ...listable(decodeItem(parseJson(fixture(name)))), ...overrides };
 }
 
-// The sample `name` as `GET /v1/items/<id>` serves it whole, with `context`, and the keys of `over` in place of its own: a notice as its session says it, as `item` has it.
+// The sample `name` as `GET /v1/items/<id>` serves it whole, with `context`, and the keys of `over` in place of its own: its asker no conductor and no steward, as `item` has it.
 function whole(name: string, context: string, over: Record<string, unknown> = {}): Scripted {
   const read = JSON.parse(fixture(name)) as Record<string, unknown>;
-  const asker = read["kind"] === "notice" ? { ...(read["asker"] as Record<string, unknown>), conductor: null, steward: null } : read["asker"];
+  const asker = { ...(read["asker"] as Record<string, unknown>), conductor: null, steward: null };
   return { status: 200, json: { item: { ...read, asker, context, ...over } } };
 }
 
@@ -259,19 +261,19 @@ describe("the item screen's model: the plan's own cases", () => {
     expect(m.view.get().armedKey).toBeNull();
   });
 
-  // C8.18 and C1.2's Form: a call of several questions is one item that
-  // steps. A tap on a question's step answers it under the hold as any
-  // answer. Since J126 (John's word of 2026-12-03: "The item in the right
-  // should only ever correspond to an item in the inbox, which should only
-  // ever be in the inbox if it hasn't been processed yet") the screen goes
-  // on from it at the press, as from any answer: the form is no row while
-  // his answer is out, it is a row again once hera has it open at its next
-  // step, and he opens it from there. From 2026-11-30 until that word the
-  // item stayed on screen through its steps, its bar kept under the line of
-  // his answer, and the model took each next step by itself: the cases that
-  // held that are turned here, and the one that held his own move to end
-  // the model's taking (leavingTheItemEndsTheStepsOwnTaking) has no subject
-  // left and is gone.
+  // C8.18 and C1.2's Form (John's word of 2026-11-30): a call of several
+  // questions is one item that steps. A tap on a question's step answers it
+  // under the hold as any answer, and the item stays on screen: once hera
+  // has it open again at its next step, the model takes that version by
+  // itself, so that John stands on the next question with its options, and
+  // neither on another item nor under `Changed, show new version`. For an
+  // hour of 2026-12-03 the screen went on at every step instead (J126), and
+  // a form of three steps took three visits to the list's end; his choice of
+  // 12:2x PST the same day, "Stay on the box" (J129), put the step back on
+  // its screen, and these are the cases as they stood before. What that day
+  // added is held after them: a review whose one button submits is the
+  // session's to submit, and a step whose next one does not come ends the
+  // pass.
   describe("a form's steps", () => {
     const FIRST = { step: 1, steps: 3, review: false }, SECOND = { step: 2, steps: 3, review: false }, REVIEW = { step: 3, steps: 3, review: true };
     const SECOND_ASK = "Which records should the evaluation keep?", REVIEW_ASK = "Submit these answers?";
@@ -306,45 +308,54 @@ describe("the item screen's model: the plan's own cases", () => {
       await settle();
     }
 
-    it("aQuestionsTapGoesOnAtThePressAndItsNextStepIsARowHeOpensAgain", async () => {
+    it("aQuestionsTapStaysOnTheItemAndItsNextStepIsTakenByItself", async () => {
       const m = await onTheForm(FIRST, POLL_ASK);
       expect([m.view.get().id, m.view.get().screen!.content.step, m.view.get().screen!.bar.type]).toEqual([POLL, "Question 1 of 2", "options"]);
       f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
       expect(await m.tapOption("1")).toEqual({ type: "held", holdId: H });
-      // The screen goes on at the press, as from any answer: the item that follows shows, nothing of the bar he pressed on is kept, and the Undo is the strip's.
-      expect([m.view.get().id, m.view.get().kept, session.flow.strip.get()?.undoable]).toEqual([PERMISSION, null, true]);
-      // The form is no row of the Inbox while his answer is out, and no key or tap on this screen reaches it.
-      expect([session.stream.orderedIds.includes(POLL), posts().length]).toEqual([false, 1]);
-      const first = sentBody().display_digest;
-      // hera chose it in the dialog: the item is open again at the next step, under another digest. It is a row of the Inbox again, and the screen stays where it went.
+      // The item stays: the pass has not moved on, and while the hold runs its bar says what is on its way, whose Undo is the strip's.
+      expect([m.view.get().id, m.view.get().screen!.bar, session.flow.strip.get()?.undoable]).toEqual([POLL, { type: "settled", line: "Sending 1" }, true]);
+      // The first question's options are kept in their place meanwhile, under that line, and take no second answer.
+      const stayed = m.view.get();
+      expect([stayed.kept?.bar.type, stayed.kept?.bar.type === "options" && stayed.kept.bar.buttons.map((button) => button.key)]).toEqual(["options", ["1", "2", "3"]]);
+      expect([await m.tapOption("1"), await m.key({ type: "choose", index: 0 }), posts().length]).toEqual([null, null, 1]);
+      // hera chose it in the dialog: the item is open again at the next step, under another digest, which the model takes by itself.
       const chosen = answer(String(sentBody().answer_id), { state: "sent", code: "chosen", text: CHOSEN });
       await clock.advance(3000);
       await settled(m, step(SECOND, SECOND_ASK, { answer: chosen }), "THE SECOND STEP'S CONTEXT");
-      expect([m.view.get().id, m.view.get().screen!.content.question === SECOND_ASK, session.stream.orderedIds.includes(POLL)]).toEqual([PERMISSION, false, true]);
-      // The receipt's line shows on the strip.
-      expect(session.flow.strip.get()).toMatchObject({ text: CHOSEN, tone: "success", undoable: false });
-      m.close();
-      // Opened again from its row, the item asks its second question, with that step's options; and, as a new item's, its controls wait their settle time.
-      const again = new ItemScreenModel(session, POLL, deps);
-      again.refresh();
-      await settle();
-      const v = again.view.get();
+      const v = m.view.get();
       expect([v.id, v.screen!.bar.type, v.screen!.content.question, v.screen!.content.step, v.shown!.item.ask, v.screen!.content.context, v.kept])
         .toEqual([POLL, "options", SECOND_ASK, "Question 2 of 2", SECOND_ASK, "THE SECOND STEP'S CONTEXT", null]);
-      // The second tap of a double tap on its row answers nothing of the second question.
-      expect([v.waits, await again.tapOption("1"), posts().length]).toEqual([true, null, 1]);
+      // The receipt's line shows on the strip, and nothing waits but the new step's own settle time.
+      expect(session.flow.strip.get()).toMatchObject({ text: CHOSEN, tone: "success", undoable: false });
       await clock.advance(SETTLE_MS);
-      expect(again.view.get().waits).toBe(false);
-      // The second question's tap is one more answer, under that step's digest, and the screen goes on again.
+      expect(m.view.get().waits).toBe(false);
+      // The second question's tap is one more answer, under that step's digest, and the item stays again.
       const G = "7a2d1b4f-3c5e-4f60-9b0c-1d2e3f4a5b6c";
       f.on("POST", ANSWER, { status: 202, json: { ...ACCEPTED, hold_id: G } });
-      expect(await again.tapOption("1")).toEqual({ type: "held", holdId: G });
-      expect([again.view.get().id, posts().length, sentBody().display_digest === first]).toEqual([PERMISSION, 2, false]);
+      expect(await m.tapOption("1")).toEqual({ type: "held", holdId: G });
+      expect([m.view.get().id, posts().length]).toEqual([POLL, 2]);
     });
 
-    // An answer hera keeps and tries again (J90) takes the form out of the stream: there is no step to wait for, and no row. The screen
-    // stays where it went at the press, and hera's line of his answer is the strip's.
-    it("aStepWhoseAnswerHeraKeepsIsNoRowAndTheScreenStaysWhereItWent", async () => {
+    it("theNextStepIsNotAnsweredUntilItHasStood", async () => {
+      const m = await onTheForm(FIRST, POLL_ASK);
+      f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+      await m.tapOption("1");
+      const next = step(SECOND, SECOND_ASK, { answer: answer(String(sentBody().answer_id), { state: "sent", code: "chosen", text: CHOSEN }) });
+      await clock.advance(3000);
+      f.on("GET", wholeOf(POLL), served(next, "C"));
+      await session.changed(change({ items: [POLL], snapshots: [next], holds: [{ hold_id: H, device_id: DEVICE, op: "answer", target: POLL, targets: null, state: "applied",
+        due_at: "2026-11-07T22:20:08.000Z", reason: null }] }));
+      m.refresh();
+      // The second tap of a double tap on the first question's option answers nothing of the second.
+      expect([m.view.get().screen!.content.question, m.view.get().waits, await m.tapOption("1"), posts().length]).toEqual([SECOND_ASK, true, null, 1]);
+      await clock.advance(SETTLE_MS);
+      expect(m.view.get().waits).toBe(false);
+    });
+
+    // An answer hera keeps and tries again (J90) takes the form out of the stream: there is no step to wait for. The question
+    // stays under hera's line of his answer, as an item that closed while he read it does, and its bar's Next goes on.
+    it("aStepWhoseAnswerHeraKeepsLeavesTheFormUnderItsLineAndNextGoesOn", async () => {
       const m = await onTheForm(FIRST, POLL_ASK);
       f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
       await m.tapOption("1");
@@ -352,7 +363,9 @@ describe("the item screen's model: the plan's own cases", () => {
       const kept = step(FIRST, POLL_ASK, { rev: 2, stream: null, state: "delivering", answer: answer(String(sentBody().answer_id), { state: "retrying", code: "box_gone", text: line }) });
       await clock.advance(3000);
       await settled(m, kept, "C");
-      expect([m.view.get().id, session.stream.orderedIds.includes(POLL), session.flow.strip.get()?.text]).toEqual([PERMISSION, false, line]);
+      expect([m.view.get().id, m.view.get().screen!.bar]).toEqual([POLL, { type: "resolved", line }]);
+      m.next();
+      expect(m.view.get().id).toBe(PERMISSION);
     });
 
     // The review is the form's last step: its tap leaves the item at the press, as any answer does (J104).
@@ -376,20 +389,17 @@ describe("the item screen's model: the plan's own cases", () => {
       expect(m.view.get().screen!.content.question).toBe(SECOND_ASK);
     });
 
-    it("aStepRefusedForADialogElsewhereIsARowAtTheDialogsStep", async () => {
+    it("aStepRefusedForADialogElsewhereShowsTheDialogsStep", async () => {
       const m = await onTheForm(FIRST, POLL_ASK);
       f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
       await m.tapOption("2");
-      // The dialog stood at the review: nothing was sent, and the item is put there (C8.18's `other_step`). The strip says so, the item is a
-      // row of the Inbox at that step, and the screen stays where it went at the press.
+      // The dialog stood at the review: nothing was sent, and the item is put there (C8.18's `other_step`), which the screen then shows.
       const line = "Not sent: the dialog is at another step, which is shown here now";
       const refusedAt = answer(String(sentBody().answer_id), { state: "refused", code: "not_sent", text: line });
       await clock.advance(3000);
       await settled(m, step(REVIEW, REVIEW_ASK, { answer: refusedAt }), "C");
-      expect([m.view.get().id, session.flow.strip.get()?.text, session.stream.orderedIds.includes(POLL), session.stored(POLL)?.form]).toEqual([PERMISSION, line, true, REVIEW]);
-      m.close();
-      const again = await opened(POLL);
-      expect([again.view.get().screen!.bar.type, again.view.get().screen!.content.question, again.view.get().screen!.content.step]).toEqual(["options", REVIEW_ASK, "Review"]);
+      expect([m.view.get().id, m.view.get().screen!.bar.type, m.view.get().screen!.content.question, m.view.get().screen!.content.step, session.flow.strip.get()?.text])
+        .toEqual([POLL, "options", REVIEW_ASK, "Review", line]);
     });
 
     it("anUndoneStepLeavesTheItemAtItsStepAndTakesNothingByItselfAfterwards", async () => {
@@ -405,14 +415,15 @@ describe("the item screen's model: the plan's own cases", () => {
       expect([m.view.get().screen!.bar.type, m.view.get().screen!.content.question]).toEqual(["changed", POLL_ASK]);
     });
 
-    // Until J126 a form's step he undid kept its bar in its place under the line of the answer that was no more, since the item had
-    // stood through the hold. It stands through no hold now: the screen went on at the press, his Undo brings the pass back to the
-    // item as any Undo does (J104), and nothing of a bar is kept at any moment of it.
-    it("anUndoneStepComesBackAsAnyUndoneAnswerDoesAndKeepsNoBar", async () => {
+    // John's word of 2026-12-02 (the page flickers as he presses its buttons): hera's cancelling of a hold is heard before its word that the item is
+    // open again, a moment apart. Between the two the step's own bar is a line still, of the answer that is no more, and the bar he pressed on stays in
+    // its place under it, as it stood through the hold: the panel is not laid out without it for that moment and laid out again. Once the step is his
+    // to answer again it is the one he acted on no longer.
+    it("anUndoneStepKeepsItsBarInItsPlaceUntilItIsHisToAnswerAgain", async () => {
       const m = await onTheForm(FIRST, POLL_ASK);
+      const live = m.view.get().screen!.bar;
       f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
       await m.tapOption("1");
-      expect([m.view.get().id, m.view.get().kept]).toEqual([PERMISSION, null]);
       // hera's word of the hold: the item is out of the stream, held, under the line of the answer.
       const line = "Answered 1 \u00B7 ares-pipeline \u00B7 Undo";
       const held = step(FIRST, POLL_ASK, { rev: 2, stream: null, state: "held", answer: { ...answer(String(sentBody().answer_id), { state: "held", code: null, text: line })!,
@@ -420,26 +431,91 @@ describe("the item screen's model: the plan's own cases", () => {
       const others = [item("permission-r8", { context: null }), item("notice-stall", { context: null })].map(mirrored);
       await session.changed(page([held, ...others]));
       await settle(); m.refresh();
-      expect([m.view.get().id, m.view.get().kept]).toEqual([PERMISSION, null]);
+      expect([m.view.get().id, m.view.get().screen!.bar.type, m.view.get().kept?.bar]).toEqual([POLL, "settled", live]);
       f.on("DELETE", "/v1/holds/" + H, { status: 200, json: { hold_id: H, state: "cancelled", op: "answer", target: POLL } });
       expect(await m.undo()).toEqual({ type: "undone" });
+      // The hold is cancelled, and the item is not open again yet.
+      expect([m.view.get().id, m.view.get().screen!.bar, m.view.get().kept?.bar]).toEqual([POLL, { type: "resolved", line }, live]);
       m.refresh();
-      expect(m.view.get().kept).toBeNull();
-      // hera's word that it is open again, at the step he took back: the pass is back on it, his to answer.
+      expect(m.view.get().kept?.bar).toEqual(live);
+      // hera's word that it is open again, at the step he took back.
       await session.changed(page([step(FIRST, POLL_ASK, { rev: 3 }), ...others]));
       await settle(); m.refresh();
-      expect([m.view.get().id, m.view.get().screen!.bar.type, m.view.get().screen!.content.question, m.view.get().kept]).toEqual([POLL, "options", POLL_ASK, null]);
+      expect([m.view.get().screen!.bar.type, m.view.get().kept]).toEqual(["options", null]);
+      // And an item that leaves the stream afterwards, by no press of his, is not the one he acted on: its bar is not kept.
+      await session.changed(page([{ ...held, rev: 4 }, ...others]));
+      await settle(); m.refresh();
+      expect([m.view.get().screen!.bar.type, m.view.get().kept]).toEqual(["resolved", null]);
       m.close(); await settle();
     });
 
-    // hera's refusal of a step's answer is as its refusal of any answer he went on from (J104, below): the strip says why, the form
-    // is a row again at the step he answered, and the screen is not brought back to it.
-    it("aStepHeraRefusesAtTheTapIsARowAgainUnderItsLine", async () => {
+    it("aStepHeraRefusesAtTheTapLeavesTheItemWithItsLine", async () => {
       const m = await onTheForm(FIRST, POLL_ASK);
       f.on("POST", ANSWER, { status: 409, json: refusal("item_changed", "Item changed: look again.") });
       expect(await m.tapOption("1")).toEqual({ type: "refused", line: "Item changed: look again." });
+      expect(m.view.get().id).toBe(POLL);
       await settle();
-      expect([m.view.get().id === POLL && m.view.get().kept !== null, session.stream.orderedIds.includes(POLL), session.flow.strip.get()?.text]).toEqual([false, true, "Item changed: look again."]);
+    });
+
+    it("leavingTheItemEndsTheStepsOwnTaking", async () => {
+      const m = await onTheForm(FIRST, POLL_ASK);
+      f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+      await m.tapOption("1");
+      const chosen = answer(String(sentBody().answer_id), { state: "sent", code: "chosen", text: CHOSEN });
+      m.skip();
+      expect(m.view.get().id).toBe(PERMISSION);
+      await clock.advance(3000);
+      await settled(m, step(SECOND, SECOND_ASK, { answer: chosen }), "C");
+      // He went on himself: the screen stays where he is.
+      expect(m.view.get().id).toBe(PERMISSION);
+    });
+
+    // What 2026-12-03 added to a step that stays. John: "I never want to see an Inbox entry whose only button is "Submit answers"" (3aa75d6e):
+    // a review with that one option is no row, and the session submits it. And: "I keep seeing the last thing displayed there with no way to
+    // make it go away" (58b301de): the step he answered waited for a next step that was never drawn. So the step's screen ends its pass once the
+    // session has the review, and goes on to no other item by itself, seconds after his press.
+    it("aStepWhoseNextOneIsTheReviewTheSessionSubmitsEndsThePassAndGoesOnToNoOtherItem", async () => {
+      const SUBMIT = [{ key: "1", label: "Submit answers", description: null, recommended: false, enabled: true, disabled_reason: null }];
+      const m = await onTheForm(SECOND, SECOND_ASK);
+      // The page is shown: of his devices the one he is at submits the review.
+      session.setVisible(true);
+      f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+      expect(await m.tapOption("1")).toEqual({ type: "held", holdId: H });
+      expect([m.view.get().id, posts().length]).toEqual([POLL, 1]);
+      const chosen = answer(String(sentBody().answer_id), { state: "sent", code: "chosen", text: CHOSEN }), stepsDigest = sentBody().display_digest;
+      await clock.advance(3000);
+      await settled(m, step(REVIEW, REVIEW_ASK, { answer: chosen, options: SUBMIT }), "THE ANSWERS");
+      m.refresh(); await settle();
+      // The review is no row, the session has answered it by its one key under the review's own digest, and the pane is clear with two items still listed.
+      expect([session.stream.orderedIds, posts().length, sentBody().choice, sentBody().display_digest === stepsDigest]).toEqual([[PERMISSION, NOTICE], 2, "1", false]);
+      expect([m.view.get().id, m.view.get().screen, m.view.get().kept, m.view.get().closedOut]).toEqual([null, null, null, true]);
+      // And it stays clear: no later drawing takes the next item by itself, as the same drawing did when this was first served.
+      await clock.advance(SETTLE_MS);
+      m.refresh(); await settle();
+      expect([m.view.get().id, session.stream.orderedIds]).toEqual([null, [PERMISSION, NOTICE]]);
+      m.close(); await settle();
+    });
+
+    // And a step whose next one does not come at all, hera serving one within 4 to 9 s where there is one, stands 15 s and no longer.
+    it("aStepWhoseNextOneDoesNotComeEndsThePassAndGoesOnToNoOtherItem", async () => {
+      const m = await onTheForm(FIRST, POLL_ASK);
+      f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+      expect(await m.tapOption("1")).toEqual({ type: "held", holdId: H });
+      await clock.advance(14_000);
+      m.refresh(); await settle();
+      expect([m.view.get().id, session.stream.orderedIds.includes(POLL)]).toEqual([POLL, false]);
+      await clock.advance(1_000);
+      m.refresh(); await settle();
+      expect([m.view.get().id, m.view.get().screen, m.view.get().closedOut, session.stream.orderedIds]).toEqual([null, null, true, [PERMISSION, NOTICE]]);
+      await clock.advance(SETTLE_MS);
+      m.refresh(); await settle();
+      expect(m.view.get().id).toBeNull();
+      // His own move takes the pane again, and from there the pass goes as any does.
+      m.previous();
+      expect([m.view.get().id, m.view.get().closedOut]).toEqual([NOTICE, false]);
+      m.previous();
+      expect(m.view.get().id).toBe(PERMISSION);
+      m.close(); await settle();
     });
   });
 
@@ -604,7 +680,7 @@ describe("the item screen's model: the plan's own cases", () => {
     expect([m.view.get().id, m.view.get().endLine]).toEqual([NOTICE, null]);
   });
 
-  // W7's Task 15 (M7; Review Focus 3): `Stream clear` is never read off a
+  // W7's Task 15 (M7; Review Focus 3): `Nothing waiting` is never read off a
   // cache that was just emptied. The item screen stands at the end of a pass
   // when a resync replaces the cache under the engine with nothing: hera is
   // heard, the order is empty, and no sync has ended on what the stream shows
@@ -624,7 +700,7 @@ describe("the item screen's model: the plan's own cases", () => {
     await session.changed(change({ counts: decodeCounts(parseJson(JSON.stringify({ unread: 0, blocking: 0, rest: 0, badge: 0, check: 0, unreachable: {} }))),
       serverTime: formatWireTime(T0 + 4_000) }));
     m.refresh();
-    expect([session.synced.get(), m.view.get().endLine]).toEqual([true, "Stream clear \u00B7 synced 22:20:09"]);
+    expect([session.synced.get(), m.view.get().endLine]).toEqual([true, "Nothing waiting \u00B7 synced 22:20:09"]);
     m.close();
   });
 

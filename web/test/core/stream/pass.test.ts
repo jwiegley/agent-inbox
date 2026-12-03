@@ -115,7 +115,7 @@ function moment(wireTime: string): number {
 describe("the pass and the line it ends on (S5.7)", () => {
   it("endLines", () => {
     const clear = endLine({ order: [], items: new Map(), pass: new Pass(), unreachable: {}, stillWaiting: 0, syncedAtMs: T0, timeZone: "America/Los_Angeles" });
-    expect(clear).toBe("Stream clear \u00B7 synced 14:20:05");
+    expect(clear).toBe("Nothing waiting \u00B7 synced 14:20:05");
     // Three chats on hera whose turn is the agent's; two polls on clio; three polls on hera, two of them skipped in the pass.
     const sample = fixtureItems();
     const items = new Map<string, Item>();
@@ -189,7 +189,7 @@ describe("PassTests.swift", () => {
     expect(endLine({ order: left, items, pass, unreachable: { clio: 2 }, stillWaiting: 1, syncedAtMs: 1_794_090_005_000, timeZone: LA }))
       .toBe("End of stream \u00B7 1 chat waiting on an agent \u00B7 2 on clio \u00B7 2 skipped \u00B7 1 marked read, still waiting");
     expect(endLine({ order: [], items, pass: new Pass(), unreachable: {}, stillWaiting: 0, syncedAtMs: 1_794_090_005_000, timeZone: LA }))
-      .toBe("Stream clear \u00B7 synced 14:20:05");
+      .toBe("Nothing waiting \u00B7 synced 14:20:05");
   });
 });
 
@@ -338,15 +338,15 @@ describe("PassContractTests.swift", () => {
 
   it("anEmptyStreamEndsOnTheSyncTimeInTheGivenZone", () => {
     const zones: [string, string][] = [["America/Los_Angeles", "14:20:05"], ["UTC", "22:20:05"], ["Asia/Kolkata", "03:50:05"]];
-    for (const [zone, time] of zones) expect(lineOf([], { zone }), zone).toBe("Stream clear \u00B7 synced " + time);
+    for (const [zone, time] of zones) expect(lineOf([], { zone }), zone).toBe("Nothing waiting \u00B7 synced " + time);
     // A 24-hour clock: 00:05:09 and 13:05:09, never 12:05:09 AM and 01:05:09 PM.
     const night = moment("2026-11-07T08:05:09.000Z");
     const afternoon = moment("2026-11-07T21:05:09.000Z");
-    expect(lineOf([], { at: night })).toBe("Stream clear \u00B7 synced 00:05:09");
-    expect(lineOf([], { at: afternoon })).toBe("Stream clear \u00B7 synced 13:05:09");
+    expect(lineOf([], { at: night })).toBe("Nothing waiting \u00B7 synced 00:05:09");
+    expect(lineOf([], { at: afternoon })).toBe("Nothing waiting \u00B7 synced 13:05:09");
     // With no id left the stream is clear, whatever else the pass and the counts say.
     expect(lineOf([], { pass: passOf({ skipping: [heraA], markedRead: [heraB] }), unreachable: { clio: 2 }, stillWaiting: 3 }))
-      .toBe("Stream clear \u00B7 synced 14:20:05");
+      .toBe("Nothing waiting \u00B7 synced 14:20:05");
   });
 
   it("eachSegmentStandsAloneAfterEndOfStream", () => {
