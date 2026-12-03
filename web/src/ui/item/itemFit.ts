@@ -6,8 +6,16 @@
 // padding above and below; what John reads first, to the foot of the
 // question; and the panel at the height its content takes,
 // which is its scroll height while it is pinned, and, while it stands in
-// what scrolls, its box with the pinned panel's foot padding, which the
-// page's has not. The foot band's room is the undo strip's at its tallest
+// what scrolls, its box with the pinned panel's head padding, which the
+// page's has not. Since J121 (John's word of 2026-12-03) the panel stands
+// first: over what scrolls while it is pinned, and as the page's first part
+// where the item is one page. So in a page what scrolls besides the panel
+// begins at the part after the panel, and is measured from there: the two
+// layouts are then measured alike, and the rule gives one answer for both.
+// (Read from the panel's place at the page's end, as it was before J121, a
+// page found nothing before its panel, said it fitted, was drawn pinned,
+// was measured again as one that does not fit, and so on without end.) The
+// foot band's room is the undo strip's at its tallest
 // and, under it, the bottom inset the band takes where it is the page's
 // last part, from 700 and on an item's page in one column (J116), read of
 // the band's own padding: a phone's home indicator takes that much of the
@@ -16,7 +24,7 @@
 // its button (S6.2): there the pane is the panel's or the context's alone.
 import { STRIP_ROOM_REM, flowsAsOnePage } from "../../core/item/layout";
 
-// The panel of `root`, the item's screen, pinned under what scrolls or in it.
+// The panel of `root`, the item's screen, pinned over what scrolls or in it.
 function panelOf(root: HTMLElement): HTMLElement | null {
   return root.querySelector<HTMLElement>(":scope > .panel, :scope > .item-scroll > .panel");
 }
@@ -26,10 +34,12 @@ export function flowsNow(root: HTMLElement, scroller: HTMLElement, flowing: bool
   const panel = panelOf(root);
   if (panel === null || root.dataset["contextBehind"] === "true" || root.dataset["contextFront"] === "true") return false;
   const inPage = panel.parentElement === scroller;
-  const last = inPage ? panel.previousElementSibling : scroller.lastElementChild;
-  if (last === null) return false;
+  // What scrolls besides the panel: from its first part, which in a page is the one after the panel, to its last.
+  const head = inPage ? panel.nextElementSibling : scroller.firstElementChild, last = scroller.lastElementChild;
+  if (head === null || last === null || last === panel) return false;
   const padding = parseFloat(getComputedStyle(scroller).paddingTop);
-  const top = scroller.getBoundingClientRect().top - scroller.scrollTop;
+  // Where what scrolls would begin with no panel in it: the scroller's own padding over its first part.
+  const top = head.getBoundingClientRect().top - padding;
   const content = last.getBoundingClientRect().bottom - top + padding;
   // What John reads first ends at the question's foot, or at the header's where the item asks none.
   const first = scroller.querySelector(":scope > .item-ask") ?? scroller.querySelector(":scope > .item-head");
