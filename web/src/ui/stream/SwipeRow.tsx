@@ -47,7 +47,10 @@
 // the viewport's module alone writes, on the row the touch came down on;
 // the row under the finger says so by its attribute, and the sheets move
 // it, or under reduced motion leave it where it is, so that the buttons a
-// release leaves appear in place.
+// release leaves appear in place. A release takes the mark from the row and
+// leaves the offset on it: the row then goes back to its place by the
+// sheets' own short transition, and what the release left at its edge
+// starts from that offset, so that it holds still while the row moves.
 import type { VNode } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { RowAction, RowActions } from "../../core/stream/rowActions";
@@ -242,8 +245,10 @@ export function SwipeRow(props: SwipeRowProps): VNode {
     actions: () => latest.current.controls.actions,
     busy: () => latest.current.controls.busy !== false,
     draw: (next) => setDrawn(next),
+    // The offset is written while the finger moves, and left as it is when the touch ends: the sheets read it only while
+    // the row is marked as swiped, and the release's own motion starts from it (stream.css).
     setOffset: (px) => {
-      if (element.current !== null) setSwipe(px, element.current);
+      if (px !== null && element.current !== null) setSwipe(px, element.current);
     },
     onAnswer: (key, full, clicks) => latest.current.onSwipeAnswer(latest.current.row.itemId, key, full, clicks),
     onAct: (action, clicks) => latest.current.controls.onAct(latest.current.row.itemId, action, { by: "swipe", clicks }),

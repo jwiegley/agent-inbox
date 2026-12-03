@@ -244,9 +244,10 @@ describe("the phone keyboard rule", () => {
     setSwipe(100.4, row); expect(row.props["--swipe"]).toBe("100px");
     setSwipe(-56.6, row); expect(row.props["--swipe"]).toBe("-57px");
     setSwipe(-0.4, row); expect(row.props["--swipe"]).toBe("0px");     // no signed zero
-    setSwipe(null, row); expect([row.props, row.attrs]).toEqual([{ "--swipe": "0px" }, {}]);
+    expect([row.props, row.attrs]).toEqual([{ "--swipe": "0px" }, {}]);
+    // The end of a swipe is no offset to write: the row keeps its last one, which the release's motion starts from (audit 1, row 6).
     const text = readText("src/ui/viewport.ts");
-    expect(text).toContain("export function setSwipe(px: number | null, row: HTMLElement): void {");
+    expect(text).toContain("export function setSwipe(px: number, row: HTMLElement): void {");
     expect(text).not.toContain("document.documentElement");
     expect(readText("src/main.tsx").match(/setSwipe/g)).toBeNull();
   });
