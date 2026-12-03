@@ -802,9 +802,11 @@ test("theDashboardMeetsSectionEightsRulesForControlsAndGrey", async ({ page }) =
   }
   expect([...reached].sort(), "the session rows that Tab reached").toEqual([...sessions].sort());
 
-  // The strip is in the page, and a reader's software hears what it comes to say.
+  // The strip is in the page, and a reader's software hears what it comes to say: its role makes it a region that
+  // speaks politely, and it says no `aria-live` besides (src/ui/item/Strip.tsx).
   await expect(page.getByTestId("strip")).toHaveCount(1);
-  await expect(page.getByTestId("strip")).toHaveAttribute("aria-live", "polite");
+  await expect(page.getByTestId("strip")).toHaveAttribute("role", "status");
+  await expect(page.getByTestId("strip")).not.toHaveAttribute("aria-live");
 
   // For a reader who asked for less motion, opening a detail runs nothing longer than the look's shortest cross-fade.
   await page.emulateMedia({ reducedMotion: "reduce" });
