@@ -80,11 +80,14 @@ describe("why a control cannot be pressed", () => {
     expect(["item-next", "item-menu"].map((id) => byTestId(shown, id).props["aria-describedby"])).toEqual([undefined, undefined]);
     // A screen that draws no such line gives none, and the controls name none.
     expect(["item-next", "item-menu"].map((id) => byTestId(bar(), id).props["aria-describedby"])).toEqual([undefined, undefined]);
-    // The screen gives the id of the line it draws where the pass ended, and only while it draws it.
+    // The screen gives the id of the line it draws where the pass ended, and only while it draws it. Since J126 (John's word of
+    // 2026-12-03: "If the inbox is empty, there should be no content on the right") it draws none, by the one constant the line and
+    // the reason both read: so the bar is handed no line to name, where it was handed the id of a line that was no longer there.
     const screen = readText("src/ui/item/ItemScreen.tsx");
-    expect(screen).toContain("idleReason={screen === null && endLine !== null && !leaves ? END_LINE_ID : undefined}");
+    expect(screen).toContain("const NOTHING_AT_THE_END: boolean = false;");
+    expect(screen).toContain("idleReason={NOTHING_AT_THE_END && screen === null && endLine !== null && !leaves ? END_LINE_ID : undefined}");
     expect(screen).toContain('<p class="empty" id={END_LINE_ID} data-testid="end-line">{endLine}</p>');
-    expect(screen).toContain("{screen === null && endLine !== null && !leaves && (");
+    expect(screen).toContain("{NOTHING_AT_THE_END && screen === null && endLine !== null && !leaves && (");
   });
 
   it("aPartOfTheFilterWithNothingToChooseSaysSoOnItsNamesLine", () => {

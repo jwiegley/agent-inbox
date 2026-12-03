@@ -831,7 +831,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     <div class="item" data-testid="item" data-item={shownId ?? undefined} data-bar={screen?.bar.type} data-positron={flag(positron)}
       data-context-behind={flag(offered && !front)} data-context-front={flag(front)} data-flow={flag(paged)} ref={root} onPointerDown={touched}>
       <ItemBar position={view?.position ?? null} onBack={back} onPane={pane} onPrevious={() => current?.previous()} onNext={shownId === null ? null : () => current?.skip()}
-        idleReason={screen === null && endLine !== null && !leaves ? END_LINE_ID : undefined}
+        idleReason={NOTHING_AT_THE_END && screen === null && endLine !== null && !leaves ? END_LINE_ID : undefined}
         menu={screen === null ? [] : itemMenu(screen.item)} menuOpen={menuShown} onMenu={toggleMenu} busy={holds} onAct={act} inspector={props.inspector} status={props.status} />
       {/* What the item's bar says now, while the bar he saw is kept in its place, seen and inert (`kept.seen`): laid over
           the screen's head, a part of no height, where no option of the panel stands. It draws no Next on a form's step
