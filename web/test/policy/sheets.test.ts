@@ -421,12 +421,16 @@ describe("base.css", () => {
     // Pressed down, where the device hovers and nowhere else (audit 1, row 2): the fill the button has under the pointer and a ring inside its edge,
     // in the colour of its own boundary, so no fill is a new one. A disabled button shows no press, and under a finger none is drawn: there a
     // press is not told from the start of a scroll or a swipe until the finger has moved. A row takes the selection's fill for the press, whole,
-    // and its control no fill and no ring; the pill keeps its fill and its shadow.
+    // and its control no fill and no ring; the pill keeps its fill and its shadow. Two rules for a pressed state stand outside that query, the
+    // foot band's two lines', and draw no press: each says again what the line's first rule says, so that a finger's touch on the line is the
+    // line's own in Chromium (theFootBandIsOneRoomOfOneHeightOnEveryScreen, below).
     const PRESS = ":active:where(:not(:disabled))";
     expect(all.filter((rule) => rule.selector.includes(":active")).map((rule) => [rule.selector, rule.media, rule.decls])).toEqual([
       [".btn" + PRESS, HOVER, { "background-color": "var(--accent-soft)", "box-shadow": "inset 0 0 0 2px var(--line-strong)" }],
       [".btn--primary" + PRESS, HOVER, { "background-color": "var(--accent)", "box-shadow": "inset 0 0 0 2px var(--on-accent)" }],
       [".btn--danger" + PRESS, HOVER, { "background-color": "color-mix(in srgb, var(--danger) 22%, var(--raised))", "box-shadow": "inset 0 0 0 2px var(--danger)" }],
+      [".foot-band > .strip:active", null, { "min-width": "0" }],
+      [".foot-band > .notice:active", null, { "min-width": "0" }],
       // The recommended option of an item's panel, which is drawn on the soft fill and not on the accent's (the Agenda look's stage 5): any button's press.
       [".panel-options .btn--primary" + PRESS, HOVER, { "background-color": "var(--accent-soft)", "box-shadow": "inset 0 0 0 2px var(--line-strong)" }],
       // And of the sheet of every option, whose options are drawn as the panel's are.
@@ -435,6 +439,9 @@ describe("base.css", () => {
       [".row > .btn--row:active", HOVER, { "background-color": "transparent", "box-shadow": "none" }],
       [".pill" + PRESS, HOVER, { "background-color": "var(--accent)", "box-shadow": "inset 0 0 0 2px var(--on-accent), var(--shadow-pop)" }],
     ]);
+    // The two that stand under any pointer draw nothing: what each declares, the line's first rule declares already.
+    for (const line of [".foot-band > .strip", ".foot-band > .notice"])
+      expect(decl(base, line, "min-width"), line).toBe(decl(base, line + ":active", "min-width"));
     // A press's fill is its hover's own, each for each.
     for (const variant of [".btn", ".btn--primary", ".btn--danger"])
       expect(decl(base, variant + PRESS, "background-color", HOVER), variant).toBe(decl(base, variant + ":hover", "background-color", HOVER));
@@ -468,8 +475,10 @@ describe("base.css", () => {
       && !rule.selector.includes(":not(.btn)") && !rule.selector.includes(":active"));
     expect(disabled.map((rule) => [rule.selector, rule.media])).toEqual([[".btn:disabled", null], ['.btn[data-settling="true"]:disabled', null], [BUSY, null]]);
     expect(Object.keys(all.find((rule) => rule.selector === '.btn[data-settling="true"]:disabled')?.decls ?? {})).toEqual(["opacity"]);
-    // Every rule of a press leaves the disabled out, but the one that takes the fill and the ring from a row's own control, which gives none.
-    expect(all.filter((rule) => rule.selector.includes(":active") && !rule.selector.includes(":not(:disabled)")).map((rule) => rule.selector)).toEqual([".row > .btn--row:active"]);
+    // Every rule of a press leaves the disabled out, but the one that takes the fill and the ring from a row's own control, which gives none, and
+    // the foot band's two lines', which are no controls and draw no press (above).
+    expect(all.filter((rule) => rule.selector.includes(":active") && !rule.selector.includes(":not(:disabled)")).map((rule) => rule.selector))
+      .toEqual([".foot-band > .strip:active", ".foot-band > .notice:active", ".row > .btn--row:active"]);
     for (const property of ["background", "background-color", "color", "border-color"]) expect(decl(base, ".btn:disabled", property), property).toBeNull();
 
     // Each dot but the idle one is solid: no other rule takes the fill from a dot.
@@ -1048,6 +1057,11 @@ describe("base.css", () => {
       ["base.css", ".foot-band > .notice", null, { "grid-area": "1 / 1", "min-width": "0" }],
       ["base.css", ".foot-band > .strip", null, { "align-self": "start" }],
       ["base.css", ".foot-band > .notice", null, { "align-self": "start", "box-sizing": "border-box", "max-height": "100%", "z-index": "1", "background-color": "var(--ground)" }],
+      // Each line's rule for its pressed state says again what its first rule says, and draws nothing: with it a finger's touch on the line is
+      // the line's own in Chromium, which gave the touch to the last row's control, a pixel over the band (e2e/stream.spec.ts,
+      // aPressAsTheHoldEndsReachesNoRow and aPressOnTheNoticeReachesNoRow, in the project chromium-phone).
+      ["base.css", ".foot-band > .strip:active", null, { "min-width": "0" }],
+      ["base.css", ".foot-band > .notice:active", null, { "min-width": "0" }],
       ["chat.css", ".chat > .foot-band", null, { "grid-row": "5" }],
       ["item.css", ".item > .foot-band", null, { "order": "1" }],
       ["item.css", '.item[data-context-behind="true"] > .foot-band', null, { "grid-row": "4" }],
