@@ -77,15 +77,20 @@ export interface ButtonProps {
 
 // The attributes whose names begin `data-`: one for each member of `data`,
 // its name `data-` and the member's key; and, written after them, the
-// button's own three, so that no key of `data` takes the place of any. One
+// button's own four, so that no key of `data` takes the place of any. One
 // that does not apply is undefined, as it is where the button is made. A
 // button that is disabled for a reason of its own is not said to settle: it
-// stays out of reach when the wait is over, and is drawn so.
+// stays out of reach when the wait is over, and is drawn so. Nor is it said
+// to wait for a write, `data-writing`, by which the sheet draws a button at
+// half strength only once its write has been under way for a while: one that
+// is out of reach for good is drawn so from its first frame, whatever else
+// it waits for.
 function dataAttributes(props: ButtonProps): Record<string, string | undefined> {
   const attributes: Record<string, string | undefined> = {};
   if (props.data !== undefined) for (const [key, value] of Object.entries(props.data)) attributes["data-" + key] = value;
   attributes["data-armed"] = props.armed === true ? "true" : undefined;
   attributes["data-settling"] = props.busy === "settling" && props.disabled !== true ? "true" : undefined;
+  attributes["data-writing"] = props.busy === true && props.disabled !== true ? "true" : undefined;
   attributes["data-testid"] = props.testid;
   return attributes;
 }

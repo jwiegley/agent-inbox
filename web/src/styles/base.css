@@ -884,9 +884,13 @@ time {
    that hera answers sooner dims nothing, so the buttons of a bar do not dim
    and come back at each press. The step is taken into the wait alone: a
    button that comes out of it, to ready or to its settle time, is at full
-   strength at once, since neither of those rules names a transition. This
-   is the one transition a button's rule may name. */
-.btn[aria-busy="true"]:not([data-settling="true"]):disabled {
+   strength at once, since neither of those rules names a transition. It is
+   for a button that waits for its write and for nothing else, which the
+   button says (Button.tsx, `data-writing`): one that is out of reach for a
+   reason of its own is at half strength from the frame it is drawn in,
+   though it says it is busy too while its bar waits a settle time. This is
+   the one transition a button's rule may name. */
+.btn[data-writing="true"]:disabled {
   transition: opacity 0s linear var(--t-wait);
 }
 
