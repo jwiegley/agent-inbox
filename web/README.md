@@ -5853,9 +5853,15 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   refused or undone; and it is taken out no more once hera's counts have
   been heard with the item out of the stream. hera sends an item's event
   before the counts that follow from it, and in between the number he read
-  at his press does not go back up. Every number is the gateway's still:
-  nothing counts rows. The app's badge on the device's own icon is hera's
-  number as it was sent.
+  at his press does not go back up. By the same order of hera's words an
+  item that was taken out here, and that hera's counts were then heard
+  without, is put into them from when hera's event brings it back into
+  the stream, at his Undo of a write hera held or at hera's refusal of
+  one, until hera's counts are next heard (`including`): its row and the
+  numbers come back in one drawing, where the numbers followed a frame
+  later (the flicker probe of 2026-12-02, in Firefox and WebKit). Every
+  number is the gateway's still: nothing counts rows. The app's badge on
+  the device's own icon is hera's number as it was sent.
 - **A fresh open, and nothing else, sorts the list.** At a fresh open the
   list takes the model's rows as they stand: the sections that have a row,
   in the page's order, each newest `since` first (J94; below). A fresh open is

@@ -4,7 +4,7 @@
 // counts are without it by themselves, and back if the write is refused or
 // undone.
 import { describe, expect, it } from "vitest";
-import { DealtCounts, without } from "../../../src/core/stream/dealt";
+import { DealtCounts, including, without } from "../../../src/core/stream/dealt";
 import { decodeItem } from "../../../src/core/wire/item";
 import type { Item } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
@@ -92,11 +92,75 @@ describe("the items taken out of hera's counts (J100)", () => {
     dealt.note(new Set([POLL]), stream(), true);
     const heras: Counts = { ...COUNTS, unread: 10, blocking: 6, questions: 6, badge: 5 };
     expect(dealt.of(heras)).toBe(heras);
-    // His Undo: hera gives the item back, the write's mark still on it for a moment, under the counts that do not count it yet.
+    // His Undo: hera gives the item back, the write's mark still on it for a moment, under the counts that do not
+    // count it yet. Nothing is taken out of them; the item is put into them, so that the numbers are with its row.
     dealt.note(new Set([POLL]), stream(poll), false);
-    expect(dealt.of(heras), "nothing is taken out of counts that are without the item").toBe(heras);
+    expect(dealt.of(heras), "the row is back, and the numbers with it").toEqual(COUNTS);
+    // The mark lifts, and nothing changes; hera's counts come, with the item by themselves, and are shown as they are.
+    dealt.note(NONE, stream(poll), false);
+    expect(dealt.of(heras)).toEqual(COUNTS);
     dealt.note(NONE, stream(poll), true);
     expect(dealt.of(COUNTS)).toBe(COUNTS);
+  });
+
+  it("anItemHeraGivesBackIsInTheNumbersWithItsRowUntilHerasOwnAreHeard", () => {
+    const heras: Counts = { ...COUNTS, unread: 10, blocking: 6, questions: 6, badge: 5 };
+    const held = (): DealtCounts => {
+      const dealt = new DealtCounts();
+      dealt.note(NONE, stream(poll, notice), false);
+      dealt.note(new Set([POLL]), stream(poll, notice), false);
+      dealt.note(NONE, stream(notice), true);
+      return dealt;
+    };
+    // The item's event comes first, as hera sends it: in the stream again, under numbers that are without it.
+    const dealt = held();
+    expect(dealt.of(heras)).toBe(heras);
+    dealt.note(NONE, stream(poll, notice), false);
+    const back = dealt.of(heras);
+    expect(back).toEqual(COUNTS);
+    expect(dealt.of(heras), "the same numbers under the same items read as the same value").toBe(back);
+    // He answers it again before hera's numbers have come: out at his press, and hera's own once they come without it.
+    dealt.note(new Set([POLL]), stream(poll, notice), false);
+    expect(dealt.of(heras)).toEqual(heras);
+    dealt.note(new Set([POLL]), stream(poll, notice), true);
+    expect(dealt.of(COUNTS), "hera's numbers with the item, less the item he answered").toEqual(heras);
+    // Or the item's event takes it out before any numbers have come: the numbers heard last are without it, and are shown as they are.
+    const again = held();
+    again.note(NONE, stream(poll, notice), false);
+    again.note(new Set([POLL]), stream(poll, notice), false);
+    again.note(new Set([POLL]), stream(notice), false);
+    expect(again.of(heras)).toEqual(heras);
+    again.note(NONE, stream(notice), true);
+    expect(again.of(heras)).toBe(heras);
+    // Given back and gone again before hera's numbers came: the numbers are as hera sent them, and a second return is put in again.
+    const twice = held();
+    twice.note(NONE, stream(poll, notice), false);
+    twice.note(NONE, stream(notice), false);
+    expect(twice.of(heras)).toBe(heras);
+    twice.note(NONE, stream(poll, notice), false);
+    expect(twice.of(heras)).toEqual(COUNTS);
+    // An item that came with hera's own numbers is put into nothing: they count it already.
+    const whole = held();
+    whole.note(NONE, stream(poll, notice), true);
+    expect(whole.of(COUNTS)).toBe(COUNTS);
+    // And an item this device never took out is no part of this: an arrival's numbers are hera's alone.
+    const fresh = new DealtCounts();
+    fresh.note(NONE, stream(notice), true);
+    fresh.note(NONE, stream(poll, notice), false);
+    expect(fresh.of(heras)).toBe(heras);
+  });
+
+  it("anItemIsPutIntoExactlyWhatHeraCountsItAs", () => {
+    expect(including(without(COUNTS, poll), poll)).toEqual(COUNTS);
+    expect(including(without(COUNTS, notice), notice)).toEqual(COUNTS);
+    const checked = { ...notice, time_sensitive: { value: true, how: "declared" }, state: "uncertain" };
+    expect(including(without(COUNTS, checked), checked)).toEqual(COUNTS);
+    // On a host hera lists as unreachable, of that host's rows and of no badge.
+    const one = including(COUNTS, away);
+    expect([one.unreachable, one.badge, one.unread]).toEqual([{ clio: 3 }, 6, 12]);
+    // A section hera sent no number is left out.
+    const bare: Counts = { unread: 0, blocking: 0, rest: 0, badge: 0, check: 0, unreachable: {} };
+    expect(including(bare, poll)).toEqual({ ...bare, unread: 1, blocking: 1, badge: 1 });
   });
 
   it("anAnswerQueuedAtAnEarlierVisitIsOutOfTheCountsFromTheFirstNoting", () => {
