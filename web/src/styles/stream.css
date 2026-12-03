@@ -105,7 +105,12 @@
   color: var(--text-muted);
 }
 
-/* Line two, and under it the marks, each a word that wraps with the others. */
+/* Line two, and under it the marks, on one line: a mark that the row's
+   width has no room for is not drawn. A row is as tall with one mark as
+   with five, and no taller when a mark's words grow, as a deadline's do:
+   marks that wrapped made the row a line taller where it stood, and moved
+   every row under it by no press of his (John's hard stop of 2026-12-03).
+   What a row reads in full is on its item's page. */
 .stream-row > .row-line,
 .stream-row-marks {
   grid-column: 2;
@@ -113,8 +118,14 @@
 
 .stream-row-marks {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow: hidden;
+  white-space: nowrap;
   gap: var(--s-2) var(--s-5);
+}
+
+.stream-row-marks > * {
+  flex: none;
 }
 
 /* The stream's own controls, over its runs (S5.5; C3.3): Filter, then Select
