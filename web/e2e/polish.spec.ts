@@ -8,6 +8,8 @@
 //   its field and let go over the scrim.
 // - Audit 2, row 7: a control that cannot be pressed names a line that says
 //   why, drawn beside it, and that line's coming and going move nothing.
+// - Audit 2, row 6: in Firefox the value of the hold's bar is the look's
+//   accent, as it is in the other engines, and not Firefox's own blue.
 // - Audit 2, row 9: a menu moves by Up, Down, Home and End, which reach
 //   neither the list nor the page's own keys; Tab leaves and shuts it; and
 //   Escape gives the focus back to the control that opened it, the row's
@@ -22,6 +24,7 @@ import { expect, pairIn, test } from "./fixtures";
 import { digestOf, objectOf } from "./support/digest";
 import { readEnv } from "./support/env";
 import { openForm } from "./support/fleet";
+import { openGallery } from "./support/gallery";
 import { uniqueName } from "./support/gateway";
 import { HAND_MS, itemWrites, join, LIST_SETTLE_MS, longStream, open, openItem, openStream, question, ROW_START, ROW_WAIT_MS, rowOf, waitedOut, watch, WRITE_WAIT_MS } from "./support/page";
 
@@ -283,5 +286,32 @@ test("aMenuMovesByItsKeysAndShutsWhenTheFocusLeavesIt", async ({ fresh }, info) 
     expect(itemWrites(seen), "nothing was written to any item").toEqual([]);
   } finally {
     await end();
+  }
+});
+
+// Audit 2, row 6 (src/styles/base.css, `.strip progress::-moz-progress-bar`), in the gallery's strip with its Undo,
+// whose bar stands at 0.4 of its length: Firefox draws the bar's value by a pseudo-element of its own name, and
+// in its own blue where the sheet names none (rgb(0, 100, 180), seen before the rule). The value's colour, as
+// Firefox computes it, is the look's accent, in both themes, and is not the track's. The other engines' parts are
+// read off a picture (gallery.spec.ts, theHoldsBarShowsItsValueOnItsTrackInBothThemes), since they give no
+// computed style for theirs.
+test("theHoldsBarIsTheAccentInFirefox", async ({ page, browserName }) => {
+  test.skip(browserName !== "firefox", "Firefox alone names the bar's value `::-moz-progress-bar`, and computes its style");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  for (const theme of ["light", "dark"] as const) {
+    await openGallery(page, { theme });
+    const bar = page.locator('[data-state="strip-undoable"] progress');
+    await expect(bar).toHaveCount(1);
+    const colours = await bar.evaluate((element) => {
+      // The accent as the engine computes it: read off an element of the test's own that is given it.
+      const probe = document.createElement("span");
+      probe.style.backgroundColor = "var(--accent)";
+      element.after(probe);
+      const accent = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return { value: getComputedStyle(element, "::-moz-progress-bar").backgroundColor, track: getComputedStyle(element).backgroundColor, accent };
+    });
+    expect(colours.value, theme + ": the value's colour, of " + JSON.stringify(colours)).toBe(colours.accent);
+    expect(colours.value, theme + ": the value is told from its track").not.toBe(colours.track);
   }
 });
