@@ -736,7 +736,7 @@ test("row11AHoldIsANoticeAndItsEndReadsInTheHistory", async ({ page, profile }) 
     scan();
 
     // `NOTICE . dev-limited . hera` in the rest, its text the hold's reason and hera's own tail, not in the badge.
-    const notice = page.locator('[data-testid="row"][data-kind="notice"]').filter({ hasText: HOLD_REASON }).last();
+    const notice = page.locator('[data-testid="row"][data-item][data-kind="notice"]').filter({ hasText: HOLD_REASON }).last();
     await expect(notice).toBeVisible({ timeout: ROW_WAIT_MS });
     await expect(notice).toHaveAttribute("data-run", "rest");
     await expect(notice.getByTestId("row-kind")).toHaveText("NOTICE");

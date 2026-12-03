@@ -232,7 +232,7 @@ test("aNoticeIsReadAndThePassGoesOn", async ({ page, guard, browserName }, info)
   scan();
   try {
     await openStream(page);
-    const notice = page.locator('[data-testid="row"][data-kind="notice"]').filter({ hasText: reason });
+    const notice = page.locator('[data-testid="row"][data-item][data-kind="notice"]').filter({ hasText: reason });
     await expect(notice).toBeVisible({ timeout: ROW_WAIT_MS });
     // The pass walks the stream under its filter, here the notices alone. Unfiltered it would come to a session's
     // chat that waits on John. A chat in a pass is drawn by its own screen (ChatScreen: `chat`, `chat-back`), with

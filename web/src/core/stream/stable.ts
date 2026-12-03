@@ -84,6 +84,7 @@
 // reads its item's new words where it stands, as before: nothing of it is
 // pressed for an answer, and a chat that says more would else leave a row
 // of what it said at every line.
+import { withheldForm } from "../wire/item";
 import type { Item } from "../wire/item";
 import { runOf, SECTIONS } from "./local";
 import type { LocalState, Run, Section } from "./local";
@@ -173,11 +174,30 @@ export interface StableInput {
 // and take no touch (base.css, `.row-actions`), and one that comes there, as
 // Chat does once hera has read what a session can do, is held by the list's
 // stillness as a write that grew where the row stands (stillness.ts).
+//
+// A shape is kept for as long as its row stands, through a purge of the
+// rows' text too, and a Positron row's is made of that text: so it is given
+// as a mark of those words and never as the words (`markOf`), from which no
+// word can be read back (C1.6).
 export function shapeOf(row: RowPresentation, actions: RowActions): string {
   const own = rowButtons(actions);
   const listed = actions.listed === null ? null : [actions.listed.labels, actions.listed.more, actions.listed.reason];
-  return JSON.stringify([row.title, row.line, row.marks.length > 0 || row.dimmed !== null,
-    own.options.map((action) => (action.type === "answer" ? action.title : action.type)), listed]);
+  return markOf(JSON.stringify([row.title, row.line, row.marks.length > 0 || row.dimmed !== null,
+    own.options.map((action) => (action.type === "answer" ? action.title : action.type)), listed]));
+}
+
+// A mark of `text`: sixteen hexadecimal digits that are the same for the
+// same text and, for any two texts a row may read, other ones: two sums of
+// its characters, each begun elsewhere (FNV-1a, 32 bits each). It says
+// whether a row reads what it read, and nothing of what that is.
+function markOf(text: string): string {
+  let one = 0x811c9dc5, two = 0x01000193;
+  for (let at = 0; at < text.length; at += 1) {
+    const unit = text.charCodeAt(at);
+    one = Math.imul(one ^ unit, 0x01000193);
+    two = Math.imul(two ^ unit ^ (at & 0xff), 0x85ebca6b);
+  }
+  return (one >>> 0).toString(16).padStart(8, "0") + (two >>> 0).toString(16).padStart(8, "0");
 }
 
 // The order the list keeps: each section's row keys as placed at the fresh open, and the keys of what came since.
@@ -207,6 +227,8 @@ export class StableStream {
   #staled = 0;
   // The keys of the rows the last taking drew at the list's own level, each of an item.
   #stood: ReadonlySet<string> = new Set<string>();
+  // What the last taking read a row's words by: the device's marks, the clock, the zone and the full-swipe rule. A row of what was is made anew of it at a purge.
+  #read: Pick<StableInput, "local" | "nowMs" | "timeZone" | "fullSwipe"> | null = null;
   // The shape each row took its box in, by its item's id: the one it was first drawn whole in since the list was
   // last opened anew or John last acted on it. A row drawn in another is `held` to that box.
   readonly #boxes = new Map<string, string>();
@@ -234,8 +256,9 @@ export class StableStream {
   purged(): void {
     this.#firstSeen.clear();
     this.#last.clear();
-    // A row of what was is kept, since it stands; of a Positron item it is kept of its first line alone (C1.6).
-    for (const [key, slot] of this.#stale) if (slot.item.positron) this.#stale.set(key, withheldSlot(slot));
+    // A row of what was is kept, since it stands; of a Positron item it is kept as the row of that item without its text, and no word of it (C1.6).
+    const read = this.#read;
+    for (const [key, slot] of this.#stale) if (slot.item.positron && read !== null) this.#stale.set(key, withheldSlot(slot, read));
   }
 
   // Whether the list has an order: false from a reopen until a taking has drawn it.
@@ -249,6 +272,7 @@ export class StableStream {
   // puts what is new at the end.
   take(input: StableInput): StableRows {
     const now = current(input);
+    this.#read = { local: input.local, nowMs: input.nowMs, timeZone: input.timeZone, fullSwipe: input.fullSwipe };
     if (this.#placed === null) {
       this.#askedAt ??= input.nowMs;
       const waited = !(input.nowMs - this.#askedAt < GATHER_MS) || input.nowMs < this.#askedAt;
@@ -487,9 +511,12 @@ function offersAnswers(actions: RowActions): boolean {
   return actions.listed !== null || rowButtons(actions).options.some((action) => action.type === "answer");
 }
 
-// A row of what was, of a Positron item, once the rows' text is purged: of its first line alone, with nothing to offer (C1.6).
-function withheldSlot(slot: ItemSlot): ItemSlot {
-  return { ...slot, whole: false, row: { ...slot.row, line: null }, actions: { ...slot.actions, listed: null, options: [] } };
+// A row of what was, of a Positron item, once the rows' text is purged: the row of that item in its withheld form, made anew of it as `read`
+// reads a row, so that nothing of the text is kept, drawn or named: its title is the Positron item's, it has no line, and it offers nothing (C1.6).
+function withheldSlot(slot: ItemSlot, read: Pick<StableInput, "local" | "nowMs" | "timeZone" | "fullSwipe">): ItemSlot {
+  const item = slot.item.withheld ? slot.item : withheldForm(slot.item);
+  const row = presentRow(item, read.local, read.nowMs, read.timeZone), actions = rowActions(item, read.local, read.fullSwipe, slot.grouped);
+  return { ...slot, item, whole: false, row, actions, shape: shapeOf(row, actions) };
 }
 
 // The model's rows that the list may draw now: each by its key, and each section's keys in the model's order.

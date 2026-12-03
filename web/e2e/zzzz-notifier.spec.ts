@@ -296,7 +296,7 @@ async function lineComesToLose(page: Page, text: string, timeout: number = HEALT
 
 // The line of each notice that the stream of `page` draws, which is its ask.
 function noticeLines(page: Page): Promise<string[]> {
-  return page.locator('[data-testid="row"][data-kind="notice"]').getByTestId("row-line").allTextContents();
+  return page.locator('[data-testid="row"][data-item][data-kind="notice"]').getByTestId("row-line").allTextContents();
 }
 
 // The lines of the notices of a refused call from Home Assistant that the stream of `page` draws. An episode of

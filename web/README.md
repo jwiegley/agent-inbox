@@ -5981,8 +5981,11 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   item's mark) is drawn as it was meanwhile, with hera's line in that
   place, and is the row it was once hera has read, where it then asks the
   same. A row of what was is no item's: it carries no `data-item`, no key
-  moves through it and no write is of it. It leaves at his next own
-  action on the list, in the drawing that takes out a row he has just
+  moves through it and no write is of it. Of a Positron item it is kept
+  through a purge as the row of that item without its text, made anew of
+  the item's withheld form, so that no word of it is drawn or kept
+  (C1.6; a row's shape is kept as a mark of its words, `markOf`, and
+  never as the words). It leaves at his next own action on the list, in the drawing that takes out a row he has just
   dealt with, when the rows under both close up as they do after any
   answer of his (J100, J114), and at any fresh open. A row that offers no
   answer, a chat's or a notice's, reads its item's new words where it

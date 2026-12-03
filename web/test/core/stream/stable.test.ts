@@ -675,6 +675,35 @@ describe("the list while it is shown (J91, J100)", () => {
     expect([keys(after), slotOf(after, poll).row.line, slotOf(after, poll).nth]).toEqual([[...keys(before), came.id], whole.ask, 3]);
   });
 
+  // C1.6 for a row of what was: a Positron item's row that hera took stands as it was, with its words; the purge of a page that is put away takes
+  // every word of it, the title with the line and the options, from the row that is drawn and from the item it is drawn of. What stands is the row
+  // of that item without its text, at its place, inert as before. (Read in a browser first: the row of a Positron question that John's own
+  // message had closed still read the session's title while the page was hidden.) And no shape the list keeps of any row holds a word of it.
+  it("aPurgeTakesEveryWordOfAPositronRowOfWhatWas", () => {
+    const bench = new Bench();
+    const whole = basicItems().find((item) => item.id === poll)!;
+    const words = [whole.ask ?? "", whole.asker.title ?? "", ...(whole.options ?? []).map((option) => option.label ?? "")].filter((word) => word.length > 3);
+    expect(words.length, "the words of the sample").toBeGreaterThan(2);
+    bench.alter(poll, (item) => ({ ...item, positron: true, withheld: true, ask: null, options: null, asker: { ...item.asker, title: null } }));
+    bench.copies.set(poll, { ...whole, positron: true });
+    const before = bench.take();
+    const at = keys(before).indexOf(poll);
+    bench.leave(poll, "Answered at the terminal: 2");
+    const stood = all(bench.take())[at];
+    expect(stood?.type === "item" ? [stood.stale, stood.row.line, stood.row.title] : null, "the row of what was, with its words").toEqual(["gone", whole.ask, whole.asker.title]);
+    const kept = (of: unknown): string[] => words.filter((word) => JSON.stringify(of).includes(JSON.stringify(word).slice(1, -1)));
+    expect(kept(stood).length, "the words in the row before the purge").toBe(words.length);
+    bench.copies.delete(poll);
+    bench.list.purged();
+    const purged = all(bench.take())[at];
+    expect(purged?.type === "item" ? [purged.stale, purged.key === stood?.key, purged.whole, purged.row.line, purged.row.title, purged.item.withheld, purged.actions.options, purged.actions.listed] : null,
+      "the same row of what was, of the item without its text").toEqual(["gone", true, false, null, "Positron item", true, [], null]);
+    expect(kept(purged), "the words of the item in the row after the purge").toEqual([]);
+    // A row's shape is a mark of its words, and no word.
+    expect(kept(shapeOf(presentRow({ ...whole, positron: true }, NO_MARKS, T0, LA), rowActions({ ...whole, positron: true }, NO_MARKS, true, false)))).toEqual([]);
+    expect(stood?.type === "item" && /^[0-9a-f]{16}$/.test(stood.shape)).toBe(true);
+  });
+
   it("aPurgeOfAListThatWasNeverDrawnLeavesItGatheringAndAFreshOpenLetsGoOfEveryRow", () => {
     const bench = new Bench();
     bench.settled = false;
