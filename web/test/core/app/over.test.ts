@@ -154,14 +154,17 @@ describe("what the page shows now, for the watch of updates (9.3; ruling F2)", (
       expect(screenNow({ name }, { v: 1 }, false), name).toEqual({ route: name, overRoot: false, sheetOpen: false });
   });
 
-  // 9.3: a tab reloads by itself only on the stream's root with nothing over it and no sheet.
-  it("onlyTheStreamsBareRootLeavesATabNothingToLose", () => {
+  // 9.3, since John's ruling of 2026-12-03: of what the screen says, an open sheet alone keeps a tab from reloading by
+  // itself. The route and what stands over its root keep none: a reload keeps both, and a tab reloads only while he
+  // cannot have a pointer on it. Until the ruling only the stream's bare root left a tab nothing to lose.
+  it("ofWhatTheScreenSaysOnlyAnOpenSheetKeepsATabFromReloading", () => {
     const rest = { holdRunning: false, composerHasText: false, outboxEmpty: true };
     expect(nothingToLose({ ...screenNow({ name: "stream" }, { v: 1 }, false), ...rest })).toBe(true);
     expect(nothingToLose({ ...screenNow({ name: "stream" }, { v: 1 }, true), ...rest })).toBe(false);
-    expect(nothingToLose({ ...screenNow({ name: "stream" }, stateFor({ type: "pane", sessionId: "0a1b2c3d-1794000000" }), false), ...rest })).toBe(false);
-    expect(nothingToLose({ ...screenNow({ name: "item", tag: "2805c8d5d9dfcc11" }, { v: 1 }, false), ...rest })).toBe(false);
-    expect(nothingToLose({ ...screenNow({ name: "settings" }, { v: 1 }, false), ...rest })).toBe(false);
+    expect(nothingToLose({ ...screenNow({ name: "stream" }, stateFor({ type: "pane", sessionId: "0a1b2c3d-1794000000" }), false), ...rest })).toBe(true);
+    expect(nothingToLose({ ...screenNow({ name: "item", tag: "2805c8d5d9dfcc11" }, { v: 1 }, false), ...rest })).toBe(true);
+    expect(nothingToLose({ ...screenNow({ name: "settings" }, { v: 1 }, false), ...rest })).toBe(true);
+    expect(nothingToLose({ ...screenNow({ name: "item", tag: "2805c8d5d9dfcc11" }, { v: 1 }, true), ...rest })).toBe(false);
   });
 
   it("untilTheRootFillsItTheHolderAnswersTheStreamsBareRoot", () => {

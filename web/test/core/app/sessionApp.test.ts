@@ -391,20 +391,34 @@ describe("the app's wiring of one pairing's badge, updates and push", () => {
       expect([other.update.state.get(), others]).toEqual(["ready", 0]);
     });
 
-    it("aTabThatShowsAnotherScreenOrHoldsADraftStaysAndReadsUpdateReady", async () => {
-      // Another root in front.
+    it("aTabThatHoldsADraftOrAFieldsTextStaysAndReadsUpdateReadyWhateverScreenItShows", async () => {
+      const served = (): Promise<string | null> => Promise.resolve(SERVED);
+      // Another root in front keeps no tab since John's ruling of 2026-12-03, by which a tab reloads only while he
+      // cannot have a pointer on it: hidden, it reloads. Until then only the stream's root reloaded by itself.
       b.f.on("GET", "/v1/sync", page({ next: 1001, head: 1001, health: serving(SERVED) }));
       let reloads = 0;
-      const elsewhere = await started({ reload: () => { reloads += 1; }, screen: () => ({ route: "history", overRoot: false, sheetOpen: false }) });
+      const elsewhere = await started({ reload: () => { reloads += 1; }, served, screen: () => ({ route: "history", overRoot: false, sheetOpen: false }) });
       expect([elsewhere.update.state.get(), reloads, await marked(b.db, "reloaded")]).toEqual(["ready", 0, undefined]);
       elsewhere.setVisible(false);
+      await settle();
+      expect([reloads, await marked(b.db, "reloaded")]).toEqual([1, { bundle: SERVED, at: T0 }]);
+
+      // A field of that root that holds text, its search, keeps the tab, hidden as it is: the screen says so, and the session takes its word.
+      b = await setUp(); reloads = 0;
+      b.f.on("GET", "/v1/sync", page({ next: 1001, head: 1001, health: serving(SERVED) }));
+      const searching = await started({ reload: () => { reloads += 1; }, served, screen: () => ({ route: "history", overRoot: false, sheetOpen: false, typing: true }) });
+      searching.setVisible(false);
+      await settle();
+      expect([searching.update.state.get(), reloads, await marked(b.db, "reloaded")]).toEqual(["ready", 0, undefined]);
 
       // The stream's root in front, and a Reply's text in a sheet of the session's: the session says what the screen cannot.
       b = await setUp();
       b.f.on("GET", "/v1/sync", ONE_ITEM());
-      const app = await started({ reload: () => { reloads += 1; } });
+      const app = await started({ reload: () => { reloads += 1; }, served });
       app.session.get()!.flow.keepTyping("Rename only", item("c17-poll"), "reply");
       b.streams[0]!.push(healthFrame(serving(SERVED)));
+      await settle();
+      app.setVisible(false);
       await settle();
       expect([app.update.state.get(), reloads, await marked(b.db, "reloaded")]).toEqual(["ready", 0, undefined]);
     });

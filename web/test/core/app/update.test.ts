@@ -229,13 +229,16 @@ beforeEach(() => {
 describe("what a tab has to lose (9.3)", () => {
   it("eachThingToLoseKeepsTheTabFromReloading", () => {          // Review Focus 2
     expect(nothingToLose(clean)).toBe(true);
-    for (const one of [{ route: "item" as const }, { route: "settings" as const }, { overRoot: true }, { sheetOpen: true }, { holdRunning: true },
-      { composerHasText: true }, { outboxEmpty: false }]) expect(nothingToLose({ ...clean, ...one }), JSON.stringify(one)).toBe(false);
+    for (const one of [{ sheetOpen: true }, { holdRunning: true }, { composerHasText: true }, { outboxEmpty: false }])
+      expect(nothingToLose({ ...clean, ...one }), JSON.stringify(one)).toBe(false);
   });
 
-  it("only the stream's root loses nothing, of all the routes", () => {
-    for (const route of ["item", "history", "fleet", "health", "settings", "pair"] as const)
-      expect(nothingToLose({ ...clean, route }), route).toBe(false);
+  // Until John's ruling of 2026-12-03 only the stream's root with nothing over it lost nothing: a tab reloaded
+  // under his eyes then. A reload keeps the route and what stands over its root, and a tab reloads by itself only
+  // while he cannot have a pointer on it, so where the page stands keeps no tab.
+  it("whereThePageStandsKeepsNoTabFromReloading", () => {
+    for (const route of ["stream", "item", "history", "fleet", "health", "settings", "pair"] as const)
+      for (const overRoot of [false, true]) expect(nothingToLose({ ...clean, route, overRoot }), route + " " + String(overRoot)).toBe(true);
   });
 });
 
@@ -400,8 +403,7 @@ describe("a tab that reloads by itself (9.3, 7.8)", () => {
 
   it("each thing to lose, alone, keeps a controller change from reloading the tab", async () => {
     await watch.heard(NEW); worker.waits = true;
-    for (const one of [{ route: "item" as const }, { overRoot: true }, { sheetOpen: true }, { holdRunning: true }, { composerHasText: true },
-      { outboxEmpty: false }]) {
+    for (const one of [{ sheetOpen: true }, { holdRunning: true }, { composerHasText: true }, { outboxEmpty: false }]) {
       lose = { ...clean, ...one };
       await worker.fireWaiting(); await worker.fireControllerChange();
     }
@@ -872,7 +874,7 @@ describe("two tabs over one registration (7.8)", () => {
   // the second has heard only its own when the worker comes to wait.
   it("aTabThatHasNotHeardOfTheNewBundleLeavesItsWorkerWaiting", async () => {
     const registration = new Registration();
-    const first = tab(registration, "first", () => ({ ...clean, route: "settings" }));
+    const first = tab(registration, "first", () => ({ ...clean, holdRunning: true }));
     let draft: LoseInputs = { ...clean, sheetOpen: true, composerHasText: true };
     const second = tab(registration, "second", () => draft);
     await first.watch.heard(OWN); await second.watch.heard(OWN);
@@ -887,7 +889,7 @@ describe("two tabs over one registration (7.8)", () => {
     await second.watch.heard(NEW); await settle();
     expect([registration.asked, registration.told, registration.waits, second.watch.state.get(), second.reloads(), kept.value])
       .toEqual([[["second", OWN]], [], true, "ready", 0, null]);
-    // His Reload in the second tab takes the worker over; the first, on Settings, stays at the controller's change.
+    // His Reload in the second tab takes the worker over; the first, an answer in its hold, stays at the controller's change.
     draft = clean;
     await second.watch.reloadAsked(); await settle();
     expect([registration.told, registration.active, first.reloads(), second.reloads(), kept.value]).toEqual([[["second", NEW]], NEW, 0, 1, null]);
@@ -897,7 +899,7 @@ describe("two tabs over one registration (7.8)", () => {
 
   it("aCleanTabThatHearsOfTheBundleAfterItsWorkerCameToWaitReloadsByItselfOnce", async () => {
     const registration = new Registration();
-    const first = tab(registration, "first", () => ({ ...clean, route: "settings" }));
+    const first = tab(registration, "first", () => ({ ...clean, holdRunning: true }));
     const second = tab(registration, "second", () => clean);
     await first.watch.heard(OWN); await second.watch.heard(OWN);
     await first.watch.heard(NEW); await settle();

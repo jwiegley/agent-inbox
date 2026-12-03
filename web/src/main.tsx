@@ -22,7 +22,7 @@ import { InboxApp } from "./core/app/inboxApp";
 import { NavPane } from "./core/app/navPane";
 import { ScreenHolder } from "./core/app/over";
 import { codeFromLocation } from "./core/app/pairLink";
-import { parseRoute, replaceWithPath } from "./core/app/routes";
+import { cleanHistoryState, parseRoute, replaceWithPath } from "./core/app/routes";
 import { ThemeController } from "./core/app/theme";
 import { storeCouldNotBeRead } from "./core/lines";
 import { servedBundle } from "./core/net/served";
@@ -35,7 +35,9 @@ import { isBundleId } from "./core/wire/ids";
 import { browserFaces, facesInTime, markBundled } from "./fonts";
 import { makeInboxPolicy } from "./policy";
 import type { TrustedTypesLike } from "./policy";
-import { browserBadge, browserChannel, browserLocks, browserPush, browserWorker, keepRegistration, pointerRests, registerWorker, watchEveryInput, watchInput } from "./ports";
+import {
+  browserBadge, browserChannel, browserLocks, browserPush, browserWorker, fieldHoldsText, keepRegistration, listOffset, pointerRests, putListAt, registerWorker, watchEveryInput, watchInput,
+} from "./ports";
 import "./styles/base.css";
 import "./styles/chat.css";
 import "./styles/stream.css";
@@ -50,6 +52,8 @@ import { browserThemePort } from "./ui/theme";
 
 // How often the session in force is ticked while the page is visible.
 const TICK_MS = 1_000;
+// How long a page that was reloaded goes on looking for its list to be tall enough to stand where it stood.
+const LIST_PLACE_MS = 10_000;
 
 // Whether `value` is a policy factory, as far as this page uses one.
 function isPolicyFactory(value: unknown): value is TrustedTypesLike {
@@ -163,12 +167,20 @@ async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<v
     worker: registering === null ? null : browserWorker(registering.registration, { setTimeout: setTimer, clearTimeout: clearTimer }),
     pushPort: browserPush(registering === null ? null : registering.registration, { setTimeout: setTimer, clearTimeout: clearTimer }),
     badge: browserBadge(),
-    reload: () => location.reload(),
+    // Before the page goes, the list's place is put into the entry's state,
+    // which the browser keeps through a reload: the page that comes puts the
+    // list back there (below).
+    reload: () => {
+      const offset = listOffset(document);
+      if (offset !== null) replaceWithPath(history, location.pathname, { ...cleanHistoryState(history.state), scroll: offset });
+      location.reload();
+    },
     // The page's look at hera's build list while it is hidden and as it is shown again (9.3; core/net/served.ts).
     served: () => servedBundle((input, init) => window.fetch(input, init), location.origin),
     // A pointer that rests on the page as it is shown is one John may press with (core/app/unseen.ts).
     pointerRests: () => pointerRests(window, document),
-    screen: () => screen.now(),
+    // What the root says the page shows, and whether any field of the page holds text, which the document itself says.
+    screen: () => ({ ...screen.now(), typing: fieldHoldsText(document) }),
   });
 
   // 5.2 step 3: the code is read and the fragment is gone from the URL, and
@@ -180,7 +192,30 @@ async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<v
   const onPair = parseRoute(location.pathname)?.name === "pair";
   const code = codeFromLocation(location.pathname, fragment);
   if (hadFragment) replaceWithPath(history, location.pathname);
+  // The place the list stood at before a reload of the page's own telling
+  // (the app's `reload`, above), taken out of the entry's state at once, so
+  // that it is this load's alone and no later one's.
+  const kept = cleanHistoryState(history.state);
+  const listWas = kept.scroll ?? null;
+  if (listWas !== null) replaceWithPath(history, location.pathname, { ...kept, scroll: undefined });
 
+  // The list is put back where it stood, in the turn its rows are drawn, so
+  // that no frame shows it at its top first: each change of the page asks
+  // whether the list is tall enough yet, until it is, until an input of
+  // John's, who then has the list where he wants it, or until LIST_PLACE_MS
+  // have passed, for a list that has grown too short to stand there.
+  if (listWas !== null) {
+    const watching = new MutationObserver(() => {
+      if (putListAt(document, listWas)) done();
+    });
+    const late = window.setTimeout(() => done(), LIST_PLACE_MS);
+    const done = (): void => {
+      watching.disconnect();
+      window.clearTimeout(late);
+    };
+    watching.observe(root, { childList: true, subtree: true });
+    watchEveryInput(document, done);
+  }
   // The one notice board of the page: the frame draws its line, and a screen shows on it what has no home of its own.
   const notices = new NoticeBoard({ setTimeout: setTimer, clearTimeout: clearTimer });
   // The face this load is drawn in is settled here, once: the root is marked only when the bundled face came in time, and a late one is used by nothing.

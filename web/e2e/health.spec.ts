@@ -50,7 +50,7 @@ import { readEnv } from "./support/env";
 import { typedIn } from "./support/fleet";
 import { startPair, uniqueName } from "./support/gateway";
 import { fits } from "./support/look";
-import { ACT_WAIT_MS, alter, FRAMES_MS, letPass, live, member, middleOf, openStream, SETTLE_MS, setVisibility, stopClock, watch } from "./support/page";
+import { ACT_WAIT_MS, alter, FRAMES_MS, letPass, live, member, middleOf, openStream, SETTLE_MS, setVisibility, shownAtHisHand, stopClock, watch } from "./support/page";
 import type { Watched } from "./support/page";
 import { movedSince, SCANNER_SILENT, standsAtRest, STILL_PX, unheardFreshness } from "./support/parity";
 
@@ -501,7 +501,8 @@ test("reloadsComingMovesNoAcknowledge", async ({ page, fresh }) => {
     await setVisibility(page, "hidden");
     await expect(line).toHaveAttribute("data-state", "hidden");
     await serveBundle(second.dir);
-    await setVisibility(page, "visible");
+    // Shown under his pointer: with no input of his the page would be loaded again for the bundle in the moment after the showing (2026-12-03).
+    await shownAtHisHand(page);
     await live(page);
     await expect(line).toHaveAttribute("data-update", "ready", { timeout: ACT_WAIT_MS });
     await expect(reload).toBeVisible();

@@ -292,8 +292,10 @@ export type TagFound = { tag: string; line: null } | { tag: null; line: string }
 
 // What the page shows now, as only its screens know it (app/update.ts): the
 // route in front, whether something stands over that route's root, and
-// whether a sheet is open.
-export type ScreenNow = Pick<LoseInputs, "route" | "overRoot" | "sheetOpen">;
+// whether a sheet is open; and, where the page's start can say it, whether
+// any field of the page holds text (`typing`): a search, a quick reply half
+// written, a composer or a sheet whose text the session does not hold.
+export type ScreenNow = Pick<LoseInputs, "route" | "overRoot" | "sheetOpen"> & { typing?: boolean };
 
 // How many items out of the stream the session keeps the newest snapshot of.
 const DEPARTED_KEPT = 200;
@@ -1467,7 +1469,9 @@ export class InboxSession {
   //   kept (`letters`), with the letter John chose or the condition he
   //   typed, whether the sheet is open or away, and whether or not a store
   //   keeps the words: the tab does not reload by itself over a reply he
-  //   began.
+  //   began. Or the screen says that a field of the page holds text
+  //   (`typing`), whatever field: the History's search, the Fleet's, a
+  //   quick reply in Settings.
   // - outboxEmpty: this device's outbox holds no entry, of this tab or of
   //   another (7.8).
   // The outbox is read first, and what is in memory after it, so that what
@@ -1477,7 +1481,7 @@ export class InboxSession {
     const outboxEmpty = (await this.#outbox.all()).length === 0;
     const holdRunning = this.flow.strip.get()?.undoable === true || this.flow.marks.get().sending.size > 0;
     const composerHasText = [...this.#chats.values()].some((open) => open.model.view.get().draft !== "") || this.flow.keepsPositronWords()
-      || [...this.flow.sheetDrafts.get().values()].some((draft) => draft.text !== "") || this.letters.held().any;
+      || [...this.flow.sheetDrafts.get().values()].some((draft) => draft.text !== "") || this.letters.held().any || screen.typing === true;
     return { route: screen.route, overRoot: screen.overRoot, sheetOpen: screen.sheetOpen, holdRunning, composerHasText, outboxEmpty };
   }
 

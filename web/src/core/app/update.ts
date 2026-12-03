@@ -41,9 +41,9 @@
 // freshness line, in Settings or in Health.
 //
 // And only a tab that has nothing to lose reloads by itself, hidden or
-// shown: the stream's root is in front with nothing over it, no sheet is
-// open, no hold is running, no composer holds text and the outbox is empty
-// (`nothingToLose`). Such a tab makes its test, while its state is `ready`,
+// shown, whatever its route: no sheet is open, no hold is running and no
+// write or pairing is on its way, no composer and no other field holds text,
+// and the outbox is empty (`nothingToLose`). Such a tab makes its test, while its state is `ready`,
 // at each of its moments. Three are the worker's: when a new worker comes
 // to wait, when the controller changes (as it does for every tab once one
 // of them let the waiting worker take over), and when a bundle is first
@@ -153,8 +153,8 @@ export interface WorkerPort {
 // - route: the route in front.
 // - overRoot: something stands over the route's root, an item or a side screen.
 // - sheetOpen: a sheet is open.
-// - holdRunning: an answer's undo hold is running.
-// - composerHasText: a composer or a sheet holds text, or a letter sheet's words are kept.
+// - holdRunning: an answer's undo hold is running, a write is on its way, or a pairing is under way.
+// - composerHasText: a composer, a sheet or any other field of the page holds text, or a letter sheet's words are kept.
 // - outboxEmpty: the outbox holds no entry.
 export interface LoseInputs {
   route: Route["name"];
@@ -165,9 +165,17 @@ export interface LoseInputs {
   outboxEmpty: boolean;
 }
 
-// Whether a tab has nothing to lose by a reload (9.3): each of the six alone makes it false.
+// Whether a tab has nothing to lose by a reload (9.3): each of the last
+// four alone makes it false. Where the page stands does not: a reload keeps
+// the route, which is the page's address, what stands over its root, which
+// is the entry's state, and the list's place (keepListPlace of ports.ts),
+// and a tab reloads by itself only while John cannot have a pointer on it,
+// so what it draws anew is under no pointer. Until his ruling of 2026-12-03
+// only the stream's root with nothing over it lost nothing, since a tab
+// reloaded under his eyes then, and an item's page or a side screen drawn
+// anew was a page that moved as he read it.
 export function nothingToLose(p: LoseInputs): boolean {
-  return p.route === "stream" && !p.overRoot && !p.sheetOpen && !p.holdRunning && !p.composerHasText && p.outboxEmpty;
+  return !p.sheetOpen && !p.holdRunning && !p.composerHasText && p.outboxEmpty;
 }
 
 // What John's own Reload would drop that only memory holds, and so asks

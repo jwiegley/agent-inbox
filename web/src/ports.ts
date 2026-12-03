@@ -181,6 +181,59 @@ export function pointerRests(win: { matchMedia?: (query: string) => { matches: b
   }
 }
 
+// The fields of the page that hold text John types: a composer, a sheet's
+// text, a search, a quick reply. A range, a checkbox and a choice hold none.
+const TEXT_FIELDS = 'textarea, input[type="text"], input[type="search"], input:not([type])';
+
+// Whether any field of the page holds text now (the design, 9.3; `typing` of
+// core/app/session.ts): a tab does not reload by itself over it, whichever
+// screen's it is and whether or not a store keeps it. A document that cannot
+// be asked is taken to hold some: nothing is then known to be safe to lose.
+export function fieldHoldsText(doc: { querySelectorAll: (selector: string) => Iterable<unknown> }): boolean {
+  try {
+    for (const field of doc.querySelectorAll(TEXT_FIELDS)) {
+      const value: unknown = typeof field === "object" && field !== null ? Reflect.get(field, "value") : undefined;
+      if (typeof value === "string" && value !== "") return true;
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+// The list's scroller: the one child of the list's pane that scrolls (ui/Frame.tsx).
+const LIST_SCROLLER = '[data-testid="list"] > .scroll';
+
+// What scrolls, as much as the two functions below read and set of it.
+interface Scroller { scrollTop: number; readonly scrollHeight: number; readonly clientHeight: number }
+
+// Whether `found` is an element that scrolls.
+function isScroller(found: unknown): found is Scroller {
+  return typeof found === "object" && found !== null && typeof Reflect.get(found, "scrollTop") === "number" && typeof Reflect.get(found, "scrollHeight") === "number";
+}
+
+// How far the list is scrolled now, in whole pixels, for the entry's state
+// to keep through a reload (`scroll` of core/app/routes.ts); null for a page
+// that draws no list, as an item's page in one column, and for a list at its
+// top, which is where a list drawn anew stands anyway.
+export function listOffset(doc: { querySelector: (selector: string) => unknown }): number | null {
+  const scroller: unknown = doc.querySelector(LIST_SCROLLER);
+  if (!isScroller(scroller)) return null;
+  const offset = Math.round(scroller.scrollTop);
+  return offset > 0 ? offset : null;
+}
+
+// Puts the list back where it stood before a reload, `offset` pixels down,
+// once: at the first call that finds the list drawn tall enough to stand
+// there. It says whether it is done with: true once the list was put there,
+// false while it is still too short, as it is until its rows are drawn.
+export function putListAt(doc: { querySelector: (selector: string) => unknown }, offset: number): boolean {
+  const scroller: unknown = doc.querySelector(LIST_SCROLLER);
+  if (!isScroller(scroller) || scroller.scrollHeight - scroller.clientHeight < offset) return false;
+  scroller.scrollTop = offset;
+  return true;
+}
+
 // The media query that holds in a window of the display mode the manifest asks for.
 const STANDALONE = "(display-mode: standalone)";
 
