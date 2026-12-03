@@ -1,7 +1,8 @@
 // The pinned answer panel (S6.2; the look-and-feel addendum, 4.12): the
-// question and its answers, fixed at the foot of the item under 700 CSS
-// pixels and at the foot of the detail column otherwise, which is the same
-// place in its pane. In the one order: the question, whole up to six lines
+// question and its answers. On an item's own screen it stands at the very
+// top, under the bar, since J121 (John's word of 2026-12-03), where it was
+// fixed at the item's foot; over a chat's composer and in a session's card
+// it stands where those screens put it. In the one order: the question, whole up to six lines
 // and scrolling in its own region beyond, by the look's sheet, which can be
 // given the focus by script and is no stop of Tab's: the screen puts the
 // focus there once its pass has moved on (section 8); a permission
@@ -58,9 +59,9 @@ export interface PanelProps {
   // What the panel keeps while it is collapsed, as a chat's pinned panel is while John writes; null while it is whole, as an item's own screen's always is.
   collapsed: CollapsedPanel | null;
   actions: BarActions;
-  // The question stands above the panel already, as the heading of what
-  // scrolls on an item's own screen (the owner's ruling of 2026-11-30): the
-  // panel then draws none. Every other panel, over a chat's composer and in
+  // The question stands on the screen already, as the heading of what
+  // scrolls on an item's own screen (the owner's ruling of 2026-11-30),
+  // under the panel since J121: the panel then draws none. Every other panel, over a chat's composer and in
   // a session's card, has no such heading and says its question itself.
   headed?: boolean;
   // The bar John pressed on, kept in its place under the line the item's bar is now; null or left out where the bar is drawn as it stands.

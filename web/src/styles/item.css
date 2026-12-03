@@ -8,8 +8,8 @@
    number and in large type (.panel-options). */
 
 /* The screen: the detail's whole, a column of its own. Its bar and what is
-   pinned keep their height, its one scroller takes the rest, and the panel
-   stands under it. */
+   pinned keep their height, the panel stands under them, at the very top
+   (J121), and its one scroller takes the rest. */
 .item {
   position: relative;
   flex: 1;
@@ -31,8 +31,9 @@
 }
 
 /* The foot band (base.css, .foot-band; J95) is the screen's last part,
-   under the panel: the frame hands it with what is pinned, which the screen
-   draws before what scrolls, and the sheet puts it at the foot. */
+   under what scrolls: the frame hands it with what is pinned, which the
+   screen draws before the panel and what scrolls, and the sheet puts it at
+   the foot. */
 .item > .foot-band {
   order: 1;
 }
@@ -42,10 +43,11 @@
    and question a sliver; and a question of six lines over three long
    options was cut above a panel that scrolled in itself). The screen reads
    the heights and says so of itself, `data-flow` (core/item/layout.ts): the
-   panel is then drawn in what scrolls, after the context, a part of the
-   page with a rule over it, on the page's own ground, and with no scroll of
-   its own. What scrolls ends above the foot band, so the page's last
-   control can be scrolled clear of everything. */
+   panel is then drawn in what scrolls, as its first part (J121: the answers
+   first), a part of the page with a rule under it, on the page's own
+   ground, and with no scroll of its own. The scroller's padding is over it,
+   so it brings none at its head. What scrolls ends above the foot band, so
+   the page's last line can be scrolled clear of everything. */
 .item-scroll > .panel {
   padding: 0 0 var(--s-5);
   border-top: 0;
@@ -63,7 +65,7 @@
   padding-bottom: var(--s-5);
 }
 
-/* An item that fits keeps its panel pinned under what scrolls. The pinned
+/* An item that fits keeps its panel pinned over what scrolls. The pinned
    panel is never taller than the pane under the bar and the freshness
    line's room and over the foot band, a ceiling for the drawing before the
    heights are read, which an item that fits never meets. The band's room is
@@ -262,7 +264,8 @@
 
 /* A risky or protected item's question, said once more in the pinned panel
    directly above the buttons that would answer it: one line, cut with an
-   ellipsis, in the weight of a name. The whole of it heads the screen. */
+   ellipsis, in the weight of a name. The whole of it heads what scrolls,
+   under the panel. */
 .panel-asked {
   font-weight: 600;
   color: var(--text-strong);
@@ -439,9 +442,9 @@
    height always, where the lines that pass come and go: none of them moves
    the question or an option. A failed pairing's line stands in the panel's
    own row, at its top, with no height (.laid-over), so that it is laid over
-   the panel's head. With the context in front the panel is the pane's last
-   but the band, the pane is the column it is, and none of the grid
-   applies. */
+   the panel's head. With the context in front the panel is the pane's
+   first part under the bar, as on every item (J121), the pane is the column
+   it is, and none of the grid applies. */
 .item[data-context-behind="true"] {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

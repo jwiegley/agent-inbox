@@ -80,7 +80,7 @@ const UNPROCESSABLE_LINE = "Failed to load resource: the server responded with a
 const NOTICE_GONE_MS = 8_000;
 // How many notices a test joins to its page's syncs, so that the list is longer than its scroller (support/page.ts, longStream).
 const LONG_ROWS = 30;
-// How many questions the case of the double tap joins above its own poll, so that the poll's row can be brought to the pane's foot (longStream).
+// How many questions the case of the double tap joins above its own poll, so that the poll's row can be scrolled up under the head kept at the list's top (longStream).
 const ABOVE_ROWS = 6;
 // How long hera has to say a question just declared a second time: its item comes at one revision and goes to the
 // next within seconds, in the runs seen within some ten of the declaration.
@@ -549,21 +549,25 @@ test("anItemJustDrawnTakesNoTapUntilItsWaitIsOver", async ({ fresh, guard, brows
 });
 
 // What case 24 of the reviews' list still owed: the literal double tap (S6.5; the design, section 8: `SETTLE_MS`
-// of src/core/settle.ts). In one column the item's screen stands in the list's place, its options at the foot of
-// the pane, where a row low in the list stood a moment before: the second tap of a double tap on such a row lands
-// on an option of the item that the first tap opened. A long list, and a routine poll of the test's own in it,
-// whose two options stand side by side at the foot of its screen: the screen is opened once, to read where they
-// stand, and left; the list is then scrolled until the poll's row stands where one of them stood, and the point of
-// the taps is inside both. Since J82 the questions are the list's first section and a poll just asked is its first
-// row, which no scroll brings to the pane's foot: so the long list has six questions above the poll's
-// (ABOVE_ROWS), which hera does not hold and no tap of the test touches. And a question's row has its options
-// under its lines, each a button that answers at a tap: the first tap is the one that opens the row, so it is
-// aimed inside the row's own control, its lines, and the list is scrolled by that control's box.
+// of src/core/settle.ts). In one column the item's screen stands in the list's place, its options at the head of
+// the pane since J121 (John's word of 2026-12-03: the buttons at the very top; they stood at its foot before),
+// where a row high in the list stood a moment before: the second tap of a double tap on such a row lands on an
+// option of the item that the first tap opened. A long list, and a routine poll of the test's own in it, whose two
+// options stand side by side at the head of its screen: the screen is opened once, to read where they stand, and
+// left; the list is then scrolled until the poll's row stands where one of them stood, and the point of the taps
+// is inside both. The list shows a row only under its own top parts, the bar, the freshness line and the section's
+// head that is kept at the scroller's top, which reach lower than the item's bar does: so each option is declared
+// with a description, a second line that makes its button tall enough to reach under them, and the point is taken
+// in what the list shows of the row. The long list has six questions above the poll's (ABOVE_ROWS), which hera
+// does not hold and no tap of the test touches, so that the poll's row can be scrolled up under that head. And a
+// question's row has its options under its lines, each a button that answers at a tap: the first tap is the one
+// that opens the row, so it is aimed inside the row's own control, its lines, and the list is scrolled by that
+// control's box.
 // Under the page's stopped clock the row is tapped there, and 150 ms of that clock later,
 // inside the item's wait, the same point is tapped again: the item's screen stands by then, the option stands
 // under the tap, and nothing is written. Once the wait has had its time one tap there answers, by the screen's
 // path, and the poll's session takes it.
-test("aDoubleTapOnALowRowAnswersNothing", async ({ fresh }, info) => {
+test("aDoubleTapOnAHighRowAnswersNothing", async ({ fresh }, info) => {
   test.skip(!info.project.name.endsWith("-phone"), "the phone projects: a finger, and the item's screen in the list's place");
   test.setTimeout(WAIT_TEST_MS);
   // The clock is the test's own from before the first page of the profile.
@@ -573,7 +577,7 @@ test("aDoubleTapOnALowRowAnswersNothing", async ({ fresh }, info) => {
   const end = await longStream(page, LONG_ROWS, ABOVE_ROWS);
   try {
     const typed = typedIn("dev-prose");
-    const asked = "ask:" + declare("dev-prose", ["--ask", "Keep the fixture taps apart?", "--option", "A|Keep", "--option", "B|Let go"]);
+    const asked = "ask:" + declare("dev-prose", ["--ask", "Keep the fixture taps apart?", "--option", "A|Keep|as they are", "--option", "B|Let go|one after another"]);
     scan();
     await openStream(page);
     const rows = page.getByTestId("row"), row = rowOf(page, asked), item = page.getByTestId("item"), options = page.getByTestId("option");
@@ -593,7 +597,8 @@ test("aDoubleTapOnALowRowAnswersNothing", async ({ fresh }, info) => {
     await backToTheStream(page);
     await expect(row).toBeVisible();
     // The list is scrolled until the middle of the row's own control stands at the middle of an option's place, or
-    // as near to it as the list goes; and the tap is aimed at the middle of what that control and that place share.
+    // as near to it as the list goes; and the tap is aimed at the middle of what that place shares with what the
+    // list shows of that control: its box inside the scroller's, under a section's head that is kept over it.
     let aim: { key: string; x: number; y: number } | null = null;
     const placed: unknown[] = [];
     for (const one of stand) {
@@ -603,7 +608,9 @@ test("aDoubleTapOnALowRowAnswersNothing", async ({ fresh }, info) => {
         const box = element.getBoundingClientRect();
         scroller.scrollTop += (box.top + box.bottom) / 2 - middle;
         const stands = element.getBoundingClientRect();
-        return { top: stands.top, bottom: stands.bottom };
+        // A head stands over a row's control only while it is kept at the scroller's top: in the list's flow the two are one after the other.
+        const heads = [...scroller.querySelectorAll(".run-head")].map((head) => head.getBoundingClientRect()).filter((head) => head.bottom > stands.top && head.top < stands.bottom);
+        return { top: Math.max(stands.top, scroller.getBoundingClientRect().top, ...heads.map((head) => head.bottom)), bottom: Math.min(stands.bottom, scroller.getBoundingClientRect().bottom) };
       }, (one.top + one.bottom) / 2);
       placed.push(now);
       const top = Math.max(now.top, one.top), bottom = Math.min(now.bottom, one.bottom);

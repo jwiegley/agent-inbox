@@ -1756,9 +1756,10 @@ time {
 }
 
 /* The pinned answer panel (4.12): the question and its answers, fixed at the
-   foot of the item. It keeps its height under the pane's scroller, has a
+   foot of its screen. It keeps its height under the pane's scroller, has a
    rule over it, and adds the bottom inset; what it holds is no wider than a
-   column of reading. Its parts stand one under another, with a space
+   column of reading. An item's own screen stands it at the very top instead
+   (J121; item.css), ruled off under itself and with no inset. Its parts stand one under another, with a space
    between each and the next, in the one order: the question, the command,
    the default line, the step, the proposal slot, the options. */
 .panel {

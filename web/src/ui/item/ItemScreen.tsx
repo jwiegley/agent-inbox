@@ -1,8 +1,9 @@
 // The item's screen (S6; the design, section 8; the look-and-feel addendum,
 // 3.2 and 4.12): the detail's whole, a column of its own. Its bar; what the
-// frame pins under the bar of the one pane under 700; the one scroller, with
-// the header, the context and the Options block; and the pinned panel, with
-// the question and the answer bar. What is drawn, and what every control
+// frame pins under the bar of the one pane under 700; the pinned panel, with
+// the answer bar, at the very top since J121 (John's word of 2026-12-03);
+// and the one scroller under it, with the header, the question, the context
+// and the Options block. What is drawn, and what every control
 // does to the item, is core's (item/screenModel.ts); this file keeps what
 // only a screen has, and tells the model what the screen sees:
 //
@@ -819,7 +820,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   const offered = screen !== null && offersContext(kept === null ? screen.bar : kept.bar, short.value);
   const front = offered && contextFront.value;
   const endLine = view?.endLine ?? null;
-  // The panel, pinned under what scrolls or, where the item is one page, the last part of it. The context behind or in
+  // The panel, pinned over what scrolls or, where the item is one page, the first part of it (J121). The context behind or in
   // front of its button has the pane's own layout, and no page.
   const paged = flow.value && !offered;
   const panel = screen === null ? null

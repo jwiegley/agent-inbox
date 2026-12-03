@@ -192,15 +192,38 @@ describe("what scrolls: the header, the context and the Options block (S6.2)", (
   // strip's room whether the strip stands or not, so that the strip's coming changes nothing of the panel; past the cap it scrolls in itself.
   // John's word of 2026-11-30: an item that does not fit its pane is one page, read from its top to its end. The screen says
   // so of itself (`data-flow`, by core's rule of the heights it reads), and the sheet then lays it out: the panel stands in
-  // what scrolls, after the context, as a part of the page with no ground of its own and no scroll of its own; the undo strip
+  // what scrolls as a part of the page with no ground of its own and no scroll of its own; the undo strip
   // is laid over the pane's foot, as over a list's, and what scrolls keeps the strip's room at its end, with a strip or
   // without, so that the strip's coming and going moves nothing and the page's last control can be scrolled clear of it.
+  // His word of 2026-12-03 (J121): "I want the buttons to be at the very top with the description and clarification below".
+  // The panel is drawn before what scrolls, right under the bar and what the frame pins there, and, where the item is one
+  // page, as the first part of what scrolls; it is ruled off under itself, with no rule over it, and takes no inset of the
+  // page's foot, which it no longer stands at.
   it("anItemThatDoesNotFitIsLaidOutAsOnePageOverTheFootBand", () => {
     const sheet = rules(readText("src/styles/item.css")), declsOf = (selector: string): Record<string, string> | undefined => sheet.find((rule) => rule.selector === selector && rule.media === null)?.decls;
     // J95: nothing is laid over the page's foot any more, and what scrolls keeps no room there: it ends above the foot band, the screen's last part.
     expect(sheet.filter((rule) => rule.selector.includes('data-flow="true"')).map((rule) => rule.selector)).toEqual([]);
     expect(declsOf(".item > .foot-band")).toEqual({ "order": "1" });
-    expect(declsOf(".item-scroll > .panel")).toEqual({ "padding": "var(--s-5) 0 0", "border-top": "1px solid var(--line)", "background-color": "var(--bg)" });
+    // The page's panel: the scroller's own padding stands over it, so it brings none at its head; its rule is under it.
+    expect(declsOf(".item-scroll > .panel")).toEqual({ "padding": "0 0 var(--s-5)", "border-top": "0", "border-bottom": "1px solid var(--line)", "background-color": "var(--bg)" });
+    // The pinned panel: the base's rule over it is taken off, its rule is under it, and its foot padding is the look's, with no inset of the page's foot.
+    expect(declsOf(".item > .panel")).toEqual({ "border-top": "0", "border-bottom": "1px solid var(--line)", "padding-bottom": "var(--s-5)" });
+    expect(decl(readText("src/styles/base.css"), ".panel", "padding")).toBe("var(--s-5) var(--s-6) calc(var(--s-5) + var(--inset-b))");
+    // The order of the drawing (J121): the bar, what the frame pins, the pinned panel, what scrolls with a page's panel as its first part, and nothing of the panel after it.
+    const drawn = readText("src/ui/item/ItemScreen.tsx");
+    const at = (text: string): number => {
+      expect(drawn.split(text).length, text).toBe(2);
+      return drawn.indexOf(text);
+    };
+    const pinned = at("{props.pinned}\n"), over = at("{screen !== null && !paged && panel}"), scroller = at('<div key={shownId ?? "none"} class={screen === null ? "scroll scroll--last item-scroll" : "scroll item-scroll"}');
+    const inPage = at("{screen !== null && paged && panel}"), context = at("{screen !== null && <Context screen={screen}"), sheet_ = at("{drawSheet()}");
+    expect([pinned < over, over < scroller, scroller < inPage, inPage < context, context < sheet_], "the frame's pins, the pinned panel, the scroller, the page's panel, the context").toEqual([true, true, true, true, true]);
+    // What scrolls besides the panel is measured from the part after a page's panel, and never from one before it, which a page no longer has: read from there the
+    // measure said a page fitted, the screen drew it pinned, the measure said it did not fit, and the two took turns without end (itemFit.ts).
+    const fit = readText("src/ui/item/itemFit.ts");
+    expect(fit).toContain("const head = inPage ? panel.nextElementSibling : scroller.firstElementChild, last = scroller.lastElementChild;");
+    expect(fit).toContain("if (head === null || last === null || last === panel) return false;");
+    expect(fit).not.toContain("previousElementSibling");
     for (const scrolls of ["overflow", "overflow-y", "max-height", "height"]) expect(declsOf(".item-scroll > .panel")?.[scrolls], scrolls).toBeUndefined();
     // The pinned panel is never taller than the pane under the bar and the freshness line's room and over the foot band: a ceiling
     // for the drawing before the heights are read, which an item that fits never meets. The band's room in that sum is the band's
@@ -280,7 +303,7 @@ describe("what scrolls: the header, the context and the Options block (S6.2)", (
   // C8.16's previews and C8.18's form, as hera serves them in the context: each option's preview is a fenced block under
   // its number and label, and a call of several questions lists them with what was chosen. A preview keeps its lines,
   // being a drawing in characters, and scrolls sideways in itself, so that the page is never wider than the screen; the
-  // context is what scrolls above the panel, which is capped (item.css), so no length of it takes the options out of reach.
+  // context is what scrolls under the panel (J121), which is capped (item.css), so no length of it takes the options out of reach.
   it("anOptionsPreviewIsABlockThatScrollsInItselfAndAFormsAnswersAreAList", () => {
     const wide = "| id | title                                                              | owner |";
     const previews = "Layout\n\nPreviews\n\n**1. Dense table**\n\n````text\n" + wide + "\n```inner```\n````\n\n**2. Cards**\n\n```text\n+------+\n| card |\n+------+\n```";
@@ -1130,7 +1153,7 @@ describe("the frame's place for the item (3.2)", () => {
   // one height always, the strip at its tallest, which is the room the
   // list's scroller keeps at its foot for it under 700 (base.css): the strip
   // stands in that room and the panel's box never changes. With the context
-  // in front nothing of this applies: the panel stands at the pane's foot.
+  // in front nothing of this applies: the panel stands at the pane's top, as on every item (J121).
   // Under 700 the frame pins the freshness line, the notice and a failed
   // pairing's line here too, over that panel (W7's Task 17): the line's room
   // has a row, and the part that holds the other two stands in the panel's
@@ -1155,7 +1178,7 @@ describe("the frame's place for the item (3.2)", () => {
     // No rule of the item's places a strip any more: the strip is the band's.
     expect(rules(sheet).filter((rule) => /\.strip(?![\w-])/.test(rule.selector)).map((rule) => rule.selector)).toEqual([]);
     expect([decl(readText("src/styles/base.css"), ".freshness-room", "z-index"), decl(readText("src/styles/base.css"), ".bar", "z-index")]).toEqual(["var(--z-sticky)", "var(--z-bar)"]);
-    // No rule of the context in front names the band, the grid or a row: there the panel is the pane's last but the band, at its foot.
+    // No rule of the context in front names the band, the grid or a row: there the panel is the pane's first part under the bar, as on every item (J121).
     for (const rule of rules(sheet).filter((one) => one.selector.includes("data-context-front")))
       expect(Object.keys(rule.decls), rule.selector).toEqual(["display"]);
   });

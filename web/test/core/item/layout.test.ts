@@ -1,13 +1,16 @@
 // Whether an item's screen is laid out as one page (John's word of
 // 2026-11-30: a question of six lines over three long options was cut
-// above a panel that scrolled in itself). This client's own cases: the
-// native screen keeps its panel pinned at every length.
+// above a panel that scrolled in itself). Since his word of 2026-12-03
+// (J121) the panel stands first, pinned over what scrolls or as the page's
+// first part; the rule is a sum of heights and reads no order, so its cases
+// are as they were, and only their words follow. This client's own cases:
+// the native screen keeps its panel pinned at every length.
 import { describe, expect, it } from "vitest";
 import { FLOW_SLACK_PX, STRIP_ROOM_REM, flowsAsOnePage } from "../../../src/core/item/layout";
 import { readText } from "../../support/node";
 
-// A pane of 520 px under a bar of 48 and a freshness line of 44, with a strip's room of 66: 362 px for the item. The
-// question ends where what scrolls does, unless a case says where.
+// A pane of 520 px under a bar of 48 and a freshness line of 44, with a strip's room of 66: 362 px for the item, the panel
+// and what scrolls under it. The question ends where what scrolls does, unless a case says where.
 const pane = (content: number, panel: number, question: number = content): Parameters<typeof flowsAsOnePage>[0] =>
   ({ pane: 520, above: 92, stripRoom: 66, content, panel, question });
 
@@ -33,14 +36,14 @@ describe("an item's screen as one page", () => {
   });
 
   // A long context under a short panel is no reason for a page: the options stay in reach while the context scrolls
-  // above them (John's word of the same day on previews). The panel is pinned so where it takes no more than half the
-  // room and leaves the header and the whole question in view over it.
-  it("aShortPanelStaysPinnedOverALongContextWhileTheQuestionReadsWholeAboveIt", () => {
+  // beneath them (John's word of 2026-11-30 on previews; J121 for where they stand). The panel is pinned so where it takes
+  // no more than half the room and leaves the header and the whole question in view under it.
+  it("aShortPanelStaysPinnedOverALongContextWhileTheQuestionReadsWholeUnderIt", () => {
     expect(flowsAsOnePage(pane(2400, 181, 120), false)).toBe(false);    // half the room, to the pixel
     expect(flowsAsOnePage(pane(2400, 182, 120), false)).toBe(true);     // a tall panel: one page
-    expect(flowsAsOnePage(pane(2400, 150, 212), false)).toBe(false);    // the question ends where the panel begins
+    expect(flowsAsOnePage(pane(2400, 150, 212), false)).toBe(false);    // the question ends at the foot of the room the panel leaves
     expect(flowsAsOnePage(pane(2400, 150, 213), false)).toBe(true);     // the question would be cut: one page
-    // The live item: a question of six lines over a panel of three long options.
+    // The live item: a question of six lines beside a panel of three long options.
     expect(flowsAsOnePage(pane(240, 600, 232), false)).toBe(true);
     // And such a panel is pinned again only with the slack to spare, by each of its two measures.
     expect([flowsAsOnePage(pane(2400, 165, 120), true), flowsAsOnePage(pane(2400, 166, 120), true)]).toEqual([false, true]);
