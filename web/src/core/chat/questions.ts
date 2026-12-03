@@ -464,11 +464,13 @@ export class OpenQuestions {
   }
 
   // The stream's items as hera gives them, whatever the stream's list shows
-  // of them: its items under no filter, and those the list leaves out while
-  // a write of this device's is on its way to them, each as the session
-  // holds it, while that is in the stream still.
+  // of them: its items under no filter; those the Inbox lists for no row by
+  // John's rule (J123, J125), a steward's question and one that needs its
+  // terminal, which a chat's own screen pins all the same; and those the
+  // list leaves out while a write of this device's is on its way to them,
+  // each as the session holds it, while that is in the stream still.
   #inStream(): Item[] {
-    const listed = this.#session.stream.unfiltered;
+    const listed = [...this.#session.stream.unfiltered, ...this.#session.stream.unlisted];
     const ids = new Set(listed.map((item) => item.id));
     const sending = [...this.#session.local.get().sending].flatMap((id) => {
       const stored = ids.has(id) ? null : this.#session.stored(id);
