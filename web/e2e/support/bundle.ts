@@ -17,7 +17,7 @@ import { readEnv } from "./env";
 import { readyWithin } from "./worker";
 
 // The build's list, which names its bundle, and the client's own build.
-export const LIST = "build.json";
+const LIST = "build.json";
 const DIST = join(webRoot, "dist");
 // The second bundle's directory under the run's state directory, and the same while it is being made.
 const SECOND = "web-second";
@@ -186,6 +186,11 @@ async function standing(within: number): Promise<Standing> {
   return { bundle, coming, caches: await caches.keys() };
 }
 
+// In the page: a pointer moves over it, which is an input of John's.
+function touched(): void {
+  document.dispatchEvent(new Event("pointermove"));
+}
+
 // The first bundle is served again, and `page` is brought to stand on it for
 // good: its `inbox-bundle` meta names the first bundle, no worker of another
 // build installs or waits over it, and the origin's caches are the first
@@ -208,20 +213,19 @@ async function standing(within: number): Promise<Standing> {
 // worker as the browser stopped it for the new one (2026-11-22, Chromium of
 // Playwright 1.64.1, traced by the DevTools' own worker events).
 //
-// With `to`, the first of the two loads is a navigation to that path of the
-// client, and no reload: for a page that the caller took off the client
-// first, to a document of the origin that runs nothing of it (LIST's own),
-// so that no look, no sync and no load of the page's own making runs beside
-// this helper's. A hidden page looks at hera's build list and may reload by
-// itself for the bundle it names (src/core/app/inboxApp.ts), which the
-// first bundle served again is to a page of the other.
-export async function backToFirstBundle(page: Page, to?: string): Promise<void> {
+// Before anything else the page is told that John is at it (`touched`): a
+// page that was only just loaded, or shown again, may still reload by itself
+// for a bundle it hears of in the moment after (src/core/app/unseen.ts), and
+// the first bundle served again is such a one to a page of the other. Under
+// his hand the page reloads for nothing by itself, and is loaded by this
+// helper's own loads alone.
+export async function backToFirstBundle(page: Page): Promise<void> {
+  await page.evaluate(touched).catch(() => undefined);
   await serveFirstBundle();
   const first = readEnv().bundle;
   const workers = await page.evaluate(unregistered);
   await paced(page);
-  if (to === undefined) await page.reload();
-  else await page.goto(to);
+  await page.reload();
   if (workers > 0) {
     expect(await page.evaluate(controlled), "no worker controls the page that was loaded with every registration removed").toBe(false);
     expect(await page.evaluate(readyWithin, WORKER_WAIT_MS), "the first bundle's worker became active for the page").toBe(true);

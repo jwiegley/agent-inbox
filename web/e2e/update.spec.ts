@@ -10,7 +10,9 @@
 // alike, which then shows that item; a field that holds text keeps a tab,
 // whichever screen's; a tab he looks at reloads for nothing by itself, the
 // stream's root included, and `Update ready` beside its freshness line is
-// the one press that reloads it, whose coming moves nothing; a navigation
+// the one press that reloads it, whose coming moves nothing; a page loaded
+// from the worker's kept index of the earlier build loads itself anew, once,
+// in the moment after its load (in Chromium); a navigation
 // takes the new bundle's index from the network whatever the old worker's
 // cache holds; of two tabs, the one that holds a draft in a sheet stays
 // where it is through the other's Reload, keeps its draft, and takes the
@@ -60,14 +62,14 @@
 // What the file types and leaves, in a project. Typed operations: one in a
 // phone project, the answer to a poll declared for dev-prose, `> Keep` in its
 // pane; two in a desktop project, that answer and one message to
-// dev-positron, typed into its pane after its hold. Eleven devices paired in a
-// desktop project and ten in a phone project, each revoked with its
+// dev-positron, typed into its pane after its hold. Twelve devices paired in
+// chromium-desktop, eleven in webkit-desktop and ten in a phone project, each revoked with its
 // profile. It leaves dev-menu's menu open, as it asked for it, no declared
 // question standing, dev-positron at its prompt, and the first bundle served.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { BrowserContext, Locator, Page } from "@playwright/test";
-import { expect, paced, test, WORKER_WAIT_MS } from "./fixtures";
+import type { BrowserContext, Locator, Page, Route } from "@playwright/test";
+import { expect, paced, takeLines, test, WORKER_WAIT_MS } from "./fixtures";
 import { declaredPoll, keepRecorded, markWindow, openHealth, openSettings, PROSE, sameWindow, secondProfile, takeSettingsReports, toTheStream } from "./support/appPage";
 import { backToFirstBundle, bundleOf, secondBundle, serveBundle, serveFirstBundle } from "./support/bundle";
 import { ownDevice, said } from "./support/chat";
@@ -157,6 +159,8 @@ const SPENT_REQUESTS = 40;
 function earnedBackMs(): number {
   return Math.ceil(SPENT_REQUESTS * 60_000 / addressPerMinute());
 }
+// Chromium's own line in the console for a request that was refused at the socket, as a route of a test refuses one.
+const REFUSED_LINE = "Failed to load resource: net::ERR_CONNECTION_REFUSED";
 // How often a hidden page looks at hera's build list (`HIDDEN_LOOK_MS` of src/core/app/inboxApp.ts), and how long
 // a page that was shown again may still reload by itself (`SHOWN_GRACE_MS` of src/core/app/unseen.ts).
 const HIDDEN_LOOK_MS = 20_000;
@@ -604,6 +608,57 @@ test("aTabShownAgainUnderHisPointerStaysAndReloadsOnceItIsPutAway", async ({ fre
     await expect(page).toHaveURL(env.origin + "/stream");
     await onTheSecondAlone(page, second);
   });
+});
+
+// A cold start that hera did not answer in time. The worker answers a navigation with the network's index, and with
+// the index it keeps where the network fails it or is late (9.2): after a deploy that is an earlier build's page.
+// Here the second bundle is served, and the worker's own request for the page's address is failed once, at a route
+// of the test's: the page that is loaded is the first bundle's, from the worker's cache. It was loaded in front,
+// with no pointer on it: it looks at hera's build list at its start, hears of the second bundle, and loads itself
+// anew in the moment after its load, into the second bundle's page, and no further. Chromium alone: WebKit hands
+// no request of a worker's to a route of a test.
+test("aPageLoadedFromTheWorkersKeptIndexOfAnEarlierBuildLoadsItselfAnewOnce", async ({ fresh, guard }, info) => {
+  test.skip(info.project.name !== "chromium-desktop", "chromium-desktop alone: a request of the worker's own failed by a route, which WebKit hands to none");
+  test.setTimeout(UPDATE_TEST_MS);
+  const env = readEnv(), second = secondBundle();
+  const page = await ownPage(fresh);
+  // The worker's own request for the stream's address is failed, once, as a gateway that is being started fails it; every other request goes its way.
+  let failed = 0;
+  const asked: string[] = [];
+  const failOnce = async (route: Route): Promise<void> => {
+    const byWorker = route.request().serviceWorker() !== null;
+    asked.push(byWorker ? "worker" : "page");
+    if (byWorker && failed === 0) {
+      failed += 1;
+      await route.abort("connectionrefused");
+      return;
+    }
+    await route.fallback();
+  };
+  await endingOnTheFirst(page, [], async () => {
+    await onTheRootWithNothingToLose(page);
+    await page.mouse.move(-10, -10);
+    await fresh.route((url) => url.pathname === "/stream", failOnce);
+    try {
+      // The second bundle is served under the page, which is shown and reloads for nothing by itself; and the page is opened anew.
+      await serveBundle(second.dir);
+      const told = await tellings(page);
+      await paced(page);
+      await page.goto("/stream").catch(() => undefined);
+      await loadedInto(page, second.bundle);
+      // Two loads: the one the test made, which the worker answered with its kept index, and the page's own.
+      expect([failed, told.filter((word) => word === LOADED).length], "the worker's requests that were failed, and the loads of the page").toEqual([1, 2]);
+      expect(asked.slice(0, 2), "who asked for the address at the two loads").toEqual(["worker", "worker"]);
+      await expect(page).toHaveURL(env.origin + "/stream");
+      await onTheSecondAlone(page, second);
+      expect(await kept(page, MARKS, RELOADED)).toEqual({ bundle: second.bundle, at: expect.any(Number) });
+    } finally {
+      await fresh.unroute((url) => url.pathname === "/stream", failOnce).catch(() => undefined);
+      await fresh.unrouteAll({ behavior: "ignoreErrors" }).catch(() => undefined);
+    }
+  });
+  // The one request that the test failed is the test's own doing, where the browser wrote a line for it.
+  takeLines(guard, REFUSED_LINE);
 });
 
 // Since the ruling a tab reloads by itself on every route, while he cannot have a pointer on it: on an item's
