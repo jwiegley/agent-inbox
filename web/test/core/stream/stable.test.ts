@@ -8,9 +8,9 @@
 // each row stands after something happened, and what it reads.
 import { describe, expect, it } from "vitest";
 import { NO_MARKS } from "../../../src/core/stream/local";
-import type { LocalState, Run } from "../../../src/core/stream/local";
+import type { LocalState, Run, Section } from "../../../src/core/stream/local";
 import { StreamModel } from "../../../src/core/stream/model";
-import { GATHER_MS, READY_WAIT_MS, shapeOf, StableStream } from "../../../src/core/stream/stable";
+import { GATHER_MS, READY_WAIT_MS, shapeOf, StableStream, upheld } from "../../../src/core/stream/stable";
 import type { ItemSlot, Slot, StableRows } from "../../../src/core/stream/stable";
 import { presentRow } from "../../../src/core/stream/row";
 import { rowActions } from "../../../src/core/stream/rowActions";
@@ -62,12 +62,27 @@ class Bench {
   // The ids of the items whose text is on its way.
   coming = new Set<string>();
 
+  // What each taking drew before the one that is made: the rule is held against it at every taking of every case (`ruled`).
+  #before: StableRows | null = null;
+
   take(): StableRows {
     this.model.update(this.items, decodeCounts(BASIC.counts), this.health, this.local);
-    return this.list.take({
+    const opened = !this.list.drawn;
+    const rows = this.list.take({
       sections: this.model.view.get().sections, local: this.local, fullSwipe: true, nowMs: this.now, timeZone: LA, settled: this.settled,
       shown: (item) => this.copies.get(item.id) ?? item, ready: (item) => !this.coming.has(item.id), stored: (id) => this.stored.get(id) ?? null,
     });
+    // The steps of the taking made nothing the rule had to put right, and what is drawn keeps the rule against what was drawn.
+    expect(this.list.refused, "the rows the taking's last step had to put at the end").toBe(0);
+    if (!opened && this.#before !== null) expect(broken(this.#before, rows), "the rule, against the drawing before").toEqual([]);
+    this.#before = rows.gathering ? null : rows;
+    return rows;
+  }
+
+  // The list is opened anew at the next taking, as at his Refresh: no drawing before it binds that one.
+  reopen(): void {
+    this.list.reopen();
+    this.#before = null;
   }
 
   // The item `id` as the bench holds it, changed by `change`.
@@ -112,6 +127,23 @@ class Bench {
 }
 
 // Every row at the list's own level, in the order drawn: the sections', then what came since.
+// The rule, said without the code that keeps it: each way in which the drawing `after` breaks it against the drawing `before`, in a line. A row
+// stood where `before` drew it, or where `before` drew the item's own row that it is now the row of what was of. No row that did not stand is
+// drawn before one that did; and the rows that stood are in the order they had.
+function broken(before: StableRows, after: StableRows): string[] {
+  const was = all(before).map((slot) => slot.key), drew = new Set(was);
+  const stale = new Set(all(after).flatMap((slot) => (slot.type === "item" && slot.stale !== null && !drew.has(slot.key) && drew.has(slot.id) ? [slot.id] : [])));
+  // The place in `before` that each row of `after` stands at: -1 for a row that did not stand.
+  const place = all(after).map((slot) => (slot.type === "item" && slot.stale !== null && !drew.has(slot.key) && drew.has(slot.id) ? was.indexOf(slot.id)
+    : drew.has(slot.key) && !stale.has(slot.key) ? was.indexOf(slot.key) : -1));
+  const faults: string[] = [];
+  const lastStood = place.reduce((last, at, index) => (at >= 0 ? index : last), -1);
+  place.forEach((at, index) => { if (at < 0 && index < lastStood) faults.push("the row " + (all(after)[index]?.key ?? "") + " is new and is drawn before a row that stood"); });
+  const order = place.filter((at) => at >= 0);
+  if (order.some((at, index) => index > 0 && at < (order[index - 1] ?? -1))) faults.push("the rows that stood stand in another order: " + order.join(" "));
+  return faults;
+}
+
 function all(rows: StableRows): Slot[] {
   return [...rows.sections.flatMap((one) => one.slots), ...rows.appended];
 }
@@ -180,7 +212,7 @@ describe("the list while it is shown (J91, J100)", () => {
   // J100: "it should disappear from being shown in the inbox immediately. It should not be grayed out and kept there".
   // John's word of 2026-12-03: what he sees does not change under him. A row that stood and whose item hera took stands on, as it was
   // last drawn, a row of what was: the rows under it do not come up. It is no item's row: no key is its, and it has no shape to count.
-  it("aRowWhoseItemHeraTookStandsAsItWasUntilHisOwnPressAndThenGoesWithTheRowHeDealtWith", () => {
+  it("aRowWhoseItemHeraTookStandsAsItWasThroughHisOwnPressUntilTheListIsOpenedAnew", () => {
     const bench = new Bench();
     const first = bench.take();
     const before = keys(first), at = before.indexOf(poll), drawn = slotOf(first, poll);
@@ -199,18 +231,24 @@ describe("the list while it is shown (J91, J100)", () => {
     expect([live(both), was(both).map(([id, what]) => [id, what]).sort()]).toEqual([before.filter((key) => key !== poll && key !== yesno), [[poll, "gone"], [yesno, "gone"]].sort()]);
     expect(keys(both).length, "no row has gone").toBe(before.length);
     expect(bench.list.waitsFor(bench.now)).toBeNull();
-    // His own press on another row: that row goes at once (J100), and the rows of what was go with it, in the same drawing.
+    // His own press on another row: that row goes at once (J100), and it alone. The rows of what was stand (his second word of 2026-12-03:
+    // the rows closed up by more than the row he had dealt with, and what came under his pointer was not the row he reached for).
     const other = live(both).find((key) => all(both).some((slot) => slot.type === "item" && slot.key === key));
     if (other === undefined) throw new Error("no row is left to press");
     bench.local = marks({ sending: [other], lines: [[other, "Sending"]] });
     const pressed = bench.take();
-    expect([keys(pressed), was(pressed)]).toEqual([before.filter((key) => key !== poll && key !== yesno && key !== other), []]);
-    // Undone: his row is back where it stood, and no row of what was with it.
+    expect([live(pressed), was(pressed).map(([id, what]) => [id, what]).sort()]).toEqual([before.filter((key) => key !== poll && key !== yesno && key !== other),
+      [[poll, "gone"], [yesno, "gone"]].sort()]);
+    // Undone: his row is back, at the list's end, and the rows of what was stand still.
     bench.local = NO_MARKS;
-    expect(keys(bench.take())).toEqual(before.filter((key) => key !== poll && key !== yesno));
+    const undone = bench.take();
+    expect([live(undone), undone.appended.map((slot) => slot.key), was(undone).length]).toEqual([[...before.filter((key) => key !== poll && key !== yesno && key !== other), other], [other], 2]);
+    // A fresh open keeps none.
+    bench.reopen();
+    expect(was(bench.take())).toEqual([]);
   });
 
-  it("aRowThisDevicesWriteTookIsGoneAtThePressAndStandsWhereItStoodOnceTheWriteIsUndoneOrRefused", () => {
+  it("aRowThisDevicesWriteTookIsGoneAtThePressAndComesAtTheEndOnceTheWriteIsUndoneOrRefused", () => {
     const bench = new Bench();
     const before = bench.take();
     const was = slotOf(before, poll);
@@ -220,11 +258,12 @@ describe("the list while it is shown (J91, J100)", () => {
     const sent = bench.take();
     expect(keys(sent)).toEqual(keys(before).filter((key) => key !== poll));
     expect(bench.list.keyedIds(new Set()), "no key moves to a row that is not drawn").not.toContain(poll);
-    // Undone within the hold, or refused by hera: the mark lifts with the item in the stream still, and the row stands where it stood, as it was.
+    // Undone within the hold, or refused by hera: the mark lifts with the item in the stream still, and the row is drawn again as it was, at the
+    // list's end: the rows under it closed up at his press, and a row put back where it stood would come under his pointer (the hard rule).
     bench.local = NO_MARKS;
     const undone = bench.take();
-    expect([keys(undone), undone.appended]).toEqual([keys(before), []]);
-    expect(slotOf(undone, poll)).toEqual(was);
+    expect([keys(undone), undone.appended.map((slot) => slot.key)]).toEqual([[...keys(before).filter((key) => key !== poll), poll], [poll]]);
+    expect([slotOf(undone, poll).row, slotOf(undone, poll).actions]).toEqual([was.row, was.actions]);
     // Sent for good: the item leaves, and no row of it is left.
     bench.local = marks({ sending: [poll], lines: [[poll, "Sending 2"]] });
     bench.take();
@@ -253,11 +292,11 @@ describe("the list while it is shown (J91, J100)", () => {
     bench.take();
     expect(bench.list.places).toEqual(drawn.filter((id) => id !== poll));
     // A reopen leaves the order as it was last drawn until the list is drawn anew.
-    bench.list.reopen();
+    bench.reopen();
     expect(bench.list.places).toEqual(drawn.filter((id) => id !== poll));
   });
 
-  it("aRowWhoseWriteHeraHoldsComesBackWhereItStoodAtAnUndoAndAsAnArrivalOnceTheWriteIsApplied", () => {
+  it("aRowWhoseWriteHeraHoldsComesBackAtTheEndAtAnUndoAndAsAnArrivalOnceTheWriteIsApplied", () => {
     const bench = new Bench();
     const before = bench.take();
     // The Mark read is on its way, then hera has it and holds it: the item is out of the stream, in the state `held`, its mark of a write on its
@@ -268,38 +307,40 @@ describe("the list while it is shown (J91, J100)", () => {
     bench.local = NO_MARKS;
     const waiting = bench.take();
     expect([keys(waiting), waiting.appended]).toEqual([keys(before).filter((key) => key !== poll), []]);
-    // Undone: the item is back as it was, and its row stands where it stood, with nothing at the end.
+    // Undone: the item is back as it was, and its row is drawn again at the list's end (the hard rule: nothing comes before a row that stood).
     bench.items = basicItems();
     const back = bench.take();
-    expect([keys(back), back.appended]).toEqual([keys(before), []]);
-    expect(slotOf(back, poll)).toEqual(slotOf(before, poll));
+    expect([keys(back), back.appended.map((slot) => slot.key)]).toEqual([[...keys(before).filter((key) => key !== poll), poll], [poll]]);
+    expect([slotOf(back, poll).row, slotOf(back, poll).actions]).toEqual([slotOf(before, poll).row, slotOf(before, poll).actions]);
 
-    // A hold this device knows no write for, as another device's: the same. Its time passes with nothing undone, the write is applied, and the
-    // row's place is forgotten: should the item come back, it is an arrival.
+    // A hold this device knows no write for, as another device's: a row hera took, which stands as it was. Its time passes with nothing undone,
+    // the write is applied, and should the item come back, it is an arrival, at the end.
+    const at = keys(back).indexOf(yesno);
     bench.hold(yesno);
-    expect(keys(bench.take())).toEqual(keys(before).filter((key) => key !== yesno));
+    const held = bench.take();
+    expect([was(held), keys(held).length]).toEqual([[[yesno, "gone", at]], keys(back).length]);
     bench.applied(yesno, "Answered: no");
     bench.take();
     bench.items = basicItems();
     const again = bench.take();
-    expect([keys(again).slice(0, -1), again.appended.map((slot) => slot.key)]).toEqual([keys(before).filter((key) => key !== yesno), [yesno]]);
+    expect([again.appended.map((slot) => slot.key), was(again)]).toEqual([[poll, yesno], [[yesno, "gone", at]]]);
   });
 
-  it("anAnswerQueuedWithNoNetworkTakesItsRowAndADiscardPutsItBackWhereItStood", () => {
+  it("anAnswerQueuedWithNoNetworkTakesItsRowAndADiscardPutsItBackAtTheEnd", () => {
     const bench = new Bench();
     const before = bench.take();
     bench.local = marks({ queued: [poll] });
     const after = bench.take();
     expect([keys(after), after.appended]).toEqual([keys(before).filter((key) => key !== poll), []]);
     expect(bench.list.keyedIds(new Set())).not.toContain(poll);
-    // The answer is discarded from the review: the question is his to answer again, where it stood.
+    // The answer is discarded from the review: the question is his to answer again, at the list's end (the hard rule).
     bench.local = NO_MARKS;
     const back = bench.take();
-    expect([keys(back), back.appended]).toEqual([keys(before), []]);
-    expect(slotOf(back, poll)).toEqual(slotOf(before, poll));
+    expect([keys(back), back.appended.map((slot) => slot.key)]).toEqual([[...keys(before).filter((key) => key !== poll), poll], [poll]]);
+    expect([slotOf(back, poll).row, slotOf(back, poll).actions]).toEqual([slotOf(before, poll).row, slotOf(before, poll).actions]);
     // At a fresh open with the answer queued, the row is not drawn either.
     bench.local = marks({ queued: [poll] });
-    bench.list.reopen();
+    bench.reopen();
     expect(keys(bench.take())).toEqual(keys(before).filter((key) => key !== poll));
   });
 
@@ -336,7 +377,7 @@ describe("the list while it is shown (J91, J100)", () => {
     expect([after.appended.map((slot) => slot.key), was(after)]).toEqual([[poll], [[poll, "gone", before.indexOf(poll)]]]);
     expect(bench.list.nthOf(poll)).toBe(1);
     // A fresh open keeps no row of what was.
-    bench.list.reopen();
+    bench.reopen();
     const fresh = bench.take();
     expect([was(fresh), [...keys(fresh)].sort()]).toEqual([[], [...before].sort()]);
   });
@@ -410,7 +451,7 @@ describe("the list while it is shown (J91, J100)", () => {
     const pressed = bench.take();
     expect([slotOf(pressed, plain.id).held, slotOf(pressed, plain.id).row.line === plain.row.line]).toEqual([true, false]);
     // A fresh open: every row is drawn anew, in its own box.
-    bench.list.reopen();
+    bench.reopen();
     expect(all(bench.take()).filter((slot) => slot.type === "item" && slot.held)).toEqual([]);
   });
 
@@ -428,6 +469,26 @@ describe("the list while it is shown (J91, J100)", () => {
     const after = bench.take();
     expect(slotOf(after, plain.id).actions.options.length, "the item's row offers answers now").toBeGreaterThan(0);
     expect([was(after), after.appended.map((slot) => slot.key), slotOf(after, plain.id).held]).toEqual([[[plain.id, "changed", at]], [plain.id], false]);
+  });
+
+  // Only a write of this device takes a row out of the list (J100). A write from elsewhere that hera holds, his own from another device among
+  // them, is a row hera took: on this device nothing was pressed, and the row stands as it was, where it stood. (Until 2026-12-03 any write
+  // that hera held kept the row's place and drew nothing in it, and every row under it came up by no press here.)
+  it("aRowThatAWriteFromElsewhereHoldsStandsAsItWasAndOnlyThisDevicesOwnWriteTakesARow", () => {
+    const bench = new Bench();
+    const before = bench.take();
+    const at = keys(before).indexOf(poll);
+    // Held by hera for a write this device did not make.
+    bench.hold(poll);
+    const held = bench.take();
+    expect([was(held), keys(held).length, bench.list.places.includes(poll)]).toEqual([[[poll, "gone", at]], keys(before).length, false]);
+    // This device's own answer to another row: its marks name it as it goes, the row leaves at once, and its place is kept for as long as hera holds the write.
+    bench.local = marks({ sending: [yesno], lines: [[yesno, "Sending 1"]] });
+    bench.hold(yesno);
+    const pressed = bench.take();
+    expect([keys(pressed).includes(yesno), bench.list.places.includes(yesno)]).toEqual([false, true]);
+    bench.local = NO_MARKS;
+    expect([keys(bench.take()).includes(yesno), bench.list.places.includes(yesno)], "while hera holds it, with this device's marks gone").toEqual([false, true]);
   });
 
   it("aChangeThatLeavesTheRowsBoxAsItIsUpdatesItsWordsInPlace", () => {
@@ -595,7 +656,7 @@ describe("the list while it is shown (J91, J100)", () => {
     // The row hera took and the row that asks otherwise stand as they were; the changed item's row and the one that came are at the end.
     expect([shown.appended.map((slot) => slot.key), bench.list.nthOf(poll), was(shown).map(([id, what]) => [id, what]).sort()])
       .toEqual([[poll, older.id], 2, [[poll, "changed"], [yesno, "gone"]].sort()]);
-    bench.list.reopen();
+    bench.reopen();
     expect(bench.list.drawn).toBe(false);
     const again = bench.take();
     // What came since is sorted into its section, nothing stands at the end, and no row of what was is kept.
@@ -633,7 +694,7 @@ describe("the list while it is shown (J91, J100)", () => {
     bench.now += 10 * GATHER_MS;
     expect(keys(bench.take())).toEqual(keys(back));
     // A fresh open sorts it: his own Refresh, his own filter, the idle cover's lift.
-    bench.list.reopen();
+    bench.reopen();
     const fresh = bench.take();
     expect([fresh.appended, [...keys(fresh)].sort()]).toEqual([[], [...keys(back)].sort()]);
     expect(keys(fresh)).not.toEqual(keys(back));
@@ -748,7 +809,7 @@ describe("the list while it is shown (J91, J100)", () => {
     expect([keys(gone), gone.appended], "no row is kept with nothing left").toEqual([before, []]);
     // At a fresh open with answers not sent, the row heads the questions as the model has it.
     bench.local = marks({ notSent: { rest: 3 } });
-    bench.list.reopen();
+    bench.reopen();
     const fresh = bench.take();
     expect([fresh.sections[0]?.section, fresh.sections[0]?.slots[0]?.type, fresh.appended]).toEqual(["questions", "review", []]);
   });
@@ -768,7 +829,7 @@ describe("the list while it is shown (J91, J100)", () => {
     expect(after.appended.every((slot) => slot.type === "group")).toBe(true);
     expect(after.appended.flatMap((slot) => (slot.type === "group" ? slot.items.map((item) => item.id) : [])).sort()).toEqual([...away].sort());
     // At a fresh open the groups stand in their sections, as the model has them.
-    bench.list.reopen();
+    bench.reopen();
     const fresh = bench.take();
     expect([all(fresh).some((slot) => slot.type === "group"), fresh.appended]).toEqual([true, []]);
   });
@@ -805,3 +866,80 @@ describe("the list while it is shown (J91, J100)", () => {
     expect(shape({ ...marked, marks: { ...marked.marks, still_open: !marked.marks.still_open } })).toBe(shape(marked));
   });
 });
+
+// The rule as one function of two drawings (`upheld`), which every taking but a fresh open ends on.
+describe("nothing is drawn before a row that stood, and no two rows that stood change places", () => {
+  const item = (key: string, id: string = key, stale: ItemSlot["stale"] = null): ItemSlot => {
+    const of = basicItems()[0]!;
+    // A stand-in for a row's slot: the rule reads its key, its item's id and what became of it, and nothing else.
+    return { type: "item", key, id, nth: 1, item: of, grouped: false, run: "rest", row: presentRow(of, NO_MARKS, T0, LA), actions: rowActions(of, NO_MARKS, true, false), shape: "", whole: true, stale, held: false };
+  };
+  const list = (sections: [Section, string[]][], appended: string[], stale: Record<string, string> = {}): StableRows => {
+    const slot = (key: string): Slot => (key in stale ? item(key, stale[key], "changed") : item(key));
+    return { gathering: false, sections: sections.map(([section, keys]) => ({ section, slots: keys.map(slot) })), appended: appended.map(slot) };
+  };
+  const drawn = (rows: StableRows): unknown => [rows.sections.map((one) => [one.section, one.slots.map((slot) => slot.key)]), rows.appended.map((slot) => slot.key)];
+
+  it("aDrawingThatKeepsTheRuleIsGivenBackAsItIs", () => {
+    const before = list([["questions", ["a", "b"]], ["chats", ["c"]]], ["d"]);
+    // A row gone at his press, one come at the end, one a row of what was at its place with its item's new row at the end.
+    const after = list([["questions", ["was:1:b"]], ["chats", ["c"]]], ["d", "b", "e"], { "was:1:b": "b" });
+    const held = upheld(before, after);
+    expect([held.rows === after, held.refused]).toEqual([true, 0]);
+    expect(broken(before, held.rows)).toEqual([]);
+    // A list that gathers, before or after, is no drawing to hold against.
+    const gathering: StableRows = { gathering: true, sections: [], appended: [] };
+    expect([upheld(gathering, after).rows === after, upheld(before, gathering).rows === gathering]).toEqual([true, true]);
+  });
+
+  it("aRowThatDidNotStandIsPutAfterEveryRowThatDid", () => {
+    const before = list([["questions", ["a", "b"]], ["chats", ["c"]]], ["d"]);
+    // A new row in a section, over a row that stood; a new row before one that came earlier; a new section over the chats.
+    const after = list([["questions", ["n1", "a", "b"]], ["notices", ["n2"]], ["chats", ["c"]]], ["n3", "d"]);
+    expect(broken(before, after).length).toBeGreaterThan(0);
+    const held = upheld(before, after);
+    expect(drawn(held.rows)).toEqual([[["questions", ["a", "b"]], ["chats", ["c"]]], ["d", "n1", "n2", "n3"]]);
+    expect([held.refused > 0, broken(before, held.rows)]).toEqual([true, []]);
+  });
+
+  it("theRowsThatStoodKeepTheirOrderAndTheirPartOfTheList", () => {
+    const before = list([["questions", ["a", "b", "c"]]], ["d", "e"]);
+    // Two rows that stood have changed places; one that came since is drawn in a section; a row left (his own press).
+    const after = list([["questions", ["c", "e", "a"]]], ["d"]);
+    const held = upheld(before, after);
+    expect(drawn(held.rows)).toEqual([[["questions", ["a", "c"]]], ["d", "e"]]);
+    expect(broken(before, held.rows)).toEqual([]);
+    // The item's own row, come back under its key while a row of what was of it is made in the same drawing, is the new one: it is at the end, wherever it was put.
+    const again = upheld(before, list([["questions", ["b", "a", "was:7:b", "c"]]], ["d", "e"], { "was:7:b": "b" }));
+    expect(drawn(again.rows)).toEqual([[["questions", ["a", "was:7:b", "c"]]], ["d", "e", "b"]]);
+    // A section whose rows have all gone is not drawn.
+    expect(drawn(upheld(before, list([], ["d", "e"])).rows)).toEqual([[], ["d", "e"]]);
+  });
+
+  // Whatever a taking makes: a thousand drawings made by chance, each against the one before it.
+  it("whateverIsMadeTheRuleHolds", () => {
+    let seed = 20261203;
+    const chance = (below: number): number => {
+      seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+      return seed % below;
+    };
+    const names = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    const shuffled = (of: string[]): string[] => of.map((key) => [chance(1000), key] as const).sort((x, y) => x[0] - y[0]).map(([, key]) => key);
+    for (let round = 0; round < 1000; round += 1) {
+      const some = (): string[] => shuffled(names).slice(0, 2 + chance(6));
+      const first = some(), cut = chance(first.length + 1);
+      const before = list([["questions", first.slice(0, cut)]], first.slice(cut));
+      const next = some(), at = chance(next.length + 1), into = chance(next.length + 1);
+      // Now and then one row that stood is a row of what was now, somewhere, its item's own row with it.
+      const staled = chance(3) === 0 ? first[chance(first.length)] : undefined;
+      const keys = staled === undefined ? next : [...next.slice(0, into), "was:" + String(round) + ":" + staled, ...next.slice(into)];
+      const stale: Record<string, string> = staled === undefined ? {} : { ["was:" + String(round) + ":" + staled]: staled };
+      const after = list([["questions", keys.slice(0, at)], ["chats", keys.slice(at, at + 1)]], keys.slice(at + 1), stale);
+      const held = upheld(before, after);
+      expect(broken(before, held.rows), "round " + String(round)).toEqual([]);
+      // Nothing is lost and nothing made: the rows of the drawing that was made, each once.
+      expect(all(held.rows).map((slot) => slot.key).sort(), "round " + String(round)).toEqual(all(after).map((slot) => slot.key).sort());
+    }
+  });
+});
+
