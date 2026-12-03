@@ -393,14 +393,20 @@ test("aNoticeWaitsWhileASheetStandsAndIsShownWhenItCloses", async ({ fresh }) =>
 // list held to its questions, so that the item the pass goes on to is a question too.
 //
 // In one column the item's screen stands in the list's place, and the row that opened it is gone: the item's
-// question has the focus once the item is shown, and the page was scrolled by nothing for it. Beside a list the
-// row that opened the item keeps the focus, as before.
+// question has the focus once the item is shown, and the page was scrolled by nothing for it.
 //
-// Then an answer, by its option: the next item is shown, and the strip offers its Undo. The Undo is given the
-// focus and left there until the hold is over, so that it goes while it has the focus, with no move of the pass
-// to follow it: the focus is then on the question of the item on screen, and never on nothing. (An Undo that is
-// pressed is followed by the pass coming back to its item, which gave the question the focus before this.) The
-// answer stands, recorded.
+// Beside a list the row stays, and nothing is done to the focus. What has it after a click is the engine's:
+// Chromium and Firefox give it to the button pressed, the row's opener, and WebKit on a Mac gives a clicked
+// button none, as Safari does, so that it stands on nothing. The keys do not go by it. The row is the selected
+// one, by the page's own record; a Tab goes on from the row in every engine, to a control of the same row
+// (WebKit keeps the place of the press as where Tab goes on from); J takes the pass on from the item, and the
+// selection with it; and a digit answers the item on screen. So the answer below is made by its key there.
+//
+// Then an answer, by a press on its option in one column and by its digit beside a list: the next item is shown,
+// and the strip offers its Undo. The Undo is given the focus and left there until the hold is over, so that it
+// goes while it has the focus, with no move of the pass to follow it: the focus is then on the question of the
+// item on screen, and never on nothing. (An Undo that is pressed is followed by the pass coming back to its item,
+// which gave the question the focus before this.) The answer stands, recorded.
 test("anItemOpenedInOnePaneAndAnUndoThatGoesLeaveTheFocusOnTheQuestion", async ({ page, guard, browserName }, info) => {
   const phone = info.project.name.endsWith("-phone");
   openForm("dev-menu");
@@ -420,12 +426,25 @@ test("anItemOpenedInOnePaneAndAnUndoThatGoesLeaveTheFocusOnTheQuestion", async (
     await expect(ask, "the question of an item opened in the one pane has the focus").toBeFocused();
     expect(await page.evaluate(() => [window.scrollX, window.scrollY]), "the page was scrolled by nothing").toEqual([0, 0]);
   } else {
-    expect(await focused(), "beside a list the row that opened the item keeps the focus").toBe("row-open");
+    const selected = (): Promise<string | null> => page.evaluate(() => document.querySelector('[data-testid="row"][data-selected="true"]')?.getAttribute("data-item") ?? null);
+    expect(await selected(), "beside a list the row that opened the item is the selected one").toBe(id);
+    expect(await focused(), "what has the focus after a click on the row's opener, which is the engine's to say").toBe(browserName === "webkit" ? "nothing" : "row-open");
+    // Tab goes on from the row, to a control of the same row.
+    await page.keyboard.press("Tab");
+    expect(await page.evaluate(() => document.activeElement?.closest("li[data-item]")?.getAttribute("data-item") ?? null), "the row a Tab after the press comes to").toBe(id);
+    // J takes the pass on from the item, once the item's keys are live (HAND_MS), and the selection goes with it. The item is then opened again by its row.
+    await page.waitForTimeout(HAND_MS);
+    await page.keyboard.press("j");
+    await expect(item, "J took the pass on from the item").not.toHaveAttribute("data-item", id);
+    expect(await selected(), "the selected row is the row of the item J came to").toBe(await item.getAttribute("data-item"));
+    expect(await openItem(page, "dev-menu"), "dev-menu's item, opened again by its row").toBe(id);
+    await page.waitForTimeout(HAND_MS);
   }
 
   // An answer: the pass goes on to another question, and the Undo, given the focus, goes with its hold.
   await expect(page.getByTestId("option").and(page.locator('[data-key="1"]'))).toBeEnabled({ timeout: WRITE_WAIT_MS });
-  await page.getByTestId("option").and(page.locator('[data-key="1"]')).click();
+  if (phone) await page.getByTestId("option").and(page.locator('[data-key="1"]')).click();
+  else await page.keyboard.press("1");
   await expect(item, "the pass has gone on").not.toHaveAttribute("data-item", id);
   await expect(ask, "the item the pass came to asks a question").toHaveCount(1);
   await expect(undo).toBeVisible({ timeout: WRITE_WAIT_MS });
