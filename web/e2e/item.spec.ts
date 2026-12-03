@@ -382,9 +382,11 @@ test("copyIdOnAnItemSaysCopiedOnTheNoticeAndCouldNotCopyWhereTheBrowserRefuses",
 // Case 49 of the reviews' list (`drawn` of src/core/item/over.ts: the menu is its item's, and goes under a cover as
 // a sheet does), on dev-menu's question. The item's menu is open, its entry with the focus, and the page is
 // hidden: shown again, no menu is open, and a digit answers the item. And the menu is open again, and the session's
-// pane is pushed over the item and left again by the keyboard alone, Return on the bar's Pane and Escape: back from
-// the pane no menu is open, and a digit answers. A press anywhere outside an open menu shuts it, the pane's own
-// Back among them, so no pointer is pressed between the menu's opening and the item's return. A menu left in the
+// pane is pushed over the item, by a click of the bar's Pane that the page itself makes, and left again by Escape:
+// back from the pane no menu is open, and a digit answers. A press anywhere outside an open menu shuts it, the
+// pane's own Back among them, and so does the focus leaving it (the polish wave's audit 2, row 9: until then this
+// test gave Pane the focus and pressed Return), so the click is one that no pointer presses and that moves no
+// focus, as a reader of the page makes it. A menu left in the
 // record would be drawn again when its item is, and under it no key but Escape reaches the item. Each answer is
 // undone inside its hold, and nothing of either reaches the pane. The device is the test's own, since it answers and
 // undoes twice and reads its items anew each time (web/README.md, "hera paces a device").
@@ -433,12 +435,12 @@ test("anItemsMenuIsShutByAHiddenPageAndByAPaneAndADigitThenAnswers", async ({ fr
   await live(page);
   await noMenuAndTheDigitAnswers("1", ["1"]);
 
-  // The pane pushed over the item under the open menu, and left again, by the keyboard.
+  // The pane pushed over the item under the open menu, by a click with no pointer and no focus, and left again by the keyboard.
   await openMenu();
-  await page.getByTestId("item-pane").focus();
-  // The menu stands open still with the focus on the bar's Pane: it is under an open menu that the pane is pushed.
-  await expect(more, "the menu is open as Return is pressed on Pane").toHaveAttribute("aria-expanded", "true");
-  await page.keyboard.press("Enter");
+  // The menu stands open as Pane is pressed: it is under an open menu that the pane is pushed.
+  await expect(more, "the menu is open as Pane is pressed").toHaveAttribute("aria-expanded", "true");
+  await expect(entry, "the menu's entry has the focus still").toBeFocused();
+  await page.getByTestId("item-pane").evaluate((button: HTMLElement) => button.click());
   await expect(paneScreen).toBeVisible();
   await expect(item, "the pane stands in the item's place").toHaveCount(0);
   await page.keyboard.press("Escape");

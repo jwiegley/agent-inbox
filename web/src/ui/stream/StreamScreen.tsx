@@ -93,6 +93,7 @@ import { signalOf } from "../cells";
 import { escapeOrder, pickedBatch, picksAfter, takerOf } from "../keys";
 import type { KeyTaker } from "../keys";
 import { Button } from "../look/Button";
+import { menuKeys } from "../look/menuKeys";
 import { describedBy, ReasonRoom } from "../look/Reason";
 import { EndLine } from "./EndLine";
 import { FilterBar } from "./FilterBar";
@@ -460,9 +461,10 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     if (over.toggleFilter()) opener.current = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
   };
 
-  // A row's More, or the context menu on it, opens the row's menu, and shuts the one that is open.
+  // A row's More, or the context menu on it, opens the row's menu, and shuts the one that is open. A menu the context menu opened has the row's More
+  // as its opener, where the row has one: that is where the focus goes back to when it shuts.
   const toggleMenu = (itemId: string, by: EventTarget | null): void => {
-    if (over.toggleMenu(itemId, stable.nthOf(itemId))) opener.current = by instanceof HTMLElement ? by : null;
+    if (over.toggleMenu(itemId, stable.nthOf(itemId))) opener.current = by instanceof HTMLElement ? by : rowOf(itemId)?.querySelector<HTMLElement>('[data-testid="row-more"]') ?? null;
   };
 
   const review = (): void => {
@@ -788,7 +790,12 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
       shut();
     };
     document.addEventListener("pointerdown", away, true);
-    return () => document.removeEventListener("pointerdown", away, true);
+    // A row's menu moves by its keys, and shuts when the focus leaves it (look/menuKeys.ts); the filter's panel is a form, and no menu.
+    const unkeyed = menuKeys(what === "panel" ? null : list.current?.querySelector<HTMLElement>(".row > .menu") ?? null, () => opener.current, shut);
+    return () => {
+      document.removeEventListener("pointerdown", away, true);
+      unkeyed();
+    };
   }, [what]);
 
   const draw = (row: ScreenRow): VNode => {

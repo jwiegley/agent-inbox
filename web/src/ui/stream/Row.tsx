@@ -298,7 +298,7 @@ export function Row(props: RowProps): VNode {
           {own.actions.map((action) => (
             <ActionButton key={actionCode(action)} action={action} busy={controls.busy} onAct={act} />
           ))}
-          <Button variants={["icon", "quiet"]} icon="more" name={more} testid="row-more" expanded={controls.menuOpen}
+          <Button variants={["icon", "quiet"]} menu="opener" icon="more" name={more} testid="row-more" expanded={controls.menuOpen}
             onClick={(event) => controls.onMenu(row.itemId, event.currentTarget)} />
         </div>
       )}
@@ -309,7 +309,7 @@ export function Row(props: RowProps): VNode {
             <ActionButton key={actionCode(action)} action={action} busy={controls.busy} swiped onAct={swipe.onAct} />
           ))}
           {swipe.label === null && swipe.edge === "trailing" && (
-            <Button variants={["icon", "quiet"]} icon="more" name={more} testid="swipe-more" expanded={controls.menuOpen} onClick={(event) => controls.onMenu(row.itemId, event.currentTarget)} />
+            <Button variants={["icon", "quiet"]} menu="opener" icon="more" name={more} testid="swipe-more" expanded={controls.menuOpen} onClick={(event) => controls.onMenu(row.itemId, event.currentTarget)} />
           )}
         </div>
       )}

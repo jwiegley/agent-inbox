@@ -781,8 +781,10 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     const poll = item("c17-poll");
     const acted: [RowAction, number][] = [];
     const [menu] = expand(RowMenu({ actions: rowActions(poll, NO_MARKS, true, false).menu, busy: false, onAct: (action, clicks) => acted.push([action, clicks]) })) as [El];
-    expect([menu.tag, menu.props]).toEqual(["div", { "class": "menu", "role": "group", "aria-label": "More", "data-testid": "row-menu" }]);
+    // A menu, to a reader of the page, and each of its items a menu's, which no Tab reaches (the polish wave's audit 2, row 9).
+    expect([menu.tag, menu.props]).toEqual(["div", { "class": "menu", "role": "menu", "aria-label": "More", "data-testid": "row-menu" }]);
     const items = menu.children as El[];
+    expect(items.every((one) => one.props.role === "menuitem" && one.props.tabindex === -1)).toBe(true);
     expect(items.map((one) => [one.tag, one.props.class, one.props["data-testid"], one.props["data-action"], textOf(one)])).toEqual([
       ["button", "btn btn--row", "menu-item", "answer:1", "Answer 1: File (2) only, recommended"],
       ["button", "btn btn--row", "menu-item", "answer:2", "Answer 2: Both files \u2014 one migration"],
@@ -1809,7 +1811,8 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toContain("const over = useMemo(() => new StreamOver((id) => writes.still.movesOf(id)), [writes]);");
     expect(text).toContain("void signalOf(over.changes).value;\n  const stood = over.drawn(hidden, layout);\n  const menuId = stood.menu, filtering = stood.filter, reviewing = stood.review;");
     expect(text.indexOf("writes.drew(screen, ")).toBeLessThan(text.indexOf("const stood = over.drawn(hidden, layout);"));
-    expect(text).toContain("if (over.toggleMenu(itemId, stable.nthOf(itemId))) opener.current = by instanceof HTMLElement ? by : null;");
+    // A menu the context menu opened has no control that was pressed: the row's More is its opener, where the focus goes back to (the polish wave's audit 2, row 9).
+    expect(text).toContain("if (over.toggleMenu(itemId, stable.nthOf(itemId))) opener.current = by instanceof HTMLElement ? by : rowOf(itemId)?.querySelector<HTMLElement>('[data-testid=\"row-more\"]') ?? null;");
     expect(text).toContain("if (over.toggleFilter()) opener.current = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;");
     expect(text).toContain("const taker = takerOf(over, { armed: () => false, act: (action) => taking.current.onKey(action) });");
     expect(text).not.toMatch(/sheetOpen|menuStands|filterOpen|reviewOpen|menuOf/);

@@ -389,7 +389,9 @@ describe("the item's bar and its menu (S6.9, S6.10)", () => {
     const acted: string[] = [];
     const open = bar({ menu: itemMenu(steward), menuOpen: true, busy: true, onAct: (act) => acted.push(act) });
     const menu = all(open, (el) => el.props.class === "menu")[0]!;
-    expect([menu.props.role, menu.props["aria-label"], byTestId(open, "item-menu").props["aria-expanded"]]).toEqual(["group", "More", "true"]);
+    // A menu, to a reader of the page: its entries a menu's items, which no Tab reaches, and More the control that opens a menu (the polish wave's audit 2, row 9).
+    expect([menu.props.role, menu.props["aria-label"], byTestId(open, "item-menu").props["aria-expanded"], byTestId(open, "item-menu").props["aria-haspopup"]]).toEqual(["menu", "More", "true", "menu"]);
+    expect((menu.children as El[]).map((el) => [el.props.role, el.props.tabindex])).toEqual([["menuitem", -1], ["menuitem", -1], ["menuitem", -1], ["menuitem", -1], ["menuitem", -1]]);
     expect((menu.children as El[]).map((el) => [el.props["data-testid"], el.props.class, el.props["data-tone"], el.props["aria-busy"], textOf(el)])).toEqual([
       ["menu-read", "btn btn--row", undefined, "true", "Mark read"], ["menu-noise", "btn btn--row", undefined, "true", "Not a question"],
       ["menu-copy", "btn btn--row", undefined, undefined, "Copy id"], ["menu-chat", "btn btn--row", undefined, "true", "Chat with the session"],

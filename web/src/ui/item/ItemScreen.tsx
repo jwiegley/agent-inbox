@@ -128,6 +128,7 @@ import { ChatScreen, useChatKept } from "../chat/ChatScreen";
 import { detailTaker, itemKeyState, itemScreenKey, takerOf, waitDrawn } from "../keys";
 import type { ChatTaker, ItemKeyState, KeyTaker } from "../keys";
 import { Button } from "../look/Button";
+import { menuKeys } from "../look/menuKeys";
 import { flag } from "../side/SessionRow";
 import type { BarActions } from "./AnswerBar";
 import { ConditionSheet } from "./ConditionSheet";
@@ -398,7 +399,12 @@ export function ItemScreen(props: ItemScreenProps): VNode {
       over.shutMenu();
     };
     document.addEventListener("pointerdown", away, true);
-    return () => document.removeEventListener("pointerdown", away, true);
+    // The menu moves by its keys, and shuts when the focus leaves it (look/menuKeys.ts).
+    const unkeyed = menuKeys(root.current?.querySelector<HTMLElement>(".bar > .menu") ?? null, () => opener.current, () => over.shutMenu());
+    return () => {
+      document.removeEventListener("pointerdown", away, true);
+      unkeyed();
+    };
   }, [menuShown, over]);
 
   // The way back is the page's to say: the browser's own Back where the page
