@@ -1394,6 +1394,7 @@ time {
   line-height: 1.3;
   color: var(--text-strong);
   overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 
 .sheet-body {
@@ -1649,7 +1650,10 @@ time {
   margin-top: var(--s-4);
 }
 
-/* The question: whole up to six lines, then it scrolls in its own region. */
+/* The question: whole up to six lines, then it scrolls in its own region.
+   Its lines are of an even length, where the engine can make them so: the
+   same number of lines, and no word broken that was whole, so the panel is
+   as tall as it was. */
 .panel-question {
   font-size: var(--fs-5);
   font-weight: 600;
@@ -1659,6 +1663,7 @@ time {
   overflow-y: auto;
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 
 /* The command, or the protected action, of a risky item: a quote in the
@@ -2062,12 +2067,15 @@ time {
   font-variant-numeric: tabular-nums;
 }
 
-/* The text: prose in a column of reading, a long word broken where it must be. */
+/* The text: prose in a column of reading, a long word broken where it must
+   be, and its lines broken so that no word is left alone on a paragraph's
+   last one, where the engine knows how. */
 .msg-text {
   font-size: var(--fs-4);
   line-height: 1.55;
   max-width: var(--w-read);
   overflow-wrap: anywhere;
+  text-wrap: pretty;
 }
 
 /* The question a message ends with. */

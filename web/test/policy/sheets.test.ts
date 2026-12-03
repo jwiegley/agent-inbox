@@ -1460,6 +1460,23 @@ describe("base.css", () => {
         expect(property, rule.selector + " { " + property + " }").toMatch(/^(?:color|background-color|border(?:-[a-z]+)*-color)$/);
   });
 
+  // How lines are broken (audit 3, row 15): a short heading's lines are of an even length, the question's, a sheet's title's and the context's
+  // headings'; and prose is broken so that no word is left alone on a last line, a message's text and the context's paragraphs and entries. An
+  // engine that knows neither wraps as before. These are the rules that say so, and no other: balancing leaves holes in a thing with a box of
+  // its own, a button, a tag, a chip or a card, and each costs the engine more than plain wrapping, so none is given to everything.
+  it("linesAreBalancedInHeadingsAndPrettyInProseAndNowhereElse", () => {
+    const naming = listFiles("src/styles").filter((file) => file.endsWith(".css")).flatMap((file) => rules(readText("src/styles/" + file))
+      .filter((rule) => Object.keys(rule.decls).some((property) => property.startsWith("text-wrap"))).map((rule) => [file, rule.selector, rule.media, rule.decls["text-wrap"]]));
+    expect(naming).toEqual([
+      ["base.css", ".sheet-title", null, "balance"],
+      ["base.css", ".panel-question", null, "balance"],
+      ["base.css", ".msg-text", null, "pretty"],
+      ...["h3", "h4", "h5", "h6"].map((heading) => ["item.css", ".item-context " + heading, null, "balance"]),
+      ["item.css", ".item-context p", null, "pretty"],
+      ["item.css", ".item-context li", null, "pretty"],
+    ]);
+  });
+
   it("theSheetsCarryWhatW2sTestReads", () => {
     for (const needed of ["@media (prefers-reduced-motion: reduce)", "touch-action: pan-y", "min-height: 2.75rem", "@media (min-width: 700px)", "@media (min-width: 1100px)"])
       expect(base, needed).toContain(needed);

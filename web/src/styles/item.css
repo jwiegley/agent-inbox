@@ -149,7 +149,8 @@
   font-size: var(--fs-2);
 }
 
-/* Markdown's headings: the weights of the page, at the sizes of its type. */
+/* Markdown's headings: the weights of the page, at the sizes of its type,
+   their lines of an even length where the engine can make them so. */
 .item-context h3,
 .item-context h4,
 .item-context h5,
@@ -157,6 +158,15 @@
   font-weight: 600;
   line-height: 1.3;
   color: var(--text-strong);
+  text-wrap: balance;
+}
+
+/* A paragraph and a list's entry of the context: prose, whose lines are
+   broken so that no word is left alone on the last one, where the engine
+   knows how. */
+.item-context p,
+.item-context li {
+  text-wrap: pretty;
 }
 
 .item-context h3 {
