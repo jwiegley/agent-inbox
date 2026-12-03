@@ -42,7 +42,7 @@ import { expect, LIVE_WAIT_MS, paced, test } from "./fixtures";
 import { agentsAfter, message, ON_ITS_WAY, ownDevice, recordLines, said } from "./support/chat";
 import { readEnv } from "./support/env";
 import { conductorRow, lastFleet, openFleet, openSession, paneRequests, restoreFleet, sessionRow, setFleet, topicRow } from "./support/fleetPage";
-import { idle, ratioOf } from "./support/look";
+import { idle, leastTarget, ratioOf } from "./support/look";
 import { ACT_WAIT_MS, dump, member, RECORDED_WAIT_MS, setVisibility, waitedOut, watch, WRITE_ID, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 
@@ -84,8 +84,7 @@ const SET_WAIT_MS = 20_000;
 const REMOTE_WAIT_MS = 90_000;
 // The section-eight test's whole time: the remote made unreachable and brought back, each within REMOTE_WAIT_MS.
 const SECTION8_MS = 2 * REMOTE_WAIT_MS + 2 * LIVE_WAIT_MS + 60_000;
-// The least height of a control, in CSS pixels (section 8), and the floor of a text's contrast with what it is drawn on.
-const TARGET = 44;
+// The floor of a text's contrast with what it is drawn on (section 8). The least height of a control follows the pointer (support/look.ts).
 const TEXT_FLOOR = 4.5;
 // The longest transition that runs for a reader who asked for less motion, in milliseconds: the look's --t-1.
 const REDUCED_MOST_MS = 100;
@@ -775,8 +774,9 @@ test("theDashboardMeetsSectionEightsRulesForControlsAndGrey", async ({ page }) =
   const rows = page.getByTestId("session-row"), grey = page.locator('[data-testid="session-row"][data-grey="true"]');
   await expect(rows.first()).toBeVisible();
 
-  // Every button of the list is a finger's height.
-  expect(await page.evaluate(shortButtons, TARGET), "the buttons of the list under 44 CSS pixels tall").toEqual([]);
+  // Every button of the list is a control's least height for the page's pointer: a finger's where it is coarse.
+  const least = await leastTarget(page);
+  expect(await page.evaluate(shortButtons, least), "the buttons of the list under " + String(least) + " CSS pixels tall").toEqual([]);
 
   // Tab, from the search on, reaches every session's row through its own control, whose name is the row's own words.
   const sessions = await rows.evaluateAll((all) => all.map((row) => row.getAttribute("data-session") ?? ""));

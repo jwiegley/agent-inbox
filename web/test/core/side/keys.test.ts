@@ -402,15 +402,15 @@ describe("the plan's own cases", () => {
 
   // P3 of W4's fix wave (with m18): the inspector is offered only where the
   // detail keeps its floor beside it, 28rem (plan Task 23). With the sheet's
-  // widths, the sidebar's 13.75rem, the list's clamp(20rem, 32vw, 26rem) and
-  // the inspector's 22rem, that is a window from 89.75 em wide: 1,436 CSS
+  // widths, the sidebar's 10rem, the list's clamp(20rem, 32vw, 26rem) and
+  // the inspector's 22rem, that is a window from 86 em wide: 1,376 CSS
   // pixels at 16 an em, as the layout's own 700 and 1,100 are counted. Since
   // the Agenda look's stage 3 the page asks the browser that one width as a
   // media query, in em, where it asks the layout's two, and counts no pixel.
   it("theInspectorFitsOnlyWhereTheDetailKeepsItsFloor", () => {
     const R = INSPECTOR_ROOM;
-    expect(R).toEqual({ sideRem: 13.75, listLeastRem: 20, listVw: 32, listMostRem: 26, inspectorRem: 22, detailFloorRem: 28 });
-    expect([INSPECTOR_FROM_EM, INSPECTOR_FROM_EM * 16, INSPECTOR_QUERY]).toEqual([89.75, 1_436, "(min-width: 89.75em)"]);
+    expect(R).toEqual({ sideRem: 10, listLeastRem: 20, listVw: 32, listMostRem: 26, inspectorRem: 22, detailFloorRem: 28 });
+    expect([INSPECTOR_FROM_EM, INSPECTOR_FROM_EM * 16, INSPECTOR_QUERY]).toEqual([86, 1_376, "(min-width: 86em)"]);
     // The room, written out, with the list as wide as its clamp makes it in a window `em` wide: what is left to the detail, in em.
     const detail = (em: number): number => em - R.sideRem - Math.min(Math.max(R.listLeastRem, em * R.listVw / 100), R.listMostRem) - R.inspectorRem;
     // At the least width the list has reached its greatest, and the detail keeps exactly its floor.
@@ -418,12 +418,12 @@ describe("the plan's own cases", () => {
     expect(detail(INSPECTOR_FROM_EM)).toBe(R.detailFloorRem);
     // Every width under it leaves the detail less than its floor and every one from it leaves the floor or more: there is one threshold, and the list's clamp makes no second, so one query asks it.
     for (let px = 0; px <= 2_600; px += 1) expect(detail(px / 16) >= R.detailFloorRem, String(px)).toBe(px / 16 >= INSPECTOR_FROM_EM);
-    // In the window where the layout first has three columns the detail would keep 11 em, 176 px, beside it: the fault the floor is there for.
-    expect(detail(THREE_FROM_EM) * 16).toBe(176);
+    // In the window where the layout first has three columns the detail would keep 14.75 em, 236 px, beside it: the fault the floor is there for.
+    expect(detail(THREE_FROM_EM) * 16).toBe(236);
   });
 
   // The end-to-end desktop projects run in a window 1,440 CSS pixels wide
-  // (playwright.config.ts), 4 px over the floor's 1,436: their inspector's
+  // (playwright.config.ts), 64 px over the floor's 1,376: their inspector's
   // case finds the toggle and the fourth pane there. A change of a token, or
   // of a number of the room, that takes the offer from that window goes red
   // here by name, before a browser is started.
@@ -435,9 +435,9 @@ describe("the plan's own cases", () => {
     const fits = (px: number): boolean => px / 16 >= INSPECTOR_FROM_EM;
     expect([fits(width), width / 16 >= THREE_FROM_EM, inspectorOffered("three", "stream", fits(width)), inspectorOffered("three", "item", fits(width))]).toEqual([true, true, true, true]);
     const R = INSPECTOR_ROOM;
-    expect(width - (R.sideRem + R.listMostRem + R.inspectorRem) * 16).toBe(452);
+    expect(width - (R.sideRem + R.listMostRem + R.inspectorRem) * 16).toBe(512);
     // The clause the browser case adds: a window one pixel under the floor's is three columns still, and is offered none.
-    expect([1_435 / 16 >= THREE_FROM_EM, inspectorOffered("three", "stream", fits(1_435)), inspectorOffered("two", "stream", fits(900))]).toEqual([true, false, false]);
+    expect([1_375 / 16 >= THREE_FROM_EM, inspectorOffered("three", "stream", fits(1_375)), inspectorOffered("two", "stream", fits(900))]).toEqual([true, false, false]);
   });
 
   it("theOfferTakesTheLayoutTheRouteAndTheFit", () => {

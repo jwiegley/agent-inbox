@@ -12,50 +12,52 @@ import { readText } from "../support/node";
 type Theme = "light" | "dark";
 const THEMES: readonly Theme[] = ["light", "dark"];
 
-// The colours (2.1, as corrected on 2026-11-16): the token, its light value, its dark value.
+// The colours of the Agenda look (its plan, "The tokens of Agenda"; John's J113): the token, its light value, its dark value. They start from the mock-up he
+// chose; a control's boundary, the third surface, the attention's amber and the light danger are the plan's, each for a floor below.
 const COLOURS: readonly (readonly [string, string, string])[] = [
-  ["--bg", "#f5f1e8", "#0a0b0e"],
-  ["--surface", "#fbf8f2", "#101319"],
-  ["--raised", "#ffffff", "#171c25"],
-  ["--text", "#3a3225", "#e7dcc4"],
-  ["--text-strong", "#1e180d", "#fff5df"],
-  ["--text-muted", "#63563f", "#ad9d80"],
-  ["--line", "#d8cdb7", "rgb(246 181 69 / 0.22)"],
-  ["--line-strong", "#8b7a5b", "rgb(246 181 69 / 0.55)"],
-  ["--accent", "#7a4a05", "#f6b545"],
-  ["--accent-soft", "#e7dcc9", "rgb(246 181 69 / 0.14)"],
-  ["--on-accent", "#ffffff", "#0a0b0e"],
-  ["--attention", "#9a3c0a", "#ff8f5a"],
-  ["--danger", "#a51f30", "#ff7480"],
-  ["--on-danger", "#ffffff", "#0a0b0e"],
-  ["--ok", "#0b6350", "#62dcae"],
+  ["--bg", "#f5f5f2", "#15171a"],
+  ["--surface", "#ffffff", "#1b1e22"],
+  ["--raised", "#ffffff", "#1f2226"],
+  ["--text", "#16181d", "#e6e7e9"],
+  ["--text-strong", "#16181d", "#e6e7e9"],
+  ["--text-muted", "#5d6268", "#9aa0a6"],
+  ["--line", "#dadad4", "#2c3035"],
+  ["--line-strong", "#7f8388", "#7f858c"],
+  ["--accent", "#0b6b4f", "#5fd3a6"],
+  ["--accent-soft", "#e1efe9", "#1c3a30"],
+  ["--on-accent", "#ffffff", "#0f221b"],
+  ["--attention", "#8a4a00", "#f2b25c"],
+  ["--danger", "#ae251d", "#ff8a80"],
+  ["--on-danger", "#ffffff", "#15171a"],
+  ["--ok", "#0b6b4f", "#5fd3a6"],
   ["--info", "#1b5796", "#6cb9ff"],
   ["--working", "#62409b", "#c7a4ff"],
-  ["--pane-bg", "#f3f6f8", "#0b0d10"],
-  ["--pane-fg", "#1e180d", "#f1dfb8"],
-  ["--pane-sel", "#e7dcc9", "#4a3612"],
+  ["--pane-bg", "#f5f5f2", "#15171a"],
+  ["--pane-fg", "#16181d", "#e6e7e9"],
+  ["--pane-sel", "#cfe6dc", "#23493c"],
   ["--scrim", "rgb(0 0 0 / 0.45)", "rgb(0 0 0 / 0.45)"],
   ["--shadow", "rgb(0 0 0 / 0.3)", "rgb(0 0 0 / 0.3)"],
 ];
 
-// The rest (2.3, 2.4, 14), the same in both themes; --fs-display has two values by the width and is read apart. The type is by role and the density is
-// tokens since the Agenda look's stage 2, each at the value the sheets' literals had: the five sizes, the three line heights, a control's least side, a
-// row's least height and its inset, the kind's column, the foot band's one height, and a column of reading.
+// The rest, the same in both themes, at Agenda's values (the plan's stages 2 and 4). The type is by role: the one bundled family through the sheet of the
+// faces (`--face-ui` of fonts.css, which names it only where it came in time), the system's own monospace, five sizes and three line heights. The density
+// is tokens: a control's least side, which has a second value where the pointer is coarse and is read apart; a row's least height and its inset; the kind's
+// and the age's columns of a stream row; the foot band's one height; and a column of reading.
 const REST: Record<string, string> = {
-  "--font-ui": 'system-ui, -apple-system, "Segoe UI", sans-serif',
+  "--font-ui": "var(--face-ui)",
   "--font-read": "var(--font-ui)",
   "--font-mono": "ui-monospace, Menlo, Consolas, monospace",
-  "--fs-meta": "0.8125rem", "--fs-ui": "0.9375rem", "--fs-read": "1rem", "--fs-title": "1.125rem",
+  "--fs-meta": "0.8125rem", "--fs-ui": "0.9375rem", "--fs-read": "1rem", "--fs-title": "1.25rem", "--fs-display": "1.25rem",
   "--lh-tight": "1.3", "--lh-ui": "1.45", "--lh-read": "1.55",
-  "--control-min": "2.75rem", "--row-min": "4rem", "--row-pad-block": "var(--s-4)", "--row-pad-inline": "var(--s-5)", "--col-kind": "6.5rem", "--band-h": "4.125rem",
+  "--row-min": "3rem", "--row-pad-block": "var(--s-3)", "--row-pad-inline": "var(--s-5)", "--col-kind": "5rem", "--col-age": "2.5rem", "--band-h": "4.125rem",
   "--s-1": "0.125rem", "--s-2": "0.25rem", "--s-3": "0.375rem", "--s-4": "0.5rem",
   "--s-5": "0.75rem", "--s-6": "1rem", "--s-7": "1.25rem", "--s-8": "1.5rem",
-  "--r-1": "0.375rem", "--r-2": "0.5rem", "--r-3": "0.75rem", "--r-4": "1rem", "--r-pill": "62rem",
+  "--r-1": "0.125rem", "--r-2": "0.1875rem", "--r-3": "0.25rem", "--r-4": "0.375rem", "--r-pill": "62rem",
   "--shadow-pop": "0 0.5rem 1.5rem var(--shadow)",
   "--shadow-sheet": "0 -0.5rem 1.5rem var(--shadow)",
   "--z-sticky": "10", "--z-bar": "20", "--z-pill": "30", "--z-menu": "40",
   "--z-scrim": "50", "--z-sheet": "51", "--z-notice": "60", "--z-cover": "100",
-  "--w-rail": "4.75rem", "--w-side": "13.75rem", "--w-list": "clamp(20rem, 32vw, 26rem)", "--w-inspector": "22rem", "--measure": "46rem",
+  "--w-rail": "4.75rem", "--w-side": "10rem", "--w-list": "clamp(20rem, 32vw, 26rem)", "--w-inspector": "22rem", "--measure": "36rem",
   "--t-1": "100ms", "--t-2": "180ms", "--ease": "cubic-bezier(0.2, 0.8, 0.2, 1)", "--t-wait": "400ms",
 };
 
@@ -140,9 +142,12 @@ describe("the tokens (2, 10.1)", () => {
   it("everyTokenOfTheAddendumIsThereWithItsValue", () => {
     for (const [name, light, dark] of COLOURS) expect([name, t.light[name], t.dark[name]]).toEqual([name, light, dark]);
     for (const [name, value] of Object.entries(REST)) expect([name, t.light[name], t.dark[name]]).toEqual([name, value, value]);
-    expect(decl(css, ":root", "--fs-display")).toBe("1.1875rem");
-    expect(decl(css, ":root", "--fs-display", "(min-width: 43.75em)")).toBe("1.375rem");
-    expect(Object.keys(t.light).sort()).toEqual([...COLOURS.map((r) => r[0]), ...Object.keys(REST), "--fs-display", ...(t.form === "B" ? ["--glow-nav", "--glow-text"] : [])].sort());
+    // A control's least side by the pointer (the plan's stage 4): 1.75rem under a pointer that is fine, a mouse's, and 2.75rem, 44 CSS pixels, under one that
+    // is coarse, a finger's. It is the one token with a second value, and the one media query of the sheet.
+    expect(decl(css, ":root", "--control-min")).toBe("1.75rem");
+    expect(decl(css, ":root", "--control-min", "(pointer: coarse)")).toBe("2.75rem");
+    expect(rules(css).filter((rule) => rule.media !== null).map((rule) => [rule.selector, rule.media, rule.decls])).toEqual([[":root", "(pointer: coarse)", { "--control-min": "2.75rem" }]]);
+    expect(Object.keys(t.light).sort()).toEqual([...COLOURS.map((r) => r[0]), ...Object.keys(REST), "--control-min", ...(t.form === "B" ? ["--glow-nav", "--glow-text"] : [])].sort());
     expect(Object.keys(t.dark).sort()).toEqual(Object.keys(t.light).sort());
   });
 

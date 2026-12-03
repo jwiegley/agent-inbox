@@ -180,7 +180,7 @@ time {
 .nav {
   grid-area: nav;
   display: flex;
-  background-color: var(--surface);
+  background-color: var(--bg);
   border-top: 1px solid var(--line);
   padding-bottom: env(safe-area-inset-bottom);
   z-index: var(--z-bar);
@@ -235,11 +235,11 @@ time {
 }
 
 /* The current root's entry: the soft fill, the stronger text and, so that it
-   is not told by colour alone, a ring inside its edge; in dark, the glow. */
+   is not told by colour alone, the heavier weight. */
 .nav-entry[aria-current="page"] {
   background-color: var(--accent-soft);
   color: var(--text-strong);
-  box-shadow: inset 0 0 0 1px var(--line-strong), 0 0 0.875rem -0.375rem light-dark(transparent, var(--accent));
+  font-weight: 600;
 }
 
 /* In the bar and the rail a count sits at its icon's upper right, and a click
@@ -338,6 +338,7 @@ time {
   grid-template: "main" minmax(0, 1fr) "nav" auto / minmax(0, 1fr);
   --inset-b: 0px;
   --inset-band: 0px;
+  --ground: var(--bg);
 }
 
 /* A pane: a column whose bar and pinned parts keep their height, and whose
@@ -393,6 +394,22 @@ time {
    cut or moved by it (seen in three engines, 2026-12-02). */
 .col--detail {
   container: detail / inline-size;
+}
+
+/* The grounds: the navigation, the list and the sidebar stand on the page's
+   ground, and the detail, where he reads, on the surface. A part that is
+   pinned over what scrolls in a pane takes that pane's ground by --ground
+   (a bar, a run's heading, a table's head, the foot band), and so does
+   whatever else must cover what is under it. A sheet and a menu are on the
+   raised ground wherever they hang from. */
+.col--detail {
+  --ground: var(--surface);
+  background-color: var(--ground);
+}
+
+.sheet,
+.menu {
+  --ground: var(--raised);
 }
 
 .col--list > .bar {
@@ -496,7 +513,7 @@ time {
 }
 
 .freshness-room > .freshness {
-  background-color: var(--bg);
+  background-color: var(--ground);
 }
 
 /* The part that is laid over the scroller's top: it has no height, so a
@@ -513,7 +530,7 @@ time {
 }
 
 .laid-over > .failed {
-  background-color: var(--bg);
+  background-color: var(--ground);
   border-bottom: 1px solid var(--line);
 }
 
@@ -534,7 +551,7 @@ time {
   align-items: center;
   gap: var(--s-4);
   min-height: 3rem;
-  background-color: var(--surface);
+  background-color: var(--ground);
   border-bottom: 1px solid var(--line);
   padding-top: env(safe-area-inset-top);
   padding-inline: max(var(--s-5), env(safe-area-inset-left)) max(var(--s-5), env(safe-area-inset-right));
@@ -575,10 +592,9 @@ time {
   line-height: var(--lh-tight);
 }
 
-/* The glow is behind the name, and in dark alone. */
+/* The name, at the heading's own size. */
 .root-title .display {
   font-size: var(--fs-display);
-  text-shadow: 0 0 0.625rem light-dark(transparent, color-mix(in srgb, var(--accent) 45%, transparent));
 }
 
 .root-title-rest {
@@ -665,7 +681,7 @@ time {
 
   .col--list {
     grid-area: list;
-    background-color: var(--surface);
+    background-color: var(--bg);
     border-inline-end: 1px solid var(--line);
   }
 
@@ -680,7 +696,7 @@ time {
   }
 
   .col--list > .failed {
-    background-color: var(--surface);
+    background-color: var(--bg);
   }
 
   /* The detail's last part is the foot band, which takes the bottom inset
@@ -702,7 +718,7 @@ time {
 
   .col--side {
     grid-area: side;
-    background-color: var(--surface);
+    background-color: var(--bg);
     border-inline-end: 1px solid var(--line);
   }
 
@@ -738,7 +754,11 @@ time {
 
 /* A button (4.1): every act. A fill, a boundary and a label, at least 2.75rem
    each way; where it has an icon, the icon is before the label. A label
-   wraps and is never cut: nothing here holds one to a line. */
+   wraps and is never cut: nothing here holds one to a line. Since the Agenda
+   look the least side is --control-min, which follows the pointer, and the
+   padding is small enough that a button of one line is exactly that tall
+   with either pointer: a room kept for a control at --control-min must not
+   grow when a button comes into it. */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -746,7 +766,7 @@ time {
   gap: var(--s-4);
   min-height: var(--control-min);
   min-width: var(--control-min);
-  padding: var(--s-4) var(--s-5);
+  padding: var(--s-1) var(--s-5);
   font-size: var(--fs-ui);
   font-weight: 600;
   line-height: var(--lh-ui);
@@ -1572,7 +1592,7 @@ time {
   height: var(--band-h);
   padding-bottom: var(--inset-band);
   border-top: 1px solid var(--line);
-  background-color: var(--bg);
+  background-color: var(--ground);
   overflow: hidden;
 }
 
@@ -1591,7 +1611,7 @@ time {
   box-sizing: border-box;
   max-height: 100%;
   z-index: 1;
-  background-color: var(--bg);
+  background-color: var(--ground);
 }
 
 /* The line names what was sent: up to two lines of it, beside the button. */
@@ -1629,6 +1649,13 @@ time {
 }
 
 .strip progress::-webkit-progress-value {
+  background-color: var(--accent);
+}
+
+/* Firefox names the value by a pseudo-element of its own, and with no rule
+   for it draws the value in a blue of its own, which is 2.2:1 on the dark
+   track (seen in Firefox, 2026-12-02). */
+.strip progress::-moz-progress-bar {
   background-color: var(--accent);
 }
 
@@ -1889,9 +1916,12 @@ time {
   box-shadow: inset 3px 0 0 var(--attention);
 }
 
-/* The selected row: the soft fill; its control says that it is the current one. */
+/* The selected row: the surface, which is the ground of the detail that
+   shows it, and the accent's bar at its start, in the place of a blocking
+   row's; its control says that it is the current one. */
 .row[data-selected="true"] {
-  background-color: var(--accent-soft);
+  background-color: var(--surface);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 
 /* A dimmed row: every text of it muted, a mark in its tone among them. This
@@ -1920,7 +1950,7 @@ time {
   position: sticky;
   top: 0;
   z-index: var(--z-sticky);
-  background-color: var(--surface);
+  background-color: var(--ground);
   padding: var(--s-3) var(--s-5);
 }
 
@@ -1956,7 +1986,7 @@ time {
   top: 0;
   z-index: var(--z-sticky);
   padding: 0;
-  background-color: var(--surface);
+  background-color: var(--ground);
   text-align: start;
   font-size: var(--fs-meta);
   font-weight: 600;
@@ -2260,11 +2290,12 @@ kbd {
     background-color: transparent;
   }
 
-  /* A row pressed down takes the selection's fill, whole, for the press: it
-     is the row that the press opens. Its control keeps no fill and no ring
-     of its own, under the pointer or pressed by a key. */
+  /* A row pressed down takes the selection's ground and bar, whole, for the
+     press: it is the row that the press opens. Its control keeps no fill and
+     no ring of its own, under the pointer or pressed by a key. */
   .row:has(> .btn--row:active:not(:disabled)) {
-    background-color: var(--accent-soft);
+    background-color: var(--surface);
+    box-shadow: inset 3px 0 0 var(--accent);
   }
 
   .row > .btn--row:active {

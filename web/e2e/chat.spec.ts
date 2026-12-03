@@ -385,9 +385,10 @@ test("aLongLineGrowsTheComposerAndIsCutNowhere", async ({ fresh }, info) => {
   await expect(composer).toHaveAttribute("rows", "1");
   const one = await shown();
   try {
-    // A line that wraps at a phone's width, and at any width once it is said four times.
+    // A line that wraps at a phone's width, and at any width once it is said twice: the composer is no wider than a column of reading
+    // (--measure, 36rem in the Agenda look), in which the line said four times would be the field's six rows whole.
     const line = "Reply with the single word PONG and nothing else, and say nothing more than that. ";
-    await composer.fill(info.project.name.endsWith("-phone") ? line.trim() : line.repeat(4).trim());
+    await composer.fill(info.project.name.endsWith("-phone") ? line.trim() : line.repeat(2).trim());
     await expect.poll(async () => (await shown()).rows, "the rows of a line that wraps").toBeGreaterThan(1);
     const wrapped = await shown();
     expect([wrapped.rows < 6, wrapped.cut, wrapped.height > one.height], "a wrapped line is whole, on rows of its own: " + JSON.stringify(wrapped)).toEqual([true, false, true]);
