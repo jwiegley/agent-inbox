@@ -22,7 +22,8 @@
 // is when the screen that holds the button goes.
 //
 // The button and the question are each a function of its props that calls no
-// hook (Reload, ReloadConfirm); the hooks are ReloadButton's alone. The
+// hook (Reload, ReloadConfirm); the hooks are useReload's, which ReloadButton
+// and the freshness line's own control (ui/FreshnessLine.tsx) stand on. The
 // record is keyed on the app, whose watch it is: one for the page, whatever
 // pairing is in force.
 import type { VNode } from "preact";
@@ -71,6 +72,47 @@ export function ReloadConfirm({ asked, opener, onConfirm, onCancel }: ReloadConf
   return Confirmation({ question: asked.question, action: asked.action, ids: IDS, waits: asked.waits, opener, onConfirm, onCancel });
 }
 
+// John's Reload from one control of the page, over the app's watch of
+// updates: the press, and the question to draw beside the control, null for
+// none. Health's button, Settings' and the
+// freshness line's `Update ready` are each one such control, and two of them
+// stand on the page at once, the line's beside either of the others: the
+// question is the watch's, one for the page, and is drawn by the control
+// whose press asked it, and by no other, so that it stands once, over the
+// button that asked, with that button's wait before its act.
+export function useReload(app: InboxApp, hidden: boolean, now: () => number): { reload: (pressed: EventTarget | null) => void; question: VNode | null } {
+  // John's Reload and its question, over the app's watch of updates.
+  const asked = useMemo(() => new ReloadAsked(app.update, now), [app, now]);
+  // The question goes with the screen that holds the button, and under the root's cover.
+  useEffect(() => () => asked.letGo(), [asked]);
+  useEffect(() => {
+    if (hidden) asked.letGo();
+  }, [asked, hidden]);
+  // The button that asked last, for the question to give the focus back to.
+  const opener = useRef<HTMLElement | null>(null);
+  // Whether the question that stands is this control's own: its press asked it.
+  const own = useRef(false);
+
+  // An open and a close of the question draw the button's place again.
+  if (!signalOf(app.update.asking).value) own.current = false;
+  const standing = asked.drawn(hidden);
+  const question = own.current ? standing : null;
+
+  // It is drawn again once the wait of the question's act has had its time: each drawing sets the timer anew (the look's one hook).
+  useSettled(() => asked.waitsFor());
+
+  const reload = (pressed: EventTarget | null): void => {
+    opener.current = pressed instanceof HTMLElement ? pressed : null;
+    // Said before the watch is asked: the question opens in this press, and the drawing it begins reads whose it is.
+    own.current = true;
+    asked.ask();
+  };
+  return {
+    reload,
+    question: question === null ? null : <ReloadConfirm asked={question} opener={opener.current} onConfirm={() => void asked.confirm()} onCancel={() => asked.cancel()} />,
+  };
+}
+
 export interface ReloadButtonProps {
   app: InboxApp;
   // Whether the page is hidden, and the root covered (the addendum, 4.15): no sheet stands over the screen meanwhile.
@@ -82,31 +124,11 @@ export interface ReloadButtonProps {
 }
 
 export function ReloadButton({ app, hidden, now, testid }: ReloadButtonProps): VNode {
-  // John's Reload and its question, over the app's watch of updates.
-  const asked = useMemo(() => new ReloadAsked(app.update, now), [app, now]);
-  // The question goes with the screen that holds the button, and under the root's cover.
-  useEffect(() => () => asked.letGo(), [asked]);
-  useEffect(() => {
-    if (hidden) asked.letGo();
-  }, [asked, hidden]);
-  // The button that asked last, for the question to give the focus back to.
-  const opener = useRef<HTMLElement | null>(null);
-
-  // An open and a close of the question draw the button's place again.
-  void signalOf(app.update.asking).value;
-  const question = asked.drawn(hidden);
-
-  // It is drawn again once the wait of the question's act has had its time: each drawing sets the timer anew (the look's one hook).
-  useSettled(() => asked.waitsFor());
-
-  const reload = (pressed: EventTarget | null): void => {
-    opener.current = pressed instanceof HTMLElement ? pressed : null;
-    asked.ask();
-  };
+  const { reload, question } = useReload(app, hidden, now);
   return (
     <>
       <Reload testid={testid} offered={updateIsReady(signalOf(app.update.state).value)} busy={signalOf(app.update.busy).value} onReload={reload} />
-      {question !== null && <ReloadConfirm asked={question} opener={opener.current} onConfirm={() => void asked.confirm()} onCancel={() => asked.cancel()} />}
+      {question}
     </>
   );
 }

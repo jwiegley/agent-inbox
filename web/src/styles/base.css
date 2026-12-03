@@ -436,8 +436,9 @@ time {
 }
 
 .col--list > .freshness {
-  grid-row: 2;
+  grid-area: 2 / 1;
   white-space: nowrap;
+  margin-inline-end: calc(6.5rem + max(var(--s-5), env(safe-area-inset-right)));
 }
 
 /* The list's head is one line always: a second line of the heading or of
@@ -524,8 +525,10 @@ time {
    and then lies over what stands under it, on the pane's own ground, and
    takes the pointer there as the control it is; it takes nothing from the
    scroller. Its layer is over what scrolls, and under a bar and the menu
-   that hangs from one. */
+   that hangs from one. The room is what the update's control is placed in,
+   at its end (.freshness-update, below). */
 .freshness-room {
+  position: relative;
   flex: none;
   height: var(--control-min);
   z-index: var(--z-sticky);
@@ -533,6 +536,7 @@ time {
 
 .freshness-room > .freshness {
   background-color: var(--ground);
+  margin-inline-end: calc(6.5rem + max(var(--s-5), env(safe-area-inset-right)));
 }
 
 /* The part that is laid over the scroller's top: it has no height, so a
@@ -674,6 +678,42 @@ time {
 /* The alarms' segment. */
 .freshness-seg[data-kind="alarm"] {
   color: var(--danger);
+}
+
+/* The update's control (the design, 9.3; the owner's ruling of 2026-12-03:
+   nothing under his pointer changes without his own act): `Update ready`, a
+   button at the end of the freshness line, in the list's pane and in the
+   line's room over a detail. Its place is kept free always: the line, which
+   is the control that opens Health, ends before it by the button's width
+   and the pane's own inset, whether an update is ready or not, so the
+   button comes to a place where no control stood and no word of the line,
+   and nothing is moved by its coming or its going (the margin is the
+   line's own, in each of those two rules above). It is one width
+   whatever the face, and a control's least height, which is the line's
+   own: so it adds nothing to the height of the list's head or of the
+   room. In the list's pane it stands in the line's own cell of the grid, at
+   its end, which the line and it both name: a part that named the row
+   alone would be given a column of its own beside one that names the cell.
+   In the room it is laid at the room's end, the room being what it is
+   placed in. */
+.freshness-update {
+  width: 6.5rem;
+  padding: 0 var(--s-2);
+  font-size: var(--fs-meta);
+  white-space: nowrap;
+}
+
+.col--list > .freshness-update {
+  grid-area: 2 / 1;
+  justify-self: end;
+  align-self: center;
+  margin-inline-end: max(var(--s-5), env(safe-area-inset-right));
+}
+
+.freshness-room > .freshness-update {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: max(var(--s-5), env(safe-area-inset-right));
 }
 
 /* The line in a bar's end (J116, the owner's ruling of 2026-12-02: on an

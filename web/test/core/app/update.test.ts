@@ -1,6 +1,8 @@
 // Updates (the design, 9.3 and 7.8): a page learns of one from the bundle
-// that health names, and reloads by itself only when nothing is to lose, at
-// most once for a bundle. The tests under the plan's names are the plan's
+// that health names, and reloads by itself only when nothing is to lose and
+// John cannot have a pointer on it (his ruling of 2026-12-03), at most once
+// for a bundle. The tabs of the tests written before that ruling are tabs he
+// is away from (`away`), as a hidden tab is. The tests under the plan's names are the plan's
 // own, of its Task 16; the others are the pre-flight ruling F15's (the wait
 // `busy`, the takeover awaited before either reload) and this client's. W7's
 // Task 29 added the page whose registration failed and the takeover that
@@ -141,6 +143,8 @@ let lose: LoseInputs;
 let positron: boolean;
 let letter: boolean;
 let reloads: number;
+// Whether John cannot have a pointer on the page: it is hidden, or was only just shown. A test says otherwise.
+let away: boolean;
 let faults: unknown[];
 // The record of the bundle the browser reloaded for, and what its read and its write reject with.
 let kept: { value: string | null; sets: number; getFails: Error | null; setFails: Error | null };
@@ -182,6 +186,7 @@ function make(port: WorkerPort | null): UpdateWatch {
       return lose;
     },
     drops: () => reloadDrop({ positron, letter }),
+    unseen: () => away,
     reload: () => {
       reloads += 1;
     },
@@ -210,6 +215,7 @@ beforeEach(() => {
   positron = false;
   letter = false;
   reloads = 0;
+  away = true;
   faults = [];
   kept = { value: null, sets: 0, getFails: null, setFails: null };
   asked = 0;
@@ -653,6 +659,129 @@ describe("a tab that reloads by itself (9.3, 7.8)", () => {
 // The re-reviewers' probe of two tabs (E1): the registration is the
 // browser's, so a worker that comes to wait is told to every tab of it, and
 // one that takes over changes every tab's controller.
+// John's ruling of 2026-12-03: "If there is a button under my cursor, there
+// should never, ever, be any way in which the content under that cursor can
+// change without me explicitly changing it." A reload draws the page anew,
+// so a tab reloads by itself only while he cannot have a pointer on it:
+// hidden, or only just shown (app/unseen.ts). Until this ruling a tab on the
+// stream's root reloaded once under his eyes.
+describe("a page John may have a pointer on reloads for nothing by itself (his ruling of 2026-12-03)", () => {
+  it("aPageThatIsShownReloadsAtNoneOfItsMomentsAndAsksNothing", async () => {
+    away = false;
+    await watch.heard(NEW);
+    worker.waits = true; await worker.fireWaiting(); await worker.fireControllerChange(); await worker.fireBoth();
+    await watch.heard(NEW); await watch.moment();
+    // Nothing was asked of the tab, of the record or of the worker that waits: the line reads `Update ready`, and the reload is his press.
+    expect([reloads, asked, kept.value, kept.sets, worker.activations, watch.state.get()]).toEqual([0, 0, null, 0, 0, "ready"]);
+    await watch.reloadAsked();
+    expect([reloads, worker.named]).toEqual([1, [NEW]]);
+  });
+
+  it("without a worker a page that is shown does not reload when the bundle is heard, and does at its next moment once it is hidden", async () => {
+    watch.stop(); watch = make(null);
+    away = false;
+    await watch.heard(NEW); await watch.heard(NEW); await watch.moment();
+    expect([reloads, asked, kept.value, watch.state.get()]).toEqual([0, 0, null, "ready"]);
+    away = true; await watch.moment();
+    expect([reloads, kept.value]).toEqual([1, NEW]);
+  });
+
+  it("aHiddenTabReloadsAtAMomentOfItsOwnUnderTheWorkerItHas", async () => {
+    // The worker has been asked to look, and none has come to wait: the page's own moment does not wait for it.
+    await watch.heard(NEW);
+    expect([reloads, worker.updates, worker.waits]).toEqual([0, 1, false]);
+    await watch.moment();
+    expect([reloads, kept.value, worker.activations]).toEqual([1, NEW, 0]);
+  });
+
+  // A takeover can take seconds, and in Chromium as long as the old worker is kept from idling, which a hidden
+  // page's own looks do (seen 2026-12-03: a hidden tab whose takeover outlasted its wait was never loaded again).
+  // The worker the page has answers the load with the network's index, and the new page lets its own worker in.
+  it("aMomentOfThePagesOwnAsksNoWorkerToTakeOverThoughOneWaits", async () => {
+    away = false; await watch.heard(NEW); worker.waits = true; await worker.fireWaiting();
+    expect(reloads).toBe(0);
+    away = true; worker.held = true; worker.stays = true;
+    await watch.moment();
+    expect([reloads, worker.named, worker.waits, kept.value]).toEqual([1, [], true, NEW]);
+  });
+
+  it("each thing to lose keeps a hidden tab from reloading at its own moment, and it reloads at the moment after that is gone", async () => {
+    await watch.heard(NEW);
+    for (const one of [{ sheetOpen: true }, { holdRunning: true }, { composerHasText: true }, { outboxEmpty: false }]) {
+      lose = { ...clean, ...one }; await watch.moment();
+      expect([reloads, kept.value], JSON.stringify(one)).toEqual([0, null]);
+    }
+    // The hold ran out, the outbox emptied: the page's next look while it is hidden is the tab's moment.
+    lose = clean; await watch.moment();
+    expect([reloads, kept.value]).toEqual([1, NEW]);
+  });
+
+  it("a moment before any bundle was heard, while the page is current, and once the watch has stopped, reloads nothing", async () => {
+    await watch.moment();
+    await watch.heard(OWN); await watch.moment();
+    expect([reloads, asked]).toEqual([0, 0]);
+    await watch.heard(NEW); watch.stop(); await watch.moment();
+    expect([reloads, asked]).toEqual([0, 0]);
+  });
+
+  it("aTabThatIsShownWhileItsTestIsOnItsWayDoesNotReload", async () => {
+    // At each wait of the test: what it has to lose, the record's read, the record's write, and what it has to lose asked last.
+    for (const step of [{ dep: "loses", nth: 1 }, { dep: "get", nth: 1 }, { dep: "set", nth: 1 }, { dep: "loses", nth: 2 }] as const) {
+      watch.stop(); worker = new FakeWorker(); watch = make(worker);
+      away = true; reloads = 0; kept = { value: null, sets: 0, getFails: null, setFails: null }; calls = { loses: 0, get: 0, set: 0 }; waiting = [];
+      await watch.heard(NEW);
+      holdAt = step;
+      const moment = watch.moment(); await settle();
+      expect(waiting.length, JSON.stringify(step)).toBe(1);
+      // John comes back to the page while the test waits.
+      away = false; await pass(); await moment;
+      expect(reloads, JSON.stringify(step)).toBe(0);
+      holdAt = null;
+    }
+  });
+
+  it("a takeover at a worker's moment that outlasts the moment after a showing leaves the page as it is", async () => {
+    await watch.heard(NEW); worker.waits = true; worker.held = true;
+    const moment = worker.fireWaiting(); await settle();
+    away = false; await worker.letGo(); await moment;
+    expect([reloads, kept.value, watch.state.get()]).toEqual([0, null, "ready"]);
+  });
+
+  it("aPageKeptFromTheReloadAfterItWroteTheRecordIsNotHeldBackByItsOwnRecord", async () => {
+    await watch.heard(NEW);
+    holdAt = { dep: "loses", nth: 2 };
+    const moment = watch.moment(); await settle();
+    away = false; await pass(); await moment;
+    // The record was written, and the page did not reload: it has not left, and its next moment while he is away reloads it.
+    expect([reloads, kept.value, kept.sets]).toEqual([0, NEW, 1]);
+    holdAt = null; away = true; await watch.moment();
+    expect([reloads, kept.sets]).toEqual([1, 2]);
+  });
+
+  it("another page's record still holds a hidden tab back", async () => {
+    kept.value = NEW; await watch.heard(NEW); await watch.moment();
+    expect([reloads, kept.sets]).toEqual([0, 0]);
+  });
+
+  it("where it cannot be told whether he is at the page, nothing reloads by itself, and the fault is handed on", async () => {
+    const unknown = new Error("no visibility");
+    watch.stop();
+    watch = new UpdateWatch({ ownBundle: OWN, worker: null, loses: () => Promise.resolve(clean), drops: () => null,
+      unseen: () => {
+        throw unknown;
+      },
+      reload: () => {
+        reloads += 1;
+      },
+      reloadedFor: { get: () => Promise.resolve(null), set: () => Promise.resolve() },
+      onFault: (error) => {
+        faults.push(error);
+      } });
+    await watch.heard(NEW);
+    expect([reloads, faults]).toEqual([0, [unknown]]);
+  });
+});
+
 describe("two tabs over one registration (7.8)", () => {
   class Registration {
     waits = false;
@@ -719,6 +848,7 @@ describe("two tabs over one registration (7.8)", () => {
       worker: registration.port(name),
       loses: () => Promise.resolve(loses()),
       drops: () => null,
+      unseen: () => true,
       reload: () => {
         count += 1;
       },
@@ -1039,7 +1169,7 @@ describe("the watch's end, and its listeners", () => {
   });
 
   it("a watch made without onFault goes on all the same", async () => {
-    const bare = new UpdateWatch({ ownBundle: OWN, worker, loses: () => Promise.reject(new Error("unread")), drops: () => null,
+    const bare = new UpdateWatch({ ownBundle: OWN, worker, loses: () => Promise.reject(new Error("unread")), drops: () => null, unseen: () => true,
       reload: () => {
         reloads += 1;
       },

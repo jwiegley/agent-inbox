@@ -773,7 +773,7 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   // pairing screen, which places it there. In the frame it is the control
   // that opens Health; on a pairing screen, which can stand over a paired
   // page too, it opens nothing.
-  const freshness = phase !== "starting" && <FreshnessLine app={app} now={now} timeZone={timeZone} onOpen={framed ? openHealth : undefined} />;
+  const freshness = phase !== "starting" && <FreshnessLine app={app} now={now} timeZone={timeZone} onOpen={framed ? openHealth : undefined} hidden={covered.value} />;
   // A pairing that failed on a paired page leaves the page as it was, with
   // the failure's line pinned in the list, where the frame places it: the
   // root's grid has no place for a line of its own.

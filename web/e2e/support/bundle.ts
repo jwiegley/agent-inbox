@@ -17,7 +17,7 @@ import { readEnv } from "./env";
 import { readyWithin } from "./worker";
 
 // The build's list, which names its bundle, and the client's own build.
-const LIST = "build.json";
+export const LIST = "build.json";
 const DIST = join(webRoot, "dist");
 // The second bundle's directory under the run's state directory, and the same while it is being made.
 const SECOND = "web-second";
@@ -207,12 +207,21 @@ async function standing(within: number): Promise<Standing> {
 // made meanwhile was seen never to end there: the load was handed to the old
 // worker as the browser stopped it for the new one (2026-11-22, Chromium of
 // Playwright 1.64.1, traced by the DevTools' own worker events).
-export async function backToFirstBundle(page: Page): Promise<void> {
+//
+// With `to`, the first of the two loads is a navigation to that path of the
+// client, and no reload: for a page that the caller took off the client
+// first, to a document of the origin that runs nothing of it (LIST's own),
+// so that no look, no sync and no load of the page's own making runs beside
+// this helper's. A hidden page looks at hera's build list and may reload by
+// itself for the bundle it names (src/core/app/inboxApp.ts), which the
+// first bundle served again is to a page of the other.
+export async function backToFirstBundle(page: Page, to?: string): Promise<void> {
   await serveFirstBundle();
   const first = readEnv().bundle;
   const workers = await page.evaluate(unregistered);
   await paced(page);
-  await page.reload();
+  if (to === undefined) await page.reload();
+  else await page.goto(to);
   if (workers > 0) {
     expect(await page.evaluate(controlled), "no worker controls the page that was loaded with every registration removed").toBe(false);
     expect(await page.evaluate(readyWithin, WORKER_WAIT_MS), "the first bundle's worker became active for the page").toBe(true);

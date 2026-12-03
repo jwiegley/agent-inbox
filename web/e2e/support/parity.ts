@@ -411,10 +411,14 @@ export const SCANNER_SILENT = "Scanner silent " + String(SILENT_S / 60) + " min"
 
 // The freshness line's words, whole: the line's own text, or, where a bar
 // holds its dot and one word, on an item's page and a chat's in one column
-// (J116), the name it has there, which is the whole line.
+// (J116), the name it has there, which is the whole line. Where the update's
+// control stands beside the line (`Update ready`, a button at the line's
+// end since 2026-12-03, in whose favour the line leaves that segment out),
+// its words follow the line's after a joint, as the segment's did.
 export async function freshnessWords(page: Page): Promise<string> {
-  const line = page.getByTestId("freshness");
-  return (await line.getAttribute("aria-label")) ?? (await line.textContent()) ?? "";
+  const line = page.getByTestId("freshness"), update = page.getByTestId("freshness-update");
+  const words = (await line.getAttribute("aria-label")) ?? (await line.textContent()) ?? "";
+  return (await update.count()) === 0 ? words : words + " \u00B7 " + ((await update.textContent()) ?? "");
 }
 
 // The freshness line of `page` under one state of the connection, for a case

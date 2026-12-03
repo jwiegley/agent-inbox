@@ -152,6 +152,35 @@ export function watchInput(target: { addEventListener: (type: string, listener: 
   for (const type of INPUT_EVENTS) target.addEventListener(type, noted, { capture: true, passive: true });
 }
 
+// Every event of the document that says John is at the page (his ruling of
+// 2026-12-03; core/app/unseen.ts): those of INPUT_EVENTS, and a pointer that
+// only moves, a wheel and a touch that begins, none of which is input to
+// presence. From the first of them after a hidden page was shown the page
+// reloads for nothing by itself.
+const EVERY_INPUT: readonly string[] = [...INPUT_EVENTS, "pointermove", "wheel", "touchstart"];
+
+// Calls `noted` at each event of `target`, the document, that says John is
+// at the page, as each is captured, and passively.
+export function watchEveryInput(target: { addEventListener: (type: string, listener: () => void, options: { capture: boolean; passive: boolean }) => void }, noted: () => void): void {
+  for (const type of EVERY_INPUT) target.addEventListener(type, noted, { capture: true, passive: true });
+}
+
+// The media query that holds where the first pointer of the device is one that rests on what it points at: a mouse, and no finger.
+const RESTING_POINTER = "(hover: hover) and (pointer: fine)";
+
+// Whether a pointer rests on the page now, as far as the browser says: the
+// device's first pointer is one that hovers, and an element of the page is
+// under it. A phone's page has none, whatever it last touched: a finger
+// leaves `:hover` on what it tapped, and is no longer there. A window that
+// answers no media query, and a document that cannot be asked, has none.
+export function pointerRests(win: { matchMedia?: (query: string) => { matches: boolean } }, doc: { querySelector: (selector: string) => unknown }): boolean {
+  try {
+    return win.matchMedia?.(RESTING_POINTER).matches === true && doc.querySelector(":hover") !== null;
+  } catch {
+    return false;
+  }
+}
+
 // The media query that holds in a window of the display mode the manifest asks for.
 const STANDALONE = "(display-mode: standalone)";
 
