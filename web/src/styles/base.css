@@ -261,7 +261,7 @@ time {
 
 /* From 700: a rail at the page's side, the mark above the entries. A keyboard
    takes nothing of a rail, so it stays. */
-@media (min-width: 700px) {
+@media (min-width: 43.75em) {
   .nav {
     flex-direction: column;
     border-top: 0;
@@ -295,7 +295,7 @@ time {
 
 /* From 1,100: the head of the sidebar. The brand has its name, and an entry
    is one line: the icon, the label, and the count as its last cell. */
-@media (min-width: 1100px) {
+@media (min-width: 68.75em) {
   .nav-brand {
     justify-content: flex-start;
     gap: var(--s-4);
@@ -387,6 +387,17 @@ time {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto minmax(0, 1fr) auto;
+  container: list / inline-size;
+}
+
+/* The detail's pane, and the list's above, are containers by their names:
+   what stands in a pane is laid out by the pane's own width, which is not
+   the window's (a detail beside a list is narrower than a phone at a window
+   of 700), by `@container list` and `@container detail` in rem. A sheet is
+   in the top layer and a menu is anchored inside its pane, so neither is
+   cut or moved by it (seen in three engines, 2026-12-02). */
+.col--detail {
+  container: detail / inline-size;
 }
 
 .col--list > .bar {
@@ -650,7 +661,7 @@ time {
 
 /* From 700: the rail, the list and the detail, side by side. A rail takes
    nothing of the foot, so what is pinned there adds the inset. */
-@media (min-width: 700px) {
+@media (min-width: 43.75em) {
   .app {
     grid-template: "nav list detail" minmax(0, 1fr) / var(--w-rail) var(--w-list) minmax(0, 1fr);
     --inset-b: env(safe-area-inset-bottom);
@@ -689,7 +700,7 @@ time {
 }
 
 /* From 1,100: the sidebar's column is the navigation over the pane sidebar. */
-@media (min-width: 1100px) {
+@media (min-width: 68.75em) {
   .app {
     grid-template: "nav list detail" auto "side list detail" minmax(0, 1fr) / var(--w-side) var(--w-list) minmax(0, 1fr);
   }
@@ -713,7 +724,7 @@ time {
    navigation, rail or sidebar's head, nor the pane under it is drawn. The
    list keeps its width, and the detail takes what is freed. Under 700 the
    root never says so, and the bar at the foot stands. */
-@media (min-width: 700px) {
+@media (min-width: 43.75em) {
   .app[data-nav="hidden"] {
     grid-template: "list detail" minmax(0, 1fr) / var(--w-list) minmax(0, 1fr);
   }
@@ -724,7 +735,7 @@ time {
   }
 }
 
-@media (min-width: 1100px) {
+@media (min-width: 68.75em) {
   .app[data-nav="hidden"][data-inspector="true"] {
     grid-template: "list detail inspector" minmax(0, 1fr) / var(--w-list) minmax(0, 1fr) var(--w-inspector);
   }
@@ -1229,6 +1240,11 @@ time {
   color: var(--danger);
 }
 
+/* Why items of a menu cannot be pressed, once, at the menu's foot, with a row button's own room about it. */
+.menu > .option-reason {
+  padding: var(--s-3) var(--s-5);
+}
+
 /* A card (4.3): a thing that stands alone, and never holds a card. Its parts
    stand one under another, with a space between each and the next. */
 .card {
@@ -1304,7 +1320,7 @@ time {
 }
 
 /* From 700 it is a card again, at the page's centre. */
-@media (min-width: 700px) {
+@media (min-width: 43.75em) {
   .pair > .card {
     max-width: 28rem;
     margin: 4rem auto;
@@ -1415,7 +1431,7 @@ time {
 
 /* From 700 a sheet is a dialog at the page's centre, 12% from the top, and
    its actions are a row at its end. */
-@media (min-width: 700px) {
+@media (min-width: 43.75em) {
   .sheet {
     inset-inline: auto;
     left: 50%;
@@ -1614,7 +1630,10 @@ time {
    the engine's look and is the track, in the line colour; the engine's bar
    inside it adds nothing to that; and the value is the accent. The two
    parts are the engines' own pseudo-elements, which WebKit and Chromium
-   name alike, each in a rule of its own. */
+   name alike, each in a rule of its own. Firefox has one part, the value,
+   under a name of its own, and its track is the element: left unnamed, the
+   value was Firefox's own blue (seen 2026-12-02, rgb(0, 100, 180) on the
+   look's amber). */
 .strip progress {
   flex: none;
   display: block;
@@ -1630,6 +1649,10 @@ time {
 }
 
 .strip progress::-webkit-progress-value {
+  background-color: var(--accent);
+}
+
+.strip progress::-moz-progress-bar {
   background-color: var(--accent);
 }
 
@@ -2039,7 +2062,7 @@ time {
   color: var(--text-muted);
 }
 
-@media (min-width: 700px) {
+@media (min-width: 43.75em) {
   .table {
     display: table;
   }

@@ -51,9 +51,9 @@ describe("the scans of the look, on planted text", () => {
     expect(scanCss("src/styles/base.css", ".a { border-top-left-radius: 50%; }")).toHaveLength(1);
     for (const line of [".a { font-weight: 500; }", ".a { line-height: 1.5; }", ".a { letter-spacing: 0.02em; }", ".a { font-weight: bold; }"])
       expect(scanCss("src/styles/base.css", line), line).toEqual([expect.objectContaining({ rule: "off-scale" })]);
-    expect(scanCss("src/styles/base.css", "@media (max-width: 699px) { .a { margin: 0; } }")).toEqual([expect.objectContaining({ rule: "max-width-query" })]);
+    expect(scanCss("src/styles/base.css", "@media (max-width: 43.74em) { .a { margin: 0; } }")).toEqual([expect.objectContaining({ rule: "max-width-query" })]);
     expect(scanCss("src/styles/base.css", ".a { font-size: var(--fs-3); border-radius: var(--r-4) var(--r-4) 0 0; font-weight: 600; line-height: 1.45; "
-      + "letter-spacing: 0.04em; max-width: var(--w-read); } @media (min-width: 700px) { .a { margin: 0; } }")).toEqual([]);
+      + "letter-spacing: 0.04em; max-width: var(--w-read); } @media (min-width: 43.75em) { .a { margin: 0; } }")).toEqual([]);
   });
 
   it("everyMemberOfEachScaleIsLetBeAndNothingElse", () => {
@@ -76,7 +76,7 @@ describe("the scans of the look, on planted text", () => {
       expect(rulesOf(bad), bad).toEqual(["off-scale"]);
     // A finding names its file, its line and its rule; and the width that is held is the query's, never a declaration's.
     expect(scanCss(sheet, ".a {\n  margin: 0;\n  font-weight: 500;\n}\n")).toEqual([{ file: sheet, line: 3, rule: "off-scale" }]);
-    expect(scanCss(sheet, ".a { margin: 0; }\n@media (min-width: 700px) and (max-width: 1099px) {\n  .a { max-width: 20rem; }\n}\n"))
+    expect(scanCss(sheet, ".a { margin: 0; }\n@media (min-width: 43.75em) and (max-width: 68.74em) {\n  .a { max-width: 20rem; }\n}\n"))
       .toEqual([{ file: sheet, line: 2, rule: "max-width-query" }]);
   });
 
@@ -88,7 +88,7 @@ describe("the scans of the look, on planted text", () => {
     expect(rulesOf(":root { font-size: 100%; }")).toEqual(["type-literal"]);
     expect(rulesOf(".a { border-radius: 0.5rem; }")).toEqual(["radius-literal"]);
     expect(rulesOf(".a { font-weight: 500; }")).toEqual(["off-scale"]);
-    expect(rulesOf("@media (max-width: 699px) { :root { --fs-6: 1.1875rem; } }")).toEqual(["max-width-query"]);
+    expect(rulesOf("@media (max-width: 43.74em) { :root { --fs-6: 1.1875rem; } }")).toEqual(["max-width-query"]);
     expect(rulesOf(":root { padding: 4px; }")).toEqual(["px-size"]);
     expect(rulesOf("@import url(more.css);")).toEqual(["css-fetch", "css-fetch"]);
   });
@@ -111,6 +111,91 @@ describe("the scans of the look, on planted text", () => {
       expect(rulesOf(ok), ok).toEqual([]);
     expect(scanCss(sheet, ".a {\n  background: url(x.png);\n}\n")).toEqual([{ file: sheet, line: 2, rule: "css-fetch" }]);
     expect(scanCss(sheet, '.a { color: var(--text); }\n@import "x.css";\n')).toEqual([{ file: sheet, line: 2, rule: "css-fetch" }]);
+  });
+
+  // The Agenda look's plan, stage 1: one sheet declares the page's faces
+  // and fetches the one file of them, a WOFF2 file of fonts/ by its place
+  // from the sheet, as `optional`, so that no engine swaps it in over drawn
+  // text. Everywhere else a face is a finding and a fetch is a finding still.
+  it("aFaceIsDeclaredInTheFontsSheetAloneAndFetchedFromFontsAsOptional", () => {
+    const fonts = "src/styles/fonts.css", other = "src/styles/base.css";
+    const face = (...lines: string[]): string => "@font-face {\n" + lines.map((line) => "  " + line + ";\n").join("") + "}\n";
+    const fetched = ['font-family: "Inbox Sans"', 'src: url("../../fonts/inbox-sans.woff2") format("woff2")', "font-weight: 400 700", "font-style: normal",
+      "font-display: optional", "unicode-range: U+0020-007E, U+2190-2199"];
+    const local = ['font-family: "Inbox Sans Fallback"', 'src: local("Helvetica Neue"), local("HelveticaNeue-Bold"), local("Arial")', "font-weight: 700", "font-style: normal",
+      "size-adjust: 98.19%", "ascent-override: 104.38%", "descent-override: 28.01%", "line-gap-override: 0%"];
+    const found = (file: string, text: string): [number, string][] => scanCss(file, text).map((one) => [one.line, one.rule]);
+    expect(found(fonts, face(...fetched) + face(...local) + ':root { --face-ui: "Inbox Sans Fallback", system-ui, sans-serif; }\n'
+      + ':root[data-faces="bundled"] { --face-ui: "Inbox Sans", "Inbox Sans Fallback", system-ui, sans-serif; }\n')).toEqual([]);
+    // In any other sheet, the tokens' among them, a face is a finding, and its fetch another.
+    expect(found(other, face(...fetched))).toEqual([[1, "font-face"], [3, "css-fetch"]]);
+    expect(found("src/styles/tokens.css", face(...local))).toEqual([[1, "font-face"]]);
+    // What the one sheet may fetch is that form and no other: each of these is a fetch as it was before.
+    for (const src of ['url("../../fonts/a.woff") format("woff")', 'url("../../fonts/a.ttf") format("truetype")', 'url("../../fonts/a.woff2")',
+      'url(../../fonts/a.woff2) format("woff2")', 'url("https://fonts.example/a.woff2") format("woff2")', 'url("//fonts.example/a.woff2") format("woff2")',
+      'url("/assets/a.woff2") format("woff2")', 'url("../../fonts/../src/a.woff2") format("woff2")', 'url("../../fonts/sub/a.woff2") format("woff2")',
+      'url("../fonts/a.woff2") format("woff2")', 'url("data:font/woff2;base64,AAAA") format("woff2")', 'URL("../../fonts/a.woff2") format("woff2")',
+      'url("../../fonts/a.woff2") format("woff2"), url("https://fonts.example/a.woff2") format("woff2")', 'local("Arial"), url("x.woff2")'])
+      expect(found(fonts, face('font-family: "A"', "src: " + src, "font-display: optional")).filter((one) => one[1] === "css-fetch").length, src).toBeGreaterThanOrEqual(1);
+    expect(found(fonts, face('font-family: "A"', 'src: url("../../fonts/a.woff2") format("woff2")', "font-display: optional"))).toEqual([]);
+    // And only as a face's source: the same words in a rule, and an import, fetch.
+    expect(found(fonts, '.a {\n  background: url("../../fonts/a.woff2") format("woff2");\n}\n')).toEqual([[2, "css-fetch"]]);
+    expect(found(fonts, '.a {\n  src: url("../../fonts/a.woff2") format("woff2");\n}\n')).toEqual([[2, "css-fetch"]]);
+    expect(found(fonts, '@import url("../../fonts/a.woff2");\n')).toEqual([[1, "css-fetch"], [1, "css-fetch"]]);
+    // A face that is fetched is `optional`: any other word, and no word at all, is a finding. A local face says none.
+    for (const display of ["swap", "fallback", "block", "auto"])
+      expect(found(fonts, face(...fetched.map((line) => line.replace("optional", display)))), display).toEqual([[6, "font-display"]]);
+    expect(found(fonts, face(...fetched.filter((line) => !line.startsWith("font-display"))))).toEqual([[1, "font-display"]]);
+    expect(found(fonts, face(...local, "font-display: swap"))).toEqual([[10, "font-display"]]);
+    // A face holds its own descriptors and nothing else; and a descriptor is no declaration: the weights of a face are a range, which a rule's weight is not.
+    expect(found(fonts, face(...local, "font-size: 2rem", "color: red"))).toEqual([[10, "font-face"], [11, "font-face"]]);
+    expect(found(fonts, ".a {\n  font-weight: 400 700;\n}\n")).toEqual([[2, "off-scale"]]);
+    // The rest of the sheet is held as any sheet is.
+    expect(found(fonts, ":root {\n  --face-ui: system-ui;\n  color: #fff;\n  font-size: 1rem;\n}\n")).toEqual([[3, "colour-literal"], [4, "type-literal"]]);
+  });
+
+  // The Agenda look's plan, stage 3 (audit 3, row 13): the page's columns
+  // are in rem, which is the reader's own size of type, so a width that a
+  // media query asks is in em, the same measure, and never in px: at a size
+  // of type that is not 16 CSS pixels a px width would change the layout at
+  // another number of characters than the columns were counted for. What a
+  // query asks besides a width (a hover, a motion, a scheme) is let be.
+  it("aMediaQuerysWidthIsInEm", () => {
+    const sheet = "src/styles/base.css";
+    const found = (text: string): [number, string][] => scanCss(sheet, text).map((one) => [one.line, one.rule]);
+    for (const ok of ["@media (min-width: 43.75em)", "@media (min-width: 68.75em)", "@media (hover: hover)", "@media (prefers-reduced-motion: reduce)",
+      "@media (min-width: 43.75em) and (hover: hover)", "@media (pointer: coarse)"])
+      expect(found(".a { margin: 0; }\n" + ok + " {\n  .a { margin: 1rem; }\n}\n"), ok).toEqual([]);
+    for (const bad of ["@media (min-width: 700px)", "@media (min-width: 1100px)", "@media (min-width:700px)", "@media (MIN-WIDTH: 700PX)", "@media (min-height: 600px)",
+      "@media (width >= 700px)", "@media (min-width: 43.75em) and (min-height: 600px)", "@media (min-width: 43.75rem)", "@media (min-width: 70vw)"])
+      expect(found(".a { margin: 0; }\n" + bad + " {\n  .a { margin: 1rem; }\n}\n"), bad).toEqual([[2, "px-query"]]);
+    // A width in a rule is no query's: the sheets' own 1px lines and a box's width stand.
+    expect(found("@media (min-width: 43.75em) {\n  .a { border: 1px solid; width: 44px; }\n}\n")).toEqual([]);
+  });
+
+  // The Agenda look's plan, stage 3: what stands in a pane is laid out by the
+  // pane's width. A container's query names one of the two panes and a least
+  // width in rem, written from the narrow up as a media query is; and the two
+  // panes are the only containers there are.
+  it("aContainersQueryNamesAPaneAndALeastWidthInRem", () => {
+    const sheet = "src/styles/health.css";
+    const found = (text: string): [number, string][] => scanCss(sheet, text).map((one) => [one.line, one.rule]);
+    for (const ok of ["@container detail (min-width: 28rem)", "@container list (min-width: 24rem)", "@container detail (min-width: 22.5rem)", "@container  detail  (min-width:  28rem)"])
+      expect(found(".a { margin: 0; }\n" + ok + " {\n  .a { margin: 1rem; }\n}\n"), ok).toEqual([]);
+    for (const bad of ["@container (min-width: 28rem)", "@container side (min-width: 28rem)", "@container detail (min-width: 448px)", "@container detail (min-width: 28em)",
+      "@container detail (inline-size >= 28rem)", "@container detail (min-height: 28rem)", "@container detail (min-width: 28rem) and (min-width: 40rem)",
+      "@container detail style(--density: compact)", "@container detail (min-width: 28cqi)"])
+      expect(found(".a { margin: 0; }\n" + bad + " {\n  .a { margin: 1rem; }\n}\n"), bad).toEqual([[2, "container-query"]]);
+    // A width held from above is found as a media query's is, and is no query of the form besides.
+    expect(found("@container detail (max-width: 28rem) {\n  .a { margin: 1rem; }\n}\n")).toEqual([[1, "max-width-query"], [1, "container-query"]]);
+    // A container is declared by the two panes, each by its own name over its inline size, in the base, and by nothing else anywhere.
+    const base = "src/styles/base.css";
+    const declared = (file: string, text: string): [number, string][] => scanCss(file, text).map((one) => [one.line, one.rule]);
+    expect(declared(base, ".col--list {\n  container: list / inline-size;\n}\n.col--detail {\n  container: detail / inline-size;\n}\n")).toEqual([]);
+    for (const bad of [".col--list { container: detail / inline-size; }", ".col--detail { container: detail / size; }", ".panel { container: panel / inline-size; }",
+      ".col--list { container-type: inline-size; }", ".col--detail { container-name: detail; }", ".col--side { container: side / inline-size; }"])
+      expect(declared(base, bad), bad).toEqual([[1, "container"]]);
+    expect(declared(sheet, ".col--list { container: list / inline-size; }")).toEqual([[1, "container"]]);
   });
 
   it("styleIsWrittenFromScriptInOneFileOnOneElementForThreeProperties", () => {
@@ -209,6 +294,7 @@ describe("the project's own sheets", () => {
     const sheets = listFiles("src").map((f) => "src/" + f).filter((f) => f.endsWith(".css"));
     expect(sheets).toContain("src/styles/tokens.css");
     expect(sheets).toContain("src/styles/base.css");
+    expect(sheets).toContain("src/styles/fonts.css");
     expect(sheets.flatMap((f) => scanCss(f, readText(f)))).toEqual([]);
   });
 });
@@ -232,6 +318,33 @@ describe("the theme at the page's start (the look's addendum, 2.2)", () => {
     expect(drawnBefore).toEqual(['render(<p data-testid="storage-failed">{storeCouldNotBeRead}</p>, root);']);
     expect(main).not.toContain("localStorage");
     expect(main).not.toContain("matchMedia");
+  });
+});
+
+describe("the page's own face at the page's start (the Agenda look's plan, stage 1)", () => {
+  // Read from the text of main.tsx, as the theme's order is: the face is
+  // asked for before the database is opened, so that its wait runs beside
+  // the waits that are there already; and the root is marked, or not, after
+  // the theme and before the app is mounted, so that the first drawing has
+  // its face and no later one changes it. One ask and one wait: nothing of
+  // the page asks again, or marks the root later.
+  it("theFacesAreAskedForFirstAndWaitedOnBeforeTheMount", () => {
+    const main = readText("src/main.tsx");
+    const asked = main.indexOf("const faces = facesInTime(browserFaces(document), { setTimeout: setTimer, clearTimeout: clearTimer });");
+    const opened = main.indexOf("openDb(");
+    const themed = main.indexOf("await theme.start();");
+    const waited = main.indexOf("if (await faces) markBundled(document.documentElement);");
+    const mounted = main.indexOf("render(<App ");
+    expect(asked).toBeGreaterThan(-1);
+    expect(opened).toBeGreaterThan(asked);
+    expect(waited).toBeGreaterThan(themed);
+    expect(mounted).toBeGreaterThan(waited);
+    // Nothing stands between the wait and the mount but the line that says why.
+    expect(main.slice(waited, mounted).split("\n").filter((line) => line.trim() !== "" && !line.trim().startsWith("//"))).toHaveLength(1);
+    for (const word of ["facesInTime(", "await faces", "markBundled("]) expect(main.split(word).length - 1, word).toBe(1);
+    // The mark is written by the page's start alone: no other file under src names the function or the attribute.
+    const others = listFiles("src").map((f) => "src/" + f).filter((f) => !["src/main.tsx", "src/fonts.ts", "src/styles/fonts.css"].includes(f));
+    for (const file of others) for (const word of ["markBundled", "data-faces"]) expect(readText(file).includes(word), file + " " + word).toBe(false);
   });
 });
 

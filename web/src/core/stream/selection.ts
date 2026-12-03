@@ -104,6 +104,19 @@ export function clearOfItsFoot(box: Span, room: number): Span {
   return { top: box.top, bottom: box.bottom - (room > 0 ? room : 0) };
 }
 
+// Where a row's menu hangs, by its box as it hangs under its row's buttons,
+// `below`, and the scroller's box less the room at its foot, `box`: under
+// them while it has room there, within a pixel; above them where it has
+// none under and its box as it would hang above, `above`, begins within the
+// scroller's box; and under them where it is cut either way, since the list
+// scrolls down to a menu that hangs under its row and never up past its own
+// top. `above` is asked only where the menu is cut under, since the page
+// lays itself out to answer. A measure that is no number moves nothing.
+export function menuHangs(below: Span, above: () => Span, box: Span): "below" | "above" {
+  if (!(below.bottom > box.bottom + EDGE)) return "below";
+  return above().top >= box.top - EDGE ? "above" : "below";
+}
+
 // The id of the item whose row reads as selected, one row at most: the row
 // of the item the detail shows, `shown`, while it shows one, since the keys
 // are then that item's screen's; otherwise the keys' own row, `keyed`.
@@ -118,6 +131,8 @@ export class StreamSelection {
   #followed: { id: string; moves: number } | null = null;
   // The id of the row John came back to, while the selection is still that mark of his place; null once the selection has moved, or a press let it go.
   #returned: string | null = null;
+  // The list was opened anew since the selection was last followed (`reopened`).
+  #reopened = false;
 
   constructor() {
     // A selection that moves, by a key or by the focus, is no mark of the place any more, wherever it comes to rest.
@@ -132,14 +147,25 @@ export class StreamSelection {
   // anew for a version with another digest since it was last followed.
   // `movesOf` gives how many times an item's version has moved, as the drawn
   // stream counts them (digestMovesOf). The screen calls it after each
-  // drawing.
+  // drawing. A selection made before the list was opened anew with its rows
+  // kept (`reopened`) is cleared too: it is of one drawing of the list, and
+  // goes with it, as it went when a fresh open made every row anew.
   follow(model: KeyedRows, openGroups: ReadonlySet<string>, movesOf: (id: string) => number): void {
-    const selected = this.selected.get(), before = this.#followed;
+    const selected = this.selected.get(), before = this.#followed, fresh = this.#reopened;
     this.#followed = null;
+    this.#reopened = false;
     if (selected === null) return;
     const moves = movesOf(selected);
-    if (!model.keyedIds(openGroups).includes(selected) || (before !== null && before.id === selected && before.moves !== moves)) return this.selected.set(null);
+    if (fresh || !model.keyedIds(openGroups).includes(selected) || (before !== null && before.id === selected && before.moves !== moves)) return this.selected.set(null);
     this.#followed = { id: selected, moves };
+  }
+
+  // The list is opened anew while its rows stay drawn (stable.ts,
+  // `reopen(true)`). The screen says so in the drawing that asks for that
+  // open; the selection is cleared when it is next followed, after the
+  // drawing, and nothing is set here.
+  reopened(): void {
+    this.#reopened = true;
   }
 
   // The row of the item `id` took the focus, by Tab or by a press: it is the

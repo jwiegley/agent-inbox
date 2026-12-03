@@ -16,6 +16,13 @@
 // notice waits at the most, the latest, as one is shown at the most; a
 // condition that ends while its notice waits takes it away unseen.
 //
+// And the board gives way to a sheet in the same way (the polish wave's
+// audit 1, row 13; the guide's rule that no passing line is shown behind a
+// modal dialog): while a sheet stands over the page its scrim lies over the
+// band, and a notice shown there would have its time unseen. So the notice
+// waits while either stands, the strip's Undo or a sheet, and is shown once
+// neither does. The waiting is one rule for both.
+//
 // What is never given to the board is every caller's rule (12.2): an outcome
 // that has a home (the strip, a message's delivery line, a field's status
 // line) is drawn there, and not repeated here.
@@ -40,7 +47,9 @@ export class NoticeBoard {
   readonly #clearTimeout: (id: unknown) => void;
   // The timer of the success shown, while there is one.
   #lapse: { readonly id: unknown } | null = null;
-  // Whether the board gives way to the strip's Undo, and the notice that waits meanwhile.
+  // What the board gives way to now, the strip's Undo and a sheet over the page; whether it gives way, which is to either; and the notice that waits meanwhile.
+  #undo = false;
+  #sheet = false;
   #yielding = false;
   #waiting: NoticeView | null = null;
 
@@ -67,10 +76,19 @@ export class NoticeBoard {
     this.#replace(NONE);
   }
 
-  // The strip offers its Undo, `on`, or offers it no more: while it does the
-  // board shows nothing, and the notice it showed waits with whatever it is
-  // given; afterwards the notice that waits is shown, as a notice just given.
-  yieldTo(on: boolean): void {
+  // The strip offers its Undo, `on`, or offers it no more; or, with `to`
+  // given as `sheet`, a sheet stands over the page or stands no more. While
+  // either does the board shows nothing, and the notice it showed waits
+  // with whatever it is given; once neither does, the notice that waits is
+  // shown, as a notice just given.
+  yieldTo(on: boolean, to: "undo" | "sheet" = "undo"): void {
+    if (to === "sheet") this.#sheet = on;
+    else this.#undo = on;
+    this.#giveWay(this.#undo || this.#sheet);
+  }
+
+  // The board gives way, `on`, or gives way no more.
+  #giveWay(on: boolean): void {
     if (on === this.#yielding) return;
     this.#yielding = on;
     if (on) {

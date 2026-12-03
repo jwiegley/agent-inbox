@@ -128,11 +128,13 @@ import { ChatScreen, useChatKept } from "../chat/ChatScreen";
 import { detailTaker, itemKeyState, itemScreenKey, takerOf, waitDrawn } from "../keys";
 import type { ChatTaker, ItemKeyState, KeyTaker } from "../keys";
 import { Button } from "../look/Button";
+import { menuKeys } from "../look/menuKeys";
 import { flag } from "../side/SessionRow";
 import type { BarActions } from "./AnswerBar";
 import { ConditionSheet } from "./ConditionSheet";
 import { Context } from "./Context";
 import { DropConfirm } from "./DropConfirm";
+import { opensWithTheFocus } from "./focusHome";
 import { ItemBar, itemMenu } from "./ItemBar";
 import { flowsNow, watchFit } from "./itemFit";
 import type { MenuAct } from "./ItemBar";
@@ -145,6 +147,8 @@ const AGE_TICK_MS = 60_000;
 
 // The height of a window, in CSS pixels, under which the context stands behind the Context button (S6.2).
 const SHORT_WINDOW = 480;
+// The id of the line a pass ends on, which the bar's down chevron and More name as why they cannot be pressed while it is drawn (ItemBar's `idleReason`).
+const END_LINE_ID = "item-end-line";
 
 export interface ItemScreenProps {
   // The app, of which the screen reads the connection alone: whether hera is heard, and when it last was.
@@ -396,7 +400,12 @@ export function ItemScreen(props: ItemScreenProps): VNode {
       over.shutMenu();
     };
     document.addEventListener("pointerdown", away, true);
-    return () => document.removeEventListener("pointerdown", away, true);
+    // The menu moves by its keys, and shuts when the focus leaves it (look/menuKeys.ts).
+    const unkeyed = menuKeys(root.current?.querySelector<HTMLElement>(".bar > .menu") ?? null, () => opener.current, () => over.shutMenu());
+    return () => {
+      document.removeEventListener("pointerdown", away, true);
+      unkeyed();
+    };
   }, [menuShown, over]);
 
   // The way back is the page's to say: the browser's own Back where the page
@@ -411,13 +420,22 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // it went with the item before. It is left alone where John has put it
   // outside this screen, as on a row of the list beside it, and where the
   // page began a new pass, whose screen is a new model.
+  //
+  // And where this screen is the page's one pane, an item that is first
+  // shown takes the focus on its question too, where the focus stands
+  // nowhere (the polish wave's audit 1, row 15): the row that opened it went
+  // with the list, which this screen stands in the place of, and a reader
+  // of the page and a keyboard would begin at the top of the document.
   const passed = useRef<{ model: ItemScreenModel | null; id: string | null }>({ model: null, id: null });
   useEffect(() => {
     const before = passed.current;
     passed.current = { model: current, id: shownId };
-    if (current === null || before.model !== current || before.id === null || shownId === null || before.id === shownId) return;
-    const active = document.activeElement;
-    if (active !== null && active !== document.body && root.current?.contains(active) !== true) return;
+    const opens = opensWithTheFocus({ single: props.single === true, shownBefore: before.id !== null, shown: shownId !== null, focusNowhere: focusAtShut(document.activeElement, document.body) === "nowhere" });
+    if (!opens) {
+      if (current === null || before.model !== current || before.id === null || shownId === null || before.id === shownId) return;
+      const active = document.activeElement;
+      if (active !== null && active !== document.body && root.current?.contains(active) !== true) return;
+    }
     root.current?.querySelector<HTMLElement>('[data-testid="panel-question"]')?.focus({ preventScroll: true });
   }, [current, shownId]);
 
@@ -803,6 +821,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     <div class="item" data-testid="item" data-item={shownId ?? undefined} data-bar={screen?.bar.type} data-positron={flag(positron)}
       data-context-behind={flag(offered && !front)} data-context-front={flag(front)} data-flow={flag(paged)} ref={root} onPointerDown={touched}>
       <ItemBar position={view?.position ?? null} onBack={back} onPane={pane} onPrevious={() => current?.previous()} onNext={shownId === null ? null : () => current?.skip()}
+        idleReason={screen === null && endLine !== null && !leaves ? END_LINE_ID : undefined}
         menu={screen === null ? [] : itemMenu(screen.item)} menuOpen={menuShown} onMenu={toggleMenu} busy={holds} onAct={act} inspector={props.inspector} />
       {props.pinned}
       <div key={shownId ?? "none"} class={screen === null ? "scroll scroll--last item-scroll" : "scroll item-scroll"} ref={scroller} onScroll={scrolled}>
@@ -812,7 +831,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         {screen !== null && paged && panel}
         {screen === null && endLine !== null && !leaves && (
           <div class="item-end">
-            <p class="empty" data-testid="end-line">{endLine}</p>
+            <p class="empty" id={END_LINE_ID} data-testid="end-line">{endLine}</p>
             {leavesSomethingToReview(endLine) && <Button variants={["primary"]} testid="end-review" onClick={back}>{L.review}</Button>}
           </div>
         )}

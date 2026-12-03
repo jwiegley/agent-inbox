@@ -203,6 +203,7 @@ const constants: [string, string][] = [
   // John's decisions J46 (2026-11-22) and J62 (2026-11-24), in C11.7: what a pane's Copy reads for about 2 seconds after a copy, and what the page's notice line reads for about 2 seconds after `Copy id` on a row, an item or a chat, by the same two outcomes.
   ["copied", "Copied"],
   ["couldNotCopy", "Could not copy."],
+  ["listMoved", "The list moved. Press again."],
   ["inspector", "Inspector"],
   ["sidebar", "Sidebar"],
   ["search", "Search"],
@@ -279,6 +280,13 @@ const constants: [string, string][] = [
   ["pageUp", "Page up"],
   ["sendAndNext", "Send and next"],
   ["keyThen", "then"],
+  // The polish wave's own wording (audit 2, row 7), for John's rule that no control he cannot use goes unexplained: why a disabled control is disabled.
+  ["leftTheInbox", "This item has left the Inbox."],
+  ["chooseALetter", "Choose a letter first."],
+  ["pickNotices", "Pick the notices to mark read."],
+  ["nothingToChoose", "Nothing to choose."],
+  ["notListedYet", "Waiting for hera to list it."],
+  ["copyWaitsForHost", "Copy waits for the session's host."],
   // The nine entries that are W5's own words (its Appendix A, marked Own), as its ruling F23 leaves them.
   ["breakerResetAtTerminal", "Reset it at hera's terminal: agent-inbox breaker reset"],
   ["reloadDropsDraft", "Reload and lose the Positron draft?"],
@@ -438,6 +446,13 @@ describe("the lines this client composes", () => {
 
   it("the strip's lines", () => {
     expect(L.answered("1", "ares-pipeline")).toBe("Answered 1 \u00B7 ares-pipeline \u00B7 Undo");
+    // The owner's word of 2026-12-02: the strip names the answered option by its label, `Answered Birch`, cut with an ellipsis where it is long, and by its key only where it has none.
+    expect(L.answered(L.optionSaid("2", "Birch"), "inbox-selftest-live")).toBe("Answered Birch \u00B7 inbox-selftest-live \u00B7 Undo");
+    expect([L.optionSaid("2", null), L.optionSaid("2", ""), L.optionSaid("2", "  "), L.optionSaid("A", "seed backlog")]).toEqual(["2", "2", "2", "seed backlog"]);
+    // Whole up to 28 characters; past that, cut at the end of the last word that fits, and in a word where none ends late enough.
+    expect([L.optionSaid("1", "Both files, in one migration"), L.optionSaid("1", "Both files, in one migration now"), L.optionSaid("1", "Write the migration for both files"),
+      L.optionSaid("1", "Supercalifragilisticexpialidocious"), L.optionSaid("1", "Reconsider the-whole-approach-from-scratch"), L.optionSaid("1", "Yes\nand push it")])
+      .toEqual(["Both files, in one migration", "Both files, in one\u2026", "Write the migration for\u2026", "Supercalifragilisticexpiali\u2026", "Reconsider the-whole-approa\u2026", "Yes"]);
     // A form's steps in their hold (C8.18; John's word of 2026-11-30): a question's choice says which question it is of, and the review that it submits.
     expect([L.chosenStep("2", 1, 2, "ares-pipeline"), L.submittingAnswers("ares-pipeline")])
       .toEqual(["Chosen 2 \u00B7 question 1 of 2 \u00B7 ares-pipeline \u00B7 Undo", "Submitting answers \u00B7 ares-pipeline \u00B7 Undo"]);

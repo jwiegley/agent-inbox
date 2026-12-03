@@ -13,6 +13,12 @@
 // what each does is the screen's. Which entry takes the focus as the menu
 // opens is said here too (menuFocus): Copy id, which starts no write.
 //
+// A control of the bar that cannot be pressed says why (the polish wave's
+// audit 2, row 7). The down chevron and More, with no item on screen, name
+// the line the screen draws in the item's place, where the pass ended. An
+// entry of the menu that waits on the stream names the one line at the
+// menu's foot.
+//
 // It is a function of its props and keeps nothing.
 import type { ComponentChildren, VNode } from "preact";
 import { paneSession } from "../../core/item/canAct";
@@ -21,12 +27,17 @@ import { isChatId } from "../../core/wire/item";
 import type { Item } from "../../core/wire/item";
 import { Button } from "../look/Button";
 import type { Busy } from "../look/Button";
+import { Reason } from "../look/Reason";
 
 // One entry of the menu: which it is, its words, whether it can be pressed,
-// and whether it destroys something, which its colour then says beside its
-// words.
+// whether it destroys something, which its colour then says beside its
+// words, and, for one that cannot be pressed, why (the polish wave's audit
+// 2, row 7): a line of core's; null for an entry that can be.
 export type MenuAct = "read" | "noise" | "copy" | "chat" | "drop";
-export interface MenuEntry { act: MenuAct; name: string; enabled: boolean; danger: boolean }
+export interface MenuEntry { act: MenuAct; name: string; enabled: boolean; danger: boolean; reason: string | null }
+
+// The id of the one line that says why entries of the menu cannot be pressed.
+const MENU_REASON_ID = "item-menu-reason";
 
 // The menu of `item`, in order (S6.9).
 // - Mark read, on anything but a chat, and Not a question, on anything but a
@@ -39,16 +50,26 @@ export interface MenuEntry { act: MenuAct; name: string; enabled: boolean; dange
 //   nothing held (C3.4's `POST /v1/chats`), whatever the item's own Chat
 //   does. A chat is its session's chat already.
 // - Drop, for a steward's question whose Drop the gateway enables, while the item is in the stream.
+//
+// An entry that waits on the stream says why it cannot be pressed once the
+// item has left it: one reason, which the menu says once.
 export function itemMenu(item: Item): MenuEntry[] {
   const inStream = item.stream !== null;
+  const left = inStream ? null : L.leftTheInbox;
   const entries: MenuEntry[] = [];
   const chat = isChatId(item.id);
-  if (!chat) entries.push({ act: "read", name: L.markReadAction, enabled: inStream, danger: false });
-  if (item.kind !== "notice" && !chat) entries.push({ act: "noise", name: L.notAQuestionAction, enabled: inStream, danger: false });
-  entries.push({ act: "copy", name: L.copyIdAction, enabled: true, danger: false });
-  if (!chat && paneSession(item) !== null) entries.push({ act: "chat", name: L.chatWithSession, enabled: true, danger: false });
-  if (item.source === "steward" && item.escapes.drop?.enabled === true) entries.push({ act: "drop", name: L.dropQuestion, enabled: inStream, danger: true });
+  if (!chat) entries.push({ act: "read", name: L.markReadAction, enabled: inStream, danger: false, reason: left });
+  if (item.kind !== "notice" && !chat) entries.push({ act: "noise", name: L.notAQuestionAction, enabled: inStream, danger: false, reason: left });
+  entries.push({ act: "copy", name: L.copyIdAction, enabled: true, danger: false, reason: null });
+  if (!chat && paneSession(item) !== null) entries.push({ act: "chat", name: L.chatWithSession, enabled: true, danger: false, reason: null });
+  if (item.source === "steward" && item.escapes.drop?.enabled === true) entries.push({ act: "drop", name: L.dropQuestion, enabled: inStream, danger: true, reason: left });
   return entries;
+}
+
+// The reason the menu says, once, at its foot: that of its first entry that
+// cannot be pressed and has one; null for a menu whose every entry can be.
+export function menuReason(menu: readonly MenuEntry[]): string | null {
+  return menu.find((entry) => !entry.enabled && entry.reason !== null)?.reason ?? null;
 }
 
 // The entry of `menu` that takes the focus as the menu opens: Copy id, the
@@ -85,12 +106,15 @@ export interface ItemBarProps {
   // A write the screen started is under way: the menu's entries that start one wait.
   busy: Busy;
   onAct: (act: MenuAct) => void;
+  // The id of what the screen draws that says why the down chevron and More cannot be pressed, the line a pass ends on; not given where the screen draws none.
+  idleReason?: string;
   // The button that shows and hides the inspector, which the page draws where it offers the inspector; nothing elsewhere.
   inspector?: ComponentChildren;
 }
 
 export function ItemBar(props: ItemBarProps): VNode {
   const focus = menuFocus(props.menu);
+  const why = menuReason(props.menu);
   return (
     <header class="bar">
       <Button variants={["icon", "quiet"]} icon="back" name={L.inbox} testid="item-back" onClick={props.onBack} />
@@ -99,17 +123,19 @@ export function ItemBar(props: ItemBarProps): VNode {
         {props.inspector}
         {props.onPane !== null && <Button variants={["icon", "quiet"]} icon="pane" name={L.pane} testid="item-pane" onClick={props.onPane} />}
         <Button variants={["icon", "quiet"]} icon="up" name={L.previousItem} testid="item-prev" onClick={props.onPrevious} />
-        <Button variants={["icon", "quiet"]} icon="down" name={L.nextItem} testid="item-next" disabled={props.onNext === null} onClick={props.onNext ?? undefined} />
-        <Button variants={["icon", "quiet"]} icon="more" name={L.more} testid="item-menu" expanded={props.menuOpen} disabled={props.menu.length === 0} onClick={props.onMenu} />
+        <Button variants={["icon", "quiet"]} icon="down" name={L.nextItem} testid="item-next" disabled={props.onNext === null} describedBy={props.onNext === null ? props.idleReason : undefined} onClick={props.onNext ?? undefined} />
+        <Button variants={["icon", "quiet"]} menu="opener" icon="more" name={L.more} testid="item-menu" expanded={props.menuOpen} disabled={props.menu.length === 0} describedBy={props.menu.length === 0 ? props.idleReason : undefined} onClick={props.onMenu} />
       </div>
       {props.menuOpen && props.menu.length > 0 && (
-        <div class="menu" role="group" aria-label={L.more}>
+        <div class="menu" role="menu" aria-label={L.more}>
           {props.menu.map((entry) => (
-            <Button key={entry.act} variants={["row"]} testid={"menu-" + entry.act} data={entryData(entry, focus)} disabled={!entry.enabled}
-              busy={entry.act !== "copy" && props.busy} onClick={() => props.onAct(entry.act)}>
+            <Button key={entry.act} variants={["row"]} menu="item" testid={"menu-" + entry.act} data={entryData(entry, focus)} disabled={!entry.enabled}
+              busy={entry.act !== "copy" && props.busy} describedBy={!entry.enabled && entry.reason !== null ? MENU_REASON_ID : undefined} onClick={() => props.onAct(entry.act)}>
               {entry.name}
             </Button>
           ))}
+          {/* Why its entries that cannot be pressed cannot, once, at the menu's foot: its coming moves no entry. */}
+          <Reason id={MENU_REASON_ID} reason={why} testid="menu-reason" />
         </div>
       )}
     </header>

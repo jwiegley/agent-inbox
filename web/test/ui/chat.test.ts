@@ -142,7 +142,9 @@ describe("the chat's bar (3.2)", () => {
     expect([open.props["data-menu"], byTestId([open], "chat-more").props["aria-expanded"]]).toEqual(["true", "true"]);
     expect((open.children as El[]).map((el) => el.props.class)).toEqual(["btn btn--icon btn--quiet", "bar-title", "bar-actions", "menu"]);
     const [menu] = all([open], (el) => el.props.class === "menu") as [El];
-    expect([menu.tag, menu.props.role, menu.props["aria-label"]]).toEqual(["div", "group", "More"]);
+    // A menu, to a reader of the page: its entry a menu's item, which no Tab reaches, and More the control that opens a menu (the polish wave's audit 2, row 9).
+    expect([menu.tag, menu.props.role, menu.props["aria-label"]]).toEqual(["div", "menu", "More"]);
+    expect([(menu.children as El[]).map((el) => [el.props.role, el.props.tabindex]), byTestId([open], "chat-more").props["aria-haspopup"]]).toEqual([[["menuitem", -1]], "menu"]);
     // Its one entry, a row's button, which takes the focus as the menu opens: it starts no write.
     expect((menu.children as El[]).map((el) => [el.tag, el.props.class, el.props["data-testid"], el.props["data-focus"], textOf(el)]))
       .toEqual([["button", "btn btn--row", "chat-menu-copy", "true", "Copy id"]]);

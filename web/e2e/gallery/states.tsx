@@ -306,7 +306,7 @@ function notice(tone: Tone, text: string): VNode {
 }
 
 // The strip's line while a write is held, and the line of each outcome.
-const STRIP_HELD = "Answered 2 \u00B7 dev-menu";
+const STRIP_HELD = "Answered Permissive \u00B7 dev-menu";
 const STRIP_OUTCOMES = { success: "\u2713 Recorded", warning: "Item changed: look again." } as const;
 
 // The undo strip: in the page from the start, a status that is read out when
@@ -316,7 +316,7 @@ const STRIP_OUTCOMES = { success: "\u2713 Recorded", warning: "Item changed: loo
 // held for the settle time after its Undo went: it keeps its box.
 function strip(tone: Tone, line: string | null, held?: number, holding: boolean = false): VNode {
   return (
-    <div class="strip" role="status" aria-live="polite" data-tone={tone} data-undoable={held === undefined ? undefined : "true"} data-holding={holding ? "true" : undefined}>
+    <div class="strip" role="status" data-tone={tone} data-undoable={held === undefined ? undefined : "true"} data-holding={holding ? "true" : undefined}>
       {line !== null && <p class="strip-line">{line}</p>}
       {held !== undefined && <Button icon="undo">Undo</Button>}
       {held !== undefined && <progress value={held} max={1} />}

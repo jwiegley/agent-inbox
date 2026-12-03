@@ -127,7 +127,7 @@ const REPLY_WAIT_MS = 60_000;
 const NOTHING_SENT_MS = 2_000;
 // A test waits for the fleet to page its question, for hera to say it twice, for the pane and for the session's reply.
 const POSITRON_TEST_MS = 240_000;
-// A width of a desktop's window that leaves the inspector no room beside the detail (inspectorFits of core/side/inspector.ts: from 1,436 it has).
+// A width of a desktop's window that leaves the inspector no room beside the detail (INSPECTOR_FROM_EM of core/side/inspector.ts: from 1,436 it has).
 const NO_INSPECTOR_PX = 1_400;
 // How far a thing may stand outside a box and still count as within it, in CSS pixels.
 const STILL_PX = 0.5;

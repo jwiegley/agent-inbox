@@ -69,6 +69,11 @@ describe("the reader of the sheets, on planted text", () => {
     "  .a { margin: 1rem; }",
     "}",
     ".a { color: var(--accent); }",
+    '@font-face { font-family: "A; B"; src: local("A"),',
+    '  local("B"); font-weight: 400  700 }',
+    "@container detail (min-width:   28rem) {",
+    "  .a { margin: 2rem; }",
+    "}",
     "",
   ].join("\n");
 
@@ -78,7 +83,15 @@ describe("the reader of the sheets, on planted text", () => {
       { selector: '.b > .c[data-x="1,2"]:is(.d, .e)', media: null, decls: { margin: "0 auto", color: "var(--text)" } },
       { selector: ".a", media: "(min-width: 700px)", decls: { margin: "1rem" } },
       { selector: ".a", media: null, decls: { color: "var(--accent)" } },
+      // A face is read as a rule under the at-rule's own name, its descriptors as declarations: one for each block, in the sheet's order.
+      { selector: "@font-face", media: null, decls: { "font-family": '"A; B"', src: 'local("A"), local("B")', "font-weight": "400 700" } },
+      // A rule of a container's block says so where a rule of a media block says its condition: the block's own words, whole (the Agenda look's plan, stage 3).
+      { selector: ".a", media: "@container detail (min-width: 28rem)", decls: { margin: "2rem" } },
     ]);
+    expect(() => rules("@container detail (min-width: 28rem) { @media (min-width: 43.75em) { .a { margin: 0; } } }")).toThrow();
+    expect(() => rules("@media (min-width: 43.75em) { @container detail (min-width: 28rem) { .a { margin: 0; } } }")).toThrow();
+    expect(() => rules("@font-face { src: local(\"A\");")).toThrow();
+    expect(() => rules("@font-face { .a { color: red; } }")).toThrow();
     expect(() => rules(".a { color: red;")).toThrow();
     expect(() => rules("@supports (color: red) { .a { color: red; } }")).toThrow();
     // A starting style at the sheet's top is passed over, as a keyframe is: it is what a transition begins from, and no rule of the page at rest.
@@ -90,6 +103,7 @@ describe("the reader of the sheets, on planted text", () => {
     expect(decl(planted, ".a", "color")).toBe("var(--accent)");
     expect(decl(planted, ".a", "margin")).toBe("0 auto");
     expect(decl(planted, ".a", "margin", "(min-width: 700px)")).toBe("1rem");
+    expect(decl(planted, ".a", "margin", "@container detail (min-width: 28rem)")).toBe("2rem");
     expect(decl(planted, ".a", "color", "(min-width: 700px)")).toBeNull();
     expect(decl(planted, ".gone", "color")).toBeNull();
     expectDecls(planted, ".a", { margin: "0  auto", color: "var(--accent)" });
@@ -126,7 +140,7 @@ describe("the tokens (2, 10.1)", () => {
     for (const [name, light, dark] of COLOURS) expect([name, t.light[name], t.dark[name]]).toEqual([name, light, dark]);
     for (const [name, value] of Object.entries(REST)) expect([name, t.light[name], t.dark[name]]).toEqual([name, value, value]);
     expect(decl(css, ":root", "--fs-6")).toBe("1.1875rem");
-    expect(decl(css, ":root", "--fs-6", "(min-width: 700px)")).toBe("1.375rem");
+    expect(decl(css, ":root", "--fs-6", "(min-width: 43.75em)")).toBe("1.375rem");
     expect(Object.keys(t.light).sort()).toEqual([...COLOURS.map((r) => r[0]), ...Object.keys(REST), "--fs-6", ...(t.form === "B" ? ["--glow-nav", "--glow-text"] : [])].sort());
     expect(Object.keys(t.dark).sort()).toEqual(Object.keys(t.light).sort());
   });

@@ -18,7 +18,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test as base, expect } from "@playwright/test";
-import type { BrowserContext, BrowserType, ConsoleMessage, Page, Request, ViewportSize } from "@playwright/test";
+import type { BrowserContext, BrowserType, ConsoleMessage, Page, Request, Response, ViewportSize } from "@playwright/test";
 import { ALARM_STORE, acknowledgeNewDevices } from "./support/alarms";
 import { readEnv } from "./support/env";
 import { isLoop, revoke, startPair, uniqueName } from "./support/gateway";
@@ -315,6 +315,15 @@ async function watch(context: BrowserContext, origin: string, installs: boolean,
       noteShape(request.method(), new URL(request.url()));
     }
   });
+  // Chromium and WebKit write a line to the console for each answer that is an error, which the guard holds until the
+  // test that brought the answer about takes it (`takeLines`); Firefox writes none. So that a spec holds in Firefox what
+  // it holds in the other two, and that an answer no test expects fails there too, the guard writes that line itself for
+  // a Firefox: the words the other engines use, with the answer's status and its text.
+  if (engine === "firefox") {
+    context.on("response", (response) => {
+      if (response.status() >= 400) current?.console.push("Failed to load resource: the server responded with a status of " + String(response.status()) + " (" + response.statusText() + ")");
+    });
+  }
   context.on("response", (response) => {
     if (response.status() !== 429 || current === null || !URL.canParse(response.url())) return;
     const url = new URL(response.url());
@@ -517,6 +526,12 @@ export async function pairIn(context: BrowserContext, name: string): Promise<{ p
       if (message.type() === "error" && message.text() === FORBIDDEN_LINE) pending += 1;
     };
     page.on("console", count);
+    // A Firefox writes no such line: the guard writes it for each refusal (`watch`), so they are counted where it does.
+    const refused = (response: Response): void => {
+      if (response.status() === 403) pending += 1;
+    };
+    const firefox = context.browser()?.browserType().name() === "firefox";
+    if (firefox) page.on("response", refused);
     const link = await pairing.link();
     await paced(page);
     await page.goto(link);
@@ -529,6 +544,7 @@ export async function pairIn(context: BrowserContext, name: string): Promise<{ p
     await expect.poll(() => shownDeviceId(page), { message: "the page runs as the device that the terminal printed", timeout: LIVE_WAIT_MS }).toBe(deviceId);
     await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
     page.off("console", count);
+    if (firefox) page.off("response", refused);
     for (; pending > 0; pending -= 1) {
       const at = current?.console.indexOf(FORBIDDEN_LINE) ?? -1;
       if (at >= 0) current?.console.splice(at, 1);

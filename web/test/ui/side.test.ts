@@ -972,10 +972,19 @@ describe("the parts of a side screen (3.2)", () => {
   it("aScreenWithNoFootHasItsScrollerLastAndTheFootStandsOnTheLooksPanel", () => {
     const [bare] = expand(SideFrame({ testid: "topic-screen", topic: "fleet", title: "+fleet", onBack: () => undefined })) as [El];
     expect(partsOf(bare)).toEqual(["bar", "scroll scroll--last side-scroll"]);
+    // A foot whose Chat does nothing yet says why, in one line over its controls, which the control names (the polish wave's audit 2, row 7).
     const [foot] = expand(DetailFoot({ chat: null, waits: false })) as [El];
-    expect([foot.tag, foot.props.class, partsOf(foot), withId(foot, "detail-pane"), byTestId([foot], "detail-chat").props.disabled]).toEqual(["footer", "panel", ["side-foot"], [], true]);
+    expect([foot.tag, foot.props.class, partsOf(foot), withId(foot, "detail-pane"), byTestId([foot], "detail-chat").props.disabled])
+      .toEqual(["footer", "panel", ["option-reason", "side-foot"], [], true]);
+    const why = byTestId([foot], "detail-foot-reason");
+    expect([why.tag, textOf(why), byTestId([foot], "detail-chat").props["aria-describedby"] === why.props.id]).toEqual(["p", "Waiting for hera to list it.", true]);
     const [both] = expand(DetailFoot({ pane: null, chat: () => undefined, waits: false })) as [El];
     expect([byTestId([both], "detail-pane").props.disabled, byTestId([both], "detail-chat").props.disabled]).toEqual([true, undefined]);
+    // Only the control that does nothing names the line.
+    expect([byTestId([both], "detail-pane").props["aria-describedby"], byTestId([both], "detail-chat").props["aria-describedby"]]).toEqual([byTestId([both], "detail-foot-reason").props.id, undefined]);
+    // A foot whose controls are ready has no such line, and names none.
+    const [ready] = expand(DetailFoot({ pane: () => undefined, chat: () => undefined, waits: false })) as [El];
+    expect([partsOf(ready), byTestId([ready], "detail-pane").props["aria-describedby"], byTestId([ready], "detail-chat").props["aria-describedby"]]).toEqual([["side-foot"], undefined, undefined]);
     // While the detail waits both are drawn busy, which is disabled (the fix wave's X2).
     const [waiting] = expand(DetailFoot({ pane: () => undefined, chat: () => undefined, waits: true })) as [El];
     expect(["detail-pane", "detail-chat"].map((id) => [byTestId([waiting], id).props.disabled, byTestId([waiting], id).props["aria-busy"]])).toEqual([[true, "true"], [true, "true"]]);
@@ -1040,9 +1049,10 @@ describe("the Fleet's screen is wired to core and holds no rule (Q24)", () => {
   // fleetScreen.test.ts), and so is the selection's life through a purge
   // (FleetSelection.follow). Here only that the screen tells core of its
   // mount, asks it after each drawing and does what it says; no behaviour
-  // rests on these lines.
+  // rests on these lines. Each before the browser paints (the polish wave's
+  // audit 1, row 1), so that the list is first seen at the row.
   it("aListMadeAnewAsksCoreForItsPlaceAfterEachDrawing", () => {
-    expect(screenText).toContain("useEffect(() => kept.place.made(), [kept]);");
+    expect(screenText).toContain("useLayoutEffect(() => kept.place.made(), [kept]);");
     expect(screenText).toContain("const step = kept.place.step({ selected: kept.selection.selected.get(), rows: screen.keyRows, held: screen.held, focusNowhere: active === null || active === document.body });");
     expect(screenText).toContain('if (step.focus) row?.querySelector("button")?.focus({ preventScroll: true });');
     expect(screenText).toContain('row?.scrollIntoView({ block: "center" });');
@@ -1177,8 +1187,9 @@ describe("the details are wired to core and hold no rule (Q24)", () => {
     expect(steward).toContain("foot={<DetailFoot chat={props.chat} waits={waitDrawn(props.busy, props.waits)} />}");
     expect(session).toContain("panels={open.shown} waits={open.waits} busy={open.busy}");
     expect(steward).toContain('panels={open.shown} waits={open.waits}\n      digestWaits={open.panels.digestSettles(name) ? "settling" : open.panels.digestWaits(name)} busy={open.busy}');
-    expect(parts).toContain('<Button icon="pane" testid="detail-pane" disabled={pane === null} busy={waits} onClick={pane ?? undefined}>');
-    expect(parts).toContain('<Button variants={["primary"]} icon="chat" testid="detail-chat" disabled={chat === null} busy={waits} onClick={chat ?? undefined}>');
+    // Each names the foot's one line as why it does nothing while it does nothing (the polish wave's audit 2, row 7).
+    expect(parts).toContain('<Button icon="pane" testid="detail-pane" disabled={pane === null} busy={waits} describedBy={pane === null ? FOOT_REASON_ID : undefined} onClick={pane ?? undefined}>');
+    expect(parts).toContain('<Button variants={["primary"]} icon="chat" testid="detail-chat" disabled={chat === null} busy={waits} describedBy={chat === null ? FOOT_REASON_ID : undefined} onClick={chat ?? undefined}>');
     expect(topic).toContain('onSteward={(name) => props.over({ ...stateFor({ type: "steward", name }) })}');
     // Digest is the panels' held write, which is handed the click's count and sends nothing inside the wait, for a later click of a double click, or while a
     // Digest is out for the steward (the fix wave's X1); the screen is drawn again when a Digest comes or goes, and draws the button by core's word. Read
@@ -1849,14 +1860,20 @@ describe("the inspector is wired to core and holds no rule (Q24)", () => {
 
   // P3 of W4's fix wave: the three readers of the offer, the switch the key
   // listener is handed, the button and the drawing, each take whether the
-  // window has the room, which the root reads of the window's width where
-  // it reads the layout: at its start and at each resize. Whether a width
-  // has the room is core's (inspectorFits, held in test/core/side/
-  // keys.test.ts); the root counts nothing.
+  // window has the room, which the root asks the browser where it asks the
+  // layout: at its start, and whenever the answer changes. Which width has
+  // the room is core's (INSPECTOR_QUERY, held in test/core/side/
+  // keys.test.ts); the root counts nothing, and since the Agenda look's
+  // stage 3 reads no width in pixels: each is a media query the browser
+  // answers, and tells of only when its answer changes.
   it("theRootReadsTheWindowsRoomWhereItReadsTheLayoutAndHandsItToEveryReaderOfTheOffer", () => {
-    expect(shell).toContain("const fits = useSignal(inspectorFits(window.innerWidth));");
-    expect(shell).toContain("      layout.value = layoutFor(window.innerWidth);\n      fits.value = inspectorFits(window.innerWidth);");
-    expect([shell.match(/inspectorFits\(/g)?.length, shell.match(/layoutFor\(/g)?.length]).toEqual([2, 2]);
+    expect(shell).toContain("const fits = useSignal(window.matchMedia(INSPECTOR_QUERY).matches);");
+    expect(shell).toContain("      layout.value = layoutOf(two.matches, three.matches);\n      fits.value = room.matches;");
+    expect(shell).toContain('    for (const asked of [two, three, room]) asked.addEventListener("change", widthChanged);');
+    // And asked again at each resize, with the size of type: an engine tells of a changed answer only when it next looks at its queries, which a resize makes it do.
+    expect(shell).toContain("    const resized = (): void => {\n      widthChanged();\n      type.value = typeSizeFor(parseFloat(getComputedStyle(document.documentElement).fontSize));\n    };");
+    expect(shell).toContain('      for (const asked of [two, three, room]) asked.removeEventListener("change", widthChanged);');
+    expect([shell.match(/window\.matchMedia\(/g)?.length, shell.match(/layoutOf\(/g)?.length, shell.match(/widthChanged\(\)/g)?.length, shell.match(/innerWidth/g)]).toEqual([6, 2, 1, null]);
     // No reader of the offer is left that does not take the room, and the root names no width of its own.
     expect([shell.match(/inspectorOffered\(/g)?.length, shell.match(/inspectorOffered\([^)]*, fits\.value\)/g)?.length]).toEqual([2, 2]);
     expect([shell.match(/inspectorDrawn\(/g)?.length, shell.match(/inspectorDrawn\([^)]*, fits\.value\)/g)?.length]).toEqual([1, 1]);

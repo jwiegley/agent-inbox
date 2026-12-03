@@ -287,6 +287,11 @@
   flex: 1;
 }
 
+/* Why the foot's controls do nothing yet, over them: the controls stand at the panel's foot, and the line's going moves neither. */
+.panel > .option-reason + .side-foot {
+  margin-block-start: var(--s-3);
+}
+
 /* A section: its heading, then its parts, one under another. */
 .side-section > * + * {
   margin-block-start: var(--s-3);

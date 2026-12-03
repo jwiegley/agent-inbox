@@ -89,6 +89,13 @@
   padding: var(--s-3) var(--s-5);
 }
 
+/* Why Mark read cannot be pressed, while Select is on: a line of the tools'
+   own, the whole width under the buttons. Its room is kept for as long as
+   Select is on, so that a pick empties the line and moves no row. */
+.stream-tools > .option-reason {
+  flex-basis: 100%;
+}
+
 /* From 700 the filter is a panel under its button, no wider than the list. */
 .stream-tools > .menu {
   position: absolute;
@@ -112,6 +119,19 @@
 
 .menu > .stream-filter {
   padding: var(--s-5);
+}
+
+/* Why a part's select cannot be opened, where it cannot: at the end of the
+   line its name stands on, and out of the part's flow, so that its coming
+   and going change no height and move nothing. */
+.stream-filter-part {
+  position: relative;
+}
+
+.stream-filter-part > .option-reason {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
 }
 
 /* The kinds, each a checkbox with its tag, side by side under their label. */
@@ -302,11 +322,28 @@
   overflow-x: clip;
 }
 
+/* A section's head is a row of the stream's one list (.run-head, .label),
+   and its words a heading in it, set as the head is. The head stays at the
+   top of the scroller while its section's rows pass under it, and the next
+   section's head takes its place there. */
+.stream-list > .run-head > h2 {
+  font: inherit;
+}
+
 /* A row's menu hangs under the row's own buttons, at the row's end. */
 .row > .menu {
   position: absolute;
   top: calc(var(--s-4) + 2.75rem);
   inset-inline-end: var(--s-5);
+}
+
+/* Where the list's scroller would cut it at its foot, it hangs above those
+   buttons instead, its foot at their top: the screen says so before the
+   menu is first painted (RowMenu.tsx's placeRowMenu), and the list is not
+   scrolled to show it. */
+.row > .menu[data-place="above"] {
+  top: auto;
+  bottom: calc(100% - var(--s-4));
 }
 
 /* The review of the answers not sent: each answer under its title, with its

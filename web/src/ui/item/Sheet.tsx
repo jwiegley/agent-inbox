@@ -20,7 +20,8 @@
 //   control, or on nothing, where a listener on the field or on the dialog
 //   would not hear the key;
 // - Escape, which the dialog hears as `cancel`, a press on the scrim, which
-//   is a click outside the dialog's own box, and the shell's close button
+//   is a press and its click outside the dialog's own box (the hook says
+//   how it is heard), and the shell's close button
 //   all ask `onClose`: the dialog is closed when its component goes, and
 //   never by itself, so that what the sheet holds is its caller's to keep;
 // - once it has closed, the control that opened it has the focus again,

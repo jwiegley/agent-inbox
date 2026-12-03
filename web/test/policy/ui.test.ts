@@ -137,14 +137,15 @@ describe("what section 8 asks of every control", () => {
 
   it("theStyleSheetsCarryWhatSection8Asks", () => {
     const css = ["base", "stream", "item"].map((n) => readText("src/styles/" + n + ".css")).join("\n");
-    for (const needed of ["@media (prefers-reduced-motion: reduce)", "touch-action: pan-y", "min-height: 2.75rem", "@media (min-width: 700px)", "@media (min-width: 1100px)"])
+    for (const needed of ["@media (prefers-reduced-motion: reduce)", "touch-action: pan-y", "min-height: 2.75rem", "@media (min-width: 43.75em)", "@media (min-width: 68.75em)"])
       expect(css, needed).toContain(needed);
   });
 
   it("theStripIsALiveRegionThatIsAlwaysThere", () => {
+    // Its role makes it a region that speaks politely; it says no `aria-live` besides, which would say the same twice (the polish wave's audit 2, row 12).
     const strip = readText("src/ui/item/Strip.tsx");
-    expect(strip).toMatch(/aria-live="polite"/);
-    expect(strip).toMatch(/role="status"/);
+    expect(strip).toMatch(/<div class="strip" role="status" /);
+    expect(strip).not.toMatch(/aria-live=/);
   });
 
   // The design, 7.7 point 2: what a message names is read from the list as
@@ -205,6 +206,30 @@ describe("what section 8 asks of every control", () => {
     const components = listFiles("src/ui").filter((f) => f.endsWith(".ts") || f.endsWith(".tsx")).map((f) => "src/ui/" + f);
     expect(components.flatMap((f) => readText(f).match(/\.opened\(firstUnread\)/g) ?? [])).toHaveLength(1);
     expect(components.flatMap((f) => readText(f).match(/attachListScroll\(/g) ?? [])).toHaveLength(2);    // the adapter's own declaration, and the list's one call
+  });
+
+  // The polish wave's audit 1, row 1: a list that is drawn anew is put at
+  // the row John came from, or the row a link names, before the browser
+  // paints it, so that no frame shows it at its top first. The stream's two
+  // arrivals and the History's place are layout effects; and the Fleet's
+  // three, in the order they depend on each other: core is told the list was
+  // made, the scroller is listened to, and then the place is taken, so that
+  // the scroll which puts the list there is heard. (The frames themselves
+  // are read in a browser: e2e/support/placed.ts.)
+  it("aListDrawnAnewIsPutAtItsRowBeforeThePaint", () => {
+    const stream = layoutEffectsOf("src/ui/stream/StreamScreen.tsx", "StreamScreen");
+    expect(stream.filter((effect) => effect.text.includes("link.made()") && effect.text.includes("scrollIntoView(")).map((effect) => effect.args)).toEqual([1]);
+    expect(stream.filter((effect) => effect.text.includes("returnStep(") && effect.text.includes("scrollIntoView(")).map((effect) => effect.args)).toEqual([1]);
+    expect(readText("src/ui/stream/StreamScreen.tsx").match(/scrollIntoView\(\{ block: "center" \}\)/g)).toHaveLength(2);
+    const history = layoutEffectsOf("src/ui/history/HistoryScreen.tsx", "HistoryScreen");
+    expect(history.filter((effect) => effect.text.includes("scroller.scrollTop = owed.current"))).toHaveLength(1);
+    const fleet = layoutEffectsOf("src/ui/side/FleetScreen.tsx", "FleetScreen").map((effect) => effect.text);
+    const at = (words: string): number => fleet.findIndex((text) => text.includes(words));
+    const made = at("kept.place.made()"), heard = at("kept.place.scrolled("), taken = at("kept.place.step(");
+    expect(made, "the Fleet's list says it was made in a layout effect").toBeGreaterThan(-1);
+    expect(heard, "its scroller is listened to after that").toBeGreaterThan(made);
+    expect(taken, "and its place is taken last").toBeGreaterThan(heard);
+    expect(readText("src/ui/side/FleetScreen.tsx").match(/kept\.place\.(made|scrolled|step)\(/g)).toHaveLength(3);
   });
 
   // The fleet plan's Task 21 (Q24; D6): a session's detail, a steward's and a

@@ -9,7 +9,7 @@ import type { KeyAction } from "../../../src/core/app/keyMap";
 import { DrawnStream } from "../../support/movingList";
 import { NO_MARKS } from "../../../src/core/stream/local";
 import { StreamModel } from "../../../src/core/stream/model";
-import { clearOfItsFoot, rowInView, selectedRow, StreamSelection } from "../../../src/core/stream/selection";
+import { clearOfItsFoot, menuHangs, rowInView, selectedRow, StreamSelection } from "../../../src/core/stream/selection";
 import { decodeHealth } from "../../../src/core/wire/health";
 import { decodeItem } from "../../../src/core/wire/item";
 import type { Item } from "../../../src/core/wire/item";
@@ -91,6 +91,30 @@ describe("the stream's selection and its keys (section 8)", () => {
     expect(sel.selected.get()).toBe(CLIO_MENU);
     sel.follow(grouped, none, still);
     expect(sel.selected.get()).toBeNull();
+  });
+
+  // A list opened anew with its rows kept (stable.ts, `reopen(true)`): the selection is of the list as it was drawn, and goes with it,
+  // when it is next followed and not as the open is told, which is inside a drawing. One made after that stays.
+  it("theSelectionGoesWithAListOpenedAnewThoughItsRowStays", () => {
+    const poll = item("c17-poll"), permission = item("d3-permission"), notice = item("notice-stall");
+    const { model } = modelOf([poll, permission, notice]);
+    const sel = new StreamSelection(), none = new Set<string>();
+    sel.selected.set(PERMISSION);
+    sel.follow(model, none, still);
+    sel.reopened();
+    expect(sel.selected.get(), "nothing is set as the open is told").toBe(PERMISSION);
+    sel.follow(model, none, still);
+    expect(sel.selected.get()).toBeNull();
+    sel.selected.set(PERMISSION);
+    sel.follow(model, none, still);
+    expect(sel.selected.get()).toBe(PERMISSION);
+    // Told while nothing is selected, it clears nothing that is selected afterwards.
+    sel.selected.set(null);
+    sel.reopened();
+    sel.follow(model, none, still);
+    sel.selected.set(PERMISSION);
+    sel.follow(model, none, still);
+    expect(sel.selected.get()).toBe(PERMISSION);
   });
 
   // J and K walk the rows the keys move through and stop at either end: a
@@ -385,6 +409,39 @@ describe("the stream's selection and its keys (section 8)", () => {
     // A row or a box with no height shows nothing, and neither does a measure that is no number.
     for (const [row, room] of [[{ top: 300, bottom: 300 }, box], [{ top: 300, bottom: 364 }, { top: 300, bottom: 300 }], [{ top: 364, bottom: 300 }, box],
       [{ top: Number.NaN, bottom: 364 }, box], [{ top: 300, bottom: 364 }, { top: Number.NaN, bottom: 700 }]] as const) expect(rowInView(row, room), JSON.stringify([row, room])).toBe(false);
+  });
+
+  // Where a row's menu hangs (the polish wave's audit 2, row 1): under its
+  // row's buttons, where it has room there; above them, where it has none
+  // under and stands whole above; and under them, where it is cut either
+  // way, since the list can be scrolled down to a menu that hangs under, and
+  // never up past its own top. Its box above is asked for only when the box
+  // under is cut, since reading it costs the page a layout.
+  it("aMenuWithNoRoomUnderItsRowHangsAboveWhereItStandsWholeThere", () => {
+    const box = { top: 100, bottom: 700 };
+    let asked = 0;
+    const above = (span: { top: number; bottom: number }) => () => {
+      asked += 1;
+      return span;
+    };
+    // Room under: whole in the box, and to within a pixel of its foot.
+    expect(menuHangs({ top: 300, bottom: 480 }, above({ top: 60, bottom: 240 }), box)).toBe("below");
+    expect(menuHangs({ top: 520, bottom: 700 }, above({ top: 280, bottom: 460 }), box)).toBe("below");
+    expect(menuHangs({ top: 520.6, bottom: 700.6 }, above({ top: 280, bottom: 460 }), box)).toBe("below");
+    expect(asked, "the box above is not asked for while the menu has room under").toBe(0);
+    // Cut at the foot, and whole above: above.
+    expect(menuHangs({ top: 640, bottom: 820 }, above({ top: 416, bottom: 596 }), box)).toBe("above");
+    expect(menuHangs({ top: 522, bottom: 702 }, above({ top: 99.5, bottom: 279.5 }), box)).toBe("above");
+    expect(asked).toBe(2);
+    // Cut at the foot and cut above too, as on a row near the list's top in a short window: under, which can be scrolled to.
+    expect(menuHangs({ top: 640, bottom: 820 }, above({ top: 60, bottom: 240 }), box)).toBe("below");
+    expect(menuHangs({ top: 640, bottom: 820 }, above({ top: 98, bottom: 278 }), box)).toBe("below");
+    // The foot is the scroller's less the room it keeps there.
+    expect(menuHangs({ top: 500, bottom: 680 }, above({ top: 260, bottom: 440 }), clearOfItsFoot(box, 66))).toBe("above");
+    // A measure that is no number moves nothing.
+    expect(menuHangs({ top: 640, bottom: Number.NaN }, above({ top: 416, bottom: 596 }), box)).toBe("below");
+    expect(menuHangs({ top: 640, bottom: 820 }, above({ top: Number.NaN, bottom: 596 }), box)).toBe("below");
+    expect(menuHangs({ top: 640, bottom: 820 }, above({ top: 416, bottom: 596 }), { top: Number.NaN, bottom: 700 })).toBe("below");
   });
 
   // One row reads as selected (N3): the row of the item the detail shows,

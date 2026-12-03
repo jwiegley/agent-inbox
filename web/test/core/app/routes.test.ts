@@ -7,10 +7,11 @@
 // of three layouts. The words planted in the second test are what a session or
 // John might have written: none of them may come back.
 import { describe, expect, it } from "vitest";
-import { layoutFor } from "../../../src/core/app/layout";
+import { layoutOf, THREE_FROM_EM, THREE_QUERY, TWO_FROM_EM, TWO_QUERY } from "../../../src/core/app/layout";
 import { cleanHistoryState, listStep, pageTitle, parseRoute, passAt, passOwed, passStep, positronInFront, pushRoute, pushScreen, pushStep, pushedOver, replaceWhenPaired,
   replaceWithPath, routePath, routeToldByWorker, toldStep, wayBack } from "../../../src/core/app/routes";
 import type { HistoryPort, HistoryState, PassAt, Route } from "../../../src/core/app/routes";
+import { listFiles, readText } from "../../support/node";
 
 // A history that records what is written to it, each call as [how, state, unused, url].
 function recordedHistory(state: unknown): { history: HistoryPort; calls: unknown[][] } {
@@ -736,14 +737,31 @@ describe("the title", () => {
   });
 });
 
+// The layout is what two questions of the window's width answer, and the
+// questions are the sheets' own media queries, in em (the Agenda look's
+// plan, stage 3; audit 3, row 13): the page asks the browser the same two
+// and counts no pixel itself, so that script and sheet change the layout at
+// the same width whatever size of type a reader's browser starts from.
 describe("the layout", () => {
-  it("three layouts by width (section 8)", () => {
-    expect([0, 320, 390, 699].map(layoutFor)).toEqual(["one", "one", "one", "one"]);
-    expect([700, 1099].map(layoutFor)).toEqual(["two", "two"]);
-    expect([1100, 1440].map(layoutFor)).toEqual(["three", "three"]);
+  it("three layouts by what the two widths answer (section 8)", () => {
+    expect([layoutOf(false, false), layoutOf(true, false), layoutOf(true, true)]).toEqual(["one", "two", "three"]);
+    // The wider question holds only where the narrower does; were a browser to say otherwise, the wider is believed.
+    expect(layoutOf(false, true)).toBe("three");
   });
 
-  it("a width between two whole pixels falls on its own side, and no width at all is one column", () => {
-    expect([699.5, 1099.5, Number.NaN].map(layoutFor)).toEqual(["one", "two", "one"]);
+  it("the two widths are the design's 700 and 1,100 at 16 CSS pixels an em, and are asked in em", () => {
+    expect([TWO_FROM_EM * 16, THREE_FROM_EM * 16]).toEqual([700, 1100]);
+    expect([TWO_QUERY, THREE_QUERY]).toEqual(["(min-width: 43.75em)", "(min-width: 68.75em)"]);
+  });
+
+  // Every width a sheet asks of the window is one of the two, in the words the page asks them in: a sheet that came to ask a third, or one of these in px, would lay the page out at a width the script does not know.
+  it("the sheets ask the same two questions and no other width", () => {
+    const sheets = listFiles("src/styles").filter((file) => file.endsWith(".css"));
+    const asked = new Set(sheets.flatMap((file) => [...readText("src/styles/" + file).matchAll(/@media\s*([^{]*\b(?:width|height)\b[^{]*)\{/g)].map((found) => String(found[1]).trim())));
+    expect([...asked].sort()).toEqual([TWO_QUERY, THREE_QUERY]);
+    // And the page asks them of the browser, by their names, where it reads its layout.
+    const shell = readText("src/ui/App.tsx");
+    expect(shell).toContain("const two = window.matchMedia(TWO_QUERY), three = window.matchMedia(THREE_QUERY), room = window.matchMedia(INSPECTOR_QUERY);");
+    expect(shell).not.toContain("innerWidth");
   });
 });

@@ -484,6 +484,100 @@ describe("the list while it is shown (J91, J100)", () => {
     expect([slotOf(again, poll).key, slotOf(again, poll).nth]).toEqual([poll, 2]);
   });
 
+  it("aListThatStaysDrawnThroughAFreshOpenKeepsItsRowsUntilItIsSortedAnew", () => {
+    const bench = new Bench();
+    bench.take();
+    const older: Item = { ...basicItems().find((item) => item.id === poll)!, id: "qna:0123456789ab", since: "2020-01-01T00:00:00.000Z", tag: "0123456789abcdef" };
+    bench.items = [...bench.items, older];
+    const shown = bench.take();
+    expect(shown.appended.map((slot) => slot.key)).toEqual([older.id]);
+    // The page is shown again after it was hidden: hera has not been heard yet. The list is drawn as it stood, with
+    // what came since at its end still, and it has its order: nothing gathers.
+    bench.list.reopen(true);
+    bench.settled = false;
+    const latest: Item = { ...older, id: "qna:ba9876543210", tag: "fedcba9876543210" };
+    bench.items = [...bench.items, latest];
+    const meanwhile = bench.take();
+    expect([meanwhile.gathering, bench.list.drawn, keys(meanwhile)]).toEqual([false, true, keys(shown)]);
+    expect(bench.list.waitsFor(bench.now), "the fresh open is waited for as a first drawing is").toBe(GATHER_MS);
+    // A row whose item leaves meanwhile is gone at once, and nothing new is put at the end.
+    bench.leave(yesno, "Answered at the terminal");
+    expect(keys(bench.take())).toEqual(keys(shown).filter((key) => key !== yesno));
+    // hera is heard: the list is sorted anew in that drawing, and nothing stands at its end.
+    bench.settled = true;
+    const again = bench.take();
+    expect([again.gathering, again.appended]).toEqual([false, []]);
+    expect([...keys(again)].sort()).toEqual([...keys(shown).filter((key) => key !== yesno), latest.id].sort());
+    expect(keys(again)).not.toEqual(keys(shown).filter((key) => key !== yesno));
+    expect(bench.list.waitsFor(bench.now)).toBeNull();
+    // From then on the list follows as ever: what comes is put at its end.
+    bench.items = [...bench.items, { ...older, id: "qna:00112233aabb", tag: "00112233aabbccdd" }];
+    expect(bench.take().appended.map((slot) => slot.key)).toEqual(["qna:00112233aabb"]);
+  });
+
+  it("aListThatStaysDrawnIsSortedAnewOnceItHasWaitedThoughHeraWasNotHeard", () => {
+    const bench = new Bench();
+    bench.take();
+    const older: Item = { ...basicItems().find((item) => item.id === poll)!, id: "qna:0123456789ab", since: "2020-01-01T00:00:00.000Z", tag: "0123456789abcdef" };
+    bench.items = [...bench.items, older];
+    const shown = bench.take();
+    bench.list.reopen(true);
+    bench.settled = false;
+    bench.now += GATHER_MS - 1;
+    // The wait is counted from the first taking after the reopen, as a first drawing's is.
+    expect(keys(bench.take())).toEqual(keys(shown));
+    bench.now += GATHER_MS;
+    const again = bench.take();
+    expect([again.gathering, again.appended]).toEqual([false, []]);
+    expect(keys(again)).not.toEqual(keys(shown));
+  });
+
+  it("aRowOfAListThatStaysDrawnLosesItsTextAtTheReopenAndKeepsItsPlaceThroughTheFreshOpen", () => {
+    const bench = new Bench();
+    const whole = basicItems().find((item) => item.id === poll)!;
+    // A Positron item whose text is in hand: its row is drawn whole.
+    bench.alter(poll, (item) => ({ ...item, positron: true, withheld: true, ask: null, options: null }));
+    bench.copies.set(poll, { ...whole, positron: true });
+    const before = bench.take();
+    const was = slotOf(before, poll);
+    expect(was.row.line).toBe(whole.ask);
+    // The purge of a page that is put away: the text is gone and asked for again. The row stands where it stood, of
+    // its first line alone, and nothing of the row as it was drawn is kept (C1.6).
+    bench.copies.delete(poll);
+    bench.coming = new Set([poll]);
+    bench.list.reopen(true);
+    const purged = bench.take();
+    expect([purged.gathering, keys(purged)]).toEqual([false, keys(before)]);
+    expect(slotOf(purged, poll)).not.toBe(was);
+    expect([slotOf(purged, poll).row.line, slotOf(purged, poll).nth], "of its first line alone, the same row still").toEqual([null, 1]);
+    // The text does not come within the first drawing's wait: the list is sorted anew, and the row that stood is
+    // placed in it as it is, where a fresh open of a list that drew nothing would leave it out.
+    bench.now += GATHER_MS;
+    const sorted = bench.take();
+    expect([sorted.appended, keys(sorted)]).toEqual([[], keys(before)]);
+    expect(slotOf(sorted, poll).row.line).toBeNull();
+    // Its text comes into it where it stands, and the row is in its next shape.
+    bench.copies.set(poll, { ...whole, positron: true });
+    bench.coming = new Set();
+    const after = bench.take();
+    expect([keys(after), after.appended, slotOf(after, poll).row.line, slotOf(after, poll).nth]).toEqual([keys(before), [], whole.ask, 2]);
+  });
+
+  it("aReopenThatKeepsItsRowsGathersWhereTheListHasNone", () => {
+    const bench = new Bench();
+    bench.settled = false;
+    // Never drawn: there is nothing to keep, and the list gathers as at any fresh open.
+    bench.list.reopen(true);
+    expect([bench.take().gathering, bench.list.drawn]).toEqual([true, false]);
+    // A reopen that keeps no row, after one that kept them, lets go of every row.
+    const drawn = new Bench();
+    drawn.take();
+    drawn.list.reopen(true);
+    drawn.list.reopen();
+    drawn.settled = false;
+    expect([drawn.take().gathering, drawn.list.drawn]).toEqual([true, false]);
+  });
+
   it("theKeysMoveThroughTheRowsInTheOrderDrawn", () => {
     const bench = new Bench();
     const before = bench.take();

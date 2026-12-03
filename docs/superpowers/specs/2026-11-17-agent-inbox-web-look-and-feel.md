@@ -109,7 +109,7 @@ The label style (run headings, table heads, section heads): `--fs-2`, 600, `0.04
 
 ### 3.1 Three widths, one navigation (Call L3)
 
-The widths are the design's and F-19's `layoutFor`: `one` under 700 CSS pixels, `two` from 700 to 1,099, `three` from 1,100. The media queries are written literally as `@media (min-width: 700px)` and `@media (min-width: 1100px)`.
+The widths are the design's and F-19's `layoutFor`: `one` under 700 CSS pixels, `two` from 700 to 1,099, `three` from 1,100. The media queries are written literally as `@media (min-width: 700px)` and `@media (min-width: 1100px)`. (Since the Agenda look's stage 3, 2026-12-02: the two widths are written in em, `@media (min-width: 43.75em)` and `@media (min-width: 68.75em)`, which are 700 and 1,100 at 16 CSS pixels an em and follow the size of type a browser starts from, as the columns in rem do. The script asks the browser the same two queries, `layoutOf` of `src/core/app/layout.ts`, in place of `layoutFor` of a width in pixels; and what stands in the list's or the detail's pane may be laid out by that pane's own width, `@container list` or `@container detail` with a least width in rem.)
 
 There is **one `<nav class="nav">`**, built once from one table of the five roots (stream, history, fleet, health, settings; their labels the `lines.ts` entries that F-21's `nav-stream` to `nav-settings` already show). It is a fixed child of the app's root, never moved in the DOM, and CSS lays it out three ways:
 

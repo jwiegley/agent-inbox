@@ -46,7 +46,7 @@
 // The list stands inside its pane's one scroller, which is the frame's: the
 // box rows are on screen in is that element's.
 import type { RefObject, VNode } from "preact";
-import { useEffect, useMemo, useRef } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "preact/hooks";
 import type { InboxApp } from "../../core/app/inboxApp";
 import type { KeyAction } from "../../core/app/keyMap";
 import type { Layout } from "../../core/app/layout";
@@ -332,17 +332,23 @@ export function FleetScreen({ app, session, kept, state, front, layout, now, tim
   // reaches the page: the scroll that the emptying causes is then told as
   // one of a list drawn of none, and core keeps the place from before it.
   // The drawing in which the snapshot is back puts the scroller there, once.
-  useEffect(() => kept.place.made(), [kept]);
+  //
+  // The three are done before the browser paints, in this order: core is
+  // told that the list was made, the scroller is listened to, and then the
+  // place is taken. So the list drawn anew is first seen at his row, and no
+  // frame shows it at its top; and the scroll that puts it there is heard,
+  // as every later one is.
+  useLayoutEffect(() => kept.place.made(), [kept]);
   const heldNow = useRef(screen.held);
   heldNow.current = screen.held;
-  useEffect(() => {
+  useLayoutEffect(() => {
     const scroller = list.current?.closest(".scroll") ?? null;
     if (scroller === null) return undefined;
     const scrolled = (): void => kept.place.scrolled(scroller.scrollTop, heldNow.current);
     scroller.addEventListener("scroll", scrolled, { passive: true });
     return () => scroller.removeEventListener("scroll", scrolled);
   }, [kept]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const active = document.activeElement;
     const step = kept.place.step({ selected: kept.selection.selected.get(), rows: screen.keyRows, held: screen.held, focusNowhere: active === null || active === document.body });
     if (step.type === "restore") {

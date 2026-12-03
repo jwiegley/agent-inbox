@@ -32,10 +32,13 @@ describe("the service worker's rules (9.2)", () => {
     expect(get("/stream", "cors")).toBe("pass");                 // only a navigation is answered with the index
     for (const path of ["/assets/main-Bx3k9.js", "/assets/main-Bx3k9.css", "/icons/icon-192.png", "/manifest.webmanifest", "/assets/a.js?v=1"])
       expect(get(path), path).toBe("cached");
+    // The page's own font is a file of the build: the sheet asks for it as it asks for any file of its origin.
+    for (const mode of ["cors", "same-origin", "no-cors"]) expect(get("/assets/inbox-sans-Bx3k9.woff2", mode), mode).toBe("cached");
   });
 
   it("aBuildJsonIsTakenOnlyForThisBundleAndOnlyForFilesOfItsForm", () => {
     expect(filesOf({ bundle: B, files: ["/assets/a.js", "/icons/icon-192.png", "/manifest.webmanifest"] }, B)).toEqual(["/assets/a.js", "/icons/icon-192.png", "/manifest.webmanifest"]);
+    expect(filesOf({ bundle: B, files: ["/assets/a.js", "/assets/inbox-sans-Bx3k9.woff2"] }, B)).toEqual(["/assets/a.js", "/assets/inbox-sans-Bx3k9.woff2"]);
     for (const bad of [{ bundle: "b".repeat(64), files: [] }, { bundle: B, files: ["/v1/sync"] }, { bundle: B, files: ["/sw.js"] }, { bundle: B, files: ["https://evil.example/a.js"] },
       { bundle: B, files: "x" }, { bundle: B }, null, "x", []]) expect(filesOf(bad, B), JSON.stringify(bad)).toBeNull();
     expect(cacheName(B)).toBe("inbox-" + B);

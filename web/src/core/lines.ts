@@ -521,6 +521,31 @@ export function inTodaysWords(served: string): string {
 // The owner's ruling of 2026-11-30. The one line under the title of a session's terminal view: what it is, and where to type.
 export const paneReadOnly = "A read-only picture of the session's terminal. To type, use the terminal itself.";
 
+// Why a control cannot be pressed (the polish wave's audit 2, row 7)
+//
+// The six below are the polish wave's own wording, of 2026-12-02, for John's
+// rule that he is never shown a control he cannot use without being told
+// what to do instead: each is the line a disabled control is described by,
+// drawn beside it. None is in C11 or in Lines.swift.
+
+// Under the item's menu while Mark read, Not a question or Drop cannot be pressed: the item is in the stream no more.
+export const leftTheInbox = "This item has left the Inbox.";
+
+// Under the letters of a steward question's Reply while its Send cannot be pressed: no letter is chosen yet.
+export const chooseALetter = "Choose a letter first.";
+
+// Under the list's tools while Select is on and Mark read cannot be pressed: no notice the list still holds is picked.
+export const pickNotices = "Pick the notices to mark read.";
+
+// Beside the name of a part of the filter whose select cannot be opened: the stream holds nothing of that part.
+export const nothingToChoose = "Nothing to choose.";
+
+// Over the foot of a session's or a steward's detail while its Terminal view or its Chat cannot be pressed: hera's list of the fleet does not hold it yet.
+export const notListedYet = "Waiting for hera to list it.";
+
+// After the note of a session's terminal view while Copy cannot be pressed: the command it copies names the session's host, which is not known yet.
+export const copyWaitsForHost = "Copy waits for the session's host.";
+
 // The owner's ruling of 2026-11-30. The label of the closed disclosure that holds a context captured raw from a terminal (`context_format` `pane`), under an item's options.
 export const terminalCapture = "Terminal capture";
 
@@ -760,14 +785,31 @@ function held(word: string, title: string | null): string {
   return (title === null ? [word, undo] : [word, title, undo]).join(" \u00B7 ");
 }
 
-// C11.2: an answer in its hold.
-export function answered(key: string, title: string): string {
-  return "Answered " + key + " \u00B7 " + title + " \u00B7 Undo";
+// How many characters of an option's label the strip says at the most (`optionSaid`), and the least it keeps where it
+// cuts at a word's end: the strip is one line, with the asker's title and Undo after the label.
+const SAID_MOST = 28;
+const SAID_LEAST = 12;
+
+// Own (the owner's word of 2026-12-02: the strip named the answered option by its number, `Answered 2`, where he
+// knows it by its label, `Answered Birch`). What the strip names an answered option by: the first line of its
+// `label`, whole up to SAID_MOST characters, and past that cut at the end of the last word that fits, or at SAID_MOST
+// less one where no word ends after SAID_LEAST, with an ellipsis; and its `key` where it has no label, or an empty one.
+export function optionSaid(key: string, label: string | null): string {
+  const line = (label ?? "").split("\n")[0]?.trim() ?? "";
+  if (line === "") return key;
+  if (line.length <= SAID_MOST) return line;
+  const cut = line.slice(0, SAID_MOST - 1), words = cut.lastIndexOf(" ");
+  return (words >= SAID_LEAST ? cut.slice(0, words) : cut).trimEnd() + "\u2026";
 }
 
-// Own (C8.18; the owner's word of 2026-11-30). A form's question in its hold: the option chosen, which question of how many it is of, and the title. `step` counts from 1, and `questions` is the form's questions without its review.
-export function chosenStep(key: string, step: number, questions: number, title: string): string {
-  return "Chosen " + key + " \u00B7 question " + step + " of " + questions + " \u00B7 " + title + " \u00B7 Undo";
+// C11.2: an answer in its hold. `said` is what names the option: its label as the strip says it, or its key (`optionSaid`).
+export function answered(said: string, title: string): string {
+  return "Answered " + said + " \u00B7 " + title + " \u00B7 Undo";
+}
+
+// Own (C8.18; the owner's word of 2026-11-30). A form's question in its hold: the option chosen, by what names it (`optionSaid`), which question of how many it is of, and the title. `step` counts from 1, and `questions` is the form's questions without its review.
+export function chosenStep(said: string, step: number, questions: number, title: string): string {
+  return "Chosen " + said + " \u00B7 question " + step + " of " + questions + " \u00B7 " + title + " \u00B7 Undo";
 }
 
 // Own (C8.18; the owner's word of 2026-11-30). A form's review of one option in its hold: what the tap does.
@@ -1295,6 +1337,11 @@ export const copied = "Copied";
 
 // C11.7; John's decisions J46 (2026-11-22) and J62 (2026-11-24). What a pane's Copy reads, in the button's place, for about 2 seconds after a copy the browser refused or could not make, and what the page's notice line reads for about 2 seconds after `Copy id` on a row, an item or a chat, by the same outcome.
 export const couldNotCopy = "Could not copy.";
+
+// The coordinator's wording, for John's word of 2026-12-02. What the page's notice line reads for about 2 seconds after a press on a row's own button that
+// the list's stillness refused though the row had stood its settle time: the row had just come under a pointer at rest, or the press was a later click of a
+// double click (core/stream/stillness.ts, `refused`). The row takes the next press on it.
+export const listMoved = "The list moved. Press again.";
 
 // Lines.swift. The control that shows and hides the inspector.
 export const inspector = "Inspector";

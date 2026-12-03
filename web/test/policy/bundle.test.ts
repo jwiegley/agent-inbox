@@ -125,8 +125,29 @@ describe("the built bundle (P1, 6.1)", () => {
     expect(build.files).not.toContain("/sw.js");
     for (const path of build.files)                                                  // the gateway's form (G8): flat, named, of a served type
       expect(path).toMatch(/^(\/(assets|icons)\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}|\/manifest\.webmanifest)$/);
-    for (const path of build.files) expect(path).toMatch(/\.(html|js|css|json|webmanifest|png)$/);
+    for (const path of build.files) expect(path).toMatch(/\.(html|js|css|json|webmanifest|png|woff2)$/);
     expect(readText(out + "/index.html")).toContain('<meta name="inbox-bundle" content="' + build.bundle + '">');
+  });
+
+  // The page's own font (the Agenda look's plan, stage 1): the faces' sheet
+  // fetches one file, and the build emits it as a file of assets/ under a
+  // name with its hash, byte for byte the committed one. The list names it,
+  // so the bundle's id covers it, the gateway serves it and a worker caches
+  // it at install; and the built sheet asks for it at that path of the
+  // page's own origin, the only thing any sheet fetches.
+  it("theFontIsAFileOfTheBuildAndTheOnlyThingTheSheetFetches", () => {
+    const build = JSON.parse(readText(out + "/build.json"));
+    const fonts = listFiles(out).filter((f) => /\.(?:woff2?|ttf|otf|eot)$/.test(f));
+    expect(fonts).toHaveLength(1);
+    const font = String(fonts[0]);
+    expect(font).toMatch(/^assets\/inbox-sans-[A-Za-z0-9_-]+\.woff2$/);
+    expect(build.files).toContain("/" + font);
+    expect(Buffer.from(readBytes(out + "/" + font)).equals(Buffer.from(readBytes("fonts/inbox-sans.woff2")))).toBe(true);
+    const css = listFiles(out).filter((f) => f.endsWith(".css")).map((f) => readText(out + "/" + f)).join("");
+    expect(css.match(/url\([^)]*\)/g)).toEqual(["url(/" + font + ")"]);
+    expect(css.match(/(?<![\w-])font-display:\s*[a-z]+/g)).toEqual(["font-display:optional"]);      // the descriptor, and not the token `--font-display`
+    // The index loads nothing ahead: the font is the sheet's to ask for, and the page's start waits for it (src/fonts.ts).
+    expect(readText(out + "/index.html")).not.toContain("woff2");
   });
   // The worker of 9.2 and 9.3: it carries the bundle's id, which names its
   // cache, and it is one script that loads no other, its own files under

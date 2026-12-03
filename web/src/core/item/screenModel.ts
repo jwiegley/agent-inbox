@@ -771,8 +771,7 @@ export class ItemScreenModel {
   // has the item or the device's own mark is on it, either of which keeps
   // it out of the walk. Until then the walk passes over it by the pager's
   // own word, so that no drawing between the flow's answer and hera's next
-  // word of the item finds it in the stream, and a Drop, whose item stays in
-  // the stream through its hold, is not come to again.
+  // word of the item finds it in the stream.
   #letGo(): void {
     if (this.#left.size === 0) return;
     const marks = this.#session.flow.marks.get();
@@ -833,10 +832,11 @@ export class ItemScreenModel {
 
   // A steward question's Drop, once John has confirmed it (S6.9): bound to
   // the version on screen, as an answer is, and the pass goes on at the
-  // press, as after an answer (J104). The flow marks no item for a Drop, and
-  // hera keeps the question in the stream through the Drop's hold: the pass
-  // passes over it meanwhile by the model's own word (`#left`), and the time
-  // log closes it as left. Null when the item on screen offers none.
+  // press, as after an answer (J104). The flow marks the question from the
+  // press, so that its row leaves the list too, while hera keeps it in the
+  // stream through the Drop's hold: the pass passes over it meanwhile, and
+  // the time log closes it as left. Null when the item on screen offers
+  // none.
   drop(): Promise<FlowResult | null> {
     const shown = this.view.get().shown;
     if (shown === null || shown.item.source !== "steward" || shown.item.escapes.drop?.enabled !== true) return Promise.resolve(null);
@@ -972,8 +972,14 @@ export class ItemScreenModel {
   // Undo, the strip's or Z (S6.6). An Undo that took effect, or that waits
   // for hera's word, brings the pass back to the item of the write once the
   // stream has it again, unless John moves first: the item the strip names
-  // while it offers Undo, else the one he last left with a write here. A
-  // chat's write is another screen's to come back from.
+  // while it offers Undo, else the one he last left with a write here. Only
+  // to an item this screen went on from (J104 and J91, the coordinator's
+  // ruling of 2026-12-02: "the pane he is reading must not be taken from him
+  // by an Undo pressed for a different item"): the Undo of a write made
+  // elsewhere on the page, as from a row of the list beside it, on an item
+  // this screen did not show, puts that item back in the list where it
+  // stood and moves nothing here. A chat's write is another screen's to
+  // come back from.
   async undo(): Promise<UndoOutcome> {
     const strip = this.#session.flow.strip.get();
     const target = strip !== null && strip.undoable ? strip.target : this.#written;
@@ -989,6 +995,8 @@ export class ItemScreenModel {
     if (target === this.#answered) this.#answered = null;
     // A form's step he took back is answered no longer: what its item changes to next is his to take.
     if (target === this.#stepping) this.#stepping = null;
+    // Whether this screen went on from the item of the write: the pass comes back to no other.
+    const mine = target === this.#written || this.#left.has(target);
     // The walk takes an item he went on from again as the stream gives it.
     if (this.#left.delete(target)) this.#pager.settled(target);
     // And the item he acted on is his to answer again where it stands: from the drawing in which it is, and not from this one. hera's cancelling of the hold
@@ -996,7 +1004,7 @@ export class ItemScreenModel {
     // kept, on the line of the answer that is no more, and the next would lay it out again (`refresh` lets go of it).
     if (target === this.#stood) this.#undone = target;
     const item = this.#session.stored(target);
-    if (item !== null && item.kind !== "chat") this.#pager.returnTo(target);
+    if (mine && item !== null && item.kind !== "chat") this.#pager.returnTo(target);
     this.refresh();
     return outcome;
   }

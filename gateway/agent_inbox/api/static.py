@@ -43,10 +43,11 @@ CANONICAL: frozenset[str] = frozenset(PAGES) | frozenset(FILES) | frozenset(DIRS
 # route at all.
 NAME = r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}"
 TAG = r"[0-9a-f]{16}"
-# The types, fixed by extension (the design's 12.2). A file of any other extension is not served.
+# The types, fixed by extension (the design's 12.2). A file of any other extension is not served. A font is WOFF2
+# and no other kind: the one form the client's build emits its bundled face in.
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
          ".css": "text/css; charset=utf-8", ".json": "application/json", ".webmanifest": "application/manifest+json",
-         ".png": "image/png"}
+         ".png": "image/png", ".woff2": "font/woff2"}
 # `Cache-Control`: a file of `assets/` carries its content's hash in its name and never changes under it; every other
 # file is asked for again each time.
 NO_CACHE = "no-cache"

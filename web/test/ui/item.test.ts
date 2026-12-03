@@ -389,7 +389,9 @@ describe("the item's bar and its menu (S6.9, S6.10)", () => {
     const acted: string[] = [];
     const open = bar({ menu: itemMenu(steward), menuOpen: true, busy: true, onAct: (act) => acted.push(act) });
     const menu = all(open, (el) => el.props.class === "menu")[0]!;
-    expect([menu.props.role, menu.props["aria-label"], byTestId(open, "item-menu").props["aria-expanded"]]).toEqual(["group", "More", "true"]);
+    // A menu, to a reader of the page: its entries a menu's items, which no Tab reaches, and More the control that opens a menu (the polish wave's audit 2, row 9).
+    expect([menu.props.role, menu.props["aria-label"], byTestId(open, "item-menu").props["aria-expanded"], byTestId(open, "item-menu").props["aria-haspopup"]]).toEqual(["menu", "More", "true", "menu"]);
+    expect((menu.children as El[]).map((el) => [el.props.role, el.props.tabindex])).toEqual([["menuitem", -1], ["menuitem", -1], ["menuitem", -1], ["menuitem", -1], ["menuitem", -1]]);
     expect((menu.children as El[]).map((el) => [el.props["data-testid"], el.props.class, el.props["data-tone"], el.props["aria-busy"], textOf(el)])).toEqual([
       ["menu-read", "btn btn--row", undefined, "true", "Mark read"], ["menu-noise", "btn btn--row", undefined, "true", "Not a question"],
       ["menu-copy", "btn btn--row", undefined, undefined, "Copy id"], ["menu-chat", "btn btn--row", undefined, "true", "Chat with the session"],
@@ -1172,7 +1174,7 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
   it("theRegionIsInThePageWithNoStripAndHoldsNothing", () => {
     const empty = drawn(null, null);
     expect([empty.tag, empty.props, empty.children]).toEqual([
-      "div", { "class": "strip", "role": "status", "aria-live": "polite", "data-testid": "strip", "onTouchEnd": tapTaken }, []]);
+      "div", { "class": "strip", "role": "status", "data-testid": "strip", "onTouchEnd": tapTaken }, []]);
   });
 
   // While the write is held: the line without the Undo its template ends in, the Undo button, and under them the bar of the hold.
@@ -1180,7 +1182,7 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     const undone: string[] = [];
     const held = drawn(HELD, { left: 1_200, whole: 3_000 }, () => undone.push("undo"));
     expect(held.props).toEqual({
-      "class": "strip", "role": "status", "aria-live": "polite", "data-testid": "strip", "data-tone": "neutral", "data-undoable": "true", "onTouchEnd": tapTaken });
+      "class": "strip", "role": "status", "data-testid": "strip", "data-tone": "neutral", "data-undoable": "true", "onTouchEnd": tapTaken });
     expect((held.children as El[]).map((child) => [child.tag, child.props.class, child.props["data-testid"]])).toEqual([
       ["p", "strip-line", "strip-line"], ["button", "btn", "strip-undo"], ["progress", undefined, undefined]]);
     const [line, undo, bar] = held.children as [El, El, El];

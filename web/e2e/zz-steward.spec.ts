@@ -42,7 +42,7 @@ import { askSteward, dropSteward, paneHolds, paneText, typedIn, typedOnce } from
 import { conductorRow, openFleet } from "./support/fleetPage";
 import { resetBreaker, uniqueName } from "./support/gateway";
 import {
-  ACT_WAIT_MS, alter, dump, HAND_MS, HOLD_S, itemWrites, member, open, openItem, openStream, question, ROW_WAIT_MS, rowOf, takeSelectReports, watch,
+  ACT_WAIT_MS, alter, dump, HAND_MS, HOLD_S, itemWrites, listedIds, member, open, openItem, openStream, question, ROW_WAIT_MS, rowOf, takeSelectReports, watch,
   WRITE_ID, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
@@ -381,6 +381,54 @@ test("underMoreOptionsAndUnderDropsConfirmationADigitAndESendNothing", async ({ 
   await expect(opener).toBeFocused();
   await page.waitForTimeout(NOTHING_SENT_MS);
   expect(itemWrites(seen), "and Escape dropped nothing").toEqual([]);
+});
+
+// A confirmed Drop, for real, and undone inside its hold (J100 and J104; the coordinator's ruling of 2026-12-02:
+// "The row leaves at the confirmed Drop like any other dealt-with row, and returns on Undo"). On a device of the
+// test's own, under a hold of HOLD_S seconds: Drop is chosen from the menu of the steward's question and confirmed.
+// The strip reads the Drop with its Undo; the item's screen has gone on from the question; and beside the list its
+// row is gone. The strip's Undo, inside the hold: hera cancels the hold, the screen is back on the question, which
+// takes a Reply again, and beside the list the rows stand as they stood. The one write is the Drop, and nothing of
+// it reaches the steward's pane: the question stands for the tests after this one.
+test("aConfirmedDropTakesItsRowAndItsScreenAndAnUndoPutsBothBack", async ({ fresh }, info) => {
+  test.setTimeout(OWN_DEVICE_MS);
+  const beside = !info.project.name.endsWith("-phone");
+  const seen = watch(fresh);
+  const { page } = await pairIn(fresh, uniqueName("drop"));
+  await openStream(page, HOLD_S);
+  const steward = question(page, "dev-steward"), item = page.getByTestId("item"), sheet = page.getByTestId("sheet"), undo = page.getByTestId("strip-undo");
+  await expect(steward).toBeVisible({ timeout: ROW_WAIT_MS });
+  const before = paneText("conductor-dev-steward"), rows = await listedIds(page);
+  await open(page, steward);
+  await expect(item).toHaveAttribute("data-item", STEWARD_QUESTION);
+  await page.waitForTimeout(HAND_MS);
+  await page.getByTestId("item-menu").click();
+  await page.getByTestId("menu-drop").click();
+  await expect(sheet).toHaveAttribute("data-sheet", "drop");
+  await page.getByTestId("drop-confirm").click();
+  await expect(sheet).toHaveCount(0);
+  // Confirmed: the strip says it, with its Undo; the screen has gone on from the question; and its row has left the list.
+  await expect(page.getByTestId("strip-line")).toHaveText("Drop \u00B7 dev-1");
+  await expect(undo).toBeVisible();
+  await expect(page.locator('[data-testid="item"][data-item="' + STEWARD_QUESTION + '"]'), "the screen went on from the question at the confirmed Drop").toHaveCount(0);
+  if (beside) await expect(rowOf(page, STEWARD_QUESTION), "the row leaves at the confirmed Drop").toHaveCount(0);
+  await expect.poll(() => seen.responses("POST", write("drop")).map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+  const hold = String(member(seen.responses("POST", write("drop"))[0]?.json, "hold_id"));
+
+  // Undone inside its hold: hera cancels it, the screen is back on the question, and the list stands as it stood.
+  await undo.click();
+  await expect.poll(() => seen.responses("DELETE", "/v1/holds/" + hold), { timeout: WRITE_WAIT_MS })
+    .toEqual([{ status: 200, json: expect.objectContaining({ state: "cancelled", target: STEWARD_QUESTION }) }]);
+  await expect(item, "the Undo brings the screen back to the question").toHaveAttribute("data-item", STEWARD_QUESTION, { timeout: WRITE_WAIT_MS });
+  await expect(page.getByTestId("escape-reply")).toBeEnabled({ timeout: WRITE_WAIT_MS });
+  if (beside) {
+    await expect(rowOf(page, STEWARD_QUESTION)).toBeVisible();
+    expect(await listedIds(page), "the list as it stood before the Drop").toEqual(rows);
+  }
+  await page.waitForTimeout(AFTER_UNDO_MS);
+  expect(itemWrites(seen), "the one write, the Drop, undone inside its hold").toEqual([write("drop")]);
+  expect(paneText("conductor-dev-steward"), "nothing of the undone Drop reaches the steward's pane").toBe(before);
+  await expect(item).toHaveAttribute("data-item", STEWARD_QUESTION);
 });
 
 test("theStewardsQuestionFromMoreToApplied", async ({ page, profile }, info) => {

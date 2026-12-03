@@ -18,7 +18,8 @@
 // item that follows is a question and no chat, and the Undo that comes back
 // from it; a Reply's sheet opened, typed in and sent, and a row
 // marked read; the stream's filter and its Refresh, and the five entries of
-// the frame; a question that arrives while the list is shown, and one that
+// the frame; the page put away and shown again; a question that arrives
+// while the list is shown, and one that
 // is answered at its terminal while its screen is shown; and, with a long
 // list and nothing pressed at all, what hera's own updates do: a stretch
 // of nothing, a notice that comes and one that ends, a session that says
@@ -52,7 +53,7 @@ import { conductorRow, sessionRow } from "../support/fleetPage";
 import { flickers, recordPress, shape, story } from "../support/frames";
 import type { Press } from "../support/frames";
 import { uniqueName } from "../support/gateway";
-import { arrived, HOLD_S, longStream, onlyQuestions, openStream, option, question, ROW_START, ROW_WAIT_MS, rowButton, takeSelectReports, WRITE_WAIT_MS } from "../support/page";
+import { arrived, HOLD_S, longStream, onlyQuestions, openStream, option, question, ROW_START, ROW_WAIT_MS, rowButton, setVisibility, takeSelectReports, WRITE_WAIT_MS } from "../support/page";
 
 const OUT = process.env["INBOX_FLICKER_OUT"] ?? "test-results/flicker";
 // What is added to each of hera's answers to a paired page, in ms, where INBOX_FLICKER_DELAY_MS names it: a state that lasts
@@ -253,6 +254,18 @@ test("theStreamsFilterItsRefreshAndTheFiveEntries", async ({ fresh, guard, brows
   await answerMenuInThePane();
 });
 
+// The page put away and shown again, as a tab he leaves and comes back to: each owes the list a fresh open, through
+// which the list stays drawn (stream/stable.ts, `reopen(true)`). The windows say how many of the rows in view were
+// drawn by new nodes, and whether the list passed through its `Loading`.
+test("aPagePutAwayAndShownAgain", async ({ fresh }, info) => {
+  openForm("dev-menu");
+  const page = await atTheStream(fresh, "flick-h");
+  await question(page, "dev-menu").waitFor({ timeout: ROW_WAIT_MS });
+  await window(page, info, "the page put away", { act: () => setVisibility(page, "hidden"), ms: 3_000 });
+  await window(page, info, "the page shown again", { act: () => setVisibility(page, "visible"), ms: 5_000 });
+  await answerMenuInThePane();
+});
+
 test("aQuestionThatArrivesAndOneAnsweredAtItsTerminalWhileShown", async ({ fresh }, info) => {
   await answerMenuInThePane();
   const page = await atTheStream(fresh, "flick-d");
@@ -295,7 +308,9 @@ test("updatesThatArriveWithNothingPressed", async ({ fresh }, info) => {
     await window(page, info, "nothing pressed, a long list", { act: () => undefined, ms: UPDATE_MS });
     await window(page, info, "a notice arrives, nothing pressed", { act: () => raiseNotice("the flicker probe's own reason"), ms: UPDATE_MS });
     await window(page, info, "the notice ends, nothing pressed", { act: () => { noNotice(); scan(); }, ms: UPDATE_MS });
-    await window(page, info, "a session says more, nothing pressed", { act: () => { later("dev-prose", "One more line, from the flicker probe.", { unposted: true }); scan(); }, ms: UPDATE_MS });
+    // What it says ends with a question, so that its chat stays in the stream (J82): a line that asks nothing takes the
+    // chat's row out of the list, and the test after this one, which opens a chat from its row, then finds none.
+    await window(page, info, "a session says more, nothing pressed", { act: () => { later("dev-prose", "One more line, from the flicker probe?", { unposted: true }); scan(); }, ms: UPDATE_MS });
     await window(page, info, "a question arrives in a long list, nothing pressed", { act: () => openForm("dev-menu"), ms: UPDATE_MS });
   } finally {
     noNotice();

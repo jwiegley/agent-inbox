@@ -6,7 +6,9 @@
 //
 // The region is in the page from the start, on every paired screen, and
 // holds nothing while there is no strip, so that it takes no room and a
-// reader of the page hears each line as it comes into it: empty, the sheet
+// reader of the page hears each line as it comes into it (its role says
+// that it is one, and that it speaks politely: it says no `aria-live`
+// besides, which would say the same twice): empty, the sheet
 // gives it no box to speak of, and does not take it out of the page, since
 // a region that was not there is not heard at its first line. With a strip: the
 // line, without the ` \u00B7 Undo` a held write's template ends in (stripLine);
@@ -42,16 +44,18 @@
 // moves a row or a control.
 import { useSignal } from "@preact/signals";
 import type { VNode } from "preact";
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import type { InboxSession } from "../../core/app/session";
 import { holdMs } from "../../core/item/hold";
 import { FREE_PLACE, stripHeldMs, stripHolds, stripLine, stripPlace } from "../../core/item/strip";
 import type { Strip as StripValue } from "../../core/item/strip";
 import * as L from "../../core/lines";
+import { focusAtShut } from "../../core/stream/over";
 import { signalOf } from "../cells";
 import { Button } from "../look/Button";
 import { tapTaken } from "../look/tapEnds";
 import { useSettled } from "../look/useSettled";
+import { focusHome, undoHandsTheFocusOn } from "./focusHome";
 
 // How often the bar of a hold is drawn again while the hold runs.
 const BAR_TICK_MS = 100;
@@ -102,7 +106,7 @@ export interface StripRegionProps {
 export function StripRegion({ strip, bar, onUndo, holding, kept }: StripRegionProps): VNode {
   const follows = kept === true && strip !== null && !strip.undoable;
   return (
-    <div class="strip" role="status" aria-live="polite" data-testid="strip" data-tone={strip?.tone} data-undoable={strip?.undoable === true ? "true" : undefined}
+    <div class="strip" role="status" data-testid="strip" data-tone={strip?.tone} data-undoable={strip?.undoable === true ? "true" : undefined}
       data-holding={holding === true ? "true" : undefined} data-kept={follows ? "true" : undefined} onTouchEnd={tapTaken}>
       {strip !== null && <p class="strip-line" data-testid="strip-line">{stripLine(strip)}</p>}
       {strip !== null && strip.undoable && <Button icon="undo" testid="strip-undo" onClick={onUndo}>{L.undo}</Button>}
@@ -149,5 +153,16 @@ export function Strip({ session, now, onUndo }: StripProps): VNode {
   const heldMs = stripHeldMs(place.current, read);
   // It is drawn again once the place's settle time has passed: each drawing sets the timer anew (the look's one hook).
   useSettled(() => (heldMs > 0 ? heldMs : null));
+  // An Undo that goes while it has the focus leaves the focus on nothing:
+  // it is handed to the question on screen, or to the selected row
+  // (focusHome.ts; the polish wave's audit 1, row 15). Whether the Undo has
+  // it is read here, as the drawing begins, while the button it is about to
+  // take out of the page is still there; the focus is handed on once the
+  // drawing is in the page, before the browser paints it.
+  const undoFocused = document.activeElement?.getAttribute("data-testid") === "strip-undo";
+  const offered = strip !== null && strip.undoable;
+  useLayoutEffect(() => {
+    if (undoHandsTheFocusOn({ hadFocus: undoFocused, offered, focusNowhere: focusAtShut(document.activeElement, document.body) === "nowhere" })) focusHome(document)?.focus({ preventScroll: true });
+  });
   return <StripRegion strip={strip} bar={holdBar(strip, whole, at.value)} onUndo={onUndo} holding={stripHolds(place.current, read)} kept={place.current.followed} />;
 }

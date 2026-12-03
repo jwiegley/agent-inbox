@@ -1932,11 +1932,15 @@ describe("the keys that work on every screen (section 8; ruling F8)", () => {
     } } };
     expect(keyEvent(event("g"), BODY, front("stream"), undefined, watched)).toBe(false);
     for (const key of ["i", "Escape", "Enter", "?", "j"]) expect(keyEvent(event(key, { isComposing: true }), BODY, front("stream"), undefined, watched), key).toBe(false);
+    // Safari's Return that ends a composition comes after the composition's end, and says it is no part of one: its key code, 229, says an input method took
+    // the key, and it is not read either (the polish wave's audit 2, row 13). A key of any other code is.
+    for (const key of ["Enter", "i", "j", "Escape"]) expect(keyEvent({ ...event(key), keyCode: 229 }, BODY, front("stream"), undefined, watched), key).toBe(false);
     expect([read, done]).toEqual([["g"], []]);
     // The prefix still stands: the letter that comes once the composition has ended is the list's.
     expect([keyEvent(event("i"), BODY, front("stream"), undefined, watched), done]).toEqual([true, ["show:stream"]]);
     // Any other event is read as keyDown reads its press.
     expect([keyEvent(event("j"), BODY, front("stream"), undefined, watched), keyEvent(event("Enter", { repeat: true }), BUTTON, null), done.at(-1)]).toEqual([true, true, "stream:next"]);
+    expect([keyEvent({ ...event("j"), keyCode: 74 }, BODY, front("stream"), undefined, watched), done.at(-1)]).toEqual([true, "stream:next"]);
   });
 
   // Under the key map's sheet and under the palette only Escape reaches the page, and closes the sheet; nothing reaches the screen behind it.

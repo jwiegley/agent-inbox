@@ -43,8 +43,9 @@ import { agentsAfter, message, ON_ITS_WAY, ownDevice, recordLines, said } from "
 import { readEnv } from "./support/env";
 import { conductorRow, lastFleet, openFleet, openSession, paneRequests, restoreFleet, sessionRow, setFleet, topicRow } from "./support/fleetPage";
 import { idle, ratioOf } from "./support/look";
-import { ACT_WAIT_MS, dump, member, RECORDED_WAIT_MS, setVisibility, waitedOut, watch, WRITE_ID, WRITE_WAIT_MS } from "./support/page";
+import { ACT_WAIT_MS, dump, FRAMES_MS, member, RECORDED_WAIT_MS, setVisibility, waitedOut, watch, WRITE_ID, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
+import { placeFrames, watchPlace } from "./support/placed";
 
 // The nine words of C3.8, each by the status hera serves: the test's own table, which no file of the client is read for.
 const WORDS: Readonly<Record<string, string>> = {
@@ -666,14 +667,21 @@ test("backInOneColumnReturnsToTheRowJohnOpened", async ({ page }, info) => {
   await expect(row).toBeInViewport();
   expect(await scrollTop(), "how far the list stands from its top with its last row on screen").toBeGreaterThan(0);
 
-  // Opened, and left by the detail's own way back: the list is drawn anew, and stands at that row, selected.
+  // Opened, and left by the detail's own way back: the list is drawn anew, and stands at that row, selected. And
+  // in every frame that shows the list anew: none is drawn with the list at its top before it stands at his row
+  // (the polish wave's audit 1, row 1; support/placed.ts).
   await row.getByTestId("row-open").click();
   await expect(detail).toHaveAttribute("data-session", id);
+  await watchPlace(page, { list: '[data-testid="fleet"]', rows: "tr[data-row]", row: '[data-testid="session-row"][data-session="' + id + '"]' });
   await backToTheList(page);
   await expect(detail).toHaveCount(0);
   await expect(row).toHaveAttribute("data-selected", "true");
   await expect(row).toBeInViewport();
   expect(await scrollTop(), "how far the list stands from its top after Back from the detail").toBeGreaterThan(0);
+  await page.waitForTimeout(FRAMES_MS);
+  const frames = await placeFrames(page);
+  expect(frames.length, "the frames that drew the list anew").toBeGreaterThan(0);
+  expect(frames.filter((frame) => !frame.seen), "the frames that drew the list anew without his row in view, of " + JSON.stringify(frames.slice(0, 6))).toEqual([]);
 
   // The same through the session's pane: the detail, its Pane, the pane's way back, and the detail's.
   await row.getByTestId("row-open").click();

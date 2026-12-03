@@ -288,7 +288,8 @@ describe("the gallery's states", () => {
     // The strip: in the page from the start, a status that is read out when it changes.
     const strip = (id: string): El => {
       const found = classed(drawn(id), "strip");
-      expect(found.map((one) => [one.props.role, one.props["aria-live"]]), id).toEqual([["status", "polite"]]);
+      // Its role makes it one that speaks politely: it says no `aria-live` besides (the polish wave's audit 2, row 12).
+      expect(found.map((one) => [one.props.role, one.props["aria-live"]]), id).toEqual([["status", undefined]]);
       return found[0]!;
     };
     // While its write is held: the line, the Undo button at its end, and under them the bar of the hold, at 0.4.
