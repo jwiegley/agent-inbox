@@ -13,7 +13,9 @@
 //   control and no key of the page behind takes anything;
 // - as it opens, the focus goes to the control `focus` names, the field of a
 //   sheet that has one; without one, where the browser puts it;
-// - it hears no key of its own. Cmd-Return and Ctrl-Return, which send a
+// - it hears no key of its own; the one-line field of a sheet that has one
+//   hears its own Return, which sends (ReplySheet.tsx, ConditionSheet.tsx;
+//   returnSends.ts). Cmd-Return and Ctrl-Return, which send a
 //   sheet that has a Send (the design, section 8), are the page's one key
 //   listener's (ui/keys.ts): it asks the screen in front for the open
 //   sheet's Send wherever in the sheet the focus is, in the field, on a

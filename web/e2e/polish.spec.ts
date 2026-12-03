@@ -8,6 +8,8 @@
 //   its field and let go over the scrim.
 // - Audit 2, row 7: a control that cannot be pressed names a line that says
 //   why, drawn beside it, and that line's coming and going move nothing.
+// - Audit 2, row 13, as John ruled it (J115): Return in the one-line field of
+//   the Reply's sheet and of the letter sheet sends, as Send does.
 // - Audit 1, row 15: an item opened in the one pane takes the focus on its
 //   question, and an Undo that goes while it has the focus hands it to the
 //   question on screen.
@@ -32,7 +34,7 @@ import { openForm } from "./support/fleet";
 import { openGallery } from "./support/gallery";
 import { uniqueName } from "./support/gateway";
 import {
-  FRAMES_MS, HAND_MS, HOLD_S, itemWrites, join, letPass, LIST_SETTLE_MS, longStream, noticeSaid, onlyQuestions, open, openItem, openStream, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf,
+  FRAMES_MS, HAND_MS, HOLD_S, itemWrites, join, letPass, LIST_SETTLE_MS, longStream, member, noticeSaid, onlyQuestions, open, openItem, openStream, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf,
   standInClipboard, stopClock, takeSelectReports, waitedOut, watch, WRITE_WAIT_MS,
 } from "./support/page";
 
@@ -42,6 +44,10 @@ const TYPED = "Kept in the sheet";
 const NOTICES = 3;
 // How far a box may stand from where it stood and count as still: a box's edges fall between pixels.
 const STILL_PX = 0.5;
+// What a test sends by Return: a Reply's one line, and a letter's condition.
+const SENT_BY_RETURN = "Sent by Return", CONDITION = "only on staging";
+// How long a test looks for a request that must not have gone.
+const NOTHING_SENT_MS = 1_500;
 // How much of a stopped clock is let pass for the session's passing line to go: it stands for 2 s, and the session takes it away at its next tick, a second apart.
 const GONE_MS = 4_000;
 
@@ -417,4 +423,102 @@ test("anItemOpenedInOnePaneAndAnUndoThatGoesLeaveTheFocusOnTheQuestion", async (
   await expect.poll(focused, "the focus after the Undo went with the focus").toBe("panel-question");
   await expect(page.getByTestId("strip-line")).toHaveText("\u2713 Recorded", { timeout: RECORDED_WAIT_MS });
   await takeSelectReports(guard, browserName, 1);
+});
+
+// John's J115 (2026-12-02; the polish wave's audit 2, row 13; `returnStep` of src/ui/item/returnSends.ts), on the
+// Reply of dev-menu's question, with the writes' hold at five seconds. The field tells a keyboard that its Return
+// is Send. Return in the field does what a press on Send does there:
+//
+// - on an empty field, nothing, as the button cannot be pressed: the sheet stands, the field is empty still, with
+//   no line break in it, and nothing is sent;
+// - on a text of two lines, pasted, the refusal Send gives, under the field, the text kept and the sheet open;
+// - Shift-Return is a line break;
+// - on one line, the Reply, sent once: the sheet closes and the strip says so.
+//
+// The Reply is undone inside its hold.
+test("returnInTheReplysFieldSendsAndDoesWhatSendDoesWhereSendCannot", async ({ page, profile }) => {
+  openForm("dev-menu");
+  const seen = watch(profile.context);
+  await openStream(page, HOLD_S);
+  const item = page.getByTestId("item"), sheet = page.getByTestId("sheet"), field = page.getByTestId("sheet-text"), refusal = page.getByTestId("sheet-line");
+  const replies = (): unknown[] => seen.bodies("POST", "/reply").map((body) => member(body, "text"));
+  const id = await openItem(page, "dev-menu");
+  await expect(page.getByTestId("escape-reply")).toBeEnabled({ timeout: WRITE_WAIT_MS });
+  await page.getByTestId("escape-reply").click();
+  await expect(sheet).toHaveAttribute("data-sheet", "reply");
+  await expect(field).toHaveAttribute("enterkeyhint", "send");
+  // The sheet opens on the item's draft, where an earlier test left one.
+  await field.fill("");
+
+  // An empty field: Send cannot be pressed, and Return does nothing.
+  await expect(page.getByTestId("sheet-send")).toBeDisabled();
+  await field.press("Enter");
+  await page.waitForTimeout(HAND_MS);
+  await expect(sheet, "Return on an empty field closes no sheet").toHaveAttribute("data-sheet", "reply");
+  await expect(field, "and puts no line break in it").toHaveValue("");
+  await expect(refusal).toHaveCount(0);
+
+  // Two lines: Return is refused as Send is, in the same place, and the text is kept.
+  await field.fill("First line\nsecond line");
+  await field.press("Enter");
+  await expect(refusal).toHaveText("One line only: no line break or tab.");
+  await expect(field).toHaveValue("First line\nsecond line");
+  await expect(sheet).toHaveAttribute("data-sheet", "reply");
+
+  // Shift-Return is a line break.
+  await field.fill("One");
+  await field.press("Shift+Enter");
+  await expect(field).toHaveValue("One\n");
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(replies(), "nothing was sent by any of the three").toEqual([]);
+
+  // One line: Return sends it, once.
+  await field.fill(SENT_BY_RETURN);
+  await field.press("Enter");
+  await expect(page.getByTestId("strip-line")).toHaveText("Replied \u00B7 dev-menu");
+  await expect(sheet).toHaveCount(0);
+  await expect.poll(replies).toEqual([SENT_BY_RETURN]);
+  await page.getByTestId("strip-undo").click();
+  await expect(page.getByTestId("strip-undo")).toHaveCount(0, { timeout: WRITE_WAIT_MS });
+  await expect(item).toHaveAttribute("data-item", id, { timeout: WRITE_WAIT_MS });
+  expect(replies(), "one Reply was sent").toEqual([SENT_BY_RETURN]);
+});
+
+// The same for the letter sheet of dev-steward's question, on a device of the test's own (hera gives one device
+// five typed operations at once). With a condition typed and no letter chosen, Send waits for a letter and says
+// so, and Return in the field does nothing: the sheet stands, the condition as it was typed, and nothing is sent.
+// With a letter chosen, Return in the field sends one answer, with the letter and the condition, by the screen's
+// path, and the sheet closes. The answer is undone inside its hold.
+test("returnInTheLetterSheetsFieldSendsOnceALetterIsChosen", async ({ fresh }) => {
+  const seen = watch(fresh);
+  const { page } = await pairIn(fresh, uniqueName("return"));
+  await openStream(page, HOLD_S);
+  const sheet = page.getByTestId("sheet"), field = page.getByTestId("sheet-text"), send = page.getByTestId("sheet-send");
+  const answers = (): unknown[] => seen.bodies("POST", "/answer").map((body) => [member(body, "choice"), member(body, "condition"), member(body, "path")]);
+  const id = await openItem(page, "dev-steward");
+  await expect(page.getByTestId("escape-reply")).toBeEnabled({ timeout: WRITE_WAIT_MS });
+  await page.getByTestId("escape-reply").click();
+  await expect(sheet).toHaveAttribute("data-sheet", "condition");
+  await expect(field).toHaveAttribute("enterkeyhint", "send");
+
+  // No letter chosen: Send waits for one, and Return does nothing.
+  await field.fill(CONDITION);
+  await expect(send).toBeDisabled();
+  await field.press("Enter");
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  await expect(sheet, "Return closes no sheet while Send waits for a letter").toHaveAttribute("data-sheet", "condition");
+  await expect(page.getByTestId("sheet-letter-reason")).toHaveText("Choose a letter first.");
+  await expect(field).toHaveValue(CONDITION);
+  expect(answers()).toEqual([]);
+
+  // A letter chosen: Return in the field sends the letter and the condition, once.
+  await page.locator('[data-testid="sheet-letter"][data-key="A"]').click();
+  await expect(send).toBeEnabled();
+  await field.press("Enter");
+  await expect.poll(answers).toEqual([["A", CONDITION, "screen"]]);
+  await expect(sheet).toHaveCount(0);
+  await page.getByTestId("strip-undo").click();
+  await expect(page.getByTestId("item")).toHaveAttribute("data-item", id, { timeout: WRITE_WAIT_MS });
+  await expect(page.getByTestId("strip-undo")).toHaveCount(0, { timeout: WRITE_WAIT_MS });
+  expect(answers(), "one answer was sent").toEqual([["A", CONDITION, "screen"]]);
 });

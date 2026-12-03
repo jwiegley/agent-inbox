@@ -1389,8 +1389,13 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(text).toContain("new Condition({ answer: (version, key, letterCondition) => current.answerWithCondition(version, key, letterCondition) }, versionNow, session.letters);");
     expect(text).toContain("current?.sheetEnded(open.itemId, ended, open.text.chatId);");
     expect(text).not.toMatch(/new Condition\(session\.flow/);
-    for (const file of ["Sheet.tsx", "ReplySheet.tsx", "ConditionSheet.tsx", "MoreOptionsSheet.tsx", "DropConfirm.tsx"])
+    // No sheet hears a key of its own, but for the one key of the two sheets' one-line fields: Return there is the sheet's Send (John's J115; returnSends.test.ts holds it).
+    for (const file of ["Sheet.tsx", "MoreOptionsSheet.tsx", "DropConfirm.tsx"])
       expect(readText("src/ui/item/" + file), file).not.toMatch(/onKeyDown|onKeyUp|onKeyPress|"keydown"|"keyup"/);
+    for (const file of ["ReplySheet.tsx", "ConditionSheet.tsx"]) {
+      expect(readText("src/ui/item/" + file), file).not.toMatch(/onKeyUp|onKeyPress|"keydown"|"keyup"/);
+      expect(readText("src/ui/item/" + file).match(/onKeyDown=\{keyed\}/g), file).toHaveLength(1);
+    }
     // The two sheets' fields can hold a Positron item's typed words, which are never written to a store (J40): each is one text area that tells the
     // browser to keep nothing of it (W5's fix wave, X16), and leaves the spell checking and the capitals to the browser, since John writes sentences there.
     // The sheets are drawn under a dialog's hooks, which no test here can run: the field is read off each file's text.
