@@ -53,27 +53,37 @@
   background-color: var(--ground);
 }
 
-/* John's word of 2026-12-03 (J121): the answers stand first, at the very
-   top of an item's screen, and what the question says is under them. The
-   pinned panel is ruled off under itself, and takes no inset of the page's
-   foot, which it no longer stands at. */
+/* John's words of 2026-12-03 (J121, then J124: "Title, Metadata, Buttons,
+   Description"). The question and the header's lines stand over the panel
+   in a part of their own: over what scrolls while the panel is pinned, the
+   page's first part where the item is one page. The question is the page's
+   one heading and stands first, with nothing of its own over it but the
+   part's padding; the header's lines follow in the caption's size.
+
+   The panel follows with no rule between: its first line, of the deadline,
+   is one more line of the caption, as far under the header as the header's
+   lines are under the heading, and the rule over the options is the first
+   rule of the page. The panel is ruled off under itself, from what the
+   asker wrote, and takes no inset of the page's foot, which it does not
+   stand at. */
 .item > .panel {
-  border-top: 1px solid var(--line);
+  border-top: 0;
   border-bottom: 1px solid var(--line);
+  padding-top: var(--s-3);
   padding-bottom: var(--s-5);
 }
 
-/* John's word of the same day (J124): "Title, Metadata, Buttons,
-   Description". The question and the header's lines stand over the panel in
-   a part of their own: over what scrolls while the panel is pinned, the
-   page's first part where the item is one page. */
 .item-top {
   flex: none;
-  padding: var(--s-5) var(--s-6) var(--s-4);
+  padding: var(--s-5) var(--s-6) 0;
 }
 
 .item-scroll > .item-top {
   padding: 0;
+}
+
+.item-scroll > .item-top + .panel {
+  margin-top: var(--s-3);
 }
 
 .item-top > * {
@@ -82,6 +92,17 @@
 
 .item-top > * + * {
   margin-top: var(--s-3);
+}
+
+.item-top > .item-ask {
+  margin-block: 0;
+}
+
+/* While the context is behind the panel (below), the panel has the pane,
+   and the question and the header's lines are behind it with the rest: the
+   grid has no row for them. */
+.item[data-context-behind="true"] > .item-top {
+  display: none;
 }
 
 /* An item that fits keeps its panel pinned over what scrolls. The pinned
@@ -141,10 +162,14 @@
 
 /* Where it is a control, which opens its session: a button with no room at
    its sides, so that the middle dots about it stand as far from it as from
-   every other part of the line. */
+   every other part of the line. It keeps a control's least height, which
+   a finger needs, and gives the line none of it: its margins take back
+   what it is taller than a line of the caption, so the header's lines are
+   as near to one another with it as without. */
 .item-head-first > .btn {
   padding-inline: 0;
   font-size: inherit;
+  margin-block: calc((var(--fs-meta) * var(--lh-ui) - var(--control-min)) / 2);
 }
 
 /* The item's place in the list, in its bar: a count, small and quiet, and
