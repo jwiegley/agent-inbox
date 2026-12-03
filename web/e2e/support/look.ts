@@ -742,13 +742,16 @@ interface Fit { window: [number, number]; document: [number, number]; body: [num
 
 // In the page: the window's width and height, what the document and the body
 // hold of each, every label of the navigation that holds more than it shows,
-// and every visible control that is under `least` by `least`.
+// and every visible control that is under `least` by `least`. A checkbox is
+// measured by the label that holds it: the box is the look's own small one
+// (base.css, `.check`), and what a press on it lands on is its label.
 function fit(least: number): Fit {
   const cut: string[] = [], small: string[] = [];
   for (const label of document.querySelectorAll(".nav-label"))
     if (label.scrollWidth > label.clientWidth) cut.push((label.textContent ?? "") + " " + String(label.scrollWidth) + " in " + String(label.clientWidth));
   for (const control of document.querySelectorAll("button, a, input, textarea, select")) {
-    const rect = control.getBoundingClientRect();
+    const pressed = control instanceof HTMLInputElement && control.type === "checkbox" ? control.closest("label") ?? control : control;
+    const rect = pressed.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0 || getComputedStyle(control).visibility !== "visible") continue;
     if (rect.width < least || rect.height < least)
       small.push((control.getAttribute("data-testid") ?? control.tagName.toLowerCase() + "." + (control.getAttribute("class") ?? "")) + " " + String(rect.width) + " by " + String(rect.height));
