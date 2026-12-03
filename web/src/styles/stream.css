@@ -89,6 +89,13 @@
   padding: var(--s-3) var(--s-5);
 }
 
+/* Why Mark read cannot be pressed, while Select is on: a line of the tools'
+   own, the whole width under the buttons. Its room is kept for as long as
+   Select is on, so that a pick empties the line and moves no row. */
+.stream-tools > .option-reason {
+  flex-basis: 100%;
+}
+
 /* From 700 the filter is a panel under its button, no wider than the list. */
 .stream-tools > .menu {
   position: absolute;
@@ -112,6 +119,19 @@
 
 .menu > .stream-filter {
   padding: var(--s-5);
+}
+
+/* Why a part's select cannot be opened, where it cannot: at the end of the
+   line its name stands on, and out of the part's flow, so that its coming
+   and going change no height and move nothing. */
+.stream-filter-part {
+  position: relative;
+}
+
+.stream-filter-part > .option-reason {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
 }
 
 /* The kinds, each a checkbox with its tag, side by side under their label. */

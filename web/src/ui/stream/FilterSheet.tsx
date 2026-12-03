@@ -20,6 +20,7 @@ import type { StreamFilter } from "../../core/stream/filter";
 import { Icon } from "../Icon";
 import type { IconName } from "../icons";
 import { Button } from "../look/Button";
+import { describedBy } from "../look/Reason";
 import { SheetShell } from "../look/SheetShell";
 import { useModal } from "../look/useModal";
 
@@ -98,10 +99,14 @@ export function FilterForm({ choices, filter, onChange, onDone }: FilterFormProp
           next[part] = value;
           onChange(orNone(next));
         };
+        // Why the select cannot be opened: the stream holds nothing of this part (the polish wave's audit 2, row 7). Said at the end of the name's own line, out of the part's flow (stream.css), so that its coming and going move nothing.
+        const why = offered.length === 0 ? L.nothingToChoose : null;
         return (
           <div class="stream-filter-part" key={part}>
             <label class="field-label" for={id}>{label}</label>
-            <select class="field" id={id} data-testid={id} value={String(set === null ? 0 : offered.indexOf(set) + 1)} disabled={offered.length === 0 ? true : undefined} onChange={choose}>
+            {why !== null && <span class="option-reason" id={id + "-reason"} data-testid={id + "-reason"}>{why}</span>}
+            <select class="field" id={id} data-testid={id} value={String(set === null ? 0 : offered.indexOf(set) + 1)} disabled={offered.length === 0 ? true : undefined}
+              aria-describedby={describedBy(id + "-reason", why)} onChange={choose}>
               <option value="0" />
               {offered.map((value, index) => <option key={value} value={String(index + 1)}>{word(value)}</option>)}
             </select>
