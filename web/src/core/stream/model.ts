@@ -377,9 +377,14 @@ export class StreamModel {
     const counts = latest.counts;
     const of = (section: Section): number | null => (counts === null ? null : itemsOf(shown[section]).length);
     const listed = counts === null ? null : itemsOf(inOrder(shown)).length;
+    // The title names each unreachable host with the number of its items, as it did from the gateway's counts
+    // (C2.6): counted now from the rows too, the items gathered in that host's groups, so that it agrees with the
+    // list under it. They are among `listed`, as they were among the gateway's `unread`.
+    const onHost = new Map<string, number>();
+    for (const row of inOrder(shown)) if (row.type === "unreachable") onHost.set(row.host, (onHost.get(row.host) ?? 0) + row.items.length);
     return {
       sections: eachSection(shown, (rows) => under(filter, rows)),
-      title: L.inboxTitle(listed, {}),
+      title: L.inboxTitle(listed, Object.fromEntries(onHost)),
       listed,
       headers: { questions: L.questionsHeader(of("questions")), chats: L.chatsHeader(of("chats")), notices: L.noticesHeader(of("notices")) },
       filter,

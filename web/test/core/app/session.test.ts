@@ -2556,8 +2556,8 @@ describe("one session for a pairing: Settings' rules, and a change told to the o
 describe("InboxAppTests.swift", () => {
   it("foregroundSyncsAndLinksFindTheirItems", async () => {
     const b = await following();
-    // The eleven the Inbox lists (J126): the gateway's own word for the unreachable hosts is in the title no more, and clio's two stand in their groups.
-    expect(b.session.stream.view.get().title).toBe("Inbox 11");
+    // The eleven the Inbox lists (J126), and clio's two of them, which stand in its groups: both counted from the rows, where the gateway's counts were read.
+    expect(b.session.stream.view.get().title).toBe("Inbox 11 \u00B7 2 on clio");
     expect(await b.session.resolveTag(POLL_TAG)).toEqual({ type: "item", id: POLL, tag: POLL_TAG });
     b.f.on("GET", ITEMS, { status: 404, json: refusal("unknown_tag", "No item for that link.") });
     expect(await b.session.resolveTag("ffffffffffffffff")).toEqual({ type: "noItem" });
