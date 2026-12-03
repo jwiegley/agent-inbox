@@ -293,7 +293,14 @@ describe("the quick replies' editor (the addendum, section 8)", () => {
     const rows = withId(nodes, "reply-row");
     expect(rows.map((row) => [row.tag, row.props.class, row.props["data-index"]])).toEqual([["li", "edit-row", 0], ["li", "edit-row", 1], ["li", "edit-row", 2]]);
     expect(rows.map((row) => { const field = byTestId([row], "reply-field"); return [field.tag, field.props.type, field.props.class, field.props.value, field.props["aria-label"]]; }))
-      .toEqual([["input", "text", "field", "On it", "Quick replies"], ["input", "text", "field", "Go ahead", "Quick replies"], ["input", "text", "field", "Show me the diff", "Quick replies"]]);
+      .toEqual([["input", "text", "field", "On it", "Quick reply 1"], ["input", "text", "field", "Go ahead", "Quick reply 2"], ["input", "text", "field", "Show me the diff", "Quick reply 3"]]);
+    // No two fields of the editor have one name, and none has the group's (audit 2, row 16); and a row's three buttons, which are named alike on
+    // every row, are each described by their own row's field, so that each says which reply it moves or removes.
+    const fields = rows.map((row) => byTestId([row], "reply-field"));
+    expect(new Set([...fields.map((field) => field.props["aria-label"]), byTestId(nodes, "reply-new").props["aria-label"], "Quick replies"]).size).toBe(5);
+    expect(new Set(fields.map((field) => field.props.id)).size).toBe(3);
+    expect(rows.map((row, at) => ["reply-up", "reply-down", "reply-remove"].map((id) => byTestId([row], id).props["aria-describedby"] === fields[at]!.props.id)))
+      .toEqual([[true, true, true], [true, true, true], [true, true, true]]);
     const buttons = (row: El): El[] => ["reply-up", "reply-down", "reply-remove"].map((id) => byTestId([row], id));
     expect(buttons(rows[1]!).map((button) => [button.tag, button.props.class, button.props["aria-label"], textOf(button)])).toEqual([
       ["button", "btn btn--icon btn--quiet", "Move up", ""], ["button", "btn btn--icon btn--quiet", "Move down", ""], ["button", "btn btn--icon btn--quiet", "Remove", ""]]);
@@ -313,7 +320,8 @@ describe("the quick replies' editor (the addendum, section 8)", () => {
   it("aNewReplyIsAFieldWithAddWhoseReturnIsTheFieldsOwn", () => {
     const { nodes, noted } = editorOf(DRAWN);
     const fresh = byTestId(nodes, "reply-new"), add = byTestId(nodes, "reply-add");
-    expect([fresh.tag, fresh.props.type, fresh.props.class, fresh.props.value, fresh.props["aria-label"]]).toEqual(["input", "text", "field", "Later", "Add"]);
+    // The field has a name of its own, where it had its button's; and Return in it, which adds the reply, says so on a phone's keyboard.
+    expect([fresh.tag, fresh.props.type, fresh.props.class, fresh.props.value, fresh.props["aria-label"], fresh.props.enterkeyhint]).toEqual(["input", "text", "field", "Later", "New quick reply", "done"]);
     expect([add.tag, add.props.type, add.props.class, textOf(add)]).toEqual(["button", "button", "btn", "Add"]);
     // The two are one form, a row of the editor: Return in its one field submits it, and the page keeps the submission.
     const [form] = all(nodes, (el) => el.tag === "form");

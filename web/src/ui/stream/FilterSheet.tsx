@@ -107,7 +107,7 @@ export function FilterForm({ choices, filter, onChange, onDone }: FilterFormProp
             {why !== null && <span class="option-reason" id={id + "-reason"} data-testid={id + "-reason"}>{why}</span>}
             <select class="field" id={id} data-testid={id} value={String(set === null ? 0 : offered.indexOf(set) + 1)} disabled={offered.length === 0 ? true : undefined}
               aria-describedby={describedBy(id + "-reason", why)} onChange={choose}>
-              <option value="0" />
+              <option value="0">{L.any}</option>
               {offered.map((value, index) => <option key={value} value={String(index + 1)}>{word(value)}</option>)}
             </select>
           </div>

@@ -366,6 +366,10 @@ export const topic = "Topic";
 // Lines.swift.
 export const riskyOnly = "Risky only";
 
+// Own (the audit of 2026-12-02 against the web guidance, its second part's row 15; to be entered in C11.7 with the ruling). The first choice of
+// each of the filter's four selects, a host, a group, a steward and a topic: that part narrows nothing. It had no word, and so no name.
+export const any = "Any";
+
 // Lines.swift. The filter bar's word for a filter on risky items.
 export const riskyFilterWord = "risky";
 
@@ -1022,6 +1026,15 @@ export const moveUp = "Move up";
 
 // C11.12: the quick replies' editor, its control that moves a reply one place down.
 export const moveDown = "Move down";
+
+// Own (the audit of 2026-12-02 against the web guidance, its second part's row 16; to be entered in C11.7 with the ruling). The name of the
+// field of the reply at a place of the quick replies' editor, `place` counted from 1: each row's field was named `Quick replies`, as the group is.
+export function quickReplyAt(place: number): string {
+  return "Quick reply " + place;
+}
+
+// Own (the same row; to be entered in C11.7 with the ruling). The name of the editor's field of a new reply, which was named `Add`, as its button is.
+export const newQuickReply = "New quick reply";
 
 // C11.12: the quick replies' editor's status line, `n` the replies kept of the 12 the list holds.
 export function quickRepliesCount(n: number): string {

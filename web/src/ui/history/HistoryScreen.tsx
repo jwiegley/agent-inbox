@@ -125,7 +125,7 @@ export function HistoryList({ screen, selected, timeZone, waits, root, more, que
   return (
     <div class="history" data-testid="history" data-searching={flag(screen.searching)} ref={root} onPointerDown={onPointer} onPointerMove={onPointer} onFocusIn={onFocusIn}>
       <div class="history-tools">
-        <input type="search" class="field" data-testid="history-search" aria-label={L.search} placeholder={L.search} autocomplete="off" autocapitalize="off" spellcheck={false} value={screen.typed}
+        <input type="search" class="field" data-testid="history-search" aria-label={L.search} placeholder={L.search} autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck={false} value={screen.typed}
           onInput={(event) => onTyped(event.currentTarget.value)} />
         <div class="seg">
           <Button testid="history-recent" pressed={screen.recent} onClick={() => onRecent(!screen.recent)}>{L.recentlyAnswered}</Button>

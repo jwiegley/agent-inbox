@@ -1366,15 +1366,15 @@ describe("the filter's bar and its form (S5.5)", () => {
     const labels = all([el], (one) => one.tag === "label" && one.children.some((child) => typeof child !== "string" && child.props["data-testid"] === "filter-kind"));
     expect(labels.map((label) => textOf(label))).toEqual(["POLL", "YES/NO", "NOTICE"]);
     expect(labels.map((label) => all([label], (one) => one.tag === "svg").map((icon) => icon.props["data-icon"]))).toEqual([["kind-poll"], ["kind-yesno"], ["kind-notice"]]);
-    // A select for each of the four, a field of the look's, whose first choice is none; each under its label.
+    // A select for each of the four, a field of the look's, whose first choice is none and says so in a word of its own (audit 2, row 15); each under its label.
     const selects = ["filter-host", "filter-group", "filter-steward", "filter-topic"].map((id) => byTestId([el], id));
     expect(selects.map((select) => [select.tag, select.props.class, select.props.value, select.props.disabled])).toEqual([
       ["select", "field", "0", undefined], ["select", "field", "0", undefined], ["select", "field", "0", undefined], ["select", "field", "0", undefined]]);
     expect(selects.map((select) => (select.children as El[]).map((option) => [option.tag, option.props.value, textOf(option)]))).toEqual([
-      [["option", "0", ""], ["option", "1", "andoria-08"], ["option", "2", "clio"], ["option", "3", "hera"]],
-      [["option", "0", ""], ["option", "1", "conductor"], ["option", "2", "my-sessions"]],
-      [["option", "0", ""], ["option", "1", "nix-steward"]],
-      [["option", "0", ""], ["option", "1", "+nix-config"]]]);
+      [["option", "0", "Any"], ["option", "1", "andoria-08"], ["option", "2", "clio"], ["option", "3", "hera"]],
+      [["option", "0", "Any"], ["option", "1", "conductor"], ["option", "2", "my-sessions"]],
+      [["option", "0", "Any"], ["option", "1", "nix-steward"]],
+      [["option", "0", "Any"], ["option", "1", "+nix-config"]]]);
     const named = all([el], (one) => one.tag === "label" && one.props.class === "field-label");
     expect(named.map((label) => [textOf(label), label.props.for])).toEqual(selects.map((select, index) => [["Host", "Group", "Steward", "Topic"][index], select.props.id]));
     expect(new Set(selects.map((select) => select.props.id)).size).toBe(4);
@@ -1424,8 +1424,8 @@ describe("the filter's bar and its form (S5.5)", () => {
     expect(all([el], (one) => one.props["data-testid"] === "filter-kind").map((box) => [box.props["data-kind"], box.props.checked])).toEqual([
       ["poll", false], ["yesno", false], ["notice", false], ["chat", true]]);
     const host = byTestId([el], "filter-host"), topic = byTestId([el], "filter-topic");
-    expect([(host.children as El[]).map((option) => textOf(option)), host.props.value]).toEqual([["", "andoria-08", "clio", "hera", "vulcan"], "4"]);
-    expect([(topic.children as El[]).map((option) => textOf(option)), topic.props.value]).toEqual([["", "+nix-config", "+nix"], "2"]);
+    expect([(host.children as El[]).map((option) => textOf(option)), host.props.value]).toEqual([["Any", "andoria-08", "clio", "hera", "vulcan"], "4"]);
+    expect([(topic.children as El[]).map((option) => textOf(option)), topic.props.value]).toEqual([["Any", "+nix-config", "+nix"], "2"]);
     // A part the stream offers nothing for, and that is not set, is a control with nothing to choose.
     const bare = expand(FilterForm({ choices: filterChoices([item("c17-poll")]), filter: null, onChange: () => undefined, onDone: () => undefined })) as El[];
     expect(["filter-host", "filter-steward", "filter-topic"].map((id) => byTestId(bare, id).props.disabled)).toEqual([undefined, true, true]);
