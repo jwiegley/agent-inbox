@@ -528,6 +528,71 @@ describe("the item screen's model: the plan's own cases", () => {
       m.close(); await settle();
     });
 
+    // The gateway submits a review that has Submit answers alone as it takes the last question's answer (C8.18; its
+    // executors/ownsubmit.py): the item goes from his answer to an answer by `policy`, `sending` and then `answered`, and
+    // is never in its run again. No next step comes of that, and the pass ends at once, not at the end of the 15 s the
+    // screen waits for a step; the pane stays clear, as where the session made the submit.
+    it("aFormTheGatewaySubmitsEndsThePassAtOnce", async () => {
+      const m = await onTheForm(SECOND, SECOND_ASK);
+      f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+      expect(await m.tapOption("1")).toEqual({ type: "held", holdId: H });
+      expect([m.view.get().id, m.view.get().kept?.step]).toEqual([POLL, true]);
+      await clock.advance(3000);
+      const byPolicy = (state: string, receipt: string): Item => step(REVIEW, REVIEW_ASK, { rev: state === "sending" ? 4 : 5, stream: null, state,
+        answer: { ...answer(null as unknown as string, { state: receipt, code: null, text: null })!, answer_id: null, by: "policy", device_id: null, path: null } });
+      await settled(m, byPolicy("sending", "sending"), "C");
+      expect([m.view.get().id, m.view.get().screen, m.view.get().closedOut, posts().length]).toEqual([null, null, true, 1]);
+      // Nothing takes the pane afterwards: not the item that followed in the list, nor hera's word that the submit was recorded.
+      await session.changed(change({ items: [POLL], snapshots: [byPolicy("answered", "recorded")] }));
+      await settle(); m.refresh();
+      await clock.advance(10 * SETTLE_MS);
+      m.refresh();
+      expect([m.view.get().id, m.view.get().closedOut, posts().length]).toEqual([null, true, 1]);
+      m.close(); await settle();
+    });
+
+    // So does a form that was answered at its terminal, or on another device, while his step was in flight, once no
+    // write of this device's is out to it. And between two ordinary steps, where the item is out of the stream for a
+    // moment too, under his own answer, nothing ends: the next question is drawn in place when hera serves it.
+    it("aFormClosedByAnotherAnswerEndsThePassAtOnceAndHisOwnStepInFlightDoesNot", async () => {
+      for (const other of [{ by: "pane", device_id: null }, { by: "app", device_id: "0f0e0d0c0b0a" }]) {
+        const m = await onTheForm(FIRST, POLL_ASK);
+        f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+        await m.tapOption("1");
+        const chosen = answer(String(sentBody().answer_id), { state: "sent", code: "chosen", text: CHOSEN });
+        await clock.advance(3000);
+        // His own answer was taken, and the item is out of the stream: the step waits for its next one.
+        await settled(m, step(FIRST, POLL_ASK, { rev: 2, stream: null, state: "answered", answer: chosen }), "C");
+        expect([other.by, m.view.get().id, m.view.get().kept?.step]).toEqual([other.by, POLL, true]);
+        await clock.advance(2000);
+        m.refresh();
+        expect(m.view.get().id).toBe(POLL);
+        // The form is finished elsewhere: the answer on it is another's.
+        const closed = step(SECOND, SECOND_ASK, { rev: 3, stream: null, state: "answered",
+          answer: { ...answer("0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e", { state: "recorded", code: null, text: null })!, ...other } });
+        await session.changed(change({ items: [POLL], snapshots: [closed] }));
+        await settle(); m.refresh();
+        expect([other.by, m.view.get().id, m.view.get().closedOut]).toEqual([other.by, null, true]);
+        m.close(); await settle();
+      }
+      // Two ordinary steps: out of the stream under his own answer, then open at the second question, which is taken in place.
+      const m = await onTheForm(FIRST, POLL_ASK);
+      f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+      await m.tapOption("1");
+      const chosen = answer(String(sentBody().answer_id), { state: "sent", code: "chosen", text: CHOSEN });
+      await clock.advance(3000);
+      await settled(m, step(FIRST, POLL_ASK, { rev: 2, stream: null, state: "answered", answer: chosen }), "C");
+      await clock.advance(9000);
+      m.refresh();
+      expect([m.view.get().id, m.view.get().kept?.step, m.view.get().closedOut]).toEqual([POLL, true, false]);
+      const others = [item("permission-r8", { context: null }), item("notice-stall", { context: null })].map(mirrored);
+      f.on("GET", wholeOf(POLL), served(step(SECOND, SECOND_ASK, { rev: 3, answer: chosen }), "C2"));
+      await session.changed(page([step(SECOND, SECOND_ASK, { rev: 3, answer: chosen }), ...others]));
+      await settle(); m.refresh();
+      expect([m.view.get().id, m.view.get().screen!.bar.type, m.view.get().screen!.content.question]).toEqual([POLL, "options", SECOND_ASK]);
+      m.close(); await settle();
+    });
+
     // A step whose next one does not come within the time the screen waits for it ends the pass too (J138), and the step
     // hera serves late is a row of the list: it does not take the pane he was left with, nor does the item that followed.
     it("aStepWhoseNextOneDoesNotComeEndsThePassAndALateOneTakesNoPane", async () => {
