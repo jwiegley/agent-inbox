@@ -937,7 +937,8 @@ export function scanDigestRead(file: string, text: string): Finding[] {
 }
 
 // 6.1 and the look-and-feel addendum's 3.3 and 14: script writes a style in
-// one file, on the root, by setProperty of three custom properties. So a
+// one file, by setProperty of three custom properties, two on the root and
+// the third on the row being swiped. So a
 // member of an element's style is named nowhere else (rule `style-write`:
 // `.style.` or `.style[`, however it is spaced, with `?.`, or with the style
 // as a quoted key); in that file a `setProperty(` names one of the three as a

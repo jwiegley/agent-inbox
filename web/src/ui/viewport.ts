@@ -1,9 +1,10 @@
 // The phone keyboard rule (the look-and-feel addendum, 3.3), and the offset of
 // a swiped row (its section 14). This is the one file under src that writes a
-// style from script, and it writes three custom properties on the document's
-// root and nothing else: --vvh and --vvt, the height and the top of what the
-// keyboard leaves of the page, and --swipe. The sheets read them with their
-// own fallbacks, so a browser where nothing is written keeps a whole page.
+// style from script, and it writes three custom properties and nothing else:
+// on the document's root, --vvh and --vvt, the height and the top of what the
+// keyboard leaves of the page; and on the row being swiped, --swipe. The
+// sheets read them with their own fallbacks, so a browser where nothing is
+// written keeps a whole page.
 //
 // While a text field has focus the root ends at the visual viewport's bottom,
 // which is the keyboard's top, and the root says whether a keyboard is open by
@@ -150,8 +151,12 @@ export function watchViewport(root: HTMLElement, env: ViewportEnv = browserEnv()
 
 // The offset of the row being swiped, in pixels, a negative one with its
 // sign; null, the end of a swipe, is no offset. One row swipes at a time, the
-// one marked data-swiping, and the sheet moves it by this property, so the
-// root carries it and nothing is kept here.
-export function setSwipe(px: number | null, root: HTMLElement = document.documentElement): void {
-  root.style.setProperty("--swipe", pixels(px ?? 0));
+// one marked data-swiping, and the sheet moves it by this property, which
+// that row carries, and what stands at its edge inherits. The root carried
+// it until the audit of 2026-12-02: a custom property is inherited, so one
+// written on the root at each move of the finger had the engine look at the
+// style of every element of the page again, where one written on the row
+// reaches the row alone. Nothing is kept here.
+export function setSwipe(px: number | null, row: HTMLElement): void {
+  row.style.setProperty("--swipe", pixels(px ?? 0));
 }

@@ -43,10 +43,11 @@
 // that row or on another, ends the swipe with nothing done and begins none,
 // so that no one gesture answers two rows.
 //
-// No style is written here. The row's offset is the root's `--swipe`, which
-// the viewport's module alone writes; the row under the finger says so by
-// its attribute, and the sheets move it, or under reduced motion leave it
-// where it is, so that the buttons a release leaves appear in place.
+// No style is written here. The row's offset is its own `--swipe`, which
+// the viewport's module alone writes, on the row the touch came down on;
+// the row under the finger says so by its attribute, and the sheets move
+// it, or under reduced motion leave it where it is, so that the buttons a
+// release leaves appear in place.
 import type { VNode } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { RowAction, RowActions } from "../../core/stream/rowActions";
@@ -241,7 +242,9 @@ export function SwipeRow(props: SwipeRowProps): VNode {
     actions: () => latest.current.controls.actions,
     busy: () => latest.current.controls.busy !== false,
     draw: (next) => setDrawn(next),
-    setOffset: (px) => setSwipe(px),
+    setOffset: (px) => {
+      if (element.current !== null) setSwipe(px, element.current);
+    },
     onAnswer: (key, full, clicks) => latest.current.onSwipeAnswer(latest.current.row.itemId, key, full, clicks),
     onAct: (action, clicks) => latest.current.controls.onAct(latest.current.row.itemId, action, { by: "swipe", clicks }),
   }, props.slot), [props.slot]);

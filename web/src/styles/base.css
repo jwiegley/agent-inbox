@@ -1914,8 +1914,8 @@ time {
   outline-offset: -2px;
 }
 
-/* The row under the finger moves by the root's --swipe, which viewport.ts
-   alone writes (3.3, 14). */
+/* The row under the finger moves by its own --swipe, which viewport.ts
+   alone writes, on that row (3.3, 14). */
 .row[data-swiping="true"] {
   translate: var(--swipe, 0px) 0;
 }
