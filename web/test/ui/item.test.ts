@@ -794,7 +794,9 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     expect(text).toContain("next: () => current?.next(),");
     // And in one pane a pass that ended at his act gives way to the list, by the way back, with no line of an end drawn meanwhile.
     expect(text).toContain("const leaves = props.single === true && view?.closedOut === true;\n  useLayoutEffect(() => {\n    if (leaves) page.current.onBack();\n  }, [leaves]);");
-    expect(text).toContain("{screen === null && endLine !== null && !leaves && (");
+    // Since J126 no line of an end is drawn in two panes either (John's word of 2026-12-03: "If the inbox is empty, there should be no content on the right").
+    expect(text).toContain("{NOTHING_AT_THE_END && screen === null && endLine !== null && !leaves && (");
+    expect(text).toContain("const NOTHING_AT_THE_END: boolean = false;");
     expect(text).not.toMatch(/NextRoom|band-next|next-room/);
     expect(sheet).not.toMatch(/item-next|5\.5rem/);
   });

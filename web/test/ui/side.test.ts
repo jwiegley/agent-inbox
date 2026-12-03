@@ -1228,7 +1228,8 @@ describe("the details are wired to core and hold no rule (Q24)", () => {
   it("theRootDrawsTheSideScreenTheEntryNamesAndTitlesThePageByCoresJudgement", () => {
     // The title's second argument is core's judgement, whole: the item's own rule or the side screen's (positronTitled, held by detailScreens.test.ts).
     expect(shell).toContain("const positronOnScreen = positronTitled(itemIsPositron, sideScreenOf(entry.value), session === null ? null : session.fleet);");
-    expect(shell).toContain("const title = pageTitle(titleCount(counts), positronOnScreen);");
+    // Since J126 (John's word of 2026-12-03: a badge of 1 stood over an empty list) a paired page's number is how many items its Inbox lists (StreamView.listed); the gateway's badge count is an unpaired page's alone.
+    expect(shell).toContain("const title = pageTitle(session === null ? titleCount(counts) : streamListed, positronOnScreen);");
     expect(shell).toContain("return positronTitled(false, onTop, pairing === null ? null : pairing.fleet);");
     // Each side screen is made anew for the screen the entry names, is handed where the listener looks for the screen on top, and pushes over itself where the page stands.
     for (const made of ["<SessionDetail key={topKey(top)} id={top.id} ", "<StewardDetail key={topKey(top)} name={top.name} ", "<TopicScreen key={topKey(top)} channel={top.channel} "])

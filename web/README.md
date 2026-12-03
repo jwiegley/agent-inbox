@@ -5651,8 +5651,9 @@ are gone.
   `aDropGoesOnAndThePassPassesOverItsQuestionThroughItsHold`,
   `markReadGoesOnAndTheTimeLogClosesEachItemWithWhatJohnDid`,
   `theItemThatFollowsAnAnswerTakesNoneUntilItHasStood` and, of a form's
-  steps, `aQuestionsTapStaysOnTheItemAndItsNextStepIsTakenByItself`,
-  `anUndoneStepKeepsItsBarInItsPlaceUntilItIsHisToAnswerAgain` and
+  steps, which go on at the press as every answer does since J126,
+  `aQuestionsTapGoesOnAtThePressAndItsNextStepIsARowHeOpensAgain`,
+  `anUndoneStepComesBackAsAnyUndoneAnswerDoesAndKeepsNoBar` and
   `theReviewsTapLeavesTheItemAsAnyAnswerDoes`; by
   `nextIsTheItemAfterTheOneShownRoundToTheTopAndTheItemAheadIsThatItemOnACopyOfThePass`
   and `theWalkIsInTheListsOwnOrderAndWhatTheListHasNotDrawnComesAfterIt`
@@ -5983,17 +5984,58 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   item's mark) is drawn as it was meanwhile, with hera's line in that
   place, and is the row it was once hera has read, where it then asks the
   same. A row of what was is no item's: it carries no `data-item`, no key
-  moves through it and no write is of it. It leaves at his next own
-  action on the list, in the drawing that takes out a row he has just
-  dealt with, when the rows under both close up as they do after any
-  answer of his (J100, J114), and at any fresh open. A row that offers no
+  moves through it and no write is of it. It stands until a fresh open
+  (the hard rule, J117, John's second word of 2026-12-03: "If there is a
+  button under my cursor, there should never, ever, be any way in which
+  the content under that cursor can change without me explicitly changing
+  it"); until that word it left at his next own action on the list, and
+  the rows then closed up by more than the one row he had dealt with. By
+  the same rule a row that the last drawing did not show is drawn after
+  every row that it did, whatever brings it: an arrival, his Undo, hera's
+  refusal, an answer discarded from the outbox, a question's next step
+  under its item's id. Only a fresh open sorts. A row that offers no
   answer, a chat's or a notice's, reads its item's new words where it
   stands, as before: nothing of it is pressed for an answer, and a chat
   that says more would else leave a row of what it said at every line.
-  Held by `aRowWhoseItemHeraTookStandsAsItWasUntilHisOwnPressAndThenGoesWithTheRowHeDealtWith`
-  and its neighbours in `test/core/stream/stable.test.ts`, by
+  Held by `aRowWhoseItemHeraTookStandsAsItWasUntilAFreshOpenWhateverHePresses`
+  and its neighbours in `test/core/stream/stable.test.ts`, the rule
+  itself by `noDrawingPutsARowBeforeARowThatStoodOrChangesTheOrderOfThoseThatStood`
+  there, over 2,400 steps of forty sequences, by
   `aRowOfWhatWasIsTheRowItWasInertWithItsLine` of `test/ui/stream.test.ts`,
   and in the browser by two more cases of `e2e/still.spec.ts`.
+- **What the Inbox lists, and what it counts** (John's words of
+  2026-12-03). J123: "I should never see entries in the inbox that I
+  cannot interact with, unless they are critical notices": an item hera
+  marks `needs_pane` is no row, a question or a chat; a notice is a row
+  whatever it is marked. J125: "99% of the time, messages from stewards
+  or conductors are just uninteresting. I care about interacting with
+  sessions": a chat's line or a notice whose asker is a steward or a
+  conductor is no row; a question of theirs is. J126: "If the inbox is
+  empty, there should be no content on the right and no badge": the
+  title, each section's number, the Inbox's badge and the page's title
+  count the items the Inbox lists (`StreamView.listed`), where they were
+  the gateway's counts (C2.6); the title names no unreachable host any
+  more, and those hosts' rows stand in their groups. The rule is the
+  stream model's (`arrange` of `src/core/stream/model.ts`), and what
+  reads that model follows it: the list, the pass an item's screen
+  walks, the keys' palette, the filter's choices, and the questions
+  pinned over a chat's composer, so that a question that needs its
+  terminal is pinned over its session's chat no more. A Fleet detail's
+  panels are of the fleet's own items and draw such an item still, under
+  its `needsPane` bar. By J126, too, a form's question goes on at the
+  press as every answer does, its next step a row at the list's end when
+  hera serves it, and an item's pane says no line where the pass has
+  ended. Held by
+  `anItemThatNeedsItsTerminalAndWhatAStewardOrAConductorMerelySaysAreNoRows`
+  and `everyNumberShownIsTheGatewaysCounts` (the Swift's name) of
+  `test/core/stream/model.test.ts`, `aDetailsPersonalPanelsAskHeraForNothing`
+  of `test/core/side/panels.test.ts`,
+  `aQuestionThatNeedsThePaneIsPinnedOverItsChatNoMore` of
+  `test/core/chat/questions.test.ts`, and the cases of a form's steps in
+  `test/core/item/screenModel.test.ts`. Three of the sample stream's
+  eleven items are no rows as the sample serves them; a unit case whose
+  subject is another rule takes them as rows (`listable` of
+  `test/support/session.ts`).
 - **A Positron row keeps its box while its text is away** (the same word
   of John's, 2026-12-03). The page lets go of every Positron text when it
   is put away (C1.6) and asks for it again when it is shown; since the list

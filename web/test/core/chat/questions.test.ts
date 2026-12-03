@@ -1254,13 +1254,25 @@ describe("the questions pinned over a chat's composer: what a pinned panel offer
       // No press on the panel sends anything by itself: Reply opens its sheet, Chat and More options open nothing here, and no Chat is held.
       expect([questions.opens(STEWARD_QUESTION, "reply"), questions.opens(STEWARD_QUESTION, "chat"), questions.moreOptions(STEWARD_QUESTION),
         await questions.chatAbout(STEWARD_QUESTION), posts()]).toEqual(["letterSheet", null, null, null, []]);
-      // A question that needs the pane is pinned under the bar of its own screen, which is its reason alone: Not a question is a hand of that screen's.
+    });
+
+    // Until J123 a question that needs the pane was pinned over its session's chat under the bar of its own screen, which is its reason alone
+    // (`needsPane`). The pinned questions are read off the stream's own list (questions.ts, `#open`), and since J123 (John's word of 2026-12-03:
+    // "I should never see entries in the inbox that I cannot interact with") that list holds no item marked `needs_pane`: so such a question is
+    // pinned over its chat no more, and nothing on that screen answers it. This holds what the page does now; whether a chat should still say
+    // that its session waits at its terminal was put to the coordinator the same day.
+    it("aQuestionThatNeedsThePaneIsPinnedOverItsChatNoMore", async () => {
       const needs = permission({ marks: { ...permission().marks, needs_pane: "Needs the pane until the router can answer this dialog" } });
       await synced([chatItem(), needs]);
       f.on("GET", wholeOf(PERMISSION), whole("permission-r8", "THE DIALOG'S CONTEXT", { asker: { ...item("permission-r8").asker, session_id: SESSION }, marks: needs.marks }));
       await drawn(chatItem());
-      expect(pinnedBar(only())).toEqual({ type: "needsPane", reason: "Needs the pane until the router can answer this dialog" });
+      expect(questions.view.get()).toEqual([]);
       expect([questions.opens(PERMISSION, "reply"), questions.moreOptions(PERMISSION), await questions.tapOption(PERMISSION, "1"), posts()]).toEqual([null, null, null, []]);
+      // The same question without the mark is pinned, and answers.
+      await synced([chatItem(), permission()]);
+      f.on("GET", wholeOf(PERMISSION), whole("permission-r8", "THE DIALOG'S CONTEXT", { asker: { ...item("permission-r8").asker, session_id: SESSION } }));
+      await drawn(chatItem());
+      expect(questions.view.get().map((q) => [q.id, pinnedBar(q).type])).toEqual([[PERMISSION, "options"]]);
     });
   });
 
