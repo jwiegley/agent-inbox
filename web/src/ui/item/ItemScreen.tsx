@@ -134,6 +134,7 @@ import type { BarActions } from "./AnswerBar";
 import { ConditionSheet } from "./ConditionSheet";
 import { Context } from "./Context";
 import { DropConfirm } from "./DropConfirm";
+import { opensWithTheFocus } from "./focusHome";
 import { ItemBar, itemMenu } from "./ItemBar";
 import { flowsNow, watchFit } from "./itemFit";
 import type { MenuAct } from "./ItemBar";
@@ -419,13 +420,22 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // it went with the item before. It is left alone where John has put it
   // outside this screen, as on a row of the list beside it, and where the
   // page began a new pass, whose screen is a new model.
+  //
+  // And where this screen is the page's one pane, an item that is first
+  // shown takes the focus on its question too, where the focus stands
+  // nowhere (the polish wave's audit 1, row 15): the row that opened it went
+  // with the list, which this screen stands in the place of, and a reader
+  // of the page and a keyboard would begin at the top of the document.
   const passed = useRef<{ model: ItemScreenModel | null; id: string | null }>({ model: null, id: null });
   useEffect(() => {
     const before = passed.current;
     passed.current = { model: current, id: shownId };
-    if (current === null || before.model !== current || before.id === null || shownId === null || before.id === shownId) return;
-    const active = document.activeElement;
-    if (active !== null && active !== document.body && root.current?.contains(active) !== true) return;
+    const opens = opensWithTheFocus({ single: props.single === true, shownBefore: before.id !== null, shown: shownId !== null, focusNowhere: focusAtShut(document.activeElement, document.body) === "nowhere" });
+    if (!opens) {
+      if (current === null || before.model !== current || before.id === null || shownId === null || before.id === shownId) return;
+      const active = document.activeElement;
+      if (active !== null && active !== document.body && root.current?.contains(active) !== true) return;
+    }
     root.current?.querySelector<HTMLElement>('[data-testid="panel-question"]')?.focus({ preventScroll: true });
   }, [current, shownId]);
 

@@ -8,6 +8,9 @@
 //   its field and let go over the scrim.
 // - Audit 2, row 7: a control that cannot be pressed names a line that says
 //   why, drawn beside it, and that line's coming and going move nothing.
+// - Audit 1, row 15: an item opened in the one pane takes the focus on its
+//   question, and an Undo that goes while it has the focus hands it to the
+//   question on screen.
 // - Audit 1, row 13: the page's notice waits while a sheet stands open, and
 //   is shown when the sheet has gone.
 // - Audit 2, row 6: in Firefox the value of the hold's bar is the look's
@@ -29,8 +32,8 @@ import { openForm } from "./support/fleet";
 import { openGallery } from "./support/gallery";
 import { uniqueName } from "./support/gateway";
 import {
-  FRAMES_MS, HAND_MS, itemWrites, join, letPass, LIST_SETTLE_MS, longStream, noticeSaid, open, openItem, openStream, question, ROW_START, ROW_WAIT_MS, rowOf, standInClipboard, stopClock,
-  waitedOut, watch, WRITE_WAIT_MS,
+  FRAMES_MS, HAND_MS, HOLD_S, itemWrites, join, letPass, LIST_SETTLE_MS, longStream, noticeSaid, onlyQuestions, open, openItem, openStream, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf,
+  standInClipboard, stopClock, takeSelectReports, waitedOut, watch, WRITE_WAIT_MS,
 } from "./support/page";
 
 // What a test types into a Reply that it never sends.
@@ -366,4 +369,52 @@ test("aNoticeWaitsWhileASheetStandsAndIsShownWhenItCloses", async ({ fresh }) =>
   await expect(notice).toHaveText("");
   expect(await said(), "what the notice said, from before the copy").toEqual([["", "neutral"], ["Copied", "success"], ["", "neutral"], ["Copied", "success"], ["", "neutral"]]);
   expect(itemWrites(seen), "nothing was written to any item").toEqual([]);
+});
+
+// Audit 1, row 15 (src/ui/item/focusHome.ts), on dev-menu's question, with the writes' hold at five seconds and the
+// list held to its questions, so that the item the pass goes on to is a question too.
+//
+// In one column the item's screen stands in the list's place, and the row that opened it is gone: the item's
+// question has the focus once the item is shown, and the page was scrolled by nothing for it. Beside a list the
+// row that opened the item keeps the focus, as before.
+//
+// Then an answer, by its option: the next item is shown, and the strip offers its Undo. The Undo is given the
+// focus and left there until the hold is over, so that it goes while it has the focus, with no move of the pass
+// to follow it: the focus is then on the question of the item on screen, and never on nothing. (An Undo that is
+// pressed is followed by the pass coming back to its item, which gave the question the focus before this.) The
+// answer stands, recorded.
+test("anItemOpenedInOnePaneAndAnUndoThatGoesLeaveTheFocusOnTheQuestion", async ({ page, guard, browserName }, info) => {
+  const phone = info.project.name.endsWith("-phone");
+  openForm("dev-menu");
+  openForm("dev-permission");
+  await openStream(page, HOLD_S);
+  await expect(question(page, "dev-menu")).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(question(page, "dev-permission")).toBeVisible({ timeout: ROW_WAIT_MS });
+  await onlyQuestions(page);
+  const item = page.getByTestId("item"), ask = page.getByTestId("panel-question"), undo = page.getByTestId("strip-undo");
+  // What has the focus, by its test id; `nothing` while the body has it.
+  const focused = (): Promise<string> => page.evaluate(() => {
+    const active = document.activeElement;
+    return active === null || active === document.body ? "nothing" : active.getAttribute("data-testid") ?? active.tagName;
+  });
+  const id = await openItem(page, "dev-menu");
+  if (phone) {
+    await expect(ask, "the question of an item opened in the one pane has the focus").toBeFocused();
+    expect(await page.evaluate(() => [window.scrollX, window.scrollY]), "the page was scrolled by nothing").toEqual([0, 0]);
+  } else {
+    expect(await focused(), "beside a list the row that opened the item keeps the focus").toBe("row-open");
+  }
+
+  // An answer: the pass goes on to another question, and the Undo, given the focus, goes with its hold.
+  await expect(page.getByTestId("option").and(page.locator('[data-key="1"]'))).toBeEnabled({ timeout: WRITE_WAIT_MS });
+  await page.getByTestId("option").and(page.locator('[data-key="1"]')).click();
+  await expect(item, "the pass has gone on").not.toHaveAttribute("data-item", id);
+  await expect(ask, "the item the pass came to asks a question").toHaveCount(1);
+  await expect(undo).toBeVisible({ timeout: WRITE_WAIT_MS });
+  await undo.focus();
+  await expect(undo).toBeFocused();
+  await expect(undo, "the Undo goes when its hold is over").toHaveCount(0, { timeout: HOLD_S * 1_000 + RECORDED_WAIT_MS });
+  await expect.poll(focused, "the focus after the Undo went with the focus").toBe("panel-question");
+  await expect(page.getByTestId("strip-line")).toHaveText("\u2713 Recorded", { timeout: RECORDED_WAIT_MS });
+  await takeSelectReports(guard, browserName, 1);
 });
