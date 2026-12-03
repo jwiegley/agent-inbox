@@ -200,7 +200,7 @@ describe("what scrolls: the header, the context and the Options block (S6.2)", (
     // J95: nothing is laid over the page's foot any more, and what scrolls keeps no room there: it ends above the foot band, the screen's last part.
     expect(sheet.filter((rule) => rule.selector.includes('data-flow="true"')).map((rule) => rule.selector)).toEqual([]);
     expect(declsOf(".item > .foot-band")).toEqual({ "order": "1" });
-    expect(declsOf(".item-scroll > .panel")).toEqual({ "padding": "var(--s-5) 0 0", "border-top": "1px solid var(--line)", "background-color": "var(--bg)" });
+    expect(declsOf(".item-scroll > .panel")).toEqual({ "padding": "var(--s-5) 0 0", "border-top": "1px solid var(--line)", "background-color": "var(--ground)" });
     for (const scrolls of ["overflow", "overflow-y", "max-height", "height"]) expect(declsOf(".item-scroll > .panel")?.[scrolls], scrolls).toBeUndefined();
     // The pinned panel is never taller than the pane under the bar and the freshness line's room and over the foot band: a ceiling
     // for the drawing before the heights are read, which an item that fits never meets. The band's room in that sum is the band's

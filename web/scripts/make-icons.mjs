@@ -54,8 +54,8 @@ export const ICONS = Object.freeze([
   { file: "apple-touch-icon.png", size: 180 },
 ]);
 
-const GROUND = [10, 11, 14];     // #0a0b0e
-const INK = [245, 241, 232];     // #f5f1e8
+const GROUND = [21, 23, 26];     // #15171a
+const INK = [245, 245, 242];     // #f5f5f2
 const GRID = 24;                 // the icons' grid
 const SHARE = 0.75;              // of the square's side, the grid's 24 units
 const MIDDLE = [12, 14];         // the mark's own middle, on the grid
