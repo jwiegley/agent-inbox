@@ -177,7 +177,7 @@ import { ChatModel } from "../chat/model";
 import { openSessionChat } from "../chat/sessionChat";
 import { StandingRefusals } from "../chat/standing";
 import type { SessionChatOpened } from "../chat/sessionChat";
-import { servedDigestDiffers } from "../digest";
+import { sameServedDigest, servedDigestDiffers } from "../digest";
 import { AnswerFlow } from "../item/answerFlow";
 import type { FlowMarks, FlowResult } from "../item/answerFlow";
 import { ItemCopies } from "../item/copies";
@@ -1811,8 +1811,8 @@ export class InboxSession {
     this.#autoSubmit();
   }
 
-  // The reviews this session submitted by itself, by id: the digest hera served each with, and when.
-  readonly #autoSubmitted = new Map<string, { digest: string; at: number }>();
+  // The reviews this session submitted by itself, by id: the version hera served each as, and when.
+  readonly #autoSubmitted = new Map<string, { served: Item; at: number }>();
   // The ids whose submit is being made now.
   readonly #autoSubmitting = new Set<string>();
 
@@ -1841,13 +1841,14 @@ export class InboxSession {
       const item = copy !== undefined && copy.rev >= stored.rev && !copy.withheld ? copy : stored;
       const key = submitOnly(item);
       if (key === null || !deviceCanAct(item)) continue;
-      if (this.#autoSubmitted.get(id)?.digest === item.display_digest) {
+      const made = this.#autoSubmitted.get(id);
+      if (made !== undefined && sameServedDigest(made.served, item)) {
         this.stream.unsubmitted.add(id);
         listed = true;
         continue;
       }
       this.#autoSubmitting.add(id);
-      this.#autoSubmitted.set(id, { digest: item.display_digest, at: now });
+      this.#autoSubmitted.set(id, { served: item, at: now });
       const fail = (): void => {
         this.stream.unsubmitted.add(id);
         this.#fed = null;
