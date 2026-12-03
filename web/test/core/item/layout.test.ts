@@ -25,11 +25,13 @@ describe("an item's screen as one page", () => {
     expect(flowsAsOnePage({ pane: 520, above: 92, stripRoom: 66, content: 228, panel: 200, question: 228 }, false)).toBe(true);
     // The room is the strip at its tallest, as the sheets have it: its padding thrice, a control's least height and the bar of the hold. It is the
     // band's own height, and what the pinned panel's ceiling leaves for it.
+    // Since the Agenda look's stage 2 the sheets say it as one token, `--band-h`, and the script as one number: the two are held to each other here.
     expect(STRIP_ROOM_REM).toBe(3 * 0.375 + 2.75 + 0.25);
     const tokens = readText("src/styles/tokens.css"), item = readText("src/styles/item.css"), base = readText("src/styles/base.css");
     expect(tokens).toContain("--s-3: 0.375rem;");
-    expect(base).toContain("  height: calc(3 * var(--s-3) + 2.75rem + 0.25rem);");
-    expect(item).toContain("- (3 * var(--s-3) + 2.75rem + 0.25rem));");
+    expect(tokens).toContain("  --band-h: " + String(STRIP_ROOM_REM) + "rem;");
+    expect(base).toContain("  height: var(--band-h);");
+    expect(item).toContain("  max-height: calc(100% - 3rem - var(--control-min) - var(--band-h));");
   });
 
   // A long context under a short panel is no reason for a page: the options stay in reach while the context scrolls

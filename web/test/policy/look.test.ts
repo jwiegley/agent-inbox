@@ -52,27 +52,30 @@ describe("the scans of the look, on planted text", () => {
     for (const line of [".a { font-weight: 500; }", ".a { line-height: 1.5; }", ".a { letter-spacing: 0.02em; }", ".a { font-weight: bold; }"])
       expect(scanCss("src/styles/base.css", line), line).toEqual([expect.objectContaining({ rule: "off-scale" })]);
     expect(scanCss("src/styles/base.css", "@media (max-width: 43.74em) { .a { margin: 0; } }")).toEqual([expect.objectContaining({ rule: "max-width-query" })]);
-    expect(scanCss("src/styles/base.css", ".a { font-size: var(--fs-3); border-radius: var(--r-4) var(--r-4) 0 0; font-weight: 600; line-height: 1.45; "
-      + "letter-spacing: 0.04em; max-width: var(--w-read); } @media (min-width: 43.75em) { .a { margin: 0; } }")).toEqual([]);
+    expect(scanCss("src/styles/base.css", ".a { font-size: var(--fs-ui); border-radius: var(--r-4) var(--r-4) 0 0; font-weight: 600; line-height: var(--lh-ui); "
+      + "letter-spacing: normal; max-width: var(--measure); } @media (min-width: 43.75em) { .a { margin: 0; } }")).toEqual([]);
   });
 
   it("everyMemberOfEachScaleIsLetBeAndNothingElse", () => {
     const sheet = "src/styles/base.css";
     const rulesOf = (declaration: string): string[] => scanCss(sheet, ".a { " + declaration + "; }").map((found) => found.rule);
-    for (const ok of ["font-size: var(--fs-1)", "font-size: var(--fs-6)", "font-size: inherit", "border-radius: 0", "border-radius: var(--r-pill)",
+    // The Agenda look's plan, stage 2: a size of type is one of five roles, and a line height one of three, each a token; a box of one glyph says 1.
+    for (const ok of ["font-size: var(--fs-meta)", "font-size: var(--fs-ui)", "font-size: var(--fs-read)", "font-size: var(--fs-title)", "font-size: var(--fs-display)",
+      "font-size: inherit", "border-radius: 0", "border-radius: var(--r-pill)",
       "border-radius: var(--r-1) / var(--r-2)", "border-bottom-right-radius: var(--r-3)", "border-start-start-radius: var(--r-1)",
-      "font-weight: 400", "font-weight: 600", "font-weight: 700", "font-weight: inherit", "line-height: 1", "line-height: 1.3", "line-height: 1.45",
-      "line-height: 1.55", "line-height: inherit", "letter-spacing: 0.04em", "letter-spacing: 0.08em", "letter-spacing: normal"])
+      "font-weight: 400", "font-weight: 600", "font-weight: 700", "font-weight: inherit", "line-height: 1", "line-height: var(--lh-tight)", "line-height: var(--lh-ui)",
+      "line-height: var(--lh-read)", "line-height: inherit", "letter-spacing: normal"])
       expect(rulesOf(ok), ok).toEqual([]);
-    for (const bad of ["font-size: var(--fs-7)", "font-size: var(--fs-0)", "font-size: 1rem", "font-size: 100%", "font-size: larger", "font-size: var(--s-4)",
-      "font-size: var(--fs-3, 1rem)", "font-size: calc(var(--fs-3) * 2)"])
+    for (const bad of ["font-size: var(--fs-1)", "font-size: var(--fs-6)", "font-size: var(--fs-small)", "font-size: 1rem", "font-size: 100%", "font-size: larger", "font-size: var(--s-4)",
+      "font-size: var(--fs-ui, 1rem)", "font-size: calc(var(--fs-ui) * 2)"])
       expect(rulesOf(bad), bad).toEqual(["type-literal"]);
     for (const bad of ["border-radius: 0.5rem", "border-radius: var(--r-1) 0.25rem", "border-radius: 50%", "border-radius: var(--s-4)", "border-radius: 1px",
       "border-radius: var(--r-1) / 50%", "border-top-right-radius: 0.5rem", "border-bottom-left-radius: 1em", "border-end-end-radius: 0.5rem",
       "border-radius: var(--r-1, 0.5rem)"])
       expect(rulesOf(bad), bad).toEqual(["radius-literal"]);
     for (const bad of ["font-weight: 500", "font-weight: bold", "font-weight: normal", "font-weight: 650", "line-height: 1.5", "line-height: 1.2", "line-height: normal",
-      "line-height: 1.5rem", "letter-spacing: 0.02em", "letter-spacing: 0", "letter-spacing: 0.1em"])
+      "line-height: 1.3", "line-height: 1.45", "line-height: 1.55", "line-height: var(--lh-loose)", "line-height: calc(var(--lh-ui) * 1em)",
+      "line-height: 1.5rem", "letter-spacing: 0.02em", "letter-spacing: 0", "letter-spacing: 0.1em", "letter-spacing: 0.04em", "letter-spacing: 0.08em"])
       expect(rulesOf(bad), bad).toEqual(["off-scale"]);
     // A finding names its file, its line and its rule; and the width that is held is the query's, never a declaration's.
     expect(scanCss(sheet, ".a {\n  margin: 0;\n  font-weight: 500;\n}\n")).toEqual([{ file: sheet, line: 3, rule: "off-scale" }]);

@@ -137,7 +137,7 @@ describe("what section 8 asks of every control", () => {
 
   it("theStyleSheetsCarryWhatSection8Asks", () => {
     const css = ["base", "stream", "item"].map((n) => readText("src/styles/" + n + ".css")).join("\n");
-    for (const needed of ["@media (prefers-reduced-motion: reduce)", "touch-action: pan-y", "min-height: 2.75rem", "@media (min-width: 43.75em)", "@media (min-width: 68.75em)"])
+    for (const needed of ["@media (prefers-reduced-motion: reduce)", "touch-action: pan-y", "min-height: var(--control-min)", "@media (min-width: 43.75em)", "@media (min-width: 68.75em)"])
       expect(css, needed).toContain(needed);
   });
 

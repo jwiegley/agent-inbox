@@ -48,16 +48,38 @@
   --scrim: rgb(0 0 0 / 0.45);
   --shadow: rgb(0 0 0 / 0.3);
 
-  /* Type (2.3). The display face is the system's own, in tracked capitals (section 11). */
+  /* Type, by role (the Agenda look's plan, stage 2). The faces: what the
+     inbox says; what an agent said, which is the same family in this look
+     and keeps its own name; and a terminal, a key, a path. The sizes: ages,
+     tags, marks and heads; rows, controls and labels; reading text, and
+     every text field, which keeps iOS from zooming; a question, a sheet's
+     or a bar's title; a root's name and the pairing code. The line heights:
+     a heading and a one-line part; the page's own; reading text. A box of
+     one glyph says `1` itself. */
   --font-ui: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-read: var(--font-ui);
   --font-mono: ui-monospace, Menlo, Consolas, monospace;
-  --font-display: var(--font-ui);
-  --fs-1: 0.75rem;
-  --fs-2: 0.8125rem;
-  --fs-3: 0.9375rem;
-  --fs-4: 1rem;
-  --fs-5: 1.125rem;
-  --fs-6: 1.1875rem;
+  --fs-meta: 0.8125rem;
+  --fs-ui: 0.9375rem;
+  --fs-read: 1rem;
+  --fs-title: 1.125rem;
+  --fs-display: 1.1875rem;
+  --lh-tight: 1.3;
+  --lh-ui: 1.45;
+  --lh-read: 1.55;
+
+  /* Density (stage 2): the least side of a control; a list row's least
+     height and its inset, up and down and to the sides; the kind's column
+     of a stream row, one width on every row; and the foot band's height,
+     which is one in every density (J95) and is the undo strip at its
+     tallest, its padding thrice, a control of 2.75rem and the hold's bar
+     (core/item/layout.ts counts with the same number). */
+  --control-min: 2.75rem;
+  --row-min: 4rem;
+  --row-pad-block: var(--s-4);
+  --row-pad-inline: var(--s-5);
+  --col-kind: 6.5rem;
+  --band-h: 4.125rem;
 
   /* Space (2.4). */
   --s-1: 0.125rem;
@@ -91,12 +113,14 @@
   --z-notice: 60;
   --z-cover: 100;
 
-  /* Widths: the rail, the sidebar, the list, a column of reading, the inspector. */
+  /* Widths: the rail, the sidebar, the list, the inspector. */
   --w-rail: 4.75rem;
   --w-side: 13.75rem;
   --w-list: clamp(20rem, 32vw, 26rem);
-  --w-read: 46rem;
   --w-inspector: 22rem;
+
+  /* A column of reading at its widest. */
+  --measure: 46rem;
 
   /* Motion: a cross-fade; a row leaving, a sheet or a pushed screen arriving; and their easing.
      And a wait that moves nothing: how long a write may be under way before its button is drawn as waiting. */
@@ -109,7 +133,7 @@
 /* The root heading is larger from the width of two columns. */
 @media (min-width: 43.75em) {
   :root {
-    --fs-6: 1.375rem;
+    --fs-display: 1.375rem;
   }
 }
 
