@@ -73,8 +73,9 @@ export interface PanelProps {
 export function Panel({ screen, armedKey, contextOffered, contextFront, busy, collapsed, actions, headed, flows, kept = null }: PanelProps): VNode {
   // The bar whose boxes the panel is laid out by: the one he pressed on while it is kept, else the item's own.
   const laid = kept === null ? screen.bar : kept.bar;
+  // A form's step he answered, whose next step the screen waits for, offers no Next under its line (`KeptBar.step`).
   const own = <AnswerBar bar={screen.bar} itemId={screen.item.id} offlineLine={screen.offlineLine} armedKey={armedKey} contextOffered={contextOffered} contextFront={contextFront}
-    busy={busy} actions={actions} />;
+    busy={busy} actions={kept !== null && kept.step ? { ...actions, next: null } : actions} />;
   const content = screen.content, whole = collapsed === null;
   const command = collapsed === null ? content.command : collapsed.command;
   // A collapsed panel's question is cut to one line, unless it is kept whole.

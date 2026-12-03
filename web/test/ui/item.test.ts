@@ -810,7 +810,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     const before = screenOf(poll);
     const reason = { code: "answered", text: "Answered 1 \u00B7 4 s", at: "2026-11-07T22:20:06.000Z" };
     const after = screenOf({ ...poll, stream: null, reason });
-    const kept = { bar: before.bar, armedKey: null, offlineLine: null };
+    const kept = { bar: before.bar, armedKey: null, offlineLine: null, step: false };
     const panel = (keptBar: typeof kept | null): Node[] => expand(Panel({ screen: after, armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed: null,
       actions, headed: true, kept: keptBar }));
     // Without it, the item's own bar: its line, and nothing kept.
@@ -837,6 +837,22 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
       [".panel-kept-bar", { "visibility": "hidden" }],
       [".panel-kept-line", { "position": "absolute", "inset": "0", "overflow-y": "auto", "overscroll-behavior": "contain" }],
     ]);
+  });
+
+  // A form's step he answered, whose next step the screen waits for (`KeptBar.step`): between hera's taking of the
+  // answer and its serving of the next question the item is out of the stream, and its bar is the line of a closed
+  // item, which offers Next. For those seconds a Next stood over the kept options and went again when the next
+  // question was drawn there (the browser run of 2026-12-03, about 3 s each step). The line of such a step offers
+  // none; the line of any other item whose bar is kept, one a sheet's Send is out for, offers it as before.
+  it("theLineOverAFormsStepInFlightOffersNoNext", () => {
+    const made = recorder();
+    const poll = item("c17-poll", { form: { step: 1, steps: 3, review: false } });
+    const before = screenOf(poll);
+    const after = screenOf({ ...poll, stream: null, reason: { code: "answered", text: "Answered 1 \u00B7 4 s", at: "2026-11-07T22:20:06.000Z" } });
+    const nexts = (step: boolean): number => withId(expand(Panel({ screen: after, armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed: null,
+      actions: made.actions, headed: true, kept: { bar: before.bar, armedKey: null, offlineLine: null, step } })), "bar-next").length;
+    expect(made.actions.next).not.toBeNull();
+    expect([after.bar.type, nexts(true), nexts(false)]).toEqual(["resolved", 0, 1]);
   });
 
   // J90 (C8.21): the notice of an answer that was not delivered draws the

@@ -222,7 +222,11 @@ export interface ItemView {
 }
 
 // The bar an item's screen last drew with controls (`ItemView.kept`): the bar, the key that was armed and the offline line over it.
-export interface KeptBar { bar: AnswerBar; armedKey: string | null; offlineLine: string | null }
+// `step` says that the item is a form's question he answered here whose next step the screen still waits for: the line
+// over the kept bar then offers no Next, since the next question is drawn in that place by itself, or the pass ends
+// there (`#endStep`), and a Next that stood for those seconds would be one more button that comes and goes under his
+// pointer (John, 2026-12-03: nothing under the cursor changes but by his own act).
+export interface KeptBar { bar: AnswerBar; armedKey: string | null; offlineLine: string | null; step: boolean }
 
 // What the model is given beside its session: the page's clock; the zone its
 // times are shown in; the size of type the screen lays out for, read at each
@@ -363,10 +367,16 @@ export class ItemScreenModel {
   #chatting: string | null = null;
   // Whether the pass ended at an act of his that closed the item it showed (`view.closedOut`).
   #closedOut = false;
+  // Whether the pass was ended where a form's steps ended (`#endStep`): the pane then stays clear. The move on that the
+  // stream calls for once a pass has ended (the pager's `due`) is not taken, to the item that followed in the list or
+  // to the form's own late step, since it would put another question's buttons where the step's stood, seconds after
+  // his press and by no act of his. A move back to an item whose write he undid is taken as ever, and any item shown
+  // again ends this.
+  #ended = false;
   // Whether the model's own `undo` is asking the flow: the session's word of that Undo is then the model's own to take (`#undoneElsewhere`).
   #undoing = false;
   // The bar last drawn with controls, of the item it was drawn for: what the screen keeps in place once he has acted on that item (`view.kept`).
-  #live: ({ id: string } & KeptBar) | null = null;
+  #live: ({ id: string } & Omit<KeptBar, "step">) | null = null;
   // What could be answered at the last drawing, and when that last changed, by the page's clock.
   #face: Face | null = null;
   #changedAt = 0;
@@ -431,7 +441,7 @@ export class ItemScreenModel {
     this.#letGo();
     let walk = this.#walk();
     const move = this.#pager.due(walk);
-    if (move !== null) {
+    if (move !== null && !(this.#ended && move.type === "on")) {
       const left = this.#pager.current;
       this.#go(move.id, move.type === "on", false);
       if (move.type === "back") this.#close(left, "left");
@@ -459,7 +469,10 @@ export class ItemScreenModel {
     // John is on another item than the form whose step he answered: its next step is his to take. And no other item is the one he acted on.
     if (this.#stepping !== id) this.#stepping = null;
     if (this.#stood !== id) this.#stood = null;
-    if (id !== null) this.#closedOut = false;
+    if (id !== null) {
+      this.#closedOut = false;
+      this.#ended = false;
+    }
     if (item !== null) {
       let version = this.#copies.show(item);
       if (this.#steppedOn(item, version.item)) {
@@ -497,7 +510,7 @@ export class ItemScreenModel {
     if (id !== null && screen !== null && (bar === "options" || bar === "stewardNotReady" || bar === "needsPane"))
       this.#live = { id, bar: screen.bar, armedKey: armed, offlineLine: screen.offlineLine };
     const kept = id !== null && this.#stood === id && this.#live !== null && (bar === "settled" || bar === "resolved")
-      ? { bar: this.#live.bar, armedKey: this.#live.armedKey, offlineLine: this.#live.offlineLine } : null;
+      ? { bar: this.#live.bar, armedKey: this.#live.armedKey, offlineLine: this.#live.offlineLine, step: this.#stepping === id } : null;
     this.view.set({
       id, title: item === null ? "" : navigationTitle(item),
       position: id === null || counts === null ? null : position(id, walk.order, counts.unread),
@@ -1265,7 +1278,7 @@ export class ItemScreenModel {
     if (step) {
       this.#stepping = id;
       this.#steppingSince = this.#deps.now();
-      setTimeout(() => this.refresh(), STEP_WAIT_MS + 100);
+      this.#deps.setTimeout(() => this.refresh(), STEP_WAIT_MS + 100);
     }
     return this.#made(id, () => this.#session.flow.answer(shown, key, null, path), "answered", key, path, step);
   }
@@ -1289,7 +1302,10 @@ export class ItemScreenModel {
     this.#pager.leave(id);
     this.#left.add(id);
     this.#go(null, true, true);
-    if (this.#pager.current === null) this.#closedOut = true;
+    if (this.#pager.current === null) {
+      this.#closedOut = true;
+      this.#ended = true;
+    }
   }
 
   // The screen goes on from `id` where it is still the item shown, once hera
