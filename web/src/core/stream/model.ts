@@ -95,6 +95,8 @@ interface Arranged {
   members: ReadonlySet<string>;
   // The items the Inbox does not list because the session submits them by itself (submits.ts).
   submits: Item[];
+  // The items in the stream that are no rows by John's rule of what the Inbox lists (J123, J125), newest first, the ones being sent left out.
+  unlisted: Item[];
 }
 
 // A section's rows, each section's own list.
@@ -102,7 +104,7 @@ function emptySections(): Record<Section, StreamRow[]> {
   return { questions: [], chats: [], notices: [] };
 }
 
-const NOTHING: Arranged = { sections: emptySections(), counts: null, members: new Set<string>(), submits: [] };
+const NOTHING: Arranged = { sections: emptySections(), counts: null, members: new Set<string>(), submits: [], unlisted: [] };
 
 // Newest `since` first, then by id (J82, and again J94 of 2026-12-01, which
 // turned back J91's oldest first): what was asked last stands first in its
@@ -137,7 +139,9 @@ function arrange(items: readonly Item[], counts: Counts | null, health: Health |
   // questions). NOT by `source`: "conductor" is the wire's name for the gateway's direct route, and every ordinary
   // session's chat and prose question has it; c93a801b read it as the conductor's and hid them all for 21 minutes.
   const said = (item: Item): boolean => item.asker.conductor !== null || item.asker.steward !== null;
-  const answerable = items.filter((item) => item.stream !== null && !said(item) && (sectionOf(item) === "notices" || item.marks.needs_pane === null));
+  const rowOfTheInbox = (item: Item): boolean => !said(item) && (sectionOf(item) === "notices" || item.marks.needs_pane === null);
+  const answerable = items.filter((item) => item.stream !== null && rowOfTheInbox(item));
+  const unlisted = items.filter((item) => item.stream !== null && !rowOfTheInbox(item) && !local.sending.has(item.id)).sort(byNewestThenId);
   // A review whose one button is Submit answers is submitted for him and is no row (submits.ts), unless that failed.
   const submits = answerable.filter((item) => submitOnly(item) !== null && !unsubmitted.has(item.id));
   const inStream = answerable.filter((item) => !submits.includes(item));
@@ -156,7 +160,7 @@ function arrange(items: readonly Item[], counts: Counts | null, health: Health |
     return rows;
   };
 
-  return { sections: { questions: rowsOf("questions"), chats: rowsOf("chats"), notices: rowsOf("notices") }, counts, members: new Set(inStream.map((item) => item.id)), submits };
+  return { sections: { questions: rowsOf("questions"), chats: rowsOf("chats"), notices: rowsOf("notices") }, counts, members: new Set(inStream.map((item) => item.id)), submits, unlisted };
 }
 
 // The items the rows stand for, in order, each group's in its place; the outbox's row stands for none.
@@ -308,6 +312,19 @@ export class StreamModel {
   // are not among them, as in `rows`.
   get unfiltered(): Item[] {
     return itemsOf(inOrder(this.#latest.sections));
+  }
+
+  // The items of the newest update that wait on John and are no rows of the
+  // Inbox by his rule of what it lists: what a steward or a conductor asks or
+  // says, and a question or a chat that needs its terminal. His rule is of
+  // the Inbox ("entries in the inbox"; "it is read on that steward's or
+  // conductor's own screen"), so a chat's screen still pins those of its
+  // asker over its composer (chat/questions.ts), where a steward's question
+  // is answered now that it is no row. Newest first; the items being sent are
+  // not among them, as in `rows`, and neither is a review the session
+  // submits by itself.
+  get unlisted(): Item[] {
+    return this.#latest.unlisted;
   }
 
   // The ids of the items whose rows the keys move through (section 8), in
