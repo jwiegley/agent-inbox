@@ -58,9 +58,30 @@
    pinned panel is ruled off under itself, and takes no inset of the page's
    foot, which it no longer stands at. */
 .item > .panel {
-  border-top: 0;
+  border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
   padding-bottom: var(--s-5);
+}
+
+/* John's word of the same day (J124): "Title, Metadata, Buttons,
+   Description". The question and the header's lines stand over the panel in
+   a part of their own: over what scrolls while the panel is pinned, the
+   page's first part where the item is one page. */
+.item-top {
+  flex: none;
+  padding: var(--s-5) var(--s-6) var(--s-4);
+}
+
+.item-scroll > .item-top {
+  padding: 0;
+}
+
+.item-top > * {
+  max-width: var(--measure);
+}
+
+.item-top > * + * {
+  margin-top: var(--s-3);
 }
 
 /* An item that fits keeps its panel pinned over what scrolls. The pinned

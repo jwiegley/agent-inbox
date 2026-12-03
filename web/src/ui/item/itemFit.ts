@@ -34,16 +34,21 @@ export function flowsNow(root: HTMLElement, scroller: HTMLElement, flowing: bool
   const panel = panelOf(root);
   if (panel === null || root.dataset["contextBehind"] === "true" || root.dataset["contextFront"] === "true") return false;
   const inPage = panel.parentElement === scroller;
-  // What scrolls besides the panel: from its first part, which in a page is the one after the panel, to its last.
+  // Since J124 (John's word of 2026-12-03: "Title, Metadata, Buttons, Description") the title and the header's
+  // lines stand over the panel, in a part of their own: over what scrolls while the panel is pinned, the page's
+  // first part where the item is one page. It is measured by its own height in both, and what stands under the
+  // panel from its first part to its last, so that the two layouts are measured alike.
+  const title = root.querySelector<HTMLElement>(":scope > .item-top, :scope > .item-scroll > .item-top");
   const head = inPage ? panel.nextElementSibling : scroller.firstElementChild, last = scroller.lastElementChild;
-  if (head === null || last === null || last === panel) return false;
   const padding = parseFloat(getComputedStyle(scroller).paddingTop);
-  // Where what scrolls would begin with no panel in it: the scroller's own padding over its first part.
-  const top = head.getBoundingClientRect().top - padding;
-  const content = last.getBoundingClientRect().bottom - top + padding;
-  // What John reads first ends at the question's foot, or at the header's where the item asks none.
-  const first = scroller.querySelector(":scope > .item-ask") ?? scroller.querySelector(":scope > .item-head");
-  const question = first === null ? content : first.getBoundingClientRect().bottom - top;
+  // The part's own padding differs between the two layouts (it has none in a page), so it is left out: the part is
+  // measured by what it holds alone, and the rule gives one answer for both layouts, which never turn back and forth.
+  const own = title === null ? null : getComputedStyle(title);
+  const held = title === null || own === null ? 0 : title.offsetHeight - parseFloat(own.paddingTop) - parseFloat(own.paddingBottom);
+  const question = (Number.isFinite(held) ? held : 0) + padding;
+  // What stands under the panel: nothing, where the item has no description.
+  const under = head === null || last === null || last === panel || last === title ? 0 : last.getBoundingClientRect().bottom - head.getBoundingClientRect().top + padding;
+  const content = question + under;
   const above = [":scope > .bar", ":scope > .freshness-room"].reduce((sum, part) => sum + (root.querySelector<HTMLElement>(part)?.offsetHeight ?? 0), 0);
   const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
   const band = root.querySelector<HTMLElement>(":scope > .foot-band");

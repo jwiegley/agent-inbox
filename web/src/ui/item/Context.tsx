@@ -39,12 +39,16 @@ export interface ContextProps {
   onCapture?: () => void;
   // The bar John pressed on, while the screen keeps it in its place (`ItemView.kept`): the bar this context is laid out beside; null or left out, the item's own.
   keptBar?: AnswerBar | null;
+  // Which part to draw (John's word of 2026-12-03, J124: "Title, Metadata, Buttons, Description"): `top`, the
+  // question and under it the header's lines, which stand over the panel; `body`, what the asker wrote and the
+  // rest, which stand under it. Left out, both, one after the other.
+  part?: "top" | "body";
 }
 
 // The context's format under which it is drawn as Markdown (C1.1); any other is pane text.
 const MARKDOWN = "markdown";
 
-export function Context({ screen, timeZone, origin, onSession, captureOpen, onCapture, keptBar = null }: ContextProps): VNode {
+export function Context({ screen, timeZone, origin, onSession, captureOpen, onCapture, keptBar = null, part }: ContextProps): VNode {
   const content = screen.content, header = content.header;
   const parts = headerParts(header.first);
   const context = content.context;
@@ -62,24 +66,29 @@ export function Context({ screen, timeZone, origin, onSession, captureOpen, onCa
   // beside it; then its options, every one, with why where some cannot be
   // pressed; and a terminal's raw capture last, shut until it is opened,
   // since it repeats the question and the options as the terminal drew them.
-  return (
+  const top = (
+    <div class="item-top" data-testid="item-top">
+        {content.question !== null && <h1 class="panel-question item-ask" data-testid="panel-question" tabindex={-1}>{content.question}</h1>}
+        <header class="item-head">
+          {parts === null ? <p class="item-head-first" data-testid="item-header">{header.first}</p> : (
+            <p class="item-head-first" data-testid="item-header">
+              <span>{parts.lead}</span>
+              {onSession === null
+                ? <span class="item-head-title" data-testid="item-asker">{parts.title}</span>
+                : <Button variants={["quiet"]} testid="item-asker" onClick={onSession}>{parts.title}</Button>}
+              <span>{parts.middle}</span>
+              <Time at={screen.item.since} text={parts.age} timeZone={timeZone} />
+              <span>{parts.tail}</span>
+            </p>
+          )}
+          {header.status !== "" && <p data-testid="item-status">{header.status}</p>}
+          {header.contextMark !== null && <p class="item-head-mark" data-testid="item-context-mark">{header.contextMark}</p>}
+        </header>
+    </div>
+  );
+  if (part === "top") return top;
+  const body = (
     <>
-      <header class="item-head">
-        {parts === null ? <p class="item-head-first" data-testid="item-header">{header.first}</p> : (
-          <p class="item-head-first" data-testid="item-header">
-            <span>{parts.lead}</span>
-            {onSession === null
-              ? <span class="item-head-title" data-testid="item-asker">{parts.title}</span>
-              : <Button variants={["quiet"]} testid="item-asker" onClick={onSession}>{parts.title}</Button>}
-            <span>{parts.middle}</span>
-            <Time at={screen.item.since} text={parts.age} timeZone={timeZone} />
-            <span>{parts.tail}</span>
-          </p>
-        )}
-        {header.status !== "" && <p data-testid="item-status">{header.status}</p>}
-        {header.contextMark !== null && <p class="item-head-mark" data-testid="item-context-mark">{header.contextMark}</p>}
-      </header>
-      {content.question !== null && <h1 class="panel-question item-ask" data-testid="panel-question" tabindex={-1}>{content.question}</h1>}
       {context !== null && !content.contextIsCapture && (
         <div class="item-context" data-testid="item-context" data-format={content.contextFormat ?? undefined}>
           {content.contextFormat === MARKDOWN ? <Markdown text={context} origin={origin} /> : <pre class="mono">{context}</pre>}
@@ -113,6 +122,13 @@ export function Context({ screen, timeZone, origin, onSession, captureOpen, onCa
           )}
         </section>
       )}
+    </>
+  );
+  if (part === "body") return body;
+  return (
+    <>
+      {top}
+      {body}
     </>
   );
 }
