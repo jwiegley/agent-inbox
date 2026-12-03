@@ -5498,7 +5498,15 @@ are gone.
   key, Mark read, Not a question and a confirmed Drop. The item that
   follows is shown in the drawing the press itself makes: the model holds
   it, read whole ahead of time (`view.ahead`), and the screen makes no
-  second model for it.
+  second model for it. That is where the flow took the press, a write of
+  the item on its way or entering the outbox, which the flow's marks say
+  as its call begins. A press the flow refuses at the tap makes no write,
+  a risky answer while hera is not reachable among them
+  (`Offline: answer it when hera is reachable.`): the item is in the list
+  still, and the screen stays on it under the strip's line
+  (`aPressTheFlowRefusesAtTheTapLeavesTheScreenOnItsItem` of
+  `test/core/item/screenModel.test.ts`; `aRiskyAnswerOfflineIsRefusedAtTheTap`
+  of `e2e/outbox.spec.ts`).
 - **What follows is the list's next row** (`ItemPager.next`, `onwardFrom`
   of `src/core/stream/pass.ts`). The pass walks the stream in the order
   the list shows it: the stream's screen tells the session the order of
