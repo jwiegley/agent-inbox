@@ -834,10 +834,12 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         idleReason={screen === null && endLine !== null && !leaves ? END_LINE_ID : undefined}
         menu={screen === null ? [] : itemMenu(screen.item)} menuOpen={menuShown} onMenu={toggleMenu} busy={holds} onAct={act} inspector={props.inspector} status={props.status} />
       {/* What the item's bar says now, while the bar he saw is kept in its place, seen and inert (`kept.seen`): laid over
-          the screen's head, a part of no height, where no option of the panel stands. */}
+          the screen's head, a part of no height, where no option of the panel stands. It draws no Next on a form's step
+          in flight (`kept.step`), as the panel draws none: the two marks are not set together today, and are read alike. */}
       {screen !== null && kept !== null && kept.seen && (
         <div key="was" class="item-was" data-testid="item-was">
-          <AnswerBar bar={screen.bar} itemId={screen.item.id} offlineLine={screen.offlineLine} armedKey={null} contextOffered={false} contextFront={false} busy={holds} actions={actions} />
+          <AnswerBar bar={screen.bar} itemId={screen.item.id} offlineLine={screen.offlineLine} armedKey={null} contextOffered={false} contextFront={false} busy={holds}
+            actions={kept.step ? { ...actions, next: null } : actions} />
         </div>
       )}
       {props.pinned}
