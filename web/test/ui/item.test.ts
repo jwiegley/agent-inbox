@@ -810,7 +810,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     const before = screenOf(poll);
     const reason = { code: "answered", text: "Answered 1 \u00B7 4 s", at: "2026-11-07T22:20:06.000Z" };
     const after = screenOf({ ...poll, stream: null, reason });
-    const kept = { bar: before.bar, armedKey: null, offlineLine: null, seen: false };
+    const kept = { bar: before.bar, armedKey: null, offlineLine: null, seen: false, step: false };
     const panel = (keptBar: typeof kept | null): Node[] => expand(Panel({ screen: after, armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed: null,
       actions, headed: true, kept: keptBar }));
     // Without it, the item's own bar: its line, and nothing kept.
@@ -852,7 +852,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     const before = screenOf(poll);
     const after = screenOf({ ...poll, stream: null, reason: { code: "answered", text: "Answered 1 \u00B7 4 s", at: "2026-11-07T22:20:06.000Z" } });
     const held = expand(Panel({ screen: after, armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed: null, actions, headed: true,
-      kept: { bar: before.bar, armedKey: null, offlineLine: null, seen: true } }));
+      kept: { bar: before.bar, armedKey: null, offlineLine: null, seen: true, step: false } }));
     const wrapper = byTestId(held, "panel-kept"), parts = wrapper.children as El[];
     expect([wrapper.props["data-seen"], parts.filter((part) => typeof part === "object" && part !== null).map((part) => [part.props.class, part.props["aria-hidden"], part.props.inert])])
       .toEqual(["true", [["panel-kept-bar", "true", true]]]);
@@ -865,7 +865,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     expect(done).toEqual([]);
     // A bar kept under his own act says nothing of it, and is not shown.
     const his = byTestId(expand(Panel({ screen: after, armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed: null, actions, headed: true,
-      kept: { bar: before.bar, armedKey: null, offlineLine: null, seen: false } })), "panel-kept");
+      kept: { bar: before.bar, armedKey: null, offlineLine: null, seen: false, step: false } })), "panel-kept");
     expect(his.props["data-seen"]).toBeUndefined();
     // The screen draws what the bar is now over its head, only for such a bar, with its own hands: Next and Show new version are his to press there.
     const text = readText("src/ui/item/ItemScreen.tsx");
@@ -879,6 +879,22 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
       [".item-was", { "position": "relative", "flex": "none", "height": "0", "z-index": "var(--z-bar)" }],
     ]);
     expect([sheet[2]?.[0], (sheet[2]?.[1] as Record<string, string>)["position"], (sheet[2]?.[1] as Record<string, string>)["top"]]).toEqual([".item-was > .item-bar", "absolute", "0"]);
+  });
+
+  // A form's step he answered, whose next step the screen waits for (`KeptBar.step`): between hera's taking of the
+  // answer and its serving of the next question the item is out of the stream, and its bar is the line of a closed
+  // item, which offers Next. For those seconds a Next stood over the kept options and went again when the next
+  // question was drawn there (the browser run of 2026-12-03, about 3 s each step). The line of such a step offers
+  // none; the line of any other item whose bar is kept, one a sheet's Send is out for, offers it as before.
+  it("theLineOverAFormsStepInFlightOffersNoNext", () => {
+    const made = recorder();
+    const poll = item("c17-poll", { form: { step: 1, steps: 3, review: false } });
+    const before = screenOf(poll);
+    const after = screenOf({ ...poll, stream: null, reason: { code: "answered", text: "Answered 1 \u00B7 4 s", at: "2026-11-07T22:20:06.000Z" } });
+    const nexts = (step: boolean): number => withId(expand(Panel({ screen: after, armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed: null,
+      actions: made.actions, headed: true, kept: { bar: before.bar, armedKey: null, offlineLine: null, seen: false, step } })), "bar-next").length;
+    expect(made.actions.next).not.toBeNull();
+    expect([after.bar.type, nexts(true), nexts(false)]).toEqual(["resolved", 0, 1]);
   });
 
   // J90 (C8.21): the notice of an answer that was not delivered draws the
