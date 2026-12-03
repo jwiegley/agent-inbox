@@ -113,7 +113,7 @@ import type { Shown } from "../../core/item/copies";
 import { chatAction, chatPush, replyAction } from "../../core/item/escapeAction";
 import { ItemOver } from "../../core/item/over";
 import type { OpenSheet as Open } from "../../core/item/over";
-import { ItemScreenModel, leavesSomethingToReview } from "../../core/item/screenModel";
+import { ItemScreenModel } from "../../core/item/screenModel";
 import { ConditionSheet as Condition, TextSheet } from "../../core/item/sheets";
 import * as L from "../../core/lines";
 import { detailAskedBy } from "../../core/side/detailScreens";
@@ -127,7 +127,6 @@ import { signalOf } from "../cells";
 import { ChatScreen, useChatKept } from "../chat/ChatScreen";
 import { detailTaker, itemKeyState, itemScreenKey, takerOf, waitDrawn } from "../keys";
 import type { ChatTaker, ItemKeyState, KeyTaker } from "../keys";
-import { Button } from "../look/Button";
 import { lastHand } from "../look/hand";
 import { menuKeys } from "../look/menuKeys";
 import { flag } from "../side/SessionRow";
@@ -149,10 +148,6 @@ const AGE_TICK_MS = 60_000;
 
 // The height of a window, in CSS pixels, under which the context stands behind the Context button (S6.2).
 const SHORT_WINDOW = 480;
-// The id of the line a pass ends on, which the bar's down chevron and More name as why they cannot be pressed while it is drawn (ItemBar's `idleReason`).
-const END_LINE_ID = "item-end-line";
-// Whether the pane says a line where the pass has ended. It does not, since John's word of 2026-12-03 (J126).
-const NOTHING_AT_THE_END: boolean = false;
 
 export interface ItemScreenProps {
   // The app, of which the screen reads the connection alone: whether hera is heard, and when it last was.
@@ -821,7 +816,12 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   const kept = view?.kept ?? null;
   const offered = screen !== null && offersContext(kept === null ? screen.bar : kept.bar, short.value);
   const front = offered && contextFront.value;
-  const endLine = view?.endLine ?? null;
+  // The pass has ended beside the list (the model holds the line it ended on, `view.endLine`, once it has): the pane
+  // is empty then, and its bar holds what an empty detail's holds, the inspector's button alone. John's word of
+  // 2026-12-03 (J126): "If the inbox is empty, there should be no content on the right." Until then the line stood
+  // there with a Review; and after it, for some hours, a Back, a position, two chevrons and a More over nothing, the
+  // down chevron and More not to be pressed and saying no reason. In one pane the bar stays: its Back is the way out.
+  const ended = screen === null && (view?.endLine ?? null) !== null && !leaves && props.single !== true;
   // The panel, pinned under what scrolls or, where the item is one page, the last part of it. The context behind or in
   // front of its button has the pane's own layout, and no page.
   const paged = flow.value && !offered;
@@ -831,7 +831,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     <div class="item" data-testid="item" data-item={shownId ?? undefined} data-bar={screen?.bar.type} data-positron={flag(positron)}
       data-context-behind={flag(offered && !front)} data-context-front={flag(front)} data-flow={flag(paged)} ref={root} onPointerDown={touched}>
       <ItemBar position={view?.position ?? null} onBack={back} onPane={pane} onPrevious={() => current?.previous()} onNext={shownId === null ? null : () => current?.skip()}
-        idleReason={NOTHING_AT_THE_END && screen === null && endLine !== null && !leaves ? END_LINE_ID : undefined}
+        ended={ended}
         menu={screen === null ? [] : itemMenu(screen.item)} menuOpen={menuShown} onMenu={toggleMenu} busy={holds} onAct={act} inspector={props.inspector} status={props.status} />
       {/* What the item's bar says now, while the bar he saw is kept in its place, seen and inert (`kept.seen`): laid over
           the screen's head, a part of no height, where no option of the panel stands. It draws no Next on a form's step
@@ -852,13 +852,6 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         {screen !== null && paged && panel}
         {screen !== null && <Context part="body" screen={screen} keptBar={kept?.bar ?? null} timeZone={timeZone} origin={location.origin} onSession={asker} captureOpen={shownId !== null && captureOf.value === shownId}
           onCapture={() => { captureOf.value = captureOf.value === shownId ? null : shownId; }} />}
-        {/* John's word of 2026-12-03 (J126): "If the inbox is empty, there should be no content on the right". */}
-        {NOTHING_AT_THE_END && screen === null && endLine !== null && !leaves && (
-          <div class="item-end">
-            <p class="empty" id={END_LINE_ID} data-testid="end-line">{endLine}</p>
-            {leavesSomethingToReview(endLine) && <Button variants={["primary"]} testid="end-review" onClick={back}>{L.review}</Button>}
-          </div>
-        )}
       </div>
       {drawSheet()}
     </div>

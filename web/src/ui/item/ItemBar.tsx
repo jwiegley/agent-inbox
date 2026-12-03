@@ -107,8 +107,9 @@ export interface ItemBarProps {
   // A write the screen started is under way: the menu's entries that start one wait.
   busy: Busy;
   onAct: (act: MenuAct) => void;
-  // The id of what the screen draws that says why the down chevron and More cannot be pressed, the line a pass ends on; not given where the screen draws none.
-  idleReason?: string;
+  // The pass has ended beside the list and the pane is empty (J126): the bar holds the inspector's button alone, as an empty detail's does, and no
+  // control that names or walks an item, none of which could be pressed to any end there.
+  ended?: boolean;
   // The button that shows and hides the inspector, which the page draws where it offers the inspector; nothing elsewhere.
   inspector?: ComponentChildren;
   // The freshness line as a bar's end holds it, its dot and one word (J116), which the page draws for an item's page in one column, where no room is kept for the line
@@ -119,6 +120,7 @@ export interface ItemBarProps {
 export function ItemBar(props: ItemBarProps): VNode {
   const focus = menuFocus(props.menu);
   const why = menuReason(props.menu);
+  if (props.ended === true) return <header class="bar"><div class="bar-actions">{props.inspector}</div></header>;
   return (
     <header class="bar">
       <Button variants={["icon", "quiet"]} icon="back" name={L.inbox} testid="item-back" onClick={props.onBack} />
@@ -128,8 +130,8 @@ export function ItemBar(props: ItemBarProps): VNode {
         {props.inspector}
         {props.onPane !== null && <Button variants={["icon", "quiet"]} icon="pane" name={L.pane} testid="item-pane" onClick={props.onPane} />}
         <Button variants={["icon", "quiet"]} icon="up" name={L.previousItem} testid="item-prev" onClick={props.onPrevious} />
-        <Button variants={["icon", "quiet"]} icon="down" name={L.nextItem} testid="item-next" disabled={props.onNext === null} describedBy={props.onNext === null ? props.idleReason : undefined} onClick={props.onNext ?? undefined} />
-        <Button variants={["icon", "quiet"]} menu="opener" icon="more" name={L.more} testid="item-menu" expanded={props.menuOpen} disabled={props.menu.length === 0} describedBy={props.menu.length === 0 ? props.idleReason : undefined} onClick={props.onMenu} />
+        <Button variants={["icon", "quiet"]} icon="down" name={L.nextItem} testid="item-next" disabled={props.onNext === null} onClick={props.onNext ?? undefined} />
+        <Button variants={["icon", "quiet"]} menu="opener" icon="more" name={L.more} testid="item-menu" expanded={props.menuOpen} disabled={props.menu.length === 0} onClick={props.onMenu} />
       </div>
       {props.menuOpen && props.menu.length > 0 && (
         <div class="menu" role="menu" aria-label={L.more}>

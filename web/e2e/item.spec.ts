@@ -271,8 +271,8 @@ test("aNoticeIsReadAndThePassGoesOn", async ({ page, guard, browserName }, info)
     await expect(page.getByTestId("strip-line")).toHaveText("Marked read \u00B7 dev-limited");
     await expect(page.locator('[data-testid="item"][data-item="' + id + '"]'), "the screen went on from the notice").toHaveCount(0);
     // The down chevron skips each item that is left, to the end of the pass.
-    const end = page.getByTestId("end-line"), item = page.getByTestId("item");
-    for (let skips = 0; skips < 40 && (await end.count()) === 0 && (await item.count()) > 0; skips += 1) {
+    const end = page.getByTestId("end-line"), item = page.getByTestId("item"), chevron = page.getByTestId("item-next");
+    for (let skips = 0; skips < 40 && (await chevron.count()) > 0 && (await item.count()) > 0; skips += 1) {
       const shown = await item.getAttribute("data-item");
       if (shown === null) break;
       await page.getByTestId("item-next").click();
@@ -283,7 +283,11 @@ test("aNoticeIsReadAndThePassGoesOn", async ({ page, guard, browserName }, info)
     // of the pass's end (J126, John's word of 2026-12-03: "If the inbox is empty, there should be no content on the right"); until
     // that day it read `End of stream` or `Stream clear` there.
     if (info.project.name.endsWith("-phone") && (await item.count()) === 0) await expect(page).toHaveURL(STREAM_URL);
-    else await expect(page.locator('[data-testid="item"][data-item], [data-testid="panel-question"], [data-testid="end-review"]')).toHaveCount(0);
+    else {
+      await expect(page.locator('[data-testid="item"][data-item], [data-testid="panel-question"], [data-testid="end-review"]')).toHaveCount(0);
+      // And its bar holds no control that names or walks an item: none could be pressed to any end over an empty pane.
+      await expect(page.locator('[data-testid="item-back"], [data-testid="item-prev"], [data-testid="item-next"], [data-testid="item-menu"], [data-testid="item-position"]')).toHaveCount(0);
+    }
     await expect(end).toHaveCount(0);
     await takeSelectReports(guard, browserName, 1);
   } finally {
@@ -1179,11 +1183,11 @@ test("aColdItemGoesBackToTheStreamInItsOwnEntry", async ({ fresh, guard, browser
 
     // The end of the pass, which the list's filter holds to the polls: every move of the walk is the entry's own. Until J126 a line
     // stood at the end with a Review that went back in the entry; since John's word of 2026-12-03 ("If the inbox is empty, there
-    // should be no content on the right") the pane says nothing there, and the way back is the bar's.
+    // should be no content on the right") the pane says nothing there, and the way back is the bar's in one pane and Escape beside the list.
     were = await cold();
     await onlyPolls(page);
     const end = page.getByTestId("end-line");
-    for (let skips = 0; skips < 40 && (await end.count()) === 0; skips += 1) {
+    for (let skips = 0; skips < 40 && (await page.getByTestId("item-next").count()) > 0; skips += 1) {
       const at = await item.getAttribute("data-item");
       if (at === null) break;
       await page.getByTestId("item-next").click();
@@ -1192,7 +1196,12 @@ test("aColdItemGoesBackToTheStreamInItsOwnEntry", async ({ fresh, guard, browser
     await expect(page.locator('[data-testid="item"][data-item], [data-testid="end-review"]')).toHaveCount(0);
     await expect(end).toHaveCount(0);
     expect([await entries(), member(await state(), "item_id")], "the walk to the pass's end wrote no entry, and the entry gained no item").toEqual([were, undefined]);
-    await page.getByTestId("item-back").click();
+    // Beside the list the bar of an ended pass holds no Back, nor any control over the empty pane: Escape is the way back there. In one pane the bar's Back is.
+    if (info.project.name.endsWith("-phone")) await page.getByTestId("item-back").click();
+    else {
+      await expect(page.getByTestId("item-back")).toHaveCount(0);
+      await page.keyboard.press("Escape");
+    }
     await inItsOwnEntry(were, "the way back from the pass's end");
     await takeSelectReports(guard, browserName, 1);
   }

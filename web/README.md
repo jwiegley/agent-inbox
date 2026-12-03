@@ -5575,11 +5575,18 @@ are gone.
   a list the detail read the line the pass ended on, the list's own
   empty line with the time of the sync or what is left, until John's
   word of 2026-12-03 (J126: "If the inbox is empty, there should be no
-  content on the right"): the pane says nothing there now
-  (`NOTHING_AT_THE_END` of `src/ui/item/ItemScreen.tsx`), and the model
-  still holds the line (`view.endLine`). In one pane the screen gives way
-  to the list, by the way back (`single` there). A pass that a chevron
-  ends draws no line either.
+  content on the right"): the pane says nothing there now, and its bar
+  holds what an empty detail's holds, the inspector's button alone
+  (`ended` of `src/ui/item/ItemScreen.tsx` and of `ItemBar.tsx`), so no
+  chevron or More stands there that cannot be pressed. The code that
+  drew the line and its Review is gone; the model still holds the line
+  (`view.endLine`), by which the screen knows the pass has ended. In one
+  pane the screen gives way to the list, by the way back (`single`
+  there). A pass that a chevron ends draws no line either; in one pane
+  its bar stays, whose Back is the way out. Held by
+  `theBarOfAPassThatEndedBesideTheListHoldsTheInspectorsButtonAloneAndNothingThatCannotBePressed`
+  of `test/ui/reason.test.ts` and, in the browser, by
+  `aNoticeIsReadAndThePassGoesOn` of `e2e/item.spec.ts`.
 - **What he did is the strip's to say**, in the foot band, with its Undo
   through the hold, as for an answer from a row. His Undo brings the
   screen back to the item once the stream has it again, with its options
